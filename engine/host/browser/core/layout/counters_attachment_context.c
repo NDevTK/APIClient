@@ -467,6 +467,38 @@ static bool ca_ask(lxb_dom_element_t *el, bool ask)
     return !ask || (!layout_job_allowance_spent() && cssom_style_ask(el));
 }
 
+static void ca_walk_free(struct CaWalk *w)
+{
+    size_t i;
+
+    for (i = 0; i < w->nstacks; i++) {
+        free(w->stacks[i].name);
+        free(w->stacks[i].e);
+    }
+    free(w->stacks);
+    free(w->frames);
+}
+
+/* A walk abandoned inside a commit, back at its root. */
+static void ca_walk_restart(void *held)
+{
+    struct CaWalk *w = held;
+    lxb_dom_element_t *root = w->root;
+
+    ca_walk_free(w);
+    memset(w, 0, sizeof *w);
+    w->root = root;
+}
+
+/* One step's writes to walk `w`, after the step's asks (core/layout/layout_job.h's commit). */
+#define CA_COMMIT(w, ...) do {                                \
+    LayoutJobCommit commit_;                                  \
+                                                              \
+    layout_job_commit_begin(&commit_, ca_walk_restart, (w));  \
+    __VA_ARGS__;                                              \
+    layout_job_commit_end(&commit_);                          \
+} while (0)
+
 /* One step of the walk from the innermost frame: false ("not yet") where `ask` and a style parked. */
 static bool ca_step(struct CaWalk *w, bool ask)
 {
@@ -480,7 +512,10 @@ static bool ca_step(struct CaWalk *w, bool ask)
         if (list_marker_box_generated(e) && css_cascade_pass_pseudo_styled(e, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER)) {
             g = list_marker_pseudo_element(e);
             if (!ca_ask(g, ask)) return false;
-            ca_visit_pseudo(w, g, false);
+            CA_COMMIT(w, {
+                ca_visit_pseudo(w, g, false);
+                f->slot = CA_AT_BEFORE;
+            });
         }
         f->slot = CA_AT_BEFORE;
         return true;
@@ -491,8 +526,10 @@ static bool ca_step(struct CaWalk *w, bool ask)
 
         if (ask && !generated_content_box_ask(e, id)) return false;
         g = generated_content_box(e, id);
-        if (g != NULL) ca_visit_pseudo(w, g, true);
-        f->slot = f->slot == CA_AT_BEFORE ? CA_AT_CHILDREN : CA_AT_EXIT;
+        CA_COMMIT(w, {
+            if (g != NULL) ca_visit_pseudo(w, g, true);
+            f->slot = f->slot == CA_AT_BEFORE ? CA_AT_CHILDREN : CA_AT_EXIT;
+        });
         return true;
     }
     case CA_AT_CHILDREN:
@@ -507,21 +544,22 @@ static bool ca_step(struct CaWalk *w, bool ask)
             CssDisplay d;
 
             if (!ca_ask(ce, ask)) return false;
-            f->child = c;
-            d = css_computed_display(ce);
-            if (css_display_is_box(d, CSS_KEYWORD_NONE)) return true;
-            if (css_display_is_box(d, CSS_KEYWORD_CONTENTS)) {
-                ca_push_frame(w, ce, false);
-                return true;
-            }
-            ca_enter(w, ce);
-            ca_push_frame(w, ce, true);
+            CA_COMMIT(w, {
+                f->child = c;
+                d = css_computed_display(ce);
+                if (css_display_is_box(d, CSS_KEYWORD_CONTENTS)) {
+                    ca_push_frame(w, ce, false);
+                } else if (!css_display_is_box(d, CSS_KEYWORD_NONE)) {
+                    ca_enter(w, ce);
+                    ca_push_frame(w, ce, true);
+                }
+            });
             return true;
         }
         f->child = c;
         return true;
     case CA_AT_EXIT:
-        if (f->entered) ca_leave(w, e);
+        CA_COMMIT(w, if (f->entered) ca_leave(w, e));
         /* An element with style containment is a scope of Blink's StyleContainmentScopeTree, whose quotes start
            at the depth before it and leave the depth after it as it was, whether or not it generates a box
            (css18-chrome/sc2.html: a display: contents one scopes its quotes, a ::before's own does not). */
@@ -547,8 +585,12 @@ static struct CaWalk *ca_walk_of(lxb_dom_element_t *pe, bool create)
     if (!create) return NULL;
     if (r->n == r->cap) {
         size_t cap = r->cap ? r->cap * 2 : 2;
-        struct CaWalk *grown = lexbor_realloc(r->walks, cap * sizeof *grown);
+        LayoutJobCommit commit;
+        struct CaWalk *grown;
 
+        layout_job_commit_begin(&commit, NULL, NULL);
+        grown = lexbor_realloc(r->walks, cap * sizeof *grown);
+        layout_job_commit_end(&commit);
         CHECK(grown != NULL, "counters: OOM growing the job's walks");
         r->walks = grown;
         r->cap = cap;
@@ -578,9 +620,11 @@ bool counters_attachment_walk_to(lxb_dom_element_t *pe, bool ask)
         d = css_computed_display(w->root);
         DCHECK(!css_display_is_box(d, CSS_KEYWORD_NONE),
                "a generated box was asked of a document whose root generates no box");
-        ca_enter(w, w->root);
-        ca_push_frame(w, w->root, true);
-        w->started = true;
+        CA_COMMIT(w, {
+            ca_enter(w, w->root);
+            ca_push_frame(w, w->root, true);
+            w->started = true;
+        });
     }
     while (!rec->text_built && w->nframes > 0)
         if (!ca_step(w, ask)) return false;
@@ -641,16 +685,9 @@ int counters_attachment_quote_depth(lxb_dom_element_t *pe, bool open)
 
 void counters_attachment_record_release(CountersAttachmentRecord *r)
 {
-    size_t i, j;
+    size_t i;
 
-    for (i = 0; i < r->n; i++) {
-        for (j = 0; j < r->walks[i].nstacks; j++) {
-            lexbor_free(r->walks[i].stacks[j].name);
-            lexbor_free(r->walks[i].stacks[j].e);
-        }
-        lexbor_free(r->walks[i].stacks);
-        lexbor_free(r->walks[i].frames);
-    }
+    for (i = 0; i < r->n; i++) ca_walk_free(&r->walks[i]);
     lexbor_free(r->walks);
     memset(r, 0, sizeof *r);
 }

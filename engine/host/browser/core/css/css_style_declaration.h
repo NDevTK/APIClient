@@ -31,12 +31,18 @@ char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name);
 /* Whether the longhand `name`'s whole `Value:` line is `<color>`, over the longhands lexbor's registry types. */
 bool css_property_value_is_color(const char *name);
 
-/* Whether `el`'s style can be read now, the contract a computed-style read will take under a resting drive:
-   true when the entered job's cascade record holds its author match (core/css/css_match_result.h), false
-   ("not yet") when the build spent the drive's allowance and parked there, to continue at the next ask. The
-   root's sheet set is emitted the same way first. With no resting drive innermost it answers true and the
-   read builds the match in place. */
+/* Whether `el`'s style can be read now: true when the entered job's cascade record holds its and its ancestors'
+   author matches (core/css/css_match_result.h) and every query container a read of it can meet was asked
+   (core/css/container_selector.h); false ("not yet") when a build spent the drive's allowance and parked, to
+   continue at the next ask, or a container's extent was deferred. The root's sheet set is emitted the same way
+   first. With no resting drive innermost and no body running it answers true and the read builds the match in
+   place. */
 bool cssom_style_ask(lxb_dom_element_t *el);
+
+/* Inside a layout body's run, asks `el`'s style and ends the run at a "not yet" (core/layout/layout_job.h's miss), so
+   what follows derives from it, and from its ancestors, reading nothing unanswered; elsewhere it does nothing. Called
+   where the outermost read of an element's style enters the cascade, before anything of it is built. */
+void cssom_style_settle(lxb_dom_element_t *el);
 
 /* cssom_style_ask without its query container walk, for that walk itself (core/css/container_selector.h), which
    asks each ancestor from the root down so that an ancestor's own query containers, the ancestors above it, are

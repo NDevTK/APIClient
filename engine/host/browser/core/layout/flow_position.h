@@ -69,11 +69,10 @@ FlowPoint flow_border_box_origin(lxb_dom_element_t *el);
    `flow_border_box_origin` is this ask inside a drive that computes what it deferred. */
 bool flow_border_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out);
 
-/* The body of LAYOUT_Q_ORIGIN at stack entry `at`, run only by core/layout/block_flow.h's drive loop: derives
-   `q.element`'s origin through §10.1's cases, asking every other box's origin it reads (the containing block's,
-   a positioned ancestor's, a float's context root's, a table's or a container's), and answers it, or suspends
-   the entry when one of those was deferred. */
-void flow_position_origin_question_run(LayoutQuestion q, size_t at);
+/* The body of LAYOUT_Q_ORIGIN (core/layout/layout_job.h's LayoutBody): `q.element`'s origin through §10.1's cases,
+   asking every other box's origin it reads (the containing block's, a positioned ancestor's, a float's context
+   root's, a table's or a container's). */
+bool flow_position_origin_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 /* Where `el`'s in-flow content starts, measured inward from its border edge on the physical axis `vertical`
    names: CSS 2 §8.1's leading border and padding, plus HTML §15.5.3's button content offset
@@ -146,7 +145,7 @@ typedef struct {
 
 /* Every border area of a box on a line, in content order, in the ICB's space. Answers the count (never zero;
  * exactly one for an atomic inline-level box, "a single opaque box") and stores a newly allocated array at
- * `*out`, which the caller owns and must free.
+ * `*out`, which the caller owns and must free (layout_job_scratch_free).
  *
  * An inline box can have several: "when an inline box exceeds the width of a line box, it is split into
  * several boxes and these boxes are distributed across several line boxes" (CSS 2 §9.4.2), and CSSOM View §6
@@ -167,7 +166,7 @@ bool flow_inline_fragment_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_
 
 /* CSSOM View §9's rectangles for Text node `text` over code units `[start, end)` (core/layout/line_box.h's
    `line_box_text_fragments_ask`) in the same space. The count may be zero; the array is newly allocated and
-   the caller frees it. False ("not yet") with nothing stored. */
+   the caller frees it (layout_job_scratch_free). False ("not yet") with nothing stored. */
 bool flow_text_fragment_rects_ask(const lxb_dom_node_t *text, uint32_t start, uint32_t end, FlowRect **out,
                                   size_t *count);
 

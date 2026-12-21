@@ -130,6 +130,12 @@ lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originatin
    rules); its match is closed in this job (asserted). */
 bool css_cascade_pass_pseudo_styled(const lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id);
 
+/* Whether `el`'s and its ancestors' author matches, and the content box of each of them that is a size query
+   container, were asked in the job's current sizing context (core/css/container_selector.h's ask, which holds it
+   here), so a read of the style of `el`'s child meets no unanswered layout question. */
+bool css_cascade_pass_containers_held(lxb_dom_element_t *el);
+void css_cascade_pass_containers_hold(lxb_dom_element_t *el);
+
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and
    borrowed until the record is released; NULL when no record is held. */
 struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el);

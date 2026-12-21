@@ -34,9 +34,9 @@ void flex_position_item_offset(lxb_dom_element_t *container, lxb_dom_element_t *
    question per container (LAYOUT_Q_FLEX_PLACE), answered once per job however many of its items are read:
    true once memoized; false ("not yet") with it suspended for the caller's drive. */
 bool flex_position_operands_ask(lxb_dom_element_t *container);
-/* LAYOUT_Q_FLEX_PLACE's body, which only block_flow_drive_deferred calls: the asks above, each member's, then
-   §9.5 once per line and §9.6 once per line and item. */
-void flex_position_question_run(LayoutQuestion q, size_t at);
+/* The body of LAYOUT_Q_FLEX_PLACE (core/layout/layout_job.h's LayoutBody): the asks above, each member's, then §9.5
+   once per line and §9.6 once per line and item. */
+bool flex_position_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 /* The used value of element flex item `item`'s margin `name` (`margin-left`, `-right`, `-top` or `-bottom`):
    §9.5 step 1's share of the line's free space for an `auto` main-axis margin and §9.6 step 13's for a cross-axis

@@ -47,11 +47,8 @@ bool box_first_baseline_ask(lxb_dom_element_t *el, bool *has, CssPx *out)
 
 bool box_first_baseline(lxb_dom_element_t *el, CssPx *out)
 {
-    LayoutJobDrive d;
     bool has = false;
 
-    layout_job_drive_begin(&d);
-    while (!box_first_baseline_ask(el, &has, out)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(box_first_baseline_ask(el, &has, out));
     return has;
 }

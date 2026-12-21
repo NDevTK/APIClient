@@ -100,6 +100,9 @@ void flow_placement_origin_record(const lxb_dom_element_t *el, FlowPoint origin,
 bool flow_placement_cb_width_ask(const lxb_dom_element_t *el, CssPx *out, const lxb_dom_element_t **cb_out);
 bool flow_placement_cb_width_peek(const lxb_dom_element_t *el, CssPx *out, const lxb_dom_element_t **cb_out);
 void flow_placement_cb_width_record(const lxb_dom_element_t *el, CssPx width, const lxb_dom_element_t *cb);
+/* Takes back the census's count of an ask whose derivation a layout body's miss ended (a LayoutJobHold's release);
+   the body's next run asks again. */
+void flow_placement_cb_width_unasked(void *unused);
 
 /* ---- What a container's §9.4.1 stack writes for its other readers ----------------------------------------
  * The stack (core/layout/layout_job.h's LAYOUT_Q_BF_WALK, run once per job and resumed where it stopped) writes

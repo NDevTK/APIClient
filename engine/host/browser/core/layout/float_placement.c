@@ -192,16 +192,16 @@ static bool get_earlier_ask(lxb_dom_element_t *f, lxb_dom_element_t **root, size
     for (*k = 0; *k < n && v[*k] != f; (*k)++) {}
     CHECKF(*k < n, "%s floats and is not among its context's floats", box_subject(f, fbuf, sizeof fbuf));
     if (*k > 0 && !float_placement_ask(v[*k - 1], &last)) {
-        free(v);
+        layout_job_scratch_free(v);
         return false;
     }
-    *boxes = lexbor_malloc((*k + 1) * sizeof **boxes);
+    *boxes = layout_job_scratch_alloc((*k + 1) * sizeof **boxes);
     CHECK(*boxes != NULL, "out of memory placing one block formatting context's floats");
     for (i = 0; i < *k; i++)
         CHECKF(flow_placement_float_box_peek(v[i], &(*boxes)[i]),
                "%s is placed and %s, an earlier float of its context, is not; a float is recorded only once every "
                "float before it is", box_subject(v[*k - 1], fbuf, sizeof fbuf), box_subject(v[i], ebuf, sizeof ebuf));
-    free(v);
+    layout_job_scratch_free(v);
     return true;
 }
 
@@ -239,42 +239,33 @@ bool float_placement_ask(lxb_dom_element_t *f, FlowFloatBox *out)
     return true;
 }
 
-void float_placement_question_run(LayoutQuestion q, size_t at)
+bool float_placement_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     lxb_dom_element_t *f = q.element, *cb, *root;
     FlowFloatBox *boxes, b;
-    LayoutAnswer a;
-    ThreadWorkSpan tw;
     CssPx w, h, y, cb_w;
     size_t k;
     char fbuf[160];
 
     DCHECKF(q.kind == LAYOUT_Q_FLOAT_PLACE && f != NULL && q.code == 1u,
             "a float placement body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
-    thread_work_begin(&tw);
     cb = block_flow_static_position_containing_block(f);
     /* Placing a float places every float before it. float_placement_ask asked the walk that states where the
        stack stands at this float, which sits on no line. */
     DCHECKF(!block_flow_float_on_line(f), "%s: a float on a line reached its placement question, which the line box "
             "fill's walk answers instead", box_subject(f, fbuf, sizeof fbuf));
     if (!flow_placement_float_box_peek(f, &b)) {
-        if (!get_earlier_ask(f, &root, &k, &boxes)) goto not_yet;
+        if (!get_earlier_ask(f, &root, &k, &boxes)) return false;
         if (!get_measure_ask(f, cb, root, &w, &h, &cb_w) || !get_start_ask(f, cb, NULL, css_px(0.0), &y)) {
-            free(boxes);
-            goto not_yet;
+            layout_job_scratch_free(boxes);
+            return false;
         }
         get_place_from(f, cb, root, boxes, k, y, w, h, cb_w, &b);
-        free(boxes);
+        layout_job_scratch_free(boxes);
         flow_placement_float_box_record(f, b);
     }
-    memset(&a, 0, sizeof a);
-    a.float_box = b;
-    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
-    layout_job_answer(at, &a);
-    return;
-not_yet:
-    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
-    layout_job_suspend(at);
+    a->float_box = b;
+    return true;
 }
 
 bool float_placement_trial(lxb_dom_element_t *el, CssPx frame_top, lxb_dom_element_t *const *v, size_t n,
@@ -316,11 +307,11 @@ bool float_placement_place_at(lxb_dom_element_t *f, CssPx top, FlowFloatBox *out
     cb = block_flow_static_position_containing_block(f);
     if (!get_earlier_ask(f, &root, &k, &boxes)) return false;
     if (!get_measure_ask(f, cb, root, &w, &h, &cb_w)) {
-        free(boxes);
+        layout_job_scratch_free(boxes);
         return false;
     }
     get_place_from(f, cb, root, boxes, k, top, w, h, cb_w, out);
-    free(boxes);
+    layout_job_scratch_free(boxes);
     flow_placement_float_box_record(f, *out);
     return true;
 }

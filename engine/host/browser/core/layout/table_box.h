@@ -177,7 +177,7 @@ typedef struct {
 
 /* §17.2 The CSS table model's row group boxes of `table`, in the display order `table_box_rows` uses: one
    walk produces both, so groups and their rows cannot be ordered differently. Answers the count and stores a
-   newly allocated array at `*out`, which the caller frees with `free` (entries own nothing); zero stores NULL.
+   newly allocated array at `*out`, which the caller frees with `layout_job_scratch_free` (entries own nothing); zero stores NULL.
    A row parented by the table box is in no group and appears nowhere here, so summing `nrows` does not give
    the table's row count. */
 size_t table_box_row_groups(TableRef table, TableBoxRowGroup **out);
@@ -193,7 +193,7 @@ TableRef table_box_table_of(lxb_dom_element_t *internal);
 /* §17.4's caption boxes of `table`, in document order: "The caption boxes are block-level boxes that retain
    their own content, padding, margin, and border areas, and are rendered as normal block boxes inside the table
    wrapper box." A separate entry because §17.5.3's height must not see them and §17.4's wrapper must. Answers
-   the count and stores a newly allocated array of elements at `*out`, which the caller frees; zero stores NULL.
+   the count and stores a newly allocated array of elements at `*out`, which the caller frees as above; zero stores NULL.
    Placement relative to the table box is `caption-side`'s (§17.4.1 Caption position and alignment). */
 size_t table_box_captions(TableRef table, lxb_dom_element_t ***out);
 
@@ -206,7 +206,7 @@ typedef struct {
 } TableBoxColumn;
 
 /* The column and column group boxes of `table` as `TableBoxColumn` entries. Answers the count and stores a
-   newly allocated array at `*out`, which the caller frees; zero stores NULL. */
+   newly allocated array at `*out`, which the caller frees as above; zero stores NULL. */
 size_t table_box_columns(TableRef table, TableBoxColumn **out);
 
 /* Every style §17.2.1's box generation reads for `table_box_rows`, `table_box_row_groups` and

@@ -10,13 +10,14 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/inline_run_walk.h"
+#include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 static void irw_push(InlineRunWalk *w, lxb_dom_element_t *el, BoxTreeChild c, bool fragment)
 {
     if (w->n == w->cap) {
         size_t cap = w->cap != 0 ? w->cap * 2 : 8;
-        InlineRunFrame *grown = lexbor_realloc(w->frames, cap * sizeof *grown);
+        InlineRunFrame *grown = layout_job_scratch_realloc(w->frames, cap * sizeof *grown);
 
         CHECK(grown != NULL, "out of memory holding the inline boxes one inline formatting context's walk is in");
         w->frames = grown;
@@ -70,21 +71,29 @@ InlineRunNext inline_run_walk_next(InlineRunWalk *w, lxb_dom_element_t **parent,
         w->pending = true;
         return INLINE_RUN_CHILD;
     }
-    DCHECK(!w->pending, "a run's walk moved past a child its reader never took");
+    DCHECK(!w->pending || w->closing, "a run's walk moved past a child its reader never took");
     *parent = top->el;
+    if (top->fragment && lxb_dom_interface_node(top->el) == w->root) {
+        w->done = true;
+        return INLINE_RUN_END;
+    }
+    w->pending = w->closing = true;
+    return INLINE_RUN_CLOSE;
+}
+
+/* Leaves the innermost box, which is complete on this run. */
+static void irw_close(InlineRunWalk *w)
+{
+    InlineRunFrame *top = &w->frames[w->n - 1];
+
     if (!top->fragment) {
-        /* The inline box descended into is complete on this run. */
         w->n--;
-        return INLINE_RUN_CLOSE;
+        return;
     }
     {
         lxb_dom_node_t *box = lxb_dom_interface_node(top->el);
         lxb_dom_element_t *up;
 
-        if (box == w->root) {
-            w->done = true;
-            return INLINE_RUN_END;
-        }
         /* Leaving a fragment that was already open (§9.2.1.1's "C2 (open at the start of the line)"), whose
            closing edge is owed here. The step is to the ancestor's next sibling, never the ancestor, which would
            re-walk the fragment just closed, and it is over the box tree: css-display-3 §2.5's splice makes a
@@ -96,7 +105,6 @@ InlineRunNext inline_run_walk_next(InlineRunWalk *w, lxb_dom_element_t **parent,
                "and this chain does not reach it");
         top->c = box_tree_next_sibling(up, box_tree_child_of_node(box));
         top->el = up;
-        return INLINE_RUN_CLOSE;
     }
 }
 
@@ -106,6 +114,12 @@ void inline_run_walk_take(InlineRunWalk *w, lxb_dom_element_t *inline_box)
     BoxTreeChild c;
 
     DCHECK(w->pending && !w->done, "a run's walk was asked to take a child its `next` did not name");
+    if (w->closing) {
+        DCHECK(inline_box == NULL, "a run's walk was asked to descend into the box it is closing");
+        irw_close(w);
+        w->pending = w->closing = false;
+        return;
+    }
     top = &w->frames[w->n - 1];
     c = top->c;
     DCHECK(inline_box == NULL || box_tree_child_is_node(c, lxb_dom_interface_node(inline_box)),
@@ -129,7 +143,7 @@ void inline_run_walk_end(InlineRunWalk *w)
 
 void inline_run_walk_release(InlineRunWalk *w)
 {
-    free(w->frames);
+    layout_job_scratch_free(w->frames);
     w->frames = NULL;
     w->n = w->cap = 0;
 }

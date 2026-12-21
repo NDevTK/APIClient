@@ -16,6 +16,7 @@
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_box.h"
+#include "core/layout/layout_job.h"
 #include "core/paint/paint_order.h"
 #include "core/paint/stacking_order.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
@@ -599,7 +600,7 @@ static void po_frame_release(PoFrame *f)
         if (f->tphase != PO_TABLE_BACKGROUND) {
             table_column_boxes_release(&f->map);
             table_box_rows_free(f->rows, f->nrows);
-            free(f->groups);
+            layout_job_scratch_free(f->groups);
         }
         return;
     }

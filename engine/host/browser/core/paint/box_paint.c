@@ -1299,7 +1299,7 @@ static bool bp_inline_box_marks(BpState *st, lxb_dom_element_t *el)
         rect[3] = css_px_sub(frag[i].block_end, frag[i].block_start);
         ok = bp_background_color_at(st, el, rect, false) && bp_border_at(st, el, rect);
     }
-    free(frag);
+    layout_job_scratch_free(frag);
     return ok;
 }
 
@@ -1971,29 +1971,23 @@ static bool bp_anon_cell_line_boxes(BpState *st, lxb_dom_element_t *part)
     LineBoxAvailableWidth avail;
     BlockFlowRun run;
     FlowPoint content, at;
-    LayoutJobDrive d;
     CssPx x, y;
     size_t i;
-    bool ok = true, any = false, served;
+    bool ok = true, any = false;
 
-    /* A drive over the ask, as `line_box_glyphs` is one: box_paint_ready asked it, so it finds every answer
-       held, and the table's reads below ask beneath it. */
-    layout_job_drive_begin(&d);
-    while (!bp_anon_cell_line_boxes_ask(part)) (void)block_flow_drive_deferred(&d);
-    served = bp_anon_cells_begin_ask(part, &cells) && flow_content_origin_ask(part, &content);
-    DCHECK(served, "a table part's anonymous cells were painted without box_paint_ready having asked them");
+    /* box_paint_ready asked it, so every answer is held, and the table's reads below are served. */
+    LAYOUT_READ(bp_anon_cell_line_boxes_ask(part) && flow_content_origin_ask(part, &content) &&
+                bp_anon_cells_begin_ask(part, &cells));
     bp_in_flow_content_origin(part, &x, &y);
     for (i = 0; i < cells.grid.ncells && ok; i++) {
         if (cells.grid.cells[i].box.element != NULL || cells.grid.cells[i].box.container != part) continue;
-        served = flow_anonymous_cell_origin_ask(cells.table, &cells.grid.cells[i], &at);
-        DCHECK(served, "an anonymous cell's origin was painted without box_paint_ready having asked it");
+        LAYOUT_READ(flow_anonymous_cell_origin_ask(cells.table, &cells.grid.cells[i], &at));
         run = bp_anon_cell_run(&cells, i, &avail);
         any = true;
         ok = bp_context_step_7_2_1(st, part, run, avail, css_px_add(x, css_px_sub(at.x, content.x)),
                                    css_px_add(y, css_px_sub(at.y, content.y)));
     }
     bp_anon_cells_end(&cells);
-    layout_job_drive_end(&d);
     DCHECK(any, "core/paint/paint_order.c offered a table part for step 7 with no anonymous cell in its sequence");
     return ok;
 }
@@ -2031,12 +2025,12 @@ static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
        reason `html` and `body` lay nothing on a document whose whole content is one `div`: the reader of a
        frame needs it told apart from a context that ran and found no ink, which `BOX_PAINT_DECLINE_
        NO_CHARACTERS` is. */
-    if (n == 0) { free(v); bp_decline(st, BOX_PAINT_DECLINE_NO_INLINE_CONTEXT); return true; }
+    if (n == 0) { layout_job_scratch_free(v); bp_decline(st, BOX_PAINT_DECLINE_NO_INLINE_CONTEXT); return true; }
     bp_scrolled_content_origin(el, &x, &y);
     for (i = 0; i < n && ok; i++)
         ok = bp_context_step_7_2_1(st, el, v[i].run, line_box_available_width_derived(), css_px_add(x, v[i].content_x),
                                    css_px_add(y, v[i].content_y));
-    free(v);
+    layout_job_scratch_free(v);
     return ok;
 }
 
@@ -2291,7 +2285,7 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
     }
     if (!block_flow_anonymous_boxes_ask(el, &v, &n)) return false;
     for (i = 0; i < n && ready; i++) ready = line_box_glyphs_ask(el, v[i].run, line_box_available_width_derived());
-    free(v);
+    layout_job_scratch_free(v);
     return ready;
 }
 

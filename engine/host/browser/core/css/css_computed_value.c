@@ -142,11 +142,20 @@ lxb_dom_element_t *css_parent_element(lxb_dom_element_t *el)
 /* `el` and its ancestors in the flattened tree, topmost first: all of them for `stop` CSS_PROPERTY_INVALID, and
    otherwise up to (not including) the first ancestor whose record holds `stop`, so these are the elements an
    ask for `stop` on `el` derives, and each one's parent is held when it is. It is a walk and not a recursion,
-   so a value inherited down a deep tree costs no C stack. Owned by the caller (cv_chain_free). */
+   so a value inherited down a deep tree costs no C stack. Owned by the caller (cv_chain_free). The derivations made
+   over it are one commit: `el`'s style is settled first, so none of them reads an unanswered layout question. */
 typedef struct {
     lxb_dom_element_t **v;
     size_t              n, cap;
+    LayoutJobCommit     commit;
 } CvChain;
+
+static void cv_chain_restart(void *held)
+{
+    (void)held;
+    CHECK_FAIL("a layout question was missed inside a computed value's derivation, whose element's query containers "
+               "cssom_style_settle had asked");
+}
 
 static void cv_chain(lxb_dom_element_t *el, CssPropertyId stop, CvChain *c)
 {
@@ -155,6 +164,8 @@ static void cv_chain(lxb_dom_element_t *el, CssPropertyId stop, CvChain *c)
 
     c->v = NULL;
     c->n = c->cap = 0;
+    if (stop == CSS_PROPERTY_INVALID || !css_computed_style_holds(el, stop)) cssom_style_settle(el);
+    layout_job_commit_begin(&c->commit, cv_chain_restart, NULL);
     for (e = el; e != NULL; e = css_parent_element(e)) {
         if (stop != CSS_PROPERTY_INVALID && css_computed_style_holds(e, stop)) break;
         if (c->n == c->cap) {
@@ -174,6 +185,7 @@ static void cv_chain(lxb_dom_element_t *el, CssPropertyId stop, CvChain *c)
 static void cv_chain_free(CvChain *c)
 {
     free(c->v);
+    layout_job_commit_end(&c->commit);
     c->v = NULL;
     c->n = c->cap = 0;
 }

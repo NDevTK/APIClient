@@ -151,17 +151,14 @@ bool flex_container_first_baseline_ask(lxb_dom_element_t *container, bool *has, 
        its border edges (css-align-3 §9.1), the alphabetic baseline from the line-under edge. */
     if (pick == SIZE_MAX) pick = 0;
     chosen = m[pick];
-    free(m);
+    layout_job_scratch_free(m);
     return fcb_member_baseline_ask(container, &chosen, out);
 }
 
 bool flex_container_first_baseline(lxb_dom_element_t *container, CssPx *out)
 {
-    LayoutJobDrive d;
     bool has = false;
 
-    layout_job_drive_begin(&d);
-    while (!flex_container_first_baseline_ask(container, &has, out)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(flex_container_first_baseline_ask(container, &has, out));
     return has;
 }

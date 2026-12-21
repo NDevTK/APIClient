@@ -12,6 +12,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_box.h"
+#include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* HTML §4.9.12.1 Forming a table's clamp, identical in both column arms: "If span is greater than 1000, let
@@ -94,7 +95,7 @@ void table_column_boxes_build(TableRef table, size_t ngrid, TableColumnBoxMap *o
     out->noccupied = occupied;
     out->ncols = (ngrid > occupied) ? ngrid : occupied;
     if (out->ncols != 0) {
-        out->cols = (TableColumnBoxes *) lexbor_calloc(out->ncols, sizeof *out->cols);
+        out->cols = (TableColumnBoxes *) layout_job_scratch_calloc(out->ncols, sizeof *out->cols);
         CHECK(out->cols != NULL,
               "CSS 2.1 §17.5's rules 3 and 4 could not allocate one column-box pair per grid column of the table "
               "being laid out");
@@ -102,7 +103,7 @@ void table_column_boxes_build(TableRef table, size_t ngrid, TableColumnBoxMap *o
     for (i = 0; i < nboxes; i++)
         tcb_occupy(out, &x, tcb_span_attr(boxes[i].column != NULL ? boxes[i].column : boxes[i].group),
                    boxes[i].column, boxes[i].group);
-    free(boxes);
+    layout_job_scratch_free(boxes);
     DCHECK(x == out->noccupied,
            "CSS 2.1 §17.5's rules 3 and 4 occupied a different number of grid columns than the spans of the "
            "same column boxes sum to");
@@ -115,7 +116,7 @@ void table_column_boxes_release(TableColumnBoxMap *map)
            "CSS 2.1 §17.5's column-box mapping holds no array and a non-zero entry count — "
            "`table_column_boxes_build` stores NULL only for a table with neither grid columns nor column "
            "boxes, so the two have been carried apart since it answered");
-    free(map->cols);
+    layout_job_scratch_free(map->cols);
     map->cols = NULL;
     map->ncols = 0;
     map->noccupied = 0;

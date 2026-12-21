@@ -249,7 +249,7 @@ typedef struct {
 
 /* `el`'s fragments, in content order, with `*establishing` receiving the block container whose content box
  * origin they are measured from. Answers the count and stores a newly allocated array at `*out`, which the
- * caller owns and frees; the count is never zero ("line boxes are created as needed to hold inline-level
+ * caller owns and frees (layout_job_scratch_free); the count is never zero ("line boxes are created as needed to hold inline-level
  * content", and this box's items are content the fill partitions).
  *
  * `el` must be a box on a line: `display: inline` or `inline-block`, in flow, `horizontal-tb`. A non-replaced
@@ -330,7 +330,7 @@ bool line_box_static_position_ask(lxb_dom_element_t *el, lxb_dom_element_t **est
    advance width", a partly covered surrogate pair taken whole. A collapsed range (`start == end`) answers one
    zero-width caret before the first character at or after `start`, else after the last one before it. A
    selection of only collapsed white space, or a node with no rendered character, answers none. The array is
-   newly allocated and the caller frees it. False ("not yet") as `line_box_inline_fragments_ask`. */
+   newly allocated and the caller frees it (layout_job_scratch_free). False ("not yet") as `line_box_inline_fragments_ask`. */
 bool line_box_text_fragments_ask(const lxb_dom_node_t *text, uint32_t start, uint32_t end,
                                  lxb_dom_element_t **establishing, LineBoxFragment **out, size_t *count);
 

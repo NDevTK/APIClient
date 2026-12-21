@@ -82,10 +82,9 @@ void table_heights_unassigned(TableRef table, const TableGrid *grid, TableUsedHe
    pushed. */
 bool table_heights_question_ask(TableRef table, bool assigned, const TableUsedHeights **out);
 
-/* The body of LAYOUT_Q_TABLE_HEIGHTS, run only by core/layout/block_flow.h's drive loop: asks the walks §17.5.3
-   reads (each cell's content height and the cell baselines a row's MIN measures) and answers once they are
-   answered, or suspends the entry at `at`. */
-void table_heights_question_run(LayoutQuestion q, size_t at);
+/* The body of LAYOUT_Q_TABLE_HEIGHTS (core/layout/layout_job.h's LayoutBody): the walks §17.5.3 reads asked (each
+   cell's content height and the cell baselines a row's MIN measures), then its heights. */
+bool table_heights_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 /* One cell's used border-box height from the answer above, the twin of core/layout/table_width.h's
    `table_cell_used_border_box`: a cell's box fills the rows it covers (§17.5, and §17.5.3: "Cell boxes that are

@@ -23,6 +23,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/counters_attachment_context.h"
 #include "core/layout/generated_content.h"
+#include "core/layout/layout_job.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_box.h"
 
@@ -117,6 +118,16 @@ static void gc_append(PseudoElement *pe, size_t *cap, const lxb_char_t *d, size_
     memcpy(pe->text + pe->text_len, d, n);
     pe->text_len += n;
     pe->text[pe->text_len] = '\0';
+}
+
+/* A text abandoned inside its commit, back at nothing. */
+static void gc_text_restart(void *held)
+{
+    PseudoElement *pe = held;
+
+    free(pe->text);
+    pe->text = NULL;
+    pe->text_len = 0;
 }
 
 /* css-lists-3 §4.7 "Outputting Counters: the counter() and counters() functions": counter() "represents the value
@@ -276,6 +287,7 @@ void generated_content_build_text(lxb_dom_element_t *el)
     const lxb_css_property_content_t *c;
     const lxb_css_rule_declaration_t *d;
     char *v, bbuf[200];
+    LayoutJobCommit commit;
     CssValueParse vp;
     size_t i, cap = 0;
 
@@ -283,6 +295,7 @@ void generated_content_build_text(lxb_dom_element_t *el)
            "a generated box's text was built for something other than an unbuilt ::before or ::after record");
     v = css_computed_value(el, "content");
     DCHECK(v != NULL, "a generated box has no computed `content`");
+    layout_job_commit_begin(&commit, gc_text_restart, pe);
     css_value_parse_begin(&vp);
     d = css_value_parse(&vp, LXB_CSS_PROPERTY_CONTENT, v, strlen(v));
     c = d != NULL ? d->u.content : NULL;
@@ -318,8 +331,9 @@ void generated_content_build_text(lxb_dom_element_t *el)
         }
     }
     css_value_parse_end(&vp);
-    free(v);
     pe->text_built = true;
+    layout_job_commit_end(&commit);
+    free(v);
 }
 
 bool generated_content_text_ask(lxb_dom_element_t *box)

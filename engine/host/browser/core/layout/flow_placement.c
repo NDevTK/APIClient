@@ -150,8 +150,11 @@ static bool fp_same_example(CssPx a, CssPx b)
 static void fp_grow(FlowPlacementRecord *r)
 {
     size_t cap = r->cap ? r->cap * 2 : FP_CAP0, i;
-    FpSlot *tab = lexbor_calloc(cap, sizeof *tab);
+    LayoutJobCommit commit;
+    FpSlot *tab;
 
+    layout_job_commit_begin(&commit, NULL, NULL);
+    tab = lexbor_calloc(cap, sizeof *tab);
     CHECK(tab != NULL, "flow-placement-oom: CSS 2.1 §9.4.1's placement record could not be grown. A dropped "
                        "position is not a slower answer, it is a box placed against a stack this pass has "
                        "already reported differently");
@@ -160,6 +163,7 @@ static void fp_grow(FlowPlacementRecord *r)
     free(r->tab);
     r->tab = tab;
     r->cap = cap;
+    layout_job_commit_end(&commit);
 }
 
 /* The entry `el` writes to, inserted when absent; NULL when no record is held. */
@@ -172,8 +176,12 @@ static FpEntry *fp_entry_for_write(const lxb_dom_element_t *el)
     if (r->used * 2 >= r->cap) fp_grow(r);
     i = fp_probe(r->tab, r->cap, el);
     if (r->tab[i].el == NULL) {
-        FpEntry *e = lexbor_calloc(1, sizeof *e);
+        LayoutJobCommit commit;
+        FpEntry *e;
 
+        layout_job_commit_begin(&commit, NULL, NULL);
+        e = lexbor_calloc(1, sizeof *e);
+        layout_job_commit_end(&commit);
         CHECK(e != NULL, "flow-placement-oom: one box's placement entry could not be allocated");
         r->tab[i].el = el;
         r->tab[i].e = e;
@@ -343,6 +351,12 @@ bool flow_placement_cb_width_ask(const lxb_dom_element_t *el, CssPx *out, const 
     return true;
 }
 
+void flow_placement_cb_width_unasked(void *unused)
+{
+    (void)unused;
+    g_cb_width_asks--;
+}
+
 void flow_placement_cb_width_record(const lxb_dom_element_t *el, CssPx width, const lxb_dom_element_t *cb)
 {
     FpEntry *e;
@@ -412,8 +426,12 @@ void flow_placement_anon_append(const lxb_dom_element_t *el, BlockFlowAnonBox bo
     }
     if (e->anon_n == e->anon_cap) {
         size_t cap = e->anon_cap != 0 ? e->anon_cap * 2 : 4;
-        BlockFlowAnonBox *v = lexbor_realloc(e->anon, cap * sizeof *v);
+        LayoutJobCommit commit;
+        BlockFlowAnonBox *v;
 
+        layout_job_commit_begin(&commit, NULL, NULL);
+        v = lexbor_realloc(e->anon, cap * sizeof *v);
+        layout_job_commit_end(&commit);
         CHECK(v != NULL, "out of memory recording one container's anonymous block boxes");
         e->anon = v;
         e->anon_cap = cap;
@@ -550,8 +568,12 @@ void flow_placement_floats_append(const lxb_dom_element_t *root, lxb_dom_element
     DCHECK(!e->has_floats, "a float was appended to a context whose list was already closed");
     if (e->floats_n == e->floats_cap) {
         size_t cap = e->floats_cap != 0 ? e->floats_cap * 2 : 4;
-        lxb_dom_element_t **v = lexbor_realloc(e->floats, cap * sizeof *v);
+        LayoutJobCommit commit;
+        lxb_dom_element_t **v;
 
+        layout_job_commit_begin(&commit, NULL, NULL);
+        v = lexbor_realloc(e->floats, cap * sizeof *v);
+        layout_job_commit_end(&commit);
         CHECK(v != NULL, "out of memory recording one block formatting context's floats");
         e->floats = v;
         e->floats_cap = cap;

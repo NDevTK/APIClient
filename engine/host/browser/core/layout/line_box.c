@@ -1156,6 +1156,8 @@ static bool lb_available_width_ask(lxb_dom_element_t *style, LineBoxAvailableWid
    `text_run_measure_release`, because the collection must live as long as the `TextRunLine`s index it. */
 typedef struct {
     TextRunMeasure *m;
+    lxb_dom_element_t *style;
+    BlockFlowRun run;
     InlineRunWalk walk;
     bool in_text;
     TextRunText text;
@@ -1167,8 +1169,23 @@ static void lb_collect_begin(LbCollect *k, TextRunMeasure *m, lxb_dom_element_t 
        boundary they decide (core/layout/text_run.h). */
     text_run_measure_init(m);
     k->m = m;
+    k->style = style;
+    k->run = run;
     k->in_text = false;
     inline_run_walk_begin(&k->walk, style, run);
+}
+
+/* A collection abandoned inside a commit, back at its start. */
+static void lb_collect_restart(void *held)
+{
+    LbCollect *k = held;
+    lxb_dom_element_t *style = k->style;
+    BlockFlowRun run = k->run;
+
+    inline_run_walk_release(&k->walk);
+    text_run_measure_finish_begin(k->m);
+    text_run_measure_release(k->m);
+    lb_collect_begin(k, k->m, style, run);
 }
 
 static bool lb_collect_done(const LbCollect *k)
@@ -1185,27 +1202,41 @@ static size_t lb_collect_step(LbCollect *k)
     size_t before = m->count;
     lxb_dom_element_t *parent;
     lxb_dom_node_t *node = NULL;
+    LayoutJobCommit commit;
+    LbChildNext kind;
     BoxTreeChild c;
 
     DCHECK(!lb_collect_done(k), "an inline formatting context's collection was stepped after it ended");
     if (k->in_text) {
+        layout_job_commit_begin(&commit, lb_collect_restart, k);
         text_run_measure_text_step(m, &k->text);
         k->in_text = !text_run_measure_text_done(&k->text);
+        layout_job_commit_end(&commit);
         return m->count > before ? m->count - before : 1;
     }
     switch (inline_run_walk_next(&k->walk, &parent, &c)) {
     case INLINE_RUN_END:
         return 1;
-    case INLINE_RUN_CLOSE:
+    case INLINE_RUN_CLOSE: {
         /* The box's closing edge is on this run's last line. */
-        text_run_measure_add_box_edge(m, parent, used_inline_box_edge_px(parent, true));
+        CssPx edge = used_inline_box_edge_px(parent, true);
+
+        layout_job_commit_begin(&commit, lb_collect_restart, k);
+        text_run_measure_add_box_edge(m, parent, edge);
+        inline_run_walk_take(&k->walk, NULL);
+        layout_job_commit_end(&commit);
         return 1;
+    }
     case INLINE_RUN_CHILD:
         break;
     }
-    switch (lb_child(m, parent, c, &node)) {
+    kind = lb_child(m, parent, c, &node);
+    if (kind == LB_CHILD_NOT_YET) return 0;
+    /* Whatever `lb_child` adds is its last act, after its reads. */
+    layout_job_commit_begin(&commit, lb_collect_restart, k);
+    switch (kind) {
     case LB_CHILD_NOT_YET:
-        return 0;
+        break;
     case LB_CHILD_PLACED:
         inline_run_walk_take(&k->walk, NULL);
         break;
@@ -1228,6 +1259,7 @@ static size_t lb_collect_step(LbCollect *k)
         inline_run_walk_take(&k->walk, lxb_dom_interface_element(node));
         break;
     }
+    layout_job_commit_end(&commit);
     return m->count > before ? m->count - before : 1;
 }
 
@@ -1248,6 +1280,7 @@ static bool lb_fill_distribute_begin_ask(TextRunFill *d, const TextRunMeasure *m
                                          LineBoxAvailableWidth avail)
 {
     CssPx available = css_px(0.0);
+    LayoutJobCommit commit;
 
     /* §9.4.2: "The width of a line box is determined by a containing block and the presence of floats". This
        is the first line box's width with no float beside it, the establishing container's content box, which a
@@ -1260,7 +1293,9 @@ static bool lb_fill_distribute_begin_ask(TextRunFill *d, const TextRunMeasure *m
        one line box at every width, and for many containers (`<div><span></span></div>`) the layout that
        derivation runs is one `used_value.c` may crash for. The fill asserts the theorem. */
     if (text_run_measure_splits(m) && !lb_available_width_ask(style, avail, &available)) return false;
+    layout_job_commit_begin(&commit, NULL, NULL);
     text_run_fill_begin(d, m, available);
+    layout_job_commit_end(&commit);
     return true;
 }
 
@@ -1294,7 +1329,6 @@ typedef enum { LB_SPAN_NONE = 0, LB_SPAN_PART, LB_SPAN_DONE } LbSpanState;
 typedef struct LbFill {
     TextRunMeasure m;
     LbCollect      col;        /* live while `phase` is LB_FILL_COLLECT */
-    bool           stepping;   /* a collection step is on the C stack */
     TextRunFill    dist;       /* live while `phase` is LB_FILL_DISTRIBUTE */
     LbFillPhase    phase;
     lxb_dom_element_t *style;
@@ -1402,7 +1436,6 @@ static void lb_fill_init(LbFill *f, lxb_dom_element_t *style, BlockFlowRun run, 
     f->line_w = NULL;
     f->checks = checks;
     f->check = NULL;
-    f->stepping = false;
     lb_collect_begin(&f->col, &f->m, style, run);
     f->phase = LB_FILL_COLLECT;
 }
@@ -1436,6 +1469,28 @@ static void lb_fill_release(LbFill *f)
     }
 }
 
+/* A fill abandoned inside a commit, back at its collection's start. */
+static void lb_fill_restart(void *held)
+{
+    LbFill *f = held;
+    lxb_dom_element_t *style = f->style;
+    BlockFlowRun run = f->run;
+    LineBoxAvailableWidth avail = f->avail;
+    bool checks = f->checks;
+
+    lb_fill_release(f);
+    lb_fill_init(f, style, run, avail, checks);
+}
+
+/* One step's writes to fill `f`, after the step's last read (core/layout/layout_job.h's commit). */
+#define LB_FILL_COMMIT(f, ...) do {                           \
+    LayoutJobCommit commit_;                                  \
+                                                              \
+    layout_job_commit_begin(&commit_, lb_fill_restart, (f));  \
+    __VA_ARGS__;                                              \
+    layout_job_commit_end(&commit_);                          \
+} while (0)
+
 static CssPx lb_align_offset(lxb_dom_element_t *style, const TextRunMeasure *m, TextRunLine line,
                              size_t index, size_t n, const CssPx *band);
 
@@ -1445,8 +1500,10 @@ static CssPx lb_fill_align(LbFill *f, lxb_dom_element_t *style, size_t i)
 {
     DCHECK(i < f->n, "a line box's alignment was asked for a line the fill does not have");
     if (f->align == NULL) {
-        f->align = lexbor_malloc(f->n * sizeof *f->align);
-        f->aligned = lexbor_calloc(f->n, sizeof *f->aligned);
+        LB_FILL_COMMIT(f, {
+            f->align = lexbor_malloc(f->n * sizeof *f->align);
+            f->aligned = lexbor_calloc(f->n, sizeof *f->aligned);
+        });
         CHECK(f->align != NULL && f->aligned != NULL,
               "out of memory holding css-text-4 §7.1's line offsets for one inline formatting context");
     }
@@ -1530,7 +1587,7 @@ void line_box_record_release(LineBoxRecord *r)
    holds is a function of its key and of how far those walks went. */
 static bool lb_fill_complete(const LbFill *f)
 {
-    return f->phase == LB_FILL_LINES && !f->stepping && !f->walking && !f->closing && f->partial == NULL &&
+    return f->phase == LB_FILL_LINES && !f->walking && !f->closing && f->partial == NULL &&
            f->span != LB_SPAN_PART;
 }
 
@@ -1649,7 +1706,7 @@ static bool lb_fill_bands_ask(LbFill *f)
     for (i = 0; i < n; i++)
         if (first != NULL && block_flow_node_precedes(lxb_dom_interface_node(v[i]), first)) v[k++] = v[i];
     if (k == 0 && anchors == 0) {
-        free(v);
+        layout_job_scratch_free(v);
         f->bands_asked = true;
         return true;
     }
@@ -1657,14 +1714,14 @@ static bool lb_fill_bands_ask(LbFill *f)
         /* The walk of `style` records the top; a reader that reaches these line boxes first (a paint, a
            fragment's position) asks it, as a question of its own, and is asked again once it has run. */
         if (!block_flow_walk_ask(f->style)) {
-            free(v);
+            layout_job_scratch_free(v);
             return false;
         }
     }
     if (!flow_placement_run_top_peek(f->style, after, &top)) {
         DFAILF("%s: a float precedes or sits in this run of line boxes, and the walk recorded no top for the run's "
                "line boxes", box_subject(f->style, sbuf, sizeof sbuf));
-        free(v);
+        layout_job_scratch_free(v);
         f->bands_asked = true;
         return true;
     }
@@ -1688,22 +1745,24 @@ static bool lb_fill_bands_ask(LbFill *f)
                "holds no existing line box, or a box whose margin escapes to it has a `clear`. BUILD the float's "
                "placement deferred to where that edge resolves (CSS 2.2 §9.5.2's hypothetical position before "
                "the box's walk)", box_subject(f->style, sbuf, sizeof sbuf), box_subject(v[i], fbuf, sizeof fbuf));
-        free(v);
+        layout_job_scratch_free(v);
         f->bands_asked = true;
         return true;
     }
     if (f->bands_v == NULL) {
         f->bands_cap = k + anchors;
-        f->bands_v = lexbor_malloc(f->bands_cap * sizeof *f->bands_v);
-        f->waiting = lexbor_malloc((anchors + 1) * sizeof *f->waiting);
+        LB_FILL_COMMIT(f, {
+            f->bands_v = lexbor_malloc(f->bands_cap * sizeof *f->bands_v);
+            f->waiting = lexbor_malloc((anchors + 1) * sizeof *f->waiting);
+        });
         CHECK(f->bands_v != NULL && f->waiting != NULL, "out of memory holding the floats beside one run of line boxes");
     }
     for (i = 0; i < k; i++)
         if (!float_placement_ask(v[i], &f->bands_v[i])) {
-            free(v);
+            layout_job_scratch_free(v);
             return false;
         }
-    free(v);
+    layout_job_scratch_free(v);
     /* The content box's width the bands narrow, asked over §10.1's chain its percentage or `auto` reads, and
        the used lengths of the chain that places its left edge in the context root's frame. */
     if (!used_value_content_ask(f->style, false, &f->content_w) ||
@@ -1712,9 +1771,11 @@ static bool lb_fill_bands_ask(LbFill *f)
     f->bands_n = k;
     f->origin_top = top;
     f->origin_left = float_placement_content_left(f->style, block_flow_context_root(f->style));
-    f->line_left = lexbor_malloc((f->m.count + 1) * sizeof *f->line_left);
-    f->line_w = lexbor_malloc((f->m.count + 1) * sizeof *f->line_w);
-    f->partial = lexbor_malloc((f->m.count + 1) * sizeof *f->partial);
+    LB_FILL_COMMIT(f, {
+        f->line_left = lexbor_malloc((f->m.count + 1) * sizeof *f->line_left);
+        f->line_w = lexbor_malloc((f->m.count + 1) * sizeof *f->line_w);
+        f->partial = lexbor_malloc((f->m.count + 1) * sizeof *f->partial);
+    });
     CHECK(f->line_left != NULL && f->line_w != NULL && f->partial != NULL,
           "out of memory holding the line bands of one run of line boxes");
     f->bands = true;
@@ -1829,8 +1890,10 @@ static bool lb_fill_band_pull(LbFill *f)
             /* A line a forced break closed at its first piece is shifted once its content is known. */
             lb_fill_shift(f, f->extents, lines[f->extents].size);
             if (!lb_fill_floats_on_line(f, f->extents, lines[f->extents], lines[f->extents].to, true)) return false;
-            layout_job_line_metrics_charge(lb_line_walk_begin(&f->walk, f->style, lines[f->extents], &f->shifts));
-            f->walking = true;
+            LB_FILL_COMMIT(f, {
+                layout_job_line_metrics_charge(lb_line_walk_begin(&f->walk, f->style, lines[f->extents], &f->shifts));
+                f->walking = true;
+            });
             layout_job_line_items_charge(1);
         }
         while (!f->closing && !lb_line_walk_done(&f->walk)) {
@@ -1839,17 +1902,19 @@ static bool lb_fill_band_pull(LbFill *f)
             if (!lb_left() || !lb_line_walk_item_ask(&f->m, i)) return false;
             if (text_run_measure_item_is_atomic(&f->m, i) && !lb_atomic_ask(text_run_measure_item_style(&f->m, i)))
                 return false;
-            layout_job_line_metrics_charge(lb_line_walk_item(&f->walk, &f->m, &f->shifts));
+            LB_FILL_COMMIT(f, layout_job_line_metrics_charge(lb_line_walk_item(&f->walk, &f->m, &f->shifts)));
             layout_job_line_items_charge(1);
         }
         /* The line closes once: a placement below that rests comes back here, past the walk, with its extent
            taken. */
         if (!f->closing) {
-            lb_line_walk_end(&f->walk, &f->m, &f->shifts, v);
-            v->top = f->top;
-            if (v->exists) f->top = css_px_add(f->top, css_px_add(v->e.above, v->e.below));
-            f->walking = false;
-            f->closing = true;
+            LB_FILL_COMMIT(f, {
+                lb_line_walk_end(&f->walk, &f->m, &f->shifts, v);
+                v->top = f->top;
+                if (v->exists) f->top = css_px_add(f->top, css_px_add(v->e.above, v->e.below));
+                f->walking = false;
+                f->closing = true;
+            });
         }
         /* The floats that waited for this line start at the next one's top, in the order the run holds them. */
         while (f->waiting_n > 0) {
@@ -1894,17 +1959,12 @@ static bool lb_fill_band_pull(LbFill *f)
    line boxes are filled from. False ("not yet") as `lb_fill_lines_pull`. */
 static bool lb_fill_measure_pull(LbFill *f)
 {
-    DCHECK(!f->stepping,
-           "an inline formatting context's fill was asked from inside its own collection, so its line boxes are "
-           "an operand of themselves");
     if (f->phase == LB_FILL_COLLECT) {
         while (!lb_collect_done(&f->col)) {
             size_t n;
 
             if (!lb_left()) return false;
-            f->stepping = true;
             n = lb_collect_step(&f->col);
-            f->stepping = false;
             if (n == 0) {
                 DCHECK(!lb_left() || layout_job_deferred(),
                        "an atomic inline's operands answered \"not yet\" with the drive's allowance unspent and no "
@@ -1913,13 +1973,15 @@ static bool lb_fill_measure_pull(LbFill *f)
             }
             layout_job_line_items_charge(n);
         }
-        lb_collect_end(&f->col, f->style, f->run);
-        f->phase = LB_FILL_WALK;
+        LB_FILL_COMMIT(f, {
+            lb_collect_end(&f->col, f->style, f->run);
+            f->phase = LB_FILL_WALK;
+        });
     }
     if (f->phase == LB_FILL_WALK) {
         while (!text_run_measure_finish_done(&f->m)) {
             if (!lb_left()) return false;
-            text_run_measure_finish_step(&f->m);
+            LB_FILL_COMMIT(f, text_run_measure_finish_step(&f->m));
             layout_job_line_items_charge(1);
         }
     }
@@ -1945,10 +2007,13 @@ static bool lb_fill_lines_pull(LbFill *f)
             if (f->bands && !lb_fill_band_pull(f)) return false;
             if (text_run_fill_done(&f->dist)) break;
             if (!lb_left()) return false;
-            text_run_fill_step(&f->dist, &f->m);
+            LB_FILL_COMMIT(f, text_run_fill_step(&f->dist, &f->m));
             layout_job_line_items_charge(1);
         }
-        f->n = text_run_fill_end(&f->dist, &f->m, &f->lines);
+        LB_FILL_COMMIT(f, {
+            f->n = text_run_fill_end(&f->dist, &f->m, &f->lines);
+            f->phase = APICLIENT_DEV && f->checks ? LB_FILL_CHECK : LB_FILL_LINES;
+        });
         if (f->bands) {
             DCHECK(f->extents == f->n, "a banded fill closed with a line box whose extent was not taken");
             f->facts = f->partial;
@@ -1965,14 +2030,15 @@ static bool lb_fill_lines_pull(LbFill *f)
 #endif
         }
         DCHECK(f->n == 0 || f->lines != NULL, "CSS 2.2 §9.4.2's fill reported line boxes and handed back none");
-        f->phase = APICLIENT_DEV && f->checks ? LB_FILL_CHECK : LB_FILL_LINES;
     }
 #if APICLIENT_DEV
     if (f->phase == LB_FILL_CHECK) {
+        LayoutJobCommit commit;
         LayoutJobDrive d;
         bool done;
 
         DCHECK(f->check == NULL, "a fill reached its second derivation holding one");
+        layout_job_commit_begin(&commit, lb_fill_restart, f);
         f->check = lexbor_malloc(sizeof *f->check);
         CHECK(f->check != NULL, "out of memory re-deriving one inline formatting context's line boxes");
         lb_fill_init(f->check, f->style, f->run, f->avail, false);
@@ -1984,6 +2050,7 @@ static bool lb_fill_lines_pull(LbFill *f)
                       "the same job, had answered; a rest here is one a release build does not take");
         lb_fill_compare_lines(f, f->check);
         f->phase = LB_FILL_LINES;
+        layout_job_commit_end(&commit);
     }
 #endif
     return true;
@@ -1998,7 +2065,7 @@ static bool lb_fill_extents_pull(LbFill *f)
     DCHECK(f->phase == LB_FILL_LINES, "CSS 2.2 §10.8's line box extents were taken before the fill's lines");
     if (f->facts == NULL && f->n != 0) {
         if (f->partial == NULL) {
-            f->partial = lexbor_malloc(f->n * sizeof *f->partial);
+            LB_FILL_COMMIT(f, f->partial = lexbor_malloc(f->n * sizeof *f->partial));
             CHECK(f->partial != NULL,
                   "out of memory holding CSS 2.2 §10.8's line box extents for one inline formatting context");
         }
@@ -2007,30 +2074,36 @@ static bool lb_fill_extents_pull(LbFill *f)
 
             if (!f->walking) {
                 if (!lb_left()) return false;
-                layout_job_line_metrics_charge(lb_line_walk_begin(&f->walk, f->style, f->lines[f->extents],
-                                                                 &f->shifts));
-                f->walking = true;
+                LB_FILL_COMMIT(f, {
+                    layout_job_line_metrics_charge(lb_line_walk_begin(&f->walk, f->style, f->lines[f->extents],
+                                                                     &f->shifts));
+                    f->walking = true;
+                });
                 layout_job_line_items_charge(1);
             }
             while (!lb_line_walk_done(&f->walk)) {
                 if (!lb_left() || !lb_line_walk_item_ask(&f->m, f->walk.i)) return false;
-                layout_job_line_metrics_charge(lb_line_walk_item(&f->walk, &f->m, &f->shifts));
+                LB_FILL_COMMIT(f, layout_job_line_metrics_charge(lb_line_walk_item(&f->walk, &f->m, &f->shifts)));
                 layout_job_line_items_charge(1);
             }
-            lb_line_walk_end(&f->walk, &f->m, &f->shifts, v);
-            v->top = f->top;
-            if (v->exists) f->top = css_px_add(f->top, css_px_add(v->e.above, v->e.below));
-            f->walking = false;
-            f->extents++;
+            LB_FILL_COMMIT(f, {
+                lb_line_walk_end(&f->walk, &f->m, &f->shifts, v);
+                v->top = f->top;
+                if (v->exists) f->top = css_px_add(f->top, css_px_add(v->e.above, v->e.below));
+                f->walking = false;
+                f->extents++;
+            });
         }
         f->facts = f->partial;
         f->partial = NULL;
     }
 #if APICLIENT_DEV
     if (f->check != NULL) {
+        LayoutJobCommit commit;
         LayoutJobDrive d;
         bool done;
 
+        layout_job_commit_begin(&commit, lb_fill_restart, f);
         layout_job_drive_begin(&d);
         APICLIENT_UNPRICED_BLOCK { done = lb_fill_extents_pull(f->check); }
         layout_job_drive_end(&d);
@@ -2040,6 +2113,7 @@ static bool lb_fill_extents_pull(LbFill *f)
         lb_fill_release(f->check);
         free(f->check);
         f->check = NULL;
+        layout_job_commit_end(&commit);
     }
 #endif
     return true;
@@ -2081,11 +2155,15 @@ static LbFill *lb_fill_rederive(LbEntry *e, lxb_dom_element_t *style, BlockFlowR
 {
     size_t atomics = e->paid_atomics;
     bool extents = e->paid_extents, span = e->paid_span;
-    LbFill *f = lexbor_malloc(sizeof *f);
+    LayoutJobCommit commit;
     LayoutJobDrive d;
+    LbFill *f;
 
+    layout_job_commit_begin(&commit, NULL, NULL);
+    f = lexbor_malloc(sizeof *f);
     CHECK(f != NULL, "out of memory re-deriving one inline formatting context's line boxes");
     lb_fill_init(f, style, run, avail, true);
+    layout_job_commit_end(&commit);
     e->fill = f;
     thread_work_residency_begin();
     layout_job_drive_begin(&d);
@@ -2106,6 +2184,7 @@ static LbFill *lb_fill_of(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAva
 {
     LineBoxRecord *r = layout_job_line_boxes();
     double px = avail.stated ? avail.px.px : 0.0;
+    LayoutJobCommit commit;
     LbFill *f;
     size_t i;
 
@@ -2128,12 +2207,11 @@ static LbFill *lb_fill_of(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAva
         r->deferred++;
         return NULL;
     }
+    layout_job_commit_begin(&commit, NULL, NULL);
     f = lexbor_malloc(sizeof *f);
     CHECK(f != NULL, "out of memory holding one inline formatting context's line boxes");
     lb_fill_init(f, style, run, avail, true);
-    /* Recorded before its collection is taken, so a later ask continues it; an atomic inline's own line boxes
-       recorded inside a step grow the table under it, and the fill asking for itself is `lb_fill_lines_pull`'s
-       assert. */
+    /* Recorded before its collection is taken, so a later ask continues it. */
     if (r->used * 2 >= r->cap) lb_record_grow(r);
     i = lb_key_probe(r->tab, r->cap, style, run, avail.stated, px);
     DCHECK(r->tab[i].style == NULL, "a line box record found its own key empty and then occupied in one ask");
@@ -2145,6 +2223,7 @@ static LbFill *lb_fill_of(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAva
     r->tab[i].fill = f;
     r->used++;
     r->built++;
+    layout_job_commit_end(&commit);
     return f;
 }
 
@@ -2697,7 +2776,6 @@ bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvai
 
 size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, LineBoxGlyph **out)
 {
-    LayoutJobDrive d;
     LbFill *f;
     const LbLineFacts *facts;
     LineBoxGlyph *v = NULL;
@@ -2717,10 +2795,7 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvaila
        `line_box_inline_fragments`' two: this entry is handed the establishing container itself, so
        css-writing-modes-4 §7.3 "Orthogonal Flows" has no second element to compare here. */
     lb_require_horizontal_tb(style);
-    /* A paint answers synchronously, so this entry is a drive over its ask, which finds both answers held when
-       the paint asked them first (core/paint/box_paint.c's box_paint_ready). */
-    layout_job_drive_begin(&d);
-    while (!line_box_glyphs_ask(style, run, avail)) (void)block_flow_drive_deferred(&d);
+    LAYOUT_READ(line_box_glyphs_ask(style, run, avail));
     f = lb_layout(style, run, avail);
     facts = lb_fill_facts(f, style);
     for (i = 0; i < f->n; i++) {
@@ -2778,7 +2853,6 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvaila
         }
         text_run_visual_line_release(&vis);
     }
-    layout_job_drive_end(&d);
     *out = v;
     return ng;
 }
@@ -3003,7 +3077,7 @@ static bool lb_anon_run(lxb_dom_element_t *container, lxb_dom_node_t *child, LbC
        box(es)") and an unbroken child for exactly one. The array is sized at `n`, the container's box count,
        rather than by a second pass over block_flow.h's enumeration. */
     if (n > 0) {
-        ctx->box = lexbor_malloc(n * sizeof *ctx->box);
+        ctx->box = layout_job_scratch_alloc(n * sizeof *ctx->box);
         CHECK(ctx->box != NULL,
               "out of memory naming CSS 2.2 §9.2.1.1's anonymous block boxes an inline box has a fragment on. "
               "There is at most one entry per box of one block container, so a failure here is the physical "
@@ -3017,7 +3091,7 @@ static bool lb_anon_run(lxb_dom_element_t *container, lxb_dom_node_t *child, LbC
             found++;
         }
     }
-    free(v);
+    layout_job_scratch_free(v);
     ctx->n = found;
     DCHECKF(found != 0,
            "<%s> (display `%s`), child <%s>: "
@@ -3099,7 +3173,7 @@ static bool lb_anonymous_cell_context(lxb_dom_element_t *part, lxb_dom_node_t *c
     }
     table_widths(table, &grid, &widths);
     ctx->style = part;
-    ctx->box = lexbor_malloc(sizeof *ctx->box);
+    ctx->box = layout_job_scratch_alloc(sizeof *ctx->box);
     CHECK(ctx->box != NULL, "out of memory naming the one inline formatting context of an anonymous cell");
     ctx->box[0].run = block_flow_anonymous_cell_run(&cell->box);
     ctx->box[0].origin_x = css_px_sub(at.x, content.x);
@@ -3175,7 +3249,7 @@ static bool lb_establishing_context(lxb_dom_node_t *subject, LbContext *out)
                collection so the fill below has one loop over both shapes. */
             if (!block_flow_establishes_inline_context_ask(anc, &ifc)) return false;
             if (ifc) {
-                ctx.box = lexbor_malloc(sizeof *ctx.box);
+                ctx.box = layout_job_scratch_alloc(sizeof *ctx.box);
                 CHECK(ctx.box != NULL,
                       "out of memory naming CSS 2.2 §9.4.2's inline formatting context. It is ONE entry for a "
                       "container that establishes the context itself, so a failure here is the physical floor");
@@ -3416,7 +3490,10 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
            "Inline replaced elements, block-level replaced elements in normal flow, 'inline-block' replaced
            elements in normal flow and floating replaced elements" for a replaced box, §10.6.6 "Complicated
            cases"' redirection to §10.6.7 for a non-replaced `inline-block`, through core/layout/used_value.h). */
-        if (!lb_atomic_ask(el)) return false;
+        if (!lb_atomic_ask(el)) {
+            layout_job_scratch_free(ctx.box);
+            return false;
+        }
         below = lb_atomic_aligned_extent(el).below;
         drop = used_value_px(el, "margin-bottom");
         extent = used_value_border_edge_px(el, true);
@@ -3442,7 +3519,7 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
         if (!line_box_atomics_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
             !line_box_extents_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
             !lb_aligns_ask(style, ctx.box[b].run, ctx.box[b].avail)) {
-            free(ctx.box);
+            layout_job_scratch_free(ctx.box);
             return false;
         }
     }
@@ -3478,7 +3555,7 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
         if (!present) continue;
         /* One entry per line of this box, appended to the earlier boxes' fragments; `nf + n` is an upper
            bound, so the array is grown to it rather than counted twice. */
-        frags = lexbor_realloc(frags, (nf + n) * sizeof *frags);
+        frags = layout_job_scratch_realloc(frags, (nf + n) * sizeof *frags);
         CHECK(frags != NULL, "out of memory reporting CSSOM VIEW §6's box fragments. There is one entry per line "
                              "box of one formatting context and the fragments are a subset of them, so a failure "
                              "here is the physical floor");
@@ -3561,7 +3638,7 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
             }
         }
     }
-    free(ctx.box);
+    layout_job_scratch_free(ctx.box);
     DCHECK(nf >= 1,
            "an inline-level box landed on NO line box of ANY of the boxes its formatting context was collected "
            "into. Its items are inside `[0, count)` of one of those fills and CSS 2.2 §9.4.2's fill PARTITIONS "
@@ -3647,7 +3724,7 @@ bool line_box_static_position_ask(lxb_dom_element_t *el, lxb_dom_element_t **est
         if (!line_box_atomics_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
             !line_box_extents_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
             !lb_aligns_ask(style, ctx.box[b].run, ctx.box[b].avail)) {
-            free(ctx.box);
+            layout_job_scratch_free(ctx.box);
             return false;
         }
     }
@@ -3674,7 +3751,7 @@ bool line_box_static_position_ask(lxb_dom_element_t *el, lxb_dom_element_t **est
         }
         found++;
     }
-    free(ctx.box);
+    layout_job_scratch_free(ctx.box);
     DCHECKF(found == 1,
             "<%s> (display `%s`): an absolutely positioned box with an inline-level hypothetical box left %zu "
             "placeholders in the runs of its formatting context; `lb_child` collects exactly one where its "
@@ -3705,7 +3782,7 @@ bool line_box_text_fragments_ask(const lxb_dom_node_t *text, uint32_t start, uin
         if (!line_box_atomics_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
             !line_box_extents_ask(style, ctx.box[b].run, ctx.box[b].avail) ||
             !lb_aligns_ask(style, ctx.box[b].run, ctx.box[b].avail)) {
-            free(ctx.box);
+            layout_job_scratch_free(ctx.box);
             return false;
         }
     }
@@ -3736,7 +3813,7 @@ bool line_box_text_fragments_ask(const lxb_dom_node_t *text, uint32_t start, uin
                 hi = j + 1;
             }
             if (lo == SIZE_MAX) continue;
-            frags = lexbor_realloc(frags, (nf + 1) * sizeof *frags);
+            frags = layout_job_scratch_realloc(frags, (nf + 1) * sizeof *frags);
             CHECK(frags != NULL, "out of memory reporting CSSOM View §9's text rectangles");
             frags[nf++] = lb_text_fragment(f, style, &ctx, b, facts, i, lo, hi,
                                            text_run_measure_item_style(&f->m, lo));
@@ -3747,12 +3824,12 @@ bool line_box_text_fragments_ask(const lxb_dom_node_t *text, uint32_t start, uin
         const LbLineFacts *facts = lb_fill_facts(f, style);
 
         DCHECK(nf == 0, "a collapsed range's caret was placed beside a selection's rectangles");
-        frags = lexbor_malloc(sizeof *frags);
+        frags = layout_job_scratch_alloc(sizeof *frags);
         CHECK(frags != NULL, "out of memory reporting CSSOM View §9's caret rectangle");
         frags[nf++] = lb_text_fragment(f, style, &ctx, cb, facts, cl, ci, ci,
                                        lxb_dom_interface_element(text->parent));
     }
-    free(ctx.box);
+    layout_job_scratch_free(ctx.box);
     *establishing = style;
     *out = frags;
     *count = nf;
@@ -3762,12 +3839,9 @@ bool line_box_text_fragments_ask(const lxb_dom_node_t *text, uint32_t start, uin
 size_t line_box_inline_fragments(lxb_dom_element_t *el, lxb_dom_element_t **establishing,
                                  LineBoxFragment **out)
 {
-    LayoutJobDrive d;
     size_t n = 0;
 
-    layout_job_drive_begin(&d);
-    while (!line_box_inline_fragments_ask(el, establishing, out, &n)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(line_box_inline_fragments_ask(el, establishing, out, &n));
     return n;
 }
 
@@ -3839,7 +3913,7 @@ bool line_box_inline_margin_span_ask(lxb_dom_element_t *el, lxb_dom_element_t **
         for (i = 1; i < n; i++) *lo = css_px_min(*lo, frags[i].inline_start);
         for (i = 0; i + 1 < n; i++) *hi = css_px_max(*hi, frags[i].inline_end);
     }
-    free(frags);
+    layout_job_scratch_free(frags);
     DCHECK(css_px_sub(*hi, *lo).px >= 0.0,
            "an inline box's margin span reported an ENDING edge before its BEGINNING edge. Both are extremes "
            "over the SAME fragment array, each of whose rectangles `line_box_inline_fragments` asserts is "

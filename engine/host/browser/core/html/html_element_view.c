@@ -330,7 +330,7 @@ static JSValue hev_offset_extent(JSContext *ctx, const HevTarget *t, bool vertic
             r[i][2] = frags[i].width;
             r[i][3] = frags[i].height;
         }
-        free(frags);
+        layout_job_scratch_free(frags);
         element_view_enclosing_box_px((const CssPx (*)[4])r, n, box);
         free(r);
         return element_view_length_long(ctx, vertical ? box[3] : box[2]);
@@ -378,7 +378,7 @@ static bool hev_member_ask(const HevTarget *t, HtmlElementViewMember member)
         switch (element_view_fragment_kind(el)) {
         case ELEMENT_VIEW_FRAGMENTS_LINE_BOXES:
             ok = flow_inline_fragment_rects_ask(el, &frags, &n);
-            free(frags);
+            layout_job_scratch_free(frags);
             return ok;
         case ELEMENT_VIEW_FRAGMENTS_TABLE:
             return vertical ? block_flow_table_wrapper_height_ask(el, &px)

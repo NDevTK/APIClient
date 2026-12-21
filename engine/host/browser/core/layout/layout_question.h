@@ -78,6 +78,9 @@ static inline LayoutQuestion layout_question(LayoutQuestionKind kind, lxb_dom_el
 
 bool layout_question_same(LayoutQuestion a, LayoutQuestion b);
 
+/* What a stacked question answers, one member per kind (core/layout/layout_job.h). */
+typedef union LayoutAnswer LayoutAnswer;
+
 /* Buffer sizes for one rendered question and for a rendered chain. A chain that does not fit says so; this
    is a buffer on the aborting frame and not a limit on the chain. */
 enum { LAYOUT_QUESTION_CHAIN_CAP = 512, LAYOUT_QUESTION_ASK_CAP = 224 };

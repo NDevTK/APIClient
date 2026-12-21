@@ -11,6 +11,7 @@
 #include "solver/env_record.h"
 #include "solver/flow.h"       /* flow_running: whose path a read is */
 #include "solver/reclaim.h"
+#include "core/layout/layout_job.h"   /* a layout read may grow the table here */
 
 typedef struct {
     EnvApi api;
@@ -118,6 +119,7 @@ static EnvEntry *env_insert(EnvApi api, uint32_t call, char *value) {
 }
 
 const char *env_record_answer(EnvApi api, uint32_t call) {
+    LayoutJobCommit commit;
     EnvEntry *e;
 
     DCHECK((unsigned)api < ENV_API_N, "an environment draw of an API the record does not enumerate");
@@ -131,11 +133,14 @@ const char *env_record_answer(EnvApi api, uint32_t call) {
                 "this instance runs under the environment the zone stated and drew `%s` itself, so the person's "
                 "instance and the solving one re-executing it read two values where one was stated",
                 ENV_APIS[api].name);
+        /* The record outlives a layout job whose read draws. */
+        layout_job_commit_begin(&commit, NULL, NULL);
         g_drawing = api;
         v = ENV_APIS[api].draw();
         g_drawing = ENV_API_N;
         DCHECK(ENV_APIS[api].form(v) == NULL, "an environment API's host draw answered outside its own form");
         e = env_insert(api, call, v);
+        layout_job_commit_end(&commit);
     }
     return e->value;
 }

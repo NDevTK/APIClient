@@ -49,12 +49,10 @@
    with `*out` written when the memo holds it, else false ("not yet") with the question suspended for the
    caller's drive. */
 bool flex_cross_size_content_based_ask(lxb_dom_element_t *container, CssPx *out);
-/* The body of LAYOUT_Q_FLEX_CROSS question `q` at entry `at` of the current job, run by a drive
-   (core/layout/block_flow.h's `block_flow_drive_deferred`): each in-flow child's intrinsic inline sizes (its
-   flex base size), each element item's content-based height, the baselines of the items step 8.1 collects
-   and each anonymous item's line boxes are asked first, and the sum is then computed over the answered memo
-   and memoized; at the first "not yet" the entry suspends and re-runs from its start. */
-void flex_cross_size_question_run(LayoutQuestion q, size_t at);
+/* The body of LAYOUT_Q_FLEX_CROSS (core/layout/layout_job.h's LayoutBody): each in-flow child's intrinsic inline sizes
+   (its flex base size), each element item's content-based height, the baselines of the items step 8.1 collects and
+   each anonymous item's line boxes asked, then the sum. */
+bool flex_cross_size_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 /* css-flexbox-1 §9.4 "Cross Size Determination"' step 11: one flex item's used cross size, as a content-box
    extent in CSS pixels on `container`'s cross axis, for an item whose cross size property computes to `auto` or
@@ -71,7 +69,7 @@ void flex_cross_size_question_run(LayoutQuestion q, size_t at);
    `vertical` bit naming both the physical edge pair (css-writing-modes-4 §7.2 "Dimensional Mapping") and the
    sizing dimension (CSS 2.1 §10.6 versus css-sizing-3 §5.1 "Intrinsic Sizes"). */
 /* §9.4's steps 8 and 9 for every line of a multi-line `container`, on its cross axis: one cross size per line,
-   in order, to a calloc'd `*sizes` the caller frees; returns the line count. */
+   in order, to an allocated `*sizes` the caller frees (layout_job_scratch_free); returns the line count. */
 size_t flex_cross_size_lines(lxb_dom_element_t *container, CssPx **sizes);
 /* What step 8 measures every line over, the LAYOUT_Q_FLEX_CROSS body's operands, asked so a caller under a
    resting drive can then read `flex_cross_size_lines` or step 11's stretched arm of a multi-line container:

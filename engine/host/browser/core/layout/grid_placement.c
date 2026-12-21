@@ -8,6 +8,7 @@
 #include "core/layout/flex_item.h"
 #include "core/layout/grid_explicit_tracks.h"
 #include "core/layout/grid_placement.h"
+#include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 lxb_dom_element_t *grid_item_of(lxb_dom_element_t *container, BoxTreeChild c)
@@ -74,7 +75,7 @@ static int gp_long_cmp(const void *a, const void *b)
 static size_t gp_named_lines(const GpAxis *ax, const char *name, long **out)
 {
     size_t i, n = strlen(name), have = 0, cap = (ax->lines ? ax->lines->nnames : 0) + ax->areas->n, w;
-    long *at = lexbor_malloc((cap ? cap : 1) * sizeof *at);
+    long *at = layout_job_scratch_alloc((cap ? cap : 1) * sizeof *at);
 
     CHECK(at != NULL, "css-grid-1 §8.3: out of memory collecting a grid line's name");
     for (i = 0; ax->lines != NULL && i < ax->lines->nnames; i++)
@@ -108,21 +109,21 @@ static long gp_line_at(const GpAxis *ax, const CssGridLine *l, bool end_side)
     if (l->name == NULL) return n > 0 ? n - 1 : (long)ax->explicit_tracks + 1 + n;
     if (css_grid_line_is_custom_ident(l)) {
         size_t k = strlen(l->name);
-        char *edge = lexbor_malloc(k + 7);
+        char *edge = layout_job_scratch_alloc(k + 7);
 
         CHECK(edge != NULL, "css-grid-1 §8.3: out of memory naming a grid area's edge");
         memcpy(edge, l->name, k);
         strcpy(edge + k, end_side ? "-end" : "-start");
         have = (long)gp_named_lines(ax, edge, &lines);
-        free(edge);
+        layout_job_scratch_free(edge);
         at = have > 0 ? lines[0] : 0;
-        free(lines);
+        layout_job_scratch_free(lines);
         if (have > 0) return at;
     }
     have = (long)gp_named_lines(ax, l->name, &lines);
     if (n > 0) at = have >= n ? lines[n - 1] : (long)ax->explicit_tracks + (n - have);
     else at = have >= -n ? lines[have + n] : -((-n) - have);
-    free(lines);
+    layout_job_scratch_free(lines);
     return at;
 }
 
@@ -142,7 +143,7 @@ static long gp_span_from(const GpAxis *ax, const CssGridLine *l, long from, bool
 
         if (endward ? x > from : x < from) { at = x; have++; }
     }
-    free(lines);
+    layout_job_scratch_free(lines);
     if (have >= want) return at;
     if (endward) return (from > (long)ax->explicit_tracks ? from : (long)ax->explicit_tracks) + (want - have);
     return (from < 0 ? from : 0) - (want - have);
@@ -224,17 +225,17 @@ static void gp_occupy(GpOccupancy *o, size_t major, size_t minor, size_t ms, siz
 
     if (minor + ns > o->minors) {
         size_t minors = minor + ns > 2 * o->minors ? minor + ns : 2 * o->minors;
-        unsigned char *grown = lexbor_calloc(o->majors ? o->majors * minors : 1, 1);
+        unsigned char *grown = layout_job_scratch_calloc(o->majors ? o->majors * minors : 1, 1);
 
         CHECK(grown != NULL, "css-grid-1 §8.5: out of memory marking occupied grid cells");
         for (r = 0; r < o->majors; r++) memcpy(grown + r * minors, o->bits + r * o->minors, o->minors);
-        free(o->bits);
+        layout_job_scratch_free(o->bits);
         o->bits = grown;
         o->minors = minors;
     }
     if (major + ms > o->majors) {
         size_t majors = major + ms > 2 * o->majors ? major + ms : 2 * o->majors;
-        unsigned char *grown = lexbor_realloc(o->bits, majors * o->minors);
+        unsigned char *grown = layout_job_scratch_realloc(o->bits, majors * o->minors);
 
         CHECK(grown != NULL, "css-grid-1 §8.5: out of memory marking occupied grid cells");
         memset(grown + o->majors * o->minors, 0, (majors - o->majors) * o->minors);
@@ -259,7 +260,7 @@ static size_t gp_first_free_minor(const GpOccupancy *o, const GpItem *it, size_t
 void grid_placement_free(GridPlacement *p)
 {
     DCHECK(p != NULL, "a grid placement was released with no placement");
-    free(p->cells);
+    layout_job_scratch_free(p->cells);
     p->cells = NULL;
     p->n = 0;
 }
@@ -275,6 +276,16 @@ static size_t gp_explicit_tracks(lxb_dom_element_t *container, const CssGridTemp
     return n > from_areas ? n : from_areas;
 }
 
+static void gp_areas_release(void *areas)
+{
+    css_grid_template_areas_free(areas);
+}
+
+static void gp_tracks_release(void *tracks)
+{
+    grid_explicit_tracks_free(tracks);
+}
+
 void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if_empty, GridPlacement *out)
 {
     BoxTreeChild c;
@@ -282,6 +293,7 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     CssGridAutoFlow flow;
     GpAxis row_axis, col_axis;
     GridExplicitTracks row_tracks, col_tracks;
+    LayoutJobHold held_areas, held_tracks;
     size_t n = 0, cap = 0, i, explicit_columns, explicit_rows, minors, majors;
     size_t cursor_major = 0, cursor_minor = 0, *lock_cursor = NULL, lock_cursors = 0;
     lxb_dom_element_t **items = NULL;
@@ -291,8 +303,12 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     DCHECK(out != NULL, "a grid was placed with nowhere to put it");
     flow = css_computed_grid_auto_flow(container);
     (void)css_computed_grid_template_areas(container, &areas);
+    layout_job_hold_begin(&held_areas, gp_areas_release, &areas);
     explicit_columns = gp_explicit_tracks(container, &areas, false, intrinsic, &col_tracks);
+    layout_job_hold_begin(&held_tracks, gp_tracks_release, &col_tracks);
     explicit_rows = gp_explicit_tracks(container, &areas, true, intrinsic, &row_tracks);
+    layout_job_hold_end(&held_tracks);
+    layout_job_hold_end(&held_areas);
     row_axis.areas = col_axis.areas = &areas;
     row_axis.lines = &row_tracks.list;
     col_axis.lines = &col_tracks.list;
@@ -307,15 +323,15 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
 
         if (e == NULL) continue;
         if (n == cap) {
-            lxb_dom_element_t **grown = lexbor_realloc(items, (cap = cap ? 2 * cap : 8) * sizeof *grown);
+            lxb_dom_element_t **grown = layout_job_scratch_realloc(items, (cap = cap ? 2 * cap : 8) * sizeof *grown);
 
             CHECK(grown != NULL, "css-grid-1 §8.5: out of memory listing grid items");
             items = grown;
         }
         items[n++] = e;
     }
-    out->cells = lexbor_calloc(n ? n : 1, sizeof *out->cells);
-    it = lexbor_calloc(n ? n : 1, sizeof *it);
+    out->cells = layout_job_scratch_calloc(n ? n : 1, sizeof *out->cells);
+    it = layout_job_scratch_calloc(n ? n : 1, sizeof *it);
     CHECK(out->cells && it, "css-grid-1 §8.5: out of memory placing grid items");
     for (i = 0; i < n; i++) {
         bool row_def, col_def;
@@ -344,7 +360,7 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
         if (!flow.dense) {
             if (it[i].major >= lock_cursors) {
                 size_t want = it[i].major + 1;
-                size_t *grown = lexbor_realloc(lock_cursor, want * sizeof *grown);
+                size_t *grown = layout_job_scratch_realloc(lock_cursor, want * sizeof *grown);
 
                 CHECK(grown != NULL, "css-grid-1 §8.5: out of memory holding per-row cursors");
                 memset(grown + lock_cursors, 0, (want - lock_cursors) * sizeof *grown);
@@ -412,10 +428,10 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     out->n = n;
     out->columns = flow.column ? majors : minors;
     out->rows = flow.column ? minors : majors;
-    free(items);
-    free(it);
-    free(lock_cursor);
-    free(o.bits);
+    layout_job_scratch_free(items);
+    layout_job_scratch_free(it);
+    layout_job_scratch_free(lock_cursor);
+    layout_job_scratch_free(o.bits);
     grid_explicit_tracks_free(&row_tracks);
     grid_explicit_tracks_free(&col_tracks);
     css_grid_template_areas_free(&areas);

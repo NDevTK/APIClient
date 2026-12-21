@@ -20,6 +20,7 @@
 #include "core/layout/table_column_width.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/used_value.h"
+#include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* The coherence floor: a maximum below a minimum is not a width the column can take (see the header for the
@@ -365,7 +366,7 @@ size_t table_column_widths(TableRef table, const TableGrid *grid, TableColumnWid
         table_column_boxes_release(&boxes);
         return 0;
     }
-    cols = (TableColumnWidth *) lexbor_calloc(grid->ncols, sizeof *cols);
+    cols = (TableColumnWidth *) layout_job_scratch_calloc(grid->ncols, sizeof *cols);
     CHECK(cols != NULL,
           "CSS 2.1 §17.5.2.2's column widths could not allocate one pair per grid column of the table being "
           "laid out");

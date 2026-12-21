@@ -128,10 +128,8 @@ IntrinsicInlineSizes intrinsic_inline_run_sizes(lxb_dom_element_t *el, BlockFlow
 bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el);
 bool intrinsic_inline_run_sizes_ask(lxb_dom_element_t *el, BlockFlowRun run);
 
-/* The body of a LAYOUT_Q_INTRINSIC_INLINE question at stack entry `at`, which only core/layout/block_flow.c's
-   drive loop runs: it answers once every operand `intrinsic_inline_sizes` reads is answered, and suspends on a
-   deferred operand or a spent allowance. */
-void intrinsic_size_question_run(LayoutQuestion q, size_t at);
+/* The body of LAYOUT_Q_INTRINSIC_INLINE (core/layout/layout_job.h's LayoutBody). */
+bool intrinsic_size_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 /* The pair for table box `table`, an element's (intrinsic_inline_sizes of the element) or CSS 2.1 §17.2.1's
    anonymous one, whose initial properties leave table_width.h's pair as it is; and its ask. */
@@ -149,7 +147,7 @@ CssPx intrinsic_label_width(lxb_dom_element_t *el, const lxb_char_t *text, size_
    layout_theme_select_uses_menu_list answers), unrounded: each option's label and, for a multiple-selection box,
    its "N selected" text, measured on one line in the select's style. Held in the job's record keyed by the
    select. `ask` answers false when a resting drive's line items are spent; the plain form is the read. */
-bool intrinsic_menu_list_label_width_ask(lxb_dom_element_t *select);
+bool intrinsic_menu_list_label_width_ask(lxb_dom_element_t *select, CssPx *out);
 CssPx intrinsic_menu_list_label_width(lxb_dom_element_t *select);
 
 /* The place of a flex container's walk over its items (core/layout/flex_intrinsic_size.h's ask), held by the

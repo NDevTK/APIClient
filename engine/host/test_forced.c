@@ -17450,7 +17450,7 @@ static void tf_bb_arm(TfBbShape s)
     free(block);
     free(container);
     n = block_flow_anonymous_boxes(s.container, &v);
-    free(v);
+    layout_job_scratch_free(v);
     CHECKF(n == 2u,
            "CSS 2.2 §9.2.1.1 \"Anonymous block boxes\" generated %zu anonymous block box(es) for this "
            "container where the section derives TWO. It breaks the inline box \"around the block-level box "
@@ -17477,7 +17477,7 @@ static void tf_bb_arm(TfBbShape s)
        '@INLINEBREAK'` answers 0 — which is this row's stated control for every other derivation in it, and is
        strictly louder than a number printed beside the rest. */
     nfrag = line_box_inline_fragments(s.broken, &est, &frags);
-    free(frags);
+    layout_job_scratch_free(frags);
     CHECKF(nfrag == 2u,
            "core/layout/line_box.h answered %zu fragment(s) for the inline box CSS 2.2 §9.2.1.1 \"Anonymous "
            "block boxes\" breaks, where that section derives TWO — it splits the box \"into two boxes (even if "
@@ -18007,7 +18007,7 @@ TF_UNIT void abs_inline_cb_selftest(lxb_html_document_t *dom)
     CHECKF(n == 1u && est == ifc, "the span reported %zu fragments in %s, where it fits one line of its block",
            n, est == ifc ? "its block" : "another block");
     pad = css_px_sub(css_px_sub(f[0].inline_end, f[0].inline_start), css_px(4.0));
-    free(f);
+    layout_job_scratch_free(f);
     cbw = used_value_containing_block_width(t1);
     block = used_value_content_px(ifc, false);
     t1r = used_value_abs_offset_trailing_px(t1, false);

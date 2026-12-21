@@ -10,6 +10,7 @@
 #include "core/css/css_length.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/table_height_distribution.h"
+#include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* What one row or row group's `height` makes of it: constrained by a length or a percentage, and that percentage.
@@ -69,7 +70,7 @@ static void thd_spread(CssPx *rows, const size_t *idx, size_t n, CssPx share, co
    are), else every non-empty row in proportion. `t` holds each row's facts, percentages already capped. */
 static void thd_rows(CssPx *rows, const ThdTrack *t, size_t first, size_t n, CssPx spacing, CssPx desired)
 {
-    size_t *pct = lexbor_malloc(4 * n * sizeof *pct), *free_ne = pct + n, *empty = free_ne + n, *ne = empty + n;
+    size_t *pct = layout_job_scratch_alloc(4 * n * sizeof *pct), *free_ne = pct + n, *empty = free_ne + n, *ne = empty + n;
     size_t npct = 0, nfree_ne = 0, nempty = 0, nfree_empty = 0, nne = 0, nfixed_ne = 0, i;
     CssPx total = css_px(0.0), owed = css_px(0.0), free_total = css_px(0.0), room, *weight = rows;
 
@@ -94,7 +95,7 @@ static void thd_rows(CssPx *rows, const ThdTrack *t, size_t first, size_t n, Css
     }
     room = css_px_sub(css_px_sub(desired, css_px_scale(spacing, (double)(n - 1))), total);
     if (room.px > 0.0 && npct > 0) {
-        CssPx give = css_px_min(owed, room), *d = lexbor_malloc(npct * sizeof *d);
+        CssPx give = css_px_min(owed, room), *d = layout_job_scratch_alloc(npct * sizeof *d);
         size_t k;
 
         CHECK(d != NULL, "out of memory holding a table's percentage row growth");
@@ -104,7 +105,7 @@ static void thd_rows(CssPx *rows, const ThdTrack *t, size_t first, size_t n, Css
         rows[pct[npct - 1]] = css_px_add(rows[pct[npct - 1]], give);
         total = css_px_add(total, give);
         room = css_px_sub(css_px_sub(desired, css_px_scale(spacing, (double)(n - 1))), total);
-        free(d);
+        layout_job_scratch_free(d);
     }
     if (room.px > 0.0) {
         if (nfree_ne > 0) {
@@ -120,7 +121,7 @@ static void thd_rows(CssPx *rows, const ThdTrack *t, size_t first, size_t n, Css
             thd_spread(rows, ne, nne, room, weight, total);
         }
     }
-    free(pct);
+    layout_job_scratch_free(pct);
 }
 
 /* Whether row group `g` of `grid` is a body group: not the rendered header (CSS 2.1 §17.2 displays "only the
@@ -157,7 +158,7 @@ static void thd_groups(ThdGroup *s, size_t ns, CssPx content, CssPx spacing)
 {
     CssPx room = css_px_max(css_px_sub(content, css_px_scale(spacing, (double)(ns + 1))), css_px(0.0));
     CssPx min_guess = css_px(0.0), pct_guess = css_px(0.0), cls_size = css_px(0.0), left;
-    size_t *grow = lexbor_malloc(ns * sizeof *grow), ngrow = 0, i;
+    size_t *grow = layout_job_scratch_alloc(ns * sizeof *grow), ngrow = 0, i;
     bool any_body = false, any_pct = false;
     int cls;
 
@@ -169,7 +170,7 @@ static void thd_groups(ThdGroup *s, size_t ns, CssPx content, CssPx spacing)
         any_pct |= s[i].track.has_pct;
     }
     if (room.px <= min_guess.px) {
-        free(grow);
+        layout_job_scratch_free(grow);
         return;
     }
     if (any_pct && pct_guess.px > min_guess.px) {
@@ -214,7 +215,7 @@ static void thd_groups(ThdGroup *s, size_t ns, CssPx content, CssPx spacing)
         }
         s[grow[ngrow - 1]].size = css_px_add(s[grow[ngrow - 1]].size, left);
     }
-    free(grow);
+    layout_job_scratch_free(grow);
 }
 
 void table_height_distribute(TableRef table, const TableGrid *grid, CssPx spacing, CssPx content, CssPx *rows)
@@ -226,8 +227,8 @@ void table_height_distribute(TableRef table, const TableGrid *grid, CssPx spacin
     DCHECK(grid != NULL && table_ref_same(grid->table, table) && (rows != NULL || grid->nrows == 0),
            "a table's height was distributed over a grid that is not its own, or with no row heights");
     if (grid->nrows == 0) return;
-    t = lexbor_calloc(grid->nrows, sizeof *t);
-    s = lexbor_calloc(grid->ngroups, sizeof *s);
+    t = layout_job_scratch_calloc(grid->nrows, sizeof *t);
+    s = layout_job_scratch_calloc(grid->ngroups, sizeof *s);
     CHECK(t != NULL && s != NULL, "out of memory holding a table's row facts for height distribution");
     /* A row's facts are its own `height` and those of the cells it anchors that span no other row. */
     for (r = 0; r < grid->nrows; r++) thd_track_read(grid->rows[r], &t[r]);
@@ -251,6 +252,6 @@ void table_height_distribute(TableRef table, const TableGrid *grid, CssPx spacin
     thd_groups(s, grid->ngroups, content, spacing);
     for (g = 0; g < grid->ngroups; g++)
         if (s[g].grown) thd_rows(rows, t, grid->groups[g].first, grid->groups[g].nrows, spacing, s[g].size);
-    free(t);
-    free(s);
+    layout_job_scratch_free(t);
+    layout_job_scratch_free(s);
 }

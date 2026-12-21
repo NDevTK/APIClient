@@ -1,19 +1,22 @@
 /* A layout job: the evaluator layout questions (core/layout/layout_question.h) are asked through. It owns
  * the stack of open questions, a memo of answered ones, core/layout/flow_placement.h's placement record,
- * core/css/css_cascade_pass.h's cascaded-value record, core/layout/line_box.h's line box record, core/layout/intrinsic_size.h's intrinsic size record, and the accounting of how many question bodies one C activation hosts. It is the analogue of LayoutNG's
- * layout-result cache, scoped to one job rather than hung on a box, because layout here is per-flow state
- * with no box tree to hang it on. */
+ * core/css/css_cascade_pass.h's cascaded-value record, core/layout/line_box.h's line box record and
+ * core/layout/intrinsic_size.h's intrinsic size record. It is the analogue of LayoutNG's layout-result cache,
+ * scoped to one job rather than hung on a box, because layout here is per-flow state with no box tree to hang it
+ * on. */
 
-/* The stack replaces C frames. A question is pushed when asked. Its body either completes (the entry is
- * popped and its answer memoized) or asks a question the job defers: that question is pushed
- * suspended and the asking bodies return "not yet" up to the nearest drive, each leaving its entry on the
- * stack as suspended with its stack walk staged (LayoutBfCursor). The drive computes the stack from the top
- * down on a fresh C stack, each body continuing at the step it stopped at, then re-runs its own walk, which
- * finds every completed answer in the memo.
+/* The stack replaces C frames. A question is pushed when asked, and its body runs from the drive loop alone. The
+ * body either completes (the entry is popped and its answer memoized) or meets a question the memo does not hold:
+ * that question is pushed and the body's run ends, its entry left suspended. The drive computes the stack from the
+ * top down, each body running again from its start or from the step its walk staged (LayoutBfCursor), with every
+ * answer it already met served from the memo.
  *
- * The interruption is a typed return, not a non-local exit: frames between an ask and its drive hold heap
- * temporaries and process-wide brackets across their calls (table grids, line fragments, measurement
- * buffers, the paint passes), so only a frame that propagates "not yet" explicitly may be unwound. */
+ * A run ends early in one of two ways. An ask (a function named `*_ask`) answers "not yet" and its caller returns
+ * it. A read (LAYOUT_READ, core/layout/block_flow.h) answers a value, so where the memo holds none it unwinds to
+ * the drive loop (`layout_job_miss`): nothing runs after a miss and no value is made up for it. What a run holds
+ * when a read misses is therefore one of: scratch (`layout_job_scratch_alloc`), which the drive loop frees; another
+ * component's object, held for the unwind to release (`layout_job_hold_begin`); a record's step, whose writes are one commit (`layout_job_commit_begin`) taken after its last read; or nothing. A
+ * dev build checks at every run's end that the C heap grew by what the commits kept and no more. */
 
 /* Which job. A job its driver entered (`layout_job_enter`) is current for that activation, and every layout read
  * happens inside one: with none entered the read is refused (lj_current), and a computed value read with no
@@ -24,15 +27,10 @@
  * driven job rests only inside its own flow's member call, where that flow writes nothing and every other
  * flow's writes stay in that flow's delta. A host-time baseline write while a driven job is alive is
  * refused at solver/dom_cow.c for the same reason. */
-/* NAMED RESIDUAL, the drives that do not rest. Not covered: a reader that cannot pass "not yet" up drives its
- * ask to the answer on a drive that does not rest, inside the entered job: the read twins
- * (flow_border_box_origin, block_flow_auto_height through used_value_px, block_flow_anonymous_boxes,
- * line_box_glyphs, intrinsic_inline_run_sizes, block_flow_establishes_inline_context) and the flex baselines'
- * flex_cross_size_anonymous_lines, where no resting drive is innermost. Update the rendering's paint step reads
- * them after core/paint/box_paint.c's box_paint_ready asked them, so it is served; scrollIntoView's
- * es_determine_position and scrolling_area_walk_viewport read them outside the step machine's resting drive.
- * Next: those reads asked under the caller's resting drive, and each served read asserting it is served. How its
- * absence shows: a flow's slice overrun inside a layout member with `_layoutJobRests` flat. */
+/* NAMED RESIDUAL, the reads outside a body. Not covered: a read no body's run is beneath (a step machine's own frame,
+ * after or beside its asks) drives its question in place, one level deep, and the step cannot rest there. Next:
+ * those reads asked under the step's resting drive. How its absence shows: a flow's slice overrun inside a layout
+ * member with `_layoutJobRests` flat. */
 
 /* The resting drive. `scrollIntoView`'s step machine is the drive of its scrolling-area walk: a node's
  * border-box origin through CSS 2.1 §10.1's second case and through §9.4.2's line boxes (the establishing box,
@@ -82,8 +80,8 @@ typedef struct {
     bool  collapse_through, is_table_wrapper, has_line_box;
 } LayoutBfAnswer;
 
-/* What a LAYOUT_Q_BF_WALK body stages before it returns "not yet": its §9.4.1 stack walk's loop state at the
-   step it retries (core/layout/block_flow.c's BfWalk, with §8.3.1's runs as their extrema). The two nodes
+/* What a LAYOUT_Q_BF_WALK body stages at each step boundary: its §9.4.1 stack walk's loop state at the step its
+   next run takes (core/layout/block_flow.c's BfWalk, with §8.3.1's runs as their extrema). The two nodes
    are the walk's enumeration cursor and stay valid across a rest by the memo validity argument above. */
 typedef struct {
     lxb_dom_node_t *prev, *brk;
@@ -109,7 +107,7 @@ struct TableUsedWidths;
 struct TableUsedHeights;
 struct FlexLinesAnswer;
 struct FlexPlaceAnswer;
-typedef union {
+union LayoutAnswer {
     LayoutBfAnswer                bf;
     const struct GridAxisAnswer  *grid;
     CssPx                         flex_cross;
@@ -123,7 +121,7 @@ typedef union {
     const struct TableUsedWidths  *table_widths;
     const struct TableUsedHeights *table_heights;
     FlowFloatBox                  float_box;
-} LayoutAnswer;
+};
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */
 
@@ -259,11 +257,14 @@ bool layout_job_flex_lines_sizing(const lxb_dom_element_t *container);
    How its absence shows: in nested grids, grid axis bodies per job growing geometrically with the nesting
    while the questions asked grow linearly. */
 
+/* The current sizing context's number, 0 outside every one. A number names one context for the job's life, up to a
+   fork's restart. */
+unsigned layout_job_context(void);
+
 /* ---- the drive ------------------------------------------------------------------------------------------ */
 
-/* A drive is a frame that cannot propagate "not yet" to its caller, so it computes every question deferred
-   beneath it before it returns. `begin` takes the current job (the synchronous one when none is entered)
-   and marks the stack; `next` hands back the topmost suspended question above the mark, now computing, or
+/* A drive is a frame that computes every question deferred beneath it before it returns. `begin` takes the current
+   job and marks the stack; `next` hands back the topmost suspended question above the mark, now computing, or
    answers false when none is left; `end` asserts the stack is back at the mark. */
 typedef struct LayoutJobDrive {
     LayoutJob  *job;
@@ -274,11 +275,11 @@ typedef struct LayoutJobDrive {
     int         line;
     const char *outer_file;
     int         outer_line;
-    struct apiclient_gap_site *gap;   /* the beginning site's record of `next`'s nested-drive DFAIL */
+    struct apiclient_gap_site *gap;   /* the beginning site's record of `next`'s DFAIL */
 } LayoutJobDrive;
 
-/* `gap` is the caller's static record of the DFAIL `next` reaches when this drive runs a deferred question to
-   completion inside a resting job: that DFAIL names a capability of the caller, so it is stated at the caller. */
+/* `gap` is the caller's static record of the DFAIL `next` reaches when this drive computes a question in place beside
+   a step's resting drive: that DFAIL names a capability of the caller, so it is stated at the caller. */
 void layout_job_drive_begin_at(LayoutJobDrive *d, const char *file, int line, struct apiclient_gap_site *gap);
 #define layout_job_drive_begin(d) do { \
     APICLIENT_GAP_CALLER_SITE(layout_job_drive_gap_, "this drive ran a question deferred under a resting layout " \
@@ -331,38 +332,97 @@ bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out);
 
 /* Ask a stacked question (any kind but UV_SIZED). Asserts a drive is open: every ask has one
    beneath it on the C stack. True with `*out` written when the memo holds the answer; otherwise the question is
-   pushed suspended and the caller returns "not yet". No body runs inside its asker's frame: the drive loop is the
-   one caller of a body (`layout_job_drive_next`), so the C stack a body uses does not grow with the depth of the box tree, and a
-   question is answered once per job however many readers ask it. A contribution's body takes one box; a stack counts
-   its steps, and a grid axis or a flex container's cross size counts what its own asks take. A drive nested inside a
-   resting job runs to completion in the activation, so the step machine owning the job could not rest there: taking
-   a body there is a DFAIL naming the nested drive's site, whose caller is to become an ask propagated to the resting
-   drive. */
+   pushed suspended and the caller answers "not yet" (an ask) or ends its run (a read). No body runs inside its
+   asker's frame: the drive loop is the one caller of a body, so the C stack a body uses does not grow with the depth
+   of the box tree, and a question is answered once per job however many readers ask it. A contribution's body takes
+   one box; a stack counts its steps, and a grid axis or a flex container's cross size counts what its own asks take.
+   An ask of a question already on the stack is its own input: a DFAIL, whose release arm answers zero (no storage),
+   so a kind answered through a pointer has readers that take NULL there. */
 bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out);
 
-/* The computing body at `at` completed: asserts it is the top, pops and memoizes it. */
-void layout_job_answer(size_t at, const LayoutAnswer *answer);
+/* A stacked question's body. True with `*a`, zeroed at its call, written, or false when an ask of its answered "not
+   yet"; a read that misses does not return. */
+typedef bool (*LayoutBody)(LayoutQuestion q, LayoutAnswer *a);
+
+/* The drive loop's one call of a body, for the question `layout_job_drive_next` handed it: one thread-work span,
+   then the answer memoized, or the entry suspended under what the run deferred. A body suspends with a deferred
+   question above it, or with nothing above it when its drive's allowance is spent. */
+void layout_job_body_run(LayoutQuestion q, size_t at, LayoutBody body);
+
+/* Whether a body's run is the innermost driver, so a read that misses unwinds to it. False in a frame that opened a
+   drive of its own inside a body (a residency span's), which computes what it reads in place. */
+bool layout_job_body_open(void);
+/* Ends the innermost body's run at a read of a question just deferred. Asserts one is open, a question is deferred or
+   the allowance is spent, and no commit is open. */
+_Noreturn void layout_job_miss_at(const char *file, int line);
+#define layout_job_miss() layout_job_miss_at(__FILE__, __LINE__)
+
+/* A block of a layout temporary. The frame that holds it frees it, and an unwind past that frame frees it instead. One
+   allocated outside a body's run, or inside a commit, is no run's: it lives until its owner (a step machine, the
+   record the commit writes) frees it. OWNED, never NULL; `calloc` zeroes, `realloc` takes NULL. */
+void *layout_job_scratch_alloc_at(size_t bytes, const char *file, int line);
+void *layout_job_scratch_calloc_at(size_t n, size_t size, const char *file, int line);
+void *layout_job_scratch_realloc_at(void *p, size_t bytes, const char *file, int line);
+#define layout_job_scratch_alloc(bytes) layout_job_scratch_alloc_at((bytes), __FILE__, __LINE__)
+#define layout_job_scratch_calloc(n, size) layout_job_scratch_calloc_at((n), (size), __FILE__, __LINE__)
+#define layout_job_scratch_realloc(p, bytes) layout_job_scratch_realloc_at((p), (bytes), __FILE__, __LINE__)
+void  layout_job_scratch_free(void *p);
+
+/* An object of another component's (a parsed value) a body's frame holds across a read: an unwind past the frame calls
+   `release` on it, and `end` leaves it to the frame. Holds end in the frame that began them, innermost first. */
+typedef struct LayoutJobHold {
+    struct LayoutJobHold *outer;
+    void                (*release)(void *held);
+    void                 *held;
+} LayoutJobHold;
+void layout_job_hold_begin(LayoutJobHold *h, void (*release)(void *held), void *held);
+void layout_job_hold_end(LayoutJobHold *h);
+
+/* A commit: the writes one step of a held pass makes to a record, after its last read. No read may miss inside it
+   (asserted at the miss, which names it), and what it leaves live on the C heap is the record's. `restart` empties
+   the half-written `held` back to its pass's start, which a release build's miss inside the commit does before it
+   unwinds; NULL where the commit makes one write, which a miss before it leaves unmade. Commits nest and end in the
+   frame that began them. A table that outlives the job (an intern table a layout read fills) grows inside a commit
+   too, which with no job entered does nothing. */
+typedef struct LayoutJobCommit {
+    struct LayoutJobCommit *outer;
+    void      (*restart)(void *held);
+    void       *held;
+    const char *file;
+    int         line;
+    int64_t     live, kept;
+    bool        entered;   /* a job was entered as it began */
+} LayoutJobCommit;
+void layout_job_commit_begin_at(LayoutJobCommit *c, void (*restart)(void *held), void *held, const char *file,
+                                int line);
+#define layout_job_commit_begin(c, restart, held) \
+    layout_job_commit_begin_at((c), (restart), (held), __FILE__, __LINE__)
+void layout_job_commit_end(LayoutJobCommit *c);
+
+/* A held pass's activation: the context reads (layout_job_context_taint) made from `begin` to `end`, or to the miss
+   that ends the run first, are added to `*reads`, which outlives it. Ends in the frame that began it. */
+typedef struct LayoutJobReads {
+    struct LayoutJobReads *outer;
+    uint64_t              *reads;
+    uint64_t               at;
+} LayoutJobReads;
+void layout_job_reads_begin(LayoutJobReads *r, uint64_t *reads);
+void layout_job_reads_end(LayoutJobReads *r);
 
 /* `bytes` of storage for an answer's out-of-line parts, owned by the current job's memo and released when it
    is emptied, which no memoized answer outlives. */
 void *layout_job_answer_storage(size_t bytes);
 
-/* The computing body at `at` returned "not yet": asserts every entry above it is suspended and suspends it.
-   A body suspends with a deferred question above it, or with nothing above it when its drive's allowance is
-   spent (a stack's walk stages first, `layout_job_bf_step`). A stack always stages; every other body re-runs
-   from its start, its finished asks served from the memo (`_layoutBfReplays`). */
-void layout_job_suspend(size_t at);
+/* The running LAYOUT_Q_BF_WALK body, whose question is about `el`, stages its walk at each step boundary, and on its
+   next run takes the staged walk back: `resume` answers whether one was staged and copies it out, so the walk
+   continues at the step it stopped at instead of at its first child. */
+void layout_job_bf_stage(const lxb_dom_element_t *el, const LayoutBfCursor *c);
+bool layout_job_bf_resume(const lxb_dom_element_t *el, LayoutBfCursor *c);
 
-/* The computing body at `at`, whose question is about `el`, stages its walk before returning "not yet", and
-   on its next run takes the staged walk back: `resume` answers whether one was staged, copies it out and
-   clears it, so the walk continues at the step it stopped at instead of at its first child. */
-void layout_job_bf_stage(size_t at, const lxb_dom_element_t *el, const LayoutBfCursor *c);
-bool layout_job_bf_resume(size_t at, const lxb_dom_element_t *el, LayoutBfCursor *c);
-
-/* The body at `at`'s walk is about to lay out a box with no question of its own (CSS 2.2 §9.2.1.1's anonymous
+/* The running body's walk is about to lay out a box with no question of its own (CSS 2.2 §9.2.1.1's anonymous
    block box). It answers false when a resting drive is innermost and has spent its allowance, and the body then
-   stages and suspends. */
-bool layout_job_bf_step(size_t at);
+   stages and answers "not yet". */
+bool layout_job_bf_step(void);
 
 /* A read its caller states is served: everything it reads was answered by an ask `asker` made earlier in the
    job. `end` asserts the read laid out no box, took no line item and tested no style rule (the census kinds

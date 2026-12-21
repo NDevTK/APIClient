@@ -1501,7 +1501,7 @@ static size_t ev_table_fragments(lxb_dom_element_t *el, lxb_dom_element_t ***out
     CHECK(frags != NULL, "§6's getClientRects() step 3 could not allocate its fragment list");
     frags[0] = el;                      /* the TABLE BOX, which the split above makes this element's box */
     for (i = 0; i < ncaps; i++) frags[i + 1] = caps[i];
-    free(caps);
+    layout_job_scratch_free(caps);
     *out = frags;
     return ncaps + 1;
 }
@@ -1549,7 +1549,7 @@ static size_t ev_client_rects_px(const EvTarget *t, CssPx (**out)[4])
             b[3] = frags[i].height;
             ev_client_rect_px(t, el, b, r[i]);
         }
-        free(frags);
+        layout_job_scratch_free(frags);
         *out = r;
         return n;
     }
@@ -1614,7 +1614,7 @@ static bool ev_client_rects_ask(const EvTarget *t)
         size_t n = 0;
         bool done = flow_inline_fragment_rects_ask(el, &frags, &n);
 
-        free(frags);
+        layout_job_scratch_free(frags);
         return done;
     }
     if (kind == ELEMENT_VIEW_FRAGMENTS_TABLE) {
@@ -1694,7 +1694,7 @@ bool element_view_text_rects_ask(const lxb_dom_node_t *text, uint32_t start, uin
     if (!element_view_subtree_has_boxes(p)) return true;
     done = flow_text_fragment_rects_ask(text, start, end, &r, &n) &&
            css_transform_matrix_current_ask(lxb_dom_interface_element(p));
-    free(r);
+    layout_job_scratch_free(r);
     if (done) return true;
     DCHECK(layout_job_drive_spent(d) || layout_job_drive_pending(d),
            "CSSOM VIEW §9's text rectangles answered \"not yet\" with no question suspended and no allowance "
@@ -1710,14 +1710,11 @@ size_t element_view_text_rects_px(const lxb_dom_node_t *text, uint32_t start, ui
     CssPx b[4];
     EvTarget t;
     size_t n = 0, i;
-    bool served;
 
     *out = NULL;
     if (!element_view_subtree_has_boxes(p)) return 0;
     ev_target_of_element(lxb_dom_interface_element(p), &t);
-    served = flow_text_fragment_rects_ask(text, start, end, &frags, &n);
-    DCHECK(served, "CSSOM View §9's text rectangles were read before element_view_text_rects_ask answered them");
-    (void)served;
+    LAYOUT_READ(flow_text_fragment_rects_ask(text, start, end, &frags, &n));
     if (n > 0) {
         r = lexbor_malloc(n * sizeof *r);
         CHECK(r != NULL, "CSSOM View §9's text rectangle list could not be allocated");
@@ -1732,7 +1729,7 @@ size_t element_view_text_rects_px(const lxb_dom_node_t *text, uint32_t start, ui
         /* "The transforms that apply to the ancestors are applied": the parent's, which the text is inside. */
         ev_client_rect_px(&t, lxb_dom_interface_element(p), b, r[i]);
     }
-    free(frags);
+    layout_job_scratch_free(frags);
     *out = r;
     return n;
 }
@@ -1864,7 +1861,7 @@ void element_view_overflow_clip_rect_px(lxb_dom_element_t *el, CssPx out[4])
         lxb_dom_element_t **caps = NULL;
         size_t ncaps = table_box_captions(table_ref_of_element(el), &caps);
 
-        free(caps);
+        layout_job_scratch_free(caps);
         if (ncaps > 0) {
             o = flow_border_box_origin(el);
             r[0] = o.x;

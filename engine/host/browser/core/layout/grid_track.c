@@ -224,7 +224,7 @@ static GridTrack *gt_push(GridAxisSizing *g, const CssGridTrackSize *size)
 
     if (g->ntracks == g->capacity) {
         size_t c = g->capacity ? g->capacity * 2 : 4;
-        GridTrack *grown = lexbor_realloc(g->tracks, c * sizeof *grown);
+        GridTrack *grown = layout_job_scratch_realloc(g->tracks, c * sizeof *grown);
 
         CHECK(grown != NULL, "css-grid-1 §11: out of memory holding a grid axis's tracks");
         g->tracks = grown;
@@ -508,7 +508,7 @@ static CssPx gt_sum_at_fraction(const GridAxisSizing *g, CssPx fraction)
    tracks among them. */
 static CssPx gt_find_fr(const GridAxisSizing *g, size_t lo, size_t hi, CssPx space)
 {
-    bool *inflexible = lexbor_calloc(hi - lo, sizeof *inflexible);
+    bool *inflexible = layout_job_scratch_calloc(hi - lo, sizeof *inflexible);
     CssPx hyp = css_px(0.0);
     bool restart = true;
     size_t i;
@@ -539,7 +539,7 @@ static CssPx gt_find_fr(const GridAxisSizing *g, size_t lo, size_t hi, CssPx spa
                 restart = true;
             }
     }
-    free(inflexible);
+    layout_job_scratch_free(inflexible);
     return hyp;
 }
 
@@ -718,10 +718,10 @@ static bool gt_beyond(const GridTrack *t, GtSize which, GtKind kind)
 static void gt_distribute(GridAxisSizing *g, size_t span, GtAffect affect, GtSize which, GtKind kind, bool mark)
 {
     size_t cap = g->ntracks ? g->ntracks : 1;
-    CssPx *planned = lexbor_calloc(cap, sizeof *planned), *inc = lexbor_calloc(cap, sizeof *inc);
-    bool *touched = lexbor_calloc(cap, sizeof *touched);
-    size_t *aff = lexbor_calloc(cap, sizeof *aff), *rest = lexbor_calloc(cap, sizeof *rest);
-    size_t *over = lexbor_calloc(cap, sizeof *over);
+    CssPx *planned = layout_job_scratch_calloc(cap, sizeof *planned), *inc = layout_job_scratch_calloc(cap, sizeof *inc);
+    bool *touched = layout_job_scratch_calloc(cap, sizeof *touched);
+    size_t *aff = layout_job_scratch_calloc(cap, sizeof *aff), *rest = layout_job_scratch_calloc(cap, sizeof *rest);
+    size_t *over = layout_job_scratch_calloc(cap, sizeof *over);
     size_t i, t;
 
     CHECK(planned && inc && touched && aff && rest && over,
@@ -796,12 +796,12 @@ static void gt_distribute(GridAxisSizing *g, size_t span, GtAffect affect, GtSiz
             tr->growth = css_px_add(tr->growth, planned[t]);
         }
     }
-    free(planned);
-    free(inc);
-    free(touched);
-    free(aff);
-    free(rest);
-    free(over);
+    layout_job_scratch_free(planned);
+    layout_job_scratch_free(inc);
+    layout_job_scratch_free(touched);
+    layout_job_scratch_free(aff);
+    layout_job_scratch_free(rest);
+    layout_job_scratch_free(over);
 }
 
 /* "If the track's growth limit is now less than its base size, increase the growth limit to match." */
@@ -1037,7 +1037,7 @@ bool grid_axis_sizing_step(GridAxisSizing *g)
             if (!gt_contributions_ask(g, item, &rec)) return false;
             if (g->ncontribs == g->contribs_cap) {
                 size_t cap = g->contribs_cap ? 2 * g->contribs_cap : 8;
-                GridContribution *grown = lexbor_realloc(g->contribs, cap * sizeof *grown);
+                GridContribution *grown = layout_job_scratch_realloc(g->contribs, cap * sizeof *grown);
 
                 CHECK(grown != NULL, "css-grid-1 §11.5: out of memory recording item contributions");
                 g->contribs = grown;
@@ -1061,10 +1061,10 @@ void grid_axis_sizing_end(GridAxisSizing *g)
 {
     DCHECK(g != NULL, "css-grid-1 §11.3's tracks were released with no state");
     if (g->vertical) layout_job_grid_rows_leave(g->container, g->outer_ctx);
-    free(g->tracks);
+    layout_job_scratch_free(g->tracks);
     g->tracks = NULL;
     g->ntracks = g->capacity = 0;
-    free(g->contribs);
+    layout_job_scratch_free(g->contribs);
     g->contribs = NULL;
     g->ncontribs = g->contribs_cap = 0;
     grid_placement_free(&g->placement);
@@ -1205,11 +1205,9 @@ static const struct GridAxisAnswer *gt_answer_of(const GridAxisSizing *g)
     return a;
 }
 
-void grid_track_question_run(LayoutQuestion q, size_t at)
+bool grid_track_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     GridAxisSizing g;
-    LayoutAnswer a;
-    ThreadWorkSpan tw;
     bool vertical, as_if_empty;
     GridSizingConstraint constraint;
     CssPx avail;
@@ -1219,7 +1217,6 @@ void grid_track_question_run(LayoutQuestion q, size_t at)
     as_if_empty = q.code > 6;
     vertical = (q.code - 1) % 6 >= 3;
     constraint = (GridSizingConstraint)((q.code - 1) % 3);
-    thread_work_begin(&tw);
     /* css-grid-1 §8's placement, which the run begins with, reads every item's style, and §11.2's available
        grid space is the container's content box where it is definite (`grid_axis_sizing_begin`), whose width
        can be a shrink-to-fit over this grid's own intrinsic sizes; an indefinite height's percentage gap
@@ -1237,16 +1234,13 @@ void grid_track_question_run(LayoutQuestion q, size_t at)
             while (!grid_axis_sizing_done(&g))
                 if (!grid_axis_sizing_step(&g)) break;
         if (grid_axis_sizing_done(&g)) {
-            a.grid = gt_answer_of(&g);
+            a->grid = gt_answer_of(&g);
             grid_axis_sizing_end(&g);
-            thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
-            layout_job_answer(at, &a);
-            return;
+            return true;
         }
         grid_axis_sizing_end(&g);
     }
-    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
-    layout_job_suspend(at);
+    return false;
 }
 
 /* The axis asked of the job: true with `*out` the memoized answer, or false ("not yet") with the question
@@ -1256,6 +1250,7 @@ static bool gt_axis_ask(lxb_dom_element_t *container, bool vertical, GridSizingC
 {
     LayoutQuestion q = layout_question(LAYOUT_Q_GRID_AXIS, container, NULL,
                                        gt_code(vertical, constraint, as_if_empty));
+    static const struct GridAxisAnswer NONE;
     LayoutAnswer a;
 
     LAYOUT_QUESTION_REPEAT_CHECK(q,
@@ -1263,19 +1258,17 @@ static bool gt_axis_ask(lxb_dom_element_t *container, bool vertical, GridSizingC
         "being sized answer. css-sizing-3 §5.2.1 makes such a percentage behave as auto in the contribution; "
         "fix it at the rule that re-enters, never by a limit.");
     if (!layout_job_ask(q, &a)) return false;
-    *out = a.grid;
+    /* A cycle's zero answer is a grid with no tracks (layout_job_ask). */
+    *out = a.grid != NULL ? a.grid : &NONE;
     return true;
 }
 
-/* The axis for a caller that cannot propagate "not yet": a drive over the ask, which takes no body when the
-   memo holds the answer. `*d` is begun here and ended by the caller once it has read the answer. */
-static const struct GridAxisAnswer *gt_axis_drive(LayoutJobDrive *d, lxb_dom_element_t *container, bool vertical)
+/* The axis read. The answer is the memo's and outlives the read. */
+static const struct GridAxisAnswer *gt_axis(lxb_dom_element_t *container, bool vertical)
 {
     const struct GridAxisAnswer *a;
 
-    layout_job_drive_begin(d);
-    while (!gt_axis_ask(container, vertical, GRID_SIZING_AVAILABLE, false, &a))
-        (void)block_flow_drive_deferred(d);
+    LAYOUT_READ(gt_axis_ask(container, vertical, GRID_SIZING_AVAILABLE, false, &a));
     return a;
 }
 
@@ -1292,16 +1285,19 @@ static size_t gt_answer_item(const struct GridAxisAnswer *a, const lxb_dom_eleme
 
 /* `item`'s area's start, and its extent from its first track's start to its last track's end, so the gutters
    between them carry §10.5's distributed space ("the spanning item's grid area is increased to accommodate
-   the extra space assigned to the gutters due to alignment"). */
+   the extra space assigned to the gutters due to alignment"). Both are zero in a grid with no tracks. */
 static CssPx gt_area_start(const struct GridAxisAnswer *a, const lxb_dom_element_t *item)
 {
-    return a->offset[a->start[gt_answer_item(a, item)]];
+    return a->nitems == 0 ? css_px(0.0) : a->offset[a->start[gt_answer_item(a, item)]];
 }
 
 static CssPx gt_area_extent(const struct GridAxisAnswer *a, const lxb_dom_element_t *item)
 {
-    size_t k = gt_answer_item(a, item), last = a->start[k] + a->span[k] - 1;
+    size_t k, last;
 
+    if (a->nitems == 0) return css_px(0.0);
+    k = gt_answer_item(a, item);
+    last = a->start[k] + a->span[k] - 1;
     return css_px_sub(css_px_add(a->offset[last], a->base[last]), a->offset[a->start[k]]);
 }
 
@@ -1320,19 +1316,12 @@ bool grid_track_columns_ask(lxb_dom_element_t *container)
 
 CssPx grid_item_area_inline_size(lxb_dom_element_t *container, lxb_dom_element_t *item)
 {
-    LayoutJobDrive d;
-    CssPx w;
-
     DCHECK(item != NULL, "a grid area's inline size was asked for no item");
-    w = gt_area_extent(gt_axis_drive(&d, container, false), item);
-    layout_job_drive_end(&d);
-    return w;
+    return gt_area_extent(gt_axis(container, false), item);
 }
 
 CssPx grid_item_area_block_size(lxb_dom_element_t *container, lxb_dom_element_t *item)
 {
-    LayoutJobDrive d;
-    CssPx h;
     char buf[160], cbuf[160];
 
     DCHECK(item != NULL, "a grid area's block size was asked for no item");
@@ -1341,9 +1330,7 @@ CssPx grid_item_area_block_size(lxb_dom_element_t *container, lxb_dom_element_t 
             "compute; css-sizing-3 §5.2.1 makes a percentage cyclic through it behave as auto there, which "
             "used_value.c's grid area arms answer before asking",
             box_subject(item, buf, sizeof buf), box_subject(container, cbuf, sizeof cbuf));
-    h = gt_area_extent(gt_axis_drive(&d, container, true), item);
-    layout_job_drive_end(&d);
-    return h;
+    return gt_area_extent(gt_axis(container, true), item);
 }
 
 bool grid_item_area_origin_ask(lxb_dom_element_t *container, lxb_dom_element_t *item, CssPx *x, CssPx *y)

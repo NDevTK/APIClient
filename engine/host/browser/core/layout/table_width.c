@@ -205,7 +205,7 @@ static CssPx tw_capmin(TableRef table)
            "CSS 2.1 §17.4's caption boxes came back as a non-zero count with no array — `table_box_captions` "
            "stores NULL only for a table with no caption, so the two have been carried apart since it answered");
     for (i = 0; i < n; i++) capmin = css_px_max(capmin, tw_caption_outer_min(captions[i]));
-    free(captions);
+    layout_job_scratch_free(captions);
     DCHECK(capmin.px >= 0.0,
            "CSS 2.1 §17.5.2.2's CAPMIN came out NEGATIVE. Every term of a caption's outer width is an intrinsic "
            "size, a padding, a border width or a margin, and only the last of those may be negative — a total "
@@ -377,14 +377,14 @@ static void tw_auto_layout(TableRef table, const TableGrid *grid, CssPx spacing,
     out->ncols = n;
     out->columns = NULL;
     if (n > 0) {
-        out->columns = (CssPx *) lexbor_calloc(n, sizeof *out->columns);
+        out->columns = (CssPx *) layout_job_scratch_calloc(n, sizeof *out->columns);
         CHECK(out->columns != NULL,
               "CSS 2.1 §17.5.2.2's final rules could not allocate one used width per grid column of the table "
               "being laid out");
         for (i = 0; i < n; i++) out->columns[i] = head[i].min;
         tw_distribute(out->columns, head, n, css_px_sub(used, min_sum));
     }
-    free(head);
+    layout_job_scratch_free(head);
     out->content = used;
 }
 
@@ -425,8 +425,8 @@ static void tw_fixed_layout(TableRef table, const TableGrid *grid, CssPx spacing
     out->ncols = n;
     out->columns = NULL;
     if (n > 0) {
-        out->columns = (CssPx *) lexbor_calloc(n, sizeof *out->columns);
-        assigned = (bool *) lexbor_calloc(n, sizeof *assigned);
+        out->columns = (CssPx *) layout_job_scratch_calloc(n, sizeof *out->columns);
+        assigned = (bool *) layout_job_scratch_calloc(n, sizeof *assigned);
         CHECK(out->columns != NULL && assigned != NULL,
               "CSS 2.1 §17.5.2.1 Fixed table layout could not allocate one used width per grid column of the "
               "table being laid out");
@@ -546,7 +546,7 @@ static void tw_fixed_layout(TableRef table, const TableGrid *grid, CssPx spacing
        first row declared every column. */
     out->content = css_px_max(declared, sum);
     tw_distribute(out->columns, NULL, n, css_px_sub(out->content, sum));
-    free(assigned);
+    layout_job_scratch_free(assigned);
     table_column_boxes_release(&boxes);
 }
 
@@ -634,6 +634,7 @@ static void tw_widths(TableRef table, const TableGrid *grid, bool assigned, Tabl
 bool table_widths_question_ask(TableRef table, bool assigned, const TableUsedWidths **out)
 {
     LayoutQuestion q = layout_question(LAYOUT_Q_TABLE_WIDTHS, table_ref_key(table), NULL, assigned ? 1u : 2u);
+    static const TableUsedWidths NONE;
     LayoutAnswer a;
 
     DCHECK(out != NULL, "a table's column widths were asked for with nowhere to put them");
@@ -641,28 +642,21 @@ bool table_widths_question_ask(TableRef table, bool assigned, const TableUsedWid
         "A table's column widths asked for themselves: an intrinsic size or a containing-block width they read "
         "read the table's own columns. Fix it at the rule that re-enters, never by a limit.");
     if (!layout_job_ask(q, &a)) return false;
-    *out = a.table_widths;
+    /* A cycle's zero answer is a table of no width (layout_job_ask). */
+    *out = a.table_widths != NULL ? a.table_widths : &NONE;
     return true;
 }
 
-void table_widths_question_run(LayoutQuestion q, size_t at)
+bool table_widths_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     TableRef table;
     TableGrid grid;
     TableUsedWidths w;
     TableUsedWidths *stored;
-    LayoutAnswer a;
-    ThreadWorkSpan tw;
 
     DCHECKF(q.kind == LAYOUT_Q_TABLE_WIDTHS && q.element != NULL && (q.code == 1 || q.code == 2),
             "a table's column widths body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
-    thread_work_begin(&tw);
     table = table_ref_of_key(q.element);
-    if (!used_value_table_widths_operands_ask(table)) {
-        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
-        layout_job_suspend(at);
-        return;
-    }
     table_grid_build(table, &grid);
     tw_widths(table, &grid, q.code == 1, &w);
     table_grid_release(&grid);
@@ -672,28 +666,29 @@ void table_widths_question_run(LayoutQuestion q, size_t at)
     stored->columns = w.ncols == 0 ? NULL : (CssPx *)(stored + 1);
     if (w.ncols != 0) memcpy(stored->columns, w.columns, w.ncols * sizeof *w.columns);
     table_widths_release(&w);
-    memset(&a, 0, sizeof a);
-    a.table_widths = stored;
-    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
-    layout_job_answer(at, &a);
+    a->table_widths = stored;
+    return true;
 }
 
 /* A read of LAYOUT_Q_TABLE_WIDTHS into the caller's `out`. */
 static void tw_read(TableRef table, const TableGrid *grid, bool assigned, TableUsedWidths *out)
 {
     const TableUsedWidths *answer;
-    LayoutJobDrive d;
 
     DCHECK(grid != NULL && out != NULL && table_ref_same(grid->table, table),
            "CSS 2.1 §17.5.2's table width was read with no grid, another table's, or nowhere to put it");
-    layout_job_drive_begin(&d);
-    while (!table_widths_question_ask(table, assigned, &answer)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(table_widths_question_ask(table, assigned, &answer));
+    if (answer->ncols == 0 && grid->ncols != 0) {
+        *out = *answer;
+        out->ncols = grid->ncols;
+        out->columns = layout_job_scratch_calloc(grid->ncols, sizeof *out->columns);
+        return;
+    }
     DCHECKF(answer->ncols == grid->ncols,
             "CSS 2.1 §17.5.2's answer holds %zu columns and the reader's grid of the same table %zu",
             answer->ncols, grid->ncols);
     *out = *answer;
-    out->columns = answer->ncols == 0 ? NULL : lexbor_malloc(answer->ncols * sizeof *out->columns);
+    out->columns = answer->ncols == 0 ? NULL : layout_job_scratch_alloc(answer->ncols * sizeof *out->columns);
     CHECK(answer->ncols == 0 || out->columns != NULL, "out of memory copying CSS 2.1 §17.5.2's column widths");
     if (answer->ncols != 0) memcpy(out->columns, answer->columns, answer->ncols * sizeof *out->columns);
 }
@@ -740,7 +735,7 @@ IntrinsicInlineSizes table_intrinsic_inline_sizes(TableRef table, const TableGri
            "CSS 2.1 §17.5.2.2's four steps answered a different number of columns than the grid they were run "
            "over holds — that entry answers `grid->ncols` and nothing else, so the two have come apart");
     sums = tw_column_sums(head, n, tw_spacing_total(tw_used_spacing(spacing.horizontal, collapsing), n));
-    free(head);
+    layout_job_scratch_free(head);
     /* CAPMIN is a term of both sizes: css-tables-3 §3.9.1's rule holds it at both containing blocks,
        max(CAPMIN, MIN) at zero and max(MAX, CAPMIN) at infinity. The caption is the wrapper's (§17.4), but
        §3.9.1 floors the table's own width by CAPMIN and the wrapper takes its width from that, here as in
@@ -812,7 +807,7 @@ void table_widths_release(TableUsedWidths *w)
     DCHECK(w->columns != NULL || w->ncols == 0,
            "CSS 2.1 §17.5.2's answer was released with a non-zero column count and no array — `table_widths` "
            "stores NULL only for a table with no columns");
-    free(w->columns);
+    layout_job_scratch_free(w->columns);
     w->columns = NULL;
     w->ncols = 0;
 }

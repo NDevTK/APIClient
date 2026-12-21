@@ -32,7 +32,8 @@ typedef struct {
     InlineRunFrame *frames;   /* owned until `end` or `release` */
     size_t n, cap;
     bool past_end;            /* the walk met `end` */
-    bool pending;             /* `next` named a child that is not yet taken */
+    bool pending;             /* `next` named a child or a closing box that is not yet taken */
+    bool closing;             /* …the latter */
     bool done;
 } InlineRunWalk;
 
@@ -45,16 +46,17 @@ typedef enum {
 /* Begin at the start core/layout/block_flow.h's `block_flow_run_start` answers for `style`'s run. */
 void inline_run_walk_begin(InlineRunWalk *w, lxb_dom_element_t *style, BlockFlowRun run);
 
-/* The walk's next event. A CHILD is named again by every `next` until `take`, so a reader that cannot yet size
-   it can stop there; a CLOSE and the END are taken by `next` itself. */
+/* The walk's next event. A CHILD or a CLOSE is named again by every `next` until `take`, so a reader that cannot yet
+   size it can stop there; the END is taken by `next` itself. */
 InlineRunNext inline_run_walk_next(InlineRunWalk *w, lxb_dom_element_t **parent, BoxTreeChild *c);
 
-/* Take the child `next` named. `inline_box` is NULL, or that child as an inline box whose box-tree children
+/* Take the child or the closing box (`inline_box` NULL) `next` named. `inline_box` is NULL, or that child as an inline box whose box-tree children
    are walked next, with its CLOSE after them; its opening edge is the reader's to emit before this. */
 void inline_run_walk_take(InlineRunWalk *w, lxb_dom_element_t *inline_box);
 
 /* Close a walk that reached its END, asserting it met the run's end where the run has one; or free one
-   abandoned anywhere. Each walk owes exactly one of the two. */
+   abandoned anywhere. Each walk owes exactly one of the two. Its frames are a layout temporary
+   (core/layout/layout_job.h's scratch), so a walk a record holds begins and takes inside that record's commits. */
 void inline_run_walk_end(InlineRunWalk *w);
 void inline_run_walk_release(InlineRunWalk *w);
 

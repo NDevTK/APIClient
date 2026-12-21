@@ -81,10 +81,8 @@ void table_widths_unassigned(TableRef table, const TableGrid *grid, TableUsedWid
    pushed. */
 bool table_widths_question_ask(TableRef table, bool assigned, const TableUsedWidths **out);
 
-/* The body of LAYOUT_Q_TABLE_WIDTHS, run only by core/layout/block_flow.h's drive loop: asks what §17.5.2 reads
-   (core/layout/used_value.h's `used_value_table_widths_operands_ask`) and answers once it is answered, or
-   suspends the entry at `at`. */
-void table_widths_question_run(LayoutQuestion q, size_t at);
+/* The body of LAYOUT_Q_TABLE_WIDTHS (core/layout/layout_job.h's LayoutBody): §17.5.2 over the table's grid. */
+bool table_widths_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 /* css-sizing-3 §5.1 "Intrinsic Sizes"' pair for a table box over `table` and its own `grid`: a producer of
    `IntrinsicInlineSizes` beside core/layout/intrinsic_size.h and core/layout/flex_intrinsic_size.h. `table`

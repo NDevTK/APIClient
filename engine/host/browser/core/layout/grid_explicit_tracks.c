@@ -10,6 +10,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/grid_explicit_tracks.h"
 #include "core/layout/intrinsic_size.h"
+#include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -108,9 +109,15 @@ static size_t get_count(const CssGridTrackList *list, bool has_space, CssPx spac
     }
 }
 
+static void get_list_release(void *list)
+{
+    css_grid_track_list_free(list);
+}
+
 bool grid_explicit_tracks(lxb_dom_element_t *container, bool vertical, bool intrinsic, GridExplicitTracks *out)
 {
     CssGridTrackList list;
+    LayoutJobHold hold;
     CssLength gap_len;
     CssPx space = css_px(0.0), mx, mn = css_px(0.0), gap = css_px(0.0);
     bool has_space, has_max, has_min;
@@ -128,6 +135,7 @@ bool grid_explicit_tracks(lxb_dom_element_t *container, bool vertical, bool intr
     /* "if the grid container has a definite preferred size or maximum size in the relevant axis" — both, the
        smaller, since the maximum limits the preferred size — "Otherwise, if the grid container has a definite
        minimum size". */
+    layout_job_hold_begin(&hold, get_list_release, &list);
     has_space = get_preferred(container, vertical, intrinsic, &space);
     has_max = intrinsic_declared_sizing_px(container, vertical ? INTRINSIC_AXIS_VERTICAL : INTRINSIC_AXIS_HORIZONTAL,
                                            vertical ? "max-height" : "max-width", CSS_KEYWORD_NONE, &mx);
@@ -143,6 +151,7 @@ bool grid_explicit_tracks(lxb_dom_element_t *container, bool vertical, bool intr
                    "size to resolve it against. BUILD CSS Gaps 1 §2.3's resolution against zero for the count",
                    box_subject(container, buf, sizeof buf));
     }
+    layout_job_hold_end(&hold);
     count = get_count(&list, has_space, space, has_min, mn, gap);
     cap = list.n - list.auto_n + count * list.auto_n;
     out->list.tracks = lexbor_malloc(cap * sizeof *out->list.tracks);

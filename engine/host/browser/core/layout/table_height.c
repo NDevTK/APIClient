@@ -354,7 +354,7 @@ static bool th_operands_ask(TableRef table, const TableGrid *grid)
     DCHECK(grid != NULL && table_ref_same(grid->table, table),
            "CSS 2.1 §17.5.3's inputs were asked with no grid or another table's");
     if (grid->ncells == 0) return true;
-    bucket = lexbor_calloc(grid->ncells, sizeof(*bucket));
+    bucket = layout_job_scratch_calloc(grid->ncells, sizeof(*bucket));
     CHECK(bucket != NULL, "out of memory collecting a row's cells for CSS 2.1 §17.5.3");
     /* Every cell box height `th_cell_box_height` reads, in the order `table_heights` reads them. A replaced
        cell is left to that function's own refusal. */
@@ -401,7 +401,7 @@ static bool th_operands_ask(TableRef table, const TableGrid *grid)
             ready = block_flow_first_line_box_baseline_ask(bucket[i].element, &unused, &has);
         }
     }
-    free(bucket);
+    layout_job_scratch_free(bucket);
     if (have_widths) table_widths_release(&widths);
     return ready;
 }
@@ -463,9 +463,9 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
     out->nrows = nrows;
     used_spacing = th_used_spacing(spacing.vertical, collapsing);
     out->spacing = used_spacing;
-    out->rows = nrows == 0 ? NULL : lexbor_calloc(nrows, sizeof(*out->rows));
+    out->rows = nrows == 0 ? NULL : layout_job_scratch_calloc(nrows, sizeof(*out->rows));
     CHECK(nrows == 0 || out->rows != NULL, "out of memory allocating CSS 2.1 §17.5.3's row heights");
-    bucket = grid->ncells == 0 ? NULL : lexbor_calloc(grid->ncells, sizeof(*bucket));
+    bucket = grid->ncells == 0 ? NULL : layout_job_scratch_calloc(grid->ncells, sizeof(*bucket));
     CHECK(grid->ncells == 0 || bucket != NULL, "out of memory collecting a row's cells for CSS 2.1 §17.5.3");
     for (r = 0; r < nrows; r++) {
         CssPx term = th_declared_term(rows[r].element);
@@ -631,7 +631,7 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
                "ever increases a row and re-reads the array per cell, so a violation here is two cells' "
                "requirements having been satisfied against different copies of the heights");
     }
-    free(bucket);
+    layout_job_scratch_free(bucket);
     if (have_widths) table_widths_release(&widths);
     table_box_rows_free(rows, nrows);
     DCHECK(out->content.px >= 0.0,
@@ -642,6 +642,7 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
 bool table_heights_question_ask(TableRef table, bool assigned, const TableUsedHeights **out)
 {
     LayoutQuestion q = layout_question(LAYOUT_Q_TABLE_HEIGHTS, table_ref_key(table), NULL, assigned ? 1u : 2u);
+    static const TableUsedHeights NONE;
     LayoutAnswer a;
 
     DCHECK(out != NULL, "a table's row heights were asked for with nowhere to put them");
@@ -649,29 +650,25 @@ bool table_heights_question_ask(TableRef table, bool assigned, const TableUsedHe
         "A table's row heights asked for themselves: a cell's content height or baseline read its own table's "
         "rows. Fix it at the rule that re-enters, never by a limit.");
     if (!layout_job_ask(q, &a)) return false;
-    *out = a.table_heights;
+    /* A cycle's zero answer is a table of no height (layout_job_ask). */
+    *out = a.table_heights != NULL ? a.table_heights : &NONE;
     return true;
 }
 
-void table_heights_question_run(LayoutQuestion q, size_t at)
+bool table_heights_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     TableRef table;
     TableGrid grid;
     TableUsedHeights h;
     TableUsedHeights *stored;
-    LayoutAnswer a;
-    ThreadWorkSpan tw;
 
     DCHECKF(q.kind == LAYOUT_Q_TABLE_HEIGHTS && q.element != NULL && (q.code == 1 || q.code == 2),
             "a table's row heights body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
-    thread_work_begin(&tw);
     table = table_ref_of_key(q.element);
     table_grid_build(table, &grid);
     if (!th_operands_ask(table, &grid)) {
         table_grid_release(&grid);
-        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
-        layout_job_suspend(at);
-        return;
+        return false;
     }
     th_heights(table, &grid, q.code == 1, &h);
     table_grid_release(&grid);
@@ -681,28 +678,29 @@ void table_heights_question_run(LayoutQuestion q, size_t at)
     stored->rows = h.nrows == 0 ? NULL : (CssPx *)(stored + 1);
     if (h.nrows != 0) memcpy(stored->rows, h.rows, h.nrows * sizeof *h.rows);
     table_heights_release(&h);
-    memset(&a, 0, sizeof a);
-    a.table_heights = stored;
-    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
-    layout_job_answer(at, &a);
+    a->table_heights = stored;
+    return true;
 }
 
 /* A read of LAYOUT_Q_TABLE_HEIGHTS into the caller's `out`. */
 static void th_read(TableRef table, const TableGrid *grid, bool assigned, TableUsedHeights *out)
 {
     const TableUsedHeights *answer;
-    LayoutJobDrive d;
 
     DCHECK(grid != NULL && out != NULL && table_ref_same(grid->table, table),
            "CSS 2.1 §17.5.3's table height was read with no grid, another table's, or nowhere to put it");
-    layout_job_drive_begin(&d);
-    while (!table_heights_question_ask(table, assigned, &answer)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(table_heights_question_ask(table, assigned, &answer));
+    if (answer->nrows == 0 && grid->nrows != 0) {
+        *out = *answer;
+        out->nrows = grid->nrows;
+        out->rows = layout_job_scratch_calloc(grid->nrows, sizeof *out->rows);
+        return;
+    }
     DCHECKF(answer->nrows == grid->nrows,
             "CSS 2.1 §17.5.3's answer holds %zu rows and the reader's grid of the same table %zu",
             answer->nrows, grid->nrows);
     *out = *answer;
-    out->rows = answer->nrows == 0 ? NULL : lexbor_malloc(answer->nrows * sizeof *out->rows);
+    out->rows = answer->nrows == 0 ? NULL : layout_job_scratch_alloc(answer->nrows * sizeof *out->rows);
     CHECK(answer->nrows == 0 || out->rows != NULL, "out of memory copying CSS 2.1 §17.5.3's row heights");
     if (answer->nrows != 0) memcpy(out->rows, answer->rows, answer->nrows * sizeof *out->rows);
 }
@@ -836,7 +834,7 @@ void table_heights_release(TableUsedHeights *h)
     DCHECK(h != NULL, "CSS 2.1 §17.5.3's answer was released with nothing to release");
     DCHECK(h->rows != NULL || h->nrows == 0,
            "CSS 2.1 §17.5.3's answer was released holding no row array and a non-zero row count");
-    free(h->rows);
+    layout_job_scratch_free(h->rows);
     h->rows = NULL;
     h->nrows = 0;
 }

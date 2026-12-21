@@ -36,24 +36,6 @@
 #include "core/timing/thread_work.h"   /* the residency span a paid answer is re-derived in */
 #include "solver/metrics.h"   /* `_layoutRunMeasures`, `_layoutRunMeasuredAgain`, `_layoutAnswersShed` */
 
-static char *is_computed(lxb_dom_element_t *el, const char *name)
-{
-    char *v = css_computed_value(el, name);
-
-    DCHECK(v != NULL, "the cascade produced no computed value for a property this engine models — every one of "
-                      "them is in lexbor's registry with an initial value, so the last layer always answers");
-    return v;
-}
-
-static bool is_computed_is(lxb_dom_element_t *el, const char *name, const char *kw)
-{
-    char *v = is_computed(el, name);
-    bool same = strcmp(v, kw) == 0;
-
-    free(v);
-    return same;
-}
-
 /* ---- One side of an inline box: one property table, two questions ----------------------------------------
    The three properties of one side are written once (CSS 2 §8.1 "Box dimensions": padding, border, margin),
    for both css-sizing-3 §2.2 "Intrinsic Size Contributions"' outer size ("auto margins are treated as zero")
@@ -501,6 +483,7 @@ typedef struct {
     InlineRunWalk walk;
     bool in_text;
     TextRunText text;
+    bool walked;      /* the content is a run's, collected by `walk`; false for a label's characters */
     bool collected;   /* the walk ended and the collection is closed */
     IsFloats floats;
 } IsMeasure;
@@ -602,21 +585,20 @@ static void is_record_grow(IntrinsicSizeRecord *r)
     r->cap = cap;
 }
 
-/* `walked` is false for a label, whose collection is supplied characters with no walk over the tree. */
-static void is_measure_release(IsMeasure *k, bool walked)
+static void is_measure_release(IsMeasure *k)
 {
     if (!k->collected) {
         /* An abandoned collection is closed so the measurement can be released. */
-        if (walked) inline_run_walk_release(&k->walk);
+        if (k->walked) inline_run_walk_release(&k->walk);
         text_run_measure_finish_begin(&k->m);
     }
     text_run_measure_release(&k->m);
 }
 
-/* Ends `h`'s measurement; `walked` as is_measure_release's. */
-static void is_measure_end(IsHeld *h, bool walked)
+/* Ends `h`'s measurement. */
+static void is_measure_end(IsHeld *h)
 {
-    is_measure_release(h->meas, walked);
+    is_measure_release(h->meas);
     free(h->meas);
     h->meas = NULL;
 }
@@ -640,10 +622,30 @@ static void is_menu_list_release(IsHeld *h)
 static void is_table_release(IsHeld *h)
 {
     table_grid_release(&h->table->grid);
-    free(h->table->captions);
+    layout_job_scratch_free(h->table->captions);
     free(h->table);
     h->table = NULL;
 }
+
+/* A measurement or walk abandoned inside a commit, back at its start. */
+static void is_held_restart(void *held)
+{
+    IsHeld *h = held;
+
+    if (h->meas != NULL) is_measure_end(h);
+    if (h->table != NULL) is_table_release(h);
+    if (h->menu != NULL) is_menu_list_release(h);
+    h->prev = NULL;
+}
+
+/* One step's writes to entry `h`, after the step's last read (core/layout/layout_job.h's commit). */
+#define IS_COMMIT(h, ...) do {                                \
+    LayoutJobCommit commit_;                                  \
+                                                              \
+    layout_job_commit_begin(&commit_, is_held_restart, (h));  \
+    __VA_ARGS__;                                              \
+    layout_job_commit_end(&commit_);                          \
+} while (0)
 
 void intrinsic_size_record_release(IntrinsicSizeRecord *r)
 {
@@ -658,7 +660,7 @@ void intrinsic_size_record_release(IntrinsicSizeRecord *r)
             "one new key", r->used, r->built);
     for (i = 0; i < r->cap; i++) {
         if (r->tab[i].el == NULL || r->tab[i].held == NULL) continue;
-        if (r->tab[i].held->meas != NULL) is_measure_end(r->tab[i].held, r->tab[i].kind == IS_ENTRY_RUN);
+        if (r->tab[i].held->meas != NULL) is_measure_end(r->tab[i].held);
         if (r->tab[i].held->table != NULL) is_table_release(r->tab[i].held);
         if (r->tab[i].held->menu != NULL) is_menu_list_release(r->tab[i].held);
         free(r->tab[i].held);
@@ -690,8 +692,12 @@ void intrinsic_size_record_shed(IntrinsicSizeRecord *r)
    (is_rederive), and counted served as the job's no-pressure twin's ask was. */
 static IsHeld *is_paid_held(IntrinsicSizeRecord *r, size_t i)
 {
-    IsHeld *h = lexbor_calloc(1, sizeof *h);
+    LayoutJobCommit commit;
+    IsHeld *h;
 
+    layout_job_commit_begin(&commit, NULL, NULL);
+    h = lexbor_calloc(1, sizeof *h);
+    layout_job_commit_end(&commit);
     CHECK(h != NULL, "out of memory re-deriving one intrinsic inline size answer");
     h->rederive = true;
     h->reads = r->tab[i].paid_reads;
@@ -719,33 +725,37 @@ static IsHeld *is_shared_run(lxb_dom_element_t *el, IsKind kind, BlockFlowRun ru
     return h;
 }
 
-/* Ends one activation of `h`'s ask, begun when the job had made `at` context reads, and answers it when `done`.
-   Only the activation's own reads are the entry's: another question's between two activations decide nothing
-   about it. */
-static bool is_activation_end(IsHeld *h, uint64_t at, bool done)
-{
-    h->reads += layout_job_context_taints() - at;
-    if (done) h->answered = true;
-    return done;
-}
+/* Runs one activation of `h`'s ask, `steps`, and answers the entry when it is done. Only the activation's own context
+   reads are the entry's: another question's between two activations decide nothing about it. */
+#define IS_ACTIVATION(h, done, steps) do {                    \
+    LayoutJobReads reads_;                                    \
+                                                              \
+    layout_job_reads_begin(&reads_, &(h)->reads);             \
+    (done) = (steps);                                         \
+    layout_job_reads_end(&reads_);                            \
+    if (done) (h)->answered = true;                           \
+} while (0)
 
 /* A run answer no grid row context decided, held in the job's shared record as well, where every context
    serves it. A key the shared record holds already is left as it is. */
 static void is_publish(lxb_dom_element_t *el, BlockFlowRun run, const IsHeld *h)
 {
     IntrinsicSizeRecord *s = layout_job_intrinsic_sizes_shared();
+    LayoutJobCommit commit;
     IsHeld *copy;
     size_t i;
 
     DCHECK(h->answered && s != NULL, "an intrinsic size entry was shared before it was answered, or with no job");
     if (h->reads != 0) return;
     if (s->cap != 0 && s->tab[is_key_probe(s->tab, s->cap, el, IS_ENTRY_RUN, run)].el != NULL) return;
+    layout_job_commit_begin(&commit, NULL, NULL);
     copy = lexbor_calloc(1, sizeof *copy);
     CHECK(copy != NULL, "out of memory sharing one intrinsic inline size answer");
     copy->answered = true;
     copy->reads = h->reads;
     copy->sizes = h->sizes;
     if (s->used * 2 >= s->cap) is_record_grow(s);
+    layout_job_commit_end(&commit);
     i = is_key_probe(s->tab, s->cap, el, IS_ENTRY_RUN, run);
     s->tab[i].el = el;
     s->tab[i].kind = IS_ENTRY_RUN;
@@ -763,6 +773,7 @@ static void is_publish(lxb_dom_element_t *el, BlockFlowRun run, const IsHeld *h)
 static IsHeld *is_held_of(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
 {
     IntrinsicSizeRecord *r = layout_job_intrinsic_sizes();
+    LayoutJobCommit commit;
     IsHeld *h;
     size_t i;
 
@@ -787,9 +798,11 @@ static IsHeld *is_held_of(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
         r->served++;
         return h;
     }
+    layout_job_commit_begin(&commit, NULL, NULL);
     h = lexbor_calloc(1, sizeof *h);
     CHECK(h != NULL, "out of memory holding one intrinsic inline size measurement");
     if (r->used * 2 >= r->cap) is_record_grow(r);
+    layout_job_commit_end(&commit);
     i = is_key_probe(r->tab, r->cap, el, kind, run);
     r->tab[i].el = el;
     r->tab[i].kind = kind;
@@ -800,24 +813,6 @@ static IsHeld *is_held_of(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
     r->built++;
     return h;
 }
-
-#if APICLIENT_DEV
-/* Whether the current job's record, or its shared one, holds the key answered or paid, counting nothing, for
-   asserts. */
-static bool is_answered_peek(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
-{
-    IntrinsicSizeRecord *r = layout_job_intrinsic_sizes(), *s = layout_job_intrinsic_sizes_shared();
-    size_t i;
-
-    if (r != NULL && r->cap != 0) {
-        i = is_key_probe(r->tab, r->cap, el, kind, run);
-        if (r->tab[i].el != NULL) return r->tab[i].held == NULL || r->tab[i].held->answered;
-    }
-    if (s == NULL || s->cap == 0 || kind != IS_ENTRY_RUN) return false;
-    i = is_key_probe(s->tab, s->cap, el, kind, run);
-    return s->tab[i].el != NULL;
-}
-#endif
 
 /* A paid answer re-derived in a residency span: answered as it was, its reads the ones its first activations
    made (a residency span counts no context read). */
@@ -830,114 +825,97 @@ static void is_rederived(IsHeld *h)
     METRIC_ADD(answers_rederived, 1);
 }
 
-static bool is_label_steps(lxb_dom_element_t *el, const lxb_char_t *text, size_t len, bool rests, IsHeld *h)
+/* Measures `text`, supplied characters in `el`'s style, into `h->meas` from where it stands. Each character
+   collected and each step after the collection is one of a resting drive's line items, so a page-sized text rests
+   between activations. False when the allowance ran out first. */
+static bool is_text_steps(lxb_dom_element_t *el, const lxb_char_t *text, size_t len, IsHeld *h)
 {
-    if (h->meas == NULL) {
-        h->meas = is_measure_new();
-        text_run_measure_init(&h->meas->m);
-        text_run_measure_chars_begin(&h->meas->m, el, text, len, &h->meas->text);
-    }
-    /* The characters are collected one per item and the steps after the collection take theirs, each counted
-       against a resting drive's line items, so a page-sized label rests between activations. */
+    if (h->meas == NULL)
+        IS_COMMIT(h, {
+            h->meas = is_measure_new();
+            text_run_measure_init(&h->meas->m);
+            text_run_measure_chars_begin(&h->meas->m, el, text, len, &h->meas->text);
+        });
     while (!h->meas->collected) {
         if (text_run_measure_text_done(&h->meas->text)) {
-            text_run_measure_finish_begin(&h->meas->m);
-            h->meas->collected = true;
+            IS_COMMIT(h, {
+                text_run_measure_finish_begin(&h->meas->m);
+                h->meas->collected = true;
+            });
             break;
         }
-        if (rests && layout_job_allowance_spent()) return false;
-        text_run_measure_text_step(&h->meas->m, &h->meas->text);
-        if (rests) layout_job_line_items_charge(1);
+        if (layout_job_allowance_spent()) return false;
+        IS_COMMIT(h, text_run_measure_text_step(&h->meas->m, &h->meas->text));
+        layout_job_line_items_charge(1);
     }
     while (!text_run_measure_finish_done(&h->meas->m)) {
-        if (rests && layout_job_allowance_spent()) return false;
-        text_run_measure_finish_step(&h->meas->m);
-        if (rests) layout_job_line_items_charge(1);
+        if (layout_job_allowance_spent()) return false;
+        IS_COMMIT(h, text_run_measure_finish_step(&h->meas->m));
+        layout_job_line_items_charge(1);
     }
-    h->sizes.min_content = text_run_measure_min_content(&h->meas->m);
-    h->sizes.max_content = text_run_measure_max_content(&h->meas->m);
-    is_measure_end(h, false);
     return true;
 }
 
-/* The label's measurement, continued from where the job's record holds it. `rests` counts each item against a
-   resting drive's line items and answers false when they are spent; otherwise it runs to the answer. */
-static bool is_label_width(lxb_dom_element_t *el, const lxb_char_t *text, size_t len, bool rests, CssPx *out)
+static bool is_label_steps(lxb_dom_element_t *el, const lxb_char_t *text, size_t len, IsHeld *h)
+{
+    if (!is_text_steps(el, text, len, h)) return false;
+    IS_COMMIT(h, {
+        h->sizes.min_content = text_run_measure_min_content(&h->meas->m);
+        h->sizes.max_content = text_run_measure_max_content(&h->meas->m);
+        is_measure_end(h);
+    });
+    return true;
+}
+
+bool intrinsic_label_width_ask(lxb_dom_element_t *el, const lxb_char_t *text, size_t len, CssPx *out)
 {
     BlockFlowRun none;
     IsHeld *h;
+    bool done = true;
 
     DCHECK(out != NULL, "a label's width was asked for with nowhere to put it");
     none.after = NULL;
     none.end = NULL;
     h = is_held_of(el, IS_ENTRY_LABEL, none);
     if (h->rederive) {
+        LayoutJobDrive d;
+
+        /* Under a drive nested at the ask, which takes no allowance. */
         thread_work_residency_begin();
-        (void)is_label_steps(el, text, len, false, h);
+        layout_job_drive_begin(&d);
+        done = is_label_steps(el, text, len, h);
+        layout_job_drive_end(&d);
         thread_work_residency_end();
+        DCHECK(done, "a paid label's measurement stopped on a drive that takes no allowance");
         is_rederived(h);
     }
-    if (!h->answered) {
-        uint64_t at = layout_job_context_taints();
-
-        if (!is_activation_end(h, at, is_label_steps(el, text, len, rests, h))) return false;
-    }
-    *out = h->sizes.max_content;
-    return true;
-}
-
-bool intrinsic_label_width_ask(lxb_dom_element_t *el, const lxb_char_t *text, size_t len, CssPx *out)
-{
-    return is_label_width(el, text, len, true, out);
+    if (!h->answered) IS_ACTIVATION(h, done, is_label_steps(el, text, len, h));
+    if (done) *out = h->sizes.max_content;
+    return done;
 }
 
 CssPx intrinsic_label_width(lxb_dom_element_t *el, const lxb_char_t *text, size_t len)
 {
     CssPx w;
-    bool answered;
 
-    /* NAMED RESIDUAL. Not covered: a label first measured here, by a reader that cannot answer "not yet",
-       runs whole on the current job. Next: intrinsic_label_width_ask under the resting drive of each step
-       machine whose layout reaches the element, ahead of its read, as html_element_view.c's members ask
-       their own target's. How its absence shows: a slice overrun inside a layout member over a page whose
-       Image Button carries a page-sized `alt`, with `_layoutJobRests` flat. */
-    answered = is_label_width(el, text, len, false, &w);
-    DCHECK(answered, "a label measure that counts no allowance answered \"not yet\"");
+    LAYOUT_READ(intrinsic_label_width_ask(el, text, len, &w));
     return w;
 }
 
-/* One drop-down box label in `select`'s style, measured from the menu's `label`, continued from where `h` holds
-   it; the label is released once measured. */
-static bool is_menu_label_steps(lxb_dom_element_t *select, IsHeld *h, bool rests)
+/* One drop-down box label in `select`'s style, measured from the menu's `label`; the label is released once
+   measured. */
+static bool is_menu_label_steps(lxb_dom_element_t *select, IsHeld *h)
 {
     IsMenuList *k = h->menu;
 
-    if (h->meas == NULL) {
-        h->meas = is_measure_new();
-        text_run_measure_init(&h->meas->m);
-        text_run_measure_chars_begin(&h->meas->m, select, (const lxb_char_t *)k->label, strlen(k->label),
-                                     &h->meas->text);
-    }
-    while (!h->meas->collected) {
-        if (text_run_measure_text_done(&h->meas->text)) {
-            text_run_measure_finish_begin(&h->meas->m);
-            h->meas->collected = true;
-            break;
-        }
-        if (rests && layout_job_allowance_spent()) return false;
-        text_run_measure_text_step(&h->meas->m, &h->meas->text);
-        if (rests) layout_job_line_items_charge(1);
-    }
-    while (!text_run_measure_finish_done(&h->meas->m)) {
-        if (rests && layout_job_allowance_spent()) return false;
-        text_run_measure_finish_step(&h->meas->m);
-        if (rests) layout_job_line_items_charge(1);
-    }
-    if (text_run_measure_max_content(&h->meas->m).px > k->widest)
-        k->widest = text_run_measure_max_content(&h->meas->m).px;
-    is_measure_end(h, false);
-    free(k->label);
-    k->label = NULL;
+    if (!is_text_steps(select, (const lxb_char_t *)k->label, strlen(k->label), h)) return false;
+    IS_COMMIT(h, {
+        if (text_run_measure_max_content(&h->meas->m).px > k->widest)
+            k->widest = text_run_measure_max_content(&h->meas->m).px;
+        is_measure_end(h);
+        free(k->label);
+        k->label = NULL;
+    });
     return true;
 }
 
@@ -967,38 +945,42 @@ static bool is_option_in_group(lxb_dom_node_t *opt, lxb_dom_node_t *select)
    optgroup) measured in the select's own style, and for a multiple-selection box the "N selected" text over
    the list's length; size containment measures no option. Each node of the walk, each node of an option's
    subtree and each label character is one of a resting drive's line items. */
-static bool is_menu_list_steps(lxb_dom_element_t *select, IsHeld *h, bool rests)
+static bool is_menu_list_steps(lxb_dom_element_t *select, IsHeld *h)
 {
     lxb_dom_node_t *sel = lxb_dom_interface_node(select);
     bool measures = !containment_size(select);
     IsMenuList *k;
 
     if (h->menu == NULL) {
-        h->menu = lexbor_calloc(1, sizeof *h->menu);
-        CHECK(h->menu != NULL, "out of memory walking a drop-down box's options");
-        h->menu->at = html_form_option_list_walk_next(sel, NULL);
+        IS_COMMIT(h, {
+            h->menu = lexbor_calloc(1, sizeof *h->menu);
+            CHECK(h->menu != NULL, "out of memory walking a drop-down box's options");
+            h->menu->at = html_form_option_list_walk_next(sel, NULL);
+        });
     }
     k = h->menu;
     for (;;) {
         if (k->label != NULL) {
-            if (!is_menu_label_steps(select, h, rests)) return false;
+            if (!is_menu_label_steps(select, h)) return false;
             continue;
         }
-        if (rests && layout_job_allowance_spent()) return false;
+        if (layout_job_allowance_spent()) return false;
         if (k->collecting) {
             const char *t;
             size_t n;
 
             if (!html_option_text_done(&k->text)) {
-                html_option_text_step(&k->text);
-                if (rests) layout_job_line_items_charge(1);
+                IS_COMMIT(h, html_option_text_step(&k->text));
+                layout_job_line_items_charge(1);
                 continue;
             }
-            t = html_option_text_result(&k->text, &n);
-            is_menu_label_set(k, t, n, is_option_in_group(k->at, sel));
-            html_option_text_release(&k->text);
-            k->collecting = false;
-            k->at = html_form_option_list_walk_next(sel, k->at);
+            IS_COMMIT(h, {
+                t = html_option_text_result(&k->text, &n);
+                is_menu_label_set(k, t, n, is_option_in_group(k->at, sel));
+                html_option_text_release(&k->text);
+                k->collecting = false;
+                k->at = html_form_option_list_walk_next(sel, k->at);
+            });
             continue;
         }
         if (k->at == NULL) {
@@ -1008,11 +990,13 @@ static bool is_menu_list_steps(lxb_dom_element_t *select, IsHeld *h, bool rests)
             /* HTMLSelectElement::MultipleOptionsSelectedText(length()): IDS_FORM_SELECT_MENU_LIST_TEXT in the
                en-US locale. */
             snprintf(count, sizeof count, "%u selected", k->options);
-            is_menu_label_set(k, count, strlen(count), false);
-            k->summary = true;
+            IS_COMMIT(h, {
+                is_menu_label_set(k, count, strlen(count), false);
+                k->summary = true;
+            });
             continue;
         }
-        if (rests) layout_job_line_items_charge(1);
+        layout_job_line_items_charge(1);
         if (k->at->type == LXB_DOM_NODE_TYPE_ELEMENT && k->at->ns == LXB_NS_HTML &&
             lxb_html_tree_node_is(k->at, LXB_TAG_OPTION)) {
             size_t len = 0;
@@ -1021,10 +1005,12 @@ static bool is_menu_list_steps(lxb_dom_element_t *select, IsHeld *h, bool rests)
 
             k->options++;
             if (measures && label != NULL && len != 0) {
-                is_menu_label_set(k, (const char *)label, len, is_option_in_group(k->at, sel));
+                IS_COMMIT(h, is_menu_label_set(k, (const char *)label, len, is_option_in_group(k->at, sel)));
             } else if (measures) {
-                html_option_text_begin(&k->text, k->at);
-                k->collecting = true;
+                IS_COMMIT(h, {
+                    html_option_text_begin(&k->text, k->at);
+                    k->collecting = true;
+                });
                 continue;
             }
         }
@@ -1032,14 +1018,15 @@ static bool is_menu_list_steps(lxb_dom_element_t *select, IsHeld *h, bool rests)
     }
     h->sizes.max_content = css_px(k->widest);
     h->sizes.min_content = h->sizes.max_content;
-    is_menu_list_release(h);
+    IS_COMMIT(h, is_menu_list_release(h));
     return true;
 }
 
-static bool is_menu_list_width(lxb_dom_element_t *select, bool rests, CssPx *out)
+bool intrinsic_menu_list_label_width_ask(lxb_dom_element_t *select, CssPx *out)
 {
     BlockFlowRun none;
     IsHeld *h;
+    bool done = true;
     char nbuf[160];
 
     DCHECKF(lxb_html_tree_node_is(lxb_dom_interface_node(select), LXB_TAG_SELECT) &&
@@ -1049,34 +1036,16 @@ static bool is_menu_list_width(lxb_dom_element_t *select, bool rests, CssPx *out
     none.after = NULL;
     none.end = NULL;
     h = is_held_of(select, IS_ENTRY_MENU_LIST, none);
-    if (!h->answered) {
-        uint64_t at = layout_job_context_taints();
-
-        if (!is_activation_end(h, at, is_menu_list_steps(select, h, rests))) return false;
-    }
-    *out = h->sizes.max_content;
-    return true;
-}
-
-bool intrinsic_menu_list_label_width_ask(lxb_dom_element_t *select)
-{
-    CssPx w;
-
-    return is_menu_list_width(select, true, &w);
+    if (!h->answered) IS_ACTIVATION(h, done, is_menu_list_steps(select, h));
+    if (done) *out = h->sizes.max_content;
+    return done;
 }
 
 CssPx intrinsic_menu_list_label_width(lxb_dom_element_t *select)
 {
     CssPx w;
-    bool answered;
 
-    /* Named residual, as intrinsic_label_width's: a drop-down box first measured by a reader that cannot answer
-       "not yet" (a block size read) walks its options whole on the current job. Next: the menu list's ask under
-       the resting drive of each step machine whose layout reaches the select, ahead of its read. How its absence
-       shows: a slice overrun in a layout member over a page whose select holds a page-sized option list, with
-       `_layoutJobRests` flat. */
-    answered = is_menu_list_width(select, false, &w);
-    DCHECK(answered, "a drop-down box's label measure that counts no allowance answered \"not yet\"");
+    LAYOUT_READ(intrinsic_menu_list_label_width_ask(select, &w));
     return w;
 }
 
@@ -1092,33 +1061,48 @@ IntrinsicSizeWalk *intrinsic_size_walk_of(lxb_dom_element_t *el)
 /* One step of a run's collection: a character of the text node it is in, one child, or the end of a box. It
    answers the items it took, at least one, or zero for an atomic inline whose sizes are not ready, with the
    walk still naming it. */
-static size_t is_collect_step(IsMeasure *k)
+static size_t is_collect_step(IsHeld *h)
 {
+    IsMeasure *k = h->meas;
     TextRunMeasure *m = &k->m;
+    LayoutJobCommit commit;
+    IsChildNext kind;
     size_t before = m->count;
     lxb_dom_element_t *parent;
     lxb_dom_node_t *node = NULL;
     BoxTreeChild c;
 
     if (k->in_text) {
-        text_run_measure_text_step(m, &k->text);
-        k->in_text = !text_run_measure_text_done(&k->text);
+        IS_COMMIT(h, {
+            text_run_measure_text_step(m, &k->text);
+            k->in_text = !text_run_measure_text_done(&k->text);
+        });
         return m->count > before ? m->count - before : 1;
     }
     switch (inline_run_walk_next(&k->walk, &parent, &c)) {
     case INLINE_RUN_END:
         return 1;
-    case INLINE_RUN_CLOSE:
+    case INLINE_RUN_CLOSE: {
         /* The box is complete on this run, so its closing edge is here; a box the run ends inside gets none
            (§9.2.1.1's "open at the end of the line"). */
-        text_run_measure_add_box_edge(m, parent, is_intrinsic_edge_px(parent, INTRINSIC_AXIS_HORIZONTAL, true));
+        CssPx edge = is_intrinsic_edge_px(parent, INTRINSIC_AXIS_HORIZONTAL, true);
+
+        IS_COMMIT(h, {
+            text_run_measure_add_box_edge(m, parent, edge);
+            inline_run_walk_take(&k->walk, NULL);
+        });
         return 1;
+    }
     case INLINE_RUN_CHILD:
         break;
     }
-    switch (is_child(m, &k->floats, parent, c, &node)) {
+    kind = is_child(m, &k->floats, parent, c, &node);
+    if (kind == IS_CHILD_NOT_YET) return 0;
+    /* Whatever `is_child` adds is its last act, after its reads. */
+    layout_job_commit_begin(&commit, is_held_restart, h);
+    switch (kind) {
     case IS_CHILD_NOT_YET:
-        return 0;
+        break;
     case IS_CHILD_PLACED:
         inline_run_walk_take(&k->walk, NULL);
         break;
@@ -1141,6 +1125,7 @@ static size_t is_collect_step(IsMeasure *k)
         inline_run_walk_take(&k->walk, lxb_dom_interface_element(node));
         break;
     }
+    layout_job_commit_end(&commit);
     return m->count > before ? m->count - before : 1;
 }
 
@@ -1170,14 +1155,14 @@ static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
         /* Collected before any of it is measured: [UAX14]'s rules read forward past the boundary they decide
            (LB25 by three characters, LB9 across any number of marks); see core/layout/text_run.h. */
         if (layout_job_allowance_spent()) return false;
-        h->meas = is_measure_new();
-        k = h->meas;
-        text_run_measure_init(&k->m);
-        inline_run_walk_begin(&k->walk, el, run);
-        k->in_text = false;
-        k->collected = false;
-        k->floats.left = k->floats.right = k->floats.below = false;
-        k->floats.row = k->floats.rows = k->floats.min = css_px(0.0);
+        IS_COMMIT(h, {
+            h->meas = is_measure_new();
+            k = h->meas;
+            k->walked = true;
+            text_run_measure_init(&k->m);
+            inline_run_walk_begin(&k->walk, el, run);
+            k->floats.row = k->floats.rows = k->floats.min = css_px(0.0);
+        });
     }
     k = h->meas;
     while (!k->collected) {
@@ -1185,12 +1170,14 @@ static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
 
         if (layout_job_allowance_spent()) return false;
         if (k->walk.done && !k->in_text) {
-            inline_run_walk_end(&k->walk);
-            text_run_measure_finish_begin(&k->m);
-            k->collected = true;
+            IS_COMMIT(h, {
+                inline_run_walk_end(&k->walk);
+                text_run_measure_finish_begin(&k->m);
+                k->collected = true;
+            });
             break;
         }
-        n = is_collect_step(k);
+        n = is_collect_step(h);
         if (n == 0) {
             DCHECK(layout_job_allowance_spent() || layout_job_deferred(),
                    "an atomic inline's intrinsic sizes answered \"not yet\" with the drive's allowance unspent and no "
@@ -1201,20 +1188,20 @@ static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
     }
     while (!text_run_measure_finish_done(&k->m)) {
         if (layout_job_allowance_spent()) return false;
-        text_run_measure_finish_step(&k->m);
+        IS_COMMIT(h, text_run_measure_finish_step(&k->m));
         layout_job_line_items_charge(1);
     }
     h->sizes.min_content = css_px_max(text_run_measure_min_content(&k->m), k->floats.min);
     h->sizes.max_content = css_px_max(text_run_measure_max_content(&k->m), k->floats.rows);
     /* §5.1's answer is two numbers, so the measurement is freed once they are read. */
-    is_measure_end(h, true);
+    IS_COMMIT(h, is_measure_end(h));
     return true;
 }
 
 bool intrinsic_inline_run_sizes_ask(lxb_dom_element_t *el, BlockFlowRun run)
 {
     IsHeld *h = is_held_of(el, IS_ENTRY_RUN, run);
-    uint64_t at;
+    bool done;
 
     if (h->rederive) {
         LayoutJobDrive d;
@@ -1228,40 +1215,22 @@ bool intrinsic_inline_run_sizes_ask(lxb_dom_element_t *el, BlockFlowRun run)
         is_rederived(h);
     }
     if (h->answered) return true;
-    at = layout_job_context_taints();
-    if (!is_activation_end(h, at, is_run_steps(el, run, h))) return false;
+    IS_ACTIVATION(h, done, is_run_steps(el, run, h));
+    if (!done) return false;
     is_count_measure(el, run);
     is_publish(el, run, h);
     return true;
 }
 
-/* The reader is a drive over the ask, which answers at once where a body asked first. Under a resting drive
-   it measures nothing: the body that reads asked first, so no activation measures what it did not ask for. */
 IntrinsicInlineSizes intrinsic_inline_run_sizes(lxb_dom_element_t *el, BlockFlowRun run)
 {
-    LayoutJobDrive d;
-    IntrinsicInlineSizes out;
     IsHeld *h;
 
     DCHECK(el != NULL, "CSS 2.2 §9.4.2's context was measured with no block container to style it");
-#if APICLIENT_DEV
-    if (layout_job_rests_innermost()) {
-        char nbuf[160];
-
-        DCHECKF(is_answered_peek(el, IS_ENTRY_RUN, run),
-                "an intrinsic inline size of %s was read under a resting drive with no answered ask before it, so "
-                "its drive would measure the run inside this activation; the body whose read reaches here asks "
-                "`intrinsic_inline_sizes_ask` first and propagates \"not yet\", as core/layout/line_box.c's "
-                "atomic inline does", box_subject(el, nbuf, sizeof nbuf));
-    }
-#endif
-    layout_job_drive_begin(&d);
-    while (!intrinsic_inline_run_sizes_ask(el, run)) (void)block_flow_drive_deferred(&d);
+    LAYOUT_READ(intrinsic_inline_run_sizes_ask(el, run));
     h = is_held_of(el, IS_ENTRY_RUN, run);
     DCHECK(h->answered, "an intrinsic inline size measurement answered its ask and holds no answer");
-    out = h->sizes;
-    layout_job_drive_end(&d);
-    return out;
+    return h->sizes;
 }
 
 /* css-sizing-3 §5.2's contribution of one box from its two inner sizes and edges (§2.2 "Intrinsic Size
@@ -1576,7 +1545,7 @@ static IntrinsicInlineSizes is_block_context(lxb_dom_element_t *el)
         /* Strictly forward: the enumeration is exclusive of the box it is seeded with, so the loop is one pass. */
         prev = brk;
     }
-    free(fv);
+    layout_job_scratch_free(fv);
     return out;
 }
 
@@ -1747,10 +1716,10 @@ static bool is_block_context_steps(lxb_dom_element_t *el, IsHeld *h)
         if (!block_flow_context_floats_ask(el, &fv, &fn)) return false;
         for (i = 0; i < fn; i++)
             if (block_flow_static_position_containing_block(fv[i]) == el && !intrinsic_inline_sizes_ask(fv[i])) {
-                free(fv);
+                layout_job_scratch_free(fv);
                 return false;
             }
-        free(fv);
+        layout_job_scratch_free(fv);
     }
     for (;;) {
         lxb_dom_node_t *brk;
@@ -1774,14 +1743,14 @@ static bool is_block_context_ask(lxb_dom_element_t *el)
 {
     BlockFlowRun none;
     IsHeld *h;
-    uint64_t at;
+    bool done;
 
     none.after = NULL;
     none.end = NULL;
     h = is_held_of(el, IS_ENTRY_STACK, none);
     if (h->answered) return true;
-    at = layout_job_context_taints();
-    return is_activation_end(h, at, is_block_context_steps(el, h));
+    IS_ACTIVATION(h, done, is_block_context_steps(el, h));
+    return done;
 }
 
 /* `is_table_sizes`' operands asked ahead of its read: CSS 2.1 §17.5.2.2's column widths read every cell's sizes
@@ -1797,10 +1766,12 @@ static bool is_table_steps(TableRef table, IsHeld *h)
 
     if (h->table == NULL) {
         if (layout_job_allowance_spent() || !table_box_ask(table)) return false;
-        h->table = lexbor_calloc(1, sizeof *h->table);
-        CHECK(h->table != NULL, "out of memory holding one table's grid for its intrinsic inline sizes");
-        table_grid_build(table, &h->table->grid);
-        h->table->ncaptions = table_box_captions(table, &h->table->captions);
+        IS_COMMIT(h, {
+            h->table = lexbor_calloc(1, sizeof *h->table);
+            CHECK(h->table != NULL, "out of memory holding one table's grid for its intrinsic inline sizes");
+            table_grid_build(table, &h->table->grid);
+            h->table->ncaptions = table_box_captions(table, &h->table->captions);
+        });
         DCHECK(h->table->captions != NULL || h->table->ncaptions == 0,
                "CSS 2.1 §17.4's caption boxes came back as a non-zero count with no array");
         layout_job_line_items_charge(h->table->grid.ncells + h->table->ncaptions + 1);
@@ -1823,7 +1794,7 @@ static bool is_table_steps(TableRef table, IsHeld *h)
         t->at++;
         layout_job_line_items_charge(1);
     }
-    is_table_release(h);
+    IS_COMMIT(h, is_table_release(h));
     return true;
 }
 
@@ -1832,14 +1803,14 @@ static bool is_table_ask(TableRef table)
 {
     BlockFlowRun key;
     IsHeld *h;
-    uint64_t at;
+    bool done;
 
     key.after = table.element != NULL ? NULL : table.first;
     key.end = NULL;
     h = is_held_of(table.element != NULL ? table.element : table.container, IS_ENTRY_TABLE, key);
     if (h->answered) return true;
-    at = layout_job_context_taints();
-    return is_activation_end(h, at, is_table_steps(table, h));
+    IS_ACTIVATION(h, done, is_table_steps(table, h));
+    return done;
 }
 
 IntrinsicInlineSizes intrinsic_table_inline_sizes(TableRef table)
@@ -1884,6 +1855,7 @@ static bool is_dispatch_ask(lxb_dom_element_t *el)
 {
     CssDisplay d;
     IntrinsicInlineSizes empty;
+    CssPx unused;
     bool ifc;
 
     DCHECK(el != NULL, "css-sizing-3 §5.1's intrinsic inline sizes were asked for with no element");
@@ -1892,7 +1864,7 @@ static bool is_dispatch_ask(lxb_dom_element_t *el)
     if (replaced_element_of(el).replaced) return true;
     if (lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_SELECT) &&
         lxb_dom_interface_node(el)->ns == LXB_NS_HTML && layout_theme_select_uses_menu_list(el) &&
-        !intrinsic_menu_list_label_width_ask(el))
+        !intrinsic_menu_list_label_width_ask(el, &unused))
         return false;
     if (is_contained_as_empty(el, &empty)) return true;
     d = css_computed_display(el);
@@ -1942,23 +1914,13 @@ static bool is_sized(lxb_dom_element_t *el)
            block_flow_display_is_block_container(d);
 }
 
-void intrinsic_size_question_run(LayoutQuestion q, size_t at)
+bool intrinsic_size_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
-    LayoutAnswer a;
-    ThreadWorkSpan tw;
-
     DCHECKF(q.kind == LAYOUT_Q_INTRINSIC_INLINE && q.element != NULL && q.code == 1,
             "an intrinsic inline size body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
-    thread_work_begin(&tw);
-    if (!is_dispatch_ask(q.element)) {
-        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
-        layout_job_suspend(at);
-        return;
-    }
-    memset(&a, 0, sizeof a);
-    if (is_sized(q.element)) a.intrinsic = is_read(q.element);
-    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
-    layout_job_answer(at, &a);
+    if (!is_dispatch_ask(q.element)) return false;
+    if (is_sized(q.element)) a->intrinsic = is_read(q.element);
+    return true;
 }
 
 /* A stacked question, so a container's measurement asking a child's pushes it rather than measuring it in its
@@ -1987,7 +1949,6 @@ bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
    no frame per level. A reader that did not ask first computes the question on a drive of its own. */
 IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
 {
-    LayoutJobDrive d;
     LayoutAnswer a;
     ReplacedElement rep = replaced_element_of(el);
 
@@ -1995,9 +1956,7 @@ IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
        container's dispatch asks neither, and its read takes them here. */
     if (rep.replaced) return is_replaced_sizes(el, &rep);
     if (is_contained_as_empty(el, &a.intrinsic)) return a.intrinsic;
-    layout_job_drive_begin(&d);
-    while (!is_question_ask(el, &a)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(is_question_ask(el, &a));
     /* A box no arm sizes was answered unread, as zero, and its read is the refusal naming it. */
     if (!is_sized(el)) is_refuse_unsized(el);
     return a.intrinsic;
@@ -2038,13 +1997,9 @@ static IntrinsicInlineSizes is_read(lxb_dom_element_t *el)
            is the sum of the grid container's track sizes (including gutters) in the appropriate axis, when the
            grid is sized under a max-content constraint (min-content constraint)." */
         if (grid) {
-            LayoutJobDrive drive;
 
-            layout_job_drive_begin(&drive);
-            while (!grid_container_inline_sizes_ask(el, containment_inline_size(el), &out.min_content,
-                                                    &out.max_content))
-                (void)block_flow_drive_deferred(&drive);
-            layout_job_drive_end(&drive);
+            LAYOUT_READ(grid_container_inline_sizes_ask(el, containment_inline_size(el), &out.min_content,
+                                                    &out.max_content));
             return out;
         }
         if (!container) is_refuse_unsized(el);

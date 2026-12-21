@@ -86,11 +86,8 @@ bool grid_container_first_baseline_ask(lxb_dom_element_t *container, bool *has, 
 
 bool grid_container_first_baseline(lxb_dom_element_t *container, CssPx *out)
 {
-    LayoutJobDrive d;
     bool has = false;
 
-    layout_job_drive_begin(&d);
-    while (!grid_container_first_baseline_ask(container, &has, out)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(grid_container_first_baseline_ask(container, &has, out));
     return has;
 }

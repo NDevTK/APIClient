@@ -203,7 +203,7 @@ BlockFlowChildKind block_flow_child_kind(lxb_dom_element_t *parent, BoxTreeChild
 
 /* ---- CSS 2.2 §9.5 "Floats"' population, asked by a box that is not the float -------------------------------
    Every float of the block formatting context `el`'s contents are laid out in, in document order: a newly
-   allocated array at `*v` (the caller frees; NULL with `*n` 0 for none). The context is a fact about a formatting
+   allocated array at `*v` (the caller frees with `layout_job_scratch_free`; NULL with `*n` 0 for none). The context is a fact about a formatting
    context, not a child list: §9.5.1 scopes its rules to "other elements in the same block formatting context as
    the float", and §10.6.7 counts "only floats that participate in this block formatting context". It is `el`'s
    contents' context (`block_flow_context_root`), and the walk down skips every subtree that establishes its own,
@@ -624,6 +624,21 @@ bool block_flow_child_top_ask(lxb_dom_element_t *el, CssPx *out);
    (questions may remain); a drive that is not resting always empties its stack. */
 struct LayoutJobDrive;
 bool block_flow_drive_deferred(struct LayoutJobDrive *d);
+
+/* Reads what `asked`, an ask that answers false for "not yet", writes. Inside a body's run a miss unwinds to the
+   drive loop, which computes the question and runs the body again (core/layout/layout_job.h). In any other frame the
+   read drives its question in place. */
+#define LAYOUT_READ(asked) do {                                                                              \
+    if (layout_job_body_open()) {                                                                            \
+        if (!(asked)) layout_job_miss();                                                                     \
+    } else {                                                                                                 \
+        LayoutJobDrive read_drive_;                                                                          \
+                                                                                                             \
+        layout_job_drive_begin(&read_drive_);                                                                \
+        while (!(asked)) (void)block_flow_drive_deferred(&read_drive_);                                      \
+        layout_job_drive_end(&read_drive_);                                                                  \
+    }                                                                                                        \
+} while (0)
 
 /* ---- CSS 2.1 §10.3.7's and §10.6.4's STATIC POSITION -----------------------------------------------------
    The one thing §10.6.3 takes out of the walk above and the two constraint equations then ask for back.

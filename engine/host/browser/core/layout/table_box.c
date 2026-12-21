@@ -16,6 +16,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/table_box.h"
+#include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* One growth step for the three arrays this file builds. Allocation failure is a `CHECK`: a dropped row would
@@ -26,7 +27,7 @@ static void *tb_reserve(void *v, size_t n, size_t *cap, size_t esz)
 
     if (n < *cap) return v;
     *cap = (*cap == 0) ? 8 : *cap * 2;
-    grown = lexbor_realloc(v, *cap * esz);
+    grown = layout_job_scratch_realloc(v, *cap * esz);
     CHECK(grown != NULL,
           "CSS 2.1 §17.2.1's box generation could not allocate one table box's rows or cells — the array holds "
           "one entry per row and per cell of the table being laid out");
@@ -284,7 +285,7 @@ static size_t tb_cells_of_row_element(lxb_dom_element_t *row, TableBoxCell **out
 
     n = tb_remove_irrelevant(TABLE_BOX_ROW, v, n);
     cnt = tb_cells(row, v, n, 0, n, out);
-    free(v);
+    layout_job_scratch_free(v);
     return cnt;
 }
 
@@ -315,7 +316,7 @@ static void tb_rows_of_group(lxb_dom_element_t *group, TableBoxKind gk, TbRowSin
         }
         i = j;
     }
-    free(v);
+    layout_job_scratch_free(v);
 }
 
 /* One row group box visited: its rows go to `sink` and, if asked, the box goes to `gsink` with the rows it
@@ -347,7 +348,7 @@ bool table_box_holds_anonymous_cell(lxb_dom_element_t *part)
         else if (table_box_kind_is_row_group(pk)) holds = v[i].kind != TABLE_BOX_ROW;
         else holds = v[i].kind != TABLE_BOX_CELL && !table_box_kind_is_proper_table_child(v[i].kind);
     }
-    free(v);
+    layout_job_scratch_free(v);
     return holds;
 }
 
@@ -513,7 +514,7 @@ static void tb_generate(TableRef table, const char *asked, TbRowSink *sink, TbGr
     }
     if (ftr < n)
         tb_visit_group(tb_element(&v[ftr]), TABLE_BOX_FOOTER_GROUP, sink, gsink);
-    free(v);
+    layout_job_scratch_free(v);
 }
 
 size_t table_box_rows(TableRef table, TableBoxRow **out)
@@ -567,8 +568,8 @@ void table_box_rows_free(TableBoxRow *rows, size_t nrows)
            "a table's rows were released as a NULL array with a non-zero count — `table_box_rows` stores NULL "
            "only for a count of zero, so the two have been carried apart since it answered");
     for (i = 0; i < nrows; i++)
-        free(rows[i].cells);
-    free(rows);
+        layout_job_scratch_free(rows[i].cells);
+    layout_job_scratch_free(rows);
 }
 
 /* §17.2's box nesting read upward. Between a cell and its table box stand only a row and a row group (a column
@@ -726,7 +727,7 @@ size_t table_box_captions(TableRef table, lxb_dom_element_t ***out)
         caps[cnt] = tb_element(&v[i]);
         cnt++;
     }
-    free(v);
+    layout_job_scratch_free(v);
     *out = caps;
     return cnt;
 }
@@ -764,10 +765,10 @@ size_t table_box_columns(TableRef table, TableBoxColumn **out)
             gn = tb_remove_irrelevant(TABLE_BOX_COLUMN_GROUP, g, gn);
             for (k = 0; k < gn; k++) tb_column_push(&cols, &cnt, &cap, tb_element(&g[k]), group);
             if (gn == 0) tb_column_push(&cols, &cnt, &cap, NULL, group);
-            free(g);
+            layout_job_scratch_free(g);
         }
     }
-    free(v);
+    layout_job_scratch_free(v);
     *out = cols;
     return cnt;
 }

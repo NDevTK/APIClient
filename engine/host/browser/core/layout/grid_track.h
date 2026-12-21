@@ -102,10 +102,9 @@ bool grid_axis_sizing_step(GridAxisSizing *g);
 bool grid_axis_sizing_done(const GridAxisSizing *g);
 void grid_axis_sizing_end(GridAxisSizing *g);
 
-/* The body of LAYOUT_Q_GRID_AXIS question `q` at entry `at` of the current job, run by a drive
-   (core/layout/block_flow.h's `block_flow_drive_deferred`): every step, then the answer memoized, or the entry
-   suspended at the first "not yet" and re-run from its first step, its items' finished measurements served. */
-void grid_track_question_run(LayoutQuestion q, size_t at);
+/* The body of LAYOUT_Q_GRID_AXIS (core/layout/layout_job.h's LayoutBody): every step of §11.3 from the first, its
+   items' finished measurements served. */
+bool grid_track_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 /* §8.5's placement of `container`'s items over its explicit grid (core/layout/grid_placement.h), owned by the
    caller and released with `grid_placement_free`. */

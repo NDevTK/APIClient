@@ -26,6 +26,7 @@
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
 #include "core/layout/used_value.h"
+#include "core/layout/layout_job.h"
 #include "core/timing/thread_work.h"
 
 /* THE SUBJECT OF EVERY CRASH IN THIS FILE, AND IT IS NOT ALWAYS `el`.
@@ -191,16 +192,13 @@ static CssPx sa_edge_from_origin(lxb_dom_element_t *d, FlowPoint o, bool vertica
 }
 
 /* The same edge with its origin asked without a drive: false ("not yet") leaves `*out` unwritten and the
-   deferred question suspended on the current job (core/layout/flow_position.h). The width's intrinsic
-   operands are asked first: an absolutely positioned box's origin solves for an offset over its width, and
-   the far edge reads the width itself. */
+   deferred question suspended on the current job (core/layout/flow_position.h). */
 static bool sa_descendant_edge(lxb_dom_element_t *d, bool vertical, bool ending_at_hi, CssPx *out,
                                bool *contributes)
 {
     FlowPoint o;
     CssPx w, h;
 
-    if (!used_value_width_ask(d)) return false;
     if (!flow_border_box_origin_ask(d, &o)) return false;
     /* §3.3: "Border boxes with zero area do not affect the scrollable overflow area." Both extents are asked so
        the other axis's operands are answered under the resting drive before the border edges are read.
@@ -345,20 +343,20 @@ static bool sa_anon_block_box_fold(lxb_dom_element_t *b, size_t i, bool vertical
        raise a float's or an out-of-flow box's crash at an element this fold has nothing to say about. */
     if (i >= n) {
         DCHECK(i == 0, "an anonymous block box past the end of the enumeration was folded");
-        free(v);
+        layout_job_scratch_free(v);
         *last = true;
         return true;
     }
-    if (!sa_content_origin(b, vertical, &content)) { free(v); return false; }
+    if (!sa_content_origin(b, vertical, &content)) { layout_job_scratch_free(v); return false; }
     origin = css_px_add(content, vertical ? v[i].content_y : v[i].content_x);
     if (!sa_fold_span(b, v[i].run, line_box_available_width_derived(), origin, vertical, ending_at_hi, best)) {
-        free(v);
+        layout_job_scratch_free(v);
         return false;
     }
     if (vertical)
         *best = ending_at_hi ? css_px_max(*best, css_px_add(origin, v[i].height)) : css_px_min(*best, origin);
     *last = i + 1 == n;
-    free(v);
+    layout_job_scratch_free(v);
     return true;
 }
 
@@ -392,7 +390,7 @@ static bool sa_anon_flex_items_fold(lxb_dom_element_t *c, bool vertical, bool en
         seq.end = m[i].end;
         ready = sa_fold_span(c, seq, line_box_available_width_stated(w), at, vertical, ending_at_hi, best);
     }
-    free(m);
+    layout_job_scratch_free(m);
     return ready;
 }
 

@@ -2,7 +2,8 @@
    of every kind layout_job_ask takes; `_layoutStackedServed` those the memo answered and
    `_layoutStackedDeferred` those pushed suspended for their drive. The `_layoutBf*` rows count the CSS 2.1
    §9.4.1 kinds among them; `_layoutBfReplays` counts bodies that returned "not yet" and so run again from their
-   start. `_layoutJobsStep` counts jobs a step machine owned (a fork's clone of one is one too),
+   start. `_layoutBodyUnwinds` counts the runs of any stacked body that ended at a read of an unanswered question.
+   `_layoutJobsStep` counts jobs a step machine owned (a fork's clone of one is one too),
    `_layoutJobRests` the rest points a driver took with its job alive, and `_layoutServedAcrossRest` the memo
    answers of any stacked kind recorded before such a rest and served after it: a nonzero value is a job that
    suspended and resumed with its memo. `_layoutLineItems` counts the items line box fills took under a resting drive and `_layoutFillRests` the asks a fill answered "not yet"
@@ -32,6 +33,7 @@ METRIC(bf_asks,            "_layoutBfAsks",           LIFETIME, "ask",  AGENT, "
 METRIC(bf_served,          "_layoutBfServed",         LIFETIME, "ask",  AGENT, "core/layout/layout_job.c", INT)
 METRIC(bf_deferred,        "_layoutBfDeferred",       LIFETIME, "ask",  AGENT, "core/layout/layout_job.c", INT)
 METRIC(bf_replays,         "_layoutBfReplays",        LIFETIME, "body", AGENT, "core/layout/layout_job.c", INT)
+METRIC(body_unwinds,       "_layoutBodyUnwinds",      LIFETIME, "body", AGENT, "core/layout/layout_job.c", INT)
 METRIC(jobs_step,          "_layoutJobsStep",         LIFETIME, "job",  AGENT, "core/layout/layout_job.c", INT)
 METRIC(job_rests,          "_layoutJobRests",         LIFETIME, "rest", AGENT, "core/layout/layout_job.c", INT)
 METRIC(served_across_rest, "_layoutServedAcrossRest", LIFETIME, "ask",  AGENT, "core/layout/layout_job.c", INT)

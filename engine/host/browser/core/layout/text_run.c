@@ -21,6 +21,7 @@
 #include "core/layout/block_flow.h"
 #include "core/layout/line_break.h"
 #include "core/layout/text_run.h"
+#include "core/layout/layout_job.h"
 #include "core/timing/thread_work.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
@@ -185,8 +186,12 @@ static TextRunItem *tr_append_item(TextRunMeasure *m, TextRunItemKind kind, lxb_
 
     if (m->count == m->capacity) {
         size_t capacity = m->capacity != 0 ? m->capacity * 2 : 32;
-        TextRunItem *grown = lexbor_realloc(m->items, capacity * sizeof *grown);
+        LayoutJobCommit commit;
+        TextRunItem *grown;
 
+        layout_job_commit_begin(&commit, NULL, NULL);
+        grown = lexbor_realloc(m->items, capacity * sizeof *grown);
+        layout_job_commit_end(&commit);
         CHECK(grown != NULL, "out of memory collecting one inline formatting context's items for css-sizing-3 "
                              "§5.1's intrinsic inline sizes. The collection is the run's own text and its "
                              "boxes' edges and nothing more, so a failure here is the physical floor");
@@ -2119,14 +2124,14 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
     DCHECK(v != NULL && line.from <= line.to && line.to <= m->count,
            "a line was reordered with nowhere to hold it, or is not one of the fill's lines");
     v->line = line;
-    v->left = lexbor_malloc((n + 1) * sizeof *v->left);
-    v->right = lexbor_malloc((n + 1) * sizeof *v->right);
-    v->rtl = lexbor_malloc((n + 1) * sizeof *v->rtl);
-    off = lexbor_malloc((n + 1) * sizeof *off);
-    raw = lexbor_malloc((n + 1) * sizeof *raw);
-    plo = lexbor_malloc((n + 1) * sizeof *plo);
-    lv = lexbor_malloc((n + 1) * sizeof *lv);
-    map = lexbor_malloc((n + 1) * sizeof *map);
+    v->left = layout_job_scratch_alloc((n + 1) * sizeof *v->left);
+    v->right = layout_job_scratch_alloc((n + 1) * sizeof *v->right);
+    v->rtl = layout_job_scratch_alloc((n + 1) * sizeof *v->rtl);
+    off = layout_job_scratch_alloc((n + 1) * sizeof *off);
+    raw = layout_job_scratch_alloc((n + 1) * sizeof *raw);
+    plo = layout_job_scratch_alloc((n + 1) * sizeof *plo);
+    lv = layout_job_scratch_alloc((n + 1) * sizeof *lv);
+    map = layout_job_scratch_alloc((n + 1) * sizeof *map);
     CHECK(v->left != NULL && v->right != NULL && v->rtl != NULL && off != NULL && raw != NULL && plo != NULL &&
               lv != NULL && map != NULL,
           "out of memory reordering one line box, which holds one entry per item on the line");
@@ -2191,11 +2196,11 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
     v->left[n] = v->right[n] = reordered ? x : off[n];
     v->reordered = reordered;
     v->rtl[n] = false;
-    free(off);
-    free(raw);
-    free(plo);
-    free(lv);
-    free(map);
+    layout_job_scratch_free(off);
+    layout_job_scratch_free(raw);
+    layout_job_scratch_free(plo);
+    layout_job_scratch_free(lv);
+    layout_job_scratch_free(map);
 }
 
 static size_t tr_visual_index(const TextRunVisualLine *v, size_t i)
@@ -2224,9 +2229,9 @@ bool text_run_visual_line_rtl(const TextRunVisualLine *v, size_t i)
 void text_run_visual_line_release(TextRunVisualLine *v)
 {
     DCHECK(v != NULL && v->left != NULL, "a reordered line was released twice, or never placed");
-    free(v->left);
-    free(v->right);
-    free(v->rtl);
+    layout_job_scratch_free(v->left);
+    layout_job_scratch_free(v->right);
+    layout_job_scratch_free(v->rtl);
     v->left = v->right = NULL;
     v->rtl = NULL;
 }

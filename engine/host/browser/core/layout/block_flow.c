@@ -428,7 +428,7 @@ bool block_flow_context_floats_ask(lxb_dom_element_t *el, lxb_dom_element_t ***v
                 } else {
                     if (local_n == local_cap) {
                         size_t cap = local_cap != 0 ? local_cap * 2 : 4;
-                        lxb_dom_element_t **g = lexbor_realloc(local, cap * sizeof *g);
+                        lxb_dom_element_t **g = layout_job_scratch_realloc(local, cap * sizeof *g);
 
                         CHECK(g != NULL, "out of memory gathering one block formatting context's floats");
                         local = g;
@@ -451,7 +451,7 @@ bool block_flow_context_floats_ask(lxb_dom_element_t *el, lxb_dom_element_t ***v
     *n = held_n;
     *v = NULL;
     if (held_n == 0) return true;
-    *v = malloc(held_n * sizeof **v);
+    *v = layout_job_scratch_alloc(held_n * sizeof **v);
     CHECK(*v != NULL, "out of memory copying one block formatting context's floats");
     memcpy(*v, held, held_n * sizeof **v);
     return true;
@@ -1141,7 +1141,6 @@ bool block_flow_establishes_inline_context_ask(lxb_dom_element_t *el, bool *out)
 
 bool block_flow_establishes_inline_context(lxb_dom_element_t *el)
 {
-    LayoutJobDrive d;
     bool establishes = false;
 
 #if APICLIENT_DEV
@@ -1161,9 +1160,7 @@ bool block_flow_establishes_inline_context(lxb_dom_element_t *el)
                 "`intrinsic_inline_sizes_ask` does for `intrinsic_inline_sizes`", box_subject(el, nbuf, sizeof nbuf));
     }
 #endif
-    layout_job_drive_begin(&d);
-    while (!block_flow_establishes_inline_context_ask(el, &establishes)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(block_flow_establishes_inline_context_ask(el, &establishes));
     return establishes;
 }
 
@@ -1674,14 +1671,14 @@ static size_t bf_wrapper_boxes(lxb_dom_element_t *table, lxb_dom_element_t ***ou
     lxb_dom_element_t **caps = NULL, **v;
     size_t n = table_box_captions(table_ref_of_element(table), &caps), i, k = 0;
 
-    v = lexbor_malloc((n + 1) * sizeof *v);
+    v = layout_job_scratch_alloc((n + 1) * sizeof *v);
     CHECK(v != NULL, "out of memory listing one table wrapper box's children");
     for (i = 0; i < n; i++)
         if (css_computed_keyword_is(caps[i], "caption-side", CSS_KEYWORD_TOP)) v[k++] = caps[i];
     v[k++] = NULL;
     for (i = 0; i < n; i++)
         if (css_computed_keyword_is(caps[i], "caption-side", CSS_KEYWORD_BOTTOM)) v[k++] = caps[i];
-    free(caps);
+    layout_job_scratch_free(caps);
     *out = v;
     return k;
 }
@@ -1718,7 +1715,7 @@ static bool bf_anon_table_box_ask(lxb_dom_element_t *el, TableRef t, BfBox *b)
     char nbuf[160];
 
     n = table_box_captions(t, &v);
-    free(v);
+    layout_job_scratch_free(v);
     if (n != 0)
         DFAILF("%s: an anonymous table's run holds a caption. BUILD its wrapper's stack over a TableRef (CSS 2.1 "
                "§17.4.1 \"Caption position and alignment\"), as bf_wrapper_boxes lists an element's",
@@ -1727,7 +1724,7 @@ static bool bf_anon_table_box_ask(lxb_dom_element_t *el, TableRef t, BfBox *b)
        formatting context". */
     if (!block_flow_context_floats_ask(el, &v, &n)) return false;
     for (i = 0; i < n && !block_flow_node_precedes(lxb_dom_interface_node(v[i]), t.first); i++) {}
-    free(v);
+    layout_job_scratch_free(v);
     if (i != 0)
         DFAILF("%s: an anonymous table follows a float in its block formatting context. BUILD its placement "
                "beside the floats over a TableRef, as bf_avoidance_ask places a table element's",
@@ -1756,9 +1753,9 @@ typedef struct {
     BfRun  run, esc_run;
 } BfWalk;
 
-/* Stage `w` and the baseline pair on `body`'s entry (layout_job.h's LayoutBfCursor), so the body's next run
-   continues at the step `w` names. Answers false, the walk's "not yet". */
-static bool bf_walk_stage(size_t body, lxb_dom_element_t *el, const BfWalk *w, const BfBox *out)
+/* Stages `w` and the baseline pair on the running body's entry (layout_job.h's LayoutBfCursor), so a run that ends
+   before the next stage is followed by one that starts at the step `w` names. */
+static void bf_walk_stage(lxb_dom_element_t *el, const BfWalk *w, const BfBox *out)
 {
     LayoutBfCursor c;
 
@@ -1778,17 +1775,15 @@ static bool bf_walk_stage(size_t body, lxb_dom_element_t *el, const BfWalk *w, c
     c.esc_neg = w->esc_run.neg;
     c.baseline = out->baseline;
     c.has_line_box = out->has_line_box;
-    layout_job_bf_stage(body, el, &c);
-    return false;
+    layout_job_bf_stage(el, &c);
 }
 
-/* Whether `body` staged a walk on its last run; when it did, `w` and the baseline pair are that walk's. */
-static bool bf_walk_resume(size_t body, lxb_dom_element_t *el, BfWalk *w, BfBox *out)
+/* Whether an earlier run of the body staged a walk; when one did, `w` and the baseline pair are that walk's. */
+static bool bf_walk_resume(lxb_dom_element_t *el, BfWalk *w, BfBox *out)
 {
     LayoutBfCursor c;
 
-    /* A walk staged before it classified stands at its start, so it runs as a fresh one. */
-    if (!layout_job_bf_resume(body, el, &c) || !c.classified) return false;
+    if (!layout_job_bf_resume(el, &c)) return false;
     w->prev = c.prev;
     w->brk = c.brk;
     w->wi = c.wi;
@@ -1895,14 +1890,14 @@ static bool bf_float_bottom_ask(lxb_dom_element_t *el, CssPx *bottom, bool *any)
         CssPx edge;
 
         if (!float_placement_ask(v[i], &b)) {
-            free(v);
+            layout_job_scratch_free(v);
             return false;
         }
         edge = css_px_add(b.top, b.height);
         *bottom = *any ? css_px_max(*bottom, edge) : edge;
         *any = true;
     }
-    free(v);
+    layout_job_scratch_free(v);
     return true;
 }
 
@@ -2106,7 +2101,7 @@ static bool bf_clearance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, BfRun
         *has_frame = true;
     }
     if (!bf_require_floats_placeable(el, ce, v, last, NULL)) {
-        free(v);
+        layout_job_scratch_free(v);
         return true;
     }
     DCHECKF(!w->escaping || !*has_frame || css_px_sub(*frame_top, frame_clear).px == 0.0,
@@ -2118,14 +2113,14 @@ static bool bf_clearance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, BfRun
 
         if (!(block_flow_float_is_right(v[i]) ? right : left)) continue;
         if (!float_placement_ask(v[i], &fb)) {
-            free(v);
+            layout_job_scratch_free(v);
             return false;
         }
         edge = css_px_add(fb.top, fb.height);
         bottom = any ? css_px_max(bottom, edge) : edge;
         any = true;
     }
-    free(v);
+    layout_job_scratch_free(v);
     if (!any || (!held_float && hyp.px >= bottom.px)) return true;
     if (!*has_frame) {
         flow_placement_bfc_frame_record(el, frame_clear);
@@ -2268,7 +2263,7 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
             if (clears && (block_flow_float_is_right(v[last]) ? clear_right : clear_left)) held_cleared = true;
         }
     if (last == 0) {
-        free(v);
+        layout_job_scratch_free(v);
         return true;
     }
     table = table_wrapper_generates(css_computed_display(ce));
@@ -2276,7 +2271,7 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     root = block_flow_context_root(el);
     if ((table && !intrinsic_inline_sizes_ask(ce)) || !used_value_content_ask(el, false, &y) ||
         !used_value_px_ask(ce, "margin-top", &mt) || !bf_fit_inputs_ask(el, ce, root, table)) {
-        free(v);
+        layout_job_scratch_free(v);
         return false;
     }
     /* A float `el` holds sits at `el`'s top content edge, which the run escaping through it decides, so that edge
@@ -2294,20 +2289,20 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
             bool fits;
 
             if (!bf_require_floats_placeable(el, ce, v, last, el)) {
-                free(v);
+                layout_job_scratch_free(v);
                 return true;
             }
-            boxes = lexbor_malloc(last * sizeof *boxes);
+            boxes = layout_job_scratch_alloc(last * sizeof *boxes);
             CHECK(boxes != NULL, "out of memory placing a box's context's floats on trial");
             if (!float_placement_trial(el, with_edge, v, last, boxes)) {
-                free(boxes);
-                free(v);
+                layout_job_scratch_free(boxes);
+                layout_job_scratch_free(v);
                 return false;
             }
             bf_fit_inputs(el, ce, root, table, &fit);
             fits = bf_band_fits(boxes, last, with_edge, fit.h0, fit.lo, fit.hi, fit.fill, fit.border_w, &left, &right,
                                 &next, &any);
-            free(boxes);
+            layout_job_scratch_free(boxes);
             if (fits) edge = with_edge;
         }
         *frame_top = edge;
@@ -2315,15 +2310,15 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
         *has_frame = true;
     }
     if (!bf_require_floats_placeable(el, ce, v, last, NULL)) {
-        free(v);
+        layout_job_scratch_free(v);
         return true;
     }
-    boxes = lexbor_malloc(last * sizeof *boxes);
+    boxes = layout_job_scratch_alloc(last * sizeof *boxes);
     CHECK(boxes != NULL, "out of memory placing a box beside its context's floats");
     for (i = 0; i < last; i++) {
         if (!float_placement_ask(v[i], &boxes[i])) {
-            free(boxes);
-            free(v);
+            layout_job_scratch_free(boxes);
+            layout_job_scratch_free(v);
             return false;
         }
         /* CSS 2.2 §9.5.2's clearance as bf_clearance_ask decides it: the bottom outer edge of the floats `ce`
@@ -2336,7 +2331,7 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
             any_cleared = true;
         }
     }
-    free(v);
+    layout_job_scratch_free(v);
     bf_fit_inputs(el, ce, root, table, &fit);
     hyp = w->escaping ? bf_frame_top(el, e, bf_run_merge(w->run, bf_run_of(mt)))
                       : css_px_add(css_px_add(*frame_top, w->pos), bf_run_value(bf_run_merge(w->run, bf_run_of(mt))));
@@ -2344,7 +2339,7 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     for (y = cleared ? clear_bottom : hyp;; y = next)
         if (bf_band_fits(boxes, last, y, fit.h0, fit.lo, fit.hi, fit.fill, fit.border_w, &left, &right, &next, &any))
             break;
-    free(boxes);
+    layout_job_scratch_free(boxes);
     if (any) {
         FlowFloatAvoid a;
 
@@ -2386,12 +2381,12 @@ static bool bf_avoidance_verify(lxb_dom_element_t *el, lxb_dom_element_t *ce, Cs
         FlowFloatBox fb;
 
         if (!float_placement_ask(v[i], &fb)) {
-            free(v);
+            layout_job_scratch_free(v);
             return false;
         }
         (void)float_placement_band(&fb, 1, top, border_h, &left, &right, &next);
     }
-    free(v);
+    layout_job_scratch_free(v);
     DCHECKF(left.px <= cb_left.px + a.left.px && right.px >= cb_left.px + a.left.px + a.width.px,
             "%s was fitted beside the floats of its formatting context at its top line, and a float lower down "
             "narrows that band within its %gpx height. BUILD its placement in the next band down (CSS 2.2 §9.5)",
@@ -2400,7 +2395,7 @@ static bool bf_avoidance_verify(lxb_dom_element_t *el, lxb_dom_element_t *ce, Cs
 }
 
 /* §9.4.1's placement rule over §8.3.1's runs, for the in-flow children of one block container: the body of
-   the LAYOUT_Q_BF_WALK question at `body`, which it stages on "not yet" and continues on its next run. It
+   LAYOUT_Q_BF_WALK, whose walk is staged at each step boundary and continued on the body's next run. It
    answers the box's own reduction and writes what its other readers take from it into flow_placement.h's
    record as it passes them: every child's top, where each run starts, the table box's top on a wrapper's
    stack and, for the `BF_BASELINE_NONE` pass, the anonymous block boxes.
@@ -2409,22 +2404,14 @@ static bool bf_avoidance_verify(lxb_dom_element_t *el, lxb_dom_element_t *ce, Cs
    and it is a flag because answering it walks into a child whose own `height` already decided its size
    (`bf_height_needs_content`), which a height walk must not pay for. */
 /* The used lengths of `el` its stack reads before the walk classifies: its vertical paddings (§8.3.1's open
-   edges) and, where the walk's runs hold them, its vertical margins. False ("not yet"), with a fresh walk
-   staged, when one was deferred. */
-static bool bf_walk_edges_ask(size_t body, lxb_dom_element_t *el)
+   edges) and, where the walk's runs hold them, its vertical margins. False ("not yet") when one was deferred. */
+static bool bf_walk_edges_ask(lxb_dom_element_t *el)
 {
-    BfWalk w;
-    BfBox out;
-
-    if (used_value_surround_ask(el, true) &&
-        (bf_is_flex_or_grid_item(el) || bf_is_absolutely_positioned(el) || used_value_margins_ask(el, true)))
-        return true;
-    memset(&w, 0, sizeof w);
-    memset(&out, 0, sizeof out);
-    return bf_walk_stage(body, el, &w, &out);
+    return used_value_surround_ask(el, true) &&
+           (bf_is_flex_or_grid_item(el) || bf_is_absolutely_positioned(el) || used_value_margins_ask(el, true));
 }
 
-static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox *result)
+static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
 {
     /* §8.3.1's THIRD and FOURTH adjoining pairs are different conditions and were one flag here, which got
        `height: 0` wrong in both directions. The THIRD — "bottom margin of a last in-flow child and bottom
@@ -2503,16 +2490,16 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
     w.pos = css_px(0.0);
     w.run = bf_run_empty();
     w.esc_run = bf_run_empty();
-    resumed = bf_walk_resume(body, el, &w, &out);
+    resumed = bf_walk_resume(el, &w, &out);
     /* The stack reads every child's `display`, and §9.2.1.1's break test (`bf_inline_box_breaks`) the children of
        each inline box below it: asked first under the caller's resting drive, so a long child list's cascade
        parks between activations instead of running inside this body. A resumed walk took its branch on its
        first run. */
     if (!resumed && !wrapper) {
         if (!block_flow_establishes_inline_context_ask(el, &w.ifc) || !block_flow_content_styles_ask(el))
-            return bf_walk_stage(body, el, &w, &out);
+            return false;
     }
-    if (!resumed && wrapper && !table_box_ask(table_ref_of_element(el))) return bf_walk_stage(body, el, &w, &out);
+    if (!resumed && wrapper && !table_box_ask(table_ref_of_element(el))) return false;
     if (wrapper) wn = bf_wrapper_boxes(el, &wl);
     w.classified = true;
     /* Where this walk stands in its block formatting context. Its top content edge is known at once when a
@@ -2540,6 +2527,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
         CssPx first_baseline = css_px(0.0), last_baseline = css_px(0.0);
         CssPx h;
 
+        bf_walk_stage(el, &w, &out);
         /* The one run here starts at the top content edge with nothing met, which is where §10.3.7's reader
            puts a hypothetical block-level box that no box-generating content precedes (it refuses the case where
            some does: §9.2.1.1 would split this context around it). */
@@ -2571,12 +2559,12 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
                no break position in it, the skip line_box.h states as load-bearing. */
             if (!line_box_atomics_ask(el, whole, line_box_available_width_derived()) ||
                 !line_box_extents_ask(el, whole, line_box_available_width_derived()))
-                return bf_walk_stage(body, el, &w, &out);   /* "not yet": deferred, or the fill rested */
+                return false;   /* "not yet": deferred, or the fill rested */
             h = line_box_content_height(el, whole, line_box_available_width_derived(),
                                         &any_line_box, &first_baseline, &last_baseline);
         }
         if (content_h && bf_is_context_root(el) && !bf_float_bottom_ask(el, &float_bottom, &has_float_bottom))
-            return bf_walk_stage(body, el, &w, &out);
+            return false;
         /* WHICH of the two the caller asked for — this box establishes the ONE inline formatting context here,
            so both of §9.4.2's ends are inside it and the pass is the whole of the choice. */
         out.baseline = pass == BF_BASELINE_FIRST ? first_baseline : last_baseline;
@@ -2637,6 +2625,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
         bool is_anon_table = box_tree_child_is_table(bm);
         TableRef anon_table = { NULL, NULL, NULL };
 
+        bf_walk_stage(el, &w, &out);
         anon_run.after = w.prev;
         anon_run.end = w.brk;
         if (wrapper) {
@@ -2648,13 +2637,13 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
 
                 /* The table box's height is CSS 2.1 §17.5.3's over its cells' content heights, asked first. */
                 if (!used_value_border_edge_ask(el, true, &table_h)) {
-                    free(wl);
-                    return bf_walk_stage(body, el, &w, &out);
+                    layout_job_scratch_free(wl);
+                    return false;
                 }
                 b = bf_table_box(el);
             } else if (!bf_box(ce, pass, &b)) {
-                free(wl);
-                return bf_walk_stage(body, el, &w, &out);   /* "not yet": a question beneath was deferred */
+                layout_job_scratch_free(wl);
+                return false;   /* "not yet": a question beneath was deferred */
             }
             w.wi++;
         } else if (w.at_run) {
@@ -2694,15 +2683,15 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
                 continue;
             }
             /* The anonymous box is one of a resting drive's boxes; a body's walk that has spent them stops. */
-            if (!layout_job_bf_step(body)) return bf_walk_stage(body, el, &w, &out);
+            if (!layout_job_bf_step()) return false;
             if (!line_box_atomics_ask(el, anon_run, line_box_available_width_derived()) ||
                 !line_box_extents_ask(el, anon_run, line_box_available_width_derived()))
-                return bf_walk_stage(body, el, &w, &out);   /* "not yet": deferred, or the fill rested */
+                return false;   /* "not yet": deferred, or the fill rested */
             b = bf_anon_box(el, anon_run, pass);
             w.at_run = false;
         } else if (is_anon_table) {
             anon_table = table_ref_of_member(el, bm);
-            if (!bf_anon_table_box_ask(el, anon_table, &b)) return bf_walk_stage(body, el, &w, &out);
+            if (!bf_anon_table_box_ask(el, anon_table, &b)) return false;
             w.prev = w.brk;
             w.brk = bf_next_block_box(el, w.prev, &w.run_inline);
             w.at_run = true;
@@ -2710,23 +2699,23 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
             ce = lxb_dom_interface_element(w.brk);
             if (held &&
                 !bf_avoidance_ask(el, ce, &w, &entry, &has_frame, &frame_top, &avoided, &avoid_top, &avoid_h))
-                return bf_walk_stage(body, el, &w, &out);
+                return false;
             /* §9.5.2's clearance moves the box's top border edge, so it is decided before the box's walk places
                its contents against the context's floats, wherever its top run is known then. */
             if (held) {
                 bool cl = false, cr = false;
 
                 if (block_flow_clear_sides(ce, &cl, &cr) && !bf_top_run_before_walk_ask(ce, &pre_top, &pre.decided))
-                    return bf_walk_stage(body, el, &w, &out);
+                    return false;
                 if (pre.decided &&
                     !bf_clearance_ask(el, ce, pre_top, &w, &entry, &has_frame, &frame_top, &pre.cleared, &pre.top))
-                    return bf_walk_stage(body, el, &w, &out);
+                    return false;
                 bf_entry_write(el, ce, &w, &entry, has_frame, frame_top, &pre);
             }
             if (!bf_box(ce, pass, &b))
-                return bf_walk_stage(body, el, &w, &out);   /* "not yet": a question beneath was deferred */
+                return false;   /* "not yet": a question beneath was deferred */
             if (held && avoid_h.px == 0.0 && !bf_avoidance_verify(el, ce, avoid_top, b.border_h))
-                return bf_walk_stage(body, el, &w, &out);
+                return false;
             if (pre.decided) {
                 DCHECKF(b.top.pos.px == pre_top.pos.px && b.top.neg.px == pre_top.neg.px,
                         "%s: its clearance was decided before its walk over a top run of %g/%g, and its walk "
@@ -2736,7 +2725,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
                 clear_top = pre.top;
             } else if (held &&
                        !bf_clearance_ask(el, ce, b.top, &w, &entry, &has_frame, &frame_top, &cleared, &clear_top)) {
-                return bf_walk_stage(body, el, &w, &out);
+                return false;
             }
             if (avoided) {
                 cleared = true;
@@ -2907,14 +2896,14 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, size_t body, BfBox
         w.run = b.bottom;
         w.placed = true;
     }
-    free(wl);
+    layout_job_scratch_free(wl);
     /* §10.6.7's float bottoms, asked once the stack is laid out so that a search or a placement a resting drive
        stops is staged at the loop's end and resumed there. A wrapper's members are the table box and captions,
        each a formatting context root, so no float is on its stack. */
     if (held && !has_frame) flow_placement_bfc_frame_record(el, bf_frame_top(el, &entry, w.run));
     if (!wrapper && content_h && bf_is_context_root(el) &&
         !bf_float_bottom_ask(el, &float_bottom, &has_float_bottom))
-        return bf_walk_stage(body, el, &w, &out);
+        return false;
 
     if (w.placed) {
         if (esc_top) out.top = bf_run_merge(out.top, w.esc_run);
@@ -3170,32 +3159,20 @@ static BfBox bf_box_unpack(const LayoutBfAnswer *a)
     return b;
 }
 
-/* A question's body: a contribution's (`bf_box_compute`) or a stack's (`bf_layout`, at its own entry). On
-   "not yet" the job suspends it; otherwise the answer is memoized. The body is a thread-work span, counted as
-   one question when it answers. */
-static bool bf_question_run(LayoutQuestion q, size_t at, BfBox *out)
+/* A question's body (core/layout/layout_job.h's LayoutBody): a contribution's, or a stack's. */
+static bool bf_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     BfBaseline pass = (BfBaseline)(q.code - 1u);
-    LayoutAnswer a;
-    ThreadWorkSpan tw;
-    bool done;
+    BfBox out;
 
-    thread_work_begin(&tw);
     if (q.kind == LAYOUT_Q_BF_WALK) {
-        done = bf_walk_edges_ask(at, q.element) && bf_layout(q.element, pass, at, out);
-        if (done && pass == BF_BASELINE_NONE) flow_placement_anon_close(q.element);
+        if (!bf_walk_edges_ask(q.element) || !bf_layout(q.element, pass, &out)) return false;
+        if (pass == BF_BASELINE_NONE) flow_placement_anon_close(q.element);
     } else {
         DCHECK(q.kind == LAYOUT_Q_BF_BOX, "a layout job handed block_flow.c a question of another kind");
-        done = used_value_margins_ask(q.element, true) && bf_box_compute(q.element, pass, out);
+        if (!used_value_margins_ask(q.element, true) || !bf_box_compute(q.element, pass, &out)) return false;
     }
-    if (!done) {
-        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
-        layout_job_suspend(at);
-        return false;
-    }
-    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
-    bf_box_pack(out, &a.bf);
-    layout_job_answer(at, &a);
+    bf_box_pack(&out, &a->bf);
     return true;
 }
 
@@ -3293,61 +3270,38 @@ static bool bf_walk(lxb_dom_element_t *el, BfBaseline pass, BfBox *out)
     return true;
 }
 
+/* The body of each stacked kind, called by the drive loop alone. */
+static LayoutBody bf_body_of(LayoutQuestionKind kind)
+{
+    switch (kind) {
+    case LAYOUT_Q_BF_BOX:
+    case LAYOUT_Q_BF_WALK:          return bf_question_run;
+    case LAYOUT_Q_GRID_AXIS:        return grid_track_question_run;
+    case LAYOUT_Q_FLEX_CROSS:       return flex_cross_size_question_run;
+    case LAYOUT_Q_FLEX_LINES:       return flex_line_question_run;
+    case LAYOUT_Q_FLEX_PLACE:       return flex_position_question_run;
+    case LAYOUT_Q_INTRINSIC_INLINE: return intrinsic_size_question_run;
+    case LAYOUT_Q_CONTENT_BOX:      return used_value_content_question_run;
+    case LAYOUT_Q_ORIGIN:           return flow_position_origin_question_run;
+    case LAYOUT_Q_FLEX_MAIN_BLOCK:  return flex_intrinsic_main_block_question_run;
+    case LAYOUT_Q_USED_VALUE_PX:    return used_value_px_question_run;
+    case LAYOUT_Q_TABLE_WIDTHS:     return table_widths_question_run;
+    case LAYOUT_Q_TABLE_HEIGHTS:    return table_heights_question_run;
+    case LAYOUT_Q_FLOAT_PLACE:      return float_placement_question_run;
+    default:
+        CHECK_FAIL("a drive took a layout question of a kind no body in this engine computes; layout_job.c "
+                   "stacks only the kinds dispatched here");
+        return NULL;
+    }
+}
+
 bool block_flow_drive_deferred(LayoutJobDrive *d)
 {
     LayoutQuestion q;
     size_t at;
 
-    while (!layout_job_drive_spent(d) && layout_job_drive_next(d, &q, &at)) {
-        BfBox r;
-
-        switch (q.kind) {
-        case LAYOUT_Q_BF_BOX:
-        case LAYOUT_Q_BF_WALK:
-            (void)bf_question_run(q, at, &r);
-            break;
-        case LAYOUT_Q_GRID_AXIS:
-            grid_track_question_run(q, at);
-            break;
-        case LAYOUT_Q_FLEX_CROSS:
-            flex_cross_size_question_run(q, at);
-            break;
-        case LAYOUT_Q_FLEX_LINES:
-            flex_line_question_run(q, at);
-            break;
-        case LAYOUT_Q_FLEX_PLACE:
-            flex_position_question_run(q, at);
-            break;
-        case LAYOUT_Q_INTRINSIC_INLINE:
-            intrinsic_size_question_run(q, at);
-            break;
-        case LAYOUT_Q_CONTENT_BOX:
-            used_value_content_question_run(q, at);
-            break;
-        case LAYOUT_Q_ORIGIN:
-            flow_position_origin_question_run(q, at);
-            break;
-        case LAYOUT_Q_FLEX_MAIN_BLOCK:
-            flex_intrinsic_main_block_question_run(q, at);
-            break;
-        case LAYOUT_Q_USED_VALUE_PX:
-            used_value_px_question_run(q, at);
-            break;
-        case LAYOUT_Q_TABLE_WIDTHS:
-            table_widths_question_run(q, at);
-            break;
-        case LAYOUT_Q_TABLE_HEIGHTS:
-            table_heights_question_run(q, at);
-            break;
-        case LAYOUT_Q_FLOAT_PLACE:
-            float_placement_question_run(q, at);
-            break;
-        default:
-            DFAIL("a drive took a layout question of a kind no body in this engine computes; layout_job.c "
-                  "stacks only the kinds dispatched here");
-            break;
-        }
-    }
+    while (!layout_job_drive_spent(d) && layout_job_drive_next(d, &q, &at))
+        layout_job_body_run(q, at, bf_body_of(q.kind));
     return !layout_job_drive_spent(d);
 }
 
@@ -3552,12 +3506,9 @@ bool block_flow_laid_out_height_ask(lxb_dom_element_t *el, CssPx *out)
 
 CssPx block_flow_auto_height(lxb_dom_element_t *el)
 {
-    LayoutJobDrive d;
     CssPx h;
 
-    layout_job_drive_begin(&d);
-    while (!block_flow_auto_height_ask(el, &h)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(block_flow_auto_height_ask(el, &h));
     return h;
 }
 
@@ -3596,12 +3547,9 @@ bool block_flow_last_line_box_baseline_ask(lxb_dom_element_t *el, CssPx *baselin
 
 bool block_flow_last_line_box_baseline(lxb_dom_element_t *el, CssPx *baseline)
 {
-    LayoutJobDrive d;
     bool has = false;
 
-    layout_job_drive_begin(&d);
-    while (!block_flow_last_line_box_baseline_ask(el, baseline, &has)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(block_flow_last_line_box_baseline_ask(el, baseline, &has));
     return has;
 }
 
@@ -3644,12 +3592,9 @@ bool block_flow_first_line_box_baseline_ask(lxb_dom_element_t *el, CssPx *baseli
 
 bool block_flow_first_line_box_baseline(lxb_dom_element_t *el, CssPx *baseline)
 {
-    LayoutJobDrive d;
     bool has = false;
 
-    layout_job_drive_begin(&d);
-    while (!block_flow_first_line_box_baseline_ask(el, baseline, &has)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(block_flow_first_line_box_baseline_ask(el, baseline, &has));
     return has;
 }
 
@@ -4104,12 +4049,9 @@ bool block_flow_float_top_ask(lxb_dom_element_t *f, CssPx *out)
 
 CssPx block_flow_static_child_top(lxb_dom_element_t *el)
 {
-    LayoutJobDrive d;
     CssPx top;
 
-    layout_job_drive_begin(&d);
-    while (!block_flow_static_child_top_ask(el, &top)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(block_flow_static_child_top_ask(el, &top));
     return top;
 }
 
@@ -4118,7 +4060,7 @@ static BlockFlowAnonBox *bf_anon_copy(const BlockFlowAnonBox *v, size_t n)
     BlockFlowAnonBox *c;
 
     if (n == 0) return NULL;
-    c = lexbor_malloc(n * sizeof *c);
+    c = layout_job_scratch_alloc(n * sizeof *c);
     CHECK(c != NULL, "out of memory copying one container's anonymous block boxes");
     memcpy(c, v, n * sizeof *c);
     return c;
@@ -4213,12 +4155,9 @@ bool block_flow_anon_table_top_ask(TableRef table, CssPx *out)
 
 CssPx block_flow_table_box_top(lxb_dom_element_t *table)
 {
-    LayoutJobDrive d;
     CssPx top;
 
-    layout_job_drive_begin(&d);
-    while (!block_flow_table_box_top_ask(table, &top)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(block_flow_table_box_top_ask(table, &top));
     return top;
 }
 
@@ -4237,12 +4176,9 @@ bool block_flow_table_wrapper_height_ask(lxb_dom_element_t *table, CssPx *out)
 
 CssPx block_flow_table_wrapper_height(lxb_dom_element_t *table)
 {
-    LayoutJobDrive d;
     CssPx h;
 
-    layout_job_drive_begin(&d);
-    while (!block_flow_table_wrapper_height_ask(table, &h)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(block_flow_table_wrapper_height_ask(table, &h));
     return h;
 }
 
@@ -4288,26 +4224,20 @@ bool block_flow_table_caption_extents_ask(lxb_dom_element_t *table, CssPx *above
     for (k = 0; k < n && v[k] != NULL; k++) {}
     DCHECK(k < n, "a table wrapper box's child list holds no table box entry");
     done = bf_caption_side_extent(v, k, above) && bf_caption_side_extent(v + k + 1, n - k - 1, below);
-    free(v);
+    layout_job_scratch_free(v);
     return done;
 }
 
 void block_flow_table_caption_extents(lxb_dom_element_t *table, CssPx *above, CssPx *below)
 {
-    LayoutJobDrive d;
 
-    layout_job_drive_begin(&d);
-    while (!block_flow_table_caption_extents_ask(table, above, below)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(block_flow_table_caption_extents_ask(table, above, below));
 }
 
 size_t block_flow_anonymous_boxes(lxb_dom_element_t *el, BlockFlowAnonBox **out)
 {
-    LayoutJobDrive d;
     size_t n = 0;
 
-    layout_job_drive_begin(&d);
-    while (!block_flow_anonymous_boxes_ask(el, out, &n)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(block_flow_anonymous_boxes_ask(el, out, &n));
     return n;
 }

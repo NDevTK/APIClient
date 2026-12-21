@@ -500,7 +500,7 @@ static size_t fis_line_items(lxb_dom_element_t *el, bool with_cross, FisLineItem
         if (kind == FLEX_ITEM_CHILD_NONE) { c = next; continue; }
         if (n == cap) {
             cap = cap ? cap * 2 : 8;
-            items = realloc(items, cap * sizeof *items);
+            items = layout_job_scratch_realloc(items, cap * sizeof *items);
             CHECK(items != NULL, "out of memory collecting a flex container's items into §9.3's lines");
         }
         it.doc_index = doc_index++;
@@ -567,7 +567,7 @@ static CssPx fis_column_lines_max_content(lxb_dom_element_t *el)
         }
         line_cross = css_px_max(line_cross, items[i].cross);
     }
-    free(items);
+    layout_job_scratch_free(items);
     return css_px_add(sum, line_cross);
 }
 
@@ -625,34 +625,26 @@ static IntrinsicInlineSizes fis_inline_sizes(lxb_dom_element_t *el)
     return out;
 }
 
-/* The pair, held in the job's record. A drive is opened only so the record exists for a reader no drive is
-   beneath; it takes no body, since every read inside is a drive of its own. One container sized is charged as
-   one layout question answered. */
+/* The pair, held in the job's record. One container sized is charged as one layout question answered. */
 IntrinsicInlineSizes flex_intrinsic_inline_sizes(lxb_dom_element_t *el)
 {
-    LayoutJobDrive d;
     IntrinsicSizeWalk *w;
     IntrinsicInlineSizes out;
 
     DCHECK(el != NULL, "css-flexbox-1 §9.9's intrinsic sizes were asked for with no element");
-    layout_job_drive_begin(&d);
     w = intrinsic_size_walk_of(el);
     if (!w->sized) {
         uint64_t taints = layout_job_context_taints();
-        ThreadWorkSpan tw;
 
-        thread_work_begin(&tw);
         w->sizes = fis_inline_sizes(el);
         w->sized = true;
         w->pure = layout_job_context_taints() == taints;
-        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
         thread_work_charge(THREAD_WORK_LAYOUT_BOX, 1);
     } else if (!w->pure) {
         /* A held pair a grid row context decided is a context read for its reader. */
         layout_job_context_taint();
     }
     out = w->sizes;
-    layout_job_drive_end(&d);
     return out;
 }
 
@@ -794,7 +786,7 @@ static CssPx fis_column_longest_line(lxb_dom_element_t *el)
         line = at;
         longest = css_px_max(longest, line_main);
     }
-    free(items);
+    layout_job_scratch_free(items);
     return longest;
 }
 
@@ -813,24 +805,15 @@ bool flex_intrinsic_automatic_block_size_ask(lxb_dom_element_t *el, CssPx *out)
     return true;
 }
 
-void flex_intrinsic_main_block_question_run(LayoutQuestion q, size_t at)
+bool flex_intrinsic_main_block_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
-    LayoutAnswer a;
-    ThreadWorkSpan tw;
-
     DCHECKF(q.kind == LAYOUT_Q_FLEX_MAIN_BLOCK && q.element != NULL && q.code == 1u,
             "a column container's block size body was handed a question of kind %d with parameter %u",
             (int)q.kind, q.code);
-    thread_work_begin(&tw);
     if (!fis_item_heights_ask(q.element) ||
-        (flex_container_is_multi_line(q.element) && !used_value_limits_ask(q.element, true))) {
-        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
-        layout_job_suspend(at);
-        return;
-    }
-    memset(&a, 0, sizeof a);
-    a.flex_main_block = flex_container_is_multi_line(q.element) ? fis_column_longest_line(q.element)
+        (flex_container_is_multi_line(q.element) && !used_value_limits_ask(q.element, true)))
+        return false;
+    a->flex_main_block = flex_container_is_multi_line(q.element) ? fis_column_longest_line(q.element)
                                                                 : fis_max_content_main_block_size(q.element);
-    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
-    layout_job_answer(at, &a);
+    return true;
 }

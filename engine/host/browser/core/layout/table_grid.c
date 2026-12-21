@@ -11,6 +11,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_grid.h"
+#include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* HTML §4.9.12.1 Forming a table's two ceilings, the section's own steps rather than engine bounds: "If colspan
@@ -25,7 +26,7 @@ static void *tg_reserve(void *v, size_t n, size_t *cap, size_t esz)
 
     if (n < *cap) return v;
     *cap = (*cap == 0) ? 8 : *cap * 2;
-    grown = lexbor_realloc(v, *cap * esz);
+    grown = layout_job_scratch_realloc(v, *cap * esz);
     CHECK(grown != NULL,
           "CSS 2.1 §17.5's grid could not allocate one table's cells or its per-column occupancy — the arrays "
           "hold one entry per cell box and one per grid column of the table being laid out");
@@ -78,7 +79,7 @@ static size_t tg_group_runs(const TableBoxRow *rows, size_t nrows, TableGridRowG
     *out = NULL;
     if (nrows == 0) return 0;
     /* At most one run per row, which is the `<tbody><tr></tbody>` repeated case. */
-    runs = (TableGridRowGroup *) lexbor_calloc(nrows, sizeof *runs);
+    runs = (TableGridRowGroup *) layout_job_scratch_calloc(nrows, sizeof *runs);
     CHECK(runs != NULL, "CSS 2.1 §17.5's rules 2 and 6 could not allocate one row-group run per row of a table");
     while (i < nrows) {
         size_t j = i + 1;
@@ -130,7 +131,7 @@ void table_grid_build(TableRef table, TableGrid *out)
        in the source document." `table_box_rows` answers in display order, so its index is the grid row. Copied,
        because `rows` is freed below while the grid outlives it. */
     if (nrows != 0) {
-        row_els = (lxb_dom_element_t **) lexbor_calloc(nrows, sizeof *row_els);
+        row_els = (lxb_dom_element_t **) layout_job_scratch_calloc(nrows, sizeof *row_els);
         CHECK(row_els != NULL,
               "CSS 2.1 §17.5's rule 1 could not allocate one row element per grid row of the table being laid "
               "out");
@@ -205,7 +206,7 @@ void table_grid_build(TableRef table, TableGrid *out)
             x += colspan;
         }
     }
-    free(free_at);
+    layout_job_scratch_free(free_at);
     table_box_rows_free(rows, nrows);
     out->cells = cells;
     out->ncells = ncells;
@@ -425,7 +426,7 @@ size_t table_grid_empty_row_group_line(const TableGrid *grid, lxb_dom_element_t 
         line = groups[i].first;
         found = true;
     }
-    free(groups);
+    layout_job_scratch_free(groups);
     DCHECKF(found,
             "%s: CSS 2.1 §17.2 The CSS table model's display order does not contain this ROW GROUP box, though "
             "core/layout/table_box.h's own upward walk puts it in this grid's table. The two readings of "
@@ -476,9 +477,9 @@ void table_grid_release(TableGrid *grid)
            "a table grid was released holding no row-group run array with a non-zero run count — "
            "`table_grid_build` stores NULL only for a table with no rows at all, so the two have been carried "
            "apart since it answered");
-    free(grid->cells);
-    free(grid->rows);
-    free(grid->groups);
+    layout_job_scratch_free(grid->cells);
+    layout_job_scratch_free(grid->rows);
+    layout_job_scratch_free(grid->groups);
     grid->table = (TableRef){ NULL, NULL, NULL };
     grid->cells = NULL;
     grid->ncells = 0;

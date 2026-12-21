@@ -29,6 +29,8 @@ typedef struct CpElement {
     PseudoElement            *pseudo;     /* this element's pseudo-elements asked about, a list */
     uint32_t                  pseudo_styled;   /* the closed match's css_match_result_pseudo_styled, kept by a shed */
     bool                      match_paid, cascaded_paid;   /* held closed or held once, whatever a shed released */
+    unsigned                  containers_asked;   /* one more than the sizing context css_cascade_pass_containers_hold
+                                                     was last called in, 0 for none */
 } CpElement;
 
 /* The census: lifetime counters of this agent, raised at the question and at its one outcome. */
@@ -95,14 +97,18 @@ static size_t cp_probe(const CpElement *tab, size_t cap, const lxb_dom_element_t
 static void cp_grow(CssCascadeRecord *r)
 {
     size_t cap = r->elem_cap ? r->elem_cap * 2 : CP_CAP0, i;
-    CpElement *tab = lexbor_calloc(cap, sizeof *tab);
+    LayoutJobCommit commit;
+    CpElement *tab;
 
+    layout_job_commit_begin(&commit, NULL, NULL);
+    tab = lexbor_calloc(cap, sizeof *tab);
     CHECK(tab != NULL, "css-cascade-pass-oom: the record's element table could not be grown");
     for (i = 0; i < r->elem_cap; i++)
         if (r->elem[i].el != NULL) tab[cp_probe(tab, cap, r->elem[i].el)] = r->elem[i];
     free(r->elem);
     r->elem = tab;
     r->elem_cap = cap;
+    layout_job_commit_end(&commit);
 }
 
 /* `el`'s slot in the held record, claimed empty at its first ask. The slot's address is stable only until
@@ -427,6 +433,7 @@ struct CpDocument {
 
 static struct CpDocument *cp_document(CssCascadeRecord *r, const lxb_dom_node_t *doc, bool add)
 {
+    LayoutJobCommit commit;
     size_t i;
 
     for (i = 0; i < r->doc_n; i++)
@@ -434,7 +441,9 @@ static struct CpDocument *cp_document(CssCascadeRecord *r, const lxb_dom_node_t 
     if (!add) return NULL;
     if (r->doc_n == r->doc_cap) {
         r->doc_cap = r->doc_cap ? 2 * r->doc_cap : 4;
+        layout_job_commit_begin(&commit, NULL, NULL);
         r->doc = lexbor_realloc(r->doc, r->doc_cap * sizeof *r->doc);
+        layout_job_commit_end(&commit);
         CHECK(r->doc != NULL, "css: OOM growing the cascade record's documents");
     }
     r->doc[r->doc_n].doc = doc;
@@ -469,11 +478,14 @@ lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originatin
 {
     CssCascadeRecord *r = cp_held();
     CpElement *slot = cp_slot(r, originating);
+    LayoutJobCommit commit;
     PseudoElement *pe;
 
     for (pe = slot->pseudo; pe != NULL; pe = pe->next)
         if (pe->id == id) return lxb_dom_interface_element(&pe->element);
+    layout_job_commit_begin(&commit, NULL, NULL);
     pe = pseudo_element_create(originating, id);
+    layout_job_commit_end(&commit);
     pe->next = slot->pseudo;
     slot->pseudo = pe;
     return lxb_dom_interface_element(&pe->element);
@@ -487,8 +499,24 @@ struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el)
     if (r == NULL) return NULL;
     cp_valid(r);
     slot = cp_slot(r, el);
-    if (slot->style == NULL) slot->style = css_computed_style_create(el);
+    if (slot->style == NULL) {
+        LayoutJobCommit commit;
+
+        layout_job_commit_begin(&commit, NULL, NULL);
+        slot->style = css_computed_style_create(el);
+        layout_job_commit_end(&commit);
+    }
     return slot->style;
+}
+
+bool css_cascade_pass_containers_held(lxb_dom_element_t *el)
+{
+    return cp_slot(cp_held(), el)->containers_asked == layout_job_context() + 1u;
+}
+
+void css_cascade_pass_containers_hold(lxb_dom_element_t *el)
+{
+    cp_slot(cp_held(), el)->containers_asked = layout_job_context() + 1u;
 }
 
 void css_cascade_pass_census(CssCascadePassCensus *out)

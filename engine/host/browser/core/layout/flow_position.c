@@ -488,10 +488,10 @@ bool flow_inline_fragment_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_
        starts (its origin, where a float, an out-of-flow ancestor or a vertical mode crashes by its own section),
        which line_box.h measures from. */
     if (!flow_content_origin_ask(style, &o)) {
-        free(frags);
+        layout_job_scratch_free(frags);
         return false;
     }
-    rects = lexbor_malloc(n * sizeof *rects);
+    rects = layout_job_scratch_alloc(n * sizeof *rects);
     CHECK(rects != NULL, "out of memory placing CSS 2 §9.4.2's box fragments — one entry per fragment of one "
                          "inline box, so a failure here is the physical floor");
     for (i = 0; i < n; i++) {
@@ -500,7 +500,7 @@ bool flow_inline_fragment_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_
         rects[i].width = css_px_sub(frags[i].inline_end, frags[i].inline_start);
         rects[i].height = css_px_sub(frags[i].block_end, frags[i].block_start);
     }
-    free(frags);
+    layout_job_scratch_free(frags);
     *out = rects;
     *count = n;
     return true;
@@ -520,10 +520,10 @@ bool flow_text_fragment_rects_ask(const lxb_dom_node_t *text, uint32_t start, ui
     if (!line_box_text_fragments_ask(text, start, end, &style, &frags, &n)) return false;
     /* §10.1's second case over the establishing box, as `flow_inline_fragment_rects_ask` composes it. */
     if (!flow_content_origin_ask(style, &o)) {
-        free(frags);
+        layout_job_scratch_free(frags);
         return false;
     }
-    rects = lexbor_malloc((n ? n : 1) * sizeof *rects);
+    rects = layout_job_scratch_alloc((n ? n : 1) * sizeof *rects);
     CHECK(rects != NULL, "out of memory placing CSSOM View §9's text rectangles");
     for (i = 0; i < n; i++) {
         rects[i].x = css_px_add(o.x, frags[i].inline_start);
@@ -531,7 +531,7 @@ bool flow_text_fragment_rects_ask(const lxb_dom_node_t *text, uint32_t start, ui
         rects[i].width = css_px_sub(frags[i].inline_end, frags[i].inline_start);
         rects[i].height = css_px_sub(frags[i].block_end, frags[i].block_start);
     }
-    free(frags);
+    layout_job_scratch_free(frags);
     *out = rects;
     *count = n;
     return true;
@@ -539,12 +539,9 @@ bool flow_text_fragment_rects_ask(const lxb_dom_node_t *text, uint32_t start, ui
 
 size_t flow_inline_fragment_rects(lxb_dom_element_t *el, FlowRect **out)
 {
-    LayoutJobDrive d;
     size_t n = 0;
 
-    layout_job_drive_begin(&d);
-    while (!flow_inline_fragment_rects_ask(el, out, &n)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(flow_inline_fragment_rects_ask(el, out, &n));
     return n;
 }
 
@@ -558,7 +555,7 @@ static bool fp_line_box_origin(lxb_dom_element_t *el, FlowPoint *out)
     if (!flow_inline_fragment_rects_ask(el, &rects, &n)) return false;
     out->x = rects[0].x;
     out->y = rects[0].y;
-    free(rects);
+    layout_job_scratch_free(rects);
     return true;
 }
 
@@ -759,12 +756,9 @@ bool flow_content_inset_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 
 CssPx flow_content_inset(lxb_dom_element_t *el, bool vertical)
 {
-    LayoutJobDrive d;
     CssPx px;
 
-    layout_job_drive_begin(&d);
-    while (!flow_content_inset_ask(el, vertical, &px)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(flow_content_inset_ask(el, vertical, &px));
     return px;
 }
 
@@ -956,12 +950,9 @@ bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositi
 
 CssPx flow_static_position(lxb_dom_element_t *el, bool vertical, StaticPositionEdge edge)
 {
-    LayoutJobDrive d;
     CssPx v;
 
-    layout_job_drive_begin(&d);
-    while (!flow_static_position_ask(el, vertical, edge, &v)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(flow_static_position_ask(el, vertical, edge, &v));
     return v;
 }
 
@@ -1231,22 +1222,15 @@ bool flow_border_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
     return true;
 }
 
-void flow_position_origin_question_run(LayoutQuestion q, size_t at)
+bool flow_position_origin_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     lxb_dom_element_t       *el = q.element;
     const lxb_dom_element_t *cb = NULL;
     FlowPoint                p;
-    LayoutAnswer             a;
-    ThreadWorkSpan           tw;
 
     DCHECKF(q.kind == LAYOUT_Q_ORIGIN && el != NULL && q.code == 1u,
             "a border-box origin body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
-    thread_work_begin(&tw);
-    if (!fp_relative_offset_ask(el) || !fp_border_box_origin_compute(el, &cb, &p)) {
-        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
-        layout_job_suspend(at);
-        return;
-    }
+    if (!fp_relative_offset_ask(el) || !fp_border_box_origin_compute(el, &cb, &p)) return false;
     (void)flow_placement_origin_ask(el, &p, NULL);
     /* CSS 2.2 §9.4.3 "Relative positioning", applied once here because it shifts any placement: "Once a box has
        been laid out according to the normal flow or floated, it may be shifted relative to this position."
@@ -1262,20 +1246,15 @@ void flow_position_origin_question_run(LayoutQuestion q, size_t at)
     p.x = css_px_add(p.x, fp_relative_offset(el, false));
     p.y = css_px_add(p.y, fp_relative_offset(el, true));
     flow_placement_origin_record(el, p, cb);
-    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
-    memset(&a, 0, sizeof a);
-    a.origin = p;
-    layout_job_answer(at, &a);
+    a->origin = p;
+    return true;
 }
 
 FlowPoint flow_border_box_origin(lxb_dom_element_t *el)
 {
-    LayoutJobDrive d;
     FlowPoint p;
 
-    layout_job_drive_begin(&d);
-    while (!flow_border_box_origin_ask(el, &p)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(flow_border_box_origin_ask(el, &p));
     return p;
 }
 
@@ -1304,22 +1283,16 @@ bool flow_table_box_origin_ask(lxb_dom_element_t *table, FlowPoint *out)
 
 FlowPoint flow_table_box_origin(lxb_dom_element_t *table)
 {
-    LayoutJobDrive d;
     FlowPoint p;
 
-    layout_job_drive_begin(&d);
-    while (!flow_table_box_origin_ask(table, &p)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(flow_table_box_origin_ask(table, &p));
     return p;
 }
 
 FlowPoint flow_padding_box_origin(lxb_dom_element_t *el)
 {
-    LayoutJobDrive d;
     FlowPoint p;
 
-    layout_job_drive_begin(&d);
-    while (!flow_padding_box_origin_ask(el, &p)) (void)block_flow_drive_deferred(&d);
-    layout_job_drive_end(&d);
+    LAYOUT_READ(flow_padding_box_origin_ask(el, &p));
     return p;
 }

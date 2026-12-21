@@ -126,9 +126,8 @@ bool used_value_px_held(lxb_dom_element_t *el, const char *name);
    question's formatter. */
 const char *used_value_px_property(unsigned code);
 
-/* The body of LAYOUT_Q_USED_VALUE_PX, run only by core/layout/block_flow.h's drive loop: asks the used length's
-   operands and answers it once they are answered, or suspends the entry at `at`. */
-void used_value_px_question_run(LayoutQuestion q, size_t at);
+/* The body of LAYOUT_Q_USED_VALUE_PX (core/layout/layout_job.h's LayoutBody). */
+bool used_value_px_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 /* The used extent of the padding edge on one axis (horizontal for `vertical` false), in CSS pixels: the
    content box plus the two paddings, with css-sizing-3 §3.3 deciding which box `used_value_px` handed back.
@@ -163,12 +162,6 @@ bool used_value_border_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *out
    (whose answer an element's is). An anonymous table's padding and border are the initial zeroes, or under CSS
    2.1 §17.6.2 the half-borders table_border_collapse.h answers, around §17.5.2's width or §17.5.3's height. */
 bool used_value_table_border_box_ask(TableRef table, bool vertical, CssPx *out);
-
-/* What core/layout/table_width.c's §17.5.2 reads of `table`, asked: its intrinsic sizes, an element's horizontal
-   paddings, the widths on its containing-block chain (a declared percentage, the available width, a flex or grid
-   container's assigned size), or an anonymous table's container's width. LAYOUT_Q_TABLE_WIDTHS's operands. False
-   ("not yet") when one was deferred. */
-bool used_value_table_widths_operands_ask(TableRef table);
 
 /* `used_value_px` asked under a step machine's resting drive: the question is pushed and answered by its body.
    False ("not yet") with `*out` unwritten when it was deferred. */
@@ -282,9 +275,8 @@ bool used_value_content_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
    itself. Asserts the height does not behave as auto. */
 CssPx used_value_definite_content_height_px(lxb_dom_element_t *el);
 
-/* The body of LAYOUT_Q_CONTENT_BOX, run only by core/layout/block_flow.h's drive loop: asks the extent's operands
-   and answers the extent once they are answered, or suspends the entry at `at`. */
-void used_value_content_question_run(LayoutQuestion q, size_t at);
+/* The body of LAYOUT_Q_CONTENT_BOX (core/layout/layout_job.h's LayoutBody). */
+bool used_value_content_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 /* CSS 2.1 §10.4's or §10.7's maximum of `el`'s box on the physical axis `vertical` names, as the used pass
    resolves it and in the content box (css-sizing-3 §3.3's conversion, floored at zero): true with `*out`, or
@@ -540,12 +532,6 @@ bool used_value_height_is_ratio_dependent(lxb_dom_element_t *el);
 /* Whether non-replaced box `el` has css-sizing-4 §4.1's preferred aspect ratio, which this file's sizing carries
    through §4.2's transfer (a replaced element's is its natural ratio, core/layout/replaced_element.h). */
 bool used_value_has_preferred_aspect_ratio(lxb_dom_element_t *el);
-
-/* The css-sizing-3 §5.1 intrinsic inline sizes `el`'s used width reads, asked (core/layout/intrinsic_size.h)
-   by a body that can answer "not yet" before it reads the width: §10.3.5's and §10.3.9's shrink-to-fit of an
-   `auto` width, §10.3.7's rules 1 and 3, and §17.5.2.2's table, whose cells' and captions' sizes are the
-   table's. True at once where the width reads none; it computes no size. */
-bool used_value_width_ask(lxb_dom_element_t *el);
 
 /* Whether `el`'s used width is css-sizing-3 §2's definite size: "A size that can be determined without
    performing layout; that is, a <length>, ... or a <percentage> or other formula (such the “stretch-fit” sizing

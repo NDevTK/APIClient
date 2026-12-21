@@ -254,19 +254,11 @@ CssPx flex_cross_size_anonymous_lines(lxb_dom_element_t *container, const FlexLi
     CssPx inner;
     BlockFlowRun seq;
     LineBoxAvailableWidth avail;
-    LayoutJobDrive d;
     lxb_dom_node_t *first = m->first;
-    bool served;
     char nbuf[160];
 
-    /* This entry answers synchronously, so it is a drive: the line box asks computed, with what they defer
-       computed beneath it, before the reduction reads them, as `block_flow_auto_height` drives its own walk. */
-    layout_job_drive_begin(&d);
-    while (!flex_cross_size_anonymous_lines_ask(container, m)) (void)block_flow_drive_deferred(&d);
-    served = fx_anonymous_run_ask(container, m, &seq, &avail);
-    DCHECK(served, "an anonymous flex item's main size was not served after its own line box asks answered");
+    LAYOUT_READ(flex_cross_size_anonymous_lines_ask(container, m) && fx_anonymous_run_ask(container, m, &seq, &avail));
     inner = line_box_content_height(container, seq, avail, &any_line_box, first_baseline, last_baseline);
-    layout_job_drive_end(&d);
 
     DCHECKF(any_line_box,
             "%s: css-flexbox-1 §4 \"Flex Items\"' ANONYMOUS FLEX ITEM was measured and CSS 2.2 §9.4.2 "
@@ -388,7 +380,7 @@ static size_t fx_line_cross_sizes(lxb_dom_element_t *container, const FlexLineMe
     *sizes = NULL;
     if (n == 0) return 0;
     lines = m[n - 1].line + 1;
-    *sizes = (CssPx *)calloc(lines, sizeof **sizes);
+    *sizes = (CssPx *)layout_job_scratch_calloc(lines, sizeof **sizes);
     CHECK(*sizes != NULL, "allocating css-flexbox-1 §9.4 step 8's per-line cross sizes failed — one number per "
                           "flex line of one container, so this is the physical RAM floor");
     for (i = 0; i < n; i++) {
@@ -415,7 +407,6 @@ static CssPx fx_content_based(lxb_dom_element_t *container)
     CssPx *sizes, sum = css_px(0.0);
     FlexLineMember *m = NULL;
     size_t n = 0, lines, i;
-    bool served;
     char nbuf[160];
 
     fx_require_supported_container(container);
@@ -443,12 +434,11 @@ static CssPx fx_content_based(lxb_dom_element_t *container)
        size is the automatic size (css-sizing-3 §3.2 makes `min-content`/`max-content` block sizes "equivalent
        to its automatic size" too), and an automatic size is not a definite cross size. An empty container sums
        nothing (§6 "Flex Lines": "unless the flex container itself is completely empty"). */
-    served = flex_line_members_ask(container, &m, &n);
-    DCHECK(served, "the LAYOUT_Q_FLEX_CROSS body's members were not served, though its operand pass asked them");
+    n = flex_line_members(container, &m);
     lines = fx_line_cross_sizes(container, m, n, true, &sizes);
-    free(m);
+    layout_job_scratch_free(m);
     for (i = 0; i < lines; i++) sum = css_px_add(sum, sizes[i]);
-    free(sizes);
+    layout_job_scratch_free(sizes);
     /* The gaps between adjacent lines (CSS Gaps 1 §2.1), against no determined size: this is the automatic one. */
     if (lines > 1) {
         CssPx gap = flex_container_gap(container, FLEX_AXIS_CROSS, NULL);
@@ -500,7 +490,7 @@ static bool fx_content_based_operands_ask(lxb_dom_element_t *container)
         if (done) done = item_edges_ask(item);
         if (done && flex_baseline_participates(container, &m[i])) done = flex_baseline_member_ask(container, &m[i]);
     }
-    free(m);
+    layout_job_scratch_free(m);
     return done;
 }
 
@@ -510,22 +500,13 @@ bool flex_cross_size_lines_ask(lxb_dom_element_t *container)
     return fx_content_based_operands_ask(container);
 }
 
-void flex_cross_size_question_run(LayoutQuestion q, size_t at)
+bool flex_cross_size_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
-    LayoutAnswer a;
-    ThreadWorkSpan tw;
-
     DCHECKF(q.kind == LAYOUT_Q_FLEX_CROSS && q.element != NULL && q.code == 1,
             "a flex cross size body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
-    thread_work_begin(&tw);
-    if (!fx_content_based_operands_ask(q.element)) {
-        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
-        layout_job_suspend(at);
-        return;
-    }
-    a.flex_cross = fx_content_based(q.element);
-    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
-    layout_job_answer(at, &a);
+    if (!fx_content_based_operands_ask(q.element)) return false;
+    a->flex_cross = fx_content_based(q.element);
+    return true;
 }
 
 bool flex_cross_size_content_based_ask(lxb_dom_element_t *container, CssPx *out)
@@ -591,11 +572,11 @@ static CssPx fx_multi_line_cross_size_of(lxb_dom_element_t *container, lxb_dom_e
                    "container, so the two readings of one child list disagree",
             box_subject(item, nbuf, sizeof nbuf));
     lines = fx_line_cross_sizes(container, m, n, vertical, &sizes);
-    free(m);
+    layout_job_scratch_free(m);
     DCHECK(line < lines, "an item's §9.3 line is past the lines §9.4's step 8 measured over the same walk");
     fx_stretch_lines(container, vertical, sizes, lines);
     out = sizes[line];
-    free(sizes);
+    layout_job_scratch_free(sizes);
     return out;
 }
 
@@ -612,7 +593,7 @@ size_t flex_cross_size_lines(lxb_dom_element_t *container, CssPx **sizes)
     vertical = flex_container_axis_is_vertical(container, FLEX_AXIS_CROSS);
     n = flex_line_members(container, &m);
     lines = fx_line_cross_sizes(container, m, n, vertical, sizes);
-    free(m);
+    layout_job_scratch_free(m);
     fx_stretch_lines(container, vertical, *sizes, lines);
     return lines;
 }

@@ -1,5 +1,6 @@
-/* The layout job — see layout_job.h for the stack, the memo, the drive and why the interruption is a typed
-   return. */
+/* The layout job — see layout_job.h for the stack, the memo, the drive and the unwind of a body that read an
+   unanswered question. */
+#include <setjmp.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -24,7 +25,8 @@
 
 typedef enum { LJ_COMPUTING = 1, LJ_SUSPENDED } LjState;
 
-/* `staged` is whether `cur` holds the walk the body stopped at. `ctx` is the grid row
+/* `staged` is whether `cur` holds the stack walk's last step boundary, and `resumed` whether the body's current run
+   took it back or staged it. `ctx` is the grid row
    context the question was asked in, which its body runs in wherever a drive computes it; `outer` is the
    context the job returns to when the body answers or suspends. `reads` is the context reads
    (layout_job_context_taint) the body's own activations made, and `reads_at` the job's count when the current
@@ -32,17 +34,18 @@ typedef enum { LJ_COMPUTING = 1, LJ_SUSPENDED } LjState;
 typedef struct {
     LayoutQuestion q;
     LjState        state;
-    bool           staged;
+    bool           staged, resumed;
     unsigned       ctx, outer;
     uint64_t       reads, reads_at;
     LayoutBfCursor cur;
 } LjEntry;
 
-/* One memo slot, live when `gen` equals its job's. `rest` is the job's rest count when the answer was
+/* One memo slot, live when `gen` equals its job's. `open` is whether its question is on the stack, which is what an
+   ask that would be its own input finds. `paid` is whether the job has answered it. `rest` is the job's rest count when the answer was
    recorded, which is how a hit after a later rest is told apart. The answer is held out of line, in the job's
    answer chunks: it carries concolic lengths with their facts inline, so a slot holding it would make every
-   probe and every growth of the table move kilobytes per question. A live slot with no answer is a paid key: the
-   job answered it on its path and a shed released the answer (layout_job_shed). `reads` is the context reads its
+   probe and every growth of the table move kilobytes per question. A paid slot with no answer is one a shed released
+   (layout_job_shed). `reads` is the context reads its
    body made, which a paid key keeps, since a re-derivation in a residency span counts none. */
 typedef struct {
     const lxb_dom_element_t *el;
@@ -52,8 +55,34 @@ typedef struct {
     uint64_t                 gen;
     uint64_t                 rest;
     uint64_t                 reads;
+    bool                     open, paid;
     LayoutAnswer            *a;
 } LjSlot;
+
+/* A layout temporary's block. `job` is the job whose running body it is linked to, so an unwind frees it, or NULL for
+   one no run holds. */
+typedef struct LjScratch {
+    struct LjScratch *next, *prev;   /* towards the older blocks, and the newer */
+    LayoutJob        *job;
+    const char       *file;   /* the site that asked for it */
+    int               line;
+    max_align_t       data[];
+} LjScratch;
+
+/* One run of a stacked question's body, on its driver's C frame: where a missed read unwinds to, and what the job
+   and the C heap held as it began. `drives` is the job's count then, so a frame driving inside the run is told
+   apart from the body. */
+typedef struct LjRun {
+    jmp_buf       env;
+    struct LjRun *outer;
+    size_t        at;       /* its question's entry */
+    unsigned      drives;
+    LjScratch    *scratch;
+    LayoutJobCommit *commit;
+    LayoutJobReads  *reading;
+    LayoutJobHold   *hold;
+    int64_t       live, kept;
+} LjRun;
 
 /* One sizing context: `container`'s grid rows or flex lines are being sized, inside context `parent` (0 for
    none). A grid area's block size is what its rows' sizing computes and is definite once they are sized
@@ -94,6 +123,12 @@ struct LayoutJob {
     uint64_t  gen;       /* starts at 1, so a zeroed slot is never live */
     uint64_t  rests;
     uint64_t  taints;    /* the context reads made under the job (layout_job_context_taint) */
+    LjRun              *run;       /* the innermost body run, on its driver's frame, or NULL */
+    LjScratch          *scratch;   /* the newest block a body's run holds */
+    LayoutJobCommit    *commit;    /* the innermost commit, on its body's frame, or NULL */
+    LayoutJobHold      *hold;      /* the innermost object held for an unwind, on its body's frame, or NULL */
+    LayoutJobReads     *reading;   /* the innermost held pass's activation, on its body's frame, or NULL */
+    int64_t             kept_bytes;   /* the C heap bytes the commits and the job's own tables left live */
     const char *drive_file;   /* the innermost open drive's site */
     int         drive_line;
     LjContext **ctxs;    /* the grid row contexts entered since the job was made or shed, owned */
@@ -137,6 +172,13 @@ static LayoutJob *lj_current(void)
                              "members in core/dom/element_view.c are");
     return g_entered;
 }
+
+/* The job's own storage growing: what `stmt` leaves live is the job's, not a body's (LjRun). */
+#define LJ_KEPT(job, stmt) do {                                    \
+    int64_t lj_live_ = (int64_t)c_alloc_live();                    \
+    stmt;                                                          \
+    (job)->kept_bytes += (int64_t)c_alloc_live() - lj_live_;             \
+} while (0)
 
 /* ---- the memo ------------------------------------------------------------------------------------------- */
 
@@ -221,13 +263,14 @@ static LayoutAnswer *lj_answer_alloc(LayoutJob *job)
     if (c == job->answer_chunks) {
         if (job->answer_chunks == job->answer_cap) {
             size_t cap = job->answer_cap != 0 ? job->answer_cap * 2 : 16;
-            LayoutAnswer **v = lexbor_realloc(job->answers, cap * sizeof *v);
+            LayoutAnswer **v;
 
+            LJ_KEPT(job, v = lexbor_realloc(job->answers, cap * sizeof *v));
             CHECK(v != NULL, "a layout job's answer storage could not grow");
             job->answers = v;
             job->answer_cap = cap;
         }
-        job->answers[c] = lexbor_malloc(LJ_ANSWER_CHUNK * sizeof **job->answers);
+        LJ_KEPT(job, job->answers[c] = lexbor_malloc(LJ_ANSWER_CHUNK * sizeof **job->answers));
         CHECK(job->answers[c] != NULL, "a layout job's answer storage could not grow");
         job->answer_chunks++;
     }
@@ -254,18 +297,40 @@ static size_t lj_push(LayoutJob *job, LayoutQuestion q, LjState state)
 {
     if (job->n == job->cap) {
         size_t cap = job->cap != 0 ? job->cap * 2 : 64;
-        LjEntry *v = lexbor_realloc(job->stack, cap * sizeof *v);
+        LjEntry *v;
 
+        LJ_KEPT(job, v = lexbor_realloc(job->stack, cap * sizeof *v));
         CHECK(v != NULL, "a layout job's question stack could not grow");
         job->stack = v;
         job->cap = cap;
     }
     job->stack[job->n].q = q;
     job->stack[job->n].state = state;
-    job->stack[job->n].staged = false;
+    job->stack[job->n].staged = job->stack[job->n].resumed = false;
     job->stack[job->n].ctx = job->stack[job->n].outer = job->ctx;
     job->stack[job->n].reads = job->stack[job->n].reads_at = 0;
     return job->n++;
+}
+
+/* Pushes stacked question `q`, asked in the current context, suspended for its drive, and opens its memo slot. */
+static void lj_push_stacked(LayoutJob *job, LayoutQuestion q)
+{
+    LjSlot *s;
+
+    if (job->memo_used * 2 >= job->memo_cap) LJ_KEPT(job, lj_memo_grow(job));
+    s = lj_probe(job->memo, job->memo_cap, job->gen, q, job->ctx);
+    if (s->gen != job->gen) {
+        memset(s, 0, sizeof *s);
+        s->el = q.element;
+        s->kind = q.kind;
+        s->code = q.code;
+        s->ctx = job->ctx;
+        s->gen = job->gen;
+        job->memo_used++;
+    }
+    DCHECK(!s->open && s->a == NULL, "a stacked layout question was pushed that is on the stack or answered already");
+    s->open = true;
+    (void)lj_push(job, q, LJ_SUSPENDED);
 }
 
 /* Whether every entry is suspended: the one shape a job may keep across a rest. */
@@ -391,6 +456,10 @@ void layout_job_leave(LayoutJob *job)
             job->n, job->drives);
     DCHECKF(job->ctx == 0, "a layout job was left inside grid row context %u; a row sizing ends in the frame "
             "that began it", job->ctx);
+    DCHECK(job->run == NULL && job->scratch == NULL && job->commit == NULL && job->reading == NULL &&
+               job->hold == NULL,
+           "a layout job was left with a body running, a scratch block held or a commit open; each ends in the frame "
+           "that began it or at the unwind of its body's run");
     DCHECK(!thread_work_residency_open(), "a layout job was left inside a residency span; a paid key's "
                                           "re-derivation ends at the ask that opened it");
     g_entered = NULL;
@@ -617,13 +686,14 @@ static unsigned lj_context_enter(const lxb_dom_element_t *container)
     if (i == job->nctx) {
         if (job->nctx == job->ctx_cap) {
             size_t cap = job->ctx_cap != 0 ? job->ctx_cap * 2 : 8;
-            LjContext **v = lexbor_realloc(job->ctxs, cap * sizeof *v);
+            LjContext **v;
 
+            LJ_KEPT(job, v = lexbor_realloc(job->ctxs, cap * sizeof *v));
             CHECK(v != NULL, "a layout job's grid row contexts could not grow");
             job->ctxs = v;
             job->ctx_cap = cap;
         }
-        job->ctxs[i] = lexbor_calloc(1, sizeof **job->ctxs);
+        LJ_KEPT(job, job->ctxs[i] = lexbor_calloc(1, sizeof **job->ctxs));
         CHECK(job->ctxs[i] != NULL, "a layout job's grid row context could not be allocated");
         job->ctxs[i]->parent = outer;
         job->ctxs[i]->container = container;
@@ -652,6 +722,11 @@ static bool lj_context_open(const lxb_dom_element_t *container)
     for (c = job->ctx; c != 0; c = job->ctxs[c - 1]->parent)
         if (job->ctxs[c - 1]->container == container) return true;
     return false;
+}
+
+unsigned layout_job_context(void)
+{
+    return lj_current()->ctx;
 }
 
 unsigned layout_job_grid_rows_enter(const lxb_dom_element_t *container)
@@ -948,20 +1023,14 @@ bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at)
                "a nested drive under a resting job is not the job's innermost drive, or carries no record of its "
                "caller's gap");
 #if APICLIENT_DEV
-        char ask[LAYOUT_QUESTION_ASK_CAP], body[LAYOUT_QUESTION_ASK_CAP], chain[LAYOUT_QUESTION_CHAIN_CAP];
+        char ask[LAYOUT_QUESTION_ASK_CAP], chain[LAYOUT_QUESTION_CHAIN_CAP];
         bool cut = false;
-        size_t b;
 
-        /* The innermost computing stacked body is the step that read without asking: name it ahead of the
-           chain, which the message may cut before reaching it. */
-        for (b = job->n - 1; b > 0 && !(job->stack[b - 1].state == LJ_COMPUTING &&
-                                        lj_is_stacked(job->stack[b - 1].q.kind)); b--) {}
-        DFAILF("%s:%d opens a drive inside a resting layout job, and %s would run to completion under it, so the "
-               "step machine owning the job cannot rest there (reading body: %s; open: %s). BUILD that caller "
-               "as an ask that answers \"not yet\" to the resting drive", d->file, d->line,
-               layout_question_ask(e->q, ask, sizeof ask),
-               b > 0 ? layout_question_ask(job->stack[b - 1].q, body, sizeof body) : "none, the drive's own reader",
-               layout_question_chain(8, chain, sizeof chain, &cut));
+        /* A body's read unwinds to its own drive loop, so the reader is a step machine's frame. */
+        DCHECK(job->run == NULL, "a drive was opened inside a layout body's run outside a residency span");
+        DFAILF("%s:%d drives %s in place, outside every layout body, so the step machine whose resting drive is open "
+               "cannot rest there (open: %s). BUILD that read as an ask under the step's resting drive", d->file,
+               d->line, layout_question_ask(e->q, ask, sizeof ask), layout_question_chain(8, chain, sizeof chain, &cut));
 #else
         /* The release DFAIL, recorded at the caller that opened this drive. */
         apiclient_gap_reach(d->gap, d->gap->message);
@@ -1013,7 +1082,7 @@ static void lj_rederive(LayoutJob *job, LayoutQuestion q)
 
     thread_work_residency_begin();
     layout_job_drive_begin(&d);
-    (void)lj_push(job, q, LJ_SUSPENDED);
+    lj_push_stacked(job, q);
     (void)block_flow_drive_deferred(&d);
     layout_job_drive_end(&d);
     thread_work_residency_end();
@@ -1062,7 +1131,18 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
     DCHECK_PRICED("a stacked layout question was deferred inside an assert's condition or a dev build's second "
                   "derivation — the entry it leaves on the job is one a release build does not have. Read what "
                   "the job already holds (a peek), or ask under the drive before the check");
-    if (s != NULL && s->gen == job->gen && !thread_work_residency_open()) {
+    if (s != NULL && s->gen == job->gen && s->open) {
+        char abuf[LAYOUT_QUESTION_ASK_CAP];
+
+        /* Each miss pushes a question that is not on the stack, so a run of misses ends; one that is on it is its own
+           input, which the spec's own rule for the cycle must answer. The release arm answers it as zero, unmemoized. */
+        DFAILF("%s is its own input: it is already open on the layout job's stack. BUILD the spec's answer for the "
+               "cycle at the rule that re-enters", layout_question_ask(q, abuf, sizeof abuf));
+        (void)abuf;
+        memset(out, 0, sizeof *out);
+        return true;
+    }
+    if (s != NULL && s->gen == job->gen && s->paid && !thread_work_residency_open()) {
         lj_rederive(job, q);
         s = lj_probe(job->memo, job->memo_cap, job->gen, q, job->ctx);
         DCHECK(s->gen == job->gen && s->a != NULL,
@@ -1074,7 +1154,7 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
         *out = *s->a;
         return true;
     }
-    (void)lj_push(job, q, LJ_SUSPENDED);
+    lj_push_stacked(job, q);
     METRIC_ADD(stacked_deferred, 1);
     if (bf) METRIC_ADD(bf_deferred, 1);
     return false;
@@ -1088,21 +1168,22 @@ void *layout_job_answer_storage(size_t bytes)
     DCHECK(bytes > 0, "an answer asked for no storage");
     if (job->nstorage == job->storage_cap) {
         size_t cap = job->storage_cap != 0 ? job->storage_cap * 2 : 16;
-        void **v = lexbor_realloc(job->storage, cap * sizeof *v);
+        void **v;
 
+        LJ_KEPT(job, v = lexbor_realloc(job->storage, cap * sizeof *v));
         CHECK(v != NULL, "a layout job's answer storage could not grow");
         job->storage = v;
         job->storage_cap = cap;
     }
-    p = lexbor_malloc(bytes);
+    LJ_KEPT(job, p = lexbor_malloc(bytes));
     CHECK(p != NULL, "a layout job's answer storage could not grow");
     job->storage[job->nstorage++] = p;
     return p;
 }
 
-void layout_job_answer(size_t at, const LayoutAnswer *answer)
+/* The computing body at `at` completed: pops it and memoizes `answer`. */
+static void lj_answer(LayoutJob *job, size_t at, const LayoutAnswer *answer)
 {
-    LayoutJob *job = lj_current();
     LjEntry *e;
     LjSlot *s;
 
@@ -1112,30 +1193,26 @@ void layout_job_answer(size_t at, const LayoutAnswer *answer)
     DCHECK(e->state == LJ_COMPUTING && lj_is_stacked(e->q.kind),
            "a layout body answered an entry that is not a computing stacked question");
     DCHECK(job->nest > 0, "a layout body answered with no body computing above its drive");
-    DCHECK(!e->staged,
+    DCHECK(!e->staged || e->resumed,
            "a contribution body answered with a staged walk it never resumed; the body's run took a path to "
            "its answer that does not pass through the walk it stopped in");
     DCHECKF(job->ctx == e->ctx, "a layout body answered in grid row context %u, asked in %u; a row sizing its "
             "body began ends before the body answers", job->ctx, e->ctx);
-    if (job->memo_used * 2 >= job->memo_cap) lj_memo_grow(job);
     s = lj_probe(job->memo, job->memo_cap, job->gen, e->q, e->ctx);
-    if (s->gen == job->gen) {
-        DCHECK(s->a == NULL && thread_work_residency_open(),
-               "a stacked layout question was computed while the memo already held it, or a paid one outside a "
-               "residency span — the ask consults the memo before it pushes and re-derives a paid key in a span");
+    DCHECK(s->gen == job->gen && s->open && s->a == NULL,
+           "a stacked layout question answered that its memo slot does not hold open and unanswered");
+    if (s->paid) {
+        DCHECK(thread_work_residency_open(), "a paid layout question was computed outside a residency span; the ask "
+                                             "re-derives a paid key in one");
     } else {
         DCHECK(!thread_work_residency_open(),
                "a residency span answered a layout question the job's path never paid for, so the re-derivation "
                "computed work its no-pressure twin charged elsewhere: a paid answer's body asked what it did not "
                "ask when it was paid for");
-        s->el = e->q.element;
-        s->kind = e->q.kind;
-        s->code = e->q.code;
-        s->ctx = e->ctx;
-        s->gen = job->gen;
         s->reads = e->reads + (job->taints - e->reads_at);
-        job->memo_used++;
+        s->paid = true;
     }
+    s->open = false;
     s->rest = job->rests;
     s->a = lj_answer_alloc(job);
     *s->a = *answer;
@@ -1145,9 +1222,9 @@ void layout_job_answer(size_t at, const LayoutAnswer *answer)
     thread_work_charge(THREAD_WORK_LAYOUT_BOX, 1);
 }
 
-void layout_job_suspend(size_t at)
+/* The computing body at `at` answered "not yet" or read an unanswered question. */
+static void lj_suspend(LayoutJob *job, size_t at)
 {
-    LayoutJob *job = lj_current();
     size_t i;
 
     DCHECKF(at < job->n && at >= job->base, "a body suspended entry %zu outside its drive's range [%zu, %zu)",
@@ -1158,8 +1235,8 @@ void layout_job_suspend(size_t at)
         DCHECK(job->stack[i].state == LJ_SUSPENDED,
                "a body returned \"not yet\" while a question above it is still computing — \"not yet\" "
                "propagates from the deferred ask down, so every entry above a suspending body is suspended");
-    DCHECK(at + 1 < job->n || job->stack[at].staged || lj_quota_spent(job),
-           "a body returned \"not yet\" with no deferred question above it, no walk staged and its drive's "
+    DCHECK(at + 1 < job->n || lj_quota_spent(job),
+           "a body returned \"not yet\" with no deferred question above it and its drive's "
            "allowance unspent; only a walk stopped by a spent quota, or a style ask parked on one, suspends "
            "with nothing above it");
     DCHECKF(job->ctx == job->stack[at].ctx, "a layout body suspended in grid row context %u, asked in %u; a "
@@ -1168,51 +1245,295 @@ void layout_job_suspend(size_t at)
     job->stack[at].reads += job->taints - job->stack[at].reads_at;
     job->nest--;
     job->ctx = job->stack[at].outer;
-    DCHECK(job->stack[at].q.kind != LAYOUT_Q_BF_WALK || job->stack[at].staged,
-           "a §9.4.1 stack returned \"not yet\" without staging its walk; every return of \"not yet\" in "
-           "block_flow.c's bf_layout stages, so its next run continues rather than restarts");
     if (lj_is_bf(job->stack[at].q.kind) && !job->stack[at].staged) METRIC_ADD(bf_replays, 1);
 }
 
-static LjEntry *lj_body(LayoutJob *job, size_t at, const lxb_dom_element_t *el)
-{
-    LjEntry *e;
+/* ---- a body's run --------------------------------------------------------------------------------------- */
 
-    DCHECKF(at < job->n && at >= job->base, "a body named entry %zu outside its drive's range [%zu, %zu)",
-            at, job->base, job->n);
-    e = &job->stack[at];
-    DCHECK(e->state == LJ_COMPUTING && e->q.kind == LAYOUT_Q_BF_WALK && e->q.element == el,
-           "a stack walk named an entry that is not the computing CSS 2.1 §9.4.1 stack of the element it "
-           "walks; a stack's body passes its own entry to its walk");
-    return e;
+#if APICLIENT_DEV
+/* The C heap's live bytes less the scratch blocks', which the job frees itself. */
+static int64_t lj_live(const LayoutJob *job)
+{
+    const LjScratch *b;
+    int64_t scratch = 0;
+
+    for (b = job->scratch; b != NULL; b = b->next) scratch += (int64_t)c_alloc_block(b);
+    return (int64_t)c_alloc_live() - scratch;
+}
+#endif
+
+static LjScratch *lj_scratch_of(void *p)
+{
+    return (LjScratch *)((char *)p - offsetof(LjScratch, data));
 }
 
-void layout_job_bf_stage(size_t at, const lxb_dom_element_t *el, const LayoutBfCursor *c)
+/* Points `b`'s neighbours, or the job's list, at it where it stands now. */
+static void lj_scratch_relink(LjScratch *b)
 {
-    LjEntry *e = lj_body(lj_current(), at, el);
-
-    DCHECK(!e->staged, "a body staged its walk twice in one run; it stages once, as it returns \"not yet\"");
-    e->cur = *c;
-    e->staged = true;
+    if (b->job == NULL) return;
+    if (b->next != NULL) b->next->prev = b;
+    if (b->prev != NULL) b->prev->next = b;
+    else b->job->scratch = b;
 }
 
-bool layout_job_bf_resume(size_t at, const lxb_dom_element_t *el, LayoutBfCursor *c)
+void *layout_job_scratch_alloc_at(size_t bytes, const char *file, int line)
 {
-    LjEntry *e = lj_body(lj_current(), at, el);
+    LayoutJob *job = g_entered;
+    LjScratch *b = lexbor_malloc(sizeof *b + bytes);
 
-    if (!e->staged) return false;
-    *c = e->cur;
-    e->staged = false;
-    return true;
+    CHECK(b != NULL, "a layout temporary could not be allocated");
+    b->job = job != NULL && job->run != NULL && job->commit == job->run->commit ? job : NULL;
+    b->file = file;
+    b->line = line;
+    b->prev = NULL;
+    b->next = b->job != NULL ? job->scratch : NULL;
+    lj_scratch_relink(b);
+    return b->data;
 }
 
-bool layout_job_bf_step(size_t at)
+void *layout_job_scratch_calloc_at(size_t n, size_t size, const char *file, int line)
+{
+    void *p;
+
+    CHECK(size == 0 || n <= SIZE_MAX / 2 / size, "a layout temporary's size overflows");
+    p = layout_job_scratch_alloc_at(n * size, file, line);
+    memset(p, 0, n * size);
+    return p;
+}
+
+void *layout_job_scratch_realloc_at(void *p, size_t bytes, const char *file, int line)
+{
+    LjScratch *b;
+
+    if (p == NULL) return layout_job_scratch_alloc_at(bytes, file, line);
+    b = lexbor_realloc(lj_scratch_of(p), sizeof *b + bytes);
+    CHECK(b != NULL, "a layout temporary could not be grown");
+    lj_scratch_relink(b);
+    return b->data;
+}
+
+void layout_job_scratch_free(void *p)
+{
+    LjScratch *b;
+
+    if (p == NULL) return;
+    b = lj_scratch_of(p);
+    if (b->job != NULL) {
+        DCHECK(b->job == g_entered, "a layout temporary a body's run holds was freed with its job not entered");
+        if (b->next != NULL) b->next->prev = b->prev;
+        if (b->prev != NULL) b->prev->next = b->next;
+        else b->job->scratch = b->next;
+    }
+    free(b);
+}
+
+void layout_job_commit_begin_at(LayoutJobCommit *c, void (*restart)(void *held), void *held, const char *file,
+                                int line)
+{
+    LayoutJob *job = g_entered;
+
+    c->entered = job != NULL;
+    if (job == NULL) return;
+    c->outer = job->commit;
+    c->restart = restart;
+    c->held = held;
+    c->file = file;
+    c->line = line;
+#if APICLIENT_DEV
+    c->live = lj_live(job);
+    c->kept = job->kept_bytes;
+#endif
+    job->commit = c;
+}
+
+void layout_job_commit_end(LayoutJobCommit *c)
+{
+    LayoutJob *job = g_entered;
+
+    DCHECK(c->entered == (job != NULL), "a commit ended with a layout job entered or left since it began");
+    if (job == NULL) return;
+    DCHECK(job->commit == c, "a commit ended that is not the layout job's innermost; commits end in the frame that "
+                             "began them");
+    job->commit = c->outer;
+#if APICLIENT_DEV
+    job->kept_bytes = c->kept + (lj_live(job) - c->live);
+#endif
+}
+
+void layout_job_hold_begin(LayoutJobHold *h, void (*release)(void *held), void *held)
 {
     LayoutJob *job = lj_current();
 
-    DCHECKF(at + 1 == job->n && job->stack[at].state == LJ_COMPUTING,
-            "a stack walk counted a box for entry %zu of a stack of %zu; only the computing body on top "
-            "walks", at, job->n);
+    h->outer = job->hold;
+    h->release = release;
+    h->held = held;
+    job->hold = h;
+}
+
+void layout_job_hold_end(LayoutJobHold *h)
+{
+    LayoutJob *job = lj_current();
+
+    DCHECK(job->hold == h, "a hold ended that is not the layout job's innermost");
+    job->hold = h->outer;
+}
+
+void layout_job_reads_begin(LayoutJobReads *r, uint64_t *reads)
+{
+    LayoutJob *job = lj_current();
+
+    r->outer = job->reading;
+    r->reads = reads;
+    r->at = job->taints;
+    job->reading = r;
+}
+
+void layout_job_reads_end(LayoutJobReads *r)
+{
+    LayoutJob *job = lj_current();
+
+    DCHECK(job->reading == r, "a held pass's activation ended that is not the layout job's innermost");
+    *r->reads += job->taints - r->at;
+    job->reading = r->outer;
+}
+
+bool layout_job_body_open(void)
+{
+    const LayoutJob *job = lj_current();
+
+    return job->run != NULL && job->run->drives == job->drives;
+}
+
+void layout_job_miss_at(const char *file, int line)
+{
+    LayoutJob *job = lj_current();
+    LjRun *run = job->run;
+
+    CHECK(run != NULL && run->drives == job->drives,
+          "a layout read missed with no body's run to unwind to; a reader outside a body drives its question in place");
+    DCHECKF(layout_job_deferred() || lj_quota_spent(job),
+            "%s:%d missed with no question deferred and the drive's allowance unspent, so its body's next run would "
+            "miss again over the same state", file, line);
+    while (job->commit != run->commit) {
+        LayoutJobCommit *c = job->commit;
+
+        DFAILF("%s:%d read a layout question nothing had answered inside the commit begun at %s:%d, whose record is "
+               "half-written. BUILD the ask of what that step reads before its commit begins", file, line, c->file,
+               c->line);
+        if (c->restart != NULL) c->restart(c->held);
+        job->commit = c->outer;
+    }
+    while (job->reading != run->reading) layout_job_reads_end(job->reading);
+    for (; job->hold != run->hold; job->hold = job->hold->outer) job->hold->release(job->hold->held);
+    METRIC_ADD(body_unwinds, 1);
+    longjmp(run->env, 1);
+}
+
+/* The one frame a miss unwinds to. It changes no local after setjmp, so none is indeterminate. */
+static __attribute__((noinline)) bool lj_body_enter(LjRun *run, LayoutBody body, LayoutQuestion q, LayoutAnswer *a,
+                                                    bool *missed)
+{
+    if (setjmp(run->env) != 0) {
+        *missed = true;
+        return false;
+    }
+    return body(q, a);
+}
+
+void layout_job_body_run(LayoutQuestion q, size_t at, LayoutBody body)
+{
+    LayoutJob *job = lj_current();
+    LjRun run;
+    LayoutAnswer a;
+    ThreadWorkSpan tw;
+    bool done, missed = false;
+
+    DCHECK(at + 1 == job->n && job->stack[at].state == LJ_COMPUTING, "a layout body was run that is not the computing "
+                                                                     "question its drive took");
+    memset(&a, 0, sizeof a);
+    job->stack[at].resumed = false;
+    run.outer = job->run;
+    run.at = at;
+    run.drives = job->drives;
+    run.scratch = job->scratch;
+    run.commit = job->commit;
+    run.reading = job->reading;
+    run.hold = job->hold;
+    job->run = &run;
+    thread_work_begin(&tw);
+#if APICLIENT_DEV
+    run.live = lj_live(job);
+    run.kept = job->kept_bytes;
+#endif
+    done = lj_body_enter(&run, body, q, &a, &missed);
+    if (missed) {
+        size_t i, n = at + 1;
+
+        /* What the dead frames held: their scratch, their context and the questions they opened for themselves. */
+        while (job->scratch != run.scratch) layout_job_scratch_free(job->scratch->data);
+        for (i = n; i < job->n; i++)
+            if (job->stack[i].state == LJ_SUSPENDED) job->stack[n++] = job->stack[i];
+        job->n = n;
+        job->ctx = job->stack[at].ctx;
+    }
+    DCHECK(job->run == &run && job->commit == run.commit && job->reading == run.reading && job->hold == run.hold,
+           "a layout body ended with a commit, an activation or a hold open");
+    DCHECKF(job->scratch == run.scratch, "a layout body ended holding the scratch block %s:%d asked for; its frame "
+            "returned without freeing it", job->scratch != NULL ? job->scratch->file : "(none)",
+            job->scratch != NULL ? job->scratch->line : 0);
+#if APICLIENT_DEV
+    {
+        int64_t left = (lj_live(job) - run.live) - (job->kept_bytes - run.kept);
+        char abuf[LAYOUT_QUESTION_ASK_CAP];
+
+        DCHECKF(left == 0, "the body of %s %s with %lld bytes live that no record keeps and no scratch block holds: a "
+                "frame between it and the read holds a block an unwind loses (layout_job_scratch_alloc), or a record "
+                "was written outside a commit (layout_job_commit_begin)", layout_question_ask(q, abuf, sizeof abuf),
+                missed ? "missed a read" : done ? "answered" : "returned \"not yet\"", (long long)left);
+    }
+#endif
+    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, done ? 1 : 0);
+    job->run = run.outer;
+    if (done) lj_answer(job, at, &a);
+    else lj_suspend(job, at);
+}
+
+/* The entry of the running body, a CSS 2.1 §9.4.1 stack of `el`. */
+static LjEntry *lj_body(LayoutJob *job, const lxb_dom_element_t *el)
+{
+    LjEntry *e;
+
+    DCHECK(layout_job_body_open(), "a stack walk was staged or resumed with no body running");
+    e = &job->stack[job->run->at];
+    DCHECK(e->state == LJ_COMPUTING && e->q.kind == LAYOUT_Q_BF_WALK && e->q.element == el,
+           "a stack walk ran under a body that is not the CSS 2.1 §9.4.1 stack of the element it walks");
+    return e;
+}
+
+void layout_job_bf_stage(const lxb_dom_element_t *el, const LayoutBfCursor *c)
+{
+    LjEntry *e = lj_body(lj_current(), el);
+
+    e->cur = *c;
+    e->staged = e->resumed = true;
+}
+
+bool layout_job_bf_resume(const lxb_dom_element_t *el, LayoutBfCursor *c)
+{
+    LjEntry *e = lj_body(lj_current(), el);
+
+    if (!e->staged) return false;
+    *c = e->cur;
+    e->resumed = true;
+    return true;
+}
+
+bool layout_job_bf_step(void)
+{
+    LayoutJob *job = lj_current();
+
+    DCHECKF(layout_job_body_open() && job->run->at + 1 == job->n,
+            "a stack walk took a box on a stack of %zu whose top is not the running body", job->n);
     return !lj_quota_spent(job);
 }
 

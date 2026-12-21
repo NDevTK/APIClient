@@ -72,20 +72,12 @@ CssPx intrinsic_block_run_size(lxb_dom_element_t *style, BlockFlowRun run)
            "an element even where the box is not");
     ibs_require_horizontal_tb(style);
     {
-        LayoutJobDrive d;
         LineBoxAvailableWidth avail = line_box_available_width_derived();
-        CssPx h;
 
-        /* This entry answers synchronously, so it is a drive: the asks computed, with what they defer computed
-           beneath it, before the reduction reads them, as `block_flow_auto_height` drives its own walk. The
-           three out-parameters are discarded: §10.6.3's first bullet is a distance, and baselines are CSS 2.1
+        /* The three out-parameters are discarded: §10.6.3's first bullet is a distance, and baselines are CSS 2.1
            §10.8's question. A run with no line box answers the zero that entry returns. */
-        layout_job_drive_begin(&d);
-        while (!line_box_atomics_ask(style, run, avail) || !line_box_extents_ask(style, run, avail))
-            (void)block_flow_drive_deferred(&d);
-        h = line_box_content_height(style, run, avail, &any_line_box, &first, &last);
-        layout_job_drive_end(&d);
-        return h;
+        LAYOUT_READ(line_box_atomics_ask(style, run, avail) && line_box_extents_ask(style, run, avail));
+        return line_box_content_height(style, run, avail, &any_line_box, &first, &last);
     }
 }
 

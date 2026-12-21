@@ -18,10 +18,9 @@
    answer. False ("not yet") when that question was deferred; `*out` is then unwritten. Asked only with a placement
    record held (checked): the record holds the walks' frames it reads. */
 bool float_placement_ask(lxb_dom_element_t *f, FlowFloatBox *out);
-/* LAYOUT_Q_FLOAT_PLACE's body, entry `at` of the job's stack: asks the placement of the float before `q`'s, then
-   places it and records it, or, for a float on a line, asks its containing block's walk, whose line box fill
-   places it. */
-void float_placement_question_run(LayoutQuestion q, size_t at);
+/* The body of LAYOUT_Q_FLOAT_PLACE (core/layout/layout_job.h's LayoutBody): asks the placement of the float before
+   `q`'s, then places it and records it. */
+bool float_placement_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 /* The placement of float `f`, which sits on a line (`block_flow_float_on_line`), from `top` in the context root's
    frame: the line box fill's choice of the line it starts at (CSS 2.2 §9.5: "if there is a line box, the outer

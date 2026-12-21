@@ -839,7 +839,7 @@ static size_t fl_lines_build(lxb_dom_element_t *container, CssPx inner_main, FlI
     *lines = 0;
     n = fl_collect(container, inner_main, vertical, NULL);
     if (n == 0) return 0;
-    *items = (FlItem *)calloc(n, sizeof **items);
+    *items = (FlItem *)layout_job_scratch_calloc(n, sizeof **items);
     CHECK(*items != NULL,
           "allocating css-flexbox-1 §6 \"Flex Lines\"' items for §9.7 \"Resolving Flexible Lengths\" failed. "
           "The record is one per flex item of ONE container and its caller frees it before returning, so this "
@@ -893,14 +893,12 @@ static const struct FlexLinesAnswer *fl_answer_of(lxb_dom_element_t *container, 
         a->members[i].line = items[i].line;
         a->target[i] = items[i].target;
     }
-    free(items);
+    layout_job_scratch_free(items);
     return a;
 }
 
-void flex_line_question_run(LayoutQuestion q, size_t at)
+bool flex_line_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
-    LayoutAnswer a;
-    ThreadWorkSpan tw;
     CssPx inner;
     unsigned outer = 0;
     bool vertical, multi, ready;
@@ -909,7 +907,6 @@ void flex_line_question_run(LayoutQuestion q, size_t at)
             "a flex lines body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
     vertical = flex_container_axis_is_vertical(q.element, FLEX_AXIS_MAIN);
     multi = flex_container_is_multi_line(q.element);
-    thread_work_begin(&tw);
     /* §9.2's step 2 reads the container's main-axis content box, whose containing-block chain can cross an
        enclosing container's lines or a grid's columns, and step 3 each item's measurement. A multi-line
        container's items are measured in its lines context, where a stretched item's cross size is fit-content
@@ -919,20 +916,18 @@ void flex_line_question_run(LayoutQuestion q, size_t at)
     ready = ready && fl_measures_ask(q.element, vertical);
     if (!ready) {
         if (multi) layout_job_flex_lines_leave(q.element, outer);
-        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
-        layout_job_suspend(at);
-        return;
+        return false;
     }
-    a.flex_lines = fl_answer_of(q.element, inner);
+    a->flex_lines = fl_answer_of(q.element, inner);
     if (multi) layout_job_flex_lines_leave(q.element, outer);
-    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
-    layout_job_answer(at, &a);
+    return true;
 }
 
 /* The lines asked of the job: true with `*out` the memoized answer, or false ("not yet") with the question
    suspended for the caller's drive. */
 static bool fl_lines_ask(lxb_dom_element_t *container, const struct FlexLinesAnswer **out)
 {
+    static const struct FlexLinesAnswer NONE;
     LayoutQuestion q;
     LayoutAnswer a;
 
@@ -943,18 +938,17 @@ static bool fl_lines_ask(lxb_dom_element_t *container, const struct FlexLinesAns
         "an item's used main size, which these lines decide. Fix it at the rule that re-enters, never by a "
         "limit.");
     if (!layout_job_ask(q, &a)) return false;
-    *out = a.flex_lines;
+    /* A cycle's zero answer is a container with no item (layout_job_ask). */
+    *out = a.flex_lines != NULL ? a.flex_lines : &NONE;
     return true;
 }
 
-/* The lines for a caller that cannot propagate "not yet": a drive over the ask, which takes no body when the memo
-   holds the answer. `*d` is begun here and ended by the caller once it has read the answer. */
-static const struct FlexLinesAnswer *fl_lines_drive(LayoutJobDrive *d, lxb_dom_element_t *container)
+/* The lines read. The answer is the memo's and outlives the read. */
+static const struct FlexLinesAnswer *fl_lines(lxb_dom_element_t *container)
 {
     const struct FlexLinesAnswer *a;
 
-    layout_job_drive_begin(d);
-    while (!fl_lines_ask(container, &a)) (void)block_flow_drive_deferred(d);
+    LAYOUT_READ(fl_lines_ask(container, &a));
     return a;
 }
 
@@ -996,11 +990,7 @@ static CssPx fl_target_of(const struct FlexLinesAnswer *a, lxb_dom_element_t *co
 
 CssPx flex_line_used_main_size(lxb_dom_element_t *container, lxb_dom_node_t *item)
 {
-    LayoutJobDrive d;
-    CssPx out = fl_target_of(fl_lines_drive(&d, container), container, item);
-
-    layout_job_drive_end(&d);
-    return out;
+    return fl_target_of(fl_lines(container), container, item);
 }
 
 bool flex_line_used_main_size_ask(lxb_dom_element_t *container, lxb_dom_node_t *item, CssPx *out)
@@ -1018,7 +1008,7 @@ static size_t fl_members_copy(const struct FlexLinesAnswer *a, FlexLineMember **
 {
     *out = NULL;
     if (a->n == 0) return 0;
-    *out = (FlexLineMember *)calloc(a->n, sizeof **out);
+    *out = (FlexLineMember *)layout_job_scratch_calloc(a->n, sizeof **out);
     CHECK(*out != NULL, "allocating css-flexbox-1 §6 \"Flex Lines\"' membership list failed — it is one record "
                         "per flex item of one container, so this is the physical RAM floor");
     memcpy(*out, a->members, a->n * sizeof **out);
@@ -1027,13 +1017,8 @@ static size_t fl_members_copy(const struct FlexLinesAnswer *a, FlexLineMember **
 
 size_t flex_line_members(lxb_dom_element_t *container, FlexLineMember **out)
 {
-    LayoutJobDrive d;
-    size_t n;
-
     DCHECK(out != NULL, "css-flexbox-1 §9.3's line membership was asked for with nowhere to put it");
-    n = fl_members_copy(fl_lines_drive(&d, container), out);
-    layout_job_drive_end(&d);
-    return n;
+    return fl_members_copy(fl_lines(container), out);
 }
 
 bool flex_line_members_ask(lxb_dom_element_t *container, FlexLineMember **out, size_t *n)

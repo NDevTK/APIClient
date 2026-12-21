@@ -73,10 +73,7 @@ static FpMain fp_main_terms(lxb_dom_element_t *container, const FlexLineMember *
     char nbuf[160];
 
     if (m->anonymous) {
-        bool served = flex_line_used_main_size_ask(container, m->first, &t.border);
-
-        DCHECK(served, "an anonymous flex item's used main size was not answered while its container's members, "
-                       "read from the same lines answer, were");
+        t.border = flex_line_used_main_size(container, m->first);
         return t;
     }
     el = lxb_dom_interface_element(m->first);
@@ -135,7 +132,7 @@ static size_t fp_line_of(const FlexLineMember *m, size_t n, const lxb_dom_node_t
 {
     size_t line = fp_line_index(m, n, first), i, k = 0;
 
-    *out = n == 0 ? NULL : lexbor_calloc(n, sizeof **out);
+    *out = n == 0 ? NULL : layout_job_scratch_calloc(n, sizeof **out);
     CHECK(n == 0 || *out != NULL, "out of memory holding one flex line's members");
     for (i = 0; i < n; i++)
         if (m[i].line == line) (*out)[k++] = m[i];
@@ -160,7 +157,7 @@ static void fp_line_main(lxb_dom_element_t *container, const FlexLineMember *m, 
     CssAlign jc;
 
     if (n > 1) free_space = css_px_sub(free_space, css_px_scale(item_gap, (double)(n - 1)));
-    t = n == 0 ? NULL : lexbor_calloc(n, sizeof *t);
+    t = n == 0 ? NULL : layout_job_scratch_calloc(n, sizeof *t);
     CHECK(n == 0 || t != NULL, "out of memory holding one flex line's main-axis terms");
     for (i = 0; i < n; i++) {
         t[i] = fp_main_terms(container, &m[i], a);
@@ -213,7 +210,7 @@ static void fp_line_main(lxb_dom_element_t *container, const FlexLineMember *m, 
         out[i].at = pos;
         pos = css_px_add(css_px_add(pos, t[i].border), css_px_add(out[i].me, css_px_add(gap, item_gap)));
     }
-    free(t);
+    layout_job_scratch_free(t);
 }
 
 /* §9.5 for the line holding `item` (fp_line_main), read for `item`: its placement's distance with `*border`,
@@ -223,7 +220,7 @@ static CssPx fp_main_offset(lxb_dom_element_t *container, const FlexLineMember *
 {
     FlexLineMember *m = NULL;
     size_t n = fp_line_of(all, n_all, item, &m), i;
-    FpMainPlace *p = n == 0 ? NULL : lexbor_calloc(n, sizeof *p);
+    FpMainPlace *p = n == 0 ? NULL : layout_job_scratch_calloc(n, sizeof *p);
     CssPx at = css_px(0.0);
     bool found = false;
     char nbuf[160];
@@ -240,8 +237,8 @@ static CssPx fp_main_offset(lxb_dom_element_t *container, const FlexLineMember *
         }
     DCHECKF(found, "%s: §9.3's step 5 collected no flex item this node names in its container",
             box_subject_node((lxb_dom_node_t *)item, nbuf, sizeof nbuf));
-    free(p);
-    free(m);
+    layout_job_scratch_free(p);
+    layout_job_scratch_free(m);
     return at;
 }
 
@@ -430,8 +427,8 @@ static size_t fp_lines_place(lxb_dom_element_t *container, FpAxes a, CssPx **cro
     char nbuf[160];
 
     if (!flex_container_is_multi_line(container)) {
-        *cross = lexbor_calloc(1, sizeof **cross);
-        *at = lexbor_calloc(1, sizeof **at);
+        *cross = layout_job_scratch_calloc(1, sizeof **cross);
+        *at = layout_job_scratch_calloc(1, sizeof **at);
         CHECK(*cross != NULL && *at != NULL, "out of memory holding a flex container's line");
         (*cross)[0] = inner;
         (*at)[0] = css_px(0.0);
@@ -490,7 +487,7 @@ static size_t fp_lines_place(lxb_dom_element_t *container, FpAxes a, CssPx **cro
                box_subject(container, nbuf, sizeof nbuf), css_keyword_name(ac.value));
         break;
     }
-    *at = lexbor_calloc(lines ? lines : 1, sizeof **at);
+    *at = layout_job_scratch_calloc(lines ? lines : 1, sizeof **at);
     CHECK(*at != NULL, "out of memory holding a flex container's line positions");
     pos = lead;
     for (i = 0; i < lines; i++) {
@@ -512,8 +509,8 @@ static CssPx fp_line_place(lxb_dom_element_t *container, const FlexLineMember *m
     DCHECK(line < lines, "an item's §9.3 line is past the lines §9.4 measured over the same walk");
     *start = at[line];
     out = cross[line];
-    free(cross);
-    free(at);
+    layout_job_scratch_free(cross);
+    layout_job_scratch_free(at);
     return out;
 }
 
@@ -532,8 +529,6 @@ CssPx flex_position_item_margin(lxb_dom_element_t *container, lxb_dom_element_t 
     size_t n;
 
     DCHECK(name != NULL, "a flex item's used margin was asked for with no property name");
-    /* The one drive: a used margin is a synchronous used value (`used_value_px`), and its asks
-       (`uv_operands_ask`'s width and cross-line arms) leave the lines memoized for a reader under a resting job. */
     n = flex_line_members(container, &m);
     if (strcmp(name, a.main_start) == 0 || strcmp(name, flex_margin_opposite(a.main_start)) == 0) {
         (void)fp_main_offset(container, m, n, lxb_dom_interface_node(item), a, &border, &ms, &me);
@@ -545,7 +540,7 @@ CssPx flex_position_item_margin(lxb_dom_element_t *container, lxb_dom_element_t 
                                &mt, &mb);
         out = strcmp(name, a.cross_start) == 0 ? mt : mb;
     }
-    free(m);
+    layout_job_scratch_free(m);
     return out;
 }
 
@@ -569,9 +564,8 @@ static const struct FlexPlaceAnswer *fp_place_all(lxb_dom_element_t *container)
     CssPx *cross = NULL, *at = NULL, main_box, cross_box;
     size_t n = 0, lines, s, e, i;
     FpAxes a = fp_axes(container);
-    bool served = flex_line_members_ask(container, &m, &n);
 
-    DCHECK(served, "a flex placement body read its container's members unasked; its operand pass asks them");
+    n = flex_line_members(container, &m);
     lines = fp_lines_place(container, a, &cross, &at);
     main_box = used_value_content_px(container, a.main_vertical);
     cross_box = used_value_content_px(container, !a.main_vertical);
@@ -580,7 +574,7 @@ static const struct FlexPlaceAnswer *fp_place_all(lxb_dom_element_t *container)
     ans->first = (const lxb_dom_node_t **)(ans + 1);
     ans->x = (CssPx *)(ans->first + n);
     ans->y = ans->x + n;
-    p = n == 0 ? NULL : lexbor_calloc(n, sizeof *p);
+    p = n == 0 ? NULL : layout_job_scratch_calloc(n, sizeof *p);
     CHECK(n == 0 || p != NULL, "out of memory holding a flex container's placements");
     for (s = 0; s < n; s = e) {
         for (e = s; e < n && m[e].line == m[s].line; e++) {}
@@ -602,10 +596,10 @@ static const struct FlexPlaceAnswer *fp_place_all(lxb_dom_element_t *container)
             ans->y[i] = a.main_vertical ? main : c;
         }
     }
-    free(p);
-    free(cross);
-    free(at);
-    free(m);
+    layout_job_scratch_free(p);
+    layout_job_scratch_free(cross);
+    layout_job_scratch_free(at);
+    layout_job_scratch_free(m);
     return ans;
 }
 
@@ -613,15 +607,14 @@ void flex_position_item_offset(lxb_dom_element_t *container, lxb_dom_element_t *
 {
     LayoutAnswer a;
     size_t i;
-    bool served;
     char nbuf[160];
 
     DCHECK(x != NULL && y != NULL, "a flex item's position was asked with nowhere to put it");
     (void)fp_require_built(container, item);
-    served = layout_job_ask(layout_question(LAYOUT_Q_FLEX_PLACE, container, NULL, 1), &a);
-    DCHECK(served, "a flex item's offset was read with its container's placement unasked; every reader asks "
-                   "flex_position_operands_ask first");
-    for (i = 0; i < a.flex_place->n; i++)
+    LAYOUT_READ(layout_job_ask(layout_question(LAYOUT_Q_FLEX_PLACE, container, NULL, 1), &a));
+    /* A cycle's zero answer is no placement (layout_job_ask), so the item stands at the container's origin. */
+    *x = *y = css_px(0.0);
+    for (i = 0; a.flex_place != NULL && i < a.flex_place->n; i++)
         if (a.flex_place->first[i] == lxb_dom_interface_node(item)) {
             *x = a.flex_place->x[i];
             *y = a.flex_place->y[i];
@@ -657,26 +650,17 @@ static bool fp_operands_ask(lxb_dom_element_t *container)
                item_edges_ask(el);
         if (done) done = flex_baseline_member_ask(container, &m[i]);
     }
-    free(m);
+    layout_job_scratch_free(m);
     return done;
 }
 
-void flex_position_question_run(LayoutQuestion q, size_t at)
+bool flex_position_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
-    LayoutAnswer a;
-    ThreadWorkSpan tw;
-
     DCHECKF(q.kind == LAYOUT_Q_FLEX_PLACE && q.element != NULL && q.code == 1,
             "a flex placement body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
-    thread_work_begin(&tw);
-    if (!fp_operands_ask(q.element)) {
-        thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 0);
-        layout_job_suspend(at);
-        return;
-    }
-    a.flex_place = fp_place_all(q.element);
-    thread_work_end(&tw, THREAD_WORK_LAYOUT_BOX, 1);
-    layout_job_answer(at, &a);
+    if (!fp_operands_ask(q.element)) return false;
+    a->flex_place = fp_place_all(q.element);
+    return true;
 }
 
 bool flex_position_operands_ask(lxb_dom_element_t *container)
@@ -689,9 +673,7 @@ bool flex_position_operands_ask(lxb_dom_element_t *container)
     LAYOUT_QUESTION_REPEAT_CHECK(q,
         "A flex container's placement operands asked for themselves: an item's used size or baseline read an "
         "item's placement in the same container. Fix it at the rule that re-enters, never by a limit.");
-    if (!layout_job_ask(q, &a)) return false;
-    DCHECK(a.flex_place != NULL, "a flex placement question was memoized with no placement");
-    return true;
+    return layout_job_ask(q, &a);
 }
 
 /* css-align-3 §6.2's share of the free cross space before an item resolving to `align`: 0 at the line's
@@ -731,7 +713,6 @@ void flex_position_anonymous_box(lxb_dom_element_t *container, const lxb_dom_nod
     CssAlign align;
     size_t n = 0, i;
     double share;
-    bool served;
     char nbuf[160];
 
     DCHECK(x != NULL && y != NULL && w != NULL && h != NULL,
@@ -749,9 +730,7 @@ void flex_position_anonymous_box(lxb_dom_element_t *container, const lxb_dom_nod
     a.main_start = flex_container_start_margin(container, FLEX_AXIS_MAIN);
     a.cross_start = flex_container_start_margin(container, FLEX_AXIS_CROSS);
     a.start = fp_start_side(container, false);
-    served = flex_line_members_ask(container, &m, &n);
-    DCHECK(served, "an anonymous flex item's box was read with its container's members unasked; every reader asks "
-                   "flex_position_operands_ask first");
+    n = flex_line_members(container, &m);
     for (i = 0; i < n; i++)
         if (m[i].first == first) me = &m[i];
     DCHECKF(me != NULL && me->anonymous,
@@ -781,5 +760,5 @@ void flex_position_anonymous_box(lxb_dom_element_t *container, const lxb_dom_nod
     *h = cross;
     *y = fp_physical(a.cross_start, css_px_add(start, css_px_scale(diff, share)), cross,
                      used_value_content_px(container, true));
-    free(m);
+    layout_job_scratch_free(m);
 }

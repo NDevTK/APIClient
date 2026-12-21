@@ -45,8 +45,7 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el);
    a nested `column` container's size is the drive's to compute and never a frame of its container's. */
 bool flex_intrinsic_automatic_block_size_ask(lxb_dom_element_t *el, CssPx *out);
 
-/* The body of LAYOUT_Q_FLEX_MAIN_BLOCK at stack entry `at`, run only by core/layout/block_flow.h's drive loop:
-   asks every item's block size and answers the container's, or suspends the entry when one was deferred. */
-void flex_intrinsic_main_block_question_run(LayoutQuestion q, size_t at);
+/* The body of LAYOUT_Q_FLEX_MAIN_BLOCK (core/layout/layout_job.h's LayoutBody). */
+bool flex_intrinsic_main_block_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 #endif

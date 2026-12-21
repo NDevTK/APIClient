@@ -4639,20 +4639,28 @@ static CssAuthorSheets *cssd_sheets_ask(lxb_dom_element_t *el)
     return sheets;
 }
 
-/* `el`'s style under the resting drive: false when a build parked on a spent allowance, or when a query
-   container's extent (CSS Conditional 5 §5.4) left a layout question suspended for the drive's end. */
-static bool cssd_style_ask(lxb_dom_element_t *el)
+/* A cascade build has no start to go back to: css-values-4's computed values are marked while they are derived. The
+   asks of cssom_style_settle leave a derivation nothing unanswered to read, so none misses. */
+static void cssd_commit_restart(void *held)
 {
-    CssAuthorSheets *sheets = cssd_sheets_ask(el);
+    (void)held;
+    CHECK_FAIL("a layout question was missed inside a cascade build or a computed value's derivation, which read a "
+               "query container cssom_style_settle had not asked");
+}
 
-    if (sheets == NULL) return false;
-    /* The query containers a CSS Conditional 5 §5.4 condition reads, asked before this collection begins. */
-    if (css_author_sheets_container_queries(sheets)) {
-        g_collecting_sheets = false;
-        if (!container_selector_extents_ask(el)) return false;
-        g_collecting_sheets = true;
-    }
-    return cssd_match_ask(el, sheets);
+bool cssom_match_ask(lxb_dom_element_t *el)
+{
+    CssAuthorSheets *sheets;
+    LayoutJobCommit commit;
+    bool ready;
+
+    DCHECK(el != NULL, "an element's author match was asked for no element");
+    if (!layout_job_rests_innermost()) return true;
+    layout_job_commit_begin(&commit, cssd_commit_restart, NULL);
+    sheets = cssd_sheets_ask(el);
+    ready = sheets != NULL && cssd_match_ask(el, sheets);
+    layout_job_commit_end(&commit);
+    return ready;
 }
 
 bool cssom_style_ask(lxb_dom_element_t *el)
@@ -4660,22 +4668,22 @@ bool cssom_style_ask(lxb_dom_element_t *el)
     bool ready;
 
     DCHECK(el != NULL, "an element's style was asked for no element");
-    if (!layout_job_rests_innermost()) return true;
-    ready = cssd_style_ask(el);
+    if (!layout_job_rests_innermost() && !layout_job_body_open()) return true;
+    ready = container_selector_extents_ask(el) && cssom_match_ask(el);
     DCHECK(ready || layout_job_allowance_spent() || layout_job_deferred(),
            "an element's style answered \"not yet\" with no question suspended and no allowance spent, so its "
            "step's next activation would ask the same thing over the same state for ever");
     return ready;
 }
 
-bool cssom_match_ask(lxb_dom_element_t *el)
+void cssom_style_settle(lxb_dom_element_t *el)
 {
-    CssAuthorSheets *sheets;
+    lxb_dom_element_t *parent;
 
-    DCHECK(el != NULL, "an element's author match was asked for no element");
-    if (!layout_job_rests_innermost()) return true;
-    sheets = cssd_sheets_ask(el);
-    return sheets != NULL && cssd_match_ask(el, sheets);
+    if (!layout_job_body_open()) return;
+    parent = css_parent_element(el);
+    if (css_cascade_pass_match_paid(el) && (parent == NULL || css_cascade_pass_containers_held(parent))) return;
+    if (!cssom_style_ask(el)) layout_job_miss();
 }
 
 /* THE CASCADE's answer for one property, from the element's cascaded style. What comes out is the cascaded
@@ -4702,14 +4710,18 @@ char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
             "a declaration of such a name (cssd_decls_collect_declaration), so the read can only answer NULL. "
             "Build the property, or read the supported name it stands for", name);
     css_computed_style_require_record();
+    cssom_style_settle(el);
     s = css_cascade_pass_cascaded_ask(el);
-    if (s == NULL && css_cascade_pass_cascaded_paid(el)) {
+    if (s == NULL) {
         /* A style a shed released: its collection, and any match or sheet set it re-derives, is residency work. */
-        thread_work_residency_begin();
+        bool paid = css_cascade_pass_cascaded_paid(el);
+        LayoutJobCommit commit;
+
+        layout_job_commit_begin(&commit, cssd_commit_restart, NULL);
+        if (paid) thread_work_residency_begin();
         s = cssd_cascaded_style_build(el);
-        thread_work_residency_end();
-    } else if (s == NULL) {
-        s = cssd_cascaded_style_build(el);
+        if (paid) thread_work_residency_end();
+        layout_job_commit_end(&commit);
     }
     v = css_cascaded_style_value(s, name);
     out = v != NULL ? cssd_strdup(v) : NULL;

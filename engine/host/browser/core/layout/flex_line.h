@@ -50,7 +50,7 @@ typedef struct {
 } FlexLineMember;
 
 /* §9.3's step 5 over `container`'s items, for §9.4's per-line steps: writes the items in order-modified
-   document order to a calloc'd `*out` the caller frees (NULL when there are none) and returns how many. Lines
+   document order to an allocated `*out` the caller frees (layout_job_scratch_free; NULL when there are none) and returns how many. Lines
    are contiguous runs of equal `line`. The preconditions are `flex_line_used_main_size`'s on `container`. */
 size_t flex_line_members(lxb_dom_element_t *container, FlexLineMember **out);
 
@@ -80,8 +80,8 @@ typedef struct {
    false. The line count after the last item is its `line` plus one. */
 size_t flex_line_break_step(FlexLineBreak *b, CssPx outer, CssPx inner_main, CssPx gap, bool multi_line);
 
-/* LAYOUT_Q_FLEX_LINES' body, which only block_flow_drive_deferred calls: the container's main size and each item's
+/* The body of LAYOUT_Q_FLEX_LINES (core/layout/layout_job.h's LayoutBody): the container's main size and each item's
    measurement asked, then §9.3's steps 5 and 6. */
-void flex_line_question_run(LayoutQuestion q, size_t at);
+bool flex_line_question_run(LayoutQuestion q, LayoutAnswer *a);
 
 #endif

@@ -21,6 +21,7 @@
 #include <lexbor/css/unit/const.h>
 #include <lexbor/css/value.h>
 #include "solver/reclaim.h"
+#include "core/layout/layout_job.h"   /* a layout read may grow the table here */
 
 /* ---- the per-realm form table ------------------------------------------------------------------------------
    A form names facts of exactly one realm (css_px_combine asserts it), so the realm owns it: each realm's table
@@ -258,11 +259,16 @@ static CssPxFormTable *css_px_realm_table(JSContext *realm)
 /* `realm`'s one copy of the known form `f`. */
 static const CssPxForm *css_px_form_intern(JSContext *realm, const CssPxForm *f)
 {
+    LayoutJobCommit commit;
     CssPxFormTable *t;
     size_t i;
 
     DCHECK(realm != NULL && f->known, "a form was interned with no realm to own it, or opaque");
     t = css_px_realm_table(realm);
+    for (i = css_px_form_hash(f) & (t->cap - 1); t->cap != 0 && t->slot[i]; i = (i + 1) & (t->cap - 1))
+        if (css_px_form_equal(t->slot[i], f)) return t->slot[i];
+    /* The table is the realm's and outlives a layout job whose arithmetic grows it. */
+    layout_job_commit_begin(&commit, NULL, NULL);
     if (2 * (t->n + 1) > t->cap) {
         size_t cap = t->cap ? 2 * t->cap : 64, j;
         CssPxForm **grown = lexbor_calloc(cap, sizeof *grown);
@@ -277,12 +283,12 @@ static const CssPxForm *css_px_form_intern(JSContext *realm, const CssPxForm *f)
         t->slot = grown;
         t->cap = cap;
     }
-    for (i = css_px_form_hash(f) & (t->cap - 1); t->slot[i]; i = (i + 1) & (t->cap - 1))
-        if (css_px_form_equal(t->slot[i], f)) return t->slot[i];
+    for (i = css_px_form_hash(f) & (t->cap - 1); t->slot[i]; i = (i + 1) & (t->cap - 1)) {}
     t->slot[i] = lexbor_malloc(sizeof *f);
     CHECK(t->slot[i] != NULL, "css_length: OOM interning a form");
     *t->slot[i] = *f;
     t->n++;
+    layout_job_commit_end(&commit);
     return t->slot[i];
 }
 
@@ -633,6 +639,7 @@ static void css_px_key_op(CssPxKey *k, const char *op, int nargs)
 static void css_px_form_atom_named(CssPx *out, const CssPxKey *key, const char *op, const CssPxAtomArg *args,
                                    int nargs, CssPxEnclosure enc)
 {
+    LayoutJobCommit commit;
     CssPxForm f;
 
     DCHECK(out->env != CSS_ENV_NONE, "an atom was minted for a length derived from no fact");
@@ -643,7 +650,10 @@ static void css_px_form_atom_named(CssPx *out, const CssPxKey *key, const char *
     memset(&f, 0, sizeof f);
     f.known = true;
     f.n = 1;
+    /* The realm's table, as css_px_form_intern's. */
+    layout_job_commit_begin(&commit, NULL, NULL);
     f.m[0].atom = css_px_atom_intern(out->realm, key, op, args, nargs, enc, out->px);
+    layout_job_commit_end(&commit);
     f.m[0].k = 1.0;
     out->form = css_px_form_intern(out->realm, &f);
 }
