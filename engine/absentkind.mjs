@@ -21,15 +21,10 @@
  *                            no algorithm that can ever fire it. No crash, no fork, no signal. That is the
  *                            SILENT loss §NO-STUBS is about, and it is the one outcome nothing else here sees.
  *
- * WHY THIS IS NOT A SECOND COPY OF absentrank's BAND. That band is a COST CLASS over absent GLOBAL NAMES and
- * is derived from a CORPUS — it says which of a page's uses are guarded. This is derived from the IDL and says
- * what the language does at an unguarded one. The two are orthogonal and neither substitutes: a corpus can
- * tell you a name is only ever feature-detected, and only the IDL can tell you that the unguarded uses of a
- * DIFFERENT member end the flow. A component in this tree reached the same split independently, at
- * core/canvas/canvas_rendering_context_2d.c's rect-painter residual, in its own words ("a page calling an
- * absent METHOD gets Web IDL's TypeError and its flow ends there … while a page ASSIGNING an absent attribute
- * creates an ordinary property on the context, reads its own value back and gets no error at all"), which is
- * the second derivation of the rule and the reason it is worth an instrument rather than a sentence.
+ * This is not absentrank.mjs's band, which is a cost class over absent global names derived from a corpus: it says
+ * which of a page's uses are guarded. This is derived from the IDL and says what the language does at an unguarded
+ * use. core/canvas/canvas_rendering_context_2d.c orders its missing members by the same rule: a missing method
+ * throws, and an assignment to a missing attribute makes an ordinary property and says nothing.
  *
  * IT REPRODUCES idlgen's OWN PUBLISHED TOTALS BEFORE PRINTING ANY BREAKDOWN, AND THROWS OTHERWISE. A probe
  * that enumerates what another instrument counts is a SECOND implementation of that instrument's selector, and
