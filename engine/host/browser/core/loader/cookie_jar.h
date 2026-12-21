@@ -140,8 +140,15 @@ char *cookie_jar_default_path(const UrlRecord *uri);
 
 /* §5.8.3's cookie-string for `uri` for a "non-HTTP" retrieval — the cookies step 3 admits, sorted by step 4
    and serialized by step 6 (`name=value`, or the bare value for an empty name, joined by "; ").
-   Returns an OWNED JS string, an unknown where a value was set from one (concolic_string_concat). */
+   Returns an OWNED JS string, an unknown where a value was set from one or stored by an HTTP API
+   (cookie_jar_value_source, concolic_string_concat). */
 JSValue cookie_jar_cookie_string(JSContext *ctx, const UrlRecord *uri);
+
+/* `value` (consumed), which an HTTP API stored in the cookie `identity` names (the third member of a
+   cookie_jar_cookie_list entry), as the source `cookieStore[<identity>]` with those bytes as its example. It is
+   application state and no attacker source, since only the application's Set-Cookie writes it, and one source however
+   the page reads it (document.cookie, CookieStore), so an arm over one read holds of the other. */
+JSValue cookie_jar_value_source(JSContext *ctx, JSValueConst identity, JSValue value);
 
 /* §5.8.3's cookie-list for `uri` — steps 1-4 alone, which is the half Cookie Store API §7.1 "Query cookies"
    step 1 asks for in those words: the cookie-string "itself is ignored, but the intermediate cookie-list is

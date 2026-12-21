@@ -386,10 +386,11 @@ static void cj_entry_parse(JSContext *ctx, const char *e, size_t elen, bool *sec
     *vlen = (size_t)(end - p);
 }
 
-/* A jar entry: cj_entry's string (`text`, `tlen` bytes), `value` (consumed) and whether an HTTP API stored it,
-   which makes the value the observed world's rather than this flow's script's. Owned. */
+/* A jar entry: cj_entry's string (`text`, `tlen` bytes), `value` (consumed), whether an HTTP API stored it, which
+   makes the value the observed world's rather than this flow's script's, the write's Max-Age, and how many values
+   an HTTP API has stored under the key on this path (cj_http_ordinal). Owned. */
 static JSValue cj_entry_pair(JSContext *ctx, const char *text, size_t tlen, JSValue value, bool http_api,
-                             const CookieJarAttributes *attrs)
+                             const CookieJarAttributes *attrs, int32_t http_ordinal)
 {
     JSValue pair = JS_NewArray(ctx), t = JS_NewStringLen(ctx, text, tlen);
     JSValue age = attrs->max_age_seen ? JS_NewInt64(ctx, attrs->max_age) : JS_NULL;
@@ -398,8 +399,9 @@ static JSValue cj_entry_pair(JSContext *ctx, const char *text, size_t tlen, JSVa
     CHECK(JS_DefinePropertyValueUint32(ctx, pair, 0, t, JS_PROP_C_W_E) >= 0 &&
           JS_DefinePropertyValueUint32(ctx, pair, 1, value, JS_PROP_C_W_E) >= 0 &&
           JS_DefinePropertyValueUint32(ctx, pair, 2, JS_NewBool(ctx, http_api), JS_PROP_C_W_E) >= 0 &&
-          JS_DefinePropertyValueUint32(ctx, pair, 3, age, JS_PROP_C_W_E) >= 0,
-          "a cookie store entry refused its own text, value, writer and Max-Age");
+          JS_DefinePropertyValueUint32(ctx, pair, 3, age, JS_PROP_C_W_E) >= 0 &&
+          JS_DefinePropertyValueUint32(ctx, pair, 4, JS_NewInt32(ctx, http_ordinal), JS_PROP_C_W_E) >= 0,
+          "a cookie store entry refused its own text, value, writer, Max-Age and ordinal");
     return pair;
 }
 
@@ -430,6 +432,38 @@ static const char *cj_entry_text(JSContext *ctx, JSValueConst entry, size_t *tle
                "a cookie store entry's value is neither a string nor an unknown — cj_store writes one or the other");
     }
     return e;
+}
+
+/* `entry`'s count of the values an HTTP API stored under its key on this path. */
+static int32_t cj_entry_http_ordinal(JSContext *ctx, JSValueConst entry)
+{
+    JSValue v = JS_GetPropertyUint32(ctx, entry, 4);
+
+    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_INT, "a cookie store entry has no ordinal — cj_entry_pair writes one");
+    return JS_VALUE_GET_INT(v);
+}
+
+/* The ordinal an entry storing `value` under `atom` takes: the held entry's, one more where an HTTP API stores
+   another value than the one an HTTP API holds there. It names the value beside the cookie's identity
+   (cookie_jar_value_source), so two replies that store two values are two sources.
+   Named residual. Not covered: a cookie deleted and stored again on one path counts from its new entry. Next diff
+   builds: the count kept past the entry, by key. Absence shows as: mint_examples.c's DFAIL over one
+   `cookieStore[...]` identity minted with two examples. */
+static int32_t cj_http_ordinal(JSContext *ctx, JSValueConst jar, JSAtom atom, JSValueConst value, bool http_api)
+{
+    JSValue old = JS_GetProperty(ctx, jar, atom), ov = JS_UNDEFINED;
+    int32_t n = 0;
+    bool same = false;
+
+    CHECK(!JS_IsException(old), "a stored cookie could not be read back");
+    if (!JS_IsUndefined(old)) {
+        n = cj_entry_http_ordinal(ctx, old);
+        ov = JS_GetPropertyUint32(ctx, old, 1);
+        same = cj_entry_by_http(ctx, old) && JS_IsString(ov) && JS_IsString(value) && JS_IsStrictEqual(ctx, ov, value);
+    }
+    JS_FreeValue(ctx, ov);
+    JS_FreeValue(ctx, old);
+    return http_api && !same ? n + 1 : n;
 }
 
 /* Whether storing `text` (cj_entry) with `value` under `atom`, from the write `attrs` describes, leaves `jar` as a
@@ -1028,7 +1062,8 @@ static void cj_store_cookie(JSContext *ctx, const UrlRecord *uri, const char *na
         bool changed = immediately_evicted ? JS_HasProperty(ctx, jar, atom) == 1
                                            : !cj_store_unchanged(ctx, jar, atom, entry, elen, value_js, http_api,
                                                                  attrs);
-        JSValue v = cj_entry_pair(ctx, entry, elen, JS_DupValue(ctx, value_js), http_api, attrs);
+        JSValue v = cj_entry_pair(ctx, entry, elen, JS_DupValue(ctx, value_js), http_api, attrs,
+                                  cj_http_ordinal(ctx, jar, atom, value_js, http_api));
 
         if (immediately_evicted) {
             JS_DeleteProperty(ctx, jar, atom, 0);
@@ -1078,6 +1113,7 @@ typedef struct {
     const char *path;  bool host_only;
     JSValue     val;              /* OWNED — the value as the JS string it was set from */
     bool        by_http;          /* an HTTP API stored it (cj_entry_pair) */
+    int32_t     http_ordinal;     /* cj_http_ordinal */
     size_t      plen;             /* step 4's sort key: the cookie-path's length */
 } CjHit;
 
@@ -1187,6 +1223,7 @@ static CjHit *cj_collect(JSContext *ctx, const UrlRecord *uri, uint32_t *out_nhi
         hits[nhit].entry = e;
         hits[nhit].val = val;
         hits[nhit].by_http = cj_entry_by_http(ctx, v);
+        hits[nhit].http_ordinal = cj_entry_http_ordinal(ctx, v);
         JS_FreeValue(ctx, v);
         hits[nhit].name = name;   hits[nhit].nlen = nlen;
         hits[nhit].value = value; hits[nhit].vlen = vlen;
@@ -1233,6 +1270,60 @@ static void cj_hits_free(JSContext *ctx, CjHit *hits, uint32_t nhit)
     free(hits);
 }
 
+/* A stored cookie's RFC 6265bis-22 §5.7 "Storage Model" step 23 identity (name, domain, host-only-flag, path),
+   spelled as the Set-Cookie attributes that write it: `name; Path=p`, or `name; Domain=d; Path=p` where the
+   host-only-flag is false. A stored name holds no `=` or `;`, and a stored domain or path no `;`, so the spelling
+   is one-to-one. The second and each later value an HTTP API stored there on this path is `; stored=n` after it.
+   Owned. */
+static JSValue cj_identity(JSContext *ctx, const char *name, size_t nlen, const char *dom, size_t dlen,
+                           bool host_only, const char *path, size_t plen, int32_t http_ordinal)
+{
+    size_t cap = nlen + dlen + plen + 48, n = 0;
+    char *b = lexbor_malloc(cap);
+    JSValue v;
+
+    CHECK(b != NULL, "OOM spelling a cookie's identity");
+    memcpy(b, name, nlen);
+    n = nlen;
+    if (!host_only) {
+        memcpy(b + n, "; Domain=", 9);
+        memcpy(b + n + 9, dom, dlen);
+        n += 9 + dlen;
+    }
+    memcpy(b + n, "; Path=", 7);
+    memcpy(b + n + 7, path, plen);
+    n += 7 + plen;
+    if (http_ordinal > 1) n += (size_t)snprintf(b + n, cap - n, "; stored=%d", http_ordinal);
+    DCHECK(n < cap, "a cookie's identity outgrew the room measured for it");
+    v = JS_NewStringLen(ctx, b, n);
+    lexbor_free(b);
+    CHECK(!JS_IsException(v), "OOM spelling a cookie's identity");
+    return v;
+}
+
+JSValue cookie_jar_value_source(JSContext *ctx, JSValueConst identity, JSValue value)
+{
+    const char *id = JS_ToCString(ctx, identity);
+    size_t n;
+    char *src, *shape;
+    JSValue r;
+
+    CHECK(id != NULL, "a stored cookie's identity could not be read as a string");
+    n = strlen(id) + sizeof "cookieStore[]";
+    src = lexbor_malloc(n);
+    shape = lexbor_malloc(n + 2);
+    CHECK(src != NULL && shape != NULL, "OOM spelling a cookie's source");
+    snprintf(src, n, "cookieStore[%s]", id);
+    snprintf(shape, n + 2, "{%s}", src);
+    JS_FreeCString(ctx, id);
+    if (!concolic_source_precondition_declared_by("cookie_jar", src))
+        concolic_declare_source_precondition("cookie_jar", src, SRC_PRE_APPLICATION_STATE);
+    r = concolic_source_wrap(ctx, shape, src, CONCOLIC_TYF_STRING, value);
+    lexbor_free(shape);
+    lexbor_free(src);
+    return r;
+}
+
 JSValue cookie_jar_cookie_string(JSContext *ctx, const UrlRecord *uri)
 {
     uint32_t nhit = 0, i;
@@ -1256,39 +1347,18 @@ JSValue cookie_jar_cookie_string(JSContext *ctx, const UrlRecord *uri)
         free(pre);
         CHECK(!JS_IsException(p), "document.cookie: OOM building the cookie string");
         out = concolic_string_concat(ctx, out, p);
-        out = concolic_string_concat(ctx, out, JS_DupValue(ctx, hits[i].val));
+        p = JS_DupValue(ctx, hits[i].val);
+        if (hits[i].by_http && !concolic_is(p)) {
+            JSValue id = cj_identity(ctx, hits[i].name, hits[i].nlen, hits[i].dom, hits[i].dlen, hits[i].host_only,
+                                     hits[i].path, hits[i].plen, hits[i].http_ordinal);
+
+            p = cookie_jar_value_source(ctx, id, p);
+            JS_FreeValue(ctx, id);
+        }
+        out = concolic_string_concat(ctx, out, p);
     }
     cj_hits_free(ctx, hits, nhit);
     return out;
-}
-
-/* A stored cookie's RFC 6265bis-22 §5.7 "Storage Model" step 23 identity (name, domain, host-only-flag, path),
-   spelled as the Set-Cookie attributes that write it: `name; Path=p`, or `name; Domain=d; Path=p` where the
-   host-only-flag is false. A stored name holds no `=` or `;`, and a stored domain or path no `;`, so the spelling
-   is one-to-one. Owned. */
-static JSValue cj_identity(JSContext *ctx, const char *name, size_t nlen, const char *dom, size_t dlen,
-                           bool host_only, const char *path, size_t plen)
-{
-    size_t cap = nlen + dlen + plen + 32, n = 0;
-    char *b = lexbor_malloc(cap);
-    JSValue v;
-
-    CHECK(b != NULL, "OOM spelling a cookie's identity");
-    memcpy(b, name, nlen);
-    n = nlen;
-    if (!host_only) {
-        memcpy(b + n, "; Domain=", 9);
-        memcpy(b + n + 9, dom, dlen);
-        n += 9 + dlen;
-    }
-    memcpy(b + n, "; Path=", 7);
-    memcpy(b + n + 7, path, plen);
-    n += 7 + plen;
-    DCHECK(n < cap, "a cookie's identity outgrew the room measured for it");
-    v = JS_NewStringLen(ctx, b, n);
-    lexbor_free(b);
-    CHECK(!JS_IsException(v), "OOM spelling a cookie's identity");
-    return v;
 }
 
 JSValue cookie_jar_cookie_list(JSContext *ctx, const UrlRecord *uri)
@@ -1317,7 +1387,7 @@ JSValue cookie_jar_cookie_list(JSContext *ctx, const UrlRecord *uri)
                                            hits[i].by_http
                                                ? cj_identity(ctx, hits[i].name, hits[i].nlen, hits[i].dom,
                                                              hits[i].dlen, hits[i].host_only, hits[i].path,
-                                                             hits[i].plen)
+                                                             hits[i].plen, hits[i].http_ordinal)
                                                : JS_NULL,
                                            JS_PROP_C_W_E) >= 0,
               "a cookie-list entry refused its own name, value and identity");
@@ -1351,7 +1421,7 @@ JSValue cookie_jar_observable_changes(JSContext *ctx, const UrlRecord *uri)
         const char *name, *dom, *path, *value;
         size_t nlen, dlen, plen, vlen;
         bool secure, host_only, http_only, expired, by_http;
-        int32_t type = 0;
+        int32_t type = 0, ordinal;
 
         CHECK(JS_IsArray(rec), "a member of §7.4's change set is not a « key, entry, type » record — every "
                                "member is written by cj_record_change");
@@ -1362,6 +1432,7 @@ JSValue cookie_jar_observable_changes(JSContext *ctx, const UrlRecord *uri)
         k = JS_ToCStringLen(ctx, &klen, kv);
         e = cj_entry_text(ctx, ev, &elen, &valueval);
         by_http = cj_entry_by_http(ctx, ev);
+        ordinal = cj_entry_http_ordinal(ctx, ev);
         CHECK(k != NULL && JS_ToInt32(ctx, &type, tv) >= 0,
               "a cookie change could not be read back as the key, entry and type it was recorded with");
         JS_FreeValue(ctx, kv);
@@ -1389,7 +1460,8 @@ JSValue cookie_jar_observable_changes(JSContext *ctx, const UrlRecord *uri)
         CHECK(JS_DefinePropertyValueUint32(ctx, pair, 0, nameval, JS_PROP_C_W_E) >= 0 &&
               JS_DefinePropertyValueUint32(ctx, pair, 1, valueval, JS_PROP_C_W_E) >= 0 &&
               JS_DefinePropertyValueUint32(ctx, pair, 2,
-                                           by_http ? cj_identity(ctx, name, nlen, dom, dlen, host_only, path, plen)
+                                           by_http ? cj_identity(ctx, name, nlen, dom, dlen, host_only, path, plen,
+                                                                 ordinal)
                                                    : JS_NULL,
                                            JS_PROP_C_W_E) >= 0 &&
               JS_DefinePropertyValueUint32(ctx, pair, 3, JS_NewInt32(ctx, type), JS_PROP_C_W_E) >= 0,
@@ -1435,6 +1507,7 @@ void cookie_jar_free(void)
     g_jar = JS_UNDEFINED;
     JS_FreeValueRT(g_rt, g_changes);
     g_changes = JS_UNDEFINED;
+    concolic_undeclare_sources("cookie_jar");
     /* NOT given back here. The claimant is a component whose OWN release calls
        cookie_jar_set_process_changes(NULL) — core/events/event_target.h's seams are released the same way, and
        a store that cleared the pointer itself would leave that component's release asserting against a claim it

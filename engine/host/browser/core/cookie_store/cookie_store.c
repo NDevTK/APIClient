@@ -53,12 +53,6 @@
 #include "solver/concolic.h"
 
 #define CS_COMPONENT "cookie_store"
-/* The source identity's stem, the member's own name rather than `document.cookie`'s because a candidate run
-   substitutes BY identity: a PoC that fires through `cookieStore.get(...).value` is delivered and reproduced
-   through this member, and one that fires through `document.cookie` is not. Each stored cookie is its own
-   source under it, `cookieStore[<identity>]` (cookie_store_list_item). */
-#define CS_SOURCE "cookieStore"
-
 static JSClassID g_cs_class;
 static JSClassID g_obj_slot = JS_INVALID_CLASS_ID;
 static int       g_id_get = -1;
@@ -157,8 +151,8 @@ bool cookie_store_request_uri(JSContext *ctx, UrlRecord *rec)
  * `dictionary CookieListItem { USVString name; USVString value; };`; the standard's Note beside that step says
  * the wider item of earlier drafts is gone ("One implementation is known to expose information beyond _name_
  * and _value_").
- * The value is the source and the name is not. A sibling subdomain can write a cookie's value (RFC 6265bis-22
- * §5.7 step 10), so it is minted through the one seam solver/concolic.h names and a gate over it forks. For
+ * The value is the source and the name is not. A value an HTTP API stored is minted by the jar
+ * (cookie_jar_value_source), so a gate over it forks. For
  * `get(n)` and `getAll(n)` §7.1 step 3.2.3 has already continued past every cookie not named `n`, so the name
  * is a value this run compared, and wrapping it would fork `item.name === n` into a world the filter excluded;
  * for the unfiltered `getAll()` it is a jar key this component enumerated. Both are values this codebase
@@ -172,35 +166,6 @@ static const IdlDictDecl COOKIE_LIST_ITEM = {
     (int)(sizeof COOKIE_LIST_ITEM_MEMBERS / sizeof *COOKIE_LIST_ITEM_MEMBERS)
 };
 
-/* The source a stored cookie's value is: one per cookie, named by its RFC 6265bis-22 §5.7 step 23 identity, since
-   two cookies are two values and one identity over both would let a branch over one decide the other. Declared
-   as application state at its first read. */
-static JSValue cs_value_source(JSContext *ctx, JSValueConst identity, JSValue value)
-{
-    const char *id = JS_ToCString(ctx, identity);
-    size_t n;
-    char *src, *shape;
-    JSValue r;
-
-    CHECK(id != NULL, "a cookie-list entry's identity could not be read as a string");
-    n = strlen(CS_SOURCE) + strlen(id) + 3;
-    src = js_malloc(ctx, n);
-    shape = js_malloc(ctx, n + 2);
-    CHECK(src != NULL && shape != NULL, "OOM spelling a cookie's source");
-    snprintf(src, n, CS_SOURCE "[%s]", id);
-    snprintf(shape, n + 2, "{%s}", src);
-    JS_FreeCString(ctx, id);
-    /* Application state, not an attacker source, as core/dom/document_metadata.c states for `document.cookie`:
-       only the application's Set-Cookie or its own script writes the jar. */
-    if (!concolic_source_precondition_declared_by(CS_COMPONENT, src))
-        concolic_declare_source_precondition(CS_COMPONENT, src, SRC_PRE_APPLICATION_STATE);
-    /* A CookieListItem's `value` is a USVString. */
-    r = concolic_source_wrap(ctx, shape, src, CONCOLIC_TYF_STRING, value);
-    js_free(ctx, shape);
-    js_free(ctx, src);
-    return r;
-}
-
 JSValue cookie_store_list_item(JSContext *ctx, JSValueConst pair)
 {
     JSValue name, value, identity;
@@ -213,7 +178,7 @@ JSValue cookie_store_list_item(JSContext *ctx, JSValueConst pair)
     /* A value this flow's script stored is its own act and reads as itself, an unknown it was set from included,
        as document.cookie reads it (cookie_jar.c's cookie-string); a value an HTTP API stored is the observed
        jar's, and its cookie's own source. */
-    if (JS_IsString(identity) && !concolic_is(value)) value = cs_value_source(ctx, identity, value);
+    if (JS_IsString(identity) && !concolic_is(value)) value = cookie_jar_value_source(ctx, identity, value);
     JS_FreeValue(ctx, identity);
     {
         JSValue vals[] = { name, value };
@@ -1227,8 +1192,7 @@ void cookie_store_init(JSContext *ctx)
    It is not a process-lifetime handle to be carried: it names a JS_NewClass registration in the runtime that
    is going away with it, and a second agent reading a non-zero `g_cs_class` would answer §3.7.7's brand check
    in cs_brand against a class of the dead runtime.
-   THE ORDER IS PART OF THE CONTRACT and the undo is LAST. The attacker-source claim above is keyed by the
-   component NAME and reads none of these four slots, so it is free to run first; a line that read one — a
+   The undo is last. A line that read one — a
    release handing another component's claim back, or asserting a claimant already has — would HAVE to. */
 void cookie_store_free(void)
 {
@@ -1236,6 +1200,5 @@ void cookie_store_free(void)
        §2.2's claim back to the store, so it is exactly the line that has to run before the undo — a claim left
        standing would abort the NEXT agent of this process at the jar's one-claimant assert. */
     cookie_store_process_changes_free();
-    concolic_undeclare_sources(CS_COMPONENT);
     agent_state_undo(CS_COMPONENT);
 }

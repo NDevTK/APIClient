@@ -3238,7 +3238,7 @@ TF_DOCS[] = {
     { "formsink", HTML_FORMSINK },
     { "lochashpath", HTML_LOCHASHPATH },
     { "pushbase", HTML_PUSHBASE },
-    { "csident", HTML_CSIDENT },
+    { "csident", HTML_CSIDENT, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 0, TF_CSIDENT_COOKIE },
     { "opencount", HTML_OPENCOUNT },
     { "pmident", HTML_PMIDENT },
     { "pmxfer", HTML_PMXFER },

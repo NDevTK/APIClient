@@ -1858,32 +1858,39 @@ static int dec_replay(uint32_t asked, uint32_t asked_sig) {
    sibling's resume point (engine_prepare_fork). The parent's own arm is constrained by decide_arm's tail, so
    the constraint is applied in one place for all three ways a decision is reached, and the seam, which may
    assemble the sibling before this returns, sees the parent's constraint as the sibling's frozen copy left it. */
-/* Does an arm over `v` against its example take absent application state as present: does every root of `v` name a
-   precondition row its minter marked absent (concolic_source_precondition_absent)? Those are absent.c's
-   injected-state misses, a localStorage key the area lacks and the cookies the jar lacks, each with the observed
-   absence as its example. A held member, whose example is a value, is not marked. An attacker source's root is
-   never a precondition row, so its arms assume nothing. */
+/* A member of absent application state (concolic_source_precondition_absent: absent.c's injected-state misses, a
+   localStorage key the area lacks, the cookies the jar lacks), or of the state the observed world holds beside it. */
+static int dec_member_state(const char *p, size_t n) {
+    return concolic_member_absent_state(p, n) || concolic_member_held_state(p, n);
+}
+
+/* Does an arm over `v` against its example take absent application state as present: is every root of `v` application
+   state, some of it absent, its example the observed absence? A question over held state alone assumes nothing, since
+   the observed state holds a value there; one over held and absent state together (document.cookie's whole string,
+   the server's cookies beside the ones the jar lacks) asks of the absent part too and is the assumption. An attacker
+   source's root is never a precondition row, so its arms assume nothing. */
 static int dec_subject_assumed(JSValueConst v) {
-    return concolic_root_every(v, concolic_member_absent_state);
+    return concolic_root_every(v, dec_member_state) && concolic_root_some(v, concolic_member_absent_state);
 }
 
 /* A member that may stand in an environment unknown's root: an environment unknown itself (a value no party is
    declared to set, concolic_member_environment: Math.random, the clock, a device fact, a server's reply), an attacker
-   source (whose own arms cost nothing, so it adds no price and takes none away) or absent application state (itself
-   an assumption, so the arm is one priced decision, not two). A held precondition is none of these: an arm against a
-   value the observed state holds is no assumption. */
+   source (whose own arms cost nothing, so it adds no price and takes none away) or application state. */
 static int dec_member_beside_environment(const char *p, size_t n) {
-    return concolic_member_environment(p, n) || concolic_member_delivered(p, n) || concolic_member_absent_state(p, n);
+    return concolic_member_environment(p, n) || concolic_member_delivered(p, n) || dec_member_state(p, n);
 }
 
 /* Is an arm over `v` against its example an arm against an environment unknown's example, whatever attacker sources
-   share its root? Every root member is the world's (supplied from outside the served bytes, so not a served value
-   or a hole this engine minted), some member is an environment unknown, and every member stands beside one (above).
+   and absent state share its root? Every root member is the world's (supplied from outside the served bytes, so not
+   a served value or a hole this engine minted), some member is an environment unknown, and every member stands beside
+   one (above); held state stands beside one only where absent state does too, as in dec_subject_assumed.
    It costs as an assumption does, so the example's world runs first. Asked only after dec_subject_assumed answered
-   no, so a root of absent state alone is priced as that and a mixed root once. */
+   no, so a root of application state alone is priced as that and a mixed root once. */
 static int dec_subject_environment(JSValueConst v) {
     return concolic_root_whose_all(v, CONCOLIC_WHOSE_WORLD) && concolic_root_some(v, concolic_member_environment) &&
-           concolic_root_every(v, dec_member_beside_environment);
+           concolic_root_every(v, dec_member_beside_environment) &&
+           (concolic_root_some(v, concolic_member_absent_state) ||
+            !concolic_root_some(v, concolic_member_held_state));
 }
 
 /* A decision consumed at `slot` on the arm its example contradicts (`forced_arm`), recorded where its subject

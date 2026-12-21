@@ -4419,6 +4419,12 @@ int concolic_member_absent_state(const char *p, size_t n)
     return j >= 0 && g_pres[j].absent;
 }
 
+int concolic_member_held_state(const char *p, size_t n)
+{
+    int j = pre_row(p, n);
+    return j >= 0 && !g_pres[j].absent && !g_pres[j].observed && src_row(p, n) < 0;
+}
+
 int concolic_member_environment(const char *p, size_t n)
 {
     int j = pre_row(p, n);
