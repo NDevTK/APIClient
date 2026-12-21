@@ -433,7 +433,8 @@ mod tests {
         assert!(!pump.wait_for_io_completion(0), "one packet was queued");
     }
 
-    /// A delayed run time bounds the wait: DoWork runs again once it is reached, with nothing ready.
+    /// A delayed run time bounds the wait: DoWork runs again with nothing ready, until it is reached. A wait may end
+    /// before it, since the port's timeout counts system ticks, and the pump then waits for what is left.
     #[test]
     fn delayed_run_time_bounds_the_wait() {
         struct Delayed<'a> {
@@ -445,10 +446,8 @@ mod tests {
                 let now = Instant::now();
                 match self.due.get() {
                     None => self.due.set(Some(now + Duration::from_millis(5))),
-                    Some(due) => {
-                        assert!(now >= due, "the wait lasted to the delayed run time");
-                        self.pump.quit();
-                    }
+                    Some(due) if now < due => {}
+                    Some(_) => self.pump.quit(),
                 }
                 NextWorkInfo {
                     delayed_run_time: DelayedRunTime::At(self.due.get().expect("set above")),
