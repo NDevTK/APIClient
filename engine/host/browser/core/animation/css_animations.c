@@ -15,6 +15,7 @@
 #include "core/css/css_animation_shorthand.h"
 #include "core/css/css_author_sheets.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_shorthand.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_time_value.h"
 #include "core/dom/document.h"
@@ -38,50 +39,11 @@ static uint32_t ca_len(JSContext *ctx, JSValueConst arr)
 
 /* ---- the computed values, as a coordinated value list -------------------------------------------------- */
 
-/* A computed list's items. Items are separated by top-level commas; a `<string>` keeps its commas. */
 typedef CssComputedList CaList;
-
-static void ca_list_parse(const char *text, CaList *out)
-{
-    size_t i, start = 0, len = strlen(text);
-    char quote = 0;
-
-    out->v = NULL;
-    out->n = 0;
-    for (i = 0; i <= len; i++) {
-        char c = i < len ? text[i] : ',';
-
-        if (quote) {
-            if (c == '\\' && i + 1 < len) i++;
-            else if (c == quote) quote = 0;
-            continue;
-        }
-        if (c == '"' || c == '\'') { quote = c; continue; }
-        if (c != ',') continue;
-        {
-            size_t s = start, e = i;
-            char *item;
-
-            while (s < e && text[s] == ' ') s++;
-            while (e > s && text[e - 1] == ' ') e--;
-            item = malloc(e - s + 1);
-            CHECK(item != NULL, "CSS Animations: OOM reading a computed list");
-            memcpy(item, text + s, e - s);
-            item[e - s] = '\0';
-            out->v = realloc(out->v, (size_t)(out->n + 1) * sizeof *out->v);
-            CHECK(out->v != NULL, "CSS Animations: OOM reading a computed list");
-            out->v[out->n++] = item;
-            start = i + 1;
-        }
-    }
-}
 
 static void ca_list_free(CaList *l)
 {
-    int i;
-
-    for (i = 0; i < l->n; i++) free(l->v[i]);
-    free(l->v);
+    css_comma_list_free(l->v, l->n);
     l->v = NULL;
     l->n = 0;
 }
@@ -93,7 +55,7 @@ static void ca_longhand(lxb_dom_element_t *el, const char *name, CaList *out)
     char *v = css_computed_value(el, name);
 
     DCHECK(v != NULL, "a list-valued longhand computed to no value — its row derives one for every element");
-    ca_list_parse(v, out);
+    out->n = css_comma_list_items(v, &out->v);
     free(v);
     DCHECK(out->n > 0, "a list-valued longhand computed to an empty list — its grammar admits none");
 }

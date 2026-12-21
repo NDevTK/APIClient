@@ -116,6 +116,66 @@ int css_shorthand_components(const char *v, const char **w, size_t *len, int max
     return n;
 }
 
+bool css_comma_list_next(const char *text, size_t len, size_t *pos, const char **out, size_t *out_len)
+{
+    size_t i;
+    int depth = 0;
+    char quote = 0;
+
+    if (*pos > len) return false;
+    for (i = *pos; i < len; i++) {
+        char c = text[i];
+
+        if (quote) {
+            if (c == '\\' && i + 1 < len) i++;
+            else if (c == quote) quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '(') {
+            depth++;
+        } else if (c == ')') {
+            if (depth > 0) depth--;
+        } else if (c == ',' && depth == 0) {
+            break;
+        }
+    }
+    *out = text + *pos;
+    *out_len = i - *pos;
+    *pos = i + 1;
+    return true;
+}
+
+int css_comma_list_items(const char *text, char ***items)
+{
+    size_t len = strlen(text), pos = 0, n;
+    const char *item;
+    int k = 0, cap = 0;
+
+    *items = NULL;
+    while (css_comma_list_next(text, len, &pos, &item, &n)) {
+        while (n && isspace((unsigned char)*item)) { item++; n--; }
+        while (n && isspace((unsigned char)item[n - 1])) n--;
+        if (k == cap) {
+            cap = cap ? 2 * cap : 8;
+            *items = realloc(*items, (size_t)cap * sizeof **items);
+            CHECK(*items != NULL, "OOM splitting a comma-separated list");
+        }
+        (*items)[k] = malloc(n + 1);
+        CHECK((*items)[k] != NULL, "OOM copying a comma-separated list's item");
+        memcpy((*items)[k], item, n);
+        (*items)[k++][n] = '\0';
+    }
+    return k;
+}
+
+void css_comma_list_free(char **items, int n)
+{
+    int i;
+
+    for (i = 0; i < n; i++) free(items[i]);
+    free(items);
+}
+
 bool css_shorthand_string(const char *w, size_t n)
 {
     char q;

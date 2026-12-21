@@ -23,7 +23,7 @@
 #include "quickjs.h"
 
 /* A list-valued longhand's computed value on `el` as its items, for CSS Values 4 Appendix A "Coordinating
-   List-Valued Properties": items separated by top-level commas, a `<string>` keeping its commas. Owned by `out`. */
+   List-Valued Properties" (css_comma_list_items). Owned by `out`. */
 typedef struct { char **v; int n; } CssComputedList;
 void css_computed_list(lxb_dom_element_t *el, const char *name, CssComputedList *out);
 void css_computed_list_free(CssComputedList *l);

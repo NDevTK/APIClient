@@ -128,36 +128,6 @@ static char *an_item(int idx, const char *w, size_t n)
     }
 }
 
-/* The next top-level comma-separated group of `text`. */
-static bool next_group(const char *text, size_t len, size_t *pos, const char **out, size_t *out_len)
-{
-    size_t i;
-    int depth = 0;
-    char quote = 0;
-
-    if (*pos > len) return false;
-    for (i = *pos; i < len; i++) {
-        char c = text[i];
-
-        if (quote) {
-            if (c == '\\' && i + 1 < len) i++;
-            else if (c == quote) quote = 0;
-        } else if (c == '"' || c == '\'') {
-            quote = c;
-        } else if (c == '(') {
-            depth++;
-        } else if (c == ')') {
-            if (depth > 0) depth--;
-        } else if (c == ',' && depth == 0) {
-            break;
-        }
-    }
-    *out = text + *pos;
-    *out_len = i - *pos;
-    *pos = i + 1;
-    return true;
-}
-
 /* §4.9's `<single-animation>`, one group: each component goes to the first term it can be that is not yet
    set, in the grammar's order — so the first `<time>` is the duration and the second the delay, and a keyword
    another property admits goes to that property while it is unset, before `animation-name` (§4.9's two
@@ -224,7 +194,7 @@ char *css_animation_shorthand_component(const char *value, const char *longhand)
     if (css_wide_keyword(value)) return an_strndup(value, strlen(value));
     len = strlen(value);
     buf_add(&b, "");
-    while (next_group(value, len, &pos, &g, &gl)) {
+    while (css_comma_list_next(value, len, &pos, &g, &gl)) {
         if (!single_animation(g, gl, slot)) {
             slots_free(slot);
             free(b.s);
@@ -235,30 +205,6 @@ char *css_animation_shorthand_component(const char *value, const char *longhand)
         slots_free(slot);
     }
     return b.s;
-}
-
-/* Split a longhand's list into its items, into `*items` (the array and each item OWNED). Answers the count. */
-static int list_items(const char *v, char ***items)
-{
-    size_t len = strlen(v), pos = 0, gl;
-    const char *g;
-    int k = 0, cap = 0;
-
-    *items = NULL;
-    while (next_group(v, len, &pos, &g, &gl)) {
-        while (gl && isspace((unsigned char)*g)) { g++; gl--; }
-        while (gl && isspace((unsigned char)g[gl - 1])) gl--;
-        if (k == cap) {
-            char **grown;
-
-            cap = cap ? 2 * cap : 8;
-            grown = realloc(*items, (size_t)cap * sizeof *grown);
-            CHECK(grown != NULL, "animation: OOM splitting a longhand's list");
-            *items = grown;
-        }
-        (*items)[k++] = an_strndup(g, gl);
-    }
-    return k;
 }
 
 char *css_animation_shorthand_value(const char *const *values)
@@ -278,7 +224,7 @@ char *css_animation_shorthand_value(const char *const *values)
         return wide == CSS_ANIMATION_SHORTHAND_N ? an_strndup(values[0], strlen(values[0])) : NULL;
     }
     for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++) {
-        count[i] = list_items(values[i], &items[i]);
+        count[i] = css_comma_list_items(values[i], &items[i]);
         if (count[i] != count[0]) ok = false;
     }
     /* §4.9 serializes every term: a default may be output in any case, and writing all eight is what keeps an
@@ -315,7 +261,7 @@ char *css_animation_shorthand_longhand_value(const char *longhand, const char *v
     if (css_wide_keyword(value)) return an_strndup(value, strlen(value));
     len = strlen(value);
     buf_add(&b, "");
-    while (next_group(value, len, &pos, &g, &gl)) {
+    while (css_comma_list_next(value, len, &pos, &g, &gl)) {
         const char *w[2];
         size_t wl[2];
         char *copy = an_strndup(g, gl), *t;
@@ -348,7 +294,7 @@ char *css_animation_shorthand_computed(const CssMathResolver *res, const char *l
     DCHECK(idx >= 0, "a CSS Animations computed value was asked for a name that is not one of the eight");
     DCHECK(specified != NULL, "a CSS Animations longhand reached its computed value with no specified value");
     if (idx != AN_DURATION && idx != AN_DELAY && idx != AN_TIMING) return specified;
-    n = list_items(specified, &items);
+    n = css_comma_list_items(specified, &items);
     DCHECK(n > 0, "a specified animation list held no item — §4's grammar admits no empty list");
     buf_add(&b, "");
     for (i = 0; i < n; i++) {
@@ -359,9 +305,8 @@ char *css_animation_shorthand_computed(const CssMathResolver *res, const char *l
         if (i) buf_add(&b, ", ");
         buf_add(&b, t);
         free(t);
-        free(items[i]);
     }
-    free(items);
+    css_comma_list_free(items, n);
     free(specified);
     return b.s;
 }

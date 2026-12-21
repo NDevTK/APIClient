@@ -58,40 +58,6 @@ static void tr_add(TrBuf *b, const char *t)
     b->n += k;
 }
 
-/* A comma-separated list's items, trimmed: the count, the items in `*items` (array and items OWNED). An empty
-   item is kept as an empty string, which no item grammar admits. */
-static int tr_items(const char *v, char ***items)
-{
-    size_t len = strlen(v), i, start = 0;
-    int k = 0, depth = 0;
-
-    *items = NULL;
-    for (i = 0; i <= len; i++) {
-        if (i < len && v[i] == '(') depth++;
-        else if (i < len && v[i] == ')') depth--;
-        if (i < len && (v[i] != ',' || depth != 0)) continue;
-        {
-            size_t s = start, e = i;
-
-            while (s < e && isspace((unsigned char)v[s])) s++;
-            while (e > s && isspace((unsigned char)v[e - 1])) e--;
-            *items = realloc(*items, (size_t)(k + 1) * sizeof **items);
-            CHECK(*items != NULL, "CSS Transitions: OOM splitting a list");
-            (*items)[k++] = tr_strndup(v + s, e - s);
-            start = i + 1;
-        }
-    }
-    return k;
-}
-
-static void tr_items_free(char **items, int n)
-{
-    int i;
-
-    for (i = 0; i < n; i++) free(items[i]);
-    free(items);
-}
-
 /* CSS Syntax 3 §4.3.10's "would start an identifier" and the ident code points after it, over an unescaped
    identifier. */
 static bool tr_ident(const char *w, size_t n)
@@ -203,7 +169,7 @@ char *css_transition_shorthand_component(const char *value, const char *longhand
     if (idx < 0) return NULL;
     /* CSS Cascade's CSS-wide keyword sets every longhand to itself, ahead of §2.6's own grammar. */
     if (css_wide_keyword(value)) return tr_strndup(value, strlen(value));
-    n = tr_items(value, &groups);
+    n = css_comma_list_items(value, &groups);
     props = calloc((size_t)n, sizeof *props);
     CHECK(props != NULL, "CSS Transitions: OOM expanding a shorthand");
     tr_add(&b, "");
@@ -219,8 +185,8 @@ char *css_transition_shorthand_component(const char *value, const char *longhand
         for (j = 0; j < CSS_TRANSITION_SHORTHAND_N; j++) free(slots[j]);
     }
     if (ok) ok = tr_none_alone(props, n);
-    tr_items_free(props, n);
-    tr_items_free(groups, n);
+    css_comma_list_free(props, n);
+    css_comma_list_free(groups, n);
     if (!ok) { free(b.s); return NULL; }
     return b.s;
 }
@@ -239,7 +205,7 @@ char *css_transition_shorthand_longhand_value(const char *longhand, const char *
 
     DCHECK(idx >= 0, "a CSS Transitions longhand value was asked for a name that is not one of the five");
     if (css_wide_keyword(value)) return tr_strndup(value, strlen(value));
-    n = tr_items(value, &items);
+    n = css_comma_list_items(value, &items);
     tr_add(&b, "");
     for (i = 0; ok && i < n; i++) {
         const char *w[2];
@@ -256,7 +222,7 @@ char *css_transition_shorthand_longhand_value(const char *longhand, const char *
         }
     }
     if (ok && idx == TR_PROPERTY) ok = tr_none_alone(items, n);
-    tr_items_free(items, n);
+    css_comma_list_free(items, n);
     if (!ok) { free(b.s); return NULL; }
     return b.s;
 }
@@ -305,7 +271,7 @@ char *css_transition_shorthand_value(const char *const *values)
     if (wide == NULL || *wide) return wide;
     free(wide);
     for (i = 0; i < CSS_TRANSITION_SHORTHAND_N; i++) {
-        count[i] = tr_items(values[i], &items[i]);
+        count[i] = css_comma_list_items(values[i], &items[i]);
         if (count[i] > layers) layers = count[i];
     }
     tr_add(&b, "");
@@ -324,7 +290,7 @@ char *css_transition_shorthand_value(const char *const *values)
         }
         if (b.n == at) tr_add(&b, "all");
     }
-    for (i = 0; i < CSS_TRANSITION_SHORTHAND_N; i++) tr_items_free(items[i], count[i]);
+    for (i = 0; i < CSS_TRANSITION_SHORTHAND_N; i++) css_comma_list_free(items[i], count[i]);
     return b.s;
 }
 
@@ -335,7 +301,7 @@ char *css_transition_shorthand_resolved(const char *const *values)
     TrBuf b = { NULL, 0, 0 };
 
     for (i = 0; i < CSS_TRANSITION_SHORTHAND_N; i++) {
-        count[i] = tr_items(values[i], &items[i]);
+        count[i] = css_comma_list_items(values[i], &items[i]);
         DCHECK(count[i] > 0 && !css_wide_keyword(values[i]),
                "a computed transition longhand is an empty list or a CSS-wide keyword — defaulting resolved it");
     }
@@ -362,7 +328,7 @@ char *css_transition_shorthand_resolved(const char *const *values)
         }
         if (!any) tr_add(&b, "all");
     }
-    for (i = 0; i < CSS_TRANSITION_SHORTHAND_N; i++) tr_items_free(items[i], count[i]);
+    for (i = 0; i < CSS_TRANSITION_SHORTHAND_N; i++) css_comma_list_free(items[i], count[i]);
     return b.s;
 }
 
@@ -375,7 +341,7 @@ char *css_transition_shorthand_computed(const CssMathResolver *res, const char *
     DCHECK(idx >= 0, "a CSS Transitions computed value was asked for a name that is not one of the five");
     DCHECK(specified != NULL, "a CSS Transitions longhand reached its computed value with no specified value");
     if (idx == TR_PROPERTY || idx == TR_BEHAVIOR) return specified;
-    n = tr_items(specified, &items);
+    n = css_comma_list_items(specified, &items);
     DCHECK(n > 0, "a specified transition list held no item — §2's grammar admits no empty list");
     tr_add(&b, "");
     for (i = 0; i < n; i++) {
@@ -391,7 +357,7 @@ char *css_transition_shorthand_computed(const CssMathResolver *res, const char *
         tr_add(&b, t);
         free(t);
     }
-    tr_items_free(items, n);
+    css_comma_list_free(items, n);
     free(specified);
     return b.s;
 }

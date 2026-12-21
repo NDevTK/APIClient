@@ -85,6 +85,13 @@ bool css_shorthand_length(const char *w, size_t n, bool percentage_too, size_t *
    value, so the consumer that owns that production asks here rather than writing a second split that would
    disagree about `symbols("a b" url(x.png))`. */
 int css_shorthand_components(const char *v, const char **w, size_t *len, int max);
+/* css-values-4 §2.3 "Component Value Multipliers"' `#`: the next item of the comma-separated list `text` from
+   `*pos`, untrimmed, as a span in `*out`. A comma inside a function or a `<string>` does not separate. */
+bool css_comma_list_next(const char *text, size_t len, size_t *pos, const char **out, size_t *out_len);
+/* That list's items, trimmed, into `*items` (the array and each item OWNED); the count. An empty item is kept as an
+   empty string, which no item grammar admits. */
+int css_comma_list_items(const char *text, char ***items);
+void css_comma_list_free(char **items, int n);
 
 /* css-values-4 §4.4 "Quoted Strings: the <string> type"'s PRODUCTION over one component value's span — the
    `<string-token>` §4.4 defers to CSS Syntax for, asked as a validity test because the specified value is the
