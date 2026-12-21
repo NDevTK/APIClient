@@ -532,7 +532,18 @@ void cold_set_baseline_digest(uint64_t digest)
     g_build_baseline_stated = 1;
 }
 
-static void park_hex(const char *s);   /* defined with its decoder below */
+static void park_hex_text(const char *s);   /* defined with its decoder below */
+/* A text field of a record. park_unhex refuses an empty one as truncated, so a writer whose text may be empty or
+   absent spells that `-` and its reader admits it; asserted at the caller's line, before the document leaves. */
+#define DCHECK_PARK_TEXT(s) \
+    DCHECK((s) != NULL && *(s) != '\0', "a park record's text field is empty, which its reader refuses — spell the " \
+                                        "empty value `-` here and read it back in the record's reader")
+#define park_hex(s) do { const char *pt_ = (s); DCHECK_PARK_TEXT(pt_); park_hex_text(pt_); } while (0)
+#define park_put_hex(put, arg, s) \
+    do { const char *pt_ = (s); DCHECK_PARK_TEXT(pt_); park_put_hex_text((put), (arg), pt_); } while (0)
+/* The same for a text that may be absent: `s` NULL is `-`. */
+#define park_put_name(put, arg, s) \
+    do { const char *pn_ = (s); if (pn_) park_put_hex((put), (arg), pn_); else (put)(",-", 2, (arg)); } while (0)
 
 static void park_gen_rec(void)
 {
@@ -578,7 +589,7 @@ static void park_gen_rec(void)
    split — or an ENCODING with no predicate in it. Hex has none: two characters per byte, both inside every one of
    those alphabets, and park_unhex is the only thing that ever reads one back. It costs a doubling on two short
    fields, which is the price of never having to be right about a set of bytes again. */
-static void park_hex(const char *s)
+static void park_hex_text(const char *s)
 {
     static const char H[] = "0123456789abcdef";
     const unsigned char *p;
@@ -1045,7 +1056,7 @@ static void park_put_num(ParkPut put, void *arg, long long v)
 
     put(b, (size_t)n, arg);
 }
-static void park_put_hex(ParkPut put, void *arg, const char *s)
+static void park_put_hex_text(ParkPut put, void *arg, const char *s)
 {
     static const char H[] = "0123456789abcdef";
 
@@ -2874,11 +2885,6 @@ static void park_put_hexn(ParkPut put, void *arg, const char *s, size_t n)
         put(pair, 2, arg);
     }
 }
-static void park_put_name(ParkPut put, void *arg, const char *s)
-{
-    if (s) park_put_hex(put, arg, s);
-    else put(",-", 2, arg);
-}
 static void park_rows_render(ParkPut put, void *arg, const ParkRows *r)
 {
     char b[160];
@@ -3175,7 +3181,8 @@ static void park_reply_render(ParkPut put, void *arg, uint64_t id, const ReplyRe
     put(b, (size_t)w, arg);
     park_put_name(put, arg, k->method);
     park_put_name(put, arg, k->mode);
-    park_put_name(put, arg, k->referrer_policy);
+    /* The empty referrer policy (Referrer Policy §3 "Referrer Policies") is `-`: a hex field is never empty. */
+    park_put_name(put, arg, *k->referrer_policy ? k->referrer_policy : NULL);
     park_put_name(put, arg, k->referrer);
     park_put_name(put, arg, k->url);
     park_put_name(put, arg, k->credentials);
@@ -5752,6 +5759,7 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
 
     CHECK(park_reply_id(pr, id) == 0, "cold: two 'R' records name one reply record");
     for (int i = 0; i < 6; i++) str[i] = park_next_text(&q, end, true);
+    if (!str[2]) str[2] = reclaim_strdup("");
     k = (ReplyRecordKey){ str[0], str[1], str[2], str[3], str[4], str[5], (int)park_next_i64(&q, end, 0, 1), { 0 } };
     q = park_comma(q);
     CHECK(end - q > 2 * REPLY_BODY_DIGEST_LEN && q[2 * REPLY_BODY_DIGEST_LEN] == ',',
