@@ -235,13 +235,14 @@ impl InotifyReader {
     }
 }
 
-/// HasWatches.
-pub fn has_watches() -> bool {
-    !get_inotify_reader()
+/// HasWatches, of one watcher: the reader is the process's, and other tests watch through it meanwhile.
+pub fn has_watches(watcher_id: u64) -> bool {
+    get_inotify_reader()
         .watchers
         .lock()
         .expect("no thread panics holding the watchers")
-        .is_empty()
+        .values()
+        .any(|watcher_map| watcher_map.contains_key(&watcher_id))
 }
 
 /// InotifyReaderThreadDelegate::ThreadMain: waits for events, reads every one queued and hands each to the
@@ -415,6 +416,10 @@ impl FilePathWatcherImpl {
             self.cancel();
         }
         ok
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// Cancel: unregisters every watch with the reader.
@@ -614,12 +619,14 @@ impl FilePathWatcherImpl {
 
         // Every watch below the changed directory is removed, existing or not, so the reader and this watcher
         // stay consistent when another process changes the tree meanwhile; those that exist are added back.
+        // They sort from "changed_dir/" on: a sibling such as "changed_dir-1" sorts before them.
+        let mut start = strip_trailing_separators(&changed_dir).to_os_string();
+        if start != "/" {
+            start.push("/");
+        }
         let below: Vec<(OsString, Watch)> = state
             .recursive_watches_by_path
-            .range::<OsString, _>((
-                std::ops::Bound::Excluded(changed_dir.clone().into_os_string()),
-                std::ops::Bound::Unbounded,
-            ))
+            .range::<OsString, _>((std::ops::Bound::Excluded(start), std::ops::Bound::Unbounded))
             .take_while(|(path, _)| is_parent(&changed_dir, Path::new(path)))
             .map(|(path, watch)| (path.clone(), *watch))
             .collect();
@@ -656,10 +663,6 @@ impl FilePathWatcherImpl {
                 let watch = self.add_watch(state, &current);
                 if watch == WATCH_LIMIT_EXCEEDED {
                     return false;
-                }
-                // inotify answered a watch this watcher has: an update.
-                if let Some(old_path) = state.recursive_paths_by_watch.remove(&watch) {
-                    state.recursive_watches_by_path.remove(old_path.as_os_str());
                 }
                 track_watch_for_recursion(state, watch, &current);
             }
@@ -722,13 +725,23 @@ fn track_watch_for_recursion(state: &mut ImplState, watch: Watch, path: &Path) {
     if watch == INVALID_WATCH {
         return;
     }
+    // inotify answers a moved directory's watch, which may still be tracked under its old path.
+    if let Some(old_path) = state.recursive_paths_by_watch.remove(&watch) {
+        state.recursive_watches_by_path.remove(old_path.as_os_str());
+    }
     let key = path.as_os_str().to_os_string();
-    assert!(!state.recursive_paths_by_watch.contains_key(&watch));
     assert!(!state.recursive_watches_by_path.contains_key(&key));
     state
         .recursive_paths_by_watch
         .insert(watch, path.to_path_buf());
     state.recursive_watches_by_path.insert(key, watch);
+}
+
+/// FilePath::StripTrailingSeparators: the absolute `path` as its bytes, without `/`s at its end but a root's.
+fn strip_trailing_separators(path: &Path) -> &OsStr {
+    let bytes = path.as_os_str().as_bytes();
+    let end = bytes.iter().rposition(|&b| b != b'/').map_or(1, |i| i + 1);
+    OsStr::from_bytes(&bytes[..end])
 }
 
 /// HasValidWatchVector: every entry but the last has a subdir; the last has none.

@@ -98,8 +98,12 @@ fn is_valid_input(scheme: &str, host: &str, port: u16, policy: ConstructPolicy) 
         SchemeType::SchemeWithHostAndPort | SchemeType::SchemeWithHostPortAndUserInformation => {
             !host.is_empty() && canonical_host_unless_checked()
         }
-        // Such a scheme never has a port.
-        SchemeType::SchemeWithHost => port == 0 && canonical_host_unless_checked(),
+        // Such a scheme never has a port, and only a file: URL's host may be empty.
+        SchemeType::SchemeWithHost => {
+            port == 0
+                && (!host.is_empty() || scheme == FILE_SCHEME)
+                && canonical_host_unless_checked()
+        }
         SchemeType::SchemeWithoutAuthority => false,
     }
 }
@@ -195,8 +199,14 @@ impl SchemeHostPort {
         if !self.is_valid() {
             return Gurl::from_canonical(serialized, &parsed, false);
         }
-        // Whether an empty host is valid depends on the scheme, which the tuple does not know.
+        // A file: URL and one of a non-standard scheme, whose hosts may be empty, have parsing rules of their own:
+        // `file://` becomes `file:///`.
         if self.host.is_empty() {
+            assert!(
+                self.scheme == FILE_SCHEME || !is_standard_scheme(&self.scheme),
+                "a valid {}: tuple has a host",
+                self.scheme
+            );
             return Gurl::new(&serialized);
         }
         // Parsing adds the empty path "/" to a special URL alone.

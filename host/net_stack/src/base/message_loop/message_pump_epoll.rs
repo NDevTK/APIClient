@@ -387,6 +387,9 @@ impl MessagePumpEpoll {
     }
 
     fn unregister_interest(&self, interest: &Rc<Interest>) {
+        // A dispatch in progress goes through a copy of the entry's interests and skips the inactive ones, so an
+        // interest another watcher of the descriptor stopped is not told of the event.
+        interest.active.set(false);
         let fd = interest.params.fd;
         let entry = self
             .entries
@@ -620,6 +623,66 @@ mod tests {
             pump.entries.borrow().is_empty(),
             "the stopped watch is unregistered"
         );
+    }
+
+    /// StopOtherWatcherOnRead, StopBothWatchersOnRead: the read handler stops the controllers it was given.
+    #[derive(Default)]
+    struct StopWatchersOnRead {
+        controllers: RefCell<Vec<Rc<FdWatchController>>>,
+        read_count: Cell<u32>,
+    }
+
+    impl FdWatcher for StopWatchersOnRead {
+        fn on_file_can_read_without_blocking(&self, _: RawFd) {
+            self.read_count.set(self.read_count.get() + 1);
+            for controller in self.controllers.borrow().iter() {
+                controller.stop_watching_file_descriptor();
+            }
+        }
+        fn on_file_can_write_without_blocking(&self, _: RawFd) {
+            unreachable!("the write watch was stopped");
+        }
+    }
+
+    /// StopOtherControllerOnSameFdDuringDispatch and StopOtherWatcherDuringEvent: one event readies two controllers
+    /// of a descriptor, and the first one's handler stops the second, or both, without dropping them.
+    #[test]
+    fn stop_other_controller_on_same_fd_during_dispatch() {
+        for (persistent, stop_both) in [(true, false), (false, true)] {
+            let (receiver, mut sender) = pair();
+            let pump = MessagePumpEpoll::new();
+            let delegate = Rc::new(StopWatchersOnRead::default());
+            let read_controller = Rc::new(FdWatchController::new());
+            let write_controller = Rc::new(FdWatchController::new());
+            delegate
+                .controllers
+                .borrow_mut()
+                .push(write_controller.clone());
+            if stop_both {
+                delegate
+                    .controllers
+                    .borrow_mut()
+                    .insert(0, read_controller.clone());
+            }
+            // The read interest is registered, and so dispatched, first.
+            for (mode, controller) in [
+                (WATCH_READ, &read_controller),
+                (WATCH_WRITE, &write_controller),
+            ] {
+                let watcher: Weak<dyn FdWatcher> = Rc::downgrade(&delegate) as _;
+                assert!(pump.watch_file_descriptor(
+                    receiver.as_raw_fd(),
+                    persistent,
+                    mode,
+                    controller,
+                    watcher,
+                ));
+            }
+            // A fresh socket is writable, so a byte to read makes one event ready both.
+            sender.write_all(&[0]).expect("the sender writes");
+            assert!(pump.wait_for_epoll_events(Some(Duration::ZERO)));
+            assert_eq!(delegate.read_count.get(), 1);
+        }
     }
 
     /// QuitWatcher: a watcher quits the loop it was told in, and the work posted before its quit does not run.

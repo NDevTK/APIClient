@@ -111,9 +111,13 @@ impl FilePathWatcher {
         self.impl_.watch_with_change_info(path, options, callback)
     }
 
-    /// HasWatchesForTest: whether the process's inotify reader watches any path.
-    pub fn has_watches_for_test() -> bool {
-        super::file_path_watcher_inotify::has_watches()
+    /// HasWatchesForTest: whether the inotify reader watches a path for the watcher of `watcher_id`.
+    pub fn has_watches_for_test(watcher_id: u64) -> bool {
+        super::file_path_watcher_inotify::has_watches(watcher_id)
+    }
+
+    pub fn id_for_test(&self) -> u64 {
+        self.impl_.id()
     }
 }
 

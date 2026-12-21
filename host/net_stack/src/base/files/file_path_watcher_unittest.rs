@@ -1,5 +1,6 @@
 //! base/files/file_path_watcher_unittest.cc at 155.0.8059.84: FilePathWatcherTest's cases for Linux, case for
-//! case, from NewFile to MoveParent and the three inotify limit cases. The loop runs on the real clock, as the
+//! case, from NewFile to MoveParent, the three inotify limit cases and
+//! the recursive watch's moves. The loop runs on the real clock, as the
 //! test's IO TaskEnvironment does: RunUntil waits for posted events up to TestTimeouts::action_timeout, and
 //! SpinEventLoopForABit for tiny_timeout. The cases run one at a time, as gtest runs them: the reader and its
 //! watches are process-wide, so a case's own directory creation, queued before its watch was registered, would
@@ -12,7 +13,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use super::file_path_watcher::{Callback, ChangeInfo, FilePathWatcher, Type};
+use super::file_path_watcher::{
+    Callback, CallbackWithChangeInfo, ChangeInfo, FilePathWatcher, Type, WatchOptions,
+};
 use super::file_path_watcher_inotify::ScopedMaxNumberOfInotifyWatchesOverrideForTest;
 use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
 use crate::base::thread_pool::ThreadPool;
@@ -169,6 +172,24 @@ impl FilePathWatcherTest {
     ) -> bool {
         watcher.watch(target, type_, delegate.callback())
     }
+
+    /// SetupWatchWithChangeInfo, for the options the recursive cases give: the modified path is reported.
+    fn setup_recursive_watch_with_change_info(
+        &self,
+        target: &Path,
+        watcher: &FilePathWatcher,
+        delegate: &TestDelegate,
+    ) {
+        let options = WatchOptions {
+            type_: Type::Recursive,
+            report_modified_path: true,
+        };
+        assert!(watcher.watch_with_change_info(
+            target,
+            options,
+            delegate.callback_with_change_info()
+        ));
+    }
 }
 
 impl Drop for FilePathWatcherTest {
@@ -195,6 +216,26 @@ impl TestDelegate {
                     .push(to_event(ChangeInfo::default(), path, error));
             }
         })
+    }
+
+    fn callback_with_change_info(&self) -> CallbackWithChangeInfo {
+        let events: Weak<RefCell<Vec<Event>>> = Rc::downgrade(&self.received_events);
+        Rc::new(move |change_info: &ChangeInfo, path: &Path, error: bool| {
+            if let Some(events) = events.upgrade() {
+                events
+                    .borrow_mut()
+                    .push(to_event(*change_info, path, error));
+            }
+        })
+    }
+
+    /// RunUntilEventsMatch(Contains(HasPath(path))).
+    fn run_until_path(&self, t: &FilePathWatcherTest, path: &Path) {
+        self.run_until_events_match(
+            t,
+            |events| has_path(events, path),
+            ExpectedEventsSinceLastWait::Some,
+        );
     }
 
     fn spin_and_discard_all_received_events(&self, t: &FilePathWatcherTest) {
@@ -244,6 +285,10 @@ impl TestDelegate {
             ExpectedEventsSinceLastWait::Some,
         );
     }
+}
+
+fn has_path(events: &[Event], path: &Path) -> bool {
+    events.iter().any(|event| event.path == path)
 }
 
 fn write_file(path: &Path, content: &str) {
@@ -707,4 +752,121 @@ fn inotify_limit_in_update() {
 #[test]
 fn inotify_limit_in_update_recursive() {
     run_inotify_limit_in_update(true);
+}
+
+/// RecursiveWatchSymlinkTargetDirectoryOverwrite: the watched link's replacement rescans the tree, which finds a
+/// moved directory's watch under its new path while it is tracked under the old one.
+#[test]
+fn recursive_watch_symlink_target_directory_overwrite() {
+    let t = FilePathWatcherTest::new();
+    let real_root = t.temp_dir.join("real_root");
+    let dst_dir = real_root.join("a/dst");
+    let src_dir = real_root.join("b/src");
+    let watched_link = t.temp_dir.join("watched_link");
+    let replacement_link = t.temp_dir.join("replacement_link");
+    std::fs::create_dir_all(&dst_dir).unwrap();
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::os::unix::fs::symlink(&real_root, &watched_link).unwrap();
+    let watcher = t.watcher();
+    let delegate = TestDelegate::default();
+    t.setup_recursive_watch_with_change_info(&watched_link, &watcher, &delegate);
+
+    std::os::unix::fs::symlink(&real_root, &replacement_link).unwrap();
+    std::fs::rename(&replacement_link, &watched_link).unwrap();
+    std::fs::rename(&src_dir, &dst_dir).unwrap();
+    let watched_dst_dir = watched_link.join("a/dst");
+    delegate.run_until_path(&t, &watched_dst_dir);
+    delegate.spin_and_discard_all_received_events(&t);
+
+    // The destination is still watched.
+    write_file(&dst_dir.join("file"), "content");
+    delegate.run_until_path(&t, &watched_dst_dir.join("file"));
+}
+
+/// Moves `child`, below the watched directory, out of it: writes to it are reported no more, and writes to
+/// `kept` still are. A watch left on the child would queue its event first.
+fn run_moved_out_child(watched_suffix: &str, child: &str, kept: &str) {
+    let t = FilePathWatcherTest::new();
+    let watched_dir = t.temp_dir.join("watched_dir");
+    let child = watched_dir.join(child);
+    let kept = watched_dir.join(kept);
+    let moved_out = t.temp_dir.join("moved_out");
+    std::fs::create_dir_all(&child).unwrap();
+    std::fs::create_dir_all(&kept).unwrap();
+    let mut watched_path = watched_dir.into_os_string();
+    watched_path.push(watched_suffix);
+    let watcher = t.watcher();
+    let delegate = TestDelegate::default();
+    t.setup_recursive_watch_with_change_info(Path::new(&watched_path), &watcher, &delegate);
+
+    std::fs::rename(&child, &moved_out).unwrap();
+    delegate.run_until_path(&t, &child);
+    delegate.spin_and_discard_all_received_events(&t);
+
+    write_file(&moved_out.join("file"), "content");
+    write_file(&kept.join("file"), "content");
+    delegate.run_until_path(&t, &kept.join("file"));
+    let events = delegate.received_events.borrow();
+    assert!(events.iter().all(|event| !event.error), "{events:?}");
+    assert!(!has_path(&events, &child.join("file")), "{events:?}");
+}
+
+/// A sibling such as "sub-1" sorts between "sub" and "sub/child".
+#[test]
+fn recursive_watch_clears_child_with_sibling_prefix() {
+    run_moved_out_child("", "sub/child", "sub-1");
+}
+
+/// A child such as ".child" sorts before the watched path's own trailing separators.
+#[test]
+fn recursive_watch_clears_child_with_trailing_separators() {
+    run_moved_out_child("//", ".child", "keep");
+}
+
+/// RecursiveWatchMoveOverwriteWithLexicographicSiblings: each move replaces an empty directory, so the moved one
+/// keeps its watch under a new path.
+#[test]
+fn recursive_watch_move_overwrite_with_lexicographic_siblings() {
+    let t = FilePathWatcherTest::new();
+    let watched_dir = t.temp_dir.join("watched_dir");
+    let p_dir = watched_dir.join("p.d");
+    let p_sibling_dir = watched_dir.join("p.d-1");
+    let x_dir = p_dir.join("x.d");
+    let x_sibling_dir = p_dir.join("x.d-1.e");
+    let y_dir = x_dir.join("y.d");
+    let z_dir = p_dir.join("z.d");
+    let w_dir = p_dir.join("w.e");
+    let nested_dir = x_dir.join("n.d");
+    for dir in [&p_sibling_dir, &x_sibling_dir, &y_dir, &z_dir] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let watcher = t.watcher();
+    let delegate = TestDelegate::default();
+    t.setup_recursive_watch_with_change_info(&watched_dir, &watcher, &delegate);
+
+    for (from, to) in [(&y_dir, &z_dir), (&z_dir, &x_dir), (&x_sibling_dir, &w_dir)] {
+        std::fs::rename(from, to).unwrap();
+        delegate.run_until_path(&t, to);
+        delegate.spin_and_discard_all_received_events(&t);
+    }
+    std::fs::create_dir(&nested_dir).unwrap();
+    delegate.run_until_path(&t, &nested_dir);
+    delegate.spin_and_discard_all_received_events(&t);
+
+    let files = [&nested_dir, &w_dir, &p_sibling_dir].map(|dir| dir.join("file"));
+    for file in &files {
+        write_file(file, "content");
+    }
+    delegate.run_until_events_match(
+        &t,
+        |events| {
+            events.iter().all(|event| !event.error)
+                && files.iter().all(|file| has_path(events, file))
+        },
+        ExpectedEventsSinceLastWait::Some,
+    );
+    let id = watcher.id_for_test();
+    assert!(FilePathWatcher::has_watches_for_test(id));
+    drop(watcher);
+    assert!(!FilePathWatcher::has_watches_for_test(id));
 }

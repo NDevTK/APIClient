@@ -4,7 +4,7 @@
 use super::gurl::Gurl;
 use super::scheme_host_port::SchemeHostPort;
 use super::url_canon::SchemeType;
-use super::url_util::{ScopedSchemeRegistryForTests, add_standard_scheme};
+use super::url_util::{ScopedSchemeRegistryForTests, add_local_scheme, add_standard_scheme};
 
 /// ExpectParsedUrlsEqual: the URLs, and each component's place in them.
 fn expect_parsed_urls_equal(a: &Gurl, b: &Gurl) {
@@ -242,21 +242,30 @@ fn comparison() {
     }
 }
 
-/// GURL conversion is not opinionated about a scheme whose authority is optional: a SCHEME_WITH_HOST tuple with
-/// an empty host converts as its serialization parses.
+/// A tuple with an empty host is valid for file: and for a non-standard local scheme alone, and then converts as
+/// its serialization parses.
 #[test]
 fn empty_host_gurl_conversion() {
     let _scoped_registry = ScopedSchemeRegistryForTests::new();
     add_standard_scheme("chrome", SchemeType::SchemeWithHost);
+    add_local_scheme("local-nonstandard");
 
-    let chrome_url = Gurl::new("chrome:");
-    assert!(!chrome_url.is_valid());
-
+    assert!(!Gurl::new("chrome:").is_valid());
+    assert!(!Gurl::new("chrome://").is_valid());
     let chrome_tuple = SchemeHostPort::new("chrome", "", 0);
+    assert!(!chrome_tuple.is_valid());
     assert!(!chrome_tuple.get_url().is_valid());
     expect_parsed_urls_equal(
         &Gurl::new(&chrome_tuple.serialize()),
         &chrome_tuple.get_url(),
     );
-    expect_parsed_urls_equal(&chrome_url, &chrome_tuple.get_url());
+
+    let file_tuple = SchemeHostPort::new("file", "", 0);
+    assert!(file_tuple.is_valid());
+    expect_parsed_urls_equal(&Gurl::new("file:///"), &file_tuple.get_url());
+    expect_parsed_urls_equal(&Gurl::new(&file_tuple.serialize()), &file_tuple.get_url());
+
+    let local_tuple = SchemeHostPort::new("local-nonstandard", "", 0);
+    assert!(local_tuple.is_valid());
+    expect_parsed_urls_equal(&Gurl::new(&local_tuple.serialize()), &local_tuple.get_url());
 }
