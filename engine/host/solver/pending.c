@@ -74,6 +74,7 @@ JSContext *pending_ctx(void)
    the register's and not the record's because an owed record is one object every arm holding it names (the host
    fills it), while the bound is one arm's premise. */
 static JSAtom g_arrival_by_atom;
+static JSAtom g_resting_atom;   /* a register's mark that it is an unwritten stub's (pend_resting) */
 static uint32_t pend_bound(JSValueConst reg, int64_t *due);
 static int64_t pend_due_with(JSValueConst reg, int i, uint32_t bound, int64_t bound_due);
 
@@ -91,6 +92,7 @@ static void pend_atoms(void)
     g_rv_owed_atom[PEND_RV_SYNC] = JS_NewAtom(pend_ctx(), "syncOwed");
     g_rv_owed_atom[PEND_RV_ASYNC] = JS_NewAtom(pend_ctx(), "asyncOwed");
     g_arrival_by_atom = JS_NewAtom(pend_ctx(), "arrivalBy");
+    g_resting_atom = JS_NewAtom(pend_ctx(), "resting");
     g_atoms_ready = 1;
 }
 
@@ -121,6 +123,7 @@ void pending_free_ctx(JSContext *ctx)
         JS_FreeAtom(ctx, g_rv_owed_atom[PEND_RV_SYNC]);
         JS_FreeAtom(ctx, g_rv_owed_atom[PEND_RV_ASYNC]);
         JS_FreeAtom(ctx, g_arrival_by_atom);
+        JS_FreeAtom(ctx, g_resting_atom);
         g_atoms_ready = 0;
     }
     g_ctx = NULL;
@@ -300,6 +303,39 @@ static void pend_rv_leave(JSValueConst reg, int at)
             at < g_rv_n ? pend_rv_at(*RV_REG(at)) : -2);
 }
 
+static void pend_put(JSValueConst obj, int field, JSValue v);
+
+/* Whether the register is an unwritten stub's (pending_stand_ins_take), whose flow reads no record's heap fields. */
+static bool pend_resting(JSValueConst reg)
+{
+    JSValue v = pend_own(reg, g_resting_atom);
+    const bool resting = JS_VALUE_GET_TAG(v) == JS_TAG_BOOL && JS_VALUE_GET_BOOL(v);
+
+    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_BOOL, "a pending register carries no resting mark — pend_register_new "
+                                               "defines it with the counts");
+    JS_FreeValue(pend_ctx(), v);
+    return resting;
+}
+
+/* The fields of a record that hold its asker's heap, given back once only unwritten stubs name it; an answered
+   record's value goes with them, since a rebuild rows its id, slot and due point. Every field exists on every
+   record, so the writes replace values and allocate nothing. */
+static void pend_strip(JSValueConst e)
+{
+    static const int strip[] = { PEND_RESOLVE, PEND_SCRIPT_EL, PEND_ADDRESS_VALUE, PEND_ADDRESS_URL };
+
+    cow_engine_write_begin();
+    for (size_t s = 0; s < sizeof strip / sizeof strip[0]; s++) pend_put(e, strip[s], JS_UNDEFINED);
+    if (pending_get_int(e, PEND_REPLY_ID) != 0) pend_put(e, PEND_VALUE, JS_UNDEFINED);
+    cow_engine_write_end();
+}
+
+/* A register lets `e` go; the last one that reads it leaves it to unwritten stubs, which need none of its heap. */
+static void pend_unname(JSValueConst e, bool reads)
+{
+    if (pending_index_unname(e, reads)) pend_strip(e);
+}
+
 /* A new register, its two counts zero from its first instant, so no reader meets a missing slot. */
 static JSValue pend_register_new(void)
 {
@@ -314,6 +350,7 @@ static JSValue pend_register_new(void)
                                 JS_PROP_C_W_E) < 0;
     r |= JS_DefinePropertyValue(pend_ctx(), reg, g_rv_owed_atom[PEND_RV_ASYNC], JS_NewInt32(pend_ctx(), 0),
                                 JS_PROP_C_W_E) < 0;
+    r |= JS_DefinePropertyValue(pend_ctx(), reg, g_resting_atom, JS_FALSE, JS_PROP_C_W_E) < 0;
     cow_engine_write_end();
     CHECK(!r, "engine: OOM defining a new pending register's counts");
     return reg;
@@ -1119,6 +1156,7 @@ JSValue pending_push(JSValue *reg, int kind, int path_forced, int path_pinned, i
        work item, and PEND_WORK_SEQ inherits that contract whole. An entry pushed without it would order
        AHEAD OF EVERY ROW AND EVERY QUEUED CALLBACK of its flow for ever, which is the exclusion the stamp
        exists to end, so the absence crashes at the constructor rather than being answered by a default. */
+    DCHECK(!JS_IsObject(*reg) || !pend_resting(*reg), "an entry was pushed onto an unwritten stub's register");
     DCHECK(work_seq != 0,
            "a reply register entry was pushed with no arrival stamp — 0 is the name no work item answers to, "
            "so this entry would sit above every program row and every queued callback of its flow at every "
@@ -1172,6 +1210,7 @@ JSValue pending_push(JSValue *reg, int kind, int path_forced, int path_pinned, i
        not by a pair (pending.h), so a pair-keyed set has no place to put one and would answer one seam's
        question through the other. A body piece's park has no pair at all (solver/reply_body.h): its source
        answers it, so it is never a member either. */
+    pending_index_name(e, true);
     if (kind != FLOW_PENDING_HOSTREQ && kind != FLOW_PENDING_BODY) pending_index_track(e);
     return e;
 }
@@ -1705,8 +1744,7 @@ void pending_remove(JSValue *reg, int i)
     DCHECK(i >= 0 && i < n, "a pending entry was removed by an index its register does not hold");
     pend_atoms();
     /* ONE FEWER REGISTER NAMES THIS RECORD, said BEFORE the slot is overwritten — after the swap-remove below
-       the entry at `i` is a different record and this register's naming of the removed one is unrecoverable.
-       A no-op for the three states pending_index.h names (answered, synchronous, already dropped). */
+       the entry at `i` is a different record and this register's naming of the removed one is unrecoverable. */
     gone = pending_entry(*reg, i);
     /* …AND SO IS THE COUNT OF WHAT BLOCKS THIS FLOW, read off the record BEFORE the swap for the same reason
        the naming is given back before it: after the swap the slot holds a different record and what left is
@@ -1718,7 +1756,7 @@ void pending_remove(JSValue *reg, int i)
         int cls = pending_get_int(gone, PEND_ASYNC) ? PEND_RV_ASYNC : PEND_RV_SYNC;
         pend_rv_owed_set(*reg, cls, pend_rv_owed(*reg, cls) - 1);
     }
-    pending_index_unref(gone);
+    pend_unname(gone, !pend_resting(*reg));
     JS_FreeValue(pend_ctx(), gone);
     cow_engine_write_begin();
     if (i != n - 1)
@@ -1736,12 +1774,13 @@ void pending_remove(JSValue *reg, int i)
     if (n == 1) pending_free(pend_ctx(), reg);
 }
 
-void pending_free(JSContext *ctx, JSValue *reg)
+static void pend_register_free(JSContext *ctx, JSValue *reg, bool to_bytes)
 {
+    const bool reads = !JS_IsObject(*reg) || !pend_resting(*reg);
     /* The namings go back before the register does, which is the half the index cannot derive: a flow sold to
        the cold tier or retired is released while still owed replies, and the index keeps an unkeyed record
        only while a register names it. A keyed request stays with the zone until its answer
-       (pending_index_unref). A record several arms share survives here on their namings, which is why this is
+       (pending_index_unname). A record several arms share survives here on their namings, which is why this is
        a count and not a delete. */
     int n = pend_len(*reg), i;
 #if APICLIENT_DEV
@@ -1765,12 +1804,67 @@ void pending_free(JSContext *ctx, JSValue *reg)
     if (JS_IsObject(*reg) && pend_rv_at(*reg) >= 0) pend_rv_leave(*reg, pend_rv_at(*reg));
     for (i = 0; i < n; i++) {
         JSValue e = pending_entry(*reg, i);
-        pending_index_unref(e);
+
+        /* A written member's bytes take the register's place as a reader once they are settled, so nothing is
+           stripped between. */
+        if (to_bytes) (void)pending_index_unname(e, reads);
+        else pend_unname(e, reads);
         JS_FreeValue(ctx, e);
     }
     JS_FreeValue(ctx, *reg);
     *reg = JS_UNDEFINED;
 }
+
+void pending_free(JSContext *ctx, JSValue *reg) { pend_register_free(ctx, reg, false); }
+void pending_free_to_bytes(JSContext *ctx, JSValue *reg) { pend_register_free(ctx, reg, true); }
+
+void pending_bytes_name(const JSFlowGraph *g)
+{
+    const void *const *objs;
+    const uint32_t n = JS_FlowGraphNamedObjects(g, &objs);
+
+    for (uint32_t i = 0; i < n; i++) {
+        JSValueConst rec = JS_MKPTR(JS_TAG_OBJECT, (void *)objs[i]);
+
+        if (pending_index_named(rec)) pending_index_name(rec, true);
+    }
+}
+
+void pending_bytes_unname(const JSFlowGraph *g)
+{
+    const void *const *objs;
+    const uint32_t n = JS_FlowGraphNamedObjects(g, &objs);
+
+    for (uint32_t i = 0; i < n; i++) {
+        JSValueConst rec = JS_MKPTR(JS_TAG_OBJECT, (void *)objs[i]);
+
+        if (pending_index_named(rec)) pend_unname(rec, true);
+    }
+}
+
+#if APICLIENT_DEV
+void pending_audit_register(JSValueConst reg)
+{
+    for (int i = 0, n = JS_IsObject(reg) ? pend_len(reg) : 0; i < n; i++) {
+        JSValue e = pending_entry(reg, i);
+
+        pending_index_audit_count(e, !pend_resting(reg));
+        JS_FreeValue(pend_ctx(), e);
+    }
+}
+
+void pending_audit_bytes(const JSFlowGraph *g)
+{
+    const void *const *objs;
+    const uint32_t n = JS_FlowGraphNamedObjects(g, &objs);
+
+    for (uint32_t i = 0; i < n; i++) {
+        JSValueConst rec = JS_MKPTR(JS_TAG_OBJECT, (void *)objs[i]);
+
+        if (pending_index_named(rec)) pending_index_audit_count(rec, true);
+    }
+}
+#endif
 
 /* ---- the fork's copy --------------------------------------------------------------------------------------- */
 
@@ -1885,6 +1979,7 @@ JSValue pending_fork(JSValueConst reg)
     DCHECK((pend_rv_owed(reg, PEND_RV_SYNC) + pend_rv_owed(reg, PEND_RV_ASYNC) > 0) == (pend_rv_at(reg) >= 0),
            "a register's membership of the owed set disagrees with its counts at a fork");
 #endif
+    DCHECK(!pend_resting(reg), "an arm was forked off an unwritten stub's register");
     out = pend_register_new();
     cow_engine_write_begin();
     /* THE COUNT IS INHERITED WHOLE, and O(1) rather than recounted, because the sibling's register names the
@@ -1900,7 +1995,7 @@ JSValue pending_fork(JSValueConst reg)
            records for exactly this: ONE record is one member of the outstanding set however many arms hold it
            (pending_index.h), so the fork adds no request to the host's list and takes none away — it adds a
            naming, and the record leaves the set only when the last of them is given back. */
-        pending_index_ref(e);
+        pending_index_name(e, true);
         pend_list_put(out, (uint32_t)i, e);
     }
     {
@@ -1938,6 +2033,7 @@ JSValue pending_stand_ins(JSValueConst reg)
         for (size_t s = 0; s < sizeof strip / sizeof strip[0]; s++) pend_put(c, strip[s], JS_UNDEFINED);
         pend_list_put(out, (uint32_t)k++, JS_DupValue(pend_ctx(), c));
         cow_engine_write_end();
+        pending_index_name(c, true);
         pending_index_track(c);
         pend_index_sync(c, PEND_URL);
         DCHECK(pending_index_keyed(c), "a stand-in copied from a keyed park did not key under its pair");
@@ -1949,7 +2045,6 @@ JSValue pending_stand_ins(JSValueConst reg)
 
 JSValue pending_stand_ins_take(JSValue *preg, uint64_t rowed)
 {
-    static const int strip[] = { PEND_RESOLVE, PEND_SCRIPT_EL, PEND_ADDRESS_VALUE, PEND_ADDRESS_URL };
     JSValue reg = *preg;
     int n, i, k = 0;
 
@@ -1960,8 +2055,7 @@ JSValue pending_stand_ins_take(JSValue *preg, uint64_t rowed)
     for (i = 0; i < n; i++) {
         JSValue e = pending_entry(reg, i);
 
-        /* An answer whose record the trail has not rowed stays, named, for the rebuild to row; its value goes with
-           the other fields, since the row is the record's id, slot and due point. */
+        /* An answer whose record the trail has not rowed stays, named, for the rebuild to row. */
         if ((uint64_t)pending_get_int(e, PEND_REPLY_ID) > rowed) {
             DCHECKF(!pending_index_keyed(e) && !pend_owed(e),
                     "the park of slot %lld names reply record %llu above its trail's mark %llu and is keyed %d or "
@@ -1969,11 +2063,8 @@ JSValue pending_stand_ins_take(JSValue *preg, uint64_t rowed)
                     "set", (long long)pending_get_int(e, PEND_SLOT),
                     (unsigned long long)pending_get_int(e, PEND_REPLY_ID), (unsigned long long)rowed,
                     pending_index_keyed(e));
+            if (pending_index_rest(e)) pend_strip(e);
             cow_engine_write_begin();
-            if (pending_index_namers(e) == 1) {
-                for (size_t s = 0; s < sizeof strip / sizeof strip[0]; s++) pend_put(e, strip[s], JS_UNDEFINED);
-                pend_put(e, PEND_VALUE, JS_UNDEFINED);
-            }
             JS_SetPropertyUint32(pend_ctx(), reg, (uint32_t)k++, e);
             cow_engine_write_end();
             continue;
@@ -1984,19 +2075,16 @@ JSValue pending_stand_ins_take(JSValue *preg, uint64_t rowed)
                 int cls = pending_get_int(e, PEND_ASYNC) ? PEND_RV_ASYNC : PEND_RV_SYNC;
                 pend_rv_owed_set(reg, cls, pend_rv_owed(reg, cls) - 1);
             }
-            pending_index_unref(e);
+            pend_unname(e, true);
             JS_FreeValue(pend_ctx(), e);
             continue;
         }
         DCHECK(pending_get_int(e, PEND_SLOT) > 0 && !pending_get_int(e, PEND_HAVE_VALUE) &&
                    pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ,
                "a keyed park carries no slot on its flow's path, already holds its reply, or is a host request");
-        /* A record another register names keeps what it holds for that register's flow; one only this register
-           names gives up what would retain the sold flow's heap. The fields exist on every record, so the writes
-           replace values and grow nothing. */
+        /* A record another holder reads keeps what it holds for that one's flow. */
+        if (pending_index_rest(e)) pend_strip(e);
         cow_engine_write_begin();
-        if (pending_index_namers(e) == 1)
-            for (size_t s = 0; s < sizeof strip / sizeof strip[0]; s++) pend_put(e, strip[s], JS_UNDEFINED);
         CHECK(JS_DefinePropertyValueUint32(pend_ctx(), reg, (uint32_t)k++, e, JS_PROP_C_W_E) >= 0,
               "pending: OOM compacting a sold register");
         cow_engine_write_end();
@@ -2009,6 +2097,7 @@ JSValue pending_stand_ins_take(JSValue *preg, uint64_t rowed)
     }
     cow_engine_write_begin();
     JS_SetProperty(pend_ctx(), reg, g_len_atom, JS_NewInt32(pend_ctx(), k));
+    JS_SetProperty(pend_ctx(), reg, g_resting_atom, JS_TRUE);
     cow_engine_write_end();
     return reg;
 }
@@ -2057,10 +2146,10 @@ void pending_restore(JSValueConst reg, JSValueConst stand_ins, const uint8_t *tr
                            "keyed record, in register order");
             c = pending_entry(stand_ins, k++);
         }
+        pending_index_name(e, true);
         if (track[i] == 0 || answered) { JS_FreeValue(pend_ctx(), c); JS_FreeValue(pend_ctx(), e); continue; }
         if (pending_index_tracked(e)) {
-            /* a record a sibling's register still names: this register names it again */
-            pending_index_ref(e);
+            /* outstanding through a sibling's register, or as a request the zone still holds */
         } else if (!JS_IsUndefined(c) && (pending_get_int(c, PEND_HAVE_VALUE) || pending_entry_declined(c))) {
             /* the stand-in was answered while the member was cold: the answer and its sequence move over */
             for (size_t f = 0; f < sizeof answer / sizeof answer[0]; f++)
@@ -2084,10 +2173,9 @@ void pending_restore_crossed(JSValueConst reg, const uint8_t *track, int n)
     for (int i = 0; i < n; i++) {
         JSValue e = pending_entry(reg, i);
 
+        pending_index_name(e, true);
         if (track[i] != 0 && !pending_get_int(e, PEND_HAVE_VALUE) && !pending_entry_declined(e)) {
-            if (pending_index_tracked(e)) {
-                pending_index_ref(e);
-            } else {
+            if (!pending_index_tracked(e)) {
                 pending_index_track(e);
                 if (track[i] >= 2) pend_index_sync(e, PEND_URL);
                 DCHECK(track[i] < 2 || pending_index_keyed(e), "a rebuilt record did not key under its pair");
@@ -2130,11 +2218,9 @@ JSValue pending_unshare(JSValueConst reg, int i)
        exactly: the slot held an unanswered synchronous request before this line and holds one after it. What
        changes is WHICH record the slot names, and the count is over slots. */
     /* THIS REGISTER STOPS NAMING THE ORIGINAL, so the naming goes back exactly as it does at a remove — the
-       count is over registers and this slot has just changed which record it holds. A no-op for BOTH kinds the
-       assert above admits — one was never tracked, the other stopped being tracked at its refusal — and the
-       bookkeeping is written anyway because the count's correctness is a property of every naming change and
-       not of the kinds that happen to reach one. */
-    pending_index_unref(src);
+       count is over registers and this slot has just changed which record it holds. */
+    pend_unname(src, !pend_resting(reg));
+    pending_index_name(dst, !pend_resting(reg));
     JS_FreeValue(pend_ctx(), src);
     cow_engine_write_begin();
     pend_list_put(reg, (uint32_t)i, JS_DupValue(pend_ctx(), dst));

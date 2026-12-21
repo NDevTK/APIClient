@@ -48,31 +48,41 @@
 #ifndef ENGINE_HOST_SOLVER_PENDING_INDEX_H
 #define ENGINE_HOST_SOLVER_PENDING_INDEX_H
 
+#include <stdbool.h>
+
 #include "quickjs.h"
 
 typedef struct PendIndexNode PendIndexNode;
 
 /* ---- membership, driven entirely from solver/pending.c --------------------------------------------------- */
 
-/* TRACK a record from its PUSH. Tracking is what holds the count of registers naming it, and it has to begin
-   before the record can be shared, which is why it is the push and not the moment the address arrives. */
+/* One more holder names the record: a register's slot, or a written stub's bytes. `reads` is whether that holder's
+   flow can still read the fields that keep the record's heap (its resolving function, element and address values):
+   true of every holder but an unwritten stub's register, whose rebuild reads the record's id, slot and due point.
+   Every record of every kind is counted, answered ones included, from its push to its last holder. */
+void pending_index_name(JSValueConst rec, bool reads);
+/* One fewer. Answers whether the last holder that reads the record left it to unwritten stubs alone, whose caller
+   then gives back what it holds. At the last naming an unkeyed record leaves the set; a keyed one stays until its
+   answer, which then reaches no flow, because the zone was handed the request at its park. */
+bool pending_index_unname(JSValueConst rec, bool reads);
+/* A holder that read the record keeps naming it and stops reading it: its register became an unwritten stub's.
+   Answers as pending_index_unname does. */
+bool pending_index_rest(JSValueConst rec);
+/* Whether any holder names the record. */
+int  pending_index_named(JSValueConst rec);
+/* A named record is outstanding from here, its push or its restore, until it is answered or refused. */
 void pending_index_track(JSValueConst rec);
-/* IS THIS RECORD TRACKED — false for a synchronous host request (never tracked) and for one already answered,
-   already REFUSED, or already dropped by every register. The two calls below are no-ops on an untracked
-   record, deliberately: a fork copies a register whose entries are a mix of all five states. */
+/* Whether the record is outstanding: false for a synchronous host request (never tracked) and for one already
+   answered, refused, or dropped unkeyed by every register. */
 int  pending_index_tracked(JSValueConst rec);
 /* HAS IT AN ADDRESS THE HOST CAN BE SHOWN — tracked AND keyed under its PendRequestKey. */
 int  pending_index_keyed(JSValueConst rec);
-/* How many registers name a tracked record; 0 for an untracked one. */
-int  pending_index_namers(JSValueConst rec);
-
-/* Another register names it: one call per shared record at a fork, or a restored register naming a keyed record
-   no register named while its flow was away. */
-void pending_index_ref(JSValueConst rec);
-/* ONE FEWER. At zero an unkeyed record leaves the set; a keyed one stays until its answer, which then reaches
-   no flow, because the zone was handed the request at its park (Fetch §4.1 "Main fetch" runs in parallel from
-   the call) and an abort, a sale or a retirement does not un-send it. */
-void pending_index_unref(JSValueConst rec);
+#if APICLIENT_DEV
+/* The namings recounted by a walk of every holder: one call per naming, then the end asserts each member's counts
+   and forgets them. */
+void pending_index_audit_count(JSValueConst rec, bool reads);
+void pending_index_audit_end(void);
+#endif
 
 /* A request's identity in the outstanding set: Fetch §2.2.5's method, mode, referrer policy, referrer, header
    list, body and URL, in the spellings the pending line carries, and its occurrence. Two requests that differ in

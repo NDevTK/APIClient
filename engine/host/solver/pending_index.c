@@ -8,19 +8,23 @@
 #include <string.h>
 #include "solver/reclaim.h"
 
-/* A RECORD THIS INDEX IS TRACKING. `namers` is how many REGISTERS name it, which is the one fact neither the
-   record nor the register carries: a fork shares the record, so the record cannot say how many arms hold it and
-   any one register only knows about itself. It is counted here because here is where the answer is needed —
-   the last drop is what removes the request from the set the host is shown.
-   `node` is NULL until the record carries both halves of its identity. A record is pushed with neither and the
-   park sets them one at a time, so there is a window in which a tracked record has no pair; it is not a state
-   to be defaulted past, it is the record being built. */
+/* A record some register names, or the zone still owes. Being named and being outstanding are two lifetimes: a
+   record is named from its push until its last register lets it go, and outstanding (`live`) from its push until its
+   answer or refusal, or its last naming where it was never keyed; the member stands while either holds.
+   `namers` counts the registers, and the written stubs' bytes, that name it. `readers` is those of them whose flow
+   can still read the fields that hold its heap: every one but an unwritten stub's register, whose rebuild reads
+   the record's id, slot and due point alone.
+   `rec` is a reference while `live`, since the zone's answer is written on it, and borrowed otherwise, since a
+   namer holds one. `node` is NULL until the record carries both halves of its identity. */
 typedef struct PendIndexMember {
-    JSValue                 rec;    /* OWNED — so a namer count that ever goes wrong is a LEAK the runtime's
-                                       own gc_obj_list walk reports, and never a read through a freed record */
-    int                     namers;
+    JSValue                 rec;
+    int                     namers, readers;
+    bool                    live;
     PendIndexNode          *node;
     struct PendIndexMember *hnext;  /* the by-record chain */
+#if APICLIENT_DEV
+    int                     counted, counted_readers;   /* pending_index_audit's recount */
+#endif
 } PendIndexMember;
 
 /* A REQUEST — the (method, url) pair the reply seam is keyed on (engine.h), with the records still parked on it.
@@ -300,49 +304,75 @@ static void pend_unkey(PendIndexMember *m)
           "come apart, and the record would then be listed to the host by a walk that can never remove it");
 }
 
-static void pend_untrack(PendIndexMember *m)
+/* The member leaves the table: nothing names its record and the zone owes it nothing. */
+static void pend_member_free(PendIndexMember *m)
 {
-    uint32_t b = pend_hash_ptr(m->rec) & (g_rec_buckets - 1);
-    PendIndexMember **pp = &g_by_rec[b];
-    if (m->node) pend_unkey(m);
+    PendIndexMember **pp = &g_by_rec[pend_hash_ptr(m->rec) & (g_rec_buckets - 1)];
+
+    DCHECK(m->namers == 0 && m->readers == 0 && !m->live && m->node == NULL,
+           "a record left the index while a register names it or the zone still owes it");
     while (*pp && *pp != m) pp = &(*pp)->hnext;
-    DCHECK(*pp == m, "a tracked record is not in the bucket its own pointer hashes to — the record moved, "
-                     "which a JS object does not do, or the table was rebuilt without it");
+    DCHECK(*pp == m, "an indexed record is not in the bucket its own pointer hashes to");
     *pp = m->hnext;
     g_rec_n--;
-    JS_FreeValue(pending_ctx(), m->rec);
     free(m);
+}
+
+/* The record stops being outstanding: its pair, and the index's reference on it, are given back. */
+static void pend_untrack(PendIndexMember *m)
+{
+    DCHECK(m->live, "a record stopped being outstanding twice");
+    if (m->node) pend_unkey(m);
+    m->live = false;
+    if (m->namers == 0) {
+        JSValue rec = m->rec;
+
+        pend_member_free(m);
+        JS_FreeValue(pending_ctx(), rec);
+        return;
+    }
+    JS_FreeValue(pending_ctx(), m->rec);
+}
+
+void pending_index_name(JSValueConst rec, bool reads)
+{
+    PendIndexMember *m = pend_member(rec);
+
+    DCHECK(JS_IsObject(rec), "a register named something that is not a record");
+    if (!m) {
+        uint32_t b;
+
+        if (g_rec_n >= g_rec_buckets) pend_rec_grow();
+        m = reclaim_calloc(1, sizeof *m);
+        CHECK(m != NULL, "engine: OOM indexing a pending record");
+        m->rec = rec;
+        b = pend_hash_ptr(rec) & (g_rec_buckets - 1);
+        m->hnext = g_by_rec[b];
+        g_by_rec[b] = m;
+        g_rec_n++;
+    }
+    m->namers++;
+    m->readers += reads;
 }
 
 void pending_index_track(JSValueConst rec)
 {
-    PendIndexMember *m;
-    uint32_t b;
+    PendIndexMember *m = pend_member(rec);
 
-    DCHECK(JS_IsObject(rec), "the outstanding-request index was asked to track something that is not a record");
-    DCHECK(pend_member(rec) == NULL,
-           "a pending record was tracked twice — tracking begins at the ONE push that creates a record, so a "
-           "second one is a record built outside pending_push or a pointer the runtime has already reused for "
-           "an object this index never let go of");
-    if (g_rec_n >= g_rec_buckets) pend_rec_grow();
-    m = reclaim_calloc(1, sizeof *m);
-    CHECK(m != NULL, "engine: OOM tracking a pending record — an untracked outstanding request is one the host "
-                     "is never shown, and the flow parked on it waits for the rest of the session");
+    DCHECK(m != NULL && m->namers > 0 && !m->live,
+           "a record became outstanding with no register naming it, or while it already was");
+    m->live = true;
     m->rec = JS_DupValue(pending_ctx(), rec);
-    m->namers = 1;   /* the register it was just pushed onto; a fork adds the rest */
-    b = pend_hash_ptr(rec) & (g_rec_buckets - 1);
-    m->hnext = g_by_rec[b];
-    g_by_rec[b] = m;
-    g_rec_n++;
 }
 
-int pending_index_tracked(JSValueConst rec) { return pend_member(rec) != NULL; }
-
-int pending_index_namers(JSValueConst rec)
+static PendIndexMember *pend_live(JSValueConst rec)
 {
-    const PendIndexMember *m = pend_member(rec);
-    return m ? m->namers : 0;
+    PendIndexMember *m = pend_member(rec);
+    return m != NULL && m->live ? m : NULL;
 }
+
+int pending_index_tracked(JSValueConst rec) { return pend_live(rec) != NULL; }
+int pending_index_named(JSValueConst rec) { return pend_member(rec) != NULL; }
 
 int pending_index_keyed(JSValueConst rec)
 {
@@ -350,35 +380,61 @@ int pending_index_keyed(JSValueConst rec)
     return m != NULL && m->node != NULL;
 }
 
-void pending_index_ref(JSValueConst rec)
+bool pending_index_rest(JSValueConst rec)
 {
     PendIndexMember *m = pend_member(rec);
-    if (!m) return;   /* answered, synchronous, or already dropped by every register — see pending_index.h */
-    /* A keyed record no register names is a request the zone holds; a restored register naming it again is its
-       flow coming back to the reply it awaits. An unkeyed one leaves at its last naming, so it is never here. */
-    DCHECK(m->namers > 0 || m->node != NULL,
-           "a record with no register naming it was inherited by a fork before it was keyed — an unkeyed record "
-           "leaves this index at the drop that took its last namer");
-    m->namers++;
+
+    DCHECK(m != NULL && m->readers > 0, "a register that does not read a record stopped reading it");
+    return --m->readers == 0;
 }
 
-void pending_index_unref(JSValueConst rec)
+bool pending_index_unname(JSValueConst rec, bool reads)
 {
     PendIndexMember *m = pend_member(rec);
-    if (!m) return;
-    DCHECK(m->namers > 0, "a register gave back a naming of a record it does not hold — the count is one per "
-                          "register slot, so this is a second free of one slot or a drop of a record that "
-                          "was never on this register");
-    /* Fetch §4.1 "Main fetch" runs in parallel from the call, so a keyed record is a request handed to the zone
-       at its park, and no register letting go of it (an abort, a sale, a retirement) takes it back: it stays
-       keyed, is listed, and leaves when the zone answers or refuses it, the answer reaching no flow. An unkeyed
-       record was never a request and leaves at its last naming. */
-    if (--m->namers == 0 && m->node == NULL) pend_untrack(m);
+
+    DCHECK(m != NULL && m->namers > 0 && m->readers >= reads && m->namers - m->readers >= !reads,
+           "a register gave back a naming of a record it does not hold — each register slot, and each written stub's "
+           "bytes, holds one naming of one kind, so this is a second release of one");
+    m->namers--;
+    m->readers -= reads;
+    if (m->namers > 0) return reads && m->readers == 0;
+    /* A keyed record is a request handed to the zone at its park (Fetch §4.1 Main fetch runs in parallel from the
+       call), and no register letting go of it takes it back: it stays until the zone answers or refuses it, the
+       answer reaching no flow. An unkeyed one was never a request. */
+    if (m->live) {
+        if (m->node == NULL) pend_untrack(m);
+    } else {
+        pend_member_free(m);
+    }
+    return false;
 }
+
+#if APICLIENT_DEV
+void pending_index_audit_count(JSValueConst rec, bool reads)
+{
+    PendIndexMember *m = pend_member(rec);
+
+    DCHECK(m != NULL, "a standing register names a record the index holds no member for");
+    m->counted++;
+    m->counted_readers += reads;
+}
+
+void pending_index_audit_end(void)
+{
+    for (uint32_t i = 0; i < g_rec_buckets; i++)
+        for (PendIndexMember *m = g_by_rec[i]; m; m = m->hnext) {
+            DCHECKF(m->counted == m->namers && m->counted_readers == m->readers,
+                    "a pending record is counted as named by %d holder(s), %d of them reading it, where a walk of "
+                    "every register and every written stub's bytes finds %d and %d — a register operation moved a "
+                    "naming without its count", m->namers, m->readers, m->counted, m->counted_readers);
+            m->counted = m->counted_readers = 0;
+        }
+}
+#endif
 
 void pending_index_key(JSValueConst rec, const PendRequestKey *k)
 {
-    PendIndexMember *m = pend_member(rec);
+    PendIndexMember *m = pend_live(rec);
     PendIndexNode *n;
     uint32_t h, b;
 
@@ -452,7 +508,7 @@ void pending_index_await(JSValueConst rec)
 
 void pending_index_answered(JSValueConst rec)
 {
-    PendIndexMember *m = pend_member(rec);
+    PendIndexMember *m = pend_live(rec);
 
     DCHECK(m != NULL, "a reply landed on a record this index is not tracking — a fetch record is tracked from "
                       "its push until it is answered, so this is a second answer to one request or a write "
@@ -462,10 +518,8 @@ void pending_index_answered(JSValueConst rec)
        never a request the host could be shown, so a value arriving on one is not a reply being paid; it is
        counted by neither term and the two stay describing one population. */
     if (m->node) { m->node->answered++; g_answered_total++; }
-    /* AND IT STOPS BEING TRACKED, NOT MERELY UNKEYED. An answered record can never re-enter the outstanding
-       set — nothing ever clears `haveValue` — so keeping a member for it would grow this index with the very
-       thing it exists to stop walking. The namer count goes with it, which is why the two calls above are
-       documented as no-ops on an untracked record rather than as errors. */
+    /* An answered record never re-enters the outstanding set, since nothing clears `haveValue`; its namings stay
+       until its registers let it go. */
     pend_untrack(m);
 }
 
@@ -512,7 +566,7 @@ long pending_index_declined_by(int rule)
 
 void pending_index_declined(JSValueConst rec, int rule)
 {
-    PendIndexMember *m = pend_member(rec);
+    PendIndexMember *m = pend_live(rec);
 
     CHECK(rule >= 0 && rule < PEND_DECLINE_RULE_N, "a refusal was filed under a rule that is not one");
 
@@ -691,7 +745,7 @@ void pending_index_reset(JSContext *ctx)
     for (i = 0; i < g_rec_buckets; i++)
         while (g_by_rec[i]) {
             PendIndexMember *m = g_by_rec[i];
-            DCHECK(m->namers == 0 && m->node != NULL,
+            DCHECK(m->namers == 0 && m->live && m->node != NULL,
                    "the frontier's outstanding-request index still has a naming after every register was released "
                    "— a naming was taken at a fork or a push and never given back");
             g_by_rec[i] = m->hnext;

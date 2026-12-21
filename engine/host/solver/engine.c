@@ -2116,7 +2116,7 @@ static const char *engine_asker_name(JSValueConst p);
 
 /* Network sends whose last register let go before the zone answered them. Fetch §4.1 "Main fetch" runs in
    parallel from the call, so a send rendezvous is handed to the zone at its park, as an address-keyed park is
-   (pending_index_unref): an abort, a terminate, a sale or a retirement takes no request back. Each stays listed
+   (pending_index_unname): an abort, a terminate, a sale or a retirement takes no request back. Each stays listed
    by engine_host_requests, under the host name and asker it was shown with, until the zone answers or refuses
    it, and that answer reaches no flow. Host-side scheduler state beside the outstanding set: no delta captures
    it, and it ends with the session. */
@@ -2230,7 +2230,7 @@ void engine_cancel_entry(JSContext *ctx, Flow *f, int slot) {
            "a blocking rendezvous was cancelled — its flow is blocked and runs no code that could cancel it; "
            "its teardown is engine_host_terminate");
     /* A removal gives back this register's naming; the request stays with the zone, which was handed it at
-       the park, and its reply reaches no flow that let go of it (pending_index_unref, host_send_hand). */
+       the park, and its reply reaches no flow that let go of it (pending_index_unname, host_send_hand). */
     if (rendezvous) {
         if (g_sess_live) host_send_hand(ctx, f, e);
         g_host_terminated++;
@@ -16822,6 +16822,14 @@ static void engine_park_frontier(JSContext *ctx, Flow *cur)
     /* A park's two ends on stderr, so a host ended inside one says so. */
     fprintf(stderr, "@PARKING {\"members\":%d}\n", members);
     if (cur) flow_switch_out(ctx, cur);
+#if APICLIENT_DEV
+    /* With no register in a flow's hands, each pending record's holders are recounted against its counts. */
+    for (int i = 0; flow_at(i) != NULL; i++) {
+        pending_audit_register(flow_at(i)->pending);
+        if (flow_at(i)->sold) pending_audit_bytes(flow_at(i)->sold->g);
+    }
+    pending_index_audit_end();
+#endif
     /* A restoring stub never picked parks restorable again: its kept records are installed, which runs nothing. */
     for (int i = 0; flow_at(i) != NULL; i++)
         if (flow_at(i)->restore) cold_restore_install(ctx, flow_at(i));
@@ -18380,7 +18388,10 @@ static int engine_sale_release(Flow *tail) {
         if (tail->sold && tail->dom_base) g_sold_dom_kept++;
         /* With the member's own references given back, what its bytes built that anything else still names is
            read back as itself (JS_FlowGraphSettle); the rest is let go inside the scope, which owes its cycles. */
-        if (tail->sold) g_sold_named += JS_FlowGraphSettle(g_sess_ctx, tail->sold->g);
+        if (tail->sold) {
+            g_sold_named += JS_FlowGraphSettle(g_sess_ctx, tail->sold->g);
+            pending_bytes_name(tail->sold->g);
+        }
         if (funded) JS_GCReleaseScopeEnd(JS_GetRuntime(g_sess_ctx));
         else JS_GCOwe(JS_GetRuntime(g_sess_ctx));
     });

@@ -3998,6 +3998,7 @@ void flow_sold_free(JSContext *ctx, FlowSold *s) {
     DCHECK(s->dom_made == NULL, "a written stub's record was freed still owning the creations its DOM bytes name");
     for (int i = 0; i < s->n_cells; i++) JS_VarRefUnref(ctx, s->cells[i]);
     free(s->cells);
+    if (s->g) pending_bytes_unname(s->g);
     /* A spilled graph's held references are given back from the disk tier's copy, read before it is dropped. */
     if (s->g) JS_FlowGraphFreeHeldOut(ctx, s->g, s->spill_key ? flow_sold_held_read : NULL, s);
     if (s->spill_key)
@@ -4433,7 +4434,8 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
     }
     /* The replies it was still owed: the register is one JS value, so its resolve capabilities, reply values and
        strings go with one release. */
-    pending_free(ctx, &f->pending);
+    if (f->sold) pending_free_to_bytes(ctx, &f->pending);
+    else pending_free(ctx, &f->pending);
     cow_release_scope_end();
     /* A listener act walk it rests inside ends unfinished too; the flow's next ask, if it has one, walks again. */
     listener_act_walk_free(f->act_walk);
@@ -9974,7 +9976,7 @@ int flow_programs_unstarted_for_document(const Flow *f, uint32_t doc) {
  * It is this flow's sequence and nobody else's. §7.5.10 runs per timeline, so a sibling arm that has not
  * destroyed this document keeps its rows and its own naming of every shared record, and this may never write a
  * field of a shared record. Dropping this register's naming of a record is a per-flow act (pending_remove gives
- * the naming back through pending_index_unref and the record survives for whoever else names it). */
+ * the naming back through pending_index_unname and the record survives for whoever else names it). */
 int flow_programs_remove_for_document(Flow *f, uint32_t doc) {
     int removed, lowest = -1, w = 0;
 
@@ -10123,7 +10125,7 @@ int flow_fetches_for_document(const Flow *f, uint32_t doc) {
 }
 
 /* See flow.h. The register is walked backwards because the cancel's removal is a swap-remove. A cancelled
-   entry's record survives for any sibling register that names it (pending_index_unref), and a reply already
+   entry's record survives for any sibling register that names it (pending_index_unname), and a reply already
    received for it is discarded with it, which is step 2's "discarding any further data received from the
    network". Step 2's "Cancel any instances of the fetch algorithm" is engine_cancel_entry: a request already
    handed to the zone at its park is not taken back, and its reply reaches no flow that let go of it. */
