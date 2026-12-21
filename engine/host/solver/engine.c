@@ -6373,10 +6373,9 @@ static void flow_held_reply_follows(Flow *f) {
 static const char REPLY_ARRIVES[] = "(a reply arrives)";
 
 /* Whether the switched-in flow holds its next answered reply: a replay takes an arrival where its record took
-   it, and a host that answers sooner than in the recording session (a record's replies are answered at once)
-   would otherwise deliver before questions the recorded run asked first. Held, the reply is in flight to this
-   timeline, as it was over the same stretch of the recording. flow_step's resting arm ends a hold nothing can
-   reach the end of. A read. */
+   it, after the questions the recorded run asked first. A held reply keeps its arrival stamp: it landed where its
+   due point fell on the path's clock (pending_land_due), as in the recording, so the tasks queued around it stand
+   in the recorded order. flow_step's resting arm ends a hold nothing can reach the end of. A read. */
 static int flow_reply_held(const Flow *f) {
     DCHECK(flow_running() == f, "a reply's hold was read while another flow's decision state was loaded");
     return f->replies_landed == f->pc.replies_taken && decide_arrival_ahead(REPLY_ARRIVES, f->pc.replies_taken + 1);
@@ -14288,10 +14287,6 @@ static int flow_step(JSContext *ctx, Flow *f) {
     }
     /* The rest point between two steps, where the scheduler names the agent this step runs. */
     FlowNextUnit nu = flow_next_unit(ctx, f);
-    /* A reply held for the replay has not arrived in this timeline: its arrival is the moment the hold ends, so
-       it is stamped after everything queued while it was held. */
-    if (f->cur_agent == 0 && flow_pending_ready(f) && flow_reply_held(f))
-        pending_restamp_answered(f->pending, flow_work_seq_next);
     if (nu.arm == NEXT_AGENT) {
         flow_select_agent(ctx, f);
         if (f->cur_agent != 0) return flow_step_agent(ctx, f);
