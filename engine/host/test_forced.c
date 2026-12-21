@@ -1098,6 +1098,13 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/chunk/seok2.js", "text/javascript", "sed.push('K');" },
     /* HTML_DWSPIN's written parsing-blocking script (fixture/dwspin.h). */
     { "https://x.test/chunk/dwspin.js", "text/javascript", "dso.push('W');" },
+    /* The sheets of fixture/linksheet.h, two of them another origin's. */
+    { "https://x.test/sheet/ls1.css", "text/css", "html { color: red }" },
+    { "https://css.test/ls2.css", "text/css", "html { color: red }" },
+    { "https://css.test/ls3.css", "text/css", "html { color: red }" },
+    { "https://x.test/sheet/lsmissing.css", "text/plain", "Not Found", 0, 404 },
+    { "https://x.test/sheet/ls4.css", "text/css", "html { color: red }" },
+    { "https://x.test/sheet/ls5.css", "text/css", "html { color: red }" },
     /* The sheets and scripts of fixture/sheetblock.h's documents. */
     { "https://x.test/sheet/sb2.css", "text/css", "html { color: rgb(2, 2, 2) }" },
     { "https://x.test/sheet/sbmissing.css", "text/plain", "Not Found", 0, 404 },
@@ -1974,6 +1981,8 @@ static int fixture_provide(JSContext *ctx) {
             const char *rbody = sv ? sv->body : "{\"region\":\"us-west-2\"}";
             size_t rlen = sv ? tf_served_len(sv) : strlen(rbody);
             const char *rtype = sv ? sv->type : "application/json";
+            /* A served row of another origin takes the type Fetch §4.1 "Main fetch"'s tainting gives the mode. */
+            int cross = sv && strncmp(abs, "https://x.test/", 15) != 0, cors = !strcmp(mode, "cors");
 
             header_list_append(&eh, "x-echo-method", method);
             /* AND THE REFERRER, for the sandbox-fetch rows of HTML_NAVIGATION only: whose request a fetch taken
@@ -1997,12 +2006,14 @@ static int fixture_provide(JSContext *ctx) {
             DCHECK(!sv || sv->status == 0 || sv->status == 404, "a served row states a status this host has no "
                                                                 "reason phrase for");
             if (sv) header_list_append(&eh, "content-type", rtype);
+            if (cross && cors) header_list_append(&eh, "access-control-allow-origin", "*");
             if (sv) g_tf_served_answers[sv - TF_SERVED]++;
             reply = g_tf_host && g_tf_host->reply ? g_tf_host->reply(ctx, &ask) : JS_UNINITIALIZED;
             if (JS_IsUninitialized(reply))
                 reply = fetch_reply_new(ctx, sv && sv->status ? sv->status : 200, sv && sv->status ? "Not Found" : "OK",
                                         &eh, rbody, rlen, (const char *const[]){ abs, sv ? sv->to : NULL },
-                                        sv && sv->to ? 2 : 1, rtype, "basic");
+                                        sv && sv->to ? 2 : 1, rtype,
+                                        !cross ? "basic" : cors ? "cors" : "opaque");
             header_list_free(&eh);
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);
@@ -2159,6 +2170,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/scripterr.h"
 #include "fixture/dwspin.h"
 #include "fixture/sheetblock.h"
+#include "fixture/linksheet.h"
 #include "fixture/callbackcheckpoint.h"
 #include "fixture/fragrest.h"
 #include "fixture/cowrelink.h"
@@ -2816,6 +2828,7 @@ TF_DOCS[] = {
     { "sheetblock", HTML_SHEETBLOCK },
     { "sheetfork", HTML_SHEETFORK },
     { "dwpause", HTML_DWPAUSE },
+    { "linksheet", HTML_LINKSHEET },
     { "callbackcheckpoint", HTML_CALLBACKCHECKPOINT },
     { "fragrest", HTML_FRAGREST },
     { "cowrelink", HTML_COWRELINK },

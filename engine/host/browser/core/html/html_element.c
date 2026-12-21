@@ -894,8 +894,10 @@ void html_element_install_protos(JSContext *ctx)
             !strcmp(HTML_IFACE[i].iface, "HTMLLinkElement") ||
             !strcmp(HTML_IFACE[i].iface, "HTMLFormElement"))
             dom_token_list_install_reflection(ctx, p, "relList");
-        if (!strcmp(HTML_IFACE[i].iface, "HTMLLinkElement"))
+        if (!strcmp(HTML_IFACE[i].iface, "HTMLLinkElement")) {
             dom_token_list_install_reflection(ctx, p, "sizes");
+            html_link_install(ctx, p);
+        }
         if (!strcmp(HTML_IFACE[i].iface, "HTMLIFrameElement"))
             dom_token_list_install_reflection(ctx, p, "sandbox");
         if (!strcmp(HTML_IFACE[i].iface, "HTMLOutputElement"))

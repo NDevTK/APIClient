@@ -205,7 +205,7 @@ bool html_style_element_update_begin(lxb_dom_element_t *el, StyleBlockUpdate *u)
                 memcpy(media, mv, mlen);
                 media[mlen] = '\0';
             }
-            sheet = css_style_sheet_create(realm, wrap, JS_NULL, JS_NULL, JS_NULL, media);
+            sheet = css_style_sheet_create(realm, wrap, JS_NULL, JS_NULL, JS_NULL, media, /*origin_clean*/ true);
             free(media);
         }
         if (JS_IsException(sheet)) {

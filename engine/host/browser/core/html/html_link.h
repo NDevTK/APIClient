@@ -95,6 +95,8 @@
    second. */
 void html_link_declare(JSContext *ctx);
 void html_link_free(JSRuntime *rt);
+/* HTMLLinkElement's members that are not reflections. */
+void html_link_install(JSContext *ctx, JSValueConst proto);
 
 /* §4.6.8.20's "The appropriate times to fetch and process the linked resource for such a link are: … When the
    external resource link's link element becomes browsing-context connected." An HTML ELEMENT INSERTION STEPS

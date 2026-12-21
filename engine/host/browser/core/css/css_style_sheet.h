@@ -14,9 +14,8 @@
  * spec sections — a field written by a creator and read by nobody is dead weight that reads as modelled. §6.1
  * lists thirteen. The CONSTRUCTED FLAG is modelled because it has a reader: §6.1.2's `insertRule` step 5 is "If
  * parsed rule is an @import rule, and the constructed flag is set, throw a SyntaxError DOMException", and that
- * member is built. The origin-clean flag, the constructor document and the stylesheet base URL are not, and
- * each is waiting on a DIFFERENT reader: the origin-clean flag on a cross-origin `<link>` sheet, which nothing
- * here can make; the constructor document on DOM's `adoptedStyleSheets`; and the stylesheet base URL on any
+ * member is built. The constructor document and the stylesheet base URL are not, and
+ * each is waiting on a DIFFERENT reader: the constructor document on DOM's `adoptedStyleSheets`; and the stylesheet base URL on any
  * resolution of a relative `url()` — of which this build has none at all, so storing it would model nothing a
  * page can observe.
  *
@@ -58,25 +57,14 @@ void css_style_sheet_install_proto(JSContext *ctx);
 void css_style_sheet_install(JSContext *ctx, JSValueConst global);
 void css_style_sheet_free(JSRuntime *rt);
 
-/* §6.2 CSS Style Sheet Collections' "CREATE A CSS STYLE SHEET" — step 1, "Create a new CSS style sheet object
-   and set its properties as specified." The arguments ARE §6.1's state items, spelled out one per parameter
-   rather than gathered into a struct on purpose: a state item this engine starts modelling must become a
-   compile error at every creator, and a zero-initialised struct field is the opposite of that. `location` is a
-   USVString or JS_NULL (null for an embedded sheet); the other three are the wrapper or rule object, or
-   JS_NULL. The disabled flag is not a parameter because §6.2 gives it no creator-specified value — §6.1 says it
-   is "either set or unset. Unset by default", and the ONE algorithm that specifies it at creation is §6.1's
-   constructor, which is this component's own and does not come through here.
-   `media` IS A PARAMETER, and it is a `const char *` rather than a MediaList because both of §6.1's
-   specifications of that state item end in §4.4's create a MediaList object WITH A STRING — the mint is where
-   the object is made, so no creator can hand over one somebody else already holds, and two sheets can never
-   share one collection. NULL is the empty string, which is the empty collection and therefore a sheet that
-   applies to every medium: exactly what an ABSENT `media` content attribute specifies, so a caller reading one
-   off its element need not turn that absence into anything.
-   Step 2's "run the add a CSS style sheet steps" (also §6.2's) IS here, because it is step 2 of this very
-   algorithm — what is not here is any way to skip it. §6.1's constructor mints without adding, and it does that
-   by not being this function rather than by passing a flag to it. OWNED: the caller frees. */
+/* CSSOM §6.2 "CSS Style Sheet Collections"'s create a CSS style sheet: a new sheet with §6.1's state items as
+   given, then the add a CSS style sheet steps. `location` is a string, or JS_NULL for an embedded sheet; the owner
+   node, parent sheet and owner rule are the object or JS_NULL. `media` is the string §4.4's create a MediaList
+   object takes, NULL for an absent attribute. `origin_clean` false makes the rules unreadable to script. The
+   disabled flag starts unset. §6.1's constructor, which adds nothing, does not come through here. Owned. */
 JSValue css_style_sheet_create(JSContext *ctx, JSValueConst owner_node, JSValueConst parent_style_sheet,
-                               JSValueConst owner_rule, JSValueConst location, const char *media);
+                               JSValueConst owner_rule, JSValueConst location, const char *media,
+                               bool origin_clean);
 
 /* §6.2's "REMOVE A CSS STYLE SHEET". Step 2 — "set the CSS style sheet's parent CSS style sheet, owner node and
    owner CSS rule to null" — is the whole of what this engine can do today; step 1 removes it from the list of

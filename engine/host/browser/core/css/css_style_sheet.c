@@ -83,6 +83,7 @@ typedef struct CssStyleSheetData {
        create a constructed CSSStyleSheet, and never again: no member of either interface sets or clears it, so
        it does not have to time-travel independently of the record a write captures. */
     bool    constructed;
+    bool    origin_clean;        /* §6.1 "origin-clean flag", specified when created and never changed */
 } CssStyleSheetData;
 
 static JSClassID g_sheet_class;
@@ -470,7 +471,7 @@ JSValue css_style_sheet_location(JSContext *ctx, JSValueConst sheet)
    collector until JS_SetOpaque, so every state item this sheet is born with is written in one place. */
 static JSValue sheet_mint(JSContext *ctx, JSValueConst owner_node, JSValueConst parent_style_sheet,
                           JSValueConst owner_rule, JSValueConst location, const char *media_text,
-                          bool constructed, bool disabled)
+                          bool origin_clean, bool constructed, bool disabled)
 {
     JSValue proto, obj;
     CssStyleSheetData *s;
@@ -516,15 +517,17 @@ static JSValue sheet_mint(JSContext *ctx, JSValueConst owner_node, JSValueConst 
            "§6.1's create a constructed CSSStyleSheet");
     s->disabled = disabled;
     s->constructed = constructed;
+    s->origin_clean = origin_clean;
     JS_SetOpaque(obj, s);
     return obj;
 }
 
 JSValue css_style_sheet_create(JSContext *ctx, JSValueConst owner_node, JSValueConst parent_style_sheet,
-                               JSValueConst owner_rule, JSValueConst location, const char *media)
+                               JSValueConst owner_rule, JSValueConst location, const char *media,
+                               bool origin_clean)
 {
     /* STEP 1 — "Create a new CSS style sheet object and set its properties as specified." */
-    JSValue obj = sheet_mint(ctx, owner_node, parent_style_sheet, owner_rule, location, media,
+    JSValue obj = sheet_mint(ctx, owner_node, parent_style_sheet, owner_rule, location, media, origin_clean,
                              /*constructed*/ false, /*disabled*/ false);
 
     if (JS_IsException(obj)) return obj;
@@ -586,13 +589,21 @@ CssomEmit css_style_sheet_build_rules_step(JSContext *ctx, JSValueConst sheet, J
     return css_rule_build_sheet_step(ctx, s->rules, sheet, chain, run, budget, pinput);
 }
 
-/* §6.1.2's `cssRules`. Its steps 1-2 are an origin-clean check and then "return a read-only, LIVE CSSRuleList
-   object representing the CSS rules". The origin-clean flag is not modelled — every sheet this build creates is
-   one HTML §4.2.6 sets it for, and the flag exists to distinguish a cross-origin `<link>`, which is a sheet
-   nothing here can make. [SameObject] is why the collection is remembered on the record. */
-static JSValue js_sheet_css_rules(JSContext *ctx, JSValueConst this_val, int magic)
+/* Step 1 of `cssRules`, `insertRule` and `deleteRule`: "If the origin-clean flag is unset, throw a SecurityError
+   exception." NULL with the exception thrown, as sheet_here is for a receiver that is no sheet. */
+static const CssStyleSheetData *sheet_readable(JSContext *ctx, JSValueConst this_val)
 {
     const CssStyleSheetData *s = sheet_here(ctx, this_val);
+
+    if (!s || s->origin_clean) return s;
+    JS_ThrowDOMException(ctx, "SecurityError", "the rules of a style sheet of another origin cannot be accessed");
+    return NULL;
+}
+
+/* §6.1.2's `cssRules`. [SameObject] is why the collection is remembered on the record. */
+static JSValue js_sheet_css_rules(JSContext *ctx, JSValueConst this_val, int magic)
+{
+    const CssStyleSheetData *s = sheet_readable(ctx, this_val);
 
     (void)magic;
     if (!s) return JS_EXCEPTION;
@@ -614,7 +625,7 @@ static JSValue js_sheet_css_rules(JSContext *ctx, JSValueConst this_val, int mag
 static JSValue js_sheet_insert_rule(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                     int magic)
 {
-    const CssStyleSheetData *s = sheet_here(ctx, this_val);
+    const CssStyleSheetData *s = sheet_readable(ctx, this_val);
     const char *text;
     uint32_t index = 0;
     JSValue out;
@@ -637,16 +648,8 @@ static JSValue js_sheet_insert_rule(JSContext *ctx, JSValueConst this_val, int a
     return out;
 }
 
-/* §6.1.2's `deleteRule(index)` STEP 3: "Remove a CSS rule in the CSS rules at index." That is the LAST of its
- * three steps — step 1 is the origin-clean check and step 2 the disallow-modification flag — and neither of the
- * first two is modelled: every sheet this build creates is one HTML §4.2.6 sets the origin-clean flag for (see
- * `js_sheet_css_rules` above, which says the same of its own step 1), and §6.1.2's `replace` — the ONE
- * algorithm in CSSOM whose steps say "Set the disallow modification flag" — is not a member of this engine at
- * all, so no sheet in this build has ever had that flag set for anything to read. That sentence used to defer
- * instead to whatever `css_style_sheet_install` said about the constructor `replace` hangs off, and what it
- * said there was that the constructor did not exist. It does now, so the deferral is retired and `replace` is
- * absent for its OWN reason: its steps settle a promise from work done in parallel, which is a scheduler flow
- * and not a member body.
+/* §6.1.2's `deleteRule(index)`: step 1 (sheet_readable) and step 3, "Remove a CSS rule in the CSS rules at index."
+ * Step 2 is the disallow modification flag, which only `replace` sets and that member is not built.
  *
  * IT IS A STEP MACHINE BECAUSE ITS ONE ARGUMENT CAN BE UNKNOWN, AND A PLAIN BODY CANNOT ASK. `JS_ToUint32` on
  * `argv[0]` stood here — the shape core/idl_args.h bans by name ("A BODY MAY NOT CALL JS_ToFloat64 ON ITS OWN
@@ -707,9 +710,9 @@ static int js_sheet_delete_rule(JSContext *ctx, JSStepHdr *hdr, void *state, int
     /* Re-derived on every entry rather than held across the fork: no line between the entry and the ask runs
        the page's code — step_fork_run only clones and re-enters — so re-deriving cannot answer differently,
        and holding the record on a state that PARKS would keep a raw C pointer across a park. */
-    s = sheet_here(ctx, hdr->this_val);
+    s = sheet_readable(ctx, hdr->this_val);
     if (!s)
-        return JS_STEP_ABRUPT;   /* §3.7.7 Operations' TypeError on a receiver that is not a CSSStyleSheet */
+        return JS_STEP_ABRUPT;   /* §3.7.7 Operations' TypeError, or step 1's SecurityError */
     if (concolic_is(argv[0])) {
         rc = css_rule_delete_index_run(ctx, hdr, c, argv[0], s->rules, &index);
         if (rc)
@@ -1149,7 +1152,7 @@ static JSValue js_css_style_sheet_ctor(JSContext *ctx, JSValueConst this_val, in
        STEP 3 ("stylesheet base URL") IS THE ONE RESIDUAL ABOVE.
        STEP 11's `Constructor document` IS NOT STORED, for the reason css_style_sheet.h gives about every state
        item this component does not model: its reader is DOM's `adoptedStyleSheets`, which is absent. */
-    obj = sheet_mint(ctx, JS_NULL, JS_NULL, JS_NULL, location, media_text,
+    obj = sheet_mint(ctx, JS_NULL, JS_NULL, JS_NULL, location, media_text, /*origin_clean, step 9*/ true,
                      /*constructed*/ true, idl_dict_bool(ctx, options, "disabled"));
     free(media_text);
     JS_FreeValue(ctx, location);

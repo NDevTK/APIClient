@@ -12,6 +12,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "solver/endpoint.h"      /* every request is recorded as an endpoint */
+#include "core/idl_args.h"
 #include "core/idl_slots.h"
 #include "core/url/origin.h"
 #include "core/url/url.h"
@@ -222,6 +223,21 @@ static JSValue link_sheet_of(JSContext *ctx, JSValueConst el)
         return JS_NULL;
     }
     return v;
+}
+
+/* CSSOM §6.3.2's LinkStyle, which HTMLLinkElement includes: "The sheet attribute must return the associated CSS style
+   sheet for the node or null if there is no associated CSS style sheet." The receiver is the page's input. */
+static JSValue js_link_sheet(JSContext *ctx, JSValueConst this_val, int magic)
+{
+    (void)magic;
+    if (!link_is_node(node_of(this_val)))
+        return JS_ThrowTypeError(ctx, "HTMLLinkElement.sheet was reached on something that is not a <link> element");
+    return link_sheet_of(ctx, this_val);
+}
+
+void html_link_install(JSContext *ctx, JSValueConst proto)
+{
+    idl_install_accessor(ctx, proto, "sheet", js_link_sheet, 0, -1);
 }
 
 static void link_set_sheet(JSContext *ctx, JSValueConst el, JSValue sheet)   /* takes ownership of `sheet` */
@@ -928,7 +944,8 @@ static lxb_dom_element_t *link_stylesheet_element(JSValueConst el, JSContext **p
 /* §4.6.8.23 step 4's CSS style sheet, with no rules yet, in the realm of the element's document. `rel`, `media` and
    `title` are read from the element now, as the section says; `title` is not passed, because the sheet reads it from
    its owner node, and no `media` attribute is NULL, which applies to every medium. Owned. */
-static JSValue link_new_sheet(JSContext *realm, JSValueConst el, lxb_dom_element_t *elem, JSValueConst location)
+static JSValue link_new_sheet(JSContext *realm, JSValueConst el, lxb_dom_element_t *elem, JSValueConst location,
+                              bool origin_clean)
 {
     size_t mlen = 0;
     const char *mv = link_attr(elem, "media", &mlen);
@@ -941,7 +958,7 @@ static JSValue link_new_sheet(JSContext *realm, JSValueConst el, lxb_dom_element
         memcpy(media, mv, mlen);
         media[mlen] = '\0';
     }
-    sheet = css_style_sheet_create(realm, el, JS_NULL, JS_NULL, location, media);
+    sheet = css_style_sheet_create(realm, el, JS_NULL, JS_NULL, location, media, origin_clean);
     free(media);
     CHECK(!JS_IsException(sheet), "§4.6.8.23: OOM creating a <link> element's CSS style sheet");
     return sheet;
@@ -960,7 +977,8 @@ static JSValue link_stylesheet_refused(JSContext *ctx, JSValueConst this_val, in
            "link_fetch_request calls this with the host's null and nothing else");
     DCHECK(link_load_current(realm, func_data[0], func_data[2]), "a refused load is not the one just begun");
     link_clear_sheet(realm, func_data[0]);
-    link_stylesheet_processed(realm, func_data[0], elem, link_new_sheet(realm, func_data[0], elem, func_data[1]),
+    link_stylesheet_processed(realm, func_data[0], elem,
+                              link_new_sheet(realm, func_data[0], elem, func_data[1], /*origin_clean*/ false),
                               /*ok*/ false);
     return JS_UNDEFINED;
 }
@@ -1073,7 +1091,9 @@ static int link_sheet_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
         }
         /* The old sheet leaves the document's list before the new one joins it: both are at the element's place. */
         link_clear_sheet(realm, el);
-        s->sheet = link_new_sheet(realm, el, elem, location);
+        /* "Set if the resource is CORS-same-origin": its type is neither opaque nor a network error's. */
+        s->sheet = link_new_sheet(realm, el, elem, location,
+                                  !JS_IsNull(reply) && fetch_reply_type(ctx, reply) != FETCH_REPLY_OPAQUE);
         if (!css || bytes_n == 0) {
             if (have_mime) mime_type_free(&mt);
             JS_FreeValue(ctx, body);
