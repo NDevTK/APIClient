@@ -189,6 +189,13 @@ pub fn system_host_resolver_call(
 }
 
 /// getaddrinfo and its types, as this OS declares them.
+///
+/// Named residual. Not covered: resolution of the zone's own on Linux. This arm calls glibc's getaddrinfo, a
+/// library standing in for behaviour the zone must reproduce in its own code. Next diff: the hosts file
+/// (ParseHosts) and the stack's DNS client asked in the order nsswitch.conf's hosts line names them
+/// (NsswitchReader), with mdns4_minimal, myhostname and resolve built where Chrome's fallback reaches them on a
+/// real configuration, landing with DnsTransaction so there is a client to ask. Its absence shows as a fallback
+/// lookup whose queries, hosts-file reading and address order are glibc's rather than the zone's.
 #[cfg(unix)]
 mod sys {
     pub use libc::{
