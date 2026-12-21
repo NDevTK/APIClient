@@ -11,6 +11,9 @@ static void probes_floatreplaced(const char *js, Probe *tab, int *n) {
         { "p", "50x60@350_400", "CSS 2.2 §9.5: a replaced element is fitted by its top line, not its border box" },
         { "q", "50x40@100_500", "CSS 2.2 §9.5: a float below a replaced element's border box narrows its band" },
         { "r", "100x60@0_670", "CSS 2.2 §9.5: a replaced element overlaps a float lower beside it" },
+        { "s", "400x102@0_700", "CSS 2.1 §10.6.3: a block's height leaves out a replaced child's automatic height" },
+        { "t", "50x20@0_710", "CSS 2.2 §8.3.1: a replaced element's margins meet through it" },
+        { "u", "90x42@0_745", "CSS 2.2 §9.4.1: a block after a replaced element is not placed below its height" },
     };
     const char *fr_why = NULL; int fr_tt = !!strstr(js, "\"/api/floatreplaced\"");
     unsigned i;

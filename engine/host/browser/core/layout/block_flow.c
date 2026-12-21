@@ -3060,6 +3060,14 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
         *result = b;
         return true;
     }
+    /* A replaced box has no in-flow content to walk: its automatic height is CSS 2.1 §10.6.2 "Inline replaced
+       elements, block-level replaced elements in normal flow, 'inline-block' replaced elements in normal flow and
+       floating replaced elements"', and its margins never meet through it. It holds no line box. */
+    if (replaced_element_is(el)) {
+        if (!used_value_border_edge_ask(el, true, &b.border_h)) return false;
+        *result = b;
+        return true;
+    }
     if (!bf_height_needs_content(el)) {
         /* §8.3.1's first adjoining pair, a box's top margin and its first in-flow child's, does not read the
            box's height, so where the margins escape through its top edge the run is the walk's. */
