@@ -21049,8 +21049,9 @@ int main(int argc, char **argv) {
        here belongs to the pre-boot baseline rather than to whichever flow happened to run first. */
     idb_store_selftest(ctx);
     /* WebAssembly Core §4.6's interpreter over the wasm validator's side tables, at the baseline: its memories
-       are owner objects of the agent's memory instance class, which tf_agent_init declares. */
-    wasm_interpreter_selftest(ctx);
+       are owner objects of the agent's memory instance class, which tf_agent_init declares. A `--doc` run leaves
+       the testsuite's scripts to the `--min` run: they read no document and cost more than most documents do. */
+    if (doc_name == NULL) wasm_interpreter_selftest(ctx);
 
     /* FILE API §6.3's four arms, over known bytes. It needs only a realm — see the function for why this
        half of the FileReader is the half a C fixture can hold to an answer at all. */

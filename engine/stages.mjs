@@ -4690,7 +4690,7 @@ async function runChildren(jobs) {
 }
 /* THE FIXTURE AS ITS DOCUMENTS, EACH ITS OWN PROCESS — test_forced.c lists them (`--list-docs`) and a run
    answers one (`--doc <name>`), so an abort or a spent budget costs that document's rows only. One stage per
-   document, each tagged with `doc`; under `min` the one minimal document. The listing is a stage of its own
+   document, each tagged with `doc`; under `min` the one minimal document alone. The listing is a stage of its own
    only when it fails, so a program that cannot say what it holds is a named stage and never a silent zero. */
 async function runDocuments(label, prog, pre, hint) {
   if (MIN) return [Object.assign(runChild(label + " (minimal document)", prog, [...pre, "--min"], hint), { doc: "min" })];
@@ -4700,8 +4700,10 @@ async function runDocuments(label, prog, pre, hint) {
     return [list.code === 0 ? Object.assign(list, { code: 1, kind: STAGE_KIND.DEFECT,
       verdict: `LISTED NO DOCUMENTS — \`--list-docs\` printed ${JSON.stringify(list.captured.slice(0, 200))}, ` +
                `and a fixture whose documents cannot be named has no run to make` }) : list];
-  const runs = await runChildren(names.map((d) => ({ label: `${label} (${d})`, prog, args: [...pre, "--doc", d], hint })));
-  return runs.map((r, i) => Object.assign(r, { doc: names[i] }));
+  /* The minimal document runs too: the self-tests that read no document run there alone. */
+  const runs = await runChildren([{ label: `${label} (min)`, prog, args: [...pre, "--min"], hint },
+    ...names.map((d) => ({ label: `${label} (${d})`, prog, args: [...pre, "--doc", d], hint }))]);
+  return runs.map((r, i) => Object.assign(r, { doc: ["min", ...names][i] }));
 }
 /* THE DOCUMENTS' ROWS, SUMMED ONCE — a reading that decides nothing: each document's own stage carries its
    verdict. A document that printed no table is named as such and never counted as rows answered or asked. */
