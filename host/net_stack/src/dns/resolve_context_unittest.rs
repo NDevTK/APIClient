@@ -15,6 +15,9 @@ use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::net_errors::ERR_FAILED;
 use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
 use crate::base::time::{Time, TimeDelta, TimeTicks};
+use crate::socket::client_socket_factory::ClientSocketFactory;
+use crate::socket::datagram_client_socket::{BindType, DatagramClientSocket};
+use crate::socket::transport_client_socket::TransportClientSocket;
 
 const MS_10: TimeDelta = TimeDelta::from_milliseconds(10);
 
@@ -22,8 +25,20 @@ fn clock() -> Rc<SingleThreadTaskRunner> {
     SingleThreadTaskRunner::new(Time::UNIX_EPOCH, TimeTicks::default())
 }
 
+/// No case starts a transaction.
+struct NullSocketFactory;
+
+impl ClientSocketFactory for NullSocketFactory {
+    fn create_datagram_client_socket(&self, _: BindType) -> Rc<dyn DatagramClientSocket> {
+        panic!("no case opens a socket")
+    }
+    fn create_transport_client_socket(&self, _: &[IpEndPoint]) -> Rc<dyn TransportClientSocket> {
+        panic!("no case opens a socket")
+    }
+}
+
 fn context() -> Rc<ResolveContext> {
-    ResolveContext::new(clock())
+    ResolveContext::new(Rc::new(NullSocketFactory), clock())
 }
 
 /// CreateDnsSession, whose random callback no case reaches.

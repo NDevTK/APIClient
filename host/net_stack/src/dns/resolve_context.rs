@@ -19,6 +19,7 @@ use crate::base::metrics::bucket_ranges::{BucketRanges, Sample32};
 use crate::base::metrics::sample_vector::SampleVector;
 use crate::base::net_errors::{ERR_IO_PENDING, ERR_NAME_NOT_RESOLVED, NetError, OK};
 use crate::base::time::{TickClock, TimeDelta, TimeTicks};
+use crate::socket::client_socket_factory::ClientSocketFactory;
 
 /// kMinFallbackPeriod, in case the server is a local DNS proxy.
 const MIN_FALLBACK_PERIOD: TimeDelta = TimeDelta::from_milliseconds(10);
@@ -52,6 +53,7 @@ struct SessionData {
 /// ResolveContext.
 pub struct ResolveContext {
     this: Weak<ResolveContext>,
+    client_socket_factory: Rc<dyn ClientSocketFactory>,
     tick_clock: Rc<dyn TickClock>,
     rtt_buckets: Rc<BucketRanges>,
     current: RefCell<Option<SessionData>>,
@@ -60,15 +62,25 @@ pub struct ResolveContext {
 }
 
 impl ResolveContext {
-    pub fn new(tick_clock: Rc<dyn TickClock>) -> Rc<Self> {
+    /// The context whose transactions take their sockets from `client_socket_factory`.
+    pub fn new(
+        client_socket_factory: Rc<dyn ClientSocketFactory>,
+        tick_clock: Rc<dyn TickClock>,
+    ) -> Rc<Self> {
         let rtt_max = Sample32::try_from(RTT_MAX.in_milliseconds()).expect("kRttMax fits");
         Rc::new_cyclic(|this| Self {
             this: this.clone(),
+            client_socket_factory,
             tick_clock,
             rtt_buckets: Rc::new(BucketRanges::exponential(1, rtt_max, RTT_BUCKET_COUNT)),
             current: RefCell::new(None),
             classic_server_index: Cell::new(0),
         })
+    }
+
+    /// Its URLRequestContext's client socket factory.
+    pub fn client_socket_factory(&self) -> &Rc<dyn ClientSocketFactory> {
+        &self.client_socket_factory
     }
 
     /// GetClassicDnsIterator: the servers of one query. One made for a session that is not current has no attempt

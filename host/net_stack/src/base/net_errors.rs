@@ -23,6 +23,7 @@ pub const ERR_FILE_EXISTS: NetError = -16;
 pub const ERR_FILE_PATH_TOO_LONG: NetError = -17;
 pub const ERR_FILE_NO_SPACE: NetError = -18;
 pub const ERR_FILE_VIRUS_INFECTED: NetError = -19;
+pub const ERR_BLOCKED_BY_CLIENT: NetError = -20;
 pub const ERR_NETWORK_CHANGED: NetError = -21;
 pub const ERR_SOCKET_IS_CONNECTED: NetError = -23;
 pub const ERR_CONNECTION_CLOSED: NetError = -100;
@@ -265,6 +266,7 @@ pub fn error_to_short_string(error: NetError) -> String {
         ERR_NAME_NOT_RESOLVED => "NAME_NOT_RESOLVED",
         ERR_NAME_RESOLUTION_FAILED => "NAME_RESOLUTION_FAILED",
         ERR_PROXY_CONNECTION_FAILED => "PROXY_CONNECTION_FAILED",
+        ERR_BLOCKED_BY_CLIENT => "BLOCKED_BY_CLIENT",
         ERR_UNSAFE_PORT => "UNSAFE_PORT",
         ERR_DNS_MALFORMED_RESPONSE => "DNS_MALFORMED_RESPONSE",
         ERR_DNS_SERVER_REQUIRES_TCP => "DNS_SERVER_REQUIRES_TCP",

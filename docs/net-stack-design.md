@@ -541,13 +541,28 @@ Each step is its own commits, each with its readings.
      1. DnsQuery, DnsResponse, DnsRecordParser and record_rdata, with their unittests and a fuzz target over
         responses (gate G4).
      2. HostsParser and DnsConfigServiceLinux's resolv.conf and nsswitch readers.
-     3. DnsTransaction's UDP and TCP attempts, DnsSession and ResolveContext.
+     3. DnsTransaction's UDP and TCP attempts, DnsSession and ResolveContext, over the DNS socket process.
      4. HostResolverManager's task sequence: the IPv6 reachability and loopback-only probes, ServeLocalhost and
         the hosts file, then the DnsTask, the HTTPS query beside it, and the system task as its fallback.
      5. HostCache as zone state.
-   - The cut. Member 3 decides where the client runs: whether the zone hands the network process a socket to the
-     configured nameserver, or sends the queries itself. Whichever side parses a reply, the zone connects only to
-     addresses it can attribute to a reply the client read.
+   - The cut. The client (DnsTransaction, DnsSession, ResolveContext) runs in the zone, and a DNS socket process
+     (`apiclient-net-process --type=dns-sockets`) makes its exchanges.
+     - What is sent, to whom and when is a network decision, so the zone makes it: the server, the name, the
+       attempt, its ID and its timers.
+     - The zone opens each socket, as it opens the network process's: UDP bound as UDPSocketPosix::RandomBind binds
+       it, since the source port is on the wire and DnsUdpTracker reads it, one socket per attempt; TCP connected
+       with Chrome's client options. It then hands the socket over and keeps no copy, so it never holds a socket it
+       could read a peer's bytes from.
+     - The DNS socket process writes and reads those sockets and parses nothing. It is not the network process,
+       because the broker bounds that process to the peers its sends' names resolve to: one that also carried the
+       replies to those lookups could, once a server's bytes compromised it, resolve them to any address. One
+       process serves every lookup; it holds no cookie, page data or credential.
+     - A connected datagram socket still sends to any address a call names, which a stream does not, so the network
+       role's seccomp filter allows sendto(2) only without an address, and neither sendmsg(2) nor connect(2).
+     - The zone parses the replies, in safe Rust (dns_response.rs, fuzzed by gate G4): it acts on the addresses they
+       hold, so another process's parse would have to be trusted as much as the bytes. It connects only to addresses
+       from a reply its own client matched to a query, the hosts file, or the system resolver.
+     - Behind a proxy the destination is the proxy's to resolve, and the client looks up the proxy's name alone.
 
 ## 5. Gates for the switch commit
 
