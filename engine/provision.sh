@@ -46,8 +46,8 @@ if ! grep -qx "\"$EMSDK_VERSION\"" "$EMSDK/upstream/emscripten/emscripten-versio
   "$EMSDK/emsdk" activate "$EMSDK_VERSION"
 fi
 
-# 4. Chrome for Testing at the harness's version, the unprivileged account its sandbox runs under, and the
-#    agent proxy's CA in the store that browser reads.
+# 4. Chrome for Testing, the followed version and current stable, the unprivileged account its sandbox runs under,
+#    and the agent proxy's CA in the store that browser reads.
 bash testing/chrome_for_testing_setup.sh
 id chromerun >/dev/null 2>&1 || { step "useradd chromerun"; useradd -m chromerun; }
 bash testing/browser_ca_setup.sh

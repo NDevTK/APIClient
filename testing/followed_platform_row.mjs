@@ -1,11 +1,11 @@
-// The followed Chrome's platform row on this OS, read from a capture of testing/fetch_metadata_site.mjs
+// Chrome's platform row on this OS and its brands, read from a capture of testing/fetch_metadata_site.mjs
 // (testing/wire_capture.mjs --chrome ... --site): the navigator values its page reported and the request fields
-// its navigation carried, in engine/followed_chromium.json's `platforms` shape, under this OS's key. It checks
-// that the capture is the followed build (the reported full version and brands are the file's) and that what the
-// page read is what the wire said (User-Agent, Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform), and exits 1
-// naming each disagreement.
+// its navigation carried, in engine/followed_chromium.json's shapes, the row under this OS's key. It checks that
+// the capture is <version>'s, that a followed build reported the file's brands and row, and that what the page read
+// is what the wire said (User-Agent, Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform), and exits 1 naming each
+// disagreement. <version> is the followed one where it is absent; a roll names the next.
 //
-//   node testing/followed_platform_row.mjs <capture.jsonl>
+//   node testing/followed_platform_row.mjs <capture.jsonl> [version]
 "use strict";
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -46,17 +46,24 @@ const row = {
   formFactors: h.formFactors,
   wow64: h.wow64,
 };
+const version = process.argv[3] ?? followed.fullVersion, key = `${OS}-${ARCH}`;
+const full = new Map(h.fullVersionList.map((b) => [b.brand, b.version]));
+const brands = n.uaData.brands.map((b) => ({ ...b, fullVersion: full.get(b.brand) ?? null }));
 const disagree = [];
 const same = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) disagree.push(`${what}: ${quoted(got)}, want ${quoted(want)}`); };
-same('uaFullVersion', h.uaFullVersion, followed.fullVersion);
-same('brands', n.uaData.brands, followed.brands.map(({ brand, version }) => ({ brand, version })));
-same('fullVersionList', h.fullVersionList, followed.brands.map(({ brand, fullVersion }) => ({ brand, version: fullVersion })));
+same('uaFullVersion', h.uaFullVersion, version);
+same('fullVersionList', h.fullVersionList, brands.map((b) => ({ brand: b.brand, version: b.fullVersion })));
+if (version === followed.fullVersion) {
+  same('brands', brands, followed.brands);
+  // The measuring machine's own OS version, which another runner image changes.
+  same('row', { ...row, platformVersion: '' }, { ...followed.platforms[key], platformVersion: '' });
+}
 same('User-Agent field', nav['user-agent'], n.userAgent);
 same('Sec-CH-UA field', nav['sec-ch-ua'], brandList(n.uaData.brands, 'version'));
 same('Sec-CH-UA-Mobile field', nav['sec-ch-ua-mobile'], n.uaData.mobile ? '?1' : '?0');
 same('Sec-CH-UA-Platform field', nav['sec-ch-ua-platform'], quoted(n.uaData.platform));
 same('appVersion', n.appVersion, n.userAgent.slice('Mozilla/'.length));
-console.log(JSON.stringify({ [`${OS}-${ARCH}`]: row }, null, 2));
+console.log(JSON.stringify({ fullVersion: h.uaFullVersion, brands, platforms: { [key]: row } }, null, 2));
 console.log(`vendor: ${quoted(n.vendor)}`);
 for (const d of disagree) console.log('DISAGREES ' + d);
 process.exit(disagree.length ? 1 : 0);

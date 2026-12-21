@@ -18,7 +18,8 @@ const CHROMIUM = "https://chromium.googlesource.com/chromium/src/+";
 export const followedChromium = () =>
   JSON.parse(readFileSync(join(ENGINE, "followed_chromium.json"), "utf8")).fullVersion;
 
-function curl(url, what) {
+/* The bytes curl fetches from `url`, its failure naming `what`. */
+export function curl(url, what) {
   const r = spawnSync("curl", ["-fsSL", "--retry", "5", "--retry-all-errors", url],
                       { maxBuffer: 1 << 30 });
   if (r.status !== 0)
@@ -26,13 +27,14 @@ function curl(url, what) {
   return r.stdout;
 }
 
+/* A gitiles reply's JSON, which gitiles prefixes with `)]}'` and a newline against cross-site script inclusion. */
+export const gitilesJson = (bytes) => JSON.parse(bytes.toString("utf8").replace(/^\)\]\}'\n/, ""));
+
 /* The git tree id gitiles' JSON listing of `path`'s parent at revision `rev` of repository `repo` (its `+` URL)
    gives for `path`. */
 function listedTree(repo, rev, path) {
   const parent = dirname(path), name = path.slice(parent.length + 1);
-  const text = curl(repo + "/" + rev + "/" + parent + "/?format=JSON", "the listing of " + parent);
-  /* Gitiles prefixes its JSON with `)]}'` and a newline against cross-site script inclusion. */
-  const json = JSON.parse(text.toString("utf8").replace(/^\)\]\}'\n/, ""));
+  const json = gitilesJson(curl(repo + "/" + rev + "/" + parent + "/?format=JSON", "the listing of " + parent));
   const entry = json.entries.find((e) => e.name === name);
   if (!entry || entry.type !== "tree")
     throw new Error("[chromium_dir] " + repo + " at " + rev + "'s " + parent + " lists no directory " + name);
@@ -74,27 +76,32 @@ function untar(buf) {
 
 const sha1 = (...parts) => { const h = createHash("sha1"); for (const p of parts) h.update(p); return h.digest(); };
 
-/* Git's tree id over `files`: a blob per file, a tree per directory, entries ordered as git orders them (a
-   directory's name compared as if it ended in `/`). */
-function treeOf(files) {
-  const root = new Map();
+/* Git's tree id of every directory of `files` ({ path, mode, id }, `id` the blob's), by its path ("" is the root):
+   a tree per directory, entries ordered as git orders them (a directory's name compared as if it ended in `/`). */
+export function treeIds(files) {
+  const root = new Map(), ids = new Map();
   for (const f of files) {
     const parts = f.path.split("/");
     let dir = root;
     for (const p of parts.slice(0, -1)) { if (!dir.has(p)) dir.set(p, new Map()); dir = dir.get(p); }
     dir.set(parts.at(-1), f);
   }
-  const hash = (dir) => {
+  const hash = (dir, path) => {
     const entries = [...dir.entries()].map(([name, v]) => v instanceof Map
-      ? { key: name + "/", head: "40000 " + name, id: hash(v) }
-      : { key: name, head: v.mode + " " + name,
-          id: sha1("blob " + v.data.length + "\0", v.data) });
-    entries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-    const body = Buffer.concat(entries.flatMap((e) => [Buffer.from(e.head + "\0", "utf8"), e.id]));
-    return sha1("tree " + body.length + "\0", body);
+      ? { key: name + "/", head: "40000 " + name, id: hash(v, path === "" ? name : path + "/" + name) }
+      : { key: name, head: v.mode + " " + name, id: v.id });
+    entries.sort((a, b) => Buffer.compare(Buffer.from(a.key), Buffer.from(b.key)));
+    const body = Buffer.concat(entries.flatMap((e) => [Buffer.from(e.head + "\0", "utf8"), Buffer.from(e.id, "hex")]));
+    const id = sha1("tree " + body.length + "\0", body).toString("hex");
+    ids.set(path, id);
+    return id;
   };
-  return hash(root).toString("hex");
+  hash(root, "");
+  return ids;
 }
+
+const treeOf = (files) => treeIds(files.map((f) =>
+  ({ path: f.path, mode: f.mode, id: sha1("blob " + f.data.length + "\0", f.data).toString("hex") }))).get("");
 
 /* `path` of repository `repo` (its gitiles `+` URL) at revision `rev` into `dest` (replaced), refused unless the
    revision's listing names `tree` and the archive's files hash to it. Symbolic links are written as links. */

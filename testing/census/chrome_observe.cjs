@@ -1,6 +1,6 @@
 /* The differential oracle's Chrome half: what a page can observe when the followed Chrome loads it logged out.
  *   node testing/census/chrome_observe.cjs <out-dir> <loads> <id> <url>
- * The browser is Chrome for Testing at CENSUS_CHROME (default the 155.0.8059.84 install), driven over CDP by
+ * The browser is Chrome for Testing at CENSUS_CHROME (default the followed version's install), driven over CDP by
  * Playwright: this is the project's own test, never live verify. Each load is a fresh context (no cookies,
  * storage or cache), one navigation, then a wait for network quiet: QUIET_MS without a request starting or
  * finishing, cut at MAX_MS (a wall backstop, reported as `endedBy: "backstop"`). Nothing is clicked or typed.
@@ -25,7 +25,8 @@ if (!outDir || !(loads > 0) || !/^[a-z0-9-]+$/.test(id || '') || !URL.canParse(u
   console.error('usage: node testing/census/chrome_observe.cjs <out-dir> <loads> <id> <url>');
   process.exit(2);
 }
-const CHROME = process.env.CENSUS_CHROME || '/opt/chrome-for-testing-155.0.8059.84/chrome';
+const CHROME = process.env.CENSUS_CHROME || `/opt/chrome-for-testing-${
+  require('../../engine/followed_chromium.json').fullVersion}/chrome`;
 const QUIET_MS = Number(process.env.QUIET_MS || 8000);
 const MAX_MS = Number(process.env.MAX_MS || 60000);
 /* The mutation log keeps every record's identity in a per-kind count and the first MUTATION_HEAD records in

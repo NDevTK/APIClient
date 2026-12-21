@@ -1,0 +1,94 @@
+# What a roll of the followed Chrome (engine/followed_chromium.json, docs/spec/network-stack.md) has to look at:
+# engine/chrome_roll.mjs's list of the cited upstream files that differ, and the next version measured on each platform
+# beside the followed one (measure-chrome.yml). Once a day it looks at Chrome's stable channel and reports when its
+# major version has left the followed one's, once per stable version; started by hand it reports on the version named.
+# The report is committed to the ci-results branch as ci/chrome-<version>/<name>.md. The roll is a commit someone makes.
+name: chrome-roll
+
+on:
+  schedule:
+    - cron: "43 21 * * *"
+  workflow_dispatch:
+    inputs:
+      chrome:
+        description: "Chrome for Testing version to roll to; the newest stable where it is empty"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      next: ${{ steps.versions.outputs.next }}
+      roll: ${{ steps.versions.outputs.roll }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Versions
+        id: versions
+        shell: bash
+        env:
+          NAMED: ${{ inputs.chrome }}
+        run: |
+          node engine/chrome_roll.mjs --stable > versions.txt
+          followed=$(sed -n 's/^followed //p' versions.txt) stable=$(sed -n 's/^stable //p' versions.txt)
+          next="${NAMED:-$stable}" roll=false
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            roll=true
+          elif [ "${stable%%.*}" != "${followed%%.*}" ]; then
+            git fetch -q --depth 1 origin ci-results
+            [ -n "$(git ls-tree FETCH_HEAD "ci/chrome-$stable/roll.md")" ] || roll=true
+          fi
+          printf 'followed=%s\nstable=%s\nnext=%s\nroll=%s\n' "$followed" "$stable" "$next" "$roll" | tee -a "$GITHUB_OUTPUT"
+      - name: Roll report
+        if: steps.versions.outputs.roll == 'true'
+        shell: bash
+        env:
+          FOLLOWED: ${{ steps.versions.outputs.followed }}
+          NEXT: ${{ steps.versions.outputs.next }}
+        run: |
+          set +e
+          . testing/ci/report.sh
+          report_open "$RUNNER_TEMP/result/roll.md" "Chrome $FOLLOWED to $NEXT"
+          step "chrome_roll" bash -c 'node engine/chrome_roll.mjs "$1" "$2" --dir "$3" > "$3.txt"' - \
+            "$FOLLOWED" "$NEXT" "$RUNNER_TEMP/roll"
+          { echo '```'; cat "$RUNNER_TEMP/roll.txt"; echo '```'; } >> "$out"
+          report_close
+      - name: Keep the result
+        if: always() && steps.versions.outputs.roll == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-roll
+          path: ${{ runner.temp }}/result/roll.md
+          if-no-files-found: error
+
+  measure:
+    needs: check
+    if: always() && needs.check.outputs.roll == 'true'
+    uses: ./.github/workflows/measure-chrome.yml
+    with:
+      ref: ${{ github.sha }}
+      chrome: ${{ needs.check.outputs.next }}
+
+  publish:
+    needs: [check, measure]
+    if: always() && needs.check.outputs.roll == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          merge-multiple: true
+          path: results
+      - name: Commit to ci-results
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash testing/ci/publish_results.sh "chrome-${{ needs.check.outputs.next }}" results
