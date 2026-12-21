@@ -84,12 +84,13 @@ typedef struct LjRun {
     int64_t       live, kept;
 } LjRun;
 
-/* One sizing context: `container`'s grid rows or flex lines are being sized, inside context `parent` (0 for
-   none). A grid area's block size is what its rows' sizing computes and is definite once they are sized
-   (css-grid-1 §11 "Grid Layout Algorithm"), and a multi-line flex item's stretched cross size is its line's
-   only once the lines are built (css-flexbox-1 §9.8), so an answer that read one differs between the two: the
-   memo keys on the context, and each context owns its placement, line box and intrinsic size records. The cascade is the same in every
-   context and stays the job's. Held by pointer, so a record handed out survives the table's growth. */
+/* One sizing context: the set of containers whose grid rows or flex lines are being sized, `container` and those of
+   context `parent` (0 for none). No container is in it twice, so a job's contexts are finite by construction and a
+   cycle through a sizing meets its own question. A grid area's block size is what its rows' sizing computes (css-grid-1
+   §11 "Grid Layout Algorithm"), and a multi-line flex item's stretched cross size is its line's only once the lines are
+   built (css-flexbox-1 §9.8 "Definite and Indefinite Sizes"), so an answer that read one differs between the two: the
+   memo keys on the context, and each context owns its placement, line box and intrinsic size records. The cascade is the
+   same in every context and stays the job's. Held by pointer, so a record handed out survives the table's growth. */
 typedef struct {
     unsigned                 parent;
     const lxb_dom_element_t *container;
@@ -674,13 +675,25 @@ uint64_t layout_job_context_taints(void)
 
 /* ---- sizing contexts: grid rows and flex lines ------------------------------------------------------------ */
 
+static bool lj_context_open(const lxb_dom_element_t *container)
+{
+    const LayoutJob *job = lj_current();
+    unsigned c;
+
+    for (c = job->ctx; c != 0; c = job->ctxs[c - 1]->parent)
+        if (job->ctxs[c - 1]->container == container) return true;
+    return false;
+}
+
+/* Entering a container already in the current context keeps it (LjContext). */
 static unsigned lj_context_enter(const lxb_dom_element_t *container)
 {
     LayoutJob *job = lj_current();
     unsigned outer = job->ctx;
     size_t i;
 
-    DCHECK(container != NULL, "a grid row context was entered for no container");
+    DCHECK(container != NULL, "a sizing context was entered for no container");
+    if (lj_context_open(container)) return outer;
     for (i = 0; i < job->nctx; i++)
         if (job->ctxs[i]->parent == outer && job->ctxs[i]->container == container) break;
     if (i == job->nctx) {
@@ -708,20 +721,11 @@ static void lj_context_leave(const lxb_dom_element_t *container, unsigned outer)
     LayoutJob *job = lj_current();
     const LjContext *c = lj_context(job);
 
-    DCHECKF(c != NULL && c->container == container && c->parent == outer,
+    DCHECKF(job->ctx == outer ? lj_context_open(container)
+                              : c != NULL && c->container == container && c->parent == outer,
             "a sizing context was left that is not the current one (current %u, leaving the one entered from "
             "%u); row and line sizings nest, so they end in reverse order", job->ctx, outer);
     job->ctx = outer;
-}
-
-static bool lj_context_open(const lxb_dom_element_t *container)
-{
-    const LayoutJob *job = lj_current();
-    unsigned c;
-
-    for (c = job->ctx; c != 0; c = job->ctxs[c - 1]->parent)
-        if (job->ctxs[c - 1]->container == container) return true;
-    return false;
 }
 
 unsigned layout_job_context(void)

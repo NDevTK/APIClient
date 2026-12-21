@@ -18,6 +18,12 @@
  * component's object, held for the unwind to release (`layout_job_hold_begin`); a record's step, whose writes are one commit (`layout_job_commit_begin`) taken after its last read; or nothing. A
  * dev build checks at every run's end that the C heap grew by what the commits kept and no more. */
 
+/* Why a stack ends. A question is a kind, an element, a parameter and the context it was asked in. No DOM write happens
+ * while a job is alive, so the elements are finitely many; a parameter is a bounded code; and a context is a
+ * repetition-free sequence of the document's grid and flex containers, since entering one already in it changes
+ * nothing. So the questions are finitely many, none is on the stack twice (an ask of one already there is a cycle and
+ * is answered at once), and the stack is bounded by the document and not by a limit. */
+
 /* Which job. A job its driver entered (`layout_job_enter`) is current for that activation, and every layout read
  * happens inside one: with none entered the read is refused (lj_current), and a computed value read with no
  * record held is refused (css_computed_style_require_record).
@@ -232,9 +238,9 @@ uint64_t layout_job_context_taints(void);
    that follows track sizing, and css-sizing-3 §5.2.1 "Intrinsic Contributions of Percentage-Sized Boxes"
    resolves a percentage cyclic through it specially in the item's contribution. A question asked inside the
    context carries it: its answer is memoized under it, and its body runs in it wherever a drive computes it,
-   with the placement, line box and intrinsic size records that context owns. `enter` makes the current job's
-   context `container`'s, inside the current one, and returns the current one, which `leave` restores; they
-   pair in one frame. `sizing` answers whether `container`'s rows are being sized in the current context. */
+   with the placement, line box and intrinsic size records that context owns. `enter` adds `container` to the
+   current context's containers and returns the context it was in, which `leave` restores; they pair in one frame. A
+   container already in it leaves it as it is. `sizing` answers whether `container`'s rows are being sized in the current context. */
 unsigned layout_job_grid_rows_enter(const lxb_dom_element_t *container);
 void layout_job_grid_rows_leave(const lxb_dom_element_t *container, unsigned outer);
 bool layout_job_grid_rows_sizing(const lxb_dom_element_t *container);
