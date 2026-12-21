@@ -65,8 +65,8 @@ int timer_due_before(JSContext *ctx, JSValueConst moment);
    timer's task running behind work that arrived after it was due. */
 uint64_t timer_due_stamp(JSContext *ctx);
 /* The write timer_due_stamp reads: every entry whose expiry the clock has reached is given its arrival, once. The
-   scheduler calls it at the end of each step of the running flow, the first instant after the work that moved
-   the clock past the expiry, and before the host can pay a reply that would otherwise be stamped first. */
+   scheduler calls it before the running flow queues a task or a program row, and at the end of each of its steps, before
+   the host can pay a reply, so what arrived after the expiry is stamped after it. */
 void timer_stamp_due(JSContext *ctx);
 
 /* HOW MANY TIMERS STAND IN THE MAPS OF ACTIVE TIMERS of every global of the agent, for the running flow (§8.7

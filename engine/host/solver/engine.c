@@ -1477,6 +1477,21 @@ void engine_set_checkpoint_hook(void (*fn)(JSContext *ctx))
    extension's worker. The loop's state lives here, in one place, so a return between iterations costs nothing
    and every function can see all of it (a router asking whether a session is live reads g_sess_live). */
 static JSContext *g_sess_ctx;
+static int g_in_step;
+
+/* Stamps the timers whose expiry the running step's work has passed, before the step queues a task or a program row, so
+   the order of the two is the path's and not where a step ended. It is the scheduler's bookkeeping, whose births
+   retire no work on the flow's clock. */
+static void engine_timer_stamp_before_task(void)
+{
+    ThreadWorkAnalysis span;
+
+    if (!g_timer_stamp_hook || !flow_running() || g_in_step <= 0) return;
+    thread_work_analysis_begin(&span);
+    g_timer_stamp_hook(g_sess_ctx);
+    thread_work_analysis_end(&span);
+}
+
 /* Which document the sequence below belongs to. A session is opened over the instance's root document
    (world.h's world_local_doc, the one the host named the agent for); every other program a flow runs names its
    own document, which is what lets a child navigable's scripts be work items of this frontier. It is the handle,
@@ -11208,6 +11223,7 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
     /* The row is named at creation and never again (a removal that compacts the table carries each name), and
        the name is also its arrival stamp (solver/flow.c's g_work_seq), so flow_step orders the row against this
        flow's queued callbacks. It is taken when the row joins the sequence, not when its bytes were asked for. */
+    if (f == flow_running()) engine_timer_stamp_before_task();
     f->dyn_id[at] = flow_work_seq_next();
     /* Its arrival as a runnable work item is the same instant for every kind but one, so it is assigned from
        `dyn_id` and the two are equal by construction. A DYN_SCRIPT_SRC row is not runnable until its bytes
@@ -12868,6 +12884,7 @@ static int engine_enqueue_job(JSContext *ctx, JSJobFunc *fn, int argc, JSValueCo
         g_task_arrival = 0;
         flow_job_push_arrived(ctx, f, fn, argc, argv, handle, seq);
     } else {
+        if (is_task) engine_timer_stamp_before_task();
         flow_job_push(ctx, f, fn, argc, argv, is_task, handle);
     }
     return 1;   /* host owns it */
@@ -19950,12 +19967,9 @@ static int engine_sched_slice(void) {
                 g_checkpoint_hook(ctx);
             /* The timer source's arrivals, at the first instant after the work that moved this flow's clock past an
                expiry and before the host can pay a reply between steps (core/timing/timer.h's timer_stamp_due). Any
-               step's end, inside a program too: the clock is the flow's work, not its units.
-               Named residual. Not covered: a task the step queues after its work passed an expiry is stamped
-               older than the timer, and where the step ended decides which tasks those are. Next diff builds: the
-               stamp taken before each mint of the running flow (flow_work_seq_next), the stamp's own mint guarded.
-               Absence shows as: a drained document's slice twins differing in their stand series where a page
-               queues a task in the step a timer falls due. */
+               step's end, inside a program too: the clock is the flow's work, not its units. A task or a program row
+               the step queued after its work passed an expiry found that timer stamped
+               (engine_timer_stamp_before_task). */
             if (g_timer_stamp_hook && r != FLOW_STEP_DONE && r != FLOW_STEP_RETIRED)
                 g_timer_stamp_hook(ctx);
             /* …and how many timers the stepped flow's world holds now, for the census's timer holders. */

@@ -193,7 +193,8 @@ extern const struct JSStepTreeOps engine_dyn_body_step_ops;
 void engine_set_timer_hook(int (*fn)(JSContext *ctx));
 /* The timer source's arrival stamp for its next task when that task is already due, as a read
    (core/timing/timer.h's timer_due_stamp), and the write it reads (timer_stamp_due), which the scheduler performs
-   at the end of each step of the running flow. Registered by the timer component beside the step above. */
+   before the running flow queues a task and at the end of each of its steps. Registered by the timer component beside
+   the step above. */
 void engine_set_timer_due_hooks(uint64_t (*due)(JSContext *ctx), void (*stamp)(JSContext *ctx));
 /* Banks the work the running flow's open step has retired since the interpreter's last poll, when `ctx` is in the
    flow's selected agent, so the agent's charge a fork's arm copies is the flow's at the branch. A no-op outside a
