@@ -4799,6 +4799,45 @@ static void flow_rows_release(Flow *f) {
     f->dyn_n = f->dyn_cap = 0;
 }
 
+/* The standing members by address, chained through `member_next`: what flow_is_member asks. Plain calloc, as the
+   record index's: a refusal through the reclaim edge would sell a flow inside the table's update. */
+BUCKETS_DEFINE(FlowMemberBuckets, Flow, calloc)
+static FlowMemberBuckets g_members;
+
+static size_t member_slot(const Flow *f, size_t cap) {
+    return (size_t)(((uint64_t)(uintptr_t)f >> 4) * 0x9e3779b97f4a7c15ull >> 32) & (cap - 1);
+}
+
+static void member_put(FlowMemberBuckets *t, Flow *f) {
+    Flow **head = FlowMemberBuckets_at(t, member_slot(f, t->cap));
+
+    f->member_next = *head;
+    *head = f;
+}
+
+/* Room for one member more, its chains one long on average. */
+static void members_reserve(void) {
+    FlowMemberBuckets t = { 0 };
+    int made;
+
+    if ((size_t)g_flows_n + 1 <= g_members.cap) return;
+    made = FlowMemberBuckets_make(&t, g_members.cap ? 2 * g_members.cap : 64);
+    CHECK(made, "flow: OOM growing the table of the frontier's members");
+    for (int i = 0; i < g_flows_n; i++) member_put(&t, FLOW_AT(i));
+    FlowMemberBuckets_free(&g_members);
+    g_members = t;
+}
+
+static void member_drop(Flow *f) {
+    Flow **p = FlowMemberBuckets_at(&g_members, member_slot(f, g_members.cap));
+
+    while (*p != f) {
+        CHECK(*p != NULL, "flow: a departing member stands in no chain of the frontier's member table");
+        p = &(*p)->member_next;
+    }
+    *p = f->member_next;
+}
+
 void flow_registry_free(JSContext *ctx) {
     /* A flow left in the frontier is the ordinary case, not an error: the session closes over its survivors by
        design (engine_sched_step's exhausted path leaves every host-owed flow alive, and in the product a parked
@@ -4843,6 +4882,7 @@ void flow_registry_free(JSContext *ctx) {
 #endif
     }
     paged_free(&g_flow_reg);
+    FlowMemberBuckets_free(&g_members);
     for (int i = 0; i < g_priced_names_n; i++) free(g_priced_names[i]);
     free(g_priced_names); g_priced_names = NULL; g_priced_names_n = g_priced_names_cap = 0;
     /* And the world namespace goes down after the flows: releasing a flow announces the death of its world, and the
@@ -5042,6 +5082,8 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
        slot. */
     f->reg_i = g_flows_n;
     FLOW_AT(g_flows_n) = f;
+    members_reserve();
+    member_put(&g_members, f);
     g_flows_n++;
     f->ix_t.seq = ++g_ix_seq;   /* the treap's search tie-break, unique for the instance's life */
     if (under == NULL) f->acct->founder = f->ix_t.seq;
@@ -9819,6 +9861,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         if (f->cold) { g_cold_n--; g_cold_departed++; }
         flow_site_leave(f);
         acct_depart(f);
+        member_drop(f);
         free(f);
         g_flows_n--;
         FLOW_AT(slot) = FLOW_AT(g_flows_n);   /* swap-remove; order is by weight, not position */
@@ -9836,24 +9879,17 @@ void flow_remove(JSContext *ctx, Flow *f) {
 
 int flow_count(void) { return g_flows_n; }
 
-/* Is this pointer one of the flows standing? Answered by an address walk and never through flow.h's `reg_i`,
-   because the callers ask two questions of one predicate and the stricter decides: engine.c's dispatch asks whether
-   an incumbent it switched out to seed is still a member, while engine.c's hook and this file's guards ask whether
-   a pointer is dangling (`g_rival` is cached across opcodes and goes stale, and flow_remove frees the flow). An address
-   comparison never dereferences `f`, so it answers both; the handle would have to load `f->reg_i`, reading freed
-   memory in the state the strict question exists to catch. A caller known live would get a second entry, never a
-   conversion of this one. The walk checks the handle as it goes, two-sided (the field against the array) and
-   after the address match, so it dereferences `f` only once the pointer is proven live. The dispatch asks it only
-   on a turn that switched its incumbent out, so this walk is not on the dispatch path. */
+/* See flow.h. The chain holds standing members alone, so the walk compares addresses and never dereferences `f`,
+   which may be a freed flow's; the registry handle is read only once the address is found. */
 int flow_is_member(const Flow *f) {
-    for (int i = 0; i < g_flows_n; i++) if (FLOW_AT(i) == f) {
-        DCHECK(f->reg_i == i,
-               "a flow's registry handle names a slot the registry does not hold it at — the frontier gains a "
-               "member on exactly one line and loses one on exactly one line, so the two writers of this "
-               "relation have come apart, and flow_remove will swap-remove at the handle's slot and drop "
-               "whichever member is standing there");
-        return 1;
-    }
+    if (g_members.cap == 0) return 0;
+    for (const Flow *m = *FlowMemberBuckets_at(&g_members, member_slot(f, g_members.cap)); m; m = m->member_next)
+        if (m == f) {
+            DCHECK(m->reg_i < g_flows_n && FLOW_AT(m->reg_i) == m,
+                   "a flow's registry handle names a slot the registry does not hold it at — flow_new's append and "
+                   "flow_remove's swap-remove, the two writers of the pair, have come apart");
+            return 1;
+        }
     return 0;
 }
 

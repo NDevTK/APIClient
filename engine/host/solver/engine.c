@@ -16779,17 +16779,6 @@ const char *engine_park_why(void) {
     return cold_park_records() > 0 ? "requested" : "none";
 }
 
-/* Write the whole frontier down and state that it has been written: the one park, reached from the two exits that
- * end a session holding live members (the host asking for RAM back, and the engine having nothing left to convert
- * into work while members still hold snapshots). One function, since they are one act.
- *
- * The running flow is switched out first, which is the mechanism: cold_park's walk reads every flow's decision
- * state from its own blob, and the flow the scheduler holds keeps its evolving vector in decide.c's globals. From
- * then on the frontier is a set of snapshots, which is what a parked flow is.
- *
- * Not a drop and not a bound: every member is written in full, and the host stores the document under this
- * bundle's key. The teardown that follows releases the flows, which frees the RAM, and a residue coming back is
- * the same admission step, ranked by the same order. */
 static void engine_shed_cuts(JSContext *ctx, int all);
 
 /* Written stubs whose snapshot the stop's park shed before its walk (engine_park_shed_stubs), lifetime: sheds of
@@ -16816,6 +16805,15 @@ static void engine_park_shed_stubs(JSContext *ctx)
     }
 }
 
+/* Write the whole frontier down and state that it has been written: the one park, reached from the two exits that
+ * end a session holding live members (the host asking for RAM back, and nothing left to convert into work). The
+ * running flow is switched out first, since cold_park reads every flow's decision state from its own blob; from then
+ * on the frontier is a set of snapshots, each written in full for the host to store under this bundle's key.
+ *
+ * Named residual. Not covered: a park rests nowhere, so one step holds the thread for the whole write, linear in the
+ * frontier and its paths. Next diff builds: a park that keeps its registry cursor and returns to the host between
+ * members, with the host's deliveries held until it ends. Absence shows as `_cold.stepWidest.park` far above
+ * `stepWidest.flows`. */
 static void engine_park_frontier(JSContext *ctx, Flow *cur)
 {
     const int64_t t0 = quantum_thread_us();
@@ -20993,28 +20991,23 @@ static inline int provider_holds_host_requests(void) {
 static int (*g_park_hook)(void);
 void engine_set_park_hook(int (*want_park)(void)) { g_park_hook = want_park; }
 
-/* The census, for every host whose output is a stream of lines: one cadence, one order, one emitter.
+/* The census, for every host whose output is a stream of lines (run_scheduler, and test_forced.c's `--abi` arm); the
+ * WASM ABI's hosts read the same composers' bytes in the result document. It runs on the host's own time between two
+ * steps, with the flow stamp and capture route down, so `result_heap_json`'s runtime walk is legal here.
  *
- * A function rather than a block in run_scheduler, because the ABI's hosts drive engine_sched_step through qjs_step
- * and never enter that loop, and the census must be printed on the shipped path, not only by the fixture. Two hosts
- * call it: run_scheduler (the smoke) and test_forced.c's `--abi` arm (the native ABI, whose trusted zone reads its
- * stdout as a record stream). The wasm ABI hosts (route.mjs, solvergate.mjs, pagecensus.mjs, the extension's
- * bridge) read the result document, which carries the same bytes from the same composers.
- *
- * It runs on the host's own time between two steps, never inside a slice, so with the flow stamp and capture route
- * down it creates no flow's JS value, which makes `result_heap_json`'s runtime walk legal here. The cadence is
- * ENGINE_PROGRESS_WORK units of engine work (`stepWork`) or a new candidate, whichever comes first; a sample is O(frontier members) and prices itself on its own output (`scanCensusWeights` against
- * `scanNextWeights` on the @WFQ line).
- *
- * The first sample is unconditional, which separates three states: no census line is a host that never reached its
- * first round; exactly one is a frontier that has neither retired ENGINE_PROGRESS_WORK units of work nor minted a
- * candidate since, a wedged run stated with its numbers; many is a run exploring. Each line carries its sample ordinal, so the
- * state is readable off one line: the greatest ordinal in a log is the series length, and a last line reading 1 is
- * the wedged state. The cadence and the ordinal are statics, because `stepWork` is a lifetime counter not reset at a
- * session boundary, and the cadence is 64-bit like that counter. It answers whether it sampled (solver/engine.h),
- * which a line-stream host cannot re-derive without a second copy of the cadence: the result document is composed
- * only when the frontier drains or stalls, which a real page's never does, so test_forced.c's `--abi` arm spends
- * this return on `qjs_emit_partial` to stream its findings too. */
+ * The cadence is ENGINE_PROGRESS_WORK units of `stepWork`, or a new candidate once the frontier has moved by half
+ * its members since the last sample (engine_sample_events). The first sample is unconditional, so no line is a host
+ * that never reached its first round and exactly one is a run that has neither worked a cadence nor minted a
+ * candidate since. The cadence and the ordinal are statics because `stepWork` is a lifetime counter. It answers
+ * whether it sampled (solver/engine.h), which `--abi` spends on `qjs_emit_partial`. */
+long engine_sample_events(long least)
+{
+    long half = flow_count() / 2;
+
+    DCHECK(least >= 0, "a sample's cadence was asked with a negative least step");
+    return engine_sched_events() + (half > least ? half : least);
+}
+
 /* The five census lines one sample composes (engine_census_emit), as engine_compose_at_rest's `compose`: all five,
    or none and 0 when the allocator refused one. */
 typedef struct { JsonBuf swap, cold, heap, wfq, forks; } CensusLines;
@@ -21044,6 +21037,7 @@ int engine_census_emit(ResultCensus *keep)
 {
     static int64_t next = ENGINE_PROGRESS_WORK;
     static int     last_cands = -1;
+    static long    cand_next = 0;
     /* The sample ordinal, static for the cadence's reason: an ordinal that restarted while the cadence it numbers
        did not would give two samples of one process one number. */
     static long seq = 0;
@@ -21056,10 +21050,11 @@ int engine_census_emit(ResultCensus *keep)
 
     /* Either enough work has happened to be worth a line, or the search grew: a new candidate changes what the
        rest of the run will cost. */
-    if (g_step_work < next && solve_candidate_count() == last_cands)
+    if (g_step_work < next && (solve_candidate_count() == last_cands || engine_sched_events() < cand_next))
         return 0;
     while (g_step_work >= next) next += ENGINE_PROGRESS_WORK;
     last_cands = solve_candidate_count();
+    cand_next = engine_sample_events(0);
     /* The sample is numbered before it is composed, so the emissions carry one ordinal and a block's lines join by
        it rather than by arrival order. On its own statement, since an increment is a side effect a DCHECK
        condition may not have. */

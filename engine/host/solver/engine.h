@@ -546,6 +546,10 @@ int  engine_sched_step(void);
  * the frontier walks a second time; NULL frees them here. */
 struct ResultCensus;
 int engine_census_emit(struct ResultCensus *keep);
+/* The scheduler event count (engine_sched_events) a host's next sample waits for: `least` events on, or half as many
+   as the frontier has members. A sample walks the frontier, and a frontier grows by at most a member an event, so
+   the samples of a run cost a fixed number of walks of its last frontier however large it grew. */
+long engine_sample_events(long least);
 
 /* End the session when the host stops stepping. Call it unconditionally where the host leaves its loop, never
  * behind `if (r != ENGINE_STEP_DONE)`. Only DONE closes a session by itself; any other exit leaves the hooks

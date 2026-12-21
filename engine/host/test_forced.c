@@ -11285,7 +11285,6 @@ static int probes_report(const char *js, bool final, char *unanswered, size_t ca
         static long last_work = -1;
         long work = work_at;   /* the SAME reading the `why` lines above carry — one call, so a row's stated
                                   moment and the table's cannot disagree */
-        WfqCensus hw;
 
         DCHECK(work >= last_work,
                "the run's own progress clock went BACKWARD between two @H tables — `engine_sched_events` is the "
@@ -11313,7 +11312,6 @@ static int probes_report(const char *js, bool final, char *unanswered, size_t ca
            A GAUGE BESIDE LIFETIME COUNTERS, AND THE DCHECK ABOVE IS ABOUT THE OTHERS: `schedEvents` cannot
            decrease and is asserted so; `jobs_ready` is a reading of the backlog at this instant and MAY
            fall, so it is never differenced across two samples of this stream. */
-        flow_wfq_census(&hw);
         /* ONE STRING LITERAL, NOT TWO, AND THIS COMMENT MAY NOT QUOTE EITHER DELIMITER. build.mjs derives
            this line's required field set by scanning THIS FILE from the opening of the composer below to the
            end of its format string, so two things follow and the second cost a debugging round. A composer
@@ -11324,7 +11322,7 @@ static int probes_report(const char *js, bool final, char *unanswered, size_t ca
            characters to 22, silently emptying another component's field contract. Describe them; do not
            write them. */
         printf("@HEVENTS {\"schedEvents\":%ld,\"_switches\":%d,\"_flows\":%ld,\"_jobsRun\":%ld,\"_jobsReady\":%ld}\n",
-               work, engine_switch_count(), flow_created_count(), engine_jobs_run(), hw.jobs_ready);
+               work, engine_switch_count(), flow_created_count(), engine_jobs_run(), g_probe_frontier.jobs_ready);
 #if APICLIENT_DEV
         /* What the solver's bookkeeping walked so far, read against `_workRetired` (solver/bookkeeping.h). */
         printf("@BOOKKEEP ");
@@ -11385,9 +11383,8 @@ static int probes_report(const char *js, bool final, char *unanswered, size_t ca
  *
  * HOW OFTEN IT IS ASKED is a SAMPLING RATE of a MEASUREMENT and not a budget: it decides when the verdict is
  * recomputed, never how much the frontier may explore, and the verdict cannot change without something being
- * emitted. It is the engine's own progress cadence (ENGINE_PROGRESS_WORK units of engine work), so the @H
- * stream lands beside the @PROGRESS/@COLD/@HEAP lines it has to be read against — a report at some other rate
- * would be a second cadence to keep in step.
+ * emitted. A sample composes the whole result document and walks the frontier, so the step to the next grows with
+ * the frontier (engine_sample_events). The table a run ends on is taken at its end, whatever this cadence.
  *
  * WHY IT IS SAMPLED AT ALL: the answer is a function of the whole result document, which has to be rendered to
  * be asked. Rendering it at every step boundary would put a full endpoint-surface serialization between two
@@ -11402,7 +11399,7 @@ static int fixture_have_answers(void) {
        after the page asked for it. */
     tf_host_consult(g_probe_ctx);
     if (engine_sched_events() < next) return 0;
-    next = engine_sched_events() + PROBE_SAMPLE_EVERY;
+    next = engine_sample_events(PROBE_SAMPLE_EVERY);
     /* THE RESULT DOCUMENT, RENDERED AT A STEP BOUNDARY WITH NO FLOW SWITCHED IN — which is the position this
        hook is asked at, and is why it may be rendered from the session's realm at all: the flow stamp and the
        COW capture route are both down between two slices, so nothing this builds is attributed to a flow. */
@@ -12008,7 +12005,7 @@ static int fixture_resumed_doc_hook(void) {
 
     tf_host_consult(g_probe_ctx);
     if (engine_sched_events() < next) return 0;
-    next = engine_sched_events() + PROBE_SAMPLE_EVERY;
+    next = engine_sample_events(PROBE_SAMPLE_EVERY);
     flow_resume_standing(&stubs, &unmet);
     flow_resume_stand(&armed, &met, &left);
     printf("@RESUMESTAND {\"events\":%ld,\"flows\":%d,\"stubs\":%ld,\"unmet\":%ld,\"armed\":%ld,\"met\":%ld,"

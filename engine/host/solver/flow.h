@@ -295,6 +295,7 @@ typedef struct Flow {
        registry's realloc moves the pointer array, not members. flow_pick_walk asserts the field against its index at
        every member of every scan; flow_is_member cannot use it, because it must answer for a dangling pointer. */
     int reg_i;
+    struct Flow *member_next;   /* the next member of its chain in the frontier's address table (flow_is_member) */
     /* This flow's world: its name in the one timeline it owns, valid in every document it touches
        (solver/world.h). `delta` is only this instance's segment of that world; a flow that scripts an iframe or
        a popup writes in another WASM instance, which keys its segment by this id, because a delta names live
@@ -2778,7 +2779,7 @@ int flow_park_reads_unchanged(const Flow *f);
 void  flow_remove(JSContext *ctx, Flow *f);
 
 int   flow_count(void);
-/* Is this pointer still a member of the frontier? Pure, so a DCHECK may ask it. A Flow* is held across a return
+/* Is this pointer still a member of the frontier? By address, in constant time, and pure, so a DCHECK may ask it. A Flow* is held across a return
    to the host (engine.c's g_sess_cur) and across a switch-out, and a removed flow is freed. */
 int   flow_is_member(const Flow *f);
 /* The i'th flow in registry order, or NULL past the end — a walk over the frontier's members, which is what a
