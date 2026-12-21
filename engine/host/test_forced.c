@@ -2538,6 +2538,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lochashpath.h"
 #include "fixture/pushbase.h"
 #include "fixture/csident.h"
+#include "fixture/opencount.h"
 #include "fixture/pmident.h"
 #include "fixture/pmxfer.h"
 #include "fixture/portmove.h"
@@ -3236,6 +3237,7 @@ TF_DOCS[] = {
     { "lochashpath", HTML_LOCHASHPATH },
     { "pushbase", HTML_PUSHBASE },
     { "csident", HTML_CSIDENT },
+    { "opencount", HTML_OPENCOUNT },
     { "pmident", HTML_PMIDENT },
     { "pmxfer", HTML_PMXFER },
     { "portmove", HTML_PORTMOVE },
