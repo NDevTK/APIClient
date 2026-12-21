@@ -1,7 +1,5 @@
 # What the tool produces
 
-This file holds rules moved verbatim from CLAUDE.md, which points here. They bind every change in this area; read this file before working in it.
-
 - Records come in four classes, and only these group them:
   - A plain API record: a request no attacker source roots, or one that can change or reach nothing. A forced call of code the page never ran (an orphan drive) is API learning: it states the logged-out surface, not a security fact.
   - A security-relevant API record: a request whose address, a header or its body an attacker source roots, whether the page sends it unprompted or after the victim's ordinary acts, which its recipe lists exactly as a PoC's acts are, since the attacker induces those acts for a request as for a sink.

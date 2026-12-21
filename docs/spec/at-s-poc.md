@@ -1,7 +1,5 @@
 # @S — the PoC is constructed and proven by firing
 
-This file holds rules moved verbatim from CLAUDE.md, which points here. They bind every change in this area; read this file before working in it.
-
 - The breakout is derived from the real sink parse context (`solve_html.c`, `solve_js.c`), never a payload table. Solve path, context breakout, filter survival and firing jointly, from the real re-executed sink string and observed byte provenance.
 - Only firing proves a PoC. Absence of a PoC is a parked search, never a "safe" verdict. Distance-directed search keeps a per-flow fitness comparator separate from the reward ledger, with an observation site before each rung.
 - Cross-flow state is solved by re-running the producer. Execution environment (CSP, Trusted Types), stored/second-order, DOM clobbering and prototype pollution are part of the PoC. Live verify runs the engine's exact PoC; real Chrome is the oracle. Verification assumes no user input and runs no code in the target origin (no injected script, no debugger or CDP input): it delivers only through the attacker sources, a victim act the PoC needs is a step the PoC states for the person to perform, and only the project's own tests automate those steps. A PoC is one record the engine computes, the attacker's ordered acts with their exact bytes and the person's steps, and the engine's fire verification and live verify both execute that record: no other layer composes a delivery or edits a payload, and a sink, a request and a record share its shape.

@@ -1,7 +1,5 @@
 # State isolation — per-flow COW delta
 
-This file holds rules moved verbatim from CLAUDE.md, which points here. They bind every change in this area; read this file before working in it.
-
 - Each flow owns the heap slots and DOM nodes it wrote, layered over a shared baseline. Context switches swap deltas; any number of flows interleave mid-write. The delta captures mutations and creations across the JS heap and the Lexbor DOM — one primitive for isolation, snapshot, eviction and resume.
 - The document is per-flow. The browser owns the DOM API; the solver (`solver/dom_cow.c`) owns time-travel state, captured at writes.
 - A component's own C record time-travels via `cow_capture_host_record` in its accessor, whose layout matches its finalizer. Raw byte capture is for POD latches only.

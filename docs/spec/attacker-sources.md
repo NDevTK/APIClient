@@ -1,7 +1,5 @@
 # Attacker sources, values and discovery
 
-This file holds rules moved verbatim from CLAUDE.md, which points here. They bind every change in this area; read this file before working in it.
-
 - Each attacker source carries its real browser constraints (origin forgeability, per-component percent-encoding). Deliver candidates through the source's real transform.
 - The attacker sets only the URL (its components), `window.name`, `postMessage` from a window it can reach under COOP and framing, `document.referrer` as Referrer Policy derives it from the attacker page's own URL and policy, and the victim's ordinary interaction (clicks, typing, drops, scrolls, close requests); forcing any of them never skips a rule the browser applies on the way. Storage, cookies and other app state are forked to explore code, but a PoC that depends on them includes every link of the chain back to one of those sources, the app's own write included; without it the result is a precondition, not a PoC.
 - Run, don't match: values are computed by QuickJS, never pattern-matched. Absent injected app state is symbolic; app-owned resources are loaded and executed; config loaded for examples still forks branches.
