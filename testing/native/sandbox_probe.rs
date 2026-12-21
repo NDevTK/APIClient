@@ -820,6 +820,7 @@ mod probe {
     use std::ffi::OsStr;
     use std::io::{Read, Write};
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
 
     use windows_sys::Win32::Foundation::{
         CloseHandle, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE,
@@ -1128,15 +1129,17 @@ mod probe {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    /// How many entries of the DACL a new object of this process gets name its logon session.
+    /// How many entries of the DACL a new thread of this process gets name its logon session. A thread, because the
+    /// kernel gives an unnamed event made without a descriptor none.
     fn logon_entries() -> usize {
         let mut logon = [0u64; 32];
         let mut n = 0u32;
         let mut dacl: *mut ACL = std::ptr::null_mut();
         let mut sd = std::ptr::null_mut();
+        let thread = std::thread::spawn(|| {});
         // SAFETY: GetCurrentProcessToken's pseudo-handle (-4), a buffer writable for the size passed that receives
-        // a TOKEN_GROUPS of one group, an event of default security, and its DACL's entries, whose SIDs follow
-        // their headers and masks.
+        // a TOKEN_GROUPS of one group, a thread's handle that its JoinHandle keeps open, and its DACL's entries,
+        // whose SIDs follow their headers and masks.
         unsafe {
             let r = GetTokenInformation(
                 -4isize as HANDLE,
@@ -1147,10 +1150,8 @@ mod probe {
             );
             assert!(r != 0, "TokenLogonSid: {}", os_error());
             let sid = (*(logon.as_ptr() as *const TOKEN_GROUPS)).Groups[0].Sid;
-            let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
-            assert!(!event.is_null(), "an event: {}", os_error());
             let r = GetSecurityInfo(
-                event,
+                thread.as_raw_handle() as HANDLE,
                 SE_KERNEL_OBJECT,
                 DACL_SECURITY_INFORMATION,
                 std::ptr::null_mut(),
@@ -1159,17 +1160,15 @@ mod probe {
                 std::ptr::null_mut(),
                 &mut sd,
             );
-            assert!(r == 0 && !dacl.is_null(), "an event's DACL: {r}");
-            let count = (0..u32::from((*dacl).AceCount))
+            assert!(r == 0 && !dacl.is_null(), "a thread's DACL: {r}");
+            (0..u32::from((*dacl).AceCount))
                 .filter(|&i| {
                     let mut ace = std::ptr::null_mut();
                     assert!(GetAce(dacl, i, &mut ace) != 0, "GetAce: {}", os_error());
                     let at = &raw const (*(ace as *const ACCESS_ALLOWED_ACE)).SidStart;
                     EqualSid(at.cast_mut().cast(), sid) != 0
                 })
-                .count();
-            CloseHandle(event);
-            count
+                .count()
         }
     }
 
@@ -1183,7 +1182,7 @@ mod probe {
             .open(format!(r"\\?\GLOBALROOT\Device\{name}"))
         {
             Ok(f) => {
-                f.into_raw_handle();
+                let _ = f.into_raw_handle();
                 0
             }
             Err(e) => e.raw_os_error().unwrap_or(-1),
