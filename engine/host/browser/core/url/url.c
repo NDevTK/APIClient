@@ -86,6 +86,21 @@ static char *ustr_take(UStr *s)
 
 static void ustr_free(UStr *s) { free(s->p); ustr_init(s); }
 
+/* `add`'s bytes appended to the owned string `*field` (NULL reads as empty), `add` left empty. */
+static void ustr_append_to(char **field, UStr *add)
+{
+    UStr t = { *field, *field ? strlen(*field) : 0, *field ? strlen(*field) + 1 : 0 };
+
+    if (t.n == 0) {
+        free(*field);
+        *field = ustr_take(add);
+        return;
+    }
+    ustr_put(&t, add->p ? add->p : "", add->n);
+    ustr_free(add);
+    *field = ustr_take(&t);
+}
+
 static char *xstrdup(const char *s)
 {
     char *r = reclaim_strdup(s ? s : "");
@@ -1302,7 +1317,10 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                 }
                 break;
 
+            /* The bytes this state appends gather in `buffer`, which reaches the record as the state ends: a `data:`
+               URL's opaque path is as long as the resource it carries. */
             case ST_OPAQUE_PATH:
+                if (c == '?' || c == '#' || c == -1) ustr_append_to(&url->opaque_path, &buffer);
                 if (c == '?') {
                     free(url->query); url->query = xstrdup("");
                     state = ST_QUERY;
@@ -1310,19 +1328,14 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                     free(url->fragment); url->fragment = xstrdup("");
                     state = ST_FRAGMENT;
                 } else if (c != -1) {
-                    UStr t;
-                    ustr_init(&t);
-                    ustr_puts(&t, url->opaque_path ? url->opaque_path : "");
                     /* §4.4's ONE special case in this state: a SPACE becomes `%20` when what REMAINS starts
                        with `?` or `#`, and stays a literal space otherwise. The C0 control set does not encode
                        space, so without this `non-special:opaque  ?hi` kept both spaces literal — and a
                        trailing space before a terminator is exactly what re-parsing would strip. */
                     if (c == ' ' && pointer + 1 < len && (input[pointer + 1] == '?' || input[pointer + 1] == '#'))
-                        ustr_puts(&t, "%20");
+                        ustr_puts(&buffer, "%20");
                     else
-                        ustr_put_encoded(&t, (const char *)&(char){ (char)c }, 1, URL_SET_C0);
-                    free(url->opaque_path);
-                    url->opaque_path = ustr_take(&t);
+                        ustr_put_encoded(&buffer, (const char *)&(char){ (char)c }, 1, URL_SET_C0);
                 }
                 break;
 
@@ -1344,14 +1357,8 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                 break;
 
             case ST_FRAGMENT:
-                if (c != -1) {
-                    UStr t;
-                    ustr_init(&t);
-                    ustr_puts(&t, url->fragment ? url->fragment : "");
-                    ustr_put_encoded(&t, (const char *)&(char){ (char)c }, 1, URL_SET_FRAGMENT);
-                    free(url->fragment);
-                    url->fragment = ustr_take(&t);
-                }
+                if (c == -1) ustr_append_to(&url->fragment, &buffer);
+                else ustr_put_encoded(&buffer, (const char *)&(char){ (char)c }, 1, URL_SET_FRAGMENT);
                 break;
 
             default:
