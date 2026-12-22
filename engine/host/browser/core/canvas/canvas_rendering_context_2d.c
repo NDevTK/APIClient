@@ -1818,7 +1818,6 @@ static JSValue js_ctx2d_put_image_data(JSContext *ctx, JSValueConst this_val, in
         given = image_data_inputs(ctx, argv[0]);
         for (i = 1; i < argc; i++) given = canvas_inputs_add(ctx, given, argv[i]);
         canvas_bitmap_note_inputs(ctx, canvas, given);
-        thread_work_charge(THREAD_WORK_CANVAS_RASTER, w * h / 8);
     }
     JS_FreeValue(ctx, canvas);
     JS_FreeValue(ctx, st);

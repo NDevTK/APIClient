@@ -141,7 +141,8 @@ typedef enum {
     THREAD_WORK_IMAGE_DECODE,   /* encoded image bytes revealed to a decoder (core/image/image_decoder.c) */
     THREAD_WORK_TEXT_SHAPE,     /* code points segmented and shaped (core/layout/text_run.c's shape phases) */
     THREAD_WORK_STRING_DOMAIN,  /* a string domain's search words (solver/concolic.c's composition) */
-    THREAD_WORK_CANVAS_RASTER,  /* pixels a canvas's operations are painted over (core/canvas/canvas_flush.c) */
+    THREAD_WORK_CANVAS_RASTER,  /* pixels a canvas's operations are painted over (core/canvas/canvas_flush.h's
+                                   price of each, charged where it is recorded) */
     THREAD_WORK_N
 } ThreadWorkKind;
 

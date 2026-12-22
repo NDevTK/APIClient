@@ -17,6 +17,7 @@
 #include <stdint.h>
 
 #include "quickjs.h"
+#include "core/canvas/canvas_op.h"
 
 /* A canvas's pixels before its operations and the newest operation: `base` is premultiplied RGBA, or NULL for a clear
    bitmap, and `opaque` a context whose alpha is false, whose clear is opaque black. */
@@ -26,6 +27,11 @@ typedef struct {
     int            width, height;
     bool           opaque;
 } CanvasRecording;
+
+/* The work of painting the operation `o`, in pixels, on a bitmap of `width` by `height`. It is a function of the operation
+   alone and is charged where the operation is recorded: a walk is run by whichever asker reads the bitmap first, a paint of
+   the window among them, so a charge made by the walk would follow who asked. */
+uint64_t canvas_flush_price(const CanvasOp *o, int width, int height);
 
 typedef struct CanvasFlush CanvasFlush;
 

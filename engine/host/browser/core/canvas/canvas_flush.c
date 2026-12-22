@@ -5,6 +5,7 @@
 
 #include "check.h"
 #include "core/canvas/canvas_flush.h"
+#include "core/canvas/canvas_path.h"
 #include "core/canvas/canvas_gradient.h"
 #include "core/canvas/canvas_op.h"
 #include "core/canvas/canvas_pattern.h"
@@ -13,7 +14,6 @@
 #include "core/graphics/affine.h"
 #include "core/graphics/filter_effect.h"
 #include "core/graphics/raster_stroke.h"
-#include "core/timing/thread_work.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
 
 /* What a step paints before it rests, in pixels. */
@@ -115,7 +115,6 @@ static CanvasFlush *flush_begin(const CanvasRecording *r)
         f->ops = flush_list(f->newest);
         f->n = f->newest->count;
     }
-    thread_work_charge(THREAD_WORK_CANVAS_RASTER, n / 8);
     return f;
 }
 
@@ -137,7 +136,6 @@ static void flush_edges(const CanvasOp *o, RasterEdges *out)
     } else {
         raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, out);
     }
-    thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)o->path_n + out->n);
 }
 
 /* The pixels of `within` the edges can touch; empty (x1 <= x0) for none. */
@@ -254,7 +252,7 @@ static CanvasMark flush_shadow_mark(const CanvasFlush *f, const CanvasState *s)
     return m;
 }
 
-/* The next rows of `r` a step takes, at least one, and the pixels in them charged at `weight` pixels each. */
+/* The next rows of `r` a step takes, at least one, each pixel counted as `weight` of them. */
 static CanvasRegion flush_band(CanvasFlush *f, CanvasRegion r, uint64_t weight)
 {
     int width = r.x1 - r.x0, rows = (int)(FLUSH_BAND_PIXELS / ((uint64_t)(width > 0 ? width : 1) * weight));
@@ -263,7 +261,6 @@ static CanvasRegion flush_band(CanvasFlush *f, CanvasRegion r, uint64_t weight)
     r.y0 = f->line;
     if (r.y1 - r.y0 > rows) r.y1 = r.y0 + rows;
     f->line = r.y1;
-    thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)width * (uint64_t)(r.y1 - r.y0) * weight);
     return r;
 }
 
@@ -289,6 +286,84 @@ static bool flush_effect_at(const CanvasState *s, uint32_t i, FilterEffect *out)
     out->dy = s->shadow_y;
     out->color = s->shadow_color;
     return true;
+}
+
+/* The box of an operation's path in device pixels, a stroke's grown by half its width, and `*length` the length of the lines
+   between its points. An empty one answers false. */
+static bool flush_path_box(const CanvasOp *o, const CanvasState *s, double box[4], double *length)
+{
+    static const double IDENTITY[6] = { 1, 0, 0, 1, 0, 0 };
+    const double *m = o->kind == CANVAS_OP_STROKE ? o->m : IDENTITY;   /* any other path is in device pixels */
+    /* A length of the path's own space is at most its product with the matrix's norm in pixels. */
+    double norm = hypot(hypot(m[0], m[1]), hypot(m[2], m[3])), x = 0, y = 0, px, py, grow, reach;
+    uint32_t i, k, n;
+    bool first = true;
+
+    box[0] = box[1] = INFINITY;
+    box[2] = box[3] = -INFINITY;
+    *length = 0;
+    for (i = 0; i < o->path_n; i += n) {
+        const double *v = &o->path[i + 1];
+        CanvasPathOp op = (CanvasPathOp)(int)o->path[i];
+
+        n = (uint32_t)canvas_path_op_width(op);
+        reach = op == CANVAS_PATH_OP_ARC ? fmax(fabs(v[2]), fabs(v[3])) * norm : 0;
+        *length += 6 * reach;
+        for (k = 0; k + 1 < (op == CANVAS_PATH_OP_ARC ? 3 : n); k += 2) {
+            px = x;
+            py = y;
+            affine_map(m, v[k], v[k + 1], &x, &y);
+            if (!first) *length += hypot(x - px, y - py);
+            first = false;
+            box[0] = fmin(box[0], x - reach);
+            box[1] = fmin(box[1], y - reach);
+            box[2] = fmax(box[2], x + reach);
+            box[3] = fmax(box[3], y + reach);
+        }
+    }
+    grow = o->kind == CANVAS_OP_STROKE ? s->line_width / 2 * norm : 0;
+    box[0] -= grow;
+    box[1] -= grow;
+    box[2] += grow;
+    box[3] += grow;
+    return box[0] <= box[2] && box[1] <= box[3];
+}
+
+/* The pixels of `box` grown by `out` that lie in the bitmap grown by it. */
+static double flush_box_pixels(const double box[4], double out, int width, int height)
+{
+    double w = fmin(box[2] + out, width + out) - fmax(box[0] - out, -out);
+    double h = fmin(box[3] + out, height + out) - fmax(box[1] - out, -out);
+
+    return fmax(w, 0) * fmax(h, 0);
+}
+
+uint64_t canvas_flush_price(const CanvasOp *o, int width, int height)
+{
+    const CanvasState *s;
+    double box[4], length, out = 0, blur = 0, sum = 0, px;
+    FilterEffect e;
+    uint32_t i;
+
+    if (o->kind == CANVAS_OP_PUT) return (uint64_t)o->width * (uint64_t)o->height / 8 + 1;
+    s = canvas_state_of(o->state);
+    if (!flush_path_box(o, s, box, &length)) return 1;
+    if (o->kind != CANVAS_OP_CLEAR) {
+        for (i = 0; flush_effect_at(s, i, &e); i++) {
+            out += ceil(3 * e.sigma) + 1 + fmax(fabs(e.dx), fabs(e.dy));
+            blur += 2 * ceil(3 * e.sigma) + 2;
+        }
+        if (composite_operator_is_unbounded((CompositeOperator)s->op)) {
+            box[0] = box[1] = 0;
+            box[2] = width;
+            box[3] = height;
+        }
+    }
+    px = flush_box_pixels(box, 0, width, height) + flush_box_pixels(box, out, width, height) * blur + o->path_n + length / 8;
+    for (i = 0; i < s->dash_n; i++) sum += s->dash[i];
+    if (o->kind == CANVAS_OP_STROKE && sum > 0) px += length / sum * s->dash_n;
+    if (!JS_IsNull(s->clip)) px += canvas_op_of(s->clip)->path_n;
+    return (uint64_t)fmin(px, 1e15) + 1;
 }
 
 /* The operation's image is painted in a layer of its own that holds every pixel the effects can carry into the bitmap: the
@@ -401,7 +476,6 @@ static void flush_filter_run(CanvasFlush *f, const CanvasState *s)
         image = shadow ? f->alpha : f->layer;
         filter_effect_blur_line(down ? image : f->other, down ? f->other : image, w, h, 4, f->kernel, f->radius, down,
                                 f->line++);
-        thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)(down ? h : w) * (uint64_t)(f->radius + 1));
         if (f->line < (down ? w : h)) return;
         f->line = 0;
         f->stage = !down ? FLUSH_EFFECT_COLUMNS : shadow ? FLUSH_EFFECT_UNDER : FLUSH_EFFECT;
@@ -570,14 +644,12 @@ static void flush_run(JSContext *ctx, CanvasFlush *f, bool opaque)
     }
     case FLUSH_BLUR_ROWS:
         filter_effect_blur_line(f->other, f->alpha, sw, sh, 1, f->kernel, f->radius, false, f->line++);
-        thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)sw * (uint64_t)(f->radius / 4 + 1));
         if (f->line < sh) return;
         f->line = 0;
         f->stage = FLUSH_BLUR_COLUMNS;
         return;
     case FLUSH_BLUR_COLUMNS:
         filter_effect_blur_line(f->alpha, f->other, sw, sh, 1, f->kernel, f->radius, true, f->line++);
-        thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)sh * (uint64_t)(f->radius / 4 + 1));
         if (f->line < sw) return;
         f->line = 0;
         f->stage = FLUSH_SHADOW;

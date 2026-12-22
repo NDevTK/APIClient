@@ -17,6 +17,7 @@
 #include "core/html/canvas_serialization.h"
 #include "core/html/html_canvas_element.h"
 #include "core/idl_args.h"
+#include "core/timing/thread_work.h"
 #include "core/idl_slots.h"
 #include <lexbor/core/base.h>
 
@@ -217,6 +218,8 @@ void canvas_bitmap_record(JSContext *ctx, JSValueConst canvas, JSValue op)
 {
     JSValue st = canvas_state(ctx, canvas);
 
+    thread_work_charge(THREAD_WORK_CANVAS_RASTER,
+                       canvas_flush_price(canvas_op_of(op), canvas_st_int(ctx, st, "width"), canvas_st_int(ctx, st, "height")));
     JS_SetPropertyStr(ctx, st, "ops", op);
     JS_FreeValue(ctx, st);
 }
