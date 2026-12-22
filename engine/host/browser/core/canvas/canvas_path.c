@@ -9,7 +9,10 @@
 #include "quickjs.h"
 #include "core/canvas/canvas_path.h"
 #include "core/canvas/canvas_path_members.h"
+#include "core/graphics/affine.h"
+#include "core/graphics/raster_path.h"
 #include "core/idl_args.h"
+#include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* ---- the array ------------------------------------------------------------------------------------------ */
 
@@ -383,6 +386,39 @@ int canvas_path_add_all(JSContext *ctx, JSValueConst dst, JSValueConst src)
     return 0;
 }
 
+void canvas_path_to_raster(JSContext *ctx, JSValueConst path, const double m[6], RasterPath *out)
+{
+    uint32_t n = cp_len(ctx, path) - CANVAS_PATH_OPS, i;
+    double *v;
+
+    if (n == 0) return;
+    v = lexbor_malloc(sizeof *v * n);
+    CHECK(v != NULL, "a canvas path's operations could not be copied");
+    for (i = 0; i < n; i++) v[i] = cp_elem(ctx, path, CANVAS_PATH_OPS + i);
+    if (out->nsub == 0) {
+        out->cur_x = canvas_path_header(ctx, path, CANVAS_PATH_CUR_X);
+        out->cur_y = canvas_path_header(ctx, path, CANVAS_PATH_CUR_Y);
+    }
+    raster_path_append_mapped(out, v, n, m);
+    lexbor_free(v);
+}
+
+void canvas_path_append_raster(JSContext *ctx, JSValueConst path, const RasterPath *ops)
+{
+    size_t i = 0;
+
+    while (i < ops->n) {
+        CanvasPathOp op = (CanvasPathOp)(int)ops->v[i];
+        int w = canvas_path_op_width(op);
+        const double *a = ops->v + i + 1;
+
+        if (op == CANVAS_PATH_OP_MOVE) cp_open_subpath(ctx, path, a[0], a[1]);
+        else cp_push(ctx, path, op, a, w - 1);
+        i += (size_t)w;
+    }
+    if (ops->n != 0) cp_set_cur(ctx, path, ops->cur_x, ops->cur_y);
+}
+
 /* ---- §4.12.5.1.6's MEMBERS ------------------------------------------------------------------------------- */
 
 /* See canvas_path.h for why the list, the names, the arities, the types and the dispatch live with the MIXIN
@@ -505,4 +541,37 @@ int canvas_path_member(JSContext *ctx, JSValueConst path, int magic, int argc, J
        arm is unreachable by construction and is a guard rather than an unbuilt capability. */
     DFAIL("a CanvasPath member dispatched on a magic the mixin's own member list does not contain");
     return 0;
+}
+
+int canvas_path_member_mapped(JSContext *ctx, JSValueConst path, int magic, int argc, JSValueConst *argv,
+                              const double m[6])
+{
+    double inverse[6], x, y;
+    RasterPath mapped;
+    JSValue user;
+    int r;
+
+    if (affine_is_identity(m)) return canvas_path_member(ctx, path, magic, argc, argv);
+    if (!affine_invert(inverse, m)) return 0;
+    /* The member's steps read the last point and the subpath's start, so they run on a path of their own whose header is
+       `path`'s in the arguments' space, and the operations they add are mapped back. */
+    user = canvas_path_new(ctx);
+    if (JS_IsException(user)) return -1;
+    affine_map(inverse, canvas_path_header(ctx, path, CANVAS_PATH_CUR_X), canvas_path_header(ctx, path, CANVAS_PATH_CUR_Y),
+               &x, &y);
+    cp_set_cur(ctx, user, x, y);
+    affine_map(inverse, canvas_path_header(ctx, path, CANVAS_PATH_START_X),
+               canvas_path_header(ctx, path, CANVAS_PATH_START_Y), &x, &y);
+    cp_set(ctx, user, CANVAS_PATH_START_X, x);
+    cp_set(ctx, user, CANVAS_PATH_START_Y, y);
+    cp_set(ctx, user, CANVAS_PATH_NSUB, canvas_path_header(ctx, path, CANVAS_PATH_NSUB));
+    r = canvas_path_member(ctx, user, magic, argc, argv);
+    if (r == 0) {
+        raster_path_init(&mapped);
+        canvas_path_to_raster(ctx, user, m, &mapped);
+        canvas_path_append_raster(ctx, path, &mapped);
+        raster_path_free(&mapped);
+    }
+    JS_FreeValue(ctx, user);
+    return r;
 }

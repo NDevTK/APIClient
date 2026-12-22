@@ -61,6 +61,7 @@
 #include "core/html/html_form.h"    /* the form owner, for the moving steps */
 #include "core/html/html_style_element.h"
 #include "core/html/media_element.h"
+#include "core/html/html_canvas_element.h"
 #include "core/html/html_image.h"
 #include "core/html/image_input_type.h"
 #include "core/html/html_link.h"
@@ -2527,6 +2528,8 @@ static void element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const ch
     media_element_attr_changed(rctx, el, ns, local, val);
     /* HTML §4.8.4.3.2 "Reacting to DOM mutations". */
     html_image_attr_changed(rctx, el, ns, local);
+    /* HTML §4.12.5: "whenever the width and height content attributes are set, removed, changed, or redundantly set". */
+    html_canvas_attr_changed(rctx, el, ns, local);
     /* SVG 2 §16.1.7: a `use` element's `href`. */
     svg_uri_reference_attr_changed(rctx, el, ns, local);
     /* HTML §4.10.5.1.19: an Image Button's image. */

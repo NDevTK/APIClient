@@ -9,12 +9,14 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/agent_state.h"
+#include "core/canvas/canvas_flush.h"
 #include "core/canvas/canvas_rendering_context_2d.h"
 #include "core/dom/element.h"
+#include "core/dom/node.h"
 #include "core/html/html_canvas_element.h"
 #include "core/idl_args.h"
 #include "core/idl_slots.h"
-#include "solver/cow.h"   /* a bitmap minted before a fork is shared baseline state its writers capture */
+#include <lexbor/core/base.h>
 
 #include <lexbor/dom/dom.h>
 #include <lexbor/html/html.h>
@@ -75,16 +77,15 @@ static JSValue canvas_state(JSContext *ctx, JSValueConst canvas)
     /* §4.12.5: "When its canvas context mode is none, a canvas element has no rendering context". */
     JS_SetPropertyStr(ctx, st, "mode", JS_NewInt32(ctx, CANVAS_MODE_NONE));
     JS_SetPropertyStr(ctx, st, "context", JS_NULL);
-    /* The bitmap. `data` is JS_NULL until a context materializes it — see the header for why mode none needs
-       no bytes. The two dimensions are the bitmap's OWN and are not re-read from the attributes: `set bitmap
-       dimensions` writes the attributes back to match, so they agree, and storing them is what lets a resize
-       be an event rather than a comparison made at every read. */
+    /* The bitmap: its painted pixels (`data`, an ArrayBuffer of premultiplied RGBA nothing writes once it is held, or
+       null for a clear bitmap), the operations recorded on it since (`ops`, core/canvas/canvas_op.h's newest or null),
+       whether a clear one is opaque black, and its own dimensions, 0 by 0 until a context materializes it. */
     JS_SetPropertyStr(ctx, st, "data", JS_NULL);
+    JS_SetPropertyStr(ctx, st, "ops", JS_NULL);
+    JS_SetPropertyStr(ctx, st, "opaque", JS_FALSE);
     JS_SetPropertyStr(ctx, st, "width", JS_NewUint32(ctx, 0));
     JS_SetPropertyStr(ctx, st, "height", JS_NewUint32(ctx, 0));
-    /* §4.12.5.1.2's "Initially, when one of these bitmaps is created, its origin-clean flag must be set to
-       true." Nothing in this build can clear it — see the header — and it is stored rather than derived so
-       that the day an image source lands there is somewhere to clear. */
+    /* §4.12.5.1.2: "Initially, when one of these bitmaps is created, its origin-clean flag must be set to true." */
     JS_SetPropertyStr(ctx, st, "originClean", JS_TRUE);
     JS_DefinePropertyValue(ctx, (JSValue)canvas, g_atom_state, JS_DupValue(ctx, st),
                            JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
@@ -111,80 +112,119 @@ CanvasContextMode canvas_context_mode(JSContext *ctx, JSValueConst canvas)
     return m;
 }
 
-/* canvas_bitmap_get's body. A non-NULL `pwrite` asks for the pixels to write: the running flow's delta records
-   the bitmap's buffer first, since a bitmap minted before a fork is shared with the sibling, and `*pwrite` is
-   then the same bytes as `out->rgba`. */
-static bool canvas_bitmap_resolve(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out, uint8_t **pwrite)
+/* The record of `canvas`, owned, or JS_UNDEFINED for a canvas no flow has reached. Read and never minted: a reader that is
+   painting would otherwise write to the flow's heap once per canvas it looked at. */
+static JSValue canvas_state_peek(JSContext *ctx, JSValueConst canvas)
 {
-    JSValue st, data, clean, buf;
-    size_t off = 0, len = 0, bpe = 0, want;
-    uint8_t *base;
-    bool ok = false;
+    JSValue st;
 
-    DCHECK(out != NULL, "a canvas bitmap was asked for with nowhere to put it");
-    out->rgba = NULL; out->width = 0; out->height = 0; out->origin_clean = true;
-    if (pwrite) *pwrite = NULL;
-    if (!canvas_element_is(canvas)) return false;
-
-    /* THE RECORD IS READ AND NOT MINTED, which is a property this entry owes its callers rather than a saving.
-       `canvas_state` CREATES the record when the element has none and DEFINES it on the element's JS object,
-       which is a heap WRITE — captured by the per-flow COW delta like any other property write. That is right
-       for `getContext` and for every member that goes on to change the canvas, and it is wrong for a READER:
-       core/paint/box_paint.c asks this entry for HTML §15.4.1 "Embedded content"'s "the element's bitmap, if
-       any" while painting, so a minting read would have the painter write to the flow's heap once per canvas
-       it looked at. THE ANSWER IS IDENTICAL EITHER WAY, which is what makes this a removal rather than a
-       behaviour change: a freshly minted record has `data` set to JS_NULL, so the arm below returned false for
-       exactly the elements this early return now answers false for. It is the same contract, and the same
-       reason, core/html/html_image.c's state and natural-dimension readers give for reaching through
-       `JS_GetOwnSlot` instead of through their own minting entry. */
     DCHECK(g_atom_state != JS_ATOM_NULL, "a canvas's bitmap was asked for before §4.12.5 was declared");
-    if (JS_GetOwnSlot(ctx, &st, canvas, g_atom_state) <= 0) return false;
-    data = JS_GetPropertyStr(ctx, st, "data");
-    if (JS_IsNull(data)) { JS_FreeValue(ctx, data); JS_FreeValue(ctx, st); return false; }
+    if (!canvas_element_is(canvas) || JS_GetOwnSlot(ctx, &st, canvas, g_atom_state) <= 0) return JS_UNDEFINED;
+    return st;
+}
 
-    out->width  = (uint32_t)canvas_st_int(ctx, st, "width");
-    out->height = (uint32_t)canvas_st_int(ctx, st, "height");
-    clean = JS_GetPropertyStr(ctx, st, "originClean");
-    out->origin_clean = JS_ToBool(ctx, clean);
-    JS_FreeValue(ctx, clean);
+static bool canvas_st_bool(JSContext *ctx, JSValueConst st, const char *name)
+{
+    JSValue v = JS_GetPropertyStr(ctx, st, name);
 
-    want = (size_t)out->width * (size_t)out->height * 4u;
-    if (want == 0) { JS_FreeValue(ctx, data); JS_FreeValue(ctx, st); return true; }
+    DCHECK(JS_IsBool(v), "a canvas state field this component alone writes is not a Boolean");
+    return JS_VALUE_GET_BOOL(v);
+}
 
-    /* THE ARRAY IS THIS COMPONENT'S OWN AND IS NEVER HANDED TO THE PAGE, which is what makes the two
-       assertions below statements about this codebase's logic rather than about a page's value: no script can
-       reach the bitmap's `Uint8ClampedArray` to detach it or replace it, because `getImageData` COPIES out of
-       it into a fresh ImageData and `putImageData` copies in. */
-    buf = JS_GetTypedArrayBuffer(ctx, data, &off, &len, &bpe);
-    CHECK(!JS_IsException(buf), "§4.12.5: a canvas bitmap's own array is detached — nothing may reach it");
-    base = JS_GetArrayBuffer(ctx, &want, buf);
-    CHECK(base != NULL, "§4.12.5: a canvas bitmap's own buffer answered no bytes");
-    if (pwrite) {
-        cow_capture_buffer(ctx, buf);
-        *pwrite = base + off;
+/* The painted pixels `st` holds, borrowed from it, or NULL for a clear bitmap. */
+static const uint8_t *canvas_st_pixels(JSContext *ctx, JSValueConst st, const CanvasBitmap *b)
+{
+    JSValue data = JS_GetPropertyStr(ctx, st, "data");
+    const uint8_t *px = NULL;
+    size_t len = 0;
+
+    if (!JS_IsNull(data)) {
+        px = JS_GetArrayBuffer(ctx, &len, data);
+        CHECK(px != NULL && len == (size_t)b->width * (size_t)b->height * 4u,
+              "§4.12.5: a canvas bitmap's pixels are not its own dimensions'");
     }
-    JS_FreeValue(ctx, buf);
-    DCHECK(len >= (size_t)out->width * (size_t)out->height * 4u,
-           "§4.12.5: a canvas bitmap's array is shorter than its own dimensions");
-    out->rgba = base + off;
-    ok = true;
-
-    JS_FreeValue(ctx, data);
-    JS_FreeValue(ctx, st);
-    return ok;
+    JS_FreeValue(ctx, data);   /* the record holds it */
+    return px;
 }
 
 bool canvas_bitmap_get(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out)
 {
-    return canvas_bitmap_resolve(ctx, canvas, out, NULL);
+    JSValue st, ops;
+
+    DCHECK(out != NULL, "a canvas bitmap was asked for with nowhere to put it");
+    memset(out, 0, sizeof *out);
+    out->origin_clean = true;
+    st = canvas_state_peek(ctx, canvas);
+    if (JS_IsUndefined(st)) return false;
+    if (canvas_st_int(ctx, st, "mode") == CANVAS_MODE_NONE) { JS_FreeValue(ctx, st); return false; }
+    out->width  = (uint32_t)canvas_st_int(ctx, st, "width");
+    out->height = (uint32_t)canvas_st_int(ctx, st, "height");
+    out->origin_clean = canvas_st_bool(ctx, st, "originClean");
+    out->opaque = canvas_st_bool(ctx, st, "opaque");
+    ops = JS_GetPropertyStr(ctx, st, "ops");
+    out->painted = JS_IsNull(ops);
+    JS_FreeValue(ctx, ops);
+    if (out->painted) out->premultiplied = canvas_st_pixels(ctx, st, out);
+    JS_FreeValue(ctx, st);
+    return true;
 }
 
-uint8_t *canvas_bitmap_get_for_write(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out)
+static void canvas_free_pixels(JSRuntime *rt, void *opaque, void *px)
 {
-    uint8_t *w = NULL;
+    (void)rt; (void)opaque;
+    lexbor_free(px);
+}
 
-    canvas_bitmap_resolve(ctx, canvas, out, &w);
-    return w;
+bool canvas_bitmap_paint_step(JSContext *ctx, JSValueConst canvas, struct CanvasFlush **cache)
+{
+    CanvasRecording r;
+    CanvasBitmap b;
+    JSValue st, ops, data;
+    uint8_t *px;
+    bool done;
+
+    if (!canvas_bitmap_get(ctx, canvas, &b) || b.painted) {
+        DCHECK(*cache == NULL, "a canvas's walk outlived the operations it paints");
+        return true;
+    }
+    DCHECK(canvas_bitmap_is_backed(&b), "an operation was recorded on a bitmap that holds no pixels");
+    st = canvas_state_peek(ctx, canvas);
+    ops = JS_GetPropertyStr(ctx, st, "ops");
+    r = (CanvasRecording){ canvas_st_pixels(ctx, st, &b), ops, (int)b.width, (int)b.height, b.opaque };
+    done = canvas_flush_step(ctx, &r, cache, &px);
+    JS_FreeValue(ctx, ops);
+    if (done) {
+        data = JS_NewArrayBuffer(ctx, px, (size_t)b.width * (size_t)b.height * 4u, canvas_free_pixels, NULL, false);
+        CHECK(!JS_IsException(data), "§4.12.5: OOM holding a canvas's painted pixels");
+        JS_SetPropertyStr(ctx, st, "data", data);
+        JS_SetPropertyStr(ctx, st, "ops", JS_NULL);
+    }
+    JS_FreeValue(ctx, st);
+    return done;
+}
+
+JSValue canvas_bitmap_operations(JSContext *ctx, JSValueConst canvas)
+{
+    JSValue st = canvas_state(ctx, canvas), ops = JS_GetPropertyStr(ctx, st, "ops");
+
+    JS_FreeValue(ctx, st);
+    return ops;
+}
+
+void canvas_bitmap_record(JSContext *ctx, JSValueConst canvas, JSValue op)
+{
+    JSValue st = canvas_state(ctx, canvas);
+
+    JS_SetPropertyStr(ctx, st, "ops", op);
+    JS_FreeValue(ctx, st);
+}
+
+void canvas_bitmap_taint(JSContext *ctx, JSValueConst canvas)
+{
+    JSValue st = canvas_state(ctx, canvas);
+
+    JS_SetPropertyStr(ctx, st, "originClean", JS_FALSE);
+    JS_FreeValue(ctx, st);
 }
 
 /* HTML §4.12.5.1 "The 2D rendering context"'s "set bitmap dimensions to width and height", STEPS 2 TO 5 —
@@ -198,49 +238,17 @@ uint8_t *canvas_bitmap_get_for_write(JSContext *ctx, JSValueConst canvas, Canvas
    fetching both headings rather than by reading either number. */
 int canvas_bitmap_set_dimensions(JSContext *ctx, JSValueConst canvas, uint32_t width, uint32_t height)
 {
-    JSValue st, arr, len;
-    /* THE PRODUCT IS FORMED IN A WIDTH THAT CANNOT OVERFLOW AND ITS FOURTH FACTOR IS REFUSED BEFORE IT IS
-       APPLIED — which is core/canvas/image_data.c's spelling of the identical question, ROUTED TO rather than
-       answered a second way. `int64_t bytes = (int64_t)width * (int64_t)height * 4;` stood here and was
-       SIGNED OVERFLOW for inputs a page reaches: core/dom/element.c's §2.6.1 reflection caps an `unsigned
-       long` content attribute at 2147483647, and four times 2147483647 squared is about 1.84e19 against an
-       INT64_MAX of 9.22e18 — so `<canvas width="2147483647" height="2147483647">` and `getContext("2d")` was
-       undefined behaviour rather than a wrong number, which this project has already measured a compiler
-       turning into a two-byte self-jump.
-       TWO uint32 DIMENSIONS MULTIPLY EXACTLY IN 64 BITS AND FOUR TIMES THAT NEED NOT, so the multiply that
-       would express an over-large request is the one that cannot be performed. §4.12.5.1's own step 2 is
-       "Resize the output bitmap to the new width and height" and states NO failure arm, so this invents none:
-       it routes into the SAME `-1` the array allocation below already returns, which the creation algorithm's
-       caller already turns into the page's exception. Past this line and below the engine's own array-length
-       ceiling the same RangeError comes back from the length coercion, so there is ONE refusal across the
-       whole range — the sentence image_data.c writes about its own copy of this arithmetic. */
-    uint64_t pixels = (uint64_t)width * (uint64_t)height;
-    int64_t bytes;
+    JSValue st;
 
     DCHECK(canvas_element_is(canvas),
            "§4.12.5.1's set bitmap dimensions was given something that is not a canvas");
-    if (pixels > (uint64_t)INT64_MAX / 4u)
-        return JS_ThrowRangeError(ctx, "a canvas of %u by %u pixels needs more storage than an ArrayBuffer "
-                                       "can name", width, height), -1;
-    bytes = (int64_t)(pixels * 4u);
     st = canvas_state(ctx, canvas);
 
-    /* Step 2 — "Resize the output bitmap to the new width and height." A fresh array rather than a resize of
-       the old one, because §4.12.5's own step 1 has already cleared the bitmap and every byte of the new one
-       must be transparent black: growing in place would carry the old pixels into the region they used to
-       occupy, which is the one thing a resize may not do. A zero-area bitmap holds JS_NULL and not an empty
-       array — a state rather than an absence, exactly as core/graphics/raster_surface.h's NULL `px` is. */
-    if (bytes == 0) {
-        JS_SetPropertyStr(ctx, st, "data", JS_NULL);
-    } else {
-        len = JS_NewInt64(ctx, bytes);
-        arr = JS_NewTypedArray(ctx, 1, (JSValueConst *)&len, JS_TYPED_ARRAY_UINT8C);
-        JS_FreeValue(ctx, len);
-        /* §A-PER-REALM-FACT: JS_NewTypedArray reaches `ctx`'s Uint8ClampedArray intrinsic, so a child
-           navigable's canvas must reach this with ITS realm's context and never a cached one. */
-        if (JS_IsException(arr)) { JS_FreeValue(ctx, st); return -1; }
-        JS_SetPropertyStr(ctx, st, "data", arr);
-    }
+    /* Step 2, "Resize the output bitmap to the new width and height": a clear bitmap of the new size, which holds no pixels
+       until something painted on it is read, and is origin-clean. */
+    JS_SetPropertyStr(ctx, st, "data", JS_NULL);
+    JS_SetPropertyStr(ctx, st, "ops", JS_NULL);
+    JS_SetPropertyStr(ctx, st, "originClean", JS_TRUE);
     JS_SetPropertyStr(ctx, st, "width", JS_NewUint32(ctx, width));
     JS_SetPropertyStr(ctx, st, "height", JS_NewUint32(ctx, height));
 
@@ -277,22 +285,30 @@ int canvas_bitmap_set_dimensions_from_attributes(JSContext *ctx, JSValueConst ca
 
 void canvas_bitmap_clear(JSContext *ctx, JSValueConst canvas, bool opaque)
 {
-    CanvasBitmap bm;
-    uint8_t *px = canvas_bitmap_get_for_write(ctx, canvas, &bm);
+    JSValue st = canvas_state(ctx, canvas);
 
-    if (px == NULL) return;
-    if (!opaque) {
-        /* *Clear canvas's bitmap to transparent black* — every component zero, which is what
-           css-color-4's transparent black is and what §4.12.5.1.22 "Drawing model" step 1 starts from. */
-        memset(px, 0, (size_t)bm.width * (size_t)bm.height * 4u);
-    } else {
-        /* §4.12.5.1.2: "the bitmap of such a context starts off as opaque black instead of transparent
-           black" — a context whose `alpha` is false. The colour is black and the alpha is fixed to 1.0, which
-           the same paragraph states as "every fourth byte from getImageData() is always 255". */
-        size_t i, n = (size_t)bm.width * (size_t)bm.height;
-        memset(px, 0, n * 4u);
-        for (i = 0; i < n; i++) px[i * 4u + 3u] = 255;
+    JS_SetPropertyStr(ctx, st, "data", JS_NULL);
+    JS_SetPropertyStr(ctx, st, "ops", JS_NULL);
+    JS_SetPropertyStr(ctx, st, "opaque", JS_NewBool(ctx, opaque));
+    JS_FreeValue(ctx, st);
+}
+
+void html_canvas_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    JSValue wrap, st, context;
+
+    if ((ns && *ns) || !local || (strcmp(local, "width") && strcmp(local, "height"))) return;
+    if (n->ns != LXB_NS_HTML || !lxb_html_tree_node_is(n, LXB_TAG_CANVAS)) return;
+    wrap = node_wrap_peek(n);
+    st = JS_IsUndefined(wrap) ? JS_UNDEFINED : canvas_state_peek(ctx, wrap);
+    if (JS_IsUndefined(st)) return;
+    if (canvas_st_int(ctx, st, "mode") == CANVAS_MODE_2D) {
+        context = JS_GetPropertyStr(ctx, st, "context");
+        canvas_rendering_context_2d_dimensions_changed(ctx, context);
+        JS_FreeValue(ctx, context);
     }
+    JS_FreeValue(ctx, st);
 }
 
 /* ---- §4.12.5's getContext ---------------------------------------------------------------------------------- */

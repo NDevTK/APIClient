@@ -141,6 +141,12 @@ bool canvas_path_is_empty(JSContext *ctx, JSValueConst path);
    is asserted rather than defaulted. */
 double canvas_path_header(JSContext *ctx, JSValueConst path, int slot);
 
+/* Appends the path's operations, mapped by the affine matrix `m`, to core/graphics/raster_path.h's stream `out`. */
+struct RasterPath;
+void canvas_path_to_raster(JSContext *ctx, JSValueConst path, const double m[6], struct RasterPath *out);
+/* Appends to `path` the operations of `ops`, which begin in `path`'s last subpath where they do not open one. */
+void canvas_path_append_raster(JSContext *ctx, JSValueConst path, const struct RasterPath *ops);
+
 /* §4.12.5.1.6's "determine the point on an ellipse steps, given ellipse, and angle".
    IT IS THE ONE DECLARATION HERE THAT TAKES NO `JSContext *`, AND THAT IS WHAT IT IS FOR. The construction is
    arithmetic over eight doubles with no path, no realm and no allocation in it, so the layer that FLATTENS an

@@ -1,0 +1,453 @@
+/* The walk that paints a canvas's recorded operations — see canvas_flush.h. */
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "check.h"
+#include "core/canvas/canvas_flush.h"
+#include "core/canvas/canvas_gradient.h"
+#include "core/canvas/canvas_op.h"
+#include "core/canvas/canvas_raster.h"
+#include "core/canvas/canvas_state.h"
+#include "core/graphics/affine.h"
+#include "core/graphics/raster_stroke.h"
+#include "core/timing/thread_work.h"
+#include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
+
+/* What a step paints before it rests, in pixels. */
+#define FLUSH_BAND_PIXELS 4096
+
+typedef enum { FLUSH_CLIP, FLUSH_SHAPE, FLUSH_SHADOW_ALPHA, FLUSH_BLUR_ROWS, FLUSH_BLUR_COLUMNS, FLUSH_SHADOW, FLUSH_MARK,
+               FLUSH_NEXT } FlushStage;
+
+struct CanvasFlush {
+    const CanvasOp  *newest;       /* the recording's, borrowed from the canvas; the walk is over it alone */
+    const CanvasOp **ops;          /* its operations, the oldest first */
+    uint32_t         n, at;
+    CanvasPixels     out;
+    FlushStage       stage;
+    int              line;         /* the next row (or column) of the stage */
+
+    /* The clipping region of the current operation: `clip` is the coverage of the list ending at `clip_of`. */
+    const CanvasOp  *clip_of;
+    uint8_t         *clip, *building;
+    const CanvasOp **clips;        /* the list being built, the oldest first */
+    uint32_t         nclips, clip_at;
+
+    RasterEdges      edges;        /* the current operation's shape */
+    CanvasMark       mark;
+    CanvasRegion     region;       /* the pixels it changes */
+    bool             has_shadow;
+    CanvasRegion     shadow;       /* the pixels `alpha` holds, blurred through `other` */
+    uint8_t         *alpha, *other;
+    float           *kernel;
+    int              radius;
+};
+
+static void *flush_alloc(size_t n, size_t size)
+{
+    void *p = lexbor_calloc(n ? n : 1, size);
+
+    CHECK(p != NULL, "a canvas's painting could not be allocated");
+    return p;
+}
+
+static void flush_shape_end(CanvasFlush *f)
+{
+    raster_edges_free(&f->edges);
+    raster_edges_init(&f->edges);
+    lexbor_free(f->alpha);
+    lexbor_free(f->other);
+    lexbor_free(f->kernel);
+    f->alpha = f->other = NULL;
+    f->kernel = NULL;
+}
+
+void canvas_flush_destroy(JSContext *ctx, void *flush)
+{
+    CanvasFlush *f = flush;
+
+    (void)ctx;
+    if (f == NULL) return;
+    flush_shape_end(f);
+    raster_edges_free(&f->edges);
+    lexbor_free(f->ops);
+    lexbor_free(f->clips);
+    lexbor_free(f->clip);
+    lexbor_free(f->building);
+    lexbor_free(f->out.px);
+    lexbor_free(f);
+}
+
+/* The list ending at `newest`, the oldest first, `newest`'s count of them. Owned. */
+static const CanvasOp **flush_list(const CanvasOp *newest)
+{
+    const CanvasOp **v = flush_alloc(newest->count, sizeof *v), *o = newest;
+    uint32_t i;
+
+    for (i = newest->count; i-- > 0; o = canvas_op_of(o->prev)) {
+        DCHECK(o != NULL, "a canvas's list of operations is shorter than its newest one counts");
+        v[i] = o;
+    }
+    return v;
+}
+
+static CanvasFlush *flush_begin(const CanvasRecording *r)
+{
+    CanvasFlush *f = flush_alloc(1, sizeof *f);
+    size_t n = (size_t)r->width * (size_t)r->height, i;
+
+    raster_edges_init(&f->edges);
+    f->newest = canvas_op_of(r->ops);
+    f->out.width = r->width;
+    f->out.height = r->height;
+    f->out.px = flush_alloc(n, 4);
+    if (r->base != NULL) memcpy(f->out.px, r->base, n * 4);
+    for (i = 0; r->base == NULL && r->opaque && i < n; i++) f->out.px[i * 4 + 3] = 255;
+    if (f->newest != NULL) {
+        f->ops = flush_list(f->newest);
+        f->n = f->newest->count;
+    }
+    thread_work_charge(THREAD_WORK_CANVAS_RASTER, n / 8);
+    return f;
+}
+
+/* ---- the current operation's shape, paint and region -------------------------------------------------------- */
+
+static void flush_edges(const CanvasOp *o, RasterEdges *out)
+{
+    RasterPath p;
+
+    raster_path_init(&p);
+    p.v = o->path;   /* read only */
+    p.n = o->path_n;
+    if (o->kind == CANVAS_OP_STROKE) {
+        const CanvasState *s = canvas_state_of(o->state);
+        RasterStroke stroke = { s->line_width, (RasterLineCap)s->cap, (RasterLineJoin)s->join, fmax(s->miter_limit, 1),
+                                s->dash, s->dash_n, s->dash_offset };
+
+        raster_path_stroke(&p, o->m, &stroke, RASTER_FLATTEN_TOLERANCE_PX, out);
+    } else {
+        raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, out);
+    }
+    thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)o->path_n + out->n);
+}
+
+/* The pixels of `within` the edges can touch; empty (x1 <= x0) for none. */
+static CanvasRegion flush_bounds(const RasterEdges *e, CanvasRegion within)
+{
+    double x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
+    CanvasRegion r = { 0, 0, 0, 0 };
+    size_t i;
+
+    for (i = 0; i < e->n; i++) {
+        x0 = fmin(x0, fmin(e->v[i].x0, e->v[i].x1));
+        x1 = fmax(x1, fmax(e->v[i].x0, e->v[i].x1));
+        y0 = fmin(y0, fmin(e->v[i].y0, e->v[i].y1));
+        y1 = fmax(y1, fmax(e->v[i].y0, e->v[i].y1));
+    }
+    x0 = fmax(floor(x0), within.x0);
+    y0 = fmax(floor(y0), within.y0);
+    x1 = fmin(ceil(x1), within.x1);
+    y1 = fmin(ceil(y1), within.y1);
+    if (!(x0 < x1) || !(y0 < y1)) return r;
+    return (CanvasRegion){ (int)x0, (int)y0, (int)x1, (int)y1 };
+}
+
+/* The paint of an operation's shape. False where it paints nothing: a gradient of no stops, a matrix with no inverse. */
+static bool flush_paint(JSContext *ctx, const CanvasOp *o, const CanvasState *s, CanvasPaint *p)
+{
+    CssColor c;
+
+    memset(p, 0, sizeof *p);
+    p->alpha = s->global_alpha;
+    if (o->kind == CANVAS_OP_IMAGE) {
+        size_t len = 0;
+
+        p->kind = CANVAS_PAINT_IMAGE;
+        p->image.px = JS_GetArrayBuffer(ctx, &len, o->pixels);
+        p->image.width = o->width;
+        p->image.height = o->height;
+        CHECK(p->image.px != NULL && len == (size_t)o->width * (size_t)o->height * 4,
+              "a canvas image operation's pixels are not its size");
+        memcpy(p->src, o->src, sizeof p->src);
+        p->extend = true;
+        p->smooth = s->smoothing;
+        return affine_invert(p->inverse, o->m);
+    }
+    if (canvas_gradient_value_is(o->paint)) {
+        p->kind = CANVAS_PAINT_GRADIENT;
+        p->gradient = canvas_gradient_paint(o->paint);
+        return p->gradient != NULL && affine_invert(p->inverse, s->m);
+    }
+    c = o->kind == CANVAS_OP_STROKE ? s->stroke.color : s->fill.color;
+    css_color_convert(&c, CSS_COLOR_SPACE_SRGB);
+    p->kind = CANVAS_PAINT_COLOR;
+    p->color = composite_source_of_color(c.c[0], c.c[1], c.c[2], c.a * s->global_alpha);
+    return true;
+}
+
+/* §4.12.5.1.19: "Shadows are only drawn if the opacity component of the alpha component of the color of shadowColor is
+   nonzero and either the shadowBlur is nonzero, or the shadowOffsetX is nonzero, or the shadowOffsetY is nonzero." The
+   shape is moved by the offsets, which "are not affected by the current transformation matrix", and its alpha convolved
+   with a Gaussian of half shadowBlur's standard deviation over every pixel that reaches the bitmap. */
+static bool flush_shadow_begin(CanvasFlush *f, const CanvasState *s)
+{
+    double sigma = s->shadow_blur / 2, sum = 0;
+    CanvasRegion within;
+    size_t i, n;
+    int k;
+
+    if (s->shadow_color.a <= 0 || (s->shadow_blur == 0 && s->shadow_x == 0 && s->shadow_y == 0)) return false;
+    f->radius = (int)ceil(fmin(3 * sigma, 4096));
+    within = (CanvasRegion){ -f->radius, -f->radius, f->out.width + f->radius, f->out.height + f->radius };
+    for (i = 0; i < f->edges.n; i++) {
+        f->edges.v[i].x0 += s->shadow_x;
+        f->edges.v[i].x1 += s->shadow_x;
+        f->edges.v[i].y0 += s->shadow_y;
+        f->edges.v[i].y1 += s->shadow_y;
+    }
+    f->shadow = flush_bounds(&f->edges, within);
+    if (f->shadow.x1 <= f->shadow.x0) f->shadow = (CanvasRegion){ 0, 0, 1, 1 };   /* a shape elsewhere: one clear pixel */
+    f->shadow = (CanvasRegion){ f->shadow.x0 - f->radius, f->shadow.y0 - f->radius, f->shadow.x1 + f->radius,
+                                f->shadow.y1 + f->radius };
+    n = (size_t)(f->shadow.x1 - f->shadow.x0) * (size_t)(f->shadow.y1 - f->shadow.y0);
+    f->alpha = flush_alloc(n, 1);
+    f->other = flush_alloc(n, 1);
+    f->kernel = flush_alloc((size_t)f->radius + 1, sizeof(float));
+    for (k = 0; k <= f->radius; k++) sum += (k ? 2 : 1) * (sigma > 0 ? exp(-(double)k * k / (2 * sigma * sigma)) : 1);
+    for (k = 0; k <= f->radius; k++)
+        f->kernel[k] = (float)((sigma > 0 ? exp(-(double)k * k / (2 * sigma * sigma)) : 1) / sum);
+    return true;
+}
+
+/* The mark of the shadow's shape: the shape's, its paint moved with it. */
+static CanvasMark flush_shadow_mark(const CanvasFlush *f, const CanvasState *s)
+{
+    const double back[6] = { 1, 0, 0, 1, -s->shadow_x, -s->shadow_y };
+    CanvasMark m = f->mark;
+
+    affine_multiply(m.paint.inverse, m.paint.inverse, back);
+    return m;
+}
+
+static void flush_shape(JSContext *ctx, CanvasFlush *f)
+{
+    const CanvasOp *o = f->ops[f->at];
+    CanvasRegion whole = { 0, 0, f->out.width, f->out.height };
+
+    f->stage = FLUSH_NEXT;
+    f->line = 0;
+    f->has_shadow = false;
+    if (o->kind == CANVAS_OP_PUT) {
+        f->region = (CanvasRegion){ o->x, o->y, o->x + o->width, o->y + o->height };
+        f->line = f->region.y0;
+        f->stage = FLUSH_MARK;
+        return;
+    }
+    flush_edges(o, &f->edges);
+    f->region = flush_bounds(&f->edges, whole);
+    if (o->kind != CANVAS_OP_CLEAR) {
+        const CanvasState *s = canvas_state_of(o->state);
+
+        f->mark = (CanvasMark){ &f->edges, (RasterFillRule)o->rule, f->clip, { 0 }, (CompositeOperator)s->op };
+        if (!flush_paint(ctx, o, s, &f->mark.paint)) return;
+        if (composite_operator_is_unbounded(f->mark.op)) f->region = whole;
+        f->has_shadow = flush_shadow_begin(f, s);
+        if (f->has_shadow) {
+            f->stage = FLUSH_SHADOW_ALPHA;
+            f->line = f->shadow.y0;
+            return;
+        }
+    }
+    if (f->region.x1 <= f->region.x0) return;
+    f->line = f->region.y0;
+    f->stage = FLUSH_MARK;
+}
+
+/* ---- the stages --------------------------------------------------------------------------------------------- */
+
+/* The next rows of `r` a step takes, at least one, and the pixels in them charged at `weight` pixels each. */
+static CanvasRegion flush_band(CanvasFlush *f, CanvasRegion r, uint64_t weight)
+{
+    int width = r.x1 - r.x0, rows = (int)(FLUSH_BAND_PIXELS / ((uint64_t)(width > 0 ? width : 1) * weight));
+
+    if (rows < 1) rows = 1;
+    r.y0 = f->line;
+    if (r.y1 - r.y0 > rows) r.y1 = r.y0 + rows;
+    f->line = r.y1;
+    thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)width * (uint64_t)(r.y1 - r.y0) * weight);
+    return r;
+}
+
+/* The current operation's clipping region: held from the operation before it, built a band of a CLIP at a time. */
+static void flush_clip(CanvasFlush *f)
+{
+    const CanvasOp *o = f->ops[f->at], *want;
+    CanvasRegion whole = { 0, 0, f->out.width, f->out.height };
+    size_t n = (size_t)f->out.width * (size_t)f->out.height;
+
+    want = o->kind == CANVAS_OP_PUT ? f->clip_of : canvas_op_of(canvas_state_of(o->state)->clip);
+    if (want == f->clip_of) {
+        f->stage = FLUSH_SHAPE;
+        return;
+    }
+    if (want == NULL) {
+        lexbor_free(f->clip);
+        f->clip = NULL;
+        f->clip_of = NULL;
+        f->stage = FLUSH_SHAPE;
+        return;
+    }
+    if (f->clips == NULL) {
+        f->clips = flush_list(want);
+        f->nclips = want->count;
+        f->clip_at = 0;
+        /* A list that goes on from the one held starts from its region. */
+        if (f->clip_of != NULL && f->clip_of->count < want->count && f->clips[f->clip_of->count - 1] == f->clip_of) {
+            f->clip_at = f->clip_of->count;
+        } else {
+            lexbor_free(f->clip);
+            f->clip = NULL;
+        }
+        f->building = NULL;
+    }
+    if (f->building == NULL) {
+        f->building = flush_alloc(n, 1);
+        flush_edges(f->clips[f->clip_at], &f->edges);
+        f->line = 0;
+    }
+    canvas_raster_clip(f->building, f->out.width, f->clip, &f->edges, (RasterFillRule)f->clips[f->clip_at]->rule,
+                       flush_band(f, whole, 1));
+    if (f->line < f->out.height) return;
+    lexbor_free(f->clip);
+    f->clip = f->building;
+    f->building = NULL;
+    flush_shape_end(f);
+    if (++f->clip_at < f->nclips) return;
+    f->clip_of = want;
+    lexbor_free(f->clips);
+    f->clips = NULL;
+    f->stage = FLUSH_SHAPE;
+}
+
+/* putImageData's rows: the straight bytes at their place, premultiplied. */
+static void flush_put(JSContext *ctx, CanvasFlush *f, const CanvasOp *o, CanvasRegion r)
+{
+    size_t len = 0;
+    const uint8_t *src = JS_GetArrayBuffer(ctx, &len, o->pixels);
+    int x, y;
+
+    CHECK(src != NULL && len == (size_t)o->width * (size_t)o->height * 4, "putImageData's pixels are not its size");
+    for (y = r.y0; y < r.y1; y++)
+        for (x = r.x0; x < r.x1; x++)
+            composite_premultiply(f->out.px + ((size_t)y * (size_t)f->out.width + (size_t)x) * 4,
+                                  src + ((size_t)(y - o->y) * (size_t)o->width + (size_t)(x - o->x)) * 4);
+}
+
+static void flush_run(JSContext *ctx, CanvasFlush *f, bool opaque)
+{
+    const CanvasOp *o = f->ops[f->at];
+    const CanvasState *s = o->kind == CANVAS_OP_PUT ? NULL : canvas_state_of(o->state);
+    int sw = f->shadow.x1 - f->shadow.x0, sh = f->shadow.y1 - f->shadow.y0;
+    CanvasRegion r;
+    size_t i, at, n;
+
+    switch (f->stage) {
+    case FLUSH_CLIP:
+        flush_clip(f);
+        return;
+    case FLUSH_SHAPE:
+        flush_shape(ctx, f);
+        return;
+    case FLUSH_SHADOW_ALPHA: {
+        CanvasMark m = flush_shadow_mark(f, s);
+
+        r = flush_band(f, f->shadow, 1);
+        canvas_raster_alpha(f->alpha + (size_t)(r.y0 - f->shadow.y0) * (size_t)sw, &m, r);
+        if (f->line < f->shadow.y1) return;
+        f->line = 0;
+        f->stage = f->radius > 0 ? FLUSH_BLUR_ROWS : FLUSH_SHADOW;
+        if (f->radius == 0) f->line = 0;
+        break;
+    }
+    case FLUSH_BLUR_ROWS:
+        canvas_raster_blur(f->other, f->alpha, sw, sh, f->kernel, f->radius, false, f->line++);
+        thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)sw * (uint64_t)(f->radius / 4 + 1));
+        if (f->line < sh) return;
+        f->line = 0;
+        f->stage = FLUSH_BLUR_COLUMNS;
+        return;
+    case FLUSH_BLUR_COLUMNS:
+        canvas_raster_blur(f->alpha, f->other, sw, sh, f->kernel, f->radius, true, f->line++);
+        thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)sh * (uint64_t)(f->radius / 4 + 1));
+        if (f->line < sw) return;
+        f->line = 0;
+        f->stage = FLUSH_SHADOW;
+        return;
+    case FLUSH_SHADOW: {
+        CanvasRegion to = { 0, 0, f->out.width, f->out.height };
+
+        if (!composite_operator_is_unbounded(f->mark.op)) {
+            to.x0 = f->shadow.x0 > 0 ? f->shadow.x0 : 0;
+            to.y0 = f->shadow.y0 > 0 ? f->shadow.y0 : 0;
+            to.x1 = f->shadow.x1 < to.x1 ? f->shadow.x1 : to.x1;
+            to.y1 = f->shadow.y1 < to.y1 ? f->shadow.y1 : to.y1;
+        }
+        if (f->line < to.y0) f->line = to.y0;
+        if (to.x0 < to.x1 && to.y0 < to.y1) {
+            CssColor c = s->shadow_color;
+
+            css_color_convert(&c, CSS_COLOR_SPACE_SRGB);
+            canvas_raster_shadow(&f->out, f->alpha, f->shadow, &c, f->clip, f->mark.op, flush_band(f, to, 1));
+            if (f->line < to.y1) return;
+        }
+        /* The shape itself, over its shadow: its edges back where they were. */
+        for (i = 0; i < f->edges.n; i++) {
+            f->edges.v[i].x0 -= s->shadow_x;
+            f->edges.v[i].x1 -= s->shadow_x;
+            f->edges.v[i].y0 -= s->shadow_y;
+            f->edges.v[i].y1 -= s->shadow_y;
+        }
+        f->line = f->region.y0;
+        f->stage = f->region.x1 > f->region.x0 ? FLUSH_MARK : FLUSH_NEXT;
+        return;
+    }
+    case FLUSH_MARK:
+        r = flush_band(f, f->region, 1);
+        if (o->kind == CANVAS_OP_PUT) flush_put(ctx, f, o, r);
+        else if (o->kind == CANVAS_OP_CLEAR) canvas_raster_clear(&f->out, &f->edges, f->clip, r);
+        else canvas_raster_mark(&f->out, &f->mark, r);
+        /* §4.12.5.1.2 "The canvas settings": a context whose alpha is false keeps every pixel's at 1.0. */
+        for (i = (size_t)r.y0; opaque && i < (size_t)r.y1; i++)
+            for (at = (size_t)r.x0, n = (size_t)r.x1; at < n; at++)
+                f->out.px[(i * (size_t)f->out.width + at) * 4 + 3] = 255;
+        if (f->line < f->region.y1) return;
+        f->stage = FLUSH_NEXT;
+        return;
+    case FLUSH_NEXT:
+        flush_shape_end(f);
+        f->at++;
+        f->stage = FLUSH_CLIP;
+        return;
+    }
+}
+
+bool canvas_flush_step(JSContext *ctx, const CanvasRecording *r, CanvasFlush **cache, uint8_t **px)
+{
+    CanvasFlush *f = *cache;
+
+    DCHECK(r->width > 0 && r->height > 0, "a bitmap with no pixels was painted");
+    if (f == NULL) f = *cache = flush_begin(r);
+    DCHECK(f->newest == canvas_op_of(r->ops) && f->out.width == r->width && f->out.height == r->height,
+           "a canvas's walk went on over another recording; what records on a canvas drops its reader's walk");
+    if (f->at < f->n) {
+        flush_run(ctx, f, r->opaque);
+        return false;
+    }
+    *px = f->out.px;
+    f->out.px = NULL;
+    canvas_flush_destroy(ctx, f);
+    *cache = NULL;
+    return true;
+}

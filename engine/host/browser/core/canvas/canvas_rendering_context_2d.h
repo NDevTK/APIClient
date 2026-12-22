@@ -91,6 +91,9 @@ extern const char *const CANVAS_COLOR_TYPES[];
    split: the algorithm returns a context and `getContext`'s table cell is what moves the mode. */
 JSValue canvas_rendering_context_2d_create(JSContext *ctx, JSValueConst target, JSValueConst settings);
 
+/* §4.12.5.1's set bitmap dimensions on `context`, a canvas's context object, whose canvas's content attributes changed. */
+void canvas_rendering_context_2d_dimensions_changed(JSContext *ctx, JSValueConst context);
+
 /* HTML §8.1.7.3's update-the-rendering STEP 13, for core/rendering/rendering.c — see its definition for why
    this agent's answer is that the condition is FALSE and why that is a performed step rather than an elided
    one. */

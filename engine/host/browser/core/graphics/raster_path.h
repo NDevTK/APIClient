@@ -71,7 +71,7 @@
    THE OPCODE IS STORED AS A `double` SO THAT THE TWO STREAMS ARE ONE STREAM. `canvas_path_op_width` counts
    the opcode, so an adapter walking the JS array and this stream reads the same widths off the same table
    and cannot get an arity right for one and wrong for the other. */
-typedef struct {
+typedef struct RasterPath {
     double *v;
     size_t  n;
     size_t  cap;
@@ -105,6 +105,15 @@ void raster_path_close_path(RasterPath *p);
    (x, y). It is MOVE + three LINEs + CLOSE + MOVE and not a kind of its own, which is canvas_path.c's
    spelling and is copied here rather than simplified so the two streams stay the same stream. */
 void raster_path_rect(RasterPath *p, double x, double y, double w, double h);
+
+/* The signed angle an ellipse op sweeps from `start` to `end`: HTML §4.12.5.1.6 "Building paths"' ellipse method
+   steps, whole where the angles are a circumference apart in the direction, else less than one. */
+double raster_arc_sweep(double start, double end, bool counterclockwise);
+
+/* Appends to `out` the `n` elements of op stream `v` mapped by the affine matrix `m` (core/graphics/affine.h). An ARC
+   stays one under a rotation with a uniform scale, and is cubics of at most a quadrant each under any other matrix, whose
+   image of it is an ellipse of other radii. */
+void raster_path_append_mapped(RasterPath *out, const double *v, size_t n, const double m[6]);
 
 /* ONE FLATTENED SEGMENT, in device pixels. A horizontal edge is KEPT rather than dropped here: the fill
    ignores it (it crosses no scanline), and dropping it would make this list stop being a closed chain, which

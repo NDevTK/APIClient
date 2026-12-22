@@ -9,6 +9,7 @@
 
 #include "check.h"
 #include "core/canvas/canvas_path.h"
+#include "core/graphics/affine.h"
 #include "core/graphics/raster_path.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
@@ -203,6 +204,81 @@ void raster_path_rect(RasterPath *p, double x, double y, double w, double h)
        path", which is a statement about PAINTING, and such a subpath is still the one a following lineTo
        extends. The flattening below closes it against itself, which is the zero-length edge the fill skips. */
     rp_open_subpath(p, x, y);
+}
+
+double raster_arc_sweep(double start, double end, bool counterclockwise)
+{
+    double d = counterclockwise ? start - end : end - start;
+
+    if (d >= 2 * M_PI) return counterclockwise ? -2 * M_PI : 2 * M_PI;
+    d = fmod(d, 2 * M_PI);
+    if (d < 0) d += 2 * M_PI;
+    return counterclockwise ? -d : d;
+}
+
+/* An ARC op's operands under `m`: C + cos t U + sin t V for the ellipse's two half axes U and V, each sweep of at most a
+   quadrant the cubic whose tangents are the arc's at its ends. */
+static void rp_append_mapped_arc(RasterPath *out, const double a[8], const double m[6])
+{
+    double sweep = raster_arc_sweep(a[5], a[6], a[7] != 0), cr = cos(a[4]), sr = sin(a[4]), cx, cy, ux, uy, vx, vy, k, t;
+    int n = (int)ceil(fabs(sweep) / (M_PI / 2) - 1e-9), i;
+
+    affine_map(m, a[0], a[1], &cx, &cy);
+    ux = a[2] * (m[0] * cr + m[2] * sr);
+    uy = a[2] * (m[1] * cr + m[3] * sr);
+    vx = a[3] * (m[2] * cr - m[0] * sr);
+    vy = a[3] * (m[3] * cr - m[1] * sr);
+    if (n < 1) n = 1;
+    k = 4.0 / 3.0 * tan(sweep / n / 4);
+    for (i = 0, t = a[5]; i < n; i++, t += sweep / n) {
+        double c0 = cos(t), s0 = sin(t), c1 = cos(t + sweep / n), s1 = sin(t + sweep / n);
+        double c[6] = {
+            cx + (c0 - k * s0) * ux + (s0 + k * c0) * vx, cy + (c0 - k * s0) * uy + (s0 + k * c0) * vy,
+            cx + (c1 + k * s1) * ux + (s1 - k * c1) * vx, cy + (c1 + k * s1) * uy + (s1 - k * c1) * vy,
+            cx + c1 * ux + s1 * vx, cy + c1 * uy + s1 * vy,
+        };
+
+        rp_push(out, CANVAS_PATH_OP_CUBIC, c, 6);
+        out->cur_x = c[4];
+        out->cur_y = c[5];
+    }
+}
+
+void raster_path_append_mapped(RasterPath *out, const double *v, size_t n, const double m[6])
+{
+    double scale = hypot(m[0], m[1]);
+    bool similar = fabs(m[0] - m[3]) <= 1e-12 * scale && fabs(m[1] + m[2]) <= 1e-12 * scale;
+    size_t i = 0;
+
+    while (i < n) {
+        CanvasPathOp op = (CanvasPathOp)(int)v[i];
+        int w = canvas_path_op_width(op), k;
+        double a[8];
+
+        DCHECK(w > 0 && i + (size_t)w <= n, "a mapped op stream ends inside an op");
+        if (op == CANVAS_PATH_OP_ARC && !similar) {
+            rp_append_mapped_arc(out, v + i + 1, m);
+        } else if (op == CANVAS_PATH_OP_ARC) {
+            memcpy(a, v + i + 1, sizeof a);
+            affine_map(m, a[0], a[1], &a[0], &a[1]);
+            a[2] *= scale;
+            a[3] *= scale;
+            a[4] += atan2(m[1], m[0]);
+            rp_push(out, op, a, 8);
+            canvas_path_ellipse_point(a[0], a[1], a[2], a[3], a[4], a[5] + raster_arc_sweep(a[5], a[6], a[7] != 0),
+                                      &out->cur_x, &out->cur_y);
+        } else {
+            for (k = 0; k + 1 < w; k += 2) affine_map(m, v[i + 1 + k], v[i + 2 + k], &a[k], &a[k + 1]);
+            if (op == CANVAS_PATH_OP_MOVE) {
+                rp_open_subpath(out, a[0], a[1]);
+            } else {
+                rp_push(out, op, a, w - 1);
+                out->cur_x = w > 1 ? a[w - 3] : out->start_x;
+                out->cur_y = w > 1 ? a[w - 2] : out->start_y;
+            }
+        }
+        i += (size_t)w;
+    }
 }
 
 bool raster_path_control_bounds(const RasterPath *p, double out[4])
@@ -502,14 +578,7 @@ static void rp_flatten_arc(RpFlatten *f, const double *a, double tol)
     double sweep, r, step, nd;
     size_t n, i;
 
-    if ((!ccw && ea - sa >= 2 * M_PI) || (ccw && sa - ea >= 2 * M_PI)) {
-        sweep = ccw ? -2 * M_PI : 2 * M_PI;
-    } else {
-        double d = fmod(ccw ? sa - ea : ea - sa, 2 * M_PI);
-
-        if (d < 0) d += 2 * M_PI;
-        sweep = ccw ? -d : d;
-    }
+    sweep = raster_arc_sweep(sa, ea, ccw);
 
     /* |P''(θ)| = hypot(radiusX·cos θ, radiusY·sin θ) <= max(radiusX, radiusY), so an angular step Δ deviates
        from its chord by at most Δ^2·max(radiusX, radiusY)/8 — the same second-derivative bound the two Bezier

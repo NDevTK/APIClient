@@ -620,6 +620,29 @@ static int dm_from_init(JSContext *ctx, JSValueConst init, JSValue m[16], bool *
     return 0;
 }
 
+int dom_matrix_init_2d(JSContext *ctx, JSValueConst init, double out[6])
+{
+    static const int AT[6] = { 0, 1, 4, 5, 12, 13 };
+    JSValue m[16];
+    bool two_d;
+    int i;
+
+    if (dm_from_init(ctx, init, m, &two_d) < 0) return -1;
+    for (i = 0; i < 6; i++) out[i] = dm_example(ctx, m[AT[i]]);
+    for (i = 0; i < 16; i++) JS_FreeValue(ctx, m[i]);
+    return 0;
+}
+
+JSValue dom_matrix_new_2d(JSContext *ctx, const double in[6])
+{
+    JSValue six[6], m[16];
+    int i;
+
+    for (i = 0; i < 6; i++) six[i] = JS_NewFloat64(ctx, in[i]);
+    dm_2d_values(ctx, six, m);
+    return dm_alloc(ctx, DM_MUTABLE, m, true);
+}
+
 /* ---- §6.3 creation --------------------------------------------------------------------------------------- */
 
 /* A list of `len` elements, 6 or 16 (§6.3's "create a 2d matrix" and "create a 3d matrix"), or a TypeError. The

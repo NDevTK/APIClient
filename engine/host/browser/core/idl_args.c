@@ -4113,12 +4113,13 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         }
         /* §3.2.25 over `(double or T)`: a platform object implementing T crosses as itself, and every other
            value takes the restricted double, so `equals({})` is a TypeError for its NaN. */
-        if (t == IDL_DOUBLE_UNLESS_IFACE) {
+        if (t == IDL_DOUBLE_UNLESS_IFACE || t == IDL_UNRESTRICTED_DOUBLE_UNLESS_IFACE) {
             DCHECK(idl_arg_iface_stated(m, ti),
                    "a member declared an interface-or-double union with no interface to brand against — the "
                    "interface is half of what that type states, and it is stated by idl_iface_brand for one a "
                    "class names exactly or by idl_arg_iface for one it does not");
-            t = idl_arg_implements(ctx, m, ti, a) ? IDL_ANY : IDL_DOUBLE;
+            t = idl_arg_implements(ctx, m, ti, a) ? IDL_ANY
+                                                  : t == IDL_DOUBLE_UNLESS_IFACE ? IDL_DOUBLE : IDL_UNRESTRICTED_DOUBLE;
         }
         /* §3.2.25 over `(object or DOMString)`: an Object is the object, and everything else converts to a
            string, null included. */

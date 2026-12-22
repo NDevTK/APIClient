@@ -22,14 +22,15 @@
 #include "core/fonts/open_type_metrics.h"
 #include "core/dom/document.h"       /* document_active_realm_of — CSS 2.1 §10.1's initial containing block is
                                         the ELEMENT's document's, never the running realm's */
-#include "core/dom/element.h"        /* element_wrap — HTML §4.12.5's bitmap is a JS value on the element's own
-                                        JS object, so a canvas's pixels are reached through its wrapper */
+#include "core/dom/element.h"        /* element_wrap: a canvas's bitmap is reached through its wrapper */
 #include "core/dom/element_scroll_position.h"
 #include "core/dom/element_view.h"
+#include "core/canvas/canvas_flush.h"
 #include "core/frame/viewport.h"
 #include "core/frame/window_proxy.h"
 #include "core/html/html_canvas_element.h" /* canvas_bitmap_get — HTML §15.4.1's "the contents of such
                                               elements are the element's bitmap, if any" */
+#include "core/graphics/composite_operator.h"
 #include "core/html/html_iframe.h"    /* iframe_navigable — HTML §4.8.5's content navigable */
 #include "core/html/html_image.h"    /* html_image_bitmap — CSS 2.1 §E.2's "the replaced content", for
                                         an `img` */
@@ -56,16 +57,18 @@
 #include "core/paint/svg_paint.h"
 #include "core/paint/paint_order.h"
 #include "core/layout/layout_job.h"   /* the resting drive the next offer's asks are made under */
+#include "core/timing/thread_work.h"
 #include "solver/metrics.h"
 #include "solver/rest_unit.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
 #include "quickjs.h"
 
-/* An image mark laid before its image's frame was decoded: the bitmap slot it names, filled once the element's
-   image decodes (box_paint_ready), as Blink's paint records an image that raster decodes. */
+/* A mark laid before its pixels exist: the bitmap slot it names, filled once the element's image decodes or its canvas is
+   painted (box_paint_ready), as Blink's paint records an image that raster decodes. */
 typedef struct {
     uint32_t           bitmap;
     lxb_dom_element_t *el;
+    bool               canvas;
 } BpPendingImage;
 
 typedef struct {
@@ -902,21 +905,8 @@ static void bp_clip_intersect(DisplayPx a[4], const DisplayPx b[4])
  * and `h` are the bitmap's own pixels, which `image-orientation` turns a quarter for the EXIF values that swap
  * the axes; they are the own size `scale-down` compares against.
  *
- * THE PIXELS ARE BORROWED AND THE LIST TAKES A COPY, which is what lets the two producers hand over memory
- * they own differently: `bitmap_image_frame` answers a pointer into the image record's buffer, and
- * `canvas_bitmap_get` answers a pointer INTO the canvas's own typed array that nothing here may release. One
- * `const uint8_t *` covers both because `display_list_add_bitmap` copies before it returns — see
- * display_list.h's `DisplayImage` for why the list owns its pixels rather than borrowing them.
- *
- * NOTHING IS ASSERTED HERE AND THAT IS DELIBERATE. `display_list_add_bitmap` already asserts the pointer, the
- * two extents and their agreement with the byte count, and its zero-extent message ends by telling its caller
- * what to do instead — "A caller with nothing to composite appends NO MARK, which is the positive statement
- * that this element contributed no ink". A second copy of those three here would be two answers to one
- * question, so what each ARM does instead is test what its OWN producer says: an `img` with no decoded bytes
- * and a `canvas` with no bitmap each leave before reaching this function, and both of those are a state
- * rather than a failure. Every path that does reach it carries a nonzero extent BY CONSTRUCTION — PNG §11.2.1
- * "IHDR Image header" makes zero invalid so a decoded image has none, and `canvas_bitmap_get` answers a NULL
- * pointer for exactly the zero-area bitmap — and the door's assert is what says so if that ever stops holding.
+ * The pixels are borrowed and the list takes a copy (display_list.h's DisplayImage says why it owns them). Every caller
+ * has a nonzero extent: a decoded image has one, and a canvas with none lays no mark.
  *
  * Named residual. Not covered: css-overflow-4's `overflow` on a replaced element, by which Chrome 155 paints an
  * `img`'s object outside its content box under `overflow: visible` (its UA sheet's `overflow: clip` with
@@ -978,6 +968,26 @@ static ImageOrientation bp_image_orientation(JSContext *ctx, lxb_dom_element_t *
                                                                              CSS_KEYWORD_NONE));
 }
 
+/* The bitmap slot of `w` by `h` that box_paint_ready fills with `el`'s pixels. */
+static uint32_t bp_pend(BpState *st, lxb_dom_element_t *el, uint32_t w, uint32_t h, bool canvas)
+{
+    BpPendingImage *p;
+
+    if (st->npending == st->pending_cap) {
+        size_t cap = st->pending_cap ? st->pending_cap * 2 : 4;
+        BpPendingImage *v = lexbor_realloc(st->pending, cap * sizeof *v);
+
+        CHECK(v != NULL, "paint: OOM growing the images a walk waits to decode");
+        st->pending = v;
+        st->pending_cap = cap;
+    }
+    p = &st->pending[st->npending++];
+    p->bitmap = display_list_reserve_bitmap(st->out, w, h);
+    p->el = el;
+    p->canvas = canvas;
+    return p->bitmap;
+}
+
 /* An image's ink: its decoded frame, or, before its first decode in this flow, a slot of its natural size that
    box_paint_ready fills once the decode has run at the rest unit. A decode that produced no frame lays no mark. */
 static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
@@ -995,17 +1005,7 @@ static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
         else bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
     } else {
         bitmap_image_size(st->ctx, img, &w, &h);
-        if (st->npending == st->pending_cap) {
-            size_t cap = st->pending_cap ? st->pending_cap * 2 : 4;
-            BpPendingImage *v = lexbor_realloc(st->pending, cap * sizeof *v);
-
-            CHECK(v != NULL, "paint: OOM growing the images a walk waits to decode");
-            st->pending = v;
-            st->pending_cap = cap;
-        }
-        st->pending[st->npending].bitmap = display_list_reserve_bitmap(st->out, w, h);
-        st->pending[st->npending].el = el;
-        bp_image_mark(st, el, st->pending[st->npending++].bitmap, w, h, bp_image_orientation(st->ctx, el, img));
+        bp_image_mark(st, el, bp_pend(st, el, w, h, false), w, h, bp_image_orientation(st->ctx, el, img));
     }
     JS_FreeValue(st->ctx, img);
 }
@@ -1024,40 +1024,19 @@ static bool bp_replaced_image(BpState *st, lxb_dom_element_t *el)
     return true;
 }
 
-/* HTML §15.4.1 "Embedded content"'s CANVAS SENTENCE, ENTIRE — "A canvas element that represents embedded
- * content is expected to be treated as a replaced element; the contents of such elements are the element's
- * bitmap, if any, or else a transparent black bitmap with the same natural dimensions as the element."
- *
- * ITS TWO ARMS ARE ONE ARM HERE, AND THAT IS DERIVED RATHER THAN COLLAPSED. A transparent black bitmap
- * composites nothing under core/graphics/raster_surface.h's source-over, so the second arm's ink is empty at
- * every size — and `canvas_bitmap_get` answers FALSE for exactly the canvases that have no bitmap of their
- * own (HTML §4.12.5 "The canvas element"'s context mode NONE, which that component's own header states has no
- * storage at all). So the false answer IS the second arm, discharged, and not a case this file skipped.
- * THE ELEMENT IS ASKED THROUGH ITS WRAPPER because §4.12.5's bitmap is a JS typed array on the element's own
- * JS object — CLAUDE.md's rule that platform data a flow holds is a JS value, which is what makes a canvas's
- * pixels fork per flow and park with it. A canvas no flow has reached has no wrapper and therefore no bitmap,
- * which is the same complete answer as context mode NONE.
- * THE BITMAP'S ORIGIN-CLEAN FLAG IS NOT READ AND THAT IS NOT AN OMISSION. It restricts what the PAGE may
- * read back through `getImageData`, and this is the user agent compositing its own document; a browser paints
- * a tainted canvas on screen exactly as it paints a clean one. The flag rides `CanvasBitmap` for the member
- * that does have to ask.
- * THE POINTER IS BORROWED FOR THE LENGTH OF ONE CALL. `canvas_bitmap_get` answers a pointer into the bitmap's
- * ArrayBuffer, so the wrapper is held across the composite and released after it; `display_list_add_bitmap`
- * has copied by then. */
+/* HTML §15.4.1 "Embedded content": "the contents of such elements are the element's bitmap, if any, or else a transparent
+ * black bitmap with the same natural dimensions as the element", which composites nothing: a canvas in context mode none,
+ * and one whose bitmap is clear. The mark's slot is filled where the operations recorded on the bitmap are painted
+ * (bp_paint_pending), so a canvas that is not on the page is painted for nobody. The origin-clean flag restricts what the
+ * page may read back and not what the user agent composites. */
 static bool bp_replaced_canvas(BpState *st, lxb_dom_element_t *el)
 {
-    JSValue wrapper;
+    JSValue wrapper = element_wrap(st->ctx, el);
     CanvasBitmap bm;
 
-    wrapper = element_wrap(st->ctx, el);
-    /* A CANVAS NO FLOW HAS REACHED AND A CANVAS IN HTML §4.12.5's CONTEXT MODE NONE ARE ONE REASON AND NOT
-       TWO, which is this function's own banner read forward: that sentence's second arm is "a transparent
-       black bitmap", which composites nothing at every size, so both are a replaced element whose content is
-       ABSENT rather than an engine with no arm for it. `BOX_PAINT_DECLINE_UNBUILT_REPLACED` is the other
-       reason and is reserved for the three tags this agent cannot composite at all. */
-    if (JS_IsNull(wrapper)) { bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT); return true; }
-    if (canvas_bitmap_get(st->ctx, wrapper, &bm) && bm.rgba != NULL)
-        bp_composite_content_box(st, el, bm.rgba, bm.width, bm.height, IMAGE_ORIENTATION_TOP_LEFT);
+    if (!JS_IsNull(wrapper) && canvas_bitmap_get(st->ctx, wrapper, &bm) && canvas_bitmap_is_backed(&bm) &&
+        (!bm.painted || bm.premultiplied != NULL || bm.opaque))
+        bp_image_mark(st, el, bp_pend(st, el, bm.width, bm.height, true), bm.width, bm.height, IMAGE_ORIENTATION_TOP_LEFT);
     else
         bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
     JS_FreeValue(st->ctx, wrapper);
@@ -2237,6 +2216,7 @@ struct BoxPaintWalk {
     lxb_dom_element_t *el;
     size_t            decoded;   /* how many of `st.pending` have been decoded and filled, in order */
     ImageDecoder      *decoder;  /* the decode of `st.pending[decoded]`, a re-derivable cache (bitmap_image.h) */
+    CanvasFlush       *flush;    /* …and where it is a canvas's mark, the walk painting it (canvas_flush.h) */
 };
 
 BoxPaintWalk *box_paint_begin(JSContext *ctx, lxb_dom_element_t *context_el, DisplayList *out,
@@ -2352,6 +2332,33 @@ static bool bp_atomic_inlines_ask(lxb_dom_element_t *el, LayoutJobDrive *d)
     return ready;
 }
 
+/* One step of painting the canvas the next pending mark waits on (core/html/html_canvas_element.h), whose straight pixels
+   fill the mark's slot at the end. True then. */
+static bool bp_paint_pending_canvas(BoxPaintWalk *w, const BpPendingImage *p)
+{
+    JSValue wrapper = element_wrap(w->st.ctx, p->el);
+    CanvasBitmap b;
+    uint8_t *rgba;
+    size_t n, i;
+    bool ended = canvas_bitmap_paint_step(w->st.ctx, wrapper, &w->flush);
+
+    if (ended) {
+        CHECK(canvas_bitmap_get(w->st.ctx, wrapper, &b) && b.painted, "a canvas's walk ended with its bitmap unpainted");
+        n = (size_t)b.width * b.height;
+        rgba = lexbor_calloc(n, 4);
+        CHECK(rgba != NULL, "paint: OOM copying a canvas's pixels");
+        for (i = 0; i < n; i++) {
+            if (b.premultiplied != NULL) composite_unpremultiply(rgba + i * 4, b.premultiplied + i * 4);
+            else rgba[i * 4 + 3] = 255;
+        }
+        thread_work_charge(THREAD_WORK_CANVAS_RASTER, n / 8);
+        display_list_fill_bitmap(w->st.out, p->bitmap, rgba, n * 4);
+        lexbor_free(rgba);
+    }
+    JS_FreeValue(w->st.ctx, wrapper);
+    return ended;
+}
+
 /* One rest unit of the decode the next pending image mark waits on, filling its slot once the decode has ended
    with the frame, or leaving it empty when the decoder produced none. True when no image is left to decode. The
    elements and their records are unchanged since the walk laid the marks, by layout_job.h's memo validity. */
@@ -2365,6 +2372,12 @@ static bool bp_decode_pending(BoxPaintWalk *w)
 
     if (w->decoded == w->st.npending) return true;
     p = &w->st.pending[w->decoded];
+    if (p->canvas) {
+        if (bp_paint_pending_canvas(w, p)) w->decoded++;
+        if (w->decoded == w->st.npending) return true;
+        METRIC_ADD(paint_decode_rests, 1);
+        return false;
+    }
     img = bp_image_record(w->st.ctx, p->el);
     DCHECK(JS_IsObject(img), "an image mark's element lost its image data while the walk that laid it rested");
     rest_unit_begin(REST_UNIT_IMAGE_DECODE_BYTES);
@@ -2493,6 +2506,7 @@ bool box_paint_end(BoxPaintWalk *w)
     ok = w->ok;
     paint_order_free(w->order);
     image_decoder_free(w->decoder);
+    canvas_flush_destroy(w->st.ctx, w->flush);
     free(w->st.pending);
     free(w);
     return ok;

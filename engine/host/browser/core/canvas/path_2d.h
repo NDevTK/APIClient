@@ -23,6 +23,8 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_CANVAS_PATH_2D_H
 #define ENGINE_HOST_BROWSER_CORE_CANVAS_PATH_2D_H
 
+#include <stdbool.h>
+
 #include "quickjs.h"
 
 /* Declared once per AGENT: the class, the constructor and the members. REGISTERS the per-realm install below,
@@ -37,5 +39,9 @@ void path_2d_init(JSContext *ctx);
    reaches. */
 void path_2d_install_realm(JSContext *ctx);
 void path_2d_free(void);
+
+/* Whether `v` is a Path2D, for the overloads that take one, and its path (core/canvas/canvas_path.h), borrowed. */
+bool path_2d_is(JSValueConst v);
+JSValueConst path_2d_path(JSValueConst v);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_CANVAS_PATH_2D_H */

@@ -401,6 +401,9 @@ bool svg_gradient_color_at(const SvgGradient *g, double x, double y, CssColor *o
             *out = sps_average(g);
             return true;
         }
+    } else if (g->conic) {
+        t = (atan2(y - g->v[2], x - g->v[1]) - g->v[0]) / (2 * M_PI);
+        t -= floor(t);
     } else {
         double dx = g->v[2] - g->v[0], dy = g->v[3] - g->v[1];
 

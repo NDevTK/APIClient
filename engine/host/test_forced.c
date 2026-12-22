@@ -2511,6 +2511,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/frameviewport.h"
 #include "fixture/svgres.h"
 #include "fixture/menulist.h"
+#include "fixture/canvas2d.h"
 #include "fixture/listbox.h"
 #include "fixture/colorscheme.h"
 #include "fixture/perspective.h"
@@ -3266,6 +3267,7 @@ TF_DOCS[] = {
     { "frameviewport", HTML_FRAMEVIEWPORT },
     { "svgres", HTML_SVGRES },
     { "menulist", HTML_MENULIST },
+    { "canvas2d", HTML_CANVAS2D },
     { "listbox", HTML_LISTBOX },
     { "colorscheme", HTML_COLORSCHEME },
     { "perspective", HTML_PERSPECTIVE },
@@ -12744,9 +12746,9 @@ TF_UNIT void union_arm_selftest(JSContext *ctx)
  *                              dirtyWidth + dirtyX, and let dirtyX be 0", so dirtyWidth becomes -2 and step 9
  *                              returns. An engine that clamped dirtyX to zero without subtracting from
  *                              dirtyWidth writes the whole source and answers `RG../BW../..../....`.
- *    9 `ww../ww../..../....` — `t` on an `alpha` TRUE context. Every byte arrives unchanged, INCLUDING the
- *                              zero alpha, which is what makes the opaque road's field 3 below a statement
- *                              about `alpha` rather than about `putImageData`.
+ *    9 `..../..../..../....` — `t` on an `alpha` TRUE context, whose pixels are transparent: the bitmap holds
+ *                              premultiplied components, so their colour is lost, as §4.12.5.7 allows and
+ *                              Chrome does. The opaque road's field 3 below reads the same `t` as white.
  *   10 `I`                   — HTML §4.12.5.1.16's getImageData step 1, "If either the sw or sh arguments are
  *                              zero, then throw an
  *                              "IndexSizeError" DOMException", read off the thrown object's `name`.
@@ -12821,7 +12823,7 @@ TF_UNIT void canvas_pixel_selftest(JSContext *ctx)
 {
     static const char WANT_PIXEL[] =
         "1111|..../..../..../....|RG../BW../..../....|.../.RG/.BW|..../..../..../....|"
-        "..../..../..W./....|.G../.W../..../....|.G../.W../..../....|ww../ww../..../....|I|RG/BW";
+        "..../..../..W./....|.G../.W../..../....|.G../.W../..../....|..../..../..../....|I|RG/BW";
     static const char WANT_OPAQUE[] = "111111|KK/KK|WW/WW|KK/KK|../..";
     static const char WANT_FILL_STYLE[] =
         "#000000|string|#ff0000|#ff00ff|rgba(255, 0, 255, 0.93)|rgba(255, 0, 255, 0.93)|"

@@ -54,6 +54,17 @@ static JSValue p2d_path_of(JSContext *ctx, JSValueConst this_val)
     return b->path;
 }
 
+bool path_2d_is(JSValueConst v)
+{
+    return p2d_box(v) != NULL;
+}
+
+JSValueConst path_2d_path(JSValueConst v)
+{
+    DCHECK(path_2d_is(v), "a Path2D's path was asked of something else");
+    return p2d_box(v)->path;
+}
+
 static void p2d_finalizer(JSRuntime *rt, JSValue val)
 {
     JSClassID id = 0;

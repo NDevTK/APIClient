@@ -74,4 +74,11 @@ int canvas_path_member_optional_from(int magic);
    its own call site and not here. */
 int canvas_path_member(JSContext *ctx, JSValueConst path, int magic, int argc, JSValueConst *argv);
 
+/* canvas_path_member for a CanvasTransform includer, whose `path` is in the space `m` maps the arguments to: "the points
+   passed to the methods, and the resulting lines added to current default path by these methods, must be transformed
+   according to the current transformation matrix before being added to the path". Under a matrix with no inverse it adds
+   nothing, as Chrome 159 does. */
+int canvas_path_member_mapped(JSContext *ctx, JSValueConst path, int magic, int argc, JSValueConst *argv,
+                              const double m[6]);
+
 #endif /* ENGINE_HOST_BROWSER_CORE_CANVAS_CANVAS_PATH_MEMBERS_H */

@@ -23,4 +23,10 @@ extern const struct IdlDictDecl DOM_MATRIX_INIT_DECL;
    `point`, a DOMPoint or DOMPointReadOnly. A new DOMPoint, or JS_EXCEPTION with validate and fixup's TypeError. */
 JSValue dom_matrix_transform_point_init(JSContext *ctx, JSValueConst init, JSValueConst point);
 
+/* A new DOMMatrix over the 2D matrix `m` (a, b, c, d, e, f). */
+JSValue dom_matrix_new_2d(JSContext *ctx, const double m[6]);
+/* §6.4's validate and fixup over `init`, a converted DOMMatrix2DInit or DOMMatrixInit: its six 2D elements at `m`, each the
+   number it denotes (NaN for an unknown with no example), or -1 with the TypeError pending. */
+int dom_matrix_init_2d(JSContext *ctx, JSValueConst init, double m[6]);
+
 #endif

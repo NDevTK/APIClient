@@ -8,38 +8,21 @@
  * storage — would put §4.12.5's bitmap behind whichever context landed first, which is the mistake
  * core/canvas/canvas_path.h already names for the `CanvasPath` mixin.
  *
- * THE BITMAP'S PIXELS ARE A JS TYPED ARRAY, AND THAT IS THE LOAD-BEARING DECISION IN THIS FILE.
- * CLAUDE.md §PLATFORM-DATA-A-FLOW-QUEUES-IS-A-JS-VALUE settles it for exactly this shape: a canvas bitmap is
- * state a FLOW WRITES — one arm puts pixels the other never does — so it must fork per flow, park to the cold
- * tier and resume. Held as a `malloc`'d byte run behind a pointer, a context switch would revert the POINTER
- * and leave the bytes reachable from nothing, which is a leak the runtime's own GC walk cannot see, so no gate
- * would report it; held as a `Uint8ClampedArray` in an internal-slot record, every write is an ordinary
- * property write and the COW delta already captures it. It is the same choice core/html/media_element.c makes
- * for a media element's state and for the same reason.
- * AND IT COSTS NOTHING AT THE PIXEL LAYER, because HTML §4.12.5.7 "Premultiplied alpha and the 2D rendering
- * context" already forced the representation: core/graphics/raster_surface.h stores NON-PREMULTIPLIED RGBA8
- * for a surface a page reads back, which is byte-for-byte what §8.11.1's `ImageData` holds — so the bitmap, an
- * ImageData and a `RasterSurface` are one layout and a copy between any two of them is a copy.
+ * The bitmap is a recording: the pixels last painted, and the operations recorded on them since
+ * (core/canvas/canvas_op.h). Both are JS values the element's record holds and nothing writes once it does, so a flow's
+ * painting is a captured write of one slot, a fork shares its parent's bitmap, and a parked flow takes it along. The
+ * pixels are painted where something reads them (canvas_bitmap_paint_step), premultiplied, as Chromium stores them: HTML
+ * §4.12.5.7 "Premultiplied alpha and the 2D rendering context" allows the loss a round trip through getImageData shows.
  *
- * THE BITMAP IS MATERIALIZED AT CONTEXT CREATION AND NOT AT PARSE, and that is an observation about §4.12.5
- * rather than a saving. A canvas whose context mode is NONE has a bitmap that is "transparent black with a
- * natural width equal to the numeric value of the element's width attribute" — so its only observable is its
- * DIMENSIONS, which core/layout/replaced_element.c already derives from the two content attributes without
- * any storage at all. No algorithm can read a mode-none bitmap's BYTES: `getContext` is what gives a page one.
- * What would move this is a member that reads the bytes without a context — `toDataURL`, `toBlob`, or
- * `transferControlToOffscreen` — and each of those is its own landing.
- *
- * ORIGIN-CLEAN IS THE BITMAP'S AND IS TRUE HERE, WHICH IS §4.12.5.1.2's OWN INITIAL VALUE AND NOT A STUB.
- * "Initially, when one of these bitmaps is created, its origin-clean flag must be set to true", and the only
- * algorithms that clear it are the image-drawing ones (§4.12.5.1.15) and `drawImage`'s pattern sibling, none of
- * which this build has. So `getImageData`'s SecurityError arm is unreachable because nothing can make it
- * reachable, which is a state this engine has made impossible rather than one it has not checked — and the
- * flag is stored rather than derived so that the day an image source lands there is somewhere to clear. */
+ * A canvas in context mode none has no bitmap here: its only observable is its dimensions, which
+ * core/layout/replaced_element.c derives from the content attributes. */
 #ifndef ENGINE_HOST_BROWSER_CORE_HTML_HTML_CANVAS_ELEMENT_H
 #define ENGINE_HOST_BROWSER_CORE_HTML_HTML_CANVAS_ELEMENT_H
 
 #include <stdbool.h>
 #include <stdint.h>
+
+#include <lexbor/dom/dom.h>
 
 #include "quickjs.h"
 
@@ -65,6 +48,10 @@ void html_canvas_install(JSContext *ctx, JSValueConst canvas_proto);
 
 void html_canvas_element_free(JSRuntime *rt);
 
+/* DOM §4.9's attribute change steps for a canvas's `width` and `height`: a canvas in context mode 2d sets its bitmap's
+   dimensions to them, "even if" the value "is the same", which clears the bitmap and resets the context. */
+void html_canvas_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local);
+
 /* ---- the bitmap, for the rendering context that shares it ------------------------------------------------- */
 
 /* THE ELEMENT'S BITMAP, RESOLVED THROUGH THE ELEMENT AND NEVER CACHED BY A CONTEXT. The 2D context creation
@@ -74,32 +61,47 @@ void html_canvas_element_free(JSRuntime *rt);
    initializes and which the IDL exposes anyway — and asks through it, so there is one name for the bitmap and
    sharing is a property of the lookup rather than of anybody's bookkeeping. */
 typedef struct {
-    const uint8_t *rgba;  /* 4 * width * height, non-premultiplied, row-major; NULL for a zero-area bitmap */
     uint32_t width;
     uint32_t height;
     bool     origin_clean;
+    bool     opaque;                /* a context whose alpha is false: a clear bitmap is opaque black */
+    bool     painted;               /* no recorded operation is left to paint */
+    const uint8_t *premultiplied;   /* 4 * width * height bytes, row-major, borrowed from the canvas until its next
+                                       write; NULL for a clear bitmap, and where it is not `painted` */
 } CanvasBitmap;
 
-/* Resolve `canvas`'s bitmap. False when the element has none — which is every canvas in context mode none and
-   every canvas no flow has reached, and is a STATE rather than a failure. Never throws.
-   IT READS THE ELEMENT'S RECORD AND NEVER MINTS ONE, which callers may rely on: core/paint/box_paint.c asks
-   this entry while PAINTING, for HTML §15.4.1 "Embedded content"'s "the element's bitmap, if any", and a
-   minting read would make a painter write to the flow's heap once per canvas it looked at. A canvas with no
-   record has no bitmap, which is the same answer minting one would have produced. */
+/* Whether the bitmap has pixels to paint on: a nonzero area, and Chromium's limits (HTMLCanvasElement's kMaxSkiaDim and
+   CanvasResourceProvider's kMaxCanvasArea) on a side and on the area, past which its canvas draws nothing and reads
+   transparent black. */
+static inline bool canvas_bitmap_is_backed(const CanvasBitmap *b)
+{
+    return b->width != 0 && b->height != 0 && b->width <= 65535 && b->height <= 65535 &&
+           (uint64_t)b->width * b->height <= 268435456u;
+}
+
+/* Resolve `canvas`'s bitmap. False when the element has none, which is every canvas in context mode none and every canvas
+   no flow has reached. Never throws, and never mints the element's record. */
 bool canvas_bitmap_get(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out);
 
-/* canvas_bitmap_get for a member about to change the pixels: the running flow's delta records the bitmap's
-   buffer before this answers, and the answer is a writable pointer to `out->rgba`'s bytes, or NULL where
-   canvas_bitmap_get answers false or a zero-area bitmap. */
-uint8_t *canvas_bitmap_get_for_write(JSContext *ctx, JSValueConst canvas, CanvasBitmap *out);
+/* One step of painting the canvas's recorded operations on the caller's walk `*cache` (NULL, or what an earlier call left;
+   core/canvas/canvas_flush.h's canvas_flush_destroy frees it). True once the bitmap is painted, or has no pixels. */
+struct CanvasFlush;
+bool canvas_bitmap_paint_step(JSContext *ctx, JSValueConst canvas, struct CanvasFlush **cache);
+
+/* The newest operation recorded on the bitmap, or null: what the next one is made after. Owned. */
+JSValue canvas_bitmap_operations(JSContext *ctx, JSValueConst canvas);
+/* `op`, made after canvas_bitmap_operations' answer, is the newest from here on. Taken. */
+void canvas_bitmap_record(JSContext *ctx, JSValueConst canvas, JSValue op);
+/* §4.12.5.1.2: the bitmap's origin-clean flag to false. */
+void canvas_bitmap_taint(JSContext *ctx, JSValueConst canvas);
 
 /* §4.12.5.1's "set bitmap dimensions to width and height", steps 2 to 5 — step 1 is *reset the rendering context
    to its default state*, which the CONTEXT owns and calls this from, so that the one algorithm is not split
-   across two files in an order neither of them states. Allocates `width * height * 4` zero bytes (transparent
-   black) and writes the two content attributes back to match. Returns -1 with an exception pending. */
+   across two files in an order neither of them states. The new bitmap is clear and holds no pixels, and the two
+   content attributes are written back to match. Returns -1 with an exception pending. */
 int canvas_bitmap_set_dimensions(JSContext *ctx, JSValueConst canvas, uint32_t width, uint32_t height);
 
-/* Clear every byte of the bitmap to transparent black, or — when `opaque` — to opaque black, which is
+/* Clear the bitmap to transparent black, dropping what was recorded on it, or — when `opaque` — to opaque black, which is
    §4.12.5.1.2's "the bitmap of such a context starts off as opaque black instead of transparent black" for a
    context whose `alpha` is false. */
 void canvas_bitmap_clear(JSContext *ctx, JSValueConst canvas, bool opaque);

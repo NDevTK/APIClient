@@ -28,10 +28,11 @@ typedef struct {
 
 /* A gradient resolved for one shape. `m` maps gradient coordinates into the shape's user space: the bounding box
    units' matrix (§8.11) where gradientUnits is objectBoundingBox, then gradientTransform. `v` is x1, y1, x2, y2 for
-   a linear gradient and cx, cy, r, fx, fy, fr for a radial one, in gradient coordinates. `stops` is owned and holds
-   at least two; a zeroed struct is no gradient. */
+   a linear gradient and cx, cy, r, fx, fy, fr for a radial one, in gradient coordinates; for a conic one, which HTML
+   §4.12.5.1.10's createConicGradient makes and SVG has none of, it is the start angle, x and y. `stops` is owned and
+   holds at least two; a zeroed struct is no gradient. */
 typedef struct {
-    bool             radial;
+    bool             radial, conic;
     SvgSpreadMethod  spread;
     double           m[6];
     double           v[6];

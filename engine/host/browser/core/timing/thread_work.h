@@ -112,6 +112,10 @@
    3,694,100 words, 5.8 ns a word, over 0.222 us an opcode; one fixture's modular programs. What sets it is
    twStringDomainUs over twStringDomainWords on real sites' compositions. */
 #define THREAD_WORK_UNITS_PER_KI_DOMAIN_WORDS 27
+/* A canvas's painting, per Ki pixels a stage of an operation passes over. A placeholder, not a value: 20 ns a pixel over
+   0.222 us an opcode, from the operators' unit test alone. What sets it is a fit on real sites' canvases of the host's
+   `canvas-raster` stretches against their CPU. */
+#define THREAD_WORK_UNITS_PER_KI_CANVAS_PIXELS 92
 
 #include <stddef.h>
 #include <stdbool.h>
@@ -137,6 +141,7 @@ typedef enum {
     THREAD_WORK_IMAGE_DECODE,   /* encoded image bytes revealed to a decoder (core/image/image_decoder.c) */
     THREAD_WORK_TEXT_SHAPE,     /* code points segmented and shaped (core/layout/text_run.c's shape phases) */
     THREAD_WORK_STRING_DOMAIN,  /* a string domain's search words (solver/concolic.c's composition) */
+    THREAD_WORK_CANVAS_RASTER,  /* pixels a canvas's operations are painted over (core/canvas/canvas_flush.c) */
     THREAD_WORK_N
 } ThreadWorkKind;
 

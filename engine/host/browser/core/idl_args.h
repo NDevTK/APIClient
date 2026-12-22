@@ -307,6 +307,11 @@ typedef enum {
        arm is its arm, and the numeric boundary passes it through. The brand is declared as for
        IDL_STRING_UNLESS_IFACE (idl_iface_brand, or idl_arg_iface for an interface no class names). */
     IDL_DOUBLE_UNLESS_IFACE,
+    /* The §3.6 split of an `unrestricted double` against an interface at one position, HTML §4.12.5.1.13's
+       `isPointInPath(unrestricted double x, unrestricted double y, ...)` against `isPointInPath(Path2D path, ...)`:
+       step 12.4 takes a value implementing the interface and step 12.17 converts every other one. A member whose
+       entries need different argument counts tests its own. The brand is declared as for IDL_STRING_UNLESS_IFACE. */
+    IDL_UNRESTRICTED_DOUBLE_UNLESS_IFACE,
     /* `(object or DOMString)` — Web Cryptography's AlgorithmIdentifier: any Object crosses as itself, and
        everything else, null and undefined included, is the DOMString arm. Not IDL_STRING_OR_DICT: this union
        names no dictionary, so `digest(null, b)` normalizes the algorithm "null" and rejects with
@@ -548,6 +553,7 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
        longer the position was rewritten to the interface before the rule is asked. */
     case IDL_INTERFACE_OR_USVSTRING:
     case IDL_DOUBLE_UNLESS_IFACE:
+    case IDL_UNRESTRICTED_DOUBLE_UNLESS_IFACE:
     case IDL_STRING_UNLESS_OBJECT:
     case IDL_STRING_OR_BUFFERSOURCE:
     case IDL_BUFFERSOURCE_OR_BLOB_OR_USVSTRING:
@@ -579,6 +585,7 @@ static inline bool idl_type_brands_interface(IdlArgType t)
     case IDL_STRING_UNLESS_IFACE:
     /* Likewise: without a brand every value, the CSSNumericValue included, would take the numeric arm. */
     case IDL_DOUBLE_UNLESS_IFACE:
+    case IDL_UNRESTRICTED_DOUBLE_UNLESS_IFACE:
     /* Likewise: without a brand every handle would take the enumeration arm and be a TypeError. */
     case IDL_ENUM_UNLESS_IFACE:
     /* The shorter entry's position is an interface. */
