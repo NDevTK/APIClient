@@ -284,6 +284,24 @@ impl RequestText {
         v
     }
 
+    /// The entries as HTML §4.10.22.6 Converting an entry list to a list of name-value pairs has them: a file's value is
+    /// its name.
+    fn pairs<'b>(
+        &mut self,
+        b: &'b Composed,
+        write: fn(&str) -> String,
+    ) -> Vec<(String, String, Mark, &'b Node)> {
+        let mut entries = self.entries(b, write);
+        for (_, value, mark, n) in &mut entries {
+            if let (NodeValue::Leaf(leaf), Some(f)) = (&n.value, &n.filename)
+                && leaf.kind == LeafKind::File
+            {
+                (*value, *mark) = (write(f), self.known);
+            }
+        }
+        entries
+    }
+
     fn multipart(&mut self, b: &Composed, mime: Option<&str>) -> String {
         let boundary = mime
             .and_then(|m| m.split_once("boundary="))
@@ -291,7 +309,7 @@ impl RequestText {
             .to_owned();
         let mut out = String::new();
         for (name, value, _, n) in self.entries(b, as_it_is) {
-            // HTML §4.10.21.8 Multipart form data escapes these three in a name and a filename.
+            // HTML §4.10.22.8 Multipart form data escapes these three in a name and a filename.
             let field = |s: &str| {
                 s.replace('\n', "%0A")
                     .replace('\r', "%0D")
@@ -391,9 +409,18 @@ impl RequestText {
                     .collect::<Vec<_>>()
                     .join("\n")
             }
+            (Encoding::Text, NodeValue::Fields(_)) => {
+                let entries = self.pairs(b, as_it_is);
+                self.body_lines = table(&entries);
+                // HTML §4.10.22.9 Plain text form data.
+                let line = |(name, value, _, _): &(String, String, Mark, &Node)| {
+                    format!("{name}={value}\r\n")
+                };
+                entries.iter().map(line).collect()
+            }
             (Encoding::Form, NodeValue::Fields(_)) => {
-                self.body_lines = table(&self.entries(b, as_it_is));
-                self.entries(b, form_encoded)
+                self.body_lines = table(&self.pairs(b, as_it_is));
+                self.pairs(b, form_encoded)
                     .iter()
                     .map(|(name, value, _, _)| format!("{}={value}", form_encoded(name)))
                     .collect::<Vec<_>>()

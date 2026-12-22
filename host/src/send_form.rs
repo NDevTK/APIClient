@@ -8,7 +8,7 @@
 //! first. Next diff: the record's recipe re-executed with the person's inputs in its sources, the page's own code
 //! composing the request. Its absence shows as a server refusing a signed request whose body the person changed.
 
-use apiclient_view::body::{Leaf, LeafKind, NodeValue, Span};
+use apiclient_view::body::{Encoding, Leaf, LeafKind, NodeValue, Span};
 use apiclient_view::surface::{ApiRow, BodyContent, Example, Param, Root, Segment};
 
 use apiclient_window::Key;
@@ -72,6 +72,17 @@ fn origin_of(spans: &[Span], origin: &str) -> (String, bool) {
             let attacker = matches!(u.root, Root::Attacker(_));
             (plain_words::source(&u.shape, origin), attacker)
         })
+}
+
+/// The door (solver/endpoint.h) of a form's submission.
+const FORM_SUBMIT: &str = "form-submit";
+
+/// `v` as a submitted form states it (HTML §4.10.22.6 Converting an entry list to a list of name-value pairs, §4.10.22.8
+/// Multipart form data): each newline a CR and an LF.
+fn form_newlines(v: &str) -> String {
+    v.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', "\r\n")
 }
 
 fn decoded(b: &str) -> Option<Vec<u8>> {
@@ -174,7 +185,11 @@ impl SendForm {
                     }
                 };
                 if leaf.kind == LeafKind::File {
-                    return None;
+                    // Only a multipart body holds a file's bytes; the others hold its name.
+                    if c.encoding == Encoding::Multipart {
+                        return None;
+                    }
+                    continue;
                 }
                 let above = path.iter().map(|(_, m)| m.as_str());
                 let name: Vec<&str> = above
@@ -216,7 +231,10 @@ impl SendForm {
     fn edited(&self) -> Option<ApiRow> {
         let mut row = self.row.clone();
         for f in &self.fields {
-            let value = f.value.clone()?;
+            let mut value = f.value.clone()?;
+            if self.row.door == FORM_SUBMIT && !matches!(f.place, Place::Header(_)) {
+                value = form_newlines(&value);
+            }
             match f.place {
                 Place::Param(k) => fill_param(&mut row, k, value),
                 Place::Header(k) => row.headers[k].1 = value,
@@ -660,7 +678,7 @@ fn body_lines(l: &mut Lines, bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::body::{Composed, Encoding, Name, Node, Unknown};
+    use apiclient_view::body::{Composed, Name, Node, Unknown};
     use apiclient_view::surface::Body;
 
     /// `POST https://a.test/api/users/{id}` with the body `{"role": <unknown>, "page": 1}`.
@@ -760,6 +778,40 @@ mod tests {
         assert_eq!(r.address, "https://a.test/api/users/7");
         assert!(r.body.expect("a body").starts_with(b"{\n  \"role\": 3"));
         assert_eq!(v.form.fields[0].others, ["42"]);
+    }
+
+    /// A newline in a submitted form's field is a CR and an LF, in each of a form's encodings, and in a request the page's
+    /// code composed it stays as it was entered.
+    #[test]
+    fn a_forms_newlines() {
+        let mut a = record();
+        let Some(BodyContent::Composed(c)) = a.body.as_mut().map(|b| &mut b.content) else {
+            unreachable!("record() has a composed body");
+        };
+        c.nodes[0].value = NodeValue::Fields(2);
+        let sent = |a: &ApiRow, encoding: Encoding, door: &str| {
+            let mut a = a.clone();
+            a.door = door.to_owned();
+            let Some(BodyContent::Composed(c)) = a.body.as_mut().map(|b| &mut b.content) else {
+                unreachable!("record() has a composed body");
+            };
+            c.encoding = encoding;
+            let mut v = SendView::new(SendForm::new(&a).expect("a form"), vec![]);
+            typed(&mut v, 1, "x\ny");
+            let body = v.form.filled().expect("every field holds a value").body;
+            String::from_utf8(body.expect("a body")).expect("text")
+        };
+        assert_eq!(
+            sent(&a, Encoding::Text, FORM_SUBMIT),
+            "role=x\r\ny\r\npage=1\r\n"
+        );
+        assert_eq!(
+            sent(&a, Encoding::Form, FORM_SUBMIT),
+            "role=x%0D%0Ay&page=1"
+        );
+        assert!(sent(&a, Encoding::Multipart, FORM_SUBMIT).contains("\r\n\r\nx\r\ny\r\n--"));
+        assert_eq!(sent(&a, Encoding::Form, "fetch"), "role=x%0Ay&page=1");
+        assert_eq!(sent(&a, Encoding::Text, "fetch"), "role=x\ny\r\npage=1\r\n");
     }
 
     /// A reply's JSON is laid out with its tokens untouched, and any other text stands as it came.
