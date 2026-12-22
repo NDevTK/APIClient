@@ -21,7 +21,6 @@
 #include <harfbuzz/hb.h>
 #include <unicode/uscript.h>
 
-#include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 #include "core/fonts/small_caps.h"
 
@@ -41,7 +40,7 @@ typedef struct {
 } HarfBuzzGlyph;
 
 typedef struct {
-    FontId face;
+    InstalledFont face;
     double font_size_px;     /* the used `font-size` in CSS pixels, non-negative and finite */
     UScriptCode script;      /* the run's resolved script (core/fonts/run_segmenter.h) */
     bool rtl;                /* the run's bidi embedding level is odd */
@@ -58,12 +57,9 @@ typedef struct {
    after reading the faces. */
 void harfbuzz_shaper_init(void);
 
-/* The installed face's HarfBuzz font; valid after harfbuzz_shaper_init and never freed. Read through
-   core/fonts/font_data.h, as every face's is. */
-hb_font_t *harfbuzz_shaper_installed_font(InstalledFont face);
-/* The immutable HarfBuzz font at its default scale of the face `index` of the file `m` was read from, whose bytes are
-   borrowed for its life, or NULL where HarfBuzz reads those bytes as another face. */
-hb_font_t *harfbuzz_shaper_font_new(const OpenTypeMetrics *m, unsigned index);
+/* The installed face's immutable HarfBuzz font at its default scale (unitsPerEm), which core/fonts/glyph_outline.h
+   draws from; valid after harfbuzz_shaper_init and never freed. */
+hb_font_t *harfbuzz_shaper_font(InstalledFont face);
 
 /* Shapes `text[start, start + len)` with the rest of `text` as HarfBuzz's pre- and post-context, `len` > 0, every
    element a Unicode scalar value (asserted). Answers the glyph count and stores a newly allocated array at

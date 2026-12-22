@@ -321,8 +321,9 @@ typedef struct JSUpdateRendering {
 } JSUpdateRendering;
 
 /* Step 22 of one document across its rests: the layout job its asks are made on, the frame being walked, whose walk
-   has `painted` once it is published, and the child navigables sized so far. A fork sheds it and the copy paints the document again from its first offer: the walk is
-   re-derivable from the tree and cascade the copy stands on, and both arms' trees are equal at the fork. */
+   has `painted` once it is published, and the child navigables sized so far. A fork sheds it and the copy paints the
+   document again from its first offer: the walk is re-derivable from the tree and cascade the copy stands on, and both
+   arms' trees are equal at the fork. */
 typedef struct UrPaint {
     LayoutJob          *job;
     DocumentPaintFrame *frame;
@@ -504,13 +505,14 @@ static void steps_12_to_13(JSContext *docctx)
    read (core/layout/used_value.h, core/css/css_computed_value.h), so the geometry §3.4.1 reads next is current.
    What resolving style does produce is CSS Animations' animations (core/animation/css_animations.h), so the step
    runs the style change event's resting walk over doc (ur_style_recalc) when a cascade input was written since
-   its last one. */
+   its last one. In an agent that paints no frame it is also where a text's font loads start. */
 
 /* Step 16.2.1's style change event over docs[i]'s document, run when doc's cascade inputs moved since its last
    one. Returns a step code for the machine to return, or 0 when doc's CSS animations are current. */
 static int ur_style_recalc(JSContext *ctx, JSUpdateRendering *s, JSContext *docctx)
 {
-    return style_change_event_run(ctx, &s->hdr, &s->swalk, docctx);
+    return g_shows ? style_change_event_run(ctx, &s->hdr, &s->swalk, docctx)
+                   : style_change_event_run_frame(ctx, &s->hdr, &s->swalk, docctx);
 }
 
 /* WHERE docs[i] STANDS INSIDE STEP 16. The step is three parts per document, and they are NOT three stages,

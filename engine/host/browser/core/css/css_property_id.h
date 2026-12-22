@@ -140,7 +140,6 @@ typedef enum {
     X(MIX_BLEND_MODE,      "mix-blend-mode",      LXB_CSS_PROPERTY_MIX_BLEND_MODE, KEYWORD, ALL, MIX_BLEND_MODE)  \
     X(ISOLATION,           "isolation",           LXB_CSS_PROPERTY_ISOLATION,      KEYWORD, ALL, ISOLATION)       \
     X(IMAGE_ORIENTATION,   "image-orientation",   LXB_CSS_PROPERTY_IMAGE_ORIENTATION, KEYWORD, ALL, IMAGE_ORIENTATION) \
-    X(IMAGE_RENDERING,     "image-rendering",     LXB_CSS_PROPERTY_IMAGE_RENDERING, KEYWORD, ALL, IMAGE_RENDERING) \
     X(OBJECT_FIT,          "object-fit",          LXB_CSS_PROPERTY_OBJECT_FIT,     KEYWORD, ALL, OBJECT_FIT)      \
     X(SCROLLBAR_WIDTH,     "scrollbar-width",     LXB_CSS_PROPERTY_SCROLLBAR_WIDTH, KEYWORD, ALL, SCROLLBAR_WIDTH) \
     X(RESIZE,              "resize",              LXB_CSS_PROPERTY_RESIZE,         KEYWORD, ALL, RESIZE)          \

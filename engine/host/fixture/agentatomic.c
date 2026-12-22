@@ -24,7 +24,7 @@ static void probes_agentatomic(const char *js, Probe *tab, int *n) {
              "forks reached the report");
     fold_row(&aa_tt, &aa_why, param_value_is(js, "/api/aadone", "n", "100000"),
              "HTML §8.5.5: no arm's fragment parse produced the 100000 paragraphs it was given");
-    fold_row(&aa_tt, &aa_why, param_value_count_of(js, "/api/aadone", "n", "-1") == 0,
+    fold_row(&aa_tt, &aa_why, !param_value_is(js, "/api/aadone", "n", "-1"),
              "an arm reported before its fragment parse finished");
     const Probe rows[] = {
         { "agent-atomic-arms", aa_tt, "/api/aadone", SESS_EXPLORE, aa_why },

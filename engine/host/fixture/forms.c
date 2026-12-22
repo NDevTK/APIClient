@@ -144,7 +144,7 @@ static void probes_forms(const char *js, Probe *tab, int *n) {
              "step 1 selected nothing (the entry list is then EMPTY, which is the same 0 as selecting the "
              "wrong option and is why the clause below is separate) or the option's value did not fall back "
              "to its collected text");
-    fold_row(&lfasel1_tt, &lfasel1_why, param_value_count_of(js, "https://x.test/api/lfasel1", "sc", "b") == 0,
+    fold_row(&lfasel1_tt, &lfasel1_why, !param_value_is(js, "https://x.test/api/lfasel1", "sc", "b"),
              "§4.10.7 step 1 selected MORE than the first option, or the wrong one: `sc` carries `b`, so the "
              "entry list has an option step 1 never names — it selects the FIRST non-disabled one and returns");
     const char *lfasel2_why = NULL;
@@ -156,7 +156,7 @@ static void probes_forms(const char *js, Probe *tab, int *n) {
              "§4.10.7 step 2 + §4.10.22.4 step 5.6: with BOTH options made selected by the factory's fourth "
              "argument, a single-select submits the LAST one alone, and this record's `sd` does not carry "
              "`b` — step 2 cleared the wrong end of the list, or it cleared everything");
-    fold_row(&lfasel2_tt, &lfasel2_why, param_value_count_of(js, "https://x.test/api/lfasel2", "sd", "a") == 0,
+    fold_row(&lfasel2_tt, &lfasel2_why, !param_value_is(js, "https://x.test/api/lfasel2", "sd", "a"),
              "§4.10.7 step 2 did not run: `sd` carries `a` as well as `b`, so TWO options were selected on a "
              "select with no `multiple` attribute — \"set the selectedness of all but the last option element "
              "with its selectedness set to true … to false\" is exactly what did not happen");

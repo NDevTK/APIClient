@@ -1,6 +1,6 @@
 /* The style change event's walk: the elements whose CSS animations core/animation/css_animations.h and CSS
- * transitions core/animation/css_transitions.h update when their style is resolved, and whose images
- * core/css/style_image.h fetches then, as a resting step that a step machine owns.
+ * transitions core/animation/css_transitions.h update when their style is resolved, as a resting step that a step
+ * machine owns.
  *
  * The walk holds a layout job of its own and updates elements under a resting drive, charged as a DOM walk; it
  * rests where the drive's allowance is spent or an element's author match parks, and forks the owning machine
@@ -39,6 +39,10 @@ void style_change_walk_destroy(JSContext *ctx, void *walk);
    event's work growing with the Document's elements, not the written ones: a write and an offsetWidth read in a
    loop charge a whole walk per iteration. */
 int style_change_event_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx);
+/* The same for a frame no one is shown (core/rendering/rendering.h), where laying the text out in a paint is what would
+   start its font loads: the walk starts them, and runs for a pending visual update too, since written text is no cascade
+   input. */
+int style_change_event_run_frame(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx);
 /* The same over the Document `node` belongs to, whose realm must exist. */
 int style_change_event_run_for(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, lxb_dom_node_t *node);
 

@@ -10,7 +10,7 @@ static void tt_eval_row(const char *js, const char *url, const char *key, const 
     fold_row(tt, why, !!strstr(js, reach), "NOT REACHED: the statement's fetch record is absent");
     fold_row(tt, why, param_value_is(js, url, "n", "1"),
              "the default policy's createScript did not run for this compilation");
-    fold_row(tt, why, param_value_count_of(js, url, "n", "2") == 0,
+    fold_row(tt, why, !param_value_is(js, url, "n", "2"),
              "the default policy's createScript ran twice for one compilation — its answer was not carried across "
              "a rest or a fork");
     fold_row(tt, why, param_value_is(js, url, key, val), "the statement's own answer is not the browser's");

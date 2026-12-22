@@ -191,13 +191,8 @@ static int word_in(const char *word, const char *list) {
    non-negative integer, `p` a positive integer, `z` a non-zero integer, `b` true or false, `s` a string. A detail
    holds exactly its kind's fields, in any order, since the zone's JSON writer orders members by name and the
    engine's by the act's own order. */
-#define ACT_POINTER "clientX:n clientY:n screenX:n screenY:n movementX:n movementY:n button:u buttons:u modifiers:u " \
-                    "clicks:u act:p"
 static const struct { const char *kind, *fields; } ACT_DETAIL[] = {
-    { "move", ACT_POINTER },
-    { "press", ACT_POINTER },
-    { "release", ACT_POINTER },
-    { "pointer-leave", ACT_POINTER },
+    { "click", "clientX:n clientY:n screenX:n screenY:n" },
     { "wheel", "clientX:n clientY:n screenX:n screenY:n deltaX:n deltaY:n modifiers:u" },
     { "key", "pressed:b repeat:b key:s code:s text:s location:u keyCode:u modifiers:u" },
     { "traverse", "delta:z" },

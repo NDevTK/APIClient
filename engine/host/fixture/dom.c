@@ -117,7 +117,7 @@ static void probes_dom(const char *js, Probe *tab, int *n) {
     fold_row(&domproto_tt, &domproto_why, param_value_is(js, "/api/protoid", "v", "shared"),
              "§4.4 two elements do not share ONE function object: /api/protoid's `v` does not carry "
              "`shared` — the member is installed per instance rather than on the PROTOTYPE");
-    fold_row(&domproto_tt, &domproto_why, param_value_count_of(js, "/api/protoid", "v", "percopy") == 0,
+    fold_row(&domproto_tt, &domproto_why, !param_value_is(js, "/api/protoid", "v", "percopy"),
              "§4.4 a per-element copy of the member EXISTS: /api/protoid's `v` carries `percopy`, which is "
              "the answer the old code gave and must not be one this run can still produce");
     const char *cdnull_why = NULL;
@@ -139,7 +139,7 @@ static void probes_dom(const char *js, Probe *tab, int *n) {
     fold_row(&tcnull_tt, &tcnull_why, param_value_is(js, "/api/tcnull", "v", "nochild"),
              "§4.9.3 `DOMString? textContent` set to null did not leave the element with NO child: "
              "/api/tcnull's `v` does not carry `nochild`");
-    fold_row(&tcnull_tt, &tcnull_why, param_value_count_of(js, "/api/tcnull", "v", "child") == 0,
+    fold_row(&tcnull_tt, &tcnull_why, !param_value_is(js, "/api/tcnull", "v", "child"),
              "§4.9.3 textContent set to null left a child behind — /api/tcnull's `v` carries `child`, which "
              "is the four-character string `null` having been inserted as a text node");
     const char *nodeval_why = NULL;

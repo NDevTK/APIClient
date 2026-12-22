@@ -18,9 +18,9 @@ static void probes_ifrunk(const char *js, Probe *tab, int *n) {
              "NOT REACHED: the inserted frame's Document ran no script");
     fold_row(&ct, &cwhy, !!strstr(js, "\"/api/ifu-childfork"),
              "the child's pathname held only its example: its Document's address lost what it was computed from");
-    fold_row(&ft, &fwhy, param_env_arm_is(js, "/api/ifu-end", "b", "?b"),
+    fold_row(&ft, &fwhy, param_value_is(js, "/api/ifu-end", "b", "?b"),
              "the arm that kept the frame does not show the Document it navigated to");
-    fold_row(&ft, &fwhy, param_env_arm_is(js, "/api/ifu-end", "b", "?c"),
+    fold_row(&ft, &fwhy, param_value_is(js, "/api/ifu-end", "b", "?c"),
              "the arm that changed the frame again does not show that Document");
     fold_value_only(&nt, &nwhy, js, "/api/ifu-end", "n", "about:",
                     "the frame whose `src` holds no example did not stay at about:blank");

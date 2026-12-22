@@ -6,7 +6,6 @@
 #include "core/frame/location_source.h"
 #include "solver/solve.h"
 #include "solver/recipe.h"
-#include "fixture/person_click.h"
 
 /* The re-fire document's asks (fixture_ask_refire): each answer of solve_refire, -1 before the ask; and whether
    the finding's recipe read back and re-wrote to its own bytes and digest with no analysis marker in it. */
@@ -66,18 +65,19 @@ static void refire_consult(JSContext *ctx) {
     }
 }
 
-/* Whether recipe.h's `A` grammar holds both ways: a recipe stating a person's press at a parsed element, due after a
-   reply, and the tool's activation of a child document, due after that press, writes, reads back and re-writes to
+/* Whether recipe.h's `A` grammar holds both ways: a recipe stating a person's click at a parsed element, due after a
+   reply, and the tool's activation of a child document, due after that click, writes, reads back and re-writes to
    its own bytes; and the reader refuses a target named by an author's id, an act due after itself, a detail holding
    a member its kind does not name, and a traversal by 0. */
 static int rf_act_grammar(void) {
     static const char *const refused[] = {
-        "A6:person5:press0:6:#rfOut2:{}0:8:complete\n",
+        "A6:person5:click0:6:#rfOut2:{}0:8:complete\n",
         "A4:tool10:activation0:8:document2:{}3:A 08:complete\n",
-        "A6:person5:press0:7:parse#755:{\"clientX\":1,\"clientY\":1,\"screenX\":1,\"screenY\":1,\"x\":1}0:8:complete\n",
+        "A6:person5:click0:7:parse#755:{\"clientX\":1,\"clientY\":1,\"screenX\":1,\"screenY\":1,\"x\":1}0:8:complete\n",
         "A6:person8:traverse0:6:window11:{\"delta\":0}0:8:complete\n",
     };
-    RecipeAct press = { "person", "press", "", "parse#7", TF_PERSON_POINTER_DETAIL("3", "4", "3", "4", "1", "1"),
+    RecipeAct click = { "person", "click", "", "parse#7",
+                        "{\"clientX\":3,\"clientY\":4,\"screenX\":3,\"screenY\":4}",
                         "R 0 GET https://x.test/data/a.json", "interactive" };
     RecipeAct act = { "tool", "activation", ".1-00000000000000ab", "document", "{}", "A 0", "complete" };
     Recipe *r = recipe_new(), *back;
@@ -89,7 +89,7 @@ static int rf_act_grammar(void) {
     r->sink = strdup("innerHTML"); r->src = strdup(LOCATION_HASH_SRC); r->root = strdup(LOCATION_HASH_SRC);
     CHECK(r->sink && r->src && r->root, "the fixture could not build a recipe");
     recipe_pieced_of(&r->payload, "<b>");
-    recipe_add_act(r, &press);
+    recipe_add_act(r, &click);
     recipe_add_act(r, &act);
     text = recipe_write(r, &n);
     back = recipe_read(text, n, &why);

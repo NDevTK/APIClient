@@ -790,12 +790,10 @@ static JSValue js_svg_resource_state(JSContext *ctx, JSValueConst this_val, int 
    (core/paint/painted_frame.h), rasterized as the composite does (document_paint_raster, so an iframe shows its
    child navigable's active document now) at the viewport's device ratio, as "rrggbb" hex; null where no rendering
    opportunity has painted the document, it has no rendered region, or the point lies outside it. A fixture's
-   own surface. The last raster answers for its frame until another is asked of, since a frame is immutable
-   (document_paint_serial), unless it shows a child navigable. */
+   own surface. */
 static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
-    static RasterSurface out;
-    static uint64_t held;
     const DocumentPaintFrame *frame = painted_frame_last(ctx);
+    RasterSurface out;
     DocumentPaintCount count;
     double x, y, dpr = viewport_device_pixel_ratio(ctx);
     uint8_t px[4];
@@ -806,19 +804,18 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     if (argc < 2 || JS_ToFloat64(ctx, &x, argv[0]) < 0 || JS_ToFloat64(ctx, &y, argv[1]) < 0)
         return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
     if (frame == NULL) return JS_NULL;
-    if (held != document_paint_serial(frame)) {
-        const DisplayList *dl = document_paint_list(frame);
-
+    if (!document_paint_raster(frame, &out, &count)) {
         raster_surface_free(&out);
-        document_paint_raster(frame, &out, &count);
-        held = document_paint_serial(frame);
-        for (size_t i = 0; i < dl->n; i++)
-            if (dl->v[i].kind == DISPLAY_MARK_SURFACE) held = 0;
+        return JS_NULL;
     }
     dx = (int)floor(x * dpr);
     dy = (int)floor(y * dpr);
-    if (dx < 0 || dy < 0 || dx >= out.width || dy >= out.height) return JS_NULL;
+    if (dx < 0 || dy < 0 || dx >= out.width || dy >= out.height) {
+        raster_surface_free(&out);
+        return JS_NULL;
+    }
     raster_surface_get(&out, dx, dy, px);
+    raster_surface_free(&out);
     snprintf(hex, sizeof hex, "%02x%02x%02x", px[0], px[1], px[2]);
     return JS_NewString(ctx, hex);
 }
@@ -2452,8 +2449,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pacedmessage.h"
 #include "fixture/repost.h"
 #include "fixture/personwheel.h"
-#include "fixture/personpointer.h"
-#include "fixture/personact.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
 #include "fixture/opdue.h"
@@ -2538,11 +2533,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/frameviewport.h"
 #include "fixture/svgres.h"
 #include "fixture/menulist.h"
-#include "fixture/webfont.h"
 #include "fixture/controlstyled.h"
-#include "fixture/bgimage.h"
-#include "fixture/imagescale.h"
-#include "fixture/fitcontrol.h"
 #include "fixture/inputparts.h"
 #include "fixture/gridfill.h"
 #include "fixture/gentext.h"
@@ -3242,8 +3233,6 @@ TF_DOCS[] = {
     { "pacedmessage", HTML_PACEDMESSAGE },
     { "repost", HTML_REPOST },
     { "personwheel", HTML_PERSONWHEEL },
-    { "personpointer", HTML_PERSONPOINTER },
-    { "personact", HTML_PERSONACT },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
     { "opdue", HTML_OPDUE },
@@ -3332,11 +3321,7 @@ TF_DOCS[] = {
     { "frameviewport", HTML_FRAMEVIEWPORT },
     { "svgres", HTML_SVGRES },
     { "menulist", HTML_MENULIST },
-    { "webfont", HTML_WEBFONT },
     { "controlstyled", HTML_CONTROLSTYLED },
-    { "bgimage", HTML_BGIMAGE },
-    { "imagescale", HTML_IMAGESCALE },
-    { "fitcontrol", HTML_FITCONTROL },
     { "inputparts", HTML_INPUTPARTS },
     { "gridfill", HTML_GRIDFILL },
     { "gentext", HTML_GENTEXT },
@@ -11183,6 +11168,18 @@ unsigned long g_probe_frontier_gen;
 long g_tf_walk_at_run = -1;
 
 
+/* States the first value `param_value_is` refused in this process. Named residual. Not covered: a row that takes its answer
+   from it still passes, since rows about an environment fact's other arm read it too. Next diff builds: those rows on
+   param_env_arm_is, and then every row of a refusing function answering 0. Absence shows as: this line under a passing row. */
+static void refusal_state(void) {
+    static bool stated;
+
+    if (stated || tf_refusal() == NULL) return;
+    stated = true;
+    printf("@REFUSED %s\n", tf_refusal());
+    fflush(stdout);
+}
+
 /* Fill `out` with the rows this invocation carries and answer how many. Every row's `ok` is computed by the
    functions above from the same bytes, so the mid-run report and the final one are the same function of
    them. */
@@ -11210,7 +11207,9 @@ static int probes_eval(const char *js, Probe *out, int cap) {
         int from_ = np;                                                                      \
         DCHECK(full || k < sel.n, "a sample reached a probe function the full pass did not count"); \
         DCHECK(k < USHRT_MAX, "the probe table has more functions than a row's owner can name");   \
+        tf_refusal_clear();                                                                  \
         if (full || sel.keep[k]) fn(js, probes, &np);                                        \
+        refusal_state();                                                                     \
         for (int r_ = from_; r_ < np; r_++) owner[r_] = (unsigned short)k;                   \
         k++;                                                                                 \
     } while (0)
@@ -21683,12 +21682,7 @@ int main(int argc, char **argv) {
         thread_work_census(&at_run);
         g_tf_walk_at_run = (long)at_run.charged_input[THREAD_WORK_DOM_WALK];
     }
-    if (g_tf_host && g_tf_host->person_world) {
-        CHECK(cold_residue == NULL, "a document whose run is the person's world was resumed from a park");
-        engine_run_person_world(ctx);
-    } else {
-        engine_run(ctx, cold_residue);   /* @H + @S detection */
-    }
+    engine_run(ctx, cold_residue);   /* @H + @S detection */
     if (cold_whole_path) tf_whole_store(cold_whole_path);
     /* No verify call: the candidate re-fires are FLOWS on the same frontier, so engine_run already ran them. */
     /* THE TREE IS NOT DESTROYED HERE ANY MORE — it goes at the END of this function, where main.c's own

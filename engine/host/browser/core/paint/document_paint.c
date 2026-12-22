@@ -259,12 +259,6 @@ static uint32_t dp_rounded_clips(const void *r)
            "a published frame's rounded clips hold spare capacity — document_paint_finish seals them");
     return (uint32_t)f->dl.rrect_n;
 }
-static uint32_t dp_tiles(const void *r)
-{
-    const DocumentPaintFrame *f = r;
-    DCHECK(f->dl.tile_cap == f->dl.tile_n, "a published frame's tiles hold spare capacity — document_paint_finish seals them");
-    return (uint32_t)f->dl.tile_n;
-}
 static uint32_t dp_title_bytes(const void *r)
 {
     return ((const DocumentPaintFrame *)r)->title_n;
@@ -281,14 +275,12 @@ static const JSRecordField DP_FRAME_FIELDS[] = {
       &DP_GRADIENT_LAYOUT },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, rrect), JS_REC_POD_ARRAY, sizeof(DisplayRRect),
       dp_rounded_clips, NULL },
-    { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, tile), JS_REC_POD_ARRAY, sizeof(DisplayTile), dp_tiles,
-      NULL },
     { offsetof(DocumentPaintFrame, walk), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, ctx), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, root), JS_REC_NULL, 0, NULL, NULL },
 };
 const JSRecordLayout DOCUMENT_PAINT_FRAME_LAYOUT = {
-    sizeof(DocumentPaintFrame), NULL, 0, DP_FRAME_FIELDS, 10, NULL
+    sizeof(DocumentPaintFrame), NULL, 0, DP_FRAME_FIELDS, 9, NULL
 };
 
 bool document_paint_finished(const DocumentPaintFrame *f)

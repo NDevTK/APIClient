@@ -113,10 +113,7 @@ const DisplayList *document_paint_list(const DocumentPaintFrame *f);
 bool document_paint_raster(const DocumentPaintFrame *f, RasterSurface *out, DocumentPaintCount *count);
 /* `document_paint_raster` as the zone composes it: `out` (empty on entry, the caller's to free with
    display_layers_free) holds the frame's pictures over its device region cut around each child a peer instance
-   paints (core/paint/display_list_raster.h's layers). False, with `out` empty, where there is no region.
-   Named residual. Not covered: both run to completion when the host reads a frame, and charge no flow, however large a
-   blur, an image or the region is. Next diff builds: a raster job that rests at the work quantum and charges its pixels.
-   Absence shows as: one read holding the thread for longer than a quantum on a page with a wide blurred shadow. */
+   paints (core/paint/display_list_raster.h's layers). False, with `out` empty, where there is no region. */
 bool document_paint_raster_layers(const DocumentPaintFrame *f, DisplayLayers *out, DocumentPaintCount *count);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_PAINT_DOCUMENT_PAINT_H */
