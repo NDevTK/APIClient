@@ -226,7 +226,7 @@ function docArrays(text) {
 }
 
 /* TF_DOCS's entries as { name, macro, line }. */
-function docTable(text) {
+export function docTable(text) {
   const lines = text.split("\n");
   const open = lines.findIndex((l) => /^TF_DOCS\[\] = \{/.test(l));
   if (open < 0) throw new Error(`[fixturepick] ${DOC_TABLE} declares no TF_DOCS table`);
