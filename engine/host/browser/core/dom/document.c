@@ -3676,9 +3676,9 @@ static void document_install_members(JSContext *ctx, JSValueConst proto)
     idl_install_method(ctx, proto, "createEvent", g_id_create_event);
     /* The tree accessors and the strings. */
 
-    /* Named residual. Not covered: the `body` setter, `plugins`, `scrollingElement`, `execCommand`,
+    /* Named residual. Not covered: the `body` setter, `plugins`, `execCommand`,
        `designMode`, `fonts`, `evaluate`, `hasStorageAccess` and the obsolete members of HTML §16.3, which no
-       component installs. Next diff builds: `scrollingElement` and the setter, then `execCommand`, whose
+       component installs. Next diff builds: the setter, then `execCommand`, whose
        absence is the one a page does not test for. Absence shows as: a TypeError at
        `document.execCommand("copy")`. */
     idl_install_accessor(ctx, proto, "documentElement", js_doc_tree, 0, -1);

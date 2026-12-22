@@ -7,11 +7,14 @@
 #include <stdint.h>
 
 #include <lexbor/dom/dom.h>
+#include <lexbor/tag/tag.h>
 
 #include "check.h"
 #include "quickjs.h"
+#include "core/animation/style_change_event.h"
 #include "core/dom/document.h"
 #include "core/dom/document_view.h"
+#include "core/dom/element_view.h"
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
 #include "core/events/event_target.h"
@@ -192,6 +195,87 @@ static const IdlStepDecl DV_POINT_STEP = {
     "CSSOM VIEW §5 \"Extensions to the Document Interface\" elementFromPoint() and elementsFromPoint()", DV_POINT_STEPS
 };
 
+/* ---- `scrollingElement` ---------------------------------------------------------------------------------- */
+
+static int g_id_scrolling = -1;
+
+#define DV_SCROLLING_STAGES(X) \
+    X(DV_SCROLLING_BODY, "CSSOM VIEW §5 \"Extensions to the Document Interface\" scrollingElement (a quirks mode body's " \
+                         "potentially scrollable test under a resting drive, else the root element)")
+enum { IDL_STEP_STAGE_BASE(DV_SCROLLING_STAGES) DV_SCROLLING_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const DV_SCROLLING_STEPS[] = { DV_SCROLLING_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    StyleChangeWalk *walk;   /* the style change event's walk, a cache; NULL while none is in progress */
+    LayoutJob *job;          /* owned, declared through layout_job_step_ops; NULL until the test begins */
+} DvScrollingState;
+
+static void dv_scrolling_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    DvScrollingState *s = st;
+
+    v->cache(ctx, (void **)&s->walk, style_change_walk_destroy);
+    v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
+}
+
+static int js_dv_scrolling_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
+                                JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    DvScrollingState *s = st;
+    lxb_dom_node_t *doc = node_of(hdr->this_val), *body;
+    LayoutJobDrive d;
+    bool asked, scrollable = false;
+    int rc;
+
+    (void)argc; (void)argv; (void)cb_result; (void)out_cb; (void)out_argc;
+    STEP_DISPATCH(DV_SCROLLING_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(DV_SCROLLING_BODY);
+    if (lxb_dom_interface_document(doc)->compat_mode != LXB_DOM_DOCUMENT_CMODE_QUIRKS) {
+        body = document_document_element_of(doc);
+        *presult = body ? node_wrap(ctx, body) : JS_NULL;
+        return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
+    }
+    /* The body element is the first `body` child of the root, which a frameset is not (CSSOM View §2). */
+    body = document_body_of(doc);
+    if (body == NULL || body->local_name != LXB_TAG_BODY) {
+        *presult = JS_NULL;
+        return JS_STEP_DONE;
+    }
+    /* A document no navigable presents has no box to scroll. */
+    if (document_active_realm_of(doc) != NULL) {
+        if (s->job == NULL) {
+            rc = style_change_event_run_for(ctx, hdr, &s->walk, body);
+            if (rc) return rc;
+            s->job = layout_job_new();
+        }
+        rc = layout_job_fork(ctx, hdr, s->job);
+        if (rc) return rc;
+        rest_unit_begin(REST_UNIT_LAYOUT_WORK);
+        layout_job_enter(s->job);
+        asked = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(body);
+        layout_job_drive_end(&d);
+        rest_unit_end();
+        if (asked) scrollable = element_view_body_scrollable(body);
+        layout_job_leave(s->job);
+        if (layout_job_declined(s->job)) {
+            rc = layout_job_fork(ctx, hdr, s->job);
+            return rc ? rc : JS_STEP_YIELD;
+        }
+        if (!asked) {
+            layout_job_rested(s->job);
+            return JS_STEP_YIELD;
+        }
+    }
+    *presult = scrollable ? JS_NULL : node_wrap(ctx, body);
+    return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
+}
+
+static const IdlStepDecl DV_SCROLLING_STEP = {
+    js_dv_scrolling_step, sizeof(DvScrollingState), dv_scrolling_visit, NULL,
+    "CSSOM VIEW §5 \"Extensions to the Document Interface\" scrollingElement", DV_SCROLLING_STEPS
+};
+
 void document_view_init(JSContext *ctx)
 {
     static const IdlArgType POINT[2] = { IDL_DOUBLE, IDL_DOUBLE };
@@ -203,6 +287,8 @@ void document_view_init(JSContext *ctx)
         g_id_shadow[m] = idl_method_id_step(ctx, POINT, 2, NULL, 0, &DV_POINT_STEP, m);
         idl_this_iface(shadow_root_is_value, "ShadowRoot");
     }
+    g_id_scrolling = idl_getter_id_step(ctx, &DV_SCROLLING_STEP, 0);
+    idl_this_iface(document_is, "Document");
 }
 
 static void dv_install(JSContext *ctx, JSValueConst proto, const int *id)
@@ -214,6 +300,7 @@ static void dv_install(JSContext *ctx, JSValueConst proto, const int *id)
 void document_view_install(JSContext *ctx, JSValueConst proto)
 {
     dv_install(ctx, proto, g_id);
+    idl_install_accessor_step(ctx, proto, "scrollingElement", g_id_scrolling, -1);
 }
 
 void document_view_install_shadow_root_members(JSContext *ctx, JSValueConst proto)
@@ -224,4 +311,5 @@ void document_view_install_shadow_root_members(JSContext *ctx, JSValueConst prot
 void document_view_free(void)
 {
     for (int m = 0; m < DV_MEMBER_N; m++) g_id[m] = g_id_shadow[m] = -1;
+    g_id_scrolling = -1;
 }

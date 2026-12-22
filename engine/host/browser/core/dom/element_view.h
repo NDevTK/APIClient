@@ -215,6 +215,11 @@ bool element_view_has_box(const lxb_dom_node_t *n);
    element_view_has_box answers on that job without matching anything. */
 bool element_view_box_tests_ask(const lxb_dom_node_t *n);
 
+/* Whether the body element `body` is potentially scrollable (CSSOM View §2 "Terminology") in some axis, its parent's
+   `overflow: clip` read as `hidden`, which is §5's scrollingElement question alone. Asked on a layout job on which
+   element_view_box_tests_ask(body) answered true. */
+bool element_view_body_scrollable(lxb_dom_node_t *body);
+
 /* css-display-3 §2.5 "Box Generation: the none and contents keywords"' OTHER HALF — whether ANY box is
    generated anywhere in `n`'s subtree, `n`'s own included. §2.5 states its two keywords apart and the
    difference is exactly a subtree: `none` is "the element and its descendants generate no boxes or text

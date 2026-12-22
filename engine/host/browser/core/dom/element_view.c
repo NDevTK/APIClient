@@ -400,6 +400,15 @@ static bool ev_potentially_scrollable(const EvTarget *t, bool vertical)
     return ev_axis_clips_or_scrolls(parent, vertical) && ev_axis_clips_or_scrolls(t->node, vertical);
 }
 
+bool element_view_body_scrollable(lxb_dom_node_t *body)
+{
+    lxb_dom_element_t *parent = lxb_dom_interface_element(body->parent);
+
+    if (!element_view_has_box(body)) return false;
+    return (!css_computed_keyword_is(parent, "overflow-x", CSS_KEYWORD_VISIBLE) && ev_axis_clips_or_scrolls(body, false)) ||
+           (!css_computed_keyword_is(parent, "overflow-y", CSS_KEYWORD_VISIBLE) && ev_axis_clips_or_scrolls(body, true));
+}
+
 /* "…is not potentially scrollable IN AT LEAST ONE AXIS" — the shape `scrollTop`/`scrollLeft` ask for. The
    `scrollWidth`/`scrollHeight` step asks about ONE NAMED axis instead, which is why both spellings exist and
    why neither is written in terms of the other. */
@@ -410,7 +419,7 @@ static bool ev_not_potentially_scrollable_in_some_axis(const EvTarget *t)
 
 /* "…is not potentially scrollable in EITHER AXIS" — a THIRD spelling, and a different condition from the one
    above rather than another way of writing it. §6's `scroll()`, `scrollTo()` and `scrollBy()` are the members
-   that ask it (and §5's `scrollingElement`, which this engine answers elsewhere), while the
+   that ask it (and §5's `scrollingElement`, through element_view_body_scrollable), while the
    `scrollTop`/`scrollLeft` setter beside them asks the at-least-one form — the spec really does write the two
    differently at two adjacent steps, so a body potentially scrollable in exactly ONE axis takes the window
    branch from the setter and NOT from the method. Reading either spelling as the other is a body that scrolls
