@@ -1633,6 +1633,7 @@ static long g_host_answered;
 static long g_host_answers_extra;
 /* Standbys left before a peer answer was taken, and those the peer's exhaustion retired. */
 static long g_answer_standbys, g_answer_standbys_retired;
+static long g_drive_rows_retired;   /* drive rows that made every choice they held */
 /* Candidates retired because their delivery contradicted an arm of their recorded path (Flow.delivery_contradicted),
    a departure arm of its own beside the standbys the FLOW_STEP_RETIRED arm also ends. */
 static long g_cands_contradicted;
@@ -7821,6 +7822,9 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     sib->close_req_asked = parent->close_req_asked;
     /* And its page epoch, which the bodies its parent's takes marked are read against (flow.h's `page_epoch`). */
     sib->page_epoch = parent->page_epoch;
+    /* What its path left to a drive row; an arm is no row itself (engine_drive_row_leave makes one). */
+    sib->row_acts_at = parent->row_acts_at;
+    sib->row_seeds_at = parent->row_seeds_at;
     sib->persist_wrote = parent->persist_wrote;
     /* The arm continues its parent's timeline, so its parks are witnessed under the parent's tag (lineage.h). */
     sib->lineage = parent->lineage;
@@ -9168,7 +9172,8 @@ static int engine_orphan_hold(JSContext *ctx, JSValueConst fn) {
     CHECK(!JS_IsException(cell), "engine: OOM holding a closure born on a flow's path");
     /* Defined, not set: a fresh Array's own elements, which no setter on Array.prototype intercepts. */
     CHECK(JS_DefinePropertyValueUint32(ctx, cell, 0, JS_DupValue(ctx, fn), JS_PROP_C_W_E) >= 0 &&
-              JS_DefinePropertyValueUint32(ctx, cell, 1, f->orphan_held, JS_PROP_C_W_E) >= 0,
+              JS_DefinePropertyValueUint32(ctx, cell, 1, f->orphan_held, JS_PROP_C_W_E) >= 0 &&
+              JS_DefinePropertyValueUint32(ctx, cell, 2, JS_NewInt64(ctx, f->page_epoch), JS_PROP_C_W_E) >= 0,
           "engine: OOM holding a closure born on a flow's path");
     thread_work_analysis_end(&span);
     f->orphan_held = cell;
@@ -9206,7 +9211,8 @@ static void engine_orphan_held_prune(JSContext *ctx, Flow *f) {
             JSValue cell = JS_NewArray(ctx);
 
             CHECK(!JS_IsException(cell) && JS_DefinePropertyValueUint32(ctx, cell, 0, fn, JS_PROP_C_W_E) >= 0 &&
-                      JS_DefinePropertyValueUint32(ctx, cell, 1, kept, JS_PROP_C_W_E) >= 0,
+                      JS_DefinePropertyValueUint32(ctx, cell, 1, kept, JS_PROP_C_W_E) >= 0 &&
+                      JS_DefinePropertyValueUint32(ctx, cell, 2, JS_GetPropertyUint32(ctx, at, 2), JS_PROP_C_W_E) >= 0,
                   "engine: OOM pruning a flow's held closures");
             kept = cell;
         } else {
@@ -9674,6 +9680,7 @@ static JSValue *engine_orphan_call(JSContext *ctx, JSValueConst fn, int argc, ui
    0 is "nothing to take", which lets the caller finish. */
 /* The census rows and slot keys of the two drive mints (decide_fork_arrival), each keyed with the body's locator. */
 #define ORPHAN_SEED_WHY  "(a function the page never called was driven — no predicate was asked)"
+#define DRIVE_ROW_WHY    "(the drives of a task boundary were left to a row — no predicate was asked)"
 #define LISTENER_ACT_WHY "(a person or the attacker acted on a listener's target — no predicate was asked)"
 
 /* The act that runs `fn` as a listener in the running flow's world (core/events/listener_act.h), malloc'd, or NULL. */
@@ -9927,21 +9934,54 @@ static uint64_t engine_orphan_list_extend(JSContext *ctx, Flow *f) {
     return n;
 }
 
-/* The next body of `f`'s list (quickjs.h's JS_OrphanTakerTake) into `t`, and whether there was one. */
+/* Lists the closures the drive row `f` holds that were born since its path last left a row (flow.h's `row_since`),
+   once. Answers the cells read. */
+static uint64_t engine_orphan_list_fresh(JSContext *ctx, Flow *f) {
+    JSValue *fns = NULL;
+    JSValueConst at = f->orphan_held;
+    uint32_t n = 0, cap = 0;
+
+    if (f->orphan_fresh) return 0;
+    while (!JS_IsUndefined(at)) {
+        JSValue fn = JS_GetPropertyUint32(ctx, at, 0), next = JS_GetPropertyUint32(ctx, at, 1);
+        JSValue born = JS_GetPropertyUint32(ctx, at, 2);
+        int64_t epoch;
+
+        CHECK(JS_ToInt64(ctx, &epoch, born) == 0, "engine: a held closure's cell states no birth epoch");
+        JS_FreeValue(ctx, fn);     /* borrowed, as `next` is: the cells hold them */
+        JS_FreeValue(ctx, next);
+        if (epoch < f->row_since) break;   /* newest first */
+        if (n == cap) {
+            cap = cap ? cap * 2 : 64;
+            fns = realloc(fns, sizeof *fns * cap);
+            CHECK(fns != NULL, "engine: OOM reading a drive row's fresh closures");
+        }
+        fns[n++] = fn;
+        at = next;
+    }
+    if (n) f->orphan_fresh = JS_OrphanListExtend(ctx, NULL, f->orphan_held, fns, n);
+    free(fns);
+    return n;
+}
+
+/* The next body of `f`'s list, its fresh ones' while it holds those (quickjs.h's JS_OrphanTakerTake), into `t`, and
+   whether there was one. */
 static bool engine_orphan_listed(JSContext *ctx, Flow *f, OrphanTake *t) {
     JSRuntime *rt = JS_GetRuntime(ctx);
     ThreadWorkAnalysis search;
     ThreadWorkSpan span;
     uint64_t read;
+    JSOrphanList *list;
     int took = 0;
 
     thread_work_analysis_begin(&search);
     thread_work_begin(&span);
-    read = engine_orphan_list_extend(ctx, f);
-    if (f->orphan_list) {
-        if (!JS_OrphanTakerReads(f->orphan_taker, f->orphan_list, f->page_epoch)) {
+    read = f->row & FLOW_ROW_FRESH ? engine_orphan_list_fresh(ctx, f) : engine_orphan_list_extend(ctx, f);
+    list = f->row & FLOW_ROW_FRESH ? f->orphan_fresh : f->orphan_list;
+    if (list) {
+        if (!JS_OrphanTakerReads(f->orphan_taker, list, f->page_epoch)) {
             JS_OrphanTakerFree(rt, f->orphan_taker);
-            f->orphan_taker = JS_OrphanTakerNew(ctx, f->orphan_list, f->page_epoch);
+            f->orphan_taker = JS_OrphanTakerNew(ctx, list, f->page_epoch);
         }
         took = JS_OrphanTakerTake(ctx, f->orphan_taker, &read, engine_orphan_record, t);
     }
@@ -9956,9 +9996,18 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
 
     DCHECK(f->orphan_walk == NULL, "the seed rung was reached by a flow resting inside an orphan take — flow_step "
                                    "resumes the take before any rung (engine_orphan_take_resume)");
+    DCHECK(f->row & (FLOW_ROW_FRESH | FLOW_ROW_PAST), "a body to drive was asked by a world that is no drive row");
     if (!g_sess_forking) return 0;
+    /* A row's fresh bodies first, then every one its world reaches. */
+    if (f->row & FLOW_ROW_FRESH) {
+        OrphanTake t = { JS_UNDEFINED, -1, 0, 0 };
 
-    /* A flow ran out of work and asked whether the page shipped code it never ran: counted here, before the memo,
+        if (!engine_orphan_listed(ctx, f, &t)) return 0;
+        g_orphan_asks++;
+        return engine_orphan_seed_taken(ctx, f, t.fn, t.argc, t.n);
+    }
+
+    /* A row asked whether the page shipped code it never ran: counted here, before the memo,
        because a flow that reaches the memo has asked, and counting past it would make this a fact about the memo.
        Within a forking session only: the gate above returns first, so a non-forking session reads `asked == 0`
        however many flows ran out of work, a fourth state identical to "no flow reached the end of its work". A
@@ -10120,6 +10169,14 @@ bool engine_drive_named(JSContext *ctx, JSValueConst fn, uint64_t hash) {
     return JS_OrphanClosureName(ctx, fn) == hash || JS_OrphanHash(ctx, fn) == hash;
 }
 
+/* The drive row `f` made a choice of one kind (`seed` a body, else an act), whatever became of it: the other kind's is
+   next where it holds both. Nothing for a world that is no row. */
+static void engine_row_took(Flow *f, bool seed) {
+    if (!f->row) return;
+    f->row = seed ? f->row & ~FLOW_ROW_SEED_NEXT : f->row | FLOW_ROW_SEED_NEXT;
+    flow_row_rank(f);
+}
+
 /* Mints the drive of `fn` (chain name `hash`, engine_drive_named; `argc` formals) beside the frameless running flow `f`: a frameless
    sibling whose first dispatch builds the call (engine_drive_dispatch), so an arm no pick reaches holds what a
    fork holds and no call, recorded as the arrival `why` keyed by `hash`, its chain the drives `f` has called
@@ -10174,6 +10231,10 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
        coordinate and not a branch of its work. */
     flow_stand_at(sib, FLOW_SITE_DRIVE, JS_OrphanHash(ctx, fn), sib->pc.framed_work, sib->pc.path_work, (uint32_t)sib->pc.birth_share);
     flow_set_orphan_seen(sib, (int64_t)novelty_drive_seen(engine_drive_identity(sib)));
+    if (f->row) {
+        *(act ? &f->row_act_seen : &f->row_seed_seen) = sib->orphan_seen + called + 1;
+        flow_row_rank(f);
+    }
     /* Where it enters the queue, asserted at the one entry that manufactures its own work: a drive entering at
        virtual time zero would carry the full optimism bonus ahead of the backlog, and a bundle has thousands of
        uncalled functions. It is assembled as a sibling, so flow_fork_inherit hands it the discovering flow's
@@ -10230,6 +10291,7 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
     /* The take's own row, raised here rather than at either exit below: the two exits (route, seed) are already
        named by solver/step_unit.h, and the partition needs the take they share as a summand of the ask. */
     g_orphan_asks_took++;
+    engine_row_took(f, /*seed*/ true);
     DCHECK(t.n == 1 && !JS_IsUndefined(t.fn),
            "an orphan take reported success without handing over a function — the bit that made it an orphan "
            "is already consumed, so it can never be driven again in this session");
@@ -10287,7 +10349,10 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
     if (recorded >= 0) {
         /* The drive this replay is takes its own body here, with no walk: the one population whose wait no latch
            opened (an unwritten drive a sale's pick rebuilt), and any claimant no walk has reached yet. */
-        if (recorded == 1 && claimant) engine_orphan_claim_met(ctx, f, t.fn, t.argc);
+        if (recorded == 1 && claimant) {
+            engine_orphan_claim_met(ctx, f, t.fn, t.argc);
+            f->row = 0;   /* the row's replay is the drive it made */
+        }
         if (recorded == 0) {
             (void)decide_fork_arrival(ORPHAN_SEED_WHY, orphan_member_key(hash, doc), &dblob);
             DCHECK(dblob == NULL, "a recorded seed minted a sibling on its replay");
@@ -10486,6 +10551,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
     /* before the fork, so both arms stand in the answer */
     flow_act_asked_push(f, listener_act_key(document_doc(ctx), hash, act, dispatched));
     free(dispatched);
+    engine_row_took(f, /*seed*/ false);
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_LISTENER_ACT);
     /* A replay meeting the act its record took here, as engine_orphan_seed_taken meets a seed: arm 0 consumes the
        slot, and arm 1 is this flow when it is the drive waiting for this body, else the record of a drive this
@@ -10524,6 +10590,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
                    "a replay's claim holds another body than the act its record's drive took");
             unit = engine_orphan_unit(engine_orphan_resume(ctx, f, ORPHAN_CALL_AT_TAKE));
             DCHECK(unit == STEP_UNIT_ORPHAN_RESUME, "a replay met its drive's recorded act and built no call");
+            f->row = 0;   /* the row's replay is the drive it made */
         }
         free(act);
         JS_FreeValue(ctx, fn);
@@ -11330,23 +11397,95 @@ static StepUnit engine_listener_act_resume(JSContext *ctx, Flow *f) {
  * called its body: an act claims nothing about other callers, and the boundary it is asked at is a function of the
  * path (replies land at their due points on the flow's own reply clock), so a replay asks it where the recording
  * did. Returns the step unit of the act asked, or STEP_UNIT_NONE when none was due. */
-static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
+static StepUnit engine_listener_acts(JSContext *ctx, Flow *f);
+
+/* Leaves the drives the task boundary `f` stands at offers to a drive row (flow.h's `row`): the acts of the listeners
+   its world holds once since its page code last ran, and its uncalled bodies likewise where no outstanding work can
+   run page code (`gate`, engine_outstanding_runs_page_code). A recorded arrival: this flow goes on, and the row is the
+   sibling. Answers whether one was left, or, on a replay that is the row, taken up. */
+static bool engine_drive_row_leave(JSContext *ctx, Flow *f, int gate) {
+    const int64_t now = f->page_epoch + 1, since = f->row_seeds_at;
+    const int bits = (f->row_acts_at != now ? FLOW_ROW_ACTS : 0) |
+                     (gate == GATE_NONE && f->row_seeds_at != now ? FLOW_ROW_FRESH | FLOW_ROW_PAST : 0);
+    Flow *row = NULL;
+    void *dblob;
+    int arm;
+
+    DCHECK(g_sess_forking && !f->row && flow_running() == f && flow_frame(f) == NULL,
+           "a drive row was left by a row, or by a flow that is not at a task boundary of a forking session");
+    if (!bits) return false;
+    if (bits & FLOW_ROW_ACTS) f->row_acts_at = now;   /* before the fork, so both arms stand in the answer */
+    if (bits & FLOW_ROW_FRESH) f->row_seeds_at = now;
+    engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_LEAVE_DRIVE_ROW);
+    arm = decide_fork_arrival(DRIVE_ROW_WHY, (uint64_t)bits, &dblob);
+    if (arm == 1) row = f;
+    else if (dblob != NULL)
+        row = engine_sibling_assemble(ctx, f, NULL, NULL, dblob, concolic_pins_suspend(), flow_path_marks(f));
+    if (row) {
+        row->row = bits;
+        row->row_since = since;
+        row->row_act_seen = row->row_seed_seen = engine_drives_called(f);
+        flow_observed_class_moved(row);
+        flow_row_rank(row);
+    }
+    return true;
+}
+
+/* One step of the drive row `f`: its next choice, or, a kind having none left, its move past that kind. `take_ended`
+   where the step's start resumed its search of the heap to an empty end. */
+static int engine_drive_row_step(JSContext *ctx, Flow *f, bool take_ended) {
+    const int seeds = f->row & (FLOW_ROW_FRESH | FLOW_ROW_PAST);
+
+    DCHECK(!take_ended || seeds == FLOW_ROW_PAST, "a drive row's search of the heap ended while it held fresh bodies");
+    if (g_act_walk_resumed || ((f->row & FLOW_ROW_ACTS) && !take_ended && !(seeds && (f->row & FLOW_ROW_SEED_NEXT)))) {
+        const StepUnit unit = engine_listener_acts(ctx, f);
+
+        if (unit != STEP_UNIT_NONE) { g_step_unit = unit; return 0; }
+        f->row &= ~FLOW_ROW_ACTS;
+    } else if (seeds) {
+        const int took = take_ended ? 0 : engine_orphan_seed(ctx, f);
+
+        if (took != 0) { engine_orphan_seed_stand(f, took); return 0; }
+        if (f->row & FLOW_ROW_FRESH) { f->row &= ~FLOW_ROW_FRESH; f->row_seed_seen++; }
+        else f->row &= ~FLOW_ROW_PAST;
+    }
+    if (f->row & (FLOW_ROW_ACTS | FLOW_ROW_FRESH | FLOW_ROW_PAST)) {
+        flow_row_rank(f);
+        g_step_unit = STEP_UNIT_DRIVE_ROW;
+        return 0;
+    }
+    g_step_unit = STEP_UNIT_RETIRE_DRIVE_ROW;
+    return FLOW_STEP_RETIRED;
+}
+
+static StepUnit engine_acts_offer(JSContext *ctx, Flow *f, int gate) {
     StepUnit unit = STEP_UNIT_NONE;
     JSContext *doc;
-    JSValue docs, len;
-    uint32_t n = 0;
 
     /* Every act's own gate, asked before the realm: a non-forking session performs none, and its realm may have
        no Document to ask a navigable of. */
-    DCHECK(f->act_walk == NULL || (g_sess_forking && engine_act_realm(ctx)),
-           "a listener act walk ended at a boundary whose acts are not offered — its walk began under these gates "
-           "and nothing ran on the flow since");
     if (engine_person_act(ctx, f)) return STEP_UNIT_PERSON_ACT;
     DCHECK(!engine_orphan_take_parked(f), "a flow resting inside an orphan take reached the boundary's acts — "
                                           "flow_step resumes the take before any rung");
     if (!g_sess_forking) return STEP_UNIT_NONE;
     if ((unit = engine_replayed_act(ctx, f, false)) != STEP_UNIT_NONE) return unit;
+    if (engine_drive_row_leave(ctx, f, gate)) return STEP_UNIT_LEAVE_DRIVE_ROW;
     if (!(doc = engine_act_realm(ctx))) return STEP_UNIT_NONE;
+    if (engine_user_scroll(doc, f)) return STEP_UNIT_USER_SCROLL;
+    if (engine_close_request_fork(doc, f)) return STEP_UNIT_CLOSE_REQUEST;
+    if (engine_open_again(doc, f)) return STEP_UNIT_OPEN_AGAIN;
+    return STEP_UNIT_NONE;
+}
+
+/* The next act on a listener's target the drive row `f` holds (engine_listener_act), in every document of its world.
+   Answers its step unit, a walk's rest's or a handler compile's, STEP_UNIT_NONE when every act was asked. */
+static StepUnit engine_listener_acts(JSContext *ctx, Flow *f) {
+    StepUnit unit = STEP_UNIT_NONE;
+    JSContext *doc = engine_act_realm(ctx);
+    JSValue docs, len;
+    uint32_t n = 0;
+
+    if (!doc) return STEP_UNIT_NONE;
     /* A listener act in every document of this agent the timeline holds, in HTML §8.1.7.3 Processing model's list
        order (navigable_tree_order): a popup the page opened holds listeners a person or the attacker reaches.
        Named residual. Not covered: the scroll act is offered in the session page's document only, and an act's
@@ -11394,11 +11533,7 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
         }
     }
     JS_FreeValue(doc, docs);
-    if (unit != STEP_UNIT_NONE) return unit;
-    if (engine_user_scroll(doc, f)) return STEP_UNIT_USER_SCROLL;
-    if (engine_close_request_fork(doc, f)) return STEP_UNIT_CLOSE_REQUEST;
-    if (engine_open_again(doc, f)) return STEP_UNIT_OPEN_AGAIN;
-    return STEP_UNIT_NONE;
+    return unit;
 }
 
 /* Whether the member `f` waits to be is the drive of a listener act: a listener's later event, or a body handed
@@ -14320,6 +14455,7 @@ static RowClass flow_row_class(const Flow *f) {
 typedef enum {
     NEXT_AGENT,                 /* another agent of this flow may be selected */
     NEXT_RETIRE,
+    NEXT_DRIVE_ROW,             /* a drive row's next choice (Flow `row`) */
     NEXT_COMPOSE_DELIVERY,      /* a flow composes its delivery before any page code (Flow `compose`) */
     NEXT_LEAVE_SOURCE_CUT,
     NEXT_FORK_PEER_ANSWER,
@@ -14400,6 +14536,13 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
        seed rung is below run-a-task. */
     if (engine_orphan_take_parked(f)) {
         nu.due = HOOK_UNDECIDED;
+        return nu;
+    }
+    /* A drive row stands at one boundary for as long as it is one, so no rung that runs its world is asked: only the
+       compile of an inline handler, which an act's walk began, comes first. */
+    if (f->row && !task_done && flow_frame(f) == NULL && !JS_HasRunnableParkedFlow(JS_GetRuntime(ctx)) &&
+        !flow_job_microtask(f)) {
+        nu.arm = NEXT_DRIVE_ROW;
         return nu;
     }
     if (entry ? f->n_agents > 1 && (f->cur_agent != 0 || flow_agent_next(ctx, f) != 0) : f->cur_agent != 0) {
@@ -14798,6 +14941,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
         /* A rung that begins a task begins a unit (Flow.unit_seq); a resumption or a fork continues the one the
            flow is in. A job mints its own at flow_run_one_job. */
         if (pass == 0 && nu.arm != NEXT_RESUME_PARKED && nu.arm != NEXT_RESUME_PROGRAM && nu.arm != NEXT_RETIRE &&
+            nu.arm != NEXT_DRIVE_ROW &&
             nu.arm != NEXT_COMPOSE_DELIVERY &&
             nu.arm != NEXT_LEAVE_SOURCE_CUT && nu.arm != NEXT_FORK_PEER_ANSWER && nu.arm != NEXT_LEAVE_STANDBY &&
             nu.arm != NEXT_FORK_DECLINED && nu.arm != NEXT_FORK_REPLY_SUCCESS && nu.arm != NEXT_HOST_BLOCKED &&
@@ -14821,6 +14965,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                                                    : STEP_UNIT_RETIRE_EXHAUSTED_ASK;
             return FLOW_STEP_RETIRED;
         }
+        if (nu.arm == NEXT_DRIVE_ROW) return engine_drive_row_step(ctx, f, orphan_take_ended);
         /* The delivery is the flow's input, so its composition is its first work, resting between units and
            installed (solve_flow_composed) before the step after runs page code. */
         if (nu.arm == NEXT_COMPOSE_DELIVERY) {
@@ -15331,7 +15476,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 /* A task boundary with a task queued: the acts are offered here too (engine_acts_offer), whose
                    act rung builds a replayed act's drive's call where its record took it, before the queued task
                    runs; a drive off its record builds it once no act is due. */
-                if ((act_unit = engine_acts_offer(ctx, f)) != STEP_UNIT_NONE) {
+                /* The queued task can call a body, so the boundary leaves its acts alone to a row. */
+                if ((act_unit = engine_acts_offer(ctx, f, GATE_PROGRAM)) != STEP_UNIT_NONE) {
                     g_step_unit = act_unit;
                     return 0;
                 }
@@ -15434,15 +15580,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
                moves and above the seed, which a bundle's uncalled functions keep busy for thousands of passes at one
                boundary. Evidence: gitpod, recorded replay, 432M work, with the acts below the seed: gate answered
                none 10,101 times, the seed rung took all of them (8,775 seeds, 1,326 rests), and no act was asked. */
-            else if ((act_unit = engine_acts_offer(ctx, f)) != STEP_UNIT_NONE) {
+            else if ((act_unit = engine_acts_offer(ctx, f, gate)) != STEP_UNIT_NONE) {
                 g_step_unit = act_unit; return 0; }
             /* A replayed act's drive, ungated as the acts are and after them (engine_act_drive_resume). */
             else if ((orphan_step = engine_act_drive_resume(ctx, f)) != 0) {
                 g_step_unit = engine_orphan_unit(orphan_step); return 0; }
-            /* The seed, behind the gate's answer: the act rungs between answered none having only read. */
-            else if (gate == GATE_NONE && !orphan_take_ended && (orphan_step = engine_orphan_seed(ctx, f)) != 0) {
-                engine_orphan_seed_stand(f, orphan_step);
-                return 0; }
             /* An answer this pass's own work made due: the act and orphan rungs above retire work on the open step,
                so the reply clock can pass a due point after the landing at the pass's start. The answer arrives at
                that point, before a clock-driven source below could run a task ahead of it: landed here, it is
@@ -20831,6 +20973,7 @@ static int engine_sched_slice(void) {
                 cur->retired = 1;
                 if (cur->delivery_contradicted) g_cands_contradicted++;
                 else if (cur->cand_measured)    g_cands_measured++;
+                else if (cur->row)              g_drive_rows_retired++;
                 else                            g_answer_standbys_retired++;
                 solve_flow_retired(cur);
                 flow_release(ctx, cur);
@@ -21350,6 +21493,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->host_answers_extra = g_host_answers_extra;
     out->answer_standbys    = g_answer_standbys;
     out->answer_standbys_retired = g_answer_standbys_retired;
+    out->drive_rows_retired = g_drive_rows_retired;
     out->cands_contradicted = g_cands_contradicted;
     out->cands_measured = g_cands_measured;
     out->cuts_shed = g_cuts_shed;
@@ -21476,19 +21620,19 @@ void engine_frontier_census(EngineFrontierCensus *out)
        "this engine retires nothing" is a subtraction across them. Exact by construction: solver/flow.c's
        `flow_remove` is the one line a member leaves the frontier on, `flow_release` its one caller, and that has
        four callers on a live instance: flow_finish (raising `g_finished`), the FLOW_STEP_RETIRED arm (raising
-       `g_answer_standbys_retired`, `g_cands_contradicted` or `g_cands_measured`), engine_shed_standby (raising `g_cuts_shed`) and
+       `g_answer_standbys_retired`, `g_drive_rows_retired`, `g_cands_contradicted` or `g_cands_measured`), engine_shed_standby (raising `g_cuts_shed`) and
        flow_registry_free's drain (raising the last arm). A sale is not among them: a sold member stays in the
        registry as a stub and leaves by the drain. None is reset by a session
        boundary (the sale totals carry at engine_sched_begin, and flow_registry_init does not reset arrivals and
        departures). The last term reads 0 at every census hosts take today, since the drain runs after the report,
        but keeps the identity true at every instant. It catches a departure path added later without an arm, which
        any reclamation gated on something other than completion would be. */
-    DCHECKF(out->finished + out->answer_standbys_retired + out->cands_contradicted + out->cands_measured +
+    DCHECKF(out->finished + out->answer_standbys_retired + out->drive_rows_retired + out->cands_contradicted + out->cands_measured +
                 out->cuts_shed + (long)flow_departures_teardown() == (long)flow_departures(),
             "the frontier's departure causes do not partition its departures (%ld finished + %ld retired "
-            "+ %ld contradicted + %ld measured + %ld shed + %lld with the registry against %lld) — flow_release "
+            "+ %ld drive rows + %ld contradicted + %ld measured + %ld shed + %lld with the registry against %lld) — flow_release "
             "is flow_remove's one caller, so another exit moved the total",
-            out->finished, out->answer_standbys_retired, out->cands_contradicted, out->cands_measured, out->cuts_shed,
+            out->finished, out->answer_standbys_retired, out->drive_rows_retired, out->cands_contradicted, out->cands_measured, out->cuts_shed,
             (long long)flow_departures_teardown(), (long long)flow_departures());
     /* And the seed table's partition, about a table built once per session: `held` is a row whose source text this
        instance has, `awaited` one whose bytes the reply door still owes. An unlabelled row would lower the bundle's

@@ -78,6 +78,11 @@
     X(RETIRE_EXHAUSTED_ASK, "retire-a-request-no-peer-timeline-answers", ABOVE)   \
     X(RETIRE_CONTRADICTED_DELIVERY, "retire-a-candidate-its-delivery-contradicted", ABOVE) \
     X(RETIRE_MEASURED_CANDIDATE, "retire-a-candidate-its-measurement-emitted", ABOVE) \
+    /* a task boundary's drives left as one row, that row moving to its next     */ \
+    /* choices, and the row ending with none left (flow.h's `row`)              */ \
+    X(LEAVE_DRIVE_ROW,    "leave-the-drives-of-a-task-boundary", ABOVE)           \
+    X(DRIVE_ROW,          "read-the-next-choice-of-a-drive-row", ABOVE)           \
+    X(RETIRE_DRIVE_ROW,   "retire-a-drive-row-with-no-choice-left", ABOVE)        \
     /* A flow composing its delivery before it runs anything of the page's     */ \
     /* (solver/delivery_compose.h): rested between two units of a              */ \
     /* composition's search, or composed and installed.                        */ \

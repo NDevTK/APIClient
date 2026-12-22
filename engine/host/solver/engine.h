@@ -1665,6 +1665,7 @@ typedef struct {
     long host_answered;      /* …and the one delivery that settled each: `answered <= asked` is asserted */
     long answer_standbys;    /* standbys left before a peer answer was taken (flow_answer_standby) */
     long answer_standbys_retired; /* flows retired on a peer's exhaustion (engine_host_exhausted) */
+    long drive_rows_retired;      /* drive rows retired with every choice made (flow.h's `row`) */
     long cands_contradicted;      /* candidates retired because their delivery contradicted a recorded arm */
     long cands_measured;          /* candidates retired once they emitted their search's measurement */
     long cuts_shed;               /* held snapshots released (engine_shed_standby, solver/source_cut.h) */
