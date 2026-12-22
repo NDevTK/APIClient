@@ -14,6 +14,7 @@
 #ifndef TF_CANVAS_INK
 #error "a fixture document is included before TF_CANVAS_INK, the page ink every document ends with"
 #endif
+#include "fixture/person_click.h"
 
 /* The button is the parse's fourth element (html, head, body, button), so the relayed act names it `parse#4`. */
 static const char HTML_REFIREACT[] =
@@ -32,7 +33,6 @@ static const char HTML_REFIREACT[] =
 
 /* The person's click on the button as the person's world states it (`person.act`'s fields): after the document
    completed, due on no reply. */
-#define TF_REFIREACT_ACT \
-    "click\t\tparse#4\t{\"clientX\":7,\"clientY\":9,\"screenX\":7,\"screenY\":9}\tnone\tcomplete"
+#define TF_REFIREACT_ACTS TF_PERSON_CLICK("parse#4", "7", "9", "7", "9", "1", "2")
 
 #endif

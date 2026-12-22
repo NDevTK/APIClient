@@ -19,6 +19,7 @@
 #include "core/html/html_option.h"
 #include "core/html/input_checkedness.h"
 #include "core/html/popover.h"
+#include "core/input/mouse_pointer.h"
 #include "core/dom/attr.h"   /* attr_value_concolic — the value the attribute holds */
 #include "solver/concolic.h"
 #include "solver/decide.h"
@@ -137,14 +138,8 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
         return within;
     }
     if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_ACTIVE) {
-        /* `:hover` matches "while the user designates an element with a pointing device", and `:active` while
-           it is "being activated by the user" (HTML §4.16.3 Pseudo-classes). This engine moves no pointing
-           device, so nothing is designated or activated. Named residual. Not covered: the element the victim's
-           pointer act designates (a click's target and its flat-tree ancestors while the act runs). Next diff: a
-           per-document designated element the pointer acts write at their task boundary. Absent, a page that
-           branches on `el.matches(":hover")` inside its own click listener takes the not-hovered arm in every
-           world. */
-        return false;
+        return mouse_pointer_designates(id == LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER ? MOUSE_POINTER_HOVER
+                                                                                  : MOUSE_POINTER_ACTIVE, node);
     }
     DCHECK(id == LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL ||
                id == LXB_CSS_SELECTOR_PSEUDO_CLASS_OPEN,

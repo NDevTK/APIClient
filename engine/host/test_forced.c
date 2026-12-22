@@ -2452,6 +2452,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pacedmessage.h"
 #include "fixture/repost.h"
 #include "fixture/personwheel.h"
+#include "fixture/personpointer.h"
+#include "fixture/personact.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
 #include "fixture/opdue.h"
@@ -3239,6 +3241,8 @@ TF_DOCS[] = {
     { "pacedmessage", HTML_PACEDMESSAGE },
     { "repost", HTML_REPOST },
     { "personwheel", HTML_PERSONWHEEL },
+    { "personpointer", HTML_PERSONPOINTER },
+    { "personact", HTML_PERSONACT },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
     { "opdue", HTML_OPDUE },
@@ -21677,7 +21681,12 @@ int main(int argc, char **argv) {
         thread_work_census(&at_run);
         g_tf_walk_at_run = (long)at_run.charged_input[THREAD_WORK_DOM_WALK];
     }
-    engine_run(ctx, cold_residue);   /* @H + @S detection */
+    if (g_tf_host && g_tf_host->person_world) {
+        CHECK(cold_residue == NULL, "a document whose run is the person's world was resumed from a park");
+        engine_run_person_world(ctx);
+    } else {
+        engine_run(ctx, cold_residue);   /* @H + @S detection */
+    }
     if (cold_whole_path) tf_whole_store(cold_whole_path);
     /* No verify call: the candidate re-fires are FLOWS on the same frontier, so engine_run already ran them. */
     /* THE TREE IS NOT DESTROYED HERE ANY MORE — it goes at the END of this function, where main.c's own
