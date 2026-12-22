@@ -43,7 +43,8 @@ static const char HTML_IDLCONV[] =
     "    return JSON.stringify([e.data, e.origin, e.lastEventId, e.source, e.ports.length]); }].map(icV).join('|'));"
     /* DOM §2.2: initEvent and the two legacy setters, whose type is boolean. */
     "var icI = new Event('x', {cancelable: true}); icI.returnValue = ''; icI.cancelBubble = 'a';"
-    "icS('/api/ic-legacy', [icI.defaultPrevented, icI.cancelBubble, (icI.initEvent('y'), icI.defaultPrevented), icI.type].join());"
+    "icS('/api/ic-legacy', [icI.defaultPrevented, icI.cancelBubble, (icI.initEvent('y'), icI.defaultPrevented), icI.type,"
+    "  icT(function () { new Request('/', {mode: 'cors\\u0000x'}); })].join());"
     "</script>"
     "<iframe></iframe>"
     /* Web IDL §3.7.6: a Window attribute's getter answers about its receiver, and CSSOM View §10's pageX about the

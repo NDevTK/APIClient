@@ -718,8 +718,8 @@ static int win_named_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
             }
             s->phase = WN_ASK;
         }
-        rc = idl_name_chain_ask_supplied(ctx, hdr, &s->key, markup, WIN_NAMED_PREDICATE, name, s->real,
-                                         WIN_NAMED_ALGORITHM, &yes);
+        rc = idl_name_chain_ask_supplied(ctx, hdr, &s->key, markup, WIN_NAMED_PREDICATE, name,
+                                         strlen(name), s->real, WIN_NAMED_ALGORITHM, &yes);
         if (rc) { JS_FreeValue(ctx, markup); JS_FreeCString(ctx, name); return rc; }
         if (!yes) { JS_FreeValue(ctx, markup); s->next++; s->phase = WN_REGION; continue; }
         if (s->real == 1) {

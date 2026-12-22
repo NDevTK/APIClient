@@ -471,22 +471,29 @@ static int idl_interface_unknown(JSContext *ctx, JSStepHdr *hdr, bool nullable, 
     return -1;
 }
 
-/* Whether the string ToString produced is one of the enumeration's values: 1, 0, or -1 with an exception live
-   where the string could not be read.
-
-   Named residual. Not covered: a string holding U+0000, which strcmp compares only up to it. Next diff builds:
-   a comparison by length, here and over the example in idl_enum_fork. Absence shows as: a value followed by
-   U+0000 and anything else being accepted as that value. */
-static int idl_enum_has(JSContext *ctx, JSValueConst v, const char *const *values)
+/* The index in `values` of the String `v`, compared by length since a value can hold U+0000; the number of values
+   where it is none of them, or -1 with an exception live where the string could not be read. */
+static int idl_enum_index(JSContext *ctx, JSValueConst v, const char *const *values)
 {
-    const char *s = JS_ToCString(ctx, v);
-    int i, has = 0;
+    size_t len = 0;
+    const char *s = JS_ToCStringLen(ctx, &len, v);
+    int i;
 
     DCHECK(values != NULL, "an IDL_ENUM member was declared with no value list — the list IS the type");
     if (!s) return -1;
-    for (i = 0; values[i] && !has; i++) has = !strcmp(s, values[i]);
+    for (i = 0; values[i] && !(strlen(values[i]) == len && !memcmp(s, values[i], len)); i++)
+        ;
     JS_FreeCString(ctx, s);
-    return has;
+    return i;
+}
+
+/* Whether the string ToString produced is one of the enumeration's values: 1, 0, or -1 with an exception live
+   where the string could not be read. */
+static int idl_enum_has(JSContext *ctx, JSValueConst v, const char *const *values)
+{
+    int i = idl_enum_index(ctx, v, values);
+
+    return i < 0 ? -1 : values[i] != NULL;
 }
 
 /* Web IDL §3.2.18 Enumeration types step 2, over the string ToString produced. Returns -1 with the TypeError live. */
@@ -533,11 +540,8 @@ static int idl_enum_fork(JSContext *ctx, JSStepHdr *hdr, JSValueConst over, cons
        real == n is the not-a-value arm. */
     ex = concolic_example(ctx, over);
     if (JS_IsString(ex)) {
-        const char *c = JS_ToCString(ctx, ex);
-        CHECK(c != NULL, "OOM reading the string example of a value §3.2.18 is about to fork over");
-        for (real = 0; real < n && strcmp(c, values[real]) != 0; real++)
-            ;
-        JS_FreeCString(ctx, c);
+        real = idl_enum_index(ctx, ex, values);
+        CHECK(real >= 0, "OOM reading the string example of a value §3.2.18 is about to fork over");
     }
     JS_FreeValue(ctx, ex);
 
@@ -1747,6 +1751,21 @@ static int idl_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v
     return JS_DefinePropertyValueUint32(ctx, list, i, v, JS_PROP_C_W_E);
 }
 
+/* The outcome that the example of the unknown `v` takes in a fork between a dictionary, 0, and a string or boolean
+   type, 1 (§3.2.25 steps 4 and 11.4, and §3.6 steps 12.3 and 12.11): undefined, null and any Object take the
+   dictionary. */
+static int idl_dict_union_real(JSContext *ctx, JSValueConst v)
+{
+    JSValue ex;
+    int real;
+
+    if (!concolic_example_present(v)) return JS_OUTCOME_REAL_UNSTATED;
+    ex = concolic_example(ctx, v);
+    real = JS_IsUndefined(ex) || JS_IsNull(ex) || JS_IsObject(ex) ? 0 : 1;
+    JS_FreeValue(ctx, ex);
+    return real;
+}
+
 /* Drive the top frame's sequence (Web IDL §3.2.21.1's repeat loop), whose pull and element conversion may both
    be the page's code. Once an element has taken the dictionary arm the frame holds a level, and the member loop
    runs it. Returns >0 (the caller returns it, parked in the page's iterator or a `toString`), 0 having advanced
@@ -1820,7 +1839,6 @@ static int idl_conv_seq_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlC
         }
     }
     if (f->phase == IDL_CONV_ARM) {
-        JSValue ex;
         int arm = 0, real;
 
         DCHECK(concolic_is(f->cur.value),
@@ -1831,14 +1849,7 @@ static int idl_conv_seq_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlC
                "this conversion forked §3.2.25's arm for an element type idl_args.h does not declare as one "
                "it forks — the SITE and the rule are the two halves of one statement, and the element type "
                "here is the same `(DOMString or D)` an argument position declares");
-        ex = concolic_example(ctx, f->cur.value);
-        DCHECK(!JS_IsObject(ex),
-               "a `(DOMString or D)` element's unknown carries an OBJECT as its concrete example — an example "
-               "is the value this engine COMPUTED, so it is a primitive, and §3.2.25 over an object one would "
-               "name the dictionary arm from a value no run ever produced");
-        /* A null example takes the dictionary, as a null does. */
-        real = JS_IsUndefined(ex) ? JS_OUTCOME_REAL_UNSTATED : (JS_IsNull(ex) ? 0 : 1);
-        JS_FreeValue(ctx, ex);
+        real = idl_dict_union_real(ctx, f->cur.value);
         r = step_fork_run(ctx, hdr, f->cur.value, "§3.2.25 (DOMString or dictionary) element arm", 2, real,
                           &arm);
         if (r > 0) return r;   /* the sibling's snapshot is taken here */
@@ -4117,31 +4128,18 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         /* Web IDL §3.2.25 over `(DOMString or D)`: null, undefined (step 4) and any Object (step 11.4) take the
            dictionary, and everything else the string (step 15). An unknown forks, outcome 0 the dictionary,
            with `real` the arm its example takes. Asked only while no walk is in flight, since the ask releases
-           the answer a parked member read waits for; on a resume the test below gives outcome 0 again.
-
-           Named residual. Not covered: an unknown whose example is an Object, as a structured record's is. The
-           assert below refuses it, and release takes it for the string arm's. Next diff builds: `real` 0 for an
-           Object example, here, in the overload split below and in idl_conv_seq_run. Absence shows as:
-           `document.createElement(name, JSON.parse(text))` over unknown text stopping a dev build. */
+           the answer a parked member read waits for; on a resume the test below gives outcome 0 again. */
         if (t == IDL_STRING_OR_DICT) {
             DCHECK(m->dict_n > 0, "a `(DOMString or D)` argument was declared with no dictionary members — the "
                                   "dictionary is half of what that type states");
             if (concolic_is(a) && !s->dw.started) {
-                JSValue ex = concolic_example(ctx, a);
-                int arm = 0, real;
+                int arm = 0, real = idl_dict_union_real(ctx, a);
 
                 DCHECK(idl_concolic_rule(t) == IDL_CONCOLIC_FORKS,
                        "this conversion forked §3.2.25's arm for a type idl_args.h does not declare as one it "
                        "forks — the SITE and the rule are the two halves of one statement, and a type that "
                        "loses its FORKS rule while this ask stands would fork an arm the pass-through above "
                        "had already crossed the value at");
-                DCHECK(!JS_IsObject(ex),
-                       "a `(DOMString or D)` argument's unknown carries an OBJECT as its concrete example — an "
-                       "example is the value this engine COMPUTED, so it is a primitive, and §3.2.25 over an "
-                       "object one would name the dictionary arm from a value no run ever produced");
-                /* A null example takes the dictionary, as a null does. */
-                real = JS_IsUndefined(ex) ? JS_OUTCOME_REAL_UNSTATED : (JS_IsNull(ex) ? 0 : 1);
-                JS_FreeValue(ctx, ex);
                 /* Released here: the sibling's snapshot is taken at this return. */
                 JS_FreeValue(ctx, cb_result);
                 cb_result = JS_UNDEFINED;
@@ -4163,24 +4161,16 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         if (t == IDL_USVSTRING_OR_DICT) {
             DCHECK(m->dict_n > 0, "a member declared an overload splitting at a dictionary argument with no "
                                   "dictionary members — the dictionary is half of what that type states");
-            /* An unknown forks between the two entries, as the union above does and with its residual. Outcome
-               0 is the dictionary. Asked only while no walk is in flight. */
+            /* An unknown forks between the two entries, as the union above does. Outcome 0 is the dictionary. Asked
+               only while no walk is in flight. */
             if (concolic_is(a) && !s->dw.started) {
-                JSValue ex = concolic_example(ctx, a);
-                int arm = 0, real;
+                int arm = 0, real = idl_dict_union_real(ctx, a);
 
                 DCHECK(idl_concolic_rule(t) == IDL_CONCOLIC_FORKS,
                        "this conversion forked §3.6's surviving overload entry for a type idl_args.h does not "
                        "declare as one it forks — the SITE and the rule are the two halves of one statement, "
                        "and a type that loses its FORKS rule while this ask stands would fork an entry the "
                        "pass-through above had already crossed the value at");
-                DCHECK(!JS_IsObject(ex),
-                       "a `(USVString, dictionary)` overload split's unknown carries an OBJECT as its concrete "
-                       "example — an example is the value this engine COMPUTED, so it is a primitive, and "
-                       "§3.6 step 12 over an object one would name the dictionary entry from a value no run "
-                       "ever produced");
-                real = JS_IsUndefined(ex) ? JS_OUTCOME_REAL_UNSTATED : (JS_IsNull(ex) ? 0 : 1);
-                JS_FreeValue(ctx, ex);
                 /* Released here: the sibling's snapshot is taken at this return. */
                 JS_FreeValue(ctx, cb_result);
                 cb_result = JS_UNDEFINED;
@@ -4415,21 +4405,18 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                 /* Both entries stand, so the value decides. */
                 if (concolic_is(a)) {
                     JSValue ex = concolic_example(ctx, a);
-                    int arm = 0, real;
+                    int arm = 0, real, kind;
 
                     DCHECK(idl_concolic_rule(t) == IDL_CONCOLIC_FORKS,
                            "this conversion forked §3.6's surviving overload entry for a type idl_args.h does "
                            "not declare as one it forks — the SITE and the rule are the two halves of one "
                            "statement, and a type that loses its FORKS rule while this ask stands would fork "
                            "an entry the pass-through above had already crossed the value at");
-                    /* `real` is step 12 run on the unknown's example: a primitive is never a typed array, so it
-                       names the shorter entry. */
-                    DCHECK(!JS_IsObject(ex),
-                           "a §3.6 (unsigned long, ImageDataArray) split's unknown carries an OBJECT as its "
-                           "concrete example — an example is the value this engine COMPUTED, so it is a "
-                           "primitive, and step 12 over an object one would name an entry from a value no run "
-                           "ever produced");
-                    real = JS_IsUndefined(ex) ? JS_OUTCOME_REAL_UNSTATED : IDL_OVL_SHORTER;
+                    /* `real` is step 12 run on the unknown's example. */
+                    kind = JS_GetTypedArrayType(ex);
+                    real = !concolic_example_present(a) ? JS_OUTCOME_REAL_UNSTATED
+                         : kind == JS_TYPED_ARRAY_UINT8C || kind == JS_TYPED_ARRAY_FLOAT16 ? IDL_OVL_LONGER
+                                                                                          : IDL_OVL_SHORTER;
                     JS_FreeValue(ctx, ex);
                     /* Released here: the sibling's snapshot is taken at this return. */
                     JS_FreeValue(ctx, cb_result);
@@ -4500,12 +4487,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                11) take the dictionary, and everything else the boolean. An unknown forks, outcome 0 the
                dictionary: DOM §2.7's flatten more options leaves `passive` and `signal` null on the boolean
                arm. Asked only on the entry that starts the walk, since the ask releases the answer a parked
-               member read waits for.
-
-               Named residual. Not covered: the arm the unknown's example takes, here and in the fork below.
-               Next diff builds: `real` from it, as the `(DOMString or D)` fork states. Absence shows as:
-               `addEventListener(type, fn, cfg.passive)`, the example a boolean, keeping the dictionary arm
-               first and marking neither arm forced. */
+               member read waits for. */
             if ((t == IDL_DICT_OR_BOOL_FIRST || t == IDL_BOOL_OR_DICT) && !s->dw.started) {
                 bool_arm = !JS_IsObject(a) && !JS_IsUndefined(a) && !JS_IsNull(a);
                 if (concolic_is(a)) {
@@ -4520,7 +4502,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     JS_FreeValue(ctx, cb_result);
                     cb_result = JS_UNDEFINED;
                     rc = step_fork_run(ctx, &s->hdr, a, "§3.2.25 (dictionary or boolean) arm", 2,
-                                       JS_OUTCOME_REAL_UNSTATED, &arm);
+                                       idl_dict_union_real(ctx, a), &arm);
                     if (rc) return rc;
                     bool_arm = (arm != 0);
                 }

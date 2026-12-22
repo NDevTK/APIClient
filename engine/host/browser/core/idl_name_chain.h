@@ -69,14 +69,10 @@ int idl_name_chain_ask(JSContext *ctx, JSStepHdr *hdr, IdlNameChainKey *key, JSV
 
 /* The same link for a name the page supplies. `member` is borrowed for the call, since its bytes are copied
    into the key, and it may be the empty string. The key's format, the other parameters and the result are
-   idl_name_chain_ask's.
-
-   Named residual. Not covered: a name with U+0000 in it, which a C string cuts there. Next diff builds: a
-   length beside `member` and an escape for that character in the key, which leaves every other key's spelling
-   as it is. Absence shows as: `console.count(unknown)` with entries "a" and "a\0b" asking one question for
-   both, so the world that names the second is missing. */
+   idl_name_chain_ask's, but for a name with U+0000 in it, whose key holds that character as the bytes C0 80, which
+   no name's own UTF-8 has. */
 int idl_name_chain_ask_supplied(JSContext *ctx, JSStepHdr *hdr, IdlNameChainSuppliedKey *key, JSValueConst over,
-                                const char *predicate, const char *member, int real, const char *algorithm,
-                                bool *pyes);
+                                const char *predicate, const char *member, size_t member_len, int real,
+                                const char *algorithm, bool *pyes);
 
 #endif

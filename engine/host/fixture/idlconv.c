@@ -19,7 +19,7 @@ static void probes_idlconv(const char *js, Probe *tab, int *n) {
         { "idlconv-msgev", "/api/ic-msgev",
           "1%7CTypeError%7CTypeError%7CTypeError%7CTypeError%7C1%7C%5Bnull%2C%22%22%2C%22%22%2Cnull%2C1%5D",
           "HTML §9.1: MessageEvent's `ports` or `source` did not convert by its type" },
-        { "idlconv-legacy", "/api/ic-legacy", "true%2Ctrue%2Cfalse%2Cy",
+        { "idlconv-legacy", "/api/ic-legacy", "true%2Ctrue%2Cfalse%2Cy%2CTypeError",
           "DOM §2.2: returnValue, cancelBubble or initEvent did not do what Chrome 159's does" },
         { "idlconv-iter", "/api/ic-iter", "TypeError%7CTypeError%7C%5Bobject%20Headers%20Iterator%5D%2C%5Bobject%20URLSearchParams%20"
           "Iterator%5D%2C%5Bobject%20CustomStateSet%20Iterator%5D%2C%5Bobject%20CSSFontFeatureValuesM"

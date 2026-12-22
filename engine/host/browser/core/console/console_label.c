@@ -130,6 +130,7 @@ static int console_label_chain(JSContext *ctx, JSStepHdr *hdr, ConsoleLabelChain
 {
     for (;;) {
         const char *name;
+        size_t name_len;
         JSAtom cand;
         int real, rc;
         bool yes = false;
@@ -175,13 +176,13 @@ static int console_label_chain(JSContext *ctx, JSStepHdr *hdr, ConsoleLabelChain
         /* THE MEMBER'S NAME, READ OUT OF THE SNAPSHOT'S ATOM. An atom is already a string, so this runs none
            of the page's code; it is BORROWED for the length of the ask, which copies its bytes into the
            composed key, and released before this body returns through any arm. */
-        name = JS_AtomToCString(ctx, cand);
+        name = JS_AtomToCStringLen(ctx, &name_len, cand);
         CHECKF(name != NULL, "%s could not read the name of a key its own snapshot holds", algorithm);
         /* THE MACHINE'S SECOND DECLARATION — which completion this operation reaches on the operand's own
            EXAMPLE, computed by RUNNING §7.1.21 above rather than by a rule predicting it. Atoms are interned,
            so equality of the two is equality of the strings they name. */
         real = (ex != JS_ATOM_NULL) ? (ex == cand) : JS_OUTCOME_REAL_UNSTATED;
-        rc = idl_name_chain_ask_supplied(ctx, hdr, &c->key, label, CONSOLE_LABEL_PREDICATE, name, real,
+        rc = idl_name_chain_ask_supplied(ctx, hdr, &c->key, label, CONSOLE_LABEL_PREDICATE, name, name_len, real,
                                          algorithm, &yes);
         JS_FreeCString(ctx, name);
         if (rc)

@@ -435,6 +435,7 @@ static int ut_mark_to_timestamp(JSContext *ctx, JSStepHdr *hdr, JSMeasureState *
         JSValue held, ex;
         const PerfEntry *e;
         const char *member;
+        size_t member_len;
         int real, rc;
         bool yes = false, searched_unknown = concolic_is(s->operand) != 0;
 
@@ -461,12 +462,12 @@ static int ut_mark_to_timestamp(JSContext *ctx, JSStepHdr *hdr, JSMeasureState *
             continue;
         }
         /* `real` is the outcome for the operand's example, by running the comparison. */
-        member = JS_ToCString(ctx, e->name);
+        member = JS_ToCStringLen(ctx, &member_len, e->name);
         if (!member) { JS_FreeValue(ctx, held); return -1; }
         ex = concolic_example(ctx, s->operand);
         real = JS_IsUndefined(ex) ? JS_OUTCOME_REAL_UNSTATED : (JS_IsStrictEqual(ctx, ex, e->name) ? 1 : 0);
         JS_FreeValue(ctx, ex);
-        rc = idl_name_chain_ask_supplied(ctx, hdr, &s->key, s->operand, UT_NAME_PREDICATE, member, real,
+        rc = idl_name_chain_ask_supplied(ctx, hdr, &s->key, s->operand, UT_NAME_PREDICATE, member, member_len, real,
                                          UT_MEASURE_ALGORITHM, &yes);
         JS_FreeCString(ctx, member);
         if (rc) { JS_FreeValue(ctx, held); return rc; }
@@ -839,6 +840,7 @@ static int ut_clear_step(JSContext *ctx, JSStepHdr *hdr, JSClearState *s, int ar
         JSValue held, ex;
         const PerfEntry *e;
         const char *member;
+        size_t member_len;
         int real, rc;
         bool yes = false;
 
@@ -852,12 +854,12 @@ static int ut_clear_step(JSContext *ctx, JSStepHdr *hdr, JSClearState *s, int ar
             s->cursor--;
             continue;
         }
-        member = JS_ToCString(ctx, e->name);
+        member = JS_ToCStringLen(ctx, &member_len, e->name);
         if (!member) { JS_FreeValue(ctx, held); return -1; }
         ex = concolic_example(ctx, name);
         real = JS_IsUndefined(ex) ? JS_OUTCOME_REAL_UNSTATED : (JS_IsStrictEqual(ctx, ex, e->name) ? 1 : 0);
         JS_FreeValue(ctx, ex);
-        rc = idl_name_chain_ask_supplied(ctx, hdr, &s->key, name, UT_NAME_PREDICATE, member, real,
+        rc = idl_name_chain_ask_supplied(ctx, hdr, &s->key, name, UT_NAME_PREDICATE, member, member_len, real,
                                          algorithm, &yes);
         JS_FreeCString(ctx, member);
         if (rc) { JS_FreeValue(ctx, held); return rc; }

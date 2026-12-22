@@ -3226,6 +3226,7 @@ static int node_ns_pin(JSContext *ctx, JSStepHdr *hdr, NodeNsState *st, JSValueC
 {
     for (;;) {
         const char *name;
+        size_t name_len;
         JSAtom cand;
         int rc;
         bool yes = false;
@@ -3242,9 +3243,9 @@ static int node_ns_pin(JSContext *ctx, JSStepHdr *hdr, NodeNsState *st, JSValueC
         }
         cand = st->cands[st->next].atom;
         /* Borrowed for the question, which copies it into the key. */
-        name = JS_AtomToCString(ctx, cand);
+        name = JS_AtomToCStringLen(ctx, &name_len, cand);
         CHECKF(name != NULL, "%s could not read the name of a candidate its own snapshot holds", algorithm);
-        rc = idl_name_chain_ask_supplied(ctx, hdr, &st->key, arg, NODE_NS_PREDICATE, name,
+        rc = idl_name_chain_ask_supplied(ctx, hdr, &st->key, arg, NODE_NS_PREDICATE, name, name_len,
                                          JS_OUTCOME_REAL_UNSTATED, algorithm, &yes);
         JS_FreeCString(ctx, name);
         if (rc)

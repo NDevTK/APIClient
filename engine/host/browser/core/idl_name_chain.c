@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "check.h"
 #include "quickjs.h"
@@ -110,29 +111,33 @@ void idl_name_chain_supplied_visit(JSContext *ctx, IdlNameChainSuppliedKey *key,
 }
 
 int idl_name_chain_ask_supplied(JSContext *ctx, JSStepHdr *hdr, IdlNameChainSuppliedKey *key, JSValueConst over,
-                                const char *predicate, const char *member, int real, const char *algorithm,
-                                bool *pyes)
+                                const char *predicate, const char *member, size_t member_len, int real,
+                                const char *algorithm, bool *pyes)
 {
-    int need, wrote;
+    size_t need, plen = strlen(predicate), i, at;
 
     chain_ask_checks(over, predicate, member, real, algorithm, key != NULL, pyes != NULL);
-    /* Measured with the format that writes it (C11 §7.21.6.5: a null buffer with size 0 returns the length),
-       then grown, so the key is never cut. */
-    need = snprintf(NULL, 0, NAME_CHAIN_FMT, predicate, member);
-    CHECKF(need > 0, "%s could not measure the constraint key its elimination link is about", algorithm);
-    if ((size_t)need + 1 > key->cap) {
+    /* NAME_CHAIN_FMT's spelling, by length. */
+    need = plen + 1 + member_len + 2;
+    for (i = 0; i < member_len; i++) need += member[i] == '\0';
+    if (need > key->cap) {
         /* Never shrinks, so `cap` stays the allocation the visit copies. */
-        char *grown = js_realloc(ctx, key->op, (size_t)need + 1);
+        char *grown = js_realloc(ctx, key->op, need);
 
         CHECKF(grown != NULL, "%s could not allocate the constraint key its elimination link is about",
                algorithm);
         key->op = grown;
-        key->cap = (size_t)need + 1;
+        key->cap = need;
     }
-    wrote = snprintf(key->op, key->cap, NAME_CHAIN_FMT, predicate, member);
-    DCHECKF(wrote == need,
-            "%s spelled a different constraint key than it measured — the measure and the write are one format "
-            "over one pair of arguments, so a difference means the member's bytes changed between them",
-            algorithm);
+    memcpy(key->op, predicate, plen);
+    key->op[plen] = ' ';
+    for (i = 0, at = plen + 1; i < member_len; i++) {
+        if (member[i] != '\0') { key->op[at++] = member[i]; continue; }
+        key->op[at++] = (char)0xC0;
+        key->op[at++] = (char)0x80;
+    }
+    key->op[at++] = ')';
+    key->op[at++] = '\0';
+    DCHECKF(at == need, "%s spelled a constraint key of another length than it measured", algorithm);
     return chain_ask_fork(ctx, hdr, over, key->op, real, algorithm, pyes);
 }
