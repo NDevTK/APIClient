@@ -14718,6 +14718,7 @@ static int flow_resume_parked(JSContext *ctx, Flow *f) {
    charged as a delivery is: a replay re-reaches its arm and composes it again at the same coordinate. */
 static int engine_compose_delivery(JSContext *ctx, Flow *f) {
     const int64_t at = g_service_work + (int64_t)JS_FlowPeekRetiredWork();
+    const uint32_t births = JS_FlowBirthShareRead();
     uint64_t left;
     int done;
 
@@ -14734,6 +14735,8 @@ static int engine_compose_delivery(JSContext *ctx, Flow *f) {
     }
     left = JS_FlowTakeRetiredWork();
     if (left != 0) engine_work_bank(ctx, left);
+    /* None of it is the path's work, its births' share of a unit included: a resumed member composes nothing. */
+    JS_FlowBirthShareLoad(births);
     g_composing = 0;
     g_compose_work += g_service_work - at;
     return done;
