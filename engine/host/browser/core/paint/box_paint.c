@@ -2056,6 +2056,9 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
                 st->why = outer_why;
                 if (!sub_ok) return false;
             }
+            /* An atomic box in a positioned layer (stacking_order.h) is painted whole at that layer's step, and its
+               characters are in no run of this context. */
+            if (kind == PAINT_INLINE_NONE && !css_computed_display_is(box, CSS_KEYWORD_INLINE)) continue;
             if (!bp_step_7_2_1(st, r, box, box_tree_first_child(box))) return false;
             /* THE END MET INSIDE THIS BOX ENDS THE WALK AT EVERY DEPTH ABOVE IT TOO. §9.2.1.1 makes the
                block-level box that ends a run "a sibling of those anonymous boxes" while leaving it a child of
