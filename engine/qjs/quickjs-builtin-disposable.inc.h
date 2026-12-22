@@ -99,6 +99,7 @@ static int js_dispose_sync_step(JSContext *ctx, void *st, JSValue cb_result, JSV
             return -1;
         if (ds->disposed)
             return 0;                       /* already disposed: undefined, and nothing to run */
+        cow_capture_iter(ctx, JS_VALUE_GET_OBJ(s->hdr.this_val));
         ds->disposed = true;
         s->res = ds->resources;             /* STEAL it — see above */
         s->n = ds->resource_count;
@@ -186,6 +187,43 @@ static void js_disposable_stack_clear(JSRuntime *rt, JSDisposableStack *ds)
         JS_FreeValueRT(rt, ds->resources[i].method);
     }
     js_free_rt(rt, ds->resources);
+}
+
+/* A stack's state as JS_IterStateSave holds it: its record and its own list, with references of its own. Its object's
+   record stays where it is across a switch and takes a copy. */
+static bool js_disposable_stack_copy(JSContext *ctx, JSDisposableStack *to, const JSDisposableStack *from)
+{
+    *to = *from;
+    to->resource_capacity = from->resource_count;
+    to->resources = NULL;
+    if (from->resource_count == 0) return true;
+    to->resources = js_malloc(ctx, from->resource_count * sizeof *to->resources);
+    if (!to->resources) return false;
+    for (int i = 0; i < from->resource_count; i++) {
+        to->resources[i] = from->resources[i];
+        js_dup(to->resources[i].value);
+        js_dup(to->resources[i].method);
+    }
+    return true;
+}
+static void *js_disposable_stack_blob(JSContext *ctx, const JSObject *p)
+{
+    JSDisposableStack *st = js_malloc(ctx, sizeof *st);
+
+    if (st && !js_disposable_stack_copy(ctx, st, p->u.opaque)) { js_free(ctx, st); return NULL; }
+    return st;
+}
+static void js_disposable_stack_put(JSContext *ctx, JSObject *p, const void *blob)
+{
+    JSDisposableStack was = *(JSDisposableStack *)p->u.opaque;
+
+    CHECK(js_disposable_stack_copy(ctx, p->u.opaque, blob), "OOM switching a disposable stack between two worlds");
+    js_disposable_stack_clear(ctx->rt, &was);
+}
+static void js_disposable_stack_drop(JSRuntime *rt, void *blob)
+{
+    js_disposable_stack_clear(rt, blob);
+    js_free_rt(rt, blob);
 }
 
 static int js_disposable_stack_add(JSContext *ctx, JSDisposableStack *ds,
@@ -445,6 +483,7 @@ static JSDisposableStack *js_disposable_stack_get(JSContext *ctx,
         JS_ThrowReferenceError(ctx, "DisposableStack has been disposed");
         return NULL;
     }
+    cow_capture_iter(ctx, JS_VALUE_GET_OBJ(this_val));
     return s;
 }
 
@@ -871,6 +910,7 @@ static int js_dispose_async_step(JSContext *ctx, void *st, JSValue cb_result, JS
             s->result = js_dispose_async_settled(ctx, JS_UNDEFINED, 0);
             return JS_IsException(s->result) ? (s->result = JS_UNDEFINED, -1) : 0;
         }
+        cow_capture_iter(ctx, JS_VALUE_GET_OBJ(s->hdr.this_val));
         ds->disposed = true;
         s->res = ds->resources;
         s->n = ds->resource_count;

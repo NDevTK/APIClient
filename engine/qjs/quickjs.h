@@ -2754,7 +2754,7 @@ typedef struct JSTimeTravelHooks {
        it back after the slots (JS_ObjLayoutSave / Restore / Free). */
     void (*layout_state)(JSContext *ctx, JSValueConst obj);
     /* Before a flow ADVANCES a shared ITERATION RECORD — the engine's own class opaque behind an iterator
-       object (`p->u.for_in_iterator`, `p->u.array_iterator_data`, and the siblings that have no arm yet),
+       object (JS_IterStateSave's arms name the classes), or a disposable stack's list,
        whose cursor says how far through the walk this object is. `obj` is the ITERATOR object.
        IT IS NOT obj_state's UNIT AND NOT prop_write's, which is why it is a hook and not a widening: an
        iteration cursor is neither a property slot nor one of the three fields every object has, and
