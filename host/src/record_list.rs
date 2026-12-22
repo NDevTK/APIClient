@@ -33,7 +33,9 @@ type Place = (Section, bool, (String, u64), RowKey);
 #[derive(Debug)]
 struct Record {
     section: Section,
+    /// The row, its `sub` empty: that line is `said`, less what its section's heading says of every row.
     view: RowView,
+    said: Vec<String>,
     /// The order the product learned it in, from the fold's first sight of it.
     learned: u64,
     /// A finding whose attack holds only where the server sends this page at another path, which follows every one that
@@ -41,6 +43,34 @@ struct Record {
     server_claim: bool,
     /// What the text filter reads, in lower case: the row's own words and the engine's.
     text: String,
+}
+
+/// What a section's rows come to, so a state is drawn from the rows in view and no others.
+#[derive(Debug, Default)]
+struct Tally {
+    /// How many rows of it the store holds.
+    held: usize,
+    /// How many of them the filter passes, and how many of those say each line.
+    passed: usize,
+    says: HashMap<String, usize>,
+}
+
+impl Tally {
+    /// A row the filter passes that says `said`, listed or taken off the list.
+    fn list(&mut self, said: &[String], listed: bool) {
+        let by = |n: &mut usize| *n = if listed { *n + 1 } else { *n - 1 };
+        by(&mut self.passed);
+        for line in said {
+            by(self.says.entry(line.clone()).or_insert(0));
+        }
+        self.says.retain(|_, n| *n > 0);
+    }
+
+    /// The lines of `said`, one listed row's, that its section's heading says once for every row of it.
+    fn common<'a>(&self, said: &'a [String]) -> Vec<&'a str> {
+        let every = |x: &&String| self.passed > 1 && self.says.get(*x) == Some(&self.passed);
+        said.iter().filter(every).map(String::as_str).collect()
+    }
 }
 
 /// Where a pager moved the view it showed: the list's first row, or the detail's first line.
@@ -102,6 +132,8 @@ pub struct RecordList {
     list: BTreeSet<Place>,
     /// The sections the person sees folded: while no filter is set, and while one is, which looks into every section.
     folded: [BTreeSet<Section>; 2],
+    /// Each section that held a row.
+    tallies: BTreeMap<Section, Tally>,
     first: usize,
     selected: Option<RowKey>,
     /// Whether the selected row's detail is shown in place of the list, and its first line in view.
@@ -138,9 +170,9 @@ fn after_acts(json: &str) -> Option<String> {
     }
 }
 
-/// When the page sends `a`, in one short line, with what an attacker chooses of it and whether it spends the person's
-/// session.
-fn when_sent(a: &ApiRow) -> String {
+/// When the page sends `a`, what an attacker chooses of it, and whether it spends the person's session, each in a few
+/// words.
+fn when_sent(a: &ApiRow) -> Vec<String> {
     let mut said = vec![match (a.driven, a.provenance) {
         (true, _) => "in code this visit did not run".to_owned(),
         (_, Provenance::Observed) => "sent on this visit".to_owned(),
@@ -165,7 +197,7 @@ fn when_sent(a: &ApiRow) -> String {
     {
         said.push("with cookies".to_owned());
     }
-    said.join(" \u{B7} ")
+    said
 }
 
 fn lower(parts: &[&str]) -> String {
@@ -185,7 +217,7 @@ fn of_kind(kind: RequestKind) -> Section {
 fn api(a: &ApiRow) -> Record {
     let r = RequestText::new(a);
     let own = r.template.strip_prefix(&a.partition).unwrap_or(&r.template);
-    let sub = when_sent(a);
+    let said = when_sent(a);
     let mut engine: Vec<&str> = vec![&a.address, &a.partition, &a.door, &r.address];
     engine.extend(a.params.iter().map(|p| p.name.as_str()));
     engine.extend(a.headers.iter().flat_map(|(n, v)| [n.as_str(), v]));
@@ -219,18 +251,20 @@ fn api(a: &ApiRow) -> Record {
             a.method.clone()
         },
         main: if own.is_empty() { "/" } else { own }.to_owned(),
-        sub,
+        sub: String::new(),
         tone: if a.class == RecordClass::SecurityApi {
             RowTone::Attacker
         } else {
             RowTone::Plain
         },
     };
-    engine.extend([view.lead.as_str(), &view.main, &view.sub]);
+    engine.extend([view.lead.as_str(), &view.main]);
+    engine.extend(said.iter().map(String::as_str));
     let text = lower(&engine);
     Record {
         section: of_kind(a.kind),
         view,
+        said,
         learned: 0,
         server_claim: false,
         text,
@@ -243,22 +277,22 @@ fn entry(e: &EntryRow) -> Record {
         Performer::Attacker => "another page can do it",
     };
     let from: Vec<&str> = e.sources.iter().map(|s| s.name.as_str()).collect();
-    let mut sub = by.to_owned();
+    let mut said = vec![by.to_owned()];
     if !from.is_empty() {
-        sub += &format!(" \u{B7} hands the page {}", from.join(", "));
+        said.push(format!("hands the page {}", from.join(", ")));
     }
     let view = RowView {
         key: RowRef::Row(RowKey::Record(e.partition.clone(), e.identity)),
         lead: e.act.clone(),
         main: record_detail::entry_sentence(e),
-        sub,
+        sub: String::new(),
         tone: RowTone::Plain,
     };
     let handler = e.handler.as_deref().unwrap_or_default();
     let text = lower(&[
         &view.lead,
         &view.main,
-        &view.sub,
+        &said.join("\n"),
         handler,
         &e.listener,
         &e.partition,
@@ -266,6 +300,7 @@ fn entry(e: &EntryRow) -> Record {
     Record {
         section: Section::EntryPoints,
         view,
+        said,
         learned: 0,
         server_claim: false,
         text,
@@ -273,32 +308,32 @@ fn entry(e: &EntryRow) -> Record {
 }
 
 fn finding(f: &FindingRow) -> Record {
-    let mut sub = vec![];
+    let mut said = vec![];
     if f.server_claim {
-        sub.push("only if the server sends this page there".to_owned());
+        said.push("only if the server sends this page there".to_owned());
     }
-    sub.push(match &f.request {
+    said.push(match &f.request {
         Some(r) => format!("{} {}", r.method, r.url),
         None => format!("through {}", f.sink),
     });
-    sub.push(if record_detail::opened_address(&f.attack).is_some() {
+    said.push(if record_detail::opened_address(&f.attack).is_some() {
         "one link proves it".to_owned()
     } else {
         "proven in several steps".to_owned()
     });
     if !f.assumes.is_empty() {
-        sub.push("needs a state this visit did not have".to_owned());
+        said.push("needs a state this visit did not have".to_owned());
     }
     let view = RowView {
         key: RowRef::Row(RowKey::Record(f.partition.clone(), f.identity)),
         lead: String::new(),
         main: record_detail::finding_sentence(f),
-        sub: sub.join(" \u{B7} "),
+        sub: String::new(),
         tone: RowTone::Proven,
     };
     let text = lower(&[
         &view.main,
-        &view.sub,
+        &said.join("\n"),
         &f.sink,
         &f.source,
         &f.poc,
@@ -309,6 +344,7 @@ fn finding(f: &FindingRow) -> Record {
     Record {
         section: Section::Proven,
         view,
+        said,
         learned: 0,
         server_claim: f.server_claim,
         text,
@@ -323,27 +359,27 @@ pub fn counted(n: u64, thing: &str) -> String {
 fn parked(p: &ParkedRow) -> Record {
     let sums = |(t, r), s: &apiclient_view::surface::ParkedSearch| (t + s.tried, r + s.reached);
     let (tried, reached) = p.searches.iter().fold((0, 0), sums);
-    let mut sub = vec![format!(
+    let mut said = vec![format!(
         "{} tried, {reached} arrived there",
         counted(tried, "payload")
     )];
     // Each directive once, however many policies and instances it refused a breakout in.
     let blocks = p.searches.iter().flat_map(|s| &s.policy_blocks);
     let directives: BTreeSet<&str> = blocks.map(|b| b.directive.as_str()).collect();
-    sub.extend(directives.iter().map(|d| format!("blocked by {d}")));
+    said.extend(directives.iter().map(|d| format!("blocked by {d}")));
     if p.searches.iter().any(|s| s.sender_demand.is_some()) {
-        sub.push("waits on a sender".to_owned());
+        said.push("waits on a sender".to_owned());
     }
     let view = RowView {
         key: RowRef::Row(RowKey::Parked(p.partition.clone(), p.search.clone())),
         lead: String::new(),
         main: record_detail::parked_sentence(p),
-        sub: sub.join(" \u{B7} "),
+        sub: String::new(),
         tone: RowTone::Attacker,
     };
     let text = lower(&[
         &view.main,
-        &view.sub,
+        &said.join("\n"),
         &p.search.sink,
         &p.search.source,
         &p.partition,
@@ -352,21 +388,26 @@ fn parked(p: &ParkedRow) -> Record {
     Record {
         section: Section::Unproven,
         view,
+        said,
         learned: 0,
         server_claim: false,
         text,
     }
 }
 
-/// The heading of `s`, which holds `n` rows the filter passes.
-fn heading(s: Section, n: usize, folded: bool) -> RowView {
+/// The heading of `s`, which holds `n` rows the filter passes, all of which say `common`.
+fn heading(s: Section, n: usize, common: &[&str], folded: bool) -> RowView {
     let arrow = if folded { '\u{25b8}' } else { '\u{25be}' };
     let (name, sub) = panel_document::section_words(s);
     RowView {
         key: RowRef::Section(s),
         lead: String::new(),
         main: format!("{arrow} {name} ({n})"),
-        sub: sub.to_owned(),
+        sub: if common.is_empty() {
+            sub.to_owned()
+        } else {
+            format!("each {}", common.join(" \u{B7} "))
+        },
         tone: RowTone::Heading,
     }
 }
@@ -390,6 +431,7 @@ impl RecordList {
                 BTreeSet::from([Section::Pages, Section::Undetermined, Section::Assets]),
                 BTreeSet::new(),
             ],
+            tallies: BTreeMap::new(),
             first: 0,
             selected: None,
             detail: false,
@@ -423,6 +465,13 @@ impl RecordList {
             .filter(|(_, r)| self.words.pass(&r.text))
             .map(|(k, r)| self.place(k, r))
             .collect();
+        for t in self.tallies.values_mut() {
+            (t.passed, t.says) = (0, HashMap::new());
+        }
+        for p in &self.list {
+            let t = self.tallies.get_mut(&p.0).expect("a held row is tallied");
+            t.list(&self.records[&p.3].said, true);
+        }
         self.first = 0;
     }
 
@@ -461,7 +510,14 @@ impl RecordList {
             let old = self.records.remove(&key);
             if let Some(o) = &old {
                 let place = self.place(&key, o);
-                self.list.remove(&place);
+                let t = self
+                    .tallies
+                    .get_mut(&o.section)
+                    .expect("a held row is tallied");
+                t.held -= 1;
+                if self.list.remove(&place) {
+                    t.list(&o.said, false);
+                }
             }
             any |= old.is_some() || record.is_some();
             match record {
@@ -473,8 +529,11 @@ impl RecordList {
                         },
                         |o| o.learned,
                     );
+                    let place = self.place(&key, &r);
+                    let t = self.tallies.entry(r.section).or_default();
+                    t.held += 1;
                     if self.words.pass(&r.text) {
-                        let place = self.place(&key, &r);
+                        t.list(&r.said, true);
                         self.list.insert(place);
                     }
                     self.records.insert(key, r);
@@ -494,10 +553,7 @@ impl RecordList {
 
     /// How many rows of `s` the store holds, and how many of them the filter passes.
     pub fn count(&self, s: Section) -> (usize, usize) {
-        (
-            self.records.values().filter(|r| r.section == s).count(),
-            self.list.iter().filter(|p| p.0 == s).count(),
-        )
+        self.tallies.get(&s).map_or((0, 0), |t| (t.held, t.passed))
     }
 
     /// The sections that show their heading alone.
@@ -505,42 +561,63 @@ impl RecordList {
         &self.folded[usize::from(!self.words.is_empty())]
     }
 
-    /// Each section that lists a row, with how many the filter passes.
-    fn sections(&self) -> BTreeMap<Section, usize> {
-        let mut n = BTreeMap::new();
-        for p in &self.list {
-            *n.entry(p.0).or_insert(0) += 1;
-        }
-        n
+    /// Each section that lists a row, in the list's order.
+    fn sections(&self) -> impl Iterator<Item = (Section, &Tally)> {
+        let listed = self.tallies.iter().filter(|(_, t)| t.passed > 0);
+        listed.map(|(s, t)| (*s, t))
     }
 
     /// How many rows the list shows, each section's heading and the rows of those not folded.
     fn total(&self) -> usize {
         self.sections()
-            .iter()
-            .map(|(s, n)| 1 + if self.folds().contains(s) { 0 } else { *n })
+            .map(|(s, t)| {
+                1 + if self.folds().contains(&s) {
+                    0
+                } else {
+                    t.passed
+                }
+            })
             .sum()
     }
 
+    /// The rows in `slots` slots from the first in view.
     fn rows(&self, slots: usize) -> Vec<RowView> {
         let mut rows = Vec::new();
+        // The list's position of the section's heading.
         let mut at = 0;
-        let mut places = self.list.iter();
-        for (s, n) in self.sections() {
+        let mut places = self.list.iter().peekable();
+        for (s, t) in self.sections() {
             let folded = self.folds().contains(&s);
+            let said = |p: &Place| &self.records[&p.3].said;
+            let one = said(places.peek().expect("a section lists its rows"));
+            let common = t.common(one);
             if at >= self.first && rows.len() < slots {
-                rows.push(heading(s, n, folded));
+                rows.push(heading(s, t.passed, &common, folded));
             }
-            at += 1;
-            for p in places.by_ref().take(n) {
-                if folded {
-                    continue;
-                }
-                if at >= self.first && rows.len() < slots {
-                    rows.push(self.records[&p.3].view.clone());
-                }
-                at += 1;
+            // A step past a row that is not shown reads no record of it.
+            let above = if folded {
+                t.passed
+            } else {
+                self.first.saturating_sub(at + 1).min(t.passed)
+            };
+            if above > 0 {
+                places.nth(above - 1);
             }
+            for p in places
+                .by_ref()
+                .take((t.passed - above).min(slots - rows.len()))
+            {
+                let own = said(p).iter().map(String::as_str);
+                let own: Vec<&str> = own.filter(|x| !common.contains(x)).collect();
+                rows.push(RowView {
+                    sub: own.join(" \u{B7} "),
+                    ..self.records[&p.3].view.clone()
+                });
+            }
+            if rows.len() == slots {
+                break;
+            }
+            at += 1 + if folded { 0 } else { t.passed };
         }
         rows
     }
@@ -1044,6 +1121,49 @@ mod tests {
         assert_eq!(l.view(9, &feed, &[]).total, 7);
         l.filter(&Words::of("home"));
         assert_eq!(l.view(9, &feed, &[]).total, 2);
+    }
+
+    /// A window onto a list is the rows it stands over, and what a section's rows all say follows the filter and the feed.
+    #[test]
+    fn a_window_is_the_rows_it_stands_over() {
+        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Findings));
+        for d in 0..20 {
+            feed.upsert(finding_row(d, None, d >= 10));
+            feed.upsert(parked_row(&format!("sink{d}")));
+        }
+        l.fold(&feed);
+        for folded in [false, true] {
+            l.first = 0;
+            let whole = l.view(99, &feed, &[]).rows;
+            assert_eq!(whole.len(), l.total());
+            for first in 0..whole.len() {
+                l.first = first;
+                let shown = l.view(7, &feed, &[]).rows;
+                assert_eq!(shown, whole[first..whole.len().min(first + 7)], "{first}");
+            }
+            if !folded {
+                l.folded[0].insert(Section::Proven);
+            }
+        }
+        l.folded[0].clear();
+        l.first = 0;
+        let sub = |l: &RecordList, k: usize| l.view(99, &feed, &[]).rows[k].sub.clone();
+        let link = "through innerHTML \u{B7} proven in several steps";
+        assert_eq!(sub(&l, 0), format!("each {link}"));
+        assert_eq!(sub(&l, 1), "");
+        l.filter(&Words::of("server"));
+        assert!(sub(&l, 0).starts_with("each only if the server"));
+        l.filter(&Words::default());
+        for d in 1..20 {
+            feed.remove(&finding_row(d, None, false).key());
+        }
+        l.fold(&feed);
+        assert_eq!(l.count(Section::Proven), (1, 1));
+        assert_eq!(
+            l.view(99, &feed, &[]).rows[1].sub,
+            link,
+            "one row says its own"
+        );
     }
 
     /// What the panel did not offer is refused, and the pager moves by what it showed.
