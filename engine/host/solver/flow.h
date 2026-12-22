@@ -1568,6 +1568,8 @@ double flow_weight(const Flow *f);
    on its path): stands it in the class of the share it now draws on. The order's index asserts a member's share where
    it enters. */
 void flow_observed_class_moved(Flow *f);
+/* Whether `f` is of the observed class: a member on a path the page's own run takes. */
+int flow_observed(const Flow *f);
 
 /* One member's ranking terms as flow_order_cmp_level and flow_weight read them, for the pick ledger
    (solver/pick_ledger.h). The order is `w = coord + x`, ties broken by `x`, then `ikey`, then the lesser `turn`, then
