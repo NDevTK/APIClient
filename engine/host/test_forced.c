@@ -2549,6 +2549,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/frameviewport.h"
 #include "fixture/svgres.h"
 #include "fixture/menulist.h"
+#include "fixture/webfont.h"
 #include "fixture/controlstyled.h"
 #include "fixture/bgimage.h"
 #include "fixture/imagescale.h"
@@ -3351,6 +3352,7 @@ TF_DOCS[] = {
     { "frameviewport", HTML_FRAMEVIEWPORT },
     { "svgres", HTML_SVGRES },
     { "menulist", HTML_MENULIST },
+    { "webfont", HTML_WEBFONT },
     { "controlstyled", HTML_CONTROLSTYLED },
     { "bgimage", HTML_BGIMAGE },
     { "imagescale", HTML_IMAGESCALE },
