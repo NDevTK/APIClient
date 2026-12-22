@@ -1,7 +1,7 @@
-# The native dev fixture binary built once and its documents run over many runners. Started by engine/lanepush.mjs and by
-# nothing else: a lane names the documents its change reaches, and a range that is about to land runs every one and
-# replays the ones whose fixture it changed (`--docs all --replay changed`). No push starts it, since a range that passed
-# is the same range on main. The table is ci/<sha>/fixtures.md on the ci-results branch.
+# The one run a range gets before it lands (engine/landtest.mjs): the native dev fixture binary built once and its
+# documents run over many runners, those whose fixture the range changed replayed, and beside them the release host the
+# coordinator runs on real sites. No push and no lane starts it. The table is ci/<sha>/fixtures.md on the ci-results
+# branch, and engine/getbuild.mjs fetches both programs.
 name: fixtures
 
 on:
@@ -16,11 +16,8 @@ on:
       replay:
         description: "Documents to park and resume as well; `all`, `changed` for the fixtures the range changed, or empty for none"
         default: ""
-      lane:
-        description: "Whose compiled objects to start from (engine/lanepush.mjs --lane)"
-        default: main
 
-run-name: "fixtures ${{ inputs.lane || 'daily' }} ${{ inputs.ref || github.sha }}"
+run-name: "fixtures ${{ inputs.ref }}"
 
 permissions:
   contents: read
@@ -54,11 +51,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: engine/.work/obj
-          key: obj-native-${{ inputs.lane }}-${{ github.run_id }}
-          restore-keys: |
-            obj-native-${{ inputs.lane }}-
-            obj-native-main-
-            obj-native-
+          key: obj-native-${{ github.run_id }}
+          restore-keys: obj-native-
       - name: Build
         shell: bash
         run: node engine/build.mjs native
@@ -98,12 +92,61 @@ jobs:
           path: ${{ runner.temp }}/bin
           retention-days: 7
 
-      # The same program under the name engine/getbuild.mjs asks for, so a lane that runs it here too builds it once.
+      # The same program under the name engine/getbuild.mjs asks for.
       - name: Program
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/built"; cp engine/host/out/qjs-native-none "$RUNNER_TEMP/built/"
           git rev-parse HEAD > "$RUNNER_TEMP/built/REVISION"; echo "ARTIFACT=native-$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: ${{ runner.temp }}/built
+          retention-days: 5
+
+  release-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revision
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Toolchain
+        shell: bash
+        run: |
+          sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq llvm lld
+          rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt
+          rustup default 1.97.0
+          v=$(sed -n 's/^EMSDK_VERSION=//p' engine/provision.sh)
+          git clone -q --depth 1 https://github.com/emscripten-core/emsdk.git engine/.work/emsdk
+          engine/.work/emsdk/emsdk install "$v" && engine/.work/emsdk/emsdk activate "$v"
+      - uses: actions/cache@v4
+        with:
+          path: engine/.work/obj
+          key: obj-release-host-${{ github.run_id }}
+          restore-keys: obj-release-host-
+      - uses: actions/cache@v4
+        with:
+          path: engine/.work/cargo-host-*
+          key: cargo-release-host-${{ github.run_id }}
+          restore-keys: cargo-release-host-
+      - name: Build
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/built"; o=engine/host/out
+          sudo bash host/sandbox/apparmor/install.sh "$PWD/$o/**"
+          node engine/build.mjs release native-host
+          cp $o/apiclient-host $o/apiclient-net-process $o/abi/qjs.wasm $o/abi/qjs.mjs.build.json "$RUNNER_TEMP/built/"
+          git rev-parse HEAD > "$RUNNER_TEMP/built/REVISION"
+          echo "ARTIFACT=release-host-$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ARTIFACT }}

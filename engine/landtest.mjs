@@ -1,22 +1,20 @@
-/* Puts a lane's unfinished work on its own branch, claude/lane-<name>, and asks GitHub's runners to test it.
+/* Starts the one GitHub run a range gets before it lands: every fixture document, a replay of the ones the range
+ * changed, and the release host for real sites (.github/workflows/fixtures.yml).
  *
- *   node engine/lanepush.mjs <rev> --lane <name> [--docs "a b@2000" | --docs all] [--replay "a b"] [--wpt "areas"]
- *                           [--build "native dev-host release-host"]
+ *   node engine/landtest.mjs <rev> [--docs "a b@2000"] [--replay "a b"]
  *
- * It moves that branch and no other: `main` and the session branch are engine/publish.mjs's. A lane rewrites its own
- * history, so where <rev> does not descend from the branch's tip the branch gets a commit that has <rev>'s tree and
- * both as parents. The branch only moves forward, nothing is forced, and <rev> itself is what the runners test.
- * `--docs all --replay changed` is the run before a range lands. Results are ci/<rev>/{fixtures,wpt}.md on
- * ci-results, and engine/getbuild.mjs fetches what --build names. With no list it only pushes.
- * It starts a run when fewer than five are active in the repository and none is this lane's, and waits until then. */
+ * It is the coordinator's. Lanes test on this machine and start no run, by the owner's rule, and one landing run stands
+ * at a time: while one is active this refuses and names it. --docs and --replay name documents for a small commit
+ * added after a full run. The range goes to claude/lane-coord, whose tip only moves forward: a <rev> that does not
+ * descend from it gets a commit with <rev>'s tree and both as parents, and <rev> itself is what is tested. The table is
+ * ci/<rev>/fixtures.md on ci-results, and engine/getbuild.mjs fetches the programs. */
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
-const die = (...m) => { console.error("[lanepush] " + m.join("\n[lanepush] ")); process.exit(2); };
+const die = (...m) => { console.error("[landtest] " + m.join("\n[landtest] ")); process.exit(2); };
 const git = (...a) => execFileSync("git", a, { encoding: "utf8" }).trim();
 const ok = (...a) => spawnSync("git", a, { stdio: "ignore" }).status === 0;
 
-const opt = { lane: null, docs: "", replay: "", wpt: null, build: "" };
+const opt = { docs: "all", replay: "changed" };
 let rev = null;
 for (let a = process.argv.slice(2), i = 0; i < a.length; i++) {
   const name = a[i].replace(/^--/, "");
@@ -24,22 +22,24 @@ for (let a = process.argv.slice(2), i = 0; i < a.length; i++) {
   else if (!a[i].startsWith("--") && rev === null) rev = a[i];
   else die(`unknown or incomplete argument ${a[i]}`);
 }
-if (rev === null || !/^[a-z][a-z0-9]{1,20}$/.test(opt.lane || ""))
-  die('usage: node engine/lanepush.mjs <rev> --lane <name> [--docs "..."] [--replay "..."] [--wpt "areas"] [--build "..."]');
+if (rev === null) die('usage: node engine/landtest.mjs <rev> [--docs "..."] [--replay "..."]');
 
 const sha = git("rev-parse", "--verify", `${rev}^{commit}`);
-const branch = `claude/lane-${opt.lane}`, ref = `refs/heads/${branch}`;
+const active = spawnSync("gh", ["api", "repos/{owner}/{repo}/actions/workflows/fixtures.yml/runs?per_page=20", "--jq",
+                                '.workflow_runs[]|select(.status!="completed")|"\\(.html_url) \\(.display_title)"'], { encoding: "utf8" });
+if (active.status !== 0) die(`the active runs were not read: ${(active.stderr || String(active.error)).trim()}`);
+if (active.stdout.trim()) die("a landing run is active; wait for it or cancel it:", ...active.stdout.trim().split("\n"));
+
+const branch = "claude/lane-coord", ref = `refs/heads/${branch}`;
 const remoteTip = () => git("ls-remote", "origin", ref).split(/\s+/)[0];
 git("fetch", "-q", "origin", "main");
 if (!ok("merge-base", "origin/main", sha)) die(`${sha.slice(0, 9)} shares no history with origin/main`);
-
 const old = remoteTip();
 let send = sha;
 if (old) git("fetch", "-q", "origin", ref);
 if (old && !ok("merge-base", "--is-ancestor", old, sha))
-  send = ok("merge-base", "--is-ancestor", sha, old) && git("rev-parse", `${old}^{tree}`) === git("rev-parse", `${sha}^{tree}`)
-    ? old : git("commit-tree", `${sha}^{tree}`, "-p", old, "-p", sha, "-m", `lane ${opt.lane}: now at ${sha}`);
-
+  send = ok("merge-base", "--is-ancestor", sha, old) ? old
+    : git("commit-tree", `${sha}^{tree}`, "-p", old, "-p", sha, "-m", `landing: now at ${sha}`);
 if (send !== old) {
   /* engine/githooks/pre-push counts the same range: from the branch's tip, or from main for a new branch. */
   const n = git("rev-list", "--count", `${old || git("rev-parse", "origin/main")}..${send}`);
@@ -47,56 +47,8 @@ if (send !== old) {
                       { stdio: "inherit", env: { ...process.env, APICLIENT_PUBGATE: `${send}:${n}` } });
   if (r.status !== 0 || remoteTip() !== send) die(`the push of ${send.slice(0, 9)} to ${branch} did not land`);
 }
-console.log(`[lanepush] ${branch} holds ${sha}`);
-
-/* At most LIMIT runs at once in the repository, the daily ones apart: the owner's rule. Every lane is on this machine, so
-   the count and the start stand under one lock, and a run is counted once GitHub lists it. A lane has one run at a time;
-   the coordinator, which lands what the others wait for, has the rest. */
-const LIMIT = 5, LANE_LIMIT = opt.lane === "coord" ? LIMIT : 1;
-const LOCK = "/tmp/apiclient-actions.lock";
-const pause = (s) => spawnSync("sleep", [String(s)]);
-const active = () => {
-  const r = spawnSync("gh", ["api", "repos/{owner}/{repo}/actions/runs?per_page=100", "--jq",
-                             '.workflow_runs[]|select(.status!="completed" and .event!="schedule" and .event!="dynamic")|.display_title'],
-                      { encoding: "utf8" });
-  if (r.status !== 0) {
-    console.error(`[lanepush] the active runs were not read, asking again: ${(r.stderr || String(r.error)).trim()}`);
-    return null;
-  }
-  return r.stdout.split("\n").filter(Boolean);
-};
-const locked = (f) => {
-  for (;;) {
-    try { mkdirSync(LOCK); break; } catch (e) { if (e.code !== "EEXIST") throw e; }
-    const holder = existsSync(`${LOCK}/pid`) ? Number(readFileSync(`${LOCK}/pid`, "utf8")) : 0;
-    if (holder && !existsSync(`/proc/${holder}`)) rmSync(LOCK, { recursive: true, force: true });
-    else pause(2);
-  }
-  writeFileSync(`${LOCK}/pid`, String(process.pid));
-  try { return f(); } finally { rmSync(LOCK, { recursive: true, force: true }); }
-};
-const run = (workflow, inputs) => {
-  let said = false;
-  while (!locked(() => {
-    const now = active();
-    if (now === null) return false;
-    if (now.length < LIMIT && now.filter((t) => t.split(" ")[1] === opt.lane).length < LANE_LIMIT) {
-      start(workflow, inputs);
-      for (let i = 0; i < 20; i++) { pause(2); const a = active(); if (a && a.length > now.length) break; }
-      return true;
-    }
-    if (!said) console.log(`[lanepush] waiting to start ${workflow}: ${now.length} of ${LIMIT} runs are active:\n  ${now.join("\n  ")}`);
-    said = true;
-    return false;
-  })) pause(20);
-};
-const start = (workflow, inputs) => {
-  const r = spawnSync("gh", ["api", "-X", "POST", `repos/{owner}/{repo}/actions/workflows/${workflow}/dispatches`, "-f", "ref=main",
-                             ...Object.entries({ ref: sha, lane: opt.lane, ...inputs }).flatMap(([k, v]) => ["-f", `inputs[${k}]=${v}`])],
-                      { stdio: "inherit" });
-  if (r.status !== 0) die(`${workflow} was not started`);
-  console.log(`[lanepush] ${workflow} started for ${sha.slice(0, 9)}: ${JSON.stringify(inputs)}`);
-};
-if (opt.docs || opt.replay) run("fixtures.yml", { docs: opt.docs, replay: opt.replay });
-if (opt.wpt !== null) run("wpt.yml", { areas: opt.wpt });
-if (opt.build) run("build.yml", { programs: opt.build });
+const r = spawnSync("gh", ["api", "-X", "POST", "repos/{owner}/{repo}/actions/workflows/fixtures.yml/dispatches", "-f", "ref=main",
+                           "-f", `inputs[ref]=${sha}`, "-f", `inputs[docs]=${opt.docs}`, "-f", `inputs[replay]=${opt.replay}`],
+                    { stdio: "inherit" });
+if (r.status !== 0) die("the run was not started");
+console.log(`[landtest] started for ${sha}: documents ${opt.docs}, replayed ${opt.replay}`);
