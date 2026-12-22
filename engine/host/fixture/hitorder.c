@@ -1,7 +1,8 @@
 #include "test_forced_rows.h"
 
 /* The row of the `hitorder` document (fixture/hitorder.h): the hit test's tree-order tie-break between two
-   block boxes of one stacking context answers Chrome's frontmost box. */
+   block boxes of one stacking context answers Chrome's frontmost box, and
+   the document's answer inside a closed shadow tree is its host. */
 static void probes_hitorder(const char *js, Probe *tab, int *n) {
     const char *why = NULL;
     int tt = 1;
@@ -14,6 +15,8 @@ static void probes_hitorder(const char *js, Probe *tab, int *n) {
              "after its parent");
     fold_row(&tt, &why, param_value_is(js, "/api/hitorder", "outer", "ho"),
              "the hit test at (150, 80) did not answer the outer block, which tree order paints after the body");
+    fold_row(&tt, &why, param_value_is(js, "/api/hitorder", "host", "hh"),
+             "the element at a point inside a closed shadow tree is not its host");
     const Probe rows[] = {
         { "hitorder-tree-order", tt, "/api/hitorder", SESS_EXPLORE, why },
     };

@@ -10,6 +10,7 @@
 #include "core/dom/document.h"
 #include "core/dom/document_view.h"
 #include "core/dom/node.h"
+#include "core/events/event_target.h"
 #include "core/frame/viewport.h"
 #include "core/idl_args.h"
 #include "core/layout/hit_test.h"
@@ -35,6 +36,18 @@ static void dv_point_visit(JSContext *ctx, void *st, JSStepVisit *v)
     DvPointState *s = st;
 
     v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
+}
+
+/* `n` as an object of the receiver's tree sees it (DOM §4.8 "Interface ShadowRoot"'s retarget): an element inside a
+   shadow tree the receiver is not in is its host. Owned. */
+static JSValue dv_associated(JSContext *ctx, lxb_dom_node_t *n, JSValueConst receiver)
+{
+    JSValue w = node_wrap(ctx, n), r;
+
+    if (JS_IsException(w)) return w;
+    r = event_target_retarget(ctx, w, receiver);
+    JS_FreeValue(ctx, w);
+    return r;
 }
 
 static int js_dv_point_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
@@ -98,8 +111,8 @@ static int js_dv_point_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     }
     /* Step 2's target, else step 3's root element. */
     target = hit_test_target(&s->hit);
-    *presult = node_wrap(ctx, target ? lxb_dom_interface_node(target) : document_root_node(ctx));
-    return JS_STEP_DONE;
+    *presult = dv_associated(ctx, target ? lxb_dom_interface_node(target) : document_root_node(ctx), hdr->this_val);
+    return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
 }
 
 static const IdlStepDecl DV_POINT_STEP = {
