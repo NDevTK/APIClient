@@ -7486,6 +7486,9 @@ void engine_task_begins(Flow *f) {
     f->pc.task_at = engine_reply_clock(f);
 }
 
+/* The event loop's clock as the open step read it last, -1 while it has read none. */
+static int64_t g_step_loop_clock = -1;
+
 /* What the open step has retired with its compile and its delivery's composition left out: the path's coordinate. */
 static int64_t engine_step_ran(void) {
     return g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work
@@ -7505,10 +7508,13 @@ int64_t engine_clock_coord(void) {
 /* See engine.h. */
 int64_t engine_loop_clock(void) {
     const Flow *f = flow_running();
+    int64_t clock;
 
     if (f == NULL) return 0;
-    if (g_in_step > 0 && f->pc.reask_slot != 0) return f->pc.reask_path + f->pc.reply_skip;
-    return engine_reply_clock(f);
+    if (g_in_step > 0 && f->pc.reask_slot != 0) return f->pc.reask_clock;
+    clock = engine_reply_clock(f);
+    if (g_in_step > 0) g_step_loop_clock = clock;
+    return clock;
 }
 /* See engine.h. A member not replaying reads no clock, so an arm owing its re-ask never reaches the read. */
 int engine_below_coordinate(const Flow *f) {
@@ -7610,7 +7616,7 @@ static void engine_stand_rest(JSContext *ctx) {
 static int g_fork_stood;
 /* The running member's counters at the forking decision whose assembly comes next (FlowPathCounters' re-ask
    fields): raised by engine_stand_at_decision, taken and lowered by engine_sibling_assemble. */
-static struct { int armed; int64_t slot, path, framed, share, agent; } g_fork_ask;
+static struct { int armed; int64_t slot, path, framed, share, agent, clock; } g_fork_ask;
 
 /* `f`, an arm whose clone resumed in front of the question its fork asked, consults a slot at or below that question's:
    what it re-dispatched on the way is no work of its path, so it takes its parent's counters at the ask, the place
@@ -7650,6 +7656,7 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
         g_fork_ask.slot = decide_cursor();
         g_fork_ask.path = f->pc.path_work + engine_step_ran();
         g_fork_ask.framed = f->pc.framed_work + engine_step_framed();
+        g_fork_ask.clock = g_step_loop_clock >= 0 ? g_step_loop_clock : g_fork_ask.path + f->pc.reply_skip;
         g_fork_ask.share = JS_FlowBirthShareRead();
         g_fork_ask.agent = (int64_t)(flow_agent_running(f)->work + JS_FlowPeekRetiredWork());
     } else if (f->pc.reask_slot != 0) {
@@ -8104,6 +8111,7 @@ static void engine_fork_finalize(JSContext *ctx, JSValue *clone) {
     sib->pc.birth_share = sib->pc.reask_share = ask.share;
     sib->pc.reask_slot = ask.slot;
     sib->pc.reask_agent = ask.agent;
+    sib->pc.reask_clock = ask.clock;
     sib->born_work = sib->pc.path_work;
     sib->born_ask = ask.path;
     sib->born_ask_slot = ask.slot;
@@ -20124,6 +20132,7 @@ static int engine_sched_slice(void) {
                     "steps where engine_retired_zeroed did not read the brackets", (long long)standing,
                     (long long)standing_framed);
             g_step_open_work = step_work0;
+            g_step_loop_clock = -1;
             g_step_open_compile = step_compile0;
             g_step_open_frameless = step_frameless0;
             g_step_open_compose = g_compose_work;
