@@ -23,7 +23,7 @@ static void probes_listbox(const char *js, Probe *tab, int *n) {
         snprintf(quoted, sizeof quoted, "\"%s\"", R[i].addr);
         fold_row(&t, &w, !!strstr(js, quoted), "NOT REACHED: there is no record of the row's address");
         fold_row(&t, &w, param_value_is(js, R[i].addr, "v", R[i].want), R[i].why);
-        rows[i] = (Probe){ R[i].row, t, i < COUNTOF(R) - 2 ? "/api/lb/" : R[i].addr, SESS_EXPLORE, w };
+        rows[i] = (Probe){ R[i].row, t, i < COUNTOF(R) - 2 ? "/api/lb/" : "/api/lbFork/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
