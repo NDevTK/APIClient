@@ -31,14 +31,12 @@ static void pacedmessage_post(JSContext *ctx) {
     fixture_post_from_peer(ctx, "pmpeer", "far", "https://peer.example", NULL, NULL, furthest + TF_PACEDMESSAGE_FAR_WORK);
 }
 
-/* The peer posts once the frontier rests for the timer. Real time stands before the timer until the undriven world has
-   taken the first message, whichever worlds the order serves meanwhile; after that it reaches each moment rested for. */
+/* The peer posts once the frontier rests for the timer; after that, real time reaches each moment it rests for. */
 static int pacedmessage_pay(JSContext *ctx) {
     double ms = tf_exploring() ? engine_paced_wait() : 0.0;
 
     if (ms == 0.0) return 0;
     if (ms >= 30000 && !g_pm_posted) { pacedmessage_post(ctx); return 1; }
-    if (ms >= 30000 && g_pm_near < 0) return 0;
     engine_paced_reached(ms);
     g_pm_reached = ms;
     return 1;
@@ -49,8 +47,8 @@ static void probes_pacedmessage(const char *js, Probe *tab, int *n) {
     const char *why[3] = { NULL }; int tt[3] = { 1, 1, 1 };
 
     fold_row(&tt[0], &why[0], g_pm_posted, "NOT REACHED: the frontier never rested for the timer, so no peer posted");
-    fold_row(&tt[0], &why[0], g_pm_near >= 0 && g_pm_near < 30000,
-             "the message due before the timer was not delivered while real time stood before the timer");
+    fold_row(&tt[0], &why[0], g_pm_near >= 0, "the message due before the timer was never delivered");
+    fold_row(&tt[0], &why[0], g_pm_near < 30000, "the message due before the timer waited for real time to reach it");
     fold_row(&tt[1], &why[1], param_value_is(js, "/api/pm-timer", "seen", "1"),
              "the timer did not run between the two messages");
     fold_row(&tt[1], &why[1], g_pm_far >= 30000, "the message due past the timer was delivered before its moment");

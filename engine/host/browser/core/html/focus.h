@@ -61,14 +61,6 @@ JSValue focus_sequential_navigation(JSContext *ctx, bool forward, JSContext **pr
 /* Whether the element has the focus as `:focus` means it (§4.16.3 "Pseudo-classes"): the focused element, or a
    shadow host around it, and never a navigable container. `ctx` is a realm of the element's agent. */
 bool focus_element_has_the_focus(JSContext *ctx, const lxb_dom_node_t *el);
-/* Whether the focus of the realm's Document's focused element is indicated, so that `:focus-visible` matches it. */
-bool focus_is_indicated(JSContext *docctx);
-/* The person's pointer is about to focus `area`, an element of the realm's Document or JS_NULL for its viewport: told
-   before the focusing steps run. */
-void focus_moves_by_pointer(JSContext *docctx, JSValueConst area);
-/* The person pressed a key, no modifier alone and none with Control, Alt or Meta held: Chrome 159.0.8154.112 then
-   indicates the focus a click made. */
-void focus_key_pressed(JSContext *docctx);
 
 /* Whether the element is a focusable area or getting the focusable area for it answers one. Runs no page code.
    The caller has entered a layout job, as focus_delegate's has.

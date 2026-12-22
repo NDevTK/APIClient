@@ -1049,9 +1049,6 @@ const DROP = new Map([
                    conservation law is an inequality for exactly that reason. */
                 "_routedTasksFired", "_routedTasksTargetOrigin", "_routedTasksTargetGone",
                 "_routedTasksThrew", "_routedTasksRetracted",
-                /* The assumption log: its numbers are the order the schedule met the facts in, and what a record
-                   states with them is compared in the record (`stated`). */
-                "facts", "sets",
                 /* THE ORPHAN CENSUS, AND `_orphansDriven` IS ARGUED IN RATHER THAN WAIVED. `_orphansAsked`
                    counts the times a flow reached the end of its OWN work, which is the schedule's to choose
                    and never converges — the ground `_switches` is dropped on. `_orphansDriven` looks like it
@@ -1106,8 +1103,6 @@ const DROP = new Map([
                    and `securitySinks`. A schedule that read an absent name a different number of times and
                    still learned the same surface passes, and one that learned less fails on the surface. */
                 "_absent",
-                /* …and the forks of the page's own run, counted as `_forkAt`'s are. */
-                "_observedSplits", "_observedLeft",
                 /* THE PLACEMENT CENSUS, FOURTEEN COUNTS IN ONE NESTED OBJECT, AND IT LEAVES WHOLE BECAUSE NOT
                    ONE OF ITS ROWS IS A GEOMETRY. That is the question to ask of it — a document's LAYOUT
                    ought to agree under every schedule even where the AMOUNT OF LAYOUT WORK does not, so a
@@ -1509,23 +1504,8 @@ function checkCoverage(doc, sched, result) {
    (key, value) PAIR, because the key is half the finding — a schema filed under the wrong endpoint identity is
    a different finding, not the same one moved. Both come back as a sorted list of canonical strings, so the
    comparison below is one operation over both and never asks which it is holding. */
-/* A record's assumptions as the facts its set numbers name (solver/endpoint.h's endpoint_sets_json), each set the facts
-   on its chain, once each, a fact about a source replacing the earlier ones about it. */
-function stated(result, e) {
-  const facts = (n) => {
-    const seen = new Set(), out = [];
-    for (; n !== null; n = result.sets[n - 1].from) {
-      const { fact, ...f } = result.facts[result.sets[n - 1].fact - 1];
-      const key = "source" in f ? "s" + f.source : fact;
-      if (!seen.has(key)) { seen.add(key); out.push(f); }
-    }
-    return out;
-  };
-  return { ...e, assumes: e.assumes && e.assumes.map(facts),
-           witness: e.witness.map((w) => { if (!w) return w; const { set, ...m } = w; return { ...m, assumed: facts(set) }; }) };
-}
 function surfaceSet(result, surface) {
-  const v = surface === "fetchCallSites" ? result[surface].map((e) => stated(result, e)) : result[surface];
+  const v = result[surface];
   if (SURFACES.get(surface).shape === "array") return v.map((e) => canonStr(e, "." + surface + "[]"));
   return Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canonStr(v[k], "." + surface + "{}"));
 }

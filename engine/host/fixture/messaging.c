@@ -54,7 +54,7 @@ static void probes_messaging(const char *js, Probe *tab, int *n) {
     {
         char need[160];
 
-        snprintf(need, sizeof need, "\"senderDemand\":[[{\"principal\":\"%s\",\"equals\":\"https://a.example\"",
+        snprintf(need, sizeof need, "\"senderDemand\":[{\"principal\":\"%s\",\"equals\":\"https://a.example\"",
                  g_xd_osrc);
         fold_row(&xd_sender, &xd_sender_why,
                  *g_xd_dsrc && s_field(js, "innerHTML", g_xd_dsrc, "\"search\":\"parked\""),

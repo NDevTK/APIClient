@@ -1,4 +1,4 @@
-/* Fetches the programs a landing run built (engine/landtest.mjs, .github/workflows/fixtures.yml), so they are not compiled
+/* Fetches the programs a run built (engine/ghtest.mjs, .github/workflows/fixtures.yml), so they are not compiled
  * here again.
  *
  *   node engine/getbuild.mjs <rev> <native|release-host> <dir>
@@ -30,8 +30,8 @@ for (let s = 0; id === null; s += 15) {
   if (found && found.artifacts.length && !found.artifacts[0].expired) { id = found.artifacts[0].id; break; }
   const runs = api("workflows/fixtures.yml/runs?per_page=20");
   if (runs && found) {
-    const mine = runs.workflow_runs.filter((r) => r.display_title === `fixtures ${sha}`);
-    if (!mine.length) die(`no run for ${sha} was started: node engine/landtest.mjs <rev>`);
+    const mine = runs.workflow_runs.filter((r) => r.display_title.split(" ").includes(sha));
+    if (!mine.length) die(`no run for ${sha} was started: node engine/ghtest.mjs <rev> --lane <name>`);
     if (mine.every((r) => r.status === "completed")) die(`the run ended ${mine[0].conclusion} without it: ${mine[0].html_url}`);
   }
   if (s >= LIMIT_S) die(`no ${program} of ${sha} after ${LIMIT_S / 60} minutes of waiting`);

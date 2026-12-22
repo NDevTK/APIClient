@@ -16,8 +16,7 @@ use crate::panel_document::{
 use crate::person_send::stripped;
 use crate::plain_words;
 use crate::record_detail::{Act, DetailLine, Lines};
-use crate::record_list::Paged;
-use crate::record_row::counted;
+use crate::record_list::{Paged, counted};
 use crate::text_filter::Words;
 
 /// The policy's grant that releases what a signal value refused at an origin.

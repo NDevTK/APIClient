@@ -11,13 +11,13 @@ use apiclient_view::endpoint::{ObservedRequest, ObservedRow, Outcome};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Body, BodyContent, Domain, EntryRow, EntryValue, FindingDelivery,
     FindingRow, LeftRequest, ParkedRow, Performer, Proof, Provenance, RecordClass, Root, Row,
-    SenderPin, UrlAuthority, Verification,
+    UrlAuthority, Verification,
 };
 
 use crate::panel_document;
 use crate::plain_words;
 use crate::poc_steps::{self, Actor};
-use crate::record_row::counted;
+use crate::record_list::counted;
 use crate::request_text::{Input, Mark, RequestText};
 use crate::send_form::LineAct;
 
@@ -59,8 +59,6 @@ pub enum Act {
     Form(LineAct),
     /// The engine's own record of what is shown, folded or opened.
     EngineRecord,
-    /// Another of an endpoint's requests shown, by its place among them.
-    Member(usize),
 }
 
 /// What a line's colour says beside its words.
@@ -171,7 +169,7 @@ impl Lines {
     /// is folded until they open it (`folded`).
     pub fn engine_record(&mut self) {
         debug_assert!(
-            self.0.iter().all(|l| l.act != Some(Act::EngineRecord)),
+            self.0.iter().all(|l| l.act.is_none()),
             "a detail states two engine records"
         );
         self.heading("Engine record");
@@ -226,15 +224,6 @@ impl Lines {
                 tone,
                 act: act.map(Act::Form),
             });
-        }
-    }
-
-    /// One of an endpoint's requests, which a click shows, by its place `at` among them.
-    pub fn member(&mut self, label: &str, value: &str, at: usize) {
-        let from = self.0.len();
-        self.toned(label, value, Tone::Link);
-        for l in &mut self.0[from..] {
-            l.act = Some(Act::Member(at));
         }
     }
 
@@ -570,7 +559,7 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         .clone()
         .find(|w| w.acts.is_some())
         .or_else(|| sightings.next());
-    let checks = shown.map_or_else(Vec::new, |w| w.assumed.assumed());
+    let checks = shown.map_or(&[][..], |w| &w.assumed[..]);
     let (said, inner): (Vec<_>, Vec<_>) = checks
         .iter()
         .partition(|x| plain_words::a_person_can_use(x));
@@ -588,7 +577,7 @@ fn reach(l: &mut Lines, a: &ApiRow) {
     }
     let sets = a.assumes.iter().flatten();
     for (k, set) in sets.filter(|s| !s.is_empty()).enumerate() {
-        for (i, x) in set.priced().iter().enumerate() {
+        for (i, x) in set.iter().enumerate() {
             let label = match (i, k) {
                 (0, 0) => "needs",
                 (0, _) => "or needs",
@@ -721,7 +710,6 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
         l.heading("Assumed state");
         for (k, set) in sets.iter().enumerate() {
             let v: Vec<String> = set
-                .priced()
                 .iter()
                 .map(|x| format!("{} {}", x.kind, x.name))
                 .collect();
@@ -756,7 +744,7 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
             Some(j) => steps(l, Some(j), attack),
             None => l.field("steps", "a called member has no act a person performs"),
         }
-        for x in &w.assumed.assumed() {
+        for x in &w.assumed {
             l.field("assumed", &plain_words::assumed(x, &a.partition));
         }
         match &w.proof {
@@ -898,24 +886,6 @@ pub fn parked_sentence(p: &ParkedRow) -> String {
     }
 }
 
-/// The messages one path needs together, by the origin each sender must have. An origin compared after a computation is
-/// named with what was compared, since the sender's own may be spelled otherwise.
-pub fn senders(together: &[SenderPin]) -> String {
-    let one = |p: &SenderPin| match &p.subject {
-        Some(s) if *s == p.principal => p.equals.clone(),
-        Some(s) => format!("a sender whose {s} is {}", p.equals),
-        None => format!(
-            "a sender for whom a value computed from {} is {}",
-            p.principal, p.equals
-        ),
-    };
-    let v: Vec<String> = together.iter().map(one).collect();
-    match &v[..] {
-        [one] => format!("a message from {one}"),
-        all => format!("messages from {}", all.join(" and ")),
-    }
-}
-
 /// A search that proved nothing as a person reads how far it got; the engine's own words are last.
 fn parked(l: &mut Lines, p: &ParkedRow) {
     l.heading("Reached, not proven");
@@ -937,9 +907,7 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
             &format!("{} got to {}", s.reached, p.search.sink),
         );
         l.opt("stopped by", &s.no_breakout);
-        for (k, together) in s.sender_demand.iter().enumerate() {
-            l.field(if k == 0 { "needs" } else { "or" }, &senders(together));
-        }
+        l.opt("waits for", &s.sender_demand);
         for b in &s.policy_blocks {
             l.heading("Blocked by the page's policy");
             l.field("directive", &b.directive);
@@ -1221,27 +1189,6 @@ pub fn tests_row() -> ApiRow {
 mod tests {
     use super::*;
     use apiclient_view::surface::Segment;
-
-    /// Senders one path needs together are named together.
-    #[test]
-    fn senders_of_one_path_are_named_together() {
-        let pin = |equals: &str, subject: Option<&str>| SenderPin {
-            principal: "message origin".to_owned(),
-            equals: equals.to_owned(),
-            kind: "string".to_owned(),
-            loose: false,
-            subject: subject.map(str::to_owned),
-        };
-        let a = pin("https://a.example", Some("message origin"));
-        assert_eq!(
-            senders(std::slice::from_ref(&a)),
-            "a message from https://a.example"
-        );
-        assert_eq!(
-            senders(&[a, pin("b.example", Some("message origin.host"))]),
-            "messages from https://a.example and a sender whose message origin.host is b.example"
-        );
-    }
 
     /// An address some sources supplied states each span with the source it came from; a concrete one states no
     /// span.

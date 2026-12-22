@@ -32,6 +32,7 @@
 #include "solver/flow.h"
 #include "solver/world.h"
 #include "core/idl_lang_types.h"
+#include "core/rendering/visual_update.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* The top-level traversable's viewport is the display's (core/frame/display.h): the person's window's page area
@@ -621,6 +622,7 @@ void viewport_set_scroll_position(JSContext *ctx, double x, double y, const Elem
     JS_SetPropertyStr(ctx, rec, VP_POS_X, JS_NewFloat64(ctx, x));
     JS_SetPropertyStr(ctx, rec, VP_POS_Y, JS_NewFloat64(ctx, y));
     JS_FreeValue(ctx, rec);
+    visual_update_document_changed(document_associated(ctx));
 }
 
 /* THE ATTRIBUTE, as opposed to the derivation above — see viewport.h for why the two are separate and why the
@@ -894,6 +896,7 @@ bool viewport_resize_changed(JSContext *ctx)
         if (!had_run)
             JS_SetPropertyStr(ctx, rec, VP_RESIZE_RAN, JS_TRUE);
     }
+    if (changed) visual_update_document_changed(document_associated(ctx));
     JS_FreeValue(ctx, rec);
     return changed;
 }

@@ -201,16 +201,6 @@ static bool key_is(JSContext *ctx, KeyState *s, const char *name)
     return is;
 }
 
-/* Whether the press makes a focus a click began an indicated one (core/html/focus.h's focus_key_pressed). */
-static bool key_indicates_focus(JSContext *ctx, KeyState *s)
-{
-    static const char *const MODIFIERS[] = { "Shift", "Control", "Alt", "AltGraph", "Meta" };
-
-    for (size_t i = 0; i < sizeof MODIFIERS / sizeof MODIFIERS[0]; i++)
-        if (key_is(ctx, s, MODIFIERS[i])) return false;
-    return (key_arg_u32(ctx, s, ARG_MODIFIERS) & (ENGINE_KEY_CONTROL | ENGINE_KEY_ALT | ENGINE_KEY_META)) == 0;
-}
-
 /* The first code point of the text the press enters: keypress's charCode. */
 static uint32_t key_text_code_point(JSContext *ctx, KeyState *s)
 {
@@ -319,7 +309,6 @@ static int key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_c
             if (!key_target(ctx, s)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
             /* HTML §6.4.2 Processing model: keydown is an activation triggering input event unless it is Escape. */
             if (!key_is(ctx, s, "Escape")) user_activation_notify(ctx);
-            if (key_indicates_focus(ctx, s)) focus_key_pressed(key_realm(s->target));
             s->ev = key_event(ctx, s, "keydown", 0);
         }
         if ((r = key_fire(ctx, s, &in, out_cb, out_argc))) return r;

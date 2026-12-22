@@ -19,6 +19,7 @@
 #include "core/idl_args.h"
 #include "core/timing/thread_work.h"
 #include "core/idl_slots.h"
+#include "core/rendering/visual_update.h"
 #include <lexbor/core/base.h>
 
 #include <lexbor/dom/dom.h>
@@ -222,6 +223,7 @@ void canvas_bitmap_record(JSContext *ctx, JSValueConst canvas, JSValue op)
                        canvas_flush_price(canvas_op_of(op), canvas_st_int(ctx, st, "width"), canvas_st_int(ctx, st, "height")));
     JS_SetPropertyStr(ctx, st, "ops", op);
     JS_FreeValue(ctx, st);
+    visual_update_element_changed(lxb_dom_interface_element(node_of(canvas)));
 }
 
 JSValue canvas_bitmap_pixels(JSContext *ctx, JSValueConst canvas)

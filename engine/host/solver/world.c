@@ -605,7 +605,11 @@ static WorldId *world_buf_room(WorldId **buf, int *cap, int n)
    only its own instance can answer for. INTERNAL: world_serialize is the one writer of the wire form (world.h),
    so this is its input and never a second way to produce one.
  *
- * The invariant stated here, where the chain is walked (world_serialize states the head's):
+ * TWO INVARIANTS ARE STATED HERE BECAUSE THIS IS WHERE THE CHAIN IS WALKED, and each of them was silently false
+ * for as long as a fork left the primary arm holding the fork point's name:
+ *   - THE HEAD NAMES A LIVE FLOW. A retired fork point is a world no flow holds, so serializing one means a
+ *     flow's world was never re-minted at its branch and a peer is about to be handed the name of a timeline
+ *     that ended at the branch.
  *   - EVERY ANCESTOR IS RETIRED. A world becomes a parent only by being forked, so this holds by construction —
  *     and it is the whole reason world_segment may FORK an ancestor's segment. A live ancestor would keep
  *     receiving writes after the peer forked it, and whether those writes reached the other arm would depend on
@@ -622,6 +626,20 @@ static int world_ancestry(WorldId w, WorldId **out, int64_t **at)
            "fork edges below are this session's table, so the chain would be one session's edges walked under "
            "another session's name");
     DCHECK(w.serial != 0 && w.serial <= g_minted_n, "the ancestry of a world never minted here was asked for");
+    DCHECK(!MINTED_AT(w.serial - 1).forked,
+           "a RETIRED FORK POINT was serialized as a flow's world — a fork mints a child for BOTH arms and "
+           "leaves this name naming neither, so whatever holds it stopped existing at that branch, and the peer "
+           "would key a segment on a timeline that ended");
+    /* AND A DEAD WORLD IS NEVER READ AGAIN, which is the invariant the release exists inside. A world whose
+       flow has left the frontier had its death ANNOUNCED to every peer (world_flow_gone), so a peer has
+       released the segment this name keys — and serializing it again would make that peer materialize a
+       SECOND, empty segment under a name it has been told is gone, silently losing every write the first one
+       held. It is a different failure from the retired one above and so a different assert: retired means the
+       flow branched, this means the flow ended. */
+    DCHECK(MINTED_AT(w.serial - 1).held,
+           "a world NO LIVE FLOW HOLDS was serialized — the flow that held it left the frontier, so its death "
+           "has been announced and every peer has released its segment; a vector naming it now makes them "
+           "materialize a fresh empty one under a name that is gone");
     /* AND THIS WORLD HAS NOW CROSSED, which is the fact the filter below reads. Recorded at the one point a
        vector is produced, so a world can only be called `sent` by having been sent. */
     MINTED_AT(w.serial - 1).sent = true;
@@ -736,23 +754,6 @@ static char *world_vector_alloc(WorldId w, const WorldId *anc, const int64_t *at
 
 /* See world.h. */
 int world_serialize(WorldId w, char *dst, size_t cap)
-{
-    DCHECK(w.serial != 0 && w.serial <= g_minted_n, "a world never minted here was serialized");
-    DCHECK(!MINTED_AT(w.serial - 1).forked,
-           "a RETIRED FORK POINT was serialized as a flow's world — a fork mints a child for BOTH arms and "
-           "leaves this name naming neither, so whatever holds it stopped existing at that branch, and the peer "
-           "would key a segment on a timeline that ended");
-    /* The other way a head can name no timeline: its flow ended, and the peers told so (world_flow_gone) have released
-       the segment the name keys. */
-    DCHECK(MINTED_AT(w.serial - 1).held,
-           "a world NO LIVE FLOW HOLDS was serialized — the flow that held it left the frontier, so its death "
-           "has been announced and every peer has released its segment; a vector naming it now makes them "
-           "materialize a fresh empty one under a name that is gone");
-    return world_serialize_left(w, dst, cap);
-}
-
-/* See world.h. */
-int world_serialize_left(WorldId w, char *dst, size_t cap)
 {
     WorldId *anc;
     int64_t *at;
