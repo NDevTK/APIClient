@@ -5970,7 +5970,8 @@ void flow_job_push_arrived(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSV
     job_push(ctx, f, fn, argc, argv, 1, handle, seq);
 }
 
-/* `seq` 0 is a task or microtask arriving now: a fresh stamp, appended. */
+/* `seq` 0 is a task or microtask arriving now: a fresh stamp, appended, a task's after the answers the clock has
+   passed (pending_order_due). */
 static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueConst *argv, int task,
                      JSTaskHandle handle, uint64_t seq) {
     JSValue *q = job_queue_of_realm(f, ctx);
@@ -5979,6 +5980,7 @@ static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCo
 
     DCHECK(argc >= 0, "a job was queued with a negative argument count");
     DCHECK(argc == 0 || argv != NULL, "a job was queued claiming arguments it did not bring");
+    if (task && !seq && f == flow_running()) pending_order_due(f->pending, engine_loop_clock(), flow_work_seq_next);
     e = JS_NewArray(ctx);
     CHECK(!JS_IsException(e),
           "flow: OOM allocating a queued job — a dropped reaction corrupts async exploration, and it is "

@@ -6405,9 +6405,10 @@ static uint64_t flow_pending_ready_next_seq(const Flow *f) {
 }
 
 /* A clock-driven source queued its task while this flow held a reply (the idle half of a race the deadline won,
-   or a deadline no reply was raced against): the held replies arrive after that task. */
+   or a deadline no reply was raced against): the held replies arrive after that task, one no step has landed yet
+   too, whose place the task's push reserved ahead of it (pending_order_due). */
 static void flow_held_reply_follows(Flow *f) {
-    if (flow_pending_ready(f)) pending_restamp_answered(f->pending, flow_work_seq_next);
+    pending_restamp_answered(f->pending, flow_work_seq_next);
 }
 
 /* The arrival slot a reply taken by a timeline lands in (decide_arrival_landed), keyed with its ordinal. */

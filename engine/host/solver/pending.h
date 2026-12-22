@@ -810,6 +810,11 @@ void pending_restamp_answered(JSValueConst reg, uint64_t (*next)(void));
    host-owed entry's due point is at or before `now`; `pending_next_due_owed` whether the entry pending_next_due
    reads is one the host still owes. */
 void pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void));
+/* A task is about to be queued at reply clock `now` of this register's flow: each answer whose due point the clock
+   passed inside the running task, and which has not landed, arrived before it, so it takes its arrival stamp from
+   `next` here, in due order, for its landing to keep. Landings happen between steps, and where a step begins is not a
+   fact of the path (a fork's arm begins one at its ask), so a stamp minted there would order the two by the schedule. */
+void pending_order_due(JSValueConst reg, int64_t now, uint64_t (*next)(void));
 int pending_answer_ahead(JSValueConst reg);
 int64_t pending_next_due(JSValueConst reg);
 int pending_due_owed(JSValueConst reg, int64_t now);
