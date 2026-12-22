@@ -13,7 +13,6 @@
 #ifndef ENGINE_HOST_SOLVER_ENDPOINT_H
 #define ENGINE_HOST_SOLVER_ENDPOINT_H
 
-#include "solver/body_node.h"
 #include "core/json_buf.h"   /* JsonBuf: the composers below write into the caller's */
 #include "quickjs.h"
 #include "core/fetch/fetch.h"   /* FetchCredentialsMode, the `creds` a producer states */
@@ -73,12 +72,9 @@ typedef enum {
    under, NULL for none. */
 typedef struct { size_t off, len; const char *shape, *example, *root, *ident; } EndpointBodySpan;
 
-/* `root` is the delivery root of an EPB_SHAPE body's unknown, NULL for every other kind. `node` is the body as the
-   structure the page composed it from (solver/body_node.h) in `encoding`, borrowed, NULL where the producer states
-   none. */
+/* `root` is the delivery root of an EPB_SHAPE body's unknown, NULL for every other kind. */
 typedef struct { const char *mime, *bytes; size_t len; EndpointBodyKind kind;
-                 const EndpointBodySpan *span; int nspan; const char *root;
-                 BodyNode *node; BodyEncoding encoding; } EndpointBody;
+                 const EndpointBodySpan *span; int nspan; const char *root; } EndpointBody;
 
 /* Which mechanism composed an address, stated by every producer because no consumer can re-derive it. Its
    zero is EPD_UNSTATED and endpoint_record refuses it. It is neither `prov` (what the sighting is evidence
@@ -296,7 +292,7 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
 /* The @H surface as a malloc'd JSON array (caller frees), one object per record not marked an asset; it is an
    array and not a document because result.h composes the document. Record keys:
      `identity` (solver/novelty.h's spelling of the record's identity); `method`; `url` (the path shape);
-       `addressSpans` (`url` as spans, a hole's with its root); `body` (solver/body_node.h); `bodyMime` with one of `bodyBase64`, `bodyShape` or
+       `addressSpans` (`url` as spans, a hole's with its root); `bodyMime` with one of `bodyBase64`, `bodyShape` or
        `bodyExampleBase64` (see EndpointBodyKind); `provenance` (`observed`|`derived`|`forced`); `driven`
        (a boolean: the sighting was minted inside a drive of a function the page never called); `door`;
        `mintedAt` (`pre-program`|`post-program`); `addressClass`; `witnessClass`; `witness`
