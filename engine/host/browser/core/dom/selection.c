@@ -36,6 +36,8 @@
 #include <stddef.h>
 #include <string.h>
 
+#include <lexbor/html/tag.h>
+
 #include "check.h"
 #include "quickjs.h"
 #include "quickjs-step.h"
@@ -45,9 +47,11 @@
 #include "core/dom/node.h"
 #include "core/dom/range.h"
 #include "core/dom/selection.h"
+#include "core/dom/selection_change.h"
 #include "core/dom/shadow_root.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "core/rendering/visual_update.h"
 #include "solver/c_alloc.h"
 #include "solver/cow.h"
 
@@ -221,13 +225,35 @@ static bool sel_reportable(const Selection *s)
 
 /* ---- §2's STATE, WRITTEN --------------------------------------------------------------------------------- */
 
-/* CONSUMES `r` — JS_NULL to make the selection empty. The record is captured before the write. */
+/* What the document's selection is changed: it is painted anew, the control it may have been in holds it no more, and
+   selectionchange is scheduled (Selection API §6.2 selectionchange event). */
+static void sel_changed(JSContext *ctx, const Selection *s)
+{
+    lxb_dom_node_t *doc = sel_doc(s);
+
+    visual_update_document_changed(lxb_dom_interface_document(doc));
+    selection_change_leave_control(ctx, doc);
+    selection_change_schedule(ctx, doc);
+}
+
+static bool sel_same_points(const RangeBounds *a, const RangeBounds *b)
+{
+    return node_of(a->start_node) == node_of(b->start_node) && a->start_off == b->start_off &&
+           node_of(a->end_node) == node_of(b->end_node) && a->end_off == b->end_off;
+}
+
+/* CONSUMES `r` — JS_NULL to make the selection empty. The record is captured before the write. As in Blink, a range at the
+   points the selection has already changes nothing a listener is told of. */
 static void sel_set_range(JSContext *ctx, JSValueConst owner, JSValue r)
 {
     Selection *s = sel_of_for_write(owner);
+    bool same;
 
     DCHECK(s != NULL, "a Selection's range was set on something that is not a Selection");
+    same = JS_IsNull(s->range) ? JS_IsNull(r)
+                               : !JS_IsNull(r) && sel_same_points(abstract_range_of(s->range), abstract_range_of(r));
     cow_record_set(ctx, owner, s, &SEL_REC, &s->range, r);
+    if (!same) sel_changed(ctx, s);
 }
 
 /* §2's direction, written on the record captured before it. */
@@ -249,6 +275,124 @@ static void sel_set_new_range(JSContext *ctx, JSValueConst owner, JSValueConst s
                               JSValueConst en, uint32_t eo)
 {
     sel_set_range(ctx, owner, range_new_bp(ctx, sn, so, en, eo));
+}
+
+/* ---- the person's half ------------------------------------------------------------------------------------- */
+
+/* The Selection of `doc`, owned, or JS_NULL for a document no one is shown. */
+static JSValue sel_of_document(JSContext *ctx, lxb_dom_node_t *doc)
+{
+    JSValue wrap = node_wrap(ctx, doc), sel;
+
+    CHECK(!JS_IsException(wrap), "a selection's document could not be wrapped");
+    sel = document_selection(ctx, wrap);
+    JS_FreeValue(ctx, wrap);
+    return sel;
+}
+
+void selection_person_set(JSContext *ctx, lxb_dom_node_t *doc, const SelectionPoints *p)
+{
+    JSValue sel = sel_of_document(ctx, doc), a, f;
+
+    DCHECK(!JS_IsNull(sel), "the person selected in a document that is not shown");
+    if (p == NULL) {
+        sel_set_range(ctx, sel, JS_NULL);
+        JS_FreeValue(ctx, sel);
+        return;
+    }
+    a = node_wrap(ctx, p->start_node);
+    f = node_wrap(ctx, p->end_node);
+    CHECK(!JS_IsException(a) && !JS_IsException(f), "a selection's nodes could not be wrapped");
+    if (sel_of(sel)->direction != (p->backward ? SEL_BACKWARDS : SEL_FORWARDS)) sel_changed(ctx, sel_of(sel));
+    sel_set_direction(sel, p->backward ? SEL_BACKWARDS : SEL_FORWARDS);
+    sel_set_new_range(ctx, sel, a, p->start, f, p->end);
+    JS_FreeValue(ctx, a);
+    JS_FreeValue(ctx, f);
+    JS_FreeValue(ctx, sel);
+}
+
+void selection_enter_control(JSContext *ctx, lxb_dom_node_t *control)
+{
+    JSValue sel, parent;
+    Selection *s;
+
+    if (control->parent == NULL) return;
+    sel = sel_of_document(ctx, lxb_dom_interface_node(control->owner_document));
+    if (JS_IsNull(sel)) return;
+    parent = node_wrap(ctx, control->parent);
+    CHECK(!JS_IsException(parent), "a control's parent could not be wrapped");
+    s = sel_of_for_write(sel);
+    cow_record_set(ctx, sel, s, &SEL_REC, &s->range,
+                   range_new_bp(ctx, parent, node_index(control), parent, node_index(control)));
+    visual_update_document_changed(lxb_dom_interface_document(sel_doc(s)));
+    JS_FreeValue(ctx, parent);
+    JS_FreeValue(ctx, sel);
+}
+
+/* The first Text node with more than white space under `host`, or the first element that shows without one; NULL for neither. */
+static lxb_dom_node_t *first_content(lxb_dom_node_t *host)
+{
+    lxb_dom_node_t *n = host;
+
+    for (;;) {
+        if (n->first_child != NULL) {
+            n = n->first_child;
+        } else {
+            while (n != host && n->next == NULL) n = n->parent;
+            if (n == host) return NULL;
+            n = n->next;
+        }
+        if (n->type == LXB_DOM_NODE_TYPE_TEXT) {
+            const lexbor_str_t *s = &((lxb_dom_character_data_t *)n)->data;
+
+            for (size_t i = 0; i < s->length; i++)
+                if (strchr(" \t\n\r\f", s->data[i]) == NULL) return n;
+        } else if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && lxb_html_tag_is_void(n->local_name) && n->ns == LXB_NS_HTML) {
+            return n;
+        }
+    }
+}
+
+void selection_enter_editing_host(JSContext *ctx, lxb_dom_node_t *host)
+{
+    lxb_dom_node_t *doc = lxb_dom_interface_node(host->owner_document), *n;
+    SelectionPoints p;
+
+    if (selection_points(ctx, doc, &p) && node_is_inclusive_ancestor(host, p.start_node) &&
+        node_is_inclusive_ancestor(host, p.end_node))
+        return;
+    n = first_content(host);
+    p = (SelectionPoints){ host, host, 0, 0, false };
+    if (n != NULL && n->type == LXB_DOM_NODE_TYPE_TEXT) p.start_node = p.end_node = n;
+    else if (n != NULL) p = (SelectionPoints){ n->parent, n->parent, node_index(n), node_index(n), false };
+    selection_person_set(ctx, doc, &p);
+}
+
+bool selection_points(JSContext *ctx, lxb_dom_node_t *doc, SelectionPoints *out)
+{
+    JSValue sel = sel_of_document(ctx, doc);
+    const Selection *s = JS_IsNull(sel) ? NULL : sel_of(sel);
+    bool has = s != NULL && sel_reportable(s);
+
+    if (has) {
+        const RangeBounds *b = sel_bounds(s);
+
+        *out = (SelectionPoints){ node_of(b->start_node), node_of(b->end_node), b->start_off, b->end_off,
+                                  s->direction == SEL_BACKWARDS };
+    }
+    JS_FreeValue(ctx, sel);
+    return has;
+}
+
+void selection_range_moved(JSContext *ctx, JSValueConst range)
+{
+    lxb_dom_node_t *n = node_of(abstract_range_of(range)->start_node);
+    JSValue sel = sel_of_document(ctx, n->type == LXB_DOM_NODE_TYPE_DOCUMENT ? n
+                                                                              : lxb_dom_interface_node(n->owner_document));
+    const Selection *s = JS_IsNull(sel) ? NULL : sel_of(sel);
+
+    if (s != NULL && JS_IsObject(s->range) && JS_VALUE_GET_PTR(s->range) == JS_VALUE_GET_PTR(range)) sel_changed(ctx, s);
+    JS_FreeValue(ctx, sel);
 }
 
 /* ---- §3's ATTRIBUTES -------------------------------------------------------------------------------------- */
@@ -299,7 +443,11 @@ static JSValue js_sel_get(JSContext *ctx, JSValueConst this_val, int magic)
         DCHECK(magic == SG_DIRECTION, "a Selection attribute ran with a magic §3 does not declare");
         /* "…'none' if this is empty or this selection is directionless." The empty test is FIRST and is not
            the same test: a selection can be empty with a direction still recorded from before. */
-        if (sel_empty(s) || s->direction == SEL_DIRECTIONLESS) return JS_NewString(ctx, "none");
+        /* Chrome 159.0.8154.112 answers "none" for a collapsed one too. */
+        b = sel_bounds(s);
+        if (b == NULL || s->direction == SEL_DIRECTIONLESS ||
+            (node_of(b->start_node) == node_of(b->end_node) && b->start_off == b->end_off))
+            return JS_NewString(ctx, "none");
         return JS_NewString(ctx, s->direction == SEL_FORWARDS ? "forward" : "backward");
     }
 }

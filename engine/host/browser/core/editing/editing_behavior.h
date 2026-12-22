@@ -25,11 +25,19 @@
     X(SELECT_ALL, "SelectAll") \
     X(INSERT_TEXT, "InsertText") \
     X(INSERT_LINE_BREAK, "InsertLineBreak") \
+    X(INSERT_PARAGRAPH, "InsertNewline") \
     X(DELETE_BACKWARD, "DeleteBackward") \
     X(DELETE_FORWARD, "DeleteForward") \
     X(DELETE_WORD_BACKWARD, "DeleteWordBackward") \
     X(DELETE_WORD_FORWARD, "DeleteWordForward") \
-    X(DELETE_TO_BEGINNING_OF_LINE, "DeleteToBeginningOfLine")
+    X(DELETE_TO_BEGINNING_OF_LINE, "DeleteToBeginningOfLine") \
+    X(COPY, "Copy") \
+    X(CUT, "Cut") \
+    X(PASTE, "Paste") \
+    X(PASTE_AND_MATCH_STYLE, "PasteAndMatchStyle") \
+    X(PASTE_GLOBAL_SELECTION, "PasteGlobalSelection") \
+    X(UNDO, "Undo") \
+    X(REDO, "Redo")
 
 typedef enum {
     EDITOR_NONE = 0,
@@ -43,5 +51,7 @@ typedef enum {
 
 /* The command the press of `key`, a UI Events key value, gives with the ENGINE_KEY_* `modifiers` held. */
 EditorCommand editing_behavior_command(const char *key, uint32_t modifiers);
+/* The command of a name, EDITOR_NONE for one that is not here. */
+EditorCommand editing_behavior_command_named(const char *name);
 
 #endif

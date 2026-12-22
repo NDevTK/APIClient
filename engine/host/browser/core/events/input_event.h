@@ -16,10 +16,10 @@ bool input_event_is(JSContext *ctx, JSValueConst v);
 
 /* A trusted `beforeinput` or `input` the user agent dispatches (UI Events §3.4.3 Input Event Types): bubbling, composed,
    cancelable exactly for beforeinput, with `view` (a Window, borrowed), detail 0, `input_type` one of Input
-   Events Level 2's inputType values, and `data` the string or JS_NULL (borrowed). isComposing is false and the
-   target ranges empty, which is what a text control editing host gets (Input Events Level 2 §6.1.3 Methods).
-   Owned. */
+   Events Level 2's inputType values, and `data` the string or JS_NULL (borrowed). `ranges` is the target ranges, a list of
+   StaticRange objects, or JS_UNDEFINED for none, which is what a text control gets (Input Events Level 2 §6.1.3 Methods), and
+   `data_transfer` a DataTransfer or JS_NULL (both borrowed). isComposing is false. Owned. */
 JSValue input_event_new_to_fire(JSContext *ctx, const char *type, const char *input_type, JSValueConst data,
-                                JSValueConst view);
+                                JSValueConst ranges, JSValueConst data_transfer, JSValueConst view);
 
 #endif

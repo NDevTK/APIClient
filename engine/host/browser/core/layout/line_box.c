@@ -13,6 +13,7 @@
 #include "check.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_style_declaration.h"
 #include "core/css/css_length.h"
 #include "core/css/font_metrics.h"   /* the parent's x-height `middle` aligns against */
 #include "core/layout/block_flow.h"
@@ -4019,6 +4020,108 @@ bool line_box_text_fragments_ask(const lxb_dom_node_t *text, uint32_t start, uin
     *establishing = style;
     *out = frags;
     *count = nf;
+    return true;
+}
+
+/* The characters of the context of `run`, whose content starts at (`ox`, `oy`), after the `*n` of `v`: the grown array. */
+static LineBoxCharacter *lb_characters(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, CssPx ox,
+                                       CssPx oy, size_t *lines, LineBoxCharacter *v, size_t *n, size_t *cap)
+{
+    LbFill *f = lb_layout(style, run, avail);
+    const LbLineFacts *facts = lb_fill_facts(f, style);
+    TextRunVisualLine vis;
+    size_t i, j;
+
+    for (i = 0; i < f->n; i++, ++*lines) {
+        CssPx start = css_px_add(ox, lb_fill_align(f, style, i));
+
+        text_run_visual_line_begin(&vis, &f->m, f->lines[i]);
+        for (j = f->lines[i].from; j < f->lines[i].to; j++) {
+            bool breaks = text_run_measure_item_is_forced_break(&f->m, j);
+            LineBoxCharacter c = { .length = 1, .cp = '\n', .line = *lines, .forced_break = breaks };
+
+            if (breaks) c.node = text_run_measure_item_break_source(&f->m, j, &c.offset);
+            else if (!text_run_measure_item_is_text(&f->m, j) ||
+                     !text_run_measure_item_source(&f->m, j, &c.node, &c.offset, &c.length))
+                continue;
+            if (c.node == NULL) continue;
+            if (!breaks) c.cp = text_run_measure_item_cp(&f->m, j);
+            c.left = css_px_add(start, text_run_visual_line_left(&vis, j));
+            c.right = breaks ? c.left : css_px_add(start, text_run_visual_line_right(&vis, j));
+            c.top = css_px_add(oy, facts[i].top);
+            c.bottom = css_px_add(c.top, css_px_add(facts[i].e.above, facts[i].e.below));
+            c.baseline = css_px_add(c.top, facts[i].e.above);
+            c.rtl = text_run_visual_line_rtl(&vis, j);
+            if (*n == *cap) {
+                *cap = *cap ? 2 * *cap : 64;
+                v = layout_job_scratch_realloc(v, *cap * sizeof *v);
+                CHECK(v != NULL, "out of memory reporting an inline formatting context's characters");
+            }
+            v[(*n)++] = c;
+        }
+        text_run_visual_line_release(&vis);
+    }
+    return v;
+}
+
+size_t line_box_run_characters(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
+                               LineBoxCharacter **out)
+{
+    size_t n = 0, cap = 0, lines = 0;
+
+    LAYOUT_READ(line_box_glyphs_ask(style, run, avail));
+    *out = lb_characters(style, run, avail, css_px(0), css_px(0), &lines, NULL, &n, &cap);
+    return n;
+}
+
+/* Whether `n` is on a line at all: not a text of white space between a block container's blocks, `*container` then (CSS 2.2
+   §9.2.2.1 "Anonymous inline boxes"). */
+static bool lb_text_has_box_ask(const lxb_dom_node_t *n, lxb_dom_element_t **container, bool *has)
+{
+    lxb_dom_element_t *p;
+    BoxTreeChild c;
+    bool context;
+
+    *has = true;
+    if (n->type != LXB_DOM_NODE_TYPE_TEXT) return true;
+    c = box_tree_child_of_node((lxb_dom_node_t *)n);
+    p = box_tree_parent(c);
+    if (p == NULL || !cssom_style_ask(p)) return p == NULL;
+    if (!block_flow_display_is_block_container(css_computed_display(p))) return true;
+    if (!block_flow_establishes_inline_context_ask(p, &context)) return false;
+    if (context || block_flow_child_kind(p, c) == BLOCK_FLOW_CHILD_INLINE) return true;
+    *container = p;
+    *has = false;
+    return true;
+}
+
+bool line_box_characters_ask(const lxb_dom_node_t *subject, lxb_dom_element_t **establishing, LineBoxCharacter **out,
+                             size_t *count)
+{
+    size_t cap = 0, lines = 0, b;
+    bool on_a_line;
+    LbContext ctx;
+
+    DCHECK(subject != NULL && establishing != NULL && out != NULL && count != NULL,
+           "an inline formatting context's characters were asked of no node or nowhere to report them");
+    *out = NULL;
+    *count = 0;
+    if (!lb_text_has_box_ask(subject, establishing, &on_a_line)) return false;
+    if (!on_a_line) return true;
+    if (!lb_establishing_context((lxb_dom_node_t *)subject, &ctx)) return false;
+    lb_require_horizontal_tb(ctx.style);
+    for (b = 0; b < ctx.n; b++) {
+        if (!line_box_glyphs_ask(ctx.style, ctx.box[b].run, ctx.box[b].avail) ||
+            !lb_aligns_ask(ctx.style, ctx.box[b].run, ctx.box[b].avail)) {
+            layout_job_scratch_free(ctx.box);
+            return false;
+        }
+    }
+    for (b = 0; b < ctx.n; b++)
+        *out = lb_characters(ctx.style, ctx.box[b].run, ctx.box[b].avail, ctx.box[b].origin_x, ctx.box[b].origin_y, &lines,
+                             *out, count, &cap);
+    layout_job_scratch_free(ctx.box);
+    *establishing = ctx.style;
     return true;
 }
 

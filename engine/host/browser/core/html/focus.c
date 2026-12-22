@@ -29,7 +29,9 @@
 #include "core/dom/element_scrolling.h"
 #include "core/dom/element_view.h"
 #include "core/dom/node.h"
+#include "core/dom/selection.h"
 #include "core/dom/selection_change.h"
+#include "core/editing/undo_stack.h"
 #include "core/dom/shadow_root.h"
 #include "core/dom/slot.h"
 #include "core/events/event.h"
@@ -1296,6 +1298,7 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
                 JSContext *realm = document_realm_of(node_of(entry));
 
                 keyboard_activation_release(realm, entry);
+                undo_stack_close_typing(realm, node_of(entry));
                 text_control_selection_set_inner_scroll(realm, lxb_dom_interface_element(node_of(entry)), 0);
                 if (text_control_change_commit(realm, entry)) {
                     JSValue type = JS_NewString(realm, "change");
@@ -1400,6 +1403,8 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
                     focused_area_designate(realm, kind == FA_VIEWPORT ? JS_NULL : entry, s->visible);
                     if (kind == FA_ELEMENT && (html_form_is_textarea(n) || text_control_selection_has_cursor(n)))
                         selection_change_enter_control(realm, n);
+                    else if (kind == FA_ELEMENT && html_element_is_editing_host(lxb_dom_interface_element(n)))
+                        selection_enter_editing_host(realm, n);
                 }
             }
             /* Where the chain left this agent, this entry stands for the container's designation in the parent,

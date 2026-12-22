@@ -1,0 +1,683 @@
+//! The X11 selections (ICCCM §2 Peer-to-Peer Communication by Means of Selections) CLIPBOARD and PRIMARY: a text owned is
+//! held here and handed to each client that asks, and one another client owns is asked of it. x11rb is the connection winit
+//! already links.
+//!
+//! One thread waits on a connection and a window of its own for as long as the process runs. A command reaches it as an
+//! empty change of the window's own property, whose event also states the server's time, by which ICCCM §2.1 Acquiring
+//! Selection Ownership and §2.4 Requesting a Selection date a request.
+
+use std::collections::VecDeque;
+use std::error::Error;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use x11rb::connection::{Connection, RequestConnection};
+use x11rb::protocol::Event;
+use x11rb::protocol::xproto::{
+    Atom, AtomEnum, ConnectionExt, CreateWindowAux, EventMask, PropMode, Property,
+    PropertyNotifyEvent, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, SelectionRequestEvent,
+    Timestamp, Window, WindowClass,
+};
+use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
+
+use super::{Done, MAX_TEXT, Selection};
+
+x11rb::atom_manager! {
+    Atoms: AtomsCookie {
+        CLIPBOARD, TARGETS, TIMESTAMP, UTF8_STRING, INCR,
+        MIME: b"text/plain;charset=utf-8",
+        COMMAND: b"_APICLIENT_COMMAND",
+        TRANSFER: b"_APICLIENT_TRANSFER",
+    }
+}
+
+type Failed = Box<dyn Error>;
+
+/// The room a request's own fields take beside a property's bytes.
+const REQUEST_HEAD: usize = 64;
+
+/// How long the program that holds a selection may send nothing before it is given up: Chromium's
+/// ui/base/x/selection_requester.cc's kRequestTimeout, 159.0.8154.112.
+const SILENCE: Duration = Duration::from_secs(5);
+
+enum Command {
+    Write(Selection, String, Sender<Result<(), String>>),
+    Read(Selection, Done),
+    /// Read `0` has heard nothing for SILENCE.
+    Silent(u64),
+}
+
+/// Another thread's way to the selections' thread.
+struct Link {
+    connection: Arc<RustConnection>,
+    window: Window,
+    atoms: Atoms,
+    commands: Sender<Command>,
+}
+
+static LINK: Mutex<Option<Link>> = Mutex::new(None);
+
+impl Link {
+    fn send(&self, command: Command) -> Result<(), Failed> {
+        self.commands
+            .send(command)
+            .map_err(|_| "the X server is gone")?;
+        wake(&self.connection, self.window, self.atoms)
+    }
+}
+
+/// The selections' thread woken, whose event states the time it was at.
+fn wake(c: &RustConnection, window: Window, atoms: Atoms) -> Result<(), Failed> {
+    c.change_property8(
+        PropMode::APPEND,
+        window,
+        atoms.COMMAND,
+        AtomEnum::STRING,
+        &[],
+    )?;
+    c.flush()?;
+    Ok(())
+}
+
+fn open() -> Result<Link, Failed> {
+    let (connection, screen) = x11rb::connect(None)?;
+    let atoms = Atoms::new(&connection)?.reply()?;
+    let window = connection.generate_id()?;
+    let root = connection.setup().roots[screen].root;
+    let aux = CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+    connection.create_window(
+        0,
+        window,
+        root,
+        0,
+        0,
+        1,
+        1,
+        0,
+        WindowClass::INPUT_ONLY,
+        0,
+        &aux,
+    )?;
+    let connection = Arc::new(connection);
+    let (commands, taken) = channel();
+    let mut thread = Selections {
+        c: Arc::clone(&connection),
+        window,
+        atoms,
+        commands: taken,
+        own: commands.clone(),
+        held: [None, None],
+        reads: VecDeque::new(),
+        asked: 0,
+    };
+    std::thread::Builder::new()
+        .name("clipboard".to_owned())
+        .spawn(move || {
+            // The connection's end is the X server's, which has no client left to answer.
+            while let Ok(event) = thread.c.wait_for_event() {
+                // A request to a client that went away meanwhile is an error of its window alone.
+                let _ = thread.event(&event);
+            }
+        })?;
+    Ok(Link {
+        connection,
+        window,
+        atoms,
+        commands,
+    })
+}
+
+/// `command` sent to the selections' thread, started where none runs. A connection that failed is not kept, so the next
+/// command opens another.
+fn send(command: Command) -> Result<(), String> {
+    let mut link = LINK.lock().unwrap_or_else(PoisonError::into_inner);
+    let held = match link.take() {
+        Some(l) => l,
+        None => open().map_err(|e| e.to_string())?,
+    };
+    held.send(command).map_err(|e| e.to_string())?;
+    *link = Some(held);
+    Ok(())
+}
+
+pub fn write_text(on: Selection, text: &str) -> Result<(), String> {
+    let (to, answer) = channel();
+    send(Command::Write(on, text.to_owned(), to))?;
+    answer
+        .recv()
+        .unwrap_or_else(|_| Err("the X server is gone".to_owned()))
+}
+
+pub fn read_text(on: Selection, done: Done) {
+    // One that cannot be sent is dropped with its asker, which the drop answers.
+    let _ = send(Command::Read(on, Box::new(Once(Some(done)).into_done())));
+}
+
+/// A `Done` answered None where it is dropped unanswered, as when the X server goes.
+struct Once(Option<Done>);
+
+impl Once {
+    fn into_done(mut self) -> impl FnOnce(Option<String>) + Send {
+        move |text| {
+            let done = self.0.take().expect("a read is answered once");
+            done(text);
+        }
+    }
+}
+
+impl Drop for Once {
+    fn drop(&mut self) {
+        if let Some(done) = self.0.take() {
+            done(None);
+        }
+    }
+}
+
+/// A text owned, and the time it was from.
+struct Held {
+    text: String,
+    since: Timestamp,
+}
+
+/// A text another client was asked for.
+struct Read {
+    n: u64,
+    on: Selection,
+    done: Done,
+    /// The conversion asked, in `Selections::targets`' order.
+    target: usize,
+    /// What came of a text sent in parts (ICCCM §2.7.2 INCR Properties); None until its first.
+    parts: Option<Vec<u8>>,
+    /// How often its owner was heard, and u64::MAX once the read has ended.
+    heard: Arc<AtomicU64>,
+}
+
+struct Selections {
+    c: Arc<RustConnection>,
+    window: Window,
+    atoms: Atoms,
+    commands: Receiver<Command>,
+    own: Sender<Command>,
+    /// By Selection's order.
+    held: [Option<Held>; 2],
+    /// The first is asked; the others wait for it, since each is answered in the one property.
+    reads: VecDeque<Read>,
+    asked: u64,
+}
+
+impl Selections {
+    fn atom(&self, s: Selection) -> Atom {
+        match s {
+            Selection::Clipboard => self.atoms.CLIPBOARD,
+            Selection::Primary => AtomEnum::PRIMARY.into(),
+        }
+    }
+
+    fn of(&self, atom: Atom) -> Option<Selection> {
+        [Selection::Clipboard, Selection::Primary]
+            .into_iter()
+            .find(|s| self.atom(*s) == atom)
+    }
+
+    /// The conversions a text is asked for in, the best first.
+    fn targets(&self) -> [Atom; 3] {
+        [
+            self.atoms.UTF8_STRING,
+            self.atoms.MIME,
+            AtomEnum::STRING.into(),
+        ]
+    }
+
+    fn event(&mut self, event: &Event) -> Result<(), Failed> {
+        match event {
+            Event::PropertyNotify(e) if e.window == self.window => self.property(e),
+            Event::SelectionRequest(ask) => self.answer(ask),
+            Event::SelectionClear(e) => {
+                if let Some(s) = self.of(e.selection) {
+                    self.held[s as usize] = None;
+                }
+                Ok(())
+            }
+            Event::SelectionNotify(e) if e.requestor == self.window => self.converted(e),
+            _ => Ok(()),
+        }
+    }
+
+    fn property(&mut self, e: &PropertyNotifyEvent) -> Result<(), Failed> {
+        if e.state != Property::NEW_VALUE {
+            return Ok(());
+        }
+        if e.atom == self.atoms.COMMAND {
+            while let Ok(command) = self.commands.try_recv() {
+                match command {
+                    Command::Write(on, text, to) => {
+                        let owned = self.own(on, text, e.time).map_err(|e| e.to_string());
+                        // An asker that has gone takes nothing.
+                        let _ = to.send(owned);
+                    }
+                    Command::Read(on, done) => self.read(on, done, e.time)?,
+                    Command::Silent(n) => {
+                        if self.reads.front().is_some_and(|r| r.n == n) {
+                            self.end(None, e.time)?;
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
+        let parted = self.reads.front().is_some_and(|r| r.parts.is_some());
+        if e.atom == self.atoms.TRANSFER && parted {
+            return self.part(e.time);
+        }
+        Ok(())
+    }
+
+    fn own(&mut self, on: Selection, text: String, time: Timestamp) -> Result<(), Failed> {
+        if text.len() + REQUEST_HEAD > self.c.maximum_request_bytes() {
+            return Err("the text is longer than one request to the X server holds".into());
+        }
+        let selection = self.atom(on);
+        self.c.set_selection_owner(self.window, selection, time)?;
+        if self.c.get_selection_owner(selection)?.reply()?.owner != self.window {
+            return Err("another program holds the clipboard".into());
+        }
+        self.held[on as usize] = Some(Held { text, since: time });
+        Ok(())
+    }
+
+    /// ICCCM §2.2 Responsibilities of the Selection Owner: the conversion stored in the property the asker names, then a
+    /// SelectionNotify that says so, or that none was made.
+    /// Named residual. Not covered: MULTIPLE, which §2.6.2 Target Atoms asks of every owner. Next diff: each pair of its
+    /// list converted here. Absence shows as a program that asks for several conversions at once pasting nothing.
+    fn answer(&self, ask: &SelectionRequestEvent) -> Result<(), Failed> {
+        let held = self
+            .of(ask.selection)
+            .and_then(|s| self.held[s as usize].as_ref());
+        // An obsolete asker names no property and reads the target's.
+        let property: Atom = if ask.property == x11rb::NONE {
+            ask.target
+        } else {
+            ask.property
+        };
+        let latin: Option<Vec<u8>> = held.and_then(|h| {
+            let bytes = h.text.chars().map(|c| u8::try_from(c).ok());
+            bytes.collect()
+        });
+        let made = match held {
+            Some(_) if ask.target == self.atoms.TARGETS => {
+                let mut targets = vec![self.atoms.TARGETS, self.atoms.TIMESTAMP];
+                let texts = self.targets();
+                targets.extend(&texts[..if latin.is_some() { 3 } else { 2 }]);
+                self.atoms_property(ask.requestor, property, AtomEnum::ATOM, &targets)?;
+                property
+            }
+            Some(h) if ask.target == self.atoms.TIMESTAMP => {
+                self.atoms_property(ask.requestor, property, AtomEnum::INTEGER, &[h.since])?;
+                property
+            }
+            Some(h) if self.targets().contains(&ask.target) => {
+                let latin_asked = ask.target == Atom::from(AtomEnum::STRING);
+                match if latin_asked {
+                    latin.as_deref()
+                } else {
+                    Some(h.text.as_bytes())
+                } {
+                    Some(bytes) => {
+                        self.c.change_property8(
+                            PropMode::REPLACE,
+                            ask.requestor,
+                            property,
+                            ask.target,
+                            bytes,
+                        )?;
+                        property
+                    }
+                    None => x11rb::NONE,
+                }
+            }
+            _ => x11rb::NONE,
+        };
+        let notify = SelectionNotifyEvent {
+            response_type: SELECTION_NOTIFY_EVENT,
+            sequence: 0,
+            time: ask.time,
+            requestor: ask.requestor,
+            selection: ask.selection,
+            target: ask.target,
+            property: made,
+        };
+        self.c
+            .send_event(false, ask.requestor, EventMask::NO_EVENT, notify)?;
+        self.c.flush()?;
+        Ok(())
+    }
+
+    fn atoms_property(
+        &self,
+        window: Window,
+        property: Atom,
+        kind: AtomEnum,
+        values: &[u32],
+    ) -> Result<(), Failed> {
+        self.c
+            .change_property32(PropMode::REPLACE, window, property, kind, values)?;
+        Ok(())
+    }
+
+    /// The text on `on` asked for, or answered where it is held here.
+    fn read(&mut self, on: Selection, done: Done, time: Timestamp) -> Result<(), Failed> {
+        if let Some(h) = &self.held[on as usize] {
+            done(Some(h.text.clone()));
+            return Ok(());
+        }
+        self.asked += 1;
+        self.reads.push_back(Read {
+            n: self.asked,
+            on,
+            done,
+            target: 0,
+            parts: None,
+            heard: Arc::new(AtomicU64::new(0)),
+        });
+        if self.reads.len() == 1 {
+            self.ask(time)?;
+        }
+        Ok(())
+    }
+
+    /// The first read's text asked of the selection's owner, and the read given up once that one is silent.
+    fn ask(&mut self, time: Timestamp) -> Result<(), Failed> {
+        let Some(r) = self.reads.front() else {
+            return Ok(());
+        };
+        if r.target == 0 {
+            let (n, heard, own) = (r.n, Arc::clone(&r.heard), self.own.clone());
+            let (c, window, atoms) = (Arc::clone(&self.c), self.window, self.atoms);
+            std::thread::Builder::new()
+                .name("clipboard wait".to_owned())
+                .spawn(move || {
+                    let mut last = 0;
+                    loop {
+                        std::thread::sleep(SILENCE);
+                        match heard.load(Ordering::Relaxed) {
+                            u64::MAX => return,
+                            now if now == last => break,
+                            now => last = now,
+                        }
+                    }
+                    // The thread that waits on the connection goes with it.
+                    if own.send(Command::Silent(n)).is_ok() {
+                        let _ = wake(&c, window, atoms);
+                    }
+                })?;
+        }
+        let target = self.targets()[r.target];
+        self.c.convert_selection(
+            self.window,
+            self.atom(r.on),
+            target,
+            self.atoms.TRANSFER,
+            time,
+        )?;
+        self.c.flush()?;
+        Ok(())
+    }
+
+    /// The owner's answer to the first read: its text, the first of its parts, or that it makes no such conversion.
+    fn converted(&mut self, e: &SelectionNotifyEvent) -> Result<(), Failed> {
+        let targets = self.targets();
+        let Some(r) = self.reads.front_mut() else {
+            return Ok(());
+        };
+        // An answer to a read that was given up.
+        if e.target != targets[r.target] || r.parts.is_some() {
+            return Ok(());
+        }
+        r.heard.fetch_add(1, Ordering::Relaxed);
+        if e.property == x11rb::NONE {
+            r.target += 1;
+            return if r.target < targets.len() {
+                self.ask(e.time)
+            } else {
+                self.end(None, e.time)
+            };
+        }
+        let (kind, bytes) = self.taken()?;
+        if kind == self.atoms.INCR {
+            let r = self.reads.front_mut().expect("the read just answered");
+            r.parts = Some(Vec::new());
+            return Ok(());
+        }
+        self.end(Some(bytes), e.time)
+    }
+
+    /// The transfer's property, which reading it deletes: of a text in parts, the word for the next.
+    fn taken(&self) -> Result<(Atom, Vec<u8>), Failed> {
+        // One word past the most, so a longer text is known to be.
+        let most = u32::try_from(MAX_TEXT / 4 + 1).expect("a bound of 32 bits");
+        let property = self.atoms.TRANSFER;
+        let p = self
+            .c
+            .get_property(true, self.window, property, AtomEnum::ANY, 0, most)?
+            .reply()?;
+        if p.bytes_after > 0 {
+            self.c.delete_property(self.window, property)?;
+        }
+        let bytes = if p.format == 8 { p.value } else { Vec::new() };
+        Ok((p.type_, bytes))
+    }
+
+    fn part(&mut self, time: Timestamp) -> Result<(), Failed> {
+        let (_, bytes) = self.taken()?;
+        let r = self.reads.front_mut().expect("a part is of the first read");
+        r.heard.fetch_add(1, Ordering::Relaxed);
+        let parts = r.parts.as_mut().expect("a text in parts");
+        if !bytes.is_empty() && parts.len() + bytes.len() <= MAX_TEXT {
+            parts.extend(bytes);
+            return Ok(());
+        }
+        // An empty part is the last.
+        let whole = bytes.is_empty().then(|| std::mem::take(parts));
+        self.end(whole, time)
+    }
+
+    /// The first read answered with `bytes`, in the encoding its target names, and the next one asked.
+    fn end(&mut self, bytes: Option<Vec<u8>>, time: Timestamp) -> Result<(), Failed> {
+        let latin = self.targets().len() - 1;
+        let r = self.reads.pop_front().expect("a read that ends was asked");
+        r.heard.store(u64::MAX, Ordering::Relaxed);
+        let text = bytes.filter(|b| b.len() <= MAX_TEXT).and_then(|b| {
+            if r.target == latin {
+                Some(b.into_iter().map(char::from).collect())
+            } else {
+                String::from_utf8(b).ok()
+            }
+        });
+        // Latin-1 can grow past the bound as UTF-8.
+        (r.done)(text.filter(|t: &String| t.len() <= MAX_TEXT));
+        self.ask(time)
+    }
+}
+
+/// Two programs are two `Link`s here. Each needs an X server, `DISPLAY=:99 cargo test -p apiclient-window -- --ignored`.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The server has one clipboard, which one test holds at a time.
+    static SERVER: Mutex<()> = Mutex::new(());
+
+    fn write(l: &Link, on: Selection, text: &str) {
+        let (to, answer) = channel();
+        l.send(Command::Write(on, text.to_owned(), to))
+            .expect("sent");
+        answer.recv().expect("answered").expect("owned");
+    }
+
+    fn read(l: &Link, on: Selection) -> Option<String> {
+        let (to, answer) = channel();
+        let done = move |t| to.send(t).expect("the reader waits");
+        l.send(Command::Read(on, Box::new(done))).expect("sent");
+        answer.recv().expect("answered")
+    }
+
+    #[test]
+    #[ignore = "needs an X server"]
+    fn a_text_reaches_another_program() {
+        let _held = SERVER.lock().unwrap_or_else(PoisonError::into_inner);
+        let (a, b) = (open().expect("a client"), open().expect("another"));
+        let long = "0123456789abcdé\n".repeat(MAX_TEXT / 17);
+        for text in ["one\ttwo\r\n", "漢 é", "", &long] {
+            write(&a, Selection::Clipboard, text);
+            assert_eq!(read(&b, Selection::Clipboard).as_deref(), Some(text));
+            assert_eq!(read(&a, Selection::Clipboard).as_deref(), Some(text));
+        }
+        assert_eq!(read(&b, Selection::Primary), None, "nobody owns it");
+        write(&a, Selection::Primary, "selected");
+        write(&b, Selection::Clipboard, "taken over");
+        assert_eq!(
+            read(&a, Selection::Clipboard).as_deref(),
+            Some("taken over")
+        );
+        assert_eq!(read(&b, Selection::Primary).as_deref(), Some("selected"));
+    }
+
+    /// An owner that speaks only Latin-1, or sends its text in parts (ICCCM §2.7.2 INCR Properties), or answers nothing.
+    #[test]
+    #[ignore = "needs an X server"]
+    fn a_text_is_read_as_its_owner_sends_it() {
+        let _held = SERVER.lock().unwrap_or_else(PoisonError::into_inner);
+        let reader = open().expect("a client");
+        let owner = |make: fn(
+            &RustConnection,
+            Atoms,
+            &SelectionRequestEvent,
+            &mut Vec<Vec<u8>>,
+        ) -> Atom| {
+            let (c, screen) = x11rb::connect(None).expect("an owner");
+            let atoms = Atoms::new(&c).unwrap().reply().unwrap();
+            let window = c.generate_id().unwrap();
+            let root = c.setup().roots[screen].root;
+            let aux = CreateWindowAux::new();
+            c.create_window(
+                0,
+                window,
+                root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_ONLY,
+                0,
+                &aux,
+            )
+            .unwrap();
+            c.set_selection_owner(window, atoms.CLIPBOARD, x11rb::CURRENT_TIME)
+                .unwrap()
+                .check()
+                .unwrap();
+            std::thread::spawn(move || {
+                let mut parts = Vec::new();
+                let mut asker = 0;
+                while let Ok(e) = c.wait_for_event() {
+                    match e {
+                        Event::SelectionRequest(ask) => {
+                            asker = ask.requestor;
+                            let property = make(&c, atoms, &ask, &mut parts);
+                            let notify = SelectionNotifyEvent {
+                                response_type: SELECTION_NOTIFY_EVENT,
+                                sequence: 0,
+                                time: ask.time,
+                                requestor: ask.requestor,
+                                selection: ask.selection,
+                                target: ask.target,
+                                property,
+                            };
+                            c.send_event(false, ask.requestor, EventMask::NO_EVENT, notify)
+                                .unwrap();
+                        }
+                        Event::PropertyNotify(p) if p.state == Property::DELETE => {
+                            if p.atom == atoms.TRANSFER && !parts.is_empty() {
+                                let part = parts.remove(0);
+                                c.change_property8(
+                                    PropMode::REPLACE,
+                                    asker,
+                                    atoms.TRANSFER,
+                                    atoms.UTF8_STRING,
+                                    &part,
+                                )
+                                .unwrap();
+                            }
+                        }
+                        Event::SelectionClear(_) => return,
+                        _ => {}
+                    }
+                    c.flush().unwrap();
+                }
+            });
+        };
+        owner(|c, _, ask, _| {
+            let latin = Atom::from(AtomEnum::STRING);
+            if ask.target != latin {
+                return x11rb::NONE;
+            }
+            c.change_property8(
+                PropMode::REPLACE,
+                ask.requestor,
+                ask.property,
+                latin,
+                b"caf\xe9",
+            )
+            .unwrap();
+            ask.property
+        });
+        assert_eq!(read(&reader, Selection::Clipboard).as_deref(), Some("café"));
+        owner(|c, atoms, ask, parts| {
+            *parts = vec![b"in ".to_vec(), b"parts".to_vec(), Vec::new()];
+            let aux = x11rb::protocol::xproto::ChangeWindowAttributesAux::new()
+                .event_mask(EventMask::PROPERTY_CHANGE);
+            c.change_window_attributes(ask.requestor, &aux).unwrap();
+            c.change_property32(
+                PropMode::REPLACE,
+                ask.requestor,
+                ask.property,
+                atoms.INCR,
+                &[8],
+            )
+            .unwrap();
+            ask.property
+        });
+        assert_eq!(
+            read(&reader, Selection::Clipboard).as_deref(),
+            Some("in parts")
+        );
+        owner(|c, atoms, ask, parts| {
+            *parts = vec![vec![b'x'; 1 << 19]; 4];
+            let aux = x11rb::protocol::xproto::ChangeWindowAttributesAux::new()
+                .event_mask(EventMask::PROPERTY_CHANGE);
+            c.change_window_attributes(ask.requestor, &aux).unwrap();
+            c.change_property32(
+                PropMode::REPLACE,
+                ask.requestor,
+                ask.property,
+                atoms.INCR,
+                &[8],
+            )
+            .unwrap();
+            ask.property
+        });
+        assert_eq!(read(&reader, Selection::Clipboard), None, "past the bound");
+        owner(|_, _, _, _| x11rb::NONE);
+        assert_eq!(read(&reader, Selection::Clipboard), None, "no text there");
+        owner(|_, _, _, _| {
+            loop {
+                std::thread::sleep(SILENCE);
+            }
+        });
+        assert_eq!(read(&reader, Selection::Clipboard), None, "a silent owner");
+    }
+}

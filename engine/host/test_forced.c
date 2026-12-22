@@ -1794,6 +1794,20 @@ static JSValue js_sell_in_step(JSContext *ctx, JSValueConst this_val, int argc, 
 
 /* The engine's one-way notices, drained whole, before the bill and the payment that follow them, the order
    a zone reads each line in as it arrives; fixture_provide drains here first for that order. */
+/* The person's clipboard and PRIMARY, as a zone holds them: the record of the last `clipboard.write`, and of the last
+   `selection.write`, NULL before one. */
+static char *g_tf_clipboard, *g_tf_primary;
+
+static void tf_keep(char **slot, const char *notice, size_t len, const char *name)
+{
+    size_t n = strlen(name);
+
+    if (len <= n || memcmp(notice, name, n) != 0) return;
+    free(*slot);
+    *slot = strndup(notice + n, len - n);
+    CHECK(*slot != NULL, "the fixture could not keep a clipboard");
+}
+
 void tf_notices_drain(void)
 {
     const char *nz;
@@ -1809,6 +1823,8 @@ void tf_notices_drain(void)
         const char *end = strchr(nz, '\n');
         size_t len = end ? (size_t)(end - nz) : strlen(nz);
 
+        tf_keep(&g_tf_clipboard, nz, len, "clipboard.write\t");
+        tf_keep(&g_tf_primary, nz, len, "selection.write\t");
         if (len > sizeof(ROUTE_SEED_NOTICE) &&
             !memcmp(nz, ROUTE_SEED_NOTICE "\t", sizeof(ROUTE_SEED_NOTICE))) {
             const char *addr = nz + sizeof(ROUTE_SEED_NOTICE);
@@ -2141,6 +2157,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/operands.h"
 #include "fixture/scripts.h"
 #include "fixture/dom.h"
+#include "fixture/domerror.h"
+#include "fixture/addition.h"
+#include "fixture/domunknown.h"
+#include "fixture/domscroll.h"
+#include "fixture/domforms.h"
+#include "fixture/byidseam.h"
 #include "fixture/isolation.h"
 #include "fixture/platform.h"
 #include "fixture/windowclose.h"
@@ -2464,6 +2486,11 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/enterkey.h"
 #include "fixture/caretkeys.h"
 #include "fixture/mouseselect.h"
+#include "fixture/clipboardkeys.h"
+#include "fixture/undokeys.h"
+#include "fixture/pageselect.h"
+#include "fixture/richkeys.h"
+#include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
 #include "fixture/personact.h"
@@ -2884,6 +2911,12 @@ TF_DOCS[] = {
     { "operands", HTML_OPERANDS },
     { "scripts", HTML_SCRIPTS },
     { "dom", HTML_DOM },
+    { "domerror", HTML_DOMERROR },
+    { "addition", HTML_ADDITION },
+    { "domunknown", HTML_DOMUNKNOWN },
+    { "domscroll", HTML_DOMSCROLL },
+    { "domforms", HTML_DOMFORMS },
+    { "byidseam", HTML_BYIDSEAM },
     { "isolation", HTML_ISOLATION },
     { "platform", HTML_PLATFORM },
     { "windowclose", HTML_WINDOWCLOSE },
@@ -3267,6 +3300,11 @@ TF_DOCS[] = {
     { "enterkey", HTML_ENTERKEY },
     { "caretkeys", HTML_CARETKEYS },
     { "mouseselect", HTML_MOUSESELECT },
+    { "clipboardkeys", HTML_CLIPBOARDKEYS },
+    { "undokeys", HTML_UNDOKEYS },
+    { "pageselect", HTML_PAGESELECT },
+    { "richkeys", HTML_RICHKEYS },
+    { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
     { "personact", HTML_PERSONACT },
@@ -8167,6 +8205,11 @@ static int hostreq_answer_all(JSContext *ctx)
                 v = (mlen == 6 && !memcmp(last, "closed", 6)) ? JS_FALSE
                   : (mlen == 6 && !memcmp(last, "length", 6)) ? JS_NewInt32(ctx, 0)
                                                               : JS_NULL;
+            } else if (!strncmp(tab + 1, "clipboard.read", 14)) {
+                const char *held = tab[15] == '\t' ? g_tf_primary : g_tf_clipboard;
+
+                v = held == NULL ? JS_NULL : JS_ParseJSON(ctx, held, strlen(held), "<clipboard>");
+                CHECK(!JS_IsException(v), "the engine's clipboard.write is no JSON");
             } else if (!strncmp(tab + 1, "navigable.navigate\t", 19) || !strncmp(tab + 1, "navigable.swap\t", 15)) {
                 /* A provision record (core/frame/navigable_notice.h): this fixture seats every one, answering
                    core/frame/navigable_provision.h's `{"seated": <document>}`, the record's first field. */
@@ -21747,6 +21790,9 @@ int main(int argc, char **argv) {
         g_tf_walk_at_run = (long)at_run.charged_input[THREAD_WORK_DOM_WALK];
     }
     if (g_tf_person_world) {
+        /* Named residual. Not covered: a person's acts under the replay gate, since a person's world is never parked. Next
+           diff builds: a park of that world's one timeline, whose recorded acts the resume performs again. Absence shows
+           as: engine/replaygate.mjs scoring no person-world document's resume. */
         CHECK(cold_residue == NULL, "a document whose run is the person's world was resumed from a park");
         engine_set_presented();   /* it waits for the person's next act, and the run ends where none comes */
         engine_run_person_world(ctx);
