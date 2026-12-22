@@ -49,8 +49,8 @@ says what is missing.
    ends. `build-linux-x64.md` beside it states the build's own verdict and the oldest glibc the binaries run on.
 2. Unzip the download, then `tar -xzf apiclient-linux-x64-<revision>.tar.gz`, `cd` into the directory, and check
    it with `sha256sum -c SHA256SUMS`.
-3. `./run.sh https://example.com/` opens the window on that seed. The object store and the profile are kept in
-   `~/.local/share/apiclient` (`APICLIENT_DATA` moves them). The network process trusts the followed Chrome's
+3. `./run.sh https://example.com/` opens the window on that seed. The profile is kept in
+   `~/.local/share/apiclient` (`APICLIENT_DATA` moves it). The network process trusts the followed Chrome's
    root store, compiled in, as Chrome does on every OS; behind a TLS-intercepting proxy, `APICLIENT_CA_BUNDLE`
    names a PEM file holding its CA, which the host adds as Chrome's enterprise policy would. Closing the
    window ends the session. The window loads the X11 keyboard library at run time, which a desktop install has;
@@ -63,7 +63,7 @@ says what is missing.
 
 The package `apiclient-windows-x64-<revision>` runs on 64-bit Windows 10 or 11 on x64. It holds
 `apiclient-host.exe` (the browser and its window), `apiclient-net-process.exe` (the network process),
-`qjs.wasm` and `qjs.mjs.build.json` (the engine and its build stamp), `run.cmd` and `SHA256SUMS`.
+`qjs.cwasm` and `qjs.mjs.build.json` (the compiled engine and its build stamp), `run.cmd` and `SHA256SUMS`.
 
 1. Pick a run's result on the `ci-results` branch: `ci/<revision>/package-windows-x64.md` names the artifact and
    its download address, which GitHub serves to a signed-in account until the repository's artifact retention
@@ -78,7 +78,7 @@ The package `apiclient-windows-x64-<revision>` runs on 64-bit Windows 10 or 11 o
    once so they start: `Get-ChildItem | Unblock-File`. Where Smart App Control is on, it refuses unsigned
    programs whatever the mark; it has to be off for this build to run.
 4. `.\run.cmd https://example.com/` (or `run.cmd https://example.com/` from `cmd`) opens the window on that seed.
-   The object store and the profile are kept in `%LOCALAPPDATA%\APIClient` (`APICLIENT_DATA` moves them). Behind a
+   The profile is kept in `%LOCALAPPDATA%\APIClient` (`APICLIENT_DATA` moves it). Behind a
    TLS-intercepting proxy, `APICLIENT_CA_BUNDLE` names a PEM file holding its CA. Closing the window ends the
    session. `.\apiclient-host.exe --sandbox-selftest` starts the engine role under the Windows sandbox and says
    whether it held.
@@ -86,8 +86,8 @@ The package `apiclient-windows-x64-<revision>` runs on 64-bit Windows 10 or 11 o
 ### macOS
 
 The package `apiclient-macos-arm64-<revision>` runs on Apple silicon Macs. It holds `apiclient-host` (the
-browser and its window), `apiclient-net-process` (the network process), `qjs.wasm` and `qjs.mjs.build.json` (the
-engine and its build stamp), `run.sh` and `SHA256SUMS`.
+browser and its window), `apiclient-net-process` (the network process), `qjs.cwasm` and `qjs.mjs.build.json` (the
+compiled engine and its build stamp), `run.sh` and `SHA256SUMS`.
 
 1. Pick a run's result on the `ci-results` branch: `ci/<revision>/package-macos-arm64.md` names the artifact and
    its download address; `smoke-macos-arm64.md` beside it records the package running a real seed on a macOS
@@ -97,8 +97,8 @@ engine and its build stamp), `run.sh` and `SHA256SUMS`.
 3. macOS quarantines what a browser downloads, and Gatekeeper refuses to start an unsigned program that carries
    the quarantine attribute; these binaries are not signed by a developer. Lift it from this directory once:
    `xattr -dr com.apple.quarantine .`
-4. `./run.sh https://example.com/` opens the window on that seed. The object store and the profile are kept in
-   `~/Library/Application Support/APIClient` (`APICLIENT_DATA` moves them); behind a TLS-intercepting proxy,
+4. `./run.sh https://example.com/` opens the window on that seed. The profile is kept in
+   `~/Library/Application Support/APIClient` (`APICLIENT_DATA` moves it); behind a TLS-intercepting proxy,
    `APICLIENT_CA_BUNDLE` names a PEM file holding its CA. Closing the window ends the session.
 
 ## Building
@@ -130,10 +130,11 @@ are `TF_DOCS` in `engine/host/test_forced.c`.
 ### Running it
 
 `node engine/build.mjs` installs the WASM engine at `engine/host/out/abi/qjs.wasm`, and `node engine/build.mjs
-native-host` builds the host and its network process beside it in `engine/host/out`:
+native-host` compiles it for this platform (`qjs.cwasm`) and builds the host that runs it, and its network process, in
+`engine/host/out`:
 
 ```
-engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <object store> \
+engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm \
   --user-data-dir <profile directory> --net-process engine/host/out/apiclient-net-process [--additional-trust-anchors <pem>] \
   --window --seed https://example.com/
 ```
@@ -141,7 +142,7 @@ engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <ob
 Without `--window` it runs headless. `--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions, the record store of
 the product's identities among it, lives there; a run in a fresh one starts from an empty product.
 
-`--engine-native <qjs-native program>` runs the native engine build in place of `--engine`/`--store` (Linux,
+`--engine-native <qjs-native program>` runs the native engine build in place of `--engine` (Linux,
 development only). The host writes the result document to stdout as one `@RESULT` line (and `@PARK` for
 the parked frontier), and its records (`@SEND`, `@E`, DFAIL sites and the rest) to stderr as JSON lines.
 

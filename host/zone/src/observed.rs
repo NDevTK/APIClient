@@ -6,12 +6,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use apiclient_view::body::{Composed, NodeValue};
 use apiclient_view::endpoint::{
-    Basis, GroupKey, ObservedRequest, ObservedRow, Operation, Outcome, Part, RequestKind,
+    Basis, GroupKey, ObservedRequest, ObservedRow, Outcome, Part, RequestKind,
 };
 use apiclient_view::surface::{Body, BodyContent, Domain, Example, Param, Provenance};
 use mime_sniff::MimeType;
 use url::Url;
 
+use crate::operation::Stated;
 use crate::splits::Splits;
 use crate::{operation, sent_body, template};
 
@@ -90,7 +91,19 @@ fn path_params(template: &[Part], address: &str) -> Vec<Param> {
         .zip(values.into_iter().rev())
         .filter_map(|(p, v)| match p {
             Part::Literal(_) => None,
-            Part::Param { name, .. } => Some(param(name, "path", v)),
+            Part::Param {
+                name,
+                before,
+                behind,
+                ..
+            } => {
+                let own = v
+                    .strip_prefix(&**before)
+                    .and_then(|v| v.strip_suffix(&**behind));
+                let own =
+                    own.expect("an address of the template holds the bytes around its unknown");
+                Some(param(name, "path", own))
+            }
         })
         .collect()
 }
@@ -172,21 +185,44 @@ pub struct Kept {
     pub times: u64,
 }
 
-/// `value` sent at `slot`: the values sent there before, the last one first, without it.
-fn sent(values: &mut BTreeMap<Slot, VecDeque<String>>, slot: Slot, value: &str) -> Vec<String> {
-    let v = values.entry(slot).or_default();
-    v.retain(|x| x != value);
-    if v.len() > EARLIER_VALUES {
-        v.pop_front();
+/// One request's `now` sent at their slots: at each slot, the values earlier requests sent there and this one does not,
+/// the last one first. The items of an array share a slot, and none of them is an earlier value of another.
+fn sent(
+    values: &mut BTreeMap<Slot, VecDeque<String>>,
+    now: Vec<(Slot, String)>,
+) -> BTreeMap<Slot, Vec<String>> {
+    let mut own: BTreeMap<Slot, Vec<String>> = BTreeMap::new();
+    for (slot, value) in now {
+        let at = own.entry(slot).or_default();
+        if !at.contains(&value) {
+            at.push(value);
+        }
     }
-    let before = v.iter().rev().cloned().collect();
-    v.push_back(value.to_owned());
+    let mut before = BTreeMap::new();
+    for (slot, own) in own {
+        let held = values.entry(slot.clone()).or_default();
+        held.retain(|x| !own.contains(x));
+        let earlier = held.iter().rev().take(EARLIER_VALUES);
+        before.insert(slot, earlier.cloned().collect());
+        while held.len() > EARLIER_VALUES {
+            held.pop_front();
+        }
+        held.extend(own);
+    }
     before
 }
 
-/// `x`'s body as the structure the page sent, and the endpoints it was sent to under the reader's `splits`: one for each
-/// operation it states.
-pub fn read(x: &Exchange, splits: &Splits) -> (Option<Body>, Vec<GroupKey>) {
+/// What one exchange sent to one endpoint: the endpoint, the body as the structure the page sent, and of a batch the
+/// requests of this endpoint's operation alone, with how many it held `beside` them.
+#[derive(Clone, Debug)]
+pub struct SentTo {
+    pub key: GroupKey,
+    pub body: Option<Body>,
+    pub beside: usize,
+}
+
+/// What `x` sent to each endpoint under the reader's `splits`: one for each operation it states.
+pub fn read(x: &Exchange, splits: &Splits) -> Vec<SentTo> {
     let mime = x
         .headers
         .iter()
@@ -195,7 +231,8 @@ pub fn read(x: &Exchange, splits: &Splits) -> (Option<Body>, Vec<GroupKey>) {
     let body = body.map(|b| sent_body::read(mime.map(|(_, v)| v.as_str()), b));
     let url = Url::parse(&x.url).expect("an exchange's URL is one the zone's parser serialized");
     let path = url.path();
-    let (template, mut values) = template::of(path.strip_prefix('/').unwrap_or(path));
+    let file = kind_of(x) == RequestKind::Asset;
+    let (template, mut values) = template::of(path.strip_prefix('/').unwrap_or(path), file);
     let mut key = GroupKey {
         origin: url.origin().ascii_serialization(),
         method: x.method.clone(),
@@ -211,14 +248,27 @@ pub fn read(x: &Exchange, splits: &Splits) -> (Option<Body>, Vec<GroupKey>) {
     let pairs: Vec<(&str, &str)> = pairs.filter_map(|p| p.split_once('=')).collect();
     let operations = operation::of(structure, &pairs);
     if operations.is_empty() {
-        return (body, vec![key]);
+        let beside = 0;
+        return vec![SentTo { key, body, beside }];
     }
-    let of = |o: Operation| GroupKey {
-        operation: Some(o),
-        ..key.clone()
+    let part = |s: Stated| {
+        let mut own = body.clone();
+        let mut beside = 0;
+        if let Some(c) = composed(&mut own)
+            && !s.items.is_empty()
+        {
+            (*c, beside) = operation::alone(c, &s.items);
+        }
+        SentTo {
+            key: GroupKey {
+                operation: Some(s.operation),
+                ..key.clone()
+            },
+            body: own,
+            beside,
+        }
     };
-    let keys = operations.into_iter().map(of).collect();
-    (body, keys)
+    operations.into_iter().map(part).collect()
 }
 
 impl Endpoint {
@@ -248,8 +298,8 @@ impl Endpoint {
         &self.documents[k]
     }
 
-    /// Exchanges of this endpoint, whose last sent `body`; whether no earlier one had its shape.
-    pub fn add(&mut self, new: &Kept, mut body: Option<Body>) -> bool {
+    /// Exchanges of this endpoint, whose last sent `body` with `beside` others; whether no earlier one had its shape.
+    pub fn add(&mut self, new: &Kept, mut body: Option<Body>, beside: usize) -> bool {
         let x = new.exchange.clone();
         let kind = kind_of(&x);
         let (address, q) = match x.url.split_once('?') {
@@ -287,7 +337,7 @@ impl Endpoint {
         sent_by(&mut self.documents[k]);
         let guessed = |p: &Part| match p {
             Part::Param { basis, .. } => *basis == Basis::Likely,
-            Part::Literal(s) => template::identifier_form(s),
+            Part::Literal(s) => template::identifier(s, false).is_some(),
         };
         if self.row.key.template.iter().any(guessed) {
             let kept = self.kept.entry((address.clone(), k)).or_insert(Kept {
@@ -300,18 +350,27 @@ impl Endpoint {
             sent_by(&mut kept.documents);
         }
         let values = &mut self.held[k].1;
+        let mut now: Vec<(Slot, String)> = params
+            .iter()
+            .map(|p| (named(p), p.examples[0].text.clone()))
+            .collect();
+        if let Some(c) = composed(&mut body) {
+            for (n, slot) in c.nodes.iter().zip(&at) {
+                if let NodeValue::Leaf(leaf) = &n.value {
+                    let text = leaf.spans[0].text.clone();
+                    now.push((slot.clone(), text.expect("a sent leaf states its text")));
+                }
+            }
+        }
+        let before = sent(values, now);
         for p in &mut params {
-            let before = sent(values, named(p), &p.examples[0].text);
-            p.examples.extend(before.iter().map(|v| example(v)));
+            let earlier = before[&named(p)].iter();
+            p.examples.extend(earlier.map(|v| example(v)));
         }
         if let Some(c) = composed(&mut body) {
-            for (n, slot) in c.nodes.iter_mut().zip(at) {
+            for (n, slot) in c.nodes.iter_mut().zip(&at) {
                 if let NodeValue::Leaf(leaf) = &mut n.value {
-                    let text = leaf.spans[0]
-                        .text
-                        .clone()
-                        .expect("a sent leaf states its text");
-                    leaf.others = sent(values, slot, &text);
+                    leaf.others.clone_from(&before[slot]);
                 }
             }
         }
@@ -326,6 +385,7 @@ impl Endpoint {
             params,
             headers: x.headers,
             body,
+            beside,
             credentialed: x.credentialed,
             cookies: x.cookies,
             outcome: x.outcome,
@@ -354,21 +414,22 @@ pub mod tests {
 
     /// `x` added to `e`, one of the endpoints it was sent to.
     fn add(e: &mut Endpoint, x: Exchange, document: Option<usize>) -> bool {
-        let (body, keys) = read(&x, &Splits::none());
-        assert!(keys.contains(&e.row.key), "an exchange of another endpoint");
+        let mut parts = read(&x, &Splits::none()).into_iter();
+        let part = parts.find(|p| p.key == e.row.key);
+        let part = part.expect("an exchange of this endpoint");
         let new = Kept {
             exchange: x,
             documents: document.into_iter().collect(),
             times: 1,
         };
-        e.add(&new, body)
+        e.add(&new, part.body, part.beside)
     }
 
     /// The one endpoint `x` was sent to.
     pub fn key_of(x: &Exchange) -> GroupKey {
-        let mut keys = read(x, &Splits::none()).1;
-        assert_eq!(keys.len(), 1);
-        keys.remove(0)
+        let mut parts = read(x, &Splits::none());
+        assert_eq!(parts.len(), 1);
+        parts.remove(0).key
     }
 
     pub fn exchange(method: &str, url: &str, destination: &str, mime: &str) -> Exchange {
@@ -435,6 +496,40 @@ pub mod tests {
         );
     }
 
+    /// A batch is several requests sent together: each endpoint has its own alone, and none is an earlier value of another.
+    #[test]
+    fn a_batch_is_each_operation_alone() {
+        let batch = |a: u32, b: u32| {
+            gql(&format!(
+                r#"[{{"operationName":"A","v":{a}}},{{"operationName":"B","v":{b}}},{{"operationName":"A","v":{b}}}]"#
+            ))
+        };
+        let parts = read(&batch(1, 2), &Splits::none());
+        assert_eq!(parts.len(), 2);
+        assert_eq!((parts[0].beside, parts[1].beside), (1, 2));
+        let mut e = Endpoint::new(parts[0].key.clone(), vec![]);
+        assert!(add(&mut e, batch(1, 2), None));
+        assert!(!add(&mut e, batch(3, 4), None));
+        let r = &e.row.requests[0];
+        let Some(BodyContent::Composed(c)) = r.body.as_ref().map(|b| &b.content) else {
+            panic!("a JSON body")
+        };
+        assert_eq!(c.nodes[0].value, NodeValue::Array(2));
+        let leaves: Vec<(&str, &[String])> = c
+            .nodes
+            .iter()
+            .filter_map(|n| match &n.value {
+                NodeValue::Leaf(l) => Some((l.spans[0].text.as_deref()?, &l.others[..])),
+                _ => None,
+            })
+            .collect();
+        let earlier = ["2".to_owned(), "1".to_owned()];
+        assert_eq!(
+            leaves,
+            [("A", &[][..]), ("3", &earlier), ("A", &[]), ("4", &earlier)]
+        );
+    }
+
     /// Two addresses that differ in an identifier are one endpoint, whose param holds both.
     #[test]
     fn an_identifier_groups_two_addresses() {
@@ -471,7 +566,7 @@ pub mod tests {
                 .collect()
         };
         assert_eq!(r.params.len(), 3);
-        assert_eq!(texts(0), ["d", "c", "a%20b"]);
+        assert_eq!(texts(0), ["d", "a%20b"], "`q=c` is this request's too");
         let template = template_text(&e.row.key.template);
         assert_eq!(template, "/s/");
     }

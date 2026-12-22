@@ -28,7 +28,7 @@ import { objStore } from "./obj_store.mjs";
 import { cpuText } from "./gate_cpu.mjs";
 import { spawnBudgeted, BUDGET_NOT_INSTALLED } from "./child_run.mjs";
 import { composerFields, defFields } from "./census_rows.mjs";
-import { runNativeHost, environmentLines, sourceRevision, HOST_FIXTURE } from "./native_host.mjs";
+import { runNativeHost, compiledBeside, environmentLines, sourceRevision, HOST_FIXTURE } from "./native_host.mjs";
 import { STAGE_KIND, STAGE_HOST, ACT, onHost, skipped, report } from "./stage_report.mjs";
 import { ENGINE, HOST, ROOT, OUT, ABI_DIR, ABI_STAGE, SMOKE_JS, SMOKE_WASM, EMSDK, SAN_KIND, nativeTarget,
          nativeProgramPath } from "./build_targets.mjs";
@@ -5939,7 +5939,7 @@ if (TARGET === "native-host") {
   const hostWhy = ABI.why !== null ? ABI.why : hostNotBuiltHere(out);
   if (hostWhy !== null) stages.push(onHost(skipped(label, hostWhy), STAGE_HOST.WASM));
   else {
-    const r = runNativeHost(out, { wasm: ABI.wasm }, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE, null);
+    const r = runNativeHost(out, { compiled: compiledBeside(ABI.wasm) }, HOST_FIXTURE.url, HOST_FIXTURE.html, null);
     process.stdout.write(r.stdout || "");
     process.stderr.write(r.stderr || "");
     hostRun = abiReading((r.stdout || "") + (r.stderr || ""), r.status, r.signal, label);
@@ -5956,7 +5956,7 @@ if (TARGET === "native-host") {
   let natRun = null;
   if (natWhy === null && hostRun !== null) {
     const recorded = hostRun.result !== null ? environmentLines(hostRun.result.environment) : null;
-    const r = runNativeHost(out, { native: natPath }, HOST_FIXTURE.url, HOST_FIXTURE.html, OBJ_STORE, recorded);
+    const r = runNativeHost(out, { native: natPath }, HOST_FIXTURE.url, HOST_FIXTURE.html, recorded);
     writeFileSync(join(OUT, "native-host-fixture.native.log"), (r.stdout || "") + (r.stderr || ""));
     natRun = abiReading((r.stdout || "") + (r.stderr || ""), r.status, r.signal, "the host's --engine-native run");
   }

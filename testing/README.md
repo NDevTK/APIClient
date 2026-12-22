@@ -7,17 +7,21 @@ qjs.mjs.build.json), which the native host and every wasm driver load.
 ## The native host on a real seed
 
 The shipped host's run of a seed address is the native host over the WASM engine. `node engine/build.mjs
-native-host` builds `engine/host/out/apiclient-host` and `apiclient-net-process` beside it:
+native-host` compiles that engine for this platform (`qjs.cwasm`, which only the host built with it runs) and builds
+`engine/host/out/apiclient-host` and `apiclient-net-process`:
 
 ```
-engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <object store> \
+engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm \
   --user-data-dir <profile directory> --net-process engine/host/out/apiclient-net-process [--additional-trust-anchors <pem>] \
   --seed https://example.com/
 ```
 
+A host built alone (`cargo build`) runs `--engine <qjs.wasm> --store <object store>`: it compiles the module at its first
+run, which takes about a minute, and keeps it in the store.
+
 `--user-data-dir` is the host's profile; one fresh profile per case, so no case starts from another's product.
 
-`--engine-native <qjs-native program>` in place of `--engine` and `--store` is the development vehicle: the
+`--engine-native <qjs-native program>` in place of `--engine` is the development vehicle: the
 native engine build (`node engine/build.mjs native`, `engine/host/out/qjs-native-none`) runs as the engine
 process, unsandboxed, under the same zone. Its run's first record is `@DEVENGINE`, and `@PROCESS` names the
 engine's pid, so `gdb -p <pid>` attaches to it. No reading of such a run is a reading of the shipped engine.
@@ -43,7 +47,7 @@ driven by hand: serve the directory and hand the native host a fixture's address
 ```
 git ls-files testing/fixtures/                              # the set
 node testing/fixtures_server.cjs &                          # serves the directory; FIX_PORT, default 8765
-engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <object store> \
+engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm \
   --user-data-dir <profile directory> --net-process engine/host/out/apiclient-net-process [--additional-trust-anchors <pem>] \
   --seed http://127.0.0.1:8765/<name>
 ```
