@@ -1066,6 +1066,9 @@ int result_swap_json(JsonBuf *b) {
     long df = 0, dr = 0, dss = 0;
     long roa = 0, rog = 0, ros = 0, rod = 0;
     long ka[DOM_COW_KEYED_CLASSES], ko[DOM_COW_KEYED_CLASSES], kh[DOM_COW_KEYED_CLASSES], kp[DOM_COW_KEYED_CLASSES];
+    const CowSwapSample ss = cow_swap_sample();
+    const FlowTieSample ts = flow_tie_sample();
+    const EngineSwitchCensus sw = engine_switch_census();
     RenderingCensus rc;
     char asks[COW_STATE_KINDS_JSON_MAX], made[COW_STATE_KINDS_JSON_MAX];
     char *sites, *composing;
@@ -1087,6 +1090,11 @@ int result_swap_json(JsonBuf *b) {
     if (!composing) { free(sites); json_buf_lose(b); return 0; }
     json_buf_printf(b,
                  "{\"installs\":%ld,\"entries\":%ld,\"worst\":%ld,\"mean\":%.1f,"
+                 /* One install in 64 (cow.h's CowSwapSample), one dispatch in 1024 (flow.h's FlowTieSample), and what
+                    became of the member each switch left (engine.h's EngineSwitchCensus). */
+                 "\"sampledInstalls\":%ld,\"sampledEntries\":%ld,\"sampledSlots\":%ld,"
+                 "\"tiePicks\":%ld,\"tieLevel\":%ld,\"tieCost\":%ld,\"tieLeast\":%ld,"
+                 "\"leftEnded\":%ld,\"leftWaiting\":%ld,\"leftUnseated\":%ld,\"leftUnseatedForked\":%ld,"
                  /* Retention, which the cost rows are blind to: gauges of the live frozen chains
                     (`g_seg_live`/`g_seg_entries_live`), falling whenever a segment is released — a few flows
                     holding tens of thousands of segments is a lifetime bug that reads healthy above. */
@@ -1156,7 +1164,8 @@ int result_swap_json(JsonBuf *b) {
                  "\"cowStateAsks\":%s,\"cowStateMade\":%s,\"cowHostRecAsksBySite\":%s,"
                  /* Slots captured on a composing class's object, by class: cow_composing_json. */
                  "\"cowComposingCaptures\":%s}",
-                 sc, st, sm, sc ? (double)st / (double)sc : 0.0, hs, he, ds, de,
+                 sc, st, sm, sc ? (double)st / (double)sc : 0.0, ss.installs, ss.entries, ss.slots,
+                 ts.picks, ts.level, ts.cost, ts.least, sw.ended, sw.waiting, sw.unseated, sw.unseated_forked, hs, he, ds, de,
                  dw, dsi, du, dn, df, dr, dss,
                  ka[0], ko[0], kh[0], kp[0], ka[1], ko[1], kh[1], kp[1],
                  ka[2], ko[2], kh[2], kp[2], ka[3], ko[3], kh[3], kp[3],
