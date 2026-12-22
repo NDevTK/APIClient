@@ -186,6 +186,9 @@ typedef struct {
     lxb_selectors_value_t (*attr_value_read)(const lxb_dom_node_t *node, const lxb_dom_attr_t *attr,
                                              const lxb_selectors_predicate_t *pred, lexbor_str_t *out,
                                              void *ctx);
+
+    /* The shadow host of `root`, a node that is no element and has no parent, or NULL where it is no shadow root. */
+    lxb_dom_node_t *(*shadow_host)(const lxb_dom_node_t *root, void *ctx);
 }
 lxb_selectors_host_cb_t;
 
@@ -215,6 +218,13 @@ struct lxb_selectors_nested {
     size_t                   index;
 
     bool                     forward;
+
+    /* The scope's selector is matched in its elements' own trees: a shadow host has its features here (css-shadow-1 3.2.3,
+       the arguments of :host(), :host-context() and ::slotted()). */
+    bool                     plain;
+
+    /* Where the scope's first compound is matched when that is not at the node its pseudo stands at, until it begins. */
+    lxb_dom_node_t           *start;
 
     /*
      * AN UNDETERMINED VALUE WAS READ WHILE THIS SCOPE WAS BEING EVALUATED -- Kleene's third value, carried as
@@ -264,6 +274,13 @@ struct lxb_selectors {
     /* The element a combinator does not step out of, to its parent or its siblings, where the match is in a tree that is a
        copy of a part of the document (SVG 2 5.5.1 The use-element shadow tree); NULL for a match in the document. */
     const lxb_dom_node_t     *tree_root;
+
+    /* css-shadow-1 3.2.2: the host of the shadow tree matched in, which stands in it for its shadow root and is
+       featureless: set by a caller whose subject it is, and by the step a combinator takes to it; NULL before that. */
+    const lxb_dom_node_t     *shadow_host;
+
+    /* The element a ::slotted() is asked about, whose slot is the node matched; NULL for every other match. */
+    lxb_dom_node_t           *slotted;
 
     lxb_selectors_opt_t      options;
     lxb_status_t             status;
