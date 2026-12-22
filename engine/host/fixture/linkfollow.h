@@ -35,7 +35,7 @@ static const char HTML_LINKFOLLOW[] =
 /* A link whose href holds the page's hash is followed to the address the run's example makes, and a component setter
    on it leaves the parts the page wrote known and the hash's part unknown. */
 static const char HTML_LINKUNK[] =
-    "<!doctype html><html><body>"
+    "<!doctype html><html><body><iframe name='luF'></iframe>"
     "<script>"
     "var luHash = location.hash.slice(1);"
     "var luSet = document.createElement('a'); luSet.href = '/api/lu/set?q=' + luHash; luSet.hash = 'z';"
@@ -43,7 +43,8 @@ static const char HTML_LINKUNK[] =
     "if (luHash.length > 2) luSet.hash = 'w';"
     "fetch('/api/lu/world?h=' + luSet.hash.slice(1) + '&s=' + luSet.search.slice(3));"
     "var luAny = document.createElement('a'); luAny.href = luHash; luAny.click(); fetch('/api/lu/any?r=ran');"
-    "var luGo = document.createElement('a'); luGo.href = '/api/lu/page?q=' + luHash; luGo.click();"
+    /* In a frame, since a navigation of this document would cancel the `javascript:` one of the link before. */
+    "var luGo = document.createElement('a'); luGo.href = '/api/lu/page?q=' + luHash; luGo.target = 'luF'; luGo.click();"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

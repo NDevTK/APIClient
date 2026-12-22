@@ -44,8 +44,8 @@ static void probes_linkunk(const char *js, Probe *tab, int *n) {
     static char said[2][1200];
     const char *why = NULL; int tt = 1;
 
-    fold_row(&tt, &why, rr_has(js, "https://x.test/api/lu/page", PAGE),
-             rr_why(js, "https://x.test/api/lu/page", "NOT REACHED: following a link whose href holds unknown input recorded no "
+    fold_row(&tt, &why, rr_has(js, "{URL(/api/lu/page?q=", PAGE),
+             rr_why(js, "{URL(/api/lu/page?q=", "NOT REACHED: following a link whose href holds unknown input recorded no "
                                         "navigation", said[0], sizeof said[0]));
     const Probe page[] = { { "linkunk-page", tt, "luGo.click()", SESS_EXPLORE, why } };
     probes_append(tab, n, page, 1);
