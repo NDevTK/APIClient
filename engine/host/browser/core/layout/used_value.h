@@ -217,6 +217,9 @@ void used_value_border_widths_px(lxb_dom_element_t *el, CssPx out[4]);
    Curves" scales all eight by f = min(Li/Si) when f < 1, and §4.6 "Effect on Tables" makes them zero on a table
    or cell in the collapsing border model. */
 void used_value_border_radii_px(lxb_dom_element_t *el, CssPx width, CssPx height, CssPx out[4][2]);
+/* css-backgrounds-3 §4.5 "Overlapping Curves" over the radii `out` of a `width` x `height` box, reduced in place where
+   two on one side do not fit it. */
+void used_value_fit_radii_px(CssPx width, CssPx height, CssPx out[4][2]);
 /* §4.2 "Corner Shaping"'s radii of an edge of the same box `in` (top, right, bottom, left) inside its border edge: each
    outer radius less the thickness beside it, zero where that is negative, and a corner with one zero radius square. */
 void used_value_inner_radii_px(lxb_dom_element_t *el, CssPx width, CssPx height, const CssPx in[4], CssPx out[4][2]);

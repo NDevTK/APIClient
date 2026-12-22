@@ -803,7 +803,8 @@ static bool bp_outline_drawn(lxb_dom_element_t *el)
    the border box at the used `outline-offset`, `outline-width` thick, its outer radii the border radii grown by
    the offset and the width (a zero radius stays square). `auto` is Chrome's focus ring: a 2px stroke centred on
    the border box grown by the offset, whose radii are the border radii grown by the offset with a 2px floor;
-   §3.3: "The outline-width property is ignored when outline-style is auto". §3.5's floor keeps each outer
+   §3.3: "The outline-width property is ignored when outline-style is auto". A border box with no area has no focus
+   ring (159.0.8154.112), where a styled outline is drawn round it. §3.5's floor keeps each outer
    dimension at least twice the width.
    Named residual: an inline box broken across lines is outlined as one rectangle round its fragments; Chrome
    draws one connected outline along them. The next diff takes the fragments' rectangles from
@@ -813,7 +814,7 @@ static bool bp_outline(BpState *st, lxb_dom_element_t *el)
     CssKeyword style = css_computed_keyword(el, "outline-style");
     bool ring = style == CSS_KEYWORD_AUTO;
     CssLength width, offset;
-    CssPx rect[4], radii[4][2], w, grow, g[2];
+    CssPx rect[4], radii[4][2], w, grow, g[2], outer[2];
     DisplayMark mark;
     int i, c;
 
@@ -826,6 +827,7 @@ static bool bp_outline(BpState *st, lxb_dom_element_t *el)
     w = ring ? css_px(2.0) : width.px;
     memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
     element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    if (ring && (rect[2].px == 0.0 || rect[3].px == 0.0)) { bp_decline(st, BOX_PAINT_DECLINE_NO_OUTLINE); return true; }
     used_value_border_radii_px(el, rect[2], rect[3], radii);
     grow = ring ? css_px_add(offset.px, css_px(1.0)) : css_px_add(offset.px, w);
     /* §3.5: the outer width and height are each at least twice the width, so each axis grows by at least
@@ -840,13 +842,18 @@ static bool bp_outline(BpState *st, lxb_dom_element_t *el)
             if (ring) r = css_px_add(css_px_max(r.px > 0.0 ? css_px_max(css_px_add(r, offset.px), css_px(0.0))
                                                            : css_px(0.0), css_px(2.0)), css_px(1.0));
             else if (r.px > 0.0) r = css_px_max(css_px_add(r, g[i]), css_px(0.0));
-            mark.radii[c][i] = display_px(r);
+            radii[c][i] = r;
         }
     mark.kind = DISPLAY_MARK_BORDER;
     for (i = 0; i < 2; i++) {
         mark.rect[i] = display_px(css_px_sub(rect[i], g[i]));
-        mark.rect[2 + i] = display_px(css_px_add(rect[2 + i], css_px_add(g[i], g[i])));
+        outer[i] = css_px_add(rect[2 + i], css_px_add(g[i], g[i]));
+        mark.rect[2 + i] = display_px(outer[i]);
     }
+    /* A ring round a box thinner than its own curves. */
+    used_value_fit_radii_px(outer[0], outer[1], radii);
+    for (c = 0; c < 4; c++)
+        for (i = 0; i < 2; i++) mark.radii[c][i] = display_px(radii[c][i]);
     for (i = 0; i < 4; i++) {
         mark.side[i].width = display_px(w);
         mark.side[i].style = bp_outline_style(style);

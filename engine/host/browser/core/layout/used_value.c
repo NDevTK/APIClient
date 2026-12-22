@@ -6387,13 +6387,34 @@ void used_value_border_widths_px(lxb_dom_element_t *el, CssPx out[4])
     for (side = 0; side < 4; side++) out[side] = uv_side(el, model, &collapsed, side).border;
 }
 
-void used_value_border_radii_px(lxb_dom_element_t *el, CssPx width, CssPx height, CssPx out[4][2])
+void used_value_fit_radii_px(CssPx width, CssPx height, CssPx out[4][2])
 {
-    /* §4.5's sides as the corners they join, top, right, bottom, left, and which radius of each runs along it. */
+    /* The sides as the corners they join, top, right, bottom, left, and which radius of each runs along it. */
     static const int SIDE[4][2] = { { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 0 } };
-    CssLength r[2];
     double f = 1.0;
     int c, i;
+
+    /* §4.5: "Let f = min(Li/Si), where i ∈ {top, right, bottom, left}, Si is the sum of the two corresponding
+       radii of the corners on side i, and Ltop = Lbottom = the width of the box, and Lleft = Lright = the height
+       of the box. If f < 1, then all corner radii are reduced by multiplying them by f." */
+    for (i = 0; i < 4; i++) {
+        int axis = (i == 0 || i == 2) ? 0 : 1;
+        double l = axis == 0 ? width.px : height.px;
+        double sum = out[SIDE[i][0]][axis].px + out[SIDE[i][1]][axis].px;
+
+        if (sum > 0.0 && l / sum < f) f = l / sum;
+    }
+    if (f < 1.0)
+        for (c = 0; c < 4; c++) {
+            out[c][0] = css_px_scale(out[c][0], f);
+            out[c][1] = css_px_scale(out[c][1], f);
+        }
+}
+
+void used_value_border_radii_px(lxb_dom_element_t *el, CssPx width, CssPx height, CssPx out[4][2])
+{
+    CssLength r[2];
+    int c;
 
     DCHECK(el != NULL && out != NULL, "§4's used border radii were asked with no element or nowhere to put them");
     DCHECKF(width.px >= 0.0 && height.px >= 0.0, "§4's used border radii were asked of a %g x %g border box",
@@ -6411,21 +6432,7 @@ void used_value_border_radii_px(lxb_dom_element_t *el, CssPx width, CssPx height
         /* §4.1: "If either length is zero, the corner is square, not rounded." */
         if (out[c][0].px == 0.0 || out[c][1].px == 0.0) out[c][0] = out[c][1] = css_px(0.0);
     }
-    /* §4.5: "Let f = min(Li/Si), where i ∈ {top, right, bottom, left}, Si is the sum of the two corresponding
-       radii of the corners on side i, and Ltop = Lbottom = the width of the box, and Lleft = Lright = the height
-       of the box. If f < 1, then all corner radii are reduced by multiplying them by f." */
-    for (i = 0; i < 4; i++) {
-        int axis = (i == 0 || i == 2) ? 0 : 1;
-        double l = axis == 0 ? width.px : height.px;
-        double sum = out[SIDE[i][0]][axis].px + out[SIDE[i][1]][axis].px;
-
-        if (sum > 0.0 && l / sum < f) f = l / sum;
-    }
-    if (f < 1.0)
-        for (c = 0; c < 4; c++) {
-            out[c][0] = css_px_scale(out[c][0], f);
-            out[c][1] = css_px_scale(out[c][1], f);
-        }
+    used_value_fit_radii_px(width, height, out);
 }
 
 void used_value_inner_radii_px(lxb_dom_element_t *el, CssPx width, CssPx height, const CssPx in[4], CssPx out[4][2])
