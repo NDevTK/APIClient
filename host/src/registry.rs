@@ -403,12 +403,6 @@ impl Registry {
             .flat_map(|i| &i.documents)
     }
 
-    /// The name of instance `id`'s first document, the one its qjs_paint paints.
-    pub fn first_document(&self, id: InstanceId) -> Option<&str> {
-        let i = self.instances.get(&id)?;
-        i.documents.first().map(|d| d.record.name.as_str())
-    }
-
     /// The zone's record an asking document of instance `id` is judged by: a document seated in that instance,
     /// or the nearest one it was minted from (solver/world.c's world_mint_doc names a document
     /// `<creator>.<ordinal>-<sixteen hex digits>`). None for a name no document of the instance accounts for,

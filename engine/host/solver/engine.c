@@ -10613,12 +10613,11 @@ static void presented_key_free(EngineKey *k) {
 
 static JSContext *engine_act_realm(JSContext *ctx);
 
-/* The realm of document `doc` a click or a wheel names, in the running timeline: the session page's navigable's active
-   document where `doc` is the page's (`ctx`'s), else `doc`'s realm while it is a fully active document of this
-   agent. NULL when a child's document is no longer active: it navigated or was destroyed after the zone's hit
-   test found it, and the click reaches nothing, as Chromium drops input for a frame sink that has gone. */
-static JSContext *engine_click_realm(JSContext *ctx, uint32_t doc) {
-    if (doc == document_doc(ctx)) return engine_act_realm(ctx);
+/* The realm of document `doc` a click or a wheel names, in the running timeline, while it is a fully active document of
+   this agent. NULL when it is no longer active: its navigable navigated or was destroyed after the zone's hit test found
+   it in the picture the person saw, and the click reaches nothing, as Chromium drops input for a frame sink that has
+   gone. */
+static JSContext *engine_click_realm(uint32_t doc) {
     return window_proxy_document_state(doc) == WP_DOC_ACTIVE ? window_proxy_realm_of_document(doc) : NULL;
 }
 
@@ -10713,10 +10712,10 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         memmove(g_presented_acts, g_presented_acts + 1, (size_t)--g_presented_acts_n * sizeof *g_presented_acts);
         /* A quit or a close names no document: it reaches every top-level traversable of the agent, through its first
            realm. */
-        doc = presented_act_hit_tested(c.kind)                                      ? engine_click_realm(ctx, c.doc)
+        doc = presented_act_hit_tested(c.kind)                                      ? engine_click_realm(c.doc)
               : c.kind == PRESENTED_QUIT || (c.kind == PRESENTED_LEAVE && c.closed) ? ctx
                                                                                     : engine_act_realm(ctx);
-        DCHECK(doc != NULL || (presented_act_hit_tested(c.kind) && c.doc != document_doc(ctx)),
+        DCHECK(doc != NULL || presented_act_hit_tested(c.kind),
                "the person acted on a window whose top-level traversable shows no document of this agent — route "
                "the person's input to the instance holding the active document");
         if (doc == NULL && (c.kind == PRESENTED_VIEW_STATE || c.kind == PRESENTED_FRAGMENT || c.kind == PRESENTED_COMMAND))
@@ -10880,7 +10879,7 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
                "modelled arm performs it", a->by, a->kind);
         return STEP_UNIT_NONE;
     }
-    if ((doc = engine_click_realm(ctx, world_doc_of_seed_path(a->doc))) == NULL) return STEP_UNIT_NONE;
+    if ((doc = engine_click_realm(world_doc_of_seed_path(a->doc))) == NULL) return STEP_UNIT_NONE;
     document = node_of(document_object(doc));
     if (act_replay_readiness_rank(document_readiness_of(document)) < act_replay_readiness_rank(a->readiness))
         return STEP_UNIT_NONE;
@@ -11197,6 +11196,8 @@ static JSContext *engine_act_realm(JSContext *ctx) {
     if (window_proxy_is_remote(proxy) || window_proxy_destroyed(proxy)) return NULL;
     return window_proxy_realm(ctx, proxy);
 }
+
+bool engine_presents(JSContext *ctx) { return g_presented && engine_act_realm(g_sess_ctx) == ctx; }
 
 /* Whether the open step resumed a listener act walk that ended with no act (engine_listener_act_resume), which the
    step's engine_acts_offer consumes; flow_step asserts it consumed at the next step's entry. */

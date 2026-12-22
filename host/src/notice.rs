@@ -5,6 +5,7 @@
 //! ancestor another instance holds), a `world.gone` and the performing instance's `remoteop.*`. A load any of
 //! them needs is the zone's fetch, which asks the egress decision as every act does. A presented instance's
 //! `history.step` states a history step its document applied (core/frame/session_history.c's sh_notify_applied),
+//! its `history.load` that a navigation of the page's own made another document of the instance the page's,
 //! its `unload.checked` that HTML §7.4.2.4's check if unloading is canceled ended for the person's navigation, an
 //! instance of the person's world's `quit.checked` that its checks for the person's request to close the browser
 //! ended, and the left instance's `unload.done` that the unload of the document the navigation replaced ended.
@@ -32,7 +33,7 @@ use url::Url;
 
 use crate::context_menu::Place;
 use crate::fetch::DocumentRecord;
-use crate::navigation_controller::Applied;
+use crate::navigation_controller::{Application, Applied};
 use crate::permissions_policy::InheritedPolicy;
 use crate::registry::{InstanceId, Registry};
 
@@ -415,6 +416,13 @@ pub enum Effect {
     HistoryStep {
         step: Applied,
         delta: i64,
+        url: String,
+    },
+    /// `history.load`: `document` became the presented traversable's active one by a navigation of the page's own
+    /// (core/frame/session_history.c's session_history_document_navigated).
+    HistoryLoad {
+        handling: Application,
+        document: String,
         url: String,
     },
     /// `navigation.restart`: the presented document's active entry is no longer one the address the person entered is a
@@ -919,8 +927,8 @@ fn is_pointer(kind: &str) -> bool {
 }
 
 /// An act of the person's the zone handed a person's instance: its `person.act` kind, the document it went to (a
-/// pointer act's, as the zone's hit test routed it; None for an act on the instance's active document, which the
-/// instance names), and its detail as the zone composes it from what it handed (a pointer act's point, a key's fields).
+/// pointer act's or a wheel's over a child frame, as the zone's hit test routed it; None for an act on the document the
+/// instance's own page shows once it performs the act, which the instance names), and its detail as the zone composes it from what it handed (a pointer act's point, a key's fields).
 #[derive(Debug)]
 pub struct HandedAct {
     pub kind: &'static str,
@@ -1238,6 +1246,34 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
         return Ok(Effect::HistoryStep {
             step,
             delta,
+            url: (*url).to_owned(),
+        });
+    }
+    if verb == "history.load" {
+        // `history.load <push|replace|reload> <document> <url>`.
+        let handling = match f.get(1) {
+            Some(&"push") => Some(Application::Push),
+            Some(&"replace") => Some(Application::Replace),
+            Some(&"reload") => Some(Application::Reload),
+            _ => None,
+        };
+        let url = f
+            .get(3)
+            .filter(|u| url::Url::parse(u).is_ok_and(|p| p.as_str() == **u));
+        let (Some(handling), Some(url), 4) = (handling, url, f.len()) else {
+            return Err(EngineFailure(format!(
+                "a history.load notice is not a history handling, a document and a serialized URL: {line:?}"
+            )));
+        };
+        // The document is one this instance made for a navigable it holds, by its name.
+        if reg.asker(at, f[2]).is_none() {
+            return Err(EngineFailure(format!(
+                "a history.load notice names a document its instance does not hold: {line:?}"
+            )));
+        }
+        return Ok(Effect::HistoryLoad {
+            handling,
+            document: f[2].to_owned(),
             url: (*url).to_owned(),
         });
     }
@@ -2133,6 +2169,21 @@ mod tests {
         let got = attest_person_act(&mut handed, "p", |_| false, &notice("move", "", "parse#4"));
         assert_eq!(got.unwrap(), "move\t\tparse#4\t{\"act\":2}\tnone\tcomplete");
         assert_eq!(handed.len(), 1, "the move before it was observed by nobody");
+    }
+
+    /// A move over the window's page is performed by the document a link followed there has shown since.
+    #[test]
+    fn a_move_over_the_page_is_its_next_documents() {
+        let mut handed = VecDeque::from([HandedAct {
+            kind: "move",
+            doc: None,
+            detail: "{}".to_owned(),
+            act: 2,
+        }]);
+        let n = notice("move", ".1-ab", "parse#4");
+        assert!(attest_person_act(&mut handed, "p", |_| false, &n).is_err());
+        let got = attest_person_act(&mut handed, "p", |d| d == "p.1-ab", &n);
+        assert_eq!(got.unwrap(), "move\t.1-ab\tparse#4\t{}\tnone\tcomplete");
     }
 
     #[test]
