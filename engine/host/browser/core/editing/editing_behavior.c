@@ -27,6 +27,8 @@ EditorCommand editing_behavior_command(const char *key, uint32_t modifiers)
         { "x", C, EDITOR_CUT },                        { "Delete", S, EDITOR_CUT },
         { "v", C, EDITOR_PASTE },                      { "Insert", S, EDITOR_PASTE },
         { "v", C | S, EDITOR_PASTE_AND_MATCH_STYLE },
+        { "z", C, EDITOR_UNDO },                       { "z", C | S, EDITOR_REDO },
+        { "y", C, EDITOR_REDO },
     };
     char letter[2] = { 0, 0 };
 

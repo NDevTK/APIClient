@@ -2,8 +2,8 @@
  * Types and Input Events Level 2's inputTypes around it. It is Blink's Editor, SelectionModifier and TypingCommand over a
  * text control: an `input` with a text entry cursor position or a `textarea`. Its state is the control's own
  * (core/html/text_control_selection.h, core/html/input_value.h), so it is the flow's.
- * Named residual. Not covered: an editing host (contenteditable) and the undo stack. Next diff builds: the undo stack. Absence
- * shows as: Control+Z in a field doing nothing. */
+ * Named residual. Not covered: an editing host (contenteditable). Next diff builds: the same commands over its DOM. Absence
+ * shows as: a character typed in a contenteditable going nowhere. */
 #ifndef ENGINE_HOST_BROWSER_CORE_EDITING_EDITOR_H
 #define ENGINE_HOST_BROWSER_CORE_EDITING_EDITOR_H
 
@@ -38,7 +38,7 @@ void editor_run_init(EditorRun *r);
 void editor_run_visit(JSContext *ctx, EditorRun *r, JSStepVisit *v);
 
 /* Whether `el` is a text the command `c` works on, so that the key giving it is no scroll, or `c` one of the clipboard's,
-   whose events every element takes. A control that is not mutable takes the moves and the selection, and an edit of it does
+   whose events every element takes, or a history command there is a step for. A control that is not mutable takes the moves and the selection, and an edit of it does
    nothing. */
 bool editor_takes(JSContext *ctx, JSValueConst el, EditorCommand c);
 /* Begins `c` at `el`, which takes it; `text` (borrowed) is what EDITOR_INSERT_TEXT inserts. */
