@@ -98,6 +98,7 @@
 #include "solver/reply_body.h"   /* a streamed reply's pieces after its head */
 #include "solver/pending_index.h" /* which records a reply answers, without walking the frontier to find out */
 #include "solver/reply_record.h"  /* the answered sends, and the trail of them a flow's path has taken */
+#include "solver/assumption_log.h"
 #include "solver/endpoint.h"    /* the @H surface, and one of the three tables no leak walk in this runtime can see */
 #include "solver/entry_point.h"
 #include "solver/novelty.h"     /* the identity set novelty_free gives back beside the @H surface */
@@ -21771,6 +21772,7 @@ void solver_agent_free(JSContext *ctx)
        each row a claim given back on core/platform.h's release column before this call, so its first assert is a
        checked statement about its claimants and names the one that did not give its row back. */
     concolic_free(ctx);
+    assumption_log_free();   /* after every set that names a place in it */
     /* And the teardown window closes: a host running many agents in one process would otherwise have the next
        agent's solver_agent_free read a frontier release that belonged to the previous one. */
     g_frontier_released = 0;
