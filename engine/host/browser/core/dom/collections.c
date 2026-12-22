@@ -49,6 +49,7 @@
 #include "core/html/html_option.h"
 #include "core/html/html_options_collection.h"
 #include "core/html/html_select.h"
+#include "core/html/html_table.h"
 #include "core/dom/element.h"   /* element_id_bytes — DOM §4.9's ID, which both named lookups below are over */
 #include "core/timing/thread_work.h"
 #include "solver/concolic.h"
@@ -74,7 +75,9 @@ static int     g_ready;
 enum { COLL_CHILD_NODES = 0, COLL_CHILDREN, COLL_STATIC, COLL_BY_TAG, COLL_BY_TAG_NS, COLL_BY_CLASS,
        COLL_LINKS, COLL_NAMED, COLL_BY_ELEM_NAME, COLL_DOC_NAMED,
        COLL_OPTIONS,            /* HTML §4.10.7's `options`: the elements in the select's list of options */
-       COLL_SELECTED_OPTIONS }; /* ...`selectedOptions`: those of them whose selectedness is true */
+       COLL_SELECTED_OPTIONS,   /* ...`selectedOptions`: those of them whose selectedness is true */
+       COLL_TABLE_ROWS,         /* HTML §4.9.1's `rows`, in the order html_table_adjacent_row walks */
+       COLL_TABLE_BODIES, COLL_SECTION_ROWS, COLL_ROW_CELLS };   /* ...and its three filters over children */
 
 static bool coll_is_descendant(int kind)
 {
@@ -94,7 +97,8 @@ static bool coll_is_htmlcollection(int kind)
 {
     return kind == COLL_CHILDREN || kind == COLL_BY_TAG || kind == COLL_BY_TAG_NS ||
            kind == COLL_BY_CLASS || kind == COLL_LINKS || kind == COLL_NAMED || kind == COLL_DOC_NAMED ||
-           kind == COLL_OPTIONS || kind == COLL_SELECTED_OPTIONS;
+           kind == COLL_OPTIONS || kind == COLL_SELECTED_OPTIONS || kind == COLL_TABLE_ROWS ||
+           kind == COLL_TABLE_BODIES || kind == COLL_SECTION_ROWS || kind == COLL_ROW_CELLS;
 }
 
 static JSValue coll_slots(JSContext *ctx, JSValueConst v)
@@ -314,6 +318,9 @@ static bool coll_takes(int kind, const CollQuery *qy, const lxb_dom_node_t *root
         return lxb_dom_element_has_attribute((lxb_dom_element_t *)c, (const lxb_char_t *)"href", 4);
     }
     if (kind == COLL_DOC_NAMED) return document_named_element_is((lxb_dom_element_t *)c, name, nlen);
+    if (kind == COLL_TABLE_BODIES) return html_table_is_body(c);
+    if (kind == COLL_SECTION_ROWS) return html_table_is_row(c);
+    if (kind == COLL_ROW_CELLS) return html_table_is_cell(c);
     /* An option is in a select's list of options exactly when that select is its nearest ancestor select. */
     if (kind == COLL_OPTIONS || kind == COLL_SELECTED_OPTIONS)
         return html_option_is(c) && html_option_nearest_ancestor_select(c) == root &&
@@ -347,11 +354,13 @@ static lxb_dom_node_t *coll_pre_prev(lxb_dom_node_t *n, lxb_dom_node_t *root)
 /* The first candidate, and the next/previous one — the only place a kind's traversal is decided. */
 static lxb_dom_node_t *coll_first_node(int kind, lxb_dom_node_t *root)
 {
+    if (kind == COLL_TABLE_ROWS) return html_table_adjacent_row(root, NULL, true);
     return coll_is_descendant(kind) ? coll_pre_next(root, root) : root->first_child;
 }
 
 static lxb_dom_node_t *coll_adv(int kind, lxb_dom_node_t *root, lxb_dom_node_t *n, int forward)
 {
+    if (kind == COLL_TABLE_ROWS) return html_table_adjacent_row(root, n, forward);
     if (coll_is_descendant(kind)) return forward ? coll_pre_next(n, root) : coll_pre_prev(n, root);
     return forward ? n->next : n->prev;
 }
@@ -1185,6 +1194,19 @@ JSValue collections_selected_options(JSContext *ctx, JSValueConst select)
 {
     JSValue proto = htmlcollection_proto(ctx);
     JSValue r = coll_cached(ctx, select, COLL_SELECTED_OPTIONS, proto, &HTMLCOLL_INDEXED);
+
+    JS_FreeValue(ctx, proto);
+    return r;
+}
+
+JSValue collections_table(JSContext *ctx, JSValueConst owner, CollectionsTable which)
+{
+    static const int KIND[] = {
+        [COLLECTIONS_TABLE_ROWS] = COLL_TABLE_ROWS, [COLLECTIONS_TABLE_BODIES] = COLL_TABLE_BODIES,
+        [COLLECTIONS_TABLE_SECTION_ROWS] = COLL_SECTION_ROWS, [COLLECTIONS_TABLE_CELLS] = COLL_ROW_CELLS,
+    };
+    JSValue proto = htmlcollection_proto(ctx);
+    JSValue r = coll_cached(ctx, owner, KIND[which], proto, &HTMLCOLL_INDEXED);
 
     JS_FreeValue(ctx, proto);
     return r;

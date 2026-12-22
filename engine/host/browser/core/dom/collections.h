@@ -87,6 +87,13 @@ JSValue collections_selected_options(JSContext *ctx, JSValueConst select);
 bool collections_is_options(JSValueConst v);
 lxb_dom_node_t *collections_options_select(JSContext *ctx, JSValueConst v);
 
+/* HTML §4.9 Tabular data's collections of the element `owner` wraps, [SameObject]: a table's rows and tBodies, a
+   section's rows and a row's cells. Owned. */
+typedef enum {
+    COLLECTIONS_TABLE_ROWS, COLLECTIONS_TABLE_BODIES, COLLECTIONS_TABLE_SECTION_ROWS, COLLECTIONS_TABLE_CELLS
+} CollectionsTable;
+JSValue collections_table(JSContext *ctx, JSValueConst owner, CollectionsTable which);
+
 /* The `length` getter, `item` and `namedItem` declared for one more interface (`iface`, implemented by what `is`
    accepts): an HTMLOptionsCollection's own, and HTMLSelectElement's, which act like its options collection's. */
 typedef struct { int length, item, named_item; } CollectionMembers;

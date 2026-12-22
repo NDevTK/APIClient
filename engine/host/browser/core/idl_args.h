@@ -649,6 +649,8 @@ typedef enum {
     IDL_DEFAULT_TRUE,
     /* `= 1` (Streams' `[EnforceRange] unsigned long long min = 1`): `read(view)` rejects a min of 0. */
     IDL_DEFAULT_ONE,
+    /* `= -1` (HTML's `insertRow(optional long index = -1)`). */
+    IDL_DEFAULT_MINUS_ONE,
 } IdlDictDefault;
 
 struct IdlDictDecl;

@@ -988,6 +988,7 @@ static JSValue idl_default_of(JSContext *ctx, IdlDictDefault kind, const char *s
     if (kind == IDL_DEFAULT_NULL) return JS_NULL;
     if (kind == IDL_DEFAULT_ZERO) return JS_NewInt32(ctx, 0);
     if (kind == IDL_DEFAULT_ONE) return JS_NewInt32(ctx, 1);
+    if (kind == IDL_DEFAULT_MINUS_ONE) return JS_NewInt32(ctx, -1);
     if (kind == IDL_DEFAULT_FALSE) return JS_NewBool(ctx, 0);
     if (kind == IDL_DEFAULT_TRUE) return JS_NewBool(ctx, 1);
     DCHECK(kind == IDL_DEFAULT_STRING && str != NULL,

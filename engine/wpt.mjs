@@ -782,6 +782,8 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                       along, which is exactly how a missing entry hides: the neighbouring area reports
                       normally and the total looks complete. */
                    "html/semantics/interactive-elements",
+                   /* HTML §4.9 "Tabular data": the table, section, row and cell members of core/html/html_table.c. */
+                   "html/semantics/tabular-data",
                    /* POINTER EVENTS — THE THIRD ENTRY FOUND THE SAME WAY, AND THE ONE THAT SHOWS WHY THE
                       TWO ABOVE ARE NOT ENOUGH ON THEIR OWN. A lane landed `PointerEvent` — the interface a
                       real bundle feature-detects and this engine answered false for — and the interface has

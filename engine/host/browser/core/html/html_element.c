@@ -7,9 +7,8 @@
    owns the steps installs it on the prototype it is handed here. */
 
 /* Named residual. Not covered: the members engine/idlgen.mjs lists as absent on these interfaces. Next diff
-   builds, in this order: HTMLTableElement's rows, tBodies and insertRow() and the section and row members beside them;
-   and the constraint validation members on the controls and the form, over constraint_validation.c. Absence shows as:
-   a TypeError from `table.rows.length` and `form.checkValidity()`. */
+   builds: the constraint validation members on the controls and the form, over constraint_validation.c. Absence
+   shows as: a TypeError from `form.checkValidity()`. */
 #include <string.h>
 
 #include <lexbor/html/html.h>   /* <template>'s content */
@@ -46,6 +45,7 @@
 #include "core/html/html_meter.h"
 #include "core/html/html_progress.h"
 #include "core/html/html_select.h"
+#include "core/html/html_table.h"
 #include "core/events/event_target.h"
 #include "core/html/custom_elements.h"
 #include "core/dom/slot.h"
@@ -769,6 +769,7 @@ void html_element_init(JSContext *ctx)
     html_meter_declare(ctx);
     html_progress_declare(ctx);
     html_select_declare(ctx);
+    html_table_declare(ctx);
     element_internals_declare(ctx);
     declarative_shadow_init(ctx);
     global_attributes_declare(ctx);
@@ -883,6 +884,7 @@ void html_element_install_protos(JSContext *ctx)
             autofill_install(ctx, p);
         if (!strcmp(HTML_IFACE[i].iface, "HTMLSelectElement"))
             html_select_install(ctx, p);
+        html_table_install(ctx, p, HTML_IFACE[i].iface);
         if (!strcmp(HTML_IFACE[i].iface, "HTMLMeterElement"))
             html_meter_install(ctx, p);
         if (!strcmp(HTML_IFACE[i].iface, "HTMLProgressElement"))
@@ -1102,6 +1104,7 @@ void html_element_free(JSRuntime *rt)
     html_audio_free(rt);
     html_option_free(rt);
     html_select_free();
+    html_table_free();
     /* In the reverse of the order they were declared in. */
     html_progress_free();
     html_meter_free();

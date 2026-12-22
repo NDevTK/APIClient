@@ -2340,6 +2340,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/imagebutton.h"
 #include "fixture/innertext.h"
 #include "fixture/selectmembers.h"
+#include "fixture/tablemembers.h"
 #include "fixture/scrollarea.h"
 #include "fixture/fontvariant.h"
 #include "fixture/multicol.h"
@@ -3066,6 +3067,7 @@ TF_DOCS[] = {
     { "imagebutton", HTML_IMAGEBUTTON },
     { "innertext", HTML_INNERTEXT },
     { "selectmembers", HTML_SELECTMEMBERS },
+    { "tablemembers", HTML_TABLEMEMBERS },
     { "scrollarea", HTML_SCROLLAREA },
     { "formchain", HTML_FORMCHAIN },
     { "flexwide", HTML_FLEXWIDE },
