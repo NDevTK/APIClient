@@ -2163,6 +2163,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/linkimage.h"
 #include "fixture/fontload.h"
 #include "fixture/focusbox.h"
+#include "fixture/repaint.h"
 #include "fixture/altbutton.h"
 #include "fixture/inputbutton.h"
 #include "fixture/pseudostate.h"
@@ -2893,6 +2894,7 @@ TF_DOCS[] = {
     { "linkimage", HTML_LINKIMAGE },
     { "fontload", HTML_FONTLOAD },
     { "focusbox", HTML_FOCUSBOX },
+    { "repaint", HTML_REPAINT },
     { "altbutton", HTML_ALTBUTTON },
     { "inputbutton", HTML_INPUTBUTTON },
     { "pseudostate", HTML_PSEUDOSTATE },

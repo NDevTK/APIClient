@@ -21,6 +21,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/agent_state.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/dom/document.h"
@@ -86,9 +87,14 @@ static JSValue focused_area_of(JSContext *realm, int *pkind)
    and its `blur` comes with the removal. */
 static void focused_area_designate(JSContext *realm, JSValueConst el)
 {
-    JSValue rec = realm_value_get(realm, g_focus_slot);
+    JSValue rec = realm_value_get(realm, g_focus_slot), was;
 
     DCHECK(JS_IsObject(rec), "a realm was asked to designate a focused area it has no record for");
+    was = JS_GetPropertyStr(realm, rec, "el");
+    /* `:focus` and `:focus-within` change at both, and what shows the focus with them, the caret among it. */
+    if (JS_IsObject(was)) css_cascade_element_state_written(node_of(was));
+    if (JS_IsObject(el)) css_cascade_element_state_written(node_of(el));
+    JS_FreeValue(realm, was);
     JS_SetPropertyStr(realm, rec, "el", JS_DupValue(realm, el));
     JS_FreeValue(realm, rec);
 }

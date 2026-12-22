@@ -77,6 +77,7 @@
 #include "core/idl_args.h"
 #include "core/idl_slots.h"
 #include "core/realm.h"
+#include "core/rendering/visual_update.h"
 #include "solver/dom_cow.h"
 
 static JSClassID g_sr_class;
@@ -529,6 +530,7 @@ static JSValue sr_attach(JSContext *ctx, JSValueConst el_wrap, const char *mode,
     custom_elements_node_associate_registry(ctx, wrap, registry);
     /* Step 15: "Set element's shadow root to shadow." */
     JS_DefinePropertyValue(ctx, (JSValue)el_wrap, g_atom_shadow, JS_DupValue(ctx, wrap), SR_SLOT_FLAGS);
+    visual_update_element_changed(lxb_dom_interface_element(n));
     return wrap;
 }
 

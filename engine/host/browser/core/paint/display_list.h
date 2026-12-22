@@ -638,4 +638,10 @@ size_t display_list_bitmap_count(const DisplayList *dl);
    environment fact under which it would be different ink. */
 CssEnvSet display_list_env(const DisplayList *dl);
 
+#if APICLIENT_DEV
+/* A digest of what the list draws: the marks with their places, colours, glyphs, bitmaps, paths and clips. Two lists of
+   different digests draw different pictures or the same one by other marks. A gradient counts by its place alone. */
+uint64_t display_list_ink(const DisplayList *dl);
+#endif
+
 #endif
