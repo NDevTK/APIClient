@@ -210,6 +210,9 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                     reviewer edits, these bytes what stands there now). It makes no replay claim, since some bytes
                     are an unknown's example, so it cannot share `body_b64`'s key. */
                  char *body_mime, *body_b64, *body_shape, *body_example_b64;
+                 /* The body's structure and encoding (solver/body_node.h), one reference, with every sighting's
+                    texts merged into it; NULL while no sighting stated one. */
+                 BodyNode *body_node; BodyEncoding body_encoding;
                  Witness *wit; int nwit, witcap;
                  /* The record's identity against the product (solver/novelty.h), over exactly the fields
                     `same_identity` compares, written at the mint and asserted equal at every merge. */
@@ -2008,6 +2011,16 @@ static char *body_example_b64(const EndpointBody *body) {
    body wins and is never overwritten: a request body is one example of what this endpoint is sent, and a sighting
    at a different grade is already a different record (provenance is part of `same_identity`), so a forced body
    cannot mix into an observed one. */
+/* The sighting's body structure onto the record's: the first one is the record's, and a later one of the same encoding
+   adds what its leaves sent. Answers whether the record changed. */
+static int body_node_store(Endpoint *e, const EndpointBody *body) {
+    if (!body || !body->node) return 0;
+    if (e->body_node) return e->body_encoding == body->encoding && body_node_merge(e->body_node, body->node);
+    e->body_node = body_node_ref(body->node);
+    e->body_encoding = body->encoding;
+    return 1;
+}
+
 /* Answers whether it stored a body. */
 static int body_store(Endpoint *e, const EndpointBody *body, int body_named) {
     if (!body || !body->bytes) return 0;
@@ -3112,6 +3125,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
             /* First body wins and is never overwritten (body_store): a request body is one example, and a sighting
                at a different grade is a different record. */
             changed |= body_store(&g_eps[i], body, body_named);
+            changed |= body_node_store(&g_eps[i], body);
             /* The record-level merge of the address class, the only field on the record with one (`door` and
                `pre_program` are properties of the mint; see the struct). A max over the ordered list, the union's
                sentence for a list longer than two, so the whose fact needed no field or merge rule of its own: a
@@ -3206,6 +3220,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
         e->np++;
     }
     body_store(e, body, body_named);
+    body_node_store(e, body);
     /* The count is dropped here: every header of a brand-new record is new, and the discovery credited is the
        endpoint, so a request's header count does not enter the ranking. A record new here whose identity the
        product already holds is paid nothing for itself, and its headers are then asked about as a merge's are:
@@ -3926,6 +3941,10 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
             json_buf_raw(b, ","); json_buf_key(b, "bodyExampleBase64"); json_buf_str(b, e->body_example_b64);
         }
     }
+    if (e->body_node) {
+        json_buf_raw(b, ","); json_buf_key(b, "body");
+        body_node_json(b, e->body_encoding, e->body_node);
+    }
     /* And what this record is evidence of, always, in the three words the pending line spells, through
        solver/engine.h's `engine_provenance_token`, so a zone reading both about one app meets one vocabulary.
        No absence-is-the-statement here, unlike `excludes` and `bounds`: the three words cover every way this
@@ -4259,6 +4278,7 @@ void endpoint_free(void) {
         free(g_eps[i].disps);
         /* The body fields freed where every other owned field is: a struct copied or freed field by field creates
            an obligation at every such site, which a field added to one and not the other silently breaks. */
+        body_node_free(g_eps[i].body_node);
         free(g_eps[i].body_mime); free(g_eps[i].body_b64); free(g_eps[i].body_shape);
         free(g_eps[i].body_example_b64);
         free(g_eps[i].addr_root);
