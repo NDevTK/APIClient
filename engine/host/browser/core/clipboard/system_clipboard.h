@@ -7,11 +7,14 @@
 
 #include "quickjs.h"
 
-/* Puts `text`, a string, on the clipboard, where the running world is the person's: a solving world's copy reaches no
+/* The desktop's clipboard, and X11's PRIMARY, the text last selected (core/editing/primary_selection.h). */
+typedef enum { SYSTEM_CLIPBOARD_STANDARD = 0, SYSTEM_CLIPBOARD_PRIMARY } SystemClipboard;
+
+/* Puts `text`, a string, on `which`, where the running world is the person's: a solving world's copy reaches no
    desktop. */
-void system_clipboard_write_text(JSContext *ctx, JSValueConst text);
-/* Asks for its text from inside a paste, `*req` the machine's own, 0 at the first call: a step code while the zone has not
+void system_clipboard_write_text(JSContext *ctx, SystemClipboard which, JSValueConst text);
+/* Asks for the text of `which` from inside a paste, `*req` the machine's own, 0 at the first call: a step code while the zone has not
    answered, or 0 with `*text` a string (owned), empty where the zone gave none. */
-int system_clipboard_read_text_run(JSContext *ctx, uint32_t *req, JSValue *text);
+int system_clipboard_read_text_run(JSContext *ctx, SystemClipboard which, uint32_t *req, JSValue *text);
 
 #endif

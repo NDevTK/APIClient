@@ -1,9 +1,8 @@
 /* The editor: what a person's editing command does to the text they edit, with the events of UI Events §3.4.3 Input Event
  * Types and Input Events Level 2's inputTypes around it. It is Blink's Editor, SelectionModifier and TypingCommand over a
- * text control: an `input` with a text entry cursor position or a `textarea`. Its state is the control's own
- * (core/html/text_control_selection.h, core/html/input_value.h), so it is the flow's.
- * Named residual. Not covered: an editing host (contenteditable). Next diff builds: the same commands over its DOM. Absence
- * shows as: a character typed in a contenteditable going nowhere. */
+ * text control: an `input` with a text entry cursor position or a `textarea`, whose state is the control's own
+ * (core/html/text_control_selection.h, core/html/input_value.h), so it is the flow's. What a command does to a page's
+ * selection is core/editing/page_selection.h's, and to an editing host's content core/editing/rich_editor.h's. */
 #ifndef ENGINE_HOST_BROWSER_CORE_EDITING_EDITOR_H
 #define ENGINE_HOST_BROWSER_CORE_EDITING_EDITOR_H
 
@@ -15,6 +14,9 @@
 #include "core/editing/caret_reveal.h"
 #include "core/editing/clipboard_commands.h"
 #include "core/editing/editing_behavior.h"
+#include "core/editing/page_selection.h"
+#include "core/editing/primary_selection.h"
+#include "core/editing/rich_editor.h"
 #include "core/events/event_target.h"
 #include "core/layout/layout_job.h"
 
@@ -30,6 +32,9 @@ typedef struct {
     bool        edited;     /* the text changed, so `input` follows */
     CaretReveal reveal;
     ClipboardCommandRun clipboard;
+    PageSelectionRun page;   /* a command over the document's selection */
+    RichEditorRun rich;      /* one over an editing host's content */
+    PrimarySelectionRun primary;
     bool        refused;    /* a beforeinput was canceled, or a listener left nothing to edit */
 } EditorRun;
 
@@ -38,9 +43,11 @@ void editor_run_init(EditorRun *r);
 void editor_run_visit(JSContext *ctx, EditorRun *r, JSStepVisit *v);
 
 /* Whether `el` is a text the command `c` works on, so that the key giving it is no scroll, or `c` one of the clipboard's,
-   whose events every element takes, or a history command there is a step for. A control that is not mutable takes the moves and the selection, and an edit of it does
-   nothing. */
+   whose events every element takes, or a history command there is a step for. A control that is not mutable takes the moves
+   and the selection, and an edit of it does nothing. */
 bool editor_takes(JSContext *ctx, JSValueConst el, EditorCommand c);
+/* Whether an edit at `el` changes something: a control that is mutable, or an editing host the selection is in. */
+bool editor_edits(JSContext *ctx, JSValueConst el);
 /* Begins `c` at `el`, which takes it; `text` (borrowed) is what EDITOR_INSERT_TEXT inserts. */
 void editor_begin(JSContext *ctx, EditorRun *r, JSValueConst el, EditorCommand c, JSValueConst text);
 /* Runs it: a step code to return, or 0 once it is over. `in` is a re-entry's completion, consumed on every entry. */

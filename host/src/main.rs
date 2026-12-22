@@ -3,7 +3,7 @@
 //! request paid through the zone; the top-level result printed as `@RESULT <json>`. The same binary is the engine
 //! process when started with `--type=engine`.
 //!
-//!   apiclient-host --engine <qjs.wasm> --store <object store> --user-data-dir <profile root>
+//!   apiclient-host --engine <qjs.cwasm | qjs.wasm --store <object store>> --user-data-dir <profile root>
 //!                  --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] (--seed <url> | < one `document` record)
 //!
 //! `--engine-native <qjs-native>` in place of both runs the native engine build as the engine process, unsandboxed
@@ -51,6 +51,7 @@ mod requests;
 mod result_delta;
 mod send_form;
 mod session;
+mod shipped_engine;
 mod text_edit;
 mod text_filter;
 mod ui;
@@ -64,7 +65,6 @@ use base64::engine::general_purpose::STANDARD;
 
 use apiclient_engine::abi::InitFacts;
 use apiclient_engine::engine_process;
-use apiclient_engine::module_cache;
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_engine::spill_store::DiskTier;
 use apiclient_net::NetProcess;
@@ -439,6 +439,7 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
         std::sync::mpsc::channel::<chrome::ChromeInput<panel_document::Panel>>();
     let ui_to_panel = to_panel.clone();
     let (dock, docked) = std::sync::mpsc::channel();
+    let (say, said) = std::sync::mpsc::channel();
     let (ask, asks) = std::sync::mpsc::channel();
     let (answer, answers) = std::sync::mpsc::channel();
     let (to_session, acts) = std::sync::mpsc::channel();
@@ -485,6 +486,14 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
                     }
                 }
             };
+            let starting = {
+                let waker = waker.clone();
+                move |text: &'static str| {
+                    if say.send(text).is_ok() {
+                        waker.wake();
+                    }
+                }
+            };
             let repaint = waker.clone();
             // The person's world's pictures, or None while it has none (a crashed tab).
             let show = {
@@ -516,6 +525,7 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
                             close: Box::new(move || {
                                 stopper.close();
                             }),
+                            starting: Box::new(starting),
                             raise: Box::new(move || {
                                 raiser.raise();
                             }),
@@ -538,8 +548,7 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
                     .expect("the OS refused the zone's thread"),
             );
             ui::Ui::new(
-                pages,
-                chromes,
+                (pages, chromes, said),
                 to_zone,
                 ui::ActLink {
                     acts: to_session,
@@ -677,6 +686,8 @@ struct Window {
     close: Box<dyn FnOnce()>,
     /// Brings it to the person's front.
     raise: Box<dyn Fn()>,
+    /// What the window says until its toolbar is drawn.
+    starting: Box<dyn Fn(&'static str)>,
     /// The chrome thread's inputs: the zone's end, which hands it states, and the thread's.
     chrome: (
         std::sync::mpsc::Sender<chrome::ChromeInput<chrome_document::ChromeState>>,
@@ -699,7 +710,7 @@ struct Window {
     waker: std::sync::mpsc::Sender<apiclient_sandbox::pump::Waker>,
 }
 
-const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
+const USAGE: &str = "usage: apiclient-host (--engine <qjs.cwasm | qjs.wasm --store <object store>> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
 
 /// `window`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where
 /// it has it already.
@@ -710,9 +721,15 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
     apiclient_sandbox::available().unwrap_or_else(|r| refused(&r));
     // What the host keeps across sessions is the profile's (profile.rs).
+    if let (None, Some(w)) = (&held, &window) {
+        (w.starting)("Waiting for the last window to save its session...");
+    }
     let Some(singleton) = held.or_else(|| profile_once_free(window.is_some())) else {
         return Ok(());
     };
+    if let Some(w) = &window {
+        (w.starting)("Starting...");
+    }
     let profile = profile::Profile::open(Path::new(&arg("--user-data-dir")));
     let store = RecordStore::open(&profile.record_store());
     // The zone's one event loop over its sandboxed processes.
@@ -764,9 +781,17 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
     ));
     // The engine every instance runs, and the zone's statement of which engine that is.
     let (engine, digest) = match (opt("--engine"), opt("--engine-native")) {
-        (Some(wasm), None) => {
-            let compiled = module_cache::compiled(&wasm, Path::new(&arg("--store")));
-            (EngineBinary::Wasm(compiled), file_digest(&wasm))
+        (Some(path), None) => {
+            let compiling = || {
+                if let Some(w) = &window {
+                    (w.starting)(
+                        "Preparing the engine for its first run, which takes about a minute...",
+                    );
+                }
+            };
+            let e = shipped_engine::read(&path, || arg("--store"), compiling)
+                .unwrap_or_else(|why| panic!("{why}"));
+            (EngineBinary::Wasm(e.compiled), e.digest)
         }
         (None, Some(program)) => native_engine(&program),
         _ => panic!("{USAGE}"),

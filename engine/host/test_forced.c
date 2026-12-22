@@ -1794,12 +1794,22 @@ static JSValue js_sell_in_step(JSContext *ctx, JSValueConst this_val, int argc, 
 
 /* The engine's one-way notices, drained whole, before the bill and the payment that follow them, the order
    a zone reads each line in as it arrives; fixture_provide drains here first for that order. */
-/* The person's clipboard, as a zone holds it: the record of the last `clipboard.write`, NULL before one. */
-static char *g_tf_clipboard;
+/* The person's clipboard and PRIMARY, as a zone holds them: the record of the last `clipboard.write`, and of the last
+   `selection.write`, NULL before one. */
+static char *g_tf_clipboard, *g_tf_primary;
+
+static void tf_keep(char **slot, const char *notice, size_t len, const char *name)
+{
+    size_t n = strlen(name);
+
+    if (len <= n || memcmp(notice, name, n) != 0) return;
+    free(*slot);
+    *slot = strndup(notice + n, len - n);
+    CHECK(*slot != NULL, "the fixture could not keep a clipboard");
+}
 
 void tf_notices_drain(void)
 {
-    static const char WRITE[] = "clipboard.write\t";
     const char *nz;
 
     /* NOTICES ARE ONE-WAY. `navigable.create` announces a document the engine named itself, so there is nothing
@@ -1813,11 +1823,8 @@ void tf_notices_drain(void)
         const char *end = strchr(nz, '\n');
         size_t len = end ? (size_t)(end - nz) : strlen(nz);
 
-        if (len > sizeof WRITE - 1 && !memcmp(nz, WRITE, sizeof WRITE - 1)) {
-            free(g_tf_clipboard);
-            g_tf_clipboard = strndup(nz + sizeof WRITE - 1, len - (sizeof WRITE - 1));
-            CHECK(g_tf_clipboard != NULL, "the fixture could not keep the clipboard");
-        }
+        tf_keep(&g_tf_clipboard, nz, len, "clipboard.write\t");
+        tf_keep(&g_tf_primary, nz, len, "selection.write\t");
         if (len > sizeof(ROUTE_SEED_NOTICE) &&
             !memcmp(nz, ROUTE_SEED_NOTICE "\t", sizeof(ROUTE_SEED_NOTICE))) {
             const char *addr = nz + sizeof(ROUTE_SEED_NOTICE);
@@ -2150,6 +2157,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/operands.h"
 #include "fixture/scripts.h"
 #include "fixture/dom.h"
+#include "fixture/domerror.h"
+#include "fixture/addition.h"
+#include "fixture/domunknown.h"
+#include "fixture/domscroll.h"
+#include "fixture/domforms.h"
+#include "fixture/byidseam.h"
 #include "fixture/isolation.h"
 #include "fixture/platform.h"
 #include "fixture/windowclose.h"
@@ -2475,6 +2488,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/mouseselect.h"
 #include "fixture/clipboardkeys.h"
 #include "fixture/undokeys.h"
+#include "fixture/pageselect.h"
+#include "fixture/richkeys.h"
+#include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
 #include "fixture/personact.h"
@@ -2793,6 +2809,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/msghost.h"
 #include "fixture/msgjson.h"
 #include "fixture/clickhash.h"
+#include "fixture/leanacts.h"
 #include "fixture/msgchaincoop.h"
 #include "fixture/flagflow.h"
 #include "fixture/swapfn.h"
@@ -2894,6 +2911,12 @@ TF_DOCS[] = {
     { "operands", HTML_OPERANDS },
     { "scripts", HTML_SCRIPTS },
     { "dom", HTML_DOM },
+    { "domerror", HTML_DOMERROR },
+    { "addition", HTML_ADDITION },
+    { "domunknown", HTML_DOMUNKNOWN },
+    { "domscroll", HTML_DOMSCROLL },
+    { "domforms", HTML_DOMFORMS },
+    { "byidseam", HTML_BYIDSEAM },
     { "isolation", HTML_ISOLATION },
     { "platform", HTML_PLATFORM },
     { "windowclose", HTML_WINDOWCLOSE },
@@ -3279,6 +3302,9 @@ TF_DOCS[] = {
     { "mouseselect", HTML_MOUSESELECT },
     { "clipboardkeys", HTML_CLIPBOARDKEYS },
     { "undokeys", HTML_UNDOKEYS },
+    { "pageselect", HTML_PAGESELECT },
+    { "richkeys", HTML_RICHKEYS },
+    { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
     { "personact", HTML_PERSONACT },
@@ -3642,6 +3668,7 @@ TF_DOCS[] = {
     { "msghost", HTML_MSGHOST },
     { "msgjson", HTML_MSGJSON },
     { "clickhash", HTML_CLICKHASH },
+    { "leanacts", HTML_LEANACTS },
     { "msgchaincoop", HTML_MSGCHAINCOOP, OPENER_POLICY_SAME_ORIGIN },
     { "flagflow", HTML_FLAGFLOW },
     { "swapfn", HTML_SWAPFN },
@@ -8178,9 +8205,10 @@ static int hostreq_answer_all(JSContext *ctx)
                 v = (mlen == 6 && !memcmp(last, "closed", 6)) ? JS_FALSE
                   : (mlen == 6 && !memcmp(last, "length", 6)) ? JS_NewInt32(ctx, 0)
                                                               : JS_NULL;
-            } else if (!strncmp(tab + 1, "clipboard.read\n", 15)) {
-                v = g_tf_clipboard == NULL ? JS_NULL
-                                           : JS_ParseJSON(ctx, g_tf_clipboard, strlen(g_tf_clipboard), "<clipboard>");
+            } else if (!strncmp(tab + 1, "clipboard.read", 14)) {
+                const char *held = tab[15] == '\t' ? g_tf_primary : g_tf_clipboard;
+
+                v = held == NULL ? JS_NULL : JS_ParseJSON(ctx, held, strlen(held), "<clipboard>");
                 CHECK(!JS_IsException(v), "the engine's clipboard.write is no JSON");
             } else if (!strncmp(tab + 1, "navigable.navigate\t", 19) || !strncmp(tab + 1, "navigable.swap\t", 15)) {
                 /* A provision record (core/frame/navigable_notice.h): this fixture seats every one, answering
@@ -21315,6 +21343,15 @@ int main(int argc, char **argv) {
         g_park_at_events = strtol(park_at, &end, 10);
         CHECK(*park_at != '\0' && *end == '\0' && g_park_at_events > 0 && doc_name && cold_park_path,
               "--park-at-events takes a positive count of scheduler events, with --doc and --cold-park");
+    }
+    /* The store's room for that park (cold_park_set_room): the members past it are left out of the residue. */
+    const char *park_room = arg_val(argc, argv, "--park-room");
+    if (park_room) {
+        char *end;
+        const unsigned long long room = strtoull(park_room, &end, 10);
+
+        CHECK(*park_room != '\0' && *end == '\0' && park_at, "--park-room takes a count of bytes, with --park-at-events");
+        cold_park_set_room(room);
     }
     /* Under `--cold-resume-other-build` the resume reads a residue this binary parked as another binary's: its claim
        and the host's writer record both name another digest, so every member replays from its recipe. A residue
