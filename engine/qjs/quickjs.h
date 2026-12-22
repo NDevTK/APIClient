@@ -4043,6 +4043,10 @@ JS_EXTERN int JS_MintCreation(JSContext *ctx, const char *tag, uint64_t *site, u
    only when that is nonzero. While an import()'s load job runs it answers that call's path, since the load is
    the call's request. It allocates no JS value, and is the same under every build for JS_RunningSiteHash's reason. */
 JS_EXTERN int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out);
+/* JS_RunningCallPathHash's path continued through who waits for the running job: each async function that awaits it, at
+   its await, and each reaction's handler, innermost first, while a promise has exactly one waiter. A page that sends
+   every request through one async function so names each caller. `*waiters` is how many it folded past the stack. */
+JS_EXTERN int JS_RunningRequestPathHash(JSContext *ctx, uint64_t *out, int *waiters);
 /* The source text of the function the nearest page frame runs, when it was compiled under `script_name`, with its
    length in `*len`; NULL at host time or for a body of another script. Borrowed while that frame stands. */
 JS_EXTERN const char *JS_RunningPageSource(JSContext *ctx, const char *script_name, size_t *len);
