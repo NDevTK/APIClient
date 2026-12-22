@@ -18,6 +18,8 @@ use apiclient_window::{Button, Cursor, Display, Input, Key, Modifiers, Rect, She
 use crate::chrome::ChromeInput;
 use crate::chrome_document::ChromeState;
 use crate::confirmation::{Answer, Confirmation, Shown};
+use crate::context_menu::{Item, Menu};
+use crate::menu_surface::{self, Outcome};
 use crate::panel_document::{self, Panel, Room};
 use crate::pointer::{Area, Pointer, PointerInput, Routed};
 use crate::{bitmap_font, chrome_document, environment};
@@ -53,6 +55,8 @@ pub enum PersonAct {
     /// A key pressed or released: the omnibox's while it is edited, the solver panel's where the person clicked in it
     /// last, else the page's focused element's.
     Key(Key),
+    /// The person chose this row of the context menu of that number, or closed it.
+    Menu { number: u32, chosen: Option<Item> },
     /// The page's area changed size or the window moved: the display's reading `call` (environment.rs's
     /// `reading`), whose viewport is the page's area, the person's `call`-th since the window opened.
     Resize { call: u32, reading: String },
@@ -143,6 +147,26 @@ pub struct ConfirmLink {
     pub repaint: apiclient_window::Waker,
 }
 
+/// `target`'s pixels in `r`, `width` pixels to a row, no lighter than the ground of a menu's row the person is on.
+fn shade(target: &mut [u32], width: u32, r: apiclient_compositor::Rect) {
+    const GROUND: u32 = 0x00e8_f0fe;
+    let least = |p: u32| {
+        [0x00ff_0000, 0x0000_ff00, 0x0000_00ff]
+            .iter()
+            .fold(0, |c, m| c | (p & m).min(GROUND & m))
+    };
+    for row in target
+        .chunks_mut(width as usize)
+        .skip(r.y as usize)
+        .take(r.height as usize)
+    {
+        let (from, to) = (r.x.min(width) as usize, (r.x + r.width).min(width) as usize);
+        for p in &mut row[from..to] {
+            *p = least(*p);
+        }
+    }
+}
+
 /// The width of the panel in a window `window` CSS pixels wide where the person gave it `wanted`: it leaves the page as little
 /// as the panel itself can be given, or half of a window too narrow for both.
 fn panel_width(window: f64, wanted: f64) -> f64 {
@@ -154,10 +178,18 @@ fn panel_width(window: f64, wanted: f64) -> f64 {
 /// How near the panel's left edge the pointer takes hold of it, in CSS pixels to either side.
 const EDGE: f64 = 4.0;
 
+/// The person's world's frames, the toolbar's, each with the menu it holds the words of, and what the window says until
+/// the first of those.
+pub type Pictures = (
+    Receiver<Option<Frame>>,
+    Receiver<(Frame, Option<Menu>)>,
+    Receiver<&'static str>,
+);
+
 pub struct Ui {
     /// The person's world's frames, or None while it has none to show (a crashed tab).
     pages: Receiver<Option<Frame>>,
-    chromes: Receiver<Frame>,
+    chromes: Receiver<(Frame, Option<Menu>)>,
     /// What the zone does before the toolbar's first frame, and the last it said.
     starting: Receiver<&'static str>,
     said: &'static str,
@@ -185,6 +217,11 @@ pub struct Ui {
     /// The person's world and the chrome as each was last painted; kept until a newer frame arrives.
     page: Option<Frame>,
     chrome: Option<Frame>,
+    /// The context menu open in the window, the number of the last one opened, and where the secondary button went down
+    /// last, in window pixels.
+    menu: Option<menu_surface::Shown>,
+    opened_menu: u32,
+    secondary: (f64, f64),
     /// Window pixels per logical pixel, as the window opened.
     scale: f64,
     /// The window's inner area, in logical pixels, as the platform last reported it.
@@ -196,13 +233,8 @@ pub struct Ui {
 }
 
 impl Ui {
-    /// The person's world's frames, the toolbar's, and what the window says until the first of those.
     pub fn new(
-        (pages, chromes, starting): (
-            Receiver<Option<Frame>>,
-            Receiver<Frame>,
-            Receiver<&'static str>,
-        ),
+        (pages, chromes, starting): Pictures,
         environment: Sender<Environments>,
         acts: ActLink,
         chrome_acts: Sender<ChromeInput<ChromeState>>,
@@ -229,6 +261,9 @@ impl Ui {
             zone: None,
             page: None,
             chrome: None,
+            menu: None,
+            opened_menu: 0,
+            secondary: (0.0, 0.0),
             scale: 1.0,
             inner: None,
             display: None,
@@ -402,7 +437,7 @@ impl Ui {
                 ..below
             },
             chrome: Rect {
-                height: band,
+                height: f64::from(chrome_document::EXTENT),
                 ..inner
             },
             panel: Rect {
@@ -493,6 +528,67 @@ impl Ui {
         }
     }
 
+    /// The toolbar's newest picture holds the words of `menu`: one not opened yet opens where the person's press was, and
+    /// none closes the one that stands.
+    fn menu_drawn(&mut self, menu: Option<Menu>) {
+        let Some(m) = menu else {
+            self.menu = None;
+            return;
+        };
+        if m.number == self.opened_menu || self.confirming.is_some() {
+            return;
+        }
+        let Some(inner) = self.inner else { return };
+        self.opened_menu = m.number;
+        let window = (
+            (inner.width * self.scale).round() as u32,
+            (inner.height * self.scale).round() as u32,
+        );
+        self.menu = Some(menu_surface::Shown::new(
+            m,
+            self.secondary,
+            window,
+            self.scale,
+        ));
+        // The press that opened it is over for the page.
+        self.drop_press();
+    }
+
+    /// The open menu gone, with the row the person chose of it.
+    fn close_menu(&mut self, chosen: Option<Item>) {
+        if let Some(m) = self.menu.take() {
+            self.act(PersonAct::Menu {
+                number: m.menu.number,
+                chosen,
+            });
+        }
+    }
+
+    /// The person's input while the menu is open, which nothing beneath it takes; whether the window looks different.
+    fn menu_input(&mut self, input: Input) -> bool {
+        if matches!(
+            input,
+            Input::PointerMoved { .. } | Input::PointerLeft { .. }
+        ) {
+            let _ = self.pointer_input(&input);
+        }
+        let at = self.pointer.at();
+        let m = self.menu.as_mut().expect("asked while a menu is open");
+        let outcome = match (input, at) {
+            (Input::PointerMoved { .. } | Input::PointerLeft { .. }, at) => m.moved(at),
+            (Input::PointerButton { pressed: true, .. }, Some(at)) => m.press(at),
+            (Input::PointerButton { pressed: false, .. }, Some(at)) => m.release(at),
+            (Input::Key(k), _) if k.pressed => m.key(&k.key),
+            _ => Outcome::Open(false),
+        };
+        match outcome {
+            Outcome::Open(changed) => return changed,
+            Outcome::Closed => self.close_menu(None),
+            Outcome::Chosen(item) => self.close_menu(Some(item)),
+        }
+        true
+    }
+
     fn wake_zone(&mut self) {
         if self.zone.is_none() {
             self.zone = self.acts.zone.try_recv().ok();
@@ -524,6 +620,17 @@ impl Shell for Ui {
         if self.confirming.is_some() {
             self.confirming_input(input);
             return true;
+        }
+        if self.menu.is_some() {
+            return self.menu_input(input);
+        }
+        if let Input::PointerButton {
+            button: Button::Secondary,
+            pressed: true,
+            ..
+        } = input
+        {
+            self.secondary = self.pointer.at().unwrap_or(self.secondary);
         }
         match input {
             Input::PointerMoved { .. } | Input::PointerLeft { .. } => {
@@ -613,6 +720,7 @@ impl Shell for Ui {
         self.display = Some(display);
         // A press that began on an area the layout has since moved lands nowhere.
         self.drop_press();
+        self.close_menu(None);
         if let Some(s) = &mut self.confirming {
             s.moved(Instant::now());
         }
@@ -629,8 +737,9 @@ impl Shell for Ui {
             self.said = text;
             any = true;
         }
-        while let Ok(f) = self.chromes.try_recv() {
+        while let Ok((f, menu)) = self.chromes.try_recv() {
             self.chrome = Some(f);
+            self.menu_drawn(menu);
             any = true;
         }
         while let Ok(f) = self.panel_link.frames.try_recv() {
@@ -639,6 +748,7 @@ impl Shell for Ui {
         }
         while let Ok(c) = self.confirm_link.asks.try_recv() {
             self.confirming = c.map(|c| Shown::new(c, Instant::now()));
+            self.close_menu(None);
             // A press that began beneath the surface lands nowhere.
             self.drop_press();
             any = true;
@@ -682,16 +792,29 @@ impl Shell for Ui {
         let layers: Vec<Layer<'_>> = self
             .chrome
             .iter()
-            .map(|frame| Layer { frame, at: chrome })
-            .chain(self.page.iter().map(|frame| Layer { frame, at: page }))
+            .map(|frame| Layer::whole(frame, chrome))
+            .chain(self.page.iter().map(|frame| Layer::whole(frame, page)))
             .chain(
                 self.panel
                     .iter()
                     .filter(|_| docked)
-                    .map(|frame| Layer { frame, at: panel }),
+                    .map(|frame| Layer::whole(frame, panel)),
             )
+            .chain(self.chrome.iter().zip(&self.menu).map(|(frame, m)| Layer {
+                frame,
+                from: (
+                    0,
+                    (f64::from(chrome_document::MENU_TOP) * self.scale).round() as u32,
+                ),
+                at: m.at,
+            }))
             .collect();
         compose(target, width, height, CANVAS, &layers);
+        if let Some(m) = &self.menu
+            && let Some(k) = m.on
+        {
+            shade(target, width, m.row(k));
+        }
         // The toolbar is an engine's picture, so nothing but the window itself can say why there is none yet.
         if self.chrome.is_none() {
             let px = (self.scale * 2.0).round().max(1.0) as u32;

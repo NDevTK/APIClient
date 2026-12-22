@@ -97,6 +97,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_wheel", "(i64,f64,f64,f64,f64,f64,f64,i32)"),
     ("qjs_person_traverse", "(i32)"),
     ("qjs_person_fragment", "(i64)"),
+    ("qjs_person_command", "(i64)"),
     ("qjs_watch_proof", "(i64)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_person_resize", "i64(i64)"),
@@ -762,6 +763,13 @@ impl EngineInstance {
     pub fn qjs_person_fragment(&mut self, url: &[u8]) {
         let a = [self.str_arg(url)];
         self.call("qjs_person_fragment", &a, &mut []);
+        self.release_args(&a);
+    }
+
+    /// qjs_person_command: the person chose the editing command `command` in the window's own menu.
+    pub fn qjs_person_command(&mut self, command: &[u8]) {
+        let a = [self.str_arg(command)];
+        self.call("qjs_person_command", &a, &mut []);
         self.release_args(&a);
     }
 
