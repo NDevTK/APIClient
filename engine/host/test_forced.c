@@ -1059,10 +1059,6 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/rk/pixel", "image/gif", "GIF89a" },
     { "https://x.test/rk/style", "text/css", "a{}" },
     { "https://x.test/rk/code", "text/javascript", "1" },
-    /* fixture/grouppay.h's one script at three addresses. */
-    { "https://x.test/gpay/s.js", "text/javascript", "var gpS = 1;" },
-    { "https://x.test/gpay/s.js?v=2", "text/javascript", "var gpS = 1;" },
-    { "https://x.test/gpay/same.js", "text/javascript", "var gpS = 1;" },
     /* fixture/csphop.h's requests, each answered over one redirect. */
     { "https://x.test/rr/f", "application/json", "{}", .to = "https://other.test/rr/f" },
     { "https://x.test/rr/x", "application/json", "{}", .to = "https://other.test/rr/x" },
@@ -2610,8 +2606,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framing.h"
 #include "fixture/recordkind.h"
 #include "fixture/operation.h"
-#include "fixture/grouppay.h"
-#include "fixture/requestsite.h"
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
 #include "fixture/xlocfork.h"
@@ -3420,8 +3414,6 @@ TF_DOCS[] = {
     { "framing", HTML_FRAMING },
     { "recordkind", HTML_RECORDKIND },
     { "operation", HTML_OPERATION },
-    { "grouppay", HTML_GROUPPAY },
-    { "requestsite", HTML_REQUESTSITE },
     { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },

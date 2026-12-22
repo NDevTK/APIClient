@@ -6,19 +6,20 @@
 //! request that left with its egress signals, its delivery and its steps. Values are the engine's statements, so
 //! a JSON text that does not parse is shown as its text, never asserted.
 
+use std::collections::BTreeSet;
+
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
-use apiclient_view::endpoint::{ObservedRequest, ObservedRow, Outcome};
+use apiclient_view::endpoint::{Basis, ObservedRequest, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Body, BodyContent, Domain, EntryRow, EntryValue, FindingDelivery,
     FindingRow, LeftRequest, ParkedRow, Performer, Proof, Provenance, RecordClass, Root, Row,
     SenderPin, UrlAuthority, Verification,
 };
 
-use crate::panel_document;
 use crate::plain_words;
 use crate::poc_steps::{self, Actor};
 use crate::record_row::counted;
-use crate::request_text::{Input, Mark, RequestText};
+use crate::request_text::{Input, Mark, RequestText, unnamed_part};
 use crate::send_form::LineAct;
 
 /// The advance of the face a label and a value are drawn in, in 2048ths of a CSS pixel: the engine's monospace
@@ -32,16 +33,15 @@ pub const LABEL_COLUMNS: usize = 16;
 pub const LABEL_WIDTH: u32 = (LABEL_COLUMNS as u32 * ADVANCE).div_ceil(2048);
 pub const LABEL_GAP: u32 = 6;
 
-/// How many columns a value holds: the value column is the panel's width less its 1px left border, a line's two
-/// 8px paddings, the label column and its gap, 311 CSS pixels, which fit 46 columns; 45 leave the line's end clear.
-pub const COLUMNS: usize = 45;
-const _: () = assert!(
-    (COLUMNS as u32 + 1) * ADVANCE
-        <= (panel_document::WIDTH - 1 - 2 * 8 - LABEL_WIDTH - LABEL_GAP) * 2048
-);
+/// How many columns a value holds in a panel `width` CSS pixels wide: the value column is the panel's width less its 1px left
+/// border, a line's two 8px paddings, the label column and its gap, and one column leaves the line's end clear.
+pub fn columns_in(width: u32) -> usize {
+    let value = width.saturating_sub(1 + 2 * 8 + LABEL_WIDTH + LABEL_GAP);
+    (value * 2048 / ADVANCE).saturating_sub(1).max(1) as usize
+}
 
 /// One line of a detail: a heading, or a label and a value; a label wider than LABEL_COLUMNS or a value wider
-/// than COLUMNS continues on the lines below, beside the other cell's continuation or nothing.
+/// than its column continues on the lines below, beside the other cell's continuation or nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DetailLine {
     pub heading: bool,
@@ -61,6 +61,8 @@ pub enum Act {
     EngineRecord,
     /// Another of an endpoint's requests shown, by its place among them.
     Member(usize),
+    /// The guess that a part of the endpoint's path, by its place, is a value split into its values, or put together again.
+    Split(usize, bool),
 }
 
 /// What a line's colour says beside its words.
@@ -152,11 +154,14 @@ pub fn escaped(s: &str) -> String {
     out
 }
 
-/// The detail being built.
-#[derive(Default)]
-pub struct Lines(pub Vec<DetailLine>);
+/// The detail being built, whose values take so many columns.
+pub struct Lines(pub Vec<DetailLine>, usize);
 
 impl Lines {
+    pub fn new(columns: usize) -> Lines {
+        Lines(Vec::new(), columns)
+    }
+
     pub fn heading(&mut self, h: &str) {
         self.0.push(DetailLine {
             heading: true,
@@ -214,7 +219,7 @@ impl Lines {
             })
             .collect();
         let mut labels = wrap(&escaped(label), LABEL_COLUMNS);
-        let mut values = wrap(&value, COLUMNS);
+        let mut values = wrap(&value, self.1);
         let n = labels.len().max(values.len());
         labels.resize(n, String::new());
         values.resize(n, String::new());
@@ -229,12 +234,12 @@ impl Lines {
         }
     }
 
-    /// One of an endpoint's requests, which a click shows, by its place `at` among them.
-    pub fn member(&mut self, label: &str, value: &str, at: usize) {
+    /// `label` and `value`, each of whose lines does `act` when it is clicked.
+    pub fn link(&mut self, label: &str, value: &str, act: Act) {
         let from = self.0.len();
         self.toned(label, value, Tone::Link);
         for l in &mut self.0[from..] {
-            l.act = Some(Act::Member(at));
+            l.act = Some(act);
         }
     }
 
@@ -851,23 +856,48 @@ pub fn title(row: &Row) -> String {
     }
 }
 
-/// The address of what the person's page sent, less the origin where it is the page's own, and with the query where every
-/// request to it carries the same names.
+/// The address of what the person's page sent, less the origin where it is the page's own: a part that held several values
+/// by its label, any other by its bytes, and with the query where every request to it carries the same names.
 pub fn observed_address(row: &ObservedRow) -> String {
     let [first, more @ ..] = &row.requests[..] else {
         unreachable!("an endpoint of the person's page holds a request");
     };
-    let address = if more.is_empty() {
-        RequestText::observed(&row.key.method, first).address
+    let own = |(_, origin): &(String, String)| *origin == row.key.origin;
+    let mut address = if first.requester.as_ref().is_some_and(own) {
+        String::new()
     } else {
-        first.address.clone()
+        row.key.origin.clone()
     };
-    let own = first
-        .requester
-        .as_ref()
-        .and_then(|(_, origin)| address.strip_prefix(origin.as_str()))
-        .filter(|path| path.starts_with('/'));
-    own.unwrap_or(&address).to_owned()
+    for part in &row.key.template {
+        address.push('/');
+        match part {
+            Part::Literal(s) => address.push_str(s),
+            Part::Param {
+                before,
+                behind,
+                name,
+                ..
+            } => {
+                let sent = row.requests.iter().flat_map(|r| &r.params);
+                let sent = sent.filter(|p| p.location == "path" && p.name == *name);
+                let values: BTreeSet<&str> = sent
+                    .flat_map(|p| p.examples.iter().map(|e| e.text.as_str()))
+                    .collect();
+                match (values.first(), values.len()) {
+                    (Some(one), 1) => address.push_str(one),
+                    _ => {
+                        let after = name.strip_suffix(" id").unwrap_or(name);
+                        address.push_str(&format!("{before}<{}>{behind}", unnamed_part(after)));
+                    }
+                }
+            }
+        }
+    }
+    let whole = RequestText::observed(&row.key.method, first).address;
+    if let Some((_, query)) = whole.split_once('?').filter(|_| more.is_empty()) {
+        address = format!("{address}?{query}");
+    }
+    address
 }
 
 /// A finding's title.
@@ -877,6 +907,56 @@ fn finding_title(f: &FindingRow) -> String {
     } else {
         format!("The attacker's script runs, by {}", f.sink)
     }
+}
+
+/// The parts of an endpoint's path that were taken for values by their looks, each with the values seen there and a click
+/// that lists them one by one, and the ones the person split, with the click that puts them together.
+pub fn guesses(row: &Row, columns: usize) -> Vec<DetailLine> {
+    let (key, split, params) = match row {
+        Row::Group(g) => (&g.key, &g.split, &g.params[..]),
+        Row::Observed(o) => (&o.key, &o.split, &[][..]),
+        _ => return Vec::new(),
+    };
+    let mut l = Lines::new(columns);
+    let parts = key.template.iter().enumerate();
+    let guessed = parts.filter(|(k, p)| {
+        let likely = matches!(p, Part::Param { basis, .. } if *basis == Basis::Likely);
+        likely || split.contains(k)
+    });
+    for (k, p) in guessed {
+        if l.0.is_empty() {
+            l.heading("One endpoint or several");
+        }
+        match p {
+            Part::Literal(value) => {
+                l.field(value, "listed on its own, as you asked");
+                l.link(
+                    "",
+                    "list all such values as one endpoint",
+                    Act::Split(k, false),
+                );
+            }
+            Part::Param { name, .. } => {
+                let seen = params.iter().find(|p| p.name == *name);
+                let seen = seen.map_or(String::new(), |p| {
+                    let more = p.distinct - p.values.len();
+                    let more = if more > 0 {
+                        format!(" and {more} more")
+                    } else {
+                        String::new()
+                    };
+                    format!(", like {}{more}", p.values.join(", "))
+                });
+                l.field(name, &format!("taken for an id by its looks{seen}"));
+                l.link(
+                    "",
+                    "list each value as its own endpoint",
+                    Act::Split(k, true),
+                );
+            }
+        }
+    }
+    l.0
 }
 
 /// What a finding is, as one sentence.
@@ -1155,8 +1235,8 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
 
 /// `row`'s detail lines, those of the engine's own record where it is `opened`, and what became of the proof the person
 /// opened of it; a row whose list details it (a gap, a refused request) has none.
-pub fn lines(row: &Row, opened: bool, run: Option<ProofRun>) -> Vec<DetailLine> {
-    let mut l = Lines::default();
+pub fn lines(row: &Row, opened: bool, run: Option<ProofRun>, columns: usize) -> Vec<DetailLine> {
+    let mut l = Lines::new(columns);
     match row {
         Row::Api(a) => api(&mut l, a),
         Row::Entry(e) => entry(&mut l, e),
@@ -1221,6 +1301,8 @@ pub fn tests_row() -> ApiRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const COLUMNS: usize = 45;
     use apiclient_view::surface::Segment;
 
     /// Senders one path needs together are named together.
@@ -1255,7 +1337,7 @@ mod tests {
         };
         let mut a = tests_row();
         let bytes = |a: &ApiRow| -> Vec<(String, String)> {
-            let mut l = Lines::default();
+            let mut l = Lines::new(COLUMNS);
             api(&mut l, a);
             l.0.iter()
                 .skip_while(|x| !(x.heading && x.label == "Address bytes"))
@@ -1308,7 +1390,7 @@ mod tests {
     /// beside Fetch's word, the empty string spelled as such.
     #[test]
     fn a_request_finding_states_its_egress_signals() {
-        let mut l = Lines::default();
+        let mut l = Lines::new(COLUMNS);
         left_request(
             &mut l,
             &LeftRequest {
@@ -1356,7 +1438,7 @@ mod tests {
     /// A delivery's byte sets read one byte at a time, the space named, and an empty set as no byte.
     #[test]
     fn byte_sets() {
-        let mut l = Lines::default();
+        let mut l = Lines::new(COLUMNS);
         let d = FindingDelivery {
             source_encodes: Some(" \"<>`".to_owned()),
             source_delivers: Some(String::new()),
@@ -1389,7 +1471,8 @@ mod tests {
     /// A value breaks at COLUMNS columns, a wide character taking two, and only its first line is labelled.
     #[test]
     fn values_wrap_by_columns() {
-        let mut l = Lines::default();
+        assert_eq!(columns_in(crate::panel_document::WIDTH), COLUMNS);
+        let mut l = Lines::new(COLUMNS);
         l.field("k", &"x".repeat(COLUMNS + 1));
         l.field("w", &"\u{6f22}".repeat(COLUMNS / 2 + 1));
         let v: Vec<(&str, usize)> =
@@ -1403,7 +1486,7 @@ mod tests {
     /// name used as a label never runs into the value.
     #[test]
     fn labels_wrap_in_their_column() {
-        let mut l = Lines::default();
+        let mut l = Lines::new(COLUMNS);
         l.field("message.data:009e6c283bed1f44", "string");
         l.field(
             "origin candidates",
@@ -1476,7 +1559,7 @@ mod tests {
     #[test]
     fn a_source_the_page_decodes() {
         let received = |encodes: &str, delivers: &str| {
-            let mut l = Lines::default();
+            let mut l = Lines::new(COLUMNS);
             let d = FindingDelivery {
                 source_encodes: Some(encodes.to_owned()),
                 source_delivers: Some(delivers.to_owned()),
@@ -1492,7 +1575,7 @@ mod tests {
     /// A PoC's steps are numbered with who performs each, and texts outside their grammar stand as written.
     #[test]
     fn poc_steps_are_numbered() {
-        let mut l = Lines::default();
+        let mut l = Lines::new(COLUMNS);
         steps(
             &mut l,
             Some(r##"[{"kind":"click","target":"#go","type":"click"}]"##),

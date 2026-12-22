@@ -10,16 +10,10 @@ use std::fmt;
 /// novelty.h's NOVELTY_KINDS, in its order.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum Kind {
-    /// solver/endpoint.c's record identity, which names a row and stands in no set.
+    /// solver/endpoint.c's record identity.
     Endpoint,
-    /// An endpoint: a method and a path template.
-    Group,
-    /// A query or body parameter's name on one endpoint.
-    Param,
-    /// A header name on one endpoint.
+    /// A header name on one endpoint identity.
     Header,
-    /// A program the page loads, by its address's template.
-    Script,
     /// solver/solve.c's search identity: sink class and injection source.
     Sink,
     /// A fire-verified PoC for that same (class, source).
@@ -33,12 +27,9 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 7] = [
         Kind::Endpoint,
-        Kind::Group,
-        Kind::Param,
         Kind::Header,
-        Kind::Script,
         Kind::Sink,
         Kind::Finding,
         Kind::Sender,
@@ -50,10 +41,7 @@ impl Kind {
     pub fn token(self) -> &'static str {
         match self {
             Kind::Endpoint => "endpoint",
-            Kind::Group => "group",
-            Kind::Param => "param",
             Kind::Header => "header",
-            Kind::Script => "script",
             Kind::Sink => "sink",
             Kind::Finding => "finding",
             Kind::Sender => "sender",
@@ -162,13 +150,11 @@ mod tests {
             .map(|r| {
                 let f: Vec<&str> = r.split(',').map(str::trim).collect();
                 let token = f[1].trim_matches('"').to_owned();
-                let used = f[2].split(')').next();
-                let counted = match used {
-                    Some("NOVELTY_COUNTED") => true,
-                    Some("NOVELTY_CREDIT" | "NOVELTY_NAME") => false,
-                    _ => panic!("a NOVELTY_KINDS row of no use novelty.h lists: {r}"),
-                };
-                (token, counted)
+                assert!(
+                    f[2].starts_with("0)") || f[2].starts_with("1)"),
+                    "a NOVELTY_KINDS row whose counted flag is not 0 or 1: {r}"
+                );
+                (token, f[2].starts_with('1'))
             })
             .collect();
         let ours: Vec<(String, bool)> = Kind::ALL

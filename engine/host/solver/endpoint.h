@@ -288,11 +288,6 @@ char   *endpoint_door_hist_json(void);
 void    endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
                         const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov, int driven,
                         int door, int creds);
-/* The running flow begins the script loaded from `url`, or its module map takes it, whose source text has `digest` and
-   `len`: one point where the code is new to the product. It is what a load is worth, since a script brings code nobody has run, where an image or
-   a style sheet brings none. New is by the text, so one script served at two addresses pays once, and by the address
-   without its query, so a reply that is data written as a program (`cb({...})`) pays once and not for each value. */
-void    endpoint_program_begun(const char *url, uint64_t digest, size_t len);
 /* A sink candidate's request at `door`, the address `url` as the page handed it at the write `at`: where the
    request class reads its context probe. endpoint_record's candidate arm, and the whole of what a door whose
    sighting is recorded off its park (a concrete script `src`, recorded at the program park) states at its own

@@ -1,5 +1,5 @@
-/* A request's operations (solver/operation.h): each is an endpoint of its own at one address, earns as one, and is part of
-   its record, so the values two operations send are never merged. */
+/* A request's operations (solver/operation.h): each is an endpoint of its own at one address, and is part of its
+   record, so the values two operations send are never merged. */
 #ifndef ENGINE_HOST_FIXTURE_OPERATION_H
 #define ENGINE_HOST_FIXTURE_OPERATION_H
 #ifndef TF_CANVAS_INK

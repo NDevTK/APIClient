@@ -13,7 +13,7 @@ use apiclient_zone::record_store::RecordStore;
 use apiclient_window::clipboard;
 
 use crate::panel_document::{
-    self, Detail, PanelIntent, PanelState, RowRef, RowTone, RowView, Section, Sort, Tab,
+    self, Detail, PanelIntent, PanelState, Room, RowRef, RowTone, RowView, Section, Sort, Tab,
 };
 use crate::person_send::Speaker;
 use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines, ProofRun};
@@ -82,8 +82,10 @@ pub struct RecordList {
     seen: u64,
     learned: u64,
     records: HashMap<RowKey, Record>,
-    /// The endpoint each record, and each address the page itself sent to, stands in.
-    grouped: HashMap<RowKey, GroupKey>,
+    /// The endpoints each record, and each address the page itself sent to, stands in: a batch is a request of several.
+    grouped: HashMap<RowKey, BTreeSet<GroupKey>>,
+    /// And the rows each endpoint holds.
+    held: HashMap<GroupKey, Vec<RowKey>>,
     words: Words,
     sort: Sort,
     /// The rows the filter passes, in list order.
@@ -108,6 +110,9 @@ pub struct RecordList {
     opening: bool,
     /// Whether the person has the engine's own record of a detail opened.
     engine_record: bool,
+    /// The guessed part of an endpoint's address the person asked to split, or to put together again: the endpoint, the
+    /// part's place in its path, and which.
+    split: Option<(GroupKey, usize, bool)>,
     /// Whether the person asked for the shown finding's address to be opened.
     open: bool,
     /// The finding whose proof the person opened last, and what became of it.
@@ -143,6 +148,7 @@ impl RecordList {
             learned: 0,
             records: HashMap::new(),
             grouped: HashMap::new(),
+            held: HashMap::new(),
             words: Words::default(),
             sort: Sort::Address,
             list: BTreeSet::new(),
@@ -163,6 +169,7 @@ impl RecordList {
             send: false,
             opening: false,
             engine_record: false,
+            split: None,
             open: false,
             proof: None,
         }
@@ -217,27 +224,39 @@ impl RecordList {
         }
     }
 
-    /// Which endpoint each row stands in after `change`; the one whose row it reached.
-    fn group(&mut self, change: &Change) -> Option<GroupKey> {
+    /// Endpoint `g` holds the rows `members` now, and none it held before.
+    fn hold(&mut self, g: &GroupKey, members: Vec<RowKey>) {
+        for m in self.held.remove(g).unwrap_or_default() {
+            let of = self.grouped.get_mut(&m).expect("a held row is grouped");
+            of.remove(g);
+            if of.is_empty() {
+                self.grouped.remove(&m);
+            }
+        }
+        for m in &members {
+            self.grouped.entry(m.clone()).or_default().insert(g.clone());
+        }
+        if !members.is_empty() {
+            self.held.insert(g.clone(), members);
+        }
+    }
+
+    /// Which endpoints each row stands in after `change`; the ones whose rows it reached.
+    fn group(&mut self, change: &Change) -> BTreeSet<GroupKey> {
         match change {
             Change::Upsert(Row::Group(g)) => {
                 let records = g.records.iter();
                 let records = records.map(|(p, i)| RowKey::Record(p.clone(), *i));
                 let sent = g.observed.iter().cloned().map(RowKey::Observed);
-                for member in records.chain(sent) {
-                    self.grouped.insert(member, g.key.clone());
-                }
-                Some(g.key.clone())
+                self.hold(&g.key, records.chain(sent).collect());
+                BTreeSet::from([g.key.clone()])
             }
-            Change::Upsert(Row::Observed(o)) if o.group.is_none() => {
-                self.grouped.remove(&RowKey::Observed(o.key.clone()));
-                None
+            Change::Upsert(row) => self.grouped.get(&row.key()).cloned().unwrap_or_default(),
+            Change::Removed(RowKey::Group(g)) => {
+                self.hold(g, Vec::new());
+                BTreeSet::new()
             }
-            Change::Upsert(row) => self.grouped.get(&row.key()).cloned(),
-            Change::Removed(key) => {
-                self.grouped.remove(key);
-                None
-            }
+            Change::Removed(_) => BTreeSet::new(),
         }
     }
 
@@ -267,8 +286,11 @@ impl RecordList {
             }
         }
         // The request a person reads stays theirs where the zone groups it under another endpoint.
-        if let Some(g) = self.member.as_ref().and_then(|m| self.grouped.get(m)) {
-            self.selected = Some(RowKey::Group(g.clone()));
+        let of = self.member.as_ref().and_then(|m| self.grouped.get(m));
+        if let Some(of) = of
+            && !matches!(&self.selected, Some(RowKey::Group(g)) if of.contains(g))
+        {
+            self.selected = of.first().cloned().map(RowKey::Group);
         }
         self.seen = feed.revision();
         // A shrinking list keeps its last page in view.
@@ -395,10 +417,10 @@ impl RecordList {
     }
 
     /// The other requests to the endpoint the request `shown` stands in, each a line that shows it.
-    fn members(&self, shown: &RowKey, feed: &Feed) -> Vec<DetailLine> {
+    fn members(&self, shown: &RowKey, feed: &Feed, columns: usize) -> Vec<DetailLine> {
         let of = self.selected.as_ref().and_then(|k| self.records.get(k));
         let members = of.map_or(&[][..], |r| &r.members[..]);
-        let mut l = Lines::default();
+        let mut l = Lines::new(columns);
         if let Some(at) = members.iter().position(|m| m == shown)
             && members.len() > 1
         {
@@ -411,34 +433,47 @@ impl RecordList {
                 };
                 let mut what = vec![row.view.main];
                 what.extend(row.said.into_iter().filter(|s| s != "sent by this page"));
-                l.member(by, &what.join(" \u{B7} "), k);
+                l.link(by, &what.join(" \u{B7} "), Act::Member(k));
             }
         }
         l.0
     }
 
-    /// The selected row's detail from `feed`, the window of it from its offset in `n` lines.
-    fn detail(&self, feed: &Feed, n: usize, speakers: &[Speaker]) -> Option<Detail> {
+    /// The selected row's detail from `feed`, the window of it from its offset that `room` holds.
+    fn detail(&self, feed: &Feed, room: Room, speakers: &[Speaker]) -> Option<Detail> {
         if !self.detail {
             return None;
         }
+        let (n, columns) = (panel_document::lines(room.slots), room.columns);
         let key = self.shown().expect("a detail is shown of the selected row");
         let row = feed.get(key);
         let lines = match &self.form {
             None => {
-                let mut l = self.members(key, feed);
-                let own =
-                    row.map(|r| record_detail::lines(r, self.engine_record, self.proof_of(key)));
+                let mut l = self.members(key, feed, columns);
+                let own = row.map(|r| {
+                    record_detail::lines(r, self.engine_record, self.proof_of(key), columns)
+                });
                 l.extend(own.unwrap_or_default());
+                let of = self.selected.as_ref().and_then(|k| feed.get(k));
+                l.splice(
+                    0..0,
+                    of.map(|r| record_detail::guesses(r, columns))
+                        .unwrap_or_default(),
+                );
                 l
             }
             Some(form) => {
-                let mut l = Lines::default();
+                let mut l = Lines::new(columns);
                 form.lines(&mut l, speakers);
                 l.0
             }
         };
-        let title = row.map_or_else(|| "It is gone".to_owned(), record_detail::title);
+        let mut title = row.map_or_else(|| "It is gone".to_owned(), record_detail::title);
+        if let Some(RowKey::Group(g) | RowKey::Observed(g)) = &self.selected
+            && let Some(o) = &g.operation
+        {
+            title = format!("{title} {}", record_row::operation(o));
+        }
         let first = self.detail_first.min(lines.len().saturating_sub(1));
         Some(Detail {
             title,
@@ -474,8 +509,8 @@ impl RecordList {
     }
 
     /// The panel's state with `slots` row slots, a selected row's detail read from `feed`.
-    pub fn view(&self, slots: usize, feed: &Feed, speakers: &[Speaker]) -> PanelState {
-        let rows = self.rows(slots);
+    pub fn view(&self, room: Room, feed: &Feed, speakers: &[Speaker]) -> PanelState {
+        let rows = self.rows(room.slots);
         let selected = self.selected.as_ref().and_then(|key| {
             rows.iter()
                 .position(|v| matches!(&v.key, RowRef::Row(k) if k == key))
@@ -485,7 +520,7 @@ impl RecordList {
             selected,
             first: self.first,
             total: self.total(),
-            detail: self.detail(feed, panel_document::lines(slots), speakers),
+            detail: self.detail(feed, room, speakers),
             ..PanelState::of(self.tab, rows)
         }
     }
@@ -550,6 +585,11 @@ impl RecordList {
     /// Whether the person asked to send the form's request since this was last asked.
     pub fn take_send(&mut self) -> bool {
         std::mem::take(&mut self.send)
+    }
+
+    /// The split, or its undoing, the person asked for since this was last asked.
+    pub fn take_split(&mut self) -> Option<(GroupKey, usize, bool)> {
+        self.split.take()
     }
 
     /// Whether the person asked to follow the redirect the form's send stopped at, since this was last asked.
@@ -667,6 +707,15 @@ impl RecordList {
                 match (act, &mut self.form) {
                     (Some(Act::Form(a)), Some(form)) => form.act(a),
                     (Some(Act::EngineRecord), None) => self.engine_record = !self.engine_record,
+                    (Some(Act::Split(part, split)), None) => {
+                        let Some(RowKey::Group(g) | RowKey::Observed(g)) = &self.selected else {
+                            unreachable!("a part of an address is split in an endpoint's detail")
+                        };
+                        self.split = Some((g.clone(), part, split));
+                        // Its rows are other endpoints' now, which the list shows.
+                        self.detail = false;
+                        self.member = None;
+                    }
                     (Some(Act::Member(k)), None) => {
                         let of = self.selected.as_ref().and_then(|s| self.records.get(s));
                         let Some(m) = of.and_then(|r| r.members.get(k)) else {
@@ -726,7 +775,10 @@ impl RecordList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::endpoint::{GroupRow, ObservedRequest, ObservedRow, Outcome, Part};
+    use crate::panel_document::room;
+    use apiclient_view::endpoint::{
+        Basis, GroupParam, GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part,
+    };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
         AddressRoot, ApiRow, Domain, Example, FindingDelivery, FindingRow, LeftRequest, Param,
@@ -921,7 +973,7 @@ mod tests {
         feed.upsert(finding_row(2, None, false));
         put(&mut feed, api(3, "/a"));
         l.fold(&feed);
-        let v = l.view(10, &feed, &[]);
+        let v = l.view(room(10), &feed, &[]);
         assert_eq!(v.rows.len(), 5, "{:?}", mains(&v));
         assert!(v.rows[0].main.ends_with("Proven (2)"));
         assert!(!v.rows[1].sub.contains("only if the server"));
@@ -941,13 +993,13 @@ mod tests {
         }
         assert!(l.fold(&feed));
         assert!(!l.fold(&feed), "an unchanged feed is no change");
-        let shown = l.view(9, &feed, &[]);
+        let shown = l.view(room(9), &feed, &[]);
         assert_eq!(mains(&shown)[1..], ["/a", "/b", "/c"]);
         l.act(PanelIntent::Sort, &shown).unwrap();
         put(&mut feed, api(1, "/z"));
         gone(&mut feed, api(2, "/a"));
         l.fold(&feed);
-        assert_eq!(mains(&l.view(9, &feed, &[]))[1..], ["/z", "/b"]);
+        assert_eq!(mains(&l.view(room(9), &feed, &[]))[1..], ["/z", "/b"]);
     }
 
     /// The filter reads a row's words and the engine's, and a section it empties has no heading; a folded section shows
@@ -969,22 +1021,22 @@ mod tests {
             ("nothing-like-it", &[]),
         ] {
             l.filter(&Words::of(words));
-            let v = l.view(9, &feed, &[]);
+            let v = l.view(room(9), &feed, &[]);
             assert_eq!(mains(&v).get(1..).unwrap_or_default(), left, "{words}");
         }
-        assert_eq!(l.view(9, &feed, &[]).total, 0);
+        assert_eq!(l.view(room(9), &feed, &[]).total, 0);
         l.filter(&Words::default());
-        let shown = l.view(9, &feed, &[]);
+        let shown = l.view(room(9), &feed, &[]);
         l.act(PanelIntent::Row(0), &shown).unwrap();
-        assert_eq!(l.view(9, &feed, &[]).total, 1);
+        assert_eq!(l.view(room(9), &feed, &[]).total, 1);
         l.filter(&Words::of("users"));
         assert_eq!(
-            l.view(9, &feed, &[]).total,
+            l.view(room(9), &feed, &[]).total,
             2,
             "a filter looks into a folded section"
         );
         l.filter(&Words::default());
-        assert_eq!(l.view(9, &feed, &[]).total, 1, "which stays folded");
+        assert_eq!(l.view(room(9), &feed, &[]).total, 1, "which stays folded");
     }
 
     /// What the page itself sent stands beside the solver's requests with its own words, the documents and the files it
@@ -997,7 +1049,7 @@ mod tests {
         feed.upsert(sent(RequestKind::Page, "home"));
         feed.upsert(sent(RequestKind::Asset, "app.js"));
         l.fold(&feed);
-        let shown = l.view(9, &feed, &[]);
+        let shown = l.view(room(9), &feed, &[]);
         assert_eq!(
             mains(&shown)[1..],
             [
@@ -1012,8 +1064,32 @@ mod tests {
             "sent by this page \u{B7} 3 times \u{B7} answered 200"
         );
         assert_eq!(l.count(Section::Requests), (2, 2));
+        let Row::Observed(mut users) = sent(RequestKind::Call, "users/7") else {
+            unreachable!()
+        };
+        users.key.template = vec![
+            Part::Literal("users".to_owned()),
+            Part::Param {
+                before: String::new(),
+                behind: String::new(),
+                name: "users id".to_owned(),
+                basis: Basis::Likely,
+            },
+        ];
+        let q = &mut users.requests[0].params;
+        let mut id = q[0].clone();
+        (id.name, id.location) = ("users id".to_owned(), "path".to_owned());
+        q.insert(0, id);
+        let many = record_detail::observed_address(&users);
+        assert_eq!(many, "/users/<user id>?q=b%20c", "it held several values");
+        users.requests[0].params[0].examples.truncate(1);
+        let one = record_detail::observed_address(&users);
+        assert_eq!(one, "/users/b%20c?q=b%20c", "and here one");
         l.act(PanelIntent::Row(2), &shown).unwrap();
-        let d = l.view(99, &feed, &[]).detail.expect("the detail is shown");
+        let d = l
+            .view(room(99), &feed, &[])
+            .detail
+            .expect("the detail is shown");
         assert_eq!(
             (d.title.as_str(), d.send),
             ("GET /orders?q=b%20c", Some("Send\u{2026}"))
@@ -1069,7 +1145,7 @@ mod tests {
             feed.upsert(api(d, address));
         }
         l.fold(&feed);
-        let shown = l.view(9, &feed, &[]);
+        let shown = l.view(room(9), &feed, &[]);
         assert_eq!(mains(&shown)[1..], ["/orders?q"], "a row over them all");
         assert_eq!(l.count(Section::Requests), (1, 1));
         assert_eq!(
@@ -1078,12 +1154,15 @@ mod tests {
             "the two records that read the same are one of its requests"
         );
         l.act(PanelIntent::Row(1), &shown).unwrap();
-        let shown = l.view(99, &feed, &[]);
+        let shown = l.view(room(99), &feed, &[]);
         let d = shown.detail.clone().expect("the detail is shown");
         assert_eq!(d.title, "GET /orders?q=b%20c");
         assert_eq!(d.lines[0].label, "Request 1 of 3 here");
         l.act(PanelIntent::Line(2), &shown).unwrap();
-        let d = l.view(99, &feed, &[]).detail.expect("the detail is shown");
+        let d = l
+            .view(room(99), &feed, &[])
+            .detail
+            .expect("the detail is shown");
         assert_eq!(
             (d.title.as_str(), d.lines[1].label.as_str()),
             ("GET /orders/", "the page's")
@@ -1095,19 +1174,157 @@ mod tests {
         page.group = None;
         feed.upsert(Row::Observed(page));
         l.fold(&feed);
-        let shown = l.view(9, &feed, &[]);
+        let shown = l.view(room(9), &feed, &[]);
         assert_eq!(
             shown.detail.as_ref().expect("still shown").title,
             "GET /orders/"
         );
         l.act(PanelIntent::List, &shown).unwrap();
-        let shown = l.view(9, &feed, &[]);
+        let shown = l.view(room(9), &feed, &[]);
         assert_eq!(
             mains(&shown)[1..],
             ["/orders", "/orders/", "/orders?q=b%20c"]
         );
         assert_eq!(shown.selected, Some(2), "the row that holds the request");
         assert_eq!(l.count(Section::Requests), (3, 3));
+    }
+
+    /// A batch states several operations at one address, so it stands in the row of each, named by it, and still in one where
+    /// another has gone.
+    #[test]
+    fn a_batch_stands_in_the_row_of_each_operation() {
+        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let Row::Api(a) = api(1, "/gql") else {
+            unreachable!()
+        };
+        let row = |member: &str, value: &str| GroupRow {
+            key: GroupKey {
+                operation: Some(Operation {
+                    member: member.to_owned(),
+                    value: value.to_owned(),
+                }),
+                ..endpoint_of(&a)
+            },
+            kind: RequestKind::Call,
+            records: vec![(a.partition.clone(), a.identity)],
+            grades: [1, 0, 0],
+            security: 0,
+            params: vec![],
+            observed: vec![],
+            split: vec![],
+        };
+        let (cart, user) = (
+            row("operationName", "GetCart"),
+            row("sha256Hash", "0123456789abcdef"),
+        );
+        feed.upsert(Row::Api(a.clone()));
+        feed.upsert(Row::Group(Box::new(cart.clone())));
+        feed.upsert(Row::Group(Box::new(user)));
+        l.fold(&feed);
+        let shown = l.view(room(9), &feed, &[]);
+        assert_eq!(
+            mains(&shown)[1..],
+            ["/gql GetCart", "/gql query 01234567\u{2026}"]
+        );
+        l.act(PanelIntent::Row(1), &shown).unwrap();
+        feed.remove(&RowKey::Group(cart.key));
+        l.fold(&feed);
+        let shown = l.view(room(9), &feed, &[]);
+        let d = shown.detail.as_ref().expect("the request is still shown");
+        assert_eq!(d.title, "GET /gql query 01234567\u{2026}");
+        // What changes in the record reaches the row that is left.
+        let mut again = a;
+        again.driven = true;
+        feed.upsert(Row::Api(again));
+        l.fold(&feed);
+        l.act(PanelIntent::List, &shown).unwrap();
+        let shown = l.view(room(9), &feed, &[]);
+        assert_eq!(mains(&shown)[1..], ["/gql query 01234567\u{2026}"]);
+        assert!(
+            shown.rows[1]
+                .sub
+                .starts_with("in code this visit did not run")
+        );
+    }
+
+    /// A part of an address taken for a value by its looks says so and is split with a click, which asks the zone and goes
+    /// back to the list; a part that was split is put together the same way, and one the page's code computed offers
+    /// neither. An operation is named beside the address it shares.
+    #[test]
+    fn a_guess_is_split_and_put_together() {
+        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let part = |name: &str, basis: Basis| Part::Param {
+            before: String::new(),
+            behind: String::new(),
+            name: name.to_owned(),
+            basis,
+        };
+        let Row::Api(a) = api(1, "/y/2024/7") else {
+            unreachable!()
+        };
+        let mut g = GroupRow {
+            key: GroupKey {
+                template: vec![
+                    Part::Literal("y".to_owned()),
+                    part("y id", Basis::Likely),
+                    part("id", Basis::Computed),
+                ],
+                operation: Some(Operation {
+                    member: "operationName".to_owned(),
+                    value: "Wins".to_owned(),
+                }),
+                ..endpoint_of(&a)
+            },
+            kind: RequestKind::Call,
+            records: vec![(a.partition.clone(), a.identity)],
+            grades: [1, 0, 0],
+            security: 0,
+            params: vec![GroupParam {
+                name: "y id".to_owned(),
+                basis: Basis::Likely,
+                distinct: 3,
+                values: vec!["2024".to_owned(), "2025".to_owned()],
+            }],
+            observed: vec![],
+            split: vec![],
+        };
+        feed.upsert(Row::Api(a));
+        feed.upsert(Row::Group(Box::new(g.clone())));
+        l.fold(&feed);
+        let shown = l.view(room(9), &feed, &[]);
+        assert_eq!(mains(&shown)[1..], ["/y/2024/7 Wins"]);
+        l.act(PanelIntent::Row(1), &shown).unwrap();
+        let shown = l.view(room(99), &feed, &[]);
+        let d = shown.detail.as_ref().expect("the detail is shown");
+        assert_eq!(d.title, "GET /y/2024/7 Wins");
+        assert!(
+            d.lines[1]
+                .value
+                .starts_with("taken for an id by its looks, like")
+        );
+        let acts = |d: &Detail| -> Vec<(usize, Option<Act>)> {
+            let acts = d.lines.iter().map(|l| l.act).enumerate();
+            acts.filter(|(_, a)| matches!(a, Some(Act::Split(..))))
+                .collect()
+        };
+        let [(at, Some(Act::Split(1, true)))] = acts(d)[..] else {
+            panic!("{d:?}")
+        };
+        l.act(PanelIntent::Line(at), &shown).unwrap();
+        assert_eq!(l.take_split(), Some((g.key.clone(), 1, true)));
+        assert_eq!(l.take_split(), None);
+
+        feed.remove(&RowKey::Group(g.key.clone()));
+        g.key.template[1] = Part::Literal("2024".to_owned());
+        g.split = vec![1];
+        feed.upsert(Row::Group(Box::new(g)));
+        l.fold(&feed);
+        let shown = l.view(room(9), &feed, &[]);
+        assert!(shown.detail.is_none(), "the list shows what the split made");
+        l.act(PanelIntent::Row(1), &shown).unwrap();
+        let shown = l.view(room(99), &feed, &[]);
+        let d = shown.detail.as_ref().expect("the detail is shown");
+        assert!(matches!(acts(d)[..], [(_, Some(Act::Split(1, false)))]));
     }
 
     /// What names no endpoint, a page, a file or an address no run worked out, stands under a folded heading of its own and
@@ -1129,7 +1346,7 @@ mod tests {
             put(&mut feed, Row::Api(a));
         }
         l.fold(&feed);
-        let shown = l.view(9, &feed, &[]);
+        let shown = l.view(room(9), &feed, &[]);
         assert_eq!(
             mains(&shown),
             [
@@ -1142,16 +1359,16 @@ mod tests {
         );
         assert_eq!(l.count(Section::Requests), (1, 1));
         l.act(PanelIntent::Row(4), &shown).unwrap();
-        assert_eq!(l.view(9, &feed, &[]).total, 7);
+        assert_eq!(l.view(room(9), &feed, &[]).total, 7);
         l.filter(&Words::of("home"));
-        let shown = l.view(9, &feed, &[]);
+        let shown = l.view(room(9), &feed, &[]);
         assert_eq!(mains(&shown), ["\u{25be} Pages (1)", "/home"]);
         l.act(PanelIntent::Row(0), &shown).unwrap();
-        assert_eq!(l.view(9, &feed, &[]).total, 1);
+        assert_eq!(l.view(room(9), &feed, &[]).total, 1);
         l.filter(&Words::default());
-        assert_eq!(l.view(9, &feed, &[]).total, 7);
+        assert_eq!(l.view(room(9), &feed, &[]).total, 7);
         l.filter(&Words::of("home"));
-        assert_eq!(l.view(9, &feed, &[]).total, 2);
+        assert_eq!(l.view(room(9), &feed, &[]).total, 2);
     }
 
     /// A window onto a list is the rows it stands over, and what a section's rows all say follows the filter and the feed.
@@ -1165,11 +1382,11 @@ mod tests {
         l.fold(&feed);
         for folded in [false, true] {
             l.first = 0;
-            let whole = l.view(99, &feed, &[]).rows;
+            let whole = l.view(room(99), &feed, &[]).rows;
             assert_eq!(whole.len(), l.total());
             for first in 0..whole.len() {
                 l.first = first;
-                let shown = l.view(7, &feed, &[]).rows;
+                let shown = l.view(room(7), &feed, &[]).rows;
                 assert_eq!(shown, whole[first..whole.len().min(first + 7)], "{first}");
             }
             if !folded {
@@ -1178,7 +1395,7 @@ mod tests {
         }
         l.folded[0].clear();
         l.first = 0;
-        let sub = |l: &RecordList, k: usize| l.view(99, &feed, &[]).rows[k].sub.clone();
+        let sub = |l: &RecordList, k: usize| l.view(room(99), &feed, &[]).rows[k].sub.clone();
         let link = "through innerHTML \u{B7} proven in several steps";
         assert_eq!(sub(&l, 0), format!("each {link}"));
         assert_eq!(sub(&l, 1), "");
@@ -1191,7 +1408,7 @@ mod tests {
         l.fold(&feed);
         assert_eq!(l.count(Section::Proven), (1, 1));
         assert_eq!(
-            l.view(99, &feed, &[]).rows[1].sub,
+            l.view(room(99), &feed, &[]).rows[1].sub,
             link,
             "one row says its own"
         );
@@ -1205,7 +1422,7 @@ mod tests {
             put(&mut feed, api(d, a));
         }
         l.fold(&feed);
-        let shown = l.view(2, &feed, &[]);
+        let shown = l.view(room(2), &feed, &[]);
         assert!(moved(&shown, 2, -2).is_none());
         assert!(
             l.act(PanelIntent::Row(2), &shown).is_err(),
@@ -1214,7 +1431,7 @@ mod tests {
         assert!(l.act(PanelIntent::List, &shown).is_err());
         assert!(l.act(PanelIntent::Send, &shown).is_err());
         l.show_from(moved(&shown, 2, 9).expect("rows stand below"));
-        let shown = l.view(2, &feed, &[]);
+        let shown = l.view(room(2), &feed, &[]);
         assert_eq!(
             (mains(&shown), shown.first, shown.total),
             (vec!["/b", "/c"], 2, 4)
@@ -1229,32 +1446,32 @@ mod tests {
         let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
         put(&mut feed, api(1, "/s"));
         l.fold(&feed);
-        let shown = l.view(2, &feed, &[]);
+        let shown = l.view(room(2), &feed, &[]);
         l.act(PanelIntent::Row(1), &shown).unwrap();
-        let shown = l.view(2, &feed, &[]);
+        let shown = l.view(room(2), &feed, &[]);
         let d = shown.detail.clone().expect("the detail is shown");
         assert_eq!((d.title.as_str(), d.first, d.gone), ("GET /s", 0, false));
-        let last = l.view(40, &feed, &[]).detail.unwrap().lines.len() - 1;
-        let whole = l.view(40, &feed, &[]);
+        let last = l.view(room(40), &feed, &[]).detail.unwrap().lines.len() - 1;
+        let whole = l.view(room(40), &feed, &[]);
         assert!(
             whole.detail.as_ref().unwrap().lines[last]
                 .label
                 .contains("Engine record")
         );
         l.act(PanelIntent::Line(last), &whole).unwrap();
-        let shown = l.view(2, &feed, &[]);
+        let shown = l.view(room(2), &feed, &[]);
         let d = shown.detail.clone().expect("the detail is shown");
         assert!(d.total > d.lines.len(), "the small area pages the detail");
         assert!(l.act(PanelIntent::Sort, &shown).is_err());
         assert!(moved(&shown, 2, -1).is_none());
         l.show_from(moved(&shown, 2, 1).expect("lines stand below"));
-        assert_eq!(l.view(2, &feed, &[]).detail.unwrap().first, 1);
+        assert_eq!(l.view(room(2), &feed, &[]).detail.unwrap().first, 1);
         gone(&mut feed, api(1, "/s"));
         l.fold(&feed);
-        let shown = l.view(2, &feed, &[]);
+        let shown = l.view(room(2), &feed, &[]);
         assert!(shown.detail.as_ref().unwrap().gone);
         l.act(PanelIntent::List, &shown).unwrap();
-        assert_eq!(l.view(2, &feed, &[]).detail, None);
+        assert_eq!(l.view(room(2), &feed, &[]).detail, None);
     }
 
     /// A request finding says where the request goes and what chose it.
@@ -1272,7 +1489,7 @@ mod tests {
         };
         feed.upsert(finding_row(1, Some(left), false));
         l.fold(&feed);
-        let row = &l.view(10, &feed, &[]).rows[1];
+        let row = &l.view(room(10), &feed, &[]).rows[1];
         assert!(row.main.contains("the text after # in the page's address"));
         assert!(row.sub.starts_with("POST https://attacker.test/x"));
     }

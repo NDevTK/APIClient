@@ -12,14 +12,14 @@
 #include "solver/paged.h"
 
 static const char *const novelty_kind_token[NOVELTY_KIND_N] = {
-#define NOVELTY_KIND_TOKEN(id, token, use) [id] = token,
+#define NOVELTY_KIND_TOKEN(id, token, counted) [id] = token,
     NOVELTY_KINDS(NOVELTY_KIND_TOKEN)
 #undef NOVELTY_KIND_TOKEN
 };
-static const NoveltyUse novelty_kind_use[NOVELTY_KIND_N] = {
-#define NOVELTY_KIND_USE(id, token, use) [id] = use,
-    NOVELTY_KINDS(NOVELTY_KIND_USE)
-#undef NOVELTY_KIND_USE
+static const int novelty_kind_counted[NOVELTY_KIND_N] = {
+#define NOVELTY_KIND_COUNTED(id, token, counted) [id] = counted,
+    NOVELTY_KINDS(NOVELTY_KIND_COUNTED)
+#undef NOVELTY_KIND_COUNTED
 };
 
 /* One slot of the open-addressed set. `kind` is kept beside the digest only for the emitted line; the digest
@@ -91,7 +91,6 @@ static void set_grow(void) {
 /* The slot for `id`, claimed if it was empty. */
 static NoveltySlot *slot_claim(NoveltyId id, NoveltyKind kind) {
     NoveltySlot *s;
-    DCHECK(novelty_kind_use[kind] != NOVELTY_NAME, "an identity that only names a row was filed as an emission");
     if ((g_used + 1) * 2 > g_cap) set_grow();
     s = slot_find(id);
     if (!s->flags) { s->id = id; s->kind = (uint8_t)kind; g_used++; }
@@ -151,15 +150,9 @@ int novelty_note_at(NoveltyKind kind, NoveltyId id, const char *file, int line) 
     return !(s->flags & SLOT_KNOWN);
 }
 
-int novelty_file(NoveltyKind kind, NoveltyId id) {
-    const NoveltySlot *s = g_cap ? slot_find(id) : NULL;
-
-    return s && (s->flags & SLOT_OWN) ? 0 : novelty_note(kind, id);
-}
-
 void novelty_credit(NoveltyKind kind, int novel) {
-    DCHECK(kind >= 0 && kind < NOVELTY_KIND_N && novelty_kind_use[kind] == NOVELTY_CREDIT,
-           "a credit was asked for a kind novelty.h does not list as a credit kind");
+    DCHECK(kind >= 0 && kind < NOVELTY_KIND_N && !novelty_kind_counted[kind],
+           "a credit was asked for a kind novelty.h does not list as a credit kind — a counted kind is read, not paid");
     if (!novel) { g_unpaid[kind]++; return; }
     g_paid[kind]++;
     g_life[kind].paid++;
@@ -178,7 +171,7 @@ void novelty_credit(NoveltyKind kind, int novel) {
 }
 
 NoveltyCreditLife novelty_credit_life(NoveltyKind kind) {
-    DCHECK(kind >= 0 && kind < NOVELTY_KIND_N && novelty_kind_use[kind] == NOVELTY_CREDIT,
+    DCHECK(kind >= 0 && kind < NOVELTY_KIND_N && !novelty_kind_counted[kind],
            "a credit count was asked for a kind novelty.h does not list as a credit kind");
     return g_life[kind];
 }
@@ -188,9 +181,9 @@ const char *novelty_kind_name(NoveltyKind kind) {
     return novelty_kind_token[kind];
 }
 
-int novelty_kind_is_credit(NoveltyKind kind) {
+int novelty_kind_is_counted(NoveltyKind kind) {
     DCHECK(kind >= 0 && kind < NOVELTY_KIND_N, "a novelty kind was asked about that novelty.h does not list");
-    return novelty_kind_use[kind] == NOVELTY_CREDIT;
+    return novelty_kind_counted[kind];
 }
 
 unsigned novelty_drive_seen(NoveltyId id) {
@@ -236,7 +229,7 @@ static void learn_line(const char *p, size_t n) {
     }
     if (kind >= 0) {
         size_t t = strlen(novelty_kind_token[kind]);
-        if (novelty_kind_use[kind] == NOVELTY_COUNTED) {
+        if (novelty_kind_counted[kind]) {
             /* A counted line is `<token> <32 hex> <count>`, the count a positive decimal. */
             char *end = NULL;
             int ok = n > t + 34 && p[t + 33] == ' ' && p[t + 34] >= '1' && p[t + 34] <= '9';
@@ -294,7 +287,7 @@ int novelty_id_spell(char *out, size_t n, NoveltyKind kind, NoveltyId id) {
 
 static int own_line(char *line, size_t n, const NoveltySlot *s) {
     int w = novelty_id_spell(line, n, (NoveltyKind)s->kind, s->id);
-    if (novelty_kind_use[s->kind] == NOVELTY_COUNTED) {
+    if (novelty_kind_counted[s->kind]) {
         int c = snprintf(line + w, n - (size_t)w, " %u", s->own_n);
         CHECK(c > 0 && (size_t)c < n - (size_t)w, "novelty: an identity line did not fit its buffer");
         w += c;
@@ -350,7 +343,7 @@ int novelty_json(JsonBuf *b) {
     if (g_scope) json_buf_str(b, g_scope); else json_buf_raw(b, "null");
     json_buf_raw(b, ","); json_buf_key(b, "kinds"); json_buf_raw(b, "[");
     for (int k = 0; k < NOVELTY_KIND_N; k++) {
-        if (novelty_kind_use[k] != NOVELTY_CREDIT) continue;
+        if (novelty_kind_counted[k]) continue;
         if (b->n && json_buf_last(b) != '[') json_buf_raw(b, ",");
         json_buf_raw(b, "{"); json_buf_key(b, "kind"); json_buf_str(b, novelty_kind_token[k]);
         json_buf_raw(b, ","); json_buf_key(b, "asks"); json_long(b, g_paid[k] + g_unpaid[k]);

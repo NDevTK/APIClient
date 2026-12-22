@@ -93081,19 +93081,6 @@ int JS_MintCreation(JSContext *ctx, const char *tag, uint64_t *site, uint32_t *o
     return *ord != 0;
 }
 
-/* `h` with the frame `sf` of the body `b` folded in, as its (body, position) pair. */
-static uint64_t js_call_path_fold(JSRuntime *rt, uint64_t h, const JSStackFrame *sf, JSFunctionBytecode *b)
-{
-    uint64_t body = orphan_hash_body(rt, b);
-    int line, col;
-
-    js_site_position(rt, b, js_frame_pc_pos(sf, b), &line, &col);
-    h = orphan_hash_u32(h, (uint32_t)(body >> 32));
-    h = orphan_hash_u32(h, (uint32_t)body);
-    h = orphan_hash_u32(h, (uint32_t)(line - b->script_line0));
-    return orphan_hash_u32(h, (uint32_t)col);
-}
-
 int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out)
 {
     JSRuntime *rt = ctx->rt;
@@ -93104,13 +93091,20 @@ int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out)
     DCHECK(out != NULL, "a call-path name was asked for with nowhere to put it");
     for (sf = rt->current_stack_frame; sf != NULL; sf = sf->prev_frame) {
         JSFunctionBytecode *b;
+        uint64_t body;
+        int line, col;
 
         if (sf->is_call_root)
             continue;
         b = JS_GetFunctionBytecode(sf->cur_func);
         if (b == NULL)
             continue;
-        h = js_call_path_fold(rt, h, sf, b);
+        body = orphan_hash_body(rt, b);
+        js_site_position(rt, b, js_frame_pc_pos(sf, b), &line, &col);
+        h = orphan_hash_u32(h, (uint32_t)(body >> 32));
+        h = orphan_hash_u32(h, (uint32_t)body);
+        h = orphan_hash_u32(h, (uint32_t)(line - b->script_line0));
+        h = orphan_hash_u32(h, (uint32_t)col);
         n++;
     }
     if (n)
@@ -93120,132 +93114,6 @@ int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out)
         return rt->import_call_frames;
     }
     return n;
-}
-
-/* The promise the resolving function `resolve` settles, NULL where it is a subclass's executor's or none. */
-static JSObject *js_resolving_promise(JSValueConst resolve)
-{
-    JSObject *p;
-
-    if (JS_VALUE_GET_TAG(resolve) != JS_TAG_OBJECT)
-        return NULL;
-    p = JS_VALUE_GET_OBJ(resolve);
-    if (p->class_id != JS_CLASS_PROMISE_RESOLVE_FUNCTION || JS_VALUE_GET_TAG(p->u.promise_function_data->promise) != JS_TAG_OBJECT)
-        return NULL;
-    p = JS_VALUE_GET_OBJ(p->u.promise_function_data->promise);
-    return p->class_id == JS_CLASS_PROMISE ? p : NULL;
-}
-
-/* The async function activation an await's continuation `v` resumes, NULL for any other value. */
-static JSAsyncFunctionData *js_awaiting_activation(JSValueConst v)
-{
-    JSObject *p;
-
-    if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT)
-        return NULL;
-    p = JS_VALUE_GET_OBJ(v);
-    return p->class_id == JS_CLASS_ASYNC_FUNCTION_RESOLVE || p->class_id == JS_CLASS_ASYNC_FUNCTION_REJECT
-               ? p->u.async_function_data : NULL;
-}
-
-/* The promise that settles when the job whose base is running completes: the async function's it is resuming, or the
-   one derived from the reaction it runs. NULL for a job nobody can wait on. */
-static JSObject *js_running_job_promise(void)
-{
-    JSAsyncFunctionState *base = g_flow_base_gen;
-    JSAsyncFunctionData *as;
-    JSReactionFlow *rf;
-
-    if (base == NULL)
-        return NULL;
-    if (base->base_kind == FLOW_BASE_ASYNC_CALL)
-        return js_resolving_promise(vc(flow_async_data(base)->resolving_funcs)[0]);
-    if (base->base_kind != FLOW_BASE_STEP_ROOT)
-        return NULL;
-    rf = (JSReactionFlow *)base;
-    as = js_awaiting_activation(vc(&rf->fs.frame.cur_func)[0]);
-    return js_resolving_promise(vc(as != NULL ? as->resolving_funcs : &rf->resolve)[0]);
-}
-
-/* Who waits for `p`: the promise that settles after its only waiter ran, with the waiter's page frame or handler folded
-   into `*h` and counted in `*n`. NULL where nobody waits, more than one does, or the waiter is no page code's. */
-static JSObject *js_promise_waiter(JSRuntime *rt, JSObject *p, uint64_t *h, int *n)
-{
-    JSPromiseData *s = p->u.promise_data;
-    JSPromiseReactionData *rd;
-    JSAsyncFunctionData *as;
-    JSFunctionBytecode *b;
-    JSObject *f;
-
-    if (s == NULL || s->promise_state != JS_PROMISE_PENDING || list_empty(&s->promise_reactions[0]) ||
-        s->promise_reactions[0].next != s->promise_reactions[0].prev)
-        return NULL;
-    rd = list_entry(s->promise_reactions[0].next, JSPromiseReactionData, link);
-    if (JS_VALUE_GET_TAG(rd->handler) != JS_TAG_OBJECT)
-        return js_resolving_promise(vc(rd->resolving_funcs)[0]);
-    as = js_awaiting_activation(vc(&rd->handler)[0]);
-    if (as != NULL) {
-        b = as->is_active ? JS_GetFunctionBytecode(as->func_state.frame.cur_func) : NULL;
-        if (b == NULL)
-            return NULL;
-        *h = js_call_path_fold(rt, *h, &as->func_state.frame, b);
-        ++*n;
-        return js_resolving_promise(vc(as->resolving_funcs)[0]);
-    }
-    f = JS_VALUE_GET_OBJ(rd->handler);
-    /* A promise resolved with this one settles with it. */
-    if (f->class_id == JS_CLASS_PROMISE_RESOLVE_FUNCTION)
-        return js_resolving_promise(vc(&rd->handler)[0]);
-    b = JS_GetFunctionBytecode(rd->handler);
-    if (b != NULL) {
-        uint64_t body = orphan_hash_body(rt, b);
-
-        *h = orphan_hash_u32(orphan_hash_u32(*h, (uint32_t)(body >> 32)), (uint32_t)body);
-        ++*n;
-    }
-    return b != NULL ? js_resolving_promise(vc(rd->resolving_funcs)[0]) : NULL;
-}
-
-int JS_RunningRequestPathHash(JSContext *ctx, uint64_t *out, int *waiters)
-{
-    JSRuntime *rt = ctx->rt;
-    int n = JS_RunningCallPathHash(ctx, out);
-    JSObject *p, *mark = NULL;
-    uint32_t steps = 0, lap = 1;
-
-    *waiters = 0;
-    if (n == 0)
-        return 0;
-    /* Two promises each resolved with the other's derived one wait on each other, so the walk marks a promise at
-       doubling distances (Brent's cycle detection) and ends where it meets the mark. */
-    for (p = js_running_job_promise(); p != NULL && p != mark; p = js_promise_waiter(rt, p, out, waiters)) {
-        if (steps++ == lap) {
-            mark = p;
-            lap *= 2;
-            steps = 0;
-        }
-    }
-    return n;
-}
-
-/* MEASURE ONLY */
-int JS_SourceHoldsToken(JSContext *ctx, const char *t, size_t n)
-{
-    struct list_head *el;
-
-    list_for_each(el, &ctx->rt->gc_obj_list) {
-        JSGCObjectHeader *gp = list_entry(el, JSGCObjectHeader, link);
-        const JSFunctionBytecode *b;
-        const char *c, *end;
-
-        if (JS_GC_TYPE(gp) != JS_GC_OBJ_TYPE_FUNCTION_BYTECODE) continue;
-        b = (const JSFunctionBytecode *)gp;
-        if (!b->source || (size_t)b->source_len < n + 2) continue;
-        end = b->source + b->source_len;
-        for (c = b->source + 1; c + n < end && (c = memchr(c, t[0], (size_t)(end - n - c))) != NULL; c++)
-            if (!memcmp(c, t, n) && strchr("'\"`/", c[-1]) && c[n] && strchr("'\"`/?\\", c[n])) return 1;
-    }
-    return 0;
 }
 
 /* The source text of the function the nearest page frame runs (js_page_frame's), when that function was compiled

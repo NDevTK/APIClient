@@ -15,24 +15,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* What an identity's kind is for: one credit site pays for it; or it counts, its line carrying a count after the digest,
-   a fact the scheduler reads and no credit; or it only names a row, and no set holds it. */
-typedef enum { NOVELTY_CREDIT = 0, NOVELTY_COUNTED, NOVELTY_NAME } NoveltyUse;
-
-/* The emission kinds. The token is the wire spelling of the kind on a set line and is part of the digested spelling. */
-#define NOVELTY_KINDS(X)                                                                                              \
-    X(NOVELTY_ENDPOINT, "endpoint", NOVELTY_NAME)     /* solver/endpoint.c's record identity, scoped */               \
-    X(NOVELTY_GROUP,    "group",    NOVELTY_CREDIT)   /* an endpoint: a method, a path template and an operation */    \
-    X(NOVELTY_PARAM,    "param",    NOVELTY_CREDIT)   /* a query or body parameter's name on one endpoint */          \
-    X(NOVELTY_HEADER,   "header",   NOVELTY_CREDIT)   /* a header name on one endpoint */                             \
-    X(NOVELTY_SCRIPT,   "script",   NOVELTY_CREDIT)   /* a loaded program's text, and its address */       \
-    X(NOVELTY_SINK,     "sink",     NOVELTY_CREDIT)   /* solver/solve.c's search identity: sink class and source */   \
-    X(NOVELTY_FINDING,  "finding",  NOVELTY_CREDIT)   /* a fire-verified PoC for that same (class, source) */         \
-    X(NOVELTY_SENDER,   "sender",   NOVELTY_CREDIT)   /* a sender row a pinned detection demands of that search */    \
-    X(NOVELTY_ENTRY,    "entry",    NOVELTY_CREDIT)   /* solver/entry_point.c's: an act and the listener it runs */   \
-    X(NOVELTY_DRIVE,    "drive",    NOVELTY_COUNTED)  /* a drive of uncalled code: quickjs's locator of the body */
+/* The emission kinds, each the identity of what one credit site pays for, and one counted kind. The token is the
+   wire spelling of the kind on a set line and is part of the digested spelling. A counted kind's line carries a
+   count after the digest; it is not a credit but a fact the scheduler reads (NOVELTY_DRIVE). */
+#define NOVELTY_KINDS(X)                                                                                         \
+    X(NOVELTY_ENDPOINT, "endpoint", 0)   /* solver/endpoint.c's record identity, scoped */                       \
+    X(NOVELTY_HEADER,   "header",   0)   /* a header name on one endpoint identity */                            \
+    X(NOVELTY_SINK,     "sink",     0)   /* solver/solve.c's search identity: sink class and injection source */ \
+    X(NOVELTY_FINDING,  "finding",  0)   /* a fire-verified PoC for that same (class, source) */                 \
+    X(NOVELTY_SENDER,   "sender",   0)   /* a sender row a pinned detection demands of that search */            \
+    X(NOVELTY_ENTRY,    "entry",    0)   /* solver/entry_point.c's identity: an act and the listener it runs */  \
+    X(NOVELTY_DRIVE,    "drive",    1)   /* a drive of uncalled code: quickjs's content locator of the body */
 typedef enum {
-#define NOVELTY_KIND_ENUM(id, token, use) id,
+#define NOVELTY_KIND_ENUM(id, token, counted) id,
     NOVELTY_KINDS(NOVELTY_KIND_ENUM)
 #undef NOVELTY_KIND_ENUM
     NOVELTY_KIND_N
@@ -46,7 +41,7 @@ typedef struct { uint64_t hi, lo; } NoveltyId;
 
 /* The text a set line starts with, and the first field of every digested spelling: a change to any kind's
    fields is a new spelling, so a set persisted under an older one matches nothing rather than the wrong thing. */
-#define NOVELTY_SPELLING "novelty/3"   /* 3: an endpoint is paid by its template */
+#define NOVELTY_SPELLING "novelty/2"   /* 2: drive keys are quickjs's content locator alone */
 
 /* The scope every identity of this instance is qualified by: the serialization of the root document address's
    origin (URL §4 "URL serializing" over its tuple origin), set once per agent before any credit site runs. An
@@ -69,10 +64,6 @@ int novelty_id_spell(char *out, size_t n, NoveltyKind kind, NoveltyId id);
 int  novelty_note_at(NoveltyKind kind, NoveltyId id, const char *file, int line);
 #define novelty_note(kind, id) novelty_note_at((kind), (id), __FILE__, __LINE__)
 
-/* Files `id` where this instance has not and answers whether it is new to it and to the product: for a kind several
-   records share an identity of, so no table of the caller's has answered for it. */
-int  novelty_file(NoveltyKind kind, NoveltyId id);
-
 /* The credit site's one ask: pays the running flow 1.0 through flow_credit_emit when `novel`, and counts the
    ask as paid or known-unpaid under `kind` either way. Every novel identity is worth the same: the kinds are
    what an identity is, never a weight on it. */
@@ -82,9 +73,9 @@ void novelty_credit(NoveltyKind kind, int novel);
    interval of one instance is that interval's. Read by the pick ledger only; nothing ranks by them. */
 typedef struct { long paid, landed; } NoveltyCreditLife;
 NoveltyCreditLife novelty_credit_life(NoveltyKind kind);
-/* The wire token of `kind` ("endpoint", …), and whether a credit site pays for it. */
+/* The wire token of `kind` ("endpoint", …) and whether it is a counted kind rather than a credit kind. */
 const char *novelty_kind_name(NoveltyKind kind);
-int novelty_kind_is_credit(NoveltyKind kind);
+int novelty_kind_is_counted(NoveltyKind kind);
 /* The novel value that reached an account: 1.0 per novelty_credit paid ask whose flow_credit_emit paid a flow,
    which is the document's novel value as Level 1 ranks it. A novel emission on host time (no flow holds the
    thread) is counted paid in the census and is not in this sum. */

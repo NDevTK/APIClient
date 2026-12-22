@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 
 use apiclient_view::body::NodeValue;
-use apiclient_view::endpoint::{GroupRow, ObservedRequest, ObservedRow, Outcome, RequestKind};
+use apiclient_view::endpoint::{
+    GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, RequestKind,
+};
 use apiclient_view::surface::{
     ApiRow, Body, BodyContent, EntryRow, Feed, FindingRow, Param, ParkedRow, Performer, Provenance,
     RecordClass, Row, RowKey,
@@ -151,7 +153,11 @@ fn page_sent(sent: &[&ObservedRow]) -> Vec<String> {
 /// What the person's page sent to an address no record's endpoint takes.
 pub fn observed(o: &ObservedRow) -> Record {
     let said = page_sent(&[o]);
-    let main = record_detail::observed_address(o);
+    let address = record_detail::observed_address(o);
+    let main = match &o.key.operation {
+        Some(o) => format!("{address} {}", operation(o)),
+        None => address,
+    };
     let mut words: Vec<&str> = vec![&main, &o.key.origin, &o.key.method];
     words.extend(said.iter().map(String::as_str));
     for r in &o.requests {
@@ -380,6 +386,15 @@ fn as_read(r: &RequestText) -> String {
     format!("{:?}", (&r.address, headers, &r.body))
 }
 
+/// What a reader calls an operation: its name, or the start of the hash that stands for a document no run saw.
+pub fn operation(o: &Operation) -> String {
+    if o.member == "sha256Hash" {
+        let start: String = o.value.chars().take(8).collect();
+        return format!("query {start}\u{2026}");
+    }
+    o.value.clone()
+}
+
 /// The endpoint `g` as one row over its records and what the page itself sent there, as `feed` holds them. Records whose
 /// requests read the same are one of its requests, the one that says most: what an attacker chooses of it first, then the
 /// one the page's code came nearest to sending.
@@ -441,6 +456,10 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         best.view.main.clone()
     } else {
         with_names(&best.view.main, &queries.into_iter().flatten().collect())
+    };
+    let main = match &g.key.operation {
+        Some(o) => format!("{main} {}", operation(o)),
+        None => main,
     };
     let mut words: Vec<String> = rows.iter().map(|r| r.text.clone()).collect();
     words.extend(sent.iter().map(|(_, o)| observed(o).text));
