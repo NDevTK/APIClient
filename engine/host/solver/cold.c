@@ -13,7 +13,6 @@
 #include "solver/pending_index.h"   /* whether a register record was in flight at the zone at the park */
 #include "solver/dyn_body.h"  /* …and the program text, which is SHARED and so is counted once, not per flow */
 #include "solver/engine.h"    /* the one entry a rebuilt routed delivery goes back through — see the 'm' arm */
-#include "core/fetch/reply_source.h"  /* the attacker-server source a parked candidate names */
 #include "core/loader/script_type.h"   /* the script types an 'l' record's row takes */
 #include "core/timing/hr_time.h"   /* the session start the current time's example is built on — the 'g' record */
 #include "core/dom/document_name_index.h"   /* the name index recounted after a resume */
@@ -746,19 +745,6 @@ static void park_rec_cand(const Flow *f, long id)
        the source, and the grammar's promise is that no field needs a charset predicate three consumers have to
        be kept in step with. Two characters a byte is the price of never being right about a set of bytes. */
     park_hex(root);
-    park_str(",");
-    /* The request its server answers, `<method>:<url>:<source>` in hex, `-` for none: the search's link is a fact of
-       the session that found it, and the replay's request must meet the same answer. Before the rows below, whose
-       base the source is where it has any. */
-    if (f->cand_serve_url) {
-        park_hex(f->cand_serve_method);
-        park_str(":");
-        park_hex(f->cand_serve_url);
-        park_str(":");
-        park_hex(f->cand_serve_src);
-    } else {
-        park_str("-");
-    }
     park_str(",");
     park_chain(concolic_source_chain(root, f->cand_gsrc, f->cand_gn));
     {
@@ -4617,31 +4603,6 @@ static const char *park_comma(const char *p)
     return p + 1;
 }
 
-/* The request the candidate `f`'s server answers, off its record at `q`, its source declared; answers the field after
-   it. */
-static const char *park_serve_take(Flow *f, const char *q, const char *end)
-{
-    const char *b = q, *c1 = NULL, *c2 = NULL;
-    char *method, *url, *src;
-    int ok;
-
-    for (; q < end && *q != ','; q++)
-        if (*q == ':') { if (!c1) c1 = q; else c2 = q; }
-    CHECK(q < end && (c2 != NULL || (q - b == 1 && *b == '-')),
-          "cold: a parked @S candidate states no request its server answers after its root");
-    if (!c2) return park_comma(q);
-    method = park_unhex(b, c1);
-    url = park_unhex(c1 + 1, c2);
-    src = park_unhex(c2 + 1, q);
-    ok = reply_source_attacker_declare(src);
-    CHECK(ok, "cold: a parked @S candidate's server answers with a source that is not the attacker's answer to a request");
-    flow_serve_set(f, method, url, src);
-    free(method);
-    free(url);
-    free(src);
-    return park_comma(q);
-}
-
 /* Declares the rows park_chain wrote at `q`, so the delivery they belong to is composed at its base component;
    answers the field after them. */
 static const char *park_chain_declare(const char *q, const char *end)
@@ -7549,7 +7510,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                    "'c' record carried no delivery ROOT, and every field after the source is one place to the "
                    "left of where this reader looks for it. Drop the residue and let the frontier re-seed");
             root = park_unhex(rb, q);
-            q = park_serve_take(fl, park_comma(q), end);
+            q = park_comma(q);
             q = park_chain_declare(q, end);
             {
                 const char *ib;
@@ -7706,9 +7667,6 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 free(fl->cand_src);     fl->cand_src = NULL;
                 free(fl->cand_payload); fl->cand_payload = NULL;
                 free(fl->cand_head);    fl->cand_head = NULL;
-                free(fl->cand_serve_method); fl->cand_serve_method = NULL;
-                free(fl->cand_serve_url);    fl->cand_serve_url = NULL;
-                free(fl->cand_serve_src);    fl->cand_serve_src = NULL;
                 delivery_compose_free(fl->compose); fl->compose = NULL;
                 fl->cand_refire = 0;
                 fl->cand_write = (FlowCandWrite){ 0 };

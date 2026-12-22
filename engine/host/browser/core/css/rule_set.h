@@ -1,0 +1,64 @@
+/* The style rules of one sheet, filed by what the subject of each selector must be: Blink's RuleSet. An element asks the
+ * buckets of its own id, classes, attributes, local name and states (core/css/element_rule_collector.h) and no other.
+ *
+ * A bucket decides which selectors are matched and never which declaration wins: a selector is filed under one simple
+ * selector its subject has to satisfy, so an element outside the bucket cannot match it, and a candidate is still matched
+ * whole. The set is a function of the sheet's text alone, so it is built once with the sheet's parse and shared. */
+#ifndef ENGINE_HOST_BROWSER_CORE_CSS_RULE_SET_H
+#define ENGINE_HOST_BROWSER_CORE_CSS_RULE_SET_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <lexbor/css/css.h>
+
+/* What a selector is filed under, and what its ancestor compounds are hashed as. A name's case is folded in every kind, so
+   one key serves a document in quirks mode, a no-quirks one and a type selector's two cases (HTML §4.16.2). */
+typedef enum {
+    RULE_KEY_ID,
+    RULE_KEY_CLASS,
+    RULE_KEY_ATTRIBUTE,      /* the local name; the value is the match's */
+    RULE_KEY_TAG,
+    RULE_KEY_PSEUDO_CLASS,   /* RULE_SET_STATE's names */
+    RULE_KEY_UNIVERSAL,      /* no key: every element's */
+    RULE_KEY_KINDS
+} RuleKeyKind;
+
+/* The element states a selector is filed under, each the name of its RULE_KEY_PSEUDO_CLASS key. */
+typedef enum { RULE_SET_STATE_FOCUS, RULE_SET_STATE_FOCUS_VISIBLE, RULE_SET_STATE_LINK, RULE_SET_STATE_ROOT, RULE_SET_STATES } RuleSetState;
+
+/* One complex selector of a style rule. */
+typedef struct {
+    uint32_t                             rule;       /* the rule's index in its sheet */
+    lxb_css_selector_pseudo_element_id_t pseudo;     /* the pseudo-element its subject names, or __UNDEF */
+    const lxb_css_selector_list_t       *selector;   /* the complex selector as a list of one, borrowed from the parse */
+    uint32_t                             hashes_at;
+    uint32_t                             hashes;     /* its ancestors' identifiers (core/css/selector_filter.h) */
+} RuleData;
+
+typedef struct RuleSet RuleSet;
+
+RuleSet *rule_set_create(void);
+void rule_set_free(RuleSet *s);
+/* Files each complex selector of rule `rule`'s `list`, in ascending order of `rule`. The list is taken apart: each of its
+   members is a list of one afterwards, as RuleData::selector states, and it outlives the set. */
+void rule_set_add(RuleSet *s, uint32_t rule, lxb_css_selector_list_t *list);
+/* Ends the adding and indexes the buckets. The readers below need a sealed set. */
+void rule_set_seal(RuleSet *s);
+
+/* The selectors in the order they were added, which a bucket's indices ascend in. */
+uint32_t rule_set_count(const RuleSet *s);
+const RuleData *rule_set_at(const RuleSet *s, uint32_t i);
+const uint16_t *rule_set_hashes(const RuleSet *s, const RuleData *d);
+
+/* The hash of a key, equal for two names that differ in ASCII case alone. */
+uint64_t rule_key_hash(RuleKeyKind kind, const lxb_char_t *name, size_t len);
+/* The bucket of a name whose hash is `hash`, or of a whole kind: ascending indices, `*n` of them, borrowed. */
+const uint32_t *rule_set_bucket(const RuleSet *s, RuleKeyKind kind, uint64_t hash, const lxb_char_t *name, size_t len,
+                                uint32_t *n);
+const uint32_t *rule_set_kind(const RuleSet *s, RuleKeyKind kind, uint32_t *n);
+/* The bucket of an element state. */
+const uint32_t *rule_set_state(const RuleSet *s, RuleSetState state, uint32_t *n);
+
+#endif /* ENGINE_HOST_BROWSER_CORE_CSS_RULE_SET_H */

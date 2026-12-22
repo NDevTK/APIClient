@@ -348,6 +348,8 @@ pub struct Witness {
     pub acts: Option<String>,
     pub assumed: Assumptions,
     pub proof: Option<Proof>,
+    /// How many things it relies on: its acts and what its path assumed, which a record's sightings are chosen by.
+    pub relies: usize,
 }
 
 /// A request the engine learned (endpoint.h's record keys): a PlainApi or SecurityApi record, since a request
@@ -397,8 +399,20 @@ pub struct ApiRow {
     pub body: Option<Body>,
     /// What the person's page itself sent to this address.
     pub sent_here: SentHere,
-    /// One per distinct sighting witness; None for a sighting no flow stood at.
-    pub witnesses: Vec<Option<Arc<Witness>>>,
+    /// How many times the runs asked for it, as of the row's last statement: at least so many.
+    pub sightings: u64,
+    /// The sightings that rely on the fewest things, by the engine's number for each in the order it was told; None for
+    /// one no flow stood at.
+    pub witnesses: BTreeMap<u64, Option<Arc<Witness>>>,
+}
+
+impl ApiRow {
+    /// The sighting a person follows: of those whose acts a person can perform, or else of all, the one that relies on
+    /// the fewest things, and among equals the first told.
+    pub fn simplest(&self) -> Option<&Witness> {
+        let sightings = self.witnesses.values().flatten().map(Arc::as_ref);
+        sightings.min_by_key(|w| (w.acts.is_none(), w.relies))
+    }
 }
 
 impl ApiRow {

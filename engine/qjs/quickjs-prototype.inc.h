@@ -572,14 +572,8 @@ typedef struct JSIterState {
                fail loudly at the restore instead of being dropped by every context switch. */
             JSIteratorKindEnum kind;
         } array_iter;
-        struct JSMapIteratorData *map_iter;   /* JS_CLASS_MAP_ITERATOR and JS_CLASS_SET_ITERATOR: the record whole, with
-                                                 references of its own (js_map_iter_save) */
     } u;
 } JSIterState;
-struct JSMapIteratorData;
-static struct JSMapIteratorData *js_map_iter_blob(JSContext *ctx, const JSObject *p);
-static void js_map_iter_put(JSContext *ctx, JSObject *p, const struct JSMapIteratorData *st);
-static void js_map_iter_drop(JSRuntime *rt, struct JSMapIteratorData *st);
 
 void *JS_IterStateSave(JSContext *ctx, JSValueConst obj)
 {
@@ -615,11 +609,6 @@ void *JS_IterStateSave(JSContext *ctx, JSValueConst obj)
         st->u.array_iter.kind = it->kind;
         break;
     }
-    case JS_CLASS_MAP_ITERATOR:
-    case JS_CLASS_SET_ITERATOR:
-        st->u.map_iter = js_map_iter_blob(ctx, p);
-        if (!st->u.map_iter) { js_free(ctx, st); return NULL; }
-        break;
     default:
         DFAIL("an iteration record reached the time-travel capture with no arm here — this class's opaque holds "
               "a cursor now, so build its arm in JS_IterStateSave, JS_IterStateRestore and JS_IterStateFree "
@@ -670,10 +659,6 @@ void JS_IterStateRestore(JSContext *ctx, JSValueConst obj, void *blob)
         set_value(ctx, &it->obj, js_dup(st->u.array_iter.obj));
         break;
     }
-    case JS_CLASS_MAP_ITERATOR:
-    case JS_CLASS_SET_ITERATOR:
-        js_map_iter_put(ctx, p, st->u.map_iter);
-        break;
     default:
         DFAIL("an iteration record's state is being restored for a class JS_IterStateSave has no arm for — the "
               "save accepted this class, so the two switches have drifted apart");
@@ -694,10 +679,6 @@ void JS_IterStateFree(JSRuntime *rt, void *blob)
     case JS_CLASS_ARRAY_ITERATOR:
     case JS_CLASS_STRING_ITERATOR:
         JS_FreeValueRT(rt, st->u.array_iter.obj);
-        break;
-    case JS_CLASS_MAP_ITERATOR:
-    case JS_CLASS_SET_ITERATOR:
-        js_map_iter_drop(rt, st->u.map_iter);
         break;
     default:
         DFAIL("an iteration record's state is being freed for a class JS_IterStateSave has no arm for — the "

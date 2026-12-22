@@ -2315,16 +2315,6 @@ void flow_cosource_add(Flow *f, const char *src)
     f->cand_con++;
 }
 
-void flow_serve_set(Flow *f, const char *method, const char *url, const char *src)
-{
-    DCHECK(f->cand_serve_url == NULL && method && *method && url && *url && src && *src,
-           "a candidate was given a second request its server answers, or one with no method, URL or source");
-    f->cand_serve_method = reclaim_strdup(method);
-    f->cand_serve_url = reclaim_strdup(url);
-    f->cand_serve_src = reclaim_strdup(src);
-    CHECK(f->cand_serve_method && f->cand_serve_url && f->cand_serve_src, "flow: OOM giving a candidate the request its server answers");
-}
-
 void flow_cosources_copy(Flow *dst, const Flow *src)
 {
     DCHECK(dst->cand_con == 0, "a candidate's co-sources were copied over ones it already had");
@@ -2335,7 +2325,6 @@ void flow_cosources_copy(Flow *dst, const Flow *src)
         dst->cand_head = reclaim_strdup(src->cand_head);
         CHECK(dst->cand_head, "flow: OOM copying a candidate's head");
     }
-    if (src->cand_serve_url) flow_serve_set(dst, src->cand_serve_method, src->cand_serve_url, src->cand_serve_src);
 }
 
 void flow_parse_add(Flow *f, char *base, char *input, char *out)
@@ -2486,17 +2475,6 @@ bool flow_act_asked(const Flow *f, const char *key)
 {
     for (int i = 0; i < f->acts_asked_n; i++) if (!strcmp(f->acts_asked[i], key)) return true;
     return false;
-}
-
-void flow_act_asked_drop(Flow *f, const char *key)
-{
-    int i = 0;
-
-    while (i < f->acts_asked_n && strcmp(f->acts_asked[i], key)) i++;
-    DCHECK(i < f->acts_asked_n, "an act question was taken back that the flow was not asked");
-    if (i == f->acts_asked_n) return;
-    free(f->acts_asked[i]);
-    f->acts_asked[i] = f->acts_asked[--f->acts_asked_n];
 }
 
 void flow_acts_asked_release(Flow *f)
@@ -3247,9 +3225,11 @@ char **flow_priced_set(const Flow *f, int *n) {
     return a.e;
 }
 
-int flow_priced_log(const Flow *f) {
-    int a = 0, v = 0, set = 0;
+int flow_priced_log(Flow *f) {
+    int a = f->priced_log.slots, v = f->priced_log.env, set = f->priced_log.set;
 
+    DCHECKF(a <= f->assumed_slots_n && v <= f->env_slots_n, "a path's assumption set covers %d and %d slots of its %d "
+            "and %d", a, v, f->assumed_slots_n, f->env_slots_n);
     while (a < f->assumed_slots_n || v < f->env_slots_n) {
         const int aat = a < f->assumed_slots_n ? f->assumed_slots[a] : INT_MAX;
         const int vat = v < f->env_slots_n ? f->env_slots[v] : INT_MAX;
@@ -3259,8 +3239,14 @@ int flow_priced_log(const Flow *f) {
         set = assumption_log_extend(set, &(WitEntry){ .what = WIT_PRICED, .subject = (char *)name,
                                                       .value = (char *)flow_priced_token(kind) });
     }
+    f->priced_log.set = set;
+    f->priced_log.slots = a;
+    f->priced_log.env = v;
     return set;
 }
+
+/* `f`'s priced lists lost a decision, or took one under those its assumption set covers. */
+static void flow_priced_log_drop(Flow *f) { memset(&f->priced_log, 0, sizeof f->priced_log); }
 
 /* A priced count moved: the member stands in the class of its new count at the same code site, which moves no
    service, since the service is the code site's. */
@@ -3328,15 +3314,19 @@ void flow_note_assumed_slot(int slot, const char *name) {
     Flow *f = g_running;
     DCHECK(f != NULL, "an assumed decision slot was recorded with no flow running");
     if (flow_slot_note(&f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, slot, name,
-                       f->route_slots_end))
+                       f->route_slots_end)) {
+        if (f->assumed_slots[f->assumed_slots_n - 1] != slot) flow_priced_log_drop(f);
         flow_priced_moved(f);
+    }
 }
 
 void flow_note_env_slot(int slot, const char *name) {
     Flow *f = g_running;
     DCHECK(f != NULL, "an env decision slot was recorded with no flow running");
-    if (flow_slot_note(&f->env_slots, &f->env_slot_names, &f->env_slots_n, slot, name, f->route_slots_end))
+    if (flow_slot_note(&f->env_slots, &f->env_slot_names, &f->env_slots_n, slot, name, f->route_slots_end)) {
+        if (f->env_slots[f->env_slots_n - 1] != slot) flow_priced_log_drop(f);
         flow_priced_moved(f);
+    }
 }
 
 void flow_priced_truncate(int c) {
@@ -3346,7 +3336,10 @@ void flow_priced_truncate(int c) {
     a = flow_slot_truncate(&f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, c);
     e = flow_slot_truncate(&f->env_slots, &f->env_slot_names, &f->env_slots_n, c);
     if (f->route_slots_end > c) f->route_slots_end = c;
-    if (a || e) flow_priced_moved(f);
+    if (a || e) {
+        flow_priced_log_drop(f);
+        flow_priced_moved(f);
+    }
 }
 
 void flow_born_cut(int c) {
@@ -3428,6 +3421,7 @@ void flow_priced_take_route(Flow *f, const FlowPricedRoute *r) {
         if (r->ne && r->el[r->ne - 1] + 1 > end) end = r->el[r->ne - 1] + 1;
         f->route_slots_end = end;
     }
+    flow_priced_log_drop(f);
     flow_priced_moved(f);
 }
 
@@ -3882,6 +3876,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     for (int i = 0; i < parent->env_slots_n; i++)
         flow_env_slot_push(sib, parent->env_slots[i], parent->env_slot_names[i]);
     if (at_branch.env_slot >= 0) flow_env_slot_push(sib, at_branch.env_slot, at_branch.priced_name);
+    sib->priced_log = parent->priced_log;   /* over a prefix of the lists the two share */
     /* And the site, the optimism term's operand: the arm stands at its parent's code site, in the family it just
        joined, so both read one service count and the fork moves nothing; in its parent's class unless its own arm
        is priced. The keyless class flow_new stood it in is freed as the arm leaves it, if it was the last there. */
@@ -4262,6 +4257,7 @@ void flow_rebuild_begin(Flow *f) {
     free(f->env_slots); free(f->env_slot_names);
     f->assumed_slots = NULL; f->assumed_slot_names = NULL; f->assumed_slots_n = 0;
     f->env_slots = NULL; f->env_slot_names = NULL; f->env_slots_n = 0;
+    flow_priced_log_drop(f);
     flow_paid_unref(f);
     for (int k = 0; k < f->user_acts_n; k++) free(f->user_acts[k]);
     free(f->user_acts); free(f->user_act_at); free(f->user_act_attacker);
@@ -4389,7 +4385,6 @@ static FlowParkReads flow_park_reads(const Flow *f) {
     r.cand_con = f->cand_con;
     r.cand_lead = f->cand_lead;
     r.cand_head = f->cand_head;
-    r.cand_serve_url = f->cand_serve_url;
     r.orphan_chain = f->orphan_chain;
     r.orphan_chain_n = f->orphan_chain_n;
     r.family = f->family;
@@ -4843,8 +4838,6 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
     }
     acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) +
                  delivery_compose_bytes(f->compose) + c_alloc_block(f->cand_head) +
-                 c_alloc_block(f->cand_serve_method) + c_alloc_block(f->cand_serve_url) +
-                 c_alloc_block(f->cand_serve_src) +
                  flow_strv_blocks(f->cand_dsrc, f->cand_dn) +
                  flow_strv_blocks(f->cand_dval, f->cand_dn) +
                  flow_strv_blocks(f->cand_gsrc, f->cand_gn) + flow_strv_blocks(f->cand_gval, f->cand_gn) +
@@ -9448,9 +9441,7 @@ void flow_wfq_census(WfqCensus *out) {
                 DCHECK(f->family->branch == f->family,
                        "a family root is not its own branch bucket — flow_new points a root's `branch` at itself and "
                        "nothing moves it");
-                /* A route's root whose last member left folded its bucket's work into the retired term then; a member
-                   that joined it since stands in a bucket of its own (flow_acct_edge). */
-                if (!f->family->bucket_folded) branch_take(out, f->family);
+                branch_take(out, f->family);
             }
             if (fam > out->svc_fam_max) out->svc_fam_max = fam;
             /* And its floor, which says whether the term orders or offsets (flow.h): the pair states how much of the
@@ -10100,7 +10091,6 @@ void flow_remove(JSContext *ctx, Flow *f) {
         free(f->cand_src); free(f->cand_payload); fire_target_clear(&f->fire);
         delivery_compose_free(f->compose);
         free(f->cand_head);
-        free(f->cand_serve_method); free(f->cand_serve_url); free(f->cand_serve_src);
         free(f->assumed_slots); free(f->assumed_slot_names);
         free(f->env_slots); free(f->env_slot_names);
         flow_paid_unref(f);

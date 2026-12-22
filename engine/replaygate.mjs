@@ -4,16 +4,10 @@
  *   ram      `--doc X --ram-share 1`                      RAM pressure sells flows, and each is rebuilt by replay
  *   park     `--doc X --cold-park <store> --park-at-events <n>`   the frontier parks halfway through the plain run
  *   resume   `--doc X --cold-resume <store> --cold-resume-other-build`   every member replays from its recipe
- *   same     `--doc X --cold-resume <store>`              the same store resumed by the build that wrote it, as a
- *            second visit does: a member whose every part was written is read back, and the rest replay
  *   slice    park and resume as above at `--slice-work 1999`, which moves the answers a recording found paid
  * A feature whose state is not per flow, or whose step reads something that is not path state (payment timing
  * included), makes a replay diverge from its recording, and the engine's replay DCHECKs name the construct. A
  * document failing a replay mode while plain passes is a time-travel defect; one whose plain run fails is unscored.
- * Two more things fail a resumed run. A record the build that wrote it refuses to read, or reads back as something
- * else (`same`). And a request shown to the host under milder marks than the uninterrupted run ever showed for
- * that address: the trusted zone judges a request by its provenance, its pins and its drive, so a resumed member
- * that lost one would be judged as the page's own.
  *
  *   node engine/replaygate.mjs --bin <qjs-native-none|reach> --out <dir> [--timeout <s>] [--heavy <heavy.sh>] doc...
  *
@@ -72,42 +66,6 @@ function run(doc, mode, extra) {
            events: Number([...text.matchAll(/^@HEVENTS \{"schedEvents":(\d+)/gm)].pop()?.[1] ?? 0) };
 }
 
-/* A request's marks as `@SHOWN` states them, each a rank that rises with what the zone holds against it. */
-const RANKS = [["observed", "derived", "forced"], ["unpinned", "pinned"], ["undriven", "driven"]];
-function shown(log) {
-  const at = new Map();
-  for (const [, ...m] of readFileSync(log, "utf8").matchAll(/^@SHOWN (\S+) (\S+) (\S+) (.*)$/gm)) {
-    const marks = m.slice(0, 3).map((w, i) => RANKS[i].indexOf(w)), { url } = JSON.parse(m[3]);
-    if (marks.includes(-1)) throw new Error(`[replaygate] ${log} states a mark this gate does not know: ${m}`);
-    at.set(url, [...(at.get(url) ?? []), marks]);
-  }
-  return at;
-}
-/* Fails the resumed run `r` where it asked for an address the uninterrupted runs `before` asked for, under marks
-   milder than any of theirs. An address none of them asked for is counted, since a park can fall anywhere. */
-function heldToMarks(r, before) {
-  if (!r.ok || r.na) return r;
-  const known = new Map();
-  let fresh = 0;
-  for (const b of before) for (const [url, marks] of shown(b.log)) known.set(url, [...(known.get(url) ?? []), ...marks]);
-  for (const [url, marks] of shown(r.log)) {
-    const stated = known.get(url);
-    if (!stated) { fresh++; continue; }
-    for (const m of marks) if (!stated.some((s) => s.every((v, i) => v <= m[i])))
-      return { ...r, ok: false, why: `${url} was asked for as ${m.map((v, i) => RANKS[i][v]).join(" ")}, milder than ` +
-                                     `the uninterrupted run ever asked` };
-  }
-  return { ...r, fresh };
-}
-/* Fails a resume by the writing build that refused a record, or read one back as something else. */
-function heldToBytes(r) {
-  if (!r.ok || r.na) return r;
-  const m = /^@COLDRESUME (\{.*\})$/m.exec(readFileSync(r.log, "utf8"));
-  if (!m) return { ...r, ok: false, why: "the resume states no @COLDRESUME" };
-  const bad = Object.entries(JSON.parse(m[1])).filter(([k, v]) => /Refused$|Differs?$/.test(k) && v !== 0);
-  return bad.length ? { ...r, ok: false, why: bad.map(([k, v]) => `${k} ${v}`).join(", ") } : r;
-}
-
 /* The environment a parking run stated, one `api call value` line each beside its store, as a host keeps a residue's
    (solver/env_record.h): the arguments that resume it under that environment. */
 function environmentArgs(log, store) {
@@ -134,13 +92,10 @@ for (const doc of docs) {
      the table states rather than scoring it. */
   const holds = (f) => existsSync(f) && statSync(f).size > 0;
   const parked = park.ok && holds(store);
-  const resumed = (mode, ...extra) =>
-    parked ? heldToMarks(run(doc, mode, ["--cold-resume", store, ...extra, ...environmentArgs(park.log, store)]),
-                         [plain, park])
-    : park.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
-    : { ok: false, rc: null, why: "not run: the park failed", log: "" };
-  const resume = resumed("resume", "--cold-resume-other-build");
-  const same = heldToBytes(resumed("same"));
+  const resume = parked ? run(doc, "resume", ["--cold-resume", store, "--cold-resume-other-build",
+                                                ...environmentArgs(park.log, store)])
+               : park.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
+               : { ok: false, rc: null, why: "not run: the park failed", log: "" };
   const sliceStore = join(out, `${doc}.slice.store`);
   rmSync(sliceStore, { recursive: true, force: true });
   const slicePark = run(doc, "slice-park", ["--slice-work", SLICE_WORK, "--cold-park", sliceStore,
@@ -151,22 +106,22 @@ for (const doc of docs) {
     : slicePark.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
     : { ...slicePark, why: `the park failed: ${slicePark.why}` };
   const scored = plain.ok;
-  const modes = [ram, park, resume, same, slice];
+  const modes = [ram, park, resume, slice];
   const pass = modes.every((r) => r.ok || r.timedOut);
   /* What the verdict rests on: a document replayed only where a member was sold and restored or a residue resumed. */
-  const replayed = [resume, same, slice].some((r) => r.ok && !r.na);
+  const replayed = [resume, slice].some((r) => r.ok && !r.na);
   if (scored && !pass) failed++;
-  rows.push({ doc, scored, pass, plain, ram, park, resume, same, slice });
+  rows.push({ doc, scored, pass, plain, ram, park, resume, slice });
   const v = (r) => (r.na ? "nothing parked" : r.ok ? "OK" : r.timedOut ? `unscored (${r.why})` : `FAIL (${r.why})`);
   console.log(`[replaygate] ${doc}: ${!scored ? "UNSCORED, plain " + v(plain) : !pass ? "FAIL" : replayed ? "PASS" : "NOT REPLAYED"}` +
-              (scored ? ` — ram ${v(ram)}; park ${v(park)}; resume ${v(resume)}; same ${v(same)}; slice ${v(slice)}` : ""));
+              (scored ? ` — ram ${v(ram)}; park ${v(park)}; resume ${v(resume)}; slice ${v(slice)}` : ""));
 }
 
 const cell = (r) => (r.na ? "nothing parked" : r.ok ? "OK" : r.timedOut ? `${r.why} (unscored)` : `FAIL: ${r.why.replace(/\|/g, "\\|")}`);
 const md = [`# Replay gate`, ``, `Binary: ${resolve(bin)}`, ``,
-  `| document | plain | ram-share 1 | cold park | resume, other build | resume, same build | park and resume, slice ${SLICE_WORK} |`,
-  `|---|---|---|---|---|---|---|`,
-  ...rows.map((r) => `| ${r.doc} | ${cell(r.plain)} | ${cell(r.ram)} | ${cell(r.park)} | ${cell(r.resume)} | ${cell(r.same)} | ` +
+  `| document | plain | ram-share 1 | cold park | resume, other build | park and resume, slice ${SLICE_WORK} |`,
+  `|---|---|---|---|---|---|`,
+  ...rows.map((r) => `| ${r.doc} | ${cell(r.plain)} | ${cell(r.ram)} | ${cell(r.park)} | ${cell(r.resume)} | ` +
                      `${cell(r.slice)} |`),
   ``, `${rows.filter((r) => r.scored).length} scored, ${failed} failing a replay; ` +
   `${rows.filter((r) => !r.scored).length} unscored because the plain run fails.`].join("\n");

@@ -2650,28 +2650,6 @@ typedef struct JSFlowWorkLedger {
 } JSFlowWorkLedger;
 JS_EXTERN void JS_FlowWorkLedgerRead(JSFlowWorkLedger *out);
 
-#if APICLIENT_DEV
-/* The copy-on-write audit (solver/cow_audit.h). What a flow shares is every heap thing whose birth generation is at
-   or below its last fork's, `fork_gen`: the baseline, and what its path made before that fork, whose frozen chain its
-   siblings stand on too. What it made since is its own and is left out. JS_CowAuditTake fingerprints the shared
-   objects, closed closure cells and function body marks, with every delta off; two taken around one turn are equal
-   when each write that reached a shared thing was captured. JS_CowAuditCompare calls `diff` once per part that is
-   not: the class (0 for a cell or a body), the part, the property's name where it is one, and the object's creation
-   name, both empty where there is none. A thing freed or replaced in the turn is no difference.
-   Not covered, whatever a clean audit says: the DOM's nodes, a realm's own fields and modules' evaluation state, a
-   host component's records no object owns, and the objects of a class without a record layout (JS_CowAuditBare:
-   how many the fingerprint met, by class id). */
-typedef struct JSCowAudit JSCowAudit;
-typedef void JSCowAuditDiff(void *opaque, uint32_t class_id, const char *part, const char *prop, const char *name);
-JS_EXTERN JSCowAudit *JS_CowAuditTake(JSContext *ctx, uint32_t fork_gen);
-JS_EXTERN void JS_CowAuditCompare(JSContext *ctx, const JSCowAudit *before, const JSCowAudit *after,
-                                  JSCowAuditDiff *diff, void *opaque);
-JS_EXTERN void JS_CowAuditFree(JSCowAudit *a);
-JS_EXTERN uint32_t JS_CowAuditThings(const JSCowAudit *a);
-JS_EXTERN long JS_CowAuditBare(const JSCowAudit *a, uint32_t class_id);
-JS_EXTERN uint32_t JS_CowAuditBareClasses(const JSCowAudit *a);
-#endif
-
 /* APIClient TIME-TRAVEL (record/replay) hooks — the RECORD boundary of the COW time-travel executor.
    A flow's live state is (shared baseline ∘ its per-flow COW delta); rewinding a flow reverses that delta,
    replaying re-applies it. For that to be EXACT the delta must observe every mutation of SHARED baseline state
@@ -3018,13 +2996,8 @@ JS_EXTERN void    JS_VarRefSetValue(JSContext *ctx, void *cell, JSValue val);
    "obj is a Set/Map with live state" invariant is a DCHECK inside, and the re-add's allocation is a CHECK (an
    OOM here loses a baseline record inside a context switch and leaves an InternalError belonging to no flow). */
 #define JS_MAP_POS_TAIL (-1)
-/* `ord` is the ordinal a re-added record keeps, 0 for a record never put back: a walk suspended on the collection
-   knows by it what it has visited. JS_MapDeleteRecord answers the ordinal of the record it removed, and
-   JS_MapRecordOrd the one of the record standing for `key`, each 0 where there is none. */
-JS_EXTERN void JS_MapAddRecord(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val, int pos,
-                               uint64_t ord);
-JS_EXTERN uint64_t JS_MapDeleteRecord(JSContext *ctx, JSValueConst obj, JSValueConst key);
-JS_EXTERN uint64_t JS_MapRecordOrd(JSContext *ctx, JSValueConst obj, JSValueConst key);
+JS_EXTERN void JS_MapAddRecord(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val, int pos);
+JS_EXTERN void JS_MapDeleteRecord(JSContext *ctx, JSValueConst obj, JSValueConst key);
 
 /* A WEAK COLLECTION'S RECORD, HELD BY THE DELTA, WITHOUT KEEPING ITS KEY ALIVE.
  *
