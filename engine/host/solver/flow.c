@@ -2737,11 +2737,10 @@ void flow_set_orphan_seen(Flow *f, int64_t seen) {
 }
 
 void flow_row_rank(Flow *f) {
-    const int seeds = f->row & (FLOW_ROW_FRESH | FLOW_ROW_PAST);
+    const bool acts = (f->row & FLOW_ROW_ACTS) != 0, seeds = (f->row & (FLOW_ROW_FRESH | FLOW_ROW_PAST)) != 0;
 
-    DCHECK(f->row != 0 && f->at != NULL, "a world that is no drive row was ranked as one");
-    f->orphan_seen = seeds && (!(f->row & FLOW_ROW_ACTS) || (f->row & FLOW_ROW_SEED_NEXT)) ? f->row_seed_seen
-                                                                                       : f->row_act_seen;
+    DCHECK((acts || seeds) && f->at != NULL, "a world that is no drive row, or one with no choice left, was ranked as one");
+    f->orphan_seen = acts && (!seeds || f->row_act_seen < f->row_seed_seen) ? f->row_act_seen : f->row_seed_seen;
     if (f->at->seen != f->orphan_seen) flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
 }
 

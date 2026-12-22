@@ -259,7 +259,8 @@ enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_N
     X(int, orphan_argc, 0, INT32_MAX) X(int, dispatch_due, 0, 1) X(int, call_pos, 0, INT32_MAX) \
     X(int64_t, orphan_seen, 0, INT64_MAX) X(int64_t, page_epoch, 0, INT64_MAX - 1) \
     X(int, row, 0, FLOW_ROW_ALL) X(int64_t, row_acts_at, 0, INT64_MAX) X(int64_t, row_seeds_at, 0, INT64_MAX) \
-    X(int64_t, row_since, 0, INT64_MAX) X(int64_t, row_act_seen, 0, INT64_MAX) X(int64_t, row_seed_seen, 0, INT64_MAX)
+    X(int64_t, row_since, 0, INT64_MAX) X(int64_t, row_act_seen, 0, INT64_MAX) X(int64_t, row_seed_seen, 0, INT64_MAX) \
+    X(int64_t, rows_left, 0, INT64_MAX)
 
 /* Every field and handle cold_park_flow reads off a flow, as its pointers and counts, zero-filled before
    assignment so two compare with memcmp. flow_release_bulk records it, and the sale asserts the flow still reads
@@ -716,12 +717,14 @@ typedef struct Flow {
        time the order picks it (FLOW_ROW_*, 0 for a world that runs). The world that left it goes on without them, so
        a page's own run waits for no drive, and a drive exists only once it is to run. A row runs no page code and
        lands no answer. Its two kinds of choice take turns while it holds both, which is a function of its path. It
-       ranks as the drive it would make next, taken to be worth what its last of that kind was and one more drive
-       explored (`row_act_seen`, `row_seed_seen`, read as `orphan_seen`), so a drive it made is served before it.
+       ranks as the better of its kinds, each taken to be worth what the last drive it made was and one more explored
+       (`row_act_seen`, `row_seed_seen`, read as `orphan_seen`), so a drive it made is served before it. Before its
+       first, a row counts the drives its path called where bodies were born since the last row, and otherwise the rows
+       its path left (`rows_left`): a later row of one path offers what the earlier ones did in a later state.
        `row_acts_at` and `row_seeds_at`: the page epoch, plus one, whose acts and whose bodies this path left to a
        row last, 0 for none; `row_since`: the `row_seeds_at` before a row's own, which its fresh bodies are born past. */
     int row;
-    int64_t row_acts_at, row_seeds_at, row_since, row_act_seen, row_seed_seen;
+    int64_t row_acts_at, row_seeds_at, row_since, row_act_seen, row_seed_seen, rows_left;
 
     /* Has this flow's recipe been written to the park document? A per-flow fact because a partial self-park
        writes and releases the lowest-value tail while the engine keeps running. flow_release reads it (a

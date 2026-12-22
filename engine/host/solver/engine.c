@@ -7825,6 +7825,7 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     /* What its path left to a drive row; an arm is no row itself (engine_drive_row_leave makes one). */
     sib->row_acts_at = parent->row_acts_at;
     sib->row_seeds_at = parent->row_seeds_at;
+    sib->rows_left = parent->rows_left;
     sib->persist_wrote = parent->persist_wrote;
     /* The arm continues its parent's timeline, so its parks are witnessed under the parent's tag (lineage.h). */
     sib->lineage = parent->lineage;
@@ -9186,6 +9187,7 @@ static int engine_orphan_hold(JSContext *ctx, JSValueConst fn) {
 static void engine_orphan_held_prune(JSContext *ctx, Flow *f) {
     ThreadWorkAnalysis span;
     JSValue at, kept = JS_UNDEFINED;
+    JSValueConst *cells;
     long n = 0, dead = 0;
 
     DCHECK(flow_running() == f, "a flow's held closures were pruned while it is not switched in — the marks read "
@@ -9204,23 +9206,32 @@ static void engine_orphan_held_prune(JSContext *ctx, Flow *f) {
     }
     if (dead == 0 || 2 * dead < n) return;
     thread_work_analysis_begin(&span);   /* the cells are bookkeeping, as engine_orphan_hold's */
+    cells = reclaim_malloc(sizeof *cells * (size_t)n);
+    CHECK(cells != NULL, "engine: OOM pruning a flow's held closures");
+    n = 0;
     for (at = f->orphan_held; !JS_IsUndefined(at);) {
-        JSValue fn = JS_GetPropertyUint32(ctx, at, 0), next = JS_GetPropertyUint32(ctx, at, 1);
+        JSValue next = JS_GetPropertyUint32(ctx, at, 1);
+
+        cells[n++] = at;
+        JS_FreeValue(ctx, next);
+        at = next;
+    }
+    while (n-- > 0) {   /* oldest first, so the newest stays on top (engine_orphan_born_since) */
+        JSValue fn = JS_GetPropertyUint32(ctx, cells[n], 0);
 
         if (JS_FunctionBodyMark(fn) != JS_BODY_RAN) {
             JSValue cell = JS_NewArray(ctx);
 
             CHECK(!JS_IsException(cell) && JS_DefinePropertyValueUint32(ctx, cell, 0, fn, JS_PROP_C_W_E) >= 0 &&
                       JS_DefinePropertyValueUint32(ctx, cell, 1, kept, JS_PROP_C_W_E) >= 0 &&
-                      JS_DefinePropertyValueUint32(ctx, cell, 2, JS_GetPropertyUint32(ctx, at, 2), JS_PROP_C_W_E) >= 0,
+                      JS_DefinePropertyValueUint32(ctx, cell, 2, JS_GetPropertyUint32(ctx, cells[n], 2), JS_PROP_C_W_E) >= 0,
                   "engine: OOM pruning a flow's held closures");
             kept = cell;
         } else {
             JS_FreeValue(ctx, fn);
         }
-        JS_FreeValue(ctx, next);
-        at = next;
     }
+    free(cells);
     thread_work_analysis_end(&span);
     JS_FreeValue(ctx, f->orphan_held);
     f->orphan_held = kept;
@@ -9962,6 +9973,17 @@ static uint64_t engine_orphan_list_fresh(JSContext *ctx, Flow *f) {
     if (n) f->orphan_fresh = JS_OrphanListExtend(ctx, NULL, f->orphan_held, fns, n);
     free(fns);
     return n;
+}
+
+/* Whether `f` holds a closure born at page epoch `since` or after it: its newest cell says. */
+static bool engine_orphan_born_since(JSContext *ctx, const Flow *f, int64_t since) {
+    JSValue born;
+    int64_t epoch;
+
+    if (JS_IsUndefined(f->orphan_held)) return false;
+    born = JS_GetPropertyUint32(ctx, f->orphan_held, 2);
+    CHECK(JS_ToInt64(ctx, &epoch, born) == 0, "engine: a held closure's cell states no birth epoch");
+    return epoch >= since;
 }
 
 /* The next body of `f`'s list, its fresh ones' while it holds those (quickjs.h's JS_OrphanTakerTake), into `t`, and
@@ -11409,6 +11431,8 @@ static bool engine_drive_row_leave(JSContext *ctx, Flow *f, int gate) {
                      (gate == GATE_NONE && f->row_seeds_at != now ? FLOW_ROW_FRESH | FLOW_ROW_PAST : 0);
     Flow *row = NULL;
     void *dblob;
+    int64_t seen;
+    bool fresh;
     int arm;
 
     DCHECK(g_sess_forking && !f->row && flow_running() == f && flow_frame(f) == NULL,
@@ -11416,6 +11440,9 @@ static bool engine_drive_row_leave(JSContext *ctx, Flow *f, int gate) {
     if (!bits) return false;
     if (bits & FLOW_ROW_ACTS) f->row_acts_at = now;   /* before the fork, so both arms stand in the answer */
     if (bits & FLOW_ROW_FRESH) f->row_seeds_at = now;
+    fresh = (bits & FLOW_ROW_FRESH) && engine_orphan_born_since(ctx, f, since);
+    seen = fresh ? engine_drives_called(f) : f->rows_left;
+    f->rows_left++;
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_LEAVE_DRIVE_ROW);
     arm = decide_fork_arrival(DRIVE_ROW_WHY, (uint64_t)bits, &dblob);
     if (arm == 1) row = f;
@@ -11424,8 +11451,12 @@ static bool engine_drive_row_leave(JSContext *ctx, Flow *f, int gate) {
     if (row) {
         row->row = bits;
         row->row_since = since;
-        row->row_act_seen = row->row_seed_seen = engine_drives_called(f);
+        row->row_act_seen = row->row_seed_seen = seen;
         flow_observed_class_moved(row);
+        /* Off the site of the world that left it, whose service is that world's own. */
+        if (row != f)
+            flow_stand_at(row, FLOW_SITE_ACT, STEP_UNIT_DRIVE_ROW, row->pc.framed_work, row->pc.path_work,
+                          (uint32_t)row->pc.birth_share);
         flow_row_rank(row);
     }
     return true;
