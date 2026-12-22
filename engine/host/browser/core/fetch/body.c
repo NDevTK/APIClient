@@ -479,22 +479,22 @@ int body_state_copy(JSContext *ctx, BodyState *dst, const BodyState *src)
            BODY and a span is a fact about these bytes rather than about the object holding them. A clone that
            dropped them would report `r.clone()`'s payload as bytes the page composed and `r`'s as a set of
            unknown ranges, for one body. */
-        for (i = 0; i < src->nspan; i++) {
-            BodySpan *s;
-
-            dst->span = lexbor_realloc(dst->span, (size_t)(dst->nspan + 1) * sizeof(*dst->span));
+        if (src->nspan > 0) {
+            dst->span = js_mallocz(ctx, (size_t)src->nspan * sizeof *dst->span);
             CHECK(dst->span != NULL, "body: OOM copying which bytes of a body are unknown input");
-            s = &dst->span[dst->nspan++];
-            s->off = src->span[i].off;
-            s->len = src->span[i].len;
-            s->known = src->span[i].known;
-            s->shape = reclaim_strdup(src->span[i].shape);
-            CHECK(s->shape != NULL, "body: OOM copying the provenance of an unknown byte of a body");
-            s->root = src->span[i].root ? reclaim_strdup(src->span[i].root) : NULL;
-            CHECK(!src->span[i].root || s->root != NULL, "body: OOM copying the root of an unknown byte of a body");
-            s->ident = src->span[i].ident ? reclaim_strdup(src->span[i].ident) : NULL;
-            CHECK(!src->span[i].ident || s->ident != NULL,
-                  "body: OOM copying the identity of an unknown byte of a body");
+            dst->spancap = src->nspan;
+        }
+        for (i = 0; i < src->nspan; i++) {
+            BodySpan *s = &dst->span[dst->nspan++];
+
+            *s = src->span[i];
+#define X(f) \
+            if (s->f) { \
+                s->f = js_strdup(ctx, s->f); \
+                CHECK(s->f != NULL, "body: OOM copying what a body states of its unknown bytes"); \
+            }
+            BODY_SPAN_OWNED(X)
+#undef X
         }
         return 0;
     }

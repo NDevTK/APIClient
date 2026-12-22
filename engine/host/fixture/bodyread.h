@@ -1,6 +1,7 @@
 /* Request bodies a page composes out of an unknown: a JSON text JSON.stringify wrote and one a concatenation did, a form
-   text around an encodeURIComponent, a plain text, and a JSON type over a text that is none. One of test_forced.c's
-   exploring documents. It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
+   text around an encodeURIComponent, a plain text, a buffer, a JSON type over a text that is
+   none, and a cloned request's and response's buffer. One of
+   test_forced.c's exploring documents. It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_BODYREAD_H
 #define ENGINE_HOST_FIXTURE_BODYREAD_H
 #ifndef TF_CANVAS_INK
@@ -19,6 +20,9 @@ static const char HTML_BODYREAD[] =
     "}"
     "post('/api/br/width', '', JSON.stringify({ w: screen.width }));"
     "post('/api/br/broken', 'application/json', '{\"a\":');"
+    "var bytes = new Uint8Array(3); bytes[0] = 7; bytes[1] = screen.width; bytes[2] = 9;"
+    "fetch(new Request('/api/br/clone', { method: 'POST', body: bytes }).clone());"
+    "new Response(bytes).clone().arrayBuffer().then(function (b) { fetch('/api/br/cloned?n=' + b.byteLength); });"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
