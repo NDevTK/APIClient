@@ -61,7 +61,9 @@ function platform(sha, os) {
   return { at: when(path), run: field(text, 'run').split(' ')[0], steps, closed: /^red steps: /m.test(text) };
 }
 
-const shas = readdirSync(join(results, 'ci')).filter((d) => /^[0-9a-f]{40}$/.test(d));
+/* The revisions main holds: a lane's own run (engine/lanepush.mjs) is of unfinished work and of the documents it named. */
+const onMain = (sha) => { try { git('.', ['merge-base', '--is-ancestor', sha, 'HEAD']); return true; } catch { return false; } };
+const shas = readdirSync(join(results, 'ci')).filter((d) => /^[0-9a-f]{40}$/.test(d) && onMain(d));
 const runs = shas.map(fixtures).filter(Boolean).sort((a, b) => a.at.localeCompare(b.at));
 /* In the order of the revisions, since a run of an older one may finish last. */
 const committed = (sha) => { try { return git('.', ['log', '-1', '--format=%ct', sha]); } catch { return '0'; } };
