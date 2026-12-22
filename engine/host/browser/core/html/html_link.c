@@ -45,6 +45,7 @@
 #include "core/html/nonce_attribute.h" /* the request's nonce */
 #include "core/html/referrer_policy_attribute.h" /* the request's referrer policy */
 #include "core/html/cors_settings_attribute.h" /* the request's mode and credentials mode */
+#include "core/image/image_decoder.h"   /* whether a preloaded image decodes */
 #include "core/html/image_source_set.h" /* the source an `as=image` preload selects */
 #include "core/html/html_link.h"
 #include "core/html/parse_url.h"
@@ -54,6 +55,7 @@ static int      g_ready;
 static JSValue  g_state_key;
 static JSAtom   g_atom_state = JS_ATOM_NULL;
 static int      g_sheet_stepid = -1;   /* the process steps of a stylesheet's reply */
+static int      g_preloaded_stepid = -1;   /* and of a preload's */
 bool html_link_is(const lxb_dom_node_t *n)
 {
     return n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT && lxb_html_tree_node_is(n, LXB_TAG_LINK);
@@ -296,22 +298,104 @@ static void link_clear_sheet(JSContext *ctx, JSValueConst el)
     JS_FreeValue(ctx, had);
 }
 
-/* §4.6.8.20's response steps: a network error, the host's null, fires `error`, and any response fires `load`, a
-   404 included. The section notes that browsers do otherwise; what Chrome does has not been measured. */
-static JSValue link_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
-                            int magic, JSValueConst *func_data)
-{
-    JSValueConst el = func_data[0];
+/* §4.6.8.20's response steps, which fire `error` for a network error and `load` for every response. Chrome
+   159.0.8154.112 also fires `error` for a script, style or font whose status is 400 or more, and for an image that
+   does not decode, whatever its status; that is followed. A step machine, because the image's header is decoded a
+   rest unit at a time. */
+#define LINK_PRELOADED_STAGES(X) \
+    X(LPD_RESPONSE, "HTML §4.6.8.20 Link type \"preload\"'s process the linked resource (the response read)") \
+    X(LPD_HEADER,   "HTML §4.6.8.20 Link type \"preload\"'s process the linked resource (an image's header decoded)")
+enum { LINK_PRELOADED_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const link_preloaded_steps[] = { LINK_PRELOADED_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-    (void)this_val; (void)magic;
-    DCHECK(argc >= 1, "a preload reply was delivered with no response — the host calls this with the reply "
-                      "record or with null for a network error, and never with nothing");
-    DCHECK(argc < 1 || JS_IsObject(argv[0]) || JS_IsNull(argv[0]),
-           "a preload reply arrived as something other than the host's reply record — every host builds one "
-           "with fetch_reply_new or parses the trusted zone's JSON into one, and a bare string here is a host "
-           "still delivering only bytes");
-    element_load_event_queue(ctx, el, (argc >= 1 && JS_IsNull(argv[0])) ? "error" : "load",
-                             TASK_SOURCE_NOT_A_TASK, /*delays*/ false);
+typedef struct {
+    JSStepHdr     hdr;       /* first: the driver writes through it */
+    bool          started;
+    JSValue       body;      /* an image's body, whose bytes the decode borrows (owned) */
+    size_t        revealed;  /* the decode's coordinate */
+    ImageDecoder *decoder;   /* the decode at `revealed`, a re-derivable cache (image_decoder_at) */
+} LinkPreloaded;
+
+static void link_preloaded_decoder_destroy(JSContext *ctx, void *p)
+{
+    (void)ctx;
+    image_decoder_free(p);
+}
+
+static void link_preloaded_visit(JSContext *ctx, void *stp, JSStepVisit *v)
+{
+    LinkPreloaded *s = stp;
+
+    /* A new state is zeroed, and a zeroed JSValue is not JS_UNDEFINED. */
+    if (!s->started) return;
+    v->val(ctx, &s->body);
+    v->cache(ctx, (void **)&s->decoder, link_preloaded_decoder_destroy);
+}
+
+static void link_preload_event(JSContext *ctx, JSValueConst el, bool ok)
+{
+    element_load_event_queue(ctx, el, ok ? "load" : "error", TASK_SOURCE_NOT_A_TASK, /*delays*/ false);
+}
+
+static int link_preloaded_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    LinkPreloaded *s = stp;
+    JSValueConst el = JS_StepClosureData(&s->hdr, 0);
+    JSValueConst reply = step_arg(&s->hdr, 0);
+
+    (void)out_cb; (void)out_argc;
+    JS_FreeValue(ctx, cb_result);
+    STEP_DISPATCH(LINK_PRELOADED_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(LPD_RESPONSE);
+    {
+        const char *destination = JS_ToCString(ctx, JS_StepClosureData(&s->hdr, 2));
+        bool image, checked;
+
+        CHECK(destination != NULL, "§4.6.8.20: OOM reading a preload's destination");
+        DCHECK(s->hdr.argc >= 1 && (JS_IsObject(reply) || JS_IsNull(reply)),
+               "a preload was delivered something other than the host's reply record or a network error's null");
+        image = strcmp(destination, "image") == 0;
+        checked = !strcmp(destination, "script") || !strcmp(destination, "style") || !strcmp(destination, "font");
+        JS_FreeCString(ctx, destination);
+        s->started = true;
+        s->body = JS_UNDEFINED;
+        if (JS_IsNull(reply) || !image) {
+            link_preload_event(ctx, el, !JS_IsNull(reply) && !(checked && fetch_reply_status(ctx, reply) >= 400));
+            return JS_STEP_DONE;
+        }
+        s->body = fetch_reply_body(ctx, reply);
+        s->hdr.stage = LPD_HEADER;
+        return JS_STEP_YIELD;
+    }
+
+    STEP_ARM(LPD_HEADER);
+    {
+        size_t n = 0;
+        const uint8_t *bytes = fetch_body_bytes(ctx, s->body, &n);
+        ImageHeader hdr;
+        ImageHeaderAnswer answer = image_decoder_header_step(&s->decoder, bytes, n, &s->revealed, &hdr);
+
+        if (answer == IMAGE_HEADER_RESTS) return JS_STEP_YIELD;
+        link_preload_event(ctx, el, answer == IMAGE_HEADER_SIZED);
+        return JS_STEP_DONE;
+    }
+}
+
+static const JSTrampStepDef link_preloaded_def = {
+    sizeof(LinkPreloaded), link_preloaded_step, NULL, 0,
+    .visit = link_preloaded_visit,
+    .algorithm = "HTML §4.6.8.20 Link type \"preload\"'s process the linked resource",
+    .steps = link_preloaded_steps
+};
+
+/* A preload refused before it was sent, which is a network error. */
+static JSValue link_preload_refused(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
+                                    int magic, JSValueConst *func_data)
+{
+    (void)this_val; (void)argc; (void)magic;
+    DCHECK(argc >= 1 && JS_IsNull(argv[0]), "a refused preload was delivered something other than the network error");
+    link_preload_event(ctx, func_data[0], false);
     return JS_UNDEFINED;
 }
 
@@ -579,6 +663,7 @@ static void link_fetch_request(JSContext *ctx, lxb_dom_element_t *el, JSValueCon
    reads it, since nothing else does. */
 static void link_preload(JSContext *ctx, lxb_dom_element_t *el)
 {
+    JSValue destv;   /* the destination before translation */
     const char *preload_destination, *destination;
     size_t href_n = 0;
     const char *href;
@@ -673,12 +758,15 @@ static void link_preload(JSContext *ctx, lxb_dom_element_t *el)
         JS_FreeValue(ctx, uv);
     }
 
+    destv = JS_NewString(ctx, preload_destination);
+    CHECK(!JS_IsException(destv), "§4.6.8.20: OOM carrying a preload's destination to its reply");
     /* A potential-CORS request (§2.5.1 "Terminology"), so without `crossorigin` it carries credentials.
        §4.2.4.3 states no parser metadata. */
     link_fetch_request(ctx, el, wrap, abs, destination, CSP_PARSER_METADATA_EMPTY,
                        cors_potential_request_credentials(cors_settings_attribute_state(el)),
-                       cors_potential_request_mode(cors_settings_attribute_state(el)), link_deliver, -1,
-                       JS_UNDEFINED);
+                       cors_potential_request_mode(cors_settings_attribute_state(el)), link_preload_refused,
+                       g_preloaded_stepid, destv);
+    JS_FreeValue(ctx, destv);
     JS_FreeValue(ctx, wrap);
     free(abs);
 }
@@ -1422,6 +1510,7 @@ void html_link_declare(JSContext *ctx)
     CHECK(g_atom_state != JS_ATOM_NULL,
           "HTML §4.6.8.20 Link type \"preload\": the link processing state key could not be interned");
     g_sheet_stepid = JS_RegisterStepDef(rt, &link_sheet_def);
+    g_preloaded_stepid = JS_RegisterStepDef(rt, &link_preloaded_def);
     g_ready = 1;
 }
 
@@ -1433,5 +1522,6 @@ void html_link_free(JSRuntime *rt)
     JS_FreeValueRT(rt, g_state_key);
     g_state_key = JS_UNDEFINED;
     g_sheet_stepid = -1;
+    g_preloaded_stepid = -1;
     g_ready = 0;
 }

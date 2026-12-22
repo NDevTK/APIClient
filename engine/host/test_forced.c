@@ -1105,6 +1105,12 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/sheet/ls4.css", "text/css", "html { color: red }" },
     { "https://x.test/sheet/ls5.css", "text/css", "html { color: red }" },
     /* The sheets and scripts of fixture/sheetblock.h's documents. */
+    { "https://x.test/pl/missing.js", "text/plain", "Not Found", 0, 404 },
+    { "https://x.test/pl/missing.css", "text/plain", "Not Found", 0, 404 },
+    { "https://x.test/pl/missing.json", "text/plain", "Not Found", 0, 404 },
+    { "https://x.test/pl/missing.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1, 404 },
+    { "https://x.test/pl/text.png", "text/plain", "x{}" },
+    { "https://x.test/pl/fork", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/sheet/ss1.css", "text/css", ":root { --s1: 1 }" },
     { "https://x.test/sheet/ss2.css", "text/css", ":root { --s2: 2 }" },
     { "https://x.test/sheet/ss3.css", "text/css", ":root { --s3: 3 }" },
@@ -2573,6 +2579,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/locentry.h"
 #include "fixture/nonceask.h"
 #include "fixture/sheetsets.h"
+#include "fixture/preloaded.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -3298,6 +3305,7 @@ TF_DOCS[] = {
     { "locentry", HTML_LOCENTRY },
     { "nonceask", HTML_NONCEASK },
     { "sheetsets", HTML_SHEETSETS },
+    { "preloaded", HTML_PRELOADED },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },
