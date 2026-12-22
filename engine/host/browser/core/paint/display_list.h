@@ -265,6 +265,8 @@ typedef enum {
                                     image at four separate items and this is the ONE kind all four want — see
                                     the header's own paragraph for why the pixels are the LIST's and the mark
                                     carries an INDEX */
+    DISPLAY_MARK_SHADOW,         /* one `<shadow>` of a box-shadow (css-backgrounds-3 §6.1): `rect` and `radii` are the
+                                    shape that casts an outer one, or the padding box an inset one is seen through */
     DISPLAY_MARK_SURFACE         /* an embedded surface: the child navigable `surface` names presents its
                                     active document's own rendering in `rect` (its container's content box), clipped
                                     to `rect` and its inner `radii` (HTML §15.4.1 "Embedded content"'s iframe) */
@@ -474,6 +476,11 @@ typedef struct {
        whose area is infinite, and the index + 1 of the group enclosing it (0 for none). */
     uint32_t          group_parent;
     uint8_t           group_unbounded;
+    /* The SHADOW kind's index + 1 into the list's rounded rectangles, of the border box an outer shadow is cut out of or
+       the opening an inset one falls around; its blur radius; and which of the two it is. */
+    uint32_t          shadow_box;
+    uint8_t           shadow_inset;
+    DisplayPx         blur;
     /* The PATH kind's index into the list's own paths. */
     uint32_t          path;
     /* The GRADIENT kind's index into the list's own gradients. */
@@ -487,6 +494,10 @@ typedef struct {
        kind or the canvas kind. */
     DisplayClip       clip;
 } DisplayMark;
+
+/* How far a blurred edge reaches on either side of itself, in blur radii: three standard deviations, each half the blur
+   radius (css-backgrounds-3 §6.1.2 "Blurring Shadow Edges"). */
+#define DISPLAY_SHADOW_REACH 1.5
 
 /* A SEQUENCE OF MARKS, in the order CSS 2.1 §E.2 "Painting order" offered them. A zeroed struct is a valid
    EMPTY list — `display_list_init` states that rather than arranging it — so a list that has never been
@@ -544,6 +555,8 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark);
 void display_list_set_clip(DisplayList *dl, const DisplayPx rect[4], const DisplayRRect *rounded, size_t n);
 /* Narrows the clip that stands to `edge` too. */
 void display_list_narrow_clip(DisplayList *dl, const DisplayRRect *edge);
+/* Lays a rounded rectangle a SHADOW mark names, and answers that name. */
+uint32_t display_list_add_shadow_box(DisplayList *dl, const DisplayRRect *box);
 /* The clip that stands, and one read from the same list set again. */
 DisplayClip display_list_clip(const DisplayList *dl);
 void display_list_restore_clip(DisplayList *dl, DisplayClip clip);
