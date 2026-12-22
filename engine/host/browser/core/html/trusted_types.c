@@ -104,10 +104,13 @@ static size_t tt_function_head(const char *p, size_t n)
     return 0;
 }
 
-/* The @S sink a refusal of this type at this sink closes. A TrustedScriptURL sink runs no attacker text itself. */
+/* The @S sink a refusal of this type at this sink closes. A TrustedScriptURL sink runs no attacker text itself, and the
+   two parsers whose document nothing presents run none of their markup's. */
 static SolveDoor tt_door(TrustedTypeKind expected, const char *sink)
 {
-    if (expected == TRUSTED_TYPE_HTML) return SOLVE_DOOR_MARKUP;
+    if (expected == TRUSTED_TYPE_HTML)
+        return !strcmp(sink, "DOMParser parseFromString") || !strcmp(sink, "Document parseHTMLUnsafe")
+                   ? SOLVE_DOOR_NONE : SOLVE_DOOR_MARKUP;
     if (expected == TRUSTED_TYPE_SCRIPT_URL) return SOLVE_DOOR_NONE;
     return strcmp(sink, TRUSTED_TYPES_NAVIGATION_SINK) == 0 ? SOLVE_DOOR_NAVIGATION : SOLVE_DOOR_COMPILE;
 }
@@ -135,6 +138,8 @@ bool trusted_types_sink_mismatch_blocked(JSContext *ctx, TrustedTypeKind expecte
         csp_report_violation_for_trusted_type_sink(csp_reporter(ctx), policy, sink, text ? text + head : "",
                                                    n - head);
         if (!csp_policy_is_enforced(policy)) continue;
+        /* A markup sink announces its value once it is compliant, which a refused one never is. */
+        if (!blocked && tt_door(expected, sink) == SOLVE_DOOR_MARKUP) solve_html_sink(ctx, source);
         blocked = true;
         solve_policy_refused(ctx, tt_door(expected, sink), "require-trusted-types-for", policy, text ? text : "", n);
     }

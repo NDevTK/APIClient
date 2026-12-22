@@ -135,8 +135,8 @@ PolicyContainer *policy_container_clone(const PolicyContainer *src)
     }
 }
 
-void policy_container_enforce_policy(JSContext *ctx, JSValueConst owner, PolicyContainer *p,
-                                     const char *serialized_policy)
+void policy_container_enforce_policies(JSContext *ctx, JSValueConst owner, PolicyContainer *p,
+                                       const char *serialized_policies)
 {
     const PolicyCspState *cur;
     PolicyCspState *st;
@@ -146,25 +146,14 @@ void policy_container_enforce_policy(JSContext *ctx, JSValueConst owner, PolicyC
            "a policy was enforced upon a container that does not exist — CSP §2.2 \"Policies\" gives the list "
            "it would be appended to no home, so the policy would be delivered and silently unenforced; the "
            "caller that has no container is looking at a Document this engine gave none");
-    DCHECK(serialized_policy != NULL && *serialized_policy,
+    DCHECK(serialized_policies != NULL && *serialized_policies,
            "an EMPTY policy was enforced — CSP §2.2.2 \"Parse response's Content Security Policies\" appends a "
            "policy only when its directive set is not empty, and joining nothing into the list here would emit "
            "a stray U+002C that re-parses the list as one policy longer than it is");
-    /* CSP §2.2's list delimiter. */
-
-    /* Named residual. Not covered: a `<meta>` policy holding a comma, which is page input that this assert and
-       the count's below stop a dev build on. Next diff builds: one append for each comma-delimited policy, in
-       core/html/html_meta_csp.c. Chrome 159 enforces each as its own policy, and a release build does so
-       because the text is parsed again as a list. Absence shows as: a dev run that ends at such a `<meta>`. */
-    DCHECK(strchr(serialized_policy, ',') == NULL,
-           "a serialized CSP LIST reached the entry that appends ONE policy — CSP §2.2 makes U+002C the list "
-           "delimiter and §2.3's `directive-value` grammar excludes it from a policy, so this would be "
-           "appended as several policies enforced independently and the Document would be narrowed by a "
-           "directive its own markup never declared");
-    add_len = strlen(serialized_policy);
+    add_len = strlen(serialized_policies);
     /* A Document's sandboxing flags were computed at its creation, so the directive would do nothing here. HTML
        §4.2.5.3 step 4 removes it from every `<meta>` policy. */
-    DCHECK(policy_csp_derived_sandboxing_flags(serialized_policy, add_len) == 0,
+    DCHECK(policy_csp_derived_sandboxing_flags(serialized_policies, add_len) == 0,
            "a policy carrying a `sandbox` directive was enforced upon a Document that already exists — HTML "
            "§7.1.5 \"Sandboxing\" populates a Document's active sandboxing flag set from the navigation "
            "algorithm, which §7.4.5 \"Populating a session history entry\" runs ONCE before the Document is "
@@ -176,7 +165,7 @@ void policy_container_enforce_policy(JSContext *ctx, JSValueConst owner, PolicyC
        that runs the same parse. */
     cur = p->csp;
     for (st = p->csp_root; st; st = st->built_after)
-        if (st->base == cur && !strcmp(st->text + st->added, serialized_policy)) break;
+        if (st->base == cur && !strcmp(st->text + st->added, serialized_policies)) break;
     if (!st) {
         old_len = cur->text ? strlen(cur->text) : 0;
         st = lexbor_calloc(1, sizeof *st);
@@ -188,7 +177,7 @@ void policy_container_enforce_policy(JSContext *ctx, JSValueConst owner, PolicyC
             memcpy(st->text, cur->text, old_len);
             st->text[old_len++] = ',';
         }
-        memcpy(st->text + old_len, serialized_policy, add_len + 1);
+        memcpy(st->text + old_len, serialized_policies, add_len + 1);
         st->base = cur;
         st->added = old_len;
         /* The self-origin is not in the text. The report policies follow the enforce ones again. */
@@ -198,11 +187,8 @@ void policy_container_enforce_policy(JSContext *ctx, JSValueConst owner, PolicyC
         st->built_after = p->csp_root->built_after;
         p->csp_root->built_after = st;
     }
-    /* One more, exactly: the policy has at least one directive. */
-    DCHECK(st->list.n_policies == cur->list.n_policies + 1,
-           "enforcing a policy did not GROW this Document's CSP list by exactly one — CSP §2.2 makes the list "
-           "a LIST and §2.2.2 appends to it, so a count that stood still is a delivery that replaced or was "
-           "dropped and a count that jumped is one policy re-parsed as several");
+    DCHECK(st->list.n_policies > cur->list.n_policies,
+           "enforcing policies did not grow this Document's CSP list: each has at least one directive");
     DCHECK(st->list.self_origin == cur->list.self_origin,
            "a CSP list lost its §2.2 SELF-ORIGIN across an append — §2.2.2 states that origin from outside the "
            "bytes, so a re-parse cannot recover one and `'self'` would afterwards match nothing this Document "
@@ -405,28 +391,29 @@ SandboxFlags policy_csp_derived_sandboxing_flags(const char *serialized_csp_list
 
 /* CSP §4.4.1's steps for one policy. 'trusted-types-eval' permits compilation only where the realm requires
    Trusted Types for 'script', since only then did the steps before the walk run the source through them. */
-static bool policy_permits_compilation(const CspPolicy *policy, bool trusted_types_required)
+static bool policy_permits_compilation(const CspPolicy *policy, bool trusted_types_required, const char *source,
+                                       size_t source_len)
 {
     const CspDirective *d = csp_policy_string_compilation_directive(policy);
 
     /* A policy with neither directive says nothing about compilation. */
     if (!d) return true;
     if (trusted_types_required && csp_source_list_contains(d, "'trusted-types-eval'")) return true;
-    return csp_source_list_contains(d, "'unsafe-eval'");
+    return csp_source_list_allows_eval(d, source, source_len);
 }
 
 /* CSP §4.2.3's inner loop for one policy, as one lookup. Every directive with an inline check first asks §6.8.2
    for the effective directive of the type and §6.8.4 whether it is the one to run for it, which at most one
    directive of a policy is. That check is then §6.7.3.3 over its own value. */
-static bool policy_permits_inline(const CspPolicy *policy, CspInlineType type,
-                                  const lxb_dom_element_t *element, const char *source, size_t source_len)
+static bool policy_permits_inline(const CspPolicy *policy, CspInlineType type, const lxb_dom_element_t *element,
+                                  const char *nonce, size_t nonce_len, const char *source, size_t source_len)
 {
     const CspDirective *d =
         csp_policy_governing_directive(policy, csp_effective_directive_for_inline_checks(type));
 
     /* `img-src 'none'` alone blocks no inline content. */
     if (!d) return true;
-    return csp_element_match_source_list(d, element, type, source, source_len) == CSP_MATCHES;
+    return csp_element_match_source_list(d, element, type, nonce, nonce_len, source, source_len) == CSP_MATCHES;
 }
 
 /* The @S sink that a refusal of this inline type closes. */
@@ -450,14 +437,17 @@ static SolveDoor policy_inline_door(CspInlineType type)
    steps. Absence shows as: `style="..."` applied, and no securitypolicyviolation event, under `style-src 'none'`,
    which Chrome 159 blocks. */
 bool policy_allows_inline(CspReporter reporter, const PolicyContainer *p, CspInlineType type,
-                          const lxb_dom_element_t *element, const char *source, size_t source_len)
+                          const lxb_dom_element_t *element, const char *nonce, const char *source, size_t source_len)
 {
     bool allowed = true;
-    size_t i;
+    size_t nonce_len, i;
+
+    DCHECK(nonce != NULL, "CSP §4.2.3 was asked with no nonce stated: an element with none has the empty string");
+    nonce_len = strlen(nonce);
 
     if (!p) return true;
     for (i = 0; i < p->csp->list.n_policies; i++)
-        if (!policy_permits_inline(&p->csp->list.policies[i], type, element, source, source_len)) {
+        if (!policy_permits_inline(&p->csp->list.policies[i], type, element, nonce, nonce_len, source, source_len)) {
             /* The directive reported is §6.8.2's for the type, the one policy_permits_inline asked about. */
             csp_report_violation_for_global(reporter, &p->csp->list.policies[i],
                                             csp_effective_directive_for_inline_checks(type),
@@ -482,7 +472,7 @@ bool policy_allows_string_compilation(CspReporter reporter, const PolicyContaine
 
     if (!p) return true;
     for (i = 0; i < p->csp->list.n_policies; i++)
-        if (!policy_permits_compilation(&p->csp->list.policies[i], trusted_types_required)) {
+        if (!policy_permits_compilation(&p->csp->list.policies[i], trusted_types_required, source, source_len)) {
             /* The violation is the literal "script-src"'s. csp_violation.c takes the sample. */
             csp_report_violation_for_global(reporter, &p->csp->list.policies[i], "script-src", CSP_RESOURCE_EVAL,
                                             source, source_len, NULL);
@@ -504,9 +494,6 @@ bool policy_allows_string_compilation(CspReporter reporter, const PolicyContaine
    `child-src` run the check of the effective directive over their own value (§6.1.3.1, §6.1.1.1). For a script
    it is §6.7.1.1. For a style, §6.1.14.1 asks the nonce first. The others are §6.7.2.5 alone. */
 
-/* Named residual. Not covered: 'strict-dynamic' for a worker. Chrome 159 lets any worker load where the list
-   that governs `worker-src` holds it. Next diff builds: that test for the effective directive `worker-src`.
-   Absence shows as: `new Worker("/w.js")` refused under `script-src 'strict-dynamic' 'nonce-x'`. */
 static bool policy_blocks_request(const CspPolicy *policy, const UrlRecord *url, const char *effective,
                                   const char *destination, CspRequestMetadata metadata,
                                   const Origin *self_origin, int redirect_count)
@@ -535,6 +522,12 @@ static bool policy_blocks_request(const CspPolicy *policy, const UrlRecord *url,
         /* Step 1.3. 'strict-dynamic' decides the request outright, and the list's hosts are never asked. */
         if (csp_source_list_contains(d, "'strict-dynamic'"))
             return metadata.parser == CSP_PARSER_METADATA_PARSER_INSERTED;
+        if (csp_source_list_hash_matches_url(d, url))
+            return false;
+    } else if (!strcmp(effective, "worker-src")) {
+        /* Chrome 159.0.8154.112 lets 'strict-dynamic' admit any worker, whichever directive governs it. */
+        if (csp_source_list_contains(d, "'strict-dynamic'") || csp_source_list_hash_matches_url(d, url))
+            return false;
     } else if (!strcmp(effective, "style-src-elem")) {
         /* §6.1.14.1 step 3. */
         if (csp_nonce_match_source_list(d, metadata.nonce, metadata.nonce_len) == CSP_MATCHES)

@@ -35,6 +35,7 @@
 #include "core/dom/shadow_root.h"
 #include "core/frame/policy_container.h"
 #include "core/html/element_load_event.h"
+#include "core/html/nonce_attribute.h"
 #include "core/html/html_style_element.h"
 #include "core/idl_args.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -164,17 +165,22 @@ bool html_style_element_update_begin(lxb_dom_element_t *el, StyleBlockUpdate *u)
     {
         size_t clen = 0;
         lxb_char_t *content = lxb_dom_node_text_content(n, &clen);
+        JSValue nonce_slot = nonce_attribute_metadata(realm, el);
+        const char *nonce = JS_ToCString(realm, nonce_slot);
+        bool allowed;
 
+        CHECK(nonce != NULL, "HTML §4.2.6: OOM reading a style element's nonce");
         /* STEP 5 — "if the Should element's inline behavior be blocked by Content Security Policy? algorithm
            returns Blocked when executed upon the style element, style, and the style element's child text
            content, then return." That is CSP §4.2.3 "Should element's inline type behavior be blocked by
            Content Security Policy?" with type "style", which §6.8.2 maps to `style-src-elem` and §6.8.3 falls
            back through `style-src` to `default-src`.
-           THE ELEMENT IS PASSED, NOT JUST THE POLICY, and it is what makes `<style nonce=…>` work: §6.7.3.3's
-           nonce arm applies to inline STYLE exactly as it applies to inline script, so a policy of
-           `style-src 'nonce-abc'` allows this element and refuses the identical `<style>` beside it. */
-        if (!policy_allows_inline(csp_reporter(realm), document_policy(realm), CSP_INLINE_STYLE, el,
-                                  (const char *)content, clen)) {
+           §6.7.3.3's nonce arm applies to an inline style as it does to an inline script. */
+        allowed = policy_allows_inline(csp_reporter(realm), document_policy(realm), CSP_INLINE_STYLE, el, nonce,
+                                       (const char *)content, clen);
+        JS_FreeCString(realm, nonce);
+        JS_FreeValue(realm, nonce_slot);
+        if (!allowed) {
             if (content) lxb_dom_document_destroy_text(n->owner_document, content);
             /* The section returns with no event; Chrome 159.0.8154.112 fires `error`. */
             element_load_event_queue(realm, wrap, "error", TASK_SOURCE_DOM_MANIPULATION, /*delays*/ true);

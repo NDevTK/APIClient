@@ -2539,6 +2539,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/csp_eval.h"
 #include "fixture/cspworker.h"
 #include "fixture/jsnav.h"
+#include "fixture/cspsrc.h"
+#include "fixture/cspmarkup.h"
 #include "fixture/tt_eval.h"
 #include "fixture/fileparsefetch.h"
 #include "fixture/fileparseslice.h"
@@ -3286,6 +3288,10 @@ TF_DOCS[] = {
     { "jsnavttpol", HTML_JSNAVTTPOL },
     { "jsnavcsp", HTML_JSNAVCSP },
     { "jsnavfork", HTML_JSNAVFORK },
+    { "cspsrc", HTML_CSPSRC },
+    { "cspmeta", HTML_CSPMETA },
+    { "ttmarkup", HTML_TTMARKUP },
+    { "cspmarkup", HTML_CSPMARKUP },
     { "tt-eval", HTML_TT_EVAL },
     { "fileparse-fetch", HTML_FILEPARSE_FETCH },
     { "fileparse-slice", HTML_FILEPARSE_SLICE },

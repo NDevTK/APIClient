@@ -14,7 +14,7 @@
    carry a real element stay visibly different from the many that cannot. */
 static bool csp_ok(const PolicyContainer *p, CspInlineType type)
 {
-    return policy_allows_inline(csp_reporter_none(), p, type, NULL, "", 0);
+    return policy_allows_inline(csp_reporter_none(), p, type, NULL, "", "", 0);
 }
 
 static void policy_container_selftest(void)
@@ -334,8 +334,13 @@ static void csp_url_matching_selftest(void)
         /* §6.7.2.9 through a scheme-source, in BOTH directions: the relation is asymmetric. */
         { "http:", "https://a.test/x", https_self, CSP_MATCHES, "http: upgrades to https" },
         { "https:", "http://a.test/x", https_self, CSP_DOES_NOT_MATCH, "https: does NOT downgrade to http" },
-        { "ws:", "https://a.test/x", https_self, CSP_MATCHES, "§6.7.2.9 maps ws: onto http and https too" },
-        { "wss:", "http://a.test/x", https_self, CSP_DOES_NOT_MATCH, "wss: reaches https alone" },
+        { "ws:", "https://a.test/x", https_self, CSP_DOES_NOT_MATCH, "a socket's scheme admits no other request" },
+        { "ws:", "wss://a.test/x", https_self, CSP_MATCHES, "ws: upgrades to wss" },
+        { "https:", "wss://a.test/x", https_self, CSP_DOES_NOT_MATCH, "and a request's scheme admits no socket" },
+        { "*", "wss://a.test/x", https_self, CSP_MATCHES, "`*` matches a socket" },
+        { "a.test", "wss://a.test/x", https_self, CSP_DOES_NOT_MATCH, "a schemeless host has the page's scheme" },
+        { "'self'", "wss://x.test/x", https_self, CSP_MATCHES, "'self' admits a secure socket" },
+        { "'self'", "ws://x.test/x", https_self, CSP_DOES_NOT_MATCH, "and an https page's no other" },
         /* §6.7.2.10 — the wildcard label, the exact host, and the asymmetry between them. */
         { "*.example.com", "https://www.example.com/x", https_self, CSP_MATCHES, "*. matches a subdomain" },
         { "*.example.com", "https://example.com/x", https_self, CSP_DOES_NOT_MATCH,
@@ -347,9 +352,23 @@ static void csp_url_matching_selftest(void)
           "§6.7.2.10 step 4 is an ASCII case-insensitive match" },
         { "www.example.com", "https://sub.www.example.com/x", https_self, CSP_DOES_NOT_MATCH,
           "host-part matching is asymmetric — a host does not match a pattern naming its parent" },
-        /* §2.3.1's note, made structural by §6.7.2.10 step 1: an IP address is not a domain. */
-        { "127.0.0.1", "https://127.0.0.1/x", https_self, CSP_DOES_NOT_MATCH,
-          "`127.0.0.1` parses to an IPv4 NUMBER, which is not a domain, so no host-part can name it" },
+        /* An IPv4 address is compared as text, as in Chrome 159, where §6.7.2.10 step 1 refuses it. */
+        { "https://127.0.0.1", "https://127.0.0.1/x", https_self, CSP_MATCHES, "an IPv4 host-part" },
+        { "*.0.0.1", "https://127.0.0.1/x", https_self, CSP_MATCHES, "and its wildcard" },
+        { "https://[::1]", "https://[::1]/", https_self, CSP_DOES_NOT_MATCH, "host-char admits no bracket" },
+        /* The port upgrades with the scheme, and neither alone. Each row was read in Chrome 159. */
+        { "http://a.test:80", "https://a.test/x", https_self, CSP_MATCHES, "80 to 443 with http to https" },
+        { "http://a.test:443", "https://a.test/x", https_self, CSP_MATCHES, "443 stays under the upgrade" },
+        { "http://a.test:81", "https://a.test:81/x", https_self, CSP_DOES_NOT_MATCH, "no other port upgrades" },
+        { "http://a.test", "https://a.test:444/x", https_self, CSP_DOES_NOT_MATCH, "nor a null one to 444" },
+        { "a.test:80", "https://a.test/x", https_self, CSP_DOES_NOT_MATCH, "80 with no scheme to upgrade" },
+        { "a.test:80", "https://a.test/x", http_self, CSP_MATCHES, "and with the http page's" },
+        { "https://a.test:80", "https://a.test/x", https_self, CSP_DOES_NOT_MATCH, "https's port is not 80" },
+        /* A path is decoded whole, and an expression's query and fragment are cut. */
+        { "https://a.test/a%2Fb", "https://a.test/a/b", https_self, CSP_MATCHES, "an escaped solidus" },
+        { "https://a.test/a/b", "https://a.test/a%2Fb", https_self, CSP_MATCHES, "on either side" },
+        { "https://a.test/a?q=1", "https://a.test/a", https_self, CSP_MATCHES, "a query in an expression" },
+        { "https://a.test/a/", "https://a.test/a", https_self, CSP_DOES_NOT_MATCH, "a prefix is not its parent" },
         /* §6.7.2.11 — null against null, an explicit port, a scheme default, and `*`. */
         { "a.test", "http://a.test/x", http_self, CSP_MATCHES,
           "a null port-part matches a URL whose port the parser dropped" },
@@ -520,7 +539,7 @@ static void csp_url_matching_selftest(void)
         CHECK(policy_should_block_request(csp_reporter_none(), none, &u, "",
                                           csp_request_metadata_unstated(), 0) == CSP_REQUEST_ALLOWED,
               "§4.1.2 blocked a request on a REPORT policy — step 3.1 skips every one");
-        CHECK(policy_allows_inline(csp_reporter_none(), none, CSP_INLINE_SCRIPT, NULL, "", 0),
+        CHECK(policy_allows_inline(csp_reporter_none(), none, CSP_INLINE_SCRIPT, NULL, "", "", 0),
               "§4.2.3 blocked inline content on a REPORT policy — it reports and sets Blocked only for enforce");
         CHECK(policy_allows_string_compilation(csp_reporter_none(), none, false, NULL, 0),
               "§4.4.1 blocked string compilation on a REPORT policy");
@@ -631,6 +650,12 @@ static void csp_url_matching_selftest(void)
               CSP_PARSER_METADATA_EMPTY, CSP_REQUEST_BLOCKED,
               "§6.7.2.4 step 6.1's quantifier is UNIVERSAL — ONE unlisted source refuses the whole request, "
               "which is the note's \"non-empty subset\" read from the other end" },
+            { "script-src https: 'url-sha256-abcd'", "script", "", "", CSP_PARSER_METADATA_EMPTY,
+              CSP_REQUEST_BLOCKED, "a URL's hash turns the list's hosts off" },
+            { "script-src 'url-sha256-yqUZgVxSZbx2Hf7SGhxutz4E8Vizd0tf0IL+EqzLymM='", "script", "", "",
+              CSP_PARSER_METADATA_EMPTY, CSP_REQUEST_ALLOWED, "and admits the script at that address" },
+            { "script-src 'strict-dynamic'", "worker", "", "", CSP_PARSER_METADATA_PARSER_INSERTED,
+              CSP_REQUEST_ALLOWED, "'strict-dynamic' admits any worker" },
             { "script-src 'self'", "script", "", "sha256-abc123", CSP_PARSER_METADATA_EMPTY, CSP_REQUEST_BLOCKED,
               "§6.7.2.4 steps 2-3: a list holding no hash-source answers Does Not Match whatever the request "
               "carries, so the check falls through to §6.7.2.5 and a cross-origin URL is not 'self'" },
@@ -687,11 +712,8 @@ static void csp_element_matching_selftest(void)
     }
     CHECK(nonced != NULL && bare != NULL, "the fixture's two <style> elements were not both parsed into head");
 
-    /* §6.7.3.1 steps 1 and 4: presence of a `nonce` attribute is the whole question for a non-script element. */
-    CHECK(csp_element_is_nonceable(nonced), "a <style nonce=abc> is Nonceable");
-    CHECK(!csp_element_is_nonceable(bare), "a <style> with no nonce attribute is Not Nonceable");
-    CHECK(!csp_element_is_nonceable(NULL),
-          "§4.2.4 runs the inline check upon NULL, and step 1 answers it without a branch of its own");
+    CHECK(csp_element_is_nonceable(nonced) && !csp_element_is_nonceable(NULL),
+          "§6.7.3.1 refuses the nonce of a script with dangling markup, of no element, and of no other");
 
     {
         PolicyContainer *pol = policy_container_new("style-src 'nonce-abc'", NULL, self_origin, NULL,
@@ -705,23 +727,23 @@ static void csp_element_matching_selftest(void)
 
         /* THE POINT OF THE WHOLE CHANGE: the nonced element runs and the identical element beside it does
            not, under one policy, decided by the element rather than by the policy alone. */
-        CHECK(policy_allows_inline(csp_reporter_none(), pol, CSP_INLINE_STYLE, nonced, S, slen),
+        CHECK(policy_allows_inline(csp_reporter_none(), pol, CSP_INLINE_STYLE, nonced, "abc", S, slen),
               "<style nonce=abc> under style-src 'nonce-abc' must be ALLOWED — §6.7.3.3's nonce arm");
-        CHECK(!policy_allows_inline(csp_reporter_none(), pol, CSP_INLINE_STYLE, bare, S, slen),
+        CHECK(!policy_allows_inline(csp_reporter_none(), pol, CSP_INLINE_STYLE, bare, "", S, slen),
               "…and the <style> beside it, with no nonce, must be Blocked by the same policy");
-        CHECK(!policy_allows_inline(csp_reporter_none(), pol, CSP_INLINE_STYLE, NULL, S, slen),
+        CHECK(!policy_allows_inline(csp_reporter_none(), pol, CSP_INLINE_STYLE, NULL, "", S, slen),
               "…and so must an injected one, which has no element at all");
-        CHECK(!policy_allows_inline(csp_reporter_none(), other, CSP_INLINE_STYLE, nonced, S, slen),
+        CHECK(!policy_allows_inline(csp_reporter_none(), other, CSP_INLINE_STYLE, nonced, "abc", S, slen),
               "a nonce that does not match must not admit the element");
         /* §2.3.1's ABNF literal `'nonce-` is CASE-INSENSITIVE (RFC 5234 §2.3) and its base64-value is NOT:
            the value is data, not a keyword. These two lines differ only in which half is capitalised. */
-        CHECK(policy_allows_inline(csp_reporter_none(), cased, CSP_INLINE_STYLE, nonced, S, slen),
+        CHECK(policy_allows_inline(csp_reporter_none(), cased, CSP_INLINE_STYLE, nonced, "abc", S, slen),
               "the nonce-source PREFIX is matched ASCII case-insensitively");
-        CHECK(!policy_allows_inline(csp_reporter_none(), upper, CSP_INLINE_STYLE, nonced, S, slen),
+        CHECK(!policy_allows_inline(csp_reporter_none(), upper, CSP_INLINE_STYLE, nonced, "abc", S, slen),
               "…while the base64-value is compared exactly, so 'nonce-ABC' must not admit a nonce of abc");
         /* §6.7.3.3's own note: "Nonces only apply to inline script and inline style, not to attributes of
            either element or to javascript: navigations." The element is the same one. */
-        CHECK(!policy_allows_inline(csp_reporter_none(), pol, CSP_INLINE_STYLE_ATTRIBUTE, nonced, S, slen),
+        CHECK(!policy_allows_inline(csp_reporter_none(), pol, CSP_INLINE_STYLE_ATTRIBUTE, nonced, "abc", S, slen),
               "a nonce on the element must not admit a STYLE ATTRIBUTE — §6.7.3.3 step 2 excludes the type");
         policy_container_free(pol);
         policy_container_free(other);
@@ -765,6 +787,13 @@ static void csp_element_matching_selftest(void)
             { S512,    1, "the same, with its SHA-512 arm" },
             { S512URL, 1, "a base64url-spelled hash must match the same block — step 5.2.2 replaces '-' with "
                           "'+' and '_' with '/' before comparing" },
+            { "style-src 'sha256-p0bF+un5yUb9MBO6xRb8kPHlY2BdpHVtLiFkDrZPF64'", 1, "no padding is needed" },
+            { "style-src 'sha-256-p0bF+un5yUb9MBO6xRb8kPHlY2BdpHVtLiFkDrZPF64='", 1, "nor sha256's spelling" },
+            { "style-src 'unsafe-inline' 'sha256-abcde'", 1, "a value that does not decode is no hash-source" },
+            { "style-src 'unsafe-inline' 'ed25519-abcd'", 0, "a public key overrides 'unsafe-inline'" },
+            { "style-src 'unsafe-inline' 'url-sha256-abcd'", 1, "a URL's hash does not" },
+            { "default-src 'unsafe-inline' 'strict-dynamic'", 0, "'strict-dynamic' in default-src does" },
+            { "style-src 'unsafe-inline' 'strict-dynamic'", 1, "and in style-src does not" },
             { S256CASE,1, "the hash-algorithm part is matched ASCII case-insensitively" },
             { S256BAD, 0, "one byte of the published hash changed must BLOCK the identical element" },
             { S1,      1, "'sha1-…' is not a hash-source in §2.3.1's grammar, so §6.7.3.2 ignores it and the "
@@ -776,12 +805,12 @@ static void csp_element_matching_selftest(void)
             PolicyContainer *p = policy_container_new(ROWS[k].policy, NULL, self_origin, NULL,
                                                       serialized_embedder_policy_new(), /*integrity policy*/ NULL);
 
-            CHECK(!!policy_allows_inline(csp_reporter_none(), p, CSP_INLINE_STYLE, bare, S, slen) ==
+            CHECK(!!policy_allows_inline(csp_reporter_none(), p, CSP_INLINE_STYLE, bare, "", S, slen) ==
                       ROWS[k].expect,
                   ROWS[k].why);
             /* The ELEMENT is not what a hash arm reads — §6.7.3.3 step 5 is over `source` alone — so the
                nonce-less and the nonced element must answer alike under a hash policy. */
-            CHECK(!!policy_allows_inline(csp_reporter_none(), p, CSP_INLINE_STYLE, nonced, S, slen) == ROWS[k].expect,
+            CHECK(!!policy_allows_inline(csp_reporter_none(), p, CSP_INLINE_STYLE, nonced, "abc", S, slen) == ROWS[k].expect,
                   "§6.7.3.3's hash arm reads the SOURCE and not the element, so a nonce on the element must "
                   "not change its answer");
             policy_container_free(p);
@@ -797,10 +826,10 @@ static void csp_element_matching_selftest(void)
                 "style-src 'unsafe-hashes' 'sha256-p0bF+un5yUb9MBO6xRb8kPHlY2BdpHVtLiFkDrZPF64='", NULL,
                 self_origin, NULL, serialized_embedder_policy_new(), /*integrity policy*/ NULL);
 
-            CHECK(!policy_allows_inline(csp_reporter_none(), plain, CSP_INLINE_STYLE_ATTRIBUTE, bare, S, slen),
+            CHECK(!policy_allows_inline(csp_reporter_none(), plain, CSP_INLINE_STYLE_ATTRIBUTE, bare, "", S, slen),
                   "a hash alone must NOT admit a style attribute — §6.7.3.3 step 5's condition is `type is "
                   "\"script\" or \"style\", or unsafe-hashes flag is true`");
-            CHECK(policy_allows_inline(csp_reporter_none(), hashes, CSP_INLINE_STYLE_ATTRIBUTE, bare, S, slen),
+            CHECK(policy_allows_inline(csp_reporter_none(), hashes, CSP_INLINE_STYLE_ATTRIBUTE, bare, "", S, slen),
                   "…and 'unsafe-hashes' beside it must, which is the only thing that flag does");
             policy_container_free(plain);
             policy_container_free(hashes);
@@ -813,7 +842,7 @@ TF_SELFTEST(csp_element_matching_selftest);
 
 /* The container a parsed document ends up with: document_policy_new's created-with list, then HTML §4.2.5.3 step 5
    for each element in tree order, as core/dom/document.c's document_parsed performs it through
-   document_meta_csp_inserted (these trees have no Document record to hold the container, so no object owns it,
+   document_meta_csp_process (these trees have no Document record to hold the container, so no object owns it,
    no flow runs, and the append's owner is JS_UNDEFINED). */
 static PolicyContainer *tf_policy_parsed(lxb_html_document_t *dom, const char *csp, const char *csp_report_only,
                                          const Origin *self_origin, SerializedEmbedderPolicy embedder,
@@ -823,9 +852,9 @@ static PolicyContainer *tf_policy_parsed(lxb_html_document_t *dom, const char *c
     lxb_dom_node_t *cur;
 
     for (cur = lxb_dom_interface_node(dom)->first_child; cur; ) {
-        char *delivered = html_meta_csp_policy(cur);
+        char *delivered = html_meta_csp_policies(cur);
 
-        if (delivered) { policy_container_enforce_policy(NULL, JS_UNDEFINED, p, delivered); free(delivered); }
+        if (delivered) { policy_container_enforce_policies(NULL, JS_UNDEFINED, p, delivered); free(delivered); }
         if (cur->first_child) { cur = cur->first_child; continue; }
         while (cur && !cur->next) cur = cur->parent;
         if (cur) cur = cur->next;
@@ -936,6 +965,27 @@ static void document_policy_selftest(void)
               "the directives step 4 does NOT remove must still be enforced — a removal that took the whole "
               "policy would report every gated sink on such a page as unblocked");
 
+        {
+            /* Chrome enforces a pragma's comma-delimited parts each as a policy, on any descendant of a `head`. */
+            static const char *HEAD_COMMA =
+                "<html><head><noscript>"
+                "<meta http-equiv='Content-Security-Policy' content=\"img-src *, script-src 'self', sandbox\">"
+                "</noscript></head><body></body></html>";
+            lxb_html_document_t *comma_dom = dom_document_create();
+            PolicyContainer *comma_p;
+
+            html_parse_document(comma_dom, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED,
+                                (const lxb_char_t *)HEAD_COMMA, strlen(HEAD_COMMA));
+            comma_p = tf_policy_parsed(comma_dom, NULL, NULL, self_origin, serialized_embedder_policy_new(),
+                                       /*integrity policy*/ NULL);
+            CHECK(policy_container_csp_list(comma_p)->n_policies == 2,
+                  "a `<meta>` of two policies and a `sandbox` did not deliver exactly two");
+            CHECK(!csp_ok(comma_p, CSP_INLINE_SCRIPT_ATTRIBUTE),
+                  "a `<meta>`'s second policy was not enforced");
+            policy_container_free(comma_p);
+            dom_document_destroy(comma_dom);
+        }
+
         policy_container_free(body_p);
         policy_container_free(strip_p);
         dom_document_destroy(body_dom);
@@ -960,7 +1010,7 @@ static void document_policy_selftest(void)
         CHECK(csp_ok(grown, CSP_INLINE_SCRIPT_ATTRIBUTE),
               "the header-delivered 'unsafe-inline' must permit an inline handler BEFORE anything is appended "
               "— a fixture that starts blocked cannot tell an append from a no-op");
-        policy_container_enforce_policy(NULL, JS_UNDEFINED, grown, "script-src 'self'");
+        policy_container_enforce_policies(NULL, JS_UNDEFINED, grown, "script-src 'self'");
         list = policy_container_csp_list(grown);
         CHECK(list != NULL && list->n_policies == 2,
               "enforcing a policy on a container that already held one did not leave TWO — CSP §2.2 makes the "
@@ -976,7 +1026,7 @@ static void document_policy_selftest(void)
         /* AND ONTO A CONTAINER THAT HELD NONE, which is the common shape: a page with no `Content-Security-
            Policy` header and no parsed `<meta>` whose script installs one. The empty container is a real
            container holding zero policies, so the append is the same operation and not a construction. */
-        policy_container_enforce_policy(NULL, JS_UNDEFINED, empty, "script-src 'self'");
+        policy_container_enforce_policies(NULL, JS_UNDEFINED, empty, "script-src 'self'");
         CHECK(policy_container_csp_list(empty)->n_policies == 1,
               "enforcing the FIRST policy of a document's life left no policy — an empty list is a list, and a "
               "container that cannot take its first append is one no scripted policy ever reaches");

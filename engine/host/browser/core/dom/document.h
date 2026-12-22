@@ -687,7 +687,7 @@ lxb_dom_document_t *document_associated(JSContext *ctx);
 JSValue document_create_element_internal(JSContext *ctx, const char *local, size_t len);
 
 /* HTML §7.1.7's container a Document is created with: the response's policy (or the creator's clone), before any
-   `<meta>` is inserted, since §4.2.5.3 appends a meta policy at its insertion (document_meta_csp_inserted).
+   `<meta>` is inserted, since §4.2.5.3 appends a meta policy at its insertion (document_meta_csp_process).
    `csp` may be NULL; `self_origin` may not, because CSP §2.2 gives every list one. `embedder` is §7.1.4's item,
    passed through, and `referrer_policy` is the creating operation's item, NULL for the initial default. OWNED by
    the caller. */
@@ -711,7 +711,7 @@ const PolicyContainer *document_policy_of(const lxb_dom_document_t *dom);
    first would be a second reading of it (core/html/html_meta_csp.h states this from the component's side). The
    policy is enforced upon the ELEMENT'S NODE DOCUMENT, never the running realm's active one — a `<meta>`
    inserted into a DOMParser tree says nothing whatever about the page. */
-void document_meta_csp_inserted(lxb_dom_element_t *el);
+void document_meta_csp_process(lxb_dom_element_t *el);
 /* HTML §4.2.5.1 "Standard metadata names"' `referrer`, run when a meta element "is inserted into the document,
    or has its name or content attributes changed": sets the node document's policy container's referrer
    policy to what html_meta_referrer_policy answers, if anything. */

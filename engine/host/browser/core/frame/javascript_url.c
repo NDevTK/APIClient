@@ -94,7 +94,7 @@ static bool jsu_policy_allows(JSContext *ctx, const lxb_dom_element_t *element, 
     size_t url_n = 0;
     char *url = jsu_decoded_url(source, n, &url_n);
     bool allowed = policy_allows_inline(csp_reporter(ctx), document_policy(ctx), CSP_INLINE_NAVIGATION, element,
-                                        url, url_n);
+                                        /*nonce*/ "", url, url_n);
 
     free(url);
     return allowed;

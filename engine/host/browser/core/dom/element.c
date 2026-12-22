@@ -1860,7 +1860,7 @@ void element_insertion_steps(lxb_dom_node_t *n)
 
         /* HTML §4.2.5.3 "Pragma directives", Content security policy. First, because the fetches below are
            judged by the CSP list it adds to. */
-        document_meta_csp_inserted(el);
+        document_meta_csp_process(el);
         /* HTML §4.2.5.1 "Standard metadata names", `referrer`. */
         document_meta_referrer_changed(el);
         html_meta_default_style_changed(el);   /* HTML §4.2.5.3 "Pragma directives" */
@@ -2460,8 +2460,10 @@ static void element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const ch
     /* HTML §4.2.5.1 "Standard metadata names", `referrer`. */
     if (!(ns && *ns) && local && (!strcmp(local, "name") || !strcmp(local, "content")))
         document_meta_referrer_changed(el);
-    if (!(ns && *ns) && local && (!strcmp(local, "http-equiv") || !strcmp(local, "content")))
+    if (!(ns && *ns) && local && (!strcmp(local, "http-equiv") || !strcmp(local, "content"))) {
+        document_meta_csp_process(el);
         html_meta_default_style_changed(el);
+    }
     html_style_element_attr_changed(el, ns, local);
     /* HTML §4.6.8's appropriate times to fetch a link. */
     html_link_attr_changed(rctx, el, ns, local, old_val, old_len, val, val_len);

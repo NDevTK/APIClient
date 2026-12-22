@@ -3709,7 +3709,7 @@ static void document_install_members(JSContext *ctx, JSValueConst proto)
 
 /* HTML §7.1.7's policy container for a new Document. `csp` is the response's `Content-Security-Policy`, or the
    creator's list for a document made from no response; `csp_report_only` is the report-only header. A `<meta>`
-   policy is appended later, by document_meta_csp_inserted. */
+   policy is appended later, by document_meta_csp_process. */
 PolicyContainer *document_policy_new(const char *csp, const char *csp_report_only, const Origin *self_origin,
                                      SerializedEmbedderPolicy embedder, const char *integrity_policy,
                                      const char *referrer_policy)
@@ -3738,9 +3738,10 @@ const PolicyContainer *document_policy_of(const lxb_dom_document_t *dom)
 }
 
 /* HTML §4.2.5.3 "Pragma directives"' content security policy state, run at the insertion of every element,
-   whether the parser or a script inserts it. The policy is enforced on the element's node document, which need
-   not be the realm's active one. */
-void document_meta_csp_inserted(lxb_dom_element_t *el)
+   whether the parser or a script inserts it, and, as Chrome 159.0.8154.112 does, at every change of an inserted
+   `<meta>`'s `content` or `http-equiv`, each adding what the element then says. The policy is enforced on the
+   element's node document, which need not be the realm's active one. */
+void document_meta_csp_process(lxb_dom_element_t *el)
 {
     const lxb_dom_node_t *n;
     Document *d;
@@ -3755,7 +3756,7 @@ void document_meta_csp_inserted(lxb_dom_element_t *el)
            "already asserted a realm for this node's document, and a realm is a record, so an absence here is "
            "a node inserted into a tree nothing owns");
     /* Steps 1 to 4. NULL when this element delivers no policy. */
-    delivered = html_meta_csp_policy(n);
+    delivered = html_meta_csp_policies(n);
     if (!delivered)
         return;
     if (!d->policy) {
@@ -3771,7 +3772,7 @@ void document_meta_csp_inserted(lxb_dom_element_t *el)
     /* Step 5. The `document` object owns the storage that the flow's delta captures. */
     DCHECK(JS_IsObject(d->doc_obj),
            "a `<meta http-equiv>` enforced a policy upon a Document before its `document` object existed");
-    policy_container_enforce_policy(d->realm, d->doc_obj, d->policy, delivered);
+    policy_container_enforce_policies(d->realm, d->doc_obj, d->policy, delivered);
     free(delivered);
 }
 
@@ -5136,7 +5137,7 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
         lxb_dom_node_t *cur;
         for (cur = lxb_dom_interface_node(dom)->first_child; cur; ) {
             if (cur->type == LXB_DOM_NODE_TYPE_ELEMENT) {
-                document_meta_csp_inserted(lxb_dom_interface_element(cur));
+                document_meta_csp_process(lxb_dom_interface_element(cur));
                 document_meta_referrer_changed(lxb_dom_interface_element(cur));
                 html_meta_default_style_changed(lxb_dom_interface_element(cur));
             }

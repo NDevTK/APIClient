@@ -71,8 +71,10 @@ void nonce_attribute_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const c
    the same reason HTML §4.12.1.1's cloning steps beside it tolerate one. */
 void nonce_attribute_cloned(JSContext *ctx, lxb_dom_node_t *src, lxb_dom_node_t *copy);
 
-/* The cryptographic nonce metadata HTML §4.12.1.1 and §4.2.4.3's create a link request put on a request: the slot's
-   value as a String (owned), which is the content attribute's only until the page writes one of the two. The empty
+/* The element's nonce as CSP reads it, for its inline content and as the cryptographic nonce metadata that HTML
+   §4.12.1.1 and §4.2.4.3's create a link request put on a request: the slot's value as a String (owned), which is the
+   content attribute's only until the page writes one of the two. Chrome 159.0.8154.112 strips its white space, and
+   ignores the nonce of a script that is not nonceable (CSP §6.7.3.1), a `<script src>`'s too. The empty
    string for an element with no slot, and for an unknown nonce, which the write asked against every nonce-source of
    the document's policies (NonceAskWork) and which is none of them. */
 JSValue nonce_attribute_metadata(JSContext *ctx, lxb_dom_element_t *el);

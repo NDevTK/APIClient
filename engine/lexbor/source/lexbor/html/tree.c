@@ -506,6 +506,7 @@ lxb_html_tree_append_attributes(lxb_html_tree_t *tree,
         attr = lxb_dom_element_attr_by_local_name_data(element,
                                                        token_attr->name);
         if (attr != NULL) {
+            element->duplicate_attribute = true;
             token_attr = token_attr->next;
             continue;
         }

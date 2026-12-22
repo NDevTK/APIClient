@@ -120,6 +120,10 @@ struct lxb_dom_element {
     /* DOM 4.8's shadow root, as an OWNING edge -- see the block above the struct. */
     lxb_dom_shadow_root_t          *baseline_shadow_root;
 
+    /* The tag this element was parsed from repeated an attribute's name (HTML §13.2.5.33 Attribute name state's
+       duplicate-attribute error), which CSP §6.7.3.1 step 3 asks of a script. Written by the parser alone. */
+    bool                           duplicate_attribute;
+
     /* Named by lxb_dom_capture_element_created; the parse arm by the embedder's tree hook. */
     lxb_dom_element_creation_t     creation;
 };

@@ -21,7 +21,7 @@ typedef enum {
    value is compared as a string and never decoded. */
 bool csp_source_is_nonce(CspToken expression);
 
-/* §2.3.1's hash-source, over sha256, sha384 and sha512. */
+/* A hash-source over content, in the forms Chrome 159 reads (csp_source_list.c). */
 bool csp_source_is_hash(CspToken expression);
 
 /* Whether the list holds an expression that is an ASCII case-insensitive match for `keyword`, which includes
@@ -32,17 +32,27 @@ bool csp_source_list_contains(const CspDirective *directive, const char *keyword
    step, and reads the list alone. */
 bool csp_source_list_allows_all_inline(const CspDirective *directive, CspInlineType type);
 
-/* §6.7.3.1 Is element nonceable? NULL is not nonceable: a `javascript:` URL and a breakout inserted nowhere
-   have no element. */
+/* §6.7.3.1 Is element nonceable?, for an element that has a nonce: whether its nonce counts. NULL is not nonceable. */
 bool csp_element_is_nonceable(const lxb_dom_element_t *element);
 
 /* §6.7.3.3 Does element match source list for type and source?, which every directive's inline check ends in.
 
-   `element` may be NULL, as above. `source` is the bytes that a hash-source is matched against: the child text
-   content of a script or style element, the value of an event handler or `style` attribute, and a whole
-   `javascript:` URL, scheme included. It is UTF-8, borrowed, and need not be NUL-terminated. */
+   `element` is NULL for a `javascript:` navigation. `nonce` is what HTML §2.5.6 answers for the element
+   (nonce_attribute_metadata), "" for one with none or for a type that takes none. `source` is the bytes that a
+   hash-source is matched against: the child text content of a script or style element, the value of an event handler
+   or `style` attribute, and a whole `javascript:` URL, scheme included. Both are UTF-8, borrowed, and need no
+   terminator. */
 CspMatch csp_element_match_source_list(const CspDirective *directive, const lxb_dom_element_t *element,
-                                       CspInlineType type, const char *source, size_t source_len);
+                                       CspInlineType type, const char *nonce, size_t nonce_len,
+                                       const char *source, size_t source_len);
+
+/* Whether the list admits the compilation of the string `source` (§4.4.1): 'unsafe-eval', which an 'eval-…' hash in
+   the list turns off, or the hash of the string itself. */
+bool csp_source_list_allows_eval(const CspDirective *directive, const char *source, size_t source_len);
+
+/* Whether the list holds a 'url-…' hash of this script's address. Such a hash anywhere in the list also turns its hosts
+   off (csp_source_list_match_url). */
+bool csp_source_list_hash_matches_url(const CspDirective *directive, const UrlRecord *url);
 
 /* §6.7.2.3 Does nonce match source list? and §6.7.2.4 Does integrity metadata match source list?, over the
    fields of a Fetch §2.2.5 request. A request with neither has the empty string, its initial value, which

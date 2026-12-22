@@ -89,43 +89,46 @@ bool csp_list_nonce_source(const CspList *list, size_t i, const char **p, size_t
     return false;
 }
 
-/* §2.3.1's hash-algorithm and the digest that §6.7.3.3 maps each to. */
+/* A hash-source as Chrome 159.0.8154.112 reads one. §2.3.1 has three algorithms; Chrome also takes each with a "-"
+   after "sha", and "ed25519" for a public key, which is the digest of no content. A value that does not decode is no
+   hash-source, so it does not override 'unsafe-inline'. */
+typedef struct {
+    bool                digests;     /* false for ed25519 */
+    SecureHashAlgorithm alg;
+    const char         *value;       /* the base64-value part, without its padding */
+    size_t              value_len;
+} CspHashSource;
 
-/* Named residual. Not covered: what Chrome 159 reads as a hash. It takes `'sha-256-…'` and `'ed25519-…'`,
-   ignores a missing "=", and drops a value that does not decode (`'sha256-abcde'`), which then no longer
-   overrides 'unsafe-inline'. It also has `'url-sha256-…'`, which disables a script list's hosts, and
-   `'eval-sha256-…'`, which disables 'unsafe-eval'. Next diff builds: these in csp_hash_source_parse, compared
-   as decoded bytes, and the last two asked by §6.7.1.1's and §4.4.1's callers in policy_container.c. Absence
-   shows as: a page whose hash has no "=" loses its inline script, and an `eval` that a policy with an
-   `'eval-…'` hash blocks in Chrome runs. */
-static const struct { const char *opener; SecureHashAlgorithm alg; } CSP_HASH_ALGORITHMS[] = {
-    { "'sha256-", SECURE_HASH_SHA256 },
-    { "'sha384-", SECURE_HASH_SHA384 },
-    { "'sha512-", SECURE_HASH_SHA512 },
-};
-#define CSP_HASH_ALGORITHMS_N ((int)(sizeof CSP_HASH_ALGORITHMS / sizeof CSP_HASH_ALGORITHMS[0]))
+/* What a hash-source is over: content, or by its prefix a request's URL ('url-…') or a compiled string ('eval-…'). */
+typedef enum { CSP_HASH_OF_CONTENT = 0, CSP_HASH_OF_URL, CSP_HASH_OF_EVAL } CspHashOf;
 
-/* Whether the token is a hash-source, which digest it names, and where its hash-algorithm and base64-value
-   parts are. */
-/* The hash-algorithm is also given as text, since §6.7.2.4 compares it with the text of Subresource Integrity's
-   token. */
-static bool csp_hash_source_parse(CspToken expression, SecureHashAlgorithm *palg,
-                                  const char **pname, size_t *pname_len,
-                                  const char **pvalue, size_t *pvalue_len)
+static bool csp_hash_source_parse(CspToken t, CspHashOf of, CspHashSource *out)
 {
-    int i;
+    static const char *const OPENERS[] = { "'", "'url-", "'eval-" };
+    static const struct { const char *name; bool digests; SecureHashAlgorithm alg; } ALGORITHMS[] = {
+        { "sha256-", true, SECURE_HASH_SHA256 },  { "sha384-", true, SECURE_HASH_SHA384 },
+        { "sha512-", true, SECURE_HASH_SHA512 },  { "sha-256-", true, SECURE_HASH_SHA256 },
+        { "sha-384-", true, SECURE_HASH_SHA384 }, { "sha-512-", true, SECURE_HASH_SHA512 },
+        { "ed25519-", false, SECURE_HASH_SHA256 },
+    };
+    size_t k = strlen(OPENERS[of]), i, n;
+    CspToken rest;
 
-    for (i = 0; i < CSP_HASH_ALGORITHMS_N; i++) {
-        size_t k = strlen(CSP_HASH_ALGORITHMS[i].opener);
+    if (!csp_prefix_ci(t, OPENERS[of])) return false;
+    rest.p = t.p + k;
+    rest.n = t.n - k;
+    for (i = 0; i < sizeof ALGORITHMS / sizeof ALGORITHMS[0]; i++) {
+        size_t an = strlen(ALGORITHMS[i].name);
 
-        if (!csp_prefix_ci(expression, CSP_HASH_ALGORITHMS[i].opener)) continue;
-        if (!csp_quoted_base64_tail(expression, k)) return false;
-        if (palg) *palg = CSP_HASH_ALGORITHMS[i].alg;
-        /* The opener without its U+0027 and U+002D, from the token, in the author's case. */
-        if (pname) *pname = expression.p + 1;
-        if (pname_len) *pname_len = k - 2;
-        if (pvalue) *pvalue = expression.p + k;
-        if (pvalue_len) *pvalue_len = expression.n - k - 1;
+        if (!csp_prefix_ci(rest, ALGORITHMS[i].name)) continue;
+        if (!csp_quoted_base64_tail(rest, an)) return false;
+        n = rest.n - an - 1;
+        while (n && rest.p[an + n - 1] == '=') n--;
+        if (n % 4 == 1) return false;
+        out->digests = ALGORITHMS[i].digests;
+        out->alg = ALGORITHMS[i].alg;
+        out->value = rest.p + an;
+        out->value_len = n;
         return true;
     }
     return false;
@@ -133,24 +136,70 @@ static bool csp_hash_source_parse(CspToken expression, SecureHashAlgorithm *palg
 
 bool csp_source_is_hash(CspToken expression)
 {
-    return csp_hash_source_parse(expression, NULL, NULL, NULL, NULL, NULL);
+    CspHashSource h;
+
+    return csp_hash_source_parse(expression, CSP_HASH_OF_CONTENT, &h);
 }
 
-/* §6.7.3.3's comparison of a digest with a base64-value part, where "-" stands for "+" and "_" for "/". Both
-   strings must have the same padding. */
-static bool csp_hash_value_equal(const char *actual, size_t actual_len, const char *expected, size_t expected_len)
+/* Whether the list holds a hash-source over `of`. */
+static bool csp_list_has_hash(const CspDirective *directive, CspHashOf of)
+{
+    CspHashSource h;
+    size_t i;
+
+    for (i = 0; i < directive->n_value; i++)
+        if (csp_hash_source_parse(directive->value[i], of, &h)) return true;
+    return false;
+}
+
+/* §6.7.3.3 step 5.2.2's comparison of a base64 text with a hash-source's value, where "-" stands for "+" and "_" for
+   "/". Neither side's padding counts. */
+static bool csp_hash_value_equal(const char *actual, size_t actual_len, const CspHashSource *h)
 {
     size_t i;
 
-    if (actual_len != expected_len) return false;
+    while (actual_len && actual[actual_len - 1] == '=') actual_len--;
+    if (actual_len != h->value_len) return false;
     for (i = 0; i < actual_len; i++) {
-        char e = expected[i];
+        char e = h->value[i], a = actual[i];
 
         if (e == '-') e = '+';
         else if (e == '_') e = '/';
-        if (actual[i] != e) return false;
+        if (a == '-') a = '+';
+        else if (a == '_') a = '/';
+        if (a != e) return false;
     }
     return true;
+}
+
+/* Whether a hash-source over `of` in the list is the digest of the `n` bytes at `p`. */
+static bool csp_list_hash_matches(const CspDirective *directive, CspHashOf of, const char *p, size_t n)
+{
+    CspHashSource h;
+    size_t i;
+
+    for (i = 0; i < directive->n_value; i++) {
+        uint8_t digest[SECURE_HASH_MAX_DIGEST];
+        char actual[96];   /* the largest digest, 64 bytes, is 88 characters of base64 */
+        SecureHash sh;
+        size_t an;
+
+        if (!csp_hash_source_parse(directive->value[i], of, &h) || !h.digests) continue;
+        secure_hash_init(&sh, h.alg);
+        secure_hash_update(&sh, (const uint8_t *)p, n);
+        secure_hash_finish(&sh, digest, sizeof digest);
+        an = JS_Base64Encode(actual, sizeof actual, digest, secure_hash_digest_size(h.alg));
+        CHECK(an > 0, "CSP §6.7.3.3 step 5.2.2's base64 encoding did not fit its buffer");
+        if (csp_hash_value_equal(actual, an, &h)) return true;
+    }
+    return false;
+}
+
+bool csp_source_list_allows_eval(const CspDirective *directive, const char *source, size_t source_len)
+{
+    DCHECK(directive != NULL, "a compilation was asked of a source list that does not exist");
+    if (csp_list_hash_matches(directive, CSP_HASH_OF_EVAL, source, source_len)) return true;
+    return csp_source_list_contains(directive, "'unsafe-eval'") && !csp_list_has_hash(directive, CSP_HASH_OF_EVAL);
 }
 
 bool csp_source_list_contains(const CspDirective *directive, const char *keyword)
@@ -191,39 +240,24 @@ CspMatch csp_nonce_match_source_list(const CspDirective *directive, const char *
     return CSP_DOES_NOT_MATCH;
 }
 
-/* §6.7.2.4 step 3's question, which the list answers alone. */
-static bool csp_list_has_hash_source(const CspDirective *directive)
-{
-    size_t i;
-
-    for (i = 0; i < directive->n_value; i++)
-        if (csp_source_is_hash(directive->value[i])) return true;
-    return false;
-}
-
-/* §6.7.2.4 step 6's question for one integrity source. The values must be identical: this step does not map
-   base64url onto base64, as §6.7.3.3 does. */
+/* §6.7.2.4 step 6's question for one integrity source. The step wants identical values; Chrome 159.0.8154.112 compares
+   the bytes they decode to. */
 static bool csp_list_holds_integrity_source(const CspDirective *directive, const SriHashExpression *src)
 {
+    static const struct { const char *name; SecureHashAlgorithm alg; } NAMES[] = {
+        { "sha256", SECURE_HASH_SHA256 }, { "sha384", SECURE_HASH_SHA384 }, { "sha512", SECURE_HASH_SHA512 },
+    };
+    const CspToken name = { src->alg, src->alg_len };
+    CspHashSource h;
     size_t i, k;
 
-    for (i = 0; i < directive->n_value; i++) {
-        const char *name = NULL, *b64 = NULL;
-        size_t name_len = 0, b64_len = 0;
-
-        if (!csp_hash_source_parse(directive->value[i], NULL, &name, &name_len, &b64, &b64_len)) continue;
-        if (name_len != src->alg_len || b64_len != src->val_len) continue;
-        for (k = 0; k < name_len; k++) {
-            char a = name[k], b = src->alg[k];
-
-            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
-            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
-            if (a != b) break;
-        }
-        if (k != name_len) continue;
-        /* A hash-source's value is never empty, so a bare `sha256` in an `integrity` attribute matches nothing. */
-        if (memcmp(b64, src->val, b64_len) == 0) return true;
-    }
+    for (k = 0; k < sizeof NAMES / sizeof NAMES[0] && !csp_token_is(name, NAMES[k].name); k++)
+        ;
+    if (k == sizeof NAMES / sizeof NAMES[0]) return false;
+    for (i = 0; i < directive->n_value; i++)
+        if (csp_hash_source_parse(directive->value[i], CSP_HASH_OF_CONTENT, &h) && h.digests &&
+            h.alg == NAMES[k].alg && csp_hash_value_equal(src->val, src->val_len, &h))
+            return true;
     return false;
 }
 
@@ -241,7 +275,7 @@ CspMatch csp_integrity_match_source_list(const CspDirective *directive, const ch
     DCHECK(integrity != NULL || integrity_len == 0,
            "§6.7.2.4 was given a length with no integrity bytes — the field it reads is Fetch §2.2.5's "
            "integrity metadata of some request, and a caller that has none states a zero length");
-    if (!csp_list_has_hash_source(directive))
+    if (!csp_list_has_hash(directive, CSP_HASH_OF_CONTENT))
         return CSP_DOES_NOT_MATCH;
     sri_parse_metadata(&parse, integrity, integrity_len);
     /* Step 5's empty set. */
@@ -262,19 +296,16 @@ bool csp_source_list_allows_all_inline(const CspDirective *directive, CspInlineT
     DCHECK(directive != NULL, "§6.7.3.2 was asked about a source list that does not exist — a policy with no "
                               "governing directive for this check permits it, and that is the CALLER's answer "
                               "to give, not a list-allows-nothing answer for this one");
-    /* §6.7.3.2. A nonce or a hash anywhere in the list overrides 'unsafe-inline'. */
-
-    /* Named residual. Not covered: 'strict-dynamic' in a `default-src` that governs an inline style, where
-       Chrome 159 lets it override 'unsafe-inline' too. Next diff builds: the governing directive's name read
-       here for the style types. Absence shows as: a `<style>` applied under `default-src 'unsafe-inline'
-       'strict-dynamic'`, which Chrome blocks. */
+    /* §6.7.3.2. A nonce or a hash anywhere in the list overrides 'unsafe-inline', and so does 'strict-dynamic': for
+       the script types, and in Chrome 159.0.8154.112 for a style too where the governing directive is
+       `default-src`. */
     for (i = 0; i < directive->n_value; i++) {
         CspToken e = directive->value[i];
 
         if (csp_source_is_nonce(e) || csp_source_is_hash(e))
             return false;
         if ((type == CSP_INLINE_SCRIPT || type == CSP_INLINE_SCRIPT_ATTRIBUTE ||
-             type == CSP_INLINE_NAVIGATION) &&
+             type == CSP_INLINE_NAVIGATION || csp_token_is(directive->name, "default-src")) &&
             csp_token_is(e, "'strict-dynamic'"))
             return false;
         if (csp_token_is(e, "'unsafe-inline'"))
@@ -304,60 +335,52 @@ static bool csp_bytes_contain_ci(const lxb_char_t *hay, size_t n, const char *ne
     return false;
 }
 
-/* HTML's `script`. */
+/* A `script` element, HTML's or SVG's. */
 static bool csp_is_script_element(const lxb_dom_element_t *element)
 {
     const lxb_dom_node_t *n = lxb_dom_interface_node((lxb_dom_element_t *)element);
     size_t len = 0;
     const lxb_char_t *name;
 
-    if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || n->ns != LXB_NS_HTML) return false;
+    if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || (n->ns != LXB_NS_HTML && n->ns != LXB_NS_SVG)) return false;
     name = lxb_dom_element_local_name((lxb_dom_element_t *)element, &len);
     return name && len == 6 && memcmp(name, "script", 6) == 0;
 }
 
+/* A dangling tag that swallows the next element's nonce (§7.2.1 Dangling markup attacks) leaves its text in an
+   attribute's name or value. */
+static bool csp_dangling_markup(const lxb_char_t *s, size_t n)
+{
+    return s != NULL && (csp_bytes_contain_ci(s, n, "<script") || csp_bytes_contain_ci(s, n, "<style") ||
+                         csp_bytes_contain_ci(s, n, "<link"));
+}
+
+/* §6.7.3.1, without its first step: whether the element has a nonce is the nonce's to say (HTML §2.5.6). Chrome
+   159.0.8154.112 asks it of an SVG `script` too, and looks for "<link" as well. */
 bool csp_element_is_nonceable(const lxb_dom_element_t *element)
 {
     lxb_dom_element_t *el = (lxb_dom_element_t *)element;
     lxb_dom_attr_t *a;
 
-    /* Step 1 asks for the attribute's presence: `<style nonce="">` is nonceable, and then matches no nonce-source. */
-
-    /* Named residual. Not covered: the element's nonce as Chrome 159 reads it, which is HTML §2.5.6's
-       [[CryptographicNonce]] with its white space stripped, and never the attribute. Next diff builds:
-       nonce_attribute_current's value here and in §6.7.3.3's nonce arm, with the fork that an unknown nonce
-       needs. Absence shows as: `s.nonce = 'abc'` on a created script, with no attribute, runs under
-       `'nonce-abc'` in Chrome and is blocked here. */
     if (!el) return false;
-    if (!lxb_dom_element_has_attribute(el, (const lxb_char_t *)"nonce", 5)) return false;
+    if (!csp_is_script_element(el)) return true;
+    /* Step 3. */
+    if (el->duplicate_attribute) return false;
+    for (a = lxb_dom_element_first_attribute(el); a; a = lxb_dom_element_next_attribute(a)) {
+        size_t len = 0;
+        const lxb_char_t *text = lxb_dom_attr_qualified_name(a, &len);
 
-    /* Step 2, against a dangling tag that swallows the next element's nonce (§7.2.1 Dangling markup attacks):
-       the swallowed text lands in an attribute's name or its value. */
-
-    /* Named residual. Not covered: step 3, a duplicate attribute seen by the tokenizer; an SVG `script`; and
-       the request of a `<script src>`, whose metadata solver/engine.c's script_csp_meta takes from the slot
-       without this question. Chrome 159 asks all three. Next diff builds: the parse error recorded on the
-       element by Lexbor's tokenizer, and this predicate asked before the request's nonce is stated. Absence
-       shows as: `<script nonce=abc x="<script" src=…>` or `<script nonce=abc x=1 x=2>` runs under
-       `'nonce-abc'`, which Chrome blocks. */
-    if (csp_is_script_element(el)) {
-        for (a = lxb_dom_element_first_attribute(el); a; a = lxb_dom_element_next_attribute(a)) {
-            size_t len = 0;
-            const lxb_char_t *s = lxb_dom_attr_qualified_name(a, &len);
-
-            if (s && (csp_bytes_contain_ci(s, len, "<script") || csp_bytes_contain_ci(s, len, "<style")))
-                return false;
-            len = 0;
-            s = lxb_dom_attr_value(a, &len);
-            if (s && (csp_bytes_contain_ci(s, len, "<script") || csp_bytes_contain_ci(s, len, "<style")))
-                return false;
-        }
+        if (csp_dangling_markup(text, len)) return false;
+        len = 0;
+        text = lxb_dom_attr_value(a, &len);
+        if (csp_dangling_markup(text, len)) return false;
     }
     return true;
 }
 
 CspMatch csp_element_match_source_list(const CspDirective *directive, const lxb_dom_element_t *element,
-                                       CspInlineType type, const char *source, size_t source_len)
+                                       CspInlineType type, const char *nonce, size_t nonce_len,
+                                       const char *source, size_t source_len)
 {
     bool unsafe_hashes = false;
     size_t i;
@@ -373,21 +396,9 @@ CspMatch csp_element_match_source_list(const CspDirective *directive, const lxb_
         return CSP_MATCHES;
 
     /* Step 2. A nonce applies to an inline script or style element only. */
-    if ((type == CSP_INLINE_SCRIPT || type == CSP_INLINE_STYLE) && csp_element_is_nonceable(element)) {
-        size_t nlen = 0;
-        const lxb_char_t *nonce = lxb_dom_element_get_attribute((lxb_dom_element_t *)element,
-                                                                (const lxb_char_t *)"nonce", 5, &nlen);
-
-        for (i = 0; i < directive->n_value; i++) {
-            const char *b64 = NULL;
-            size_t b64_len = 0;
-
-            if (!csp_nonce_source_parse(directive->value[i], &b64, &b64_len)) continue;
-            /* The value is compared as bytes. */
-            if (nonce && b64_len == nlen && memcmp(b64, nonce, nlen) == 0)
-                return CSP_MATCHES;
-        }
-    }
+    if ((type == CSP_INLINE_SCRIPT || type == CSP_INLINE_STYLE) &&
+        csp_nonce_match_source_list(directive, nonce, nonce_len) == CSP_MATCHES)
+        return CSP_MATCHES;
 
     /* Steps 3 and 4. 'unsafe-hashes' extends the hash arm to event handlers, `style` attributes and
        `javascript:` URLs. */
@@ -398,45 +409,16 @@ CspMatch csp_element_match_source_list(const CspDirective *directive, const lxb_
         }
     }
 
-    /* Step 5. The bytes are already UTF-8. */
-    if (type == CSP_INLINE_SCRIPT || type == CSP_INLINE_STYLE || unsafe_hashes) {
-        for (i = 0; i < directive->n_value; i++) {
-            CspToken e = directive->value[i];
-
-            /* Step 5's 'strict-dynamic' admits an inline script whose element is not parser-inserted. The
-               element is asked, since HTML §4.12.1.1 defines the fact on it. */
-            if (csp_token_is(e, "'strict-dynamic'")) {
-                if (type == CSP_INLINE_SCRIPT && element != NULL &&
-                    html_script_parser_metadata(element) != HTML_SCRIPT_PARSER_METADATA_PARSER_INSERTED)
-                    return CSP_MATCHES;
-                continue;
-            }
-            /* The digest of the source, base64-encoded (RFC 4648 §4), against the value. */
-            {
-                SecureHashAlgorithm alg;
-                const char *b64 = NULL;
-                size_t b64_len = 0;
-
-                if (csp_hash_source_parse(e, &alg, NULL, NULL, &b64, &b64_len)) {
-                    uint8_t digest[SECURE_HASH_MAX_DIGEST];
-                    /* The largest digest, 64 bytes, is 88 characters of base64. */
-                    char actual[96];
-                    SecureHash h;
-                    size_t n;
-
-                    secure_hash_init(&h, alg);
-                    secure_hash_update(&h, (const uint8_t *)source, source_len);
-                    secure_hash_finish(&h, digest, sizeof digest);
-                    n = JS_Base64Encode(actual, sizeof actual, digest, secure_hash_digest_size(alg));
-                    CHECK(n > 0, "§6.7.3.3 step 5.2.2's base64 encoding did not fit the buffer this file sizes "
-                                 "for it — the size is RFC 4648 §4's over FIPS 180-4 Figure 1's largest digest, "
-                                 "so a refusal here means one of those two changed and the other did not");
-                    if (csp_hash_value_equal(actual, n, b64, b64_len))
-                        return CSP_MATCHES;
-                }
-            }
-        }
-    }
+    /* Step 5. The bytes are already UTF-8. Its 'strict-dynamic' admits an inline script whose element is not
+       parser-inserted; the element is asked, since HTML §4.12.1.1 defines the fact on it. */
+    if (type == CSP_INLINE_SCRIPT && element != NULL &&
+        lxb_dom_interface_node((lxb_dom_element_t *)element)->ns == LXB_NS_HTML &&   /* not SVG's, as in Chrome */
+        csp_source_list_contains(directive, "'strict-dynamic'") &&
+        html_script_parser_metadata(element) != HTML_SCRIPT_PARSER_METADATA_PARSER_INSERTED)
+        return CSP_MATCHES;
+    if ((type == CSP_INLINE_SCRIPT || type == CSP_INLINE_STYLE || unsafe_hashes) &&
+        csp_list_hash_matches(directive, CSP_HASH_OF_CONTENT, source, source_len))
+        return CSP_MATCHES;
     return CSP_DOES_NOT_MATCH;
 }
 
@@ -494,9 +476,6 @@ typedef struct {
 
 /* Splits a scheme-source or a host-source. False for any other token. */
 
-/* Named residual. Not covered: a "?" or "#" in the path-part, which the grammar does not admit and Chrome 159
-   cuts off with all that follows. Next diff builds: that cut here. Absence shows as: `script-src
-   https://h/a.js?v=1` refuses the script at that address, since the path compared below holds no query. */
 static bool csp_host_source_parse(CspToken e, CspHostSource *out)
 {
     const char *p = e.p;
@@ -542,8 +521,10 @@ static bool csp_host_source_parse(CspToken e, CspHostSource *out)
         /* The two scans stop only at a ":", consumed above, or a "/". */
         DCHECK(p[i] == '/', "§2.3.1's host-source scan stopped at a byte that is neither a port nor a path — "
                             "the two scans above end only at ':' or '/', so this is a third exit nobody wrote");
+        /* Chrome cuts a query and a fragment from an expression, which §2.3.1's grammar does not admit. */
         out->path.p = p + i;
-        out->path.n = n - i;
+        while (i < n && p[i] != '?' && p[i] != '#') i++;
+        out->path.n = (size_t)(p + i - out->path.p);
     }
     return true;
 }
@@ -555,178 +536,111 @@ bool csp_source_is_scheme_or_host_source(CspToken expression)
     return csp_host_source_parse(expression, &hs);
 }
 
-/* §6.7.2.9. `http:` admits https and `ws:` admits wss, and neither the other way round. `a` is the expression's
-   scheme or the self-origin's, `b` the URL's, which is lowercase. */
-static CspMatch csp_scheme_part_match(CspToken a, const char *b)
+/* How one part of a URL meets one part of an expression. An upgrade is a match through https or wss, and a scheme and
+   a port may not be upgraded apart: `http://x.test:81` does not match `https://x.test:81`. */
+typedef enum { CSP_PART_NO = 0, CSP_PART_EXACT, CSP_PART_UPGRADE, CSP_PART_WILDCARD } CspPart;
+
+/* §6.7.2.9. `a` is the expression's scheme or the self-origin's, `b` the URL's, which is lowercase. The section lets
+   `ws:` admit http and `wss:` https, since a socket's request has an http URL; Chrome 159.0.8154.112 asks a socket by
+   its own URL (core/websockets/web_socket.c), and neither admits the other there. */
+static CspPart csp_scheme_part_match(CspToken a, const char *b)
 {
-    if (csp_token_is(a, b))                                                    return CSP_MATCHES;
-    if (csp_token_is(a, "http") && !strcmp(b, "https"))                        return CSP_MATCHES;
-    if (csp_token_is(a, "ws") &&
-        (!strcmp(b, "wss") || !strcmp(b, "http") || !strcmp(b, "https")))      return CSP_MATCHES;
-    if (csp_token_is(a, "wss") && !strcmp(b, "https"))                         return CSP_MATCHES;
-    return CSP_DOES_NOT_MATCH;
+    if (csp_token_is(a, b)) return CSP_PART_EXACT;
+    if ((csp_token_is(a, "http") && !strcmp(b, "https")) || (csp_token_is(a, "ws") && !strcmp(b, "wss")))
+        return CSP_PART_UPGRADE;
+    return CSP_PART_NO;
+}
+
+/* The URL's host as §6.7.2.10 compares it. The section matches a domain only; Chrome compares an IPv4 address too, as
+   text, so `*.0.0.1` matches 127.0.0.1. A URL with no host has "". Owned. */
+static char *csp_url_host_text(const UrlHost *host)
+{
+    char *out = host->kind == URL_HOST_NULL ? lexbor_calloc(1, 1) : url_serialize_host(host);
+
+    CHECK(out != NULL, "CSP §6.7.2.10: OOM serializing a URL's host");
+    return out;
 }
 
 /* §6.7.2.10. */
-
-/* Named residual. Not covered: Chrome 159 matches an IPv4 host-part against that address, as text. Next diff
-   builds: the serialized host compared here for an IPv4 host. Absence shows as: `connect-src
-   http://127.0.0.1:8080` refuses a request there that Chrome sends. */
-static CspMatch csp_host_part_match(CspToken pattern, const UrlHost *host)
+static bool csp_host_part_match(CspToken pattern, const char *host)
 {
-    size_t i;
+    size_t hn = strlen(host), i, n = pattern.n;
+    const char *p = pattern.p;
 
-    /* Step 1. */
-    if (host->kind != URL_HOST_DOMAIN)
-        return CSP_DOES_NOT_MATCH;
-    DCHECK(host->domain != NULL, "§4.2's DOMAIN host carries no bytes — a record the host parser produced "
-                                 "always does, so this one was written by something else");
-    if (pattern.n == 1 && pattern.p[0] == '*')
-        return CSP_MATCHES;
-    if (pattern.n >= 2 && pattern.p[0] == '*' && pattern.p[1] == '.') {
+    if (n == 1 && p[0] == '*') return true;
+    if (n >= 2 && p[0] == '*' && p[1] == '.') {
         /* The dot stays in the pattern, so `*.example.com` does not match `notexample.com`. */
-        size_t rn = pattern.n - 1, hn = strlen(host->domain);
-
-        if (hn < rn) return CSP_DOES_NOT_MATCH;
-        for (i = 0; i < rn; i++) {
-            char a = pattern.p[1 + i], b = host->domain[hn - rn + i];
-            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
-            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
-            if (a != b) return CSP_DOES_NOT_MATCH;
-        }
-        return CSP_MATCHES;
+        p++;
+        n--;
+        if (hn < n) return false;
+        host += hn - n;
+        hn = n;
     }
-    /* Steps 4 and 5. */
-    {
-        size_t hn = strlen(host->domain);
+    if (hn != n) return false;
+    for (i = 0; i < n; i++) {
+        char a = p[i], b = host[i];
 
-        if (hn != pattern.n) return CSP_DOES_NOT_MATCH;
-        for (i = 0; i < hn; i++) {
-            char a = pattern.p[i], b = host->domain[i];
-            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
-            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
-            if (a != b) return CSP_DOES_NOT_MATCH;
-        }
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b) return false;
     }
-    return CSP_MATCHES;
+    return true;
 }
 
-/* §6.7.2.11. `has_input` false is the algorithm's null input, which matches a URL with no port or its scheme's
-   default one. */
-
-/* Named residual. Not covered: Chrome 159's upgrade of the port, where `http://h:80` admits `https://h/`. Next
-   diff builds: port 80 matched with an https URL on port 443 when the scheme matched as an upgrade. Absence
-   shows as: that request refused. */
-static CspMatch csp_port_part_match(CspToken input, bool has_input, const UrlRecord *url)
+/* An expression's port-part: -1 for none, -2 for one no URL has. */
+static int csp_port_part(CspToken t)
 {
-    long normalized = -1;   /* null */
+    long v = 0;
     size_t i;
 
-    DCHECK(!has_input || csp_port_part_valid(input.p, input.n),
-           "§6.7.2.11's assert: its input is null, \"*\", or a sequence of ASCII digits — anything else is an "
-           "expression csp_host_source_parse should have refused to call a host-source");
-    if (has_input && input.n == 1 && input.p[0] == '*')
-        return CSP_MATCHES;
-    if (has_input) {
-        normalized = 0;
-        for (i = 0; i < input.n; i++) {
-            normalized = normalized * 10 + (input.p[i] - '0');
-            /* No URL has a larger port. */
-            if (normalized > 65535) return CSP_DOES_NOT_MATCH;
-        }
+    if (t.n == 0) return -1;
+    for (i = 0; i < t.n; i++) {
+        v = v * 10 + (t.p[i] - '0');
+        if (v > 65535) return -2;
     }
-    if (normalized == url->port)
-        return CSP_MATCHES;
-    if (url->port == -1) {
-        int def = url_default_port(url->scheme);
-        if (def >= 0 && normalized == def) return CSP_MATCHES;
-    }
-    return CSP_DOES_NOT_MATCH;
+    return (int)v;
 }
 
-/* The length of Infra's strict split on U+002F, which keeps empty strings. */
-static size_t csp_path_seg_count(const char *s, size_t n)
+/* §6.7.2.11, with Chrome's upgrade, by which `http://x.test:80` matches `https://x.test/`. `scheme` is the
+   expression's, or the self-origin's for one with none. */
+static CspPart csp_port_part_match(CspToken input, CspToken scheme, const UrlRecord *url)
 {
-    size_t i, c = 1;
+    int port, def = url_default_port(url->scheme);
+    bool from_http = csp_token_is(scheme, "http");
 
-    for (i = 0; i < n; i++)
-        if (s[i] == '/') c++;
-    return c;
+    if (input.n == 1 && input.p[0] == '*') return CSP_PART_WILDCARD;
+    port = csp_port_part(input);
+    if (port == url->port) return port == -1 ? CSP_PART_WILDCARD : CSP_PART_EXACT;
+    if ((port == 80 || ((port == -1 || port == 443) && from_http)) &&
+        (url->port == 443 || (url->port == -1 && def == 443)))
+        return CSP_PART_UPGRADE;
+    if (url->port == -1 && port == def) return CSP_PART_EXACT;
+    return CSP_PART_NO;
 }
 
-/* The k-th string of that split. */
-static void csp_path_seg(const char *s, size_t n, size_t k, const char **out, size_t *out_n)
+/* §6.7.2.12, where `a` is the expression's path-part and `b` the URL's path: `/a/` matches `/a/b`, and `/a` only
+   itself. The section splits both on "/" and decodes the pieces; Chrome decodes both whole, so `/a%2Fb` matches
+   `/a/b`. */
+static bool csp_path_part_match(CspToken a, const char *b, size_t bn)
 {
-    size_t i = 0, start = 0, seen = 0;
+    char *da, *db;
+    size_t an = 0, dn = 0;
+    bool same;
 
-    for (i = 0; i <= n; i++) {
-        if (i == n || s[i] == '/') {
-            if (seen == k) { *out = s + start; *out_n = i - start; return; }
-            seen++;
-            start = i + 1;
-        }
-    }
-    DFAIL("a path segment past the end of a strict split was asked for — the caller counted the segments with "
-          "csp_path_seg_count and then indexed past that count");
-    *out = s;
-    *out_n = 0;
+    if (!a.n || (a.n == 1 && !bn)) return true;
+    da = url_percent_decode(a.p, a.n, &an);
+    db = url_percent_decode(b, bn, &dn);
+    CHECK(da != NULL && db != NULL, "CSP §6.7.2.12: OOM percent-decoding a path");
+    same = (da[an - 1] == '/' ? dn >= an : dn == an) && !memcmp(da, db, an);
+    free(da);
+    free(db);
+    return same;
 }
 
-/* §6.7.2.12, where `a` is the expression's path-part and `b` the URL's path. `/a/` matches `/a/b`, and not the
-   other way round. Pieces are compared percent-decoded. */
-
-/* Named residual. Not covered: Chrome 159 decodes both paths whole and compares them as prefixes, so `/a%2Fb`
-   matches `/a/b`. Next diff builds: that comparison in place of the split. Absence shows as: a request refused
-   whose path escapes a solidus that the policy spells out, or the reverse. */
-static CspMatch csp_path_part_match(CspToken a, const char *b, size_t bn)
+/* Fetch §2.1's HTTP(S) scheme, or a socket's. */
+static bool csp_network_scheme(const char *scheme)
 {
-    size_t na, nb, i;
-    bool exact;
-
-    if (!a.n)
-        return CSP_MATCHES;
-    if (a.n == 1 && a.p[0] == '/' && !bn)
-        return CSP_MATCHES;
-    exact = a.p[a.n - 1] != '/';
-    na = csp_path_seg_count(a.p, a.n);
-    nb = csp_path_seg_count(b, bn);
-    if (na > nb)
-        return CSP_DOES_NOT_MATCH;
-    if (exact && na != nb)
-        return CSP_DOES_NOT_MATCH;
-    if (!exact) {
-        const char *last;
-        size_t last_n;
-
-        csp_path_seg(a.p, a.n, na - 1, &last, &last_n);
-        DCHECK(last_n == 0, "§6.7.2.12 step 7's assert: a path-part that does not end in a solidus was about "
-                            "to have a NON-empty final segment removed — the split and the exact-match test "
-                            "have disagreed about which character the path ends with");
-        na--;
-    }
-    for (i = 0; i < na; i++) {
-        const char *pa, *pb;
-        size_t pan, pbn, da_n = 0, db_n = 0;
-        char *da, *db;
-        bool same;
-
-        csp_path_seg(a.p, a.n, i, &pa, &pan);
-        csp_path_seg(b, bn, i, &pb, &pbn);
-        da = url_percent_decode(pa, pan, &da_n);
-        db = url_percent_decode(pb, pbn, &db_n);
-        CHECK(da != NULL && db != NULL, "CSP: OOM percent-decoding a path segment for §6.7.2.12");
-        same = da_n == db_n && !memcmp(da, db, da_n);
-        free(da);
-        free(db);
-        if (!same) return CSP_DOES_NOT_MATCH;
-    }
-    return CSP_MATCHES;
-}
-
-/* Fetch §2.1's HTTP(S) scheme. */
-static bool csp_http_scheme(const char *scheme)
-{
-    return !strcmp(scheme, "http") || !strcmp(scheme, "https");
+    return !strcmp(scheme, "http") || !strcmp(scheme, "https") || !strcmp(scheme, "ws") || !strcmp(scheme, "wss");
 }
 
 /* Whether the port is the scheme's default one. The URL parser stores a default port as null. */
@@ -735,67 +649,60 @@ static bool csp_port_is_default_for(int port, const char *scheme)
     return port == -1 || port == url_default_port(scheme);
 }
 
+static CspMatch csp_host_source_match_url(const CspHostSource *hs, const UrlRecord *url, const Origin *self_origin,
+                                          int redirect_count)
+{
+    CspToken scheme = hs->scheme;
+    CspPart schemes, ports;
+    char *host, *path;
+    bool matches;
+
+    if (!scheme.n) {
+        /* An opaque origin has no scheme to measure the expression against. */
+        if (origin_is_opaque(self_origin)) return CSP_DOES_NOT_MATCH;
+        scheme.p = origin_scheme(self_origin);
+        scheme.n = strlen(scheme.p);
+    }
+    schemes = csp_scheme_part_match(scheme, url->scheme);
+    if (schemes == CSP_PART_NO) return CSP_DOES_NOT_MATCH;
+    if (hs->scheme_source) return CSP_MATCHES;
+    ports = csp_port_part_match(hs->port, scheme, url);
+    if (ports == CSP_PART_NO) return CSP_DOES_NOT_MATCH;
+    if (schemes == CSP_PART_UPGRADE && ports == CSP_PART_EXACT) return CSP_DOES_NOT_MATCH;
+    if (ports == CSP_PART_UPGRADE && schemes == CSP_PART_EXACT) return CSP_DOES_NOT_MATCH;
+    host = csp_url_host_text(&url->host);
+    matches = csp_host_part_match(hs->host, host);
+    free(host);
+    if (!matches) return CSP_DOES_NOT_MATCH;
+    /* A redirect's target is asked without the path, which would tell the page where it led. */
+    if (hs->path.n && redirect_count == 0) {
+        path = url_serialize_path(url);
+        CHECK(path != NULL, "CSP: OOM serializing a URL's path for §6.7.2.8");
+        matches = csp_path_part_match(hs->path, path, strlen(path));
+        free(path);
+    }
+    return matches ? CSP_MATCHES : CSP_DOES_NOT_MATCH;
+}
+
 CspMatch csp_source_match_url(CspToken expression, const UrlRecord *url, const Origin *self_origin,
                               int redirect_count)
 {
     CspHostSource hs;
 
-    DCHECK(url != NULL && url->scheme != NULL,
-           "§6.7.2.8 was asked about a URL with no scheme — every arm of it reads one, and a record without "
-           "one came from a parse that FAILED and whose failure the caller read as success");
-    DCHECK(self_origin != NULL,
-           "§6.7.2.8 was asked with NO self-origin. §2.2 puts one on every CSP list and §2.2.2 states it from "
-           "the response's URL; without it the `'self'` keyword — which is in nearly every policy on the web — "
-           "would match nothing, and a page's own scripts would report as CSP-blocked");
-    DCHECK(redirect_count >= 0, "§6.7.2.8 was given a negative redirect count — Fetch's request holds a count "
-                                "of redirects followed, which begins at zero");
+    DCHECK(url != NULL && url->scheme != NULL, "CSP §6.7.2.8 was asked about a URL with no scheme");
+    DCHECK(self_origin != NULL, "CSP §6.7.2.8 was asked with no self-origin, which every CSP list has");
+    DCHECK(redirect_count >= 0, "CSP §6.7.2.8 was given a negative redirect count");
 
-    /* Step 1. `*` matches an HTTP(S) URL and one of the self-origin's scheme, so it does not admit `data:` or
-       `blob:`. */
+    /* Step 1. `*` matches a network scheme and the self-origin's, so it does not admit `data:` or `blob:`. */
     if (expression.n == 1 && expression.p[0] == '*') {
-        if (csp_http_scheme(url->scheme))
+        if (csp_network_scheme(url->scheme))
             return CSP_MATCHES;
         if (!origin_is_opaque(self_origin) && !strcmp(origin_scheme(self_origin), url->scheme))
             return CSP_MATCHES;
         return CSP_DOES_NOT_MATCH;
     }
-
-    if (csp_host_source_parse(expression, &hs)) {
-        if (hs.scheme.n && csp_scheme_part_match(hs.scheme, url->scheme) == CSP_DOES_NOT_MATCH)
-            return CSP_DOES_NOT_MATCH;
-        if (hs.scheme_source)
-            return CSP_MATCHES;
-
-        if (url->host.kind == URL_HOST_NULL)
-            return CSP_DOES_NOT_MATCH;
-        /* An expression with no scheme-part is measured against the self-origin's scheme. An opaque origin has
-           none. */
-        if (!hs.scheme.n) {
-            CspToken os;
-
-            if (origin_is_opaque(self_origin))
-                return CSP_DOES_NOT_MATCH;
-            os.p = origin_scheme(self_origin);
-            os.n = strlen(os.p);
-            if (csp_scheme_part_match(os, url->scheme) == CSP_DOES_NOT_MATCH)
-                return CSP_DOES_NOT_MATCH;
-        }
-        if (csp_host_part_match(hs.host, &url->host) == CSP_DOES_NOT_MATCH)
-            return CSP_DOES_NOT_MATCH;
-        if (csp_port_part_match(hs.port, hs.port.n != 0, url) == CSP_DOES_NOT_MATCH)
-            return CSP_DOES_NOT_MATCH;
-        if (hs.path.n && redirect_count == 0) {
-            char *path = url_serialize_path(url);
-            CspMatch m;
-
-            CHECK(path != NULL, "CSP: OOM serializing a URL's path for §6.7.2.8");
-            m = csp_path_part_match(hs.path, path, strlen(path));
-            free(path);
-            if (m == CSP_DOES_NOT_MATCH)
-                return CSP_DOES_NOT_MATCH;
-        }
-        return CSP_MATCHES;
-    }
+    if (csp_host_source_parse(expression, &hs))
+        return csp_host_source_match_url(&hs, url, self_origin, redirect_count);
 
     /* `'self'`: the same origin, or a secure upgrade of it on the same or the default port. */
     if (csp_token_is(expression, "'self'")) {
@@ -832,8 +739,27 @@ CspMatch csp_source_list_match_url(const CspDirective *directive, const UrlRecor
         return CSP_DOES_NOT_MATCH;
     if (directive->n_value == 1 && csp_token_is(directive->value[0], "'none'"))
         return CSP_DOES_NOT_MATCH;
+    /* The hash of a URL in the list takes the place of its hosts (csp_source_list_hash_matches_url). */
+    if (csp_list_has_hash(directive, CSP_HASH_OF_URL))
+        return CSP_DOES_NOT_MATCH;
     for (i = 0; i < directive->n_value; i++)
         if (csp_source_match_url(directive->value[i], url, self_origin, redirect_count) == CSP_MATCHES)
             return CSP_MATCHES;
     return CSP_DOES_NOT_MATCH;
+}
+
+/* Named residual. Not covered: the hash of a same-origin script's address relative to the document's, with and without
+   a leading "/", which Chrome 159 takes too. Next diff builds: those two texts, from the document's URL. Absence shows
+   as: a script refused whose policy hashes `app.js` and not the whole address. */
+bool csp_source_list_hash_matches_url(const CspDirective *directive, const UrlRecord *url)
+{
+    char *text;
+    bool matches;
+
+    if (!csp_list_has_hash(directive, CSP_HASH_OF_URL)) return false;
+    text = url_serialize(url, /*exclude_fragment*/ true);
+    CHECK(text != NULL, "CSP: OOM serializing a URL for its hash");
+    matches = csp_list_hash_matches(directive, CSP_HASH_OF_URL, text, strlen(text));
+    free(text);
+    return matches;
 }

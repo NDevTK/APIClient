@@ -189,15 +189,30 @@ static JSValue js_nonce_set(JSContext *ctx, JSValueConst this_val, JSValueConst 
     return JS_UNDEFINED;
 }
 
+/* Infra's ASCII whitespace. */
+static bool html_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'; }
+
 JSValue nonce_attribute_metadata(JSContext *ctx, lxb_dom_element_t *el)
 {
-    JSValue v;
+    JSValue v, out;
+    const char *text;
+    size_t n = 0, at = 0;
 
     DCHECK(el != NULL, "§2.5.6's [[CryptographicNonce]] was read off no element");
+    if (!csp_element_is_nonceable(el)) return JS_NewString(ctx, "");
     v = nonce_get_slot(ctx, el);
-    if (!concolic_is(v)) return v;
+    if (concolic_is(v)) {
+        JS_FreeValue(ctx, v);
+        return JS_NewString(ctx, "");
+    }
+    text = JS_ToCStringLen(ctx, &n, v);
     JS_FreeValue(ctx, v);
-    return JS_NewString(ctx, "");
+    if (text == NULL) return JS_EXCEPTION;
+    while (n && html_space(text[n - 1])) n--;
+    while (at < n && html_space(text[at])) at++;
+    out = JS_NewStringLen(ctx, text + at, n - at);
+    JS_FreeCString(ctx, text);
+    return out;
 }
 
 /* The `i`th nonce-source of `n`'s document's policies as a String (owned), or JS_UNDEFINED past the last. */

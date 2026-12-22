@@ -36,6 +36,7 @@
 #include "core/html/parse_url.h"
 #include "core/html/document_open.h"
 #include "core/loader/document_scripts.h"   /* HTML §4.12.1.1's type-string steps, asked ONCE for both halves */
+#include "core/html/nonce_attribute.h"
 #include "core/html/html_script.h"
 #include "core/html/html_parse.h"   /* §13.2.6.4.8: the parse pauses at a script it must execute */
 #include "core/html/trusted_type.h"
@@ -1056,9 +1057,15 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
     if (!has_src) {
         size_t csp_n = 0;
         char *csp_text = dom_child_text_content(n, &csp_n);
-        bool allowed = policy_allows_inline(csp_reporter(ctx), document_policy_of(n->owner_document),
-                                            CSP_INLINE_SCRIPT, el, csp_text, csp_n);
+        JSValue nonce_slot = nonce_attribute_metadata(ctx, el);
+        const char *nonce = JS_ToCString(ctx, nonce_slot);
+        bool allowed;
 
+        CHECK(nonce != NULL, "HTML §4.12.1.1: OOM reading an inline script's nonce");
+        allowed = policy_allows_inline(csp_reporter(ctx), document_policy_of(n->owner_document), CSP_INLINE_SCRIPT, el,
+                                       nonce, csp_text, csp_n);
+        JS_FreeCString(ctx, nonce);
+        JS_FreeValue(ctx, nonce_slot);
         free(csp_text);
         if (!allowed) return;
     }

@@ -35,17 +35,17 @@ PolicyContainer *policy_container_new(const char *csp_text, const char *csp_repo
 PolicyContainer *policy_container_clone(const PolicyContainer *src);
 void policy_container_free(PolicyContainer *p);
 
-/* HTML §4.2.5.3 Pragma directives, content security policy state step 5: append a policy to the container's CSP
+/* HTML §4.2.5.3 Pragma directives, content security policy state step 5: append policies to the container's CSP
    list. Each policy is enforced independently, so an append can only narrow.
 
    The list is the running flow's. The append builds a new immutable list state and moves the container's
    pointer to it, after capturing the pointer into the flow's delta, held by `owner`, the JS object whose record
    owns the container. `owner` may be JS_UNDEFINED only for a container no flow can reach.
 
-   `serialized_policy` is one policy, borrowed, not empty, with no `sandbox` directive (§4.2.5.3 step 4 removes
-   it, and the Document's flags were computed at its creation). */
-void policy_container_enforce_policy(JSContext *ctx, JSValueConst owner, PolicyContainer *p,
-                                     const char *serialized_policy);
+   `serialized_policies` is a serialized list (CSP §2.2), borrowed, not empty, with no `sandbox` directive (§4.2.5.3
+   step 4 removes it, and the Document's flags were computed at its creation). */
+void policy_container_enforce_policies(JSContext *ctx, JSValueConst owner, PolicyContainer *p,
+                                       const char *serialized_policies);
 
 /* The serialized enforce policies, as an append left them. Borrowed. NULL for none. */
 const char *policy_container_csp(const PolicyContainer *p);
@@ -134,11 +134,11 @@ SerializedPolicyContainer policy_container_determine_navigation_params(const cha
                                                                       SerializedPolicyContainer inherited);
 
 /* CSP §4.2.3 Should element's inline type behavior be blocked by Content Security Policy?, true for Allowed.
-   Content runs only if every policy permits it. `element` is the one the content belongs to, whose nonce §6.7.3.3
-   reads; it is NULL for a `javascript:` navigation (§4.2.4) and for a breakout inserted nowhere. `source` is
-   borrowed and need not be NUL-terminated. Each policy that refuses is reported through `reporter`. */
+   Content runs only if every policy permits it. `element` is the one the content belongs to, where a violation is
+   reported; for a `javascript:` navigation (§4.2.4) it is the frame's, or NULL. `nonce` is the element's
+   (nonce_attribute_metadata), or "". `source` is borrowed and need not be NUL-terminated. Each policy that refuses is reported through `reporter`. */
 bool policy_allows_inline(CspReporter reporter, const PolicyContainer *p, CspInlineType type,
-                          const lxb_dom_element_t *element, const char *source, size_t source_len);
+                          const lxb_dom_element_t *element, const char *nonce, const char *source, size_t source_len);
 
 /* CSP §4.4.1 EnsureCSPDoesNotBlockStringCompilation, for `eval`, `new Function` and `setTimeout` of a string:
    the walk over the policies. The Trusted Types steps before it are the caller's
