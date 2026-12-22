@@ -24,7 +24,8 @@ use apiclient_view::assumptions::AssumptionLog;
 use apiclient_view::endpoint::{GroupKey, ObservedRow};
 use apiclient_view::identity::{Identity, Line};
 use apiclient_view::surface::{
-    ApiRow, Construct, Feed, GapRow, ParkedRow, ParkedSearch, RefusedRow, Row, RowKey, Search, Witness,
+    ApiRow, Construct, Feed, GapRow, ParkedRow, ParkedSearch, RefusedRow, Row, RowKey, Search,
+    Witness,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};

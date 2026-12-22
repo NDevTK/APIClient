@@ -319,7 +319,7 @@ fn parked(p: &ParkedRow) -> Record {
     let blocks = p.searches.iter().flat_map(|s| &s.policy_blocks);
     let directives: BTreeSet<&str> = blocks.map(|b| b.directive.as_str()).collect();
     sub.extend(directives.iter().map(|d| format!("blocked by {d}")));
-    if p.searches.iter().any(|s| s.sender_demand.is_some()) {
+    if p.searches.iter().any(|s| !s.sender_demand.is_empty()) {
         sub.push("waits on a sender".to_owned());
     }
     let view = RowView {
