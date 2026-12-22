@@ -13114,6 +13114,27 @@ static uint32_t js_frame_pc_pos(const JSStackFrame *sf, const JSFunctionBytecode
     return off > 0 ? (uint32_t)(off - 1) : 0;
 }
 
+bool JS_ActiveScriptPosition(JSContext *ctx, JSAtom *name, int *line, int *col)
+{
+    const JSStackFrame *sf;
+
+    for (sf = ctx->rt->current_stack_frame; sf != NULL; sf = sf->prev_frame) {
+        const JSFunctionBytecode *b;
+        JSObject *p;
+
+        if (sf->is_call_root || !js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func)))
+            continue;
+        p = JS_VALUE_GET_OBJ(sf->cur_func);
+        if (!js_class_has_bytecode(p->class_id))
+            continue;
+        b = p->u.func.function_bytecode;
+        *line = find_line_num(ctx, (JSFunctionBytecode *)b, js_frame_pc_pos(sf, b), col);
+        *name = b->from_eval ? JS_ATOM_NULL : JS_DupAtom(ctx, b->filename);
+        return true;
+    }
+    return false;
+}
+
 /* "eval at f (file:12:3)" — V8's rendering of WHERE an eval was called, for CallSite#getEvalOrigin. The
    caller is the frame this compile is happening under, so this is only meaningful at compile time; the atom it
    returns rides the compiled code. JS_ATOM_NULL when there is no caller frame (the host called eval itself),

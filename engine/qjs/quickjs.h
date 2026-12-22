@@ -4951,6 +4951,10 @@ JS_EXTERN JSValue JS_ReadObject4(JSContext *ctx, const uint8_t *buf, size_t buf_
    this call does not, and a caller that "resolved" first was asserting a phase order it could not enforce. */
 JS_EXTERN JSValue JS_EvalFunction(JSContext *ctx, JSValue fun_obj);
 
+/* Where the innermost activation of a script on the running stack stands: a builtin is not one, so a builtin that asks
+   is told of its caller. False for none, and then nothing is written. `*name` is the name its script was compiled under
+   (the caller frees it), or JS_ATOM_NULL for code made from a string by eval or Function; the position is 1-based. */
+JS_EXTERN bool JS_ActiveScriptPosition(JSContext *ctx, JSAtom *name, int *line, int *col);
 /* only exported for os.Worker() */
 JS_EXTERN JSAtom JS_GetScriptOrModuleName(JSContext *ctx, int n_stack_levels);
 /* only exported for os.Worker() */

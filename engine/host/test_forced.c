@@ -1071,6 +1071,21 @@ static const TfServed TF_SERVED[] = {
     /* HTML_ARRIVALEXIT's XHR, which its idle callback aborts (fixture/arrivalexit.h). */
     { "https://x.test/data/axfirst.txt", "text/plain", "a" },
     /* HTML_REPLYREFERRER's parsing-blocking script (fixture/replyrecord.h). */
+    /* The script of the `cspwhere` document (fixture/cspwhere.h). */
+    { "https://x.test/chunk/cspwhere.js?q#f", "text/javascript",
+      "var cwL = [], cwF = function (n) { fetch('/cw/' + n).catch(function () {}); };\n"
+      "document.addEventListener('securitypolicyviolation', function (e) {\n"
+      "  cwL.push(e.blockedURI.replace('https://x.test/cw/', '') + '|' + e.sourceFile.replace('https://x.test/', '~') + '|' + e.lineNumber + '|' + e.columnNumber);\n"
+      "});\n"
+      "eval(\"\\n fetch('/cw/eval').catch(function () {})\");\n"
+      "new Function(\"fetch('/cw/fn').catch(function () {})\")();\n"
+      "setTimeout(function () { fetch('/cw/timer').catch(function () {}); }, 0);\n"
+      "cwF('viaF');\n"
+      "[1].forEach(function () { cwF('each'); });\n"
+      "Promise.resolve('then').then(cwF);\n"
+      "document.body.setAttribute('onclick', '2');\n"
+      "setTimeout(function () { var x = new XMLHttpRequest(); x.open('GET', '/cw/xhr'); x.onerror = function () {}; x.send(); navigator.sendBeacon('/cw/beacon', 'x'); }, 30);\n"
+      "setTimeout(function () { fetch(document.body.dataset.done + '?w=' + cwL.sort().join(',')); }, 200);\n" },
     { "https://x.test/chunk/rrinit.js", "text/javascript", "var rrInit = 1;" },
     /* HTML_REPLYCSP's parsing-blocking script, fetched before its document's meta policy is delivered. */
     { "https://x.test/chunk/rcinit.js", "text/javascript", "var rcInit = 1;" },
@@ -2565,6 +2580,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/navreq.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
+#include "fixture/cspwhere.h"
 #include "fixture/wscsp.h"
 #include "fixture/cspstyle.h"
 #include "fixture/uirfork.h"
@@ -3346,6 +3362,7 @@ TF_DOCS[] = {
     { "xlocfork", HTML_XLOCFORK },
     { "cspsrc", HTML_CSPSRC },
     { "cspmeta", HTML_CSPMETA },
+    { "cspwhere", HTML_CSPWHERE },
     { "wscsp", HTML_WSCSP },
     { "cspstyle", HTML_CSPSTYLE },
     { "cspstylefork", HTML_CSPSTYLEFORK },

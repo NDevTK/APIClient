@@ -334,8 +334,41 @@ STATIC_TOKEN static unsigned long g_csp_violation_reports;
 
 unsigned long csp_violation_reports(void) { return g_csp_violation_reports; }
 
-/* §5.5 for a violation whose fields are all known: `blocked_uri` is §5.2's answer and `sample` is already cut. */
+/* §2.4.1's source file, line number and column number, "if the user agent is currently executing script": the innermost
+   script's. NULL for code made from a string, whose position Chrome 159.0.8154.112 gives all the same. Owned.
 
+   Named residual. Not covered: a violation the parser meets, for which Chrome gives the parser's position, and an inline
+   script, whose lines Chrome counts from the document's start, or which has no address where script or a string timer
+   made it. Next diff builds: the parser's line at a script's start on its compile, and a program's origin beside its
+   name. Absence shows as: `e.lineNumber` 1 for the first line of an inline script. */
+static char *csp_source_position(JSContext *ctx, uint32_t *line, uint32_t *column)
+{
+    JSAtom name;
+    int ln = 0, col = 0;
+    const char *text;
+    char *out = NULL;
+    UrlRecord url;
+
+    if (!JS_ActiveScriptPosition(ctx, &name, &ln, &col)) return NULL;
+    *line = ln > 0 ? (uint32_t)ln : 0;
+    *column = col > 0 ? (uint32_t)col : 0;
+    if (name == JS_ATOM_NULL) return NULL;
+    text = JS_AtomToCString(ctx, name);
+    CHECK(text != NULL, "CSP §2.4.1: OOM reading a script's address");
+    url_record_init(&url);
+    if (url_parse(&url, text, strlen(text), NULL)) {
+        free(url.query);   /* as Chrome does, which leaves a documentURI's */
+        url.query = NULL;
+        out = csp_strip_url_for_reports(&url);
+        CHECK(out != NULL, "CSP §2.4.1: OOM recording a source file");
+    }
+    url_record_free(&url);
+    JS_FreeCString(ctx, text);
+    JS_FreeAtom(ctx, name);
+    return out;
+}
+
+/* §5.5 for a violation whose fields are all known: `blocked_uri` is §5.2's answer and `sample` is already cut. */
 static void csp_fire_violation(JSContext *ctx, const CspPolicy *policy, const char *effective_directive,
                                const char *blocked_uri, const char *sample, size_t sample_len,
                                const lxb_dom_element_t *element)
@@ -343,7 +376,8 @@ static void csp_fire_violation(JSContext *ctx, const CspPolicy *policy, const ch
     SecurityPolicyViolationEventFields f;
     JSValueConst argv[2];
     JSValue fn, rec, el;
-    char *document_uri, *original_policy, *sample_z;
+    char *document_uri, *original_policy, *sample_z, *source_file;
+    uint32_t line = 0, column = 0;
 
     g_csp_violation_reports++;   /* counted before the task decides whether anything is fired */
     DCHECK(g_csp_task_stepid >= 0, "a CSP violation was reported before csp_violation_init declared §5.5's task");
@@ -367,24 +401,21 @@ static void csp_fire_violation(JSContext *ctx, const CspPolicy *policy, const ch
     f.blocked_uri = blocked_uri;
     f.effective_directive = effective_directive;
     f.original_policy = original_policy;
-    /* Named residual. Not covered: the source position, which Chrome 159 gives for a violation by the parser as
-       well as by a script. Next diff builds: the running flow's current script, line and column, and the
-       parser's position for a violation in markup (report_exception_position answers where an exception was
-       thrown, which is another question). Absence shows as: `e.sourceFile` is "" and `e.lineNumber` 0 where
-       Chrome names the document and the line. */
-    f.source_file = NULL;
+    source_file = csp_source_position(ctx, &line, &column);
+    f.source_file = source_file;
     f.sample = sample_z;
     f.disposition = csp_policy_is_enforced(policy) ? "enforce" : "report";
     /* Named residual. Not covered: the status of the response that the Document came from. Next diff builds:
        that status on the Document's record. Absence shows as: `e.statusCode` is 0 where Chrome gives 200 (a
        worker's is 0 there too). */
     f.status_code = 0;
-    f.line_number = 0;
-    f.column_number = 0;
+    f.line_number = line;
+    f.column_number = column;
 
     rec = csp_fields_record(ctx, &f);
     free(document_uri);
     free(original_policy);
+    free(source_file);
     free(sample_z);
     /* §5.5's queued task. Its callee is minted in the violation's realm, the global that it targets. */
     el = element ? node_wrap(ctx, lxb_dom_interface_node((lxb_dom_element_t *)element)) : JS_UNDEFINED;
