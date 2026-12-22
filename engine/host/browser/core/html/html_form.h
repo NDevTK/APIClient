@@ -267,6 +267,9 @@ bool html_form_is_button(JSContext *ctx, JSValueConst wrap);
    `type` is in the Submit Button state or in the Auto state with no `command`/`commandfor` and whose parent is
    not a `select`. XHR §5's constructor throws a TypeError for a submitter that is not one. */
 bool html_form_is_submit_button(JSContext *ctx, JSValueConst wrap);
+/* Whether `n` is a `button` element, and whether such an `n`'s type attribute is in the Button state. */
+bool html_form_is_button_element(const lxb_dom_node_t *n);
+bool html_form_button_type_is_button(const lxb_dom_node_t *n);
 
 /* §4.10.22.4 step 3's CONTROLS: every submittable element whose form owner is `form`, in tree order, as a JS
    Array of wrappers. OWNED. */

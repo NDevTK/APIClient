@@ -104,6 +104,15 @@ int enumerated_attribute_state(const lxb_dom_element_t *el, const char *attr,
     return invalid;                                             /* STEPS 4-5 */
 }
 
+int enumerated_attribute_value_state(const EnumeratedAttribute *a, const char *value, size_t len)
+{
+    int i;
+
+    for (i = 0; a->keywords[i].keyword; i++)
+        if (enumerated_attribute_keyword_match(a->keywords[i].keyword, value, len)) return a->keywords[i].state;
+    return len == 0 ? a->empty : a->invalid;
+}
+
 bool enumerated_attribute_state_has_keyword(const EnumeratedKeyword *kw, int state)
 {
     int i;

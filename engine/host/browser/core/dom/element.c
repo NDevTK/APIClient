@@ -25,6 +25,7 @@
 #include "core/animation/css_transitions.h"
 #include "core/agent_state.h"
 #include "core/dom/element.h"
+#include "core/dom/element_reference.h"
 #include "core/dom/aria_mixin.h"
 #include "core/dom/element_scroll_position.h"
 #include "core/dom/name_intern.h"   /* stores an element's three names as given */
@@ -62,6 +63,7 @@
 #include "core/html/html_option.h"
 #include "core/html/html_details.h"
 #include "core/html/input_checkedness.h"
+#include "core/html/popover.h"
 #include "core/html/html_dialog.h"   /* HTML §4.11.4's attribute change, insertion and removing steps */
 #include "core/timing/thread_work.h"
 #include "core/rendering/visual_update.h"   /* an attribute change is a visible effect */
@@ -1866,6 +1868,7 @@ void element_removing_steps(lxb_dom_node_t *n)
     /* HTML §4.11.4: an open dialog's close watcher is destroyed before a dialog this member inserts next makes
        its own. */
     html_dialog_removing_steps(ctx, w);
+    popover_hide_quietly(ctx, w);
     css_transitions_removing_steps(ctx, w);
     JS_FreeValue(ctx, w);
 }
@@ -2413,6 +2416,7 @@ static void element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const ch
     /* HTML §2.6.1: writing an attribute such as `aria-labelledby` drops the elements that its
        element-reflecting member recorded. */
     aria_mixin_attribute_changed(rctx, el, ns, local);
+    element_reference_attr_changed(rctx, el, ns, local);
     /* HTML §4.2.3 "The base element". */
     html_base_element_attr_changed(rctx, el, ns, local);
     /* HTML §4.10.10 "The option element": `selected`, whose steps depend on whether it was added or removed. */
@@ -2421,6 +2425,7 @@ static void element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const ch
     html_dialog_attr_changed(rctx, el, ns, local, old_val, val);
     /* HTML §4.11.1 "The details element": `open` and `name`. */
     html_details_attr_changed(rctx, el, ns, local, old_val, val);
+    popover_attr_changed(rctx, el, ns, local, old_val);   /* HTML §2.1.4's `popover` */
     /* HTML §4.10.5 "The input element": a change of `type`, whose steps depend on the state before it. */
     input_value_attr_changed(rctx, el, ns, local, old_val, old_len);
     /* HTML §4.10.5's checkedness as `checked` is added or removed, and §4.10.5.1.16's radio button group as `name`,

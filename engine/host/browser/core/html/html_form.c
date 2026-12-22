@@ -32,6 +32,7 @@
 #include "core/dom/document.h"
 #include "core/frame/sandboxing.h"
 #include "core/dom/node.h"
+#include "core/dom/element_reference.h"
 #include "core/dom/element.h"   /* the attribute WRITE the two `[ReflectSetter]` setters below make */
 #include "core/dom/text_content.h"   /* §4.10.11's "its child text content", which is DOM §4.11's */
 #include "core/encoding/encoding.h"
@@ -46,7 +47,9 @@
 #include "core/html/form_data.h"
 #include "core/html/form_data_event.h"
 #include "core/html/form_entry_list.h"
+#include "core/html/button_command.h"
 #include "core/html/form_reset.h"
+#include "core/html/popover_target.h"
 #include "core/html/html_base_element.h"   /* §4.2.3's get an element's target, which step 18 runs */
 #include "core/html/html_dialog.h"
 #include "core/html/html_form.h"
@@ -275,6 +278,16 @@ static int button_type_state(lxb_dom_node_t *n)
     return enumerated_attribute_state(lxb_dom_interface_element(n), "type",
                                       HTML_BUTTON_TYPE_ATTRIBUTE.keywords, HTML_BUTTON_TYPE_ATTRIBUTE.missing,
                                       HTML_BUTTON_TYPE_ATTRIBUTE.empty, HTML_BUTTON_TYPE_ATTRIBUTE.invalid);
+}
+
+bool html_form_is_button_element(const lxb_dom_node_t *n)
+{
+    return n && n->type == LXB_DOM_NODE_TYPE_ELEMENT && tag_is((lxb_dom_node_t *)n, "button");
+}
+
+bool html_form_button_type_is_button(const lxb_dom_node_t *n)
+{
+    return button_type_state((lxb_dom_node_t *)n) == BUTTON_TYPE_BUTTON;
 }
 
 bool html_form_is_submit_button(JSContext *ctx, JSValueConst wrap)
@@ -2538,23 +2551,6 @@ static lxb_dom_node_t *form_nearest_ancestor(lxb_dom_node_t *n)
     return NULL;
 }
 
-/* Step 4.1: "the first element in element's TREE, in tree order, to have an ID identical to element's form
-   content attribute's value". The element's TREE and not the document — a detached subtree has its own root,
-   and step 4's "and is connected" is what keeps this to documents in practice. */
-static lxb_dom_node_t *form_first_by_id(lxb_dom_node_t *root, const char *id, size_t idlen)
-{
-    lxb_dom_node_t *n;
-
-    for (n = root; n; n = node_next_in(n, root)) {
-        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) {
-            size_t len = 0;
-            const char *v = attr_of(lxb_dom_interface_element(n), "id", &len);
-            if (v && len == idlen && memcmp(v, id, idlen) == 0) return n;
-        }
-    }
-    return NULL;
-}
-
 /* Steps 4-5 alone: WHICH form this element would be associated with, run over the tree as it stands. It is a
    function of its own because the RESET performs it and so does a first read of an element no reset has run
    for — one algorithm, two callers, never two spellings of it. OWNED. */
@@ -2567,7 +2563,7 @@ static JSValue form_derive_owner(JSContext *ctx, JSValueConst wrap, const char *
            answering something that is not a form leaves the owner NULL, which is what makes step 5 an
            "otherwise" on step 4's condition rather than on its result. An `img`, which is form-associated and
            not listed, takes step 5 whatever its attributes. */
-        lxb_dom_node_t *hit = form_first_by_id(node_root(n), form_attr, form_attr_len);
+        lxb_dom_node_t *hit = element_first_by_id(node_root(n), form_attr, form_attr_len);
         return hit && tag_is(hit, "form") ? node_wrap(ctx, hit) : JS_NULL;
     }
     {
@@ -2706,7 +2702,7 @@ lxb_dom_node_t *html_form_label_control(JSContext *ctx, lxb_dom_node_t *lab)
     if (!lab || lab->type != LXB_DOM_NODE_TYPE_ELEMENT || !tag_is(lab, "label")) return NULL;
     f = attr_of(lxb_dom_interface_element(lab), "for", &len);
     if (f) {
-        lxb_dom_node_t *e = form_first_by_id(node_root(lab), f, len);
+        lxb_dom_node_t *e = element_first_by_id(node_root(lab), f, len);
 
         return (e && form_is_labelable(ctx, e)) ? e : NULL;
     }
@@ -3567,6 +3563,7 @@ void html_form_declare(JSContext *ctx)
     /* §4.10.5's checkedness members and §4.10.3's reset(), whose interfaces §4.10 owns the prototypes of. */
     input_checkedness_declare(ctx);
     form_reset_declare(ctx);
+    button_command_declare(ctx);
     /* §4.10.6's `type` and §4.10.10's `label` — both `[CEReactions, ReflectSetter] DOMString`, so each
        setter is §2.6.1's one step and each getter is its own section's algorithm. Declared here because
        §4.10 is declared here, and installed below on the prototypes core/html/html_element.c hands over. */
@@ -3593,6 +3590,9 @@ void html_form_install(JSContext *ctx, JSValueConst form_proto, JSValueConst inp
        reflection row: both getters read state the attribute alone does not decide — the submit-button
        predicate's `command`/`commandfor`/parent for one, the option's collected text for the other. */
     idl_install_accessor(ctx, button_proto, "type", js_button_type, 0, g_id_button_type);
+    button_command_install(ctx, button_proto);
+    popover_target_install(ctx, button_proto);
+    popover_target_install(ctx, input_proto);
     idl_install_accessor(ctx, option_proto, "label", js_option_label, 0, g_id_option_label);
     constraint_validation_install(ctx, input_proto, textarea_proto);
     input_value_install(ctx, input_proto);   /* §4.10.5.4's `files`, on the prototype §4.10 owns */
@@ -3612,6 +3612,7 @@ void html_form_free(JSRuntime *rt)
     input_value_free();
     input_checkedness_free();
     form_reset_free();
+    button_command_free(rt);
     input_picker_free();
     text_control_selection_free(rt);
     user_activation_free();

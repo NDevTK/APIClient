@@ -2,21 +2,18 @@
    builds: following the hyperlink of an `a` or `area` (HTML §4.6.5, core/html/hyperlink.c); the submit and reset
    buttons of §4.10.5.1.18 to §4.10.5.1.20 and §4.10.6 (core/html/html_form.c); the Checkbox and Radio Button states
    of `input` (§4.10.5.1.15 and §4.10.5.1.16, core/html/input_checkedness.c); `label` (§4.10.4,
-   core/html/html_label.c); and `summary` (§4.11.2, core/html/html_details.c).
+   core/html/html_label.c); `summary` (§4.11.2, core/html/html_details.c); and a button's command and popover target
+   (§4.10.6 and §6.12.1, core/html/button_command.c).
 
    An element is one kind. The kind is fixed at the behavior's first entry and kept in `phase`, because the behavior
-   parks on the page's listeners, which may change the element.
-
-   Named residual. Not covered: a button's popover target (HTML §6.12.1) and its command (§4.10.6's activation behavior
-   steps for `commandfor`). Next diff builds: the popover target attribute activation behavior over
-   core/html/popover.c's show and hide, then the command event. Absence shows as: a click on
-   `<button popovertarget=p>` leaving `p` hidden. */
+   parks on the page's listeners, which may change the element. */
 #include "check.h"
 #include "core/html/activation_behavior.h"
 
 #include "core/dom/node.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
+#include "core/html/button_command.h"
 #include "core/html/html_details.h"
 #include "core/html/html_form.h"
 #include "core/html/html_label.h"
@@ -25,7 +22,7 @@
 
 /* `phase` while a behavior of this file's runs; hyperlink.c's own phases are below 0x80. A label's own phase is the
    low bits of ACT_LABEL's. */
-enum { ACT_FORM_CONTROL = 0x80, ACT_INPUT_EVENT, ACT_CHANGE_EVENT, ACT_LABEL = 0x90, ACT_LABEL_MASK = 0xf0 };
+enum { ACT_FORM_CONTROL = 0x80, ACT_INPUT_EVENT, ACT_CHANGE_EVENT, ACT_COMMAND, ACT_LABEL = 0x90, ACT_LABEL_MASK = 0xf0 };
 
 static bool is_checkable(JSValueConst el)
 {
@@ -37,6 +34,7 @@ static bool is_checkable(JSValueConst el)
 static bool activation_has(JSContext *ctx, JSValueConst el)
 {
     return hyperlink_has_activation(ctx, el) || html_form_activation_has(ctx, el) || is_checkable(el) ||
+           button_command_activation_has(ctx, el) ||
            html_label_activation_has(ctx, el) || html_summary_is_for_parent_details(node_of(el));
 }
 
@@ -76,6 +74,8 @@ static int activation_run(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValue
             *phase = ACT_INPUT_EVENT;
         } else if (html_form_activation_has(ctx, el)) {
             *phase = ACT_FORM_CONTROL;
+        } else if (button_command_activation_has(ctx, el)) {
+            *phase = ACT_COMMAND;
         } else if (html_label_activation_has(ctx, el)) {
             *phase = ACT_LABEL;
         } else if (html_summary_is_for_parent_details(node_of(el))) {
@@ -100,6 +100,11 @@ static int activation_run(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValue
 
         r = html_label_activation_run(ctx, el, ev, &p, call_phase, cb, cb_cap, in, out_cb, out_argc);
         *phase = ACT_LABEL | p;
+    } else if (*phase == ACT_COMMAND) {
+        JSValue target = event_target(ctx, ev);
+
+        r = button_command_activation_run(ctx, el, target, call_phase, cb, cb_cap, in, out_cb, out_argc);
+        JS_FreeValue(ctx, target);
     } else if (*phase == ACT_FORM_CONTROL) {
         r = html_form_activation_run(ctx, el, call_phase, cb, cb_cap, in, out_cb, out_argc);
     } else {

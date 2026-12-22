@@ -18,6 +18,12 @@ void html_dialog_free(JSRuntime *rt);
 /* Whether the node is a `dialog` element. NULL is not one. */
 bool html_dialog_is_dialog(const lxb_dom_node_t *n);
 
+/* The dialog command steps' three algorithms, close, request to close and show a modal dialog, as functions of this
+   realm on no prototype: called on the dialog with the result (a string or null) and the source element. Owned. */
+typedef enum { DIALOG_COMMAND_CLOSE = 0, DIALOG_COMMAND_REQUEST_CLOSE, DIALOG_COMMAND_SHOW_MODAL,
+               DIALOG_COMMAND_N } DialogCommand;
+JSValue html_dialog_command_function(JSContext *ctx, DialogCommand command);
+
 /* Close the dialog, as a run its caller drives, since steps 2 and 12.3 fire events at the page's listeners.
 
    The caller holds the run in its own state and releases it when the run has finished. Its visit names the run,

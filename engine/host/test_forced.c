@@ -2554,6 +2554,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/unkopen.h"
 #include "fixture/clonehandler.h"
 #include "fixture/linkfollow.h"
+#include "fixture/popbutton.h"
 #include "fixture/unknav.h"
 #include "fixture/foldsite.h"
 #include "fixture/formsink.h"
@@ -3267,6 +3268,8 @@ TF_DOCS[] = {
     { "clonehandler", HTML_CLONEHANDLER },
     { "linkfollow", HTML_LINKFOLLOW },
     { "linkunk", HTML_LINKUNK },
+    { "popbutton", HTML_POPBUTTON },
+    { "popdismiss", HTML_POPDISMISS },
     { "unknav", HTML_UNKNAV },
     { "foldsite", HTML_FOLDSITE },
     { "formsink", HTML_FORMSINK },

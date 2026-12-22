@@ -8,11 +8,6 @@
 
    The state is per flow: each field is a slot on the element's or the Document's wrapper, written as a property. */
 
-/* Named residual. Not covered: the command steps for dialog elements. No click on `<button commandfor
-   command="show-modal">` opens a dialog, nor do "close" and "request-close" close one. Next diff builds: these
-   steps and is valid command steps, called from §4.10.6 "The button element"'s activation behavior, with the
-   button as the source. Absence shows as: a dialog that such a button opens never matching `:modal`. */
-
 /* Named residual. Not covered: §4.11.5 "Dialog light dismiss". Next diff builds: light dismiss open dialogs
    over the open dialogs list, with the Document's dialog pointerdown target, called from
    core/input/mouse_event_manager.c's pointer events. Absence shows as: a click outside an open `<dialog
@@ -40,6 +35,7 @@
 #include "core/html/focus.h"
 #include "core/layout/layout_job.h"
 #include "core/html/html_dialog.h"
+#include "core/dom/flat_tree.h"
 #include "core/html/html_element.h"
 #include "core/html/popover.h"
 #include "core/html/toggle_event.h"
@@ -373,7 +369,7 @@ bool html_dialog_node_is_blocked_by_modal_dialog(JSContext *ctx, const lxb_dom_n
     /* A node that is not connected is never blocked. */
     if (!node_is_connected((lxb_dom_node_t *)n)) return false;
     if (n == sn) return false;
-    blocked = !popover_flat_tree_descendant_of(ctx, n, sn);
+    blocked = !flat_tree_is_descendant(n, sn);
     return blocked;
 }
 
@@ -938,7 +934,8 @@ int html_dialog_close_run(JSContext *ctx, DialogCloseRun **slot, JSValueConst su
     return dialog_close_tail(ctx, r);
 }
 
-enum { M_SHOW = 0, M_SHOW_MODAL };
+/* M_SHOW_MODAL_FROM is show a modal dialog given a source, its second argument (html_dialog_command_function). */
+enum { M_SHOW = 0, M_SHOW_MODAL, M_SHOW_MODAL_FROM };
 
 /* Where the last five steps of both algorithms stand. */
 enum { DSH_TAIL_ENTER = 0, DSH_TAIL_HIDE, DSH_TAIL_FOCUS };
@@ -1188,7 +1185,7 @@ static int dialog_show_prologue(JSContext *ctx, DialogShowState *s, int magic)
         }
         return 0;
     }
-    DCHECK(magic == M_SHOW_MODAL, "a §4.11.4 show machine ran with a magic this file has no algorithm for");
+    DCHECK(magic != M_SHOW, "a §4.11.4 show machine ran with a magic this file has no algorithm for");
     /* Step 1. */
     if (dialog_has_open(el) && ds_flag(ctx, s->subject, DS_IS_MODAL)) return 1;
     if (dialog_has_open(el)) {                                                                   /* step 2 */
@@ -1285,8 +1282,8 @@ static int dialog_show_body(JSContext *ctx, JSStepHdr *hdr, void *state, int arg
             return JS_STEP_ABRUPT;
         }
         s->subject = JS_DupValue(ctx, hdr->this_val);
-        /* showModal() passes null, and show() names none. */
-        s->source = JS_NULL;
+        /* Both members pass null; a button's show-modal command passes the button. */
+        s->source = magic == M_SHOW_MODAL_FROM ? JS_DupValue(ctx, argv[1]) : JS_NULL;
         rc = dialog_show_prologue(ctx, s, magic);
         if (rc < 0) return JS_STEP_ABRUPT;
         if (rc > 0) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
@@ -1319,7 +1316,7 @@ static int dialog_show_body(JSContext *ctx, JSStepHdr *hdr, void *state, int arg
         cb_result = JS_UNDEFINED;
         /* Step 4 / 7. A listener may have opened it. */
         if (dialog_has_open(el)) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
-        if (magic == M_SHOW_MODAL) {
+        if (magic != M_SHOW) {
             /* Steps 8 and 9. */
             if (!node_is_connected(node_of(s->subject))) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
             if (popover_element_is_showing(ctx, s->subject)) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
@@ -1328,7 +1325,7 @@ static int dialog_show_body(JSContext *ctx, JSStepHdr *hdr, void *state, int arg
         dialog_queue_toggle_task(ctx, s->subject, DIALOG_STATE_CLOSED, DIALOG_STATE_OPEN, s->source);
         /* Step 6 / 11. The attribute change steps run here and set the close watcher. */
         dom_cow_set_attribute(el, "open", "", 0, JS_UNDEFINED);
-        if (magic == M_SHOW_MODAL) dialog_show_modal_steps_12_to_15(ctx, s);
+        if (magic != M_SHOW) dialog_show_modal_steps_12_to_15(ctx, s);
         STEP_GOTO(hdr->stage, DSH_TAIL, &s->fphase, NULL);
     }
     DCHECK(hdr->stage == DSH_TAIL, "a §4.11.4 show machine resumed at a stage it does not have");
@@ -1354,7 +1351,8 @@ static const IdlStepDecl DIALOG_SHOW_DECL = {
 
 /* ---- close() and requestClose() ---- */
 
-enum { M_CLOSE = 0, M_REQUEST_CLOSE };
+/* The FROM pair take the source after the result, both given (html_dialog_command_function). */
+enum { M_CLOSE = 0, M_REQUEST_CLOSE, M_CLOSE_FROM, M_REQUEST_CLOSE_FROM };
 
 #define DIALOG_MEMBER_STAGES(X) \
     X(DM_ENTER, "HTML §4.11.4 The dialog element's close()/requestClose() prologue: Web IDL §3.7.7 " \
@@ -1371,6 +1369,7 @@ static const char *const DIALOG_MEMBER_STEPS[] = { DIALOG_MEMBER_STAGES(JS_STEP_
 typedef struct {
     JSValue         subject;    /* the dialog (owned) */
     JSValue         retval;     /* step 1's returnValue, JS_NULL when not given (owned) */
+    JSValue         source;     /* the element that asked, or null (owned) */
     JSValue         watcher;    /* request to close the dialog's close watcher (owned) */
     DialogCloseRun *closing;    /* close()'s run (owned) */
     CloseWatcherRun run;        /* requestClose()'s run */
@@ -1383,6 +1382,7 @@ static void dialog_member_visit(JSContext *ctx, void *st, JSStepVisit *v)
 
     v->val(ctx, &s->subject);
     v->val(ctx, &s->retval);
+    v->val(ctx, &s->source);
     v->val(ctx, &s->watcher);
     html_dialog_close_visit(ctx, &s->closing, v);
     close_watcher_run_visit(ctx, &s->run, v);
@@ -1421,7 +1421,8 @@ static int dialog_request_to_close_run(JSContext *ctx, JSStepHdr *hdr, DialogMem
         if (JS_IsNull(s->retval)) ds_clear(ctx, s->subject, DS_REQ_CLOSE_RETURN);             /* step 5 */
         else                      ds_set(ctx, s->subject, DS_REQ_CLOSE_RETURN,
                                          JS_DupValue(ctx, s->retval));
-        ds_clear(ctx, s->subject, DS_REQ_CLOSE_SOURCE);        /* step 6 */
+        if (JS_IsNull(s->source)) ds_clear(ctx, s->subject, DS_REQ_CLOSE_SOURCE);             /* step 6 */
+        else                      ds_set(ctx, s->subject, DS_REQ_CLOSE_SOURCE, JS_DupValue(ctx, s->source));
         s->rphase = 1;
     }
     DCHECK(JS_IsObject(s->watcher), "§4.11.4's request to close the dialog resumed into step 7 with no close "
@@ -1451,7 +1452,7 @@ static int dialog_member_body(JSContext *ctx, JSStepHdr *hdr, void *state, int a
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
         /* Before anything can fail, since the teardown frees what the visit names. */
-        s->subject = s->retval = s->watcher = JS_UNDEFINED;
+        s->subject = s->retval = s->source = s->watcher = JS_UNDEFINED;
         s->closing = NULL;
         close_watcher_run_init(&s->run);
         s->rphase = 0;
@@ -1463,6 +1464,7 @@ static int dialog_member_body(JSContext *ctx, JSStepHdr *hdr, void *state, int a
         s->subject = JS_DupValue(ctx, hdr->this_val);
         /* Step 1. An explicit undefined is not given either. */
         s->retval = idl_arg_given(argc, argv, 0) ? JS_DupValue(ctx, argv[0]) : JS_NULL;
+        s->source = magic >= M_CLOSE_FROM ? JS_DupValue(ctx, argv[1]) : JS_NULL;
         DCHECK(JS_IsNull(s->retval) || JS_IsString(s->retval),
                "§4.11.4's close()/requestClose() reached step 2 with a returnValue that is neither null nor a "
                "string — the declaration types position 0 `optional DOMString`, so the conversion has already "
@@ -1470,15 +1472,14 @@ static int dialog_member_body(JSContext *ctx, JSStepHdr *hdr, void *state, int a
         STEP_GOTO(hdr->stage, DM_RUN, NULL);
     }
     DCHECK(hdr->stage == DM_RUN, "a §4.11.4 member resumed at a stage this machine does not have");
-    if (magic == M_CLOSE) {
-        /* Step 2. */
-        rc = html_dialog_close_run(ctx, &s->closing, s->subject, s->retval, JS_NULL, cb_result,
+    if (magic == M_CLOSE || magic == M_CLOSE_FROM) {
+        /* Step 2, or the close command, which passes the button. */
+        rc = html_dialog_close_run(ctx, &s->closing, s->subject, s->retval, s->source, cb_result,
                                    out_cb, out_argc);
         if (rc > 0) return rc;
         if (rc < 0) return JS_STEP_ABRUPT;
         html_dialog_close_release(ctx, &s->closing);
     } else {
-        DCHECK(magic == M_REQUEST_CLOSE, "a §4.11.4 member ran with a magic this file has no member for");
         rc = dialog_request_to_close_run(ctx, hdr, s, cb_result, out_cb, out_argc);
         if (rc > 0) return rc;
         if (rc < 0) return JS_STEP_ABRUPT;
@@ -1495,9 +1496,22 @@ static const IdlStepDecl DIALOG_MEMBER_DECL = {
 
 /* ---- declare / install ---------------------------------------------------------------------------------------- */
 
+static int g_id_command[DIALOG_COMMAND_N] = { -1, -1, -1 };
+
+JSValue html_dialog_command_function(JSContext *ctx, DialogCommand command)
+{
+    static const char *const NAME[DIALOG_COMMAND_N] = { "close", "requestClose", "showModal" };
+    JSValue fn;
+
+    DCHECK(g_id_command[command] >= 0, "a dialog command was asked for before html_dialog_declare declared it");
+    fn = idl_step_function(ctx, NAME[command], g_id_command[command]);
+    CHECK(!JS_IsException(fn), "a dialog command could not be made for this realm");
+    return fn;
+}
+
 void html_dialog_declare(JSContext *ctx)
 {
-    static const IdlArgType CLOSE_ARGS[1] = { IDL_DOMSTRING };
+    static const IdlArgType CLOSE_ARGS[1] = { IDL_DOMSTRING }, TWO_ANY[2] = { IDL_ANY, IDL_ANY };
     int i;
 
     DCHECK(g_id_return_value < 0, "html_dialog_declare ran twice — one instance is one agent");
@@ -1521,6 +1535,12 @@ void html_dialog_declare(JSContext *ctx)
     idl_optional_from(0);
     g_id_show = idl_method_id_step(ctx, NULL, 0, NULL, 0, &DIALOG_SHOW_DECL, M_SHOW);
     g_id_show_modal = idl_method_id_step(ctx, NULL, 0, NULL, 0, &DIALOG_SHOW_DECL, M_SHOW_MODAL);
+    g_id_command[DIALOG_COMMAND_CLOSE] = idl_method_id_step(ctx, TWO_ANY, 2, NULL, 0, &DIALOG_MEMBER_DECL,
+                                                            M_CLOSE_FROM);
+    g_id_command[DIALOG_COMMAND_REQUEST_CLOSE] = idl_method_id_step(ctx, TWO_ANY, 2, NULL, 0, &DIALOG_MEMBER_DECL,
+                                                                    M_REQUEST_CLOSE_FROM);
+    g_id_command[DIALOG_COMMAND_SHOW_MODAL] = idl_method_id_step(ctx, TWO_ANY, 2, NULL, 0, &DIALOG_SHOW_DECL,
+                                                                 M_SHOW_MODAL_FROM);
 }
 
 void html_dialog_install(JSContext *ctx, JSValueConst dialog_proto)
@@ -1559,4 +1579,5 @@ void html_dialog_free(JSRuntime *rt)
     g_id_request_close = -1;
     g_id_show = -1;
     g_id_show_modal = -1;
+    for (int c = 0; c < DIALOG_COMMAND_N; c++) g_id_command[c] = -1;
 }

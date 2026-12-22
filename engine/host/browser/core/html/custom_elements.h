@@ -12,7 +12,7 @@
    is. FOUR, because DOM §4.9's "handle attribute changes" step 2 enqueues « attribute's local name, oldValue,
    newValue, attribute's namespace »: the namespace is the argument a page reads to tell an `xlink:href` from
    the null-namespace `href` it also observes, and a three-slot buffer silently drops it. */
-#define CE_MAX_REACTION_ARGS 4
+#define CE_MAX_REACTION_ARGS 5   /* hide a popover's, through custom_elements_enqueue_steps */
 
 /* DOM §4.9's CUSTOM ELEMENT STATE — the five values, and they are five because §4.13.5 "Upgrades" step 1
    branches on exactly this set. It was a BOOLEAN ("does this wrapper carry a definition?"), which cannot tell
@@ -135,6 +135,11 @@ void custom_elements_reactions_pop(void);
    `cb_result` is the answer to the previous park and is CONSUMED. */
 int  custom_elements_reactions_invoke(JSContext *ctx, CustomElementQueue *q, JSValue cb_result,
                                       JSValue **out_cb, int *out_argc);
+
+/* Queues the engine's own steps `fn`, called on the element `wrap` with `args`, behind the reactions of the member that
+   is running: for steps the standard performs inside a write that member makes and that run the page's code, which a
+   write cannot park on. They run before the member returns. All borrowed. */
+void custom_elements_enqueue_steps(JSContext *ctx, JSValueConst wrap, JSValueConst fn, int argc, JSValueConst *args);
 
 void custom_elements_init(JSContext *ctx);
 void custom_elements_free(JSRuntime *rt);

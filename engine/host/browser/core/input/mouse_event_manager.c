@@ -30,6 +30,7 @@
 #include "core/events/mouse_event.h"
 #include "core/events/pointer_event.h"
 #include "core/html/focus.h"
+#include "core/html/popover_light_dismiss.h"
 #include "core/html/user_activation.h"
 #include "core/input/mouse_event_manager.h"
 #include "core/frame/viewport.h"
@@ -51,6 +52,7 @@
     X(CLICK_POINTERUP,   "Pointer Events handle native mouse up (maybe send pointerup)") \
     X(CLICK_MOUSEUP,     "Pointer Events handle native mouse up (dispatch mouseup unless PREVENT MOUSE EVENT is " \
                          "set)") \
+    X(CLICK_DISMISS,     "HTML §6.12.2 light dismiss open popovers for the release (hide popovers until)") \
     X(CLICK_CLICK,       "Pointer Events handle native mouse click (send click event; DOM §2.9 runs the " \
                          "activation behaviour)")
 enum { CLICK_STAGES(JS_STEP_STAGE_ENUM) };
@@ -69,6 +71,7 @@ typedef struct {
     JSValue     target, view;   /* the element the pointer is over and its node document's Window (owned) */
     double      client_x, client_y, screen_x, screen_y;   /* the point every event carries, in CSS pixels */
     LayoutJob  *job;            /* the hit test's, owned through layout_job_step_ops; NULL outside CLICK_HIT */
+    PopoverHideUntilRun *dismiss;   /* the light dismiss in flight; NULL outside CLICK_DISMISS */
     HitTest     hit;            /* the hit test's walk; its nodes are the running flow's, shared by address */
 } ClickState;
 
@@ -99,6 +102,7 @@ static void click_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->view);
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
     v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
+    popover_hide_popovers_until_visit(ctx, &s->dismiss, v);
 }
 
 /* The converted init dictionary every event of the click shares: bubbles, cancelable, composed, the view and the
@@ -303,6 +307,7 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
         }
         if ((r = click_fire(ctx, s, target, &in, out_cb, out_argc))) return r;
         s->prevent_mouse = !s->not_canceled;
+        if (document_fully_active(ctx)) popover_light_dismiss_press(ctx, target);
         STEP_GOTO(s->hdr.stage, CLICK_MOUSEDOWN, &s->fphase, NULL);
         if (!document_fully_active(ctx)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
     }
@@ -371,8 +376,17 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
             if ((r = click_fire(ctx, s, target, &in, out_cb, out_argc))) return r;
         }
         s->prevent_mouse = false;   /* pointerup clears the flag */
-        STEP_GOTO(s->hdr.stage, CLICK_CLICK, &s->fphase, NULL);
+        STEP_GOTO(s->hdr.stage, CLICK_DISMISS, &s->fphase, NULL);
         if (!document_fully_active(ctx)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
+    }
+    /* Chrome 159.0.8154.112 hides the popovers after `mouseup`, where §6.12.2 is stated for `pointerup`. */
+    if (s->hdr.stage == CLICK_DISMISS) {
+        r = popover_light_dismiss_release_run(ctx, &s->dismiss, target, in, out_cb, out_argc);
+        in = JS_UNDEFINED;
+        if (r > 0) return r;
+        DCHECK(r == 0, "a light dismiss threw, where a listener's exception is reported");
+        STEP_GOTO(s->hdr.stage, CLICK_CLICK, &s->fphase, NULL);
+        if (!document_fully_active(ctx)) return JS_STEP_DONE;
     }
     DCHECK(s->hdr.stage == CLICK_CLICK, "a person's click resumed at a stage CLICK_STAGES does not name");
     if (JS_IsUndefined(s->ev)) s->ev = click_pointer_event(ctx, s, "click", 0, 1, false);

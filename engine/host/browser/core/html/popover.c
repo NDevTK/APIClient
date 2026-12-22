@@ -19,22 +19,6 @@
    open popovers is the top layer's (core/css/top_layer.c); the two showing-popover lists are derived from it at
    each read. */
 
-/* Named residual. Not covered: §6.12.1's popover target attributes and the popover commands of §4.10.6 "The
-   button element". No click on `<button popovertarget>` or `<button commandfor command="show-popover">` runs
-   show or hide. Next diff builds: popover target attribute activation behavior, called from the button's
-   activation behavior, with a throwExceptions argument on show popover, and their IDL attributes. Absence shows
-   as: a `popovertarget` button whose click fires no `beforetoggle`. */
-
-/* Named residual. Not covered: §6.12.2 "Popover light dismiss". A pointer press outside an open popover hides
-   nothing. Next diff builds: light dismiss open popovers and the document's popover pointerdown target, run
-   from pointer event dispatch. Absence shows as: an Auto popover still matching `:popover-open` after a click
-   elsewhere in the page. */
-
-/* Named residual. Not covered: the two hides that §2.1.4 "DOM trees" runs. The HTML element
-   removing steps hide a removed popover, and the attribute change steps hide a showing one whose `popover`
-   attribute changes state. Next diff builds: both calls, from element_removing_steps and the attribute change
-   steps, and check popover validity's change below, without which the first one is refused. Absence shows as: a
-   removed popover still in the top layer, whose next `showPopover()` after it is inserted again does nothing. */
 #include <string.h>
 
 #include <lexbor/dom/dom.h>
@@ -47,6 +31,7 @@
 #include "core/css/top_layer.h"
 #include "core/dom/attr_list.h"
 #include "core/dom/document.h"
+#include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
 #include "core/events/event_target.h"
@@ -54,6 +39,7 @@
 #include "core/html/close_watcher.h"
 #include "core/html/enumerated_attribute.h"
 #include "core/html/focus.h"
+#include "core/html/custom_elements.h"
 #include "core/html/html_dialog.h"
 #include "core/html/html_element.h"
 #include "core/html/popover.h"
@@ -105,7 +91,7 @@ static const char *const PS_SLOT_NAME[PS_SLOT_N] = {
 static JSValue g_slot_key[PS_SLOT_N];
 static JSAtom  g_slot_atom[PS_SLOT_N];
 
-static int g_id_show = -1, g_id_hide = -1, g_id_toggle = -1;
+static int g_id_show = -1, g_id_hide = -1, g_id_toggle = -1, g_id_show_from = -1;
 /* Hide a popover: its step-def id, the runtime's, and the per-realm slot of its function object. */
 static int g_hide_stepid = -1;
 static JSClassID g_hide_fn_slot = JS_INVALID_CLASS_ID;
@@ -191,12 +177,6 @@ static JSContext *popover_document_realm(JSValueConst el)
 
 /* §6.12's check popover validity: 1 is true, 0 is false, and -1 is a DOMException live in the context, which
    the caller throws or drops as its throwExceptions says. Runs no page code. */
-
-/* Named residual. Not covered: a showing popover that is disconnected, or whose document is not fully active.
-   Step 3 refuses those two only when expectedToBeShowing is false; here they are refused always. Next diff
-   builds: that condition, with the hide's realm bound at its step 3, since such a document may have no active
-   realm. Absence shows as: `hidePopover()` throwing an InvalidStateError for a popover that is still showing
-   after its removal. */
 static int popover_check_validity(JSContext *ctx, JSValueConst el, bool expected_showing,
                                   JSValueConst expected_document)
 {
@@ -206,7 +186,10 @@ static int popover_check_validity(JSContext *ctx, JSValueConst el, bool expected
     DCHECK(n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT,
            "§6.12 check popover validity was given something that is not an element — every caller reaches it "
            "having already brand-checked the receiver as an HTMLElement");
-    if (popover_attribute_state(lxb_dom_interface_element(n)) == POPOVER_STATE_NONE) {
+    /* Step 1. A showing popover with no attribute is one whose attribute's removal is hiding it: Chrome 159.0.8154.112
+       fires its `beforetoggle` and hides it, where the standard's step refuses. */
+    if (popover_attribute_state(lxb_dom_interface_element(n)) == POPOVER_STATE_NONE &&
+        !(expected_showing && popover_is_showing(ctx, el))) {
         JS_ThrowDOMException(ctx, "NotSupportedError",
                              "the element's popover attribute is in the No Popover state");
         return -1;
@@ -214,7 +197,7 @@ static int popover_check_validity(JSContext *ctx, JSValueConst el, bool expected
     if (popover_is_showing(ctx, el) != expected_showing) return 0;
     /* Step 3. */
     docctx = popover_document_realm(el);
-    if (!node_is_connected(n) || docctx == NULL || !document_fully_active(docctx)) {
+    if (!expected_showing && (!node_is_connected(n) || docctx == NULL || !document_fully_active(docctx))) {
         JS_ThrowDOMException(ctx, "InvalidStateError",
                              "the popover element is not connected, or its node document is not fully active");
         return -1;
@@ -329,58 +312,6 @@ static JSValue popover_topmost_auto_or_hint(JSContext *ctx, JSValueConst doc)
     return found;                                                                                /* step 3 */
 }
 
-/* Whether `node` is a flat tree descendant of `ancestor` (css-shadow-1 §4.1 "Flattening the DOM into an Element
-   Tree"), not inclusive. Under a shadow root or a shadow host the DOM's parent chain is not the flat tree's,
-   and the walk crashes there. In release it goes on over the DOM's chain. */
-
-/* Named residual. Not covered: a chain through a shadow tree, which core/dom/flat_tree.h answers. Next diff
-   builds: this walk over flat_tree_parent, moved to flat_tree.c, with both callers on it and the two DFAILs
-   gone. Absence shows as: a dev run that stops at `showPopover()` inside a web component while another popover
-   is open, and at a focus inside a component while a modal dialog is. */
-static bool popover_flat_tree_descendant(JSContext *ctx, const lxb_dom_node_t *node,
-                                         const lxb_dom_node_t *ancestor)
-{
-    const lxb_dom_node_t *cur;
-
-    DCHECK(node != NULL && ancestor != NULL,
-           "§6.12's flat tree descendant test was given no node or no candidate ancestor — its one caller "
-           "walks a list this file built out of live top layer members and holds the subject across no "
-           "suspension");
-    for (cur = node; cur != NULL && cur->parent != NULL; cur = cur->parent) {
-        lxb_dom_node_t *p = cur->parent;
-
-        if (shadow_root_is(p))
-            DFAIL("CSS Scoping §4.1 Flattening the DOM into an Element Tree's DESCENDANT relation was asked of "
-                  "a node whose parent IS A SHADOW ROOT. §4.1 puts a shadow root's children under the HOST, so "
-                  "the node tree's parent chain leaves the tree here and the flat tree does not. Walking on "
-                  "would answer an ancestry question with a chain the flat tree has no edge in — a WRONG "
-                  "ancestor, not an absent one, and its two callers are both decided by that answer: §6.12 The "
-                  "popover attribute's topmost popover ancestor, and HTML §6.3.1 Modal dialogs and inert "
-                  "subtrees' exception for the modal dialog's own flat tree descendants. BUILD the flat-tree "
-                  "parent (the host, for a shadow root's own children; DOM §4.2.2's assigned slot, for a "
-                  "slottable) as one component and ask it here and at core/html/html_element_view.c's CSSOM "
-                  "VIEW §7 walk, which is stopped by the same absence");
-        if (p->type == LXB_DOM_NODE_TYPE_ELEMENT &&
-            shadow_root_of_element(ctx, lxb_dom_interface_element(p)) != NULL)
-            DFAIL("CSS Scoping §4.1 Flattening the DOM into an Element Tree's DESCENDANT relation was asked "
-                  "over a chain on which an element HOSTS A SHADOW ROOT. §4.1 fills a shadow host with its "
-                  "SHADOW tree's children instead of its light ones, so this node is a flat-tree child of the "
-                  "`slot` it is assigned to (or of nothing at all) and not of the host. Answering from the "
-                  "node tree would make a light child of a shadow host count as nested inside an ancestor the "
-                  "flat tree never nests it in — which decides §6.12's topmost popover ancestor one way and "
-                  "§6.3.1's inert-subtree exception the other. BUILD the flat-tree parent over DOM §4.2.2's "
-                  "assigned slot and slottable and ask it here");
-        if (p == ancestor) return true;
-    }
-    return false;
-}
-
-/* The same, exported for §6.3.1 "Modal dialogs and inert subtrees", which html_dialog.c answers. */
-bool popover_flat_tree_descendant_of(JSContext *ctx, const lxb_dom_node_t *node, const lxb_dom_node_t *ancestor)
-{
-    return popover_flat_tree_descendant(ctx, node, ancestor);
-}
-
 /* The index of the last item of `list` that `node` is a flat tree descendant of, or -1. */
 static int64_t popover_last_flat_ancestor_index(JSContext *ctx, JSValueConst list, uint32_t n,
                                                 const lxb_dom_node_t *node)
@@ -390,7 +321,7 @@ static int64_t popover_last_flat_ancestor_index(JSContext *ctx, JSValueConst lis
     if (node == NULL) return -1;
     for (i = n; i > 0; i--) {
         JSValue cand = JS_GetPropertyUint32(ctx, list, i - 1);
-        bool hit = popover_flat_tree_descendant(ctx, node, node_of(cand));
+        bool hit = flat_tree_is_descendant(node, node_of(cand));
 
         JS_FreeValue(ctx, cand);
         if (hit) return (int64_t)(i - 1);
@@ -668,12 +599,6 @@ static void popover_stack_until_free(JSContext *ctx, PopoverStackUntilRun *r)
 
 /* §6.12's hide popovers until, over hide popover stack until for the Hint stack and then for the Auto stack.
    The state is on the heap, and its caller names it in its own visit. See popover.h for the contract. */
-
-/* Named residual. Not covered: a hint stack parent that step 2 changes. autoEndpoint is read before step 2 and
-   the standard reads it after. The two differ when a `beforetoggle` listener of step 2 hides `endpoint` itself:
-   the parent is then null and every auto popover is hidden. Next diff builds: that read between the two stack
-   runs. Absence shows as: an auto popover left open under a dialog opened from a hint popover that such a
-   listener closed. */
 struct PopoverHideUntilRun {
     uint8_t              stage;
     uint8_t              is_hint;       /* endpointIsHint */
@@ -746,14 +671,6 @@ int popover_hide_popovers_until_run(JSContext *ctx, PopoverHideUntilRun **slot, 
             r->is_hint = popover_list_index_of(ctx, hints, popover_list_len(ctx, hints), endpoint) >= 0;
             JS_FreeValue(ctx, hints);
         }
-        /* Steps 3 and 4. An absent slot is null, which hides the whole Auto stack. */
-        r->auto_endpoint = JS_DupValue(ctx, endpoint);
-        if (r->is_hint) {
-            JSValue parent = ps_get(ctx, document, PS_DOC_HINT_PARENT);
-
-            JS_FreeValue(ctx, r->auto_endpoint);
-            r->auto_endpoint = JS_IsUndefined(parent) ? JS_NULL : parent;
-        }
     }
     if (r->stage == PHU_HINT_STACK) {
         /* Step 2. */
@@ -762,6 +679,9 @@ int popover_hide_popovers_until_run(JSContext *ctx, PopoverHideUntilRun **slot, 
         if (rc) return rc;
         in = JS_UNDEFINED;
         popover_stack_until_init(&r->su);
+        /* Steps 3 and 4, after step 2's listeners. An absent slot is null, which hides the whole Auto stack. */
+        r->auto_endpoint = r->is_hint ? ps_get(ctx, r->document, PS_DOC_HINT_PARENT) : JS_DupValue(ctx, r->endpoint);
+        if (JS_IsUndefined(r->auto_endpoint)) r->auto_endpoint = JS_NULL;
         r->stage = PHU_AUTO_STACK;
     }
     DCHECK(r->stage == PHU_AUTO_STACK,
@@ -793,8 +713,8 @@ bool popover_open_matches(const lxb_dom_node_t *n)
 
     DCHECK(n != NULL, "HTML §4.16.3's :popover-open was asked of no node");
     if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || n->ns != LXB_NS_HTML) return false;
-    if (popover_attribute_state(lxb_dom_interface_element((lxb_dom_node_t *)n)) == POPOVER_STATE_NONE) return false;
-    /* The state is a slot on the wrapper, so an element with no wrapper was never shown. */
+    /* The state is a slot on the wrapper, so an element with no wrapper was never shown. The attribute is not asked:
+       in Chrome 159.0.8154.112 a popover whose attribute's removal is hiding it still matches in its `beforetoggle`. */
     wrap = node_wrap_peek(n);
     realm = n->owner_document != NULL ? document_active_realm_of(lxb_dom_interface_node(n->owner_document)) : NULL;
     if (JS_IsUndefined(wrap) || realm == NULL) return false;
@@ -803,16 +723,6 @@ bool popover_open_matches(const lxb_dom_node_t *n)
 
 /* §6.12's hide a popover, as its own step machine. Its arguments are the standard's five in the standard's
    order: element, focusPreviousElement, fireEvents, throwExceptions, source. */
-
-/* Named residual. Not covered: `document` as the expected document at steps 11.4 and 12.2, where null is
-   passed. A `beforetoggle` listener that moves the popover into another document does not stop the hide, which
-   then edits the new document's top layer. Next diff builds: s->doc at both calls. Absence shows as:
-   `hidePopover()` returning normally where the standard throws an InvalidStateError. */
-
-/* Named residual. Not covered: the close watcher of a hide that stops at step 11.5 or 12.3, which the standard
-   leaves alone. It destroys the watcher at step 21, once the popover is hidden; here cleanupSteps does it on
-   every arm. Next diff builds: that step before the last cleanup. Absence shows as: a popover still showing
-   after a refused hide that a close request no longer closes. */
 
 typedef struct {
     JSStepHdr hdr;
@@ -847,40 +757,40 @@ typedef struct {
                 "removal, the three state clears, the hint stack parent, the queued toggle task and the " \
                 "previously focused element) — one O(1) engine action each") \
     X(PH_FOCUS, "HTML §6.12 The popover attribute's hide a popover step 20.2 (run the §6.6.4 focusing steps " \
-                "for the previously focused element) and step 21's cleanupSteps")
+                "for the previously focused element)")
 enum { POPOVER_HIDE_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const POPOVER_HIDE_STEPS[] = { POPOVER_HIDE_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* Step 8's cleanupSteps, and step 21's destroy. `nesting_taken` makes the second call a no-op: the `fini` runs
-   this for a flow that never reached the end.
-
-   The count is lowered on step 3's document, since a listener may have moved the element to another one. */
+/* Step 8's cleanupSteps. `nesting_taken` makes the second call a no-op: the `fini` runs this for a flow that never
+   reached the end. The count is lowered on step 3's document, since a listener may have moved the element. */
 static void popover_hide_cleanup(JSContext *ctx, PopoverHideState *s)
 {
-    JSValueConst element;
-    JSValue watcher;
-
     if (!s->nesting_taken) return;
     s->nesting_taken = 0;
-    element = step_arg(&s->hdr, 0);
-    if (!s->nested_hide) ps_clear(ctx, element, PS_HIDING);                                    /* step 8.1 */
-    /* Step 21. */
-    watcher = ps_get(ctx, element, PS_CLOSE_WATCHER);
-    if (!JS_IsUndefined(watcher)) {
-        JSContext *wctx = popover_document_realm(element);
+    if (!s->nested_hide) ps_clear(ctx, step_arg(&s->hdr, 0), PS_HIDING);                       /* step 8.1 */
+    ps_set(ctx, s->doc, PS_DOC_NESTING, JS_NewInt32(ctx, popover_nesting(ctx, s->doc) - 1));    /* step 8.2 */
+}
 
-        DCHECK(wctx != NULL,
-               "HTML §6.12 The popover attribute's hide a popover step 8.2 must DESTROY the element's popover "
-               "close watcher, and the element's node document is no realm's active document — HTML §6.10.2 "
-               "Close watcher infrastructure's destroy reaches the manager of the WINDOW the watcher was "
-               "established in, which show popover step 15.10 states is \"element's relevant global object\". "
-               "Reaching here means a document stopped being active between the establish and this hide, so "
-               "the watcher's own window must be carried on the watcher rather than re-derived here");
-        close_watcher_destroy(wctx, watcher);
-        ps_clear(ctx, element, PS_CLOSE_WATCHER);
+/* Hide a popover's step 21. A document that is no realm's active one has no Window, whose close watcher manager took
+   the watcher with it. */
+static void popover_watcher_destroy(JSContext *ctx, JSValueConst el)
+{
+    JSValue watcher = ps_get(ctx, el, PS_CLOSE_WATCHER);
+    JSContext *wctx = popover_document_realm(el);
+
+    if (!JS_IsUndefined(watcher)) {
+        if (wctx != NULL) close_watcher_destroy(wctx, watcher);
+        ps_clear(ctx, el, PS_CLOSE_WATCHER);
     }
     JS_FreeValue(ctx, watcher);
-    ps_set(ctx, s->doc, PS_DOC_NESTING, JS_NewInt32(ctx, popover_nesting(ctx, s->doc) - 1));    /* step 8.2 */
+}
+
+/* Steps 21 and 22. */
+static int popover_hide_finish(JSContext *ctx, PopoverHideState *s)
+{
+    popover_watcher_destroy(ctx, step_arg(&s->hdr, 0));
+    popover_hide_cleanup(ctx, s);
+    return JS_STEP_DONE;
 }
 
 /* The end of steps 2, 11.5 and 12.3. `validity` is check popover validity's 0 or -1. Both of its exceptions are
@@ -908,6 +818,106 @@ static int popover_hide_stage_after_11(JSContext *ctx, PopoverHideState *s, JSVa
         return -1;   /* the `fini` runs cleanupSteps */
     }
     return PH_FIRE;
+}
+
+/* Hide a popover's steps 13 to 17: `remove_now` is step 13's condition, that fireEvents is false. */
+static void popover_set_hidden(JSContext *ctx, JSValueConst doc, JSValueConst el, bool remove_now)
+{
+    JSValue parent, hints;
+    bool is_parent;
+
+    if (remove_now) top_layer_remove_immediately(ctx, el);
+    ps_clear(ctx, el, PS_TRIGGER);
+    ps_clear(ctx, el, PS_OPENED_MODE);
+    css_cascade_element_state_written(node_of(el));   /* `:popover-open` */
+    ps_clear(ctx, el, PS_VISIBILITY);
+    /* Step 17 asks the hint list as it stands now, without `el`. */
+    parent = ps_get(ctx, doc, PS_DOC_HINT_PARENT);
+    is_parent = !JS_IsUndefined(parent) && JS_VALUE_GET_PTR(parent) == JS_VALUE_GET_PTR(el);
+    JS_FreeValue(ctx, parent);
+    hints = popover_showing_list(ctx, doc, POPOVER_STATE_HINT);
+    if (is_parent || popover_list_len(ctx, hints) == 0) ps_clear(ctx, doc, PS_DOC_HINT_PARENT);
+    JS_FreeValue(ctx, hints);
+}
+
+bool popover_any_auto_or_hint(JSContext *ctx, JSValueConst doc)
+{
+    JSValue top = popover_topmost_auto_or_hint(ctx, doc);
+    const bool any = !JS_IsNull(top);
+
+    JS_FreeValue(ctx, top);
+    return any;
+}
+
+int64_t popover_stack_position(JSContext *ctx, JSValueConst el)
+{
+    JSValue doc = popover_document_of(ctx, el), hints = popover_showing_list(ctx, doc, POPOVER_STATE_HINT),
+            autos = popover_showing_list(ctx, doc, POPOVER_STATE_AUTO);
+    const uint32_t nh = popover_list_len(ctx, hints), na = popover_list_len(ctx, autos);
+    int64_t i = popover_list_index_of(ctx, hints, nh, el), at;
+
+    at = i >= 0 ? i + (int64_t)na + 1 : popover_list_index_of(ctx, autos, na, el) + 1;
+    JS_FreeValue(ctx, hints);
+    JS_FreeValue(ctx, autos);
+    JS_FreeValue(ctx, doc);
+    return at;
+}
+
+/* Hides the popovers of `mode` above `el` in its stack, or all of them where `el` is JS_NULL, topmost first. */
+static void popover_hide_above_quietly(JSContext *ctx, JSValueConst doc, JSValueConst el, int mode)
+{
+    JSValue list = popover_showing_list(ctx, doc, mode), above;
+    int64_t i, at = JS_IsNull(el) ? -1 : popover_list_index_of(ctx, list, popover_list_len(ctx, list), el);
+
+    for (i = (int64_t)popover_list_len(ctx, list) - 1; i > at; i--) {
+        above = JS_GetPropertyUint32(ctx, list, (uint32_t)i);
+        if (popover_is_showing(ctx, above)) popover_hide_quietly(ctx, above);
+        JS_FreeValue(ctx, above);
+    }
+    JS_FreeValue(ctx, list);
+}
+
+void popover_hide_quietly(JSContext *ctx, JSValueConst el)
+{
+    JSValue doc, parent;
+    const int mode = popover_opened_mode(ctx, el);
+    bool is_parent;
+
+    if (!popover_is_showing(ctx, el)) return;
+    doc = popover_document_of(ctx, el);
+    if (mode == POPOVER_STATE_HINT) popover_hide_above_quietly(ctx, doc, el, POPOVER_STATE_HINT);
+    if (mode == POPOVER_STATE_AUTO) {
+        parent = ps_get(ctx, doc, PS_DOC_HINT_PARENT);
+        is_parent = !JS_IsUndefined(parent) && JS_VALUE_GET_PTR(parent) == JS_VALUE_GET_PTR(el);
+        JS_FreeValue(ctx, parent);
+        if (is_parent) popover_hide_above_quietly(ctx, doc, JS_NULL, POPOVER_STATE_HINT);
+        popover_hide_above_quietly(ctx, doc, el, POPOVER_STATE_AUTO);
+    }
+    popover_set_hidden(ctx, doc, el, /*remove_now*/ true);
+    html_dialog_set_previously_focused_element(ctx, el, JS_NULL);   /* step 20.1 */
+    popover_watcher_destroy(ctx, el);
+    JS_FreeValue(ctx, doc);
+}
+
+void popover_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local, const char *old_val)
+{
+    JSValue wrap, fn;
+    JSValueConst args[POPOVER_HIDE_ARGC];
+    int was;
+
+    if ((ns && *ns) || !local || strcmp(local, "popover") || !popover_open_matches(lxb_dom_interface_node(el))) return;
+    was = old_val ? enumerated_attribute_value_state(&POPOVER_ATTRIBUTE, old_val, strlen(old_val)) : POPOVER_STATE_NONE;
+    if (was == popover_attribute_state(el)) return;
+    wrap = node_wrap(ctx, lxb_dom_interface_node(el));
+    fn = popover_hide_algorithm(ctx);
+    args[0] = wrap;
+    args[1] = JS_TRUE;    /* focusPreviousElement */
+    args[2] = JS_TRUE;    /* fireEvents */
+    args[3] = JS_FALSE;   /* throwExceptions */
+    args[4] = JS_NULL;    /* source */
+    custom_elements_enqueue_steps(ctx, wrap, fn, POPOVER_HIDE_ARGC, args);
+    JS_FreeValue(ctx, fn);
+    JS_FreeValue(ctx, wrap);
 }
 
 static int js_popover_hide_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
@@ -1019,7 +1029,7 @@ static int js_popover_hide_step(JSContext *ctx, void *st, JSValue cb_result, JSV
         }
         JS_FreeValue(ctx, cb_result);
         /* Step 11.4. */
-        validity = popover_check_validity(ctx, element, /*expectedToBeShowing*/ true, JS_NULL);
+        validity = popover_check_validity(ctx, element, /*expectedToBeShowing*/ true, s->doc);
         if (validity != 1) {                                                                  /* step 11.5 */
             popover_hide_cleanup(ctx, s);
             return popover_hide_return(ctx, validity, throw_exceptions);
@@ -1041,7 +1051,7 @@ static int js_popover_hide_step(JSContext *ctx, void *st, JSValue cb_result, JSV
         JS_FreeValue(ctx, s->ev);
         s->ev = JS_UNDEFINED;
         /* Step 12.2. */
-        validity = popover_check_validity(ctx, element, /*expectedToBeShowing*/ true, JS_NULL);
+        validity = popover_check_validity(ctx, element, /*expectedToBeShowing*/ true, s->doc);
         if (validity != 1) {                                                                   /* step 12.3 */
             popover_hide_cleanup(ctx, s);
             return popover_hide_return(ctx, validity, throw_exceptions);
@@ -1057,25 +1067,7 @@ static int js_popover_hide_step(JSContext *ctx, void *st, JSValue cb_result, JSV
 
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        /* Step 13. */
-        if (!s->fire_events) top_layer_remove_immediately(ctx, element);
-        ps_clear(ctx, element, PS_TRIGGER);                                                      /* step 14 */
-        ps_clear(ctx, element, PS_OPENED_MODE);                                                  /* step 15 */
-        css_cascade_element_state_written(node_of(element));   /* `:popover-open` */
-        ps_clear(ctx, element, PS_VISIBILITY);                                                   /* step 16 */
-        /* Step 17. The list is read after step 15, so the last showing hint popover is no longer in it. */
-        {
-            JSValue parent = ps_get(ctx, s->doc, PS_DOC_HINT_PARENT);
-            bool is_parent =
-                !JS_IsUndefined(parent) && JS_VALUE_GET_PTR(parent) == JS_VALUE_GET_PTR(element);
-            JSValue hints;
-
-            JS_FreeValue(ctx, parent);
-            hints = popover_showing_list(ctx, s->doc, POPOVER_STATE_HINT);
-            if (is_parent || popover_list_len(ctx, hints) == 0)
-                ps_clear(ctx, s->doc, PS_DOC_HINT_PARENT);
-            JS_FreeValue(ctx, hints);
-        }
+        popover_set_hidden(ctx, s->doc, element, /*remove_now*/ !s->fire_events);
         if (s->fire_events)                                                                      /* step 18 */
             toggle_event_task_queue(ctx, element, TOGGLE_TASK_POPOVER, POPOVER_OPEN, POPOVER_CLOSED, source);
         s->prev_focused = html_dialog_previously_focused_element(ctx, element);                  /* step 19 */
@@ -1088,16 +1080,11 @@ static int js_popover_hide_step(JSContext *ctx, void *st, JSValue cb_result, JSV
             bool inside;
 
             html_dialog_set_previously_focused_element(ctx, element, JS_NULL);               /* step 20.1 */
-            DCHECK(docctx != NULL,
-                   "HTML §6.12 The popover attribute's hide a popover step 20.2 reads the document's FOCUSED "
-                   "AREA OF THE DOCUMENT, and this element's node document is no realm's active document — "
-                   "step 1's check popover validity refuses a document that is not fully active and step 12.2 "
-                   "re-runs it after the `beforetoggle` listeners, so reaching here means a third way exists "
-                   "for a document to stop being active mid-hide and the realm must be bound at step 3 beside "
-                   "`document`");
-            /* The anchor is the Document when the viewport is focused, and then no focus is restored. */
-            anchor = focus_focused_area_dom_anchor(docctx);
-            inside = shadow_root_is_shadow_including_inclusive_ancestor(node_of(element), node_of(anchor));
+            /* The anchor is the Document when the viewport is focused, and then no focus is restored. A document with
+               no active realm has no focused area. */
+            anchor = docctx != NULL ? focus_focused_area_dom_anchor(docctx) : JS_NULL;
+            inside = docctx != NULL &&
+                     shadow_root_is_shadow_including_inclusive_ancestor(node_of(element), node_of(anchor));
             JS_FreeValue(ctx, anchor);
             restore = focus_previous_element && inside;
             if (restore) {
@@ -1117,8 +1104,7 @@ static int js_popover_hide_step(JSContext *ctx, void *st, JSValue cb_result, JSV
         if (!restore) {
             JS_FreeValue(ctx, s->prev_focused);
             s->prev_focused = JS_UNDEFINED;
-            popover_hide_cleanup(ctx, s);                                                        /* steps 21 and 22 */
-            return JS_STEP_DONE;
+            return popover_hide_finish(ctx, s);
         }
         STEP_GOTO(s->hdr.stage, PH_FOCUS, &s->fphase, &s->focus_phase, &s->su.hphase, NULL);
     }
@@ -1135,8 +1121,7 @@ static int js_popover_hide_step(JSContext *ctx, void *st, JSValue cb_result, JSV
     }
     JS_FreeValue(ctx, s->prev_focused);
     s->prev_focused = JS_UNDEFINED;
-    popover_hide_cleanup(ctx, s);                                                                /* steps 21 and 22 */
-    return JS_STEP_DONE;
+    return popover_hide_finish(ctx, s);
 }
 
 static void js_popover_hide_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -1177,10 +1162,21 @@ JSValue popover_hide_algorithm(JSContext *ctx)
     return realm_value_get(ctx, g_hide_fn_slot);   /* Owned. */
 }
 
-enum { M_SHOW = 0, M_HIDE, M_TOGGLE };
+/* M_SHOW_FROM is show popover as spec prose reaches it, given the receiver, throwExceptions false and the source in
+   its one argument (popover_show_algorithm). */
+enum { M_SHOW = 0, M_HIDE, M_TOGGLE, M_SHOW_FROM };
 
 /* The algorithm this call runs. */
 enum { PA_NONE = 0, PA_SHOW, PA_HIDE };
+
+/* Show popover refuses with an exception pending: thrown where throwExceptions is true, and dropped where it is false,
+   which is the show done. */
+static int popover_refuse(JSContext *ctx, int magic)
+{
+    if (magic != M_SHOW_FROM) return JS_STEP_ABRUPT;
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    return JS_STEP_DONE;
+}
 
 /* What the member returns once its algorithm has returned, whichever way: togglePopover's step 8, and undefined
    for the other two. */
@@ -1398,7 +1394,9 @@ static int popover_body(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
         DCHECK(!JS_IsNull(s->doc), "a §6.12 member ran on an element with no node document — every element "
                                    "lexbor builds is created in one");
         /* The members' own steps. hidePopover takes no options. */
-        if (magic != M_HIDE) {
+        if (magic == M_SHOW_FROM) {
+            s->source = JS_DupValue(ctx, opts);
+        } else if (magic != M_HIDE) {
             /* IDL_BOOL_OR_DICT hands over a boolean or the built dictionary. */
             if (magic == M_TOGGLE && JS_IsBool(opts)) {
                 force_given = true;                                                  /* toggle step 2 */
@@ -1430,7 +1428,7 @@ static int popover_body(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
             s->source = JS_NULL;
         }
         /* Which algorithm the member runs. */
-        if (magic == M_SHOW) {
+        if (magic == M_SHOW || magic == M_SHOW_FROM) {
             s->which = PA_SHOW;
         } else if (magic == M_HIDE) {
             s->which = PA_HIDE;
@@ -1451,10 +1449,10 @@ static int popover_body(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
             if (ps_flag(ctx, s->doc, PS_DOC_SHOWING) || popover_nesting(ctx, s->doc) != 0) {   /* step 2 */
                 JS_ThrowDOMException(ctx, "InvalidStateError",
                                      "showPopover() was called during the show or hide of another popover");
-                return JS_STEP_ABRUPT;
+                return popover_refuse(ctx, magic);
             }
             validity = popover_check_validity(ctx, s->el, /*expectedToBeShowing*/ false, JS_NULL);  /* step 3 */
-            if (validity < 0) return JS_STEP_ABRUPT;                                            /* step 4 */
+            if (validity < 0) return popover_refuse(ctx, magic);                                /* step 4 */
             if (validity == 0) { *presult = popover_member_result(ctx, magic, s->el); return JS_STEP_DONE; }
             DCHECK(ps_is_null(ctx, s->el, PS_TRIGGER),
                    "HTML §6.12 The popover attribute's show popover step 5 asserts that the element's POPOVER "
@@ -1532,7 +1530,7 @@ static int popover_body(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
         validity = popover_check_validity(ctx, s->el, /*expectedToBeShowing*/ false, s->doc);
         if (validity != 1) {                                                                     /* step 11 */
             popover_cleanup_showing(ctx, s);
-            if (validity < 0) return JS_STEP_ABRUPT;
+            if (validity < 0) return popover_refuse(ctx, magic);
             *presult = popover_member_result(ctx, magic, s->el);
             return JS_STEP_DONE;
         }
@@ -1589,13 +1587,13 @@ static int popover_body(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
             JS_ThrowDOMException(ctx, "InvalidStateError",
                                  "a beforetoggle handler changed the element's popover attribute while "
                                  "showPopover() was hiding the popover stack");
-            return JS_STEP_ABRUPT;
+            return popover_refuse(ctx, magic);
         }
         /* Step 15.6. */
         validity = popover_check_validity(ctx, s->el, /*expectedToBeShowing*/ false, s->doc);
         if (validity != 1) {                                                                 /* step 15.7 */
             popover_cleanup_showing(ctx, s);                                               /* step 15.7.1 */
-            if (validity < 0) return JS_STEP_ABRUPT;                                       /* step 15.7.2 */
+            if (validity < 0) return popover_refuse(ctx, magic);                           /* step 15.7.2 */
             *presult = popover_member_result(ctx, magic, s->el);
             return JS_STEP_DONE;                                                           /* step 15.7.3 */
         }
@@ -1700,10 +1698,21 @@ static IdlDictMember TOGGLE_POPOVER_OPTIONS[] = {
       .iface_narrow = NULL }
 };
 
+JSValue popover_show_algorithm(JSContext *ctx)
+{
+    JSValue fn;
+
+    DCHECK(g_id_show_from >= 0, "show popover was asked for before popover_declare declared it");
+    fn = idl_step_function(ctx, "showPopover", g_id_show_from);
+    CHECK(!JS_IsException(fn), "show popover could not be made for this realm");
+    return fn;
+}
+
 void popover_declare(JSContext *ctx)
 {
     static const IdlArgType SHOW_ARGS[]   = { IDL_DICT };
     static const IdlArgType TOGGLE_ARGS[] = { IDL_BOOL_OR_DICT };
+    static const IdlArgType SOURCE_ARGS[] = { IDL_ANY };
     int i;
 
     DCHECK(g_id_show < 0, "popover_declare ran twice — the slot keys and the three members' pool ids are the "
@@ -1732,6 +1741,7 @@ void popover_declare(JSContext *ctx)
     g_id_hide = idl_method_id_step(ctx, NULL, 0, NULL, 0, &POPOVER_DECL, M_HIDE);
     g_id_toggle = idl_method_id_step(ctx, TOGGLE_ARGS, 1, TOGGLE_POPOVER_OPTIONS, 2, &POPOVER_DECL, M_TOGGLE);
     idl_optional_from(0);
+    g_id_show_from = idl_method_id_step(ctx, SOURCE_ARGS, 1, NULL, 0, &POPOVER_DECL, M_SHOW_FROM);
 }
 
 void popover_install(JSContext *ctx, JSValueConst html_proto)
@@ -1765,7 +1775,7 @@ void popover_free(JSRuntime *rt)
         JS_FreeValueRT(rt, g_slot_key[i]);
         g_slot_key[i] = JS_UNDEFINED;
     }
-    g_id_show = g_id_hide = g_id_toggle = -1;
+    g_id_show = g_id_hide = g_id_toggle = g_id_show_from = -1;
     g_hide_stepid = -1;
     /* g_hide_fn_slot is reset by element_free, through agent_state_undo. */
     agent_state_reached("element");

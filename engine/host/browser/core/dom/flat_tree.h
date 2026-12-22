@@ -18,6 +18,9 @@
    (asserted). */
 lxb_dom_node_t *flat_tree_parent(const lxb_dom_node_t *n);
 
+/* Whether `n` is a flat-tree descendant of `ancestor`, which it is not of itself. */
+bool flat_tree_is_descendant(const lxb_dom_node_t *n, const lxb_dom_node_t *ancestor);
+
 /* `n`'s first and last flat-tree children, NULL when it has none. */
 lxb_dom_node_t *flat_tree_first_child(const lxb_dom_node_t *n);
 lxb_dom_node_t *flat_tree_last_child(const lxb_dom_node_t *n);

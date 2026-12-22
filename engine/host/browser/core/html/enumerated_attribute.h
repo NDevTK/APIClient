@@ -51,6 +51,8 @@ bool enumerated_attribute_keyword_match(const char *keyword, const char *value, 
      - no INVALID value default  ⇒ step 5 "return no state", so pass the sentinel here too.
    There is no separate "no state" return: a state the caller cannot confuse with a real one IS that answer,
    and inventing a sentinel here would be a second vocabulary for a fact the attribute already names. */
+/* The state of a specified attribute whose value is the `len` bytes of `value`, the determination's steps 2 to 5. */
+int enumerated_attribute_value_state(const EnumeratedAttribute *attribute, const char *value, size_t len);
 int enumerated_attribute_state(const lxb_dom_element_t *el, const char *attr,
                                const EnumeratedKeyword *keywords, int missing, int empty, int invalid);
 

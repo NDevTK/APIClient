@@ -54,6 +54,7 @@
 #include "core/html/html_canvas_element.h"
 #include "core/html/html_dialog.h"
 #include "core/html/popover.h"
+#include "core/html/popover_target.h"
 #include "core/html/media_element.h"
 #include "core/html/html_element.h"
 #include "core/html/element_interfaces.h"   /* generated */
@@ -233,6 +234,7 @@ static const ElReflect R_INPUT[] = {
     { "formMethod", "formmethod", REFLECT_ENUM, .en = &HTML_FORM_FORMMETHOD_ATTRIBUTE },
     { "formEnctype", "formenctype", REFLECT_ENUM, .en = &HTML_FORM_FORMENCTYPE_ATTRIBUTE },
     { "formTarget", "formtarget", REFLECT_STRING },
+    { "popoverTargetAction", "popovertargetaction", REFLECT_ENUM, .en = &POPOVER_TARGET_ACTION_ATTRIBUTE },
     { "src", "src", REFLECT_URL }, { "alt", "alt", REFLECT_STRING },
     { "disabled", "disabled", REFLECT_BOOL }, { "required", "required", REFLECT_BOOL },
     { "readOnly", "readonly", REFLECT_BOOL }, { "multiple", "multiple", REFLECT_BOOL },
@@ -243,6 +245,7 @@ static const ElReflect R_BUTTON[] = {
     { "name", "name", REFLECT_STRING },
     { "value", "value", REFLECT_STRING },
     { "formMethod", "formmethod", REFLECT_ENUM, .en = &HTML_FORM_FORMMETHOD_ATTRIBUTE },
+    { "popoverTargetAction", "popovertargetaction", REFLECT_ENUM, .en = &POPOVER_TARGET_ACTION_ATTRIBUTE },
     { "disabled", "disabled", REFLECT_BOOL },
 };
 static const ElReflect R_TEXTAREA[] = {

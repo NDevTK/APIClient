@@ -1698,7 +1698,6 @@ static void ce_enqueue_args(JSContext *ctx, JSValueConst wrap, JSValueConst def,
                             int argc, JSValueConst *args)
 {
     JSValue fn, cbs, reaction, rq;
-    int i;
 
     DCHECK(argc <= CE_MAX_REACTION_ARGS,
            "a lifecycle callback was enqueued with more arguments than any of them takes");
@@ -1753,16 +1752,26 @@ static void ce_enqueue_args(JSContext *ctx, JSValueConst wrap, JSValueConst def,
         if (nm) JS_FreeCString(ctx, nm);
         if (!watched) { JS_FreeValue(ctx, fn); return; }
     }
-    reaction = JS_NewArray(ctx);
+    custom_elements_enqueue_steps(ctx, wrap, fn, argc, args);   /* steps 6 and 7 */
+    JS_FreeValue(ctx, fn);
+}
+
+void custom_elements_enqueue_steps(JSContext *ctx, JSValueConst wrap, JSValueConst fn, int argc, JSValueConst *args)
+{
+    JSValue reaction = JS_NewArray(ctx), rq;
+    int i;
+
+    DCHECK(argc >= 0 && argc <= CE_MAX_REACTION_ARGS && JS_IsFunction(ctx, fn),
+           "a reaction was queued with more arguments than a call takes, or no function");
     CHECK(!JS_IsException(reaction), "a custom element callback reaction could not be allocated");
     JS_DefinePropertyValueUint32(ctx, reaction, 0, JS_NewInt32(ctx, CE_REACTION_CALLBACK), JS_PROP_C_W_E);
-    JS_DefinePropertyValueUint32(ctx, reaction, 1, fn, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, reaction, 1, JS_DupValue(ctx, fn), JS_PROP_C_W_E);
     for (i = 0; i < argc; i++)
         JS_DefinePropertyValueUint32(ctx, reaction, (uint32_t)(i + 2), JS_DupValue(ctx, args[i]), JS_PROP_C_W_E);
-    rq = ce_reaction_queue(ctx, wrap, 1);   /* step 6 */
+    rq = ce_reaction_queue(ctx, wrap, 1);
     ce_array_push(ctx, rq, reaction);
     JS_FreeValue(ctx, rq);
-    ce_enqueue_element(ctx, wrap);          /* step 7 */
+    ce_enqueue_element(ctx, wrap);
 }
 
 static void ce_enqueue(JSContext *ctx, JSValueConst wrap, JSValueConst def, int callback)

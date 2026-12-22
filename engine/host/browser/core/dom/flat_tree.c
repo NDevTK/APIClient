@@ -137,6 +137,15 @@ lxb_dom_node_t *flat_tree_prev_sibling(const lxb_dom_node_t *n)
     return ft_sibling(n, -1);
 }
 
+bool flat_tree_is_descendant(const lxb_dom_node_t *n, const lxb_dom_node_t *ancestor)
+{
+    const lxb_dom_node_t *p;
+
+    for (p = flat_tree_parent(n); p != NULL; p = flat_tree_parent(p))
+        if (p == ancestor) return true;
+    return false;
+}
+
 lxb_dom_node_t *flat_tree_next_in(const lxb_dom_node_t *n, const lxb_dom_node_t *root, bool skip_subtree)
 {
     lxb_dom_node_t *m, *s;
