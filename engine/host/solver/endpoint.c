@@ -620,7 +620,7 @@ static void witness_queue(const Endpoint *e, Witness *w, const WitMarked *m) {
         free(payload);
     } else if (m->vroot && witness_marked_delivery(m, &d)) {
         const char **f = reclaim_calloc((size_t)(5 + 3 * d.n), sizeof *f);
-        ConcolicCompose *whole = concolic_compose_value(d.own), *head = concolic_compose_head(d.own);
+        ConcolicCompose *whole = concolic_compose_value(d.own), *head = concolic_compose_head(d.own, NULL);
         ConcolicCompose **gc = reclaim_calloc((size_t)(d.n ? d.n : 1), sizeof *gc);
         char *wid = concolic_compose_ident(whole), *hid = concolic_compose_ident(head);
         char **gid = reclaim_calloc((size_t)(d.n ? d.n : 1), sizeof *gid);
@@ -634,7 +634,7 @@ static void witness_queue(const Endpoint *e, Witness *w, const WitMarked *m) {
         CHECK((!m->vheader || w->vheader) && w->vroot, "endpoint: OOM naming a verification's piece");
         f[0] = piece_tag[m->vpiece]; f[1] = m->vheader ? m->vheader : ""; f[2] = d.own; f[3] = wid; f[4] = hid;
         for (int i = 0; i < d.n; i++) {
-            gc[i] = concolic_compose_head(d.g[i].src);
+            gc[i] = concolic_compose_head(d.g[i].src, NULL);
             gid[i] = concolic_compose_ident(gc[i]);
             CHECK(gid[i], "endpoint: OOM spelling a verification's key");
             f[5 + 3 * i] = d.g[i].src; f[6 + 3 * i] = d.g[i].val; f[7 + 3 * i] = gid[i];
