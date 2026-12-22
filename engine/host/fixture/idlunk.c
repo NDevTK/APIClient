@@ -11,6 +11,10 @@ static void probes_idlunk(const char *js, Probe *tab, int *n) {
 
     FORK_ROW(js, &ret_tt, &ret_why, "/api/iu-ret", "d",
              "event.returnValue set to an unknown: a falsy one cancels and a truthy one does not", "false", "true");
+    const char *done_why = NULL; int done_tt = 1;
+
+    FORK_ROW(js, &done_tt, &done_why, "/api/iu-done", "n",
+             "a sequence whose iterator result has an unknown `done`: it ends, or gives its element", "0", "1");
     static const struct { const char *row, *at, *grade, *needle, *why; } R[] = {
         { "idlunk-ws", "wss://x.test/iu-ws", NULL, NULL,
           "new WebSocket(url, [rec.proto]) recorded no handshake" },
@@ -33,6 +37,7 @@ static void probes_idlunk(const char *js, Probe *tab, int *n) {
     }
     const Probe rows[] = {
         { "idlunk-jwk", jwk_tt, "/api/iu-jwk", SESS_EXPLORE, jwk_why },
+        { "idlunk-done", done_tt, "/api/iu-done", SESS_EXPLORE, done_why },
         { "idlunk-ret", ret_tt, "/api/iu-ret", SESS_EXPLORE, ret_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

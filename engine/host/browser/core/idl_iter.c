@@ -8,7 +8,7 @@
 #include "core/idl_iter.h"
 #include "core/agent_state.h"
 
-enum { IT_GET_ITERFN = 0, IT_CALL_ITERFN, IT_GET_NEXT, IT_CALL_NEXT, IT_GET_DONE, IT_GET_VALUE };
+enum { IT_GET_ITERFN = 0, IT_CALL_ITERFN, IT_GET_NEXT, IT_CALL_NEXT, IT_GET_DONE, IT_GET_VALUE, IT_TEST_DONE };
 
 /* ECMA-262 §7.3.10 GetMethod steps 2-4, over the value its step 1 read. */
 int idl_get_method(JSContext *ctx, JSValueConst method, const char *what)
@@ -131,13 +131,24 @@ int iter_cursor_run(JSContext *ctx, JSStepHdr *h, IterCursor *c, JSValueConst sr
         if (r > 0) return r;
         if (r < 0) return -1;
         in = JS_UNDEFINED;
-        c->done = JS_ToBool(ctx, d);
-        JS_FreeValue(ctx, d);
-        if (c->done) {
+        /* Held in the element's slot, whose last element the consumer has read, since the test below can fork. */
+        JS_FreeValue(ctx, c->value);
+        c->value = d;
+        c->phase = IT_TEST_DONE;
+    }
+    if (c->phase == IT_TEST_DONE) {
+        int ended = 0;
+
+        /* ECMA-262 §7.4.6 IteratorComplete's ToBoolean, over a `done` that may be unknown. */
+        r = step_tobool_run(ctx, h, c->value, "ECMA-262 §7.4.6 IteratorComplete", &ended);
+        if (r > 0) return r;
+        if (r < 0) return -1;
+        if (ended) {
             /* §3.2.21.1 step 3.2 returns here, so nothing reads the iterator record again and the cursor gives
                it up. A finished cursor can then be planted again, which iter_cursor_init asserts. `done` and
                the phase are not values and survive. */
             iter_cursor_release(ctx, c);
+            c->done = 1;
             c->phase = IT_CALL_NEXT;
             return 0;
         }
@@ -281,11 +292,10 @@ typedef struct {
        reads it at the release column. */
     char      what[144];
     JSClassID class_id;
-    int       foreach_stepid;
     /* §3.7.9 step 2's operations, declared with the interface: a member id is an agent registration, and the
        pool is sealed before the second realm is built. */
     int       id_keys, id_values, id_entries;
-    int       id_next;   /* §3.7.9.2's `next` */
+    int       id_next, id_foreach;   /* §3.7.9.2's `next`, and forEach */
 } IdlPairIface;
 
 static IdlPairIface g_pair[IDL_PAIR_ITER_MAX];
@@ -299,15 +309,10 @@ static int g_pair_released;
    finalizer and the mark each handle it. It is written only before JS_SetOpaque; a later write is owed
    cow_record_set. */
 
-/* Named residual. Not covered: a set or map iterator (§3.7.12.2, §3.7.11.2), which walks the entries
-   themselves; this index skips an entry when an earlier one is deleted during the walk. Next diff builds: a
-   position the collection keeps for each live iterator, as ECMA-262's Map does. Absence shows as: `for (const s
-   of states)` over five states, deleting the first at the second, yielding four where Chrome 159 yields five. */
 typedef struct {
     JSValue target;   /* §3.7.9.1's target (owned) */
-    int index;        /* §3.7.9.1's index, per flow */
+    int index;        /* §3.7.9.1's index, or over entries the least stamp not yet visited; per flow */
     int kind;         /* §3.7.9.1's kind: PAIR_KEYS, PAIR_VALUES or PAIR_ENTRIES */
-    int iface;        /* the g_pair handle of its interface */
 } IdlPairIter;
 
 /* The capture copies the record's `size` bytes, `index` with them, and then counts the values these offsets
@@ -337,32 +342,118 @@ static void idl_pair_iter_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *
     if (it) JS_MarkValue(rt, it->target, mark_func);
 }
 
-/* The declared interface `v` is an instance of, or NULL. */
-static const IdlPairIface *idl_pair_iface_of(JSContext *ctx, JSValueConst v)
+/* ---- a setlike's or maplike's entries --------------------------------------------------------------------- */
+
+/* The entries' own properties beside the elements: the stamps, an Array along the elements, and the next one. */
+#define IDL_ENTRY_STAMPS "stamps"
+#define IDL_ENTRY_NEXT   "next"
+
+static int entries_int(JSContext *ctx, JSValue v)   /* consumes a Number of this file's own */
 {
-    int i;
-    for (i = 0; i < g_pair_n; i++)
-        if (g_pair[i].ops->count(ctx, v) >= 0) return &g_pair[i];
-    return NULL;
+    int32_t n = 0;
+
+    DCHECK(JS_IsNumber(v), "a setlike's or maplike's entries hold a stamp or a length that is no number");
+    JS_ToInt32(ctx, &n, v);
+    JS_FreeValue(ctx, v);
+    return n;
+}
+
+JSValue idl_entries_new(JSContext *ctx)
+{
+    JSValue items = JS_NewArray(ctx), stamps = JS_NewArray(ctx);
+
+    CHECK(!JS_IsException(items) && !JS_IsException(stamps), "a setlike's or maplike's entries could not be allocated");
+    JS_DefinePropertyValueStr(ctx, items, IDL_ENTRY_STAMPS, stamps, JS_PROP_C_W_E);
+    JS_DefinePropertyValueStr(ctx, items, IDL_ENTRY_NEXT, JS_NewInt32(ctx, 0), JS_PROP_C_W_E);
+    return items;
+}
+
+uint32_t idl_entries_count(JSContext *ctx, JSValueConst items)
+{
+    return (uint32_t)entries_int(ctx, JS_GetPropertyStr(ctx, items, "length"));
+}
+
+/* The stamp of the entry at `i`. */
+static int entries_stamp(JSContext *ctx, JSValueConst items, uint32_t i)
+{
+    JSValue stamps = JS_GetPropertyStr(ctx, items, IDL_ENTRY_STAMPS);
+    int at = entries_int(ctx, JS_GetPropertyUint32(ctx, stamps, i));
+
+    JS_FreeValue(ctx, stamps);
+    return at;
+}
+
+void idl_entries_append(JSContext *ctx, JSValueConst items, JSValue entry)
+{
+    JSValue stamps = JS_GetPropertyStr(ctx, items, IDL_ENTRY_STAMPS);
+    uint32_t n = idl_entries_count(ctx, items);
+    int stamp = entries_int(ctx, JS_GetPropertyStr(ctx, items, IDL_ENTRY_NEXT));
+
+    DCHECK(n == idl_entries_count(ctx, stamps), "a setlike's or maplike's entries and stamps differ in number");
+    CHECK(stamp < INT32_MAX, "a setlike's or maplike's insertions passed what their stamp counts");
+    JS_DefinePropertyValueUint32(ctx, items, n, entry, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, stamps, n, JS_NewInt32(ctx, stamp), JS_PROP_C_W_E);
+    JS_DefinePropertyValueStr(ctx, items, IDL_ENTRY_NEXT, JS_NewInt32(ctx, stamp + 1), JS_PROP_C_W_E);
+    JS_FreeValue(ctx, stamps);
+}
+
+static void entries_splice(JSContext *ctx, JSValueConst arr, uint32_t at, uint32_t n)
+{
+    for (uint32_t i = at + 1; i < n; i++)
+        JS_DefinePropertyValueUint32(ctx, arr, i - 1, JS_GetPropertyUint32(ctx, arr, i), JS_PROP_C_W_E);
+    JS_SetPropertyStr(ctx, arr, "length", JS_NewUint32(ctx, n - 1));
+}
+
+void idl_entries_remove(JSContext *ctx, JSValueConst items, uint32_t at)
+{
+    JSValue stamps = JS_GetPropertyStr(ctx, items, IDL_ENTRY_STAMPS);
+    uint32_t n = idl_entries_count(ctx, items);
+
+    DCHECK(at < n, "an entry past the end of a setlike or maplike was removed");
+    entries_splice(ctx, items, at, n);
+    entries_splice(ctx, stamps, at, n);
+    JS_FreeValue(ctx, stamps);
+}
+
+void idl_entries_clear(JSContext *ctx, JSValueConst items)
+{
+    JSValue stamps = JS_GetPropertyStr(ctx, items, IDL_ENTRY_STAMPS);
+
+    JS_SetPropertyStr(ctx, items, "length", JS_NewUint32(ctx, 0));
+    JS_SetPropertyStr(ctx, stamps, "length", JS_NewUint32(ctx, 0));
+    JS_FreeValue(ctx, stamps);
+}
+
+/* Where a walk of `target` that has come to `*place` continues: the index of its next pair, or `n`, the count,
+   where it has ended. Over entries `*place` is the least stamp not yet visited, and becomes the found entry's; the
+   stamps ascend, so the search halves. */
+static int pair_iter_seek(JSContext *ctx, const IdlPairIterOps *ops, JSValueConst target, int n, int *place)
+{
+    JSValue items;
+    int lo = 0, hi = n;
+
+    if (ops->entries == NULL) return *place < n ? *place : n;
+    items = ops->entries(ctx, target);
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+
+        if (entries_stamp(ctx, items, (uint32_t)mid) < *place) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo < n) *place = entries_stamp(ctx, items, (uint32_t)lo);
+    JS_FreeValue(ctx, items);
+    return lo;
 }
 
 /* The record for writing, or NULL for what is no iterator. `index` is per-flow state no property hook sees, so
    the record is captured before it is handed out; without that, two arms of a fork would step one iterator and
    each see part of the pairs. */
-
-/* Named residual. Not covered: §3.7.9.2 nextSteps step 5's brand, which is an iterator of the interface whose
-   `next` this is, and §3.7.9 forEach step 3's; both accept any declared interface's. Next diff builds: the
-   interface as the member's own declaration, which `id_next` carries and the one forEach definition does not.
-   Absence shows as: `headers.keys().next.call(params.keys())` and `headers.forEach.call(params, f)` answering
-   where a browser throws a TypeError. */
-static IdlPairIter *idl_pair_iter_of_for_write(JSValueConst v)
+static IdlPairIter *idl_pair_iter_of_for_write(JSValueConst v, int iface)
 {
-    int i;
-    for (i = 0; i < g_pair_n; i++) {
-        IdlPairIter *it = JS_GetOpaque(v, g_pair[i].class_id);
-        if (it) { cow_capture_host_record(v, it, &IDL_PAIR_ITER_REC); return it; }
-    }
-    return NULL;
+    IdlPairIter *it = JS_GetOpaque(v, g_pair[iface].class_id);
+
+    if (it) cow_capture_host_record(v, it, &IDL_PAIR_ITER_REC);
+    return it;
 }
 
 /* The question `next` and `forEach` ask of a target whose pairs are unknown: §3.7.9.2 nextSteps step 10 and
@@ -427,34 +518,36 @@ static int js_idl_pair_next(JSContext *ctx, JSStepHdr *hdr, void *state, int arg
     const IdlPairIface *f;
     JSValueConst unk = JS_UNDEFINED;
     JSValue val, key, value;
-    int n, example_n = -1;
+    int n, at, example_n = -1;
     bool more;
 
     (void)argc; (void)argv; (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);   /* nothing this machine asks delivers a value */
     *presult = JS_UNDEFINED;
     DCHECK(hdr->stage == PAIR_NEXT_READ, "§3.7.9.2's nextSteps resumed at a stage it does not have");
-    it = idl_pair_iter_of_for_write(hdr->this_val);
+    f = &g_pair[idl_step_magic(hdr)];
+    it = idl_pair_iter_of_for_write(hdr->this_val, idl_step_magic(hdr));   /* step 5's brand */
     if (!it) {
-        JS_ThrowTypeError(ctx, "not an iterator of this interface");
+        JS_ThrowTypeError(ctx, "not a %s Iterator", f->ops->iface);
         return JS_STEP_ABRUPT;
     }
-    f = &g_pair[it->iface];
     n = f->ops->count(ctx, it->target);
     DCHECK(n >= 0, "an iterator outlived the object it holds a reference to");
     if (f->ops->unknown) unk = f->ops->unknown(ctx, it->target, &example_n);
+    at = it->index;
     if (!JS_IsUndefined(unk)) {
         int rc = pair_iter_ask(ctx, hdr, &s->key, unk, example_n, it->index, PAIR_NEXT_ALGORITHM, &more);
         if (rc) return rc;   /* parked at the fork */
     } else {
-        more = it->index < n;
+        at = pair_iter_seek(ctx, f->ops, it->target, n, &it->index);
+        more = at < n;
     }
     if (!more) {
         *presult = pair_iter_result(ctx, JS_UNDEFINED, true);
         return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
     }
-    if (!JS_IsUndefined(unk)) f->ops->unknown_pair(ctx, it->target, it->index, &key, &value);
-    else                      f->ops->pair(ctx, it->target, it->index, &key, &value);
+    if (!JS_IsUndefined(unk)) f->ops->unknown_pair(ctx, it->target, at, &key, &value);
+    else                      f->ops->pair(ctx, it->target, at, &key, &value);
     if (it->kind == PAIR_KEYS)        { val = key;   JS_FreeValue(ctx, value); }
     else if (it->kind == PAIR_VALUES) { val = value; JS_FreeValue(ctx, key); }
     else {
@@ -510,17 +603,16 @@ static JSValue js_idl_pair_make(JSContext *ctx, JSValueConst this_val, int argc,
     it = c_alloc_record(sizeof *it);   /* a record a flow's write captures (solver/c_alloc.h) */
     it->target = JS_DupValue(ctx, this_val);
     it->kind = kind;
-    it->iface = iface;
     JS_SetOpaque(obj, it);
     return obj;
 }
 
-/* §3.7.9 step 2.4's forEach(callback, thisArg): one call of the page's callback per pair, so a machine whose rest
-   point is that call. The pairs are read again at each step (step 8.3), so one the callback appends is visited. */
+/* §3.7.9 step 2.4's forEach(callback, thisArg), and §3.7.11.6's and §3.7.12.6's over entries: one call of the page's
+   callback per pair, so a machine whose rest point is that call. The pairs are read again at each step (step 8.3),
+   so one the callback appends is visited. */
 typedef struct {
-    JSStepHdr hdr;
     uint8_t   cphase;   /* the call request's own phase */
-    int       i;        /* the pair being handed to the callback */
+    int       i;        /* the walk's place (pair_iter_seek) */
     /* [this, callback], then the three arguments (value, key, target) */
     JSValue   cb[5];
     IdlNameChainKey key;   /* the ask's constraint key over unknown pairs (an inline array; no value to visit) */
@@ -538,58 +630,57 @@ static void js_idl_pair_foreach_visit(JSContext *ctx, void *st, JSStepVisit *v)
 
 /* Step 8's loop is the machine's one stage, with `i` as its cursor: of its four steps only 8.2, the callback's
    invocation, can suspend. */
+#define PAIR_FOREACH_ALGORITHM "Web IDL §3.7.9 forEach(callback, thisArg)"
 #define PAIR_FOREACH_STAGES(X) \
     X(PAIR_FOREACH_INVOKE, \
-      "Web IDL §3.7.9 forEach(callback, thisArg) steps 8.1-8.4 (invoke callback with the pair's value, its " \
+      PAIR_FOREACH_ALGORITHM " steps 8.1-8.4 (invoke callback with the pair's value, its " \
       "key and the object; the pairs are re-read afterwards because the callback may have changed them)")
-enum { PAIR_FOREACH_STAGES(JS_STEP_STAGE_ENUM) };
+enum { IDL_STEP_STAGE_BASE(PAIR_FOREACH_STAGES) PAIR_FOREACH_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const PAIR_FOREACH_STEPS[] = { PAIR_FOREACH_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-static int js_idl_pair_foreach_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+static int js_idl_pair_foreach(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValueConst *argv,
+                               JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
-    IdlPairForEachState *s = st;
-    /* One definition serves every interface, so the interface is read off the receiver. */
-    const IdlPairIface *f = idl_pair_iface_of(ctx, s->hdr.this_val);
-    JSValueConst fn = step_arg(&s->hdr, 0), this_arg = step_arg(&s->hdr, 1);
+    IdlPairForEachState *s = state;
+    const IdlPairIface *f = &g_pair[idl_step_magic(hdr)];
+    JSValueConst fn = argv[0], this_arg = argc > 1 ? argv[1] : JS_UNDEFINED;
     JSValue ignored;
     int r, k, n;
 
-    DCHECK(s->hdr.stage == PAIR_FOREACH_INVOKE,
+    *presult = JS_UNDEFINED;
+    DCHECK(hdr->stage == PAIR_FOREACH_INVOKE,
            "an iterable<>'s forEach resumed at a stage §3.7.9 does not have");
     if (s->cphase == 0 && s->i == 0)
         for (k = 0; k < PAIR_FOREACH_CB_SLOTS; k++) s->cb[k] = JS_UNDEFINED;   /* zeroed slots are integer 0 */
-    if (!f) {
-        JS_FreeValue(ctx, cb_result);
-        JS_ThrowTypeError(ctx, "forEach was called on something that is not an iterable interface");
-        return JS_STEP_ABRUPT;
-    }
-    if (!JS_IsFunction(ctx, fn)) {
-        JS_FreeValue(ctx, cb_result);
-        JS_ThrowTypeError(ctx, "%s.forEach requires a callback", f->ops->iface);
-        return JS_STEP_ABRUPT;
-    }
     for (;;) {
         JSValueConst args[3];
         JSValue key, value;
         JSValueConst unk = JS_UNDEFINED;
-        int example_n = -1;
-        n = f->ops->count(ctx, s->hdr.this_val);
-        if (f->ops->unknown) unk = f->ops->unknown(ctx, s->hdr.this_val, &example_n);
-        /* Over unknown pairs the loop test is the ask, put once per index before the callback is issued; a
-           resume mid-callback (cphase != 0) is on an index whose pair this flow already answered exists. */
-        if (JS_IsUndefined(unk) && s->i >= n) { JS_FreeValue(ctx, cb_result); return JS_STEP_DONE; }
-        if (s->cphase == 0 && !JS_IsUndefined(unk)) {
-            bool more = false;
-            r = pair_iter_ask(ctx, &s->hdr, &s->key, unk, example_n, s->i,
-                              "Web IDL §3.7.9 forEach(callback, thisArg)", &more);
-            if (r) { JS_FreeValue(ctx, cb_result); return r; }
-            if (!more) { JS_FreeValue(ctx, cb_result); return JS_STEP_DONE; }
-        }
+        int example_n = -1, at = s->i;
+
         if (s->cphase == 0) {
+            n = f->ops->count(ctx, hdr->this_val);
+            if (n < 0) {   /* the receiver's brand; converting the callback before it runs no page code */
+                JS_FreeValue(ctx, cb_result);
+                JS_ThrowTypeError(ctx, "forEach called on an object that does not implement interface %s", f->ops->iface);
+                return JS_STEP_ABRUPT;
+            }
+            if (f->ops->unknown) unk = f->ops->unknown(ctx, hdr->this_val, &example_n);
+            if (JS_IsUndefined(unk)) {
+                at = pair_iter_seek(ctx, f->ops, hdr->this_val, n, &s->i);
+                if (at >= n) { JS_FreeValue(ctx, cb_result); return JS_STEP_DONE; }
+            } else {
+                /* Over unknown pairs the loop test is the ask, put once per index before the callback is issued. */
+                bool more = false;
+
+                r = pair_iter_ask(ctx, hdr, &s->key, unk, example_n, s->i, PAIR_FOREACH_ALGORITHM, &more);
+                if (r) { JS_FreeValue(ctx, cb_result); return r; }
+                if (!more) { JS_FreeValue(ctx, cb_result); return JS_STEP_DONE; }
+            }
             /* built for each call; step_call_run dups them into its own buffer */
-            if (!JS_IsUndefined(unk)) f->ops->unknown_pair(ctx, s->hdr.this_val, s->i, &key, &value);
-            else                      f->ops->pair(ctx, s->hdr.this_val, s->i, &key, &value);
-            args[0] = value; args[1] = key; args[2] = s->hdr.this_val;
+            if (!JS_IsUndefined(unk)) f->ops->unknown_pair(ctx, hdr->this_val, at, &key, &value);
+            else                      f->ops->pair(ctx, hdr->this_val, at, &key, &value);
+            args[0] = value; args[1] = key; args[2] = hdr->this_val;
             r = step_call_run(ctx, &s->cphase, STEP_CB(s->cb), fn, this_arg, 3, args, cb_result, &ignored,
                               out_cb, out_argc);
             JS_FreeValue(ctx, key);
@@ -608,6 +699,11 @@ static int js_idl_pair_foreach_step(JSContext *ctx, void *st, JSValue cb_result,
     }
 }
 
+static const IdlStepDecl PAIR_FOREACH_DECL = {
+    js_idl_pair_foreach, sizeof(IdlPairForEachState), js_idl_pair_foreach_visit, NULL,
+    PAIR_FOREACH_ALGORITHM, PAIR_FOREACH_STEPS, 0, NULL
+};
+
 int idl_pair_iter_declare(JSContext *ctx, const char *component, const IdlPairIterOps *ops)
 {
     JSRuntime *rt = JS_GetRuntime(ctx);
@@ -615,16 +711,12 @@ int idl_pair_iter_declare(JSContext *ctx, const char *component, const IdlPairIt
     IdlPairIface *f;
     JSClassDef def;
     char name[64];
-    static JSTrampStepDef foreach_def = {
-        sizeof(IdlPairForEachState), js_idl_pair_foreach_step, NULL, 0,   /* forEach returns undefined */
-        .visit = js_idl_pair_foreach_visit,
-        .algorithm = "Web IDL §3.7.9 forEach(callback, thisArg) of an iterable<> interface",
-        .steps = PAIR_FOREACH_STEPS
-    };
 
     DCHECK(g_pair_n < IDL_PAIR_ITER_MAX,
            "more iterable<> interfaces were declared than this table holds — grow it, the count is fixed "
            "because the platform's is");
+    DCHECK((ops->setlike || ops->maplike) == (ops->entries != NULL),
+           "a setlike or maplike states no entries for its iterators to keep a place in, or an iterable states some");
     DCHECK(!(ops->setlike && ops->maplike),
            "an interface was declared BOTH `setlike<V>` and `maplike<K, V>`. Web IDL §2.5.11 \"Maplike "
            "declarations\" and §2.5.12 \"Setlike declarations\" are two declarations an interface has at most "
@@ -654,13 +746,15 @@ int idl_pair_iter_declare(JSContext *ctx, const char *component, const IdlPairIt
              "iterator prototype slot", ops->iface);
     agent_state_class(component, &f->class_id, f->what);
 
-    f->foreach_stepid = JS_RegisterStepDef(rt, &foreach_def);
-    CHECK(f->foreach_stepid >= 0, "no step id for an iterable<>'s forEach");
     {
         static const IdlArgType NONE[1] = { IDL_ANY };
         f->id_keys    = idl_method_id(ctx, NONE, 0, js_idl_pair_make, (handle << 2) | PAIR_KEYS);
         f->id_values  = idl_method_id(ctx, NONE, 0, js_idl_pair_make, (handle << 2) | PAIR_VALUES);
         f->id_entries = idl_method_id(ctx, NONE, 0, js_idl_pair_make, (handle << 2) | PAIR_ENTRIES);
+        static const IdlArgType FOREACH[2] = { IDL_CALLBACK, IDL_ANY };
+
+        f->id_foreach = idl_method_id_step(ctx, FOREACH, 2, NULL, 0, &PAIR_FOREACH_DECL, handle);
+        idl_optional_from(1);
         f->id_next    = idl_method_id_step(ctx, NONE, 0, NULL, 0, &PAIR_NEXT_DECL, handle);
     }
     g_pair_n++;
@@ -686,25 +780,21 @@ void idl_pair_iter_release(int handle)
 }
 
 /* Builds each declared interface's iterator prototype object (Web IDL §3.7.9.2) in one realm. A maplike's
-   inherits %MapIteratorPrototype% (§3.7.11.2). The standard hands out an iterator whose prototype is that
-   intrinsic itself; Chrome 159 puts an object of the interface's own under it, with its own `next`, as this
-   does. The engine's %MapIteratorPrototype%.next refuses an object that is not its own map iterator, so the
-   `next` here is needed too. */
-
-/* Named residual. Not covered: a setlike's prototype, which inherits %SetIteratorPrototype% (§3.7.12.2) and
-   here %Iterator.prototype%, and a maplike's class string, which Chrome 159 gives as the interface's name and "
-   Iterator". Next diff builds: a JS_GetSetIteratorPrototype beside the map one, and the tag below for every
-   interface. Absence shows as: `String(rule.styleset.entries())` reading `[object Map Iterator]` where Chrome
-   reads `[object CSSFontFeatureValuesMap Iterator]`. */
+   inherits %MapIteratorPrototype% (§3.7.11.2) and a setlike's %SetIteratorPrototype% (§3.7.12.2). The standard hands
+   out an iterator whose prototype is that intrinsic itself; Chrome 159 puts an object of the interface's own under
+   it, with its own `next` and its own class string, as this does. The intrinsic's `next` refuses an object that is
+   not the engine's own iterator, so the `next` here is needed too. */
 void idl_pair_iter_install_protos(JSContext *ctx)
 {
     int i;
 
     for (i = 0; i < g_pair_n; i++) {
         IdlPairIface *f = &g_pair[i];
-        /* %Iterator.prototype% is where @@iterator returning `this` and the iterator helpers come from;
-           %MapIteratorPrototype% inherits it. */
-        JSValue intrinsic = f->ops->maplike ? JS_GetMapIteratorPrototype(ctx) : JS_GetIteratorPrototype(ctx);
+        /* %Iterator.prototype% is where @@iterator returning `this` and the iterator helpers come from; the other
+           two inherit it. */
+        JSValue intrinsic = f->ops->maplike   ? JS_GetMapIteratorPrototype(ctx)
+                            : f->ops->setlike ? JS_GetSetIteratorPrototype(ctx)
+                                              : JS_GetIteratorPrototype(ctx);
         JSValue proto = JS_NewObjectProto(ctx, intrinsic);
         char name[64];
 
@@ -713,10 +803,8 @@ void idl_pair_iter_install_protos(JSContext *ctx)
         snprintf(name, sizeof name, "%s Iterator", f->ops->iface);
         /* §3.7.9.2: writable, enumerable and configurable */
         idl_install_method(ctx, proto, "next", f->id_next);
-        /* A maplike inherits %MapIteratorPrototype%'s `Map Iterator`; see the residual above. */
-        if (!f->ops->maplike)
-            JS_DefinePropertyValue(ctx, proto, JS_DupAtom(ctx, JS_WellKnownSymbolAtom(JS_WKS_TO_STRING_TAG)),
-                                   JS_NewString(ctx, name), JS_PROP_CONFIGURABLE);
+        JS_DefinePropertyValue(ctx, proto, JS_DupAtom(ctx, JS_WellKnownSymbolAtom(JS_WKS_TO_STRING_TAG)),
+                               JS_NewString(ctx, name), JS_PROP_CONFIGURABLE);
         JS_SetClassProto(ctx, f->class_id, proto);
     }
 }
@@ -729,7 +817,7 @@ void idl_pair_iter_install(JSContext *ctx, JSValueConst proto, int handle)
     idl_install_method(ctx, proto, "keys", g_pair[handle].id_keys);
     idl_install_method(ctx, proto, "values", g_pair[handle].id_values);
     idl_install_method(ctx, proto, "entries", g_pair[handle].id_entries);
-    idl_install_step_method(ctx, proto, "forEach", 1, g_pair[handle].foreach_stepid);
+    idl_install_method(ctx, proto, "forEach", g_pair[handle].id_foreach);
     /* §3.7.9 step 2.1 and §3.7.12.2: @@iterator is the same function object as `entries`, or as `values` for a
        setlike. */
     entries = JS_GetPropertyStr(ctx, proto, g_pair[handle].ops->setlike ? "values" : "entries");

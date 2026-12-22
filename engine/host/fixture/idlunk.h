@@ -40,6 +40,14 @@ static const char HTML_IDLUNK[] =
     "  fetch('/api/iu-ret?d=' + e.defaultPrevented);"
     "});"
     "</script>"
+    /* ECMA-262 §7.4.6 IteratorComplete over an unknown `done`: the sequence ends, or holds the pair. */
+    "<script>"
+    "fetch('/api/idlunk').then(function (r) { return r.json(); }).then(function (rec) {"
+    "  var n = 0, it = {next: function () { return {done: n++ ? true : rec.text, value: ['a', 'b']}; }};"
+    "  it[Symbol.iterator] = function () { return it; };"
+    "  fetch('/api/iu-done?n=' + new URLSearchParams(it).size);"
+    "});"
+    "</script>"
     TF_CANVAS_INK
     "</body></html>";
 

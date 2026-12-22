@@ -57,12 +57,7 @@ void iter_cursor_release(JSContext *ctx, IterCursor *c);
    caller returns it), 0, or -1 with a throw live.
 
    A cursor that answered `done` holds nothing and is not run again (§3.2.21.1 step 3.2 returns there). One
-   abandoned mid-walk is released by its owner's visit.
-
-   Named residual. Not covered: an iterator result whose `done` is unknown input, which IT_GET_DONE converts
-   with JS_ToBool. Next diff builds: step_tobool_run there, whose fork gives the ended and the continuing arm.
-   Absence shows as: `new URLSearchParams(it)`, where `it`'s `next` answers `{done: reply.last}`, stopping a dev
-   build and taking one arm in release. */
+   abandoned mid-walk is released by its owner's visit. */
 int  iter_cursor_run(JSContext *ctx, JSStepHdr *h, IterCursor *c, JSValueConst src,
                      JSValue in, JSValue **out_cb, int *out_argc);
 
@@ -95,6 +90,16 @@ int  record_cursor_run(JSContext *ctx, JSStepHdr *h, RecordCursor *c, JSValueCon
                        int (*key_ok)(JSContext *ctx, JSStepHdr *h, JSValueConst key, void *user), void *user,
                        JSValue **out_cb, int *out_argc);
 
+/* The entries of a setlike or maplike in insertion order: an Array of the engine's own, held in the interface's
+   slot. An iterator over them keeps its place while entries come and go, as ECMA-262's Set and Map do (Web IDL
+   §3.7.12.2, §3.7.11.2), so each entry carries the stamp of its insertion, ascending along the list and never
+   given twice. Every insertion and removal is one of these. */
+JSValue  idl_entries_new(JSContext *ctx);                                        /* owned */
+uint32_t idl_entries_count(JSContext *ctx, JSValueConst items);
+void     idl_entries_append(JSContext *ctx, JSValueConst items, JSValue entry);   /* consumes `entry` */
+void     idl_entries_remove(JSContext *ctx, JSValueConst items, uint32_t at);
+void     idl_entries_clear(JSContext *ctx, JSValueConst items);
+
 /* The default iterator object (Web IDL §3.7.9.1) and the five members keys(), values(), entries(), forEach()
    and @@iterator (§3.7.9), for an interface that supplies its pairs. The pairs are read again at each step, so
    `count` and `pair` answer for the list as it is now. `count` returns -1 when `target` is not an instance of
@@ -105,12 +110,15 @@ typedef struct {
     void (*pair)(JSContext *ctx, JSValueConst target, int i, JSValue *key, JSValue *value);
     const char *iface;   /* the interface's identifier, for the class string and the error messages */
     /* The interface is declared `setlike<V>`: its @@iterator is `values` (§3.7.12.2) where an `iterable<K,
-       V>`'s is `entries` (§3.7.9 step 2.1). */
+       V>`'s is `entries` (§3.7.9 step 2.1), and its iterators inherit %SetIteratorPrototype%. */
     bool setlike;
     /* The interface is declared `maplike<K, V>`: its iterators inherit %MapIteratorPrototype% (§3.7.11.2). Only
        the five shared members are installed here; `size`, `get`, `has`, `set`, `delete` and `clear` are the
        interface's own. */
     bool maplike;
+    /* The entries (idl_entries_new) of a setlike's or maplike's `target`, owned; NULL for an iterable, whose
+       iterator counts by index. */
+    JSValue (*entries)(JSContext *ctx, JSValueConst target);
     /* The unknown external input `target`'s pairs derive from, borrowed, or JS_UNDEFINED while they are known;
        NULL for an interface whose pairs never do. While it is set the pairs' number is unknown too, so `next`
        and `forEach` ask IDL_PAIR_ITER_PREDICATE over it at each index and not `count`. `*example_n` is the

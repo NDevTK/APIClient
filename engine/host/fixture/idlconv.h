@@ -57,6 +57,28 @@ static const char HTML_IDLCONV[] =
     "icS('/api/ic-pagex', Object.getOwnPropertyDescriptor(frames[0].MouseEvent.prototype, 'pageX').get.call("
     "  new MouseEvent('x', {clientX: 5, view: window})));"
     "</script>"
+    /* §3.7.9 to §3.7.12: `next` and forEach take their own interface's objects, a class string is the interface's
+       name and " Iterator", a setlike's and a maplike's iterator keeps its place across a deletion, and an init's
+       @@iterator is read once. */
+    "<style>@font-feature-values F { @styleset { a: 1; b: 2; c: 3; } }</style>"
+    "<script>"
+    "var icH = new Headers({a: 1}), icU = new URLSearchParams('a=1&b=2&c=3&d=4');"
+    "customElements.define('ic-el', class extends HTMLElement { constructor() { super(); this.st = this.attachInternals().states; } });"
+    "var icSt = document.createElement('ic-el').st, icFf = document.styleSheets[0].cssRules[0].styleset;"
+    "['a', 'b', 'c', 'd', 'e'].forEach(function (x) { icSt.add(x); });"
+    "function icW(c, f) { var out = '', n = 0; for (var x of c) { out += x; if (++n === 2) f(); if (n > 9) break; } return out; }"
+    "icS('/api/ic-iter', [function () { return icH.keys().next.call(icU.keys()); }, function () { icH.forEach.call(icU, icT); },"
+    "  function () { return [icH.keys(), icU.keys(), icSt.keys(), icFf.keys()].map(String).join(); },"
+    "  function () { return [[icSt, new Set()], [icFf, new Map()]].map(function (p) {"
+    "    return Object.getPrototypeOf(Object.getPrototypeOf(p[0].keys())) === Object.getPrototypeOf(p[1].keys()); }).join(); },"
+    "  function () { return icW(icU.keys(), function () { icU.delete('a'); }); },"
+    "  function () { return icW(icSt, function () { icSt.delete('a'); icSt.add('a'); }); },"
+    "  function () { return icW(icFf.keys(), function () { icFf.delete('a'); }).length; },"
+    "  function () { var o = ''; icSt.forEach(function (v, k, t) { o += v; if (v === 'b') t.delete('b'); }); return o; },"
+    "  function () { return new URLSearchParams(['ab']); },"
+    "  function () { var n = 0; return new URLSearchParams({get [Symbol.iterator]() { n++;"
+    "    return function* () { yield ['a', 'b']; }; }}) + n; }].map(icV).join('|'));"
+    "</script>"
     TF_CANVAS_INK
     "</body></html>";
 

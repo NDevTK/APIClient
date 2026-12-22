@@ -1092,8 +1092,8 @@ static void usp_pair_at(JSContext *ctx, JSValueConst target, int i, JSValue *key
     *value = usp_half(ctx, u->vals, i, 1);
 }
 
-static const IdlPairIterOps USP_PAIR_OPS = { usp_pair_count, usp_pair_at, "URLSearchParams", false, false,
-                                             usp_pair_unknown, usp_pair_of_unknown };
+static const IdlPairIterOps USP_PAIR_OPS = { usp_pair_count, usp_pair_at, "URLSearchParams",
+                                             .unknown = usp_pair_unknown, .unknown_pair = usp_pair_of_unknown };
 
 /* ---- §6.2's constructor ------------------------------------------------------------------------------------
  *

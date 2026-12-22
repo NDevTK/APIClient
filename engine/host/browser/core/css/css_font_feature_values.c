@@ -231,7 +231,7 @@ static void ffv_put(JSContext *ctx, JSValueConst map, const char *key, JSValue v
     CHECK(!JS_IsException(pair), "cssom: a CSSFontFeatureValuesMap entry could not be allocated");
     JS_DefinePropertyValueUint32(ctx, pair, 0, JS_NewString(ctx, key), JS_PROP_C_W_E);
     JS_DefinePropertyValueUint32(ctx, pair, 1, values, JS_PROP_C_W_E);
-    JS_DefinePropertyValueUint32(ctx, arr, ffv_count(ctx, map), pair, JS_PROP_C_W_E);
+    idl_entries_append(ctx, arr, pair);
     JS_FreeValue(ctx, arr);
 }
 
@@ -503,7 +503,7 @@ static JSValue js_ffv_member(JSContext *ctx, JSValueConst this_val, int argc, JS
         JSValue arr = ffv_entries(ctx, this_val);
 
         DCHECK(argc == 0, "§3.7.11.11's `clear` takes no argument and reached its body with one");
-        JS_SetPropertyStr(ctx, arr, "length", JS_NewUint32(ctx, 0));
+        idl_entries_clear(ctx, arr);
         JS_FreeValue(ctx, arr);
         return JS_UNDEFINED;
     }
@@ -538,14 +538,9 @@ static JSValue js_ffv_member(JSContext *ctx, JSValueConst this_val, int argc, JS
        present or not", therefore does not arise. */
     case FFV_DELETE: {
         JSValue arr = ffv_entries(ctx, this_val);
-        uint32_t n = ffv_count(ctx, this_val), i;
 
         out = JS_NewBool(ctx, at >= 0);
-        if (at >= 0) {
-            for (i = (uint32_t)at + 1; i < n; i++)
-                JS_DefinePropertyValueUint32(ctx, arr, i - 1, JS_GetPropertyUint32(ctx, arr, i), JS_PROP_C_W_E);
-            JS_SetPropertyStr(ctx, arr, "length", JS_NewUint32(ctx, n - 1));
-        }
+        if (at >= 0) idl_entries_remove(ctx, arr, (uint32_t)at);
         JS_FreeValue(ctx, arr);
         break;
     }
@@ -633,7 +628,7 @@ static void ffv_pair_at(JSContext *ctx, JSValueConst target, int i, JSValue *key
 }
 
 static const IdlPairIterOps FFV_PAIR_OPS = {
-    ffv_pair_count, ffv_pair_at, "CSSFontFeatureValuesMap", false, /* maplike */ true
+    ffv_pair_count, ffv_pair_at, "CSSFontFeatureValuesMap", .maplike = true, .entries = ffv_entries
 };
 
 /* ---- the interface ---------------------------------------------------------------------------------------- */
@@ -654,8 +649,7 @@ JSValue css_font_feature_values_map_new(JSContext *ctx, const char *kind)
     obj = JS_NewObjectProtoClass(ctx, proto, g_map_class);
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(obj), "a CSSFontFeatureValuesMap could not be allocated");
-    arr = JS_NewArray(ctx);
-    CHECK(!JS_IsException(arr), "a CSSFontFeatureValuesMap's entry list could not be allocated");
+    arr = idl_entries_new(ctx);
     /* THE SLOTS NEVER MOVE — every member mutates the Array IN PLACE, `clear` included, because that is what
        makes each mutation a property write the per-flow COW delta already captures, and because §3.7.11.11's
        own note requires the map object to be PRESERVED across a clear. Defined once and unwritable, exactly as

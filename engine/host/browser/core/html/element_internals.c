@@ -249,22 +249,12 @@ static JSValue ei_set_items(JSContext *ctx, JSValueConst set)
     return ei_slot(ctx, set, g_atom_setitems);
 }
 
-static uint32_t ei_array_len(JSContext *ctx, JSValueConst arr)
-{
-    JSValue lv = JS_GetPropertyStr(ctx, arr, "length");
-    uint32_t n = 0;
-
-    JS_ToUint32(ctx, &n, lv);
-    JS_FreeValue(ctx, lv);
-    return n;
-}
-
 /* The index of `want` in the set, or -1. String comparison, because a `setlike<DOMString>`'s membership is
    Infra's string equality and not SameValueZero over whatever the page passed — the declaration has already
    converted the argument to a DOMString by the time this runs. */
 static int ei_set_index(JSContext *ctx, JSValueConst items, const char *want, size_t wlen)
 {
-    uint32_t n = ei_array_len(ctx, items), i;
+    uint32_t n = idl_entries_count(ctx, items), i;
 
     for (i = 0; i < n; i++) {
         JSValue e = JS_GetPropertyUint32(ctx, items, i);
@@ -285,7 +275,7 @@ static int ei_set_count(JSContext *ctx, JSValueConst target)
     int n;
 
     if (!JS_IsObject(items)) { JS_FreeValue(ctx, items); return -1; }   /* the receiver is not a CustomStateSet */
-    n = (int)ei_array_len(ctx, items);
+    n = (int)idl_entries_count(ctx, items);
     JS_FreeValue(ctx, items);
     return n;
 }
@@ -305,7 +295,8 @@ static void ei_set_pair(JSContext *ctx, JSValueConst target, int i, JSValue *key
     JS_FreeValue(ctx, items);
 }
 
-static const IdlPairIterOps EI_SET_PAIR_OPS = { ei_set_count, ei_set_pair, "CustomStateSet", true };
+static const IdlPairIterOps EI_SET_PAIR_OPS = { ei_set_count, ei_set_pair, "CustomStateSet", .setlike = true,
+                                                .entries = ei_set_items };
 static int g_set_pair_handle = -1;
 
 enum { SET_HAS = 0, SET_ADD, SET_DELETE, SET_CLEAR };
@@ -323,7 +314,7 @@ static JSValue js_states_member(JSContext *ctx, JSValueConst this_val, int argc,
         return JS_ThrowTypeError(ctx, "not a CustomStateSet");
     }
     if (magic == SET_CLEAR) {
-        JS_SetPropertyStr(ctx, items, "length", JS_NewUint32(ctx, 0));
+        idl_entries_clear(ctx, items);
         JS_FreeValue(ctx, items);
         return JS_UNDEFINED;
     }
@@ -339,22 +330,14 @@ static JSValue js_states_member(JSContext *ctx, JSValueConst this_val, int argc,
     case SET_ADD:
         /* A set: a value already in it is not appended again, and the ORDER of the ones already there is the
            insertion order §3.7.12.2's create-a-set-iterator walks in ("For each entry of set"). */
-        if (at < 0) JS_DefinePropertyValueUint32(ctx, items, ei_array_len(ctx, items), JS_DupValue(ctx, argv[0]),
-                                                 JS_PROP_C_W_E);
+        if (at < 0) idl_entries_append(ctx, items, JS_DupValue(ctx, argv[0]));
         r = JS_DupValue(ctx, this_val);   /* `add` returns the set itself */
         break;
-    default: {
-        uint32_t n = ei_array_len(ctx, items), i;
-
+    default:
         DCHECK(magic == SET_DELETE, "a CustomStateSet member ran with a magic setlike<> does not declare");
-        if (at >= 0) {
-            for (i = (uint32_t)at; i + 1 < n; i++)
-                JS_DefinePropertyValueUint32(ctx, items, i, JS_GetPropertyUint32(ctx, items, i + 1), JS_PROP_C_W_E);
-            JS_SetPropertyStr(ctx, items, "length", JS_NewUint32(ctx, n - 1));
-        }
+        if (at >= 0) idl_entries_remove(ctx, items, (uint32_t)at);
         r = JS_NewBool(ctx, at >= 0);
         break;
-    }
     }
     JS_FreeCString(ctx, s);
     JS_FreeValue(ctx, items);
@@ -384,8 +367,7 @@ static JSValue ei_states_set(JSContext *ctx, JSValueConst el)
     set = JS_NewObjectProtoClass(ctx, proto, g_states_class);
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(set), "a CustomStateSet could not be allocated");
-    items = JS_NewArray(ctx);
-    CHECK(!JS_IsException(items), "a CustomStateSet's value list could not be allocated");
+    items = idl_entries_new(ctx);
     JS_DefinePropertyValue(ctx, set, g_atom_setitems, items, EI_SLOT_FLAGS);
     JS_DefinePropertyValue(ctx, (JSValue)el, g_atom_states, JS_DupValue(ctx, set), EI_SLOT_FLAGS);
     return set;

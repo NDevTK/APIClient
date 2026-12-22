@@ -290,6 +290,11 @@ JSValue JS_GetMapIteratorPrototype(JSContext *ctx)
     return js_dup(ctx->class_proto[JS_CLASS_MAP_ITERATOR]);
 }
 
+JSValue JS_GetSetIteratorPrototype(JSContext *ctx)
+{
+    return js_dup(ctx->class_proto[JS_CLASS_SET_ITERATOR]);
+}
+
 /* 27.1.5.1 CreateAsyncFromSyncIterator ( syncIteratorRecord ), for a HOST performing GetIterator(obj, ASYNC).
  *
  * A host can do every OTHER step of that abstract operation with what quickjs-step.h already exports — the

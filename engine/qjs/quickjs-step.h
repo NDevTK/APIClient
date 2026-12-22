@@ -1473,6 +1473,8 @@ JS_EXTERN JSValue JS_GetArrayProtoValues(JSContext *ctx);
    of its own on it, which is what gives it §3.7.11.2's @@toStringTag and the iterator helpers while keeping the
    resumption the interface's. Dup'd. */
 JS_EXTERN JSValue JS_GetMapIteratorPrototype(JSContext *ctx);
+/* %SetIteratorPrototype%, which Web IDL §3.7.12.2 names for a setlike<> interface's iterator, on the same terms. */
+JS_EXTERN JSValue JS_GetSetIteratorPrototype(JSContext *ctx);
 
 /* ECMAScript §27.1.5.1 "CreateAsyncFromSyncIterator ( syncIteratorRecord )" — the ONE step of
    GetIterator(obj, ASYNC) a host cannot perform itself. §27.1.4.1 stood here and is

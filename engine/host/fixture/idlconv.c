@@ -21,6 +21,10 @@ static void probes_idlconv(const char *js, Probe *tab, int *n) {
           "HTML §9.1: MessageEvent's `ports` or `source` did not convert by its type" },
         { "idlconv-legacy", "/api/ic-legacy", "true%2Ctrue%2Cfalse%2Cy",
           "DOM §2.2: returnValue, cancelBubble or initEvent did not do what Chrome 159's does" },
+        { "idlconv-iter", "/api/ic-iter", "TypeError%7CTypeError%7C%5Bobject%20Headers%20Iterator%5D%2C%5Bobject%20URLSearchParams%20"
+          "Iterator%5D%2C%5Bobject%20CustomStateSet%20Iterator%5D%2C%5Bobject%20CSSFontFeatureValuesM"
+          "ap%20Iterator%5D%7Ctrue%2Ctrue%7Cabd%7Cabcdea%7C3%7Cbcdea%7CTypeError%7Ca%3Db1",
+          "Web IDL §3.7.9 to §3.7.12: a platform object's iterator is not Chrome 159's" },
         { "idlconv-window", "/api/ic-window", "111111111TypeErrortrue",
           "Web IDL §3.7.6: a Window attribute's getter did not answer about its receiver" },
         { "idlconv-pagex", "/api/ic-pagex", "5",
