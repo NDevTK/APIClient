@@ -665,15 +665,15 @@ impl RecordStore {
         Ok(())
     }
 
-    /// An exchange of the person's world, which the zone recorded, added to its endpoint's row; the row where the exchange
-    /// is the first of its shape there.
-    pub fn observed(&mut self, x: Exchange) -> Option<&ObservedRow> {
+    /// An exchange of the person's world, which the zone recorded, added to its endpoint's row, with the session's number
+    /// for the zone's record of the document that sent it; the row where the exchange is the first of its shape there.
+    pub fn observed(&mut self, x: Exchange, document: Option<usize>) -> Option<&ObservedRow> {
         let key = observed::key_of(&x);
         let e = self
             .observed
             .entry(key.clone())
             .or_insert_with(|| Endpoint::new(key));
-        let new = e.add(x);
+        let new = e.add(x, document);
         self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
         new.then_some(&e.row)
     }
@@ -703,6 +703,13 @@ impl RecordStore {
     /// frame and its page both make that the panel offers to send as one of them only.
     pub fn seen_in(&self, key: &RowKey) -> &[usize] {
         self.seen_in.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    /// The documents that sent request `k` of what the person's page sent to endpoint `key`, oldest first.
+    pub fn sent_by(&self, key: &GroupKey, k: usize) -> &[usize] {
+        let e = self.observed.get(key);
+        e.expect("an endpoint the page sent a request to")
+            .documents(k)
     }
 
     /// The solver panel's rows and their changes.
@@ -1736,14 +1743,15 @@ mod tests {
                 .is_empty()
         );
         let x = || observed::tests::exchange("GET", u, "", "application/json");
-        assert!(s.observed(x()).is_some());
-        assert!(s.observed(x()).is_none());
+        assert!(s.observed(x(), Some(4)).is_some());
+        assert!(s.observed(x(), Some(2)).is_none());
         assert_eq!(s.feed().rows().count(), 2);
         let key = RowKey::Observed(observed::key_of(&x()));
         let Some(Row::Observed(o)) = s.feed().get(&key) else {
             panic!("an endpoint the page sent a request to has a row")
         };
         assert_eq!((o.exchanges, o.requests.len()), (2, 1));
+        assert_eq!(s.sent_by(&o.key, 0), [4, 2]);
     }
 
     /// The documents a record was seen in are the zone's, of its reporter's instance: a row that names another origin,
