@@ -797,12 +797,13 @@ int result_wfq_json(JsonBuf *b) {
         METRIC_ABSENT(observed_terms);
     }
     METRIC_SET(observed_env_members, w.observed_env_members);
-    METRIC_SET(priced_over_observed, w.priced_over_observed);
+    METRIC_SET(observed_picks, w.observed_picks);
+    METRIC_SET(share_observed_work, w.share_work[FLOW_SHARE_OBSERVED]);
+    METRIC_SET(share_rest_work, w.share_work[FLOW_SHARE_REST]);
+    METRIC_SET(share_observed_contended_work, w.share_contended_work[FLOW_SHARE_OBSERVED]);
+    METRIC_SET(share_rest_contended_work, w.share_contended_work[FLOW_SHARE_REST]);
     METRIC_SET(priced_first_picks, w.priced_first_picks);
     METRIC_SET(assumed_first_picks, w.assumed_first_picks);
-    METRIC_SET(observed_asks, flow_observed_asks());
-    METRIC_SET(observed_reads, flow_observed_reads());
-    METRIC_SET(observed_ask_members_max, flow_observed_ask_members_max());
     if (w.observed_oldest.present) {
         char *ops = w.observed_oldest.ops.present ? weight_operands_json(&w.observed_oldest.ops) : NULL;
 
