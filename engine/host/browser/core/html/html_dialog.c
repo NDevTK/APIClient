@@ -330,17 +330,13 @@ bool html_dialog_close_watcher_enabled(JSContext *ctx, JSValueConst dialog)
 
 /* A Document is blocked by the topmost dialog of its top layer. Derived from the layer at each question and
    stored nowhere.
-
-   Named residual. Not covered: Chromium's narrower reading, where only a dialog that is modal and whose removal
-   from the top layer is not pending blocks (Document::ActiveModalDialog, 159.0.8154.112). Next diff builds:
-   both conditions in the predicate below. Absence shows as: close() not giving the focus back, and `focus()` on
-   anything outside doing nothing until the next rendering update; and a `<dialog popover>` shown by
-   showPopover() making the rest of the page inert. Chrome 159.0.8154.112 moves the focus in all three. */
+   The standard counts any dialog there. Chromium counts one that is modal and whose removal from the layer is not
+   pending (Document::ActiveModalDialog, 159.0.8154.112), so a closed dialog and a `<dialog popover>` that
+   showPopover() showed block nothing. */
 static bool dialog_topmost_dialog_pred(JSContext *ctx, JSValueConst el, void *opaque)
 {
-    (void)ctx;
     (void)opaque;
-    return html_dialog_is_dialog(node_of(el));
+    return html_dialog_is_dialog(node_of(el)) && html_dialog_is_modal(ctx, el) && top_layer_is_in(ctx, el);
 }
 
 JSValue html_dialog_blocked_by_modal_dialog(JSContext *ctx, JSValueConst document)

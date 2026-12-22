@@ -67,6 +67,11 @@ static const char HTML_POPBUTTON[] =
     "pbF.innerHTML = '<div tabindex=-1><input disabled autofocus><textarea id=pbTa autofocus></textarea></div>';"
     "pbF.showPopover(); pbLog.push(document.activeElement.id); pbF.hidePopover(); pbLog.push(document.activeElement.id);"
     "pbF.popover = null; pbLog.push(pbF.hasAttribute('popover')); pbF.remove(); pbSay('focus');"
+    /* The user agent's boxes of a popover, a dialog and a modal one. */
+    "function pbBox(e) { var c = getComputedStyle(e);"
+    "  pbLog.push([c.position, c.paddingTop, c.borderTopWidth, c.borderTopStyle, c.overflowY, c.userSelect].join('-')); }"
+    "pbPop.showPopover(); pbBox(pbPop); pbPop.hidePopover(); pbGet('pbDlg').show(); pbBox(pbGet('pbDlg'));"
+    "pbGet('pbDlg').close(); pbGet('pbDlg').showModal(); pbBox(pbGet('pbDlg')); pbGet('pbDlg').close(); pbSay('box');"
     /* Each world's own popover state and top layer: `pbQ` is open under every world, and `pbP` above it in one. */
     "pbPop.popover = 'auto'; if (location.hash.length > 3) pbPop.showPopover();"
     "setTimeout(function () {"

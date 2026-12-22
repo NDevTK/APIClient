@@ -3542,9 +3542,7 @@ static const char *cssd_ua_hidden(lxb_dom_element_t *el, const lxb_char_t *tag, 
  *
  *   HTML §15.3.3 Flow content: `[popover]:not(:popover-open):not(dialog[open]) { display: none }`, (0,3,1),
  *   and `dialog:popover-open { display: block }`, (0,1,1) and later in the sheet than `dialog:not([open])`.
- *   `:popover-open` is HTML §6.12's popover visibility state (core/html/popover.h's popover_open_matches).
- *   The same section's `[popover]` rule (`position: fixed; inset: 0; margin: auto`, fit-content sizes) waits
- *   with the `dialog` rule on core/layout/used_value.c's CSS 2.1 §10.3.7. */
+ *   `:popover-open` is HTML §6.12's popover visibility state (core/html/popover.h's popover_open_matches). */
 static const char *cssd_ua_display_conditional(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen,
                                                bool *important)
 {
@@ -3986,6 +3984,49 @@ static const char *cssd_ua_heading_margin_block(lxb_dom_element_t *el, const lxb
     return HEADING_MARGIN_BLOCK[level - 1];
 }
 
+/* HTML §15.3.3 Flow content's boxes of a dialog and of a popover, as Chrome 159.0.8154.112's html.css has them, in
+   Specificity order: `dialog`, `[popover]`, `dialog:modal`. Added to `f` after the element's type rules.
+     dialog { position: absolute; inset-inline: 0; margin: auto; border: solid; padding: 1em; ... }
+     [popover] { position: fixed; inset: 0; margin: auto; border: solid; padding: 0.25em; overflow: auto; ... }
+     dialog:modal { position: fixed; inset-block: 0; overflow: auto; max-width: calc(100% - 6px - 2em); ... }
+   where the first two are `fit-content` by `fit-content` in CanvasText on Canvas.
+   Named residual. Not covered: `::backdrop`, which has no box. Next diff builds: its box in the top layer, under its
+   element's. Absence shows as: a modal dialog over a page that is not dimmed. */
+static void cssd_ua_overlay(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen, CssdUaForm *f)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    bool dialog = taglen == 6 && memcmp(tag, "dialog", 6) == 0;
+    bool popover = lxb_dom_element_has_attribute(el, (const lxb_char_t *)"popover", 7);
+
+    if (n->ns != LXB_NS_HTML || !(dialog || popover)) return;
+    cssd_form_set(f, "position", popover ? "fixed" : "absolute", false);
+    cssd_form_set(f, "inset-inline-start", "0", false);
+    cssd_form_set(f, "inset-inline-end", "0", false);
+    if (popover) {
+        cssd_form_set(f, "inset-block-start", "0", false);
+        cssd_form_set(f, "inset-block-end", "0", false);
+        cssd_form_set(f, "overflow-x", "auto", false);
+        cssd_form_set(f, "overflow-y", "auto", false);
+    }
+    cssd_form_set(f, "width", "fit-content", false);
+    cssd_form_set(f, "height", "fit-content", false);
+    cssd_form_margin(f, "auto", "auto", "auto", "auto");
+    cssd_form_border(f, "medium", "solid", "currentcolor");
+    cssd_form_padding(f, popover ? "0.25em" : "1em", popover ? "0.25em" : "1em");
+    cssd_form_set(f, "color", "CanvasText", false);
+    cssd_form_set(f, "background-color", "Canvas", false);
+    if (!dialog || !selector_match_element_state(n, LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL)) return;
+    cssd_form_set(f, "position", "fixed", false);
+    cssd_form_set(f, "inset-block-start", "0", false);
+    cssd_form_set(f, "inset-block-end", "0", false);
+    cssd_form_set(f, "overflow-x", "auto", false);
+    cssd_form_set(f, "overflow-y", "auto", false);
+    cssd_form_set(f, "max-width", "calc(100% - 6px - 2em)", false);
+    cssd_form_set(f, "max-height", "calc(100% - 6px - 2em)", false);
+    cssd_form_set(f, "user-select", "text", false);
+    cssd_form_set(f, "visibility", "visible", false);
+}
+
 /* Every UA declaration on `el`, added to `s` at Order of Appearance position `seq` with its css-cascade-5
    §6.3 importance; each property is declared once. Three rules are functions of the element and are asked
    ahead of the type table for the properties they set, which is css-cascade-5 §6.1's Specificity order
@@ -4026,6 +4067,7 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
 
     if (!tag) return;
     cssd_ua_form_control(el, tag, n, &form);
+    cssd_ua_overlay(el, tag, n, &form);
     nform = form.n;
     display = cssd_ua_display_conditional(el, tag, n, &display_important);
     DCHECK(display != NULL || !display_important,
