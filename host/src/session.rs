@@ -72,7 +72,7 @@ use crate::gap_list::GapList;
 use crate::level1::{self, Level1};
 use crate::navigation_controller::{Applied, NavigationController, NavigationId, Traversal};
 use crate::notice::{
-    self, Child, Create, Effect, HandedAct, Open, PersonActNotice, Provision, RouteSeed,
+    self, Child, Create, Effect, HandedAct, Local, Open, PersonActNotice, Provision, RouteSeed,
     SANDBOXED_ORIGIN, attest_person_act, declined, navigable_identity, sandbox_word,
     world_document,
 };
@@ -402,6 +402,21 @@ struct HeldPost {
     marks: String,
     sender: String,
     clock: u64,
+}
+
+/// The load of an `address` whose response the notice states, for which nothing is sent.
+fn local_load(address: &str, local: &Local) -> Load {
+    match &local.response {
+        Some((content_type, body)) => Load::Loaded {
+            url: address.to_owned(),
+            headers: vec![Header {
+                name: b"Content-Type".to_vec(),
+                value: content_type.clone(),
+            }],
+            body: body.clone(),
+        },
+        None => Load::Failed(format!("{address} names no response")),
+    }
 }
 
 /// The identity of a `qjs_pending` request (solver/pending_index.h's PendRequestKey), which one qjs_provide
@@ -4515,18 +4530,10 @@ impl Session {
         // record does not carry. Next diff: the container's destination on navigable_notice.h's create record.
         // Its absence shows as `Sec-Fetch-Dest: iframe` on a <frame>'s cross-origin load.
         let marks = (c.provenance, c.driven, c.pinned);
-        if let Some(srcdoc) = &c.srcdoc {
-            // HTML §7.4.5's create navigation params from a srcdoc resource: the response is the creator's own markup,
-            // so nothing is sent. The document's origin is opaque by its flags, which seat_child reads from the zone's
-            // record (`sandbox`), and so is its agent cluster. The charset is that of the notice's text.
-            let load = Load::Loaded {
-                url: c.address.clone(),
-                headers: vec![Header {
-                    name: b"Content-Type".to_vec(),
-                    value: b"text/html;charset=utf-8".to_vec(),
-                }],
-                body: srcdoc.html.clone(),
-            };
+        if let Some(local) = &c.local {
+            // The document's origin is opaque by its address or by its flags, which seat_child reads from the zone's
+            // record (`sandbox`), and so is its agent cluster.
+            let load = local_load(&c.address, local);
             self.loading.insert(c.child.clone(), Vec::new());
             self.creating.insert(c.child.clone(), c.creator.clone());
             return self.provisioned(
@@ -4924,7 +4931,7 @@ impl Session {
             pinned: p.pinned,
             clock: p.clock,
             post: p.post,
-            srcdoc: None,
+            local: p.local,
         };
         // HTML §7.1.5: the engine's statement can only add flags to the zone's record of the navigable.
         let sandbox = nav.sandbox | p.sandbox;
@@ -4942,6 +4949,10 @@ impl Session {
             .entry(doc.clone())
             .or_default()
             .push((at, req));
+        if let Some(local) = &prov.c.local {
+            let load = local_load(&p.address, local);
+            return self.provisioned(prov, load);
+        }
         let Some(token) = p.held else {
             let request = navigation_request(
                 &p.address,
@@ -5108,9 +5119,11 @@ impl Session {
             frame_owner: c.frame_owner.as_bytes(),
             creation_sandbox_flags: sandbox_flags.as_bytes(),
             about_base_url: c
-                .srcdoc
+                .local
                 .as_ref()
-                .map_or(&b""[..], |s| s.about_base_url.as_bytes()),
+                .and_then(|l| l.about_base_url.as_deref())
+                .unwrap_or("")
+                .as_bytes(),
         };
         // An opaque origin holds no cookies; a tuple origin's document sees the store as a document of its
         // top-level traversable's site does.

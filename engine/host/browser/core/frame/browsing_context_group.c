@@ -142,6 +142,10 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t na
         [NAVIGABLE_PROVISION_REFERRER_POLICY] = initiator->referrer_policy,
         [NAVIGABLE_PROVISION_POLICY] = initiator->policy,
         [NAVIGABLE_PROVISION_POLICY_REPORT_ONLY] = initiator->policy_report_only,
+        /* A top-level traversable's, whose load is the zone's own. */
+        [NAVIGABLE_PROVISION_ABOUT_BASE_URL] = "-",
+        [NAVIGABLE_PROVISION_STATED_TYPE] = "",
+        [NAVIGABLE_PROVISION_STATED_BODY] = "",
     };
 
     DCHECK(issuer != NULL && *issuer, "§7.1.3.2's swap was reached with no sourceDocument — the load job carries "

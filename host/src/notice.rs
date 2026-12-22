@@ -32,7 +32,7 @@ use crate::permissions_policy::InheritedPolicy;
 use crate::registry::{InstanceId, Registry, name_parent};
 
 /// navigable_notice.h's provision record: the split length, and each field's position in it.
-const PROVISION_PARTS: usize = 28;
+const PROVISION_PARTS: usize = 31;
 mod p {
     pub const DOCUMENT: usize = 1;
     pub const ADDRESS: usize = 2;
@@ -58,8 +58,11 @@ mod p {
     pub const COEP_REPORT_ONLY: usize = 23;
     pub const COEP_REPORT_ONLY_ENDPOINT: usize = 24;
     pub const REFERRER_POLICY: usize = 25;
-    pub const POLICY: usize = 26;
-    pub const POLICY_REPORT_ONLY: usize = 27;
+    pub const ABOUT_BASE_URL: usize = 26;
+    pub const STATED_TYPE: usize = 27;
+    pub const STATED_BODY: usize = 28;
+    pub const POLICY: usize = 29;
+    pub const POLICY_REPORT_ONLY: usize = 30;
 }
 
 /// navigable_notice.h's child record: the split length, and each field's position in it.
@@ -87,7 +90,7 @@ mod o {
 }
 
 /// navigable_notice.h's create record: the split length, and each field's position in it.
-const CREATE_PARTS: usize = 30;
+const CREATE_PARTS: usize = 31;
 mod c {
     pub const CHILD: usize = 1;
     pub const CREATOR: usize = 2;
@@ -114,9 +117,10 @@ mod c {
     pub const CONTENT_TYPE: usize = 24;
     pub const BODY: usize = 25;
     pub const ABOUT_BASE_URL: usize = 26;
-    pub const SRCDOC: usize = 27;
-    pub const POLICY: usize = 28;
-    pub const POLICY_REPORT_ONLY: usize = 29;
+    pub const STATED_TYPE: usize = 27;
+    pub const STATED_BODY: usize = 28;
+    pub const POLICY: usize = 29;
+    pub const POLICY_REPORT_ONLY: usize = 30;
 }
 
 /// HTML §7.1.5's sandboxed origin browsing context flag, as SANDBOX_FLAGS orders it.
@@ -199,16 +203,55 @@ pub struct Create {
     pub clock: u64,
     /// HTML §7.4.5 step 6: None for a GET, else the POST resource's request content-type and body.
     pub post: Option<(String, Vec<u8>)>,
-    pub srcdoc: Option<Srcdoc>,
+    pub local: Option<Local>,
 }
 
-/// HTML §7.4.5's create navigation params from a srcdoc resource, for an iframe srcdoc document whose sandboxing
-/// makes its origin opaque: the creating document's markup, of which no request is made.
-pub struct Srcdoc {
-    /// The about base URL, the creating document's base URL. It decides how the document's relative URLs resolve
-    /// and no permission.
-    pub about_base_url: String,
-    pub html: Vec<u8>,
+/// The response an address names by itself, of which no request is made, for a document whose origin is opaque: an
+/// iframe srcdoc's (HTML §7.4.5's create navigation params from a srcdoc resource), or a `data:` URL's (Fetch §4.3),
+/// which the stating engine decoded, so the zone reads no such format.
+pub struct Local {
+    /// A srcdoc document's about base URL, its creator's base URL. It decides how the document's relative URLs
+    /// resolve and no permission.
+    pub about_base_url: Option<String>,
+    /// Its Content-Type and body; None for a `data:` URL that names none, a load that failed.
+    pub response: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+/// The stated response of `address`, from its fields; None for an address that is fetched. `opaque` says whether the
+/// document's sandboxing makes its origin opaque, `nested` whether its navigable has a parent.
+fn local_response(
+    address: &str,
+    about_base: &str,
+    content_type: Vec<u8>,
+    body: Vec<u8>,
+    opaque: bool,
+    nested: bool,
+) -> Result<Option<Local>, &'static str> {
+    if content_type.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)) {
+        return Err("a stated Content-Type that is no header value");
+    }
+    let response = (!content_type.is_empty()).then_some((content_type, body));
+    let srcdoc = address == "about:srcdoc";
+    if !srcdoc && !Url::parse(address).is_ok_and(|u| u.scheme() == "data") {
+        return match (about_base, response) {
+            ("-", None) => Ok(None),
+            _ => Err("a response for an address that is fetched"),
+        };
+    }
+    // An iframe srcdoc document takes its creator's origin (HTML §7.3.2.1), so it is in the creator's agent, unless
+    // its sandboxing makes the origin opaque. Chrome navigates no top-level traversable to a data: URL.
+    if !nested || srcdoc && (!opaque || response.is_none()) {
+        return Err("a stated response another instance cannot hold");
+    }
+    let about_base_url = match (about_base, srcdoc) {
+        ("-", false) => None,
+        (base, true) if Url::parse(base).is_ok() => Some(base.to_owned()),
+        _ => return Err("an about base URL that disagrees with its address"),
+    };
+    Ok(Some(Local {
+        about_base_url,
+        response,
+    }))
 }
 
 /// A `navigable.child` notice: a child navigable (HTML §7.3.1.3) the creating document's agent created and holds,
@@ -265,6 +308,7 @@ pub struct Provision {
     pub nesting: Option<Nesting>,
     /// HTML §7.1.7's clone of the initiator's policy container the load carries.
     pub container: InitiatorContainer,
+    pub local: Option<Local>,
 }
 
 /// navigable_notice.h's container fields of a provision record, in the create record's grammars.
@@ -455,29 +499,19 @@ fn parse_create(f: &[&str], line: &str) -> Result<Create, EngineFailure> {
     if f[c::CHILD].is_empty() || f[c::CREATOR].is_empty() || f[c::ADDRESS].is_empty() {
         return Err(bad("an empty child, creator or address"));
     }
-    let html = b64(c::SRCDOC, "srcdoc resource")?;
-    let srcdoc = match f[c::ABOUT_BASE_URL] {
-        "-" if html.is_empty() => None,
-        "-" => return Err(bad("a srcdoc resource without an about base URL")),
-        base if Url::parse(base).is_err() => {
-            return Err(bad("an about base URL that is not an absolute URL"));
-        }
-        base => Some(Srcdoc {
-            about_base_url: base.to_owned(),
-            html,
-        }),
-    };
-    if srcdoc.is_some() != (f[c::ADDRESS] == "about:srcdoc") {
-        return Err(bad("an address and a srcdoc resource that disagree"));
-    }
     let sandbox = sandbox_mask(f[c::SANDBOX_FLAGS])
         .ok_or_else(|| bad("a creation sandboxing flag set outside §7.1.5's flags"))?;
-    // HTML §7.3.2.1: an iframe srcdoc document takes its creator's origin, so it is in the creator's agent, unless
-    // its sandboxing makes the origin opaque; and only an iframe, which has a parent, has one.
-    if srcdoc.is_some()
-        && (sandbox & SANDBOXED_ORIGIN == 0 || f[c::PARENT] == "u" || post.is_some())
-    {
-        return Err(bad("a srcdoc resource another instance cannot hold"));
+    let local = local_response(
+        f[c::ADDRESS],
+        f[c::ABOUT_BASE_URL],
+        b64(c::STATED_TYPE, "stated Content-Type")?,
+        b64(c::STATED_BODY, "stated body")?,
+        sandbox & SANDBOXED_ORIGIN != 0,
+        f[c::PARENT] != "u",
+    )
+    .map_err(&bad)?;
+    if local.is_some() && post.is_some() {
+        return Err(bad("a request for a stated response"));
     }
     let container_policy = InheritedPolicy::parse(f[c::CONTAINER_POLICY])
         .map_err(|why| bad(&format!("a container permissions policy with {why}")))?;
@@ -522,7 +556,7 @@ fn parse_create(f: &[&str], line: &str) -> Result<Create, EngineFailure> {
         pinned: pinned_of(f[c::PINNED]).ok_or_else(|| bad("an unknown witness mark"))?,
         clock: clock_of(f[c::CLOCK]).ok_or_else(|| bad("a clock that is not a count"))?,
         post,
-        srcdoc,
+        local,
     })
 }
 
@@ -669,6 +703,20 @@ fn parse_provision(f: &[&str], line: &str) -> Result<Provision, EngineFailure> {
         ],
         referrer_policy: f[p::REFERRER_POLICY].to_owned(),
     };
+    let sandbox = sandbox_mask(f[p::SANDBOX_FLAGS])
+        .ok_or_else(|| bad("a sandboxing flag set outside §7.1.5's flags"))?;
+    let local = local_response(
+        f[p::ADDRESS],
+        f[p::ABOUT_BASE_URL],
+        b64(p::STATED_TYPE, "stated Content-Type")?,
+        b64(p::STATED_BODY, "stated body")?,
+        sandbox & SANDBOXED_ORIGIN != 0,
+        nesting.is_some(),
+    )
+    .map_err(&bad)?;
+    if local.is_some() && (post.is_some() || held.is_some()) {
+        return Err(bad("a request or a held response beside a stated one"));
+    }
     Ok(Provision {
         swap: f[0] == "navigable.swap",
         document: f[p::DOCUMENT].to_owned(),
@@ -681,10 +729,10 @@ fn parse_provision(f: &[&str], line: &str) -> Result<Provision, EngineFailure> {
         held,
         clock: clock_of(f[p::CLOCK]).ok_or_else(|| bad("a clock that is not a count"))?,
         post,
-        sandbox: sandbox_mask(f[p::SANDBOX_FLAGS])
-            .ok_or_else(|| bad("a sandboxing flag set outside §7.1.5's flags"))?,
+        sandbox,
         nesting,
         container,
+        local,
     })
 }
 
@@ -1365,6 +1413,9 @@ mod tests {
             "unsafe-none",
             "",
             "no-referrer",
+            "-",
+            "",
+            "",
             "ZGVmYXVsdC1zcmMgJ3NlbGYn",
             "",
         ];
@@ -1761,10 +1812,11 @@ mod tests {
         let srcdoc = |edit: &[(usize, &str)]| {
             let base = create(&identity("d1"));
             let mut f: Vec<&str> = base.split('\t').collect();
-            let html = STANDARD.encode("<p>x");
+            let (html, ty) = (STANDARD.encode("<p>x"), STANDARD.encode("text/html"));
             f[c::ADDRESS] = "about:srcdoc";
             f[c::ABOUT_BASE_URL] = "https://a.test/dir/";
-            f[c::SRCDOC] = &html;
+            f[c::STATED_TYPE] = &ty;
+            f[c::STATED_BODY] = &html;
             f[c::SANDBOX_FLAGS] = SANDBOX_FLAGS[4];
             for &(at, value) in edit {
                 f[at] = value;
@@ -1774,17 +1826,47 @@ mod tests {
         let Ok(Effect::Create(made)) = srcdoc(&[]) else {
             panic!("a sandboxed srcdoc frame's create was refused");
         };
-        let made = made.srcdoc.expect("the create states a srcdoc resource");
-        assert_eq!(made.html, b"<p>x");
-        assert_eq!(made.about_base_url, "https://a.test/dir/");
+        let made = made.local.expect("the create states a srcdoc resource");
+        assert_eq!(
+            made.response,
+            Some((b"text/html".to_vec(), b"<p>x".to_vec()))
+        );
+        assert_eq!(made.about_base_url.as_deref(), Some("https://a.test/dir/"));
         for bad in [
             (c::SANDBOX_FLAGS, "none"),
             (c::ADDRESS, "https://b.test/"),
             (c::ABOUT_BASE_URL, "-"),
             (c::ABOUT_BASE_URL, "dir/"),
+            (c::STATED_TYPE, ""),
+            (c::PARENT, "u"),
         ] {
             assert!(srcdoc(&[bad]).is_err(), "{bad:?}");
         }
+        // A data: frame's, whose origin its address makes opaque, with no about base URL; one whose URL names no
+        // response is a load that failed.
+        let data = [
+            (c::ADDRESS, "data:text/html,<p>x"),
+            (c::ABOUT_BASE_URL, "-"),
+            (c::SANDBOX_FLAGS, "none"),
+        ];
+        let Ok(Effect::Create(made)) = srcdoc(&data) else {
+            panic!("a data: frame's create was refused");
+        };
+        assert!(made.local.is_some_and(|l| l.response.is_some()));
+        let Ok(Effect::Create(made)) = srcdoc(&[
+            data[0],
+            data[1],
+            data[2],
+            (c::STATED_TYPE, ""),
+            (c::STATED_BODY, ""),
+        ]) else {
+            panic!("a failed data: frame's create was refused");
+        };
+        assert!(made.local.is_some_and(|l| l.response.is_none()));
+        assert!(
+            srcdoc(&[data[0], data[2]]).is_err(),
+            "a data: URL with a base"
+        );
     }
 
     /// A port pair's disentangle record (HTML §9.4.4) is routed as a post is, with no message field.
@@ -2027,6 +2109,9 @@ mod tests {
                 ("COEP_REPORT_ONLY", p::COEP_REPORT_ONLY),
                 ("COEP_REPORT_ONLY_ENDPOINT", p::COEP_REPORT_ONLY_ENDPOINT),
                 ("REFERRER_POLICY", p::REFERRER_POLICY),
+                ("ABOUT_BASE_URL", p::ABOUT_BASE_URL),
+                ("STATED_TYPE", p::STATED_TYPE),
+                ("STATED_BODY", p::STATED_BODY),
                 ("POLICY", p::POLICY),
                 ("POLICY_REPORT_ONLY", p::POLICY_REPORT_ONLY),
             ],
@@ -2086,7 +2171,8 @@ mod tests {
                 ("CONTENT_TYPE", c::CONTENT_TYPE),
                 ("BODY", c::BODY),
                 ("ABOUT_BASE_URL", c::ABOUT_BASE_URL),
-                ("SRCDOC", c::SRCDOC),
+                ("STATED_TYPE", c::STATED_TYPE),
+                ("STATED_BODY", c::STATED_BODY),
                 ("POLICY", c::POLICY),
                 ("POLICY_REPORT_ONLY", c::POLICY_REPORT_ONLY),
             ],

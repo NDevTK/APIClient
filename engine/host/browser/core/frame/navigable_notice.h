@@ -16,7 +16,11 @@
    §7.1.7's clone of the creator's container cross because the hosting instance cannot derive them. The two CSP
    texts are BASE64 because CSP's grammar admits a TAB (optional-ascii-whitespace includes %x09) and a
    violation report's original-policy is the policy as delivered, so the text is carried rather than
-   re-serialized. Each field's grammar is stated at the composer. */
+   re-serialized. Each field's grammar is stated at the composer.
+
+   Two addresses name their own response, which no fetch makes, so the engine states it: an iframe srcdoc's (HTML
+   §7.4.5's create navigation params from a srcdoc resource) and a `data:` URL's (Fetch §4.3), decoded by
+   core/fetch/data_url.h. A `data:` address with an empty type is a load that failed. */
 #define NAVIGABLE_CREATE_FIELDS(X)                                                                         \
     X(CHILD, child, TOKEN)                     /* the new document's world name */                               \
     X(CREATOR, creator, TOKEN)                 /* the creating document's world name */                          \
@@ -44,7 +48,8 @@
     X(CONTENT_TYPE, contentType, TOKEN)        /* a POST resource's request content-type, else empty */         \
     X(BODY, body, TOKEN)                       /* its request body as RFC 4648 §4 base64, else `-` */           \
     X(ABOUT_BASE_URL, aboutBaseUrl, TOKEN)     /* HTML §7.4.5's about base URL of a srcdoc document, else `-` */  \
-    X(SRCDOC, srcdoc, BASE64)                  /* its document resource (§4.8.5), else empty */                 \
+    X(STATED_TYPE, statedType, BASE64)         /* the Content-Type of a response the address itself names, else empty */ \
+    X(STATED_BODY, statedBody, BASE64)         /* …and its body */                                                \
     X(POLICY, policy, BASE64)                  /* the creator's CSP list's enforce policies (CSP §2.2) */        \
     X(POLICY_REPORT_ONLY, policyReportOnly, BASE64) /* …and its report policies */
 
@@ -82,6 +87,9 @@
     X(COEP_REPORT_ONLY, coepReportOnly, TOKEN) /* its report-only value */                                       \
     X(COEP_REPORT_ONLY_ENDPOINT, coepReportOnlyEndpoint, TOKEN)                                                  \
     X(REFERRER_POLICY, referrerPolicy, TOKEN)  /* HTML §7.1.7's referrer policy item, Referrer Policy §3 */    \
+    X(ABOUT_BASE_URL, aboutBaseUrl, TOKEN)     /* HTML §7.4.5's about base URL of a srcdoc document, else `-` */  \
+    X(STATED_TYPE, statedType, BASE64)         /* the Content-Type of a response the address itself names, else empty */ \
+    X(STATED_BODY, statedBody, BASE64)         /* …and its body */                                                \
     X(POLICY, policy, BASE64)                  /* the initiator's CSP list's enforce policies (CSP §2.2) */      \
     X(POLICY_REPORT_ONLY, policyReportOnly, BASE64) /* …and its report policies */
 

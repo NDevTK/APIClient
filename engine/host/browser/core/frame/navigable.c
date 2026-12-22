@@ -22,6 +22,7 @@
 #include "core/frame/remote_object.h"
 #include "core/frame/secure_context.h"
 #include "core/frame/session_history.h"
+#include "core/fetch/data_url.h"
 #include "core/fetch/headers.h"
 #include "core/html/parse_url.h"
 #include "core/dom/document.h"
@@ -333,8 +334,8 @@ static bool child_address(JSContext *ctx, const char *url, SandboxFlags sandbox_
    before any policy decides whether the address loads: a page reached only past a forced gate is a hidden page,
    and its address is all the default policy lets this run learn of it. `prov` and `driven` are the running
    path's, read once by the caller for this row and for the load, so a forked arm's destination is `forced` and
-   the page's own unforked code's is `derived`. `about:` destinations fetch nothing (js_nav_load_step asks the
-   same scheme test) and are not addresses. The method is GET because no caller has a POST arm: a form's entity-body
+   the page's own unforked code's is `derived`. `about:` and `data:` destinations fetch nothing (js_nav_load_step
+   asks the same scheme test) and are not addresses. The method is GET because no caller has a POST arm: a form's entity-body
    submission records its own request (core/html/html_form.c's submit_navigate_http) and never reaches §7.4.2.2.
    `computed` is the address as the unknown it was derived from, or undefined. */
 static void navigable_record_destination(JSContext *ctx, const char *addr, JSValueConst computed,
@@ -346,7 +347,7 @@ static void navigable_record_destination(JSContext *ctx, const char *addr, JSVal
            "a navigation's destination reached the @H surface as a `javascript:` URL or as nothing — both "
            "callers serve §7.4.2.2's scheme arm (or assert it unreachable) before recording, and that arm "
            "fetches no address");
-    if (strncmp(addr, "about:", 6) == 0) return;
+    if (strncmp(addr, "about:", 6) == 0 || strncmp(addr, "data:", 5) == 0) return;
     v = concolic_is(computed) ? JS_DupValue(ctx, computed) : JS_NewString(ctx, addr);
     CHECK(!JS_IsException(v), "navigable: OOM recording a navigation's destination on the @H surface");
     if (post) {
@@ -435,6 +436,69 @@ static void navigable_announce_child(JSContext *ctx, uint32_t child, JSValueCons
     free(container_policy);
 }
 
+/* The response a navigation's address names by itself, for a Document another agent hosts: a notice's STATED fields
+   (navigable_notice.h). Both texts are owned base64, empty where there is none; `about_base` is borrowed. */
+typedef struct {
+    char       *type_b64;
+    char       *body_b64;
+    const char *about_base;
+} NavStatedResponse;
+
+static char *nav_base64_bytes(const void *bytes, size_t n)
+{
+    char *out = lexbor_malloc(JS_Base64EncodedSize(n) + 1);
+
+    CHECK(out != NULL, "navigable: OOM encoding a stated response for the zone");
+    out[JS_Base64Encode(out, JS_Base64EncodedSize(n) + 1, bytes, n)] = '\0';
+    return out;
+}
+
+/* The one for `addr`: `srcdoc` (NULL for none) with its about base URL, or a `data:` URL's response. */
+static void nav_stated_response(const char *addr, const char *srcdoc, const char *about_base, NavStatedResponse *out)
+{
+    static const char SRCDOC_TYPE[] = "text/html;charset=utf-8";
+    bool srcdoc_doc = srcdoc != NULL;
+
+    DCHECK(!srcdoc_doc || (about_base != NULL && *about_base && !strcmp(addr, "about:srcdoc")),
+           "a srcdoc resource was stated to a peer without the about base URL its Document needs");
+    out->about_base = srcdoc_doc ? about_base : "-";
+    if (srcdoc_doc) {
+        out->type_b64 = nav_base64_bytes(SRCDOC_TYPE, sizeof SRCDOC_TYPE - 1);
+        out->body_b64 = nav_base64_bytes(srcdoc, strlen(srcdoc));
+        return;
+    }
+    if (!strncmp(addr, "data:", 5)) {
+        UrlRecord rec;
+        DataUrlStruct ds;
+        bool ok;
+
+        url_record_init(&rec);
+        ok = url_parse(&rec, addr, strlen(addr), NULL);
+        DCHECK(ok, "a navigation's serialized data: destination does not parse");
+        if (ok && data_url_process(&rec, &ds)) {
+            char *type = mime_type_serialize(&ds.mime);
+
+            CHECK(type != NULL, "navigable: OOM serializing a data: URL's MIME type");
+            out->type_b64 = nav_base64_bytes(type, strlen(type));
+            out->body_b64 = nav_base64_bytes(ds.body ? ds.body : "", ds.body_len);
+            free(type);
+            data_url_struct_free(&ds);
+            url_record_free(&rec);
+            return;
+        }
+        if (ok) data_url_struct_free(&ds);
+        url_record_free(&rec);
+    }
+    out->type_b64 = nav_base64_bytes("", 0);
+    out->body_b64 = nav_base64_bytes("", 0);
+}
+
+static void nav_stated_response_free(NavStatedResponse *r)
+{
+    free(r->type_b64);
+    free(r->body_b64);
+}
+
 /* A TOP-LEVEL traversable's navigation `navigation_id` whose response origin is another agent's, with §7.1.3.2
    having kept the browsing context: the incoming Document is created in a peer instance of this browsing
    context group, and once the zone seats it the navigable here becomes a remote one presenting it
@@ -448,7 +512,8 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
                                  const char *url, const Origin *origin, SandboxFlags final_sandbox_flags,
                                  const NavigableNesting *nest, const NavigableContainer *ic, const char *provenance,
                                  const char *driven, const char *pinned, const char *issuer, const char *held,
-                                 const char *method, const char *content_type, const char *body)
+                                 const char *method, const char *content_type, const char *body,
+                                 const NavStatedResponse *stated)
 {
     char *op;
 
@@ -511,6 +576,9 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
             [NAVIGABLE_PROVISION_REFERRER_POLICY] = ic->referrer_policy,
             [NAVIGABLE_PROVISION_POLICY] = ic->policy,
             [NAVIGABLE_PROVISION_POLICY_REPORT_ONLY] = ic->policy_report_only,
+            [NAVIGABLE_PROVISION_ABOUT_BASE_URL] = stated->about_base,
+            [NAVIGABLE_PROVISION_STATED_TYPE] = stated->type_b64,
+            [NAVIGABLE_PROVISION_STATED_BODY] = stated->body_b64,
         };
 
         op = engine_notice_build("navigable.navigate", fields, NAVIGABLE_PROVISION_N);
@@ -1137,10 +1205,17 @@ static void nav_job_container(JSContext *ctx, const NavLoadState *s, NavigableCo
    running path's marks (nav_path_marks), the job's sourceDocument, the sandboxing `flags` known here and, for a
    nested navigable, the facts its container holds (navigable_nesting_of). `held` is the zone's token for the
    response it already fetched for this load, or `-` when the zone is to load `addr` for the destination's
-   instance; either way under the zone's own record. */
+   instance; either way under the zone's own record. `srcdoc` is the job's document resource, NULL for none. An
+   unknown one crosses as its example's bytes.
+
+   Named residual. Not covered: the source of an unknown srcdoc, or of an unknown `data:` address, in the peer. Next
+   diff builds: the value's identity beside the bytes, as a routed message's data crosses. Absence shows as: a
+   sandboxed frame's script branching one way on markup the attacker chose. */
 static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy, const char *addr,
-                             const Origin *origin, SandboxFlags flags, const char *held)
+                             const Origin *origin, SandboxFlags flags, const char *held, const char *srcdoc,
+                             const char *about_base)
 {
+    NavStatedResponse stated;
     const NavMarks m = nav_path_marks();
     const char *iss = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
 
@@ -1162,10 +1237,12 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     if (!strcmp(held, "-")) nav_post_resource(ctx, s, &ctype, &b64);
     navigable_nesting_of(ctx, proxy, origin, &nest);
     nav_job_container(ctx, s, &ic);
+    nav_stated_response(addr, srcdoc, about_base, &stated);
     nav_navigate_to_peer(ctx, proxy, nav_load_navigation_id(ctx, s), incoming, addr, origin, flags, &nest, &ic,
                          m.provenance, m.driven, m.pinned, iss, held,
                          strcmp(held, "-") ? "-" : ctype ? "POST" : "GET", ctype ? ctype : "",
-                         strcmp(held, "-") || !b64 ? "-" : b64);
+                         strcmp(held, "-") || !b64 ? "-" : b64, &stated);
+    nav_stated_response_free(&stated);
     navigable_container_free(&ic);
     navigable_nesting_free(&nest);
     free(b64);
@@ -1392,7 +1469,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     SandboxFlags final_flags, csp_flags;
     uint32_t doc, oid = 0;
     int orc;
-    bool fetches;
+    bool fetches, about;
 
     /* Only the paused script's run and step 24.3's abort ask for anything, so every other stage is entered with no
        completion. */
@@ -1447,8 +1524,10 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     if (concolic_is(nav_load_arg(s, NAV_LOAD_ARG_URL)) && !concolic_example_present(nav_load_arg(s, NAV_LOAD_ARG_URL)))
         return nav_load_fetch_unaddressed(ctx, s, proxy);
     addr = document_address_example(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL));
-    /* Whether there is anything to fetch: an `about:` destination has no response. */
-    fetches = strncmp(addr, "about:", 6) != 0;
+    /* Whether there is anything to fetch: an `about:` destination has no response, and a `data:` one is its own,
+       which its peer is given (nav_stated_response). */
+    about = strncmp(addr, "about:", 6) == 0;
+    fetches = !about && strncmp(addr, "data:", 5) != 0;
     /* A `javascript:` URL would be sent as a request whose target is the program. navigable_navigate serves
        §7.4.2.2 step 21's arm, where every navigation converges, and navigable_create refuses one, so none may
        reach this job. */
@@ -1518,7 +1597,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             DCHECK(JS_IsString(heldv) && held != NULL && *held,
                    "the zone answered a document load with a `peer` decision naming no held response — it states "
                    "the token of the response it holds for the destination on every such answer");
-            nav_load_to_peer(ctx, s, proxy, addr, origin_parse(peer), nav_load_sandbox_flags(ctx, s), held);
+            nav_load_to_peer(ctx, s, proxy, addr, origin_parse(peer), nav_load_sandbox_flags(ctx, s), held,
+                             /*srcdoc*/ NULL, /*about_base*/ NULL);
             JS_FreeCString(ctx, held);
             JS_FreeValue(ctx, heldv);
             JS_FreeCString(ctx, peer);
@@ -1664,7 +1744,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     inherited = serialized_policy_container(inherited_csp, inherited_csp_report_only, inherited_self,
                                             inherited_ep, inherited_integrity, inherited_referrer_policy);
     /* §7.4.2.2's about base URL, the initiator's base URL, for an `about:` destination only (§2.4.3). */
-    if (!fetches) {
+    if (about) {
         /* The slot is tested and not its string, since JS_ToCString(JS_NULL) is "null", which parses as a URL. */
         DCHECK(JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_ABOUT_BASE)),
                "§7.4.2.2 navigated to an `about:` destination with no INITIATOR base URL on the job — §7.4.5 "
@@ -1779,7 +1859,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        another origin, so what reaches here is a response of this origin whose final sandboxing flags make its
        origin opaque. */
     if (!swapped && !in_agent)
-        nav_load_to_peer(ctx, s, proxy, dest_url, origin, final_flags, held);
+        nav_load_to_peer(ctx, s, proxy, dest_url, origin, final_flags, held, resource, about_base);
     /* Fetch §4.7 "HTTP-network fetch" stores a credentialed response's Set-Cookie before anything reads the
        response. The trusted zone hands this answer only the pairs whose URL is this agent's origin and routes
        every other pair to its own origin's instance, so they are this jar's whichever agent the Document is
@@ -2405,6 +2485,21 @@ static JSContext *nav_event_owed(JSContext *ctx, JSValueConst proxy, const char 
     return session_history_is_initial_about_blank(tctx) ? NULL : tctx;
 }
 
+/* Chrome refuses a document's navigation of a top-level traversable to a `data:` URL, where §7.4.2.2 loads it: in
+   Chrome 159.0.8154.112 `location.href = "data:text/html,x"` leaves the page, and `open("data:text/html,x")` opens a
+   window that keeps its about:blank. */
+static bool nav_data_url_refused(JSValueConst proxy, const char *url)
+{
+    UrlRecord rec;
+    bool data;
+
+    if (url == NULL || !window_proxy_is_top_level(proxy)) return false;
+    url_record_init(&rec);
+    data = url_parse(&rec, url, strlen(url), NULL) && rec.scheme && !strcmp(rec.scheme, "data");
+    url_record_free(&rec);
+    return data;
+}
+
 /* The serialized destination of `url` for a navigation of `proxy`, or NULL where it does not parse or is a
    `javascript:` URL (§7.4.2.2 serves that scheme before the event). Owned. */
 static char *nav_event_destination(JSContext *ctx, JSValueConst proxy, const char *url)
@@ -2428,6 +2523,7 @@ static JSValue nav_navigate_unsuspended(JSContext *ctx, JSValueConst proxy, cons
                                         const PostResource *post, const char *referrer_policy,
                                         bool initial_insertion)
 {
+    if (window_proxy_is(proxy) && nav_data_url_refused(proxy, url)) return JS_DupValue(ctx, proxy);
     if (window_proxy_is(proxy) && !window_proxy_is_remote(proxy)) {
         char *addr = nav_event_destination(ctx, proxy, url);
         bool owed = addr != NULL && nav_event_owed(ctx, proxy, addr) != NULL;
@@ -2664,6 +2760,10 @@ bool navigable_navigate_computed_begin(JSContext *ctx, NavigableNavigateWork *w,
            "§7.4.2.2 was handed a NavigationHistoryBehavior its callers do not produce");
     DCHECK((url == NULL) == nav_computed_unaddressed(computed->url),
            "a navigation's destination has bytes exactly where the value it was computed from does");
+    if (nav_data_url_refused(proxy, url)) {
+        *presult = JS_DupValue(ctx, proxy);
+        return false;
+    }
     /* Step 6, over the snapshot step 2 took: sourceDocument is this realm's document. */
     switch (navigation_sandboxing_allowed(ctx, proxy)) {
     case NAVIGATION_SANDBOXING_ALLOWED:
@@ -3611,11 +3711,12 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         /* CSP §2.2's list, its enforce and its report policies as the creator's container holds them. */
         char *policy_b64 = nav_notice_base64(creator_policy.csp);
         char *policy_report_only_b64 = nav_notice_base64(creator_policy.csp_report_only);
-        char *srcdoc_b64 = nav_notice_base64(document_resource ? document_resource : "");
+        NavStatedResponse stated;
         char clock[ENGINE_CLOCK_TOKEN_CAP];
         /* HTML §7.4.5 step 6's POST resource of the create's own navigate, for the zone's load of `addr`. */
         char *post_b64 = NULL;
 
+        nav_stated_response(addr, document_resource, document_resource ? document_base_url(ctx) : NULL, &stated);
         engine_notice_clock(clock);
         if (post) {
             post_b64 = lexbor_malloc(JS_Base64EncodedSize(post->body_len) + 1);
@@ -3652,8 +3753,9 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
             [NAVIGABLE_CREATE_METHOD] = post ? "POST" : "GET",
             [NAVIGABLE_CREATE_CONTENT_TYPE] = post ? post->content_type : "",
             [NAVIGABLE_CREATE_BODY] = post ? post_b64 : "-",
-            [NAVIGABLE_CREATE_ABOUT_BASE_URL] = document_resource ? document_base_url(ctx) : "-",
-            [NAVIGABLE_CREATE_SRCDOC] = srcdoc_b64,
+            [NAVIGABLE_CREATE_ABOUT_BASE_URL] = stated.about_base,
+            [NAVIGABLE_CREATE_STATED_TYPE] = stated.type_b64,
+            [NAVIGABLE_CREATE_STATED_BODY] = stated.body_b64,
             [NAVIGABLE_CREATE_POLICY] = policy_b64,
             [NAVIGABLE_CREATE_POLICY_REPORT_ONLY] = policy_report_only_b64,
         };
@@ -3669,7 +3771,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         free(op);
         free(policy_b64);
         free(policy_report_only_b64);
-        free(srcdoc_b64);
+        nav_stated_response_free(&stated);
         free(post_b64);
         free(parent_id);
         free(opener_id);
@@ -4010,6 +4112,8 @@ JSValue navigable_open_create(JSContext *ctx, const char *url, const char *targe
        §4.6.5 step 11 navigates it. A noopener one is created in a new browsing context group (navigable_create
        states why), which is created at its destination and owes no navigate. */
     *out_at_destination = feat && feat->noopener;
+    /* Chrome opens a window that keeps its about:blank (nav_data_url_refused), which nothing can reach. */
+    if (*out_at_destination && url != NULL && !strncasecmp(url, "data:", 5)) return JS_NULL;
     {
         JSValue chosen = navigable_create(ctx, *out_at_destination ? url : NULL,
                                           target_name_is(name, "_blank") ? NULL : name, false, feat, 0, JS_NULL,
