@@ -7,7 +7,7 @@
 //! a JSON text that does not parse is shown as its text, never asserted.
 
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
-use apiclient_view::endpoint::{ObservedRequest, ObservedRow, Outcome};
+use apiclient_view::endpoint::{Basis, ObservedRequest, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Body, BodyContent, Domain, EntryRow, EntryValue, FindingDelivery,
     FindingRow, LeftRequest, ParkedRow, Performer, Proof, Provenance, RecordClass, Root, Row,
@@ -61,6 +61,8 @@ pub enum Act {
     EngineRecord,
     /// Another of an endpoint's requests shown, by its place among them.
     Member(usize),
+    /// The guess that a part of the endpoint's path, by its place, is a value split into its values, or put together again.
+    Split(usize, bool),
 }
 
 /// What a line's colour says beside its words.
@@ -229,12 +231,12 @@ impl Lines {
         }
     }
 
-    /// One of an endpoint's requests, which a click shows, by its place `at` among them.
-    pub fn member(&mut self, label: &str, value: &str, at: usize) {
+    /// `label` and `value`, each of whose lines does `act` when it is clicked.
+    pub fn link(&mut self, label: &str, value: &str, act: Act) {
         let from = self.0.len();
         self.toned(label, value, Tone::Link);
         for l in &mut self.0[from..] {
-            l.act = Some(Act::Member(at));
+            l.act = Some(act);
         }
     }
 
@@ -877,6 +879,56 @@ fn finding_title(f: &FindingRow) -> String {
     } else {
         format!("The attacker's script runs, by {}", f.sink)
     }
+}
+
+/// The parts of an endpoint's path that were taken for values by their looks, each with the values seen there and a click
+/// that lists them one by one, and the ones the person split, with the click that puts them together.
+pub fn guesses(row: &Row) -> Vec<DetailLine> {
+    let (key, split, params) = match row {
+        Row::Group(g) => (&g.key, &g.split, &g.params[..]),
+        Row::Observed(o) => (&o.key, &o.split, &[][..]),
+        _ => return Vec::new(),
+    };
+    let mut l = Lines::default();
+    let parts = key.template.iter().enumerate();
+    let guessed = parts.filter(|(k, p)| {
+        let likely = matches!(p, Part::Param { basis, .. } if *basis == Basis::Likely);
+        likely || split.contains(k)
+    });
+    for (k, p) in guessed {
+        if l.0.is_empty() {
+            l.heading("One endpoint or several");
+        }
+        match p {
+            Part::Literal(value) => {
+                l.field(value, "listed on its own, as you asked");
+                l.link(
+                    "",
+                    "list all such values as one endpoint",
+                    Act::Split(k, false),
+                );
+            }
+            Part::Param { name, .. } => {
+                let seen = params.iter().find(|p| p.name == *name);
+                let seen = seen.map_or(String::new(), |p| {
+                    let more = p.distinct - p.values.len();
+                    let more = if more > 0 {
+                        format!(" and {more} more")
+                    } else {
+                        String::new()
+                    };
+                    format!(", like {}{more}", p.values.join(", "))
+                });
+                l.field(name, &format!("taken for an id by its looks{seen}"));
+                l.link(
+                    "",
+                    "list each value as its own endpoint",
+                    Act::Split(k, true),
+                );
+            }
+        }
+    }
+    l.0
 }
 
 /// What a finding is, as one sentence.
