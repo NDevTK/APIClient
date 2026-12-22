@@ -2367,12 +2367,17 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     /* …and the unbuilt code this instance crossed (solver/gap_report.h). Emitted on every document, an empty
        list included, since an absent field and a run that crossed none are different statements. */
     JsonBuf gaps = JSON_BUF_AT_REST;
+    /* …and what the records' paths assumed, which they name by number (solver/endpoint.h). */
+    JsonBuf facts = JSON_BUF_AT_REST, sets = JSON_BUF_AT_REST;
     SourceCutCensus cuts = source_cut_census();
     /* No `probeResults` surface: a probe answer is the reply to a deliberately malformed request, which this
        engine cannot make (its only network edge is the pending register, and the host performs a GET through
        the zone). Nothing about a probe crosses this seam. */
     int ok = 1;
     ok &= endpoint_json_array(&eps);
+    endpoint_facts_json(&facts);
+    endpoint_sets_json(&sets);
+    ok &= !facts.lost && !sets.lost;
     ok &= solve_json_array(&sinks, ctx);
     ok &= solve_refires_json(&refires);
     ok &= post_index_json(&posts);
@@ -2409,6 +2414,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     const JsonBuf *forkAtp = c ? &c->fork_at : &forkAt;
 
     if (!ok) {
+        json_buf_free(&facts); json_buf_free(&sets);
         json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
         json_buf_free(&env); json_buf_free(&observed);
         json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
@@ -2503,11 +2509,13 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         metrics_family_members_json(METRIC_FAMILY_CONCOLIC, &concolicm);
         metrics_schema_json(&schema);
         {
-            const JsonBuf *const pieces[] = { &eps, &sinks, &refires, &errs, &errsRetracted, &errsExplored, &posts, &env,
+            const JsonBuf *const pieces[] = { &facts, &sets, &eps, &sinks, &refires, &errs, &errsRetracted,
+                                              &errsExplored, &posts, &env,
                                               &observed, &gaps,
                                               &scensus, &layoutm, &concolicm, &schema, wfqp, coldp, heapp, swapp, forkAtp,
                                               &absent, &novelty, &quantum };
-        json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"fetchCallSites\":%s,\"securitySinks\":%s,"
+        json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"facts\":%s,\"sets\":%s,\"fetchCallSites\":%s,"
+                             "\"securitySinks\":%s,"
                              /* …and the re-fires of recipes this instance was handed (solve_refires_json). */
                              "\"securityRefires\":%s,\"pageErrors\":%s,"
                              /* The ones this engine named and then took back — beside `pageErrors` because the two
@@ -2649,6 +2657,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"_novelty\":%s,"
                              "\"_quantum\":%s,\"_parkRecords\":%ld,\"_parkBytes\":%lld,\"_parkBlocksSpilled\":%ld,"
                              "\"_parkFunded\":%ld,\"_parkUnfunded\":%ld,\"_parkWhy\":\"%s\"}",
+                     JSON_BUF_PIECE, JSON_BUF_PIECE,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      engine_switch_count(), flow_created_count(), solve_candidate_count(),
@@ -2688,6 +2697,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         json_buf_free(&concolicm);
         json_buf_free(&schema);
     }
+    json_buf_free(&facts); json_buf_free(&sets);
     json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
         json_buf_free(&env); json_buf_free(&observed);
     json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);

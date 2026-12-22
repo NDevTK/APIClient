@@ -6535,7 +6535,7 @@ fn absorb(store: &mut RecordStore, x: &mut Instance) -> Result<(), EngineFailure
     );
     for page in x.process.qjs_records_taken()? {
         let text = engine_text(&page, "the engine's row take")?;
-        for r in store.records(&x.reporter, text) {
+        for r in store.records(&mut x.reporter, text) {
             eprintln!(
                 "[host] @SURFACEREFUSED {}",
                 serde_json::json!({"instance": x.id.0, "line": r.line, "reason": r.reason})
