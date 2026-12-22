@@ -28,7 +28,7 @@ one() {
 again() {
   local t0 line
   t0=$(date +%s)
-  line="$(prlimit --core=1:1 node engine/replaygate.mjs --bin "$bin" --out "$logs/r-$1" --timeout 300 "$1" 2>&1 \
+  line="$(prlimit --core=1:1 node engine/replaygate.mjs --bin "$bin" --out "$logs/r-$1" --timeout 120 "$1" 2>&1 \
           | grep -a "^\[replaygate\] $1: " | tail -1 | sed "s/^\[replaygate\] $1: //")"
   printf 'replay\t%s\t%s\t%s\t%s\n' "$1" "$(sed 's/[ ,].*//' <<< "${line:-NOTHING}")" "$(($(date +%s) - t0))" \
          "$(tr '\t|' '  ' <<< "$line" | cut -c1-600)" >> "$rows"
