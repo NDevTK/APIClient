@@ -1398,10 +1398,13 @@ static JSValue js_ctx2d_draw_text(JSContext *ctx, JSValueConst this_val, int arg
 /* The straight RGBA bytes at `px` from color space `from` to `to`, indices into IMAGE_DATA_COLOR_SPACES. */
 static void ctx2d_convert_pixels(uint8_t *px, size_t n, int from, int to)
 {
-    static const CssColorSpace SPACES[2] = { CSS_COLOR_SPACE_SRGB, CSS_COLOR_SPACE_DISPLAY_P3 };
+    static const CssColorSpace SPACES[] = { CSS_COLOR_SPACE_SRGB, CSS_COLOR_SPACE_SRGB_LINEAR, CSS_COLOR_SPACE_DISPLAY_P3,
+                                            CSS_COLOR_SPACE_DISPLAY_P3_LINEAR };
     size_t i;
     int k;
 
+    CHECK(from >= 0 && to >= 0 && (size_t)from < sizeof SPACES / sizeof *SPACES && (size_t)to < sizeof SPACES / sizeof *SPACES,
+          "a PredefinedColorSpace value has no row in the pixel conversion's table");
     for (i = 0; from != to && i < n; i++) {
         uint8_t *p = px + i * 4;
         CssColor c = { .space = SPACES[from], .c = { p[0] / 255.0, p[1] / 255.0, p[2] / 255.0 }, .a = 1 };

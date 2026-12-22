@@ -411,6 +411,9 @@ static void rs_close(void *u)
     rs_flush(k, true);
 }
 
+/* The half width, in device pixels, up to which a butt end's corner is placed within the tolerance. */
+#define RS_END_EXACT_PX 64.0
+
 void raster_path_stroke(const RasterPath *p, const double m[6], const RasterStroke *s, double tolerance_px,
                         RasterEdges *out)
 {
@@ -433,7 +436,11 @@ void raster_path_stroke(const RasterPath *p, const double m[6], const RasterStro
     k.hw = s->width / 2;
     k.tol = tolerance_px / smax;
     k.out = out;
-    raster_path_walk(p, k.tol, &SINK, &k);
+    /* A chord whose sagitta is e leaves its curve of curvature κ at an angle of √(2eκ), which moves a butt end's corner
+       hw·√(2eκ) along the path. Where κ is at most 1 / hw, e = tol² / (2·hw) keeps that within the tolerance. The points
+       a curve costs grow as √hw, so a half width over RS_END_EXACT_PX is flattened as if it were that, and its corner
+       may stray by √(hw / RS_END_EXACT_PX) tolerances. */
+    raster_path_walk(p, fmin(k.tol, k.tol * (k.tol / (2 * fmin(k.hw, RS_END_EXACT_PX / smax)))), &SINK, &k);
     rs_flush(&k, false);
     lexbor_free(k.v);
     lexbor_free(k.left.v);
