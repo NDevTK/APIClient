@@ -12355,8 +12355,16 @@ static JSValue concolic_exotic_get_prototype(JSContext *ctx, JSValueConst obj) {
         return JS_GetClassProto(ctx, JS_CLASS_ARRAY);
     /* Derived once and held. The operand is the receiver, so the answer's identity is composed from this
        value's own, and two asks about one record are one question here and at the link walk's seam. */
-    if (JS_IsUninitialized(c->proto))
-        c->proto = concolic_new_derived(ctx, "[[GetPrototypeOf]]", &obj, 1, JS_UNDEFINED);
+    if (JS_IsUninitialized(c->proto)) {
+        JSValue ex, link = JS_UNDEFINED;
+
+        /* The example's own link, a primitive's being its wrapper's (§7.1.20 ToObject); a Proxy's is the page's code. */
+        if (record_example(ctx, c, &ex) && !JS_IsUndefined(ex) && !JS_IsNull(ex) && !JS_IsProxy(ex))
+            link = JS_GetPrototype(ctx, ex);
+        JS_FreeValue(ctx, ex);
+        CHECK(!JS_IsException(link), "concolic: an example's prototype could not be read");
+        c->proto = concolic_new_derived(ctx, "[[GetPrototypeOf]]", &obj, 1, link);
+    }
     /* concolic_new_derived answers JS_UNINITIALIZED only when no operand is unknown, and the receiver reached
        this entry through this class's own exotic table; said here because JS_GetPrototype's own check would
        report only that the answer is neither an Object nor null. */
