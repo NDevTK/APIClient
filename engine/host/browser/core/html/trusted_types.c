@@ -9,12 +9,7 @@
  *
  * Both directives are looked up in the list core/frame/csp_directive_list.h parsed (§2.2.1's strip, ASCII and
  * first-one-wins rules live there once); nothing here re-parses a policy.
- *
- * NAMED RESIDUAL. Not covered: §4.2.4's and §4.2.5's "Report a violation" — the decision is made, the
- * violation is never reported. Next diff: a Trusted Types entry in core/frame/csp_violation.c taking the
- * unconditional 40-character sample both algorithms set (not the 'report-sample'-gated one), called from both
- * walks. How its absence shows: a `securitypolicyviolation` listener never fires for a refused sink or policy
- * name, so a report-only policy's refusals are invisible to the page. */
+ */
 #include <stdio.h>
 #include <string.h>
 
@@ -23,6 +18,7 @@
 #include "core/dom/document.h"
 #include "core/events/event_target.h"
 #include "core/frame/csp_directive_list.h"
+#include "core/frame/csp_violation.h"
 #include "core/frame/policy_container.h"
 #include "core/realm.h"
 #include "core/html/trusted_type.h"
@@ -30,6 +26,7 @@
 #include "core/html/trusted_type_policy_factory.h"
 #include "core/html/trusted_types.h"
 #include "solver/concolic.h"
+#include "solver/solve.h"
 
 /* THE SINK GROUP a type belongs to, spelled as the directive's value spells it. The ONLY group the standard
    defines is "script" and all three types belong to it; this is a switch rather than a constant so that a
@@ -54,23 +51,28 @@ static const char *tt_sink_group(TrustedTypeKind expected)
    the same reason: a second policy can only narrow.
    A NULL list is a document with no Content-Security-Policy, which requires nothing; a directive with NO VALUE
    covers no group, because the value IS the set of groups it covers. */
+static bool tt_policy_requires(const CspPolicy *policy, const char *quoted_group)
+{
+    const CspDirective *d = csp_policy_directive(policy, "require-trusted-types-for");
+    size_t j;
+
+    if (!d) return false;
+    for (j = 0; j < d->n_value; j++)
+        if (csp_token_is(d->value[j], quoted_group)) return true;
+    return false;
+}
+
 static bool tt_list_requires(const CspList *list, const char *quoted_group, bool include_report_only)
 {
     size_t i;
 
     if (!list) return false;
-    for (i = 0; i < list->n_policies; i++) {
-        const CspDirective *d = csp_policy_directive(&list->policies[i], "require-trusted-types-for");
-        size_t j;
-        if (!d) continue;
-        for (j = 0; j < d->n_value; j++)
-            if (csp_token_is(d->value[j], quoted_group)) {
-                /* "Let enforced be true if policy's disposition is "enforce" … If enforced is true, return
-                   true. If includeReportOnlyPolicies is true, return true." */
-                if (csp_policy_is_enforced(&list->policies[i]) || include_report_only) return true;
-                break;
-            }
-    }
+    for (i = 0; i < list->n_policies; i++)
+        /* "Let enforced be true if policy's disposition is "enforce" … If enforced is true, return true. If
+           includeReportOnlyPolicies is true, return true." */
+        if (tt_policy_requires(&list->policies[i], quoted_group) &&
+            (csp_policy_is_enforced(&list->policies[i]) || include_report_only))
+            return true;
     return false;
 }
 
@@ -85,6 +87,60 @@ static const CspList *tt_global_csp_list(JSContext *ctx)
 bool trusted_types_required(JSContext *ctx, TrustedTypeKind expected, bool include_report_only)
 {
     return tt_list_requires(tt_global_csp_list(ctx), tt_sink_group(expected), include_report_only);
+}
+
+/* "If sink is "Function"": the head a Function constructor's source text begins with, which the sample omits. */
+static size_t tt_function_head(const char *p, size_t n)
+{
+    static const char *const HEADS[] = { "function anonymous", "async function anonymous", "function* anonymous",
+                                         "async function* anonymous" };
+    size_t i;
+
+    for (i = 0; i < sizeof HEADS / sizeof HEADS[0]; i++) {
+        size_t hn = strlen(HEADS[i]);
+
+        if (n >= hn && memcmp(p, HEADS[i], hn) == 0) return hn;
+    }
+    return 0;
+}
+
+/* The @S sink a refusal of this type at this sink closes. A TrustedScriptURL sink runs no attacker text itself. */
+static SolveDoor tt_door(TrustedTypeKind expected, const char *sink)
+{
+    if (expected == TRUSTED_TYPE_HTML) return SOLVE_DOOR_MARKUP;
+    if (expected == TRUSTED_TYPE_SCRIPT_URL) return SOLVE_DOOR_NONE;
+    return strcmp(sink, TRUSTED_TYPES_NAVIGATION_SINK) == 0 ? SOLVE_DOOR_NAVIGATION : SOLVE_DOOR_COMPILE;
+}
+
+bool trusted_types_sink_mismatch_blocked(JSContext *ctx, TrustedTypeKind expected, const char *sink,
+                                         JSValueConst source)
+{
+    const CspList *list = tt_global_csp_list(ctx);
+    const char *group = tt_sink_group(expected), *text = NULL;
+    size_t i, n = 0, head;
+    bool blocked = false;
+    JSValue ex;
+
+    if (!list) return false;
+    ex = concolic_is(source) ? concolic_example_string(ctx, source) : JS_DupValue(ctx, source);
+    if (JS_IsString(ex)) {
+        text = JS_ToCStringLen(ctx, &n, ex);
+        CHECK(text != NULL, "Trusted Types §4.2.4's source could not be read for its sample");
+    }
+    head = text && strcmp(sink, "Function") == 0 ? tt_function_head(text, n) : 0;
+    for (i = 0; i < list->n_policies; i++) {
+        const CspPolicy *policy = &list->policies[i];
+
+        if (!tt_policy_requires(policy, group)) continue;
+        csp_report_violation_for_trusted_type_sink(csp_reporter(ctx), policy, sink, text ? text + head : "",
+                                                   n - head);
+        if (!csp_policy_is_enforced(policy)) continue;
+        blocked = true;
+        solve_policy_refused(ctx, tt_door(expected, sink), "require-trusted-types-for", policy, text ? text : "", n);
+    }
+    if (text) JS_FreeCString(ctx, text);
+    JS_FreeValue(ctx, ex);
+    return blocked;
 }
 
 /* Whether a directive value holds a tt-policy-name token equal to `name`. Names compare exactly: §4.2.2's
@@ -110,6 +166,7 @@ static bool tt_value_has_keyword(const CspDirective *d, const char *keyword)
 bool trusted_types_policy_creation_blocked(JSContext *ctx, const char *name, size_t name_len, bool created)
 {
     const CspList *list = tt_global_csp_list(ctx);
+    bool blocked = false;
     size_t i;
 
     DCHECK(name != NULL, "§4.2.5 was asked about a policy with no name");
@@ -125,10 +182,11 @@ bool trusted_types_policy_creation_blocked(JSContext *ctx, const char *name, siz
             create_violation = true;
         if (!tt_value_names(d, name, name_len) && !tt_value_has_keyword(d, "*")) /* step 2.6 */
             create_violation = true;
-        if (create_violation && csp_policy_is_enforced(&list->policies[i]))     /* steps 2.7-2.12 */
-            return true;
+        if (!create_violation) continue;                                        /* step 2.7 */
+        csp_report_violation_for_trusted_type_policy(csp_reporter(ctx), &list->policies[i], name, name_len);
+        if (csp_policy_is_enforced(&list->policies[i])) blocked = true;         /* step 2.12 */
     }
-    return false;
+    return blocked;
 }
 
 bool trusted_types_required_by(const char *csp_text, TrustedTypeKind expected)
@@ -182,12 +240,26 @@ static JSValue tt_default_policy_function(JSContext *ctx, TrustedTypeKind expect
     return fn;
 }
 
-/* §3.5 step 6, after §3.7 answered null or undefined: §4.2.4 (step 6.1) answers "Allowed" unless an enforce
-   policy requires the type, and step 6.2 then returns the stringified input; otherwise step 6.3 throws. */
+bool trusted_types_default_policy_lacks(JSContext *ctx, TrustedTypeKind expected)
+{
+    JSValue policy = trusted_type_policy_factory_default_policy(ctx), fn;
+    bool lacks = false;
+
+    if (!JS_IsNull(policy)) {
+        fn = trusted_type_policy_function(ctx, policy, expected);
+        lacks = JS_IsUndefined(fn);
+        JS_FreeValue(ctx, fn);
+    }
+    JS_FreeValue(ctx, policy);
+    return lacks;
+}
+
+/* §3.5 step 6, after §3.7 answered null or undefined: §4.2.4 (step 6.1) reports, and answers "Allowed" unless an
+   enforce policy requires the type; step 6.2 then returns the stringified input, and otherwise step 6.3 throws. */
 static JSValue tt_compliant_unconverted(JSContext *ctx, TrustedTypeKind expected, JSValueConst input,
                                         const char *sink)
 {
-    if (!trusted_types_required(ctx, expected, /*include_report_only*/ false))
+    if (!trusted_types_sink_mismatch_blocked(ctx, expected, sink, input))
         return JS_DupValue(ctx, input);
     return JS_ThrowTypeError(ctx, "this document's Content-Security-Policy requires a %s at the %s sink and "
                                   "no default policy converted the value", trusted_type_name(expected), sink);

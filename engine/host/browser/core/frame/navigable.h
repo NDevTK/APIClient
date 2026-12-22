@@ -465,22 +465,6 @@ int navigable_navigate_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_
    core/frame/open_again.h and the residual at the definition). */
 void navigable_open_again_load(JSContext *ctx, const char *addr);
 
-/* HTML §7.4.2.3.2's evaluate a javascript: URL, queued as §7.4.2.2 step 21's task on the navigation and traversal
- * task source. It is not a fetch and not §7.4 step 14's load: the URL's own bytes are the program, run as a program
- * of the running flow rather than through a C `JS_Eval`, because it is page code that may loop, await or recurse
- * and has to park.
- * `doc` names the target navigable's active document, whose realm the task materializes if nothing has read
- * through the navigable yet. `url` is the serialized URL, whose scheme must be `javascript`. */
-void navigable_evaluate_javascript_url(uint32_t doc, const char *url, bool initial_insertion);
-/* §7.4.2.3.2 navigate to a javascript: URL's "if newDocument is null" arm for initialInsertion true, over the realm
-   of targetNavigable's active document: the iframe load event steps of its container, while it is showing its
-   initial about:blank. The scheduler calls it at the program's completion. */
-void navigable_javascript_url_null(JSContext *target);
-/* Its steps 1-3 over the serialized javascript: URL `url`: the script source, the UTF-8 decoding of the
-   percent-decoding of `url` without its leading `javascript:`, a scalar value string of `*out_n` bytes. Owned. The
-   @S navigation derivation reads the script source a candidate's address would run (solver/solve_url.c). */
-char *navigable_javascript_url_source(const char *url, size_t *out_n);
-
 /* HTML §7.3.1.7 "Navigable target names" — THE RULES FOR CHOOSING A NAVIGABLE'S **SECOND** RETURN VALUE.
  *
  * "Let targetNavigable and windowType be the result of applying the rules for choosing a navigable" is

@@ -532,8 +532,6 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     l.field("verification", "fire-verified");
     l.field("origin", &f.partition);
     l.field("identity", &f.identity.to_string());
-    l.opt("CSP blocks", &f.csp_blocks);
-    l.opt("Trusted Types", &f.trusted_types);
     l.field("search", &format!("{} document re-runs", f.searched));
     if let Some(n) = f.delivery_probed {
         l.field("delivery probe", &format!("reached the sink in {n} runs"));

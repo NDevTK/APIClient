@@ -61,9 +61,21 @@ int trusted_types_compliant_string_run(JSContext *ctx, JSStepHdr *hdr, TrustedTy
    sink throws. */
 bool trusted_types_required(JSContext *ctx, TrustedTypeKind expected, bool include_report_only);
 
+/* The sink name of a `javascript:` navigation (§4.2.1.1). */
+#define TRUSTED_TYPES_NAVIGATION_SINK "Location href"
+
+/* §4.2.4 "Should sink type mismatch violation be blocked by Content Security Policy?" for this global and the sink
+   group of `expected`, true for "Blocked": every policy that requires the type reports. `source` is the String, or
+   the unknown, that the sink was given. */
+bool trusted_types_sink_mismatch_blocked(JSContext *ctx, TrustedTypeKind expected, const char *sink,
+                                         JSValueConst source);
+
+/* Whether this realm has a default policy that holds no function for `expected`. */
+bool trusted_types_default_policy_lacks(JSContext *ctx, TrustedTypeKind expected);
+
 /* §4.2.5 "Should Trusted Type policy creation be blocked by Content Security Policy?" for this global, true for
    "Blocked". `name` is policyName's bytes (`name_len` of them) and `created` is whether the factory's created
-   policy names already holds it. */
+   policy names already holds it. Every policy that refuses the name reports. */
 bool trusted_types_policy_creation_blocked(JSContext *ctx, const char *name, size_t name_len, bool created);
 
 /* §3.10 "Get Trusted Type data for attribute" — WHICH attributes are Trusted Type sinks at all. Answers false

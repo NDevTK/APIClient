@@ -9,6 +9,7 @@
 #include "core/frame/navigable.h"
 #include "core/frame/navigable_notice.h"
 #include "core/frame/navigable_provision.h"
+#include "core/frame/javascript_url.h"
 #include "core/frame/document_abort.h"
 #include "core/frame/window_proxy.h"
 #include "core/frame/policy_container.h"
@@ -2233,33 +2234,10 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
     }
     /* §7.4.2.2 step 21: a `javascript:` URL is queued as a global task that navigates to it (§7.4.2.3.2), and
        nothing is fetched. Every navigation comes through this function, so the branch is written once.
-
-       Of §7.4.2.3.2: step 1's historyHandling is "replace" (navigable_history_handling). Step 4 is asked here,
-       comparing the initiator with the target's active document. Step 6 evaluates in the target's active
-       document, and its String result is a DFAIL in solver/engine.c. Step 7's null arm runs the iframe load
-       event steps for an initial insertion, which `initial_insertion` carries on the queued row. */
-
-    /* Named residual. Not covered: steps 2-3, the ongoing navigation, and step 4 asked when the task runs
-       against the initiator origin snapshot. Next diff builds: the navigation ID and that snapshot on the
-       task's row. Absence shows as: a load begun before a `javascript:` navigation of the same navigable
-       commits after it, or a document.domain write between the two decides nothing. */
-
-    /* Named residual. Not covered: step 5's CSP §4.2.4, whose last step runs the inline check "navigation" on a
-       `javascript:` URL. Next diff builds: policy_allows_inline with CSP_INLINE_NAVIGATION asked of the
-       initiator's container, reporting to the initiator's realm. Absence shows as: a `javascript:` URL that
-       runs in a page whose `script-src` has no 'unsafe-inline', which Chrome 159 blocks. */
+       §7.4.2.3.2's step 1, historyHandling "replace", is navigable_history_handling's. */
     if (is_javascript) {
-        if (!window_proxy_same_origin_domain_of(ctx, proxy)) {
-            free(addr);
-            return JS_DupValue(ctx, proxy);              /* §7.4.2.3.2 step 4's return */
-        }
-        /* The task is queued for the target navigable's active document by the proxy's record, never by a realm:
-           a navigable nothing has read through yet holds its initial about:blank with no realm built, and the
-           task materializes it (solver/engine.c's flow_javascript_url_realm), not this navigate, which can run
-           inside another document's parse (§4.8.5's post-connection steps for a markup `<iframe>`).
-           `addr` and not `url`: evaluate a javascript: URL step 1 serializes the URL with exclude scheme set, while
-           core/html/hyperlink.c hands this a raw `href` such as `JavaScript:x()`. */
-        navigable_evaluate_javascript_url(window_proxy_doc(proxy), addr, initial_insertion);
+        /* `addr` and not `url`, which core/html/hyperlink.c hands as a raw `href` such as `JavaScript:x()`. */
+        javascript_url_navigate(ctx, proxy, addr, initial_insertion);
         free(addr);
         return JS_DupValue(ctx, proxy);
     }
@@ -2967,74 +2945,6 @@ int navigable_reload_run(JSContext *ctx, NavigableReloadWork *w, JSValue in, JSV
     nav_reload_enqueue(ctx, addr);
     JS_FreeCString(ctx, addr);
     return 0;
-}
-
-/* §7.4.2.3.2's evaluate a javascript: URL, steps 1-3: the script source of the serialized `url`. */
-char *navigable_javascript_url_source(const char *url, size_t *out_n)
-{
-    static const char SCHEME[] = "javascript:";
-    const char *encoded;
-    char *source;
-    size_t n = 0;
-
-    DCHECK(url != NULL, "evaluate a javascript: URL was handed no URL — step 1 serializes one that exists");
-    /* Steps 1-2: the URL serializer, then "remove the leading `javascript:` from urlString". The caller parsed
-       the URL, so the scheme is already decided and this asserts rather than re-deciding it — two answers to
-       "is this a javascript: URL" is exactly how a caller ends up running the wrong bytes. */
-    DCHECK(strncmp(url, SCHEME, sizeof SCHEME - 1) == 0,
-           "evaluate a javascript: URL was handed a URL of another scheme — step 2 removes a prefix that is "
-           "not there, and what would run is the whole URL");
-    encoded = url + (sizeof SCHEME - 1);
-    /* §7.4.2.3.2's evaluate a javascript: URL step 3, the UTF-8 decode of the percent-decoded source. URL
-       §1.3's percent-decode gives bytes, `%FF` included, and Encoding §6's UTF-8 decode makes them text, with
-       U+FFFD for a malformed sequence. It is not the "without BOM" hook, which is for identifiers. A payload's
-       position depends on which bytes survive this. */
-    {
-        size_t rawn = 0;
-        char *raw = url_percent_decode(encoded, strlen(encoded), &rawn);
-        source = encoding_utf8_decode(raw, rawn, &n);
-        free(raw);
-    }
-    /* The lexer refuses ill-formed UTF-8, so a decode that let any through would lose the page's program to a
-       SyntaxError. */
-    DCHECK(encoding_is_scalar_value_string(source, n),
-           "the UTF-8 decode of a javascript: URL's script source answered bytes that are not well-formed — "
-           "Encoding §6's hook runs its decoder in \"replacement\" error mode, which makes every malformed "
-           "sequence a U+FFFD, so this is the decoder contradicting its own error mode and what it reaches is "
-           "a compiler that refuses the byte rather than the program");
-    /* The source may contain U+0000 (`%00`), so its length goes with it. */
-    *out_n = n;
-    return source;
-}
-
-/* §7.4.2.3.2's evaluate a javascript: URL — see navigable.h for why it is not a load and not a fetch. Steps 1-2
-   here; steps 3-6 (the settings object, scripting disabled, creating and running the classic script) are the queued
-   task's, whose completion value decides steps 8-9 (solver/engine.c). */
-void navigable_evaluate_javascript_url(uint32_t doc, const char *url, bool initial_insertion)
-{
-    size_t n = 0;
-    char *source = navigable_javascript_url_source(url, &n);
-
-    engine_queue_javascript_url(doc, source, n, initial_insertion);
-    free(source);
-}
-
-/* §7.4.2.3.2 navigate to a javascript: URL's "if newDocument is null" arm, for a navigation with initialInsertion
-   true: "Let container be targetNavigable's container. If initialInsertion is true, container is non-null, and
-   targetNavigable's active document's is initial about:blank is true: if container is an iframe element, then run
-   the iframe load event steps given container." `target` is targetNavigable's active document's realm. */
-void navigable_javascript_url_null(JSContext *target)
-{
-    JSValue container = window_proxy_container(target, document_window_proxy(target));
-    JSContext *cctx;
-
-    if (JS_IsObject(container) && session_history_is_initial_about_blank(target) &&
-        iframe_element_is(node_of(container))) {
-        cctx = document_realm_of(node_of(container));
-        DCHECK(cctx != NULL, "an iframe holding a navigable is in a document with no realm");
-        iframe_run_load_event_steps(cctx, container);
-    }
-    JS_FreeValue(target, container);
 }
 
 /* HTML §7.3.1.7 "Navigable target names", the keyword targets. `_blank` creates a navigable, so it answers

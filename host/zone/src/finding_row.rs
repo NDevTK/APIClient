@@ -98,8 +98,6 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         poc: str_of(o, "poc")?,
         fires_on: str_of(o, "firesOn")?,
         request: request_left(class, o)?,
-        csp_blocks: text_if(o, "cspBlocks")?,
-        trusted_types: text_if(o, "trustedTypes")?,
         searched: count(o, "searched")?,
         delivery_probed: o
             .contains_key("deliveryProbed")

@@ -349,6 +349,7 @@
     /* that registers an import map and runs nothing, or installs the report  */ \
     /* of its parse result's error to rethrow.                                */ \
     X(REGISTER_IMPORT_MAP, "register-an-import-map", ABOVE)                       \
+    X(NAVIGATE_JAVASCRIPT_URL, "navigate-to-a-javascript-url", ABOVE)             \
     X(RESUME_PROGRAM,     "resume-program", ABOVE)                                \
     /* a step of an agent other than the window's (a dedicated worker's):     */ \
     /* its parked continuation, its program, or one of its queued jobs        */ \

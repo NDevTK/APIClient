@@ -77,24 +77,17 @@ static bool base_allowed_for_document(JSContext *realm, const PolicyContainer *p
     if (!list) return true;
     for (i = 0; i < list->n_policies; i++) {
         const CspDirective *d = csp_policy_directive(&list->policies[i], "base-uri");
+        char *serialized;
 
         if (!d) continue;   /* "if source list is null, skip to the next policy" */
         if (csp_source_list_match_url(d, base, list->self_origin, 0) == CSP_MATCHES) continue;
-        /* §6.3.1.1's VIOLATION STEPS — "let violation be the result of executing §2.4.1 Create a violation
-           object for global, policy, and directive on document's global object, policy and "base-uri". Set
-           violation's resource to "inline". Execute §5.5 Report a violation on violation."
-           THE RESOURCE IS "inline" AND THAT IS THE ALGORITHM'S OWN WORD, not this site's reading of it: a base
-           URL is neither inline content nor a request, and §2.4's resource has no arm for it, so §6.3.1.1
-           picks the string it picks and a reader who expects the refused address in `blockedURI` is reading a
-           different algorithm's answer. The RESIDUAL that stood here is retired — §2.4.1's violation object,
-           §5.2, §5.4 and §5.5's event are core/frame/csp_violation.c's and are built.
-           THE REALM IS THE DOCUMENT'S AND NOT THE RUNNING ONE, which is §6.3.1.1's own words twice over: it
-           reads "document's global object's csp list" and creates the violation on "document's global
-           object". `<base href>` is set by a PARSE as often as by a script, so there is frequently no running
-           realm at all, and a same-origin script reaching into another document's tree would otherwise report
-           that document's violation into its own. */
-        csp_report_violation_for_global(csp_reporter(realm), &list->policies[i], "base-uri",
-                                        CSP_RESOURCE_INLINE, NULL, 0, NULL);
+        /* The report is the document's global object's, whichever realm runs: a parse sets `<base href>` as often as
+           a script. §6.3.1.1 gives the violation the resource "inline"; Chrome 159.0.8154.112 gives it the refused
+           URL. */
+        serialized = url_serialize(base, /*exclude_fragment*/ false);
+        CHECK(serialized != NULL, "CSP §6.3.1.1's violation could not be given its URL");
+        csp_report_violation_for_url(csp_reporter(realm), &list->policies[i], "base-uri", serialized);
+        free(serialized);
         /* "If policy's disposition is "enforce", return "Blocked"." A report-only policy reports and the walk
            continues. */
         if (csp_policy_is_enforced(&list->policies[i])) return false;

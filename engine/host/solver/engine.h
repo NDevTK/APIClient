@@ -45,7 +45,10 @@ struct Flow;
      attached to every live timeline, since each flow's DOM answers differently and each record carries its world. */
 typedef enum { DYN_PAGE_SCRIPT = 0, DYN_JAVASCRIPT_URL, DYN_CROSS_AGENT_OP,
                DYN_SCRIPT_SRC, DYN_SCRIPT_FAILED, DYN_VALUE_DUMP, DYN_CROSS_AGENT_REPLAY, DYN_JAVASCRIPT_URL_INSERTED,
-               DYN_KIND_N } DynKind;
+               /* A `javascript:` URL whose task has not begun, held as the URL. The task's checks
+                  (core/frame/javascript_url.h) run as the row's first frame, and what they admit replaces the URL
+                  with the script source and the kind with the page program's. */
+               DYN_JAVASCRIPT_NAV, DYN_JAVASCRIPT_NAV_INSERTED, DYN_KIND_N } DynKind;
 
 /* Queue a program whose bytes came from a response (a lazy chunk's reply) to run in the running flow after the
    current program, sharing its globals and COW delta. Lazy loading is not a separate system: a load sits
@@ -100,19 +103,19 @@ int engine_running_javascript_url_holding(const char *s, size_t n);
    `message.origin:<id>`, each written into a room of `cap` bytes. Every member's origin is the attacker
    document's one source. */
 void engine_orphan_message_sources(const struct Flow *f, int k, char *data, char *origin, size_t cap);
-/* Queue a `javascript:` URL's script source as the program HTML §7.4.2.3.2's evaluate-a-javascript:-URL runs.
-   It may fail to compile: "create a classic script" with a syntax error yields an abrupt completion and a
-   navigation that does not happen. Its completion value decides a navigation (step 9: a String replaces the
-   Document with an HTML parse of it), and the scheduler is the only place that value exists.
+/* Queue the task that navigates to the serialized `javascript:` URL `url` (HTML §7.4.2.2 step 21): its checks, then
+   its script source as the program evaluate a javascript: URL runs. The program may fail to compile: "create a
+   classic script" with a syntax error yields an abrupt completion and a navigation that does not happen. Its
+   completion value decides a navigation (step 9: a String replaces the Document with an HTML parse of it), and the
+   scheduler is the only place that value exists.
    `doc` is the target navigable's active document (step 5's settings object), not always the session's.
-   `body_n` is step 3's percent-decoded length; URL §1.3 "Percent-encoded bytes" can yield U+0000.
    The task source is HTML §8.1.7.4's navigation and traversal source (§7.4.2.2 "Beginning navigation" step
    21), which also reaches `jobs` through JS_EnqueueCallTask (core/frame/navigable.c). One arrival clock
    across carriers (solver/flow.c's g_work_seq) orders flow_step's task ladder, which keeps §8.1.7.1's
    per-source order whichever carrier an item rides.
    Reply deliveries are stamped on the same clock (solver/pending.h's PEND_WORK_SEQ) but still precede every
    row of the sequence; that residual is stated at the delivery arm in solver/engine.c. */
-void engine_queue_javascript_url(uint32_t doc, const char *body, size_t body_n, bool initial_insertion);
+void engine_queue_javascript_url(uint32_t doc, const char *url, size_t url_n, bool initial_insertion);
 /* Run a host instrument's program in every live timeline of the session's document and record its completion
  * value. A driver outside the engine (testing/render_diff.js's collector) needs a JS value computed in a
  * document's realm with unknowns on their concrete examples; the console printer cannot carry one, and the

@@ -39,6 +39,7 @@
 #include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/frame/navigable.h"
+#include "core/frame/javascript_url.h"
 #include "core/frame/window_features.h"
 #include "core/frame/window_proxy.h"
 #include "core/html/close_watcher.h"
@@ -2073,9 +2074,8 @@ static int submit_plan_to_navigate(JSContext *ctx, JSSubmitState *s, UrlRecord *
             DFAIL("a form submits to a `javascript:` action while naming another navigable in `target` or "
                   "`formtarget` — §4.10.22.3 step 22 chooses that navigable and §7.4.2.3.2 \"The javascript: "
                   "URL special case\" evaluates the URL in ITS active document, under ITS settings object and "
-                  "API base URL, while navigable_evaluate_javascript_url below runs it in THIS one and takes "
-                  "no realm to run it in. What must exist afterward: an evaluation entry that names the "
-                  "navigable it runs in, and a §4.10.22.3 steps 21-23 here that hands "
+                  "API base URL, while javascript_url_navigate below is given THIS one. What must exist "
+                  "afterward: a §4.10.22.3 steps 21-23 here that hands "
                   "hyperlink_element_noopener's answer and this target to §7.3.1.7's rules (navigable_open_choose, "
                   "then step 8's stages as submit_navigate_http asks them) with the SUBMITTER as "
                   "plan-to-navigate's sourceElement, returning when they answer null. Note that "
@@ -2084,7 +2084,7 @@ static int submit_plan_to_navigate(JSContext *ctx, JSSubmitState *s, UrlRecord *
                   "text on the wire");
         serialized = url_serialize(parsed, /*exclude_fragment*/ false);
         CHECK(serialized != NULL, "form: OOM serializing a javascript: action URL");
-        navigable_evaluate_javascript_url(document_doc(ctx), serialized, /*initialInsertion*/ false);
+        javascript_url_navigate(ctx, document_window_proxy(ctx), serialized, /*initialInsertion*/ false);
         free(serialized);
         return JS_STEP_DONE;
     }

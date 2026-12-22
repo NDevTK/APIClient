@@ -1612,10 +1612,7 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
             JS_FreeCString(ctx, pu);
             fetch_settle_local(ctx, resolving, value, /*reject*/ 1);
             JS_FreeCString(ctx, u);
-            JS_FreeValue(ctx, resolving[0]);
-            JS_FreeValue(ctx, resolving[1]);
-            JS_FreeValue(ctx, call);
-            return promise;
+            goto done;
         }
         /* The host is given the parsed URL, since the page's string may be relative. A shape is kept as it is:
            serialized, its braces would be escaped. */
@@ -1673,6 +1670,7 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
         }
         JS_FreeCString(ctx, u);
     }
+ done:
     free(abs);
     JS_FreeCString(ctx, m_integrity);
     JS_FreeCString(ctx, m_method);

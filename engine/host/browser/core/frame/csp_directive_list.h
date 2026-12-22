@@ -45,7 +45,7 @@ typedef enum {
    carry. HTML §4.2.5.3 step 4 has already removed the directives that a `<meta>` may not deliver
    (core/html/html_meta_csp.c). HTML §2.5.6's nonce hiding does need the source, and is a residual of
    core/html/nonce_attribute.c. */
-typedef struct {
+typedef struct CspPolicy {
     CspDirective  *directives;    /* in delivery order (owned) */
     size_t         n_directives;
     CspDisposition disposition;

@@ -9,8 +9,7 @@
 #include "solver/request_observe.h"
 #include "solver/solve_filter.h"
 #include "core/json_buf.h"
-#include "core/frame/policy_container.h"
-#include "core/html/trusted_types.h"
+#include "core/frame/csp_directive_list.h"   /* the policy that refused a breakout, as text */
 #include "core/dom/document.h"
 #include "core/dom/node.h"             /* node_next_in, the pre-order successor bounded to a subtree */
 #include "core/events/event_target.h"  /* the handler script name and which attributes are event handlers */
@@ -35,7 +34,6 @@
 #include "core/fetch/fetch.h"         /* the attacker's answer a script's unknown address compiles */
 #include "core/crypto/secure_hash.h"
 #include "core/fetch/headers.h"
-#include "core/frame/navigable.h"   /* the script source a javascript: navigation runs */
 #include "core/url/url.h"
 #include "core/timing/thread_work.h"   /* the sink entries' analysis span */
 
@@ -93,6 +91,8 @@ typedef struct {
    search's sender demand (Cand.snd) and a conjunction over one path when it is a verdict's evidence (Cand.pp). */
 typedef struct { char *principal; ConcolicPrincipalPin pin; } SenderPin;
 typedef struct { SenderPin *row; int n; } SenderPins;
+/* One policy's refusal of a search's breakout: the directive (static), the policy's text and the payload, owned. */
+typedef struct { const char *directive; char *policy, *poc; } PolicyBlock;
 
 /* The verdict on what a search's frozen path demanded of an attacker's principal: whether it pinned one (the
    evidence is `pp`). A test that pins nothing is not stated here: the candidates deliver origins composed from
@@ -374,6 +374,9 @@ typedef struct {
        and an unlinked search of that base seeds nothing, since its request would reach no attacker. Reset with
        the gates it composes. */
     char *serve_method, *serve_url;
+    /* The refusals of this search's breakouts by a policy (solve_policy_refused), one per directive and policy
+       text, each with the first payload it refused; owned. */
+    PolicyBlock *block; int nblock;
 } Cand;
 static Cand *g_pending = NULL; static int g_pending_n = 0, g_pending_cap = 0;
 
@@ -388,10 +391,10 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
 static int  refire_fired(JSContext *ctx, const Flow *f, char *acts);
 static int  chain_take(const Flow *f, uint64_t **chain, uint32_t **doc);
 static Cand *search_of(const char *src, int sink);
+static Cand *flow_search(const Flow *f);
 static void candidate_measured(void);
 
-/* A fire-verified PoC. The sink is held as its class, because every fact the reproduction envelope states (CSP,
-   Trusted Types, what makes the breakout run) is a column of the class row. */
+/* A fire-verified PoC. The sink is held as its class, whose row says what makes the breakout run. */
 /* `acts` is the envelope's `acts` array (record_sink), NULL for a fire verified under no engine drive or
    modelled act, and `under_act` says the fire was verified under one, so composition can assert the two agree. */
 /* `pre` is the precondition the fired run proved its bytes rest on (record_sink), owned; NULL where none. */
@@ -1079,7 +1082,7 @@ static int markup_handler_posting(JSContext *ctx, const Flow *f, const char *own
 
 /* Whether flow `f` runs a navigation search and the code posting now is HTML §7.4.2.3.2's evaluation of a
    javascript: URL whose script source holds its witness `own`: the program the browser's own navigation queued
-   (navigable_evaluate_javascript_url), which a page's own javascript: URL holds no witness in. */
+   (javascript_url_navigate), which a page's own javascript: URL holds no witness in. */
 static int navigation_posting(const Flow *f, const char *own)
 {
     if (f->fire.kind != FIRE_SINK || sink_class_of_name(fire_target_sink(&f->fire)) != SINK_URL) return 0;
@@ -1113,6 +1116,63 @@ void solve_witness_received(JSContext *ctx, JSValueConst data)
     thread_work_analysis_end(&a);
 }
 
+/* The door (solve.h) a class's breakout runs through. A request's code runs through none. */
+static SolveDoor sink_door(int cls)
+{
+    switch (cls) {
+    case SINK_HTML: return SOLVE_DOOR_MARKUP;
+    case SINK_EVAL: return SOLVE_DOOR_COMPILE;
+    case SINK_URL:  return SOLVE_DOOR_NAVIGATION;
+    default:        return SOLVE_DOOR_NONE;
+    }
+}
+
+static void policy_refused(SolveDoor door, const char *directive, const CspPolicy *policy, const char *source,
+                           size_t n)
+{
+    Flow *f = flow_running();
+    CandWitness w;
+    PolicyBlock *grown;
+    const char *own;
+    char *text;
+    Cand *e;
+
+    if (door == SOLVE_DOOR_NONE || !f || !f->cand_src || f->fire.kind != FIRE_SINK) return;
+    if (!(own = cand_witness(f, w)) || !memmem(source, n, own, strlen(own))) return;
+    e = flow_search(f);
+    /* The witness reached code of another kind than the search's breakout, which is another search's sink. */
+    if (sink_door(e->sink) != door) return;
+    text = csp_policy_serialize(policy);
+    CHECK(text != NULL, "solve: OOM keeping the policy that refused a breakout");
+    for (int i = 0; i < e->nblock; i++)
+        if (!strcmp(e->block[i].directive, directive) && !strcmp(e->block[i].policy, text)) {
+            free(text);
+            return;
+        }
+    grown = realloc(e->block, (size_t)(e->nblock + 1) * sizeof *grown);
+    CHECK(grown, "solve: OOM keeping a policy's refusal");
+    e->block = grown;
+    grown[e->nblock].directive = directive;
+    grown[e->nblock].policy = reclaim_strdup(text);
+    grown[e->nblock].poc = reclaim_strdup(f->cand_payload);
+    CHECK(grown[e->nblock].policy && grown[e->nblock].poc, "solve: OOM keeping a policy's refusal");
+    e->nblock++;
+    free(text);
+}
+
+void solve_policy_refused(JSContext *ctx, SolveDoor door, const char *directive, const CspPolicy *policy,
+                          const char *source, size_t n)
+{
+    ThreadWorkAnalysis a;
+
+    (void)ctx;
+    DCHECK(directive != NULL && policy != NULL && (source != NULL || n == 0),
+           "a policy's refusal was stated without its directive, its policy or its source");
+    thread_work_analysis_begin(&a);
+    policy_refused(door, directive, policy, source, n);
+    thread_work_analysis_end(&a);
+}
+
 /* Which parser reads a sink class's own output for the context its breakouts leave: §13.2.5 for markup,
    ECMAScript §12 for eval, URL §4.4 for a request's address and for a navigation's (solve_url.h). */
 enum { SINK_DERIVE_HTML = 1, SINK_DERIVE_JS, SINK_DERIVE_URL, SINK_DERIVE_NAV };
@@ -1125,30 +1185,23 @@ enum { SINK_DERIVE_HTML = 1, SINK_DERIVE_JS, SINK_DERIVE_URL, SINK_DERIVE_NAV };
      - a navigation sink's `javascript:` URL is run by the browser's own navigation, HTML §7.4.2.3.2 "Evaluate a
        javascript: URL", which §7.4.2.2 "Beginning navigation" queues as a task; url_escape_rung only reads
        whether the address survived as one.
-   The Trusted Types column is the spec's: each sink hands TT §3.5 "Get Trusted Type compliant string" its
-   expected type, TrustedHTML from the markup sinks and TrustedScript from eval, and a javascript: navigation is
-   no TT sink, hence -1. A parked candidate's sink rebinds by name in solve_resume_candidate, which hands back
-   this table's own name pointer. */
+   Whether a policy lets the breakout run is no column: the browser's own checks refuse it on the candidate's path
+   (solve_policy_refused), so a fire ran past every policy and Trusted Types requirement there is. A parked
+   candidate's sink rebinds by name in solve_resume_candidate, which hands back this table's own name pointer. */
 struct SinkClass {
     const char       *name;      /* the display name a report and a parked entry carry */
     int               derive;    /* SINK_DERIVE_*: which parser reads this sink's own output for its context */
-    /* The CspInlineType (CSP §4.2.3's `type`) a fired breakout turns on, or -1: eval is governed by no inline
-       check but by §4.4.1's string-compilation question, which has no element, no type and no §6.8.2 mapping. */
-    int               policy;
-    int               tt;        /* the TrustedTypeKind gating this sink, or -1 — the spec makes it no TT sink */
     const char       *fires_on;  /* what makes the fired breakout RUN, from the oracle above */
 };
 static const SinkClass SINKS[] = {
-    [SINK_EVAL] = { "eval",      SINK_DERIVE_JS,   -1,                          TRUSTED_TYPE_SCRIPT, "sink-evaluates" },
-    [SINK_HTML] = { "innerHTML", SINK_DERIVE_HTML, CSP_INLINE_SCRIPT_ATTRIBUTE, TRUSTED_TYPE_HTML,   "parse-insert"   },
-    /* §6.8.2 maps the inline type "navigation" to `script-src-elem`, not to `script-src-attr`, so
-       `script-src 'unsafe-inline'; script-src-attr 'none'` must not block a javascript: URL. */
-    [SINK_URL]  = { "location",  SINK_DERIVE_NAV,  CSP_INLINE_NAVIGATION,       -1,                  "navigation"     },
+    [SINK_EVAL] = { "eval",      SINK_DERIVE_JS,   "sink-evaluates" },
+    [SINK_HTML] = { "innerHTML", SINK_DERIVE_HTML, "parse-insert"   },
+    [SINK_URL]  = { "location",  SINK_DERIVE_NAV,  "navigation"     },
     /* A request whose scheme and host an attacker source decides names no endpoint of the app, so it is a
        finding and never an API record; the proof is the request leaving the engine for the attacker's host.
        A request the attacker only shapes inside the app's own endpoint is a marked API record
-       (solver/endpoint.c), not this row. No inline check governs it and no Trusted Types sink is involved. */
-    [SINK_REQUEST] = { "request", SINK_DERIVE_URL,  -1,                          -1,                  "request-observed" },
+       (solver/endpoint.c), not this row. */
+    [SINK_REQUEST] = { "request", SINK_DERIVE_URL,  "request-observed" },
 };
 #define SINK_CLASS_N ((int)(sizeof SINKS / sizeof SINKS[0]))
 
@@ -1300,8 +1353,7 @@ void solve_init(JSContext *ctx) {
     g_sinks = NULL; g_sinks_n = g_sinks_cap = 0;
     g_sinks_taken = 0;
     /* Every row is whole and gets its breakouts from exactly one source: a class with both would derive and then
-       also spray its list, and one with neither is seeded nothing and parks forever. `tt` may be -1, since the
-       standard makes the URL sink no Trusted Types sink. */
+       also spray its list, and one with neither is seeded nothing and parks forever. */
     for (int i = 0; i < SINK_CLASS_N; i++) {
         DCHECK(SINKS[i].name && SINKS[i].fires_on,
                "a sink class was declared without its display name or the fire semantics its oracle gives it — "
@@ -4750,7 +4802,6 @@ int solve_refires_json(JsonBuf *b) {
    spelling of its NOVELTY_FINDING identity, which keys the row in the trusted zone's store. */
 static void finding_row_json(JsonBuf *b, JSContext *ctx, const Finding *f) {
     const SinkClass *sc = sink_class(f->cls);
-    const PolicyContainer *pc = document_policy(ctx);
     char id[NOVELTY_ID_TEXT];
 
     novelty_id_spell(id, sizeof id, NOVELTY_FINDING, sink_identity(NOVELTY_FINDING, f->cls, f->source));
@@ -4773,38 +4824,6 @@ static void finding_row_json(JsonBuf *b, JSContext *ctx, const Finding *f) {
         json_buf_raw(b, ","); json_buf_key(b, "credentials");
         json_buf_str(b, fetch_credentials_token(f->left.credentials));
         json_buf_raw(b, "}");
-    }
-    /* A firing breakout in the model is not yet a working exploit: it must run under the page's actual policy,
-       and an inline `onerror` is dead under `script-src 'self'`. The finding stays and carries what blocks it
-       ("sink real, CSP blocks"). The PoC is the `source` §6.7.3.3 is asked about, with a NULL element because
-       the breakout is inserted nowhere, the shape §4.2.4 uses for a javascript: navigation; that keeps the
-       nonce arm out, as attacker markup cannot carry a nonce the page's policy lists. */
-    {
-        const char *poc = f->poc;
-        /* No reporter: §4.2.3 and §4.4.1 report a violation for content the page ran, and this asks them about
-           a breakout this engine composed and inserted nowhere, so no event belongs in the page's timeline
-           (csp_reporter_none; see core/frame/csp_violation.h). */
-        CspReporter no_report = csp_reporter_none();
-        /* A class with no inline check fired past the policy already: an eval runs only once the engine's
-           HostEnsureCanCompileStrings (core/html/ensure_can_compile_strings.h) has passed CSP §4.4.1 at the
-           sink, so under a policy forbidding string compilation its candidate throws an EvalError, never
-           fires and stays a parked search; a request fires by leaving the engine, past §4.1.2. */
-        int allowed = sc->policy < 0
-                          ? 1
-                          : policy_allows_inline(no_report, pc, (CspInlineType)sc->policy, NULL, poc,
-                                                 poc ? strlen(poc) : 0);
-
-        if (!allowed) {
-            json_buf_raw(b, ","); json_buf_key(b, "cspBlocks");
-            json_buf_str(b, policy_container_csp(pc));
-        }
-    }
-    /* The same rule one algorithm earlier: under `require-trusted-types-for 'script'` an innerHTML assignment
-       throws before the markup is parsed. The value is the sink group the CSP names, which is what a reader
-       adds a policy for. */
-    if (sc->tt >= 0 && trusted_types_required(ctx, (TrustedTypeKind)sc->tt, /*include_report_only*/ false)) {
-        json_buf_raw(b, ","); json_buf_key(b, "trustedTypes");
-        json_buf_str(b, "script");
     }
     /* The delivery, including whether this is a two-stage plant-then-load PoC: a `plant` delivery is two-stage
        and every other is a single load, so no separate `stored` field states the same fact twice.
@@ -5123,13 +5142,28 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
                                !solve_delivered_ok(&g_pending[i].deliv, g_pending[i].pl[c].bytes)) ? "1" : "0");
         }
         json_buf_raw(b, "]");
-        /* A parked entry carries the declaration, not the envelope: an unsolved search has no PoC for `firesOn`,
-           `cspBlocks` or `trustedTypes` to describe. It carries the bytes a candidate must survive and how an
-           attacker would reach the victim if one fires. */
+        /* A parked entry carries the declaration, not the envelope: an unsolved search has no PoC for `firesOn` to
+           describe. It carries the bytes a candidate must survive and how an attacker would reach the victim if one
+           fires. */
         {
             char dv[64];
             emit_delivery(b, ctx, &g_pending[i], g_pending[i].root, cand_delivers(&g_pending[i], dv, sizeof dv),
                           NULL, concolic_source_precondition(g_pending[i].root));
+        }
+        /* `policyBlocks`: the policies whose checks refused a breakout of this search on its own path, so the sink
+           is real and a page of the same code without that directive runs the payload. */
+        if (g_pending[i].nblock) {
+            json_buf_raw(b, ","); json_buf_key(b, "policyBlocks"); json_buf_raw(b, "[");
+            for (int c = 0; c < g_pending[i].nblock; c++) {
+                const PolicyBlock *pb = &g_pending[i].block[c];
+
+                json_buf_raw(b, c ? ",{" : "{");
+                json_buf_key(b, "directive"); json_buf_str(b, pb->directive);
+                json_buf_raw(b, ","); json_buf_key(b, "policy"); json_buf_str(b, pb->policy);
+                json_buf_raw(b, ","); json_buf_key(b, "poc"); json_buf_str(b, pb->poc);
+                json_buf_raw(b, "}");
+            }
+            json_buf_raw(b, "]");
         }
         /* `senderDemand`: the senders this parked search waits on, one per pinned path that reached the sink.
            Parked entries only: a fired search has a PoC, and its own path's identity is `principalDemand`. */
@@ -5207,6 +5241,11 @@ void solve_free(void) {
         free(g_pending[i].co_src);
         sender_pins_free(&g_pending[i].pp);
         sender_pins_free(&g_pending[i].snd);
+        for (int k = 0; k < g_pending[i].nblock; k++) {
+            free(g_pending[i].block[k].policy);
+            free(g_pending[i].block[k].poc);
+        }
+        free(g_pending[i].block);
         free(g_pending[i].serve_method);
         free(g_pending[i].serve_url);
         free(g_pending[i].site);

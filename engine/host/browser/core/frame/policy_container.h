@@ -201,6 +201,11 @@ void policy_report_violations_for_request(CspReporter reporter, const PolicyCont
                                           const char *destination, CspRequestMetadata metadata,
                                           int redirect_count);
 
+/* CSP §6.4.1.1 form-action Pre-Navigation Check over the policies of the form's document, true for "Allowed". `url` is
+   the submission's address, and `redirect_count` how many redirects led to it. Each policy that refuses reports. */
+bool policy_allows_form_action(CspReporter reporter, const PolicyContainer *p, const UrlRecord *url,
+                               int redirect_count);
+
 /* CSP §4.1.2's answer alone: nothing is reported. `*governing` is the §6.8.4 directive of the first enforced
    policy that refuses, or NULL when the answer is Allowed. `governing` may not be NULL. */
 CspRequestVerdict policy_request_verdict(const PolicyContainer *p, const UrlRecord *url, const char *destination,

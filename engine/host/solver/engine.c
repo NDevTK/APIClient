@@ -43,6 +43,7 @@
 #include "solver/attacker_window.h"
 #include "solver/witness_verify.h"
 #include "solver/delivery_compose.h"   /* the delivery a flow composes as its first work */
+#include "core/frame/javascript_url.h"   /* a javascript: navigation's checks and its null arm */
 #include "core/frame/open_again.h"   /* the attacker opening the page again */
 #include "solver/request_observe.h"
 #include "solver/post_index.h"
@@ -11877,9 +11878,15 @@ void engine_queue_docscript_url(uint32_t doc, const char *url, ScriptType stype,
     engine_queue_el(doc, url, strlen(url), DYN_SCRIPT_SRC, stype, NULL, TASK_SOURCE_NOT_A_TASK, el, parser_inserted);
 }
 
-/* Whether the row at the cursor is HTML §7.4.2.3.2's evaluate a javascript: URL task, of either initialInsertion. */
+/* Whether the row at the cursor is HTML §7.4.2.3.2's evaluate a javascript: URL task, of either initialInsertion,
+   past its checks. */
 static bool flow_dyn_is_javascript_url(const Flow *f) {
     return flow_dyn_kind(f) == DYN_JAVASCRIPT_URL || flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED;
+}
+
+/* Whether it is that task before its checks. */
+static bool flow_dyn_is_javascript_nav(const Flow *f) {
+    return flow_dyn_kind(f) == DYN_JAVASCRIPT_NAV || flow_dyn_kind(f) == DYN_JAVASCRIPT_NAV_INSERTED;
 }
 
 /* Evaluate a javascript: URL step 3's settings object, targetNavigable's active document's, at the task's start.
@@ -11897,17 +11904,23 @@ static JSContext *flow_javascript_url_realm(JSContext *ctx, const Flow *f) {
     return realm;
 }
 
-/* The row at the cursor, whose task has just materialized `realm`, takes its body as stored under that realm.
-   engine_queue_el found no realm to store it under, and a fork's arm shares the unstored one while each arm
-   materializes a realm of its own, so its compile would answer for one arm and not the other. */
-static void flow_javascript_url_store(Flow *f, JSContext *realm) {
-    DynBody *was = f->dyn[f->script_i], *b;
+/* The checks of the row at the cursor have admitted `source` (javascript_url_check_flow's completion): the row
+   becomes that program, stored under `realm`, the one the task materialized and its compile runs in, so that each arm
+   of a fork, which materializes a realm of its own, keys its own compile. */
+static void flow_javascript_nav_admit(Flow *f, JSContext *realm, JSValueConst source) {
+    DynBody *was, *b;
+    size_t n = 0;
+    const char *text = JS_ToCStringLen(realm, &n, source);
 
-    if (dyn_body_scope(was) != 0) return;
-    b = dyn_body_intern(JS_GetContextSerial(realm), dyn_body_text(was), dyn_body_len(was), engine_flow_holds_body, f);
+    CHECK(text, "engine: OOM reading a javascript: URL's program");
+    b = dyn_body_intern(JS_GetContextSerial(realm), text, n, engine_flow_holds_body, f);
     CHECK(b, "engine: OOM storing a javascript: URL's program");
+    JS_FreeCString(realm, text);
     flow_rows_own(f);
+    was = f->dyn[f->script_i];
     f->dyn[f->script_i] = b;
+    f->dyn_cand[f->script_i] = flow_dyn_kind(f) == DYN_JAVASCRIPT_NAV_INSERTED ? DYN_JAVASCRIPT_URL_INSERTED
+                                                                              : DYN_JAVASCRIPT_URL;
     dyn_body_unref(was);
 }
 
@@ -11926,12 +11939,11 @@ int engine_running_javascript_url_holding(const char *s, size_t n) {
    navigable's active document (step 3: "let settings be targetNavigable's active document's relevant settings
    object"), not always the session's: a `<form action="javascript:…" target=frame>` runs in the frame's realm, which
    the task materializes (flow_javascript_url_realm). Appended, because §7.4.2.2 step 21 queues a global task on the
-   navigation and traversal task source to navigate to a javascript: URL. `body_n` is step 2's answer: the UTF-8
-   decoding of the percent-decoding reaches all 256 byte values, so `javascript:a=%00` has a U+0000, which
-   ECMAScript §11.1 Source Text permits. */
-void engine_queue_javascript_url(uint32_t doc, const char *body, size_t body_n, bool initial_insertion) {
+   navigation and traversal task source to navigate to a javascript: URL. The row holds the URL until the task's
+   checks admit its program (flow_javascript_nav_admit). */
+void engine_queue_javascript_url(uint32_t doc, const char *url, size_t url_n, bool initial_insertion) {
     /* Classic: step 6 says "creating a classic script". */
-    engine_queue(doc, body, body_n, initial_insertion ? DYN_JAVASCRIPT_URL_INSERTED : DYN_JAVASCRIPT_URL,
+    engine_queue(doc, url, url_n, initial_insertion ? DYN_JAVASCRIPT_NAV_INSERTED : DYN_JAVASCRIPT_NAV,
                  SCRIPT_TYPE_CLASSIC, NULL, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);
 }
 
@@ -15292,6 +15304,16 @@ static int flow_step(JSContext *ctx, Flow *f) {
             DCHECK(seq_compiles,
                    "control reached the compile without the sequence arm deciding a program starts — every other arm "
                    "of the task-source ladder returns");
+            /* A `javascript:` navigation's task begins with its checks, which can run the default policy's code, so
+               they are the row's first frame; the cursor stays, and the compile below is of what they admit. */
+            if (flow_dyn_is_javascript_nav(f)) {
+                JSContext *target = flow_javascript_url_realm(ctx, f);
+
+                flow_install_base(f, target, javascript_url_check_flow(target, body, body_n));
+                f->reporting = FLOW_REPORTING_JAVASCRIPT_NAV;
+                g_step_unit = STEP_UNIT_NAVIGATE_JAVASCRIPT_URL;
+                return 0;
+            }
             /* No replay, asserted at the only place a program can start. A flow compiles each row of its sequence
                once and thereafter resumes the suspended frame, so reaching here again for a row it already started
                means the resume path lost the frame and the flow would re-run side effects against a delta that
@@ -15328,10 +15350,6 @@ static int flow_step(JSContext *ctx, Flow *f) {
                     "realm for a document is fixed once it presents one, so the row's timeline changed realms "
                     "under it", (unsigned long long)(f->script_i < f->dyn_n ? f->dyn_realm[f->script_i] : 0),
                     (unsigned long long)JS_GetContextSerial(prog_ctx));
-            if (flow_dyn_is_javascript_url(f)) {
-                flow_javascript_url_store(f, prog_ctx);
-                body = dyn_body_text(f->dyn[f->script_i]);
-            }
             /* HTML §8.1.4.4 "Calling scripts"' check if we can run script, over a script element's program: §4.12.1.1
                step 18 returned for an element whose scripting is disabled, and a Document's active sandboxing flag
                set never changes, so a row of one is a prepare that skipped that step. */
@@ -15342,7 +15360,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                script empties its source and running it answers "do not run", a completion that is not a String, so
                step 9 returns null and navigate to a javascript: URL takes its null arm. */
             if (flow_dyn_is_javascript_url(f) && scripting_disabled_for_settings(prog_ctx)) {
-                if (flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED) navigable_javascript_url_null(prog_ctx);
+                if (flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED) javascript_url_null_document(prog_ctx);
                 g_step_unit = STEP_UNIT_SCRIPTING_DISABLED;
                 ENGINE_LEAVE_ROW(f);
                 return 0;
@@ -15630,7 +15648,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
 #endif
                 JS_FreeValue(ctx, exc);
                 /* That abrupt evaluation is step 9's null, so navigate to a javascript: URL takes its null arm. */
-                if (kind == DYN_JAVASCRIPT_URL_INSERTED) navigable_javascript_url_null(prog_ctx);
+                if (kind == DYN_JAVASCRIPT_URL_INSERTED) javascript_url_null_document(prog_ctx);
                 /* Step over it. Not advancing would leave the flow at the same unparseable body, compiled again on
                    every step, never finishing and never progressing. The row counts the parser's verdict whichever
                    arm answered it: a frontier standing here is stepping through bodies that do not parse, and the
@@ -15658,6 +15676,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
            and installed after that completion's frame has been freed, since the report takes the slot; declared out
            here for that reason. NULL for every completion but a classic script's abrupt one. */
         JSValue *report = NULL;
+        /* Whether the frame that completed was a `javascript:` navigation's checks and they admitted its program, which
+           the row at the cursor now holds, so the row is not over. */
+        int nav_admitted = 0;
         /* Whether the frame is about to run a program or a call, asked of the frame before it can complete and be
            freed, since the two completions mean different things below. A driven orphan's flow runs its call and
            then whatever that call queued (a lazy chunk it loaded is an ordinary program of this flow's sequence),
@@ -15681,10 +15702,12 @@ static int flow_step(JSContext *ctx, Flow *f) {
            stands on it"), so `last_compiled == script_i` is "inside a program of its sequence", from two fields
            the compile site maintains. `f->reporting` is the one call frame that is the row's remaining work
            (§8.1.4.4 step 8's report is inside step 8), so it sits on the frame side, and so does a module row's
-           run (`module_run`), during which any frame is inside that row; step 4's `error` is at a row no compile
-           saw. Two-sided, so a frame kind that stops matching the cursor pair fires here rather than at whichever
-           consumer is reached first. */
-        const int in_row_program = is_program || (f->reporting && f->reporting != FLOW_REPORTING_ERROR) ||
+           run (`module_run`), during which any frame is inside that row; step 4's `error` and a `javascript:`
+           navigation's checks are at a row no compile saw. Two-sided, so a frame kind that stops matching the cursor
+           pair fires here rather than at whichever consumer is reached first. */
+        const int in_row_program = is_program ||
+                                   (f->reporting && f->reporting != FLOW_REPORTING_ERROR &&
+                                    f->reporting != FLOW_REPORTING_JAVASCRIPT_NAV) ||
                                    f->module_run;
         DCHECKF(in_row_program == (f->last_compiled == f->script_i),
                 "this flow's frame and cursor disagree about whether it is inside a program: the frame says %s and "
@@ -15856,6 +15879,20 @@ static int flow_step(JSContext *ctx, Flow *f) {
                        "execution context stack it is installed on");
                 JS_FreeValue(ctx, e);
             }
+            /* The checks of a `javascript:` navigation have answered: the script source to run, or null for a
+               navigation a policy refused, which takes the null arm as a program that made no Document does. */
+            if (r == 0 && f->reporting == FLOW_REPORTING_JAVASCRIPT_NAV) {
+                JSContext *target = doc_realm(flow_dyn_doc(f));
+
+                DCHECK(JS_IsString(cv) || JS_IsNull(cv),
+                       "a javascript: navigation's checks answered neither a script source nor null");
+                if (JS_IsString(cv)) {
+                    flow_javascript_nav_admit(f, target, cv);
+                    nav_admitted = 1;
+                } else if (flow_dyn_kind(f) == DYN_JAVASCRIPT_NAV_INSERTED) {
+                    javascript_url_null_document(target);
+                }
+            }
             /* One program's completion value is read, and it decides a navigation: HTML §7.4.2.3.2's evaluate a
                javascript: URL step 8 sets result to a normal completion's String, which steps 10-16 load as a new
                Document from a synthesized `text/html` response; every other completion is step 9's null, for which
@@ -15863,7 +15900,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                `javascript:` src (navigable_javascript_url_null). The value exists only here. Both arms read the
                row at the cursor, so each asks `is_program` first, as the arms above do. */
             if (r == 0 && is_program && !JS_IsString(cv) && flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED)
-                navigable_javascript_url_null(doc_realm(flow_dyn_doc(f)));
+                javascript_url_null_document(doc_realm(flow_dyn_doc(f)));
             if (r == 0 && is_program && JS_IsString(cv) && flow_dyn_is_javascript_url(f))
                 DFAIL("a `javascript:` URL evaluated to a string, which HTML §7.4.2.3.2's evaluate a javascript: URL "
                       "steps 10-16 turn into a new "
@@ -16017,7 +16054,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
            leaves its row, so advancing here would leave it a second time, which ENGINE_LEAVE_ROW's
            `script_i < dyn_n` catches where the cursor is at the end and which skips the next row in silence
            where it is not. */
-        if (f->reporting || is_program) {
+        if ((f->reporting && !nav_admitted) || is_program) {
             ENGINE_LEAVE_ROW(f);
         }
         f->reporting = 0;

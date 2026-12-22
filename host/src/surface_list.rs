@@ -411,12 +411,6 @@ fn finding(f: &FindingRow) -> Record {
         }
         None => ("sink".to_owned(), f.sink.clone()),
     };
-    if let Some(c) = &f.csp_blocks {
-        facts.push(format!("CSP blocks: {c}"));
-    }
-    if let Some(t) = &f.trusted_types {
-        facts.push(format!("Trusted Types: {t}"));
-    }
     if let Some(p) = &f.delivery.precondition {
         facts.push(format!("precondition {p}"));
     }
@@ -902,8 +896,6 @@ mod tests {
             poc: "x".to_owned(),
             fires_on: "f".to_owned(),
             request,
-            csp_blocks: None,
-            trusted_types: None,
             searched: 1,
             delivery_probed: None,
             delivery: FindingDelivery::default(),

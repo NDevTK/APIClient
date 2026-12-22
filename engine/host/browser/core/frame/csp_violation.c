@@ -23,6 +23,7 @@
 #include "core/frame/csp_source_list.h"
 #include "core/frame/csp_violation.h"
 #include "core/realm.h"
+#include "core/url/origin.h"
 #include "core/url/url.h"
 #include <lexbor/core/base.h>   /* the engine's allocator */
 
@@ -107,45 +108,39 @@ static char *csp_strip_serialized_url(const char *url)
     return out;
 }
 
-/* §2.4's strings, in the order of CspResourceKind, whose length is asserted below. */
-static const char *const CSP_RESOURCE_STRING[] = {
-    NULL,                     /* CSP_RESOURCE_URL has none */
-    "inline",
-    "eval",
-    "wasm-eval",
-    "trusted-types-policy",
-    "trusted-types-sink",
-};
-
-/* §5.2. Returns an owned string, never NULL. */
-static char *csp_violation_blocked_uri(CspResourceKind kind, const char *resource_url)
+/* §5.2 for a resource that is one of §2.4's strings, in the order of CspResourceKind. */
+static const char *csp_resource_string(CspResourceKind kind)
 {
-    char *out;
+    static const char *const STRINGS[CSP_RESOURCE_COUNT] = {
+        "inline", "eval", "wasm-eval", "trusted-types-policy", "trusted-types-sink",
+    };
 
-    DCHECK((int)kind >= (int)CSP_RESOURCE_URL && (int)kind <= (int)CSP_RESOURCE_TRUSTED_TYPES_SINK,
-           "CSP §5.2's step 1 assert: a violation's resource was outside §2.4's domain. §2.4 lists the URL "
-           "arm and five strings and gives no sixth, and the null it also lists is only allowed while the "
-           "violation is being populated — which is a state no caller of this file can hold, since a "
-           "violation here is created and reported in one act");
-    DCHECK((int)(sizeof(CSP_RESOURCE_STRING) / sizeof(CSP_RESOURCE_STRING[0])) ==
-               (int)CSP_RESOURCE_TRUSTED_TYPES_SINK + 1,
-           "CSP §2.4's resource enumeration and the string table beside it disagree about how many arms §2.4 "
-           "lists — a short initializer list zero-fills, so an arm added to the enum alone would name a NULL "
-           "string and §5.2 step 3 would return it as a blockedURI");
-    if (kind == CSP_RESOURCE_URL) {
-        DCHECK(resource_url != NULL,
-               "CSP §5.2 was handed the URL arm of §2.4's resource with no URL. The two are one statement — "
-               "a violation whose resource is a URL HAS that URL — so a NULL here is a caller that named the "
-               "arm and never placed its operand");
-        return csp_strip_serialized_url(resource_url);
+    DCHECK((int)kind >= 0 && kind < CSP_RESOURCE_COUNT && STRINGS[kind] != NULL,
+           "a violation's resource is outside CSP §2.4's domain");
+    return STRINGS[kind];
+}
+
+/* §5.2 for a resource that is a URL, as a report on `ctx`'s global spells it. A framed document's address is
+   another origin's to know, so Chrome 159.0.8154.112 gives a `frame-src` violation the origin of a cross-origin
+   address alone, and "" for an opaque one, where §5.2 gives the URL. Owned, never NULL. */
+static char *csp_blocked_url(const char *effective_directive, const char *url)
+{
+    UrlRecord rec;
+    char *origin = NULL;
+
+    if (strcmp(effective_directive, "frame-src")) return csp_strip_serialized_url(url);
+    url_record_init(&rec);
+    if (url_parse(&rec, url, strlen(url), NULL)) {
+        origin = origin_serialize_of_url(&rec);
+        CHECK(origin != NULL, "CSP §5.2's result could not be allocated");
     }
-    DCHECK(CSP_RESOURCE_STRING[kind] != NULL,
-           "§2.4's resource table names no string for an arm that is not the URL one — only CSP_RESOURCE_URL "
-           "carries a NULL there, and §5.2 step 2 has already answered for it");
-    out = lexbor_malloc(strlen(CSP_RESOURCE_STRING[kind]) + 1);
-    CHECK(out != NULL, "CSP §5.2's result could not be allocated");
-    strcpy(out, CSP_RESOURCE_STRING[kind]);
-    return out;
+    url_record_free(&rec);
+    if (origin == NULL || !strcmp(origin, origin_serialized(origin_agent()))) {
+        free(origin);
+        return csp_strip_serialized_url(url);
+    }
+    if (!strcmp(origin, "null")) origin[0] = 0;
+    return origin;
 }
 
 /* The byte length of the first 40 characters of `source`, by counting UTF-8 lead bytes. */
@@ -163,12 +158,15 @@ static size_t csp_sample_bytes(const char *source, size_t source_len)
     return i;
 }
 
-/* §5.5's target, owned: the element if its shadow-including root is the global's associated Document, and
-   otherwise that Document. The node document would not do, since a detached element has one too. */
+/* §5.5's target, owned: a worker's global itself; the element if its shadow-including root is the global's
+   associated Document, and otherwise that Document. The node document would not do, since a detached element has
+   one too. */
 static JSValue csp_violation_target(JSContext *ctx, JSValueConst element)
 {
-    JSValueConst doc = document_object(ctx);
+    JSValueConst doc;
 
+    if (realm_global_is_worker(ctx)) return JS_GetGlobalObject(ctx);
+    doc = document_object(ctx);
     if (JS_IsObject(element) && shadow_root_shadow_including_root(node_of(element)) == node_of(doc))
         return JS_DupValue(ctx, element);
     return JS_DupValue(ctx, doc);
@@ -335,34 +333,25 @@ STATIC_TOKEN static unsigned long g_csp_violation_reports;
 
 unsigned long csp_violation_reports(void) { return g_csp_violation_reports; }
 
-/* §5.5 for a violation whose fields are all known. `resource_url` belongs to CSP_RESOURCE_URL, and `sample` is
-   already cut. */
+/* §5.5 for a violation whose fields are all known: `blocked_uri` is §5.2's answer and `sample` is already cut. */
 
 /* Named residual. Not covered: `originalPolicy` as delivered. The policy is serialized from its parse; Chrome
    159 gives the header's text with its ends trimmed, so extra spaces, empty and unknown directives stay. Next
    diff builds: each policy's own slice of the delivered text in CspPolicy. Absence shows as: `script-src
    'none';;` is read back with one space and no ";;". */
 static void csp_fire_violation(JSContext *ctx, const CspPolicy *policy, const char *effective_directive,
-                               CspResourceKind kind, const char *resource_url,
-                               const char *sample, size_t sample_len, const lxb_dom_element_t *element)
+                               const char *blocked_uri, const char *sample, size_t sample_len,
+                               const lxb_dom_element_t *element)
 {
     SecurityPolicyViolationEventFields f;
     JSValueConst argv[2];
     JSValue fn, rec, el;
-    char *document_uri, *blocked_uri, *original_policy, *sample_z;
+    char *document_uri, *original_policy, *sample_z;
 
     g_csp_violation_reports++;   /* counted before the task decides whether anything is fired */
-    /* Named residual. Not covered: a worker's violation. §2.4.1 gives it the worker's url and no referrer, and
-       §5.5 fires at the global itself. Next diff builds: that arm here and in csp_violation_target. Absence
-       shows as: a worker whose policy refuses or reports one request ends its instance, in a release build too,
-       since document_url CHECKs that the realm has a Document. */
-    if (realm_global_is_worker(ctx))
-        DFAIL("CSP §5.5 Report a violation was reached for a WorkerGlobalScope client — build the worker arm: "
-              "§2.4.1's url from the worker's environment record, no referrer, and step 3.2's target the "
-              "global itself (csp_violation_target and the fields record both assume a Document)");
     DCHECK(g_csp_task_stepid >= 0, "a CSP violation was reported before csp_violation_init declared §5.5's task");
-    document_uri = csp_strip_serialized_url(document_url(ctx));
-    blocked_uri = csp_violation_blocked_uri(kind, resource_url);
+    /* §2.4.1's url: the Document's address, or a worker global scope's url, which is its API base URL. */
+    document_uri = csp_strip_serialized_url(realm_global_is_worker(ctx) ? document_base_url(ctx) : document_url(ctx));
     original_policy = csp_policy_serialize(policy);
     CHECK(original_policy != NULL,
           "CSP §5.5's originalPolicy could not be allocated — an allocation failure while composing a "
@@ -390,14 +379,14 @@ static void csp_fire_violation(JSContext *ctx, const CspPolicy *policy, const ch
     f.sample = sample_z;
     f.disposition = csp_policy_is_enforced(policy) ? "enforce" : "report";
     /* Named residual. Not covered: the status of the response that the Document came from. Next diff builds:
-       that status on the Document's record. Absence shows as: `e.statusCode` is 0 where Chrome gives 200. */
+       that status on the Document's record. Absence shows as: `e.statusCode` is 0 where Chrome gives 200 (a
+       worker's is 0 there too). */
     f.status_code = 0;
     f.line_number = 0;
     f.column_number = 0;
 
     rec = csp_fields_record(ctx, &f);
     free(document_uri);
-    free(blocked_uri);
     free(original_policy);
     free(sample_z);
     /* §5.5's queued task. Its callee is minted in the violation's realm, the global that it targets. */
@@ -412,28 +401,18 @@ static void csp_fire_violation(JSContext *ctx, const CspPolicy *policy, const ch
     JS_FreeValue(ctx, el);
 }
 
-void csp_report_violation_for_request(CspReporter r, const CspPolicy *policy, const char *destination,
-                                      const char *request_url)
+void csp_report_violation_for_url(CspReporter r, const CspPolicy *policy, const char *effective_directive,
+                                  const char *url)
 {
-    const char *directive;
+    char *blocked;
 
-    DCHECK(r.stated,
-           "CSP §4.1.2 step 3.3.1 was reached with a reporter nobody built — a zero-filled struct is neither "
-           "of csp_violation.h's two claims, and a walk that took it would decide a request and report "
-           "nothing with no site anywhere saying so. Build one with csp_reporter or csp_reporter_none");
-    DCHECK(policy != NULL && request_url != NULL,
-           "CSP §2.4.2 was reached with no policy or no request URL — it creates a violation FOR a request "
-           "and a policy, so neither operand has an absent form");
+    DCHECK(r.stated, "a violation's report was asked for through a reporter nobody built");
+    DCHECK(policy != NULL && effective_directive != NULL && url != NULL,
+           "a violation about a URL was reported without its policy, its directive or its URL");
     if (!r.ctx) return;
-    /* §2.4.2 asks §6.8.1 itself. */
-    directive = csp_effective_directive_for_request(destination);
-    DCHECK(directive != NULL,
-           "CSP §2.4.2 was reached for a request §6.8.1 governs with no fetch directive. §4.1.2 runs §6.7.2.1 "
-           "over every policy and can only reach step 3.3.1 for a request some directive governs, so a null "
-           "here is a violation reported for a request no policy could have blocked — §6.8.1's `report` row "
-           "is the one destination that answers null and it is refused before the walk starts");
-    /* §2.4.2's resource is the request's URL. */
-    csp_fire_violation(r.ctx, policy, directive, CSP_RESOURCE_URL, request_url, "", 0, NULL);
+    blocked = csp_blocked_url(effective_directive, url);
+    csp_fire_violation(r.ctx, policy, effective_directive, blocked, "", 0, NULL);
+    free(blocked);
 }
 
 void csp_report_violation_for_global(CspReporter r, const CspPolicy *policy, const char *effective_directive,
@@ -448,17 +427,8 @@ void csp_report_violation_for_global(CspReporter r, const CspPolicy *policy, con
     DCHECK(policy != NULL && effective_directive != NULL,
            "CSP §2.4.1 was reached with no policy or no directive — it creates a violation FOR a global, a "
            "policy and a directive, so neither operand has an absent form");
-    DCHECK(resource != CSP_RESOURCE_URL,
-           "CSP §2.4.1 was reached with the URL arm of §2.4's resource. §2.4.1 sets the resource to NULL and "
-           "leaves it to its caller; the only caller that makes it a URL is §2.4.2, which has a request to "
-           "take one from and is csp_report_violation_for_request");
     if (!r.ctx) return;
-    /* The sample, when the directive's value holds 'report-sample'. The directive is looked up only where there
-       is content: a `base-uri` violation has none, and that directive has no fallback list to look it up by. */
-
-    /* Named residual. Not covered: a `base-uri` violation's blockedURI. §6.3.1.1 says "inline", and Chrome 159
-       reports the refused URL. Next diff builds: the URL as this call's resource. Absence shows as:
-       `e.blockedURI` is "inline" for a refused `<base href>`. */
+    /* The sample, when the directive's value holds 'report-sample'. */
     if (source && source_len) {
         /* §4.4.1's own source list, which is not a §6.8.4 lookup. */
         const CspDirective *d = resource == CSP_RESOURCE_EVAL
@@ -473,6 +443,34 @@ void csp_report_violation_for_global(CspReporter r, const CspPolicy *policy, con
         if (csp_source_list_contains(d, "'report-sample'"))
             sample_len = csp_sample_bytes(source, source_len);
     }
-    csp_fire_violation(r.ctx, policy, effective_directive, resource, NULL,
+    csp_fire_violation(r.ctx, policy, effective_directive, csp_resource_string(resource),
                        sample_len ? source : "", sample_len, element);
+}
+
+/* Trusted Types §4.2.4 and §4.2.5 set the sample of their violations whatever the directive's value holds. */
+void csp_report_violation_for_trusted_type_sink(CspReporter r, const CspPolicy *policy, const char *sink,
+                                                const char *source, size_t source_len)
+{
+    size_t sink_n = strlen(sink), n = csp_sample_bytes(source, source_len);
+    char *sample;
+
+    DCHECK(r.stated, "Trusted Types §4.2.4 was reached with a reporter nobody built");
+    if (!r.ctx) return;
+    sample = lexbor_malloc(sink_n + 1 + n + 1);
+    CHECK(sample != NULL, "Trusted Types §4.2.4's sample could not be allocated");
+    memcpy(sample, sink, sink_n);
+    sample[sink_n] = '|';
+    memcpy(sample + sink_n + 1, source, n);
+    csp_fire_violation(r.ctx, policy, "require-trusted-types-for",
+                       csp_resource_string(CSP_RESOURCE_TRUSTED_TYPES_SINK), sample, sink_n + 1 + n, NULL);
+    free(sample);
+}
+
+void csp_report_violation_for_trusted_type_policy(CspReporter r, const CspPolicy *policy, const char *name,
+                                                  size_t name_len)
+{
+    DCHECK(r.stated, "Trusted Types §4.2.5 was reached with a reporter nobody built");
+    if (!r.ctx) return;
+    csp_fire_violation(r.ctx, policy, "trusted-types", csp_resource_string(CSP_RESOURCE_TRUSTED_TYPES_POLICY), name,
+                       csp_sample_bytes(name, name_len), NULL);
 }

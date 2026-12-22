@@ -410,9 +410,6 @@ pub struct FindingRow {
     pub fires_on: String,
     /// The request that left, exactly for a RequestFinding.
     pub request: Option<LeftRequest>,
-    /// The page's CSP where it blocks the PoC, and the Trusted Types sink group a policy is required for.
-    pub csp_blocks: Option<String>,
-    pub trusted_types: Option<String>,
     /// The search's cost in document re-runs, and how many runs its delivery probe reached the sink in.
     pub searched: u64,
     pub delivery_probed: Option<u64>,
@@ -589,6 +586,15 @@ pub struct Search {
     pub source: String,
 }
 
+/// One policy's refusal of a parked search's breakout (solve.h's `policyBlocks`): the directive that refused, the
+/// policy that holds it, and the payload.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PolicyBlock {
+    pub directive: String,
+    pub policy: String,
+    pub poc: String,
+}
+
 /// One instance's parked search (solve.h's parked shape): how far it got and the source's declared delivery.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ParkedSearch {
@@ -600,6 +606,8 @@ pub struct ParkedSearch {
     pub no_breakout: Option<String>,
     /// The senders a path pinned by an unforgeable check waits on, as JSON text (`senderDemand`).
     pub sender_demand: Option<String>,
+    /// The policies that refused a breakout on its own path; empty where none did.
+    pub policy_blocks: Vec<PolicyBlock>,
     pub delivery: FindingDelivery,
 }
 

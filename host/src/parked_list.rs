@@ -4,7 +4,7 @@
 //! they enter no class count and no finding count. They are listed because omitting them would read as "no
 //! attacker input reaches a sink", a verdict no search states; the panel's head counts them on every tab.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use apiclient_view::surface::{Change, Feed, ParkedRow, RecordClass, Row, RowKey, Search};
 
@@ -100,6 +100,10 @@ impl ParkedList {
                 .filter_map(|s| s.no_breakout.as_ref())
                 .map(|w| format!("no breakout: {w}")),
         );
+        // Each directive once, however many policies and instances it refused a breakout in.
+        let blocks = p.searches.iter().flat_map(|s| &s.policy_blocks);
+        let directives: BTreeSet<&str> = blocks.map(|b| b.directive.as_str()).collect();
+        facts.extend(directives.iter().map(|d| format!("blocked by {d}")));
         if p.searches.iter().any(|s| s.sender_demand.is_some()) {
             facts.push("waits on a sender".to_owned());
         }
@@ -148,6 +152,16 @@ impl ParkedList {
             );
             l.opt("no breakout", &s.no_breakout);
             l.opt("sender demand", &s.sender_demand);
+            for b in &s.policy_blocks {
+                l.heading("Blocked by the page's policy");
+                l.field("directive", &b.directive);
+                l.field("policy", &b.policy);
+                l.field("payload", &b.poc);
+                l.field(
+                    "means",
+                    "the payload reached the sink and this directive refused to run it",
+                );
+            }
             record_detail::delivery(&mut l, &s.delivery);
         }
         l.0
@@ -241,7 +255,7 @@ impl ParkedList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::surface::{FindingDelivery, ParkedSearch};
+    use apiclient_view::surface::{FindingDelivery, ParkedSearch, PolicyBlock};
 
     fn parked(partition: &str, sink: &str, searches: &[(u64, u64)]) -> Row {
         Row::Parked(Box::new(ParkedRow {
@@ -262,6 +276,7 @@ mod tests {
                     reached,
                     no_breakout: None,
                     sender_demand: None,
+                    policy_blocks: vec![],
                     delivery: FindingDelivery {
                         kind: Some("url-fragment".to_owned()),
                         ..FindingDelivery::default()
@@ -353,5 +368,30 @@ mod tests {
         assert!(shown.detail.as_ref().is_some_and(|d| d.gone));
         l.act(PanelIntent::List, &shown, 3).unwrap();
         assert_eq!(l.view(3).detail, None);
+    }
+
+    /// A search a policy refused names the directive once in its row, and each refusal in its detail.
+    #[test]
+    fn a_refused_search_names_the_directive() {
+        let Row::Parked(mut p) = parked("https://a.test", "location", &[(3, 1), (2, 1)]) else {
+            unreachable!("parked builds a parked row")
+        };
+        for s in &mut p.searches {
+            s.policy_blocks = vec![PolicyBlock {
+                directive: "script-src-elem".to_owned(),
+                policy: "script-src 'self'".to_owned(),
+                poc: "javascript:x".to_owned(),
+            }];
+        }
+        let mut feed = Feed::default();
+        feed.upsert(Row::Parked(p));
+        let mut l = ParkedList::default();
+        l.fold(&feed);
+        let shown = l.view(4);
+        let facts = &shown.rows[0].facts;
+        assert_eq!(facts.matches("blocked by script-src-elem").count(), 1);
+        let detail = ParkedList::detail_lines(&l.rows.values().next().expect("a row").1);
+        let policies = detail.iter().filter(|d| d.value == "script-src 'self'");
+        assert_eq!(policies.count(), 2);
     }
 }

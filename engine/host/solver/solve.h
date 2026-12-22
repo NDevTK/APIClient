@@ -124,6 +124,15 @@ void solve_free(void);
    same expression a real String whose bytes this function scans for its own locator and its own breakout.
    AND IT FIRES NOTHING — the engine compiles and runs those bytes the moment this call returns, which is the
    fire oracle §@S asks for. A modelled evaluation beside the real one runs every PoC twice. */
+/* The kinds of code a policy refuses, one for each sink class whose breakout such code is. */
+typedef enum { SOLVE_DOOR_NONE = 0, SOLVE_DOOR_MARKUP, SOLVE_DOOR_COMPILE, SOLVE_DOOR_NAVIGATION } SolveDoor;
+/* A policy the running flow's document enforces has refused the `n` bytes at `source`, which were to run through
+   `door`: `directive` is the directive that refused and `policy` the policy that holds it. Called by the check that
+   refuses, so a search states what the browser itself answered. When the bytes hold the running candidate's
+   witness, its search keeps the refusal, and its parked entry states it as `policyBlocks`. */
+struct CspPolicy;
+void solve_policy_refused(JSContext *ctx, SolveDoor door, const char *directive, const struct CspPolicy *policy,
+                          const char *source, size_t n);
 void solve_eval_sink(JSContext *ctx, JSValueConst arg);
 void solve_html_sink(JSContext *ctx, JSValueConst arg);
 /* Answers true where the running candidate emitted its measurement at this write, so its run ends here: a caller
@@ -332,8 +341,8 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
 
 /* EVERY DETECTED SINK as a JSON ARRAY (caller frees). Two entry shapes, because a sink is in one of two states
    and they must never be confused:
-     fire-verified  `{"sink":..,"source":..,"poc":..,"firesOn":..[,"requestLeft":{..}][,"cspBlocks":".."]
-                      [,"trustedTypes":"script"],"searched":N[,"deliveryProbed":B][,"sourceEncodes":".."]
+     fire-verified  `{"sink":..,"source":..,"poc":..,"firesOn":..[,"requestLeft":{..}],"searched":N
+                      [,"deliveryProbed":B][,"sourceEncodes":".."]
                       [,"sourceDelivers":".."][,"delivery":".."][,"deliveryPrefix":"#"][,"deliveryKey":".."]
                       [,"precondition":".."][,"principalDemand":".."][,"principalPins":[..]][,"originCandidates":[..]]
                       [,"pinnedSources":[..]],"assumes":[..],"inputClass":[..]}`
@@ -345,7 +354,8 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                       "survivedBy":[..],"withdrawn":[..]
                       [,"sourceEncodes":".."][,"sourceDelivers":".."][,"delivery":".."][,"deliveryPrefix":"#"]
                       [,"deliveryKey":".."][,"precondition":".."][,"principalDemand":".."][,"principalPins":[..]]
-                      [,"originCandidates":[..]][,"senderDemand":[..]][,"firedUnderUndeliveredSource":U]}`
+                      [,"originCandidates":[..]][,"policyBlocks":[{"directive":..,"policy":..,"poc":..},..]]
+                      [,"senderDemand":[..]][,"firedUnderUndeliveredSource":U]}`
    The parked shape exists because absence is never a "safe" verdict: a sink an attacker source REACHES is
    reported whether or not its breakout has been solved, and it carries how far the search got plus the source's
    own declaration. There is deliberately no "verified":false — the entry states what was searched, never that
@@ -580,13 +590,10 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                     set in endpoint.h's `assumes` entry grammar, `[]` for a path that assumed nothing.
      `inputClass`   the minimal input class per attacker source in endpoint.h's grammar, always present: what the
                     route's path held over each source at the sink, the root's raised to `domain` (finding_inputs_of).
-     `cspBlocks`    the page's serialized CSP, present only when it kills THIS vector. Absent = CSP §4.2.3
-                    "Should element's inline type behavior be blocked by Content Security Policy?" returned
-                    "Allowed", or the class has no inline check: an `eval` fires only past §4.4.1
-                    "EnsureCSPDoesNotBlockStringCompilation" at its own sink.
-     `trustedTypes` the CSP sink GROUP required at this sink, present only when the document requires one — the
-                    assignment throws before the markup is parsed. Absent = no requirement applies, which
-                    covers both "the document requires none" and "the standard makes this no TT sink".
+     `policyBlocks` each refusal of a breakout of this search by a policy of the document it was to run in, as its
+                    checks refused it on the running path (solve_policy_refused): the directive, the policy that
+                    holds it, and the payload refused. Parked entries only, since a fire ran past every policy;
+                    absent where no policy refused one.
      `sourceDelivers` THE MEASURED HALF OF `sourceEncodes`, and the two are different facts that a reader has
                     to be able to hold against each other. `sourceEncodes` is the DECLARATION — what the
                     component that owns the source states the browser percent-encodes on the way in — and it

@@ -9,7 +9,7 @@
 #include "solver/reclaim.h"
 #include "solver/solve.h"      /* the witness a fired breakout runs */
 #include "solver/solve_js.h"   /* a javascript: URL's script source is ECMAScript */
-#include "core/frame/navigable.h"   /* §7.4.2.3.2's script source of a javascript: URL */
+#include "core/frame/javascript_url.h"   /* §7.4.2.3.2's script source of a javascript: URL */
 
 char *solve_url_witness(const char *base, const char *input)
 {
@@ -207,7 +207,7 @@ static int nav_script_breakouts(const char *input, const UrlRecord *base, const 
     ser = url_serialize(&u, /*exclude_fragment*/ false);
     url_record_free(&u);
     CHECK(ser, "solve_url: OOM serializing a navigation witness");
-    src = navigable_javascript_url_source(ser, &n);
+    src = javascript_url_script_source(ser, &n);
     free(ser);
     /* The locator is ASCII alphanumeric, so the parse and the decode leave it whole; each occurrence is renamed
        to solve_js's own locator, which is what that scan finds a hole by. */

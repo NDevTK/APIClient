@@ -26,6 +26,7 @@
 #include "solver/c_alloc.h"   /* c_alloc_record */
 #include "solver/cow.h"   /* cow_capture_host_state */
 #include "solver/reclaim.h"
+#include "solver/solve.h"   /* solve_policy_refused */
 
 /* One state of a container's CSP list, never changed once built. `text` is the serialized enforce policies, or
    NULL (owned). `list` is parsed over it and then over the container's report text, and its tokens are slices
@@ -428,19 +429,26 @@ static bool policy_permits_inline(const CspPolicy *policy, CspInlineType type,
     return csp_element_match_source_list(d, element, type, source, source_len) == CSP_MATCHES;
 }
 
+/* The @S sink that a refusal of this inline type closes. */
+static SolveDoor policy_inline_door(CspInlineType type)
+{
+    switch (type) {
+    case CSP_INLINE_SCRIPT:
+    case CSP_INLINE_SCRIPT_ATTRIBUTE: return SOLVE_DOOR_MARKUP;
+    case CSP_INLINE_NAVIGATION:       return SOLVE_DOOR_NAVIGATION;
+    case CSP_INLINE_STYLE:
+    case CSP_INLINE_STYLE_ATTRIBUTE:  return SOLVE_DOOR_NONE;
+    }
+    DFAIL("an inline check was asked for a type CSP §4.2.3 and §4.2.4 do not name");
+    return SOLVE_DOOR_NONE;
+}
+
 /* CSP §4.2.3. The walk goes on past a refusal, because each policy that refuses reports its own violation. */
 
-/* Named residual. Not covered: a `style` attribute ("style attribute", which CSSOM §7.1's block and
-   core/css/css_style_declaration.c's cascade read unasked) and a `javascript:` navigation
-   (core/frame/navigable.c). Next diff builds: this question at the attribute's change steps, and CSP §4.2.4's
-   at the navigation. Absence shows as: `style="..."` applied, and no securitypolicyviolation event, under
-   `style-src 'none'`, which Chrome 159 blocks. */
-
-/* At the navigation Chrome 159 asks the initiator's policies and then the target document's, each with the
-   whole `javascript:` URL as the source, and reports to the one that refuses. Besides the inline check it runs
-   Trusted Types' pre-navigation check, so `require-trusted-types-for 'script'` alone refuses the URL unless a
-   default policy returns it, and `form-action` for a form's `javascript:` action. `frame-src` is not asked of a
-   `javascript:`, `about:blank` or `about:srcdoc` address. */
+/* Named residual. Not covered: a `style` attribute ("style attribute"), which CSSOM §7.1's block and
+   core/css/css_style_declaration.c's cascade read unasked. Next diff builds: this question at the attribute's change
+   steps. Absence shows as: `style="..."` applied, and no securitypolicyviolation event, under `style-src 'none'`,
+   which Chrome 159 blocks. */
 bool policy_allows_inline(CspReporter reporter, const PolicyContainer *p, CspInlineType type,
                           const lxb_dom_element_t *element, const char *source, size_t source_len)
 {
@@ -454,7 +462,13 @@ bool policy_allows_inline(CspReporter reporter, const PolicyContainer *p, CspInl
             csp_report_violation_for_global(reporter, &p->csp->list.policies[i],
                                             csp_effective_directive_for_inline_checks(type),
                                             CSP_RESOURCE_INLINE, source, source_len, element);
-            if (csp_policy_is_enforced(&p->csp->list.policies[i])) allowed = false;
+            if (csp_policy_is_enforced(&p->csp->list.policies[i])) {
+                allowed = false;
+                if (reporter.ctx)
+                    solve_policy_refused(reporter.ctx, policy_inline_door(type),
+                                         csp_effective_directive_for_inline_checks(type),
+                                         &p->csp->list.policies[i], source, source_len);
+            }
         }
     return allowed;
 }
@@ -472,7 +486,12 @@ bool policy_allows_string_compilation(CspReporter reporter, const PolicyContaine
             /* The violation is the literal "script-src"'s. csp_violation.c takes the sample. */
             csp_report_violation_for_global(reporter, &p->csp->list.policies[i], "script-src", CSP_RESOURCE_EVAL,
                                             source, source_len, NULL);
-            if (csp_policy_is_enforced(&p->csp->list.policies[i])) allowed = false;
+            if (csp_policy_is_enforced(&p->csp->list.policies[i])) {
+                allowed = false;
+                if (reporter.ctx)
+                    solve_policy_refused(reporter.ctx, SOLVE_DOOR_COMPILE, "script-src", &p->csp->list.policies[i],
+                                         source, source_len);
+            }
         }
     return allowed;
 }
@@ -610,7 +629,7 @@ CspRequestVerdict policy_should_block_request(CspReporter reporter, const Policy
                       "§2.4.2's resource could not be serialized — an allocation failure while composing a "
                       "violation for a request this walk has already refused");
             }
-            csp_report_violation_for_request(reporter, &p->csp->list.policies[i], destination, serialized);
+            csp_report_violation_for_url(reporter, &p->csp->list.policies[i], effective, serialized);
             result = CSP_REQUEST_BLOCKED;
         }
     free(serialized);
@@ -645,7 +664,7 @@ void policy_report_violations_for_request(CspReporter reporter, const PolicyCont
             CHECK(serialized != NULL, "§2.4.2's resource could not be serialized — an allocation failure while "
                                       "composing a report-only violation");
         }
-        csp_report_violation_for_request(reporter, &p->csp->list.policies[i], destination, serialized);
+        csp_report_violation_for_url(reporter, &p->csp->list.policies[i], effective, serialized);
     }
     free(serialized);
 }
@@ -673,4 +692,29 @@ CspRequestVerdict policy_request_verdict(const PolicyContainer *p, const UrlReco
            "CSP §4.1.2 answered Blocked and no policy of the list is violated under §6.7.2.1 — the two walks ask "
            "one predicate of one list, and a violated policy always has the §6.8.4 directive that refused it");
     return verdict;
+}
+
+/* CSP §6.4.1.1 form-action Pre-Navigation Check, over every policy. A directive with no fallback: a policy without
+   it says nothing. */
+bool policy_allows_form_action(CspReporter reporter, const PolicyContainer *p, const UrlRecord *url,
+                               int redirect_count)
+{
+    bool allowed = true;
+    size_t i;
+
+    if (!p) return true;
+    for (i = 0; i < p->csp->list.n_policies; i++) {
+        const CspPolicy *policy = &p->csp->list.policies[i];
+        const CspDirective *d = csp_policy_directive(policy, "form-action");
+        char *serialized;
+
+        if (!d || csp_source_list_match_url(d, url, p->csp->list.self_origin, redirect_count) == CSP_MATCHES)
+            continue;
+        serialized = url_serialize(url, /*exclude_fragment*/ false);
+        CHECK(serialized != NULL, "CSP §6.4.1.1's violation could not be given its URL");
+        csp_report_violation_for_url(reporter, policy, "form-action", serialized);
+        free(serialized);
+        if (csp_policy_is_enforced(policy)) allowed = false;
+    }
+    return allowed;
 }

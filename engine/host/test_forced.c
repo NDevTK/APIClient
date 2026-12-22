@@ -2536,6 +2536,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lazyload.h"
 #include "fixture/ttsink.h"
 #include "fixture/csp_eval.h"
+#include "fixture/cspworker.h"
+#include "fixture/jsnav.h"
 #include "fixture/tt_eval.h"
 #include "fixture/fileparsefetch.h"
 #include "fixture/fileparseslice.h"
@@ -3269,6 +3271,11 @@ TF_DOCS[] = {
     { "lazyload", HTML_LAZYLOAD },
     { "ttsink", HTML_TTSINK },
     { "csp-eval", HTML_CSP_EVAL },
+    { "cspworker", HTML_CSPWORKER },
+    { "jsnavtt", HTML_JSNAVTT },
+    { "jsnavttpol", HTML_JSNAVTTPOL },
+    { "jsnavcsp", HTML_JSNAVCSP },
+    { "jsnavfork", HTML_JSNAVFORK },
     { "tt-eval", HTML_TT_EVAL },
     { "fileparse-fetch", HTML_FILEPARSE_FETCH },
     { "fileparse-slice", HTML_FILEPARSE_SLICE },
