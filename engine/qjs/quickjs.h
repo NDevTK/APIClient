@@ -3018,8 +3018,13 @@ JS_EXTERN void    JS_VarRefSetValue(JSContext *ctx, void *cell, JSValue val);
    "obj is a Set/Map with live state" invariant is a DCHECK inside, and the re-add's allocation is a CHECK (an
    OOM here loses a baseline record inside a context switch and leaves an InternalError belonging to no flow). */
 #define JS_MAP_POS_TAIL (-1)
-JS_EXTERN void JS_MapAddRecord(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val, int pos);
-JS_EXTERN void JS_MapDeleteRecord(JSContext *ctx, JSValueConst obj, JSValueConst key);
+/* `ord` is the ordinal a re-added record keeps, 0 for a record never put back: a walk suspended on the collection
+   knows by it what it has visited. JS_MapDeleteRecord answers the ordinal of the record it removed, and
+   JS_MapRecordOrd the one of the record standing for `key`, each 0 where there is none. */
+JS_EXTERN void JS_MapAddRecord(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val, int pos,
+                               uint64_t ord);
+JS_EXTERN uint64_t JS_MapDeleteRecord(JSContext *ctx, JSValueConst obj, JSValueConst key);
+JS_EXTERN uint64_t JS_MapRecordOrd(JSContext *ctx, JSValueConst obj, JSValueConst key);
 
 /* A WEAK COLLECTION'S RECORD, HELD BY THE DELTA, WITHOUT KEEPING ITS KEY ALIVE.
  *

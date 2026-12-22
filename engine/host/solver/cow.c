@@ -164,6 +164,7 @@ enum { COW_STATE_KINDS(COW_STATE_KIND_ID) COW_STATE_KIND_N };
 typedef struct { JSValue obj; JSAtom atom; int existed; JSPropertyDescriptor base; JSPropertyDescriptor cur;
                  int cur_state; void *vref;
                  int is_gendata; void *g0; void *g1; int is_map; int map_op; int map_pos; JSValue map_old;
+                 uint64_t map_ord;   /* the ordinal its record keeps through every swap (JS_MapAddRecord), 0 until one */
                  JSCowWeakRef *map_weak;
                  int is_state; int state_kind; void *state_key;
                  void *target; size_t a_len; void *a_base; void *a_cur;
@@ -1347,6 +1348,7 @@ void cow_capture_map_mutate(JSContext *ctx, JSValueConst obj, JSValueConst key, 
     e->is_map = 1;
     e->map_op = (op == JS_MAP_MUTATE_DELETE) ? COW_MAP_DELETE : COW_MAP_OVERWRITE;
     e->map_pos = pos;                         /* where the inverse must put the record back — see CowEntry */
+    e->map_ord = JS_MapRecordOrd(ctx, obj, key);
     if (JS_IsWeakCollection(obj)) {
         /* BOTH values go in the cell, not one: an OVERWRITE's before and after are each a value the page
            associated with this key, so each can reach it, and an ordinary dup of either is the immortality the
@@ -2185,12 +2187,12 @@ static void cow_restore_base(JSContext *ctx, CowEntry *e) {
            unreachable, so no arm can look the record up and neither re-adding it nor removing it is
            observable. A strong entry is always live. */
         if (!cow_map_live(e)) return;
-        if (e->map_op == COW_MAP_ADD) JS_MapDeleteRecord(ctx, e->obj, cow_map_key(e));
+        if (e->map_op == COW_MAP_ADD) e->map_ord = JS_MapDeleteRecord(ctx, e->obj, cow_map_key(e));
         /* AT ITS POSITION — a DELETE's inverse CREATES the record, and where it lands is observable. An
            OVERWRITE's carries JS_MAP_POS_TAIL and never reaches the placement: its record is still there.
            A WEAK entry always carries the tail: its collection is not iterable, so there is no order to put
            anything back into — the engine asserts that at JS_MapAddRecord. */
-        else JS_MapAddRecord(ctx, e->obj, cow_map_key(e), cow_map_base(e), e->map_pos);
+        else JS_MapAddRecord(ctx, e->obj, cow_map_key(e), cow_map_base(e), e->map_pos, e->map_ord);
         return;
     }
     if (e->vref) {
@@ -2323,11 +2325,11 @@ static void cow_apply_entries(JSContext *ctx, const CowEntries *ents, int n, con
         }
         if (e->is_map) {   /* replay the flow's record mutation: ADD/OVERWRITE->set new value, DELETE->delete */
             if (!cow_map_live(e)) continue;   /* the key is gone; see the unapply arm */
-            if (e->map_op == COW_MAP_DELETE) JS_MapDeleteRecord(ctx, e->obj, cow_map_key(e));
+            if (e->map_op == COW_MAP_DELETE) e->map_ord = JS_MapDeleteRecord(ctx, e->obj, cow_map_key(e));
             /* AT THE TAIL, and that is the OPERATION's position rather than the entry's: an add appended when
                it happened, and a forward replay runs the entries in the order they were captured over the state
                they were captured against, so appending reproduces it. */
-            else JS_MapAddRecord(ctx, e->obj, cow_map_key(e), cow_map_cur(e), JS_MAP_POS_TAIL);
+            else JS_MapAddRecord(ctx, e->obj, cow_map_key(e), cow_map_cur(e), JS_MAP_POS_TAIL, e->map_ord);
             continue;
         }
         /* NEVER SWITCHED OUT SINCE THE CAPTURE, WHICH IS A STATE NO APPLY MAY MEET. The skip itself is
