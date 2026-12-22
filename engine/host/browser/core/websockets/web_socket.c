@@ -474,7 +474,12 @@ static void ws_establish(JSContext *ctx, JSValueConst sock, WebSocketData *d, Ur
     data[0] = sock;
     deliver = JS_NewCFunctionData(ctx, ws_handshake_deliver, 1, 0, 1, data);
     CHECK(!JS_IsException(deliver), "WebSocket: OOM allocating the handshake's processResponse steps");
-    /* Fetch §4.1 "Main fetch" step 4; the park runs steps 6 and 7. */
+    /* Fetch §4.1 Main fetch step 4; the park runs steps 6 and 7. */
+
+    /* Named residual. Not covered: Chrome 159 asks CSP about the socket's own URL, where `connect-src https:`,
+       and a host with no scheme on an https page, refuse a `wss:` one and `*` admits it. Next diff builds: the
+       `ws:` or `wss:` URL carried beside the request's for CSP §4.1.1 and §4.1.2. Absence shows as: a socket
+       opened that Chrome refuses, and a violation whose `blockedURI` begins with `https:`. */
     fetch_main_report_csp(ctx, request_url, "", meta);
     /* Step 2: the request. Its service-workers mode, cache mode and redirect mode are the zone's to honor:
        it follows no redirect of a handshake and stores none. */

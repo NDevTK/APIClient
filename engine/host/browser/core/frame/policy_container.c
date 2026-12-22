@@ -435,6 +435,12 @@ static bool policy_permits_inline(const CspPolicy *policy, CspInlineType type,
    (core/frame/navigable.c). Next diff builds: this question at the attribute's change steps, and CSP §4.2.4's
    at the navigation. Absence shows as: `style="..."` applied, and no securitypolicyviolation event, under
    `style-src 'none'`, which Chrome 159 blocks. */
+
+/* At the navigation Chrome 159 asks the initiator's policies and then the target document's, each with the
+   whole `javascript:` URL as the source, and reports to the one that refuses. Besides the inline check it runs
+   Trusted Types' pre-navigation check, so `require-trusted-types-for 'script'` alone refuses the URL unless a
+   default policy returns it, and `form-action` for a form's `javascript:` action. `frame-src` is not asked of a
+   `javascript:`, `about:blank` or `about:srcdoc` address. */
 bool policy_allows_inline(CspReporter reporter, const PolicyContainer *p, CspInlineType type,
                           const lxb_dom_element_t *element, const char *source, size_t source_len)
 {
@@ -478,6 +484,10 @@ bool policy_allows_string_compilation(CspReporter reporter, const PolicyContaine
    Which check runs follows `effective` and never the governing directive's own name: `default-src` and
    `child-src` run the check of the effective directive over their own value (§6.1.3.1, §6.1.1.1). For a script
    it is §6.7.1.1. For a style, §6.1.14.1 asks the nonce first. The others are §6.7.2.5 alone. */
+
+/* Named residual. Not covered: 'strict-dynamic' for a worker. Chrome 159 lets any worker load where the list
+   that governs `worker-src` holds it. Next diff builds: that test for the effective directive `worker-src`.
+   Absence shows as: `new Worker("/w.js")` refused under `script-src 'strict-dynamic' 'nonce-x'`. */
 static bool policy_blocks_request(const CspPolicy *policy, const UrlRecord *url, const char *effective,
                                   const char *destination, CspRequestMetadata metadata,
                                   const Origin *self_origin, int redirect_count)
