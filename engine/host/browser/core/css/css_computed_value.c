@@ -3532,6 +3532,34 @@ bool css_computed_length_text_on(lxb_dom_element_t *el, const char *text, CssLen
     return css_length_parse(css_cv_realm(el), &font, text, CSS_KEYWORDS_NONE, out);
 }
 
+/* css-values-4 §4.5.1 "Relative URLs": the computed value of a relative URL is "the resolved absolute URL", a fragment-only
+   one stays as written (§4.5.2 "Fragment URLs"), and one "that the UA cannot resolve to an absolute URL is the specified
+   value". An inherited value is the parent's computed one, absolute already. */
+static void cv_image_url(lxb_dom_element_t *el, const char *property, const char *item, size_t len, JsonBuf *b)
+{
+    char *url = css_image_url(item, len), *abs = NULL, *text;
+    const char *base = cssom_cascaded_base(el, property);
+    UrlRecord br, r;
+
+    if (url == NULL) {
+        json_buf_raw_n(b, item, len);
+        return;
+    }
+    if (url[0] != '\0' && url[0] != '#') {
+        url_record_init(&br);
+        url_record_init(&r);
+        if (base != NULL && url_parse(&br, base, strlen(base), NULL) && url_parse(&r, url, strlen(url), &br))
+            abs = url_serialize(&r, /*exclude_fragment*/ false);
+        url_record_free(&r);
+        url_record_free(&br);
+    }
+    text = css_serialize_url(abs != NULL ? abs : url, strlen(abs != NULL ? abs : url));
+    json_buf_raw(b, text);
+    free(text);
+    free(abs);
+    free(url);
+}
+
 static void computed_image_item(lxb_dom_element_t *el, const char *property, const char *item, size_t len, JsonBuf *b)
 {
     CssGradient g;
@@ -3539,7 +3567,7 @@ static void computed_image_item(lxb_dom_element_t *el, const char *property, con
 
     switch (css_image_kind(item, len)) {
     case CSS_IMAGE_URL:
-        json_buf_raw_n(b, item, len);
+        cv_image_url(el, property, item, len, b);
         return;
     case CSS_IMAGE_GRADIENT:
         if (css_computed_gradient(el, property, item, len, &g)) {

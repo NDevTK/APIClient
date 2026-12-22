@@ -87,6 +87,9 @@ typedef enum {
    names a gradient and is not one, and there is no third answer for it to have. */
 CssImageKind css_image_kind(const char *text, size_t len);
 
+/* The string a CSS_IMAGE_URL value names, its escapes decoded. OWNED; NULL for `src()`, which lexbor does not read. */
+char *css_image_url(const char *text, size_t len);
+
 /* Does the ONE component value `text`/`len` match css-images-3 §2's `<image>`? THIS IS A PREDICATE OVER
    `css_image_kind` AND NOT A WALK OF ITS OWN — see the banner's one-walk paragraph — so a caller that needs
    only the validity test asks here and one that needs the arm asks above, over the one fact.

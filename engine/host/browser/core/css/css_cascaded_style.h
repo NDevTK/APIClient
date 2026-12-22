@@ -55,5 +55,7 @@ void css_cascaded_style_resolve(CssCascadedStyle *s);
 const char *css_cascaded_style_value(CssCascadedStyle *s, const char *name);
 /* Whether `name` has a cascaded value and the declaration it came from is of the author origin. Asked as the value is. */
 bool css_cascaded_style_from_author(CssCascadedStyle *s, const char *name);
+/* The base of the declaration `name`'s cascaded value came from (css_cascade_add), or NULL for the document's. */
+const char *css_cascaded_style_base(CssCascadedStyle *s, const char *name);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_CSS_CSS_CASCADED_STYLE_H */

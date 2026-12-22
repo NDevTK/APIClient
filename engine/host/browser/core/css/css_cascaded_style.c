@@ -24,6 +24,7 @@ typedef struct {
     uint32_t            seq;
     uint32_t            decl_order;
     CssOrigin           origin;
+    const char         *base;         /* borrowed from the sheet set, or NULL */
     bool                important;
     bool                element_attached;
     bool                owned;
@@ -40,6 +41,7 @@ typedef struct {
     const char *name;     /* NULL is empty */
     char       *value;    /* owned; NULL is css-cascade-5 §4.2's empty output */
     CssOrigin   origin;   /* the winning declaration's, where there is a value */
+    const char *base;     /* and its base, borrowed */
 } CsdValue;
 
 typedef enum {
@@ -108,7 +110,7 @@ static char *csd_strdup(const char *t)
 
 static void csd_add(CssCascadedStyle *s, const char *name, CssOrigin origin, bool important, bool element_attached,
                     const CssLayerNode *layer, uint32_t specificity, uint32_t proximity, uint32_t seq,
-                    uint32_t decl_order, const char *value, bool owned)
+                    uint32_t decl_order, const char *value, const char *base, bool owned)
 {
     CsdDecl *d;
 
@@ -132,6 +134,7 @@ static void csd_add(CssCascadedStyle *s, const char *name, CssOrigin origin, boo
     d->seq = seq;
     d->decl_order = decl_order;
     d->origin = origin;
+    d->base = base;
     d->important = important;
     d->element_attached = element_attached;
 }
@@ -141,7 +144,7 @@ void css_cascaded_style_add(CssCascadedStyle *s, const char *name, CssOrigin ori
                             uint32_t decl_order, const char *value)
 {
     csd_add(s, name, origin, important, element_attached, layer, specificity, CSS_SCOPE_PROXIMITY_NONE, seq,
-            decl_order, value, true);
+            decl_order, value, NULL, true);
 }
 
 void css_cascaded_style_add_held(CssCascadedStyle *s, const char *name, CssOrigin origin, bool important,
@@ -149,14 +152,14 @@ void css_cascaded_style_add_held(CssCascadedStyle *s, const char *name, CssOrigi
                                  uint32_t seq, uint32_t decl_order, const char *value)
 {
     csd_add(s, name, origin, important, element_attached, layer, specificity, CSS_SCOPE_PROXIMITY_NONE, seq,
-            decl_order, value, false);
+            decl_order, value, NULL, false);
 }
 
 void css_cascaded_style_add_matched(CssCascadedStyle *s, const CssMatchedDeclaration *d)
 {
     DCHECK(d != NULL, "an author match result's declaration was added through nothing");
     csd_add(s, d->name, CSS_ORIGIN_AUTHOR, d->important, false, d->layer, d->specificity, d->proximity, d->seq,
-            d->decl_order, d->value, false);
+            d->decl_order, d->value, d->base, false);
 }
 
 static int csd_ref_cmp(const void *a, const void *b)
@@ -189,7 +192,7 @@ static uint32_t csd_probe(const CsdValue *tab, uint32_t cap, const char *name)
     return i;
 }
 
-static void csd_store(CssCascadedStyle *s, const char *name, char *value, CssOrigin origin)
+static void csd_store(CssCascadedStyle *s, const char *name, char *value, CssOrigin origin, const char *base)
 {
     uint32_t i = csd_probe(s->tab, s->tab_cap, name);
 
@@ -199,6 +202,7 @@ static void csd_store(CssCascadedStyle *s, const char *name, char *value, CssOri
     s->tab[i].name = name;
     s->tab[i].value = value;
     s->tab[i].origin = origin;
+    s->tab[i].base = base;
     s->tab_used++;
 }
 
@@ -233,14 +237,14 @@ static void csd_add_run(const CssCascadedStyle *s, CssCascade *c, uint32_t start
         if (d->origin == CSS_ORIGIN_PRESENTATIONAL_HINT) ++*hints;
         if (d->origin == CSS_ORIGIN_UA) ++*uas;
         css_cascade_add(c, d->origin, d->important, d->element_attached, d->layer, d->specificity, d->proximity,
-                        d->seq, d->decl_order, d->value);
+                        d->seq, d->decl_order, d->value, d->base);
     }
 }
 
 /* The cascade over one run, or over a group pair's two runs together (css-logical-1 §4: "This shared value is
    determined by cascading the declarations of both properties together as one"). Owned. */
 static char *csd_cascade(const CssCascadedStyle *s, const char *name, uint32_t start, uint32_t len,
-                         uint32_t pstart, uint32_t plen, CssOrigin *origin)
+                         uint32_t pstart, uint32_t plen, CssOrigin *origin, const char **base)
 {
     CssCascade *c = css_cascade_create(s->layers);
     unsigned hints = 0, uas = 0;
@@ -256,7 +260,7 @@ static char *csd_cascade(const CssCascadedStyle *s, const char *name, uint32_t s
             "css-logical-1 §4 group pair on one element. Each origin is one Order of Appearance position, so "
             "give the origin's table an order over its rows and pass it as the declaration position",
             name, hints, uas);
-    out = css_cascade_value(c, origin);
+    out = css_cascade_value(c, origin, base);
     css_cascade_free(c);
     return out;
 }
@@ -283,13 +287,14 @@ void css_cascaded_style_resolve(CssCascadedStyle *s)
     for (i = 0; i < s->n; i += len) {
         const char *name = s->by_name[i].name;
         CssOrigin origin = CSS_ORIGIN_UA;
+        const char *base = NULL;
         char *value;
         bool physical;
 
         csd_run(s, name, &len);
         if (css_logical_group_of(name, &physical) != CSS_LOGICAL_GROUP_NONE) continue;
-        value = csd_cascade(s, name, i, len, 0, 0, &origin);
-        csd_store(s, name, value, origin);
+        value = csd_cascade(s, name, i, len, 0, 0, &origin, &base);
+        csd_store(s, name, value, origin, base);
     }
     s->phase = CSD_UNGROUPED_DONE;
 }
@@ -306,6 +311,7 @@ static void csd_resolve_grouped(CssCascadedStyle *s)
         const char *partner;
         uint32_t pstart, plen;
         CssOrigin origin = CSS_ORIGIN_UA;
+        const char *base = NULL;
         bool physical;
         char *value;
 
@@ -318,9 +324,9 @@ static void csd_resolve_grouped(CssCascadedStyle *s)
                 "different mapping logic, so a grouped property always has a partner and is never its own",
                 name, partner != NULL ? "itself" : "no partner");
         pstart = csd_run(s, partner, &plen);
-        value = csd_cascade(s, name, i, len, pstart, plen, &origin);
-        csd_store(s, name, value, origin);
-        csd_store(s, partner, value != NULL ? csd_strdup(value) : NULL, origin);
+        value = csd_cascade(s, name, i, len, pstart, plen, &origin, &base);
+        csd_store(s, name, value, origin, base);
+        csd_store(s, partner, value != NULL ? csd_strdup(value) : NULL, origin, base);
     }
     s->phase = CSD_RESOLVED;
 }
@@ -361,4 +367,9 @@ bool css_cascaded_style_from_author(CssCascadedStyle *s, const char *name)
     const CsdValue *v = csd_resolved(s, name);
 
     return v->value != NULL && v->origin == CSS_ORIGIN_AUTHOR;
+}
+
+const char *css_cascaded_style_base(CssCascadedStyle *s, const char *name)
+{
+    return csd_resolved(s, name)->base;
 }
