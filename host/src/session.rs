@@ -6748,7 +6748,8 @@ impl Session {
     /// @PEERRESULT <head> <json>` and `[host] @PEERPARK <head> <records>` (two documents are two finding sets,
     /// never merged), and each instance of the person's world's as `[host] @OBSERVEDRESULT <head> <json>`; each
     /// solving instance's last identities folded into the record store, with its partition's size after as
-    /// `[host] @SURFACE <json>`, and its park kept in the park store under its key; every instance torn down.
+    /// `[host] @SURFACE <json>`, and its park kept in the park store under its key; every instance torn down. What
+    /// was filed after the profile was let go of, which no file holds, is counted as `[host] @SURFACEUNWRITTEN <json>`.
     /// An instance gone during the session prints nothing, one failing here goes as it fails (bad_message.rs),
     /// and a session any instance left ends in a failure naming them. Named residual. Not covered: the zone's
     /// acceptance of a result document by the census row sets the engine declares (engine/census_rows.mjs reads them), so a document is printed as the
@@ -6831,6 +6832,14 @@ impl Session {
                 bad_message::gone(world, Some(id), &f);
                 gone.push(f);
             }
+        }
+        // Each solving step before the release was folded in there, and a park runs no page code, so a count here is
+        // something a step filed late.
+        if store.unwritten() > 0 {
+            eprintln!(
+                "[host] @SURFACEUNWRITTEN {}",
+                serde_json::json!({"changes": store.unwritten()})
+            );
         }
         // A session an instance left has no whole result: what it would have found is missing from the surface.
         match gone.first() {
