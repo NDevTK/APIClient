@@ -2657,6 +2657,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/hitevery.h"
 #include "fixture/scrollroot.h"
 #include "fixture/encodehole.h"
+#include "fixture/transitionhidden.h"
 #include "fixture/transitionstart.h"
 #include "fixture/formsched.h"
 #include "fixture/jsframe.h"
@@ -3457,6 +3458,7 @@ TF_DOCS[] = {
     { "hitevery", HTML_HITEVERY },
     { "scrollroot", HTML_SCROLLROOT },
     { "encodehole", HTML_ENCODEHOLE },
+    { "transitionhidden", HTML_TRANSITIONHIDDEN },
     { "transitionstart", HTML_TRANSITIONSTART },
     { "formsched", HTML_FORMSCHED },
     { "jsframe", HTML_JSFRAME },

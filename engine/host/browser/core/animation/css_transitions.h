@@ -28,6 +28,9 @@ void css_transitions_free(JSRuntime *rt);
 /* Level 1 §3's steps for `el` at a style change event: complete, cancel and start its transitions from its
    before-change style and its computed (after-change) values, then hold those as the next before-change style. */
 void css_transitions_update(lxb_dom_element_t *el);
+/* The same for an element inside one displayed as `none`, whose own style is not asked: its transitions are cancelled and
+   it holds no before-change style. */
+void css_transitions_update_unrendered(lxb_dom_element_t *el);
 
 /* The removing steps for the element `element` (a wrapper, borrowed): it has no before-change style at the next
    event. Level 1 §3 asks only whether the element was in the document at the previous event; Chrome 155 drops

@@ -24,6 +24,8 @@ struct StyleChangeWalk {
     LayoutJob      *job;      /* owned */
     lxb_dom_node_t *root;     /* the Document; the running flow's nodes, shared by address */
     lxb_dom_node_t *cursor;   /* the element updated next; NULL once the walk is done */
+    lxb_dom_node_t *hidden;   /* the cursor's outermost ancestor displayed as `none`, or NULL: nothing under it is
+                                 rendered, whatever slot it is assigned to */
     bool resolves;            /* a cascade input was written: the update of each element's animations is owed */
     bool loads;               /* each element's text starts its font loads */
     CssFontTextPlace text;    /* where those of the cursor's stand */
@@ -85,6 +87,7 @@ static void walk_advance(StyleChangeWalk *w)
 
     for (; n != kept; n = n->parent) {
         DCHECK(n != NULL, "a style change walk's next element is under no inclusive ancestor of the one before it");
+        if (n == w->hidden) w->hidden = NULL;
         if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) css_cascade_pass_element_shed(lxb_dom_interface_element(n));
     }
     w->cursor = next;
@@ -107,19 +110,24 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
     while (ready && w->cursor != NULL) {
         lxb_dom_element_t *el = lxb_dom_interface_element(w->cursor);
 
-        if (!walk_style_ask(w->cursor)) break;
+        if (w->hidden == NULL && !walk_style_ask(w->cursor)) break;
         if (w->loads && !css_font_selector_declared(w->root)) w->loads = false;
         if (!w->loads && !w->resolves) {
             w->cursor = NULL;
             break;
         }
-        if (w->resolves && !style_image_load_pending(el)) break;
-        if (w->loads && !css_font_selector_load_text(el, &w->text)) break;
+        /* An element that is not rendered loads neither an image nor a font. */
+        if (w->hidden == NULL && w->resolves && !style_image_load_pending(el)) break;
+        if (w->hidden == NULL && w->loads && !css_font_selector_load_text(el, &w->text)) break;
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
-        if (w->resolves) {
+        if (w->resolves && w->hidden != NULL) {
+            css_animations_update_unrendered(el);
+            css_transitions_update_unrendered(el);
+        } else if (w->resolves) {
             css_animations_update(el);
             css_transitions_update(el);
         }
+        if (w->hidden == NULL && css_computed_display_is(el, CSS_KEYWORD_NONE)) w->hidden = w->cursor;
         g_elements++;
         walk_advance(w);
         /* A settle the update made (an animation's ready promise) can run page code on a call-root flow; a rest
