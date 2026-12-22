@@ -29,6 +29,7 @@
 #include "core/dom/element_scrolling.h"
 #include "core/dom/element_view.h"
 #include "core/dom/node.h"
+#include "core/dom/selection_change.h"
 #include "core/dom/shadow_root.h"
 #include "core/dom/slot.h"
 #include "core/events/event.h"
@@ -46,6 +47,7 @@
 #include "core/html/html_select.h"
 #include "core/html/integer_microsyntax.h"
 #include "core/html/text_control_change.h"
+#include "core/html/text_control_selection.h"
 #include "core/html/user_activation.h"
 #include "core/input/keyboard_activation.h"
 #include "core/layout/layout_job.h"
@@ -1294,6 +1296,7 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
                 JSContext *realm = document_realm_of(node_of(entry));
 
                 keyboard_activation_release(realm, entry);
+                text_control_selection_set_inner_scroll(realm, lxb_dom_interface_element(node_of(entry)), 0);
                 if (text_control_change_commit(realm, entry)) {
                     JSValue type = JS_NewString(realm, "change");
 
@@ -1395,6 +1398,8 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
                        frame's document already had focused. */
                     navigation_set_focus_changed(realm, true);
                     focused_area_designate(realm, kind == FA_VIEWPORT ? JS_NULL : entry, s->visible);
+                    if (kind == FA_ELEMENT && (html_form_is_textarea(n) || text_control_selection_has_cursor(n)))
+                        selection_change_enter_control(realm, n);
                 }
             }
             /* Where the chain left this agent, this entry stands for the container's designation in the parent,

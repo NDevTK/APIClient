@@ -1198,17 +1198,22 @@ CssPx css_font_advance_measure_px(lxb_dom_element_t *el, FontId face, uint32_t c
                         font_metrics_advance_measure_em(face, codepoint, css_cv_advance_direction(el, codepoint)));
 }
 
-CssPx css_font_ch_px(lxb_dom_element_t *el)
+/* The advance of the character `cp` in the face that renders it for `el`. */
+static CssPx cv_character_advance(lxb_dom_element_t *el, uint32_t cp)
 {
     FontFallbackList faces;
-    FontId zero;
+    FontId face;
 
     css_font_fallback_list(el, &faces);
-    zero = font_matching_font_for_character(&faces, 0x0030, NULL);
+    face = font_matching_font_for_character(&faces, cp, NULL);
     font_fallback_list_free(&faces);
     return css_px_scale(css_font_size_px(el),
-                        font_metrics_typical_advance_measure_em(zero, 0x0030, css_cv_advance_direction(el, 0x0030)));
+                        font_metrics_typical_advance_measure_em(face, cp, css_cv_advance_direction(el, cp)));
 }
+
+CssPx css_font_ch_px(lxb_dom_element_t *el) { return cv_character_advance(el, 0x0030); }
+
+CssPx css_font_space_px(lxb_dom_element_t *el) { return cv_character_advance(el, 0x0020); }
 
 /* §6.1.1's "THE COMPUTED METRICS CORRESPONDING TO THE INITIAL VALUES of the font and line-height properties",
    which is the answer for `lh` on an element with no parent and for `rlh` in a document with no root element.

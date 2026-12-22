@@ -632,6 +632,30 @@ void input_value_set_shown(JSContext *ctx, JSValueConst wrap, JSValueConst text)
     JS_FreeValue(ctx, value);
 }
 
+/* `typed` as a field of one line takes it (Blink's TextFieldInputType::HandleBeforeTextInsertedEvent): the line breaks at
+   its end left out and each other one a space. Owned. */
+static JSValue iv_one_line(JSContext *ctx, JSValueConst typed)
+{
+    size_t n = 0, w = 0;
+    const uint16_t *s = JS_ToCStringLenUTF16(ctx, &n, typed);
+    uint16_t *line;
+    JSValue out;
+
+    CHECK(s != NULL, "input: a typed text could not be read in code units");
+    while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) n--;
+    line = lexbor_malloc((n + 1) * sizeof *line);
+    CHECK(line != NULL, "input: OOM bringing a typed text to one line");
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] == '\r' && i + 1 < n && s[i + 1] == '\n') i++;
+        line[w++] = s[i] == '\n' || s[i] == '\r' ? ' ' : s[i];
+    }
+    out = JS_NewStringUTF16(ctx, line, w);
+    CHECK(!JS_IsException(out), "input: OOM building a line of typed text");
+    lexbor_free(line);
+    JS_FreeCStringUTF16(ctx, s);
+    return out;
+}
+
 JSValue input_value_admitted_text(JSContext *ctx, JSValueConst wrap, uint32_t start, uint32_t end, JSValueConst typed)
 {
     lxb_dom_element_t *el;
@@ -640,7 +664,7 @@ JSValue input_value_admitted_text(JSContext *ctx, JSValueConst wrap, uint32_t st
     size_t sn = 0, tn = 0;
     char *text;
 
-    if (iv_state_of(wrap, &el) != INPUT_STATE_NUMBER) return JS_DupValue(ctx, typed);
+    if (iv_state_of(wrap, &el) != INPUT_STATE_NUMBER) return iv_one_line(ctx, typed);
     shown = input_value_shown(ctx, el);
     example = concolic_is(shown) ? concolic_example(ctx, shown) : JS_DupValue(ctx, shown);
     JS_FreeValue(ctx, shown);
