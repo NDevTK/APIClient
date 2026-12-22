@@ -1052,13 +1052,15 @@ static const char MSGIMGLOAD_PREVIEW_PNG[] =
     "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"hand\" width=\"20\" height=\"20\" fill=\"#0000ff\"/>"  \
     "<linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff00ff\"/>"                                  \
     "<stop offset=\"1\" stop-color=\"#ff00ff\"/></linearGradient></svg>"
-/* fixture/ownrun.h's scripts: about a quantum of work each. */
-#define OWNRUN_WORK "for (var orj = 0; orj < 6000; orj++) orn += orj % 3;"
 static const TfServed TF_SERVED[] = {
     /* fixture/recordkind.h's replies whose bytes are files. */
     { "https://x.test/rk/pixel", "image/gif", "GIF89a" },
     { "https://x.test/rk/style", "text/css", "a{}" },
     { "https://x.test/rk/code", "text/javascript", "1" },
+    { "https://x.test/rk/rows?of=7&cb=rkTake", "text/javascript", "rkTake({n:5});" },
+    { "https://x.test/rk/more?cb=rkIn.go", "text/javascript", "/**/rkIn.go([1]);" },
+    { "https://x.test/rk/lib?onload=rkReady", "text/javascript", "(function(){ rkReady(1); })();" },
+    { "https://x.test/rk/plain?v=rkMissing", "text/javascript", "rkReady(2); fetch('/rk/ran');" },
     /* fixture/csphop.h's requests, each answered over one redirect. */
     { "https://x.test/rr/f", "application/json", "{}", .to = "https://other.test/rr/f" },
     { "https://x.test/rr/x", "application/json", "{}", .to = "https://other.test/rr/x" },
@@ -1135,10 +1137,6 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/sheet/lsmissing.css", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/sheet/ls4.css", "text/css", "html { color: red }" },
     { "https://x.test/sheet/ls5.css", "text/css", "html { color: red }" },
-    { "https://x.test/sheet/or.css", "text/css", "html { color: rgb(1, 2, 3) }" },
-    { "https://x.test/chunk/or1.js", "text/javascript", OWNRUN_WORK },
-    { "https://x.test/chunk/or2.js", "text/javascript", OWNRUN_WORK },
-    { "https://x.test/chunk/or3.js", "text/javascript", OWNRUN_WORK },
     /* The sheets and scripts of fixture/sheetblock.h's documents. */
     { "https://x.test/pl/missing.js", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/pl/missing.css", "text/plain", "Not Found", 0, 404 },
@@ -2169,6 +2167,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/linkimage.h"
 #include "fixture/fontload.h"
 #include "fixture/focusbox.h"
+#include "fixture/repaint.h"
 #include "fixture/focusring.h"
 #include "fixture/altbutton.h"
 #include "fixture/inputbutton.h"
@@ -2465,9 +2464,13 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/persontype.h"
 #include "fixture/assumeloop.h"
 #include "fixture/closurekinds.h"
-#include "fixture/orphanlist.h"
 #include "fixture/handparam.h"
+#include "fixture/enterkey.h"
+#include "fixture/caretkeys.h"
+#include "fixture/mouseselect.h"
 #include "fixture/personwheel.h"
+#include "fixture/personpointer.h"
+#include "fixture/personact.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
 #include "fixture/opdue.h"
@@ -2552,6 +2555,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/frameviewport.h"
 #include "fixture/svgres.h"
 #include "fixture/menulist.h"
+#include "fixture/webfont.h"
 #include "fixture/controlstyled.h"
 #include "fixture/bgimage.h"
 #include "fixture/imagescale.h"
@@ -2782,6 +2786,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/msghost.h"
 #include "fixture/msgjson.h"
 #include "fixture/clickhash.h"
+#include "fixture/leanacts.h"
 #include "fixture/msgchaincoop.h"
 #include "fixture/flagflow.h"
 #include "fixture/swapfn.h"
@@ -2827,9 +2832,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/mediasrc.h"
 #include "fixture/tasetunk.h"
 #include "fixture/cellref.h"
-#include "fixture/ownrun.h"
-#include "fixture/looplen.h"
-#include "fixture/ownsplit.h"
 #if !APICLIENT_DEV
 #include "fixture/gapsite.h"   /* crosses DFAIL constructs, which abort a dev build */
 #endif
@@ -2908,6 +2910,7 @@ TF_DOCS[] = {
     { "linkimage", HTML_LINKIMAGE },
     { "fontload", HTML_FONTLOAD },
     { "focusbox", HTML_FOCUSBOX },
+    { "repaint", HTML_REPAINT },
     { "focusring", HTML_FOCUSRING },
     { "altbutton", HTML_ALTBUTTON },
     { "inputbutton", HTML_INPUTBUTTON },
@@ -2953,9 +2956,6 @@ TF_DOCS[] = {
     { "modload", HTML_MODLOAD },
     { "scripterr", HTML_SCRIPTERR },
     { "dwspin", HTML_DWSPIN },
-    { "ownrun", HTML_OWNRUN },
-    { "looplen", HTML_LOOPLEN },
-    { "ownsplit", HTML_OWNSPLIT, .cookie = "ossrv=s1; Path=/p" },
     { "sheetblock", HTML_SHEETBLOCK },
     { "sheetfork", HTML_SHEETFORK },
     { "dwpause", HTML_DWPAUSE },
@@ -3267,9 +3267,13 @@ TF_DOCS[] = {
     { "persontype", HTML_PERSONTYPE },
     { "assumeloop", HTML_ASSUMELOOP },
     { "closurekinds", HTML_CLOSUREKINDS },
-    { "orphanlist", HTML_ORPHANLIST },
     { "handparam", HTML_HANDPARAM },
+    { "enterkey", HTML_ENTERKEY },
+    { "caretkeys", HTML_CARETKEYS },
+    { "mouseselect", HTML_MOUSESELECT },
     { "personwheel", HTML_PERSONWHEEL },
+    { "personpointer", HTML_PERSONPOINTER },
+    { "personact", HTML_PERSONACT },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
     { "opdue", HTML_OPDUE },
@@ -3358,6 +3362,7 @@ TF_DOCS[] = {
     { "frameviewport", HTML_FRAMEVIEWPORT },
     { "svgres", HTML_SVGRES },
     { "menulist", HTML_MENULIST },
+    { "webfont", HTML_WEBFONT },
     { "controlstyled", HTML_CONTROLSTYLED },
     { "bgimage", HTML_BGIMAGE },
     { "imagescale", HTML_IMAGESCALE },
@@ -3629,6 +3634,7 @@ TF_DOCS[] = {
     { "msghost", HTML_MSGHOST },
     { "msgjson", HTML_MSGJSON },
     { "clickhash", HTML_CLICKHASH },
+    { "leanacts", HTML_LEANACTS },
     { "msgchaincoop", HTML_MSGCHAINCOOP, OPENER_POLICY_SAME_ORIGIN },
     { "flagflow", HTML_FLAGFLOW },
     { "swapfn", HTML_SWAPFN },
@@ -3792,6 +3798,17 @@ static void tf_host_select(const char *member, const char *flag_page) {
             if (f == COUNTOF(TF_FLAG_PAGES)) (void)tf_doc_named(*d);
             if (!strcmp(*d, page)) g_tf_host = g_tf_hosts[i];
         }
+}
+
+/* Whether this process runs its document as the person's world, set before a realm is built. */
+static bool g_tf_person_world;
+
+/* Whether the document `member`, or NULL for none, is run so. */
+static bool tf_doc_runs_person_world(const char *member) {
+    for (size_t i = 0; member != NULL && i < g_tf_hosts_n; i++)
+        for (const char *const *d = g_tf_hosts[i]->docs; *d; d++)
+            if (!strcmp(*d, member)) return g_tf_hosts[i]->person_world;
+    return false;
 }
 
 static void tf_host_begin(void) {
@@ -8693,6 +8710,11 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
                      JS_NewCFunction(ctx, js_wasm_instance_memory, "wasmInstanceMemory", 3));
     tf_global_define(ctx, g, "wasmMemoryStore", JS_NewCFunction(ctx, js_wasm_memory_store, "wasmMemoryStore", 3));
     tf_global_define(ctx, g, "wasmMemoryLoad", JS_NewCFunction(ctx, js_wasm_memory_load, "wasmMemoryLoad", 2));
+    /* The person's world holds no unknown. */
+    if (g_tf_person_world) {
+        JS_FreeValue(ctx, g);
+        return;
+    }
     /* It stands for state a server injects, so a finding rooted there is labelled with that precondition; the
        claim is given back before platform_agent_free at this fixture's teardowns. */
     if (!concolic_source_precondition_declared_by("test_forced", FIXTURE_STATE_SRC))
@@ -21231,8 +21253,13 @@ int main(int argc, char **argv) {
        The COW hook stays where it was: its position answers a different question (the baseline must not be
        captured), and the two were only ever adjacent. */
     concolic_install_hooks();
-    concolic_install_source_overlay();   /* a SOLVER host: attacker-controlled values are symbolic sources */
-    flow_graph_concolic_selftest(ctx);   /* a parked graph carries a Concolic record; it mints, so after the hooks */
+    /* A solver host makes attacker-controlled values symbolic sources; the person's world reads the spec's own. */
+    g_tf_person_world = tf_doc_runs_person_world(arg_val(argc, argv, "--doc"));
+    if (g_tf_person_world) concolic_declare_browser_only();
+    else {
+        concolic_install_source_overlay();
+        flow_graph_concolic_selftest(ctx);   /* a parked graph carries a Concolic record, which only a solver host mints */
+    }
 
     /* BASELINE setup (mark 0): the globals here must NOT be captured, so install the COW hook AFTER.
        THIS FIXTURE'S DOCUMENT IS ITS OWN TOP-LEVEL TRAVERSABLE, so §8.1.3.1's top-level creation URL is the
@@ -21277,6 +21304,15 @@ int main(int argc, char **argv) {
         g_park_at_events = strtol(park_at, &end, 10);
         CHECK(*park_at != '\0' && *end == '\0' && g_park_at_events > 0 && doc_name && cold_park_path,
               "--park-at-events takes a positive count of scheduler events, with --doc and --cold-park");
+    }
+    /* The store's room for that park (cold_park_set_room): the members past it are left out of the residue. */
+    const char *park_room = arg_val(argc, argv, "--park-room");
+    if (park_room) {
+        char *end;
+        const unsigned long long room = strtoull(park_room, &end, 10);
+
+        CHECK(*park_room != '\0' && *end == '\0' && park_at, "--park-room takes a count of bytes, with --park-at-events");
+        cold_park_set_room(room);
     }
     /* Under `--cold-resume-other-build` the resume reads a residue this binary parked as another binary's: its claim
        and the host's writer record both name another digest, so every member replays from its recipe. A residue
@@ -21424,7 +21460,7 @@ int main(int argc, char **argv) {
     /* INDEXED DATABASE'S PUT/GET ROUND TRIP, at the BASELINE and before the time-travel hooks — the same
        position core/file/file_system.c's two roots are built at, and for the same reason: a record written
        here belongs to the pre-boot baseline rather than to whichever flow happened to run first. */
-    idb_store_selftest(ctx);
+    if (!g_tf_person_world) idb_store_selftest(ctx);   /* it stores an unknown reply */
     /* WebAssembly Core §4.6's interpreter over the wasm validator's side tables, at the baseline: its memories
        are owner objects of the agent's memory instance class, which tf_agent_init declares. A `--doc` run leaves
        the testsuite's scripts to the `--min` run: they read no document and cost more than most documents do. */
@@ -21561,17 +21597,20 @@ int main(int argc, char **argv) {
     css_logical_writing_mode_selftest(dom);
     abs_inline_cb_selftest(dom);
     tf_selftest_tree_remove(dom, selftest_tree);
-    /* AFTER the platform init above, because the two rows it checks are declared by window_message_init. */
-    tf_selftest_run("message_source_selftest");   /* §9.3.3's sources, and the unforgeable-origin rule that decides their findings */
-    /* AT THE BASELINE, where no flow has narrowed anything — the pins it writes are cleared after each one,
-       for the reason the §9.3.3 block above states. */
-    tf_selftest_run_ctx("pin_kind_selftest", ctx);      /* a pin is a VALUE and not its §7.1.19 spelling */
-    tf_selftest_run("pins_each_selftest");        /* …and a witness states each pinned source once, at its nearest copy */
-    tf_selftest_run_ctx("pin_algo_selftest", ctx);     /* …and only §7.2.14's arm determines one; §7.2.13's leaves a SET */
-    tf_selftest_run_ctx("pin_subject_selftest", ctx);  /* …and it names the value compared, never a source it was derived from */
-    tf_selftest_run_ctx("string_limit_concat_selftest", ctx);   /* the concolic `+` throws where its length bound passes the limit */
-    tf_selftest_run_ctx("nameless_carry_selftest", ctx);   /* a nameless receiver's reason reaches its member */
-    tf_selftest_run("looseeq_selftest");          /* …and that SET is a real narrowing, filed as the predicate that held */
+    /* The solver's own, which mint unknowns: the person's world has none. */
+    if (!g_tf_person_world) {
+        /* AFTER the platform init above, because the two rows it checks are declared by window_message_init. */
+        tf_selftest_run("message_source_selftest");   /* §9.3.3's sources, and the unforgeable-origin rule that decides their findings */
+        /* AT THE BASELINE, where no flow has narrowed anything — the pins it writes are cleared after each one,
+           for the reason the §9.3.3 block above states. */
+        tf_selftest_run_ctx("pin_kind_selftest", ctx);      /* a pin is a VALUE and not its §7.1.19 spelling */
+        tf_selftest_run("pins_each_selftest");        /* …and a witness states each pinned source once, at its nearest copy */
+        tf_selftest_run_ctx("pin_algo_selftest", ctx);     /* …and only §7.2.14's arm determines one; §7.2.13's leaves a SET */
+        tf_selftest_run_ctx("pin_subject_selftest", ctx);  /* …and it names the value compared, never a source it was derived from */
+        tf_selftest_run_ctx("string_limit_concat_selftest", ctx);   /* the concolic `+` throws where its length bound passes the limit */
+        tf_selftest_run_ctx("nameless_carry_selftest", ctx);   /* a nameless receiver's reason reaches its member */
+        tf_selftest_run("looseeq_selftest");          /* …and that SET is a real narrowing, filed as the predicate that held */
+    }
     tf_selftest_run("tree_construction_write_selftest");   /* §13.2.6's DOM writes, and the character merge's bytes */
     /* HTML §7.5.2 "Loading HTML documents"' parser over the Document that now has its realm and navigable: the
        open is the baseline's, and the parse is the networking task every timeline takes (main.c's install), so
@@ -21711,7 +21750,13 @@ int main(int argc, char **argv) {
         thread_work_census(&at_run);
         g_tf_walk_at_run = (long)at_run.charged_input[THREAD_WORK_DOM_WALK];
     }
-    engine_run(ctx, cold_residue);   /* @H + @S detection */
+    if (g_tf_person_world) {
+        CHECK(cold_residue == NULL, "a document whose run is the person's world was resumed from a park");
+        engine_set_presented();   /* it waits for the person's next act, and the run ends where none comes */
+        engine_run_person_world(ctx);
+    } else {
+        engine_run(ctx, cold_residue);   /* @H + @S detection */
+    }
     if (cold_whole_path) tf_whole_store(cold_whole_path);
     /* No verify call: the candidate re-fires are FLOWS on the same frontier, so engine_run already ran them. */
     /* THE TREE IS NOT DESTROYED HERE ANY MORE — it goes at the END of this function, where main.c's own

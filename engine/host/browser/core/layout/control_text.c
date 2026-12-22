@@ -244,31 +244,58 @@ bool control_text_is_placeholder(lxb_dom_element_t *el)
 
 /* ---- the caret and the geometry ------------------------------------------------------------------------------- */
 
-bool control_text_caret(JSContext *ctx, lxb_dom_element_t *el, size_t *at)
+/* The code points of the shown text before the offset `at` of the value, in code units. */
+static size_t ct_code_points(const struct ControlText *t, uint32_t at)
+{
+    uint32_t units = 0;
+    size_t n = 0, i;
+
+    for (i = 0; i < t->len && units < at; i++) {
+        /* One of four bytes is two code units; a password's dots are one a code point of its value, whose units past the
+           BMP its caret counts as one here. */
+        if ((t->bytes[i] & 0xc0) == 0x80) continue;
+        units += t->bytes[i] >= 0xf0 ? 2 : 1;
+        n++;
+    }
+    return n;
+}
+
+/* Whether `el` is a text control that has the focus. */
+static bool ct_focused(JSContext *ctx, lxb_dom_element_t *el)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(el);
     ControlTextKind kind = control_text_kind(el);
-    const struct ControlText *t;
-    uint32_t start, end, units = 0;
     bool unused = false;
-    size_t i;
 
-    if ((kind != CONTROL_TEXT_FIELD && kind != CONTROL_TEXT_AREA) || !focus_element_has_the_focus(ctx, n) ||
-        html_element_actually_disabled(ctx, n, &unused) ||
-        lxb_dom_element_has_attribute(el, (const lxb_char_t *)"readonly", 8))
-        return false;
+    return (kind == CONTROL_TEXT_FIELD || kind == CONTROL_TEXT_AREA) && focus_element_has_the_focus(ctx, n) &&
+           !html_element_actually_disabled(ctx, n, &unused);
+}
+
+bool control_text_caret(JSContext *ctx, lxb_dom_element_t *el, size_t *at, bool *upstream)
+{
+    const struct ControlText *t;
+    uint32_t start, end;
+
+    if (!ct_focused(ctx, el) || lxb_dom_element_has_attribute(el, (const lxb_char_t *)"readonly", 8)) return false;
     text_control_selection_offsets(ctx, el, &start, &end);
     if (start != end) return false;
+    *upstream = text_control_selection_upstream(ctx, el);
     t = ct_of(el);
-    *at = 0;
-    if (t->placeholder) return true;
-    for (i = 0; i < t->len && units < end; i++) {
-        /* The code points before the offset, one of four bytes being two code units; a password's dots are one a code
-           point of its value, whose units past the BMP its caret counts as one here. */
-        if ((t->bytes[i] & 0xc0) == 0x80) continue;
-        units += t->bytes[i] >= 0xf0 ? 2 : 1;
-        ++*at;
-    }
+    *at = t->placeholder ? 0 : ct_code_points(t, end);
+    return true;
+}
+
+bool control_text_selected(JSContext *ctx, lxb_dom_element_t *el, size_t *from, size_t *to)
+{
+    const struct ControlText *t;
+    uint32_t start, end;
+
+    if (!ct_focused(ctx, el)) return false;
+    text_control_selection_offsets(ctx, el, &start, &end);
+    t = ct_of(el);
+    if (start == end || t->placeholder) return false;
+    *from = ct_code_points(t, start);
+    *to = ct_code_points(t, end);
     return true;
 }
 
@@ -283,6 +310,8 @@ bool control_text_offset_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
         /* LayoutThemeDefault::PopupInternalPaddingStart. */
         if (kind == CONTROL_TEXT_MENU_LIST && layout_theme_effective_appearance(el) != LAYOUT_THEME_APPEARANCE_NONE)
             *out = css_px(4.0);
+        if (kind == CONTROL_TEXT_FIELD)
+            *out = css_px(-text_control_selection_inner_scroll(document_realm_of(lxb_dom_interface_node(el)), el));
         return true;
     }
     /* From the baseline the control states to the one its text's line has in a line box of the control's own line height,

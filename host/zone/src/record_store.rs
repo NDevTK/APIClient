@@ -25,13 +25,13 @@ use apiclient_view::endpoint::GroupKey;
 use apiclient_view::identity::{Identity, Line};
 use apiclient_view::surface::{
     ApiRow, Construct, Feed, GapRow, ParkedRow, ParkedSearch, RefusedRow, Row, RowKey, Search,
-    Witness,
+    SentHere, Witness,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::document_name::name_parent;
-use crate::groups::{Groups, Moved};
+use crate::groups::{self, Groups, Moved};
 use crate::observed::{self, Endpoint, Exchange, Kept};
 use crate::splits::{self, Splits};
 use crate::{api_row, entry_row, finding_row, parked_row};
@@ -104,13 +104,24 @@ struct Partition {
     /// The file's name before its extension, a digest of the partition, which keys it in the index.
     stem: String,
     path: PathBuf,
-    /// The file, open for appending.
-    file: File,
+    /// The file, open for appending; None once the store was released (RecordStore::release).
+    file: Option<File>,
     /// The change lines the file holds after its first.
     lines: u64,
 }
 
 impl Partition {
+    /// One first asked for after the store was released: what this session files, and nothing of the profile's.
+    fn released(path: &Path, stem: &str) -> Partition {
+        Partition {
+            sets: BTreeMap::new(),
+            stem: stem.to_owned(),
+            path: path.to_owned(),
+            file: None,
+            lines: 0,
+        }
+    }
+
     fn entries(&self) -> u64 {
         self.sets.values().map(|s| s.at.len() as u64).sum()
     }
@@ -122,8 +133,8 @@ impl Partition {
 
     /// `text`, `n` change lines, appended to the file.
     fn append(&mut self, text: &str, n: u64) {
-        self.file
-            .write_all(text.as_bytes())
+        let Some(file) = &mut self.file else { return };
+        file.write_all(text.as_bytes())
             .unwrap_or_else(|e| panic!("{} cannot be written: {e}", self.path.display()));
         self.lines += n;
     }
@@ -131,6 +142,7 @@ impl Partition {
     /// The file rewritten as one line per identity under `partition`, in the order of their last change, so a
     /// read restores the handover order; it replaces the old by rename.
     fn compact(&mut self, partition: &str) {
+        debug_assert!(self.file.is_some(), "a released partition grew its file");
         let mut text = format!("{MAGIC}\t{partition}\n");
         for (spelling, set) in &self.sets {
             for id in set.order.values() {
@@ -149,7 +161,7 @@ impl Partition {
                 self.path.display()
             )
         });
-        self.file = append_to(&self.path);
+        self.file = Some(append_to(&self.path));
         self.lines = self.entries();
     }
 }
@@ -171,7 +183,8 @@ struct Index {
     counts: HashMap<String, u64>,
     total: u64,
     path: PathBuf,
-    file: File,
+    /// Open for appending; None once the store was released.
+    file: Option<File>,
     lines: u64,
 }
 
@@ -216,7 +229,7 @@ impl Index {
         Index {
             total: counts.values().sum(),
             counts,
-            file: append_to(&path),
+            file: Some(append_to(&path)),
             path,
             lines,
         }
@@ -231,8 +244,8 @@ impl Index {
         }
         self.total = self.total - was + n;
         self.counts.insert(stem.to_owned(), n);
-        self.file
-            .write_all(format!("{stem}\t{n}\n").as_bytes())
+        let Some(file) = &mut self.file else { return };
+        file.write_all(format!("{stem}\t{n}\n").as_bytes())
             .unwrap_or_else(|e| panic!("{} cannot be written: {e}", self.path.display()));
         self.lines += 1;
         if self.lines > 2 * self.counts.len() as u64 + SLACK_LINES {
@@ -252,7 +265,7 @@ impl Index {
                     self.path.display()
                 )
             });
-            self.file = append_to(&self.path);
+            self.file = Some(append_to(&self.path));
             self.lines = self.counts.len() as u64;
         }
     }
@@ -341,6 +354,8 @@ pub struct RecordStore {
     index: Index,
     /// The next change's sequence number.
     seq: u64,
+    /// The changes filed after the store was released, which no file holds.
+    unwritten: u64,
     reporters: ReporterId,
     /// The solver panel's rows.
     feed: Feed,
@@ -385,6 +400,7 @@ impl RecordStore {
             parts: BTreeMap::new(),
             index: Index::load(dir),
             seq: 1,
+            unwritten: 0,
             reporters: RESTORED,
             feed: Feed::default(),
             gap_totals: HashMap::new(),
@@ -401,6 +417,21 @@ impl RecordStore {
         }
     }
 
+    /// The profile's files closed and touched no more, so another host may open the store: what is filed after stays
+    /// in this session's memory, which its last results still read, and is counted (`unwritten`).
+    pub fn release(&mut self) {
+        self.index.file = None;
+        for p in self.parts.values_mut() {
+            p.file = None;
+        }
+    }
+
+    /// How many changes were filed after the store was released: known to this session, and to no later one unless a
+    /// park's member replays to them.
+    pub fn unwritten(&self) -> u64 {
+        self.unwritten
+    }
+
     /// `partition`'s sets, read from its file at the first ask. The file's name is a digest of the partition,
     /// and its first line names the partition, which is asserted: the file is this zone's own write.
     fn part(&mut self, partition: &str) -> &mut Partition {
@@ -408,7 +439,11 @@ impl RecordStore {
             let digest = Sha256::digest(partition.as_bytes());
             let name: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
             let path = self.dir.join(format!("{name}.set"));
-            let p = load(&path, &name, partition, &mut self.seq);
+            let p = if self.index.file.is_some() {
+                load(&path, &name, partition, &mut self.seq)
+            } else {
+                Partition::released(&path, &name)
+            };
             self.index.state(&name, p.plain());
             self.parts.insert(partition.to_owned(), p);
         }
@@ -530,7 +565,10 @@ impl RecordStore {
                 part.compact(&r.partition);
             }
         }
-        let (stem, plain) = (part.stem.clone(), part.plain());
+        let (stem, plain, released) = (part.stem.clone(), part.plain(), part.file.is_none());
+        if released {
+            self.unwritten += out.added as u64;
+        }
         self.index.state(&stem, plain);
         self.seq = seq;
         out
@@ -733,26 +771,73 @@ impl RecordStore {
 
     /// `sent` added to each endpoint it was sent to that `to` takes; those where it is the first of its shape.
     fn sent(&mut self, sent: &Kept, to: impl Fn(&GroupKey) -> bool) -> Vec<GroupKey> {
-        let (body, keys) = observed::read(&sent.exchange, &self.splits);
+        let parts = observed::read(&sent.exchange, &self.splits);
         let mut new = Vec::new();
-        for key in keys.into_iter().filter(to) {
+        for part in parts.into_iter().filter(|p| to(&p.key)) {
+            let key = part.key;
             let split = self.splits.of(&key);
             let e = self
                 .observed
                 .entry(key.clone())
                 .or_insert_with(|| Endpoint::new(key.clone(), split));
-            if e.add(sent, body.clone()) {
+            if e.add(sent, part.body, part.beside) {
                 new.push(key.clone());
             }
             self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
             let moved = self.groups.observe(&key, &self.splits);
             self.regroup(moved);
+            self.tell_records(&key);
         }
         new
     }
 
+    /// What the page itself sent to the addresses of `key`'s template, by whatever method and for whatever operation: each
+    /// header by the value it was last sent with there.
+    fn sent_here(&self, key: &GroupKey) -> SentHere {
+        let mut here = SentHere::default();
+        let mut methods = BTreeSet::new();
+        let mut alike: Vec<&Endpoint> = self
+            .observed
+            .values()
+            .filter(|e| e.row.key.origin == key.origin && splits::alike(&e.row.key, key))
+            .collect();
+        alike.sort_by(|a, b| a.row.key.cmp(&b.row.key));
+        for e in alike {
+            methods.insert(&e.row.key.method);
+            for (name, value) in e.row.requests.iter().flat_map(|r| &r.headers) {
+                let same = |(n, _): &&mut (String, String)| n.eq_ignore_ascii_case(name);
+                match here.headers.iter_mut().find(same) {
+                    Some((_, v)) => v.clone_from(value),
+                    None => here.headers.push((name.clone(), value.clone())),
+                }
+            }
+        }
+        let mut methods = methods.into_iter();
+        here.method = methods.next().filter(|_| methods.next().is_none()).cloned();
+        here
+    }
+
+    /// The records of `key`'s template told what the page sent there.
+    fn tell_records(&mut self, key: &GroupKey) {
+        let here = self.sent_here(key);
+        for (partition, identity) in self.groups.alike(key) {
+            let at = RowKey::Record(partition, identity);
+            let Some(Row::Api(a)) = self.feed.get(&at) else {
+                panic!("a group holds a record the feed does not")
+            };
+            if a.sent_here != here {
+                self.feed.edit(&at, |row| {
+                    if let Row::Api(a) = row {
+                        a.sent_here = here.clone();
+                    }
+                });
+            }
+        }
+    }
+
     /// API record `a` as it stands now, in its endpoint's group and in the feed.
-    fn api_row(&mut self, a: ApiRow) {
+    fn api_row(&mut self, mut a: ApiRow) {
+        a.sent_here = self.sent_here(&groups::key_of(&a, &self.splits).0);
         let moved = self.groups.put(&a, &self.splits);
         self.regroup(moved);
         self.feed.upsert(Row::Api(Box::new(a)));
@@ -1075,7 +1160,7 @@ fn load(path: &Path, stem: &str, partition: &str, seq: &mut u64) -> Partition {
         sets: BTreeMap::new(),
         stem: stem.to_owned(),
         path: path.to_owned(),
-        file: append_to(path),
+        file: Some(append_to(path)),
         lines: 0,
     };
     let Some(body) = complete.strip_prefix(header.as_str()) else {
@@ -1301,6 +1386,27 @@ mod tests {
         assert!(s.owed(&mut other).is_empty());
         // A restored identity is no growth.
         assert_eq!(s.absorb(&mut later, &nov(&[A])).added, 0);
+    }
+
+    /// What is filed after the store is let go of is this session's alone, a partition first read then among it.
+    #[test]
+    fn a_released_store_writes_no_file() {
+        let d = Scratch::new("released");
+        let mut s = d.open();
+        let mut r = s.reporter("https://a.test");
+        let first = nov(&[A]);
+        s.absorb(&mut r, &first);
+        let before = d.file();
+        s.release();
+        s.absorb(&mut r, &nov(&[B]));
+        let mut other = s.reporter("https://b.test");
+        s.absorb(&mut other, &first);
+        assert_eq!(d.file(), before, "a released store has the one file it had");
+        assert_eq!(s.partition_size("https://a.test"), 2);
+        assert_eq!(s.partition_size("https://b.test"), 1);
+        assert_eq!(s.profile_size(), 3);
+        assert_eq!(s.unwritten(), 2, "what no file holds is counted");
+        assert_eq!(d.open().profile_size(), 1, "the next host reads what stood");
     }
 
     /// A last line the host did not finish is cut off at the next read, and what was whole survives.
@@ -2129,6 +2235,80 @@ mod tests {
         );
     }
 
+    /// Two addresses no run determined are one endpoint where they come from one place, and two where they do not.
+    #[test]
+    fn an_unknown_address_is_its_source_s() {
+        let dir = Scratch::new("unknown-address");
+        let mut s = dir.open();
+        let mut r = s.reporter("https://a.test");
+        for (id, from) in [(A, "{f.arg0}"), (B, "{g.arg0}")] {
+            let mut v: Value =
+                serde_json::from_str(&shaped_line(id, &[from, "/token"])).expect("a row");
+            v["resolved"] = Value::Null;
+            assert!(s.records(&mut r, &record_page(&[v.to_string()])).is_empty());
+        }
+        let groups = |s: &RecordStore| -> Vec<(String, usize)> {
+            let rows = s.feed().rows().filter_map(|r| match r {
+                Row::Group(g) => Some((g.key.origin.clone(), g.records.len())),
+                _ => None,
+            });
+            let mut v: Vec<_> = rows.collect();
+            v.sort();
+            v
+        };
+        let two = [("{f.arg0}".to_owned(), 1), ("{g.arg0}".to_owned(), 1)];
+        assert_eq!(groups(&s), two);
+        let mut v: Value =
+            serde_json::from_str(&shaped_line(B, &["{f.arg0}", "/token"])).expect("a row");
+        v["resolved"] = Value::Null;
+        assert!(s.records(&mut r, &record_page(&[v.to_string()])).is_empty());
+        assert_eq!(groups(&s), [("{f.arg0}".to_owned(), 2)]);
+    }
+
+    /// A record is told what the page sent to its address, whichever came first and by whatever method, and an operation
+    /// that only its body's example states is marked as one.
+    #[test]
+    fn a_record_knows_what_the_page_sent_there() {
+        let dir = Scratch::new("sent-here");
+        let mut s = dir.open();
+        let mut r = s.reporter("https://a.test");
+        let u = "https://a.test/gql";
+        let mut v: Value = serde_json::from_str(&concrete_line(A, u)).expect("a row");
+        v["method"] = Value::from("{o(ob@1#1).method}.normalize a method()");
+        v["headers"] = serde_json::json!({"Client-ID": "{o(ob@1#1).id}", "Accept": "*/*"});
+        let text = r#"{"operationName":"Play","variables":{}}"#;
+        let span = serde_json::json!({"text": text, "root": "{b}", "attackerSource": false, "shape": "{b}"});
+        v["body"] = serde_json::json!({"encoding": "text", "mime": "text/plain",
+                                       "nodes": [{"type": "string", "spans": [span]}]});
+        let got = s.records(&mut r, &record_page(&[v.to_string()]));
+        assert!(got.is_empty(), "{got:?}");
+        let row = |s: &RecordStore| {
+            let at = RowKey::Record(
+                "https://a.test".to_owned(),
+                Identity::parse(A).expect("one"),
+            );
+            match s.feed().get(&at) {
+                Some(Row::Api(a)) => a.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let a = row(&s);
+        assert_eq!(a.operations[0].value, "Play");
+        assert!(a.operations_by_example && !a.method_known());
+        assert_eq!(a.sent_here, SentHere::default());
+        let mut x = observed::tests::exchange("POST", u, "", "application/json");
+        x.headers = vec![("Client-Id".to_owned(), "k1".to_owned())];
+        s.observed(x.clone(), None);
+        let here = SentHere {
+            method: Some("POST".to_owned()),
+            headers: x.headers.clone(),
+        };
+        assert_eq!(row(&s).sent_here, here);
+        x.method = "PUT".to_owned();
+        s.observed(x, None);
+        assert_eq!(row(&s).sent_here.method, None, "two methods are none alone");
+    }
+
     /// A batch is of each operation it states, on both sides, and an operation the solver has no name for takes any.
     #[test]
     fn an_operation_is_an_endpoint() {
@@ -2174,6 +2354,34 @@ mod tests {
         assert_eq!(groups.count(), 3);
         assert!(s.records(&mut r, &line(B, &["C"])).is_empty());
         assert_eq!(taken(&s, &new[1]), Some("any".to_owned()));
+    }
+
+    /// A file's identifier before its extension: its param holds the identifier alone, and a split of it states the file's
+    /// own address.
+    #[test]
+    fn a_split_keeps_what_stands_around_the_identifier() {
+        let dir = Scratch::new("split-file");
+        let mut s = dir.open();
+        let file = "149e9513-01fa-4fb0-aad4-566afd725d1b.jpg.webp";
+        let url = format!("https://a.test/1024/live/{file}");
+        let x = observed::tests::exchange("GET", &url, "image", "image/webp");
+        s.observed(x.clone(), None);
+        let key = observed::tests::key_of(&x);
+        assert_eq!(
+            template_text(&key.template),
+            "/1024/live/{live id}.jpg.webp"
+        );
+        let Some(Row::Observed(o)) = s.feed().get(&RowKey::Observed(key.clone())) else {
+            panic!("the exchange has a row")
+        };
+        let value = &o.requests[0].params[0].examples[0].text;
+        assert_eq!(value, "149e9513-01fa-4fb0-aad4-566afd725d1b");
+        assert!(s.split(&key, 2, true));
+        let rows = s.feed().rows().filter_map(|r| match r {
+            Row::Observed(o) => Some(template_text(&o.key.template)),
+            _ => None,
+        });
+        assert_eq!(rows.collect::<Vec<_>>(), [format!("/1024/live/{file}")]);
     }
 
     /// A split divides an endpoint's records and what the page sent there, with every count and document, for a later

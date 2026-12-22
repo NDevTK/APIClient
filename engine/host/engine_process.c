@@ -45,11 +45,12 @@ enum {
     K_PERFORM, K_HOST_ANSWER_REMOTE, K_HOST_ANSWERS_EXHAUSTED, K_JOIN, K_PAINT, K_REQUEST_PAINT_EVERY_WORLD,
     K_SET_OBSERVED_WORLD, K_SET_PRESENTED,
     K_NOVELTY_LEARN = 40, K_NOVELTY_TAKE, K_RECORD_TAKE, K_LEVEL1_ACCOUNT,
-    K_SET_POPUPS_ALLOWED = 44, K_ADOPT_ENVIRONMENT, K_PERSON_CLICK, K_APPLY_VIEW_STATE, K_PERSON_HIT_INTENT,
+    K_SET_POPUPS_ALLOWED = 44, K_ADOPT_ENVIRONMENT, K_PERSON_POINTER, K_APPLY_VIEW_STATE, K_PERSON_HIT_INTENT,
     K_PARK_BLOB, K_PARK_BLOB_PUT, K_PERSON_TRAVERSE, K_PERSON_RESIZE, K_PAINT_DOCUMENT, K_PERSON_KEY,
     K_PERSON_LEAVE, K_SET_REPLAYS_PERSON, K_PERSON_ACT, K_PERSON_ENDED, K_PERSON_NAVIGATE, K_PERSON_DISPLAY,
     K_PERSON_QUIT, K_PACE_CLOCK, K_PACED_WAIT, K_PACED_REACHED, K_PERSON_WHEEL, K_PAINT_SERIAL,
     K_PERSON_FRAGMENT, K_WATCH_PROOF,
+    K_PERSON_MOVE_WAITING, K_PARK_ROOM,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -668,6 +669,7 @@ int engine_process_main(void)
             break;
         }
         case K_REQUEST_PARK: qjs_request_park(); answer_unit(); break;
+        case K_PARK_ROOM: qjs_park_room(take_u64(&c, "park room")); answer_unit(); break;
         case K_PAINT: answer_picture(qjs_paint()); break;
         case K_PAINT_DOCUMENT: answer_picture(qjs_paint_document(take_str(&c, "document name"))); break;
         case K_PAINT_SERIAL: answer_string(qjs_paint_serial(take_str(&c, "document name")), "qjs_paint_serial"); break;
@@ -686,19 +688,27 @@ int engine_process_main(void)
         }
         case K_SET_PRESENTED: qjs_set_presented(); answer_unit(); break;
         case K_SET_POPUPS_ALLOWED: qjs_set_popups_allowed(); answer_unit(); break;
-        case K_PERSON_CLICK: {
-            char *doc = take_str(&c, "the person's click's document");
-            double p[4];
+        case K_PERSON_POINTER: {
+            char *doc = take_str(&c, "the person's pointer act's document");
+            uint64_t kind = take_u64(&c, "the person's pointer act's kind"), n[5];
+            double p[6];
 
-            for (int i = 0; i < 4; i++) {
-                uint64_t bits = take_u64(&c, "the person's click's coordinate");
+            for (int i = 0; i < 6; i++) {
+                uint64_t bits = take_u64(&c, "the person's pointer act's point or movement");
 
                 memcpy(&p[i], &bits, sizeof bits);
             }
-            qjs_person_click(doc, p[0], p[1], p[2], p[3]);
+            for (int i = 0; i < 5; i++) n[i] = take_u64(&c, "the person's pointer act's button, modifiers or number");
+            CHECKF(kind <= 3 && n[0] <= 2 && n[1] <= 7 && n[2] <= 15 && n[3] <= INT32_MAX && n[4] <= UINT32_MAX,
+                   "the zone handed a pointer act of kind %llu with button %llu of %llu, modifiers %llu, clicks %llu",
+                   (unsigned long long)kind, (unsigned long long)n[0], (unsigned long long)n[1], (unsigned long long)n[2],
+                   (unsigned long long)n[3]);
+            qjs_person_pointer(doc, (int)kind, p[0], p[1], p[2], p[3], p[4], p[5], (int)n[0], (int)n[1], (int)n[2],
+                               (int)n[3], (unsigned)n[4]);
             answer_unit();
             break;
         }
+        case K_PERSON_MOVE_WAITING: answer_i32(qjs_person_move_waiting()); break;
         case K_PERSON_WHEEL: {
             char *doc = take_str(&c, "the person's wheel's document");
             double p[6];

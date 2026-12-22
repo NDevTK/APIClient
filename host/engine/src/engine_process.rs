@@ -312,6 +312,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_request_park();
             Event::Unit
         }
+        Call::ParkRoom(bytes) => {
+            inst.qjs_park_room(bytes);
+            Event::Unit
+        }
         Call::RequestPaintEveryWorld => {
             inst.qjs_request_paint_every_world();
             Event::Unit
@@ -328,16 +332,11 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_set_popups_allowed();
             Event::Unit
         }
-        Call::PersonClick {
-            doc,
-            client_x,
-            client_y,
-            screen_x,
-            screen_y,
-        } => {
-            inst.qjs_person_click(&doc, client_x, client_y, screen_x, screen_y);
+        Call::PersonPointer { doc, act } => {
+            inst.qjs_person_pointer(&doc, &act);
             Event::Unit
         }
+        Call::PersonMoveWaiting => Event::I32(inst.qjs_person_move_waiting()),
         Call::PaceClock => {
             inst.qjs_pace_clock();
             Event::Unit
@@ -400,8 +399,12 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         Call::Paint => painted(inst.qjs_paint()),
         Call::PaintDocument(doc) => painted(inst.qjs_paint_document(&doc)),
         Call::PaintSerial(doc) => Event::Bytes(inst.qjs_paint_serial(&doc)),
+        // The process ends with this call, which gives everything the engine holds back at once. Its own teardown
+        // releases it piece by piece, longer the more members it holds, for the leak census that checks a dev build.
         Call::Teardown => {
-            inst.qjs_teardown();
+            if cfg!(debug_assertions) {
+                inst.qjs_teardown();
+            }
             send(&Event::Unit);
             return None;
         }

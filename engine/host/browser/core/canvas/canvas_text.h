@@ -2,9 +2,8 @@
  * preparation algorithm, as Chromium's canvas does them (third_party/blink/renderer/modules/canvas/canvas2d).
  *
  * A context holds its font as the string its getter answers, whose size is absolute, and every use reads it back.
- * Named residual. Not covered: a text's preparation is one step, and an `@font-face` family is not asked for. Next diff
- * builds: the preparation as a machine that rests per shaped run, over the document's font set. Absence shows as: a chart's
- * labels in its web font painted in the fallback face.
+ * Named residual. Not covered: a text's preparation is one step. Next diff builds: it as a machine that rests per shaped
+ * run. Absence shows as: one fillText of a long text holding its page's other tasks.
  * Named residual. Not covered: `italic` (the faces installed have none), `font-variant-caps`, `font-stretch` and
  * `text-rendering`, which a context keeps and the preparation reads none of. Next diff builds: core/fonts/small_caps.h's
  * runs here. Absence shows as: small capitals painted as lowercase. */

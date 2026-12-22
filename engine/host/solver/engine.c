@@ -99,6 +99,7 @@
 #include "solver/pending_index.h" /* which records a reply answers, without walking the frontier to find out */
 #include "solver/reply_record.h"  /* the answered sends, and the trail of them a flow's path has taken */
 #include "solver/assumption_log.h"
+#include "solver/named_callback.h"
 #include "solver/endpoint.h"    /* the @H surface, and one of the three tables no leak walk in this runtime can see */
 #include "solver/entry_point.h"
 #include "solver/novelty.h"     /* the identity set novelty_free gives back beside the @H surface */
@@ -1312,7 +1313,7 @@ int engine_held_open(void) { return g_referenced || g_presented || act_replay_pe
 int engine_presented(void) { return g_presented; }
 
 /* The acts the zone handed this instance of the person's world that no timeline has taken yet, oldest first: the
-   person's clicks and wheels (engine_person_click, engine_person_wheel), which need no presented instance, and the zone's view state
+   person's pointer acts and wheels (engine_person_pointer, engine_person_wheel), which need no presented instance, and the zone's view state
    (engine_view_state), the person's history traversals (engine_person_traverse), resizes of the window
    (engine_person_resize), keys (engine_person_key), the navigation's start (engine_person_navigate), the request to
    close the browser (engine_person_quit) and the navigation away or close (engine_person_leave). Input waiting
@@ -1320,13 +1321,13 @@ int engine_presented(void) { return g_presented; }
    that does not fork has one timeline per document, so each act is taken once. `records` is owned (malloc'd)
    until the act is taken, as are a key's strings. */
 typedef enum {
-    PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY, PRESENTED_NAVIGATE,
+    PRESENTED_POINTER, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY, PRESENTED_NAVIGATE,
     PRESENTED_QUIT, PRESENTED_LEAVE, PRESENTED_WHEEL, PRESENTED_FRAGMENT
 } PresentedActKind;
 typedef struct {
     PresentedActKind kind;
-    uint32_t doc;                                    /* a click's or a wheel's document */
-    double client_x, client_y, screen_x, screen_y;   /* a click */
+    uint32_t doc;                                    /* a pointer act's or a wheel's document */
+    EnginePointer pointer;
     char  *records;                                  /* view state, or a fragment navigation's URL */
     size_t records_len;
     int32_t delta;                                   /* a traversal */
@@ -7247,7 +7248,7 @@ int engine_session_forks(void) { return g_sess_forking; }
    and overwriting would leak a decision blob and pin blob nothing names, keeping the frozen decision prefix under
    them alive. A backstop: the two ways to reach it without a consumer crash where they are born. */
 int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const char *asked, int restartable,
-                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against) {
+                        const char *site, int assumed_slot, int env_slot, const char *priced_name) {
     Flow *f = flow_running();
     FlowPathMarks marks;
     const char *pname;
@@ -7278,7 +7279,6 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
             marks.assumed_slot = assumed_slot;
             marks.env_slot = env_slot;
             marks.priced_name = pname;
-            marks.against = against;
             engine_arm_rereaches(engine_sibling_assemble(ctx, f, NULL, NULL, dec_blob, pin_blob, marks), f, false);
             return 0;
         }
@@ -7321,7 +7321,6 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
     g_fork_marks.assumed_slot = assumed_slot;
     g_fork_marks.env_slot = env_slot;
     g_fork_marks.priced_name = pname;
-    g_fork_marks.against = against;
     return 1;
 }
 
@@ -7924,7 +7923,6 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
        so the arms share the list. */
     DCHECK(JS_IsUndefined(sib->orphan_held), "an arm was born holding closures before its fork copied its parent's");
     sib->orphan_held = JS_DupValue(ctx, parent->orphan_held);
-    sib->orphan_list = JS_OrphanListDup(parent->orphan_list);
     /* A field added to the candidate identity is an obligation here: the fields are copied one by one so that a
        new one is visible, and this checks they arrived. */
     DCHECK(!!sib->cand_src == !!parent->cand_src && !!sib->cand_payload == !!parent->cand_payload &&
@@ -9546,7 +9544,7 @@ static JSValue engine_attacker_drop_event(JSContext *ctx, uint64_t hash, int pos
 static JSValue *engine_act_click_call(JSContext *ctx, JSValueConst fn) {
     JSContext *realm = engine_listener_realm(ctx, fn);   /* where its act was read */
     JSValue view, target = listener_act_target(realm, fn, &view), click, *base;
-    JSValueConst argv[2];
+    JSValueConst argv[1];
 
     DCHECK(JS_IsObject(target),
            "a click act's listener is held by no node of the world its call is built in, or by a node no "
@@ -9555,8 +9553,7 @@ static JSValue *engine_act_click_call(JSContext *ctx, JSValueConst fn) {
            "click no person's pointer can perform there, and must not offer one where no element reaches it");
     click = mouse_event_manager_click_new(realm);
     argv[0] = target;
-    argv[1] = view;
-    base = JS_FlowNewCall(ctx, click, JS_UNDEFINED, 2, argv, false);
+    base = JS_FlowNewCall(ctx, click, JS_UNDEFINED, 1, argv, false);
     CHECK(base != NULL, "engine: a click act's call frame could not be allocated");
     JS_FreeValue(ctx, click);
     JS_FreeValue(ctx, target);
@@ -9872,84 +9869,6 @@ static JSFlowMark *engine_world_reach(JSContext *ctx, const Flow *f) {
     return m;
 }
 
-static int64_t g_slice_walk;   /* the open slice's walk work, defined beside `g_slice_work0` */
-
-/* Prices `read` entries of a search for code to drive on the open slice, whose turn it spends. Answers the price,
-   which the search's activation charges to the running flow's share (flow_share_search). */
-static int64_t engine_orphan_search_price(uint64_t read) {
-    const int64_t price = (int64_t)thread_work_price(THREAD_WORK_ORPHAN_WALK, read);
-
-    thread_work_charge(THREAD_WORK_ORPHAN_WALK, read);
-    g_slice_walk += price;
-    return price;
-}
-
-/* Brings `f`'s list of held closures up to its cells (flow.h's `orphan_list`): the cells born since the list was
-   last extended are read and laid over it. Once they are half as many as it holds, the whole is read again without
-   the bodies that ran since, so the reads are paid for by the births. Answers the cells read. */
-static uint64_t engine_orphan_list_extend(JSContext *ctx, Flow *f) {
-    JSRuntime *rt = JS_GetRuntime(ctx);
-    JSValue *fns = NULL;
-    JSValueConst at;
-    uint32_t n = 0, cap = 0;
-    const void *top = f->orphan_list ? JS_VALUE_GET_PTR(JS_OrphanListTop(f->orphan_list)) : NULL;
-
-    if (JS_IsUndefined(f->orphan_held) || JS_VALUE_GET_PTR(f->orphan_held) == top) return 0;
-    for (int whole = f->orphan_list == NULL;; whole = 1) {
-        if (whole) {
-            JS_OrphanListFree(rt, f->orphan_list);
-            f->orphan_list = NULL;
-            top = NULL;
-            engine_orphan_held_prune(ctx, f);
-        }
-        n = 0;
-        for (at = f->orphan_held; !JS_IsUndefined(at) && JS_VALUE_GET_PTR(at) != top;) {
-            JSValue fn = JS_GetPropertyUint32(ctx, at, 0), next = JS_GetPropertyUint32(ctx, at, 1);
-
-            if (n == cap) {
-                cap = cap ? cap * 2 : 64;
-                fns = realloc(fns, sizeof *fns * cap);
-                CHECK(fns != NULL, "engine: OOM reading a flow's held closures");
-            }
-            fns[n++] = fn;
-            JS_FreeValue(ctx, fn);
-            JS_FreeValue(ctx, next);
-            at = next;   /* borrowed, as `fn` is: the cell holding it still holds it */
-        }
-        DCHECK(top == NULL || !JS_IsUndefined(at),
-               "a flow's held cells do not continue the ones its list was read from — a rebuild of the cells drops "
-               "the list, and a fork copies both");
-        if (whole || 2 * (uint64_t)n < JS_OrphanListHeld(f->orphan_list)) break;
-    }
-    if (n) f->orphan_list = JS_OrphanListExtend(ctx, f->orphan_list, f->orphan_held, fns, n);
-    free(fns);
-    return n;
-}
-
-/* The next body of `f`'s list (quickjs.h's JS_OrphanTakerTake) into `t`, and whether there was one. */
-static bool engine_orphan_listed(JSContext *ctx, Flow *f, OrphanTake *t) {
-    JSRuntime *rt = JS_GetRuntime(ctx);
-    ThreadWorkAnalysis search;
-    ThreadWorkSpan span;
-    uint64_t read;
-    int took = 0;
-
-    thread_work_analysis_begin(&search);
-    thread_work_begin(&span);
-    read = engine_orphan_list_extend(ctx, f);
-    if (f->orphan_list) {
-        if (!JS_OrphanTakerReads(f->orphan_taker, f->orphan_list, f->page_epoch)) {
-            JS_OrphanTakerFree(rt, f->orphan_taker);
-            f->orphan_taker = JS_OrphanTakerNew(ctx, f->orphan_list, f->page_epoch);
-        }
-        took = JS_OrphanTakerTake(ctx, f->orphan_taker, &read, engine_orphan_record, t);
-    }
-    thread_work_end(&span, THREAD_WORK_ORPHAN_WALK, read);
-    flow_share_search(engine_orphan_search_price(read));
-    thread_work_analysis_end(&search);
-    return took != 0;
-}
-
 static int engine_orphan_seed(JSContext *ctx, Flow *f) {
     uint32_t gen = JS_OrphanGen(JS_GetRuntime(ctx));
 
@@ -9974,7 +9893,6 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
        so a nested declaration is driven with the cells its enclosing call computed. A body no path closed over
        is handed over through a reached enclosing closure that ran here, closed over by JS_OrphanNestClosure: the
        enclosing closure's own cells are shared, and its call's frame cells are unknowns (engine_orphan_cell).
-       The first closure of each body the path made stands on its list and needs no walk (engine_orphan_listed).
        Named residual. Not covered: a body no path closed over whose enclosing closure is not reached either (a
        function expression in a branch an IIFE did not take), and a descended method's home object. Next diff
        builds: the descent continued through dead enclosing levels. Absence shows as: `_orphanNestTakes` 0
@@ -9983,19 +9901,7 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
        the same generation (seeding a flow creates no function object), so recording it after a successful take
        would declare a heap of untaken orphans empty for the session. It records the generation the walk began at,
        so a closure built while the walk rested moves the next ask past it. */
-    {
-        OrphanTake t = { JS_UNDEFINED, -1, 0, 0 };
-
-        if (engine_orphan_listed(ctx, f, &t)) return engine_orphan_seed_taken(ctx, f, t.fn, t.argc, t.n);
-    }
-    /* A kept walk's answer is its world's for as long as the flow has run nothing since. */
-    if (f->orphan_kept && f->orphan_kept_epoch == f->page_epoch && f->orphan_walk_coord == engine_clock_coord()) {
-        f->orphan_walk = f->orphan_kept;
-        f->orphan_kept = NULL;
-        return engine_orphan_take(ctx, f);
-    }
-    JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_kept);
-    f->orphan_kept = NULL;
+    engine_orphan_held_prune(ctx, f);
     f->orphan_walk = JS_OrphanWalkNew(ctx, engine_world_reach(ctx, f), f->page_epoch,
                                        (uint32_t)engine_drives_called(f));
     f->orphan_walk_gen = gen;
@@ -10014,19 +9920,17 @@ static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != 
    The walk is the scheduler's search for code to drive, not the page's path, so each stint runs in an analysis
    span and retires nothing on the flow's clock, as a memo answer retires nothing: a member the cold tier rebuilt is
    handed its body by a route and never walks, and the two must reach its moves at the same path work. Its charge
-   offers the host its turn, spends the open slice (`g_slice_walk`) and is drawn on the flow's share
-   (flow_share_search), so the take rests at the quantum keeping the reach it has marked so far. A walk that handed a
-   body over is kept (`orphan_kept`) and answers the flow's next asks until the flow runs, so one reach hands over
-   everything it found.
+   offers the host its turn and spends the open slice (`g_slice_walk`), so the take rests at the quantum keeping
+   the reach it has marked so far, and ends when the reach does.
    A body is a candidate only through a closure the flow's own world reaches (engine_world_reach), not one another
    flow's reference keeps alive, so the candidate set is a function of the path. The reach holds what it marked
    across rests, so nothing of the flow runs between two stints: its world is the one the take began over, as it
    is when the take holds the thread to its end. */
+static int64_t g_slice_walk;   /* the open slice's walk work, defined beside `g_slice_work0` */
 static int engine_orphan_take(JSContext *ctx, Flow *f) {
     OrphanTake t = { JS_UNDEFINED, -1, 0, 0 };
     const uint64_t unit = rest_unit_items(REST_UNIT_ORPHAN_ENTRIES);
-    int64_t searched = 0;
-    int took, r;
+    int took;
 
     DCHECK(flow_running() == f && f->orphan_walk != NULL, "an orphan take's stint ran outside its flow");
     DCHECKF(engine_clock_coord() == f->orphan_walk_coord,
@@ -10042,22 +9946,19 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
         thread_work_begin(&span);
         took = JS_OrphanWalkStep(ctx, f->orphan_walk, unit, &read, engine_orphan_record, &t);
         thread_work_end(&span, THREAD_WORK_ORPHAN_WALK, read);
-        searched += engine_orphan_search_price(read);
+        thread_work_charge(THREAD_WORK_ORPHAN_WALK, read);
+        g_slice_walk += (int64_t)thread_work_price(THREAD_WORK_ORPHAN_WALK, read);
         thread_work_analysis_end(&search);
         DCHECKF(engine_clock_coord() == f->orphan_walk_coord,
                 "an orphan take's stint moved its flow's path coordinate from %lld to %lld — the stint runs in an "
                 "analysis span, which retires nothing on the flow's clock",
                 (long long)f->orphan_walk_coord, (long long)engine_clock_coord());
         if (took >= 0) break;
-        if (JS_FlowCompileOffer()) {
-            flow_share_search(searched);
-            return ORPHAN_STEP_RESTED;
-        }
+        if (JS_FlowCompileOffer()) return ORPHAN_STEP_RESTED;
     }
-    flow_share_search(searched);
+    JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
+    f->orphan_walk = NULL;
     if (!took) {
-        JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
-        f->orphan_walk = NULL;
         g_orphan_gen_seen = f->orphan_walk_gen; g_orphan_gen_world = f->world; g_orphan_gen_valid = 1;
         g_orphan_gen_epoch = f->page_epoch;
         g_orphan_asks_empty++;
@@ -10072,12 +9973,7 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
         JS_FreeValue(ctx, t.fn);
         t.fn = fn;
     }
-    f->orphan_kept = f->orphan_walk;
-    f->orphan_walk = NULL;
-    f->orphan_kept_epoch = f->page_epoch;
-    r = engine_orphan_seed_taken(ctx, f, t.fn, t.argc, t.n);
-    f->orphan_walk_coord = engine_clock_coord();
-    return r;
+    return engine_orphan_seed_taken(ctx, f, t.fn, t.argc, t.n);
 }
 
 /* Continues the orphan take `f` rests inside: the ask its seed rung made, answered as engine_orphan_take answers.
@@ -10363,6 +10259,31 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, cons
     return asked;
 }
 
+/* Notes on `f` that the act calling the member `key` (orphan_member_key) was asked at this boundary and not taken, and
+   whether it was (a dev build's); released with the acts asked, when page code runs. A replay asks an act once at a
+   boundary, so a second answer a record holds there is one no replay reads. */
+static void act_passed_text(uint64_t key, char out[32]) { snprintf(out, 32, "passed %016llx", (unsigned long long)key); }
+static bool act_passed(const Flow *f, uint64_t key) {
+    char text[32];
+
+    act_passed_text(key, text);
+    return flow_act_asked(f, text);
+}
+static void act_pass_note(Flow *f, uint64_t key) {
+#if APICLIENT_DEV
+    char text[32], *own;
+
+    if (act_passed(f, key)) return;   /* another act of the same body */
+    act_passed_text(key, text);
+    own = reclaim_strdup(text);
+    CHECK(own != NULL, "engine: OOM noting an act not taken");
+    flow_act_asked_push(f, own);
+#else
+    (void)f;
+    (void)key;
+#endif
+}
+
 /* An act another party performs on a listener's target: the person's click, typing or drop, or the attacker's
  * post to the Window (core/events/listener_act.h), offered at every task boundary where it is due. It is due once
  * per world for each listener an act runs, and again after the world's page code runs, since what the listener
@@ -10440,6 +10361,9 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
     mine = f->orphan_want && f->orphan_chain[f->orphan_claim_at] == hash &&
            f->orphan_chain_doc[f->orphan_claim_at] == doc;
     recorded = decide_arrival_recorded(LISTENER_ACT_WHY, orphan_member_key(hash, doc));
+    /* A drive whose record holds no slot of its act (a seated search's, a path off its record) takes the act at its
+       first ask, so the slot it records stands where a replay of it asks the act again. */
+    if (recorded < 0 && mine && !decide_arrival_held(LISTENER_ACT_WHY, orphan_member_key(hash, doc))) recorded = 1;
     if (recorded == 1 && !mine) decide_leave_path();
     if (recorded >= 0) {
         StepUnit unit = STEP_UNIT_LISTENER_ACT;
@@ -10447,6 +10371,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
         if (recorded == 0) {
             (void)decide_fork_arrival(LISTENER_ACT_WHY, orphan_member_key(hash, doc), &dblob);
             DCHECK(dblob == NULL, "a recorded listener act minted a sibling on its replay");
+            act_pass_note(f, orphan_member_key(hash, doc));
         }
         if (!g_orphan_claims_closed) (void)engine_orphan_route(ctx, fn, JS_FunctionArgCount(fn));
         if (recorded == 1 && mine) {
@@ -10466,6 +10391,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
         return unit;
     }
     engine_drive_mint(ctx, f, fn, JS_FunctionArgCount(fn), hash, LISTENER_ACT_WHY, act);
+    act_pass_note(f, orphan_member_key(hash, doc));
     JS_FreeValue(ctx, fn);
     return STEP_UNIT_LISTENER_ACT;
 }
@@ -10668,7 +10594,7 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
 
 /* Whether an act of kind `k` is routed to its document by the zone's hit test, over any instance's surface; the others
    address the window or its focus. Its target is its own hit test's answer, which its machine records. */
-static bool presented_act_hit_tested(PresentedActKind k) { return k == PRESENTED_CLICK || k == PRESENTED_WHEEL; }
+static bool presented_act_hit_tested(PresentedActKind k) { return k == PRESENTED_POINTER || k == PRESENTED_WHEEL; }
 
 /* The strings of a queued key, given back once its act is taken. */
 static void presented_key_free(EngineKey *k) {
@@ -10737,7 +10663,7 @@ static char *presented_act_detail(const PresentedAct *c) {
 /* The `A` entry kind of presented act kind `k` (solver/recipe.h's RECIPE_ACT_KINDS). */
 static const char *presented_act_kind(PresentedActKind k) {
     switch (k) {
-    case PRESENTED_CLICK: return "click";
+    case PRESENTED_POINTER: break;   /* its machine names it */
     case PRESENTED_VIEW_STATE: return "view-state";
     case PRESENTED_TRAVERSE: return "traverse";
     case PRESENTED_FRAGMENT: return "fragment";
@@ -10753,8 +10679,7 @@ static const char *presented_act_kind(PresentedActKind k) {
 }
 
 /* The oldest presented act, taken by `f` at a task boundary as its task source's next task (HTML §8.1.7.1 Generic
-   task sources): a person's click on the user interaction task source, its call core/input/mouse_event_manager.h's
-   person click, a wheel, its call core/input/mouse_wheel_event_manager.h's, and a key, its call core/input/keyboard_event_manager.h's; the zone's view state on the DOM manipulation task source, its call core/frame/view_state.h's. The
+   task sources): a pointer act on the user interaction task source, its call core/input/mouse_event_manager.h's, a wheel, its call core/input/mouse_wheel_event_manager.h's, and a key, its call core/input/keyboard_event_manager.h's; the zone's view state on the DOM manipulation task source, its call core/frame/view_state.h's. The
    call is installed as the flow's frame. A resize runs no code: the top-level traversable shows the next display
    reading, a cascade input, and HTML §8.1.7.3's next rendering opportunity runs CSSOM View §13.1's resize steps
    and evaluates media queries over it (core/frame/viewport.h's viewport_resize_pending makes one due). The act
@@ -10772,7 +10697,7 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
                (presented_act_hit_tested(c.kind) || c.kind == PRESENTED_QUIT || (c.kind == PRESENTED_LEAVE && c.closed) ||
                 g_presented),
                "the person's act was taken in a session that forks, by a flow that is not running, or with a frame "
-               "live, or an act other than a click, a wheel, a quit or a close in an instance no window presents — an act is "
+               "live, or an act other than the pointer's, a wheel, a quit or a close in an instance no window presents — an act is "
                "queued only in the person's world and taken at a task boundary");
         memmove(g_presented_acts, g_presented_acts + 1, (size_t)--g_presented_acts_n * sizeof *g_presented_acts);
         /* A quit or a close names no document: it reaches every top-level traversable of the agent, through its first
@@ -10806,9 +10731,8 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         flow_install_base(f, doc, view_state_apply_flow(doc, c.records, c.records_len));
         free(c.records);
         break;
-    case PRESENTED_CLICK:
-        flow_install_base(f, doc, mouse_event_manager_person_click_flow(doc, c.client_x, c.client_y, c.screen_x,
-                                                                        c.screen_y));
+    case PRESENTED_POINTER:
+        flow_install_base(f, doc, mouse_event_manager_pointer_flow(doc, &c.pointer, JS_UNDEFINED));
         break;
     case PRESENTED_WHEEL:
         flow_install_base(f, doc, mouse_wheel_event_manager_flow(doc, &c.wheel, JS_UNDEFINED));
@@ -10884,14 +10808,22 @@ static char *replayed_string(JSContext *ctx, JSValueConst obj, const char *name)
     return out;
 }
 
+/* The pointer act a recorded kind names, or -1. */
+static int replayed_pointer_kind(const char *kind) {
+    return !strcmp(kind, "move")            ? ENGINE_POINTER_MOVE
+           : !strcmp(kind, "press")         ? ENGINE_POINTER_PRESS
+           : !strcmp(kind, "release")       ? ENGINE_POINTER_RELEASE
+           : !strcmp(kind, "pointer-leave") ? ENGINE_POINTER_LEAVE : -1;
+}
+
 /* Skips every out-of-view target but the one a recorded scroll names. */
 static bool replayed_scroll_other(void *arg, lxb_dom_element_t *t) { return t != arg; }
 
 /* The next act of `f`'s list (solver/act_replay.h), performed by `f` at this task boundary when its due point holds:
    the path consumed the input its `after` names, the act's document is a fully active document of this agent at the
    recorded readiness or later (HTML §3.1.5), and its target exists there. A recorded input is no fork and marks
-   nothing, as engine_person_act's act is not. A click or a wheel is performed at the element its record names, with
-   the recorded point, rather than hit-tested again. The tool's scroll and close request are performed as the arms of
+   nothing, as engine_person_act's act is not. A pointer act or a wheel is performed at the element its record names,
+   with the recorded point, rather than hit-tested again. The tool's scroll and close request are performed as the arms of
    engine_user_scroll and engine_close_request_fork that take them, once the act would do what it did when recorded:
    the target is an observed target out of view, or the close request steps would act; the attacker's open as
    engine_open_again's arm that opens, once an open is available. The tool's activation is HTML §6.4.2 Processing
@@ -10923,10 +10855,10 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
     if (!attacker && !strcmp(a->kind, "unload-prompt")) return STEP_UNIT_NONE;
     if (attacker ? strcmp(a->kind, "open")
         : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
-                 : strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
+                 : replayed_pointer_kind(a->kind) < 0 && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
                        strcmp(a->kind, "quit") && strcmp(a->kind, "leave") && strcmp(a->kind, "traverse") &&
                        strcmp(a->kind, "fragment") && strcmp(a->kind, "resize") && strcmp(a->kind, "wheel")) {
-        DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's click, wheel, "
+        DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's pointer acts, wheel, "
                "key, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, close request and "
                "activation, and the attacker's open: build its delivery here as engine_person_act or the act's "
                "modelled arm performs it", a->by, a->kind);
@@ -11014,15 +10946,24 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
         return STEP_UNIT_PERSON_ACT;
     }
     act_record(f, doc, "person", a->kind, el, el ? NULL : a->target, a->detail);
-    if (!strcmp(a->kind, "click")) {
-        JSValue target;
+    if (replayed_pointer_kind(a->kind) >= 0) {
+        EnginePointer p = { .kind = (EnginePointerKind)replayed_pointer_kind(a->kind),
+                            .client_x = replayed_number(doc, detail, "clientX"),
+                            .client_y = replayed_number(doc, detail, "clientY"),
+                            .screen_x = replayed_number(doc, detail, "screenX"),
+                            .screen_y = replayed_number(doc, detail, "screenY"),
+                            .movement_x = replayed_number(doc, detail, "movementX"),
+                            .movement_y = replayed_number(doc, detail, "movementY"),
+                            .button = (int32_t)replayed_number(doc, detail, "button"),
+                            .buttons = (uint32_t)replayed_number(doc, detail, "buttons"),
+                            .modifiers = (uint32_t)replayed_number(doc, detail, "modifiers"),
+                            .clicks = (int32_t)replayed_number(doc, detail, "clicks"),
+                            .act = (uint32_t)replayed_number(doc, detail, "act") };
+        JSValue target = el != NULL ? node_wrap(doc, lxb_dom_interface_node(el)) : JS_NULL;
 
-        DCHECK(el != NULL, "a relayed click names no element, which the person's hit test always found");
-        target = node_wrap(doc, lxb_dom_interface_node(el));
-        flow_install_base(f, doc, mouse_event_manager_recorded_click_flow(
-                                      doc, target, document_window_of(document), replayed_number(doc, detail, "clientX"),
-                                      replayed_number(doc, detail, "clientY"), replayed_number(doc, detail, "screenX"),
-                                      replayed_number(doc, detail, "screenY")));
+        DCHECK((el == NULL) == (p.kind == ENGINE_POINTER_LEAVE),
+               "a relayed pointer act names no element, which the person's hit test always found, or a leave names one");
+        flow_install_base(f, doc, mouse_event_manager_pointer_flow(doc, &p, target));
         JS_FreeValue(doc, target);
     } else if (!strcmp(a->kind, "wheel")) {
         EngineWheel w = { .client_x = replayed_number(doc, detail, "clientX"),
@@ -11117,12 +11058,17 @@ void engine_person_world_ended(void) {
     for (int i = 0; i < n; i++) flow_clear_host_owed(flow_at(i));
 }
 
-void engine_person_click(uint32_t doc, double client_x, double client_y, double screen_x, double screen_y) {
+void engine_person_pointer(uint32_t doc, const EnginePointer *a) {
     DCHECK(g_sess_live && !g_sess_forking,
-           "the person's click was handed to an instance whose session ended or forks — the zone routes the "
+           "the person's pointer act was handed to an instance whose session ended or forks — the zone routes the "
            "person's input to the instances of the person's world only");
-    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_CLICK, .doc = doc, .client_x = client_x,
-                                               .client_y = client_y, .screen_x = screen_x, .screen_y = screen_y });
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_POINTER, .doc = doc, .pointer = *a });
+}
+
+int engine_person_move_waiting(void) {
+    for (int i = 0; i < g_presented_acts_n; i++)
+        if (g_presented_acts[i].kind == PRESENTED_POINTER && g_presented_acts[i].pointer.kind == ENGINE_POINTER_MOVE) return 1;
+    return 0;
 }
 
 void engine_person_wheel(uint32_t doc, const EngineWheel *w) {
@@ -11335,6 +11281,9 @@ static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
     if (!g_sess_forking || !engine_drive_is_act(ctx, f)) return 0;
     k = f->orphan_claim_at;
     if (decide_arrival_held(LISTENER_ACT_WHY, orphan_member_key(f->orphan_chain[k], f->orphan_chain_doc[k]))) return 0;
+    DCHECK(!act_passed(f, orphan_member_key(f->orphan_chain[k], f->orphan_chain_doc[k])),
+           "a drive takes its act at a boundary where the act was asked and not taken — its record would hold two "
+           "answers of one ask, and the act rung takes the act of the drive that waits for it (engine_listener_act)");
     return engine_orphan_resume(ctx, f, 1);
 }
 
@@ -12101,6 +12050,24 @@ static ScriptType flow_dyn_type(const Flow *f) {
 static const char *flow_dyn_url(const Flow *f) {
     if (f->script_i >= f->dyn_n) return NULL;
     return f->dyn_url[f->script_i];
+}
+
+/* The running row's own code called `fn` with a value: where the row's address names that function, its reply is data
+   (quickjs.h's JSProgramCallFn). A library that calls the function it was given does so from a function of its own and
+   stays a file. */
+static void engine_program_call(JSContext *ctx, JSValueConst fn, JSAtom script_name, void *opaque) {
+    const Flow *f = flow_running();
+    const char *url = f ? flow_dyn_url(f) : NULL, *name;
+    ThreadWorkAnalysis span;
+
+    (void)opaque;
+    if (url == NULL || strchr(url, '?') == NULL) return;
+    thread_work_analysis_begin(&span);
+    name = JS_AtomToCString(ctx, script_name);
+    CHECK(name != NULL, "engine: OOM reading a running script's name");
+    if (!strcmp(name, url) && named_callback_is(ctx, url, fn)) endpoint_mark_data("GET", url);
+    JS_FreeCString(ctx, name);
+    thread_work_analysis_end(&span);
 }
 
 /* The `script` element it is the program of: HTML §4.12.1.1's "execute the script element" switches on el, and its
@@ -16666,8 +16633,8 @@ void engine_step_unit_runs(EngineStepUnitRuns *out)
             "the seed",
             g_orphan_asks, g_unframed_steps);
     /* And the ask's exits partition it (see the rows' declaration). engine_orphan_seed raises the total at its
-       entry past the forking gate and exactly one exit records each ask: the memo, an empty walk, a take, or an ask
-       whose walk rests now or was freed first (quickjs.h's JSOrphanWalkCost), so an ask outside the sum is an
+       entry past the forking gate and exactly one exit records each ask: the memo, an empty walk, a take, or a
+       walk that rests now or was freed unfinished (quickjs.h's JSOrphanWalkCost), so an ask outside the sum is an
        exit that records nothing: an early return between the ask and the take, a second caller reaching the walk,
        or a new memo arm. */
     {
@@ -17105,6 +17072,7 @@ static void engine_session_close(void) {
        session in this process still compiles and builds closures, so a standing hook would walk a registry that
        has been given back. */
     JS_SetOrphanBornHook(JS_GetRuntime(g_sess_ctx), NULL, NULL);
+    JS_SetProgramCallHook(JS_GetRuntime(g_sess_ctx), NULL, NULL);
     JS_SetModuleEvaluatedFunc(JS_GetRuntime(g_sess_ctx), NULL);
     JS_SetCompileStintHook(NULL);
     dyn_body_marks_end();
@@ -17291,7 +17259,7 @@ static void engine_park_close(JSContext *ctx)
     /* No queued job dies with the session: a member may rest holding jobs its timeline has not reached, which the
        replay its recipe drives causes again (cold.h). */
     for (int i = 0; i < flow_count(); i++)
-        DCHECKF(flow_jobs_held(flow_at(i)) == 0 || flow_at(i)->paged,
+        DCHECKF(flow_jobs_held(flow_at(i)) == 0 || flow_at(i)->paged || flow_at(i)->park_left,
                 "the park closed while member %d of %d, resting at `%s`, holds %d queued job(s) and has no recipe — "
                 "its queue would die with the session unwritten",
                 i, flow_count(), step_unit_name(flow_at(i)->step_unit), flow_jobs_held(flow_at(i)));
@@ -19791,6 +19759,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        would be asked about an unrebuilt frontier and engine_orphan_route would close the latch on the compile's
        first closure, before any claim existed. */
     JS_SetOrphanBornHook(JS_GetRuntime(ctx), engine_orphan_born, NULL);
+    JS_SetProgramCallHook(JS_GetRuntime(ctx), engine_program_call, NULL);
     JS_SetModuleEvaluatedFunc(JS_GetRuntime(ctx), engine_module_evaluated);
     JS_SetCompileStintHook(engine_compile_stint);
     dyn_body_marks_begin();
@@ -20097,8 +20066,8 @@ static int engine_sched_slice(void) {
         /* The seeding allocates, and an allocation at the RAM floor sells the frontier's tail, which may be the
            incumbent switched out above. A sold incumbent is a stub, out of the pick, so it is not offered. */
         if (incumbent && !cur && flow_cold(incumbent)) incumbent = NULL;
-        /* WFQ inside the share that is due (flow_next_to_run): highest value of information among its members that can
-           still make progress; a fresh fork (UCB) can preempt. The members waiting on the host are taken out of the pick only; they keep their weight,
+        /* WFQ: highest value of information among the members that can still make progress; a fresh fork (UCB)
+           can preempt. The members waiting on the host are taken out of the pick only; they keep their weight,
            place and every work item (flow.h). The flow holding the thread is passed in, which makes this a
            schedule rather than a ranking: the incumbent is displaced only by a strictly better flow, the
            comparison the preempt hook makes, so the two ends of the decision cannot disagree and a field of
@@ -21679,12 +21648,12 @@ int engine_census_emit(ResultCensus *keep)
     return 1;
 }
 
-static void run_scheduler(JSContext *ctx, const char *recipes) {
+static void run_scheduler(JSContext *ctx, const char *recipes, int forking) {
     int r;
     /* The residue this host was handed, or NULL. Seeding from a residue is engine_sched_begin's own alternative to
        seeding a boot flow, and a host with a file is as much a store as one with an object store; the store is the
        caller's business and the choice the scheduler's, made in one place. */
-    engine_sched_begin(ctx, NULL, NULL, NULL, 0, /*forking*/1, recipes);
+    engine_sched_begin(ctx, NULL, NULL, NULL, 0, forking, recipes);
     for (;;) {
         /* Does this host want the residue? Level-1 eviction is the host's decision (only it sees the other
            documents' engines and the summed working set), so it is a seam, as the stall payment is: the scheduler
@@ -21761,7 +21730,11 @@ static void run_scheduler(JSContext *ctx, const char *recipes) {
 
 /* Explore: seed the boot flow or a parked residue, then drain the frontier, forking at every concolic branch. */
 void engine_run(JSContext *ctx, const char *recipes) {
-    run_scheduler(ctx, recipes);
+    run_scheduler(ctx, recipes, /*forking*/1);
+}
+
+void engine_run_person_world(JSContext *ctx) {
+    run_scheduler(ctx, NULL, /*forking*/0);
 }
 
 /* Whether the frontier has already gone down in this teardown. Not agent state: it is zero outside the window

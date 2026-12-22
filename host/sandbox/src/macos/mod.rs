@@ -8,6 +8,7 @@ pub(crate) mod platform;
 mod pump;
 mod seatbelt;
 mod spawn;
+pub(crate) use crate::unix_local_socket as local_socket;
 pub(crate) use crate::unix_socket as socket;
 
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};

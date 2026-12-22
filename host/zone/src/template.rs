@@ -7,18 +7,29 @@ use apiclient_view::endpoint::{Basis, Part};
 /// The shortest hexadecimal string read as an identifier: 64 bits, which a word spelled in a to f does not reach.
 const LONG_HEX: usize = 16;
 
-/// Whether `s` has an identifier's form: a UUID (RFC 9562 §4 UUID Format), a decimal number, or a long hexadecimal
-/// string. These three are the user's judgment (22 December 2026), and no other look of a segment decides a group.
-pub fn identifier_form(s: &str) -> bool {
+/// The identifier the segment `s` is by its look, and the file extensions after it: a UUID (RFC 9562 §4 UUID Format)
+/// with any, a long hexadecimal string, or a decimal number, which a file's address holds as a size or a folder and is
+/// no guess there. The user's judgment, and for a file the addresses counted in docs/spec/tool-output.md; no other look
+/// of a segment decides a group.
+pub fn identifier(s: &str, file: bool) -> Option<(&str, &str)> {
     let hex = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_hexdigit());
-    let uuid = || {
-        let groups: Vec<&str> = s.split('-').collect();
+    let uuid = |t: &str| {
+        let groups: Vec<&str> = t.split('-').collect();
         let lengths: Vec<usize> = groups.iter().map(|g| g.len()).collect();
         lengths == [8, 4, 4, 4, 12] && groups.into_iter().all(hex)
     };
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
-        || s.len() >= LONG_HEX && hex(s)
-        || uuid()
+    let extension = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric());
+    let (id, behind) = s.split_at(s.find('.').unwrap_or(s.len()));
+    if uuid(id) && behind.split('.').skip(1).all(extension) {
+        return Some((id, behind));
+    }
+    let number = !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let named = if number {
+        !file
+    } else {
+        s.len() >= LONG_HEX && hex(s)
+    };
+    named.then_some((s, ""))
 }
 
 /// Part of a path: the page's bytes, or an unknown it holds.
@@ -35,12 +46,14 @@ pub enum Piece {
 /// Params' names in one template, each called once.
 #[derive(Default)]
 struct Names {
+    /// The segment before, where it is a plain word: letters, with `-` or `_` between them.
     after: String,
     taken: Vec<String>,
 }
 
 impl Names {
     fn param(&mut self, (before, behind): (String, String), wanted: String, basis: Basis) -> Part {
+        self.after.clear();
         let mut name = wanted.clone();
         let mut k = 2;
         while self.taken.contains(&name) {
@@ -56,7 +69,13 @@ impl Names {
         }
     }
 
-    /// `what`, after the last literal segment.
+    fn literal(&mut self, text: &str) {
+        let mut words = text.split(['-', '_']);
+        let plain = words.all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphabetic()));
+        self.after = if plain { text } else { "" }.to_owned();
+    }
+
+    /// `what`, after the segment before.
     fn after(&self, what: &str) -> String {
         if self.after.is_empty() {
             what.to_owned()
@@ -76,9 +95,9 @@ fn member(text: &str) -> Option<&str> {
     (t[..at + 1].ends_with('.') && !name.is_empty()).then_some(name)
 }
 
-/// The template of a path of `pieces`, and the values it holds at each of its params, in their order. A segment that
-/// holds an unknown is one param, called after what the unknown is.
-pub fn of_pieces(pieces: &[Piece]) -> (Vec<Part>, Vec<Vec<String>>) {
+/// The template of a path of `pieces`, a file's or not, and the values it holds at each of its params, in their order. A
+/// segment that holds an unknown is one param, called after what the unknown is.
+pub fn of_pieces(pieces: &[Piece], file: bool) -> (Vec<Part>, Vec<Vec<String>>) {
     // Each segment's pieces.
     let mut segments: Vec<Vec<Piece>> = vec![Vec::new()];
     for p in pieces {
@@ -115,12 +134,12 @@ pub fn of_pieces(pieces: &[Piece]) -> (Vec<Part>, Vec<Vec<String>>) {
                 Piece::Hole { .. } => unreachable!("a segment with a hole was taken above"),
             });
             let text: String = texts.collect();
-            if identifier_form(&text) {
-                values.push(vec![text]);
-                let around = (String::new(), String::new());
+            if let Some((id, behind)) = identifier(&text, file) {
+                values.push(vec![id.to_owned()]);
+                let around = (String::new(), behind.to_owned());
                 return names.param(around, names.after("id"), Basis::Likely);
             }
-            names.after.clone_from(&text);
+            names.literal(&text);
             Part::Literal(text)
         })
         .collect();
@@ -187,8 +206,8 @@ pub fn closer(a: &[Part], b: &[Part]) -> Ordering {
 }
 
 /// The template of the path `path`, after its first `/`, whose every byte is known, and the values of its unknowns.
-pub fn of(path: &str) -> (Vec<Part>, Vec<Vec<String>>) {
-    of_pieces(&[Piece::Text(path.to_owned())])
+pub fn of(path: &str, file: bool) -> (Vec<Part>, Vec<Vec<String>>) {
+    of_pieces(&[Piece::Text(path.to_owned())], file)
 }
 
 #[cfg(test)]
@@ -197,7 +216,7 @@ mod tests {
     use apiclient_view::endpoint::template_text;
 
     fn of(path: &str) -> Vec<Part> {
-        super::of(path).0
+        super::of(path, false).0
     }
 
     #[test]
@@ -207,6 +226,15 @@ mod tests {
             ("1/2/a/3/a/4", "/{id}/{id 2}/a/{a id}/a/{a id 2}"),
             ("149e9513-01fa-4FB0-aad4-566afd725d1b/mfc", "/{id}/mfc"),
             ("t/0123456789abcdef", "/t/{t id}"),
+            (
+                "live/149e9513-01fa-4fb0-aad4-566afd725d1b.jpg.webp",
+                "/live/{live id}.jpg.webp",
+            ),
+            // An unknown is called after the segment before it only where that is a plain word.
+            (
+                "v2/7/fO02fVwoh/8/user-list/9",
+                "/v2/{id}/fO02fVwoh/{id 2}/user-list/{user-list id}",
+            ),
             ("", "/"),
             ("users/", "/users/"),
             // A word, a short hexadecimal string, a version, a file and a broken UUID keep their bytes.
@@ -218,9 +246,28 @@ mod tests {
                 "149e9513-01fa-4fb0-aad4-566afd725d1",
                 "/149e9513-01fa-4fb0-aad4-566afd725d1",
             ),
+            (
+                "149e9513-01fa-4fb0-aad4-566afd725d1b.",
+                "/149e9513-01fa-4fb0-aad4-566afd725d1b.",
+            ),
         ] {
             assert_eq!(template_text(&of(path)), template);
         }
+    }
+
+    /// A number in a file's address is a size or a folder, and its other identifiers are guessed as any address's.
+    #[test]
+    fn a_files_number_is_no_identifier() {
+        let path = "news/1024/5017/live/149e9513-01fa-4fb0-aad4-566afd725d1b.jpg/0123456789abcdef";
+        let (t, v) = super::of(path, true);
+        assert_eq!(template_text(&t), "/news/1024/5017/live/{live id}.jpg/{id}");
+        assert_eq!(
+            v,
+            [
+                ["149e9513-01fa-4fb0-aad4-566afd725d1b"],
+                ["0123456789abcdef"]
+            ]
+        );
     }
 
     #[test]
@@ -230,17 +277,20 @@ mod tests {
             values: v.iter().map(|s| (*s).to_owned()).collect(),
         };
         let text = |t: &str| Piece::Text(t.to_owned());
-        let (t, v) = of_pieces(&[
-            text("api/u/"),
-            hole("{state}.user.id", &["7", "9"]),
-            text(".json/"),
-            hole("{orphan#1}", &[]),
-            text("/"),
-            hole("{a.x}", &["1"]),
-            text("-"),
-            hole("{a.y}", &["2"]),
-        ]);
-        assert_eq!(template_text(&t), "/api/u/{id}.json/{u value}/{x-y}");
+        let (t, v) = of_pieces(
+            &[
+                text("api/u/"),
+                hole("{state}.user.id", &["7", "9"]),
+                text(".json/"),
+                hole("{orphan#1}", &[]),
+                text("/"),
+                hole("{a.x}", &["1"]),
+                text("-"),
+                hole("{a.y}", &["2"]),
+            ],
+            false,
+        );
+        assert_eq!(template_text(&t), "/api/u/{id}.json/{value}/{x-y}");
         assert_eq!(v, [vec!["7", "9"], vec![], vec![]]);
         assert!(t[2..].iter().all(|p| matches!(
             p,

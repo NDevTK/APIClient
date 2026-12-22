@@ -40,9 +40,9 @@ static void probes_paattach(const char *js, Probe *tab, int *n) {
              "NOT REACHED: no /api/pae record carries v=e0-e1P-e2, so the arm of pagThenGet where the fragment is "
              "not '#pae' never settled its Promise.all with all three elements");
     fold_row(&ew_tt, &ew_why,
-             param_value_count(js, "/api/pae", "v") > 0 &&
-             param_value_count_of(js, "/api/pae", "v", "pae") +
-             param_value_count_of(js, "/api/pae", "v", "e0-e1P-e2") == param_value_count(js, "/api/pae", "v"),
+             param_undriven_count(js, "/api/pae", "v", NULL) > 0 &&
+             param_undriven_count(js, "/api/pae", "v", "pae") +
+             param_undriven_count(js, "/api/pae", "v", "e0-e1P-e2") == param_undriven_count(js, "/api/pae", "v", NULL),
              "a /api/pae value is neither pae nor e0-e1P-e2 (or there is none): an arm's Promise.all settled "
              "without the element whose `then` read was out when it forked, or with another arm's outcome");
     const Probe rows[] = {

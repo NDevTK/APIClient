@@ -7,14 +7,14 @@ use std::fmt::Write as _;
 
 use apiclient_view::body::{ByteSpan, Composed, Encoding, Leaf, LeafKind, Node, NodeValue, Span};
 use apiclient_view::endpoint::ObservedRequest;
-use apiclient_view::surface::{ApiRow, Body, BodyContent, Domain, Param, Provenance, Root};
+use apiclient_view::surface::{ApiRow, Body, BodyContent, Domain, Header, Param, Provenance, Root};
 
 use crate::plain_words;
 
 /// What a value of the request is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mark {
-    /// The page's own act on this visit sent or named it.
+    /// The page's own act on this visit sent or named it, here or, of a record that knows no value, to the same address.
     Seen,
     /// The page's code computed it.
     Computed,
@@ -70,7 +70,10 @@ pub struct RequestText {
     pub template: String,
     /// The mark of each address part a param is, with its name.
     pub address_values: Vec<(String, String, Mark)>,
-    pub headers: Vec<(String, String)>,
+    /// Each header with its value and the value's mark.
+    pub headers: Vec<(String, String, Mark)>,
+    /// Where the name of each header comes from that has none before the page's code runs, which no request here carries.
+    pub nameless: Vec<String>,
     pub body: Option<Payload>,
     pub body_lines: Vec<Line>,
     pub inputs: Vec<Input>,
@@ -141,6 +144,16 @@ fn last_member(shape: &str) -> Option<String> {
     }
     let name = shape[at + 1..].trim_end_matches(']');
     (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// Whether `sent` can be what `spans` spell: it begins and ends with the page's own bytes there.
+pub fn fits(spans: &[Span], sent: &str) -> bool {
+    let known = |s: Option<&Span>| -> String {
+        let own = s.filter(|s| s.unknown.is_none());
+        own.and_then(|s| s.text.clone()).unwrap_or_default()
+    };
+    let (first, last) = (known(spans.first()), known(spans.last()));
+    sent.len() >= first.len() + last.len() && sent.starts_with(&first) && sent.ends_with(&last)
 }
 
 impl RequestText {
@@ -507,6 +520,52 @@ impl RequestText {
         }
     }
 
+    /// The method: the one the page itself sends here by where the page's code takes it from elsewhere, else a placeholder.
+    fn compose_method(&mut self, a: &ApiRow) {
+        if a.method_known() {
+            return;
+        }
+        let sent = a.sent_here.method.clone();
+        let name = self.input("method", &a.method, |name, from| Input {
+            name,
+            kind: None,
+            from,
+            attacker: false,
+            example: sent.clone(),
+            domain: Domain::default(),
+            others: Vec::new(),
+        });
+        self.method = sent.unwrap_or_else(|| format!("<{name}>"));
+    }
+
+    /// The header `h` of `a`. One whose unknown has no value stands as the page itself sent it here, where it did.
+    fn compose_header(&mut self, a: &ApiRow, h: &Header) {
+        if h.name.contains(['{', '(']) {
+            self.nameless
+                .push(plain_words::source(&h.name, &self.origin));
+            return;
+        }
+        let own = |(n, _): &&(String, String)| n.eq_ignore_ascii_case(&h.name);
+        let root = a.attacker.iter().flat_map(|r| &r.headers).any(|r| own(&r));
+        let sent = a.sent_here.headers.iter().find(own);
+        let sent = sent.map(|(_, v)| v).filter(|v| fits(&h.value, v));
+        let (value, mut mark) = self.spans(&h.value, &h.name, None, as_it_is);
+        for i in self.inputs.iter_mut().filter(|i| i.name == h.name) {
+            i.attacker |= root;
+            if mark == Mark::Unknown {
+                i.example = sent.cloned();
+            }
+        }
+        let value = match sent {
+            Some(v) if mark == Mark::Unknown => {
+                mark = Mark::Seen;
+                v.clone()
+            }
+            _ => value,
+        };
+        self.headers.push((h.name.clone(), value, mark));
+    }
+
     fn compose_address(&mut self, a: &ApiRow) {
         let (mut out, mut template) = (String::new(), String::new());
         // The last part of the path the page's own bytes name.
@@ -563,13 +622,14 @@ impl RequestText {
     }
 
     /// A request with no address yet and no body, whose known values are `known`, in a record of `origin`.
-    fn begun(method: &str, headers: &[(String, String)], known: Mark, origin: &str) -> RequestText {
+    fn begun(method: &str, known: Mark, origin: &str) -> RequestText {
         RequestText {
             method: method.to_owned(),
             address: String::new(),
             template: String::new(),
             address_values: Vec::new(),
-            headers: headers.to_vec(),
+            headers: Vec::new(),
+            nameless: Vec::new(),
             body: None,
             body_lines: Vec::new(),
             inputs: Vec::new(),
@@ -579,14 +639,23 @@ impl RequestText {
         }
     }
 
+    /// What a value the request fixes is marked as.
+    pub fn known(&self) -> Mark {
+        self.known
+    }
+
     pub fn new(a: &ApiRow) -> RequestText {
         let known = if a.provenance == Provenance::Observed {
             Mark::Seen
         } else {
             Mark::Computed
         };
-        let mut r = RequestText::begun(&a.method, &a.headers, known, &a.partition);
+        let mut r = RequestText::begun(&a.method, known, &a.partition);
+        r.compose_method(a);
         r.compose_address(a);
+        for h in &a.headers {
+            r.compose_header(a, h);
+        }
         if let Some(b) = &a.body {
             r.take_body(b);
         }
@@ -595,7 +664,9 @@ impl RequestText {
 
     /// A request the person's page sent by `method`, as it last sent it.
     pub fn observed(method: &str, o: &ObservedRequest) -> RequestText {
-        let mut r = RequestText::begun(method, &o.headers, Mark::Seen, "");
+        let mut r = RequestText::begun(method, Mark::Seen, "");
+        let own = |(n, v): &(String, String)| (n.clone(), v.clone(), Mark::Seen);
+        r.headers = o.headers.iter().map(own).collect();
         r.address.clone_from(&o.address);
         let mut sep = '?';
         for p in &o.params {
@@ -622,9 +693,10 @@ impl RequestText {
             && !r
                 .headers
                 .iter()
-                .any(|(n, _)| n.eq_ignore_ascii_case("content-type"))
+                .any(|(n, _, _)| n.eq_ignore_ascii_case("content-type"))
         {
-            r.headers.push(("content-type".to_owned(), m.clone()));
+            r.headers
+                .push(("content-type".to_owned(), m.clone(), r.known));
         }
         match &b.content {
             BodyContent::Sent(s) => {
@@ -639,11 +711,12 @@ impl RequestText {
     }
 
     /// The headers a request can carry: a page's name that is no HTTP token has none of the formats below.
-    fn sendable(&self) -> impl Iterator<Item = &(String, String)> {
+    fn sendable(&self) -> impl Iterator<Item = (&String, &String)> {
         let token = |c: u8| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c);
         self.headers
             .iter()
-            .filter(move |(n, _)| !n.is_empty() && n.bytes().all(token))
+            .filter(move |(n, _, _)| !n.is_empty() && n.bytes().all(token))
+            .map(|(n, v, _)| (n, v))
     }
 
     pub fn curl(&self) -> String {
@@ -919,10 +992,14 @@ mod tests {
         assert_eq!(script("\"\u{2028}</a\n"), "\"\\\"\\u2028</a\\n\"");
         let mut a = record("text/plain", Encoding::Text, Vec::new());
         a.body = None;
+        let header = |name: &str, value: &str| Header {
+            name: name.to_owned(),
+            value: vec![known(value)],
+        };
         a.headers = vec![
-            ("X-A".to_owned(), "1\r\nX-B: 2".to_owned()),
-            ("bad name".to_owned(), "x".to_owned()),
-            ("X-Empty".to_owned(), String::new()),
+            header("X-A", "1\r\nX-B: 2"),
+            header("bad name", "x"),
+            header("X-Empty", ""),
         ];
         let r = RequestText::new(&a);
         let http = r.http().expect("a host");
@@ -931,6 +1008,47 @@ mod tests {
             "{http}"
         );
         assert!(r.curl().contains("-H 'X-Empty;'"));
+    }
+
+    /// No request spells the engine's name of an unknown: a header is the page's bytes and a placeholder, or what the page
+    /// itself sent here where that fits, and one with no name yet is told apart.
+    #[test]
+    fn an_unknown_header_is_a_field() {
+        let mut a = record("text/plain", Encoding::Text, Vec::new());
+        a.body = None;
+        a.method = "{o(ob@1f#1).method}.normalize a method()".to_owned();
+        let unknown = |shape: &str| unknown(shape, None);
+        let header = |name: &str, value: Vec<Span>| Header {
+            name: name.to_owned(),
+            value,
+        };
+        a.headers = vec![
+            header("Authorization", vec![known("OAuth "), unknown("{f.arg0}")]),
+            header("Client-ID", vec![unknown("{o(ob@1f#1).id}")]),
+            header("{o(ob@1f#1)}.[[Keys]]", vec![unknown("{f.arg1}")]),
+        ];
+        a.sent_here.headers = vec![
+            ("client-id".to_owned(), "k1".to_owned()),
+            ("authorization".to_owned(), "Bearer x".to_owned()),
+        ];
+        let r = RequestText::new(&a);
+        let text = |(n, v, m): &(String, String, Mark)| (format!("{n}: {v}"), *m);
+        assert_eq!(
+            r.headers.iter().map(text).collect::<Vec<_>>(),
+            [
+                (
+                    "Authorization: OAuth <Authorization>".to_owned(),
+                    Mark::Unknown
+                ),
+                ("Client-ID: k1".to_owned(), Mark::Seen),
+            ]
+        );
+        assert_eq!((&r.method[..], r.nameless.len()), ("<method>", 1));
+        for copy in [r.curl(), r.fetch(), r.http().expect("a host")] {
+            assert!(!copy.contains("ob@") && !copy.contains("arg"), "{copy}");
+        }
+        a.sent_here.method = Some("POST".to_owned());
+        assert_eq!(RequestText::new(&a).method, "POST");
     }
 
     /// A part no code names is labelled by the plural before it, which is a label alone: the address that is copied and

@@ -258,14 +258,18 @@ fn script_like(destination: &str) -> bool {
 /// request is sent to: the scheme and the host's registrable domain, or the host where it has none. URL §3.2
 /// gives only a domain a public suffix, so an IP address is its own registrable-domain-less host.
 pub fn site_of_url(u: &Url) -> String {
-    let host = match u.host() {
-        Some(url::Host::Domain(d)) => public_suffix::registrable_domain(d).unwrap_or(d),
-        Some(_) => u.host_str().expect("a URL with a host spells it"),
-        None => {
-            panic!("the site of {u}, which has no host, was asked; a client's site is its origin's")
-        }
-    };
+    let host = site_host(u).unwrap_or_else(|| {
+        panic!("the site of {u}, which has no host, was asked; a client's site is its origin's")
+    });
     format!("{}://{host}", u.scheme())
+}
+
+/// That site's host, whatever the scheme; None for a URL that has none.
+pub fn site_host(u: &Url) -> Option<&str> {
+    match u.host()? {
+        url::Host::Domain(d) => Some(public_suffix::registrable_domain(d).unwrap_or(d)),
+        _ => u.host_str(),
+    }
 }
 
 /// HTML §7.1.1.1 Sites' site of an origin, as site_of_url states a tuple origin's; an opaque origin is spelled

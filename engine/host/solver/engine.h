@@ -274,10 +274,10 @@ void engine_set_checkpoint_hook(void (*fn)(JSContext *ctx));
  * JS_CFUNC_STEP_DEF, never to ask less. It does not stash unconditionally, because an unconsumed stash would
  * abort the next fork far from its cause. `asked` is the constraint key, or NULL. `assumed_slot` and `env_slot`
  * are the sibling's priced arm (solver/flow.h's FlowPathMarks) and `priced_name` its subject's root, non-NULL
- * exactly when one of them is a slot; `against` is that arm's FlowForcedBy where its example contradicts it. Requires
- * a running flow in a forking session (asserted). */
+ * exactly when one of them is a slot. Requires a running flow in a forking session
+ * (asserted). */
 int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const char *asked, int restartable,
-                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against);
+                        const char *site, int assumed_slot, int env_slot, const char *priced_name);
 
 /* Whether this session forks at all (explore vs verify). The interpreter and step driver read the policy
  * through the flow-control hook table, whose absent `branch`/`outcome` already mean the ordinary arm (-1, or
@@ -299,6 +299,9 @@ void engine_stand_at_decision(JSContext *ctx, int forked);
    to the end with no program rows: the root's scripts run as its parse task (engine_set_root_parse_task)
    reaches them, and `recipes` is engine_sched_begin's (the parked residue, or NULL/""). */
 void engine_run(JSContext *ctx, const char *recipes);
+/* The same of a session that forks nothing, as the person's world runs: each unknown's example decides, and the person's
+   acts are handed to it (engine_person_pointer) and stated as `person.act` notices. */
+void engine_run_person_world(JSContext *ctx);
 
 /* Install the Level-1 eviction seam, asked at each step boundary of the one-call driver. The host decides
    whether this engine should leave memory (only it sees the other engines and the summed working set); the
@@ -403,12 +406,6 @@ int  engine_referenced(void);
    instead of finishing, and the person's next act or the host's stop resumes it. Stated by the host before
    qjs_begin, for the person's own world only. */
 void engine_set_presented(void);
-/* The person clicked document `doc` (an interned world.h document name) at client point (`client_x`,
-   `client_y`), CSS pixels from its viewport's origin, which is screen point (`screen_x`, `screen_y`): queued for
-   that document's next task boundary, where the timeline runs the hit test and the click
-   (core/input/mouse_event_manager.h). Host time, between steps; only in the person's non-forking world
-   (asserted). */
-void engine_person_click(uint32_t doc, double client_x, double client_y, double screen_x, double screen_y);
 /* The zone's view state `records` (`len` bytes, core/frame/view_state.h's records) for the presented document:
    queued for its next task boundary, where its timeline applies them. Host time, between steps; only for a
    presented instance (asserted). The bytes are copied. */
@@ -444,13 +441,33 @@ typedef struct {
 /* The person's key `k`, copied and queued for the document's next task boundary, where its timeline runs
    core/input/keyboard_event_manager.h's key. Host time, between steps; only for a presented instance (asserted). */
 void engine_person_key(const EngineKey *k);
-/* A mouse wheel the person turned over a document: the click's point, the delta in CSS pixels as WheelEvent states it
+/* The person's mouse over a document: a move, a press or release of a button, or its leaving the document. */
+typedef enum { ENGINE_POINTER_MOVE = 0, ENGINE_POINTER_PRESS, ENGINE_POINTER_RELEASE, ENGINE_POINTER_LEAVE } EnginePointerKind;
+typedef struct {
+    EnginePointerKind kind;
+    double   client_x, client_y;       /* CSS pixels from the document's viewport's origin; outside it during a drag */
+    double   screen_x, screen_y;       /* the same point on the screen */
+    double   movement_x, movement_y;   /* a move: from the last act's screen point (Pointer Lock 2.0 §6) */
+    int32_t  button;                   /* a press or release: UI Events' `button`; else 0 */
+    uint32_t buttons;                  /* the buttons held after the act, UI Events' `buttons` */
+    uint32_t modifiers;                /* the ENGINE_KEY_* held */
+    int32_t  clicks;                   /* a press or release: the press's click count; else 0 */
+    uint32_t act;                      /* the zone's number of the act, which its record states back */
+} EnginePointer;
+/* The person's pointer act `a` over document `doc` (an interned world.h document name), queued for that document's next
+   task boundary, where the timeline runs core/input/mouse_event_manager.h's. Host time, between steps; only in the
+   person's non-forking world (asserted). */
+void engine_person_pointer(uint32_t doc, const EnginePointer *a);
+/* Whether a move the zone handed waits for its timeline: the zone holds the next one until none does, so a busy page's
+   queue holds one move at most between two presses. */
+int engine_person_move_waiting(void);
+/* A mouse wheel the person turned over a document: the pointer's point, the delta in CSS pixels as WheelEvent states it
    (positive rightwards and downwards) and the ENGINE_KEY_* modifiers held. */
 typedef struct {
     double   client_x, client_y, screen_x, screen_y, delta_x, delta_y;
     uint32_t modifiers;
 } EngineWheel;
-/* The person's wheel `w` over document `doc`, queued and routed as engine_person_click's click is, for
+/* The person's wheel `w` over document `doc`, queued and routed as a pointer act is, for
    core/input/mouse_wheel_event_manager.h's wheel. Host time, between steps; only in the person's world (asserted). */
 void engine_person_wheel(uint32_t doc, const EngineWheel *w);
 /* The person left the presented top-level traversable by navigating it to a document another instance holds, or

@@ -1515,7 +1515,7 @@ const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_check_request_policy",
                  "qjs_result", "qjs_surface", "qjs_result_next", "qjs_park_next", "qjs_park_blob",
                  "qjs_park_blob_bytes", "qjs_park_blob_put", "qjs_teardown",
                  "qjs_pending", "qjs_pending_awaits", "qjs_request", "qjs_provide", "qjs_provide_body", "qjs_decline", "qjs_level1_account", "qjs_set_host_turn", "qjs_set_spill_store", "qjs_set_platform_room",
-                 "qjs_request_park", "qjs_emit_partial", "qjs_novelty_learn", "qjs_novelty_take", "qjs_record_take", "qjs_request_dump", "qjs_dumps",
+                 "qjs_request_park", "qjs_park_room", "qjs_emit_partial", "qjs_novelty_learn", "qjs_novelty_take", "qjs_record_take", "qjs_request_dump", "qjs_dumps",
                  "qjs_host_requests", "qjs_host_answer", "qjs_host_reply", "qjs_host_decline", "qjs_host_notices", "qjs_route",
                  "qjs_set_referenced", "qjs_set_arrival", "qjs_set_attacker_site", "qjs_refire", "qjs_adopt_environment", "qjs_receive_cookies", "qjs_referenced", "qjs_perform", "qjs_host_answer_remote", "qjs_host_answers_exhausted", "qjs_world_gone",
                  "qjs_paint", "qjs_paint_bytes", "qjs_paint_document", "qjs_paint_layers", "qjs_paint_picture",
@@ -1524,7 +1524,7 @@ const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_check_request_policy",
                  "qjs_paint_offer_outcome", "qjs_paint_decline", "qjs_paint_elements",
                  "qjs_paint_world", "qjs_paint_forced", "qjs_paint_framed", "qjs_paint_title", "qjs_paint_title_bytes", "qjs_paint_loaded", "qjs_paint_serial",
                  "qjs_request_paint_every_world", "qjs_set_observed_world", "qjs_set_presented", "qjs_pace_clock", "qjs_paced_wait", "qjs_paced_reached", "qjs_set_popups_allowed",
-                 "qjs_person_click", "qjs_person_wheel", "qjs_person_traverse", "qjs_person_fragment", "qjs_watch_proof", "qjs_person_resize", "qjs_person_key", "qjs_person_leave", "qjs_apply_view_state",
+                 "qjs_person_pointer", "qjs_person_move_waiting", "qjs_person_wheel", "qjs_person_traverse", "qjs_person_fragment", "qjs_watch_proof", "qjs_person_resize", "qjs_person_key", "qjs_person_leave", "qjs_apply_view_state",
                  "qjs_person_hit_intent", "qjs_set_replays_person", "qjs_person_act", "qjs_person_ended",
                  "qjs_person_navigate", "qjs_person_quit", "qjs_person_display"];
 
@@ -1768,18 +1768,18 @@ const LDFLAGS_ABI = [
 /* The node flags every spawn that loads the ABI module passes (LDFLAGS_ABI's JSPI). */
 const ABI_NODE_FLAGS = JSPI_NODE_FLAGS;
 /* Each `QJS_EXPORT` prototype in engine/host/qjs_abi.h as an emscripten conversion signature: the return,
-   then each parameter, `p` for a pointer and `_` (no conversion) for an `int`, an `unsigned`, a `double` or
-   `void`: an i32 or an f64 crosses as itself on wasm64. Any other scalar type throws, because a 64-bit integer
-   would also need a conversion and this reading would have to guess which. */
+   then each parameter, `p` for a pointer and `_` (no conversion) for an `int`, an `unsigned`, a `double`, a
+   `uint64_t` or `void`: an i32, an f64 or an i64 crosses as itself on wasm64, and a JS caller holds the last as a
+   BigInt. Any other scalar type throws, since its width is the target's and this reading would have to guess it. */
 function abiPointerSignatures() {
   const src = readFileSync(join(HOST, "qjs_abi.h"), "utf8");
   const kind = (decl, where) => {
     if (decl.includes("*")) return "p";
     const type = decl.trim().split(/\s+/).filter((w) => !/^qjs_\w+$/.test(w));
     const scalar = type.length > 1 ? type.slice(0, -1).join(" ") : type.join(" ");
-    if (["void", "int", "unsigned", "unsigned int", "double"].includes(scalar)) return "_";
+    if (["void", "int", "unsigned", "unsigned int", "double", "uint64_t"].includes(scalar)) return "_";
     throw new Error(`[build] ${where} in engine/host/qjs_abi.h is \`${decl.trim()}\`, neither a pointer nor ` +
-                    `an i32 scalar; state its wasm64 conversion here before it crosses the ABI`);
+                    `a scalar of a fixed width; state its wasm64 conversion here before it crosses the ABI`);
   };
   const sigs = new Map();
   for (const m of src.matchAll(/^QJS_EXPORT\s+([^;(]*?)\b(qjs_\w+)\s*\(([^)]*)\)\s*;/gm)) {

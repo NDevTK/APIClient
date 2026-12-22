@@ -93,6 +93,23 @@ pub enum Section {
     Assets,
 }
 
+/// Whose servers a section's requests go to, the page's own first.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Site {
+    Own,
+    /// The registrable domain of another, or its host where that has none.
+    Other(String),
+    /// The address begins with what no run worked out.
+    Unknown,
+}
+
+/// What one heading of a list stands over: a section, or of the requests those to one site.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Heading {
+    pub section: Section,
+    pub site: Site,
+}
+
 /// A section's name and what it holds.
 pub fn section_words(s: Section) -> (&'static str, &'static str) {
     match s {
@@ -101,7 +118,7 @@ pub fn section_words(s: Section) -> (&'static str, &'static str) {
             "Reached, not proven",
             "input gets there and no payload has run yet, which does not mean it is safe",
         ),
-        Section::Requests => ("Requests", "what the page's code asks its servers"),
+        Section::Requests => ("Requests", "what the page's code asks its own site"),
         Section::EntryPoints => (
             "Ways in",
             "events the page listens for that someone else can cause",
@@ -134,7 +151,7 @@ pub enum RowRef {
         value: String,
     },
     Gap(Construct),
-    Section(Section),
+    Section(Heading),
 }
 
 /// What a row's colour says beside its words.
@@ -209,8 +226,17 @@ pub struct PanelState {
     pub total: usize,
     /// The selected row's detail, shown in place of the list; None while the list is shown.
     pub detail: Option<Detail>,
-    /// Whether a solving run is still going.
-    pub solving: bool,
+    pub solver: Solver,
+}
+
+/// Where the solving of the page stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Solver {
+    /// It waits for the last session's host to write its own solving down.
+    Waiting,
+    Running,
+    /// It ran what it could reach.
+    Done,
 }
 
 impl PanelState {
@@ -229,7 +255,7 @@ impl PanelState {
             total: rows.len(),
             rows,
             detail: None,
-            solving: false,
+            solver: Solver::Done,
         }
     }
 }
@@ -576,7 +602,7 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         r.push((format!("d{k}-k"), "#text", key));
         r.push((format!("d{k}-v"), "#text", value));
     }
-    let empty = match (state.tab, state.solving) {
+    let empty = match (state.tab, state.solver != Solver::Done) {
         _ if state.total > 0 || !list => String::new(),
         _ if !state.filter.is_empty() => {
             format!("Nothing here holds \u{201c}{}\u{201d}.", field(&state.filter))
@@ -640,10 +666,10 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         format!("{unit} {}\u{2013}{} of {total}", first + 1, first + shown)
     };
     r.push(("range".into(), "#text", range));
-    let run = if state.solving {
-        "solver running"
-    } else {
-        "solver done"
+    let run = match state.solver {
+        Solver::Waiting => "solver waits: the last session is being saved",
+        Solver::Running => "solver running",
+        Solver::Done => "solver done",
     };
     r.push(("run".into(), "#text", run.to_owned()));
     let pager = |on: bool| if on { "pager" } else { "pager off" }.to_owned();
@@ -730,7 +756,10 @@ mod tests {
 
     fn row(main: &str, tone: RowTone) -> RowView {
         RowView {
-            key: RowRef::Section(Section::Requests),
+            key: RowRef::Section(Heading {
+                section: Section::Requests,
+                site: Site::Own,
+            }),
             lead: "GET".to_owned(),
             main: main.to_owned(),
             sub: "sent on this visit".to_owned(),
@@ -806,12 +835,12 @@ mod tests {
     #[test]
     fn an_empty_list() {
         let mut s = PanelState::of(Tab::Findings, vec![]);
-        s.solving = true;
+        s.solver = Solver::Running;
         assert!(
             records(&s, 1, room(1))
                 .contains("empty\t#text\tNothing proven yet. The solver is still looking.\n")
         );
-        s.solving = false;
+        s.solver = Solver::Done;
         s.unproven = 2;
         let r = records(&s, 1, room(1));
         assert!(r.contains("That does not make the page safe.\n"));

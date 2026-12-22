@@ -512,10 +512,8 @@ struct JSRuntime {
     uint64_t orphan_walk_reached;   /* objects their reaches marked (JSOrphanWalkCost's `reached`) */
     uint64_t orphan_walk_nest_read; /* constant-pool entries read under an enclosing closure (`nest_read`) */
     uint64_t orphan_nest_takes;     /* takes handed over through an enclosing closure (`nest_takes`) */
-    uint64_t orphan_listed_takes;   /* takes a path's list of held closures answered, with no walk (`listed`) */
-    uint64_t orphan_kept_asks;      /* asks an ended walk answered again (`kept`) */
     uint64_t orphan_more_takes;     /* takes that handed over a further closure of an entered body (`more_takes`) */
-    uint64_t orphan_walks_open;     /* asks of a walk not yet answered nor freed, a gauge */
+    uint64_t orphan_walks_open;     /* …begun and neither ended nor freed, a gauge */
     /* World reaches (JSFlowMark) not yet freed, and the bytes their sets and stacks hold: gauges. */
     uint64_t flow_marks_live;
     uint64_t flow_mark_bytes;
@@ -539,6 +537,8 @@ struct JSRuntime {
     int orphan_script_takes_cap;
     JSOrphanBornFn *orphan_born;
     void *orphan_born_opaque;
+    JSProgramCallFn *program_call;   /* JS_SetProgramCallHook's */
+    void *program_call_opaque;
     /* The request-site census (JS_NetSiteCensus): every live body holding a site, linked through its
        `net_site_link`, and two lifetime counts over every body this runtime compiled. Nothing branches on
        them; they are a measurement. */
@@ -2112,22 +2112,6 @@ typedef struct JSShapeProperty {
     JSAtom atom; /* JS_ATOM_NULL = free property entry */
 } JSShapeProperty;
 
-/* An ordered key list, shared: keys `from` to `from + n` of a list whose first `from` are `parent`'s. A key once
-   written never changes, so a list is a run and a count (JSKeyOrder), many lists stand on one run, and a list that
-   adds a key to another's costs that key. */
-typedef struct JSKeyRun {
-    struct JSKeyRun *parent;        /* owned */
-    int refs;
-    uint32_t from, n, cap;
-    JSAtom *keys;                   /* each owned */
-} JSKeyRun;
-
-/* The first `n` keys of `run`'s list, `n` past run->from; no run for the empty list. Holds one reference. */
-typedef struct JSKeyOrder {
-    JSKeyRun *run;
-    uint32_t n;
-} JSKeyOrder;
-
 struct JSShape {
     /* hash table of size hash_mask + 1 before the start of the
        structure (see prop_hash_end()). */
@@ -2140,9 +2124,6 @@ struct JSShape {
     int prop_size; /* allocated properties */
     int prop_count; /* include deleted properties */
     int deleted_prop_count;
-    /* The order of the keys at positions below `order_at` (js_key_order_read), 0 before anything read it. */
-    JSKeyOrder order;
-    int order_at;
     JSShape *shape_hash_next; /* in JSRuntime.shape_hash[h] list */
     JSObject *proto;
     uint32_t hash_table[]; /* prop_hash_mask + 1 elements, then prop[prop_size] */
@@ -2252,7 +2233,7 @@ struct JSObject {
                timeline that can reach the closure. Free on both targets: the union is wider than `func`. */
             uint32_t timeline;
             /* Whether, in this timeline, a call frame of this closure has begun or a take handed it over: what a
-               later take reads to tell the closures of one body apart (orphan_walk_further). Every write goes through
+               later take reads to tell the closures of one body apart (orphan_walk_more). Every write goes through
                js_closure_mark_entered, which has the running flow's delta capture it first. */
             uint8_t entered;
             /* How many drives its path had called when it was made (JS_ClosureSetDrives), 0 on the page's own path. */
@@ -8155,84 +8136,6 @@ static void js_shape_hash_unlink(JSRuntime *rt, JSShape *sh)
     rt->shape_hash_count--;
 }
 
-static void js_key_run_free(JSRuntime *rt, JSKeyRun *r)
-{
-    while (r && --r->refs == 0) {
-        JSKeyRun *parent = r->parent;
-
-        for (uint32_t i = 0; i < r->n; i++) JS_FreeAtomRT(rt, r->keys[i]);
-        js_free_rt(rt, r->keys);
-        js_free_rt(rt, r);
-        r = parent;
-    }
-}
-
-static JSKeyOrder js_key_order_dup(JSKeyOrder o)
-{
-    if (o.run) o.run->refs++;
-    return o;
-}
-
-/* Shortens `o` to its first `n` keys. */
-static void js_key_order_cut(JSRuntime *rt, JSKeyOrder *o, uint32_t n)
-{
-    DCHECK(n <= o->n, "a key order was cut to more keys than it holds");
-    o->n = n;
-    while (o->run && n <= o->run->from) {
-        JSKeyRun *parent = o->run->parent;
-
-        if (parent) parent->refs++;
-        js_key_run_free(rt, o->run);
-        o->run = parent;
-    }
-}
-
-/* Adds `key` at the end of `o`: the key the run already holds there, a key more on a run that ends there, or a run of
-   its own where another list went on differently. `room` is how many keys a new run is made for. */
-static void js_key_order_push(JSRuntime *rt, JSKeyOrder *o, JSAtom key, uint32_t room)
-{
-    JSKeyRun *r = o->run;
-
-    if (r && o->n < r->from + r->n) {
-        if (r->keys[o->n - r->from] == key) { o->n++; return; }
-        r = NULL;
-    }
-    if (!r) {
-        r = js_mallocz_rt(rt, sizeof *r);
-        CHECK(r != NULL, "quickjs: OOM recording an object's key order");
-        r->refs = 1;
-        r->parent = o->run;
-        r->from = o->n;
-        r->cap = room ? room : 1;
-        r->keys = js_malloc_rt(rt, sizeof *r->keys * r->cap);
-        CHECK(r->keys != NULL, "quickjs: OOM recording an object's key order");
-        o->run = r;
-    } else if (r->n == r->cap) {
-        JSAtom *k = js_realloc_rt(rt, r->keys, sizeof *k * (r->cap + r->cap / 2 + 1));
-
-        CHECK(k != NULL, "quickjs: OOM recording an object's key order");
-        r->keys = k;
-        r->cap += r->cap / 2 + 1;
-    }
-    r->keys[r->n++] = JS_DupAtomRT(rt, key);
-    o->n++;
-}
-
-/* Whether two lists hold the same keys in the same order, in the keys they do not share. */
-static bool js_key_order_equal(const JSKeyOrder *a, const JSKeyOrder *b)
-{
-    const JSKeyRun *x = a->run, *y = b->run;
-
-    if (a->n != b->n) return false;
-    for (uint32_t n = a->n; n > 0; n--) {
-        while (n <= x->from) x = x->parent;
-        while (n <= y->from) y = y->parent;
-        if (x == y) return true;
-        if (x->keys[n - 1 - x->from] != y->keys[n - 1 - y->from]) return false;
-    }
-    return true;
-}
-
 /* create a new empty shape with prototype 'proto'. It is not hashed */
 static inline JSShape *js_new_shape_nohash(JSContext *ctx, JSObject *proto,
                                            int hash_size, int prop_size)
@@ -8258,8 +8161,6 @@ static inline JSShape *js_new_shape_nohash(JSContext *ctx, JSObject *proto,
     sh->prop_size = prop_size;
     sh->prop_count = 0;
     sh->deleted_prop_count = 0;
-    sh->order = (JSKeyOrder){ NULL, 0 };
-    sh->order_at = 0;
     sh->is_hashed = false;
     return sh;
 }
@@ -8361,7 +8262,6 @@ static JSShape *js_clone_shape(JSContext *ctx, JSShape *sh1)
         }
         JS_KEY_LEDGER_OWNER_POP();
     }
-    js_key_order_dup(sh->order);
     return sh;
 }
 
@@ -8394,7 +8294,6 @@ static void js_free_shape0(JSRuntime *rt, JSShape *sh)
         }
         JS_KEY_LEDGER_OWNER_POP();
     }
-    js_key_run_free(rt, sh->order.run);
     remove_gc_object(rt, &sh->header);
     js_free_rt(rt, get_alloc_from_shape(sh));
 }
@@ -8534,8 +8433,6 @@ static int compact_properties(JSContext *ctx, JSObject *p)
     pr = get_shape_prop(sh);
     prop = p->prop;
     for(i = 0; i < sh->prop_count; i++) {
-        if (i == (uint32_t)old_sh->order_at)
-            sh->order_at = j;
         if (old_pr->atom != JS_ATOM_NULL) {
             pr->atom = old_pr->atom;
             pr->flags = old_pr->flags;
@@ -8549,8 +8446,6 @@ static int compact_properties(JSContext *ctx, JSObject *p)
         old_pr++;
     }
     DCHECK(j == (sh->prop_count - sh->deleted_prop_count), "j == (sh->prop_count - sh->deleted_prop_count)");
-    if (old_sh->order_at == sh->prop_count)
-        sh->order_at = j;
     sh->prop_hash_mask = new_hash_mask;
     sh->prop_size = new_size;
     sh->deleted_prop_count = 0;
@@ -9120,12 +9015,27 @@ static void js_body_mark_entered(JSContext *ctx, JSFunctionBytecode *b, uint8_t 
     b->mark.entered = mark;
     b->mark.epoch = epoch;
 }
-/* Marks the closure `p` entered in the running timeline (`u.func.entered`), captured first as a body's mark is. */
-static void js_closure_mark_entered(JSContext *ctx, JSObject *p)
+/* Marks the closure `p` entered in the running timeline (`u.func.entered`), captured first as a body's mark is.
+   Whether this is its first entry there. */
+static bool js_closure_mark_entered(JSContext *ctx, JSObject *p)
 {
-    if (p->u.func.entered) return;
+    if (p->u.func.entered) return false;
     if (g_time_travel.closure_mark) g_time_travel.closure_mark(ctx, js_object_value(p));
     p->u.func.entered = 1;
+    return true;
+}
+/* Tells the host of the call that entered `sf` with `argc` arguments, where a program's own code made it
+   (quickjs.h's JSProgramCallFn). A builtin's callback is the builtin's call. */
+static void js_program_call_tell(JSRuntime *rt, const JSStackFrame *sf, int argc)
+{
+    const JSStackFrame *by = sf->prev_frame;
+    const JSFunctionBytecode *pb;
+
+    if (argc == 0 || by == NULL || by->is_call_root || !JS_IsUndefined(sf->step_func)) return;
+    if (!JS_FunctionHasBody(by->cur_func)) return;
+    pb = JS_VALUE_GET_OBJ(by->cur_func)->u.func.function_bytecode;
+    if (pb->is_program && !pb->from_eval)
+        rt->program_call(pb->realm, sf->cur_func, pb->filename, rt->program_call_opaque);
 }
 void JS_ClosureSetDrives(JSValueConst fn, uint32_t drives)
 {
@@ -19319,19 +19229,19 @@ static JSValue js_enum_key_value(JSContext *ctx, JSValueConst obj, JSAtom atom)
 {
     JSValue name = JS_AtomToValue(ctx, atom);
     if (JS_IsString(name)) {
-        /* The own slot `obj` holds there, filled by a write through an unknown: its key is that unknown in every
-           world, a String by §7.1.21 ToPropertyKey. */
-        JSValue k = js_unknown_key_slot_key(ctx, obj, atom);
+        JSValue k = g_concolic.key_value(ctx, name);
+        /* …or the own slot `obj` holds there, filled by a write through an environment unknown: its key is that
+           unknown in every world, a String by §7.1.21 ToPropertyKey. */
+        if (JS_IsUninitialized(k)) {
+            JSValue sk = js_unknown_key_slot_key(ctx, obj, atom);
 
-        if (!JS_IsUninitialized(k) && !JS_IsException(k)) {
-            JSValue sk = k;
-
-            k = g_concolic.to_str(ctx, sk);
-            JS_FreeValue(ctx, sk);
+            if (JS_IsException(sk)) { JS_FreeValue(ctx, name); return sk; }
+            if (!JS_IsUninitialized(sk)) {
+                k = g_concolic.to_str(ctx, sk);
+                JS_FreeValue(ctx, sk);
+                if (JS_IsException(k)) { JS_FreeValue(ctx, name); return k; }
+            }
         }
-        if (JS_IsException(k)) { JS_FreeValue(ctx, name); return k; }
-        /* …or a name minted for an unknown whose write left no record, which carries no example. */
-        if (JS_IsUninitialized(k)) k = g_concolic.key_value(ctx, name);
         if (!JS_IsUninitialized(k)) {
             JS_FreeValue(ctx, name);
             name = k;
@@ -25808,8 +25718,7 @@ typedef struct JSArrayIterNext {
     JSValue obj;      /* the source, held across both reads (owned) */
     JSValue el;       /* the element, held across its read (owned) */
     JSValue result;   /* DONE (owned) */
-    JSValue len_v;    /* the length where it is unknown (owned), JS_UNINITIALIZED where `len` is it */
-    JSValue pred;     /* `index < len_v` (owned), held across its fork */
+    JSValue pred;     /* a typed array's `index < len` over its unknown length (owned), held across its fork */
     int64_t len, idx;
     int kind;
 } JSArrayIterNext;
@@ -28241,10 +28150,10 @@ static JSValueConst js_unknown_key_slot_holder(JSContext *ctx, JSValueConst obj,
     return obj;
 }
 
-/* A write through the unknown `key` records on the slot's holder, under a private name the page cannot list,
-   `name -> [owner, value, key]`, `owner` being key_owner's name or, where the key's own name is the slot's, that
-   name: in every world where the key is no other member the write filled the key's own slot, so a read through the
-   same key answers `val` and the slot's key is `key` itself, with the example this path holds for it. The record is ordinary heap state, so the per-flow delta captures it as
+/* A write through the unknown `key` whose key_name is its example's (key_owner answers a String) records on the
+   slot's holder, under a private name the page cannot list, `name -> [owner, value, key]`: in every world where
+   the key is no other member the write filled the key's own slot, so a read through the same key answers `val`
+   and the slot's key is `key` itself. The record is ordinary heap state, so the per-flow delta captures it as
    any slot. -1 on an exception. */
 static int js_unknown_key_slot_note(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val)
 {
@@ -28260,12 +28169,11 @@ static int js_unknown_key_slot_note(JSContext *ctx, JSValueConst obj, JSValueCon
         is_typed_array(JS_VALUE_GET_OBJ(obj)->class_id))
         return 0;
     owner = g_concolic.key_owner(ctx, key);
+    if (JS_IsUninitialized(owner)) return 0;
     if (JS_IsException(owner)) return -1;
+    DCHECK(JS_IsString(owner), "key_owner answered a slot owner that is not a String");
     name = JS_ValueToAtom(ctx, key);
     if (name == JS_ATOM_NULL) { JS_FreeValue(ctx, owner); return -1; }
-    if (JS_IsUninitialized(owner)) owner = JS_AtomToString(ctx, name);
-    if (JS_IsException(owner)) { JS_FreeAtom(ctx, name); return -1; }
-    DCHECK(JS_IsString(owner), "key_owner answered a slot owner that is not a String");
     obj = js_unknown_key_slot_holder(ctx, obj, name);
     p = JS_VALUE_GET_OBJ(obj);
     prs = find_own_property(&pr, p, JS_ATOM_Private_unknown_key_slots);
@@ -28380,8 +28288,8 @@ static int js_key_partition_keys(JSContext *ctx, JSValueConst base, JSValueConst
                 JSValue name = JS_AtomToString(ctx, a), minted;
 
                 if (JS_IsException(name)) { js_free_prop_enum(ctx, tab, len); ret = -1; goto done; }
-                minted = js_unknown_key_slot_key(ctx, js_object_value(p), a);
-                if (JS_IsUninitialized(minted)) minted = g_concolic.key_value(ctx, name);
+                minted = g_concolic.key_value(ctx, name);
+                if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, js_object_value(p), a);
                 if (JS_IsException(minted)) {
                     JS_FreeValue(ctx, name); js_free_prop_enum(ctx, tab, len); ret = -1; goto done;
                 }
@@ -28434,8 +28342,8 @@ static JSValue js_key_partition_ask(JSContext *ctx, JSValueConst skey, JSAtom a,
     pair[0] = js_dup(skey);
     pair[1] = JS_AtomToString(ctx, a);
     if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); return JS_EXCEPTION; }
-    minted = js_unknown_key_slot_key(ctx, js_object_value(holder), a);
-    if (JS_IsUninitialized(minted)) minted = g_concolic.key_value(ctx, pair[1]);
+    minted = g_concolic.key_value(ctx, pair[1]);
+    if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, js_object_value(holder), a);
     if (JS_IsException(minted)) { JS_FreeValue(ctx, pair[1]); JS_FreeValue(ctx, pair[0]); return JS_EXCEPTION; }
     if (!JS_IsUninitialized(minted)) {
         JS_FreeValue(ctx, pair[1]);
@@ -28656,33 +28564,13 @@ static int js_typeof_is_concolic(JSContext *ctx, JSValue *sp, JSAtom expected)
     return 1;
 }
 
-/* §6.2.5.5 GetValue step 3.a's and §6.2.5.6 PutValue step 3.a's ToObject over an unknown base, asked by the property
-   operators before their [[Get]] or [[Set]]. Where this path's own value is undefined or null the operator throws, so
-   it is the fork over `base == null`, the page's own spelling of the test: the path's own arm throws the TypeError and
-   the sibling, which re-dispatches the opcode at `op_pc`, reads on. 1 with the TypeError thrown, 0 to go on. A base
-   whose own value is an object, or that has none, asks nothing.
-   Named residual. Not covered: the throw another value of such a base would reach. Next diff builds: the same fork over
-   every unknown base whose types admit undefined or null. Absence shows as: a `catch` behind `x.y` reached on no flow
-   while x's example is an object. */
-static no_inline int js_base_nullish_fork(JSContext *ctx, JSValueConst base, uint8_t *op_pc, JSValue *sp,
-                                          JSStackFrame *sf, void *tf_top, JSAsyncFunctionState *gen_state)
+/* The property-read operators' §6.2.5.5 GetValue step 3.a over an unknown base, before their [[Get]]. */
+static inline void js_get_value_base(JSContext *ctx, JSValueConst base)
 {
-    JSValue pair[2];
-    int arm, holds;
-
-    if (!g_concolic.base_nullish(ctx, base)) return 0;
-    pair[0] = js_dup(base);
-    pair[1] = JS_NULL;
-    g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_LOOSE);
-    arm = branch_arm_fork(ctx, pair[0], op_pc, sf, sp, tf_top, gen_state);
-    holds = arm >= 0 ? arm : JS_ToBool(ctx, pair[0]);
-    JS_FreeValue(ctx, pair[0]);
-    if (holds) JS_ThrowTypeError(ctx, "cannot read or write a property of undefined or null");
-    return holds;
+    if (unlikely(js_value_is_concolic(base))) {
+        g_concolic.get_value_base(ctx, base);
+    }
 }
-#define JS_BASE_THROWS(base, op_len)                                                                              \
-    (unlikely(js_value_is_concolic(base)) &&                                                                      \
-     (sf->cur_pc = pc, js_base_nullish_fork(ctx, base, pc - (op_len), sp, sf, tf_top, gen_state)))
 
 /* OP_is_undefined_or_null, OP_is_undefined and OP_is_null over an unknown operand. Their tag test reads the
    solver's carrier, which is an Object, so `x?.y` over an unknown never short-circuited, and over one whose
@@ -29746,7 +29634,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        trampoline's pushes (do_tramp_call, the construct push, the apply reshape), and the coroutine resume —
        so the mark cannot be missed by a call shape nobody thought of. See JSFunctionBytecode.mark. */
     js_body_mark_entered(ctx, b, JS_BODY_RAN, 0);
-    if (!b->is_program) js_closure_mark_entered(ctx, JS_VALUE_GET_OBJ(sf->cur_func));
+    bool first_entry = !b->is_program && js_closure_mark_entered(ctx, JS_VALUE_GET_OBJ(sf->cur_func));
     b->ran = 1;
     /* AND IT IS STANDING SOMEWHERE, from this instant. The frame is born with a NULL cur_pc — three separate
        birth sites write that NULL — and until the body reached an opcode that happened to store one, a stack
@@ -29756,6 +29644,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        call shape can forget, and `pc` is already exactly what it should say — the body's first byte on a fresh
        entry, the resume point on a coroutine resume, both of which are where the frame is about to execute. */
     sf->cur_pc = pc;
+    if (first_entry && rt->program_call) js_program_call_tell(rt, sf, argc);
     /* A direct eval whose parse rested resumes inside its opcode, past the dispatch that counted it when it first
        ran (JSEvalHold.rested), so where the scheduler rested moves no work on the path. */
     if (unlikely(sf->eval_hold != NULL) && sf->eval_hold->rested) {
@@ -29825,7 +29714,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 atom = JS_ATOM_length;
 
                 obj = sp[-1];
-                if (JS_BASE_THROWS(obj, 1)) JUMP(exception);
+                js_get_value_base(ctx, obj);
                 if (unlikely((ir.tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
                     /* `x.length` is the SAME [[Get]] as `x.f`, and this opcode had no route for it at all: a
                        Proxy anywhere on the chain reached js_proxy_get from JS_GetPropertyInternal with no flow
@@ -42955,7 +42844,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc += 4;
 
                 obj = sp[-1];
-                if (JS_BASE_THROWS(obj, 5)) JUMP(exception);
+                js_get_value_base(ctx, obj);
                 if (unlikely((ir.tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
                     sf->cur_pc = pc;
                     {   /* [[Get]] on a Proxy is the `get` trap, and the READ of that trap off the handler is
@@ -43060,7 +42949,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc += 4;
 
                 obj = sp[-1];
-                if (JS_BASE_THROWS(obj, 5)) JUMP(exception);
+                js_get_value_base(ctx, obj);
                 if (unlikely((ir.tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
                     /* `proxy.m()` reads the method through the get trap: the receiver STAYS on the stack, so
                        the value is PUSHED rather than replacing an operand — pop 0. */
@@ -43165,7 +43054,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc += 4;
 
                 obj = sp[-2];
-                if (JS_BASE_THROWS(obj, 5)) JUMP(exception);
                 if (unlikely(arr_len_write_needs_toprim(ctx, obj, atom, sp[-1]))) {
                     /* the target coerces V twice, which only the keyed entry can park across — so the whole
                        write becomes the request it already knows how to drive, rather than a second driver here. */
@@ -43498,7 +43386,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSValue val;
 
-                if (JS_BASE_THROWS(sp[-2], 1)) JUMP(exception);
+                js_get_value_base(ctx, sp[-2]);
 
                 /* fast path: regular/typed array element by int index */
                 if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2])) &&
@@ -43687,7 +43575,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSValue val;
 
-                if (JS_BASE_THROWS(sp[-2], 1)) JUMP(exception);
+                js_get_value_base(ctx, sp[-2]);
 
                 /* fast path: regular/typed array element by int index */
                 if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2])) &&
@@ -43877,7 +43765,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 uint32_t idx;
                 JSObject *p;
 
-                if (JS_BASE_THROWS(sp[-3], 1)) JUMP(exception);
                 val = sp[-1];
                 if (likely(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_INT)) {
                     idx = JS_VALUE_GET_INT(sp[-2]);
@@ -84486,7 +84373,7 @@ STEP_STATE_HDR_FIRST(JSConcolicCall);
    normal completion stated real, once a builtin whose throw no operand can reach declares so at its definition.
    How its absence shows: a `catch` after a call over an unknown is reached on no flow. */
 #define CCALL_STAGES(X) \
-    X(CCALL_ENTRY,   "13.3.6.2 EvaluateCall step 5, then 7.3.13 Call over the examples (func's, thisValue's and each argument's)") \
+    X(CCALL_ENTRY,   "7.3.13 Call over the examples (func's, thisValue's and each argument's)") \
     X(CCALL_RUN,     "7.3.13 step 3 (Return ? func.[[Call]](thisValue, argList)), run on the examples") \
     X(CCALL_OUTCOME, "the call's completion over the unknown: normal, or the throw the examples' run reached") \
     X(CCALL_FORWARD, "7.3.13 step 3, the builtin's own algorithm over the unknown receiver") \
@@ -84501,17 +84388,10 @@ enum { CCALL_NORMAL, CCALL_THROW };   /* the outcome fork's completions; the nor
    length forks, so the builtin's own step machine runs on every element a world has. ArraySpeciesCreate (slice,
    concat) takes IsArray false for an unknown (js_is_array tests the class) and creates an Array, which is what
    the constructor of a parsed reply's array, %Array%, creates too; concat's own IsArray is asked. */
-static bool js_concolic_call_forwards(JSContext *ctx, JSValueConst fex)
+static bool js_concolic_call_forwards(JSValueConst fex)
 {
     JSObject *fp = JS_VALUE_GET_OBJ(fex);
-    JSCFunctionType iter = { .generic_magic = js_create_array_iterator };
 
-    /* §23.1.3.5 entries, §23.1.3.19 keys and §23.1.3.38 values keep the receiver, and %ArrayIteratorPrototype%.next
-       reads it as the methods above do. */
-    if (JS_IsCFunction(ctx, fex, iter.generic, JS_ITERATOR_KIND_VALUE) ||
-        JS_IsCFunction(ctx, fex, iter.generic, JS_ITERATOR_KIND_KEY) ||
-        JS_IsCFunction(ctx, fex, iter.generic, JS_ITERATOR_KIND_KEY_AND_VALUE))
-        return true;
     if (fp->u.cfunc.cproto != JS_CFUNC_step) return false;
     return tramp_step_def_of(fex)->forwards_unknown_receiver != 0;
 }
@@ -85013,8 +84893,9 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
     int i, n = s->hdr.argc, arm, r;
 
     if (s->hdr.stage == CCALL_ENTRY) {
-        JSValue fex;
-        bool runs;
+        JSValue fex = g_concolic.example(ctx, s->hdr.func_obj);
+        bool runs = js_tag_is_object_cell(JS_VALUE_GET_TAG(fex))
+                    && JS_VALUE_GET_OBJ(fex)->class_id == JS_CLASS_C_FUNCTION;
 
         JS_FreeValue(ctx, cb_result);
         s->result = JS_UNDEFINED;
@@ -85025,20 +84906,6 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
         s->pm_capture = NULL;
         s->pm_cap = 0;
         s->pm_matching = 0;
-        /* §13.3.6.2 EvaluateCall step 5: where this path's own value for the callee is no function, its own arm throws
-           and the sibling calls on. */
-        fex = g_concolic.example(ctx, s->hdr.func_obj);
-        if (js_concolic_held(s->hdr.func_obj) && !JS_IsFunction(ctx, fex)) {
-            JS_FreeValue(ctx, fex);
-            r = step_fork_run(ctx, &s->hdr, s->hdr.func_obj, "EvaluateCall IsCallable(func)", 2, CCALL_THROW, &arm);
-            if (r) return r;
-            if (arm == CCALL_THROW) {
-                JS_ThrowTypeError(ctx, "not a function");
-                return -1;
-            }
-            fex = g_concolic.example(ctx, s->hdr.func_obj);
-        }
-        runs = js_tag_is_object_cell(JS_VALUE_GET_TAG(fex)) && JS_VALUE_GET_OBJ(fex)->class_id == JS_CLASS_C_FUNCTION;
         s->cb = js_malloc(ctx, sizeof(JSValue) * (size_t)(n + 2));
         if (unlikely(!s->cb)) { JS_FreeValue(ctx, fex); return -1; }
         s->ncb = n + 2;
@@ -85058,7 +84925,7 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
             }
         }
         /* An array callback method over an unknown receiver is the builtin's own call, receiver and all. */
-        if (runs && js_value_is_concolic(s->hdr.this_val) && js_concolic_call_forwards(ctx, fex)) {
+        if (runs && js_value_is_concolic(s->hdr.this_val) && js_concolic_call_forwards(fex)) {
             s->cb[0] = js_dup(s->hdr.this_val);
             for (i = 0; i < n; i++) s->cb[2 + i] = js_dup(s->hdr.argv[i]);
             s->hdr.stage = CCALL_FORWARD;
@@ -87867,7 +87734,6 @@ static int js_array_iter_next_step(JSContext *ctx, void *st, JSValue cb_result, 
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
         /* FIRST, before anything that can throw: the teardown frees exactly what the state holds. */
         s->obj = JS_UNDEFINED; s->el = JS_UNDEFINED; s->result = JS_UNDEFINED; s->pred = JS_UNINITIALIZED;
-        s->len_v = JS_UNINITIALIZED;
         s->len = 0; s->idx = 0; s->kind = JS_ITERATOR_KIND_VALUE;
         it = array_iter_reach(ctx, s->hdr.this_val, JS_CLASS_ARRAY_ITERATOR);
         if (!it) return -1;
@@ -87882,19 +87748,11 @@ static int js_array_iter_next_step(JSContext *ctx, void *st, JSValue cb_result, 
             if (is_typed_array(p->class_id)) {
                 if (typed_array_is_oob(p)) { JS_ThrowTypeErrorArrayBufferOOB(ctx); return -1; }
                 s->len = p->u.array.count;
-                s->len_v = js_dup(p->u.typed_array->length_unknown);
                 s->hdr.stage = AIN_INDEX;
             } else {
                 s->hdr.stage = AIN_LENGTH;
             }
         }
-    }
-    if (s->hdr.stage == AIN_LENGTH && s->hdr.len_phase == LEN_PH_GOT && js_value_is_concolic(cb_result)) {
-        /* An unknown length is asked against the one index this call is at, as the page's own `i < a.length` is. */
-        s->hdr.len_phase = LEN_PH_START;
-        s->len_v = cb_result;
-        cb_result = JS_UNDEFINED;
-        s->hdr.stage = AIN_INDEX;
     }
     if (s->hdr.stage == AIN_LENGTH) {
         /* LengthOfArrayLike: `? ToLength(? Get(O, "length"))`. js_get_length32 used ToUint32 instead, so a
@@ -87905,22 +87763,23 @@ static int js_array_iter_next_step(JSContext *ctx, void *st, JSValue cb_result, 
         s->hdr.stage = AIN_INDEX;
     }
     if (s->hdr.stage == AIN_INDEX) {
+        JSObject *ap = JS_VALUE_GET_OBJ(s->obj);
         int done;
 
         it = array_iter_reach(ctx, s->hdr.this_val, JS_CLASS_ARRAY_ITERATOR);
         DCHECK(it != NULL, "the array iterator lost its data across its own length read");
         s->idx = it->idx;
         done = s->idx >= s->len;
-        if (!JS_IsUninitialized(s->len_v)) {
-            /* step 1.b.iii over an unknown length: `index >= len` is a fork per iteration, and the continuing arm
-               reads past the example where the length is longer */
+        if (is_typed_array(ap->class_id) && !JS_IsUninitialized(ap->u.typed_array->length_unknown)) {
+            /* step 1.b.iii over a typed array whose length is an unknown: `index >= len` is a fork per
+               iteration, and the continuing arm reads past the example where the length is longer */
             int more;
 
             if (JS_IsUninitialized(s->pred)) {
                 JSValue sp[2];
 
                 sp[0] = js_int64(s->idx);
-                sp[1] = js_dup(s->len_v);
+                sp[1] = js_dup(ap->u.typed_array->length_unknown);
                 g_concolic.rel(ctx, sp + 2, OP_lt);
                 s->pred = sp[0];
             }
@@ -87970,7 +87829,6 @@ static void js_array_iter_next_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->result);
     v->val(ctx, &s->el);
     v->val(ctx, &s->obj);
-    v->val(ctx, &s->len_v);
     v->val(ctx, &s->pred);
 }
 
@@ -91674,8 +91532,6 @@ JSOrphanWalkCost JS_OrphanWalkCost(JSRuntime *rt)
     c.nest_read = rt->orphan_walk_nest_read;
     c.nest_takes = rt->orphan_nest_takes;
     c.more_takes = rt->orphan_more_takes;
-    c.listed = rt->orphan_listed_takes;
-    c.kept = rt->orphan_kept_asks;
     return c;
 }
 
@@ -91691,6 +91547,12 @@ void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *opaque)
 {
     rt->orphan_born = hook;
     rt->orphan_born_opaque = opaque;
+}
+
+void JS_SetProgramCallHook(JSRuntime *rt, JSProgramCallFn *hook, void *opaque)
+{
+    rt->program_call = hook;
+    rt->program_call_opaque = opaque;
 }
 
 /* IS THIS GC OBJECT A BODY THE PAGE DEFINED AND NOBODY HAS EVER ENTERED — the candidate test, factored out so
@@ -91862,80 +91724,40 @@ static void orphan_script_take_record(JSRuntime *rt, uint32_t timeline, JSAtom s
     rt->orphan_script_takes[rt->orphan_script_takes_count++] = (struct JSOrphanScriptTakes){ timeline, script, 1 };
 }
 
-/* An entry a take may hand over: a closure of the body (`at` -1), or an enclosing closure and the constant of its
-   bytecode that is the body (orphan_nest_body). */
-typedef struct JSOrphanEntry { JSOrphanFnNode *n; int at; } JSOrphanEntry;
-
-/* Entries in a fixed order, by script and then orphan_node_cmp's, with each script's range. */
-typedef struct JSOrphanRun {
-    JSOrphanEntry *e;
-    uint32_t n;
-    struct JSOrphanScriptRange { JSAtom script; uint32_t lo, hi; } *scripts;
-    uint32_t scripts_n;
-} JSOrphanRun;
-
-/* A path's takes by script. */
-typedef struct JSOrphanPathTakes {
-    struct JSOrphanPathTake { JSAtom script; uint32_t takes; } *row;
-    uint32_t n, cap;
-} JSOrphanPathTakes;
-
-/* What is left of the runs one path hands over from: per script range, the first entry still to be asked in each of
-   the two sets, every entry (0) and the preferred ones (1). Within one page epoch no entry behind it is a candidate
-   again, so an entry is passed over once. */
-typedef struct JSOrphanCursor {
-    struct JSOrphanCursorRange { const JSOrphanEntry *e; uint32_t cur[2], hi, row; } *range;
-    uint32_t n, cap;
-} JSOrphanCursor;
-
-/* A run shared by the paths that continue the one that held its closures (quickjs.h's JS_OrphanListExtend), and the
-   older runs it stands on. */
-struct JSOrphanList {
-    int refs;
-    JSOrphanList *older;
-    JSValue top;                    /* the holder the run's closures and the older runs' live through */
-    uint64_t held;                  /* closures the caller has listed, this run and the older ones */
-    JSOrphanRun run;
-};
-
-/* One path's takes from its list at one page epoch. */
-struct JSOrphanTaker {
-    JSOrphanList *list;
-    JSOrphanPathTakes takes;
-    JSOrphanCursor cur;
-    int64_t epoch;
-};
-
-/* The further closures of one body (orphan_walk_further), in orphan_node_cmp's order. */
-struct JSOrphanFurther { JSOrphanFnNode *node; uint64_t key; };
-struct JSOrphanFurtherBody { uint64_t name; uint32_t lo, hi, q[3]; };
-
-/* A search of the running flow's world (quickjs.h's JS_OrphanWalkNew) and what it found, handed over one body per
-   step: first the closures of bodies nothing entered, then the bodies only a closure that ran holds, then the
-   further closures of entered bodies. Every node is pinned, so an object that dies leaves a tombstone. Nothing
-   between two steps changes what the search found but its own takes: what the running world reaches outlives other
-   flows' code, and marks are per timeline, so only the flow's own run does, after which the caller drops it. */
-enum { ORPHAN_WALK_REACH, ORPHAN_WALK_BODIES, ORPHAN_WALK_NESTS_READ, ORPHAN_WALK_NESTS, ORPHAN_WALK_KEYS,
-       ORPHAN_WALK_FURTHER, ORPHAN_WALK_OVER };
+/* A take in progress (quickjs.h's JS_OrphanWalkNew): the running timeline's chain, copied at the take's start, its
+   world's reach, and the best candidate of each set the reach has marked so far. Between two stints the bests are
+   pinned (`pins`), so a finalizer that runs between them leaves each node a tombstone. Nothing between two stints
+   changes a marked closure's candidacy: what the running world reaches outlives other flows' code, and a body's
+   mark is per timeline (js_body_mark_entered), so only the flow's own run does, which begins the take again. */
 struct JSOrphanWalk {
-    int stage;
-    int asking;                     /* an ask stands that no step has answered: one of `orphan_walks_open` */
-    int64_t epoch;                  /* the asking timeline's page epoch */
-    uint32_t drives;                /* and how many drives it has called */
-    JSFlowMark *reach;              /* the running flow's world until the reach ends, owned */
-    JSOrphanFnNode **all;           /* every closure the reach marked that the timeline sees */
-    uint32_t all_n, all_cap, at;    /* `at` the stage's place in them */
-    JSOrphanPathTakes takes;
-    JSOrphanEntry *nest;
-    uint32_t nest_n, nest_cap;
-    JSOrphanRun run;                /* the stage's bodies or nest bodies */
-    JSOrphanCursor cur;
-    struct JSOrphanFurther *more;
-    uint32_t more_n, more_cap;
-    struct JSOrphanTold { uint64_t name; uint32_t n; } *told;   /* entered closures by body and by key */
+    uint32_t *chain;
+    uint32_t chain_n;
+    /* The takes on the walking flow's path by script, summed at the take's start (orphan_walk_takes_of). */
+    struct JSOrphanPathTakes { JSAtom script; uint32_t takes; } *takes;
+    int takes_n;
+    int memo;                       /* the index orphan_walk_takes_of answered last, -1 for none */
+    JSOrphanFnNode *best[2];        /* every candidate's best, and the preferred set's */
+    uint32_t best_q[2];
+    /* The same two over the bodies held in a reached enclosing closure's constant pool (orphan_walk_nest): the
+       enclosing closure's node and the body's index there. */
+    JSOrphanFnNode *nest[2];
+    int nest_at[2];
+    uint32_t nest_q[2];
+    /* The closures the reach marked of bodies that ran or were taken here, for the take that finds no such body
+       to hand over (orphan_walk_more): `keyed` of them read, the entered ones counted in `told` by body and by key,
+       then `asked` of them compared. */
+    struct JSOrphanMore { JSOrphanFnNode *node; uint64_t key; } *more;
+    uint32_t more_n, more_cap, keyed, asked;
+    struct JSOrphanTold { uint64_t name; uint32_t n; } *told;
     uint32_t told_cap;
-    struct JSOrphanFurtherBody *body;   /* a heap by further_body_cmp; a body's `lo` is its next closure */
-    uint32_t body_n;
+    JSOrphanFnNode *more_best;
+    uint32_t more_q[3];             /* its order before orphan_node_cmp's (orphan_more_order) */
+    int reached;                    /* the reach has ended */
+    uint64_t candidates;
+    int64_t epoch;                  /* the asking timeline's page epoch (JS_OrphanWalkNew) */
+    uint32_t drives;                /* and how many drives it has called */
+    int ended;                      /* a step answered 0 or 1 */
+    JSFlowMark *reach;              /* the running flow's world, owned; each closure it marks is a candidate test */
 };
 
 static void orphan_node_pin(JSOrphanFnNode *n)
@@ -91958,49 +91780,112 @@ static int orphan_handle_cmp(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
-/* The row of `script` in a path's takes, added at zero. */
-static uint32_t orphan_path_row(JSRuntime *rt, JSOrphanPathTakes *t, JSAtom script)
+/* The walk's path takes: the table's rows of the baseline and of every timeline the flow continues, summed by
+   script into `w->takes` once at the take's start. */
+static void orphan_walk_path_takes(JSRuntime *rt, JSOrphanWalk *w)
 {
-    for (uint32_t k = 0; k < t->n; k++)
-        if (t->row[k].script == script) return k;
-    if (t->n == t->cap) {
-        t->cap = t->cap ? t->cap * 2 : 16;
-        t->row = js_realloc_rt(rt, t->row, sizeof *t->row * t->cap);
-        CHECK(t->row != NULL, "quickjs: OOM summing a path's orphan takes");
-    }
-    t->row[t->n] = (struct JSOrphanPathTake){ script, 0 };
-    return t->n++;
-}
-
-/* The path's takes of `script`, borrowed until the next row is added. */
-static uint32_t *orphan_path_count(JSRuntime *rt, JSOrphanPathTakes *t, JSAtom script)
-{
-    const uint32_t k = orphan_path_row(rt, t, script);
-
-    return &t->row[k].takes;
-}
-
-/* The running path's takes: the table's rows of the baseline and of every timeline it continues, by script. */
-static void orphan_path_takes(JSRuntime *rt, JSOrphanPathTakes *t)
-{
-    const uint32_t *chain = NULL;
-    const uint32_t chain_n = g_time_travel.timeline_chain ? g_time_travel.timeline_chain(&chain) : 0;
     uint32_t *sorted = NULL;
 
-    if (chain_n) {
-        sorted = js_malloc_rt(rt, sizeof *sorted * chain_n);
+    if (w->chain_n) {
+        sorted = js_malloc_rt(rt, sizeof *sorted * w->chain_n);
         CHECK(sorted != NULL, "quickjs: OOM sorting the running timeline's chain for an orphan take");
-        memcpy(sorted, chain, sizeof *sorted * chain_n);
-        qsort(sorted, chain_n, sizeof *sorted, orphan_handle_cmp);
+        memcpy(sorted, w->chain, sizeof *sorted * w->chain_n);
+        qsort(sorted, w->chain_n, sizeof *sorted, orphan_handle_cmp);
+    }
+    if (rt->orphan_script_takes_count) {
+        w->takes = js_malloc_rt(rt, sizeof *w->takes * (size_t)rt->orphan_script_takes_count);
+        CHECK(w->takes != NULL, "quickjs: OOM summing a path's orphan takes");
     }
     for (int i = 0; i < rt->orphan_script_takes_count; i++) {
-        const struct JSOrphanScriptTakes *s = &rt->orphan_script_takes[i];
+        const struct JSOrphanScriptTakes *t = &rt->orphan_script_takes[i];
+        int k;
 
-        if (s->timeline != 0 && !(sorted && bsearch(&s->timeline, sorted, chain_n, sizeof *sorted, orphan_handle_cmp)))
+        if (t->timeline != 0 &&
+            !(sorted && bsearch(&t->timeline, sorted, w->chain_n, sizeof *sorted, orphan_handle_cmp)))
             continue;
-        *orphan_path_count(rt, t, s->script) += s->takes;
+        for (k = 0; k < w->takes_n && w->takes[k].script != t->script; k++) {}
+        if (k == w->takes_n) w->takes[w->takes_n++] = (struct JSOrphanPathTakes){ t->script, 0 };
+        w->takes[k].takes += t->takes;
     }
     js_free_rt(rt, sorted);
+    w->memo = -1;
+}
+
+/* How many takes `script` has had on the walking flow's path. The last answer is kept, since a module's bodies are
+   created while it evaluates and a run of candidates asks about one atom. */
+static uint32_t orphan_walk_takes_of(JSOrphanWalk *w, JSAtom script)
+{
+    if (w->memo >= 0 && w->takes[w->memo].script == script) return w->takes[w->memo].takes;
+    for (int k = 0; k < w->takes_n; k++)
+        if (w->takes[k].script == script) { w->memo = k; return w->takes[k].takes; }
+    return 0;
+}
+
+/* The walk's reading of the running flow: its timeline chain and its path's takes, copied, and its world's reach,
+   owned. */
+static void orphan_walk_read_flow(JSRuntime *rt, JSOrphanWalk *w, JSFlowMark *reach)
+{
+    const uint32_t *chain = NULL;
+    uint32_t chain_n = g_time_travel.timeline_chain ? g_time_travel.timeline_chain(&chain) : 0;
+
+    DCHECK(reach != NULL, "an orphan take began with no reach of the running flow's world");
+    w->reach = reach;
+    if (chain_n) {
+        w->chain = js_malloc_rt(rt, sizeof *w->chain * chain_n);
+        CHECK(w->chain != NULL, "quickjs: OOM copying the running timeline's chain for an orphan take");
+        memcpy(w->chain, chain, sizeof *w->chain * chain_n);
+    }
+    w->chain_n = chain_n;
+    orphan_walk_path_takes(rt, w);
+}
+
+JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach, int64_t epoch, uint32_t drives)
+{
+    JSRuntime *rt = ctx->rt;
+    JSOrphanWalk *w = js_mallocz_rt(rt, sizeof *w);
+
+    CHECK(w != NULL, "quickjs: OOM beginning an orphan take");
+    DCHECK(epoch >= 0 && epoch < INT64_MAX, "an orphan take was asked at an epoch no page epoch counts — INT64_MAX "
+                                            "is a claim's, which no take passes");
+    w->epoch = epoch;
+    w->drives = drives;
+    orphan_walk_read_flow(rt, w, reach);
+    rt->orphan_walks++;
+    rt->orphan_walks_open++;
+    return w;
+}
+
+/* Drops the bests and frees what the walk read of its flow. */
+static void orphan_walk_clear(JSRuntime *rt, JSOrphanWalk *w)
+{
+    for (int s = 0; s < 2; s++) {
+        orphan_node_unpin(rt, w->best[s]); w->best[s] = NULL; w->best_q[s] = 0;
+        orphan_node_unpin(rt, w->nest[s]); w->nest[s] = NULL; w->nest_at[s] = 0; w->nest_q[s] = 0;
+    }
+    for (uint32_t i = 0; i < w->more_n; i++) orphan_node_unpin(rt, w->more[i].node);
+    js_free_rt(rt, w->more);
+    js_free_rt(rt, w->told);
+    w->more = NULL;
+    w->told = NULL;
+    w->more_n = w->more_cap = w->told_cap = w->keyed = w->asked = 0;
+    w->more_best = NULL;
+    w->candidates = 0;
+    js_free_rt(rt, w->chain);
+    js_free_rt(rt, w->takes);
+    w->chain = NULL;
+    w->chain_n = 0;
+    w->takes = NULL;
+    w->takes_n = 0;
+    JS_FlowMarkFree(w->reach);
+    w->reach = NULL;
+}
+
+void JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w)
+{
+    if (!w) return;
+    if (!w->ended) { rt->orphan_walks_open--; rt->orphan_walks_abandoned++; }
+    orphan_walk_clear(rt, w);
+    js_free_rt(rt, w);
 }
 
 /* The body a reached enclosing closure holds at `at` of its bytecode's constant pool, or NULL when `p` is no such
@@ -92053,274 +91938,38 @@ static int orphan_node_cmp(JSRuntime *rt, const JSOrphanFnNode *a, const JSOrpha
     return a->seq < b->seq ? -1 : 1;
 }
 
-/* The body an entry stands for while a take at `epoch` may hand it over, or NULL. */
-static JSFunctionBytecode *orphan_entry_body(const JSOrphanEntry *e, int64_t epoch)
+/* Whether (`t`, `nd`, `at`) orders before a nest best: by take count, the enclosing closure's place in
+   orphan_node_cmp's order, then the constant's index. */
+static bool orphan_nest_before(JSRuntime *rt, const JSOrphanWalk *w, int s, uint32_t t, const JSOrphanFnNode *nd,
+                               int at)
 {
-    JSObject *p = e->n->p;
+    const JSOrphanFnNode *c = w->nest[s];
 
-    DCHECK(p != NULL, "a closure listed for an orphan take died — a list's holder keeps it, and what a walk's world "
-                      "reaches outlives other flows' code");
-    if (e->at >= 0) return orphan_nest_body(p, e->at, epoch);
-    return orphan_is_candidate(&p->header, epoch) ? p->u.func.function_bytecode : NULL;
+    return !c || t < w->nest_q[s] ||
+           (t == w->nest_q[s] && (nd != c ? orphan_node_cmp(rt, nd, c) < 0 : at < w->nest_at[s]));
 }
 
-/* The script an entry's body came from, whether or not it may still be handed over. */
-static JSAtom orphan_entry_script(const JSOrphanEntry *e)
+/* The descent into the constant pool of `nd`'s closure, which the reach marked and whose body ran here: each nest
+   body there (orphan_nest_body) competes for the nest bests. Answers the constants read. */
+static uint64_t orphan_walk_nest(JSRuntime *rt, JSOrphanWalk *w, JSOrphanFnNode *nd)
 {
-    const JSFunctionBytecode *b = e->n->p->u.func.function_bytecode;
+    const JSFunctionBytecode *pb = nd->p->u.func.function_bytecode;
 
-    if (e->at >= 0) b = JS_VALUE_GET_PTR(b->cpool[e->at]);
-    return b->filename;
-}
+    for (int at = 0; at < pb->cpool_count; at++) {
+        JSFunctionBytecode *b = orphan_nest_body(nd->p, at, w->epoch);
+        uint32_t t;
 
-static int orphan_entry_cmp(const void *x, const void *y, void *rt)
-{
-    const JSOrphanEntry *a = x, *b = y;
-    const JSAtom sa = orphan_entry_script(a), sb = orphan_entry_script(b);
-
-    if (sa != sb) return sa < sb ? -1 : 1;
-    return a->n != b->n ? orphan_node_cmp(rt, a->n, b->n) : a->at - b->at;
-}
-
-/* Lays out `n` entries, whose array the run takes, as a run.
-   Named residual. Not covered: a rest inside the sort, which holds the thread for the whole population. Next diff
-   builds: the sort as a merge that rests between two merges. Absence shows as: `sliceOverrunGapWork` on a page whose
-   worlds hold hundreds of thousands of closures. */
-static void orphan_run_build(JSRuntime *rt, JSOrphanRun *r, JSOrphanEntry *e, uint32_t n)
-{
-    uint32_t cap = 0;
-
-    r->e = e;
-    r->n = n;
-    r->scripts = NULL;
-    r->scripts_n = 0;
-    if (n > 1) rqsort(e, n, sizeof *e, orphan_entry_cmp, rt);
-    for (uint32_t i = 0; i < n; i++) {
-        const JSAtom s = orphan_entry_script(&e[i]);
-
-        orphan_node_pin(e[i].n);
-        if (!r->scripts_n || r->scripts[r->scripts_n - 1].script != s) {
-            if (r->scripts_n == cap) {
-                cap = cap ? cap * 2 : 8;
-                r->scripts = js_realloc_rt(rt, r->scripts, sizeof *r->scripts * cap);
-                CHECK(r->scripts != NULL, "quickjs: OOM listing the scripts of an orphan take's bodies");
-            }
-            r->scripts[r->scripts_n++] = (struct JSOrphanScriptRange){ s, i, i };
+        if (!b) continue;
+        t = orphan_walk_takes_of(w, b->filename);
+        for (int s = 0; s < 2; s++) {
+            if (s == 1 && !b->spells_net_entry) break;
+            if (!orphan_nest_before(rt, w, s, t, nd, at)) continue;
+            orphan_node_pin(nd);
+            orphan_node_unpin(rt, w->nest[s]);
+            w->nest[s] = nd; w->nest_at[s] = at; w->nest_q[s] = t;
         }
-        r->scripts[r->scripts_n - 1].hi = i + 1;
     }
-}
-
-static void orphan_run_free(JSRuntime *rt, JSOrphanRun *r)
-{
-    for (uint32_t i = 0; i < r->n; i++) orphan_node_unpin(rt, r->e[i].n);
-    js_free_rt(rt, r->e);
-    js_free_rt(rt, r->scripts);
-    memset(r, 0, sizeof *r);
-}
-
-static void orphan_cursor_add(JSRuntime *rt, JSOrphanCursor *c, JSOrphanPathTakes *t, const JSOrphanRun *r)
-{
-    if (c->n + r->scripts_n > c->cap) {
-        c->cap = c->n + r->scripts_n;
-        c->range = js_realloc_rt(rt, c->range, sizeof *c->range * c->cap);
-        CHECK(c->range != NULL, "quickjs: OOM reading the scripts of an orphan take's bodies");
-    }
-    for (uint32_t i = 0; i < r->scripts_n; i++) {
-        const struct JSOrphanScriptRange *s = &r->scripts[i];
-
-        c->range[c->n++] = (struct JSOrphanCursorRange){ r->e, { s->lo, s->lo }, s->hi,
-                                                         orphan_path_row(rt, t, s->script) };
-    }
-}
-
-/* Marks one body taken and hands it to `visit`, raising its script's takes on the path. */
-static void orphan_hand_over(JSContext *ctx, JSOrphanPathTakes *t, uint32_t row, JSObject *p, int at,
-                             JSFunctionBytecode *b, int64_t epoch, JSOrphanVisitFn *visit, void *opaque)
-{
-    js_body_mark_entered(ctx, b, JS_BODY_TAKEN, epoch);
-    if (at < 0) js_closure_mark_entered(ctx, p);
-    visit(ctx, js_object_value(p), at, b->arg_count, opaque);
-    orphan_script_take_record(ctx->rt, js_timeline_handle(), b->filename);
-    t->row[row].takes++;
-}
-
-/* The take: the preferred set (`spells_net_entry`, a body whose compile resolved a door's entry name) before every
-   entry, then the script the path took least from, the fairness `orphan_script_takes` states, then the run's order.
-   It is an order and never a bound: every entry is in the second set. Answers whether one was left, adding the
-   entries read to `*read`. */
-static int orphan_cursor_take(JSContext *ctx, JSOrphanCursor *c, JSOrphanPathTakes *t, int64_t epoch, uint64_t *read,
-                              JSOrphanVisitFn *visit, void *opaque)
-{
-    JSRuntime *rt = ctx->rt;
-
-    for (int s = 1; s >= 0; s--) {
-        const struct JSOrphanCursorRange *best = NULL;
-        JSFunctionBytecode *body = NULL;
-        const JSOrphanEntry *e;
-
-        for (uint32_t k = 0; k < c->n; k++) {
-            struct JSOrphanCursorRange *g = &c->range[k];
-            JSFunctionBytecode *b = NULL;
-
-            for (; g->cur[s] < g->hi; g->cur[s]++) {
-                ++*read;
-                b = orphan_entry_body(&g->e[g->cur[s]], epoch);
-                if (b && (s == 0 || b->spells_net_entry)) break;
-                b = NULL;
-            }
-            if (!b) continue;
-            if (best) {
-                const uint32_t tg = t->row[g->row].takes, tb = t->row[best->row].takes;
-                const JSOrphanEntry *x = &g->e[g->cur[s]], *y = &best->e[best->cur[s]];
-
-                if (tg > tb || (tg == tb && (x->n != y->n ? orphan_node_cmp(rt, x->n, y->n) : x->at - y->at) >= 0))
-                    continue;
-            }
-            best = g;
-            body = b;
-        }
-        if (!best) continue;
-        e = &best->e[best->cur[s]];
-        if (s) rt->orphan_preferred_takes++;
-        if (e->at >= 0) rt->orphan_nest_takes++;
-        orphan_hand_over(ctx, t, best->row, e->n->p, e->at, body, epoch, visit, opaque);
-        return 1;
-    }
-    return 0;
-}
-
-JSOrphanList *JS_OrphanListExtend(JSContext *ctx, JSOrphanList *older, JSValueConst top, const JSValueConst *fns,
-                                  uint32_t n)
-{
-    JSRuntime *rt = ctx->rt;
-    JSOrphanList *l = js_mallocz_rt(rt, sizeof *l);
-    uint32_t live = 0, total = n;
-    JSOrphanEntry *e;
-
-    CHECK(l != NULL, "quickjs: OOM listing the closures a path held");
-    DCHECK(n > 0, "a path's list of held closures was extended by none");
-    l->refs = 1;
-    l->top = js_dup(top);
-    l->held = n + (older ? older->held : 0);
-    /* Runs at most twice the new one's size are merged into it, so a list of n closures stands on about log n runs. */
-    for (const JSOrphanList *o = older; o && o->run.n <= 2 * total; o = o->older) total += o->run.n;
-    e = js_malloc_rt(rt, sizeof *e * total);
-    CHECK(e != NULL, "quickjs: OOM listing the closures a path held");
-    for (; live < n; live++) {
-        JSObject *p = JS_VALUE_GET_OBJ(fns[live]);
-
-        DCHECK(JS_FunctionHasBody(fns[live]) && orphan_visible(&p->header),
-               "a path held a value with no body, or a closure of a timeline it does not continue");
-        e[live] = (JSOrphanEntry){ orphan_fn_find(rt, p), -1 };
-    }
-    while (older && older->run.n <= 2 * live) {
-        JSOrphanList *next = older->older;
-
-        for (uint32_t i = 0; i < older->run.n; i++)
-            if (older->run.e[i].n->p->u.func.function_bytecode->mark.entered != JS_BODY_RAN) e[live++] = older->run.e[i];
-        if (next) next->refs++;
-        /* The pins move before the older run gives its own back. */
-        for (uint32_t i = 0; i < live; i++) orphan_node_pin(e[i].n);
-        JS_OrphanListFree(rt, older);
-        for (uint32_t i = 0; i < live; i++) e[i].n->pins--;
-        older = next;
-    }
-    l->older = older;
-    orphan_run_build(rt, &l->run, e, live);
-    return l;
-}
-
-JSOrphanList *JS_OrphanListDup(JSOrphanList *l)
-{
-    if (l) l->refs++;
-    return l;
-}
-
-void JS_OrphanListFree(JSRuntime *rt, JSOrphanList *l)
-{
-    while (l && --l->refs == 0) {
-        JSOrphanList *older = l->older;
-
-        orphan_run_free(rt, &l->run);
-        JS_FreeValueRT(rt, l->top);
-        js_free_rt(rt, l);
-        l = older;
-    }
-}
-
-JSValueConst JS_OrphanListTop(const JSOrphanList *l) { return l->top; }
-uint64_t JS_OrphanListHeld(const JSOrphanList *l) { return l->held; }
-
-JSOrphanTaker *JS_OrphanTakerNew(JSContext *ctx, JSOrphanList *list, int64_t epoch)
-{
-    JSRuntime *rt = ctx->rt;
-    JSOrphanTaker *t = js_mallocz_rt(rt, sizeof *t);
-
-    CHECK(t != NULL, "quickjs: OOM reading a path's list of held closures");
-    DCHECK(list != NULL && epoch >= 0 && epoch < INT64_MAX, "a path's takes began over no list, or at an epoch no page "
-                                                            "epoch counts");
-    t->list = JS_OrphanListDup(list);
-    t->epoch = epoch;
-    orphan_path_takes(rt, &t->takes);
-    for (const JSOrphanList *l = list; l; l = l->older) orphan_cursor_add(rt, &t->cur, &t->takes, &l->run);
-    return t;
-}
-
-bool JS_OrphanTakerReads(const JSOrphanTaker *t, const JSOrphanList *list, int64_t epoch)
-{
-    return t && t->list == list && t->epoch == epoch;
-}
-
-int JS_OrphanTakerTake(JSContext *ctx, JSOrphanTaker *t, uint64_t *read, JSOrphanVisitFn *visit, void *opaque)
-{
-    if (!orphan_cursor_take(ctx, &t->cur, &t->takes, t->epoch, read, visit, opaque)) return 0;
-    ctx->rt->orphan_listed_takes++;
-    return 1;
-}
-
-void JS_OrphanTakerFree(JSRuntime *rt, JSOrphanTaker *t)
-{
-    if (!t) return;
-    js_free_rt(rt, t->cur.range);
-    js_free_rt(rt, t->takes.row);
-    JS_OrphanListFree(rt, t->list);
-    js_free_rt(rt, t);
-}
-
-JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach, int64_t epoch, uint32_t drives)
-{
-    JSRuntime *rt = ctx->rt;
-    JSOrphanWalk *w = js_mallocz_rt(rt, sizeof *w);
-
-    CHECK(w != NULL, "quickjs: OOM beginning an orphan take");
-    DCHECK(epoch >= 0 && epoch < INT64_MAX, "an orphan take was asked at an epoch no page epoch counts — INT64_MAX "
-                                            "is a claim's, which no take passes");
-    DCHECK(reach != NULL, "an orphan take began with no reach of the running flow's world");
-    w->epoch = epoch;
-    w->drives = drives;
-    w->reach = reach;
-    w->asking = 1;
-    rt->orphan_walks++;
-    rt->orphan_walks_open++;
-    return w;
-}
-
-void JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w)
-{
-    if (!w) return;
-    if (w->asking) { rt->orphan_walks_open--; rt->orphan_walks_abandoned++; }
-    JS_FlowMarkFree(w->reach);
-    orphan_run_free(rt, &w->run);
-    for (uint32_t i = 0; i < w->all_n; i++) orphan_node_unpin(rt, w->all[i]);
-    js_free_rt(rt, w->all);
-    js_free_rt(rt, w->takes.row);
-    js_free_rt(rt, w->nest);
-    js_free_rt(rt, w->cur.range);
-    js_free_rt(rt, w->more);
-    js_free_rt(rt, w->told);
-    js_free_rt(rt, w->body);
-    js_free_rt(rt, w);
+    return (uint64_t)pb->cpool_count;
 }
 
 /* The field names `op` spells, or JS_ATOM_NULL. */
@@ -92449,6 +92098,18 @@ static uint64_t closure_key(JSRuntime *rt, const JSObject *p, uint64_t *read)
     return h;
 }
 
+/* Files a reached closure of a body that ran or was taken here, for orphan_walk_more. */
+static void orphan_more_add(JSRuntime *rt, JSOrphanWalk *w, JSOrphanFnNode *nd)
+{
+    if (w->more_n == w->more_cap) {
+        w->more_cap = w->more_cap ? w->more_cap * 2 : 64;
+        w->more = js_realloc_rt(rt, w->more, sizeof *w->more * w->more_cap);
+        CHECK(w->more != NULL, "quickjs: OOM listing the closures an orphan take compares");
+    }
+    orphan_node_pin(nd);
+    w->more[w->more_n++] = (struct JSOrphanMore){ nd, 0 };
+}
+
 /* The count of `name` in the walk's table of entered closures, for a read or an increment. */
 static uint32_t *orphan_told(JSRuntime *rt, JSOrphanWalk *w, uint64_t name)
 {
@@ -92465,165 +92126,61 @@ static uint32_t *orphan_told(JSRuntime *rt, JSOrphanWalk *w, uint64_t name)
     return &w->told[i].n;
 }
 
-static uint64_t orphan_further_name(JSRuntime *rt, const JSOrphanFnNode *n)
+/* One stint of the comparison of the closures of entered bodies: an unentered one the walking flow's last drive made
+   (or the page, on a path that drove nothing) is a candidate unless an entered closure of its body has its key. One
+   made before that drive is its seeder's to hand over, or every subset of a factory's methods would be a chain. The best is the one whose body has the fewest entered closures here, so every
+   body with a closure to hand over takes its turn, then the preferred set's, then the walk's order over scripts and
+   closures. Answers whether it ended. */
+static bool orphan_walk_more(JSRuntime *rt, JSOrphanWalk *w, uint64_t budget, uint64_t *read)
 {
-    return ~orphan_hash_body(rt, n->p->u.func.function_bytecode);
-}
+    const uint64_t end = *read + budget;
 
-/* Reads the keys of the closures of entered bodies (closure_key), one stint. Answers whether it read them all. */
-static bool orphan_walk_keys(JSRuntime *rt, JSOrphanWalk *w, uint64_t end, uint64_t *read)
-{
-    for (; w->at < w->all_n; w->at++) {
-        JSOrphanFnNode *n = w->all[w->at];
-        const JSFunctionBytecode *b;
+    for (; w->keyed < w->more_n; w->keyed++) {
+        struct JSOrphanMore *m = &w->more[w->keyed];
+
+        if (*read >= end) return false;
+        DCHECK(m->node->p != NULL, "a closure an orphan take reached died during its rest");
+        m->key = closure_key(rt, m->node->p, read);
+        if (!m->node->p->u.func.entered) continue;
+        ++*orphan_told(rt, w, m->key);
+        ++*orphan_told(rt, w, ~orphan_hash_body(rt, m->node->p->u.func.function_bytecode));
+    }
+    for (; w->asked < w->more_n; w->asked++) {
+        const struct JSOrphanMore *m = &w->more[w->asked];
+        const JSFunctionBytecode *b = m->node->p->u.func.function_bytecode;
+        uint32_t q[3];
+        int c = 0;
 
         if (*read >= end) return false;
         ++*read;
-        DCHECK(n->p != NULL, "a closure an orphan walk reached died before the walk was over");
-        b = n->p->u.func.function_bytecode;
-        if (b->mark.entered < JS_BODY_TAKEN || b->closure_var_count == 0 || b->is_program) continue;
-        if (w->more_n == w->more_cap) {
-            w->more_cap = w->more_cap ? w->more_cap * 2 : 64;
-            w->more = js_realloc_rt(rt, w->more, sizeof *w->more * w->more_cap);
-            CHECK(w->more != NULL, "quickjs: OOM listing the closures an orphan take compares");
-        }
-        w->more[w->more_n].node = n;   /* pinned by `all` */
-        w->more[w->more_n++].key = closure_key(rt, n->p, read);
+        if (m->node->p->u.func.entered || m->node->p->u.func.drives != w->drives ||
+            *orphan_told(rt, w, m->key))
+            continue;
+        q[0] = *orphan_told(rt, w, ~orphan_hash_body(rt, m->node->p->u.func.function_bytecode));
+        q[1] = !b->spells_net_entry;
+        q[2] = orphan_walk_takes_of(w, b->filename);
+        for (int i = 0; w->more_best && c == 0 && i < 3; i++)
+            c = q[i] < w->more_q[i] ? -1 : q[i] > w->more_q[i];
+        if (w->more_best && (c > 0 || (c == 0 && orphan_node_cmp(rt, m->node, w->more_best) > 0))) continue;
+        w->more_best = m->node;   /* pinned by the list */
+        memcpy(w->more_q, q, sizeof q);
     }
     return true;
 }
 
-static int orphan_further_cmp(const void *x, const void *y, void *rt)
-{
-    const struct JSOrphanFurther *a = x, *b = y;
-    const uint64_t na = orphan_further_name(rt, a->node), nb = orphan_further_name(rt, b->node);
-    const JSAtom sa = a->node->p->u.func.function_bytecode->filename, sb = b->node->p->u.func.function_bytecode->filename;
-
-    if (na != nb) return na < nb ? -1 : 1;
-    if (sa != sb) return sa < sb ? -1 : 1;
-    return orphan_node_cmp(rt, a->node, b->node);
-}
-
-/* Moves `g` to its next closure still to be handed over and reads that closure's order: how many closures of its
-   body entered here, so every body with one to hand over takes its turn, then the preferred set, then its script's
-   takes on the path. Each rises only, as takes are made. A closure whose key an entered one of its body has is
-   passed over for good. Answers whether one is left. */
-static bool orphan_further_next(JSRuntime *rt, JSOrphanWalk *w, struct JSOrphanFurtherBody *g, uint64_t *read)
-{
-    for (; g->lo < g->hi; g->lo++) {
-        const struct JSOrphanFurther *m = &w->more[g->lo];
-        const JSFunctionBytecode *b = m->node->p->u.func.function_bytecode;
-
-        ++*read;
-        if (*orphan_told(rt, w, m->key)) continue;
-        g->q[0] = *orphan_told(rt, w, g->name);
-        g->q[1] = !b->spells_net_entry;
-        g->q[2] = *orphan_path_count(rt, &w->takes, b->filename);
-        return true;
-    }
-    return false;
-}
-
-static int further_body_cmp(JSRuntime *rt, const JSOrphanWalk *w, const struct JSOrphanFurtherBody *a,
-                            const struct JSOrphanFurtherBody *b)
-{
-    for (int i = 0; i < 3; i++)
-        if (a->q[i] != b->q[i]) return a->q[i] < b->q[i] ? -1 : 1;
-    return orphan_node_cmp(rt, w->more[a->lo].node, w->more[b->lo].node);
-}
-
-static void further_heap_down(JSRuntime *rt, JSOrphanWalk *w, uint32_t i)
-{
-    for (;;) {
-        uint32_t l = 2 * i + 1, m = i;
-        struct JSOrphanFurtherBody t;
-
-        for (uint32_t k = l; k < l + 2 && k < w->body_n; k++)
-            if (further_body_cmp(rt, w, &w->body[k], &w->body[m]) < 0) m = k;
-        if (m == i) return;
-        t = w->body[i]; w->body[i] = w->body[m]; w->body[m] = t;
-        i = m;
-    }
-}
-
-/* Every key is read: the entered closures are counted by body and by key, and the unentered ones the walking flow's
-   last drive made (or the page, on a path that drove nothing) are laid out by body. One made before that drive is
-   its seeder's to hand over, or every subset of a factory's methods would be a chain. */
-static void orphan_walk_further(JSRuntime *rt, JSOrphanWalk *w, uint64_t *read)
-{
-    uint32_t n = 0;
-
-    for (uint32_t i = 0; i < w->more_n; i++) {
-        const struct JSOrphanFurther m = w->more[i];
-
-        if (m.node->p->u.func.entered) {
-            ++*orphan_told(rt, w, m.key);
-            ++*orphan_told(rt, w, orphan_further_name(rt, m.node));
-        } else if (m.node->p->u.func.drives == w->drives) {
-            w->more[n++] = m;
-        }
-    }
-    if (!n) return;
-    (void)orphan_told(rt, w, w->more[0].key);   /* sized while `more_n` still counts the entered ones */
-    w->more_n = n;
-    if (n > 1) rqsort(w->more, n, sizeof *w->more, orphan_further_cmp, rt);
-    w->body = js_malloc_rt(rt, sizeof *w->body * n);
-    CHECK(w->body != NULL, "quickjs: OOM ordering the bodies with a further closure to hand over");
-    for (uint32_t i = 0, j; i < n; i = j) {
-        struct JSOrphanFurtherBody g = { orphan_further_name(rt, w->more[i].node), i, i, { 0 } };
-        const JSAtom s = w->more[i].node->p->u.func.function_bytecode->filename;
-
-        for (j = i + 1; j < n && orphan_further_name(rt, w->more[j].node) == g.name &&
-                        w->more[j].node->p->u.func.function_bytecode->filename == s; j++) {}
-        g.hi = j;
-        if (orphan_further_next(rt, w, &g, read)) w->body[w->body_n++] = g;
-    }
-    for (uint32_t i = w->body_n / 2; i-- > 0;) further_heap_down(rt, w, i);
-}
-
-/* Hands over the next further closure. A body's order is read again when it stands first, since it only rises. */
-static int orphan_walk_take_further(JSContext *ctx, JSOrphanWalk *w, uint64_t *read, JSOrphanVisitFn *visit, void *opaque)
-{
-    JSRuntime *rt = ctx->rt;
-
-    while (w->body_n) {
-        struct JSOrphanFurtherBody *g = &w->body[0], was = *g;
-        const struct JSOrphanFurther *m;
-        JSFunctionBytecode *b;
-
-        if (!orphan_further_next(rt, w, g, read)) {
-            *g = w->body[--w->body_n];
-            further_heap_down(rt, w, 0);
-            continue;
-        }
-        if (g->lo != was.lo || memcmp(g->q, was.q, sizeof g->q)) {
-            further_heap_down(rt, w, 0);
-            continue;
-        }
-        m = &w->more[g->lo];
-        b = m->node->p->u.func.function_bytecode;
-        DCHECK(!m->node->p->u.func.entered, "a further closure an orphan walk listed was entered before its take — "
-                                            "only the walking flow's own run enters one, which drops the walk");
-        rt->orphan_more_takes++;
-        js_closure_mark_entered(ctx, m->node->p);
-        ++*orphan_told(rt, w, m->key);
-        ++*orphan_told(rt, w, g->name);
-        visit(ctx, js_object_value(m->node->p), -1, b->arg_count, opaque);
-        orphan_script_take_record(rt, js_timeline_handle(), b->filename);
-        ++*orphan_path_count(rt, &w->takes, b->filename);
-        return 1;
-    }
-    return 0;
-}
-
-/* One object the reach marked (FlowMarkVisitFn). A function object with a body is looked up in the index and
-   listed; the running timeline sees it unless a cross-session read built it for no timeline, since a closure of
-   another timeline is no part of this world. */
+/* The candidate test of one object the reach marked (FlowMarkVisitFn). A function object with a body is looked up
+   in the index; the running timeline sees it unless a cross-session read built it for no timeline, since a closure
+   of another timeline is no part of this world. A candidate (orphan_candidate) competes for the bests by (the
+   script's take count on this path, orphan_node_cmp's order), the fairness over scripts `orphan_script_takes`
+   states; a closure that is none but whose body ran is descended for nest bodies while no candidate has been
+   found, since a nest body is handed over only by a take that found none. Answers the constants a descent read. */
 static uint64_t orphan_walk_visit(JSRuntime *rt, JSGCObjectHeader *gp, void *opaque)
 {
     JSOrphanWalk *w = opaque;
     JSOrphanFnNode *nd;
     JSObject *p;
+    JSFunctionBytecode *b;
+    uint32_t t;
 
     if (JS_GC_TYPE(gp) != JS_GC_OBJ_TYPE_JS_OBJECT) return 0;
     p = (JSObject *)gp;
@@ -92650,125 +92207,115 @@ static uint64_t orphan_walk_visit(JSRuntime *rt, JSGCObjectHeader *gp, void *opa
         return 0;
     }
     rt->orphan_walk_visible++;
-    if (w->all_n == w->all_cap) {
-        w->all_cap = w->all_cap ? w->all_cap * 2 : 256;
-        w->all = js_realloc_rt(rt, w->all, sizeof *w->all * w->all_cap);
-        CHECK(w->all != NULL, "quickjs: OOM listing the closures of a flow's world");
+    if (!orphan_candidate(gp, &p, &b, w->epoch)) {
+        uint64_t k;
+
+        b = p->u.func.function_bytecode;
+        if (!w->best[0] && b->mark.entered >= JS_BODY_TAKEN && b->closure_var_count > 0 && !b->is_program)
+            orphan_more_add(rt, w, nd);
+        if (w->best[0] || p->u.func.function_bytecode->mark.entered != JS_BODY_RAN ||
+            p->u.func.function_bytecode->cpool_count == 0)
+            return 0;
+        k = orphan_walk_nest(rt, w, nd);
+        rt->orphan_walk_nest_read += k;
+        return k;
     }
-    orphan_node_pin(nd);
-    w->all[w->all_n++] = nd;
+    w->candidates++;
+    t = orphan_walk_takes_of(w, b->filename);
+    for (int s = 0; s < 2; s++) {
+        if (s == 1 && !b->spells_net_entry) break;
+        if (w->best[s] && (t > w->best_q[s] || (t == w->best_q[s] && orphan_node_cmp(rt, nd, w->best[s]) > 0)))
+            continue;
+        orphan_node_pin(nd);
+        orphan_node_unpin(rt, w->best[s]);
+        w->best[s] = nd; w->best_q[s] = t;
+    }
     return 0;
 }
 
-/* Lists the closures the reach marked of bodies nothing entered: the walk's candidates. */
-static void orphan_walk_bodies(JSRuntime *rt, JSOrphanWalk *w)
-{
-    JSOrphanEntry *e = w->all_n ? js_malloc_rt(rt, sizeof *e * w->all_n) : NULL;
-    uint32_t n = 0;
-
-    CHECK(e != NULL || !w->all_n, "quickjs: OOM listing the bodies an orphan walk found");
-    for (uint32_t i = 0; i < w->all_n; i++) {
-        e[n] = (JSOrphanEntry){ w->all[i], -1 };
-        n += orphan_entry_body(&e[n], w->epoch) != NULL;
-    }
-    rt->orphan_walks_full++;
-    rt->orphan_walk_full_candidates += n;
-    orphan_run_build(rt, &w->run, e, n);
-    orphan_cursor_add(rt, &w->cur, &w->takes, &w->run);
-}
-
-/* Reads the constant pools of the closures that ran here for bodies no path closed over (orphan_nest_body), one
-   stint. Answers whether it read them all. */
-static bool orphan_walk_nests(JSRuntime *rt, JSOrphanWalk *w, uint64_t end, uint64_t *read)
-{
-    for (; w->at < w->all_n; w->at++) {
-        JSObject *p = w->all[w->at]->p;
-        const JSFunctionBytecode *pb;
-
-        if (*read >= end) return false;
-        ++*read;
-        DCHECK(p != NULL, "a closure an orphan walk reached died before the walk was over");
-        pb = p->u.func.function_bytecode;
-        if (pb->mark.entered != JS_BODY_RAN) continue;
-        *read += (uint64_t)pb->cpool_count;
-        rt->orphan_walk_nest_read += (uint64_t)pb->cpool_count;
-        for (int at = 0; at < pb->cpool_count; at++) {
-            if (!orphan_nest_body(p, at, w->epoch)) continue;
-            if (w->nest_n == w->nest_cap) {
-                w->nest_cap = w->nest_cap ? w->nest_cap * 2 : 32;
-                w->nest = js_realloc_rt(rt, w->nest, sizeof *w->nest * w->nest_cap);
-                CHECK(w->nest != NULL, "quickjs: OOM listing the nested bodies an orphan walk found");
-            }
-            w->nest[w->nest_n++] = (JSOrphanEntry){ w->all[w->at], at };
-        }
-    }
-    return true;
-}
-
-/* One step of a walk (quickjs.h). The reach, the constant-pool reads and the key reads rest at `budget`; each later
-   list is made only when a take found the one before it empty, so it reads the marks those takes left, as a walk
-   begun at that ask would. */
+/* The take is the reach of the running flow's world with the candidate test at every object it marks
+   (orphan_walk_visit), so the candidates are exactly the closures that world reaches and the order is a function
+   of the flow's path. It is an order, never a bound: every candidate is in the fallback set and the preferred set
+   is the cut of those whose compile resolved a door's entry name (`spells_net_entry`), so every body the walk can
+   hand over it still does and only when moves. The take ends when the reach does, holding nothing past it; a
+   resting take holds the reach marked so far. */
 int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t *read,
                       JSOrphanVisitFn *visit, void *opaque)
 {
     JSRuntime *rt = ctx->rt;
-    const uint64_t end = *read + budget;
-    int took = 0;
+    const uint64_t nest0 = rt->orphan_walk_nest_read;
+    int took = 0, s;
 
-    DCHECK(visit != NULL && read != NULL && budget > 0,
-           "an orphan take's stint was given no visitor, no count to report or no budget");
-    if (!w->asking) { w->asking = 1; rt->orphan_walks_open++; rt->orphan_kept_asks++; }
-    switch (w->stage) {
-    case ORPHAN_WALK_REACH: {
-        const uint64_t at = *read;
-        const bool done = flow_mark_step(w->reach, budget, read, orphan_walk_visit, w);
-
-        rt->orphan_walk_reached += *read - at;
-        if (!done) return -1;
-        JS_FlowMarkFree(w->reach);
-        w->reach = NULL;
-        orphan_path_takes(rt, &w->takes);
-        orphan_walk_bodies(rt, w);
-        w->stage = ORPHAN_WALK_BODIES;
-    }
-    /* fallthrough */
-    case ORPHAN_WALK_BODIES:
-        took = orphan_cursor_take(ctx, &w->cur, &w->takes, w->epoch, read, visit, opaque);
-        if (took) break;
-        orphan_run_free(rt, &w->run);
-        w->cur.n = 0;
-        w->stage = ORPHAN_WALK_NESTS_READ;
+    DCHECK(visit != NULL && read != NULL && budget > 0 && !w->ended,
+           "an orphan take's stint was given no visitor, no count to report or no budget, or its take had ended");
+    if (!w->reached) {
+        w->reached = flow_mark_step(w->reach, budget, read, orphan_walk_visit, w);
+        rt->orphan_walk_reached += *read - (rt->orphan_walk_nest_read - nest0);
+        if (!w->reached || (!w->best[0] && !w->nest[0] && w->more_n)) return -1;
+    } else if (!orphan_walk_more(rt, w, budget, read)) {
         return -1;
-    case ORPHAN_WALK_NESTS_READ:
-        if (!orphan_walk_nests(rt, w, end, read)) return -1;
-        orphan_run_build(rt, &w->run, w->nest, w->nest_n);
-        w->nest = NULL;
-        w->nest_n = w->nest_cap = 0;
-        orphan_cursor_add(rt, &w->cur, &w->takes, &w->run);
-        w->stage = ORPHAN_WALK_NESTS;
-        /* fallthrough */
-    case ORPHAN_WALK_NESTS:
-        took = orphan_cursor_take(ctx, &w->cur, &w->takes, w->epoch, read, visit, opaque);
-        if (took) break;
-        w->at = 0;
-        w->stage = ORPHAN_WALK_KEYS;
-        return -1;
-    case ORPHAN_WALK_KEYS:
-        if (!orphan_walk_keys(rt, w, end, read)) return -1;
-        orphan_walk_further(rt, w, read);
-        w->stage = ORPHAN_WALK_FURTHER;
-        /* fallthrough */
-    case ORPHAN_WALK_FURTHER:
-        took = orphan_walk_take_further(ctx, w, read, visit, opaque);
-        if (!took) w->stage = ORPHAN_WALK_OVER;
-        break;
-    case ORPHAN_WALK_OVER:
-        break;
-    default:
-        DFAIL("an orphan walk stands at a stage it does not have");
     }
-    w->asking = 0;
+    w->ended = 1;
     rt->orphan_walks_open--;
+    rt->orphan_walks_full++;
+    rt->orphan_walk_full_candidates += w->candidates;
+    DCHECK(!w->best[1] || w->best[0],
+           "an orphan take found a candidate that spells a door's entry and no candidate at all — the preferred set "
+           "is a cut of the fallback set, so a body outside the whole is one the fallback arm can never reach");
+    DCHECK(!w->best[1] || w->best_q[1] >= w->best_q[0],
+           "an orphan take's preferred minimum stands below its overall minimum — the preferred set is a subset, so "
+           "a preferred arm reading a take count the fallback arm does not is how the quota stops being one budget");
+    /* The take, preferred set first: one body per take, since each becomes a flow. */
+    for (s = 1; s >= 0 && !took; s--) {
+        JSObject *bp;
+        JSFunctionBytecode *bb;
+
+        if (!w->best[s]) continue;
+        DCHECK(w->best[s]->p != NULL && orphan_is_candidate(&w->best[s]->p->header, w->epoch),
+               "an orphan take's best died or stopped being a candidate during a rest — what the running world "
+               "reaches outlives other flows' code, and its marks are this timeline's");
+        bp = w->best[s]->p;
+        bb = bp->u.func.function_bytecode;
+        if (s) rt->orphan_preferred_takes++;
+        js_body_mark_entered(ctx, bb, JS_BODY_TAKEN, w->epoch);
+        js_closure_mark_entered(ctx, bp);
+        visit(ctx, js_object_value(bp), -1, bb->arg_count, opaque);
+        orphan_script_take_record(rt, js_timeline_handle(), bb->filename);
+        took = 1;
+    }
+    DCHECK(took || !w->nest[1] || w->nest[0],
+           "an orphan take found a nest body that spells a door's entry and no nest body at all — the preferred set "
+           "is a cut of the fallback set");
+    for (s = 1; s >= 0 && !took; s--) {
+        JSObject *ep;
+        JSFunctionBytecode *nb;
+
+        if (!w->nest[s]) continue;
+        ep = w->nest[s]->p;
+        DCHECK(ep != NULL, "an orphan take's nest best died during a rest — what the running world reaches outlives "
+                           "other flows' code");
+        nb = orphan_nest_body(ep, w->nest_at[s], w->epoch);
+        DCHECK(nb != NULL, "an orphan take's nest best stopped being a nest body during a rest — a body's mark is "
+                           "this timeline's, which only the flow's own run moves");
+        if (s) rt->orphan_preferred_takes++;
+        rt->orphan_nest_takes++;
+        js_body_mark_entered(ctx, nb, JS_BODY_TAKEN, w->epoch);
+        visit(ctx, js_object_value(ep), w->nest_at[s], nb->arg_count, opaque);
+        orphan_script_take_record(rt, js_timeline_handle(), nb->filename);
+        took = 1;
+    }
+    if (!took && w->more_best) {
+        JSObject *mp = w->more_best->p;
+
+        DCHECK(mp != NULL && !mp->u.func.entered,
+               "an orphan take's best further closure died or was entered during a rest — what the running world "
+               "reaches outlives other flows' code, and its marks are this timeline's");
+        rt->orphan_more_takes++;
+        js_closure_mark_entered(ctx, mp);
+        visit(ctx, js_object_value(mp), -1, mp->u.func.function_bytecode->arg_count, opaque);
+        orphan_script_take_record(rt, js_timeline_handle(), mp->u.func.function_bytecode->filename);
+        took = 1;
+    }
     return took;
 }
 

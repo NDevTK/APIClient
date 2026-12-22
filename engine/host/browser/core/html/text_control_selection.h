@@ -94,17 +94,32 @@ bool text_control_selection_has_cursor(const lxb_dom_node_t *n);
 /* The stored selection of `el`, a text control, in UTF-16 code units of its relevant value. */
 void text_control_selection_offsets(JSContext *ctx, lxb_dom_element_t *el, uint32_t *start, uint32_t *end);
 
-/* The range a person's edit of `wrap`'s text replaces, in code units of its relevant value: a selection that is
-   not collapsed; else the empty range at the cursor for an insertion, and the code point before (after) the
-   cursor for TCS_EDIT_DELETE_BACKWARD (TCS_EDIT_DELETE_FORWARD), a surrogate pair being one, or the empty range
-   at the cursor when the cursor is at that end. `wrap` is an element text_control_selection_has_cursor answers
-   true for, or a `textarea` (asserted). */
-typedef enum { TCS_EDIT_INSERT, TCS_EDIT_DELETE_BACKWARD, TCS_EDIT_DELETE_FORWARD } TcsEdit;
-void text_control_selection_edit_range(JSContext *ctx, JSValueConst wrap, TcsEdit edit, uint32_t *start,
-                                       uint32_t *end);
+/* A control's selection as a person moves it. Its offsets are inside the relevant value, an unknown one's length being its
+   example's, which the path's later answers about it may shorten. */
+typedef struct {
+    uint32_t start, end;
+    bool     backward;    /* the end that moves is `start` */
+    bool     upstream;    /* where a line wraps at that end it is on the line before */
+    double   goal;        /* the x of the first of the vertical moves this follows, from the content box, or NAN */
+} TextControlCaret;
+/* TextControlCaret's `upstream` alone, by element for a read of layout or paint. */
+bool text_control_selection_upstream(JSContext *ctx, lxb_dom_element_t *el);
+/* How far the text of an `input` is scrolled left to show its caret, in CSS pixels: the scroll position of Blink's inner
+   editor. 0 for a control the person has not typed past. */
+double text_control_selection_inner_scroll(JSContext *ctx, lxb_dom_element_t *el);
+void text_control_selection_set_inner_scroll(JSContext *ctx, lxb_dom_element_t *el, double x);
+/* `wrap` is an element text_control_selection_has_cursor answers true for, or a `textarea`, here and below (asserted). */
+void text_control_selection_caret(JSContext *ctx, JSValueConst wrap, TextControlCaret *out);
+/* The person's selection of `c`: whether it changed what is selected. */
+bool text_control_selection_person_select(JSContext *ctx, JSValueConst wrap, const TextControlCaret *c);
+/* The person finished selecting in `wrap`, by a key or with the button's release: `select` is queued for a selection that is
+   not empty. Chrome 159.0.8154.112 fires it for a caret set by a script and not for one a person moved. */
+void text_control_selection_person_selected(JSContext *ctx, JSValueConst wrap);
+/* The control's relevant value as a string, an unknown one's example; the text a number field shows. Owned. */
+JSValue text_control_selection_text(JSContext *ctx, JSValueConst wrap);
 /* The person's edit: [`start`, `end`) of `wrap`'s relevant value replaced by `text` (a string, borrowed) through
    setRangeText's splice, the dirty value flag set, and the cursor after the inserted text with the direction
-   "none". It fires no `select` event: §4.10.20's set the selection range is the APIs' algorithm, and a person's
+   "forward", as Chrome has it. It fires no `select` event: §4.10.20's set the selection range is the APIs' algorithm, and a person's
    typing moves the cursor directly. */
 void text_control_selection_user_replace(JSContext *ctx, JSValueConst wrap, uint32_t start, uint32_t end,
                                          JSValueConst text);

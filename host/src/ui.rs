@@ -11,13 +11,15 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
 
 use apiclient_compositor::{Frame, Layer, compose, split};
+use apiclient_engine::protocol::PointerKind;
 use apiclient_sandbox::pump::Waker;
-use apiclient_window::{Button, Display, Input, Key, Modifiers, Pointer, Rect, Shell};
+use apiclient_window::{Button, Cursor, Display, Input, Key, Modifiers, Rect, Shell};
 
 use crate::chrome::ChromeInput;
 use crate::chrome_document::ChromeState;
 use crate::confirmation::{Answer, Confirmation, Shown};
 use crate::panel_document::{self, Panel, Room};
+use crate::pointer::{Area, Pointer, PointerInput, Routed};
 use crate::{chrome_document, environment};
 
 /// The height of the chrome's band across the window's top, in logical pixels; the page's area is below it.
@@ -31,11 +33,8 @@ const CANVAS: u32 = 0x00ff_ffff;
 /// space the platform places monitors in, as CSSOM View's MouseEvent members report them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PersonAct {
-    /// A primary-button click: pressed and released over the page's area.
-    Click {
-        client: (f64, f64),
-        screen: (f64, f64),
-    },
+    /// The mouse moved, pressed, released or left the page's area.
+    Pointer(PointerInput),
     /// The wheel turned by `delta` CSS pixels, with the modifiers held.
     Wheel {
         client: (f64, f64),
@@ -153,9 +152,7 @@ pub struct Ui {
     display: Option<Display>,
     stated: Option<Areas>,
     readings: u32,
-    /// The pointer's last position, in window pixels, and where the primary button went down, if it is down.
-    pointer: Option<(f64, f64)>,
-    pressed: Option<(f64, f64)>,
+    pointer: Pointer,
 }
 
 impl Ui {
@@ -191,14 +188,81 @@ impl Ui {
             display: None,
             stated: None,
             readings: 0,
-            pointer: None,
-            pressed: None,
+            pointer: Pointer::default(),
         }
     }
 
     /// The width of the page's area in logical pixels: the window's, less the panel's while it is docked.
     fn page_width(&self, inner: &Rect) -> f64 {
         inner.width - if self.docked { self.panel_width } else { 0.0 }
+    }
+
+    /// The area the window pixel `p` lies over.
+    fn area_at(&self, p: (f64, f64)) -> Option<Area> {
+        self.edge_point(p)
+            .map(|_| Area::Edge)
+            .or_else(|| self.page_point(p).map(|_| Area::Page))
+            .or_else(|| self.chrome_point(p).map(|_| Area::Chrome))
+            .or_else(|| self.panel_point(p).map(|_| Area::Panel))
+    }
+
+    /// Hands each act of the pointer to its area, its points placed in the area's viewport and on the screen.
+    fn pointer_acts(&mut self, acts: Vec<Routed>) {
+        let Some(inner) = self.inner else { return };
+        let band = f64::from(CHROME_HEIGHT);
+        for (area, act) in acts {
+            let origin = match area {
+                Area::Page | Area::Edge => (0.0, band),
+                Area::Chrome => (0.0, 0.0),
+                Area::Panel => (self.page_width(&inner), band),
+            };
+            let at = (act.client.0 / self.scale, act.client.1 / self.scale);
+            let act = PointerInput {
+                client: (at.0 - origin.0, at.1 - origin.1),
+                screen: (inner.x + at.0, inner.y + at.1),
+                ..act
+            };
+            // A chrome or panel thread that has ended takes nothing.
+            match area {
+                Area::Page => self.act(PersonAct::Pointer(act)),
+                Area::Edge => self.edge_act(&inner, &act),
+                Area::Chrome => {
+                    let _ = self.chrome_acts.send(ChromeInput::Pointer(act));
+                }
+                Area::Panel => {
+                    let _ = self.panel_link.acts.send(ChromeInput::Pointer(act));
+                }
+            }
+        }
+    }
+
+    /// The pointer's `input` applied to the window's record of it, and the acts it makes.
+    fn pointer_input(&mut self, input: &Input) -> Vec<Routed> {
+        let mut pointer = std::mem::take(&mut self.pointer);
+        let area_at = |p| self.area_at(p);
+        let acts = match *input {
+            Input::PointerMoved { x, y, modifiers } => {
+                pointer.moved((x, y), modifiers, self.scale, area_at)
+            }
+            Input::PointerLeft { modifiers } => pointer.left(modifiers, self.scale),
+            Input::PointerButton {
+                button,
+                pressed,
+                modifiers,
+            } => pointer.button(
+                button,
+                pressed,
+                modifiers,
+                self.scale,
+                Instant::now(),
+                area_at,
+            ),
+            Input::Wheel { .. } | Input::Key(_) => {
+                unreachable!("asked of the pointer's input only")
+            }
+        };
+        self.pointer = pointer;
+        acts
     }
 
     /// The window pixel (x, y) as a point of the page's viewport, in CSS pixels, when it lies over the page's
@@ -222,12 +286,47 @@ impl Ui {
             .then_some((cx, cy))
     }
 
-    /// How far right of the docked panel's left edge the pointer is, where it is near enough to take hold of it.
-    fn over_edge(&self) -> Option<f64> {
-        let ((x, y), inner) = (self.pointer?, self.inner?);
+    /// How far right of the docked panel's left edge the window pixel (x, y) lies, in CSS pixels, where the pointer
+    /// there is near enough to take hold of it.
+    fn edge_point(&self, (x, y): (f64, f64)) -> Option<f64> {
+        let inner = self.inner?;
         let from = x / self.scale - self.page_width(&inner);
         let below = y / self.scale >= f64::from(CHROME_HEIGHT);
         (self.docked && below && from.abs() <= EDGE).then_some(from)
+    }
+
+    /// The pointer's `act` on the panel's edge: the primary button takes hold of it, the panel follows the pointer that
+    /// holds it, and the release leaves it there.
+    fn edge_act(&mut self, inner: &Rect, act: &PointerInput) {
+        let x = act.client.0;
+        match (act.kind, self.dragged) {
+            (PointerKind::Press, None) if act.button == 0 => {
+                self.dragged = Some(x - self.page_width(inner));
+            }
+            (PointerKind::Move, Some(held)) => {
+                self.wanted_width = inner.width - (x - held);
+                self.panel_width = panel_width(inner.width, self.wanted_width);
+                self.wanted_width = self.panel_width;
+            }
+            (PointerKind::Release, Some(_)) if act.button == 0 => {
+                self.edge_let_go();
+                self.state_reading();
+            }
+            _ => {}
+        }
+    }
+
+    /// The panel's edge is held no more: its width is the one the profile keeps.
+    fn edge_let_go(&mut self) {
+        if self.dragged.take().is_some() {
+            self.act(PersonAct::PanelWidth(self.panel_width as u32));
+        }
+    }
+
+    /// A press in progress lands nowhere: a surface came over the window, or the areas moved.
+    fn drop_press(&mut self) {
+        self.pointer.dropped();
+        self.edge_let_go();
     }
 
     /// The window pixel (x, y) as a point of the chrome's viewport, in CSS pixels, when it lies over the chrome's
@@ -318,23 +417,22 @@ impl Ui {
     /// The person's input while a confirmation is shown, which nothing beneath it takes: a click on its Confirm
     /// or Cancel, or Escape, answers it, and the answer goes to the session.
     fn confirming_input(&mut self, input: Input) {
+        // The window's record of the pointer goes on, and the area it leaves is told; nothing else beneath is.
+        if matches!(
+            input,
+            Input::PointerMoved { .. } | Input::PointerLeft { .. }
+        ) {
+            let _ = self.pointer_input(&input);
+        }
         let Some(s) = self.confirming.as_mut() else {
             unreachable!("asked while a confirmation is shown")
         };
         let answer = match input {
-            Input::PointerMoved { x, y } => {
-                self.pointer = Some((x, y));
-                None
-            }
-            Input::PointerLeft => {
-                self.pointer = None;
-                None
-            }
             Input::PointerButton {
                 button: Button::Primary,
                 pressed,
                 ..
-            } => match (self.pointer, pressed) {
+            } => match (self.pointer.at(), pressed) {
                 (Some(at), true) => {
                     s.press(at);
                     None
@@ -344,6 +442,7 @@ impl Ui {
             },
             Input::Key(k) if k.pressed && k.key == "Escape" => Some(s.escape()),
             Input::Key(k) if k.pressed && k.key == "Enter" => s.enter(),
+            Input::PointerMoved { .. } | Input::PointerLeft { .. } => None,
             Input::PointerButton { .. } | Input::Wheel { .. } | Input::Key(_) => None,
         };
         if let Some(a) = answer {
@@ -381,95 +480,28 @@ impl Ui {
 }
 
 impl Shell for Ui {
-    /// A primary press and release over the page's area is a click at the release's point, the press and the
-    /// release being one act (core/input/mouse_event_manager.c's residual: press and release as two tasks); over
-    /// the chrome's band it is the chrome's. A wheel goes to the page or the panel under the pointer. Keys go to the session, which owns the omnibox's edit and hands the
-    /// rest to the page.
-    fn input(&mut self, input: Input) {
+    /// The pointer's input goes to the area it is over, or a press's until it ends (pointer.rs), and a wheel to the page
+    /// or the panel under it. Keys go to the session, which owns the omnibox's edit and hands the rest to the page.
+    fn input(&mut self, input: Input) -> bool {
         if self.confirming.is_some() {
-            return self.confirming_input(input);
+            self.confirming_input(input);
+            return true;
         }
         match input {
-            Input::PointerMoved { x, y } => {
-                self.pointer = Some((x, y));
-                if let (Some(held), Some(inner)) = (self.dragged, self.inner) {
-                    self.wanted_width = inner.width - (x / self.scale - held);
-                    if let Some(display) = self.display {
-                        self.areas(&display);
-                        self.wanted_width = self.panel_width;
-                    }
-                }
+            Input::PointerMoved { .. } | Input::PointerLeft { .. } => {
+                let acts = self.pointer_input(&input);
+                self.pointer_acts(acts);
+                // The window draws nothing of its own for a pointer that only moves, but the panel's edge follows one
+                // that holds it; the page's next frame wakes it.
+                return self.dragged.is_some();
             }
-            Input::PointerLeft => {
-                self.pointer = None;
-                self.pressed = None;
-            }
-            Input::PointerButton {
-                button: Button::Primary,
-                pressed: true,
-                ..
-            } if self.over_edge().is_some() => self.dragged = self.over_edge(),
-            Input::PointerButton {
-                button: Button::Primary,
-                pressed: false,
-                ..
-            } if self.dragged.is_some() => {
-                self.dragged = None;
-                self.act(PersonAct::PanelWidth(self.panel_width as u32));
-                self.state_reading();
-            }
-            Input::PointerButton {
-                button: Button::Primary,
-                pressed: true,
-                ..
-            } => {
-                self.pressed = self.pointer.filter(|&p| {
-                    self.page_point(p).is_some()
-                        || self.chrome_point(p).is_some()
-                        || self.panel_point(p).is_some()
-                })
-            }
-            Input::PointerButton {
-                button: Button::Primary,
-                pressed: false,
-                modifiers,
-            } => {
-                let (Some(down), Some(at)) = (self.pressed.take(), self.pointer) else {
-                    return;
-                };
-                let Some(inner) = self.inner else { return };
-                if let (Some(_), Some(client)) = (self.chrome_point(down), self.chrome_point(at)) {
-                    // A chrome thread that has ended takes nothing.
-                    let _ = self.chrome_acts.send(ChromeInput::Click {
-                        client,
-                        screen: (inner.x + client.0, inner.y + client.1),
-                        modifiers,
-                    });
-                    return;
-                }
-                if let (Some(_), Some(client)) = (self.panel_point(down), self.panel_point(at)) {
-                    let left = self.page_width(&inner);
-                    let band = f64::from(CHROME_HEIGHT);
-                    // A panel thread that has ended takes nothing.
-                    let _ = self.panel_link.acts.send(ChromeInput::Click {
-                        client,
-                        screen: (inner.x + left + client.0, inner.y + band + client.1),
-                        modifiers,
-                    });
-                    return;
-                }
-                let (Some(_), Some(client)) = (self.page_point(down), self.page_point(at)) else {
-                    return;
-                };
-                let band = f64::from(CHROME_HEIGHT);
-                self.act(PersonAct::Click {
-                    client,
-                    screen: (inner.x + client.0, inner.y + band + client.1),
-                });
+            Input::PointerButton { .. } => {
+                let acts = self.pointer_input(&input);
+                self.pointer_acts(acts);
             }
             Input::Wheel { delta, modifiers } => {
-                let (Some(at), Some(inner)) = (self.pointer, self.inner) else {
-                    return;
+                let (Some(at), Some(inner)) = (self.pointer.at(), self.inner) else {
+                    return false;
                 };
                 let band = f64::from(CHROME_HEIGHT);
                 if self.panel_point(at).is_some() {
@@ -484,8 +516,8 @@ impl Shell for Ui {
                 }
             }
             Input::Key(k) => self.act(PersonAct::Key(k)),
-            Input::PointerButton { .. } => {}
         }
+        true
     }
 
     /// The page's area is the window's inner area below the chrome's band: the top-level traversable's
@@ -533,7 +565,7 @@ impl Shell for Ui {
         self.inner = Some(display.inner);
         self.display = Some(display);
         // A press that began on an area the layout has since moved lands nowhere.
-        self.pressed = None;
+        self.drop_press();
         if let Some(s) = &mut self.confirming {
             s.moved(Instant::now());
         }
@@ -557,14 +589,14 @@ impl Shell for Ui {
         while let Ok(c) = self.confirm_link.asks.try_recv() {
             self.confirming = c.map(|c| Shown::new(c, Instant::now()));
             // A press that began beneath the surface lands nowhere.
-            self.pressed = None;
+            self.drop_press();
             any = true;
         }
         any |= std::mem::take(&mut self.answered);
         while let Ok(d) = self.panel_link.docked.try_recv() {
             self.docked = d;
             // A press that began on an area the layout has since moved lands nowhere.
-            self.pressed = None;
+            self.drop_press();
             any = true;
         }
         // Docking the panel narrows the page's area, which is a reading as a resize is.
@@ -572,13 +604,14 @@ impl Shell for Ui {
         any
     }
 
-    fn pointer(&self) -> Pointer {
-        let edge =
-            self.dragged.is_some() || self.confirming.is_none() && self.over_edge().is_some();
-        if edge {
-            Pointer::ColumnResize
+    fn cursor(&self) -> Cursor {
+        let over = |p| self.edge_point(p).is_some();
+        if self.dragged.is_some()
+            || self.confirming.is_none() && self.pointer.at().is_some_and(over)
+        {
+            Cursor::ColumnResize
         } else {
-            Pointer::Default
+            Cursor::Default
         }
     }
 
@@ -614,7 +647,7 @@ impl Shell for Ui {
     }
 
     /// The person's close of the window asks to close the browser, as Chrome's window close does: the session checks
-    /// the person's pages and closes the window once they unloaded, or keeps it open on the person's Cancel.
+    /// whether each of the person's pages lets it unload, then closes the window, or keeps it open on their Cancel.
     fn closed(&mut self) {
         apiclient_sandbox::platform::raise_close_request();
     }

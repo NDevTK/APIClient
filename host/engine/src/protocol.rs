@@ -94,6 +94,8 @@ pub enum Call {
     /// qjs_request_park: the frontier is written down from the next step boundary, a quantum a step, each answering
     /// PARKING until the last answers DONE.
     RequestPark,
+    /// qjs_park_room: how many bytes the park store can keep of this instance's park, stated before a park begins.
+    ParkRoom(u64),
     /// The answer to the process's `SpillWrite`: the blob's key, 0 for a write the zone refused.
     SpillWritten(u64),
     /// The answer to the process's `SpillRead`: the bytes asked for, None for a read the zone refused.
@@ -199,15 +201,13 @@ pub enum Call {
     /// qjs_adopt_environment: the environment the instance runs under, `api call value` lines; stated before
     /// Init and answered by the record's refusal, empty when adopted.
     AdoptEnvironment(Vec<u8>),
-    /// qjs_person_click: the person clicked the instance's document named `doc` at a client point of its
-    /// viewport, in CSS pixels, which is the given screen point; after Begin.
-    PersonClick {
+    /// qjs_person_pointer: the person's mouse acted over the instance's document named `doc`; after Begin.
+    PersonPointer {
         doc: Vec<u8>,
-        client_x: f64,
-        client_y: f64,
-        screen_x: f64,
-        screen_y: f64,
+        act: PersonPointer,
     },
+    /// qjs_person_move_waiting: whether a move handed waits for its document's next task; after Begin.
+    PersonMoveWaiting,
     /// qjs_pace_clock: the instance's timers and frames keep real time; after SetObservedWorld, before Begin.
     PaceClock,
     /// qjs_paced_wait: the moment a stalled step waits for real time to reach, as text.
@@ -243,7 +243,7 @@ pub enum Call {
     /// qjs_apply_view_state: the zone's view state for the presented document, core/frame/view_state.h's
     /// records; after Begin.
     ApplyViewState(Vec<u8>),
-    /// qjs_person_hit_intent: the `data-intent` the person's last click hit, empty for none; after Begin.
+    /// qjs_person_hit_intent: the `data-intent` the person's newest act hit, empty for none; after Begin.
     PersonHitIntent,
     /// qjs_park_blob: the bytes of the park document's blob `i` (its i-th 'B' record); before Teardown.
     ParkBlob(u32),
@@ -264,6 +264,33 @@ pub struct PersonKey {
     pub key_code: u32,
     pub modifiers: u32,
     pub repeat: bool,
+}
+
+/// What the person's mouse did, by engine/host/solver/engine.h's EnginePointerKind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerKind {
+    Move = 0,
+    Press = 1,
+    Release = 2,
+    /// The pointer left the document.
+    Leave = 3,
+}
+
+/// An act of the person's mouse, as engine/host/solver/engine.h's EnginePointer states it: its client point in its
+/// document's viewport, or outside it during a drag, the same point on the screen, a move's distance from the act
+/// before it, UI Events' `button` and the `buttons` held after it, the PERSON_KEY_* modifier bits held, the press's click
+/// count, and the zone's number of the act, never 0, which the instance states back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PersonPointer {
+    pub kind: PointerKind,
+    pub client: (f64, f64),
+    pub screen: (f64, f64),
+    pub movement: (f64, f64),
+    pub button: u32,
+    pub buttons: u32,
+    pub modifiers: u32,
+    pub clicks: u32,
+    pub act: u32,
 }
 
 /// A wheel the person turned, as engine/host/solver/engine.h's EngineWheel states it: its client point in its
@@ -306,6 +333,7 @@ impl Call {
             | Call::Step { .. }
             | Call::HostDecline { .. }
             | Call::HostAnswerRemote { .. }
+            | Call::PersonMoveWaiting
             | Call::Join { .. } => AnswerType::I32,
             Call::Paint | Call::PaintDocument(_) => AnswerType::Picture,
             Call::Pending
@@ -351,7 +379,7 @@ impl Call {
             | Call::SetReplaysPerson
             | Call::PersonEnded
             | Call::SetPopupsAllowed
-            | Call::PersonClick { .. }
+            | Call::PersonPointer { .. }
             | Call::PersonWheel { .. }
             | Call::PersonTraverse(_)
             | Call::PersonFragment(_)
@@ -362,7 +390,8 @@ impl Call {
             | Call::PersonQuit
             | Call::ApplyViewState(_)
             | Call::ParkBlobPut(_)
-            | Call::RequestPark => AnswerType::Unit,
+            | Call::RequestPark
+            | Call::ParkRoom(_) => AnswerType::Unit,
             Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
         })
     }
@@ -585,7 +614,7 @@ const RECORD_TAKE: u8 = 42;
 const LEVEL1_ACCOUNT: u8 = 43;
 const SET_POPUPS_ALLOWED: u8 = 44;
 const ADOPT_ENVIRONMENT: u8 = 45;
-const PERSON_CLICK: u8 = 46;
+const PERSON_POINTER: u8 = 46;
 const APPLY_VIEW_STATE: u8 = 47;
 const PERSON_HIT_INTENT: u8 = 48;
 const PARK_BLOB: u8 = 49;
@@ -608,6 +637,8 @@ const PERSON_WHEEL: u8 = 65;
 const PAINT_SERIAL: u8 = 66;
 const PERSON_FRAGMENT: u8 = 67;
 const WATCH_PROOF: u8 = 68;
+const PERSON_MOVE_WAITING: u8 = 69;
+const PARK_ROOM: u8 = 70;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -830,6 +861,11 @@ impl Call {
             Call::ParkNext => bare(PARK_NEXT),
             Call::Teardown => bare(TEARDOWN),
             Call::RequestPark => bare(REQUEST_PARK),
+            Call::ParkRoom(bytes) => {
+                let mut w = Writer::new(PARK_ROOM);
+                w.u64(*bytes);
+                w.frame()
+            }
             Call::Paint => bare(PAINT),
             Call::PaintDocument(b) => one(PAINT_DOCUMENT, b),
             Call::PaintSerial(b) => one(PAINT_SERIAL, b),
@@ -852,20 +888,20 @@ impl Call {
                 w.u64(ms.to_bits());
                 w.frame()
             }
-            Call::PersonClick {
-                doc,
-                client_x,
-                client_y,
-                screen_x,
-                screen_y,
-            } => {
-                let mut w = Writer::new(PERSON_CLICK);
+            Call::PersonPointer { doc, act } => {
+                let mut w = Writer::new(PERSON_POINTER);
                 w.bytes(doc);
-                for v in [client_x, client_y, screen_x, screen_y] {
-                    w.u64(v.to_bits());
+                w.u64(act.kind as u64);
+                for (a, b) in [act.client, act.screen, act.movement] {
+                    w.u64(a.to_bits());
+                    w.u64(b.to_bits());
+                }
+                for v in [act.button, act.buttons, act.modifiers, act.clicks, act.act] {
+                    w.u64(u64::from(v));
                 }
                 w.frame()
             }
+            Call::PersonMoveWaiting => bare(PERSON_MOVE_WAITING),
             Call::PersonWheel { doc, wheel } => {
                 let mut w = Writer::new(PERSON_WHEEL);
                 w.bytes(doc);
@@ -1132,6 +1168,7 @@ impl Call {
             PARK_NEXT => Call::ParkNext,
             TEARDOWN => Call::Teardown,
             REQUEST_PARK => Call::RequestPark,
+            PARK_ROOM => Call::ParkRoom(r.u64()?),
             PAINT => Call::Paint,
             PAINT_DOCUMENT => Call::PaintDocument(r.bytes()?),
             PAINT_SERIAL => Call::PaintSerial(r.bytes()?),
@@ -1150,13 +1187,40 @@ impl Call {
             PACE_CLOCK => Call::PaceClock,
             PACED_WAIT => Call::PacedWait,
             PACED_REACHED => Call::PacedReached(f64::from_bits(r.u64()?)),
-            PERSON_CLICK => Call::PersonClick {
-                doc: r.bytes()?,
-                client_x: f64::from_bits(r.u64()?),
-                client_y: f64::from_bits(r.u64()?),
-                screen_x: f64::from_bits(r.u64()?),
-                screen_y: f64::from_bits(r.u64()?),
-            },
+            PERSON_POINTER => {
+                let doc = r.bytes()?;
+                let kind = match r.u64()? {
+                    0 => PointerKind::Move,
+                    1 => PointerKind::Press,
+                    2 => PointerKind::Release,
+                    3 => PointerKind::Leave,
+                    k => return Err(Malformed(format!("a person's pointer act of kind {k}"))),
+                };
+                let mut pair = || -> Result<(f64, f64), Malformed> {
+                    Ok((f64::from_bits(r.u64()?), f64::from_bits(r.u64()?)))
+                };
+                let (client, screen, movement) = (pair()?, pair()?, pair()?);
+                let mut small = |what: &str| {
+                    let v = r.u64()?;
+                    u32::try_from(v)
+                        .map_err(|_| Malformed(format!("a person's pointer act's {what} of {v}")))
+                };
+                Call::PersonPointer {
+                    doc,
+                    act: PersonPointer {
+                        kind,
+                        client,
+                        screen,
+                        movement,
+                        button: small("button")?,
+                        buttons: small("buttons")?,
+                        modifiers: small("modifiers")?,
+                        clicks: small("click count")?,
+                        act: small("number")?,
+                    },
+                }
+            }
+            PERSON_MOVE_WAITING => Call::PersonMoveWaiting,
             PERSON_WHEEL => {
                 let doc = r.bytes()?;
                 let mut pair = || -> Result<(f64, f64), Malformed> {
@@ -1598,6 +1662,7 @@ mod tests {
             Call::Level1Account,
             Call::NoveltyLearn(b"novelty/2\nendpoint 3f3cd10f7581604d87d28e192080bc3b\n".to_vec()),
             Call::RequestPark,
+            Call::ParkRoom(1 << 40),
             Call::SpillWritten(9),
             Call::SpillBytes(None),
             Call::SpillBytes(Some(b"blob".to_vec())),
@@ -1678,13 +1743,21 @@ mod tests {
                 modifiers: PERSON_KEY_SHIFT,
                 repeat: false,
             }),
-            Call::PersonClick {
+            Call::PersonPointer {
                 doc: b"d1.1-00112233aabbccdd".to_vec(),
-                client_x: 12.5,
-                client_y: 30.0,
-                screen_x: 12.5,
-                screen_y: 92.0,
+                act: PersonPointer {
+                    kind: PointerKind::Press,
+                    client: (12.5, 30.0),
+                    screen: (12.5, 92.0),
+                    movement: (0.0, 0.0),
+                    button: 2,
+                    buttons: 2,
+                    modifiers: PERSON_KEY_SHIFT,
+                    clicks: 1,
+                    act: 7,
+                },
             },
+            Call::PersonMoveWaiting,
             Call::PaintSerial(Vec::new()),
             Call::PersonWheel {
                 doc: b"d1".to_vec(),

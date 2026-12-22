@@ -100,8 +100,9 @@ pub struct Operation {
 /// An endpoint: where its requests go, by what method, at which path, for which operation.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct GroupKey {
-    /// The origin the request is sent to, in the URL serializer's ASCII form, and never the page's; empty where no run
-    /// determined it.
+    /// The origin the request is sent to, in the URL serializer's ASCII form, and never the page's. Where no run
+    /// determined it, the engine's spelling of the unknown the address begins with, `{…}`: two addresses nobody knows are
+    /// one server's only where they come from one place.
     pub origin: String,
     pub method: String,
     /// The path's segments after its first `/`; a path that ends in `/` ends in an empty one.
@@ -113,7 +114,8 @@ pub struct GroupKey {
 /// What a request is, by who composes it and what answers it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum RequestKind {
-    /// The page's own code or its form composed it, and its reply is no static file by its bytes.
+    /// The page's own code or its form composed it, and its reply is no static file by its bytes; or its reply is a script
+    /// that handed data to a function its query names.
     Call,
     /// A document's address: a navigation that sends no body.
     Page,
@@ -179,6 +181,8 @@ pub struct ObservedRequest {
     /// The headers the page set, and the body's Content-Type; never one the browser adds.
     pub headers: Vec<(String, String)>,
     pub body: Option<Body>,
+    /// How many requests of other operations the page sent in one batch with it, which `body` leaves out.
+    pub beside: usize,
     /// Whether the request included credentials, and the names of the cookies it sent.
     pub credentialed: bool,
     pub cookies: Vec<String>,

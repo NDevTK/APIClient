@@ -4,9 +4,8 @@
  * a text sequence of the control's own box, so every walk measures and paints it with the control as its style.
  *
  * The control's default size replaces what the text would contribute (core/layout/layout_text_control.h).
- * Named residual. Not covered: a field scrolled to its caret, a caret that blinks, and `::placeholder`'s own styles. Next
- * diff builds: the inner editor's scroll position, moved by the selection, and the placeholder's pseudo-element record.
- * Absence shows as: the end of a text longer than its field out of sight as it is typed. */
+ * Named residual. Not covered: a caret that blinks, and `::placeholder`'s own styles. Next diff builds: the placeholder's
+ * pseudo-element record. Absence shows as: a placeholder in another colour than the page gave it. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_CONTROL_TEXT_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_CONTROL_TEXT_H
 
@@ -40,11 +39,16 @@ lxb_char_t *control_shown_value(lxb_dom_element_t *el, size_t *len);
 bool control_text_is_placeholder(lxb_dom_element_t *el);
 
 /* The code point of the shown text the caret of `el` stands before, where `el` has the focus and its selection is
-   collapsed and it can be edited; false for every other control. */
-bool control_text_caret(JSContext *ctx, lxb_dom_element_t *el, size_t *at);
+   collapsed and it can be edited; false for every other control. Where a line wraps there it stands at the end of the
+   line before for `*upstream`. */
+bool control_text_caret(JSContext *ctx, lxb_dom_element_t *el, size_t *at, bool *upstream);
+
+/* The characters `[*from, *to)` of the shown text the selection of `el` holds, where `el` has the focus and the selection is
+   not empty. */
+bool control_text_selected(JSContext *ctx, lxb_dom_element_t *el, size_t *from, size_t *to);
 
 /* How far from `el`'s content edge its text starts on the physical axis `vertical` names: the inner editor is centred in a
-   field, and a drop-down box's inner element has its theme's padding. Zero for any other element. False ("not yet") when a
+   field and scrolled to its caret, and a drop-down box's inner element has its theme's padding. Zero for any other element. False ("not yet") when a
    size it reads was deferred. */
 bool control_text_offset_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
 
