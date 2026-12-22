@@ -35,6 +35,7 @@
 #include "core/dom/node.h"
 #include "core/dom/node_insert.h"
 #include "core/dom/range.h"
+#include "core/dom/selection.h"
 #include "core/geometry/dom_rect.h"
 #include "core/geometry/dom_rect_list.h"
 #include "core/html/fragment_parser.h"   /* HTML §13.4's parse — HTML §8.5.8 is a sixth declaration over it */
@@ -219,6 +220,7 @@ static void bounds_set_start(JSContext *ctx, JSValueConst owner, JSValueConst no
 
     cow_record_set(ctx, owner, b, &RANGE_BOUNDS_REC, &b->start_node, JS_DupValue(ctx, node));
     b->start_off = off;
+    selection_range_moved(ctx, owner);
 }
 
 static void bounds_set_end(JSContext *ctx, JSValueConst owner, JSValueConst node, uint32_t off)
@@ -227,6 +229,7 @@ static void bounds_set_end(JSContext *ctx, JSValueConst owner, JSValueConst node
 
     cow_record_set(ctx, owner, b, &RANGE_BOUNDS_REC, &b->end_node, JS_DupValue(ctx, node));
     b->end_off = off;
+    selection_range_moved(ctx, owner);
 }
 
 /* ---- §5.6's LIVE-RANGE MUTATION ALGORITHMS -------------------------------------------------------------- */

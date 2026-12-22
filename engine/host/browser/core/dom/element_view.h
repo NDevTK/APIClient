@@ -268,6 +268,10 @@ JSValue element_view_rect_mint(JSContext *rctx, const CssPx r[4]);
 bool element_view_text_rects_ask(const lxb_dom_node_t *text, uint32_t start, uint32_t end,
                                  struct LayoutJobDrive *d);
 size_t element_view_text_rects_px(const lxb_dom_node_t *text, uint32_t start, uint32_t end, CssPx (**out)[4]);
+/* The rectangle, without a width and as tall as its line, of a caret at `offset` in `n`, a Text node, or before `n`, a `br`,
+   used the same way: `px` answers false where `n` is in no line. */
+bool element_view_caret_rect_ask(const lxb_dom_node_t *n, uint32_t offset, struct LayoutJobDrive *d);
+bool element_view_caret_rect_px(const lxb_dom_node_t *n, uint32_t offset, CssPx out[4]);
 
 /* §6's get the bounding box, steps 3 and 4, over `n` > 0 client rectangles (each x, y, width, height), into
    `out` in the same order. §9's Range getBoundingClientRect() writes the same two steps out again over its own
