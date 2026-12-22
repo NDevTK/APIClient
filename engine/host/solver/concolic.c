@@ -11406,14 +11406,17 @@ JSValue concolic_chain_holds_hook(JSContext *ctx, JSValueConst link, JSValueCons
     if (!concolic_is(link)) return JS_UNINITIALIZED;
     DCHECK(JS_IsObject(target), "a prototype chain was asked whether it holds something that is not an Object — "
                                 "§7.3.21 step 5 and §20.1.3.3 step 2 each make the target an Object first");
+    /* A value of a primitive type in every world has no chain. */
+    if (cty_of_operand(link) && !(cty_of_operand(link) & CTY_OBJECT)) return JS_FALSE;
     st = concolic_example_state(link);
     if (!concolic_is(target) && (st == CONCOLIC_EX_HELD || st == CONCOLIC_EX_DETERMINED)) {
         JSValue ex = concolic_example(ctx, link);
         int holds;
 
-        /* A null link ends the walk (step 6.b); a primitive example is no link [[GetPrototypeOf]] answers. */
-        if (JS_IsNull(ex)) example = JS_FALSE;
-        else if (JS_IsObject(ex) && example_chain_holds(ctx, ex, target, &holds)) example = JS_NewBool(ctx, holds);
+        /* A null link ends the walk (step 6.b), and a value that is not an Object has none (§7.3.21 step 3, §20.1.3.3
+           step 1). */
+        if (!JS_IsObject(ex)) example = JS_FALSE;
+        else if (example_chain_holds(ctx, ex, target, &holds)) example = JS_NewBool(ctx, holds);
         JS_FreeValue(ctx, ex);
     }
     r = concolic_new_derived(ctx, "[[GetPrototypeOf]] chain holds", ops, 2, example);
