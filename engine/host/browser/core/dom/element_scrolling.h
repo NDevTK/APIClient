@@ -140,6 +140,8 @@ typedef enum {
 
 typedef struct {
     lxb_dom_element_t *target, *walk, *container;
+    const lxb_dom_node_t *character;   /* the target is the caret at `offset` of this node in it, NULL for the element */
+    uint32_t           offset;
     lxb_dom_node_t    *doc;
     ScrollLogicalPosition block, inline_pos;
     ElementScrollingIntoViewPhase phase;   /* where the walk continues once no box is open */
@@ -153,6 +155,10 @@ typedef struct {
 void element_scrolling_into_view_begin(ElementScrollingIntoView *w, lxb_dom_element_t *target,
                                        ScrollLogicalPosition block, ScrollLogicalPosition inline_pos,
                                        lxb_dom_element_t *container);
+/* The same for a caret in the content of `el`, which has a box: at `offset` in `n`, a Text node there, or before `n`, a `br`
+   (element_view_caret_rect_px). To the nearest edge of each box, `el`'s own included. */
+void element_scrolling_into_view_begin_character(ElementScrollingIntoView *w, lxb_dom_element_t *el, const lxb_dom_node_t *n,
+                                                 uint32_t offset);
 bool element_scrolling_into_view_next(ElementScrollingIntoView *w, const char *behavior);
 
 #endif

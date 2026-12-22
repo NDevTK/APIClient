@@ -356,6 +356,24 @@ bool line_box_static_position_ask(lxb_dom_element_t *el, lxb_dom_element_t **est
 bool line_box_text_fragments_ask(const lxb_dom_node_t *text, uint32_t start, uint32_t end,
                                  lxb_dom_element_t **establishing, LineBoxFragment **out, size_t *count);
 
+/* The characters a caret stands between in the inline formatting context `subject` is on, a Text node or a box on a line: in
+   the order of the content, the collapsed ones left out and each forced break with them, in `LineBoxFragment`'s frame. The
+   array is a job scratch (layout_job_scratch_free). False ("not yet") as `line_box_inline_fragments_ask`. */
+typedef struct {
+    const lxb_dom_node_t *node;   /* its Text node, or the `br` it is */
+    uint32_t offset, length;      /* its code units there */
+    uint32_t cp;                  /* what is drawn for them, a line feed for a forced break */
+    size_t   line;                /* the number of its line box in the context */
+    CssPx    left, right;         /* what it takes on the line; a forced break nothing */
+    CssPx    top, bottom, baseline;   /* its line box's */
+    bool     rtl, forced_break;
+} LineBoxCharacter;
+bool line_box_characters_ask(const lxb_dom_node_t *subject, lxb_dom_element_t **establishing, LineBoxCharacter **out,
+                             size_t *count);
+/* The same of the context of `run` in `style`, from its own content origin, read after `line_box_glyphs_ask`: the count. */
+size_t line_box_run_characters(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
+                               LineBoxCharacter **out);
+
 /* Where a non-replaced inline box's own margin edges reach on one physical axis: `*lo` and `*hi` receive the
  * extreme over all of its fragments, in the frame `line_box_content_span_ask` and `LineBoxFragment` use (offsets
  * from `*establishing`'s content box origin), with `*establishing` receiving that block container.

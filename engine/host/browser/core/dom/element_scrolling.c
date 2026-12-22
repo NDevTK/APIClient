@@ -244,8 +244,7 @@ static double es_align_delta(const EsBox *b, const CssPx elo[2], const CssPx ehi
    `scroll-snap-type` computes to its initial `none` for every element in every document this engine parses and
    the step's own condition ("defines some scroll snap positions") is false. That is asserted rather than
    assumed — the day the cascade models the property, the assert below fires and names the step to build. */
-static void es_determine_position(lxb_dom_element_t *target, ScrollLogicalPosition block,
-                                  ScrollLogicalPosition inline_pos, const EsBox *b, double out[2])
+static void es_determine_position(const ElementScrollingIntoView *w, const EsBox *b, double out[2])
 {
     CssPx r[4], elo[2], ehi[2];
 
@@ -256,15 +255,16 @@ static void es_determine_position(lxb_dom_element_t *target, ScrollLogicalPositi
            "user agent must scroll snap the resulting position to one of that element's scroll snap positions "
            "if its nearest scroll container is a scroll snap container'. BUILD css-scroll-snap-1's snap "
            "positions and apply them to the position below");
-    element_view_bounding_box_served_px(target, r, "core/dom/element_scrolling.c's es_target_rects_ask");
+    if (w->character == NULL || !element_view_caret_rect_px(w->character, w->offset, r))
+        element_view_bounding_box_served_px(w->target, r, "core/dom/element_scrolling.c's es_target_rects_ask");
     elo[ES_X] = r[0];  ehi[ES_X] = css_px_add(r[0], r[2]);
     elo[ES_Y] = r[1];  ehi[ES_Y] = css_px_add(r[1], r[3]);
     /* THE BLOCK POSITION DRIVES THE BLOCK AXIS AND THE INLINE POSITION THE INLINE ONE, and in a `horizontal-tb`
        writing mode the block axis IS the vertical one — which is the very fact
        `scrolling_area_ending_edge_at_higher_coordinate` asserts for every box it answers, so the mapping is
        made under an assert rather than beside one. */
-    out[ES_Y] = es_clamp(b, ES_Y, b->cur[ES_Y] + es_align_delta(b, elo, ehi, ES_Y, block));
-    out[ES_X] = es_clamp(b, ES_X, b->cur[ES_X] + es_align_delta(b, elo, ehi, ES_X, inline_pos));
+    out[ES_Y] = es_clamp(b, ES_Y, b->cur[ES_Y] + es_align_delta(b, elo, ehi, ES_Y, w->block));
+    out[ES_X] = es_clamp(b, ES_X, b->cur[ES_X] + es_align_delta(b, elo, ehi, ES_X, w->inline_pos));
 }
 
 void element_scrolling_scroll_element(const ElementScrollingMeasure *m, double x, double y, const char *behavior)
@@ -292,8 +292,7 @@ void element_scrolling_scroll_element(const ElementScrollingMeasure *m, double x
 }
 
 /* ONE ITERATION of scroll a target into view's step 2 — the substeps run per scrolling box. */
-static void es_visit(lxb_dom_element_t *target, const EsBox *b, const char *behavior,
-                     ScrollLogicalPosition block, ScrollLogicalPosition inline_pos)
+static void es_visit(const ElementScrollingIntoView *w, const EsBox *b, const char *behavior)
 {
     double position[2];
 
@@ -302,7 +301,7 @@ static void es_visit(lxb_dom_element_t *target, const EsBox *b, const char *beha
        this walk can reach in this heap is same origin with every other one by construction. The one place the
        check has a false arm is the step OUT of a document, and that is where the walk asks it — a cross-origin
        parent's container element belongs to another instance and is not reachable at all. */
-    es_determine_position(target, block, inline_pos, b, position);   /* step 2.2 */
+    es_determine_position(w, b, position);   /* step 2.2 */
     es_perform_scroll(b, position, behavior);                        /* step 2.3 and its 2.3.1 */
 }
 
@@ -336,12 +335,23 @@ void element_scrolling_into_view_begin(ElementScrollingIntoView *w, lxb_dom_elem
     w->phase = ES_INTO_VIEW_ANCESTORS;
     w->box_open = false;
     w->opening = NULL;
+    w->character = NULL;
+    w->offset = 0;
+}
+
+void element_scrolling_into_view_begin_character(ElementScrollingIntoView *w, lxb_dom_element_t *el, const lxb_dom_node_t *n,
+                                                 uint32_t offset)
+{
+    element_scrolling_into_view_begin(w, el, SCROLL_LOGICAL_NEAREST, SCROLL_LOGICAL_NEAREST, NULL);
+    w->character = n;
+    w->offset = offset;
+    if (scroll_container_is(el)) w->opening = el;
 }
 
 /* Step 2.2 to step 2.4 for one scrolling box, and whether the walk ends after it. */
 static bool es_into_view_visit(ElementScrollingIntoView *w, const EsBox *b, const char *behavior)
 {
-    es_visit(w->target, b, behavior, w->block, w->inline_pos);
+    es_visit(w, b, behavior);
     if (!es_stop_after(b, w->doc, w->container)) return true;
     w->phase = ES_INTO_VIEW_DONE;
     return false;
@@ -483,7 +493,7 @@ static bool es_viewport_styles_ask(lxb_dom_node_t *doc)
     return ready;
 }
 
-static bool es_target_rects_ask(lxb_dom_element_t *target)
+static bool es_target_rects_ask(const ElementScrollingIntoView *w)
 {
     LayoutJobDrive d;
     bool ready = false;
@@ -491,7 +501,8 @@ static bool es_target_rects_ask(lxb_dom_element_t *target)
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     (void)layout_job_drive_begin_resting(&d);
     while (!ready && block_flow_drive_deferred(&d)) {
-        ready = element_view_client_rects_ask(target, &d);
+        ready = (w->character == NULL || element_view_caret_rect_ask(w->character, w->offset, &d)) &&
+                element_view_client_rects_ask(w->target, &d);
         DCHECK(ready || layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
                "scroll a target into view's client rectangles answered \"not yet\" with no question suspended "
                "and no allowance spent, so its next activation would ask the same thing for ever");
@@ -528,7 +539,7 @@ static void es_into_view_open(ElementScrollingIntoView *w, lxb_dom_element_t *el
 static bool es_into_view_measure(ElementScrollingIntoView *w, const char *behavior)
 {
     if (w->m.axis <= ES_Y && element_scrolling_measure_next(&w->m)) return true;
-    if (!es_target_rects_ask(w->target)) return true;
+    if (!es_target_rects_ask(w)) return true;
     w->box_open = false;
     return es_into_view_visit(w, &w->m.box, behavior);
 }
