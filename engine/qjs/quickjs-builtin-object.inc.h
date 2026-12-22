@@ -2821,10 +2821,8 @@ static int js_lookup_acc_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
     if (js_value_is_concolic(s->cur)) {
         int arm;
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
-        /* `real` UNSTATED: the derived link carries no example, so nothing observed says which completion a
-           real session reaches. */
-        r = step_fork_run(ctx, &s->hdr, s->cur, "legacy accessor lookup step 3.d", 2,
-                          JS_OUTCOME_REAL_UNSTATED, &arm);
+        r = step_fork_run(ctx, &s->hdr, s->cur, "legacy accessor lookup step 3.d", 2, proto_chain_real(ctx, s->cur),
+                          &arm);
         if (r) return r;
         if (arm == PROTO_CHAIN_ENDS) {   /* step 3.d */
             s->result = JS_UNDEFINED;
