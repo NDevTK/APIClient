@@ -619,10 +619,8 @@ static size_t    g_rec_pages;                    /* pages handed to a class, fro
 static uint16_t *g_rec_page_class;               /* per page handed out: its class */
 static size_t    g_rec_page_class_cap;
 static uint8_t  *g_rec_cur[C_REC_CLASSES], *g_rec_end[C_REC_CLASSES];   /* each class's carving page */
-static void    **g_rec_free[C_REC_CLASSES];      /* each class's freed blocks, room for every block carved: a free
-                                                    runs inside a sale, which may ask the allocator for nothing */
+static void    **g_rec_free[C_REC_CLASSES];      /* each class's freed blocks */
 static size_t    g_rec_free_n[C_REC_CLASSES], g_rec_free_cap[C_REC_CLASSES];
-static size_t    g_rec_blocks[C_REC_CLASSES];    /* blocks each class's pages hold */
 
 static void c_rec_reserve(void)
 {
@@ -633,7 +631,7 @@ static void c_rec_reserve(void)
 }
 
 /* One block of class `*(size_t *)kp`, carving the class a fresh page when its own is full: NULL when the page
-   table cannot grow or the kernel refuses the page writable (its mapping limits), with no block handed out, so
+   table cannot grow or the kernel refuses the page writable (its mapping limits), with no state changed, so
    reclaim_attempt can ask again after a sale, which may itself have carved pages or freed blocks. */
 static void *c_rec_take(void *kp)
 {
@@ -653,14 +651,6 @@ static void *c_rec_take(void *kp)
             g_rec_page_class = t;
             g_rec_page_class_cap = cap;
         }
-        if (g_rec_free_cap[k] < g_rec_blocks[k] + C_REC_PAGE / sz) {
-            size_t cap = g_rec_free_cap[k] * 2 + C_REC_PAGE / sz;
-            void **t = realloc(g_rec_free[k], cap * sizeof *t);
-
-            if (!t) return NULL;
-            g_rec_free[k] = t;
-            g_rec_free_cap[k] = cap;
-        }
         /* Writable inside a step too: every block on a page carved now is made in this step, the running flow's
            own, and the guard's next arming protects the carved extent with the rest. */
         if (mprotect(page, C_REC_PAGE, PROT_READ | PROT_WRITE) != 0) {
@@ -672,7 +662,6 @@ static void *c_rec_take(void *kp)
         g_rec_cur[k] = page;
         g_rec_end[k] = page + C_REC_PAGE;
         g_rec_pages++;
-        g_rec_blocks[k] += C_REC_PAGE / sz;
     }
     b = g_rec_cur[k];
     g_rec_cur[k] += sz;
@@ -706,8 +695,13 @@ void c_free_record(void *p)
     k = g_rec_page_class[pg];
     DCHECK(((size_t)((uint8_t *)p - g_rec_base) % C_REC_PAGE) % ((k + 1) * C_REC_GRAIN) == 0,
            "a component record was freed at an address inside a block rather than at its start");
-    DCHECK(g_rec_free_n[k] < g_rec_free_cap[k], "a class's free list holds as many blocks as its pages do and one more "
-                                                "is freed — a block was freed twice");
+    if (g_rec_free_n[k] == g_rec_free_cap[k]) {
+        size_t cap = g_rec_free_cap[k] ? g_rec_free_cap[k] * 2 : 64;
+        void **t = realloc(g_rec_free[k], cap * sizeof *t);
+        CHECK(t != NULL, "the component-record arena's free list could not grow");
+        g_rec_free[k] = t;
+        g_rec_free_cap[k] = cap;
+    }
     g_rec_free[k][g_rec_free_n[k]++] = p;
     __atomic_sub_fetch(&g_heap_chunks, (k + 1) * C_REC_GRAIN, __ATOMIC_RELAXED);
     __atomic_sub_fetch(&g_rec_chunks, (k + 1) * C_REC_GRAIN, __ATOMIC_RELAXED);

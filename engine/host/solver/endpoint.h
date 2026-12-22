@@ -342,8 +342,9 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
    depended on it not at all. `[]` is a record some path reached depending on no attacker source. */
 /* `assumes`: null where no flow composed a sighting, else the minimal sets of priced decisions its sightings'
    paths rested on (solver/flow.h's flow_priced_each), none a subset of another, each by its number in `sets` or
-   null for the empty set: `[null]` is a record some path reached assuming nothing. Its facts are `{kind, name}`: `absent-arm` an arm taking absent
-   application state (a global, a member, a stored key, a cookie) as present, `environment-arm` an arm against an environment unknown's example; `name` the source or root. */
+   null for the empty set: `[null]` is a record some path reached assuming nothing. Its facts are `{kind, name}`: `absent-read` an absent global or member read past its
+   throw, `absent-arm` an arm taking absent application state (a global, a member, a stored key, a cookie) as
+   present, `environment-arm` an arm against an environment unknown's example; `name` the source or root. */
 /* `witness`: one element per distinct sighting witness, never a union of two (it would state a combination no
    flow assumed), never empty. An element is `null` where no flow stood (`witnessClass` `unasked`), else
    `{verification, world, work, acts, set}`: `world` the first such sighting's world (solver/world.h's

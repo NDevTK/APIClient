@@ -182,7 +182,9 @@ pub trait Shell {
 enum Wake {
     /// The shell has something to take (`Shell::woken`).
     Shell,
-    /// The zone ended: the window closes and the loop ends, as a browser closes its windows when it quits.
+    /// The window comes to the person's front.
+    Raise,
+    /// The zone began to end: the window closes and the loop ends, as a browser closes its windows when it quits.
     Close,
 }
 
@@ -194,6 +196,14 @@ impl Waker {
     /// False once the loop has ended, when nothing is woken.
     pub fn wake(&self) -> bool {
         self.0.send_event(Wake::Shell).is_ok()
+    }
+
+    /// Brings the window to the person's front, out of the taskbar where they put it there, as Chrome's
+    /// BrowserWindow::Activate does. Named residual. Not covered: Wayland, whose compositor raises a window only for
+    /// an activation token, which the process the person started holds. Next diff hands XDG_ACTIVATION_TOKEN over
+    /// with that process's start and activates the surface with it. Absence shows as the window staying behind.
+    pub fn raise(&self) -> bool {
+        self.0.send_event(Wake::Raise).is_ok()
     }
 
     /// Closes the window and ends its loop, whose `run` then returns; the shell's `closed` is not called, since
@@ -251,6 +261,12 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                     && let Some(o) = &self.open
                 {
                     o.window.request_redraw();
+                }
+            }
+            Wake::Raise => {
+                if let Some(o) = &self.open {
+                    o.window.set_minimized(false);
+                    o.window.focus_window();
                 }
             }
             Wake::Close => {
