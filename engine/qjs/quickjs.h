@@ -2572,7 +2572,8 @@ JS_EXTERN void JS_FlowStepReask(void);
    the slice, moves no work on the path. */
 JS_EXTERN void JS_FlowStepRest(void);
 /* Has the running step machine's step been marked rested — the scheduler took a rest inside it, offered by the
-   step or taken by a call-root flow the step started (JS_CallAsFlow)? Such a step yields at its next point. */
+   step or taken by a call-root flow the step started (JS_CallAsFlow)? A caller told yes yields at once: its next
+   entry continues the same dispatch, uncounted. */
 JS_EXTERN int JS_FlowStepRested(void);
 /* Takes the retired-work count, leaving it zero: the scheduler banks it on the running flow's clock where a
    step ends with that flow still running, so work retired after the step's last poll is not lost. */
