@@ -2607,6 +2607,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/recordkind.h"
 #include "fixture/operation.h"
 #include "fixture/grouppay.h"
+#include "fixture/requestsite.h"
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
 #include "fixture/xlocfork.h"
@@ -3416,6 +3417,7 @@ TF_DOCS[] = {
     { "recordkind", HTML_RECORDKIND },
     { "operation", HTML_OPERATION },
     { "grouppay", HTML_GROUPPAY },
+    { "requestsite", HTML_REQUESTSITE },
     { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
