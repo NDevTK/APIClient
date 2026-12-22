@@ -21333,6 +21333,8 @@ static TrampFrame *tramp_frame_new(JSRuntime *rt)
            what makes that state nameable, and the DCHECKs at the resume are what make it fatal. */
         tf->this_val = JS_UNINITIALIZED;
         tf->new_target = JS_UNINITIALIZED;
+        /* The collector and the teardown read it on every generator frame, and only a close writes it. */
+        tf->close_saved_exc = JS_UNINITIALIZED;
         /* A heap frame has no owner: a return or an unwind tears it down, never the collector. Written here,
            where every heap frame is born, because get_captured_cell reads the field to decide whether to count
            a reference on the owner. */
@@ -31978,7 +31980,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         (tfv)->gen_magic = 0; (tfv)->gen_tailcall = 0;                                                   \
         (tfv)->forof_off = 0;                                                                            \
         (tfv)->async_promise = JS_UNDEFINED;                                                             \
-        (tfv)->close_saved_exc = JS_UNINITIALIZED;                                                       \
     } while (0)
 #define STEP_ANCHOR_NEW(tfv) \
     ANCHOR_NEW(tfv, tramp_step_chain_free(ctx, stt); JS_ThrowOutOfMemory(ctx); JUMP(exception))
@@ -39215,7 +39216,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 dtf3->forof_off = 0;
                 dtf3->async_promise = ir.agen_prom; dtf3->agen_hold = ir.agen_hold;
                 dtf3->agen_cont = ir.agen_cont; dtf3->agen_ck = ir.agen_ck;
-                dtf3->close_saved_exc = JS_UNINITIALIZED;
                 dtf3->cont_state = ir.agen_s; dtf3->cont_kind = CONT_AGEN_DRIVE;
                 dtf3->b = NULL; dtf3->local_buf = NULL; dtf3->local_slots = 0;   /* the body frame owns its buffers via agen_s->func_state */
                 dsf3 = &ir.agen_s->func_state.frame;
@@ -52514,7 +52514,6 @@ static void fg_rchain_calls(FGReader *r, JSAsyncFunctionState *s, JSFunctionByte
             t->async_data = NULL; t->gen_data = NULL; t->gen_magic = 0; t->gen_tailcall = 0;
             t->forof_off = 0;
             t->async_promise = JS_UNDEFINED;
-            t->close_saved_exc = JS_UNINITIALIZED;
             t->cont_kind = fg_r8(r);
             CHECK(t->cont_kind == CONT_STEP_YIELD || t->cont_kind == CONT_GETPROP_YIELD
                       || t->cont_kind == CONT_ARRAY_LEN_YIELD || t->cont_kind == CONT_ARG_LIST_YIELD,
