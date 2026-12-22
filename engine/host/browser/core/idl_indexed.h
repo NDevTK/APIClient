@@ -1,27 +1,22 @@
-/* WEB IDL'S INDEXED PROPERTY GETTER — see idl_indexed.c. */
+/* Web IDL §3.9 Legacy platform objects for an interface with an indexed property getter. See idl_indexed.c. */
 #ifndef ENGINE_HOST_BROWSER_CORE_IDL_INDEXED_H
 #define ENGINE_HOST_BROWSER_CORE_IDL_INDEXED_H
 #include <stdint.h>
 #include "quickjs.h"
 
-/* What an interface with an indexed property getter must answer: how many supported indices it has, and what
-   is at one. `named` is the NAMED property getter beside it (HTMLCollection has one, a token list does not) —
-   NULL when the IDL declares none. They are pure reads of the component's own state, so they are ordinary C:
-   a page cannot put code on the path an index lookup takes. An interface whose answer is a walk of the page's
-   size declares `own_step` too, and its C functions then answer only what needs no walk. */
+/* What an interface with an indexed property getter answers: how many indices it supports, and what is at one.
+   `named` is its named property getter, or NULL where the IDL declares none. They read the component's own
+   state and run none of the page's code, so they are C. An interface whose answer is a walk of the page's size
+   declares `own_step` too, and its C functions then answer only what needs no walk. */
 typedef struct {
-    const char *interface_name;                                  /* for the assertions, and only for them */
+    const char *interface_name;                                  /* for the assertions and the flow graph's name
+                                                                    of the decl */
     uint32_t (*length)(JSContext *ctx, JSValueConst self);
     JSValue  (*item)(JSContext *ctx, JSValueConst self, uint32_t i);   /* owned; JS_UNDEFINED past the end */
     JSValue  (*named)(JSContext *ctx, JSValueConst self, const char *name);   /* owned; JS_UNDEFINED for none */
-    /* AN INDEX CACHE the backing keeps PER OBJECT. `length` and `item` are pure reads, but "pure" says nothing
-       about how LONG: a live collection has to count or walk the child list, so `list[i]` is O(i) and the loop
-       every page writes over one is O(n²) in the page's own markup. Blink carries CollectionIndexCache for
-       exactly this, and a cache is per-collection state, which a static per-interface decl cannot hold.
-       So the interface declares how many BYTES of scratch it wants and this allocates them with the object,
-       zeroed, freed with it. It holds NO JSValues and no atoms — nothing here is traced, and a backing that
-       needs to own a reference is asking for the wrong mechanism. 0 = no cache, which is right for a static
-       list whose item() is already an array read. */
+    /* Bytes of index cache kept with each object, zeroed and freed with it, so that a loop over a live
+       collection does not walk its members again for each index. It holds no JSValue and no atom, since nothing
+       traces it. 0 is no cache. */
     size_t   cache_size;
     /* The keyed read of `prop` as a step machine, for an interface whose answer is a walk charged as work: the
        function JSClassExoticMethods.get_own_property_step hands the keyed entry, f(obj, key, receiver, op), or
@@ -35,9 +30,8 @@ typedef struct {
     JSValue (*own_names_step)(JSContext *ctx, JSValueConst self);
 } IdlIndexedDecl;
 
-/* This object's cache scratch, or NULL when the interface declared none. Zeroed at construction, so an
-   all-zero state must mean "nothing cached" — and it does, because the tree version it is keyed on starts
-   at 1 and only grows. */
+/* This object's cache, or NULL where the interface declares none. All zero means that nothing is cached: the
+   tree version a cache is keyed on starts at 1. */
 void *idl_indexed_cache(JSValueConst obj);
 
 void idl_indexed_init(JSContext *ctx);
@@ -56,52 +50,31 @@ JSValue idl_indexed_new(JSContext *ctx, JSValueConst proto, const IdlIndexedDecl
    name it. Side-effect-free. */
 bool idl_indexed_is(JSValueConst v, const IdlIndexedDecl *decl);
 
-/* WEB IDL §3.9's TWO ALGORITHMS, FOR A CLASS OF ITS OWN — the same [[GetOwnProperty]] and [[OwnPropertyKeys]]
- * the objects above answer with, callable from another class's exotic hooks.
- *
- * WHY THAT IS NEEDED AT ALL: an indexed property getter is not always the whole of what an object is. CSS
- * Animations §6.3.1's CSSKeyframesRule declares `getter CSSKeyframeRule (unsigned long index)` on an interface
- * that is ALSO a CSSRule — it carries that component's record behind that component's class opaque — and one
- * object cannot be two classes. So the class that owns the object owns the hooks, and the ALGORITHM stays
- * here: the index parse, the descriptor, the key enumeration and what `list['01']` means are written once, for
- * the reason this file's own header gives.
- *
- * `decl` is what the calling class resolved for THIS object, and NULL is a real answer meaning "this object is
- * not an indexed interface" — the lookup then reports no own property and no extra keys, which leaves an
- * ordinary property lookup exactly as it was. The return values are quickjs's exotic contract: 1/0 for found
- * or not (and -1 on failure) from the first, 0 or -1 from the second. */
+/* Web IDL §3.9.1's [[GetOwnProperty]] and §3.9.6's [[OwnPropertyKeys]] for the exotic hooks of a class of its
+   own, whose object is more than its indexed getter: a CSSKeyframesRule is also a CSSRule, with that class's
+   record.
+
+   `decl` is what the calling class resolved for this object. NULL says that the object is not an indexed
+   interface, and the answer is then no property and no keys. The return values are quickjs's exotic contract:
+   1, 0 or -1 from the first, 0 or -1 from the second. */
 int idl_indexed_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst obj, JSAtom prop,
                              const IdlIndexedDecl *decl);
 int idl_indexed_own_property_names(JSContext *ctx, JSPropertyEnum **ptab, uint32_t *plen, JSValueConst obj,
                                    const IdlIndexedDecl *decl);
 
-/* THE WRITE HALF OF THE SAME TWO ALGORITHMS — Web IDL §3.9.3 [[DefineOwnProperty]] and §3.9.4 [[Delete]], for
- * the same `decl` and under the same NULL contract as the pair above.
- *
- * A READER OF THIS HEADER SHOULD KNOW WHY THEY ARE NOT OPTIONAL. §3.9.1's descriptor is non-writable, so a
- * [[Set]] of a SUPPORTED index is already refused by ECMAScript 10.1.9.2 OrdinarySetWithOwnDescriptor step 2.a
- * without any hook at all. An index PAST the end is a different path entirely: there is no own descriptor to be
- * non-writable, the prototype walk finds nothing, and step 2.d.ii's CreateDataProperty performs
- * [[DefineOwnProperty]] on the receiver — which without this hook is the ORDINARY define and CREATES a real own
- * property that shadows the getter at that index for the rest of the object's life. §3.9.3 step 1.2's answer is
- * `false`, and it is the same answer Object.defineProperty gets.
- *
- * `flags`, `val`, `getter` and `setter` are quickjs's exotic define_own_property contract; the return values are
- * that contract's too — true/false, or -1 with an exception pending, which is what a refusal becomes for
- * Object.defineProperty and for a STRICT-mode assignment (see JS_RefuseOrThrowTypeError). */
+/* Web IDL §3.9.3 [[DefineOwnProperty]] and §3.9.4 [[Delete]] for the same classes, with the same `decl`. A
+   class that installs the pair above installs these: without the define, a write past the end creates an own
+   property that hides the getter at that index. The arguments and the results are quickjs's define_own_property
+   and delete_property contracts; a refusal is false, or a TypeError where the flags ask for one. */
 int idl_indexed_define_own_property(JSContext *ctx, JSValueConst obj, JSAtom prop, JSValueConst val,
                                     JSValueConst getter, JSValueConst setter, int flags,
                                     const IdlIndexedDecl *decl);
 int idl_indexed_delete_property(JSContext *ctx, JSValueConst obj, JSAtom prop, const IdlIndexedDecl *decl);
 
-/* Web IDL §3.7.9 Iterable declarations, define the iteration methods step 1.1: "If definition has an indexed
-   property getter, then: Perform DefineMethodProperty(target, %Symbol.iterator%, %Array.prototype.values%,
-   false)." `iface` has one when browser/idl_indexed_getters.h, generated from the IDL, names it; for any other
-   interface this does nothing. Called by idl_interface_tag only, so every interface prototype object this engine
-   builds runs it. The %Array.prototype.values% is the realm's intrinsic.
-   Two Web IDL sections carry the title "Iterable declarations": this is §3.7.9, the JavaScript binding, and
-   Web IDL §2.5.9 Iterable declarations is the IDL declaration that defines "value iterator". Step 1 holds a
-   nested list, so the value-iterator clause below is step 1.2 and not a step 2. */
+/* Web IDL §3.7.9 Iterable declarations step 1.1 for the interface `iface`: %Array.prototype.values%, the
+   realm's intrinsic, as @@iterator of its prototype. Does nothing where browser/idl_indexed_getters.h,
+   generated from the IDL, names no indexed property getter for it. idl_interface_tag alone calls it, for every
+   interface prototype object. */
 void idl_indexed_define_iterator(JSContext *ctx, JSValueConst proto, const char *iface);
 
 /* Web IDL §3.7.9 Iterable declarations step 1.2, nested in step 1: an interface that also declares `iterable<V>` (a

@@ -1,37 +1,12 @@
-/* WEB IDL'S INDEXED PROPERTY GETTER — what `list[0]`, `nodes[i]` and `attrs[0]` all are — AND THE FOUR OTHER
- * INTERNAL METHODS §3.9 OVERRIDES ALONGSIDE IT.
- *
- * THE READ WAS NEVER THE WHOLE OF IT, AND A HALF-IMPLEMENTED LEGACY PLATFORM OBJECT IS NOT A NARROWER ONE — it
- * is a DIFFERENT object, because §3.9's methods only agree with each other when all of them are there. With
- * just [[GetOwnProperty]], `list[0]` correctly answered a non-writable descriptor (so an in-range assignment
- * was already refused) while `list[99] = "x"` created a REAL OWN PROPERTY that shadowed the getter at 99 for
- * the rest of the object's life, `delete list[0]` answered `true` with the property still there, and
- * `Object.freeze(list)` succeeded on an object `Object.isFrozen` then called unfrozen. Four answers about one
- * object, three of them wrong, none of them wrong in a way a read could reveal. So the file owns the write side
- * too: §3.9.3 [[DefineOwnProperty]], §3.9.4 [[Delete]] and §3.9.5 [[PreventExtensions]] beside §3.9.1
- * [[GetOwnProperty]] and §3.9.6 [[OwnPropertyKeys]] — five of the SIX the spec names, and §3.9.2 [[Set]] is the
- * sixth, which needs no hook of its own because its every arm is one of those: §3.9.1's descriptor decides the
- * in-range write and §3.9.3's define decides the out-of-range one (see the note above the define below).
- *
- * WHY IT IS A MECHANISM AND NOT A PROPERTY SNAPSHOT. Four interfaces in the DOM declare one — DOMTokenList,
- * NodeList, HTMLCollection, NamedNodeMap — and every one of them is a VIEW over state that changes underneath
- * it. Writing `0`, `1`, `2` onto the object as real properties would answer today's question and go stale the
- * moment the class attribute or the child list changed, which is worse than the absence: a page reading
- * `list[0]` after `list.add('x')` would get the old answer with nothing to indicate it was wrong.
- *
- * SO THE LOOKUP IS THE ALGORITHM. Web IDL §3.9 says [[GetOwnProperty]] on such an object first consults the
- * OWN properties, then, for an array-index property name, the supported property indices. quickjs's exotic
- * class hook is that seam exactly — it runs only after the ordinary own-property lookup misses, which is the
- * ordering the spec states and not something this file has to arrange.
- *
- * ONE MECHANISM, FOUR BACKINGS. What differs between the interfaces is only how many indices they support and
- * what is at one, so that is what an interface declares; everything else — the index parse, the descriptor,
- * the key enumeration, `in`, and @@iterator — is written once here. Four copies would be four chances to
- * disagree about what `list[-1]` or `list['01']` means, and the answer to both is "not an index".
- *
- * ITERATION IS THE SPEC'S OWN ANSWER: §3.7.9 Iterable declarations' define the iteration methods, step 1.1
- * gives an interface with an indexed getter %Array.prototype.values% as its @@iterator. Not a lookalike — the actual function, which works because the
- * object is array-like by construction. `for (const c of el.classList)` is ordinary code that had nothing. */
+/* Web IDL §3.9 Legacy platform objects, for an interface with an indexed property getter: what `list[0]`,
+   `nodes[i]` and `attrs[0]` read. An interface declares how many indices it supports and what is at one
+   (IdlIndexedDecl); the index test, the descriptor, the key enumeration and the refusals are written once here.
+
+   Each lookup is the algorithm and never a snapshot of properties, since these objects are views over state
+   that changes under them. All of §3.9.1 and §3.9.3-§3.9.6 are here because they only agree together: without
+   the define, `list[99] = "x"` creates an own property that hides the getter at 99. §3.9.2 [[Set]] on an
+   interface with no indexed property setter is those answers: the descriptor refuses an index in range, and the
+   define one past the end. */
 #include <stddef.h>
 #include <string.h>
 #include <stdlib.h>
@@ -41,33 +16,15 @@
 #include "quickjs-step.h"
 #include <stdio.h>
 #include "core/idl_indexed.h"
-#include "core/idl_named.h"   /* Web IDL §3.9.7 named property visibility algorithm steps 4-5 */
-#include "idl_indexed_getters.h"   /* GENERATED — Web IDL §3.7.9 Iterable declarations step 1 */
+#include "core/idl_named.h"   /* §3.9.7's named property visibility algorithm, steps 4-5 */
+#include "idl_indexed_getters.h"   /* generated: the interfaces with an indexed property getter */
 
 static JSClassID g_class;
 static int       g_ready;
 
-/* WEB IDL §3.9.7 Abstract operations' "array index" TEST IS THE ENGINE'S OWN, and asking it of the ATOM rather
-   than of the atom's TEXT is what makes that possible. JS_AtomIsIndex is quickjs's JS_AtomIsArrayIndex: a
-   canonical decimal in [0, 2^32−2] — `is_num_string` refuses a leading zero, a sign, a fraction and anything
-   that is not the string ToString would produce, and the `val != -1` beside it is §3.9.7's own step 7, "If
-   index ≥ 2**32 − 1, then return false."
-   A HAND-ROLLED DECIMAL PARSE STOOD HERE AND AGREED ON EVERY ONE OF THOSE, which is the argument for deleting
-   it rather than for keeping it: THREE of §3.9's internal methods ask this question now, and a second spelling
-   is a second chance for them to disagree about `"01"`. quickjs.h says so at JS_AtomIsIndex's own declaration.
-   IT ALSO ANSWERS THE SYMBOL, WHICH THE TEXT PARSE COULD NOT. JS_AtomIsIndex tests the atom's TYPE, so a
-   Symbol key is not an index. JS_AtomToCString on a symbol atom returns its DESCRIPTION (__JS_AtomToValue with
-   force_string), so the parse it fed was handed `"0"` for `Symbol("0")` and answered TRUE — `list[Symbol("0")]`
-   returned element 0 and had a property descriptor, where §3.9.7's own algorithm opens "If P is not a String,
-   then return false." The same description reached the NAMED getter below for every other symbol.
-
-   THE OTHER HALF OF THAT SENTENCE, asked where the named getter is. §3.9.3 [[DefineOwnProperty]] step 2 states
-   the condition outright — "P is a String" — and §3.9.1's named arm inherits it, because §3.9.7's named
-   property visibility algorithm step 1 asks whether P is a SUPPORTED PROPERTY NAME and an interface's supported
-   property names are strings; a Symbol therefore fails step 1 before anything else is consulted. quickjs has no
-   exported "is this atom a symbol", and JS_AtomToValue answers it by handing back the Symbol itself for a symbol
-   atom and a String for a string one — which is what core/storage/storage.c asks the same question with, for
-   the same section. */
+/* Whether `prop` is a String key: a Symbol is no supported property name, and JS_AtomToCString would hand the
+   named getter its description. §3.9.7's array index test is JS_AtomIsIndex, which refuses a Symbol, a leading
+   zero, a sign and 2**32 - 1. */
 static bool atom_is_string(JSContext *ctx, JSAtom prop)
 {
     JSValue v = JS_AtomToValue(ctx, prop);
@@ -225,16 +182,9 @@ static bool idl_indexed_declared(const char *iface)
                    sizeof IDL_INDEXED_GETTERS[0], indexed_getters_cmp) != NULL;
 }
 
-/* THE DECL A CLASS RESOLVED IS A STATIC PER-INTERFACE CONSTANT, and every one of §3.9's algorithms below
-   dereferences it. NULL is the one legitimate answer and it means "not an indexed interface"; a decl that is
-   present and incomplete is a class that built one wrong, and the ADDRESS the reader needs is the INTERFACE
-   rather than the C line — three of these functions are reached from two classes' hooks and from quickjs's own
-   internal-method dispatch, so a `__FILE__`/`__LINE__` threaded from the caller would name one of five
-   forwarding functions and tell nobody which interface to open. `interface_name` is that address, which is
-   what idl_indexed.h means by "for the assertions, and only for them".
-   IT IS A MACRO AND NOT A CALL, so the file:line it stamps is the internal method that was performing the
-   operation rather than one shared checker — §AN-ASSERT-THAT-NAMES-A-REMEDY's rule, at the scale this file has
-   it. Every use is guarded by an earlier `if (!d)`, which is the NULL contract itself and not a second test. */
+/* Asserts that `d`, already known not to be NULL, is complete and names an interface whose IDL has an indexed
+   property getter. The message names the interface, since the hooks of several classes come through here. A
+   macro, so the line it stamps is the internal method's. */
 #define DCHECK_DECL(d)                                                                                        \
     do {                                                                                                      \
         DCHECKF((d)->interface_name && (d)->length && (d)->item,                                              \
@@ -257,18 +207,13 @@ int idl_indexed_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValue
     if (!d) return 0;
     DCHECK_DECL(d);
     if (JS_AtomIsIndex(ctx, &i, prop)) {
-        /* §3.9.7's LegacyPlatformObjectGetOwnProperty step 1.2: a SUPPORTED property index, or nothing —
-           JS_UNDEFINED past the end is "not a supported property index" and falls through to `return 0`. */
+        /* LegacyPlatformObjectGetOwnProperty step 1.2. Past the end it answers no property and the named getter
+           is not asked (step 1.3). */
         v = (i < d->length(ctx, obj)) ? d->item(ctx, obj, i) : JS_UNDEFINED;
     } else if (d->named && atom_is_string(ctx, prop) && !idl_named_hidden_by_prototype(ctx, obj, prop)) {
-        /* Step 2. THE STRING TEST IS THE SPEC'S OWN CONDITION, quoted from §3.9.3 [[DefineOwnProperty]] step 2
-           where it is written out ("If O supports named properties, O does not implement an interface with the
-           [Global] extended attribute, P is a String, and P is not an unforgeable property name of O, then:"):
-           a Symbol is never a supported property NAME, and without the test the atom's own DESCRIPTION was
-           what the named getter was handed.
-           §3.9.7's visibility steps 4-5 are asked before step 1's lookup: no decl's interface has
-           [LegacyOverrideBuiltIns] (DOM's HTMLCollection and NamedNodeMap carry none), and the walk answers
-           from slots alone, so the order is unobservable and a member's own name costs no lookup. */
+        /* Step 2. The visibility algorithm's prototype walk (its steps 4-5) is asked before the lookup of its
+           step 1: no interface here has [LegacyOverrideBuiltIns], and the walk reads slots alone, so the order
+           cannot be seen and a member's own name costs no lookup. */
         const char *s = JS_AtomToCString(ctx, prop);
         if (!s) return -1;
         v = d->named(ctx, obj, s);
@@ -276,13 +221,15 @@ int idl_indexed_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValue
     } else {
         return 0;
     }
-    if (JS_IsUndefined(v)) return 0;   /* not a supported index or name: the ordinary lookup continues */
+    if (JS_IsUndefined(v)) return 0;   /* not a supported index or name */
     if (!desc) { JS_FreeValue(ctx, v); return 1; }
-    /* A VALUE, never an accessor. The engine's C read path asserts against an exotic accessor because a getter
-       there would be page code reached from inside a property read; an indexed getter has none by definition.
-       [[Writable]] IS §3.9.1'S OWN SENTENCE and it is asked rather than assumed — see has_indexed_setter, which
-       is the same answer §3.9.3's define arm below refuses on, so the descriptor a page reads and the define it
-       then attempts cannot disagree. */
+    /* A value, never an accessor, which the engine's C read path relies on. [[Writable]] is the answer §3.9.3's
+       define refuses on.
+
+       Named residual. Not covered: a named property's [[Enumerable]], which [LegacyUnenumerableNamedProperties]
+       makes false on HTMLCollection and NamedNodeMap. Next diff builds: a flag on IdlIndexedDecl and the named
+       arm's own descriptor, for the step on HTMLCollection too. Absence shows as:
+       `Object.getOwnPropertyDescriptor(el.attributes, "title").enumerable` true where Chrome 159 reads false. */
     desc->flags = (has_indexed_setter(d) ? JS_PROP_WRITABLE : 0) | JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
     desc->value = v;
     desc->getter = JS_UNDEFINED;
@@ -290,15 +237,12 @@ int idl_indexed_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValue
     return 1;
 }
 
-/* WEB IDL §3.9.6 [[OwnPropertyKeys]] — its step 2, which appends §2.5.6.1 Indexed properties' SUPPORTED
-   PROPERTY INDICES "in ascending numerical order". That is what Object.keys, spread and for-in see, and the
-   ascending order is what makes `Object.keys(list)` read like an array's; quickjs merges these with the
-   object's ordinary keys, which is steps 4 and 5.
-   STEP 3, THE SUPPORTED PROPERTY NAMES, IS NOT APPENDED: it lists each supported name §3.9.7's visibility
-   algorithm shows, and for a live collection enumerating them is a walk that rests. The next diff appends them
-   after the indices on the keyed entry's GP_OWNKEYS, filtered by idl_named_hidden_by_prototype. Until then
-   `Object.getOwnPropertyNames(el.children)` omits a named property a browser lists, for the two decls that
-   carry a named getter and for no other. */
+/* Web IDL §3.9.6 [[OwnPropertyKeys]] step 2: the supported property indices in ascending order. quickjs appends
+   the object's ordinary keys (steps 4-5).
+
+   Named residual. Not covered: step 3, the visible supported property names. Next diff builds: them after the
+   indices, as a step for a live collection, whose enumeration is a walk that rests. Absence shows as:
+   `Object.getOwnPropertyNames(el.children)` without the ids Chrome 159 lists after the indices. */
 int idl_indexed_own_property_names(JSContext *ctx, JSPropertyEnum **ptab, uint32_t *plen, JSValueConst obj,
                                    const IdlIndexedDecl *d)
 {
@@ -325,28 +269,15 @@ int idl_indexed_own_property_names(JSContext *ctx, JSPropertyEnum **ptab, uint32
     return 0;
 }
 
-/* WEB IDL §3.9.3 [[DefineOwnProperty]] — STEP 1, WHICH IS THE WHOLE OF WHAT A WRITE TO AN INDEX IS HERE.
- *
- * IT REFUSES EVERY ARRAY INDEX, IN RANGE OR NOT, and that is the spec rather than a simplification: Web IDL
- * §3.9.3's step 1 opens "If O supports indexed properties and P is an array index, then:", and asks nothing
- * further about P — never whether it is a SUPPORTED index. (The clause used to stand here as a question in
- * quotation marks, which is not how §3.9.3 words it; the same auditor that found the §3.9.4 gloss below found
- * this one, in the same run, once both citations named their standard.) That
- * is exactly where it differs from §3.9.1, which asks the second question — and the difference is the defect
- * this method exists to close. An in-range write was already refused without any hook, because §3.9.1's
- * descriptor is non-writable and ECMAScript 10.1.9.2 OrdinarySetWithOwnDescriptor step 2.a returns false on a
- * non-writable data descriptor. An out-of-range write reached none of that: no own descriptor, nothing on the
- * prototype chain, so step 2.d.ii's CreateDataProperty ran [[DefineOwnProperty]] on the receiver, which without
- * this hook is the ordinary define. `list[99] = "x"` therefore CREATED a real own property at "99" — and it
- * outlived the reason: a later `list.add(...)` growing the collection past 99 would keep answering `list[99]`
- * with the string somebody had assigned, for ever, because an own property shadows the indexed getter.
- * `Object.defineProperty(list, "0", …)` arrived at the same door and got the same wrong answer.
- *
- * A NON-INDEX KEY IS ORDINARY, and this hook REPLACES the ordinary path rather than preceding it, so the
- * ordinary path is re-entered explicitly with the exotic step suppressed. Forgetting that would not break
- * `list[0]`; it would break every property this engine and every page define on one of these objects. That
- * fall-through is also where §3.9.3's step 2 would go for the two decls that carry a NAMED getter, and it does
- * not go there yet — see the note above idl_indexed_delete_property, which the same absence covers. */
+/* Web IDL §3.9.3 [[DefineOwnProperty]] step 1, which refuses every array index, supported or not: past the end,
+   OrdinarySet reaches it through CreateDataProperty, and an own property there would hide the getter once the
+   collection grows. Any other key is an ordinary property, defined with the exotic step suppressed, since this
+   hook stands in place of that path.
+
+   Named residual. Not covered: step 2, which refuses a supported property name. Next diff builds: it for
+   HTMLCollection and NamedNodeMap, over the step their named lookup needs. Absence shows as:
+   `Object.defineProperty(el.attributes, "title", {value: 1})` creating a property that hides the attribute
+   where Chrome 159 throws a TypeError. */
 int idl_indexed_define_own_property(JSContext *ctx, JSValueConst obj, JSAtom prop, JSValueConst val,
                                     JSValueConst getter, JSValueConst setter, int flags,
                                     const IdlIndexedDecl *d)
@@ -356,10 +287,8 @@ int idl_indexed_define_own_property(JSContext *ctx, JSValueConst obj, JSAtom pro
     if (d) {
         DCHECK_DECL(d);
         if (JS_AtomIsIndex(ctx, &i, prop)) {
-            /* Step 1.1, "If the result of calling IsDataDescriptor(Desc) is false, then return false." A
-               §6.2.6 descriptor is a data descriptor when it has [[Value]] or [[Writable]]; an accessor and a
-               generic one both fail here. It is written even though step 1.2 refuses everything today, because
-               the day has_indexed_setter answers true this is the step that still stands. */
+            /* Step 1.1. A data descriptor has [[Value]] or [[Writable]] (ECMA-262 §6.2.6); an accessor and a
+               generic one fail here. */
             if (!(flags & (JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE)))
                 return JS_RefuseOrThrowTypeError(ctx, flags,
                                                  "an indexed property of a legacy platform object cannot be "
@@ -380,24 +309,12 @@ int idl_indexed_define_own_property(JSContext *ctx, JSValueConst obj, JSAtom pro
     return JS_DefineProperty(ctx, obj, prop, val, getter, setter, flags | JS_PROP_NO_EXOTIC);
 }
 
-/* WEB IDL §3.9.4 [[Delete]] — STEP 1, the array-index arm, whose three sub-steps read "Let index be the result
- * of calling ! ToUint32(P).", "If index is not a supported property index, then return true." and "Return
- * false."
- *
- * SO A SUPPORTED INDEX IS UNDELETABLE AND SAYS SO, which is the half that was missing: with no hook quickjs's
- * delete_property missed the object's own shape, found no exotic deleter, and fell through to its "not found"
- * tail — `true`. `delete list[0]` therefore reported success while the property was still there on the very
- * next read, and `'use strict'; delete list[0]` completed instead of throwing.
- * PAST THE END the answer is `true`, and it was true before by accident. That is not a licence to leave it to
- * the fall-through: it is the same question asked of the same `length`, and a second route to it is what
- * §3.9.1 and §3.9.3 would then be one edit away from disagreeing with.
- *
- * STEP 2, THE NAMED-PROPERTY ARM, IS NOT HERE. Its prototype walk is core/idl_named.c's, which makes
- * `delete coll.item` (the method is on the prototype, so the named property is invisible) a different question
- * from `delete coll.someElementId`; what it lacks is step 1's supported-name lookup, which for a live collection
- * is a walk that rests. The next diff routes [[Delete]] of a String key through the keyed entry as a step. Until
- * then a visible named property on the two decls that have one (an HTMLCollection's and a NamedNodeMap's)
- * answers `delete` with `true` where a browser answers `false`. */
+/* Web IDL §3.9.4 [[Delete]] step 1: a supported index cannot be deleted, and any other index deletes as absent.
+
+   Named residual. Not covered: step 2, which answers false for a visible named property. Next diff builds:
+   [[Delete]] of a String key through the keyed entry as a step, since a live collection's lookup is a walk that
+   rests; idl_named_hidden_by_prototype is its visibility test. Absence shows as: `delete el.children.someId`
+   answering true where Chrome 159 answers false, and not throwing in strict code. */
 int idl_indexed_delete_property(JSContext *ctx, JSValueConst obj, JSAtom prop, const IdlIndexedDecl *d)
 {
     uint32_t i;
@@ -406,33 +323,11 @@ int idl_indexed_delete_property(JSContext *ctx, JSValueConst obj, JSAtom prop, c
     DCHECK_DECL(d);
     if (JS_AtomIsIndex(ctx, &i, prop))
         return i >= d->length(ctx, obj);
-    /* Reached only after quickjs's ordinary own-property scan on this object missed, so "not an index" means
-       this object has no own property with that name — which is Web IDL §3.9.4 [[Delete]]'s step 4, `Return
-       true.`, its two conditional arms and its own-property arm having all been passed.
-       WHAT STOOD HERE WAS A PARAGRAPH IN QUOTATION MARKS THAT §3.9.4 DOES NOT CONTAIN — a plain-English gloss
-       of step 4 rendered as if it were the spec's own sentence, beside a correct section number and a correct
-       step number. The number and the step being right is exactly what made it unfalsifiable: a wrong number
-       sends a reader to the wrong place, where they find out, and a fabricated quotation tells them not to go
-       at all. It is also why the citation now NAMES THE STANDARD. citegen resolves a quotation only where the
-       citation says which standard it belongs to; a bare `§3.9.4` is routed to the file vote and the quote is
-       skipped in silence, which is how this one sat under an auditor that runs over every file in the tree.
-       The gloss is not reproduced above, because a retracted quotation next to a live citation is a finding
-       the tool cannot tell from a real one, and a checker with a false entry in it is a checker nobody reads.
-       §3.9.4's own four steps are listed in the sentence above; read them there. */
+    /* quickjs asks this only after its scan of the object's own properties missed, so step 4 is what is left. */
     return true;
 }
 
-/* WEB IDL §3.9.5 [[PreventExtensions]] — "return false", and its note says why in one sentence: "this keeps
- * legacy platform objects extensible by making [[PreventExtensions]] fail for them."
- *
- * IT IS THE THIRD ANSWER TO ONE QUESTION and that is what makes it belong beside the two above rather than in
- * a later diff. §3.9.3 refuses to define an index and §3.9.4 refuses to delete one, both because the object's
- * property set is the collection's and not the page's; a successful freeze would have said the opposite about
- * the same object — that its property set is now fixed — while the collection went on changing underneath it.
- * `Object.freeze(el.classList)` used to succeed and `Object.isFrozen` then answered false anyway, because
- * §3.9.1's descriptors are configurable and 7.3.16 TestIntegrityLevel reads them: two engine answers about one
- * object that could not both be true. A browser throws at the freeze, which is 7.3.15 SetIntegrityLevel step 2
- * seeing this false and 20.1.2.6 Object.freeze ( obj ) turning it into a TypeError. */
+/* Web IDL §3.9.5 [[PreventExtensions]]: false, so Object.freeze and Object.preventExtensions throw a TypeError. */
 static int idl_indexed_prevent_extensions(JSContext *ctx, JSValueConst obj)
 {
     const IdlIndexedDecl *d = decl_of(obj);
@@ -442,14 +337,9 @@ static int idl_indexed_prevent_extensions(JSContext *ctx, JSValueConst obj)
     return 0;
 }
 
-/* THIS FILE'S OWN CLASS asks the algorithms above about the decl IT stores. A class that keeps its objects'
-   state elsewhere — core/css/css_rule.c, whose CSSKeyframesRule is a rule first — resolves the decl its own way
-   and calls the same functions, so there is one algorithm and two ways of finding the decl.
-   THE DECL IS NEVER ABSENT ON AN OBJECT OF *THIS* CLASS, which is a different statement from the NULL contract
-   the shared algorithms carry for their other caller: idl_indexed_new is the only thing that builds one and it
-   CHECKs the allocation that holds the decl in the same call, so a NULL here is an object of this class that
-   some other route created. Asserted in each hook rather than inside decl_of, because decl_of is also
-   idl_indexed_cache's reader and that one legitimately answers for a decl with no cache. */
+/* The hooks of this file's own class, over the decl its objects store. idl_indexed_new alone builds one and
+   stores the decl in the same call, so each hook asserts it. A class that keeps its objects' state elsewhere,
+   such as core/css/css_rule.c's, resolves its decl its own way and calls the functions above. */
 static int idl_indexed_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst obj, JSAtom prop)
 {
     const IdlIndexedDecl *d = decl_of(obj);
@@ -488,18 +378,9 @@ static int idl_indexed_delete(JSContext *ctx, JSValueConst obj, JSAtom prop)
     return idl_indexed_delete_property(ctx, obj, prop, d);
 }
 
-/* THERE IS NO EXOTIC [[HasProperty]], AND THAT IS THE SPEC, NOT AN OMISSION. Web IDL §3.9 overrides exactly
-   six internal methods on a legacy platform object — §3.9.1 [[GetOwnProperty]], §3.9.2 [[Set]], §3.9.3
-   [[DefineOwnProperty]], §3.9.4 [[Delete]], §3.9.5 [[PreventExtensions]] and §3.9.6 [[OwnPropertyKeys]], which
-   §3.9's own opening paragraphs name in exactly that set — and [[HasProperty]] is not among them, so `x in list` is
-   OrdinaryHasProperty: this object's own lookup (which IS the indexed getter above, reached through
-   [[GetOwnProperty]]) and then THE PROTOTYPE CHAIN.
-   A hook here truncates that chain, because quickjs's contract for `has_property` is that the exotic answers
-   definitively — it returns the exotic's answer and never walks the prototype. So one existed and
-   `'length' in el.children` was FALSE while `el.children.length` answered 1, and `'item' in list`, `'add' in
-   classList` and `'getNamedItem' in el.attributes` were false the same way. testharness's assert_array_equals
-   opens with `"length" in actual`, so every collection assertion in the corpus failed its precondition and
-   reported the collection as "not an array" — a hundred subtests whose real message was that `in` was wrong. */
+/* There is no exotic [[HasProperty]]: §3.9 does not override it, so `in` is OrdinaryHasProperty, this object's
+   [[GetOwnProperty]] and then its prototype chain. A quickjs `has_property` hook answers for the chain too, so
+   one here would make `"length" in list` false. */
 /* JSClassExoticMethods.get_own_property_step: the decl's own step for `prop`, or JS_UNDEFINED. Owned. */
 static JSValue idl_indexed_get_own_step(JSContext *ctx, JSValueConst obj, JSAtom prop)
 {
@@ -541,9 +422,8 @@ static JSClassExoticMethods g_exotic = {
     .define_own_property = idl_indexed_define_own,
     .delete_property = idl_indexed_delete,
     .prevent_extensions = idl_indexed_prevent_extensions,
-    /* The lookup above is an index parse and a read of the component's own state. There is no accessor in a
-       Web IDL indexed property getter by construction, which is what lets the engine's accessor walk run it
-       from C instead of routing it onto the trampoline. */
+    /* The hook parses an index and reads the component's own state, so the engine's accessor walk may run it
+       from C. */
     .get_own_property_no_user_code = true,
 };
 
@@ -579,8 +459,7 @@ JSValue idl_indexed_new(JSContext *ctx, JSValueConst proto, const IdlIndexedDecl
     obj = JS_NewObjectProtoClass(ctx, proto, g_class);
     if (JS_IsException(obj)) return obj;
     {
-        /* The decl is BORROWED, and that is why it is a static per-interface constant: it must outlive every
-           object. The CACHE is per object and zeroed, which is what "nothing cached yet" is spelled as. */
+        /* The decl is borrowed and outlives every object; the zeroed cache says that nothing is cached. */
         IdlIndexedObj *o = calloc(1, sizeof *o);
 
         CHECK(o != NULL, "an indexed-property object could not allocate its per-object state");
@@ -621,16 +500,10 @@ void idl_indexed_define_iterator(JSContext *ctx, JSValueConst proto, const char 
                     "on %s.prototype, which this realm has just created", iface);
 }
 
-/* Web IDL §3.7.9 Iterable declarations step 1.2: an interface that has a value iterator (an `iterable<V>`
-   declaration) gets `entries`, `keys`, `values` and `forEach`. NodeList and DOMTokenList declare one; HTMLCollection
-   and NamedNodeMap do not, and WPT asserts `forEach` absent on an HTMLCollection — so the interface that declares the
-   iterable calls this. It runs after the interface's operations, where §3.7.3 runs it, because the order of these
-   string-keyed properties is observable. */
+/* §3.7.9 step 1.2, called by the interface that declares `iterable<V>`. */
 void idl_indexed_install_value_iterator(JSContext *ctx, JSValueConst proto)
 {
-    /* THE SPEC'S ORDER, AND IT IS OBSERVABLE: step 1.2's four substeps run entries, keys, values, forEach, and
-       ordinary-object creation order is what `Reflect.ownKeys`, `Object.keys` and `for...in` report. This array
-       read `values, keys, entries, forEach`, so the prototype answered a key order no browser answers. */
+    /* in the order of step 1.2's substeps, which `Reflect.ownKeys` reads back */
     static const char *const NAMES[] = { "entries", "keys", "values", "forEach" };
     JSValue global = JS_GetGlobalObject(ctx);
     JSValue arr = JS_GetPropertyStr(ctx, global, "Array");
@@ -639,8 +512,7 @@ void idl_indexed_install_value_iterator(JSContext *ctx, JSValueConst proto)
 
 #if APICLIENT_DEV
     {
-        /* Step 1.2 is nested in step 1, whose step 1.1 idl_interface_tag has already performed on this
-           prototype; an interface reaching here without it has no indexed getter in its IDL. */
+        /* idl_interface_tag has performed step 1.1 on this prototype already. */
         JSPropertyDescriptor d;
         JSValue values = JS_GetArrayProtoValues(ctx);
         int own = JS_GetOwnSlotDesc(ctx, &d, proto, JS_WellKnownSymbolAtom(JS_WKS_ITERATOR));
@@ -657,18 +529,9 @@ void idl_indexed_install_value_iterator(JSContext *ctx, JSValueConst proto)
         JSValue f = JS_GetPropertyStr(ctx, ap, NAMES[k]);
         int r;
         DCHECK(JS_IsFunction(ctx, f), "an Array.prototype iterator member named by §3.7.9 step 1.2 is missing");
-        /* `CreateDataPropertyOrThrow`, WHICH IS A [[DefineOwnProperty]] AND NOT A [[Set]] — each of the four
-           substeps spells it, and the difference is not stylistic. A [[Set]] walks the prototype chain, so a
-           parent interface prototype carrying an accessor of one of these names would have its SETTER invoked and
-           this prototype would gain nothing, while an inherited non-writable data property would refuse in
-           silence. `Object.prototype` names none of the four, which is exactly why a [[Set]] was correct so far
-           and why the day it stopped being correct nothing here would have said so. It is also the ATTRIBUTES:
-           `CreateDataPropertyOrThrow` is enumerable:TRUE, which `JS_PROP_C_W_E` states and which a [[Set]]
-           creating a fresh own property merely happened to agree with. */
+        /* CreateDataPropertyOrThrow: a define, enumerable, and never a [[Set]] through the prototype chain. */
         r = JS_DefinePropertyValueStr(ctx, (JSValue)proto, NAMES[k], f, JS_PROP_C_W_E);
-        /* The standard writes `Perform ! CreateDataPropertyOrThrow(...)`, and the `!` IS this assertion. Split as
-           step 1.1's is split, for step 1.1's reason: a prototype missing `forEach` is a page calling a member
-           the standard says it has, on a run whose errors name nothing. */
+        /* The step's `!`: it cannot fail but for memory. */
         CHECK(r >= 0, "§3.7.9 step 1.2's value-iterator members could not be defined on an interface prototype");
         DCHECKF(r == 1, "§3.7.9 step 1.2's `%s` define was REFUSED rather than failing to allocate — the "
                         "interface prototype was already non-extensible or already carried that name "
