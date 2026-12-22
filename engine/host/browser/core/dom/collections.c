@@ -44,7 +44,7 @@
 #include "core/dom/node.h"
 #include "core/dom/collections.h"
 #include "core/dom/document_named.h"   /* §3.1.7's named element, the document-named kind's filter */
-#include "core/dom/attr_list.h"   /* dom_attr_generation, which an attribute-filtered cache keys on */
+#include "core/dom/attr_list.h"
 #include "core/html/html_form.h"
 #include "core/html/html_option.h"
 #include "core/html/html_options_collection.h"
@@ -54,6 +54,7 @@
 #include "core/timing/thread_work.h"
 #include "solver/concolic.h"
 #include "solver/dom_cow.h"
+#include "solver/flow.h"   /* the running path's write counts, which stamp the index memo */
 
 /* PER REALM — Web IDL §3.7 "Interfaces", and here it decides ANSWERS: a C member runs in the realm
    that DEFINED it, so one shared prototype answers every document out of whichever realm built it
@@ -365,22 +366,23 @@ static lxb_dom_node_t *coll_adv(int kind, lxb_dom_node_t *root, lxb_dom_node_t *
     return forward ? n->next : n->prev;
 }
 
-/* THE INDEX CACHE, Blink's CollectionIndexCache. A live collection has nothing to cache the tree in, so counting it
-   is a walk and reaching index `i` is a walk of `i`; the cache makes the loop every page writes
-   (`for (i = 0; i < el.children.length; i++) el.children[i]`) linear rather than quadratic in its markup. Each walk
-   rests per node (CollWalk). The cache is a memo, valid exactly while what it read is unchanged: the tree version,
-   which the swap advances, so a cache another flow filled is already invalid by the time this one runs, and for a
-   kind whose filter reads attributes the attribute generation too, because an attribute write moves no tree
-   version. Nothing here is per-flow state; a miss costs the walk. */
+/* The index memo, Blink's CollectionIndexCache. Counting a live collection is a walk and reaching index `i` is a walk of
+   `i`; the memo makes the loop every page writes (`for (i = 0; i < el.children.length; i++) el.children[i]`) linear in
+   its markup rather than quadratic. Each walk rests per node (CollWalk) and is work, so what the memo saves must be a
+   function of the path: it is held in the collection's slots, which a flow writes for itself and a fork inherits, and
+   stamped with the running path's own count of tree writes, and for a kind whose filter reads attributes the count of
+   its cascade inputs, which every attribute write raises (solver/flow.h). Along one path an equal count is an unchanged
+   tree. */
 typedef struct {
-    uint64_t        version;      /* the tree this describes; never 0, because the version starts at 1 */
-    uint64_t        attr_gen;     /* the attributes it read (dom_attr_generation), or 0 for a kind reading none */
-    lxb_dom_node_t *owner;        /* whose child list — the same object can be re-read from a different flow */
-    lxb_dom_node_t *node;         /* the member at `index`, or NULL when only the length is known */
-    uint32_t        index;
-    uint32_t        length;
-    uint8_t         has_length;
-} CollCache;
+    JSValue  slots;            /* owned; undefined where nothing is kept */
+    uint64_t tree, inputs;     /* the running path's counts */
+    bool     current;          /* the slots' stamp is these counts, and the fields below are what they hold */
+    int64_t  length, index;    /* -1 for none */
+    JSValue  node;             /* the member at `index`; owned */
+} CollMemo;
+enum { CM_TREE, CM_INPUTS, CM_LENGTH, CM_INDEX, CM_NODE, CM_N };
+static const char *const CM_NAMES[CM_N] = { "memoTree", "memoInputs", "memoLength", "memoIndex", "memoNode" };
+static JSAtom g_memo_atoms[CM_N];
 
 /* Is `n` inside `root`'s subtree — the invariant a cached member has to keep. */
 static bool coll_in_subtree(const lxb_dom_node_t *n, const lxb_dom_node_t *root)
@@ -430,21 +432,52 @@ static bool coll_filters_attributes(int kind)
            kind == COLL_DOC_NAMED;
 }
 
-/* The cache for this collection, already checked against what it describes. NULL means walk from scratch. */
-static CollCache *coll_cache(JSValueConst self, lxb_dom_node_t *owner, int kind)
+static int64_t coll_memo_field(JSContext *ctx, JSValueConst slots, int field)
 {
-    CollCache *c = idl_indexed_cache(self);
-    uint64_t attr_gen = coll_filters_attributes(kind) ? dom_attr_generation() : 0;
+    JSValue v = JS_GetProperty(ctx, slots, g_memo_atoms[field]);
+    int64_t n = -1;
 
-    /* Selectedness is an internal slot, whose writes move neither version. */
-    if (!c || kind == COLL_SELECTED_OPTIONS) return NULL;
-    if (c->version != dom_cow_version() || c->owner != owner || c->attr_gen != attr_gen) {
-        memset(c, 0, sizeof *c);
-        c->version = dom_cow_version();
-        c->attr_gen = attr_gen;
-        c->owner = owner;
+    if (JS_IsNumber(v)) JS_ToInt64(ctx, &n, v);
+    JS_FreeValue(ctx, v);
+    return n;
+}
+
+/* The memo of `self`, released by coll_memo_close. Host time runs no path and keeps none, and neither does
+   selectedOptions, since selectedness is an internal slot whose writes raise neither count. */
+static void coll_memo_open(JSContext *ctx, JSValueConst self, int kind, CollMemo *m)
+{
+    *m = (CollMemo){ .slots = JS_UNDEFINED, .length = -1, .index = -1, .node = JS_UNDEFINED };
+    if (kind == COLL_SELECTED_OPTIONS || flow_running_tree_writes(&m->tree) == NULL) return;
+    if (coll_filters_attributes(kind)) flow_running_cascade_writes(&m->inputs);
+    m->slots = coll_slots(ctx, self);
+    m->current = coll_memo_field(ctx, m->slots, CM_TREE) == (int64_t)m->tree &&
+                 coll_memo_field(ctx, m->slots, CM_INPUTS) == (int64_t)m->inputs;
+    if (!m->current) return;
+    m->length = coll_memo_field(ctx, m->slots, CM_LENGTH);
+    m->index = coll_memo_field(ctx, m->slots, CM_INDEX);
+    if (m->index >= 0) m->node = JS_GetProperty(ctx, m->slots, g_memo_atoms[CM_NODE]);
+}
+
+static void coll_memo_close(JSContext *ctx, CollMemo *m)
+{
+    JS_FreeValue(ctx, m->slots);
+    JS_FreeValue(ctx, m->node);
+}
+
+/* Records a length, or with `node` the member at `index` (-1 leaves either as it is). */
+static void coll_memo_write(JSContext *ctx, CollMemo *m, int64_t length, int64_t index, JSValueConst node)
+{
+    if (JS_IsUndefined(m->slots)) return;
+    if (!m->current) {
+        JS_SetProperty(ctx, m->slots, g_memo_atoms[CM_TREE], JS_NewInt64(ctx, (int64_t)m->tree));
+        JS_SetProperty(ctx, m->slots, g_memo_atoms[CM_INPUTS], JS_NewInt64(ctx, (int64_t)m->inputs));
     }
-    return c;
+    if (!m->current || length >= 0) JS_SetProperty(ctx, m->slots, g_memo_atoms[CM_LENGTH], JS_NewInt64(ctx, length));
+    if (!m->current || index >= 0) {
+        JS_SetProperty(ctx, m->slots, g_memo_atoms[CM_INDEX], JS_NewInt64(ctx, index));
+        JS_SetProperty(ctx, m->slots, g_memo_atoms[CM_NODE], JS_DupValue(ctx, node));
+    }
+    m->current = true;
 }
 
 /* ---- the walks, one node per entry ---------------------------------------------------------------------- */
@@ -522,7 +555,7 @@ static uint32_t coll_static_length(JSContext *ctx, JSValueConst arr)
 static bool coll_length_rest(JSContext *ctx, JSValueConst self, CollWalk *w, uint32_t *plen)
 {
     lxb_dom_node_t *c;
-    CollCache *cc;
+    CollMemo m;
 
     if (!w->begun) {
         JSValue owner;
@@ -538,10 +571,9 @@ static bool coll_length_rest(JSContext *ctx, JSValueConst self, CollWalk *w, uin
         JS_FreeValue(ctx, owner);
         *plen = 0;
         if (!n) return false;
-        cc = coll_cache(self, n, kind);
-        if (cc && cc->has_length) { *plen = cc->length; return false; }
-        /* THE TREE AS IT IS NOW. That walk is the liveness — there is nothing here to invalidate or refresh,
-           because the version says when what was counted stopped describing the tree. */
+        coll_memo_open(ctx, self, kind, &m);
+        coll_memo_close(ctx, &m);
+        if (m.length >= 0) { *plen = (uint32_t)m.length; return false; }
         coll_settle(ctx, kind, n);
         coll_walk_begin(w, kind, n, NULL, 1, 0);
     }
@@ -551,20 +583,21 @@ static bool coll_length_rest(JSContext *ctx, JSValueConst self, CollWalk *w, uin
         return true;
     }
     DCHECK(w->passed <= UINT32_MAX, "a collection counted more members than a tree can hold");
-    cc = coll_cache(self, w->root, w->kind);
-    if (cc) { cc->length = (uint32_t)w->passed; cc->has_length = 1; }
+    coll_memo_open(ctx, self, w->kind, &m);
+    coll_memo_write(ctx, &m, (int64_t)w->passed, -1, JS_UNDEFINED);
+    coll_memo_close(ctx, &m);
     *plen = (uint32_t)w->passed;
     return false;
 }
 
 /* DOM §4.2.10's item and indexed getter, the indexth node in the collection, one node per call: true while the
    walk has more to visit; false with `*pres` the node (owned), or JS_UNDEFINED past the end. A loop that reads 0,
-   1, 2… moves one member per call from the cached one rather than i of them, and a read that goes backwards walks
+   1, 2… moves one member per call from the memo's rather than i of them, and a read that goes backwards walks
    through `prev`. */
 static bool coll_item_rest(JSContext *ctx, JSValueConst self, uint32_t i, CollWalk *w, JSValue *pres)
 {
     lxb_dom_node_t *c;
-    CollCache *cc;
+    CollMemo m;
 
     *pres = JS_UNDEFINED;
     if (!w->begun) {
@@ -580,18 +613,19 @@ static bool coll_item_rest(JSContext *ctx, JSValueConst self, uint32_t i, CollWa
         n = node_of(owner);
         JS_FreeValue(ctx, owner);
         if (!n) return false;
-        cc = coll_cache(self, n, kind);
-        if (cc && cc->has_length && i >= cc->length) return false;
-        if (cc && cc->node) {
-            /* THE CACHED MEMBER IS STILL IN THE COLLECTION'S SUBTREE. For the child kinds that is one pointer; for
-               a descendant kind it is a walk up to the owner, which is O(depth) and dev-only. Writing it as
-               `parent == n` was right for the two kinds that existed and silently wrong for the two that did not —
-               a descendant is not a child, and the assert fired on the first by-name collection built. */
-            DCHECK(coll_in_subtree(cc->node, n),
-                   "a cached collection member has left the collection's owner — a tree mutation did not advance "
-                   "dom_cow_version, so the cache is describing a tree that is gone");
-            if (i == cc->index) { *pres = node_wrap(ctx, cc->node); return false; }
-            coll_walk_begin(w, kind, n, cc->node, i > cc->index, i > cc->index ? i - cc->index : cc->index - i);
+        coll_memo_open(ctx, self, kind, &m);
+        c = m.index >= 0 ? node_of(m.node) : NULL;
+        DCHECK(c == NULL || coll_in_subtree(c, n),
+               "a collection memo's member has left the collection's owner: a tree write did not raise the running "
+               "path's count (solver/flow.h's flow_running_tree_written)");
+        if ((m.length >= 0 && i >= m.length) || (int64_t)i == m.index) {
+            if ((int64_t)i == m.index) *pres = JS_DupValue(ctx, m.node);
+            coll_memo_close(ctx, &m);
+            return false;
+        }
+        coll_memo_close(ctx, &m);   /* the collection's slots hold the member `c` */
+        if (c != NULL) {
+            coll_walk_begin(w, kind, n, c, i > m.index, (uint64_t)(i > m.index ? i - m.index : m.index - i));
         } else {
             coll_settle(ctx, kind, n);
             coll_walk_begin(w, kind, n, NULL, 1, (uint64_t)i + 1);
@@ -600,9 +634,10 @@ static bool coll_item_rest(JSContext *ctx, JSValueConst self, uint32_t i, CollWa
     c = coll_walk_next(w);
     if (!c) return false;
     if (!coll_walk_takes(ctx, self, w, c) || ++w->passed < w->want) return true;
-    cc = coll_cache(self, w->root, w->kind);
-    if (cc) { cc->index = i; cc->node = c; }
     *pres = node_wrap(ctx, c);
+    coll_memo_open(ctx, self, w->kind, &m);
+    coll_memo_write(ctx, &m, -1, i, *pres);
+    coll_memo_close(ctx, &m);
     return false;
 }
 
@@ -684,7 +719,7 @@ static bool coll_named_rest(JSContext *ctx, JSValueConst self, const char *name,
 
 /* ---- the C entries --------------------------------------------------------------------------------------
    Web IDL §3.9's internal methods asked from C (own keys, [[Delete]], a C [[GetOwnProperty]] or [[Set]]): a
-   static list and a valid cache answer in place. A walk rests per node on the keyed entry and the members, so a
+   static list and a memo answer in place. A walk rests per node on the keyed entry and the members, so a
    C caller that needs one is a caller to route there. */
 #define COLL_C_ROUTE "route this caller's read through the keyed entry (get_own_property_step), never a C walk"
 
@@ -694,14 +729,15 @@ static uint32_t coll_length_c(JSContext *ctx, JSValueConst self)
     int kind = coll_kind(ctx, self, &owner);
     lxb_dom_node_t *n;
     uint32_t count = 0;
-    CollCache *cc;
+    CollMemo m;
 
     if (kind == COLL_STATIC) count = coll_static_length(ctx, owner);
     n = kind == COLL_STATIC ? NULL : node_of(owner);
     JS_FreeValue(ctx, owner);
     if (!n) return count;
-    cc = coll_cache(self, n, kind);
-    if (cc && cc->has_length) return cc->length;
+    coll_memo_open(ctx, self, kind, &m);
+    coll_memo_close(ctx, &m);
+    if (m.length >= 0) return (uint32_t)m.length;
     DFAIL("a C activation asked a live collection's length with no count cached: the count rests per node as "
           "coll_length_rest, so " COLL_C_ROUTE);
     return 0;
@@ -712,15 +748,16 @@ static JSValue coll_item_c(JSContext *ctx, JSValueConst self, uint32_t i)
     JSValue owner, r = JS_UNDEFINED;
     int kind = coll_kind(ctx, self, &owner);
     lxb_dom_node_t *n;
-    CollCache *cc;
+    CollMemo m;
 
     if (kind == COLL_STATIC) r = JS_GetPropertyUint32(ctx, owner, i);
     n = kind == COLL_STATIC ? NULL : node_of(owner);
     JS_FreeValue(ctx, owner);
     if (!n) return r;
-    cc = coll_cache(self, n, kind);
-    if (cc && cc->has_length && i >= cc->length) return JS_UNDEFINED;
-    if (cc && cc->node && cc->index == i) return node_wrap(ctx, cc->node);
+    coll_memo_open(ctx, self, kind, &m);
+    if (m.index == (int64_t)i) r = JS_DupValue(ctx, m.node);
+    coll_memo_close(ctx, &m);
+    if (m.index == (int64_t)i || (m.length >= 0 && i >= m.length)) return r;
     DFAIL("a C activation asked a live collection's index with no member cached there: the walk rests per node "
           "as coll_item_rest, so " COLL_C_ROUTE);
     return JS_UNDEFINED;
@@ -901,17 +938,13 @@ static JSValue htmlcoll_own_step(JSContext *ctx, JSValueConst self, JSAtom prop)
     return idl_step_function(ctx, "HTMLCollection keyed read", g_keyed_id);
 }
 
-/* A LIVE collection carries the index cache; the STATIC one does not, because its item() is already an array
-   read and a cache would be a second copy of the answer to keep in step. Both kinds share one decl per
-   interface, so the live decl's cache_size is what a static NodeList allocates too — a few bytes it never
-   reads, against a second decl that differs in one field. */
 static const IdlIndexedDecl NODELIST_INDEXED = { "NodeList", coll_length_c, coll_item_c, NULL, NULL,
-                                                 sizeof(CollCache), nodelist_own_step, coll_own_names_step };
+                                                 nodelist_own_step, coll_own_names_step };
 static const IdlIndexedDecl HTMLCOLL_INDEXED = { "HTMLCollection", coll_length_c, coll_item_c, coll_named_c, NULL,
-                                                 sizeof(CollCache), htmlcoll_own_step, coll_own_names_step };
+                                                 htmlcoll_own_step, coll_own_names_step };
 /* HTML §2.6.4.3 The HTMLOptionsCollection interface: an HTMLCollection with an indexed property setter. */
 static const IdlIndexedDecl HTMLOPTIONS_INDEXED = { "HTMLOptionsCollection", coll_length_c, coll_item_c, coll_named_c,
-                                                    NULL, sizeof(CollCache), htmlcoll_own_step, coll_own_names_step,
+                                                    NULL, htmlcoll_own_step, coll_own_names_step,
                                                     html_options_indexed_setter, "HTMLCollection",
                                                     .named_enumerable = true };
 
@@ -1323,6 +1356,10 @@ void collections_init(JSContext *ctx)
     idl_indexed_declare(&HTMLOPTIONS_INDEXED);
     g_key = JS_NewPrivateSymbol(ctx, "collectionSlots");
     g_cache_key = JS_NewPrivateSymbol(ctx, "collectionCache");
+    for (int i = 0; i < CM_N; i++) {
+        g_memo_atoms[i] = JS_NewAtom(ctx, CM_NAMES[i]);
+        CHECK(g_memo_atoms[i] != JS_ATOM_NULL, "a collection memo's field could not be interned");
+    }
     CHECK(!JS_IsException(g_key) && !JS_IsException(g_cache_key),
           "the collection slot keys could not be allocated");
     JS_NewClassID(JS_GetRuntime(ctx), &g_nodelist_class);
@@ -1411,6 +1448,7 @@ void collections_free(JSRuntime *rt)
     if (!g_ready) return;
     JS_FreeValueRT(rt, g_key);   /* the prototypes are the REALMS' — released with their contexts */
     JS_FreeValueRT(rt, g_cache_key);
+    for (int i = 0; i < CM_N; i++) JS_FreeAtomRT(rt, g_memo_atoms[i]);
     g_key = g_cache_key = JS_UNDEFINED;
     g_ready = 0;
     /* THE TWO CLASS IDS ARE NOT PUT BACK HERE — they are declared under `element`, whose release ends in

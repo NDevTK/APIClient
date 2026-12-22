@@ -1773,6 +1773,18 @@ const Flow *flow_running_cascade_writes(uint64_t *gen)
     return g_running;
 }
 
+void flow_running_tree_written(void)
+{
+    if (g_running != NULL) g_running->pc.tree_writes++;
+}
+
+const Flow *flow_running_tree_writes(uint64_t *gen)
+{
+    DCHECK(gen != NULL, "the running flow's tree write count was asked with nowhere to put it");
+    *gen = g_running != NULL ? g_running->pc.tree_writes : 0;
+    return g_running;
+}
+
 /* One shared parse's payment by the path (flow.h's FlowPaidKind). A sheet's digest is FNV-1a 64 over the
    emission (css_author_sheets.c); a collision could only make one parse's charge another's, never an answer,
    since the table compares the bytes. A body's id is unique over the process. */

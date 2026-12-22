@@ -208,10 +208,11 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, tree_writes) X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
-   0 for a member resting nowhere. */
+   0 for a member resting nowhere.
+   tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with. */
 #define FLOW_PATH_COUNTER_FIELD(type, name) type name;
 typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #undef FLOW_PATH_COUNTER_FIELD
@@ -2362,6 +2363,9 @@ uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
    nothing and the read answers NULL and 0, since no step's record spans host time. */
 void  flow_running_cascade_written(void);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
+/* The same of the tree's shape, its path counter `tree_writes`. */
+void  flow_running_tree_written(void);
+const Flow *flow_running_tree_writes(uint64_t *gen);
 /* How much of a shared parse the running flow's path has charged, by kind: the work units of one style sheet
    emission's parse, named by its content digest and length (core/css/css_style_declaration.c's parse table), or
    the compile work of one program body, named by its id with `len` 0 (solver/engine.c's compile payment), or

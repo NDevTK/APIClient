@@ -622,7 +622,7 @@ static void dom_claim_forget(lxb_dom_node_t *n)
  *     in the direction that makes two renderings of one panel look like two panels.
  * So the question this census asks is "which of the page's lines CHANGED THE DOCUMENT", and the push is where
  * that fact exists. What a reader still cannot get from these rows is how much of the tree the parse built
- * without any script — that is `domSegs`/`domSegEntries` beside them and `g_dom_version`, neither of which is
+ * without any script — that is `domSegs`/`domSegEntries` beside them, which are not
  * this row's to restate.
  *
  * THE KINDS: all four are LIFETIME COUNTS over the session, raised here and lowered by nothing, so any of them
@@ -1090,8 +1090,7 @@ static void dom_attr_capture(lxb_dom_element_t *el, const char *ns, const char *
     const lxb_char_t *cur, *prefix;
     DomUndo u;
 
-    /* An attribute write is a style write and `g_dom_version` does not move for it: `class`, `style` and every
-       presentational attribute reach the cascade (css-cascade-5 §6 "Cascading", including §6.5 "Precedence of
+    /* An attribute write is a style write: `class`, `style` and every presentational attribute reach the cascade (css-cascade-5 §6 "Cascading", including §6.5 "Precedence of
        Non-CSS Presentational Hints") without touching the tree's shape. The layout job's records, cascaded
        values included, are made exclusive with it at the write, ahead of the capture gate, because a write
        performed while capture is off is the same write to the cascade. */
@@ -1363,18 +1362,6 @@ JSValue dom_cow_attr_taint(lxb_dom_element_t *el, const char *name) {
 
     return a ? attr_value_concolic(a) : JS_UNDEFINED;
 }
-
-/* THE TREE VERSION — Blink's Document::dom_tree_version, and it is here rather than on the document for the
-   reason every other piece of this file is: the tree a flow sees is the baseline PLUS its delta, so "did the
-   tree change" has to include the swap. A live collection caches an index into the child list, and that cache
-   is valid exactly while this number is unchanged.
-   MONOTONIC AND GLOBAL, deliberately. A number that only ever grows can be wrong in one direction — it can say
-   "changed" when a particular flow's tree did not — and a spurious invalidation costs a re-walk, while a missed
-   one is a wrong answer. Bumping it on the SWAP is what makes a C-side cache sound without being per-flow: a
-   cache another flow filled is invalid the moment the swap that let this flow run happened. */
-static uint64_t g_dom_version = 1;
-
-uint64_t dom_cow_version(void) { return g_dom_version; }
 
 /* Depth of a tree link or unlink whose subtree's name-index upkeep is carried per element (kind 9). */
 static int g_dom_index_apart;
@@ -2355,7 +2342,7 @@ void lxb_dom_capture_insert(lxb_dom_node_t *parent, lxb_dom_node_t *node) {
             "lexbor linked a node that is still in a tree (parent %p, prev %p, next %p) — an insert takes a node "
             "in no tree, and linking one twice gives it two parents and a sibling chain that loops",
             (void *)node->parent, (void *)node->prev, (void *)node->next);
-    g_dom_version++;
+    flow_running_tree_written();
     if (!g_dom_capture || dom_link_is_flows(parent, node)) return;
     memset(&u, 0, sizeof u);
     u.kind = 1; u.node = node; u.index_apart = g_dom_index_apart > 0;
@@ -2379,7 +2366,7 @@ void lxb_dom_capture_remove(lxb_dom_node_t *node) {
                "lexbor unlinked a node with siblings and no parent whose child list holds it");
         return;
     }
-    g_dom_version++;
+    flow_running_tree_written();
     if (!g_dom_capture || dom_link_is_flows(node->parent, node)) return;
     memset(&u, 0, sizeof u);
     dom_capture_begin();   /* the position is read off the live tree and written down by the push */
@@ -2607,7 +2594,7 @@ void dom_cow_parse_discard(lxb_dom_node_t *node, DomParseRootKind kind)
         lxb_dom_node_remove(node);
         return;
     }
-    g_dom_version++;
+    flow_running_tree_written();
     lxb_dom_node_destroy(node);
 }
 
@@ -2752,7 +2739,6 @@ bool dom_cow_restoring(void) { return g_dom_restoring > 0; }
 static void dom_unapply_entry_body(DomUndo *u);
 static void dom_unapply_entry(DomUndo *u) { g_dom_restoring++; dom_unapply_entry_body(u); g_dom_restoring--; }
 static void dom_unapply_entry_body(DomUndo *u) {
-    g_dom_version++;
     if (u->kind == 0) {
         lxb_dom_attr_t *a = dom_attr_get_ns(u->el, u->ns, u->name);
         size_t vl = 0; const lxb_char_t *c = a ? lxb_dom_attr_value(a, &vl) : NULL;
@@ -2823,7 +2809,6 @@ static void dom_unapply_entry_body(DomUndo *u) {
 static void dom_apply_entry_body(DomUndo *u);
 static void dom_apply_entry(DomUndo *u) { g_dom_restoring++; dom_apply_entry_body(u); g_dom_restoring--; }
 static void dom_apply_entry_body(DomUndo *u) {
-    g_dom_version++;
     if (u->kind == 0) {
         if (u->cur_had) attr_put(u, u->cur_attr, u->cur_attr_next, u->cur, u->cur_len);
         else attr_drop(u);

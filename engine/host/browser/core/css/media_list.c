@@ -191,8 +191,7 @@ static void ml_set_text(JSContext *ctx, JSValueConst self, const char *text)
 
     DCHECK(JS_IsArray(arr), "a MediaList's collection was replaced on an object that has none");
     /* A cascade input moving while a layout job holds its record — see core/css/css_cascade_pass.h. A
-       sheet whose media stops matching leaves the author origin entirely, and `dom_cow_version` does not
-       advance for it. */
+       sheet whose media stops matching leaves the author origin entirely. */
     DCHECK(!css_cascade_record_is_held(),
            "a MediaList's collection was replaced while css-cascade-5 §4.2 \"Cascaded Values\"' record "
            "was held by a layout job. HTML §4.2.4.1 \"Processing the media attribute\" makes the media "

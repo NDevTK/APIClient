@@ -18,10 +18,6 @@ typedef struct {
     /* The supported property names of an interface whose `named` answers in place, an Array of its own, owned; NULL
        for one whose names are a walk, and for one with no `named`. */
     JSValue  (*names)(JSContext *ctx, JSValueConst self);
-    /* Bytes of index cache kept with each object, zeroed and freed with it, so that a loop over a live
-       collection does not walk its members again for each index. It holds no JSValue and no atom, since nothing
-       traces it. 0 is no cache. */
-    size_t   cache_size;
     /* The keyed read of `prop` as a step machine, for an interface whose answer is a walk charged as work: the
        function JSClassExoticMethods.get_own_property_step hands the keyed entry, f(obj, key, receiver, op), or
        JS_UNDEFINED where `length`, `item` and `named` answer `prop` in place. Owned. NULL when every answer is
@@ -42,10 +38,6 @@ typedef struct {
        for HTMLCollection and NamedNodeMap, and true for HTMLOptionsCollection, as in Chrome 159. */
     bool named_enumerable;
 } IdlIndexedDecl;
-
-/* This object's cache, or NULL where the interface declares none. All zero means that nothing is cached: the
-   tree version a cache is keyed on starts at 1. */
-void *idl_indexed_cache(JSValueConst obj);
 
 void idl_indexed_init(JSContext *ctx);
 void idl_indexed_free(JSRuntime *rt);

@@ -41,11 +41,9 @@ static bool has_indexed_setter(const IdlIndexedDecl *d)
     return d->set_step != NULL;
 }
 
-/* The per-object state: the interface's decl, borrowed, and the index cache the decl asks for (`cache_size`
-   bytes, zeroed, or NULL for none), which is derived state: valid only while dom_cow_version and its owner
-   stand still, so a flow graph writes none of its bytes and a rebuilt object starts with an empty one. The
-   record's layout (RECORD_LAYOUT) is how the runtime frees it and a flow graph writes it. */
-typedef struct { const IdlIndexedDecl *decl; void *cache; size_t cache_size; } IdlIndexedObj;
+/* The per-object state: the interface's decl, borrowed. The record's layout (RECORD_LAYOUT) is how the runtime frees it
+   and a flow graph writes it. */
+typedef struct { const IdlIndexedDecl *decl; } IdlIndexedObj;
 
 /* Every decl an object can be built with, declared at its component's init: a flow graph names a decl by its
    interface's name, which is the same in every process of this build, and resolves the name here. A fact about
@@ -100,31 +98,11 @@ static void *record_decl_resolve(const void *rec, const void *field, uint32_t na
         if (g_decl_names[i] == name) return (void *)g_decls[i];
     return NULL;
 }
-static void record_cache_release(JSRuntime *rt, void *cache)
-{
-    (void)rt;
-    free(cache);
-}
-static void *record_cache_rebuild(const void *rec)
-{
-    const IdlIndexedObj *o = rec;
-
-    return o->cache_size ? calloc(1, o->cache_size) : NULL;
-}
-static bool record_valid(const void *rec)
-{
-    const IdlIndexedObj *o = rec;
-
-    return o->cache_size == o->decl->cache_size && (o->cache != NULL) == (o->cache_size != 0);
-}
 static const JSRecordBorrow RECORD_DECL = { "Web IDL indexed-property decl", record_decl_name, record_decl_resolve };
-static const JSRecordCache RECORD_CACHE = { record_cache_release, record_cache_rebuild };
 static const JSRecordField RECORD_FIELDS[] = {
     { offsetof(IdlIndexedObj, decl), JS_REC_BORROWED, 0, NULL, NULL, &RECORD_DECL },
-    { offsetof(IdlIndexedObj, cache), JS_REC_CACHE, 0, NULL, NULL, NULL, &RECORD_CACHE },
 };
-static const JSRecordLayout RECORD_LAYOUT = { sizeof(IdlIndexedObj), NULL, 0, RECORD_FIELDS, 2, NULL, false, NULL,
-                                              record_valid };
+static const JSRecordLayout RECORD_LAYOUT = { sizeof(IdlIndexedObj), NULL, 0, RECORD_FIELDS, 1, NULL };
 
 static const IdlIndexedDecl *decl_of(JSValueConst obj)
 {
@@ -136,16 +114,6 @@ bool idl_indexed_is(JSValueConst v, const IdlIndexedDecl *decl)
 {
     DCHECK(decl != NULL, "an indexed implementation test was asked about no declaration");
     return decl_of(v) == decl;
-}
-
-void *idl_indexed_cache(JSValueConst obj)
-{
-    IdlIndexedObj *o = JS_GetOpaque(obj, g_class);
-
-    if (!o || !o->decl->cache_size) return NULL;
-    DCHECK(o->cache != NULL && o->cache_size == o->decl->cache_size,
-           "an indexed object's cache is absent, or sized for another decl than the one it holds");
-    return o->cache;
 }
 
 static int indexed_getters_cmp(const void *key, const void *row)
@@ -514,14 +482,11 @@ JSValue idl_indexed_new(JSContext *ctx, JSValueConst proto, const IdlIndexedDecl
     obj = JS_NewObjectProtoClass(ctx, proto, g_class);
     if (JS_IsException(obj)) return obj;
     {
-        /* The decl is borrowed and outlives every object; the zeroed cache says that nothing is cached. */
+        /* The decl is borrowed and outlives every object. */
         IdlIndexedObj *o = calloc(1, sizeof *o);
 
         CHECK(o != NULL, "an indexed-property object could not allocate its per-object state");
         o->decl = decl;
-        o->cache_size = decl->cache_size;
-        o->cache = decl->cache_size ? calloc(1, decl->cache_size) : NULL;
-        CHECK(!decl->cache_size || o->cache != NULL, "an indexed-property object could not allocate its cache");
         JS_SetOpaque(obj, o);
     }
     return obj;

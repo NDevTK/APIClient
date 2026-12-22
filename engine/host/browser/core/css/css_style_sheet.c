@@ -192,8 +192,8 @@ static void sheet_set_at(JSContext *ctx, JSValueConst owner, CssStyleSheetData *
     DCHECKF(!css_cascade_record_is_held(),
             "%s:%d wrote a CSS style sheet record slot while css-cascade-5 §4.2 \"Cascaded Values\"' "
             "record was held by a layout job. A sheet's rule list and its media object ARE the author "
-            "origin css-cascade-5 §6.2 \"Cascading Origins\" names, read for the element's own root, and "
-            "`dom_cow_version` does not advance for either — so every cascaded value this render already "
+            "origin css-cascade-5 §6.2 \"Cascading Origins\" names, read for the element's own root, "
+            "so every cascaded value this render already "
             "served was sorted over the sheet this write is replacing, and nothing else in this engine "
             "can see it happen. "
             "Layout reads the cascade and writes none of its inputs: find the write reached from inside "
@@ -391,10 +391,7 @@ void css_style_sheet_set_disabled(JSValueConst sheet, bool disabled)
     CssStyleSheetData *s = sheet_for_write(sheet);
 
     DCHECK(s != NULL, "the disabled flag was written on something that is not a CSS style sheet");
-    /* A cascade input moving while a layout job holds its record — see core/css/css_cascade_pass.h. The
-       record is sound only while the cascade's inputs stand still, and `dom_cow_version` does not
-       advance for this one, so the crash is HERE, at the write, rather than a re-check on the read
-       side that would run after the picture was drawn. */
+    /* A cascade input moving while a layout job holds its record (core/css/css_cascade_pass.h) crashes at the write. */
     DCHECK(!css_cascade_record_is_held(),
            "CSSOM §6.1's DISABLED FLAG was written while css-cascade-5 §4.2 \"Cascaded Values\"' record was held "
            "by a layout job. The author cascade skips a disabled sheet entirely, and every cascaded value "

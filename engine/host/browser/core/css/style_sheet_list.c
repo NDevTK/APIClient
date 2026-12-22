@@ -198,10 +198,7 @@ void style_sheet_list_add(JSContext *ctx, JSValueConst sheet, JSValueConst owner
     JSValue root_wrap, list;
 
     DCHECK(css_style_sheet_is(sheet), "§6.2's add was given something that is not a CSS style sheet");
-    /* A cascade input moving while a layout job holds its record — see core/css/css_cascade_pass.h. The
-       record is sound only while the cascade's inputs stand still, and `dom_cow_version` does not
-       advance for this one, so the crash is HERE, at the write, rather than a re-check on the read
-       side that would run after the picture was drawn. */
+    /* A cascade input moving while a layout job holds its record (core/css/css_cascade_pass.h) crashes at the write. */
     DCHECK(!css_cascade_record_is_held(),
            "CSSOM §6.2's ADD A CSS STYLE SHEET ran while css-cascade-5 §4.2 \"Cascaded Values\"' record was held "
            "by a layout job. The author origin IS this list, read for the element's own root, and every "
@@ -246,10 +243,7 @@ void style_sheet_list_remove(JSContext *ctx, JSValueConst sheet)
     int64_t at;
 
     DCHECK(css_style_sheet_is(sheet), "§6.2's remove was given something that is not a CSS style sheet");
-    /* A cascade input moving while a layout job holds its record — see core/css/css_cascade_pass.h. The
-       record is sound only while the cascade's inputs stand still, and `dom_cow_version` does not
-       advance for this one, so the crash is HERE, at the write, rather than a re-check on the read
-       side that would run after the picture was drawn. */
+    /* A cascade input moving while a layout job holds its record (core/css/css_cascade_pass.h) crashes at the write. */
     DCHECK(!css_cascade_record_is_held(),
            "CSSOM §6.2's REMOVE A CSS STYLE SHEET ran while css-cascade-5 §4.2 \"Cascaded Values\"' record was held "
            "by a layout job. The author origin IS this list, read for the element's own root, and every "
