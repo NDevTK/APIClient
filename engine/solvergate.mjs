@@ -139,7 +139,7 @@ import { claimedCorpus } from "./gate_collect.mjs";
    origins statement became the fifteenth it went short: emscripten zero-fills the too-FEW direction in
    silence, so `navigable_root_ancestor_origins` aborted EVERY document under EVERY schedule and the solver's
    only oracle answered nothing while reading as one document's bug. */
-import { GLUE_PATH as WASM, abiOperands } from "./renderer_abi.mjs";
+import { GLUE_PATH as WASM, abiOperands, adoptEnvironment } from "./renderer_abi.mjs";
 import { topLevelFacts } from "./top_level_facts.mjs";
 
 const ENGINE = dirname(fileURLToPath(import.meta.url));
@@ -708,12 +708,13 @@ async function child(docPath, schedName) {
          cannot go short or long in silence any more than the walk it is spread into can. */
       const operands = abiOperands("qjs_init", {
         html: [hp, u8.length], url, docId: name, headers: "",
-        ...topLevelFacts(url),
+        ...topLevelFacts(url, "none"),
       }, e.cs);
 
       /* THE TYPE LIST IS THE OPERAND LIST'S OWN LENGTH — a wasm operand is a number whatever the declared
          parameter was, so a literal count beside the call would be one more hand-kept copy of the fact that
          just went short. */
+      adoptEnvironment(e.M);
       e.M.ccall("qjs_init", "number", operands.map(() => "number"), operands);
       while (e.M.ccall("qjs_load", "number", [], []) === 1) {}   /* the load qjs_init began, a quantum per call */
       /* AND THE DOCUMENT'S BLOCK IS NOT FREED, WHICH IS A CHANGE AND NOT AN OVERSIGHT. This line was
@@ -737,7 +738,7 @@ async function child(docPath, schedName) {
       try { e.M.ccall("qjs_park_blob_put", null, ["number", "number"], [p, b.length]); }
       finally { e.M._free(p); }
     }
-    e.M.ccall("qjs_begin", "void", ["number"], [e.cs(recipes)]);
+    e.M.ccall("qjs_begin", "void", ["number", "number"], [e.cs(recipes), e.cs("")]);
     if (sched === "park" && recipes === "")
       /* PARKED BEFORE THE FIRST PICK. engine_sched_slice takes the park at the top of the slice with no flow
          switched in, so this parks the frontier in its seeded state: one unstarted boot flow, whose recipe is
@@ -819,7 +820,9 @@ async function child(docPath, schedName) {
        `%s` that stops at an embedded byte: each of those makes the streamed half of the product report less
        than the engine found, and each is invisible to a driver that only ever asks for the pointer. */
     const partial = policy.partial ? e.snapshot() : null;
-    const json = e.str("qjs_result");
+    /* The document crosses in pages (main.c's qjs_result_next). */
+    let json = e.str("qjs_result");
+    for (let page = e.str("qjs_result_next"); page !== ""; page = e.str("qjs_result_next")) json += page;
     if (!json) gateFail("qjs_result answered nothing — the result document did not serialize");
     const out = JSON.parse(json);
     /* The park document crosses apart from the result (main.c's qjs_park_next), read before the teardown drops it. */
@@ -830,10 +833,10 @@ async function child(docPath, schedName) {
     const parkBlobs = [];
     for (const rec of park.split(";")) {
       if (!rec.startsWith("B")) continue;
-      const at = await e.M.ccall("qjs_park_blob", "number", ["number"], [parkBlobs.length], { async: true });
+      const at = Number(await e.M.ccall("qjs_park_blob", "number", ["number"], [parkBlobs.length], { async: true }));
       parkBlobs.push(e.M.HEAPU8.slice(at, at + e.M.ccall("qjs_park_blob_bytes", "number", [], [])));
     }
-    e.M.ccall("qjs_teardown", "void", [], []);
+    await e.M.ccall("qjs_teardown", null, [], [], { async: true });
     return { result: out, park, parkBlobs, partial, snapshots };
   }
 

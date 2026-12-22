@@ -1748,6 +1748,11 @@ const LDFLAGS_COMMON = [
 /* Its main is a promising export (JSPI's default list), so the fixture's disk tier can suspend it (solver/spill_js.h);
    the pre-js states that tier, the trusted zone's own store (engine/smoke_pre.js). */
 const LDFLAGS_SMOKE = ["-sEXIT_RUNTIME=1", "-sJSPI=1", "--pre-js", join(ENGINE, "smoke_pre.js")];
+/* The promising exports (JS Promise Integration): a step can wait on the host inside itself, and each can wait on the
+   disk tier (solver/spill_js.h), so every driver awaits them (`ccall(..., { async: true })`) and every node that loads
+   this module runs with ABI_NODE_FLAGS, since emsdk's node needs the flag. The native host answers those imports in
+   place (host/engine/src/imports.rs). */
+const ABI_PROMISING = ["qjs_step", "qjs_park_next", "qjs_park_blob", "qjs_teardown"];
 const LDFLAGS_ABI = [
   "-sEXPORTED_FUNCTIONS=" + JSON.stringify(QJS_ABI.map((f) => "_" + f).concat(["_malloc", "_free"])),
   /* HEAPU8 IS AN EXPORT, and it is the one every byte that crosses this ABI travels through. Fetch §2.2.5's
@@ -1759,11 +1764,7 @@ const LDFLAGS_ABI = [
   "-sEXPORTED_RUNTIME_METHODS=" + JSON.stringify(["ccall", "lengthBytesUTF8", "stringToUTF8", "HEAPU8"]),
   "-sMODULARIZE=1", "-sEXPORT_ES6=1", "-sEXPORT_NAME=createQJS", "-sINVOKE_RUN=0",
   "-sSIGNATURE_CONVERSIONS=" + abiSignatureConversions(),
-  /* qjs_step, qjs_park_next, qjs_park_blob and qjs_teardown are promising exports (JS Promise Integration): a step
-     can wait on the host inside itself, and each can wait on the disk tier (solver/spill_js.h), so every driver
-     awaits them (`ccall(..., { async: true })`) and every node that loads this module runs with ABI_NODE_FLAGS,
-     since emsdk's node needs the flag. The native host answers those imports in place (host/engine/src/imports.rs). */
-  "-sJSPI=1", "-sJSPI_EXPORTS=" + JSON.stringify(["qjs_step", "qjs_park_next", "qjs_park_blob", "qjs_teardown"]),
+  "-sJSPI=1", "-sJSPI_EXPORTS=" + JSON.stringify(ABI_PROMISING),
 ];
 /* The node flags every spawn that loads the ABI module passes (LDFLAGS_ABI's JSPI). */
 const ABI_NODE_FLAGS = JSPI_NODE_FLAGS;
@@ -1792,9 +1793,11 @@ function abiPointerSignatures() {
 /* Every ABI entry that takes or returns a pointer, as `name:sig` for emscripten's SIGNATURE_CONVERSIONS: under
    Memory64 a pointer is an i64, which JS holds as a BigInt, and the wrapper emscripten generates from this
    converts a number in and out, so every caller of the ABI passes and receives plain numbers on both
-   targets. `_malloc` and `_free` are emscripten's own and already wrapped. */
+   targets. A promising export answers a Promise, which that wrapper would read as NaN, so its pointer is left to the
+   awaiting driver to convert. `_malloc` and `_free` are emscripten's own and already wrapped. */
 function abiSignatureConversions() {
   const sigs = abiPointerSignatures();
+  for (const f of ABI_PROMISING) sigs.set(f, "_" + sigs.get(f).slice(1));
   return QJS_ABI.filter((f) => {
     if (!sigs.has(f))
       throw new Error(`[build] ${f} is on the ABI list and engine/host/qjs_abi.h declares no \`QJS_EXPORT\` ` +

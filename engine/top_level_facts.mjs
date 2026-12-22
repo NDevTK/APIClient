@@ -127,7 +127,7 @@ function checked(url, creationSandboxFlags) {
 
 /* THE WASM ENTRY'S SHAPE — keyed by the declaration's own parameter names, to be spread into an
    `abiOperands("qjs_init", …)` record beside the four per-run facts that host states itself. */
-export function topLevelFacts(url) { return checked(url); }
+export function topLevelFacts(url, creationSandboxFlags) { return checked(url, creationSandboxFlags); }
 
 /* THE NATIVE `--abi` CHANNEL'S SHAPE — the same facts, in the declaration's order, with that channel's own
    encoding applied.

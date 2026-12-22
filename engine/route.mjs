@@ -75,7 +75,7 @@
        flow's. This driver is what makes that decidable — it is the only place both sessions are visible. */
 /* The ABI's parameter walk and the built glue's declared arity, from engine/renderer_abi.mjs, which every raw
    ccall driver places through. */
-import { GLUE_PATH, abiOperands } from './renderer_abi.mjs';
+import { GLUE_PATH, abiOperands, adoptEnvironment } from './renderer_abi.mjs';
 import { NAVIGABLE_NOTICE, navigableNoticeField } from './noticegen.mjs';
 
 const factory = await import(GLUE_PATH);
@@ -248,6 +248,7 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, residue, arriv
       aboutBaseUrl: '',
     }, cs);
 
+    adoptEnvironment(M);
     M.ccall('qjs_init', 'number', operands.map(() => 'number'), operands);
     while (M.ccall('qjs_load', 'number', [], []) === 1) {}   /* the load qjs_init began, a work quantum per call */
     /* The document's block is not freed: qjs_init keeps `html` for the load (engine/host/qjs_abi.h), and the
@@ -269,7 +270,7 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, residue, arriv
     try { M.ccall('qjs_park_blob_put', null, ['number', 'number'], [p, b.length]); }
     finally { M._free(p); }
   }
-  M.ccall('qjs_begin', 'void', ['number'], [cs(residue ? residue.doc : '')]);
+  M.ccall('qjs_begin', 'void', ['number', 'number'], [cs(residue ? residue.doc : ''), cs('')]);
   return { M, cs, str, provide, answer, reply, docId, tag: `${docId}/s${++instanceSerial}`,
            docUrl: url, origin: new URL(url).origin, done: false };
 }
@@ -284,7 +285,7 @@ async function parkDocument(e) {
   const blobs = [];
   for (const rec of doc.split(';')) {
     if (!rec.startsWith('B')) continue;
-    const at = await e.M.ccall('qjs_park_blob', 'number', ['number'], [blobs.length], { async: true });
+    const at = Number(await e.M.ccall('qjs_park_blob', 'number', ['number'], [blobs.length], { async: true }));
     blobs.push(e.M.HEAPU8.slice(at, at + e.M.ccall('qjs_park_blob_bytes', 'number', [], [])));
   }
   return { doc, blobs };
@@ -916,7 +917,7 @@ console.log(`\nphase 4: park step answered ${parkStep}, residue ${residue.doc.le
 const deathsAtPark = worldDeaths.length;
 await drainNotices(parked);
 console.log(`phase 4: the park announced ${worldDeaths.length - deathsAtPark} world death(s) to the peer`);
-parked.M.ccall('qjs_teardown', 'void', [], []);
+await parked.M.ccall('qjs_teardown', null, [], [], { async: true });
 parked.gone = true;
 /* THE ORPHANS: completions held for a read the parked instance asked. They name a token of an instance that is
    gone, so there is no flow, register or instance for them to land in. */

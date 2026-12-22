@@ -167,7 +167,7 @@
  *         `timeout 400 sh -c "ulimit -S -t 300; node --experimental-wasm-jspi engine/pagecensus.mjs http://127.0.0.1:8977/ /tmp/gl.jsonl"`
  */
 import { appendFileSync, existsSync } from "node:fs";
-import { GLUE_PATH as WASM, abiOperands } from "./renderer_abi.mjs";
+import { GLUE_PATH as WASM, abiOperands, adoptEnvironment } from "./renderer_abi.mjs";
 import { topLevelFacts } from "./top_level_facts.mjs";
 
 /* The production cadence, not one of this file's own. The shipped host composes a partial every
@@ -291,14 +291,15 @@ M.HEAPU8[hp + docBytes.length] = 0;
    navigable's — see the sniff residual in the banner for what this driver does and does not carry of it. */
 const operands = abiOperands("qjs_init", {
   html: [hp, docBytes.length], url: finalUrl, docId, headers: "",
-  ...topLevelFacts(finalUrl),
+  ...topLevelFacts(finalUrl, "none"),
 }, cs);
+adoptEnvironment(M);
 M.ccall("qjs_init", "number", operands.map(() => "number"), operands);
 while (M.ccall("qjs_load", "number", [], []) === 1) {}   /* the load qjs_init began, a work quantum per call */
 /* The page is the one a person named on this command line (solver/engine.h's engine_set_arrival). */
 M.ccall("qjs_set_arrival", null, ["number"], [cs("observed,undriven,unpinned")]);
 M.ccall("qjs_set_attacker_site", null, ["number"], [cs("attacker.test")]);   /* RFC 2606's, as the zone states it unconfigured */
-M.ccall("qjs_begin", "void", ["number"], [cs("")]);
+M.ccall("qjs_begin", "void", ["number", "number"], [cs(""), cs("")]);
 
 emit({ at: "start", url: finalUrl, docBytes: docBytes.length, sampleMs: SAMPLE_MS, artifact: WASM });
 
@@ -544,5 +545,5 @@ emit({ at: "final", samples: n, repliesFilled: filledTotal, elapsedMs: Date.now(
 /* THE TEARDOWN IS NOT BOOKKEEPING — main.c's runs JS_RunGC and JS_FreeRuntime, whose gc_obj_list walk aborts
    on a leaked GC object, so every run of this driver is also a leak check for the solver's own allocations
    against a document nobody designed. */
-M.ccall("qjs_teardown", "void", [], []);
+await M.ccall("qjs_teardown", null, [], [], { async: true });
 emit({ at: "teardown", ok: true });
