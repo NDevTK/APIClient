@@ -20,7 +20,7 @@ one() {
   # shellcheck disable=SC2086
   (cd engine/host && prlimit --core=1:1 timeout 420 "$bin" --doc "$d" $q) > "$logs/$1.log" 2>&1 < /dev/null
   rc=$?
-  why="$(grep -a -m1 '^@WHY' "$logs/$1.log" || grep -a '^@H ' "$logs/$1.log" | tail -1)"
+  why="$(grep -a -m1 -E '^@(WHY|E) ' "$logs/$1.log" || grep -a '^@H ' "$logs/$1.log" | tail -1)"
   case $rc in 0) v=PASS why="" ;; 124) v=TIMEOUT ;; 1) v=FAIL ;; *) v="ABORT($rc)" ;; esac
   printf 'plain\t%s\t%s\t%s\t%s\n' "$1" "$v" "$(($(date +%s) - t0))" "$(tr '\t|' '  ' <<< "$why" | cut -c1-600)" >> "$rows"
   rm -f "$logs/$1.log"
