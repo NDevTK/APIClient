@@ -959,10 +959,14 @@ typedef struct {
     ImageOrientation     orientation;   /* the mark's: the bitmap is encoded, the rectangle drawn */
     uint32_t             ow, oh;        /* the bitmap's drawn size under `orientation` */
     RasterSurface       *surface;
-    double               dx, dy, dw, dh;
+    double               dx, dy, dw, dh;   /* the drawn image, or a background layer's first tile, in device pixels */
+    double               sx, sy;           /* a background layer's steps between tiles, 0 where it does not repeat */
+    bool                 tiled;
     size_t               spans;
     size_t               pixels;
 } DlrImagePaint;
+
+static bool dlr_tile_axis(double p, double origin, double extent, double step, double *out);
 
 
 /* Straight-alpha source-over of the colour `c` at alpha `as` onto the pixel `q`. */
@@ -1020,12 +1024,14 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
     DlrImagePaint *p = (DlrImagePaint *)user;
     const RasterSurface *s;
     const DisplayBitmap *bm;
+    double tx = 0.0, ty = (double)y + 0.5 - p->dy;
     uint8_t *row;
     int i;
 
     DCHECK(p != NULL && p->surface != NULL, "an image span with no surface under it");
     s = p->surface;
     bm = p->bm;
+    if (p->tiled && !dlr_tile_axis((double)y + 0.5, p->dy, p->dh, p->sy, &ty)) ty = -1.0;
     /* THE SAME TWO ASSERTIONS core/graphics/raster_surface.c MAKES AND FOR THE SAME REASONS, which is this
        sink discharging that file's contract rather than restating it: the bounds are a `CHECK` because the
        loop below WRITES through `x` and `y` in release as well as in dev, and the coverage is a `DCHECK`
@@ -1062,8 +1068,11 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
            source pixel loses a third of its area to the first. That is a half-destination-pixel shift of the
            whole image toward the top-left, and it is a real defect rather than a rounding taste — it is also
            exactly why a probe that only composites at 1:1 and at 20x cannot see it. */
-        sx = (long)(((double)x + (double)i + 0.5 - p->dx) * (double)p->ow / p->dw);
-        sy = (long)(((double)y + 0.5 - p->dy) * (double)p->oh / p->dh);
+        tx = (double)x + (double)i + 0.5 - p->dx;
+        /* A pixel between a background layer's tiles is none of theirs. */
+        if (p->tiled && (ty < 0.0 || !dlr_tile_axis((double)x + (double)i + 0.5, p->dx, p->dw, p->sx, &tx))) continue;
+        sx = (long)(tx * (double)p->ow / p->dw);
+        sy = (long)(ty * (double)p->oh / p->dh);
         /* A SAMPLE OFF THE EDGE IS CLAMPED AND NOT SKIPPED. The rasterizer hands this sink only pixels the
            destination rectangle covers, so a coordinate outside the source can only be the last pixel of a
            row rounding outward by one — clamping keeps the run's colour and skipping would leave a
@@ -1251,6 +1260,20 @@ static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, Rast
     count->pixels += p->server.nstops > 0 ? server.pixels : paint.pixels;
 }
 
+/* The tiles of a background layer stand on the box whose edges `whole_px` moved to `b`, and one as large as the mark's
+   rectangle stays so. */
+static void dlr_place_tile(const DisplayMark *m, const DlrRRect *b, double s, DisplayPx tile[4], DisplayPx step[2])
+{
+    for (int k = 0; k < 2; k++) {
+        double extent = (k ? b->y1 - b->y0 : b->x1 - b->x0) / s;
+
+        tile[k].px += (k ? b->y0 : b->x0) / s - m->rect[k].px;
+        if (tile[2 + k].px != m->rect[2 + k].px) continue;
+        if (step[k].px == tile[2 + k].px) step[k].px = extent;
+        tile[2 + k].px = extent;
+    }
+}
+
 static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
                       DisplayListRasterCount *count)
 {
@@ -1269,6 +1292,19 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
     paint.dy = box.y0;
     paint.dw = box.x1 - box.x0;
     paint.dh = box.y1 - box.y0;
+    paint.tiled = m->tile != 0;
+    paint.sx = paint.sy = 0.0;
+    if (paint.tiled) {
+        DisplayTile t = dl->tile[m->tile - 1];
+
+        dlr_place_tile(m, &box, s, t.tile, t.step);
+        paint.dx = t.tile[0].px * s;
+        paint.dy = t.tile[1].px * s;
+        paint.dw = t.tile[2].px * s;
+        paint.dh = t.tile[3].px * s;
+        paint.sx = t.step[0].px * s;
+        paint.sy = t.step[1].px * s;
+    }
     paint.spans = 0;
     paint.pixels = 0;
     if (!(paint.dw > 0.0) || !(paint.dh > 0.0)) return;
@@ -1276,7 +1312,7 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
     if (paint.bm->rgba == NULL) return;
 
     raster_path_init(&p);
-    raster_path_rect(&p, paint.dx, paint.dy, paint.dw, paint.dh);
+    dlr_rrect_contour(&p, &box);
     raster_edges_init(&e);
     raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
     nspans = raster_fill(&e, RASTER_FILL_NONZERO, surface->x, surface->y, surface->width, surface->height,
@@ -1389,15 +1425,7 @@ static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, 
     size_t nspans;
 
     if (!(b.x1 > b.x0) || !(b.y1 > b.y0)) return;
-    /* The tiles stand on the box whose edges `whole_px` moved, and one as large as the box stays so. */
-    for (int k = 0; k < 2; k++) {
-        double extent = (k ? b.y1 - b.y0 : b.x1 - b.x0) / s;
-
-        placed.tile[k].px += (k ? b.y0 : b.x0) / s - m->rect[k].px;
-        if (placed.tile[2 + k].px != m->rect[2 + k].px) continue;
-        if (placed.step[k].px == placed.tile[2 + k].px) placed.step[k].px = extent;
-        placed.tile[2 + k].px = extent;
-    }
+    dlr_place_tile(m, &b, s, placed.tile, placed.step);
     raster_path_init(&p);
     if (dlr_rrect_is_square(&b)) raster_path_rect(&p, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
     else dlr_rrect_contour(&p, &b);

@@ -416,6 +416,13 @@ typedef struct {
     DisplayPx step[2];
 } DisplayGradient;
 
+/* How a background layer's image covers its mark's area (css-backgrounds-3 §2.4 "Tiling Images: the background-repeat
+   property"): the first tile, as a gradient's, and the step between tiles on each axis, 0 where it does not repeat. */
+typedef struct {
+    DisplayPx tile[4];
+    DisplayPx step[2];
+} DisplayTile;
+
 /* A rectangle with rounded corners: x, y, width and height, and each corner's horizontal and vertical radius from the
    top left clockwise. */
 typedef struct {
@@ -485,6 +492,9 @@ typedef struct {
     DisplayPx         blur;
     /* The PATH kind's index into the list's own paths. */
     uint32_t          path;
+    /* The IMAGE kind's index + 1 into the list's own tiles, of a background layer whose tiles `rect` and `radii` cut; 0 for
+       an image that fills `rect`. */
+    uint32_t          tile;
     /* The GRADIENT kind's index into the list's own gradients. */
     uint32_t          gradient;
     /* The SURFACE kind's child navigable, named by the document it was created presenting (solver/world.h's
@@ -523,6 +533,10 @@ typedef struct {
     DisplayGradient *grad;
     size_t         grad_n;
     size_t         grad_cap;
+    /* The tiles the background images of this list name, owned here for the bitmaps' reason. */
+    DisplayTile   *tile;
+    size_t         tile_n;
+    size_t         tile_cap;
     /* The index + 1 of the innermost GROUP_BEGIN not yet closed, 0 for none: the group an appended mark's
        visual rect is united into. */
     size_t         open_group;
@@ -557,6 +571,8 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark);
 void display_list_set_clip(DisplayList *dl, const DisplayPx rect[4], const DisplayRRect *rounded, size_t n);
 /* Narrows the clip that stands to `edge` too. */
 void display_list_narrow_clip(DisplayList *dl, const DisplayRRect *edge);
+/* Lays the tile an IMAGE mark of a background layer names, and answers that name. */
+uint32_t display_list_add_tile(DisplayList *dl, const DisplayTile *tile);
 /* Lays a rounded rectangle a SHADOW mark names, and answers that name. */
 uint32_t display_list_add_shadow_box(DisplayList *dl, const DisplayRRect *box);
 /* The clip that stands, and one read from the same list set again. */
