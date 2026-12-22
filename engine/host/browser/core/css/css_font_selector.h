@@ -11,13 +11,14 @@
  * A document's fetch state is one record per realm keyed by the absolute URL, so two rules naming one
  * resource, and a flow's later layouts, ask once. Chrome 153 requests a face's URL once however many
  * elements use it. */
-/* NAMED RESIDUAL, loaded faces are not used. Not covered: a reply's bytes are never decoded, so text set in a
- * web font keeps the installed fallback's metrics after the load, and every length a page measures from it
- * (offsetWidth, getBoundingClientRect, canvas measureText) is the fallback's where Chrome's is the web
- * font's. Next diff builds: WOFF2 decoding (Brotli and the glyf/loca transform) and WOFF's zlib tables into
- * the sfnt core/fonts/open_type_metrics.h reads, a per-document face the fallback list can hold beside an
- * installed one, and the relayout a finished load owes. Absence shows as a run in a web font measuring at
- * its fallback family's advances after the font reply has arrived. */
+/* A loaded resource's file is decoded (core/fonts/font_container.h) by its reply's delivery, and its face joins the
+ * element's fallback list at its family's place. The end of a load restyles the document's text, as Chrome's
+ * FontFaceSetDocument and CSSFontSelector::FontFaceInvalidated do. */
+/* NAMED RESIDUAL. Not covered: css-fonts-4 §3.2's block period, in which Chrome lays text out in the fallback and draws
+ * none of it for up to 3 s, and `font-display`; a variable face's `font-weight` range and other axes, which are drawn at
+ * the file's default; and synthetic oblique. Next diff builds: the display timeline on the flow's clock, then the axes
+ * from the matched descriptors. Absence shows as: fallback text drawn while a font loads where Chrome draws a gap, and
+ * every weight of a variable font drawn alike. */
 /* NAMED RESIDUAL, where a face is needed. Not covered: the first available font (a line box's strut, an `ex`
  * length) and a collapsible space start no load, and a shadow root's `@font-face` rules and CSS Font Loading
  * §3's manually added faces are not in the walk. Next diff builds: the first-available-font ask at the
@@ -31,6 +32,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "quickjs.h"
+#include "core/fonts/font_matching.h"
 
 /* Declared once per agent; the per-realm record is installed through realm.h's one list. */
 void css_font_selector_init(JSContext *ctx);
@@ -44,6 +46,17 @@ void css_font_selector_free(JSRuntime *rt);
 typedef struct CssFontSelectorWalk CssFontSelectorWalk;
 CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style);
 void css_font_selector_walk_free(CssFontSelectorWalk *w);
+
+/* Adds to `out`, the installed faces of `style`'s computed `font-family`, the loaded faces of its `@font-face` families, each
+   at its family's place. Starts no load. As css_font_selector_walk_open otherwise. */
+void css_font_selector_add_loaded_faces(lxb_dom_element_t *style, FontFallbackList *out);
+
+/* Both for a canvas's text, whose font is no element's (HTML §4.12.5.1.8 "Text styles"' font style source object): starts
+   the loads the code points `cps[0, n)` need in the document of realm `ctx`, and adds to `out`, the installed faces of the
+   computed `font-family` `family` at its weight, the loaded faces of its `@font-face` families. The other properties are
+   computed values as well. */
+void css_font_selector_context_faces(JSContext *ctx, const char *family, const char *weight, const char *style,
+                                     const char *width, const uint32_t *cps, size_t n, FontFallbackList *out);
 
 /* §5.2 for one character the element's text is being laid out with: walks the families in order and starts
    the load of the first `@font-face` face whose unicode-range includes `cp`, unless an earlier installed
