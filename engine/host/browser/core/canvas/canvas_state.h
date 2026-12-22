@@ -35,6 +35,7 @@ typedef struct {
     JSValue     clip;                  /* the clipping region (canvas_op.h's clip list), or null for the whole
                                           bitmap; owned */
     JSValue     filter_text, font, letter_spacing, word_spacing, lang;   /* the strings the getters answer; owned */
+    JSValue     given;                 /* canvas_state_given's lists, or undefined for a state no unknown was given to; owned */
     CssColor    shadow_color;
     double      m[6];                  /* the current transformation matrix, a to f */
     double      global_alpha;
@@ -62,5 +63,10 @@ JSValue canvas_state_new(JSContext *ctx);
 const CanvasState *canvas_state_of(JSValueConst state);
 /* A copy of `state` that nobody else holds yet, and in `*out` its record to change before it is stored. Owned. */
 JSValue canvas_state_edit(JSContext *ctx, JSValueConst state, CanvasState **out);
+
+/* The unknowns an attribute (a key of the context's choosing) holds, as core/canvas/canvas_inputs.h's list, owned; and the
+   list (taken) it holds from here on, on a record canvas_state_edit answered. */
+JSValue canvas_state_given(JSContext *ctx, const CanvasState *s, uint32_t key);
+void canvas_state_give(JSContext *ctx, CanvasState *s, uint32_t key, JSValue list);
 
 #endif

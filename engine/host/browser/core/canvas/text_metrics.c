@@ -1,34 +1,46 @@
 /* TextMetrics — see text_metrics.h. */
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "check.h"
 #include "core/agent_state.h"
+#include "core/canvas/canvas_inputs.h"
 #include "core/canvas/text_metrics.h"
 #include "core/idl_args.h"
 
 static JSClassID g_class;
-static const JSRecordLayout TM_LAYOUT = { sizeof(CanvasTextMetrics), NULL, 0, NULL, 0, NULL };
+
+typedef struct {
+    CanvasTextMetrics m;
+    JSValue           inputs;   /* canvas_inputs.h's list; owned */
+} TextMetricsRecord;
+
+static const uint16_t TM_VALUES[] = { offsetof(TextMetricsRecord, inputs) };
+static const JSRecordLayout TM_LAYOUT = { sizeof(TextMetricsRecord), TM_VALUES, 1, NULL, 0, NULL };
 
 /* The member's offset in the record is its getter's magic. */
 static JSValue js_tm_get(JSContext *ctx, JSValueConst this_val, int magic)
 {
-    const char *m = JS_GetOpaque(this_val, g_class);
+    const TextMetricsRecord *m = JS_GetOpaque(this_val, g_class);
+    char op[40];
     double v;
 
     if (m == NULL) return JS_ThrowTypeError(ctx, "a TextMetrics member was read on something that is not one");
-    memcpy(&v, m + magic, sizeof v);
-    return JS_NewFloat64(ctx, v);
+    snprintf(op, sizeof op, "measureText[%d]", magic / (int)sizeof v);
+    memcpy(&v, (const char *)&m->m + magic, sizeof v);
+    return canvas_inputs_derive(ctx, m->inputs, op, &m->m, sizeof m->m, JS_NewFloat64(ctx, v));
 }
 
-JSValue text_metrics_new(JSContext *ctx, const CanvasTextMetrics *m)
+JSValue text_metrics_new(JSContext *ctx, const CanvasTextMetrics *m, JSValue inputs)
 {
     JSValue proto = JS_GetClassProto(ctx, g_class), o = JS_NewObjectProtoClass(ctx, proto, g_class);
-    CanvasTextMetrics *rec = malloc(sizeof *rec);
+    TextMetricsRecord *rec = malloc(sizeof *rec);
 
     CHECK(!JS_IsException(o) && rec != NULL, "a TextMetrics could not be allocated");
-    *rec = *m;
+    rec->m = *m;
+    rec->inputs = inputs;
     JS_SetOpaque(o, rec);
     JS_FreeValue(ctx, proto);
     return o;

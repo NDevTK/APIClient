@@ -34,6 +34,7 @@ typedef enum {
 
 typedef struct {
     JSValue pixels;           /* `width` by `height` RGBA, an ArrayBuffer nothing writes; owned */
+    JSValue inputs;           /* a canvas's, as canvas_inputs.h's list; owned */
     int     width, height;
     bool    straight;         /* its alpha is not premultiplied */
     bool    clean;            /* a bitmap it is drawn on stays origin-clean */

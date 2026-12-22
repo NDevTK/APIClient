@@ -1427,6 +1427,9 @@ JS_EXTERN JSValue JS_NewUint8ArrayImage(JSContext *ctx, const uint8_t *buf, size
    `buf` with `len` 0 likewise holds no example bytes. */
 JS_EXTERN JSValue JS_NewArrayBufferImage(JSContext *ctx, const uint8_t *buf, size_t len, JSValueConst unknown,
                                          const char *codec);
+/* Records the bytes the typed array `ta` views, a non-empty window of a buffer it alone made, as `codec`'s output over
+   `unknown`, its length staying known. */
+JS_EXTERN void JS_SetTypedArrayImage(JSContext *ctx, JSValueConst ta, JSValueConst unknown, const char *codec);
 
 /* %IteratorPrototype%. Web IDL §3.7.9.2 Iterator prototype object states that the ITERATOR PROTOTYPE OBJECT of
    an `iterable<>` interface has it as its [[Prototype]] ("The [[Prototype]] internal slot of an iterator

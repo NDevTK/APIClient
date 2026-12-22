@@ -15,8 +15,8 @@ static JSValue   g_key = JS_UNDEFINED;
 static JSAtom    g_atom = JS_ATOM_NULL;
 static int       g_id_set_transform = -1;
 
-static const uint16_t CP_VALUES[] = { offsetof(CanvasPatternValue, pixels) };
-static const JSRecordLayout CP_LAYOUT = { sizeof(CanvasPatternValue), CP_VALUES, 1, NULL, 0, NULL };
+static const uint16_t CP_VALUES[] = { offsetof(CanvasPatternValue, pixels), offsetof(CanvasPatternValue, inputs) };
+static const JSRecordLayout CP_LAYOUT = { sizeof(CanvasPatternValue), CP_VALUES, 2, NULL, 0, NULL };
 
 static JSValue cp_value_object(JSContext *ctx, const CanvasPatternValue *from)
 {
@@ -50,7 +50,7 @@ JSValue canvas_pattern_value(JSContext *ctx, JSValueConst pattern)
 
 JSValue canvas_pattern_new(JSContext *ctx, CanvasImage *image, bool repeat_x, bool repeat_y)
 {
-    CanvasPatternValue v = { .pixels = image->pixels, .m = { 1, 0, 0, 1, 0, 0 }, .width = image->width,
+    CanvasPatternValue v = { .pixels = image->pixels, .inputs = image->inputs, .m = { 1, 0, 0, 1, 0, 0 }, .width = image->width,
                              .height = image->height, .straight = image->straight, .clean = image->clean,
                              .repeat_x = repeat_x, .repeat_y = repeat_y };
     JSValue proto = JS_GetClassProto(ctx, g_class), o = JS_NewObjectProtoClass(ctx, proto, g_class);
@@ -58,7 +58,7 @@ JSValue canvas_pattern_new(JSContext *ctx, CanvasImage *image, bool repeat_x, bo
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(o), "a CanvasPattern could not be allocated");
     memcpy(v.image, image->m, sizeof v.image);
-    image->pixels = JS_UNDEFINED;
+    image->pixels = image->inputs = JS_UNDEFINED;
     JS_DefinePropertyValue(ctx, o, g_atom, cp_value_object(ctx, &v), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     return o;
 }
@@ -78,6 +78,7 @@ static JSValue js_cp_set_transform(JSContext *ctx, JSValueConst this_val, int ar
     value = canvas_pattern_value(ctx, this_val);
     next = *canvas_pattern_value_of(value);
     JS_DupValue(ctx, next.pixels);
+    JS_DupValue(ctx, next.inputs);
     memcpy(next.m, m, sizeof m);
     JS_FreeValue(ctx, value);
     JS_SetProperty(ctx, this_val, g_atom, cp_value_object(ctx, &next));

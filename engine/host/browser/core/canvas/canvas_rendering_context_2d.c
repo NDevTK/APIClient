@@ -17,6 +17,7 @@
 #include "core/canvas/canvas_flush.h"
 #include "core/canvas/canvas_gradient.h"
 #include "core/canvas/canvas_image_source.h"
+#include "core/canvas/canvas_inputs.h"
 #include "core/canvas/canvas_op.h"
 #include "core/canvas/canvas_path.h"
 #include "core/canvas/canvas_path_members.h"
@@ -220,6 +221,21 @@ static void ctx2d_drawing_set(JSContext *ctx, JSValueConst st, JSValue drawing)
     JS_SetPropertyStr(ctx, st, "drawing", drawing);
 }
 
+/* Stores `next` (taken), whose record is `s`, once the attribute `magic` was assigned `val`, which it took or ignored. An
+   ignored known value leaves the state as it was. An unknown one is taken in some worlds, so the attribute is made from it
+   and from what it was made from before. */
+static void ctx2d_assigned(JSContext *ctx, JSValueConst st, JSValue next, CanvasState *s, int magic, JSValueConst val,
+                           bool taken)
+{
+    if (!taken && !concolic_is(val)) {
+        JS_FreeValue(ctx, next);
+        return;
+    }
+    canvas_state_give(ctx, s, (uint32_t)magic,
+                      canvas_inputs_add(ctx, taken ? JS_UNDEFINED : canvas_state_given(ctx, s, (uint32_t)magic), val));
+    ctx2d_drawing_set(ctx, st, next);
+}
+
 /* The number a converted numeric argument denotes; NaN, which every member ignores, for an unknown with no example. */
 static double ctx2d_number(JSContext *ctx, JSValueConst v)
 {
@@ -229,22 +245,12 @@ static double ctx2d_number(JSContext *ctx, JSValueConst v)
     return idl_number_of(ctx, IDL_UNRESTRICTED_DOUBLE, v, &d) ? d : NAN;
 }
 
-/* The bytes a converted string argument denotes, freed with JS_FreeCString: an unknown's example, or NULL with no
-   exception for one that has none, which a member takes as a value its attribute ignores.
-   Named residual. Not covered: a value read back from an attribute an unknown was written to is its example and no longer
-   unknown. Next diff builds: the unknown held beside the attribute's own value, answered by the getter. Absence shows as:
-   a page comparing `ctx.fillStyle` with a constant after writing location.hash to it taking one arm. */
-static const char *ctx2d_text(JSContext *ctx, JSValueConst v, size_t *len)
+/* The integer a converted `long` argument denotes, 0 for an unknown with no example. */
+static int64_t ctx2d_long(JSContext *ctx, JSValueConst v)
 {
-    JSValue s;
-    const char *text;
+    double d = ctx2d_number(ctx, v);
 
-    if (!concolic_is(v)) return JS_ToCStringLen(ctx, len, v);
-    if (!concolic_example_present(v)) return NULL;
-    s = concolic_example_string(ctx, v);
-    text = JS_ToCStringLen(ctx, len, s);
-    JS_FreeValue(ctx, s);
-    return text;
+    return isfinite(d) ? (int64_t)d : 0;
 }
 
 static uint32_t ctx2d_stack_len(JSContext *ctx, JSValueConst stack)
@@ -456,6 +462,7 @@ static JSValue js_ctx2d_get(JSContext *ctx, JSValueConst this_val, int magic)
     const CanvasState *s;
     CanvasState copy;
     uint8_t *field;
+    JSValue given;
 
     DCHECK(magic >= 0 && magic <= M_FILTER, "a 2D context's attribute getter ran for a method");
     st = ctx2d_state_of(ctx, this_val, NAMES[magic]);
@@ -493,6 +500,10 @@ static JSValue js_ctx2d_get(JSContext *ctx, JSValueConst this_val, int magic)
         out = JS_NewString(ctx, names[*field]);
         break;
     }
+    /* A gradient or a pattern is the object the page made, whose own unknowns it carries. */
+    given = JS_IsObject(out) ? JS_UNDEFINED : canvas_state_given(ctx, s, (uint32_t)magic);
+    out = canvas_inputs_derive(ctx, given, NAMES[magic], NULL, 0, out);
+    JS_FreeValue(ctx, given);
     JS_FreeValue(ctx, d);
     JS_FreeValue(ctx, st);
     return out;
@@ -504,16 +515,13 @@ static JSValue js_ctx2d_set_number(JSContext *ctx, JSValueConst this_val, JSValu
 {
     JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), next;
     double v = ctx2d_number(ctx, val);
+    bool taken = isfinite(v) && !(magic == M_GLOBAL_ALPHA && (v < 0 || v > 1)) && !(magic == M_SHADOW_BLUR && v < 0) &&
+                 !((magic == M_LINE_WIDTH || magic == M_MITER_LIMIT) && v <= 0);
     CanvasState *s;
 
     if (JS_IsException(st)) return JS_EXCEPTION;
-    if (!isfinite(v) || (magic == M_GLOBAL_ALPHA && (v < 0 || v > 1)) || (magic == M_SHADOW_BLUR && v < 0) ||
-        ((magic == M_LINE_WIDTH || magic == M_MITER_LIMIT) && v <= 0)) {
-        JS_FreeValue(ctx, st);
-        return JS_UNDEFINED;
-    }
     next = ctx2d_drawing_edit(ctx, st, &s);
-    switch (magic) {
+    if (taken) switch (magic) {
     case M_GLOBAL_ALPHA: s->global_alpha = v; break;
     case M_SHADOW_OFFSET_X: s->shadow_x = v; break;
     case M_SHADOW_OFFSET_Y: s->shadow_y = v; break;
@@ -523,7 +531,7 @@ static JSValue js_ctx2d_set_number(JSContext *ctx, JSValueConst this_val, JSValu
     case M_DASH_OFFSET: s->dash_offset = v; break;
     default: DFAIL("a 2D context's numeric setter has no arm for its member"); break;
     }
-    ctx2d_drawing_set(ctx, st, next);
+    ctx2d_assigned(ctx, st, next, s, magic, val, taken);
     JS_FreeValue(ctx, st);
     return JS_UNDEFINED;
 }
@@ -548,19 +556,21 @@ static JSValue js_ctx2d_set_keyword(JSContext *ctx, JSValueConst this_val, JSVal
     JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), next;
     const char *const *names;
     CanvasState *s;
-    uint8_t *field;
+    uint8_t *field = NULL;
     const char *text;
     size_t len;
     int k;
 
     if (JS_IsException(st)) return JS_EXCEPTION;
-    text = ctx2d_text(ctx, val, &len);
-    if (text == NULL) {
+    text = canvas_example_text(ctx, val, &len);
+    if (JS_HasException(ctx)) {
         JS_FreeValue(ctx, st);
-        return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
+        return JS_EXCEPTION;
     }
     next = ctx2d_drawing_edit(ctx, st, &s);
-    if (magic == M_COMPOSITE) {
+    if (text == NULL) {
+        k = -1;
+    } else if (magic == M_COMPOSITE) {
         k = (int)composite_operator_of(text, len);
         if (k == COMPOSITE_OPERATOR_COUNT) k = -1;
         field = &s->op;
@@ -569,13 +579,9 @@ static JSValue js_ctx2d_set_keyword(JSContext *ctx, JSValueConst this_val, JSVal
         CHECK(names != NULL, "a 2D context's keyword setter has no arm for its member");
         k = ctx2d_index_of(names, text, len);
     }
-    JS_FreeCString(ctx, text);
-    if (k >= 0) {
-        *field = (uint8_t)k;
-        ctx2d_drawing_set(ctx, st, next);
-    } else {
-        JS_FreeValue(ctx, next);
-    }
+    if (text != NULL) JS_FreeCString(ctx, text);
+    if (k >= 0) *field = (uint8_t)k;
+    ctx2d_assigned(ctx, st, next, s, magic, val, k >= 0);
     JS_FreeValue(ctx, st);
     return JS_UNDEFINED;
 }
@@ -652,8 +658,12 @@ static int js_ctx2d_set_text(JSContext *ctx, JSStepHdr *hdr, void *ask, int argc
 
     (void)argc; (void)cb_result; (void)out_cb; (void)out_argc;
     if (JS_IsException(st)) return JS_STEP_ABRUPT;
-    text = ctx2d_text(ctx, argv[0], &len);
+    text = canvas_example_text(ctx, argv[0], &len);
     if (text == NULL) {
+        if (!JS_HasException(ctx)) {
+            next = ctx2d_drawing_edit(ctx, st, &s);
+            ctx2d_assigned(ctx, st, next, s, magic, argv[0], false);
+        }
         JS_FreeValue(ctx, st);
         return JS_HasException(ctx) ? JS_STEP_ABRUPT : JS_STEP_DONE;
     }
@@ -692,10 +702,8 @@ static int js_ctx2d_set_text(JSContext *ctx, JSStepHdr *hdr, void *ask, int argc
                 : magic == M_LETTER_SPACING ? &s->letter_spacing : &s->word_spacing;
         JS_FreeValue(ctx, *field);
         *field = font != NULL ? JS_NewString(ctx, font) : JS_NewStringLen(ctx, text, len);
-        ctx2d_drawing_set(ctx, st, next);
-    } else {
-        JS_FreeValue(ctx, next);
     }
+    ctx2d_assigned(ctx, st, next, s, magic, argv[0], taken);
     free(font);
     JS_FreeCString(ctx, text);
     JS_FreeValue(ctx, st);
@@ -727,15 +735,15 @@ static JSValue js_ctx2d_set_color(JSContext *ctx, JSValueConst this_val, JSValue
 
     if (JS_IsException(st)) return JS_EXCEPTION;
     if (!object) {
-        text = ctx2d_text(ctx, val, &len);
+        text = canvas_example_text(ctx, val, &len);
         if (text != NULL) {
             parsed = css_color_parse(text, len, &c);
             JS_FreeCString(ctx, text);
         }
         if (parsed && c.space == CSS_COLOR_SPACE_SRGB) css_color_quantize_8bit(&c);
     }
+    next = ctx2d_drawing_edit(ctx, st, &s);
     if (object || parsed) {
-        next = ctx2d_drawing_edit(ctx, st, &s);
         if (magic == M_SHADOW_COLOR) {
             s->shadow_color = c;
         } else {
@@ -745,8 +753,8 @@ static JSValue js_ctx2d_set_color(JSContext *ctx, JSValueConst this_val, JSValue
             style->object = object ? JS_DupValue(ctx, val) : JS_UNDEFINED;
             if (!object) style->color = c;
         }
-        ctx2d_drawing_set(ctx, st, next);
     }
+    ctx2d_assigned(ctx, st, next, s, magic, val, object || parsed);
     JS_FreeValue(ctx, st);
     return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
 }
@@ -776,6 +784,7 @@ static JSValue js_ctx2d_transform(JSContext *ctx, JSValueConst this_val, int arg
     JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), next;
     int n = magic == M_ROTATE ? 1 : magic == M_SCALE || magic == M_TRANSLATE ? 2 : magic == M_RESET_TRANSFORM ? 0 : 6, i;
     double a[6];
+    JSValue given = JS_UNDEFINED;
     CanvasState *s;
 
     if (JS_IsException(st)) return JS_EXCEPTION;
@@ -795,6 +804,9 @@ static JSValue js_ctx2d_transform(JSContext *ctx, JSValueConst this_val, int arg
     }
     next = ctx2d_drawing_edit(ctx, st, &s);
     ctx2d_transform(s, magic, a);
+    if (magic != M_SET_TRANSFORM && magic != M_RESET_TRANSFORM) given = canvas_state_given(ctx, s, M_TRANSFORM);
+    for (i = 0; i < n && i < argc; i++) given = canvas_inputs_add(ctx, given, argv[i]);
+    canvas_state_give(ctx, s, M_TRANSFORM, given);
     ctx2d_drawing_set(ctx, st, next);
     JS_FreeValue(ctx, st);
     return JS_UNDEFINED;
@@ -804,7 +816,7 @@ static JSValue js_ctx2d_transform(JSContext *ctx, JSValueConst this_val, int arg
    an odd number of segments is repeated. */
 static void ctx2d_set_line_dash(JSContext *ctx, JSValueConst st, JSValueConst segments)
 {
-    JSValue lv = JS_GetPropertyStr(ctx, segments, "length"), next;
+    JSValue lv = JS_GetPropertyStr(ctx, segments, "length"), next, given = JS_UNDEFINED;
     uint32_t n = 0, i, times;
     double *v;
     CanvasState *s;
@@ -819,8 +831,10 @@ static void ctx2d_set_line_dash(JSContext *ctx, JSValueConst st, JSValueConst se
         JSValue e = JS_GetPropertyUint32(ctx, segments, i);
 
         v[i] = v[i + (times == 2 ? n : 0)] = ctx2d_number(ctx, e);
+        given = canvas_inputs_add(ctx, given, e);
         JS_FreeValue(ctx, e);
         if (!isfinite(v[i]) || v[i] < 0) {
+            JS_FreeValue(ctx, given);
             free(v);
             return;
         }
@@ -829,6 +843,7 @@ static void ctx2d_set_line_dash(JSContext *ctx, JSValueConst st, JSValueConst se
     free(s->dash);
     s->dash = v;
     s->dash_n = n * times;
+    canvas_state_give(ctx, s, M_SET_LINE_DASH, given);
     ctx2d_drawing_set(ctx, st, next);
 }
 
@@ -919,6 +934,7 @@ static JSValue js_ctx2d_create_gradient(JSContext *ctx, JSValueConst this_val, i
     JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]);
     int n = magic == M_LINEAR_GRADIENT ? 4 : magic == M_RADIAL_GRADIENT ? 6 : 3, i;
     double a[6] = { 0 };
+    JSValue given = JS_UNDEFINED;
 
     (void)argc;
     if (JS_IsException(st)) return JS_EXCEPTION;
@@ -927,8 +943,10 @@ static JSValue js_ctx2d_create_gradient(JSContext *ctx, JSValueConst this_val, i
         if (!idl_number_of(ctx, IDL_DOUBLE, argv[i], &a[i])) a[i] = 0;
     if (magic == M_RADIAL_GRADIENT && (a[2] < 0 || a[5] < 0))
         return JS_ThrowDOMException(ctx, "IndexSizeError", "createRadialGradient was given a negative radius");
+    for (i = 0; i < n; i++) given = canvas_inputs_add(ctx, given, argv[i]);
     return canvas_gradient_new(ctx, magic == M_LINEAR_GRADIENT ? CANVAS_GRADIENT_LINEAR
-                                    : magic == M_RADIAL_GRADIENT ? CANVAS_GRADIENT_RADIAL : CANVAS_GRADIENT_CONIC, a);
+                                    : magic == M_RADIAL_GRADIENT ? CANVAS_GRADIENT_RADIAL : CANVAS_GRADIENT_CONIC,
+                               a, given);
 }
 
 /* ---- the current default path ------------------------------------------------------------------------------ */
@@ -936,7 +954,7 @@ static JSValue js_ctx2d_create_gradient(JSContext *ctx, JSValueConst this_val, i
 static JSValue js_ctx2d_path_member(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     JSValue st, path, d;
-    int r;
+    int r, i;
 
     DCHECK(magic >= 0 && magic < CANVAS_PATH_M_COUNT,
            "a CanvasPath member on a 2D context ran with a magic outside the mixin's own list");
@@ -944,6 +962,8 @@ static JSValue js_ctx2d_path_member(JSContext *ctx, JSValueConst this_val, int a
     if (JS_IsException(st)) return JS_EXCEPTION;
     path = ctx2d_path(ctx, st);
     d = ctx2d_drawing(ctx, st);
+    canvas_inputs_note(ctx, path, canvas_state_given(ctx, canvas_state_of(d), M_TRANSFORM));
+    for (i = 0; i < argc; i++) canvas_inputs_note(ctx, path, canvas_inputs_add(ctx, JS_UNDEFINED, argv[i]));
     r = canvas_path_member_mapped(ctx, path, magic, argc, argv, canvas_state_of(d)->m);
     JS_FreeValue(ctx, d);
     JS_FreeValue(ctx, path);
@@ -975,6 +995,8 @@ static int js_ctx2d_round_rect(JSContext *ctx, JSStepHdr *hdr, void *state, int 
     for (i = 0; i < 4; i++) a[i] = ctx2d_number(ctx, argv[i]);
     path = ctx2d_path(ctx, st);
     d = ctx2d_drawing(ctx, st);
+    canvas_inputs_note(ctx, path, canvas_state_given(ctx, canvas_state_of(d), M_TRANSFORM));
+    for (i = 0; i < 4; i++) canvas_inputs_note(ctx, path, canvas_inputs_add(ctx, JS_UNDEFINED, argv[i]));
     r = canvas_path_round_rect(ctx, path, a, &w->radii, canvas_state_of(d)->m);
     JS_FreeValue(ctx, d);
     JS_FreeValue(ctx, path);
@@ -1019,6 +1041,59 @@ static void ctx2d_record(JSContext *ctx, JSValueConst st, JSValueConst d, Canvas
             canvas_bitmap_record(ctx, canvas, op);
         }
     }
+    JS_FreeValue(ctx, canvas);
+}
+
+/* Whether an operation of `kind`, one that draws a text where `text`, reads what the state's `key` gives it. */
+static bool ctx2d_key_reaches(int key, CanvasOpKind kind, bool text)
+{
+    switch (key) {
+    case M_FILL_STYLE: return kind == CANVAS_OP_FILL;
+    case M_STROKE_STYLE: case M_LINE_WIDTH: case M_LINE_CAP: case M_LINE_JOIN: case M_MITER_LIMIT: case M_DASH_OFFSET:
+    case M_SET_LINE_DASH:
+        return kind == CANVAS_OP_STROKE;
+    case M_FONT: case M_LANG: case M_TEXT_ALIGN: case M_TEXT_BASELINE: case M_DIRECTION: case M_LETTER_SPACING:
+    case M_FONT_KERNING: case M_FONT_STRETCH: case M_FONT_VARIANT_CAPS: case M_TEXT_RENDERING: case M_WORD_SPACING:
+        return text;
+    case M_TRANSFORM: case M_CLIP: return true;
+    default: return kind != CANVAS_OP_CLEAR;
+    }
+}
+
+/* `list` (taken) with the unknowns such an operation reads of the state `s`. Owned. */
+static JSValue ctx2d_state_inputs(JSContext *ctx, const CanvasState *s, CanvasOpKind kind, bool text, JSValue list)
+{
+    const JSValue *style = kind == CANVAS_OP_STROKE ? &s->stroke.object : &s->fill.object;
+    JSValue more, value;
+    int key;
+
+    for (key = 0; !JS_IsUndefined(s->given) && key < M_COUNT; key++) {
+        if (!ctx2d_key_reaches(key, kind, text)) continue;
+        more = canvas_state_given(ctx, s, (uint32_t)key);
+        list = canvas_inputs_join(ctx, list, more);
+        JS_FreeValue(ctx, more);
+    }
+    if ((kind == CANVAS_OP_FILL || kind == CANVAS_OP_STROKE) && !JS_IsUndefined(*style)) {
+        value = canvas_gradient_is(*style) ? canvas_gradient_value(ctx, *style) : canvas_pattern_value(ctx, *style);
+        more = canvas_gradient_is(*style) ? canvas_gradient_inputs(ctx, value)
+                                          : JS_DupValue(ctx, canvas_pattern_value_of(value)->inputs);
+        list = canvas_inputs_join(ctx, list, more);
+        JS_FreeValue(ctx, more);
+        JS_FreeValue(ctx, value);
+    }
+    return list;
+}
+
+/* The canvas's bitmap from here on holds what an operation of `kind` painted from the unknowns among `argv`, those of
+   `more` (a list, taken) and the state's. */
+static void ctx2d_note_painted(JSContext *ctx, JSValueConst st, const CanvasState *s, CanvasOpKind kind, bool text,
+                               int argc, JSValueConst *argv, JSValue more)
+{
+    JSValue canvas = JS_GetPropertyStr(ctx, st, "canvas");
+    int i;
+
+    for (i = 0; i < argc; i++) more = canvas_inputs_add(ctx, more, argv[i]);
+    canvas_bitmap_note_inputs(ctx, canvas, ctx2d_state_inputs(ctx, s, kind, text, more));
     JS_FreeValue(ctx, canvas);
 }
 
@@ -1067,6 +1142,7 @@ static JSValue js_ctx2d_rect(JSContext *ctx, JSValueConst this_val, int argc, JS
             raster_path_line_to(&user, a[0] + a[2], a[1] + a[3]);
         }
         ctx2d_record(ctx, st, d, CANVAS_OP_STROKE, &user, RASTER_FILL_NONZERO, s->m, false);
+        ctx2d_note_painted(ctx, st, s, CANVAS_OP_STROKE, false, 4, argv, JS_UNDEFINED);
     } else {
         bool clear = magic == M_CLEAR_RECT, covers = ctx2d_rect_covers(ctx, st, s, a[0], a[1], a[2], a[3]);
 
@@ -1076,6 +1152,8 @@ static JSValue js_ctx2d_rect(JSContext *ctx, JSValueConst this_val, int argc, JS
         raster_path_init(&device);
         raster_path_append_mapped(&device, user.v, user.n, s->m);
         ctx2d_record(ctx, st, d, clear ? CANVAS_OP_CLEAR : CANVAS_OP_FILL, &device, RASTER_FILL_NONZERO, NULL, covers);
+        if (!clear || !covers)
+            ctx2d_note_painted(ctx, st, s, clear ? CANVAS_OP_CLEAR : CANVAS_OP_FILL, false, 4, argv, JS_UNDEFINED);
         raster_path_free(&device);
     }
     raster_path_free(&user);
@@ -1086,20 +1164,23 @@ static JSValue js_ctx2d_rect(JSContext *ctx, JSValueConst this_val, int argc, JS
 
 /* The intended path and rule of a member of §4.12.5.1.13: argv[*at] is a Path2D, which the matrix maps, or the first
    overload's next argument, and the current default path is in device pixels already. The path is appended to `out` in the
-   space `to` maps device pixels to (NULL for device pixels). `*at` steps past a Path2D. */
+   space `to` maps device pixels to (NULL for device pixels). `*at` steps past a Path2D. `*inputs` is the path's
+   (canvas_inputs.h). */
 static void ctx2d_intended_path(JSContext *ctx, JSValueConst st, const CanvasState *s, JSValueConst *argv, int argc,
-                                int *at, const double *to, RasterPath *out)
+                                int *at, const double *to, RasterPath *out, JSValue *inputs)
 {
     static const double IDENTITY[6] = { 1, 0, 0, 1, 0, 0 };
 
     if (*at < argc && path_2d_is(argv[*at])) {
         /* `to` undoes the matrix that would have mapped it. */
         canvas_path_to_raster(ctx, path_2d_path(argv[*at]), to != NULL ? IDENTITY : s->m, out);
+        *inputs = canvas_inputs_of(ctx, path_2d_path(argv[*at]));
         (*at)++;
     } else {
         JSValue path = ctx2d_path(ctx, st);
 
         canvas_path_to_raster(ctx, path, to != NULL ? to : IDENTITY, out);
+        *inputs = canvas_inputs_of(ctx, path);
         JS_FreeValue(ctx, path);
     }
 }
@@ -1114,7 +1195,7 @@ static bool ctx2d_fill_rule(JSContext *ctx, int argc, JSValueConst *argv, int at
 
     *out = RASTER_FILL_NONZERO;
     if (at >= argc || JS_IsUndefined(argv[at])) return true;
-    text = ctx2d_text(ctx, argv[at], &len);
+    text = canvas_example_text(ctx, argv[at], &len);
     if (text == NULL) return !JS_HasException(ctx);
     k = ctx2d_index_of(CTX2D_FILL_RULES, text, len);
     JS_FreeCString(ctx, text);
@@ -1126,7 +1207,7 @@ static bool ctx2d_fill_rule(JSContext *ctx, int argc, JSValueConst *argv, int at
 /* §4.12.5.1.13's fill(), stroke() and clip(), with and without a Path2D. */
 static JSValue js_ctx2d_draw_path(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
-    JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), d, next, out = JS_UNDEFINED;
+    JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), d, next, out = JS_UNDEFINED, inputs = JS_UNDEFINED;
     const CanvasState *s;
     CanvasState *edit;
     RasterFillRule rule = RASTER_FILL_NONZERO;
@@ -1142,24 +1223,33 @@ static JSValue js_ctx2d_draw_path(JSContext *ctx, JSValueConst this_val, int arg
     if (magic == M_STROKE) {
         /* The stroke is traced in the space of the matrix; one with no inverse collapses it. */
         if (affine_invert(inverse, s->m)) {
-            ctx2d_intended_path(ctx, st, s, argv, argc, &at, inverse, &path);
+            ctx2d_intended_path(ctx, st, s, argv, argc, &at, inverse, &path, &inputs);
             ctx2d_record(ctx, st, d, CANVAS_OP_STROKE, &path, rule, s->m, false);
+            ctx2d_note_painted(ctx, st, s, CANVAS_OP_STROKE, false, 0, NULL, JS_DupValue(ctx, inputs));
         }
     } else {
-        ctx2d_intended_path(ctx, st, s, argv, argc, &at, NULL, &path);
+        ctx2d_intended_path(ctx, st, s, argv, argc, &at, NULL, &path, &inputs);
         if (at == 0 && argc > 1) out = JS_ThrowTypeError(ctx, "%s's first argument is not a Path2D", NAMES[magic]);
         else if (!ctx2d_fill_rule(ctx, argc, argv, at, &rule)) out = JS_EXCEPTION;
-        else if (magic == M_FILL) ctx2d_record(ctx, st, d, CANVAS_OP_FILL, &path, rule, NULL, false);
-        else {
+        else if (magic == M_FILL) {
+            ctx2d_record(ctx, st, d, CANVAS_OP_FILL, &path, rule, NULL, false);
+            ctx2d_note_painted(ctx, st, s, CANVAS_OP_FILL, false, argc, argv, JS_DupValue(ctx, inputs));
+        } else {
             JSValue clip = canvas_op_new(ctx, CANVAS_OP_CLIP, s->clip, &path, &o);
 
             o->rule = (uint8_t)rule;
             next = ctx2d_drawing_edit(ctx, st, &edit);
             JS_FreeValue(ctx, edit->clip);
             edit->clip = clip;
+            for (; at < argc; at++) inputs = canvas_inputs_add(ctx, inputs, argv[at]);
+            clip = canvas_state_given(ctx, s, M_CLIP);
+            inputs = canvas_inputs_join(ctx, inputs, clip);
+            JS_FreeValue(ctx, clip);
+            canvas_state_give(ctx, edit, M_CLIP, JS_DupValue(ctx, inputs));
             ctx2d_drawing_set(ctx, st, next);
         }
     }
+    JS_FreeValue(ctx, inputs);
     raster_path_free(&path);
     JS_FreeValue(ctx, d);
     JS_FreeValue(ctx, st);
@@ -1186,16 +1276,14 @@ static bool ctx2d_edges_hold(const RasterEdges *e, RasterFillRule rule, double x
 }
 
 /* §4.12.5.1.13's isPointInPath() and isPointInStroke(), over a point "treated as coordinates in the canvas coordinate space
-   unaffected by the current transformation".
-   Named residual. Not covered: a coordinate that is unknown is asked at its example and the answer is no fork. Next diff
-   builds: the answer as an unknown boolean over the coordinates. Absence shows as: a hit test on a pointer's position
-   taking one arm. */
+   unaffected by the current transformation". The
+   answer over an unknown coordinate, path or matrix is an unknown derived from it. */
 static JSValue js_ctx2d_is_point(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
-    JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), d, out = JS_FALSE;
+    JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), d, out = JS_FALSE, inputs = JS_UNDEFINED;
     RasterFillRule rule = RASTER_FILL_NONZERO;
     const CanvasState *s;
-    double inverse[6], x, y;
+    double inverse[6], x = 0, y = 0;
     RasterEdges edges;
     RasterPath path;
     bool stroke = magic == M_IS_POINT_IN_STROKE;
@@ -1211,7 +1299,7 @@ static JSValue js_ctx2d_is_point(JSContext *ctx, JSValueConst this_val, int argc
     raster_path_init(&path);
     raster_edges_init(&edges);
     if (!stroke || affine_invert(inverse, s->m)) {
-        ctx2d_intended_path(ctx, st, s, argv, argc, &at, stroke ? inverse : NULL, &path);
+        ctx2d_intended_path(ctx, st, s, argv, argc, &at, stroke ? inverse : NULL, &path, &inputs);
         if (!stroke && !ctx2d_fill_rule(ctx, argc, argv, at + 2, &rule)) out = JS_EXCEPTION;
         x = ctx2d_number(ctx, argv[at]);
         y = ctx2d_number(ctx, argv[at + 1]);
@@ -1227,6 +1315,13 @@ static JSValue js_ctx2d_is_point(JSContext *ctx, JSValueConst this_val, int argc
             thread_work_charge(THREAD_WORK_CANVAS_RASTER, edges.n);
             out = JS_NewBool(ctx, ctx2d_edges_hold(&edges, rule, x, y));
         }
+        for (; at < argc; at++) inputs = canvas_inputs_add(ctx, inputs, argv[at]);
+        inputs = ctx2d_state_inputs(ctx, s, stroke ? CANVAS_OP_STROKE : CANVAS_OP_CLEAR, false, inputs);
+        if (!JS_IsUndefined(inputs)) {
+            raster_edges_push(&edges, isfinite(x) ? x : 0, isfinite(y) ? y : 0, rule, 0);
+            out = canvas_inputs_derive(ctx, inputs, NAMES[magic], edges.v, edges.n * sizeof *edges.v, out);
+        }
+        JS_FreeValue(ctx, inputs);
     }
     raster_edges_free(&edges);
     raster_path_free(&path);
@@ -1333,6 +1428,7 @@ static void ctx2d_draw_image(JSContext *ctx, JSValueConst st, int argc, JSValueC
         o->src[2] = fmax(x0, x1);
         o->src[3] = fmax(y0, y1);
         canvas_bitmap_record(ctx, canvas, op);
+        ctx2d_note_painted(ctx, st, s, CANVAS_OP_IMAGE, false, argc, argv, JS_DupValue(ctx, img->inputs));
         if (!img->clean) canvas_bitmap_taint(ctx, canvas);
         raster_path_free(&user);
         raster_path_free(&device);
@@ -1349,7 +1445,7 @@ static bool ctx2d_repetition(JSContext *ctx, JSValueConst v, bool *x, bool *y)
     size_t len = 0;
     int k;
 
-    text = JS_IsNull(v) ? NULL : ctx2d_text(ctx, v, &len);
+    text = JS_IsNull(v) ? NULL : canvas_example_text(ctx, v, &len);
     if (text == NULL && JS_HasException(ctx)) return false;
     k = text != NULL ? ctx2d_index_of(REPETITIONS, text, len) : 0;
     if (text != NULL) JS_FreeCString(ctx, text);
@@ -1404,6 +1500,7 @@ static int js_ctx2d_image(JSContext *ctx, JSStepHdr *hdr, void *state, int argc,
         break;
     }
     JS_FreeValue(ctx, img.pixels);
+    JS_FreeValue(ctx, img.inputs);
     JS_FreeValue(ctx, st);
     return JS_HasException(ctx) ? JS_STEP_ABRUPT : JS_STEP_DONE;
 }
@@ -1425,7 +1522,7 @@ static int js_ctx2d_draw_text(JSContext *ctx, JSStepHdr *hdr, void *ask, int arg
     double x = 0, y = 0, most = INFINITY, squeeze = 1;
     const CanvasState *s;
     RasterPath user, device;
-    const char *text;
+    const char *text, *held;
     CanvasText t;
     size_t len;
     bool rtl = false;
@@ -1440,9 +1537,13 @@ static int js_ctx2d_draw_text(JSContext *ctx, JSStepHdr *hdr, void *ask, int arg
             if (!isfinite(most) || most <= 0) x = NAN;
         }
     }
-    text = ctx2d_text(ctx, argv[0], &len);
-    if (text == NULL || !isfinite(x) || !isfinite(y)) {
-        if (text != NULL) JS_FreeCString(ctx, text);
+    held = text = canvas_example_text(ctx, argv[0], &len);
+    if (text == NULL) {   /* an unknown with no example draws no glyph of its own, and its worlds do */
+        text = "";
+        len = 0;
+    }
+    if (JS_HasException(ctx) || !isfinite(x) || !isfinite(y)) {
+        if (held != NULL) JS_FreeCString(ctx, held);
         JS_FreeValue(ctx, st);
         return JS_HasException(ctx) ? JS_STEP_ABRUPT : JS_STEP_DONE;
     }
@@ -1451,13 +1552,14 @@ static int js_ctx2d_draw_text(JSContext *ctx, JSStepHdr *hdr, void *ask, int arg
     if (s->direction == CANVAS_DIRECTION_INHERIT) rc = ctx2d_direction_step(ctx, hdr, ask, st, &rtl);
     if (rc) {
         JS_FreeValue(ctx, d);
-        JS_FreeCString(ctx, text);
+        if (held != NULL) JS_FreeCString(ctx, held);
         JS_FreeValue(ctx, st);
         return rc;
     }
     canvas_text_prepare(ctx, s, text, len, rtl, &t);
     if (magic == M_MEASURE_TEXT) {
-        out = text_metrics_new(ctx, &t.metrics);
+        out = text_metrics_new(ctx, &t.metrics, ctx2d_state_inputs(ctx, s, CANVAS_OP_CLIP, true,
+                                                                   canvas_inputs_add(ctx, JS_UNDEFINED, argv[0])));
     } else {
         raster_path_init(&user);
         if (t.metrics.width > most) squeeze = most / t.metrics.width;
@@ -1471,9 +1573,11 @@ static int js_ctx2d_draw_text(JSContext *ctx, JSStepHdr *hdr, void *ask, int arg
             raster_path_free(&device);
         }
         raster_path_free(&user);
+        ctx2d_note_painted(ctx, st, s, magic == M_STROKE_TEXT ? CANVAS_OP_STROKE : CANVAS_OP_FILL, true, argc, argv,
+                           JS_UNDEFINED);
     }
     canvas_text_free(&t);
-    JS_FreeCString(ctx, text);
+    if (held != NULL) JS_FreeCString(ctx, held);
     JS_FreeValue(ctx, d);
     JS_FreeValue(ctx, st);
     *presult = out;
@@ -1595,15 +1699,12 @@ static JSValue ctx2d_read_pixels(JSContext *ctx, JSValueConst st, const CanvasBi
     return out;
 }
 
-/* getImageData(sx, sy, sw, sh, settings).
-   Named residual. Not covered: a pixel painted from an unknown value reads back as the byte of its example, with no source.
-   Next diff builds: the provenance of a bitmap's operations on the ImageData read from it. Absence shows as: a branch on a
-   pixel of a canvas an attacker's string was painted on taking one arm. */
+/* getImageData(sx, sy, sw, sh, settings), whose bytes over a bitmap holding unknowns are unknowns derived from them. */
 static int js_ctx2d_get_image_data(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValueConst *argv,
                                    JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
     GetImageDataState *s = state;
-    JSValue st, canvas;
+    JSValue st, canvas, inputs;
     CanvasBitmap b;
 
     (void)argc; (void)cb_result; (void)out_cb; (void)out_argc;
@@ -1625,6 +1726,11 @@ static int js_ctx2d_get_image_data(JSContext *ctx, JSStepHdr *hdr, void *state, 
         break;
     case GID_READ:
         *presult = ctx2d_read_pixels(ctx, st, &b, argv);
+        inputs = canvas_bitmap_inputs(ctx, canvas);
+        if (!JS_IsException(*presult) && !JS_IsUndefined(inputs)) {
+            image_data_mark_unknown(ctx, *presult, inputs);
+        }
+        JS_FreeValue(ctx, inputs);
         JS_FreeValue(ctx, canvas);
         JS_FreeValue(ctx, st);
         return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
@@ -1649,7 +1755,7 @@ static void ctx2d_free_pixels(JSRuntime *rt, void *opaque, void *px)
    ImageData. */
 static JSValue js_ctx2d_put_image_data(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
-    JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), canvas, prev, op;
+    JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), canvas, prev, op, given;
     int64_t dx, dy, dirty[4], x0, y0, x1, y1, y;
     ImageDataPixels src;
     CanvasBitmap b;
@@ -1671,12 +1777,12 @@ static JSValue js_ctx2d_put_image_data(JSContext *ctx, JSValueConst this_val, in
               "next diff is the colorType road, which gives the bitmap a float16 representation to convert to");
         return JS_EXCEPTION;
     }
-    JS_ToInt64(ctx, &dx, argv[1]);
-    JS_ToInt64(ctx, &dy, argv[2]);
+    dx = ctx2d_long(ctx, argv[1]);
+    dy = ctx2d_long(ctx, argv[2]);
     dirty[0] = dirty[1] = 0;
     dirty[2] = src.width;
     dirty[3] = src.height;
-    for (i = 0; idl_arg_given(argc, argv, 3) && i < 4; i++) JS_ToInt64(ctx, &dirty[i], argv[3 + i]);
+    for (i = 0; idl_arg_given(argc, argv, 3) && i < 4; i++) dirty[i] = ctx2d_long(ctx, argv[3 + i]);
 
     /* Steps 3 to 8: a negative side extends the other way, and the rectangle is cut to the ImageData. */
     if (dirty[2] < 0) { dirty[0] += dirty[2]; dirty[2] = -dirty[2]; }
@@ -1709,6 +1815,9 @@ static JSValue js_ctx2d_put_image_data(JSContext *ctx, JSValueConst this_val, in
         o->width = (int32_t)w;
         o->height = (int32_t)h;
         canvas_bitmap_record(ctx, canvas, op);
+        given = image_data_inputs(ctx, argv[0]);
+        for (i = 1; i < argc; i++) given = canvas_inputs_add(ctx, given, argv[i]);
+        canvas_bitmap_note_inputs(ctx, canvas, given);
         thread_work_charge(THREAD_WORK_CANVAS_RASTER, w * h / 8);
     }
     JS_FreeValue(ctx, canvas);

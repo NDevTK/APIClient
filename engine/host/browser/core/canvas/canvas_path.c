@@ -7,6 +7,7 @@
 
 #include "check.h"
 #include "quickjs.h"
+#include "core/canvas/canvas_inputs.h"
 #include "core/canvas/canvas_path.h"
 #include "core/canvas/canvas_path_members.h"
 #include "core/graphics/affine.h"
@@ -371,6 +372,7 @@ int canvas_path_add_all(JSContext *ctx, JSValueConst dst, JSValueConst src)
     uint32_t n = cp_len(ctx, src), at = cp_len(ctx, dst), i;
     double nsub;
 
+    canvas_inputs_note(ctx, dst, canvas_inputs_of(ctx, src));
     for (i = CANVAS_PATH_OPS; i < n; i++) {
         /* The stream is copied verbatim, opcodes and all, so the walk needs no per-op arm and cannot get an
            arity wrong; the width table is asserted where ops are WRITTEN. */
@@ -512,6 +514,8 @@ int canvas_path_member(JSContext *ctx, JSValueConst path, int magic, int argc, J
     DCHECK(argc >= want, "a CanvasPath member ran with fewer arguments than its required positions — Web IDL "
                          "§3.6's overload resolution throws before a body is reached");
     for (i = 0; i < want; i++) a[i] = cp_coord(ctx, argv[i]);
+    for (i = 0; i < want; i++)
+        canvas_inputs_note(ctx, path, canvas_inputs_add(ctx, JS_UNDEFINED, argv[i]));
 
     switch ((CanvasPathMember)magic) {
     case CANVAS_PATH_M_CLOSE_PATH:
@@ -580,6 +584,7 @@ void canvas_path_add_mapped(JSContext *ctx, JSValueConst dst, JSValueConst src, 
     double x, y;
 
     if (canvas_path_is_empty(ctx, src)) return;
+    canvas_inputs_note(ctx, dst, canvas_inputs_of(ctx, src));
     raster_path_init(&mapped);
     canvas_path_to_raster(ctx, src, m, &mapped);
     canvas_path_append_raster(ctx, dst, &mapped);

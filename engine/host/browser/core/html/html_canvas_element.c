@@ -10,6 +10,7 @@
 #include "quickjs.h"
 #include "core/agent_state.h"
 #include "core/canvas/canvas_flush.h"
+#include "core/canvas/canvas_inputs.h"
 #include "core/canvas/canvas_rendering_context_2d.h"
 #include "core/dom/element.h"
 #include "core/dom/node.h"
@@ -265,6 +266,7 @@ int canvas_bitmap_set_dimensions(JSContext *ctx, JSValueConst canvas, uint32_t w
        until something painted on it is read, and is origin-clean. */
     JS_SetPropertyStr(ctx, st, "data", JS_NULL);
     JS_SetPropertyStr(ctx, st, "ops", JS_NULL);
+    canvas_inputs_forget(ctx, st);
     JS_SetPropertyStr(ctx, st, "originClean", JS_TRUE);
     JS_SetPropertyStr(ctx, st, "width", JS_NewUint32(ctx, width));
     JS_SetPropertyStr(ctx, st, "height", JS_NewUint32(ctx, height));
@@ -300,6 +302,26 @@ int canvas_bitmap_set_dimensions_from_attributes(JSContext *ctx, JSValueConst ca
                                         canvas_attr_dimension(canvas, "height", CANVAS_DEFAULT_HEIGHT));
 }
 
+JSValue canvas_bitmap_inputs(JSContext *ctx, JSValueConst canvas)
+{
+    JSValue st = canvas_state_peek(ctx, canvas), list = JS_UNDEFINED;
+
+    if (JS_IsUndefined(st)) return list;
+    list = canvas_inputs_of(ctx, st);
+    JS_FreeValue(ctx, st);
+    return list;
+}
+
+void canvas_bitmap_note_inputs(JSContext *ctx, JSValueConst canvas, JSValue list)
+{
+    JSValue st;
+
+    if (JS_IsUndefined(list)) return;
+    st = canvas_state(ctx, canvas);
+    canvas_inputs_note(ctx, st, list);
+    JS_FreeValue(ctx, st);
+}
+
 void canvas_bitmap_clear(JSContext *ctx, JSValueConst canvas, bool opaque)
 {
     JSValue st = canvas_state(ctx, canvas);
@@ -307,6 +329,7 @@ void canvas_bitmap_clear(JSContext *ctx, JSValueConst canvas, bool opaque)
     JS_SetPropertyStr(ctx, st, "data", JS_NULL);
     JS_SetPropertyStr(ctx, st, "ops", JS_NULL);
     JS_SetPropertyStr(ctx, st, "opaque", JS_NewBool(ctx, opaque));
+    canvas_inputs_forget(ctx, st);
     JS_FreeValue(ctx, st);
 }
 

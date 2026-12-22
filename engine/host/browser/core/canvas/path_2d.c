@@ -9,6 +9,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/agent_state.h"
+#include "core/canvas/canvas_inputs.h"
 #include "core/canvas/canvas_path.h"
 #include "core/canvas/canvas_path_members.h"
 #include "core/canvas/canvas_radii.h"
@@ -145,11 +146,14 @@ static JSValue js_p2d_ctor(JSContext *ctx, JSValueConst new_target, int argc, JS
 
     /* Steps 4 to 7 — parse the SVG path data, then add its subpaths and open a subpath at its last point. */
     {
-        const char *d = JS_ToCString(ctx, argv[0]);
+        size_t len;
+        const char *d = canvas_example_text(ctx, argv[0], &len);
         JSValue svg;
         double lx, ly;
 
+        if (!d && !JS_HasException(ctx)) return out;   /* an unknown with no example adds no subpath */
         if (!d) { JS_FreeValue(ctx, out); return JS_EXCEPTION; }
+        canvas_inputs_note(ctx, dst, canvas_inputs_add(ctx, JS_UNDEFINED, argv[0]));
         svg = canvas_path_new(ctx);
         if (JS_IsException(svg)) { JS_FreeCString(ctx, d); JS_FreeValue(ctx, out); return svg; }
         svg_path_data_parse(ctx, svg, d);                               /* step 4 */
@@ -226,6 +230,7 @@ static int js_p2d_round_rect(JSContext *ctx, JSStepHdr *hdr, void *state, int ar
     if (JS_IsException(path)) return JS_STEP_ABRUPT;
     for (i = 0; i < 4; i++)
         if (!idl_number_of(ctx, IDL_UNRESTRICTED_DOUBLE, argv[i], &a[i])) a[i] = NAN;
+    for (i = 0; i < 4; i++) canvas_inputs_note(ctx, path, canvas_inputs_add(ctx, JS_UNDEFINED, argv[i]));
     if (canvas_path_round_rect(ctx, path, a, &w->radii, IDENTITY) < 0) return JS_STEP_ABRUPT;
     *presult = JS_UNDEFINED;
     return JS_STEP_DONE;

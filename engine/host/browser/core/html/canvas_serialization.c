@@ -5,6 +5,7 @@
 #include "check.h"
 #include "quickjs-step.h"
 #include "core/canvas/canvas_flush.h"
+#include "core/canvas/canvas_inputs.h"
 #include "core/file/blob.h"
 #include "core/graphics/composite_operator.h"
 #include "core/html/canvas_serialization.h"
@@ -129,6 +130,12 @@ static int js_canvas_serialize(JSContext *ctx, JSStepHdr *hdr, void *state, int 
     if (!cs_encode(s, &b)) return JS_STEP_YIELD;
     file = png_image_encoder_take(s->png, &len);
     *presult = cs_answer(ctx, magic, argv, file, len);
+    if (magic == CS_TO_DATA_URL) {
+        JSValue inputs = canvas_bitmap_inputs(ctx, hdr->this_val);
+
+        *presult = canvas_inputs_derive(ctx, inputs, "toDataURL", file, len, *presult);
+        JS_FreeValue(ctx, inputs);
+    }
     free(file);
     return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
 }

@@ -16,7 +16,9 @@ void canvas_gradient_install_realm(JSContext *ctx);
 void canvas_gradient_free(JSRuntime *rt);
 
 /* A gradient with no stops over the factory's arguments in their order. Owned. */
-JSValue canvas_gradient_new(JSContext *ctx, CanvasGradientKind kind, const double args[6]);
+JSValue canvas_gradient_new(JSContext *ctx, CanvasGradientKind kind, const double args[6], JSValue inputs);
+/* The unknowns a value was made from, as canvas_inputs.h's list. Owned. */
+JSValue canvas_gradient_inputs(JSContext *ctx, JSValueConst value);
 /* Whether `v` is a CanvasGradient, for the fill and stroke styles' union. */
 bool canvas_gradient_is(JSValueConst v);
 /* The value a CanvasGradient holds now. Owned. */

@@ -11,7 +11,7 @@ void text_metrics_init(JSContext *ctx);
 void text_metrics_install_realm(JSContext *ctx);
 void text_metrics_free(void);
 
-/* A new TextMetrics. Owned. */
-JSValue text_metrics_new(JSContext *ctx, const CanvasTextMetrics *m);
+/* A new TextMetrics, measured from the unknowns of `inputs` (core/canvas/canvas_inputs.h's list, taken). Owned. */
+JSValue text_metrics_new(JSContext *ctx, const CanvasTextMetrics *m, JSValue inputs);
 
 #endif

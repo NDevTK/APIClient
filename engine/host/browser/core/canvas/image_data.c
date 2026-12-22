@@ -9,6 +9,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/agent_state.h"
+#include "core/canvas/canvas_inputs.h"
 #include "core/canvas/image_data.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
@@ -564,6 +565,31 @@ JSValue image_data_new(JSContext *ctx, uint32_t width, uint32_t height, int colo
         return JS_EXCEPTION;
     }
     return obj;
+}
+
+JSValue image_data_inputs(JSContext *ctx, JSValueConst v)
+{
+    const ImageDataBox *b = image_data_box(v);
+    JSUnknownPiece *pieces = NULL;
+    JSValue list = JS_UNDEFINED;
+    int n, i;
+
+    DCHECK(b != NULL && !JS_IsDetachedBufferSource(b->data), "an ImageData with no bytes was asked for their unknowns");
+    n = JS_BufferSourceUnknowns(ctx, b->data, &pieces);
+    for (i = 0; i < n; i++) list = canvas_inputs_add(ctx, list, pieces[i].unknown);
+    JS_FreeBufferUnknowns(ctx, pieces, n);
+    return list;
+}
+
+void image_data_mark_unknown(JSContext *ctx, JSValueConst v, JSValueConst inputs)
+{
+    ImageDataPixels px;
+    JSValue unknown;
+
+    CHECK(image_data_pixels(ctx, v, &px), "an ImageData whose pixels were just written has none");
+    unknown = canvas_inputs_derive(ctx, inputs, "getImageData", px.rgba, (size_t)px.width * px.height * 4, JS_UNDEFINED);
+    JS_SetTypedArrayImage(ctx, image_data_box(v)->data, unknown, "getImageData");
+    JS_FreeValue(ctx, unknown);
 }
 
 int image_data_color_space_index(const char *name)

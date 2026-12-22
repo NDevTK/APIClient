@@ -12,6 +12,7 @@
 
 typedef struct {
     JSValue pixels;           /* owned */
+    JSValue inputs;           /* canvas_inputs.h's list; owned */
     double  image[6];         /* the pixels' space into the pattern's */
     double  m[6];             /* setTransform's matrix */
     int32_t width, height;
@@ -23,7 +24,7 @@ void canvas_pattern_init(JSContext *ctx);
 void canvas_pattern_install_realm(JSContext *ctx);
 void canvas_pattern_free(JSRuntime *rt);
 
-/* A pattern of `image`, whose pixels are taken. Owned. */
+/* A pattern of `image`, whose pixels and inputs are taken. Owned. */
 JSValue canvas_pattern_new(JSContext *ctx, CanvasImage *image, bool repeat_x, bool repeat_y);
 bool canvas_pattern_is(JSValueConst v);
 /* The value a CanvasPattern holds now (owned), and a value's record (borrowed), NULL for something else. */

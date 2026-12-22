@@ -7,11 +7,13 @@
 #include "check.h"
 #include "core/agent_state.h"
 #include "core/canvas/canvas_gradient.h"
+#include "core/canvas/canvas_inputs.h"
 #include "core/css/css_color.h"
 #include "core/idl_args.h"
 
 /* A value: the gradient, its stops as the page added them, in offset order. */
 typedef struct {
+    JSValue     inputs;  /* canvas_inputs.h's list; owned */
     SvgGradient g;
     uint8_t     empty;   /* the end points or circles coincide */
 } GradientValue;
@@ -29,7 +31,8 @@ static uint32_t cg_stops(const void *rec)
 static const JSRecordField CG_FIELDS[] = {
     { offsetof(GradientValue, g) + offsetof(SvgGradient, stops), JS_REC_POD_ARRAY, sizeof(SvgGradientStop), cg_stops },
 };
-static const JSRecordLayout CG_LAYOUT = { sizeof(GradientValue), NULL, 0, CG_FIELDS, 1, NULL };
+static const uint16_t CG_VALUES[] = { offsetof(GradientValue, inputs) };
+static const JSRecordLayout CG_LAYOUT = { sizeof(GradientValue), CG_VALUES, 1, CG_FIELDS, 1, NULL };
 
 static JSValue cg_value_object(JSContext *ctx, GradientValue *v)
 {
@@ -67,6 +70,11 @@ JSValue canvas_gradient_value(JSContext *ctx, JSValueConst gradient)
     return v;
 }
 
+JSValue canvas_gradient_inputs(JSContext *ctx, JSValueConst value)
+{
+    return JS_DupValue(ctx, cg_of(value)->inputs);
+}
+
 const SvgGradient *canvas_gradient_paint(JSValueConst value)
 {
     const GradientValue *v = cg_of(value);
@@ -74,12 +82,13 @@ const SvgGradient *canvas_gradient_paint(JSValueConst value)
     return v->empty || v->g.nstops == 0 ? NULL : &v->g;
 }
 
-JSValue canvas_gradient_new(JSContext *ctx, CanvasGradientKind kind, const double args[6])
+JSValue canvas_gradient_new(JSContext *ctx, CanvasGradientKind kind, const double args[6], JSValue inputs)
 {
     GradientValue *v = calloc(1, sizeof *v);
     JSValue proto, o;
 
     CHECK(v != NULL, "a canvas gradient could not be allocated");
+    v->inputs = inputs;
     v->g.radial = kind == CANVAS_GRADIENT_RADIAL;
     v->g.conic = kind == CANVAS_GRADIENT_CONIC;
     v->g.spread = SVG_SPREAD_PAD;
@@ -118,8 +127,8 @@ static JSValue js_cg_add_color_stop(JSContext *ctx, JSValueConst this_val, int a
     if (!idl_number_of(ctx, IDL_DOUBLE, argv[0], &offset)) offset = 0;
     if (!(offset >= 0 && offset <= 1))
         return JS_ThrowDOMException(ctx, "IndexSizeError", "a color stop's offset is not in the range 0 to 1");
-    text = JS_ToCStringLen(ctx, &len, argv[1]);
-    if (text == NULL) return JS_EXCEPTION;
+    text = canvas_example_text(ctx, argv[1], &len);
+    if (text == NULL) return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
     parsed = css_color_parse(text, len, &color);
     JS_FreeCString(ctx, text);
     if (!parsed) return JS_ThrowDOMException(ctx, "SyntaxError", "a color stop's color is not a CSS color");
@@ -131,6 +140,7 @@ static JSValue js_cg_add_color_stop(JSContext *ctx, JSValueConst this_val, int a
     to = malloc(sizeof *to);
     CHECK(to != NULL, "a canvas gradient could not be allocated");
     *to = *from;
+    to->inputs = canvas_inputs_add(ctx, canvas_inputs_add(ctx, JS_DupValue(ctx, from->inputs), argv[0]), argv[1]);
     /* svg_gradient_color_at takes two stops or more; one alone paints its colour everywhere, as two of it do. */
     if (n == 2 && from->g.stops[0].offset == from->g.stops[1].offset &&
         memcmp(&from->g.stops[0].color, &from->g.stops[1].color, sizeof(CssColor)) == 0)

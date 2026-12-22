@@ -116,4 +116,9 @@ extern const char *const IMAGE_DATA_COLOR_SPACES[];
 int image_data_color_space_index(const char *name);
 
 
+/* The unknowns the bytes of the ImageData `v` hold, as core/canvas/canvas_inputs.h's list, owned; and `v`'s bytes as they
+   were computed from the unknowns of `inputs` from here on, each reading as an unknown with the byte for its example. */
+JSValue image_data_inputs(JSContext *ctx, JSValueConst v);
+void image_data_mark_unknown(JSContext *ctx, JSValueConst v, JSValueConst inputs);
+
 #endif /* ENGINE_HOST_BROWSER_CORE_CANVAS_IMAGE_DATA_H */

@@ -34,6 +34,7 @@ static const uint16_t CS_VALUES[] = {
     offsetof(CanvasState, stroke) + offsetof(CanvasStyle, object),
     offsetof(CanvasState, clip), offsetof(CanvasState, filter_text), offsetof(CanvasState, font),
     offsetof(CanvasState, letter_spacing), offsetof(CanvasState, word_spacing), offsetof(CanvasState, lang),
+    offsetof(CanvasState, given),
 };
 static const JSRecordField CS_FIELDS[] = {
     { offsetof(CanvasState, dash), JS_REC_POD_ARRAY, sizeof(double), cs_dash_count },
@@ -89,6 +90,7 @@ JSValue canvas_state_new(JSContext *ctx)
     s->fill.color = s->stroke.color = black;
     s->shadow_color = clear;
     s->clip = JS_NULL;
+    s->given = JS_UNDEFINED;
     s->filter_text = JS_NewString(ctx, NONE);
     s->font = JS_NewString(ctx, FONT);
     s->letter_spacing = JS_NewString(ctx, ZERO);
@@ -126,4 +128,29 @@ JSValue canvas_state_edit(JSContext *ctx, JSValueConst state, CanvasState **out)
     }
     *out = s;
     return cs_object(ctx, s);
+}
+
+JSValue canvas_state_given(JSContext *ctx, const CanvasState *s, uint32_t key)
+{
+    return JS_IsUndefined(s->given) ? JS_UNDEFINED : JS_GetPropertyUint32(ctx, s->given, key);
+}
+
+void canvas_state_give(JSContext *ctx, CanvasState *s, uint32_t key, JSValue list)
+{
+    JSPropertyEnum *tab = NULL;
+    uint32_t n = 0, i;
+    JSValue next;
+
+    if (JS_IsUndefined(s->given) && JS_IsUndefined(list)) return;
+    next = JS_NewObjectProto(ctx, JS_NULL);   /* the states before this one share the lists they hold */
+    CHECK(!JS_IsException(next), "a drawing state's unknowns could not be allocated");
+    if (!JS_IsUndefined(s->given))
+        CHECK(JS_GetOwnPropertyNames(ctx, &tab, &n, s->given, JS_GPN_STRING_MASK) == 0,
+              "a drawing state's unknowns could not be listed");
+    for (i = 0; i < n; i++)
+        JS_DefinePropertyValue(ctx, next, tab[i].atom, JS_GetProperty(ctx, s->given, tab[i].atom), JS_PROP_C_W_E);
+    JS_FreePropertyEnum(ctx, tab, n);
+    JS_DefinePropertyValueUint32(ctx, next, key, list, JS_PROP_C_W_E);
+    JS_FreeValue(ctx, s->given);
+    s->given = next;
 }

@@ -239,6 +239,11 @@ static const char HTML_CANVAS2D[] =
     "cv(function(x){if(location.hash.length>4)x.fillStyle='red';else x.scale(2,2);x.fillRect(0,0,10,10);var d"
     "=x.getImageData(15,15,1,1).data;fetch('/api/cvFork/'+(d[3]?'big':'small')+'?v='+x.getImageData(5,5,1,1)."
     "data[0])});"
+    "cv(function(x){var h=location.hash.slice(1);function go(k,b){fetch('/api/cvInk/'+k+'?v='+(b?'yes':'no'))"
+    "}x.fillStyle=h;if(x.fillStyle==='#ff0000')go('style',1);else go('plain',0);x.fillStyle='#000';x.font='20"
+    "px Liberation Sans';if(x.measureText(h).width>40)go('wide',1);else go('narrow',0);x.fillText(h,0,20);if("
+    "x.getImageData(2,10,1,1).data[3]>99)go('inked',1);else go('blank',0);x.canvas.width=40;if(x.getImageData"
+    "(2,10,1,1).data[3]>99)go('stale',1);else go('clear',0)});"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

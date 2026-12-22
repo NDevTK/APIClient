@@ -99,6 +99,11 @@ void canvas_element_dimensions(JSValueConst canvas, uint32_t *width, uint32_t *h
 /* §4.12.5.1.2: the bitmap's origin-clean flag to false. */
 void canvas_bitmap_taint(JSContext *ctx, JSValueConst canvas);
 
+/* The unknowns painted on the bitmap since it was last clear, as core/canvas/canvas_inputs.h's list, owned; and a list
+   (taken) joined to it. */
+JSValue canvas_bitmap_inputs(JSContext *ctx, JSValueConst canvas);
+void canvas_bitmap_note_inputs(JSContext *ctx, JSValueConst canvas, JSValue list);
+
 /* §4.12.5.1's "set bitmap dimensions to width and height", steps 2 to 5 — step 1 is *reset the rendering context
    to its default state*, which the CONTEXT owns and calls this from, so that the one algorithm is not split
    across two files in an order neither of them states. The new bitmap is clear and holds no pixels, and the two

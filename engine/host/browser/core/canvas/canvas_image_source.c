@@ -117,6 +117,7 @@ static CanvasImageUsability cis_canvas(JSContext *ctx, JSValueConst source, Canv
     out->height = (int)b.height;
     out->clean = b.origin_clean;
     out->pixels = canvas_bitmap_pixels(ctx, source);
+    out->inputs = canvas_bitmap_inputs(ctx, source);
     if (JS_IsNull(out->pixels)) {   /* a clear bitmap, which the drawing composites all the same */
         n = (size_t)b.width * b.height;
         px = lexbor_calloc(n, 4);
@@ -134,7 +135,7 @@ CanvasImageUsability canvas_image_source_resolve(JSContext *ctx, JSValueConst so
                                                  CanvasImage *out)
 {
     memset(out, 0, sizeof *out);
-    out->pixels = JS_UNDEFINED;
+    out->pixels = out->inputs = JS_UNDEFINED;
     out->m[0] = out->m[3] = 1;
     if (cis_tag(source, LXB_TAG_IMG)) return cis_image(ctx, source, work, out);
     if (cis_tag(source, LXB_TAG_CANVAS)) return cis_canvas(ctx, source, work, out);

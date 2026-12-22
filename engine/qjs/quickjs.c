@@ -96947,6 +96947,18 @@ JSValue JS_NewArrayBufferImage(JSContext *ctx, const uint8_t *buf, size_t len, J
     return ab;
 }
 
+/* see quickjs-step.h */
+void JS_SetTypedArrayImage(JSContext *ctx, JSValueConst ta, JSValueConst unknown, const char *codec)
+{
+    size_t offset, length;
+    JSValue ab = JS_GetTypedArrayBuffer(ctx, ta, &offset, &length, NULL);
+
+    CHECK(!JS_IsException(ab) && length > 0 && length <= UINT32_MAX,
+          "a codec image was recorded over a typed array that views no bytes");
+    js_ab_span_set_image(ctx, JS_VALUE_GET_OBJ(ab)->u.array_buffer, (uint32_t)offset, (uint32_t)length, unknown, 0, codec);
+    JS_FreeValue(ctx, ab);
+}
+
 JSValue JS_NewUint8ArrayCopy(JSContext *ctx, const uint8_t *buf, size_t len)
 {
     JSValue buffer = js_array_buffer_constructor3(ctx, len, NULL,
