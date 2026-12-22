@@ -321,27 +321,6 @@ const DisplayList *document_paint_list(const DocumentPaintFrame *f)
     return &f->dl;
 }
 
-bool document_paint_child_box(const DocumentPaintFrame *f, uint32_t navigable, double out[2])
-{
-    const DisplayMark *found = NULL;
-
-    DCHECK(f != NULL && f->walk == NULL && navigable != 0,
-           "a child navigable's box was asked of no frame, of one still walking, or for no navigable");
-    if (!f->region || !f->walked) return false;
-    for (size_t i = 0; i < f->dl.n; i++) {
-        const DisplayMark *m = &f->dl.v[i];
-
-        if (m->kind != DISPLAY_MARK_SURFACE || m->surface != navigable) continue;
-        DCHECKF(found == NULL, "child navigable %u has two surface marks in one frame — an iframe's replaced "
-                "content is one atomic item of CSS 2.1 §E.2", navigable);
-        found = m;
-    }
-    if (found == NULL) return false;
-    out[0] = found->rect[2].px;
-    out[1] = found->rect[3].px;
-    return true;
-}
-
 /* A same-instance child navigable's picture: the frame its own step 22 last published in the running world,
    rasterized at the embedder's ratio. A container document is ordered before its children in HTML §8.1.7.3
    update the rendering step 2, so the child's frame is read here, at the composite, and not copied at the
