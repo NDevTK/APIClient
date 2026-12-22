@@ -14,6 +14,7 @@
 #include "core/editing/page_selection.h"
 #include "core/editing/text_boundary.h"
 #include "core/editing/undo_stack.h"
+#include "core/events/event.h"
 #include "core/events/input_event.h"
 #include "core/html/focus.h"
 #include "core/html/global_attributes.h"
@@ -31,7 +32,7 @@
 #include "solver/engine.h"
 #include "solver/rest_unit.h"
 
-enum { ED_PAGE = 0, ED_CLIPBOARD, ED_MOVE, ED_BEFOREINPUT, ED_EDIT, ED_FOCUS, ED_REVEAL, ED_INPUT, ED_RICH };
+enum { ED_PAGE = 0, ED_CLIPBOARD, ED_MOVE, ED_BEFOREINPUT, ED_EDIT, ED_FOCUS, ED_REVEAL, ED_INPUT, ED_RICH, ED_PRIMARY, ED_SELECTSTART };
 
 /* The inputType of an edit (Input Events Level 2 §5.1.2's table), NULL for a command that edits nothing. */
 static const char *ed_input_type(EditorCommand c)
@@ -48,7 +49,7 @@ static const char *ed_input_type(EditorCommand c)
     case EDITOR_UNDO:                        return "historyUndo";
     case EDITOR_REDO:                        return "historyRedo";
     case EDITOR_CUT:                         return "deleteByCut";
-    case EDITOR_PASTE: case EDITOR_PASTE_AND_MATCH_STYLE: return "insertFromPaste";
+    case EDITOR_PASTE: case EDITOR_PASTE_AND_MATCH_STYLE: case EDITOR_PASTE_GLOBAL_SELECTION: return "insertFromPaste";
     default:                                 return NULL;
     }
 }
@@ -56,7 +57,7 @@ static const char *ed_input_type(EditorCommand c)
 /* Whether `c` puts in the text it was given. */
 static bool ed_inserts(EditorCommand c)
 {
-    return c == EDITOR_INSERT_TEXT || c == EDITOR_PASTE || c == EDITOR_PASTE_AND_MATCH_STYLE;
+    return c == EDITOR_INSERT_TEXT || (c >= EDITOR_PASTE && c <= EDITOR_PASTE_GLOBAL_SELECTION);
 }
 
 /* ---- moves --------------------------------------------------------------------------------------------------- */
@@ -66,6 +67,8 @@ typedef struct { size_t at; bool upstream; double goal; } EdPlace;
 static bool ed_is_history(EditorCommand c) { return c == EDITOR_UNDO || c == EDITOR_REDO; }
 static bool ed_is_move(EditorCommand c) { return c >= EDITOR_MOVE_LEFT && c < EDITOR_SELECT_ALL; }
 static bool ed_extends(EditorCommand c) { return ((c - EDITOR_MOVE_LEFT) & 1) != 0; }
+/* Whether `c` can leave something selected. */
+static bool ed_selects(EditorCommand c) { return c == EDITOR_SELECT_ALL || (ed_is_move(c) && ed_extends(c)); }
 static EditorCommand ed_move_of(EditorCommand c) { return ed_extends(c) ? c - 1 : c; }
 
 /* Whether `c` at `el` reads the lines the text is laid out in. */
@@ -259,7 +262,8 @@ static bool ed_edit(JSContext *ctx, EditorRun *r, EditingText *t, size_t line_st
     JSValue text = JS_UNDEFINED, cut;
 
     switch (r->command) {
-    case EDITOR_INSERT_TEXT: case EDITOR_PASTE: case EDITOR_PASTE_AND_MATCH_STYLE: text = JS_DupValue(ctx, r->text); break;
+    case EDITOR_INSERT_TEXT: case EDITOR_PASTE: case EDITOR_PASTE_AND_MATCH_STYLE: case EDITOR_PASTE_GLOBAL_SELECTION:
+        text = JS_DupValue(ctx, r->text); break;
     case EDITOR_INSERT_LINE_BREAK:
         /* A single line has no place for it. */
         if (!html_form_is_textarea(node_of(r->target))) return false;
@@ -342,6 +346,7 @@ void editor_run_init(EditorRun *r)
     clipboard_commands_init(&r->clipboard);
     page_selection_init(&r->page);
     rich_editor_init(&r->rich);
+    primary_selection_init(&r->primary);
     STEP_CB_FOREACH(r->cb, k) r->cb[k] = JS_UNDEFINED;
 }
 
@@ -354,6 +359,7 @@ void editor_run_visit(JSContext *ctx, EditorRun *r, JSStepVisit *v)
     clipboard_commands_visit(ctx, &r->clipboard, v);
     page_selection_visit(ctx, &r->page, v);
     rich_editor_visit(ctx, &r->rich, v);
+    primary_selection_visit(ctx, &r->primary, v);
     v->val(ctx, &r->target);
     v->val(ctx, &r->text);
     v->val(ctx, &r->ev);
@@ -377,6 +383,11 @@ bool editor_takes(JSContext *ctx, JSValueConst el, EditorCommand c)
                                         (page_selection_takes(ctx, el, c) || rich_editor_takes(ctx, el, c)));
 }
 
+bool editor_edits(JSContext *ctx, JSValueConst el)
+{
+    return editing_text_is(ctx, el) ? ed_mutable(ctx, el) : rich_editor_takes(ctx, el, EDITOR_INSERT_TEXT);
+}
+
 void editor_begin(JSContext *ctx, EditorRun *r, JSValueConst el, EditorCommand c, JSValueConst text)
 {
     DCHECK(r->job == NULL && r->fphase == 0, "an editing command began inside another");
@@ -389,7 +400,8 @@ void editor_begin(JSContext *ctx, EditorRun *r, JSValueConst el, EditorCommand c
     r->text = JS_DupValue(ctx, text);
     r->command = (uint8_t)c;
     r->stage = clipboard_commands_is(c)            ? ED_CLIPBOARD
-               : editing_text_is(ctx, r->target)   ? (ed_input_type(c) != NULL ? ED_BEFOREINPUT : ED_MOVE)
+               : editing_text_is(ctx, r->target)   ? (ed_input_type(c) != NULL ? ED_BEFOREINPUT
+                                                      : c == EDITOR_SELECT_ALL ? ED_SELECTSTART : ED_MOVE)
                : ed_input_type(c) == NULL          ? ED_PAGE
                : html_editing_host_of(node_of(r->target)) != NULL ? ED_RICH
                                                                   : ED_BEFOREINPUT;   /* a step's control, or host, no more */
@@ -470,7 +482,12 @@ int editor_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, JSValue in, JSValue
     EditingText t;
     int rc;
 
-    if (r->stage == ED_PAGE) return page_selection_run(ctx, hdr, &r->page, in, out_cb, out_argc);
+    if (r->stage == ED_PAGE) {
+        if ((rc = page_selection_run(ctx, hdr, &r->page, in, out_cb, out_argc))) return rc;
+        if (!ed_selects(r->command)) return 0;
+        in = JS_UNDEFINED;
+        r->stage = ED_PRIMARY;
+    }
     if (r->stage == ED_CLIPBOARD) {
         JSValue text;
 
@@ -533,6 +550,23 @@ int editor_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, JSValue in, JSValue
         r->edited = true;
         r->stage = ED_REVEAL;
     }
+    if (r->stage == ED_SELECTSTART) {
+        /* Selection API §6.1 selectstart event, which Chrome 159.0.8154.112 fires in a control for this command alone. */
+        JSValue v = in;
+
+        in = JS_UNDEFINED;
+        if (JS_IsUndefined(r->ev)) {
+            r->ev = event_new(ctx, "selectstart", /*bubbles*/ true, /*cancelable*/ true);
+            CHECK(!JS_IsException(r->ev), "editor: OOM building selectstart");
+        }
+        rc = event_target_fire_run(ctx, &r->fphase, STEP_CB(r->cb), r->target, r->ev, JS_UNDEFINED, v, &not_canceled, out_cb,
+                                   out_argc);
+        if (rc > 0) return rc;
+        JS_FreeValue(ctx, r->ev);
+        r->ev = JS_UNDEFINED;
+        if (!not_canceled || !document_fully_active(ctx) || !editing_text_is(ctx, r->target)) return 0;
+        r->stage = ED_MOVE;
+    }
     if (r->stage == ED_MOVE || r->stage == ED_EDIT) {
         EditorCommand c = ed_is_move(r->command) ? ed_move_of(r->command) : r->command;
         EdPlace p;
@@ -573,8 +607,12 @@ int editor_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, JSValue in, JSValue
         JS_FreeValue(ctx, in);
         in = JS_UNDEFINED;
         if ((rc = caret_reveal_run(ctx, hdr, &r->reveal, r->target))) return rc;
-        if (!r->edited) return 0;
-        r->stage = ED_INPUT;
+        if (!r->edited && !ed_selects(r->command)) return 0;
+        r->stage = r->edited ? ED_INPUT : ED_PRIMARY;
+    }
+    if (r->stage == ED_PRIMARY) {
+        JS_FreeValue(ctx, in);
+        return primary_selection_run(ctx, hdr, &r->primary, editing_text_is(ctx, r->target) ? (JSValueConst)r->target : JS_NULL);
     }
     DCHECK(r->stage == ED_INPUT, "an editing command resumed at a stage it does not have");
     if ((rc = ed_fire(ctx, r, "input", &in, NULL, out_cb, out_argc))) return rc;

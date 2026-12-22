@@ -1017,7 +1017,7 @@ bool rich_editor_takes(JSContext *ctx, JSValueConst el, EditorCommand c)
 
     return host != NULL && html_editing_host_of(node_of(el)) == host &&
            (c == EDITOR_INSERT_TEXT || c == EDITOR_INSERT_LINE_BREAK || c == EDITOR_INSERT_PARAGRAPH ||
-            (c >= EDITOR_PASTE && c <= EDITOR_PASTE_AND_MATCH_STYLE) || deletes(c));
+            (c >= EDITOR_PASTE && c <= EDITOR_PASTE_GLOBAL_SELECTION) || deletes(c));
 }
 
 void rich_editor_begin(JSContext *ctx, RichEditorRun *r, EditorCommand c, JSValueConst host, JSValueConst target,
@@ -1034,7 +1034,7 @@ void rich_editor_begin(JSContext *ctx, RichEditorRun *r, EditorCommand c, JSValu
     r->host = re_wrap(ctx, lxb_dom_interface_node(html_editing_host_of(node_of(host))));
     r->target = JS_IsNull(target) ? JS_DupValue(ctx, r->host) : JS_DupValue(ctx, target);
     r->text = JS_IsString(text) ? JS_DupValue(ctx, text) : JS_NULL;
-    r->data = c == EDITOR_PASTE ? data_transfer_new_for_clipboard(ctx, r->text) : JS_NULL;
+    r->data = c == EDITOR_PASTE || c == EDITOR_PASTE_GLOBAL_SELECTION ? data_transfer_new_for_clipboard(ctx, r->text) : JS_NULL;
     CHECK(!JS_IsException(r->data), "rich editor: OOM building a paste's data");
     r->made = dom_edit_list(ctx);
     r->before = re_selection(ctx, &p);

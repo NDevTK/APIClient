@@ -26,7 +26,9 @@
 #include "core/dom/document.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
+#include "core/editing/editor.h"
 #include "core/editing/page_selection.h"
+#include "core/editing/primary_selection.h"
 #include "core/editing/selection_controller.h"
 #include "core/events/boundary_event_dispatcher.h"
 #include "core/events/event_target.h"
@@ -38,6 +40,7 @@
 #include "core/html/popover_light_dismiss.h"
 #include "core/html/user_activation.h"
 #include "core/input/input_hit_test.h"
+#include "core/input/context_menu.h"
 #include "core/input/mouse_event_manager.h"
 #include "core/input/mouse_pointer.h"
 #include "core/frame/viewport.h"
@@ -67,6 +70,7 @@
                        "activation behaviour)") \
     X(PTR_DBLCLICK,    "UI Events dblclick, after the second click") \
     X(PTR_SELECTED,    "the end of the selection, after the click") \
+    X(PTR_PRIMARY,     "the selected text to PRIMARY, or the middle button's paste of it") \
     X(PTR_OUT,         "Pointer Events boundary events after a pointer capture ended or an element was removed") \
     X(PTR_MOUSE_OUT,   "UI Events boundary events after a pointer capture ended or an element was removed")
 enum { PTR_STAGES(JS_STEP_STAGE_ENUM) };
@@ -98,6 +102,11 @@ typedef struct {
     InputHitTest  hit;            /* PTR_HIT's and PTR_SETTLE's */
     SelectionControllerRun select; /* PTR_SELECT's */
     PageSelectionRun page;        /* the same outside a text control */
+    PrimarySelectionRun primary;
+    EditorRun     editor;         /* the middle button's paste */
+    JSValue       selected;       /* the control a release ends selecting in, JS_NULL for the page (owned) */
+    bool          selects;        /* a release ends selecting */
+    bool          pastes;         /* `editor` was begun */
     uint8_t       selecting;      /* 1 while `select` runs, 2 while `page` does */
 } PointerState;
 
@@ -133,6 +142,9 @@ static void ptr_visit(JSContext *ctx, void *st, JSStepVisit *v)
     input_hit_test_visit(ctx, &s->hit, v);
     selection_controller_visit(ctx, &s->select, v);
     page_selection_visit(ctx, &s->page, v);
+    primary_selection_visit(ctx, &s->primary, v);
+    editor_run_visit(ctx, &s->editor, v);
+    v->val(ctx, &s->selected);
     popover_hide_popovers_until_visit(ctx, &s->dismiss, v);
 }
 
@@ -278,8 +290,11 @@ static void ptr_start(JSContext *ctx, PointerState *s)
     s->started = true;
     s->ev = JS_UNDEFINED;
     s->to = s->captured = JS_NULL;
+    s->selected = JS_NULL;
     selection_controller_init(&s->select);
     page_selection_init(&s->page);
+    primary_selection_init(&s->primary);
+    editor_run_init(&s->editor);
     STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
     if (s->hdr.def == &click_def) {
         s->listener = true;
@@ -419,6 +434,19 @@ static int ptr_hit(JSContext *ctx, PointerState *s)
     JS_FreeValue(ctx, s->target);
     s->target = at;
     return 0;
+}
+
+/* Whether `el` is, or is in, a hyperlink (HTML §4.6.2 Links created by a and area elements). */
+static bool ptr_on_link(JSValueConst el)
+{
+    lxb_dom_node_t *n;
+
+    for (n = JS_IsNull(el) ? NULL : node_of(el); n != NULL; n = flat_tree_parent(n))
+        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && n->ns == LXB_NS_HTML &&
+            (n->local_name == LXB_TAG_A || n->local_name == LXB_TAG_AREA) &&
+            lxb_dom_element_has_attribute(lxb_dom_interface_element(n), (const lxb_char_t *)"href", 4))
+            return true;
+    return false;
 }
 
 /* What the act does to the selection of a text control, or of the document. A listener act's click has no point in either.
@@ -618,7 +646,10 @@ again:
     if (s->hdr.stage == PTR_CONTEXTMENU) {
         if (s->act.button == 2) {
             if (JS_IsUndefined(s->ev)) ptr_to(ctx, s, MOUSE_POINTER_MOUSE_OVER);
-            if (!JS_IsNull(s->to) && (r = ptr_fire(ctx, s, "contextmenu", s->to, &in, out_cb, out_argc))) return r;
+            if (!JS_IsNull(s->to)) {
+                if ((r = ptr_fire(ctx, s, "contextmenu", s->to, &in, out_cb, out_argc))) return r;
+                if (s->not_canceled) context_menu_open(ctx, s->to, s->act.client_x, s->act.client_y);
+            }
         }
         if (!s->listener) return ptr_done(ctx, in);
         /* The listener act's release, at the element its press left the pointer over. */
@@ -692,7 +723,36 @@ again:
         PTR_NEXT(PTR_SELECTED);
     }
     if (s->hdr.stage == PTR_SELECTED) {
+        if (s->selecting == 0 && !s->listener && s->act.button == 0 && mouse_pointer_fact(ctx, MOUSE_POINTER_SELECT_UNIT) != 0) {
+            s->selects = true;
+            JS_FreeValue(ctx, s->selected);
+            s->selected = mouse_pointer_get(ctx, MOUSE_POINTER_SELECTING);
+        }
         if ((r = ptr_select(ctx, s, &in, out_cb, out_argc))) return r;
+        PTR_NEXT(PTR_PRIMARY);
+    }
+    if (s->hdr.stage == PTR_PRIMARY) {
+        if (s->selects) {
+            JS_FreeValue(ctx, in);
+            in = JS_UNDEFINED;
+            if ((r = primary_selection_run(ctx, &s->hdr, &s->primary, s->selected))) return r;
+        }
+        /* Blink's HandlePasteGlobalSelection. The middle button opens a link elsewhere. */
+        if (s->act.button == 1 && s->focus && !s->listener && !s->pastes && !ptr_on_link(s->to)) {
+            JSValue at = focus_key_event_target(ctx);
+
+            if (!JS_IsNull(at) && editor_takes(ctx, at, EDITOR_PASTE_GLOBAL_SELECTION)) {
+                editor_begin(ctx, &s->editor, at, EDITOR_PASTE_GLOBAL_SELECTION, JS_UNDEFINED);
+                s->pastes = true;
+            }
+            JS_FreeValue(ctx, at);
+        }
+        if (s->pastes) {
+            JSValue v = in;
+
+            in = JS_UNDEFINED;
+            if ((r = editor_run(ctx, &s->hdr, &s->editor, v, out_cb, out_argc))) return r;
+        }
         PTR_NEXT(PTR_OUT);
     }
     if (s->hdr.stage == PTR_OUT) {
