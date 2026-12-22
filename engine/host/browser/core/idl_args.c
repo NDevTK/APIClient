@@ -6367,7 +6367,7 @@ int idl_freeze_array(JSContext *ctx, JSValueConst arr)
 }
 
 /* The mint of an attribute's getter or setter (§3.7.6), defined beside idl_step_function. */
-static JSValue idl_mint_accessor(JSContext *ctx, const char *name, int stepid, int expect);
+static JSValue idl_mint_accessor(JSContext *ctx, JSValueConst target, const char *name, int stepid, int expect);
 /* The exposure step of §3.7.6 and §3.7.7, defined beside the tables it reads. */
 static bool idl_global_member_refused(JSContext *ctx, JSValueConst target, const char *name,
                                       const char *at_file, int at_line);
@@ -6488,10 +6488,10 @@ static void idl_define_accessor_step(JSContext *ctx, JSValueConst target, const 
                                "through idl_install_accessor, which is the form that takes no getter at all");
     /* The getter and the setter each state a receiver. */
     IDL_RECEIVER_IS_TARGET(ctx, target, name, getter_stepid, at_file, at_line);
-    g = idl_mint_accessor(ctx, name, getter_stepid, 0);
+    g = idl_mint_accessor(ctx, target, name, getter_stepid, 0);
     if (setter_stepid >= 0) {
         IDL_RECEIVER_IS_TARGET(ctx, target, name, setter_stepid, at_file, at_line);
-        st = idl_mint_accessor(ctx, name, setter_stepid, 1);
+        st = idl_mint_accessor(ctx, target, name, setter_stepid, 1);
     }
     JS_DefinePropertyGetSet(ctx, (JSValue)target, a, g, st, flags);
     JS_FreeAtom(ctx, a);
@@ -6952,7 +6952,7 @@ static void idl_define_accessor(JSContext *ctx, JSValueConst target, const char 
     /* The getter is a plain C function with no pool entry; the setter is a step member. */
     if (setter_stepid >= 0) {
         IDL_RECEIVER_IS_TARGET(ctx, target, name, setter_stepid, at_file, at_line);
-        st = idl_mint_accessor(ctx, name, setter_stepid, 1);
+        st = idl_mint_accessor(ctx, target, name, setter_stepid, 1);
     }
     JS_DefinePropertyGetSet(ctx, (JSValue)target, a, g, st, flags);
     JS_FreeAtom(ctx, a);
@@ -6988,6 +6988,7 @@ void idl_install_members_at(JSContext *ctx, JSValueConst target, const JSCFuncti
                    "an interface's member table lists an operation that takes an argument or is not a plain "
                    "function: declare it with idl_method_id, which converts what it takes");
             v = JS_NewCFunction2(ctx, e->u.func.cfunc.generic, e->name, 0, e->u.func.cproto, e->magic);
+            JS_SetDefHome(ctx, v, target, e->name);
             flags = JS_PROP_C_W_E;
             break;
         case JS_DEF_PROP_INT32:
@@ -7058,6 +7059,7 @@ void idl_install_accessor_lenient_setter_at(JSContext *ctx, JSValueConst target,
                           idl_accessor_name(nb, sizeof nb, name, IDL_ACCESSOR_SET), 1,
                           JS_CFUNC_setter_magic, idl_lenient_setter_declare(this_is, iface, name));
     CHECK(!JS_IsException(st), "a Web IDL §3.4.2 [LegacyLenientSetter] setter could not be allocated");
+    JS_SetDefHome(ctx, st, target, nb);
     a = JS_NewAtom(ctx, name);
     DCHECK(a != JS_ATOM_NULL, "an IDL accessor name could not be interned");
     /* The descriptor is any attribute's; a page sees only that `set` is a function. */
@@ -7268,6 +7270,7 @@ static JSValue idl_mint_plain_getter(JSContext *ctx, JSValueConst target, const 
                              idl_accessor_name(nb, sizeof nb, name, IDL_ACCESSOR_GET), 0,
                              JS_CFUNC_getter_magic, getter_magic);
     CHECK(!JS_IsException(f), "an IDL attribute's getter could not be allocated");
+    JS_SetDefHome(ctx, f, target, nb);
     return f;
 }
 
@@ -7937,8 +7940,10 @@ static JSValue idl_mint_step(JSContext *ctx, const char *name, int stepid, JSCFu
 
 /* Mints an attribute's accessor. §3.7.6 makes a getter's length 0 and a setter's 1, whatever the attribute, and
    the derivation is asserted to agree. */
-static JSValue idl_mint_accessor(JSContext *ctx, const char *name, int stepid, int expect)
+static JSValue idl_mint_accessor(JSContext *ctx, JSValueConst target, const char *name, int stepid, int expect)
 {
+    char nb[IDL_ACCESSOR_NAME_MAX];
+    JSValue f;
     int idx = idl_member_of_step(stepid);
 
     DCHECKF(idx < 0 || idl_member_length_of(idl_member(idx)) == expect,
@@ -7947,7 +7952,18 @@ static JSValue idl_mint_accessor(JSContext *ctx, const char *name, int stepid, i
             "exactly one, so a declaration that says otherwise is describing an operation and not an attribute",
             expect ? "setter" : "getter", name ? name : "?",
             idl_member_length_of(idl_member(idx)), expect);
-    return idl_mint_step(ctx, name, stepid, JS_CFUNC_step, expect ? IDL_SEC_SETTER : IDL_SEC_GETTER);
+    f = idl_mint_step(ctx, name, stepid, JS_CFUNC_step, expect ? IDL_SEC_SETTER : IDL_SEC_GETTER);
+    JS_SetDefHome(ctx, f, target, idl_accessor_name(nb, sizeof nb, name, expect ? IDL_ACCESSOR_SET : IDL_ACCESSOR_GET));
+    return f;
+}
+
+/* Mints an operation defined on `target`. */
+static JSValue idl_mint_operation(JSContext *ctx, JSValueConst target, const char *name, int stepid)
+{
+    JSValue f = idl_mint_step(ctx, name, stepid, JS_CFUNC_step, IDL_SEC_METHOD);
+
+    JS_SetDefHome(ctx, f, target, name);
+    return f;
 }
 
 /* Mints without installing, for a function a C caller holds (core/html/focus.c, core/frame/remote_object.c,
@@ -8064,8 +8080,7 @@ void idl_install_method_at(JSContext *ctx, JSValueConst target, const char *name
     IDL_RECEIVER_IS_TARGET(ctx, target, name, stepid, at_file, at_line);
     /* Web IDL §3.7.7 Operations, define the operations: DefinePropertyOrThrow(target, id, desc) with a modifiable
        desc, never a [[Set]], which on a [Global] target walks the prototype chain into WindowProperties. */
-    CHECK(JS_DefinePropertyValueStr(ctx, (JSValue)target, name,
-                                    idl_mint_step(ctx, name, stepid, JS_CFUNC_step, IDL_SEC_METHOD),
+    CHECK(JS_DefinePropertyValueStr(ctx, (JSValue)target, name, idl_mint_operation(ctx, target, name, stepid),
                                     JS_PROP_C_W_E) >= 0,
           "idl: an operation could not be defined on its target");
 }
@@ -8083,7 +8098,7 @@ void idl_install_method_unforgeable_at(JSContext *ctx, JSValueConst target, cons
     /* An instance has no class string, so this asks only of a component that passed a prototype by mistake. */
     IDL_RECEIVER_IS_TARGET(ctx, target, name, stepid, at_file, at_line);
     JS_DefinePropertyValueStr(ctx, (JSValue)target, name,
-                              idl_mint_step(ctx, name, stepid, JS_CFUNC_step, IDL_SEC_METHOD),
+                              idl_mint_operation(ctx, target, name, stepid),
                               JS_PROP_ENUMERABLE);
 }
 
@@ -8097,6 +8112,8 @@ void idl_install_method_unforgeable_at(JSContext *ctx, JSValueConst target, cons
 void idl_install_step_method_at(JSContext *ctx, JSValueConst target, const char *name, int length, int stepid,
                                 const char *at_file, int at_line)
 {
+    JSValue f;
+
     DCHECK(stepid >= 0, "a step method was installed before its definition was registered");
     DCHECK(idl_member_of_step(stepid) < 0,
            "a DECLARED IDL member was installed through idl_install_step_method — it has a pool entry, so it "
@@ -8105,9 +8122,9 @@ void idl_install_step_method_at(JSContext *ctx, JSValueConst target, const char 
     if (idl_global_member_refused(ctx, target, name, at_file, at_line)) return;
     IDL_NOTE_MEMBER(ctx, target, name);
     /* §3.7.7's define the operations: a define, never a [[Set]] (see idl_install_method_at). */
-    CHECK(JS_DefinePropertyValueStr(ctx, (JSValue)target, name,
-                                    JS_NewCFunction2(ctx, NULL, name, length, JS_CFUNC_step, stepid),
-                                    JS_PROP_C_W_E) >= 0,
+    f = JS_NewCFunction2(ctx, NULL, name, length, JS_CFUNC_step, stepid);
+    JS_SetDefHome(ctx, f, target, name);
+    CHECK(JS_DefinePropertyValueStr(ctx, (JSValue)target, name, f, JS_PROP_C_W_E) >= 0,
           "idl: a step operation could not be defined on its target");
 }
 
