@@ -1,0 +1,151 @@
+# The native dev fixture binary built once and its documents run over many runners. A push to the session branch (a
+# candidate, engine/publish.mjs --candidate) runs every document, and replays the ones whose fixture the range changed.
+# The table is ci/<sha>/fixtures.md on the ci-results branch.
+name: fixtures
+
+on:
+  push:
+    branches: ["claude/hard-problems-workarounds-m5ey5o"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Revision to test (branch, tag or SHA)"
+        default: main
+      docs:
+        description: "Documents, separated by spaces (name@2000 for a work quantum); `all`, or empty for none"
+        default: all
+      replay:
+        description: "Documents to park and resume as well; `all`, or empty for none"
+        default: ""
+
+concurrency:
+  group: fixtures-${{ github.ref }}-${{ inputs.docs }}-${{ inputs.replay }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SHARDS: 14
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      shards: ${{ steps.lists.outputs.shards }}
+      sha: ${{ steps.lists.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revision
+        shell: bash
+        env:
+          REF: ${{ inputs.ref || github.sha }}
+        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # llvm-ar makes the native program's archives (engine/icu.mjs); the image has clang and no unversioned llvm-ar.
+      - name: Toolchain
+        shell: bash
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq llvm lld
+      - uses: actions/cache@v4
+        with:
+          path: engine/.work/obj
+          key: native-obj-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: native-obj-
+      - name: Build
+        shell: bash
+        run: node engine/build.mjs native
+      - name: Documents
+        id: lists
+        shell: bash
+        env:
+          DOCS: ${{ github.event_name == 'push' && 'all' || inputs.docs }}
+          REPLAY: ${{ inputs.replay }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"; d="$RUNNER_TEMP/bin"
+          cp engine/host/out/qjs-native-none "$d/"
+          (cd engine/host && ./out/qjs-native-none --list-docs) | tr ' ' '\n' | grep . > "$d/every"
+          list() { if [ "$1" = all ]; then cat "$d/every"; else tr ' ' '\n' <<< "$1" | grep . || true; fi; }
+          list "$DOCS" > "$d/docs"
+          if [ "$EVENT" = push ]; then
+            git diff --name-only "$(git merge-base origin/main HEAD)" HEAD -- 'engine/host/fixture/*' \
+              | sed 's,.*/,,; s/\.[ch]$//' | sort -u | grep -xF -f "$d/every" > "$d/replay" || true
+          else
+            list "$REPLAY" > "$d/replay"
+          fi
+          echo "$(wc -l < "$d/docs") documents, $(wc -l < "$d/replay") replayed"
+          echo "shards=$(node -p "JSON.stringify([...Array($SHARDS).keys()])")" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixture-binary
+          path: ${{ runner.temp }}/bin
+          retention-days: 7
+
+  run:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.build.outputs.shards) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-binary
+          path: engine/host/out
+      - name: Run
+        shell: bash
+        run: |
+          chmod +x engine/host/out/qjs-native-none
+          bash testing/ci/fixture_shard.sh engine/host/out/qjs-native-none ${{ matrix.shard }} "$SHARDS" \
+            "$RUNNER_TEMP/rows/${{ matrix.shard }}.tsv" engine/host/out/docs engine/host/out/replay
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.shard }}
+          path: ${{ runner.temp }}/rows
+          retention-days: 7
+
+  table:
+    needs: [build, run]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixture-binary
+          path: ${{ runner.temp }}/bin
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rows-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/rows
+      - name: Table
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/result"; rc=0
+          bash testing/ci/fixture_table.sh "$RUNNER_TEMP/result/fixtures.md" "$RUNNER_TEMP/bin/docs" \
+            "$RUNNER_TEMP/bin/replay" "$RUNNER_TEMP"/rows/*.tsv || rc=$?
+          bash testing/ci/publish_results.sh "${{ needs.build.outputs.sha }}" "$RUNNER_TEMP/result"
+          exit $rc
