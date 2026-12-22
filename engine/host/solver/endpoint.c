@@ -3184,7 +3184,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     for (int i = 0; i < kvb.n; i++)
         if (kvb.e[i].loc == EP_QUERY && !kvb.e[i].has_hole) operations_of_query(&ops, kvb.e[i].name, kvb.e[i].val);
     NoveltyId nid = endpoint_identity(method, path, prov, driven, &kvb, &ops);
-    EpSite site = sighting_mechanism(door, body != NULL) == EPM_CODE ? site_now(ctx) : (EpSite){ 0, 0, 0, 0 };
+    EpSite site = sighting_mechanism(door, body != NULL) != EPM_LOAD ? site_now(ctx) : (EpSite){ 0, 0, 0, 0 };
 
     for (int i = 0; i < g_eps_n; i++) {                 /* merge into an existing same-identity endpoint */
         if (same_identity(&g_eps[i], method, path, prov, driven, &kvb, &ops)) {
