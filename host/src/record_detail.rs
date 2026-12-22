@@ -438,13 +438,13 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         .clone()
         .find(|w| w.acts.is_some())
         .or_else(|| sightings.next());
-    let checks = shown.map_or(&[][..], |w| &w.assumed[..]);
-    for x in checks {
+    let checks = shown.map_or_else(Vec::new, |w| w.assumed.assumed());
+    for x in &checks {
         l.field("needs", &plain_words::assumed(x, &a.partition));
     }
     let sets = a.assumes.iter().flatten();
     for (k, set) in sets.filter(|s| !s.is_empty()).enumerate() {
-        for (i, x) in set.iter().enumerate() {
+        for (i, x) in set.priced().iter().enumerate() {
             let label = match (i, k) {
                 (0, 0) => "needs",
                 (0, _) => "or needs",
@@ -576,6 +576,7 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
         l.heading("Assumed state");
         for (k, set) in sets.iter().enumerate() {
             let v: Vec<String> = set
+                .priced()
                 .iter()
                 .map(|x| format!("{} {}", x.kind, x.name))
                 .collect();
@@ -610,7 +611,7 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
             Some(j) => steps(l, Some(j), attack),
             None => l.field("steps", "a called member has no act a person performs"),
         }
-        for x in &w.assumed {
+        for x in &w.assumed.assumed() {
             l.field("assumed", &plain_words::assumed(x, &a.partition));
         }
         match &w.proof {

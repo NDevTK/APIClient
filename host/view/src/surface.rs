@@ -4,7 +4,9 @@
 //! rows that changed since its last revision.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
+use crate::assumptions::Assumptions;
 use crate::body::Composed;
 use crate::identity::Identity;
 
@@ -274,6 +276,29 @@ pub enum Assumed {
     },
 }
 
+impl Assumed {
+    /// The key a record's list is in the order of: pins, branches, then completions, each by its text.
+    pub fn order(&self) -> (u8, &str, &str, &str, i64, &[Over]) {
+        match self {
+            Assumed::Pin {
+                source,
+                value,
+                kind,
+            } => (0, source, value, kind, 0, &[]),
+            Assumed::Branch {
+                decision,
+                taken,
+                over,
+            } => (1, decision, "", "", i64::from(*taken), over),
+            Assumed::Outcome {
+                decision,
+                completion,
+                over,
+            } => (2, decision, "", "", *completion, over),
+        }
+    }
+}
+
 /// What an assumed decision is over (concolic.h's CONCOLIC_DECISION_OVER), in that order: a decision lists each
 /// population its subject's root holds a member of.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -320,7 +345,7 @@ pub struct Witness {
     /// The flow's acts in performance order as the engine's JSON text (solver/act_list.h); None where a called
     /// member has no act a person performs.
     pub acts: Option<String>,
-    pub assumed: Vec<Assumed>,
+    pub assumed: Assumptions,
     pub proof: Option<Proof>,
 }
 
@@ -354,7 +379,7 @@ pub struct ApiRow {
     pub url_authority: UrlAuthority,
     pub needs: Option<Needs>,
     /// The minimal assumption sets; None where no flow composed a sighting.
-    pub assumes: Option<Vec<Vec<Assumption>>>,
+    pub assumes: Option<Vec<Assumptions>>,
     /// The minimal input class per attacker source, sorted by source bytewise; None where no flow composed a
     /// sighting, empty where some path reached the record depending on no attacker source.
     pub input_class: Option<Vec<SourceInput>>,
@@ -362,7 +387,7 @@ pub struct ApiRow {
     pub headers: Vec<(String, String)>,
     pub body: Option<Body>,
     /// One per distinct sighting witness; None for a sighting no flow stood at.
-    pub witnesses: Vec<Option<Witness>>,
+    pub witnesses: Vec<Option<Arc<Witness>>>,
 }
 
 /// How an attacker puts the bytes of a finding's or a parked search's source in front of the victim (solve.c's
@@ -724,6 +749,22 @@ impl Feed {
             return;
         }
         self.change(key, Some(row));
+    }
+
+    /// The row of `key`, which has one, changed where it stands.
+    pub fn edit(&mut self, key: &RowKey, change: impl FnOnce(&mut Row)) {
+        let Some((at, Some(row))) = self.rows.get_mut(key) else {
+            debug_assert!(false, "a row that is not in the feed was edited");
+            return;
+        };
+        change(row);
+        self.revision += 1;
+        let moved = self
+            .order
+            .remove(at)
+            .expect("a row's revision indexes its key");
+        self.order.insert(self.revision, moved);
+        *at = self.revision;
     }
 
     /// The row of `key` gone; a key with no row is no change.
