@@ -1,11 +1,8 @@
 # The web-platform-tests areas engine/wpt.mjs measures, run by the native dev host over many runners. The table is
-# ci/<sha>/wpt.md on the ci-results branch.
+# ci/<sha>/wpt.md on the ci-results branch. The daily run ends at once where main's commit already has one.
 name: wpt
 
 on:
-  push:
-    branches: ["claude/hard-problems-workarounds-m5ey5o"]
-    paths: [".github/workflows/wpt.yml", "testing/ci/wpt_*"]
   schedule:
     - cron: "23 4 * * *"
   workflow_dispatch:
@@ -28,7 +25,30 @@ env:
   SHARDS: 12
 
 jobs:
+  new:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.ask.outputs.run }}
+    steps:
+      - id: ask
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          if [ "$EVENT" = schedule ]; then
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/ci/$GITHUB_SHA/wpt.md?ref=ci-results")
+            case $code in 200) run=false ;; 404) ;; *) echo "the results branch answered $code"; exit 1 ;; esac
+          fi
+          echo "$GITHUB_SHA: run=$run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: new
+    if: needs.new.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     outputs:
