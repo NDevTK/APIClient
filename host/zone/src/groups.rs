@@ -141,7 +141,7 @@ fn address(a: &ApiRow) -> (String, Vec<Piece>) {
 /// of the template's params.
 pub fn key_of(a: &ApiRow, splits: &Splits) -> (GroupKey, Vec<Vec<String>>) {
     let (origin, pieces) = address(a);
-    let (template, mut values) = template::of_pieces(&pieces);
+    let (template, mut values) = template::of_pieces(&pieces, a.kind == RequestKind::Asset);
     let mut key = GroupKey {
         origin,
         method: a.method.clone(),
