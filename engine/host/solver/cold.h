@@ -648,9 +648,10 @@ void cold_park_flow(Flow *f);
 void cold_park_begin(void);
 /* How many bytes the host's store can keep of a park, records and blobs, UINT64_MAX until it is stated. Under a stated
    room the members are written in the order of their value, and those after the last that fits are left out of the
-   document, each marked `park_left` (flow.h); cold_park_left is how many. */
+   document, each marked `park_left` (flow.h); cold_park_left is how many, and cold_park_members how many it names. */
 void cold_park_set_room(uint64_t bytes);
 long cold_park_left(void);
+long cold_park_members(void);
 bool cold_park_write_members(size_t bytes);
 
 /* THE PARK DOCUMENT AS THIS FILE HOLDS IT — the ';'-joined records, which is exactly the string cold_resume
