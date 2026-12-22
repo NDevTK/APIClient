@@ -39,6 +39,7 @@
 #include "core/html/html_script.h"
 #include "core/html/user_activation.h"
 #include "core/timing/navigation_timing.h"
+#include "core/frame/ancestor_throttle.h"
 #include "core/frame/navigation_request.h"
 #include "core/frame/navigation_sandboxing.h"
 #include "core/loader/document_load_decode.h"
@@ -543,9 +544,13 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
         CHECK(opener_id != NULL && sandbox != NULL,
               "navigable: OOM naming a navigated navigable's §7.2.2.4 opener or sandboxing flags for the zone");
         engine_notice_clock(clock);
-        /* The peer will hold a WindowProxy for an opener this agent hosts, so this document may not run its
-           timelines out before the peer reads or posts to it (the create arm's rule for the same link). */
-        if (window_proxy_is(opener) && !window_proxy_is_remote(opener)) engine_set_referenced(1);
+        /* The peer will hold a WindowProxy for an opener or a parent this agent hosts, and tells a parent of its
+           `load`, so this document may not run its timelines out before the peer reads or posts to it (the create arm's
+           rule for the same link). */
+        JSValue container = window_proxy_container(ctx, proxy);
+        if (JS_IsObject(container) || (window_proxy_is(opener) && !window_proxy_is_remote(opener)))
+            engine_set_referenced(1);
+        JS_FreeValue(ctx, container);
         JS_FreeValue(ctx, opener);
         const char *const fields[NAVIGABLE_PROVISION_N] = {
             [NAVIGABLE_PROVISION_DOCUMENT] = world_doc_name(incoming),
@@ -1555,6 +1560,37 @@ void navigable_script_result(JSContext *target, JSValueConst result)
     JS_FreeValue(target, fn);
 }
 
+/* Whether the response at `url`, of this agent's origin, may be shown in the frame `proxy` (ancestor_throttle.h). `csp` is its
+   enforced policies' text. A response of another origin is asked by the instance that makes its Document (main.c). */
+static bool nav_load_framing_admitted(JSContext *ctx, JSValueConst proxy, const UrlRecord *url, const char *csp,
+                                      const HeaderList *headers)
+{
+    const Origin *self = origin_same_as_url(origin_agent(), url) ? origin_agent() : origin_of_url(url);
+    JSValue container = window_proxy_container(ctx, proxy);
+    JSContext *embedder;
+    char **xfo, *ancestors;
+    size_t n_xfo = 0;
+    CspList list;
+    bool admitted;
+
+    if (!JS_IsObject(container)) {   /* a frame removed since, whose load shows nothing */
+        JS_FreeValue(ctx, container);
+        return true;
+    }
+    embedder = document_realm_of(node_of(container));
+    JS_FreeValue(ctx, container);
+    DCHECK(embedder != NULL, "a frame's response was judged for an embedder whose document has no realm");
+    memset(&list, 0, sizeof list);
+    csp_list_parse(&list, csp ? csp : "", csp ? strlen(csp) : 0, self, CSP_DISPOSITION_ENFORCE);
+    xfo = header_list_get_decode_split(headers, "x-frame-options", &n_xfo);
+    ancestors = document_framing_ancestors(embedder);
+    admitted = ancestor_throttle_admits(self, &list, xfo, n_xfo, ancestors);
+    free(ancestors);
+    header_values_free(xfo, n_xfo);
+    csp_list_free(&list);
+    return admitted;
+}
+
 static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     NavLoadState *s = st;
@@ -1634,7 +1670,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        binding to move, and one flag is what keeps those two facts from being asked twice. */
     bool swapped = false;
     /* whether §7.4.5's response origin is this agent's — false sends the Document to a peer (the peer arm) */
-    bool in_agent;
+    bool in_agent, framed_out;
     size_t body_len = 0;
     SandboxFlags final_flags, csp_flags;
     uint32_t doc, oid = 0;
@@ -1973,6 +2009,11 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     /* Which instance the incoming Document belongs to. The server chooses it, by a redirect or a sandbox
        directive, so it is a branch. The peer arm is taken after §7.1.3.2's group switch, which takes precedence. */
     in_agent = child_in_this_agent(origin);
+    /* A response that refuses to be framed leaves the frame an opaque document, as Chrome 159.0.8154.112 shows it, and its
+       `load` fires. */
+    framed_out = fetches && !window_proxy_is_top_level(proxy) &&
+                 !nav_load_framing_admitted(ctx, proxy, &dest, resp_csp, &response_headers);
+    if (framed_out) in_agent = false;
     /* §8.1.3.1's top-level origin, as `tlu` is chosen: this Document's for a top-level traversable, else the
        one the navigable was created with, which is what a cross-origin frame's permissions are keyed by. */
     tlo = window_proxy_is_top_level(proxy) ? origin : window_proxy_top_level_origin(proxy);
@@ -2031,7 +2072,10 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        incoming Document is built in a peer instance. The zone answered `peer` above for a response URL of
        another origin, so what reaches here is a response of this origin whose final sandboxing flags make its
        origin opaque. */
-    if (!swapped && !in_agent)
+    if (framed_out)
+        nav_load_to_peer(ctx, s, proxy, NAVIGATION_REQUEST_ERROR_URL, origin_determine(NULL, true, NULL),
+                         nav_load_sandbox_flags(ctx, s), "-", /*srcdoc*/ NULL, /*about_base*/ NULL);
+    else if (!swapped && !in_agent)
         nav_load_to_peer(ctx, s, proxy, dest_url, origin, final_flags, held, resource, about_base);
     /* Fetch §4.7 "HTTP-network fetch" stores a credentialed response's Set-Cookie before anything reads the
        response. The trusted zone hands this answer only the pairs whose URL is this agent's origin and routes

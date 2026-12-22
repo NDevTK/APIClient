@@ -46,7 +46,7 @@
 #include "core/html/html_meta_default_style.h"
 #include "core/html/html_meta_referrer.h"  /* §4.2.5.1's `referrer`: the referrer policy one `<meta>` sets */
 #include "core/url/url.h"                  /* §2.4.3's fallback base URL asks whether an address matches about: */
-#include "core/frame/csp_source_list.h"   /* CSP §6.4.2.1's per-ancestor frame-ancestors match */
+#include "core/frame/ancestor_throttle.h"
 #include "core/dom/dom_token_list.h"
 #include "core/dom/collections.h"
 #include "core/html/html_options_collection.h"
@@ -1907,48 +1907,46 @@ void document_state_x_frame_options(JSContext *ctx, char *const *values, size_t 
 bool document_embeddable_cross_origin(JSContext *ctx, const UrlRecord *ancestor)
 {
     Document *d = doc_here(ctx);
-    const CspList *list = policy_container_csp_list(d->policy);
-    bool stated = false, set_deny = false, set_allowall = false, set_sameorigin = false;
-    size_t i, j, distinct = 0;
+    UrlRecord own;
+    const char *u = document_url(ctx);
+    const Origin *self;
+    char *from;
+    bool parsed, admits;
 
     DCHECK(d->xfo_stated, "a Document's embeddability was asked before its creating operation stated the "
                           "response's X-Frame-Options (document_state_x_frame_options)");
-    /* HTML §7.7 "The `X-Frame-Options` header" steps 2.1 and 2.2: an enforced frame-ancestors decides, by CSP
-       §6.4.2.1. A local URL is always allowed. */
-    {
-        UrlRecord own;
-        const char *u = document_url(ctx);
-        bool local;
-
-        url_record_init(&own);
-        local = url_parse(&own, u, strlen(u), NULL) && url_scheme_is_local(own.scheme);
+    url_record_init(&own);
+    parsed = url_parse(&own, u, strlen(u), NULL);
+    /* CSP §6.4.2.1 step 1: a local URL is always allowed. */
+    if (!parsed || url_scheme_is_local(own.scheme)) {
         url_record_free(&own);
-        if (local) return true;
+        return true;
     }
-    for (i = 0; i < list->n_policies; i++) {
-        const CspDirective *dir;
+    self = origin_same_as_url(origin_agent(), &own) ? origin_agent() : origin_of_url(&own);
+    url_record_free(&own);
+    from = url_serialize_origin(ancestor);
+    CHECK(from != NULL, "document: OOM naming a page that would embed this one");
+    admits = ancestor_throttle_admits(self, policy_container_csp_list(d->policy), d->xfo, d->n_xfo, from);
+    free(from);
+    return admits;
+}
 
-        if (!csp_policy_is_enforced(&list->policies[i])) continue;
-        if (!(dir = csp_policy_directive(&list->policies[i], "frame-ancestors"))) continue;
-        stated = true;
-        if (csp_source_list_match_url(dir, ancestor, list->self_origin, 0) != CSP_MATCHES) return false;
+char *document_framing_ancestors(JSContext *ctx)
+{
+    Document *d = doc_here(ctx);
+    const char *own = origin_serialized(window_proxy_origin(document_window_proxy(ctx)));
+    char *above = document_ancestor_origins_serialize(ctx, d->ancestor_origin_strings), *out;
+
+    if (!document_ancestor_origins_serialized_has_ancestors(above)) above[0] = '\0';
+    out = lexbor_malloc(strlen(own) + strlen(above) + 2);
+    CHECK(out != NULL, "document: OOM naming a frame's ancestors");
+    strcpy(out, own);
+    if (*above) {
+        strcat(out, " ");
+        strcat(out, above);
     }
-    if (stated) return true;
-    if (!d->xfo) return true;
-    /* Steps 4-5: the values as a set, ASCII lowercase. */
-    for (i = 0; i < d->n_xfo; i++) {
-        for (j = 0; j < i && strcasecmp(d->xfo[j], d->xfo[i]) != 0; j++) {}
-        if (j < i) continue;
-        distinct++;
-        set_deny |= !strcasecmp(d->xfo[i], "deny");
-        set_allowall |= !strcasecmp(d->xfo[i], "allowall");
-        set_sameorigin |= !strcasecmp(d->xfo[i], "sameorigin");
-    }
-    if (distinct > 1) return !(set_deny || set_allowall || set_sameorigin);   /* steps 6-7 */
-    if (!strcasecmp(d->xfo[0], "deny")) return false;                           /* step 8 */
-    /* Step 9: `sameorigin` against a container document this Document is not same origin with. */
-    if (!strcasecmp(d->xfo[0], "sameorigin")) return false;
-    return true;
+    free(above);
+    return out;
 }
 
 /* See document.h. */

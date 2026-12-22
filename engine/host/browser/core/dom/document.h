@@ -424,6 +424,9 @@ void document_state_x_frame_options(JSContext *ctx, char *const *values, size_t 
    policy stating `frame-ancestors`, and when none does, HTML §7.7's check a navigation response's adherence to
    `X-Frame-Options`. */
 bool document_embeddable_cross_origin(JSContext *ctx, const UrlRecord *ancestor);
+/* The origins that a response navigated into a frame of this realm's Document has above it, the Document's own first, as
+   ancestor_throttle.h takes them. Owned. An ancestor that hid itself from `location.ancestorOrigins` is "null". */
+char *document_framing_ancestors(JSContext *ctx);
 /* The routes by which the attacker page (concolic_attacker_page) holds a handle to post this realm's Document a message (HTML §9.3.3
    "Posting messages"): `*frame` when it may embed the Document (document_embeddable_cross_origin), `*opener`
    when the Document is a top-level traversable's whose opener policy keeps the handle of the page that opened

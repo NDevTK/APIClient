@@ -2578,6 +2578,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/jsresult.h"
 #include "fixture/ttattr.h"
 #include "fixture/ttcode.h"
+#include "fixture/framing.h"
 #include "fixture/navreq.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
@@ -3361,6 +3362,7 @@ TF_DOCS[] = {
     { "jsresult", HTML_JSRESULT },
     { "ttattr", HTML_TTATTR },
     { "ttcode", HTML_TTCODE },
+    { "framing", HTML_FRAMING },
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
     { "nrfork", HTML_NRFORK },
@@ -8193,6 +8195,20 @@ static int hostreq_answer_all(JSContext *ctx)
                         goto answered;
                     }
                 }
+                /* `/framing/<name>` states the framing fields of its row (fixture/framing.h). */
+                static const char FRAMING[] = "https://x.test/framing/";
+                HeaderList framing = { 0 };
+                bool framing_doc = (size_t)(end - asked) > sizeof FRAMING - 1 && !memcmp(asked, FRAMING, sizeof FRAMING - 1);
+
+                if (framing_doc) {
+                    const char *name = asked + sizeof FRAMING - 1;
+
+                    for (size_t fi = 0; fi < COUNTOF(FRAMING_FIELDS); fi++)
+                        if (strlen(FRAMING_FIELDS[fi].name) == (size_t)(end - name) &&
+                            !memcmp(name, FRAMING_FIELDS[fi].name, (size_t)(end - name)))
+                            header_list_append(&framing, FRAMING_FIELDS[fi].field, FRAMING_FIELDS[fi].value);
+                    CHECK(framing.n > 0, "a framing document was asked for by a name no row states");
+                }
                 bool cookie_doc = false, reject_doc = false, xml_doc = false, xml_block_doc = false;
                 bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false;
                 size_t ask_len = (size_t)(end - asked), ak;
@@ -8213,24 +8229,26 @@ static int hostreq_answer_all(JSContext *ctx)
                 for (ak = 0; ak + 8 <= ask_len && !ifrunk; ak++) ifrunk = !memcmp(asked + ak, "/ifrunk/", 8);
                 for (ak = 0; ak + 8 <= ask_len && !locenc; ak++) locenc = !memcmp(asked + ak, "/locenc/", 8);
                 /* Fetch §2.2.6's response record (fetch_reply_new), as the trusted zone answers a same-origin load:
-                   status 200, no headers (the bytes come out of a string literal), the document's bytes, and a URL
-                   list of the address asked, since this fixture follows no redirect. */
+                   status 200, no headers but a framing row's (the bytes come out of a string literal), the document's
+                   bytes, and a URL list of the address asked, since this fixture follows no redirect. */
                 {
                     const char *docb = own_doc ? g_doc : cookie_doc ? DOC_COOKIE : reject_doc ? DOC_REJECT
                                      : xml_doc ? PARSECHECKPOINT_XML : xml_block_doc ? PARSEBLOCK_XML
                                      : fpaint_a ? FRAMEPAINT_A : fpaint_b ? FRAMEPAINT_B
-                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD : DOC;
+                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD
+                                     : framing_doc ? FRAMING_BODY : DOC;
                     size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
                                 : reject_doc ? sizeof DOC_REJECT - 1 : xml_doc ? sizeof PARSECHECKPOINT_XML - 1
                                 : xml_block_doc ? sizeof PARSEBLOCK_XML - 1 : fpaint_a ? sizeof FRAMEPAINT_A - 1
                                 : fpaint_b ? sizeof FRAMEPAINT_B - 1 : ifrunk ? sizeof IFRUNK_CHILD - 1
-                                : locenc ? sizeof LOCENC_CHILD - 1 : sizeof DOC - 1;
+                                : locenc ? sizeof LOCENC_CHILD - 1
+                                : framing_doc ? sizeof FRAMING_BODY - 1 : sizeof DOC - 1;
                     char *url = strndup(asked, (size_t)(end - asked));
-                    HeaderList none = { 0 };
 
                     CHECK(url != NULL, "the fixture could not copy a document load's address");
-                    v = fetch_reply_new(ctx, 200, "OK", &none, docb, docn, (const char *const *)&url, 1,
+                    v = fetch_reply_new(ctx, 200, "OK", &framing, docb, docn, (const char *const *)&url, 1,
                                         xml_doc || xml_block_doc ? "application/xhtml+xml" : "text/html", "basic");
+                    header_list_free(&framing);
                     free(url);
                 }
                 /* This fixture holds no response for a later provision record (`-`). */

@@ -219,6 +219,10 @@ impl Held {
     /// names no redirect of that instance, for that Document and to exactly that address, or where the page's own act
     /// has used it: `d` is then a request of its own and gets nothing from the token. An act of the tool's does not use
     /// it up, since the arms that share one answer each go on from it and the page's own act may be the last.
+    /// Named residual. Not covered: following a hop while the page's thread is busy, as Chrome's browser process does,
+    /// since the engine asks for each hop on that thread. Next diff builds: the frame-src, form-action and mixed content
+    /// checks of a hop in the zone, over the policies the load's first request states. Absence shows as: a redirect chain
+    /// whose later requests leave only after the page's long task ends.
     fn follow_redirect(
         &mut self,
         at: InstanceId,

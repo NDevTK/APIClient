@@ -40,6 +40,7 @@
 #include "browser/core/loader/document_load.h"       /* §7.4.5's load-a-document: the §7.5 subsection it runs */
 #include "browser/core/scripting.h"   /* §13.2.4.5: the root parser's scripting flag is its Document's */
 #include "browser/core/mime/mime_type.h"             /* §7.4.5's computed type is a MIME type record */
+#include "browser/core/frame/ancestor_throttle.h"   /* whether a response may be shown in its frame */
 #include "browser/core/frame/navigable.h"
 #include "browser/core/input/mouse_event_manager.h"   /* the intent qjs_person_hit_intent reads off the hit */
 #include "browser/core/dom/creation_name.h"   /* the element an act names */
@@ -530,6 +531,31 @@ static SerializedPolicyContainer qjs_inherited_container(const char *csp, const 
                                                NULL, referrer_policy);
 }
 
+/* Whether the response `np` came from, at `url`, may be shown in the frame it is created for, given its document's
+ * ancestor origins (core/frame/ancestor_throttle.h; the word for none admits). It is judged where the response's headers
+ * are: one that refuses shows nothing, so no markup of it is parsed and no script of it runs.
+ * Named residual. Not covered: an ancestor its container's `referrerpolicy` hides, which is "null" in `ancestors`, and the
+ * refused document's origin, which Chrome makes opaque. Next diff builds: the ancestors' own origins on the provision
+ * beside the list the page reads. Absence shows as: a frame with `referrerpolicy=no-referrer` whose response admits its
+ * embedder showing nothing. */
+static bool qjs_framing_admitted(const NavigationParams *np, const char *url, const char *ancestors)
+{
+    UrlRecord rec;
+    CspList list;
+    const Origin *self;
+    bool admitted;
+
+    CHECK(ancestors != NULL, "a document was created with no statement of its ancestor origins, so its framing cannot be judged");
+    CHECK(url_parse(&rec, url, strlen(url), NULL), "a document was created at an address that does not parse");
+    self = origin_of_url(&rec);
+    url_record_free(&rec);
+    memset(&list, 0, sizeof list);
+    csp_list_parse(&list, np->csp ? np->csp : "", np->csp ? strlen(np->csp) : 0, self, CSP_DISPOSITION_ENFORCE);
+    admitted = ancestor_throttle_admits(self, &list, np->x_frame_options, np->n_x_frame_options, ancestors);
+    csp_list_free(&list);
+    return admitted;
+}
+
 /* `headers` is the navigation response's header list, as HTTP field lines (`name: value`, one per line), which
  * core/fetch/headers.c parses into Fetch's list. §7.1.7's embedder policy, §7.5.1's opener policy row and §7.5.1's
  * `Origin-Agent-Cluster` read (§8.1.2.2's agent cluster key) all read names out of one list, and Fetch's `get`
@@ -679,6 +705,10 @@ QJS_EXPORT int qjs_init(const char *html, unsigned html_len, const char *url, co
     header_list_parse_field_lines(&response_headers, headers);
     navigation_params_from_response(&np, &response_headers, creation_flags,
                                     secure_context_url_potentially_trustworthy(top_level_url));
+    if (!qjs_framing_admitted(&np, url, ancestor_origins)) {
+        html = "";
+        html_len = 0;
+    }
     /* The list is not freed here: §7.4.5 reads this response twice, for the navigation params above and for the
        computed type that decides which kind of Document its bytes load as, at the parse below. */
 
@@ -1005,6 +1035,10 @@ QJS_EXPORT int qjs_join(const char *html, unsigned html_len, const char *url, co
     header_list_parse_field_lines(&response_headers, headers);
     navigation_params_from_response(&np, &response_headers, creation_flags,
                                     secure_context_url_potentially_trustworthy(top_level_url));
+    if (!qjs_framing_admitted(&np, url, ancestor_origins)) {
+        html = "";
+        html_len = 0;
+    }
     /* Held past the parse, for qjs_init's reason: §7.4.5 reads this response for its navigation params and for
        the computed type the parse dispatches on. */
 
