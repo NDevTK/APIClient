@@ -695,7 +695,8 @@ impl Instance {
     }
 
     /// The state its last step ended it in, by the count its last result document `doc` states of what a park wrote,
-    /// each park begun or written stated as `[host] @PARKED <json>`, `left` the members the store had no room for.
+    /// each park begun or written stated as `[host] @PARKED <json>`, `members` the ones
+    /// written and `left` the ones the store had no room for.
     fn end_park(
         &self,
         doc: &serde_json::Map<String, serde_json::Value>,
@@ -704,16 +705,16 @@ impl Instance {
             let n = doc.get(k).and_then(serde_json::Value::as_u64);
             n.ok_or_else(|| EngineFailure(format!("the result document states no count {k}")))
         };
-        let (records, bytes, left, flows) = (
+        let (records, bytes, left, members) = (
             count("_parkRecords")?,
             count("_parkBytes")?,
             count("_parkLeft")?,
-            count("_flows")?,
+            count("_parkMembers")?,
         );
         if self.parking || records > 0 {
             eprintln!(
                 "[host] @PARKED {}",
-                serde_json::json!({"instance": self.id.0, "person": self.observed, "members": flows,
+                serde_json::json!({"instance": self.id.0, "person": self.observed, "members": members,
                                    "records": records, "bytes": bytes, "left": left})
             );
         }
