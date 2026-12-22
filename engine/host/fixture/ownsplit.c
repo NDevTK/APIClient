@@ -14,7 +14,7 @@ static void probes_ownsplit(const char *js, Probe *tab, int *n) {
              "the page's own run read, wrote or called past a TypeError a browser throws");
     const Probe rows[] = { { "ownsplit-end", end, "/api/osend", SESS_EXPLORE, ewhy },
                            { "ownsplit-one", one, "osPairs", SESS_EXPLORE, why, .reach = "ownsplit-end" },
-                           { "ownsplit-throws", left, "__osState", SESS_EXPLORE, lwhy, .reach = "ownsplit-end" } };
+                           { "ownsplit-throws", left, "__osState", SESS_EXPLORE, lwhy, .gate = "ownsplit-end" } };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 

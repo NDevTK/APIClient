@@ -1314,7 +1314,7 @@ int result_cold_json(JsonBuf *b) {
     long adv_asked, adv_declined, adv_raced, adv_raced_arrival;
     long awaiting_rows;   /* the awaited-rows gauge */
     /* what the emitted @H array is a fraction of, and what of it predates any program — endpoint.h */
-    long ep_minted, ep_assets, ep_emitted, ep_pre_program;
+    long ep_assets, ep_emitted, ep_pre_program;
     long ep_asks, ep_ask_pre, ep_ask_sup, ep_ask_merged, ep_ask_minted, ep_ask_merged_pre;
     long ep_ask_origin_finding, ep_ask_origin_driven;
     /* …and what stands in front of the door those six are counted at: solver/endpoint.h states the contract,
@@ -1447,9 +1447,8 @@ int result_cold_json(JsonBuf *b) {
     cold_preview_census(&pv);
     engine_frontier_census(&e);
     awaiting_rows = engine_rows_awaiting_bytes();
-    /* What the emitted @H array is a fraction of, read once beside the other gauges; endpoint.c asserts the two
-       arms sum to the mint where all three are in one hand. */
-    endpoint_surface_census(&ep_minted, &ep_assets, &ep_emitted, &ep_pre_program);
+    /* What the emitted @H array holds, read once beside the other gauges. */
+    endpoint_surface_census(&ep_assets, &ep_emitted, &ep_pre_program);
     endpoint_ask_census(&ep_asks, &ep_ask_pre, &ep_ask_sup, &ep_ask_merged, &ep_ask_minted,
                         &ep_ask_merged_pre, &ep_ask_origin_finding, &ep_ask_origin_driven);
     decide_replay_stats(&rp_hits, &rp_left, &rp_left_arms);
@@ -2089,7 +2088,6 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET_OBJECT(program_cursors, cursors);
     METRIC_SET_OBJECT(programs_ahead, ahead);
     METRIC_SET_OBJECT_BUF(sale_census, &sale);
-    METRIC_SET(ep_minted, ep_minted);
     METRIC_SET(ep_assets, ep_assets);
     METRIC_SET(ep_emitted, ep_emitted);
     METRIC_SET(ep_pre_program, ep_pre_program);
@@ -2678,7 +2676,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      (unsigned long long)ancestry.asks, (unsigned long long)ancestry.steps,
                      ancestry.steps_max, ancestry.depth_max,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
-                     JSON_BUF_PIECE, JSON_BUF_PIECE,
+                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      place.asks, place.served, place.walks, place.placements,
                      place.origin_asks, place.origin_served, place.origin_derived,
                      casc.asks_life, casc.served_life, casc.resolved_life,

@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::body::Composed;
-use crate::endpoint::{GroupKey, ObservedRow};
+use crate::endpoint::{GroupKey, GroupRow, ObservedRow, RequestKind};
 use crate::identity::Identity;
 
 /// How the engine came to know a value (solver/engine.h's engine_provenance_token).
@@ -333,12 +333,16 @@ pub struct ApiRow {
     pub partition: String,
     pub identity: Identity,
     pub class: RecordClass,
+    pub kind: RequestKind,
     pub method: String,
     /// The path shape: a concrete address's bytes, or a concolic one's shape with `{hole}` segments.
     pub address: String,
     /// The same address as spans whose texts concatenate to it: the page's bytes as literals at the record's
     /// provenance, and each hole with the root of the unknowns it spells.
     pub address_spans: Vec<Segment>,
+    /// The URL the first span reads as against its document's base; None where the address begins with an unknown or
+    /// the page's bytes there are no URL.
+    pub resolved: Option<String>,
     pub provenance: Provenance,
     /// Whether the sighting was minted in a drive of a function the page never called.
     pub driven: bool,
@@ -618,6 +622,8 @@ pub enum RowKey {
     Parked(String, Search),
     /// A record, by its partition and emission identity.
     Record(String, Identity),
+    /// An endpoint's records.
+    Group(GroupKey),
     /// What the person's page sent to an endpoint, by the endpoint.
     Observed(GroupKey),
     /// A refused request, by the zone's order.
@@ -632,6 +638,7 @@ pub enum Row {
     Api(Box<ApiRow>),
     Finding(Box<FindingRow>),
     Entry(Box<EntryRow>),
+    Group(Box<GroupRow>),
     Observed(Box<ObservedRow>),
     Refused(Box<RefusedRow>),
 }
@@ -644,6 +651,7 @@ impl Row {
             Row::Api(a) => RowKey::Record(a.partition.clone(), a.identity),
             Row::Finding(f) => RowKey::Record(f.partition.clone(), f.identity),
             Row::Entry(e) => RowKey::Record(e.partition.clone(), e.identity),
+            Row::Group(g) => RowKey::Group(g.key.clone()),
             Row::Observed(o) => RowKey::Observed(o.key.clone()),
             Row::Refused(r) => RowKey::Refused(r.seq),
         }

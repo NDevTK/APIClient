@@ -11398,17 +11398,14 @@ JSValue concolic_chain_holds_hook(JSContext *ctx, JSValueConst link, JSValueCons
     if (!concolic_is(link)) return JS_UNINITIALIZED;
     DCHECK(JS_IsObject(target), "a prototype chain was asked whether it holds something that is not an Object — "
                                 "§7.3.21 step 5 and §20.1.3.3 step 2 each make the target an Object first");
-    /* A value of a primitive type in every world has no chain. */
-    if (cty_of_operand(link) && !(cty_of_operand(link) & CTY_OBJECT)) return JS_FALSE;
     st = concolic_example_state(link);
     if (!concolic_is(target) && (st == CONCOLIC_EX_HELD || st == CONCOLIC_EX_DETERMINED)) {
         JSValue ex = concolic_example(ctx, link);
         int holds;
 
-        /* A null link ends the walk (step 6.b), and a value that is not an Object has none (§7.3.21 step 3, §20.1.3.3
-           step 1). */
-        if (!JS_IsObject(ex)) example = JS_FALSE;
-        else if (example_chain_holds(ctx, ex, target, &holds)) example = JS_NewBool(ctx, holds);
+        /* A null link ends the walk (step 6.b); a primitive example is no link [[GetPrototypeOf]] answers. */
+        if (JS_IsNull(ex)) example = JS_FALSE;
+        else if (JS_IsObject(ex) && example_chain_holds(ctx, ex, target, &holds)) example = JS_NewBool(ctx, holds);
         JS_FreeValue(ctx, ex);
     }
     r = concolic_new_derived(ctx, "[[GetPrototypeOf]] chain holds", ops, 2, example);
@@ -12075,8 +12072,16 @@ static JSValue concolic_exotic_get_prototype(JSContext *ctx, JSValueConst obj) {
         return JS_GetClassProto(ctx, JS_CLASS_ARRAY);
     /* Derived once and held. The operand is the receiver, so the answer's identity is composed from this
        value's own, and two asks about one record are one question here and at the link walk's seam. */
-    if (JS_IsUninitialized(c->proto))
-        c->proto = concolic_new_derived(ctx, "[[GetPrototypeOf]]", &obj, 1, JS_UNDEFINED);
+    if (JS_IsUninitialized(c->proto)) {
+        JSValue ex, link = JS_UNDEFINED;
+
+        /* The example's own link, a primitive's being its wrapper's (§7.1.20 ToObject); a Proxy's is the page's code. */
+        if (record_example(ctx, c, &ex) && !JS_IsUndefined(ex) && !JS_IsNull(ex) && !JS_IsProxy(ex))
+            link = JS_GetPrototype(ctx, ex);
+        JS_FreeValue(ctx, ex);
+        CHECK(!JS_IsException(link), "concolic: an example's prototype could not be read");
+        c->proto = concolic_new_derived(ctx, "[[GetPrototypeOf]]", &obj, 1, link);
+    }
     /* concolic_new_derived answers JS_UNINITIALIZED only when no operand is unknown, and the receiver reached
        this entry through this class's own exotic table; said here because JS_GetPrototype's own check would
        report only that the answer is neither an Object nor null. */
