@@ -2112,6 +2112,22 @@ typedef struct JSShapeProperty {
     JSAtom atom; /* JS_ATOM_NULL = free property entry */
 } JSShapeProperty;
 
+/* An ordered key list, shared: keys `from` to `from + n` of a list whose first `from` are `parent`'s. A key once
+   written never changes, so a list is a run and a count (JSKeyOrder), many lists stand on one run, and a list that
+   adds a key to another's costs that key. */
+typedef struct JSKeyRun {
+    struct JSKeyRun *parent;        /* owned */
+    int refs;
+    uint32_t from, n, cap;
+    JSAtom *keys;                   /* each owned */
+} JSKeyRun;
+
+/* The first `n` keys of `run`'s list, `n` past run->from; no run for the empty list. Holds one reference. */
+typedef struct JSKeyOrder {
+    JSKeyRun *run;
+    uint32_t n;
+} JSKeyOrder;
+
 struct JSShape {
     /* hash table of size hash_mask + 1 before the start of the
        structure (see prop_hash_end()). */
@@ -2124,6 +2140,9 @@ struct JSShape {
     int prop_size; /* allocated properties */
     int prop_count; /* include deleted properties */
     int deleted_prop_count;
+    /* The order of the keys at positions below `order_at` (js_key_order_read), 0 before anything read it. */
+    JSKeyOrder order;
+    int order_at;
     JSShape *shape_hash_next; /* in JSRuntime.shape_hash[h] list */
     JSObject *proto;
     uint32_t hash_table[]; /* prop_hash_mask + 1 elements, then prop[prop_size] */
@@ -8136,6 +8155,84 @@ static void js_shape_hash_unlink(JSRuntime *rt, JSShape *sh)
     rt->shape_hash_count--;
 }
 
+static void js_key_run_free(JSRuntime *rt, JSKeyRun *r)
+{
+    while (r && --r->refs == 0) {
+        JSKeyRun *parent = r->parent;
+
+        for (uint32_t i = 0; i < r->n; i++) JS_FreeAtomRT(rt, r->keys[i]);
+        js_free_rt(rt, r->keys);
+        js_free_rt(rt, r);
+        r = parent;
+    }
+}
+
+static JSKeyOrder js_key_order_dup(JSKeyOrder o)
+{
+    if (o.run) o.run->refs++;
+    return o;
+}
+
+/* Shortens `o` to its first `n` keys. */
+static void js_key_order_cut(JSRuntime *rt, JSKeyOrder *o, uint32_t n)
+{
+    DCHECK(n <= o->n, "a key order was cut to more keys than it holds");
+    o->n = n;
+    while (o->run && n <= o->run->from) {
+        JSKeyRun *parent = o->run->parent;
+
+        if (parent) parent->refs++;
+        js_key_run_free(rt, o->run);
+        o->run = parent;
+    }
+}
+
+/* Adds `key` at the end of `o`: the key the run already holds there, a key more on a run that ends there, or a run of
+   its own where another list went on differently. `room` is how many keys a new run is made for. */
+static void js_key_order_push(JSRuntime *rt, JSKeyOrder *o, JSAtom key, uint32_t room)
+{
+    JSKeyRun *r = o->run;
+
+    if (r && o->n < r->from + r->n) {
+        if (r->keys[o->n - r->from] == key) { o->n++; return; }
+        r = NULL;
+    }
+    if (!r) {
+        r = js_mallocz_rt(rt, sizeof *r);
+        CHECK(r != NULL, "quickjs: OOM recording an object's key order");
+        r->refs = 1;
+        r->parent = o->run;
+        r->from = o->n;
+        r->cap = room ? room : 1;
+        r->keys = js_malloc_rt(rt, sizeof *r->keys * r->cap);
+        CHECK(r->keys != NULL, "quickjs: OOM recording an object's key order");
+        o->run = r;
+    } else if (r->n == r->cap) {
+        JSAtom *k = js_realloc_rt(rt, r->keys, sizeof *k * (r->cap + r->cap / 2 + 1));
+
+        CHECK(k != NULL, "quickjs: OOM recording an object's key order");
+        r->keys = k;
+        r->cap += r->cap / 2 + 1;
+    }
+    r->keys[r->n++] = JS_DupAtomRT(rt, key);
+    o->n++;
+}
+
+/* Whether two lists hold the same keys in the same order, in the keys they do not share. */
+static bool js_key_order_equal(const JSKeyOrder *a, const JSKeyOrder *b)
+{
+    const JSKeyRun *x = a->run, *y = b->run;
+
+    if (a->n != b->n) return false;
+    for (uint32_t n = a->n; n > 0; n--) {
+        while (n <= x->from) x = x->parent;
+        while (n <= y->from) y = y->parent;
+        if (x == y) return true;
+        if (x->keys[n - 1 - x->from] != y->keys[n - 1 - y->from]) return false;
+    }
+    return true;
+}
+
 /* create a new empty shape with prototype 'proto'. It is not hashed */
 static inline JSShape *js_new_shape_nohash(JSContext *ctx, JSObject *proto,
                                            int hash_size, int prop_size)
@@ -8161,6 +8258,8 @@ static inline JSShape *js_new_shape_nohash(JSContext *ctx, JSObject *proto,
     sh->prop_size = prop_size;
     sh->prop_count = 0;
     sh->deleted_prop_count = 0;
+    sh->order = (JSKeyOrder){ NULL, 0 };
+    sh->order_at = 0;
     sh->is_hashed = false;
     return sh;
 }
@@ -8262,6 +8361,7 @@ static JSShape *js_clone_shape(JSContext *ctx, JSShape *sh1)
         }
         JS_KEY_LEDGER_OWNER_POP();
     }
+    js_key_order_dup(sh->order);
     return sh;
 }
 
@@ -8294,6 +8394,7 @@ static void js_free_shape0(JSRuntime *rt, JSShape *sh)
         }
         JS_KEY_LEDGER_OWNER_POP();
     }
+    js_key_run_free(rt, sh->order.run);
     remove_gc_object(rt, &sh->header);
     js_free_rt(rt, get_alloc_from_shape(sh));
 }
@@ -8433,6 +8534,8 @@ static int compact_properties(JSContext *ctx, JSObject *p)
     pr = get_shape_prop(sh);
     prop = p->prop;
     for(i = 0; i < sh->prop_count; i++) {
+        if (i == (uint32_t)old_sh->order_at)
+            sh->order_at = j;
         if (old_pr->atom != JS_ATOM_NULL) {
             pr->atom = old_pr->atom;
             pr->flags = old_pr->flags;
@@ -8446,6 +8549,8 @@ static int compact_properties(JSContext *ctx, JSObject *p)
         old_pr++;
     }
     DCHECK(j == (sh->prop_count - sh->deleted_prop_count), "j == (sh->prop_count - sh->deleted_prop_count)");
+    if (old_sh->order_at == sh->prop_count)
+        sh->order_at = j;
     sh->prop_hash_mask = new_hash_mask;
     sh->prop_size = new_size;
     sh->deleted_prop_count = 0;
@@ -28575,22 +28680,6 @@ static no_inline int js_base_nullish_fork(JSContext *ctx, JSValueConst base, uin
     if (holds) JS_ThrowTypeError(ctx, "cannot read or write a property of undefined or null");
     return holds;
 }
-/* §6.2.5.5 GetValue step 2 over an identifier no binding of this path resolves, whose value where one does is the
-   unknown `cv`: the fork over whether it is unresolvable. The path's own arm answers 1 with the ReferenceError thrown;
-   the sibling, which re-dispatches the opcode at `op_pc`, answers 0 and reads `cv`. */
-static no_inline int js_unresolvable_fork(JSContext *ctx, JSValueConst cv, JSAtom name, uint8_t *op_pc, JSValue *sp,
-                                          JSStackFrame *sf, void *tf_top, JSAsyncFunctionState *gen_state)
-{
-    JSValue pred = g_concolic.derived(ctx, "6.2.5.5 GetValue step 2, an unresolvable Reference", &cv, 1, JS_TRUE);
-    int arm, holds;
-
-    if (JS_IsException(pred)) return 1;
-    arm = branch_arm_fork(ctx, pred, op_pc, sf, sp, tf_top, gen_state);
-    holds = arm >= 0 ? arm : JS_ToBool(ctx, pred);
-    JS_FreeValue(ctx, pred);
-    if (holds) JS_ThrowReferenceErrorNotDefined(ctx, name);
-    return holds;
-}
 #define JS_BASE_THROWS(base, op_len)                                                                              \
     (unlikely(js_value_is_concolic(base)) &&                                                                      \
      (sf->cur_pc = pc, js_base_nullish_fork(ctx, base, pc - (op_len), sp, sf, tf_top, gen_state)))
@@ -45360,13 +45449,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            second spelling of its conditions here is a second thing to keep in step. */
                         JSValue cv = js_absent_ask(ctx, ctx->global_obj, atom, JS_CONCOLIC_ABSENT_ANSWERS_THROW);
                         if (!JS_IsUninitialized(cv)) {
-                            DCHECK(pc[-5] == OP_get_var, "an identifier's read reached its answer past another opcode");
-                            sf->cur_pc = pc;
-                            if (js_value_is_concolic(cv) &&
-                                js_unresolvable_fork(ctx, cv, atom, pc - 5, sp, sf, tf_top, gen_state)) {
-                                JS_FreeValue(ctx, cv);
-                                JUMP(with_throw);
-                            }
                             js_with_has_free(ctx, wh);
                             *sp++ = cv;
                             BREAK;

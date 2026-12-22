@@ -37,6 +37,7 @@ fn over(o: &[Over]) -> String {
 pub fn assumption(a: &Assumption, origin: &str) -> String {
     let what = source(&a.name, origin);
     match a.kind.as_str() {
+        "absent-read" => format!("{what} is present, which this visit did not have"),
         "absent-arm" => format!("a check on {what} goes the other way than on this visit"),
         "environment-arm" => format!("a check on the browser, {what}, goes the other way"),
         kind => format!("{kind} {what}"),

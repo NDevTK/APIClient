@@ -3264,8 +3264,8 @@ typedef enum JSConcolicAbsentAnswer {
     /* §10.1.8.1 OrdinaryGet ( obj, propertyKey, receiver ) step 2.b: a property read that misses the chain
        answers undefined. */
     JS_CONCOLIC_ABSENT_ANSWERS_UNDEFINED,
-    /* An identifier no binding resolves: §6.2.5.5 GetValue ( refRecord ) step 2 throws a ReferenceError. The operator
-       forks over the unknown it is answered (js_unresolvable_fork): the path's own arm throws, the sibling reads on. */
+    /* An identifier no binding resolves: §6.2.5.5 GetValue ( refRecord ) step 2 throws a ReferenceError, so the
+       session stops at this read. */
     JS_CONCOLIC_ABSENT_ANSWERS_THROW,
 } JSConcolicAbsentAnswer;
 
