@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use apiclient_view::assumptions::AssumptionLog;
-use apiclient_view::endpoint::{GroupKey, ObservedRow};
+use apiclient_view::endpoint::GroupKey;
 use apiclient_view::identity::{Identity, Line};
 use apiclient_view::surface::{
     ApiRow, Construct, Feed, GapRow, ParkedRow, ParkedSearch, RefusedRow, Row, RowKey, Search,
@@ -43,7 +43,7 @@ const RESTORED: ReporterId = 0;
 const MAGIC: &str = "apiclient-record-store/1";
 /// A take page's first line: solver/endpoint.h's ENDPOINT_TAKE_SPELLING for endpoint rows, solver/solve.h's
 /// SOLVE_TAKE_SPELLING for findings.
-const RECORD_SPELLING: &str = "endpoint-rows/4";
+const RECORD_SPELLING: &str = "endpoint-rows/5";
 const FINDING_SPELLING: &str = "finding-rows/1";
 const ENTRY_SPELLING: &str = "entry-rows/3";
 /// The change lines a partition file may hold beyond twice its identities before it is compacted.
@@ -718,19 +718,25 @@ impl RecordStore {
         Ok(())
     }
 
-    /// An exchange of the person's world, which the zone recorded, added to its endpoint's row, with the session's number
-    /// for the zone's record of the document that sent it; the row where the exchange is the first of its shape there.
-    pub fn observed(&mut self, x: Exchange, document: Option<usize>) -> Option<&ObservedRow> {
-        let key = observed::key_of(&x);
-        let e = self
-            .observed
-            .entry(key.clone())
-            .or_insert_with(|| Endpoint::new(key.clone()));
-        let new = e.add(x, document);
-        self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
-        let moved = self.groups.observe(&key);
-        self.regroup(moved);
-        new.then(|| &self.observed[&key].row)
+    /// An exchange of the person's world, which the zone recorded, added to the row of each endpoint it was sent to, with
+    /// the session's number for the zone's record of the document that sent it; the endpoints where it is the first of its
+    /// shape.
+    pub fn observed(&mut self, x: Exchange, document: Option<usize>) -> Vec<GroupKey> {
+        let (body, keys) = observed::read(&x);
+        let mut new = Vec::new();
+        for key in keys {
+            let e = self
+                .observed
+                .entry(key.clone())
+                .or_insert_with(|| Endpoint::new(key.clone()));
+            if e.add(x.clone(), body.clone(), document) {
+                new.push(key.clone());
+            }
+            self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
+            let moved = self.groups.observe(&key);
+            self.regroup(moved);
+        }
+        new
     }
 
     /// API record `a` as it stands now, in its endpoint's group and in the feed.
@@ -1696,7 +1702,7 @@ mod tests {
         };
         serde_json::json!({
             "identity": id, "kind": "call", "method": "GET", "url": "https://a.test/u/{location.hash}",
-            "resolved": "https://a.test/u/", "addressSpans": [{"text": "https://a.test/u/"},
+            "resolved": "https://a.test/u/", "operations": [], "addressSpans": [{"text": "https://a.test/u/"},
                              {"text": "{location.hash}", "root": "location.hash", "attackerSource": true}],
             "provenance": "derived", "driven": false, "door": "fetch", "mintedAt": "post-program",
             "addressClass": "unknown", "witnessClass": "may-rest-on",
@@ -1972,12 +1978,12 @@ mod tests {
                 .is_empty()
         );
         let x = || observed::tests::exchange("GET", u, "", "application/json");
-        assert!(s.observed(x(), Some(4)).is_some());
-        assert!(s.observed(x(), Some(2)).is_none());
+        assert!(s.observed(x(), Some(4)).len() == 1);
+        assert!(s.observed(x(), Some(2)).is_empty());
         let of = |f: fn(&Row) -> bool| s.feed().rows().filter(|r| f(r)).count();
         assert_eq!(of(|r| matches!(r, Row::Api(_))), 1);
         assert_eq!(of(|r| matches!(r, Row::Observed(_))), 1);
-        let key = RowKey::Observed(observed::key_of(&x()));
+        let key = RowKey::Observed(observed::tests::key_of(&x()));
         let Some(Row::Observed(o)) = s.feed().get(&key) else {
             panic!("an endpoint the page sent a request to has a row")
         };
@@ -2003,7 +2009,7 @@ mod tests {
 
     /// The endpoint of the records that takes what the page sent to `url`, with every observed address its row names.
     fn taken(s: &RecordStore, url: &str) -> Option<(String, Vec<String>)> {
-        let own = observed::key_of(&observed::tests::exchange("GET", url, "", ""));
+        let own = observed::tests::key_of(&observed::tests::exchange("GET", url, "", ""));
         let Some(Row::Observed(o)) = s.feed().get(&RowKey::Observed(own)) else {
             panic!("the page sent a request to {url}")
         };
@@ -2077,6 +2083,53 @@ mod tests {
             taken(&s, fresh).map(|t| t.0),
             Some("/products/{slug}".to_owned())
         );
+    }
+
+    /// A batch is of each operation it states, on both sides, and an operation the solver has no name for takes any.
+    #[test]
+    fn an_operation_is_an_endpoint() {
+        let dir = Scratch::new("operation");
+        let mut s = dir.open();
+        let mut r = s.reporter("https://a.test");
+        let gql = |body: &str| Exchange {
+            body: Some(body.as_bytes().to_vec()),
+            ..observed::tests::exchange("POST", "https://a.test/gql", "", "application/json")
+        };
+        let new = s.observed(
+            gql(r#"[{"operationName":"A"},{"operationName":"B"}]"#),
+            None,
+        );
+        assert_eq!(new.len(), 2);
+        assert_eq!(s.observed(gql(r#"[{"operationName":"B"}]"#), None).len(), 0);
+        let line = |id: &str, operations: &[&str]| {
+            let mut v: Value =
+                serde_json::from_str(&concrete_line(id, "https://a.test/gql")).expect("a row");
+            v["method"] = Value::from("POST");
+            let of = |o: &&str| serde_json::json!({"member": "operationName", "value": o});
+            v["operations"] = operations.iter().map(of).collect();
+            format!("{RECORD_SPELLING}\n{v}\n")
+        };
+        let taken = |s: &RecordStore, k: &GroupKey| {
+            let Some(Row::Observed(o)) = s.feed().get(&RowKey::Observed(k.clone())) else {
+                panic!("an endpoint the page sent a request to has a row")
+            };
+            let of = |g: GroupKey| g.operation.map_or("any".to_owned(), |o| o.value);
+            o.group.clone().map(of)
+        };
+        assert!(s.records(&mut r, &line(A, &[])).is_empty());
+        assert_eq!(
+            new.iter().map(|k| taken(&s, k)).collect::<Vec<_>>(),
+            [Some("any".to_owned()), Some("any".to_owned())]
+        );
+        assert!(s.records(&mut r, &line(B, &["B", "C"])).is_empty());
+        assert_eq!(
+            new.iter().map(|k| taken(&s, k)).collect::<Vec<_>>(),
+            [Some("any".to_owned()), Some("B".to_owned())]
+        );
+        let groups = s.feed().rows().filter(|r| matches!(r, Row::Group(_)));
+        assert_eq!(groups.count(), 3);
+        assert!(s.records(&mut r, &line(B, &["C"])).is_empty());
+        assert_eq!(taken(&s, &new[1]), Some("any".to_owned()));
     }
 
     /// The documents a record was seen in are the zone's, of its reporter's instance: a row that names another origin,

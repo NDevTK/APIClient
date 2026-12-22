@@ -311,6 +311,7 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
    computes a request no session sent), `observed` a real load of the document, and `forced` an address that exists
    only because a gate was forced. `addressClass` cannot be re-derived from braces in `url`, since a page's own bytes
    may hold them: the run determined `concrete` and `source-determined`. */
+/* `operations`: each operation the request states, `{member, value}` (solver/operation.h), empty for none. */
 /* `resolved`: the URL the address's first span reads as against the document base, the path that follows it left out;
    null where the address begins with a hole, or that span is no URL. */
 /* `attackerRooted`: false, or `{address?, headers?, body?, victimAct}`, which marks the record
@@ -411,7 +412,7 @@ void    endpoint_sets_json(JsonBuf *b);
    A line names only a number or an identity an earlier line stated. A page holds lines up to a size and at least one;
    "" once every change was taken. The zone asks after each step until "", so a take costs what changed, never the
    surface. The page is this file's until the next call. */
-#define ENDPOINT_TAKE_SPELLING "endpoint-rows/4"
+#define ENDPOINT_TAKE_SPELLING "endpoint-rows/5"
 const char *endpoint_take(void);
 
 /* Marks every record of (`method`, the path shape of `url`) as a static file's address. solver/reply_decode.c calls it
