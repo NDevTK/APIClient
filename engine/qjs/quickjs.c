@@ -28575,6 +28575,22 @@ static no_inline int js_base_nullish_fork(JSContext *ctx, JSValueConst base, uin
     if (holds) JS_ThrowTypeError(ctx, "cannot read or write a property of undefined or null");
     return holds;
 }
+/* §6.2.5.5 GetValue step 2 over an identifier no binding of this path resolves, whose value where one does is the
+   unknown `cv`: the fork over whether it is unresolvable. The path's own arm answers 1 with the ReferenceError thrown;
+   the sibling, which re-dispatches the opcode at `op_pc`, answers 0 and reads `cv`. */
+static no_inline int js_unresolvable_fork(JSContext *ctx, JSValueConst cv, JSAtom name, uint8_t *op_pc, JSValue *sp,
+                                          JSStackFrame *sf, void *tf_top, JSAsyncFunctionState *gen_state)
+{
+    JSValue pred = g_concolic.derived(ctx, "6.2.5.5 GetValue step 2, an unresolvable Reference", &cv, 1, JS_TRUE);
+    int arm, holds;
+
+    if (JS_IsException(pred)) return 1;
+    arm = branch_arm_fork(ctx, pred, op_pc, sf, sp, tf_top, gen_state);
+    holds = arm >= 0 ? arm : JS_ToBool(ctx, pred);
+    JS_FreeValue(ctx, pred);
+    if (holds) JS_ThrowReferenceErrorNotDefined(ctx, name);
+    return holds;
+}
 #define JS_BASE_THROWS(base, op_len)                                                                              \
     (unlikely(js_value_is_concolic(base)) &&                                                                      \
      (sf->cur_pc = pc, js_base_nullish_fork(ctx, base, pc - (op_len), sp, sf, tf_top, gen_state)))
@@ -45344,6 +45360,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            second spelling of its conditions here is a second thing to keep in step. */
                         JSValue cv = js_absent_ask(ctx, ctx->global_obj, atom, JS_CONCOLIC_ABSENT_ANSWERS_THROW);
                         if (!JS_IsUninitialized(cv)) {
+                            DCHECK(pc[-5] == OP_get_var, "an identifier's read reached its answer past another opcode");
+                            sf->cur_pc = pc;
+                            if (js_value_is_concolic(cv) &&
+                                js_unresolvable_fork(ctx, cv, atom, pc - 5, sp, sf, tf_top, gen_state)) {
+                                JS_FreeValue(ctx, cv);
+                                JUMP(with_throw);
+                            }
                             js_with_has_free(ctx, wh);
                             *sp++ = cv;
                             BREAK;
