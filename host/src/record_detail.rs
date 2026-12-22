@@ -17,7 +17,7 @@ use apiclient_view::surface::{
 use crate::panel_document;
 use crate::plain_words;
 use crate::poc_steps::{self, Actor};
-use crate::record_list::counted;
+use crate::record_row::counted;
 use crate::request_text::{Input, Mark, RequestText};
 use crate::send_form::LineAct;
 
@@ -59,6 +59,8 @@ pub enum Act {
     Form(LineAct),
     /// The engine's own record of what is shown, folded or opened.
     EngineRecord,
+    /// Another of an endpoint's requests shown, by its place among them.
+    Member(usize),
 }
 
 /// What a line's colour says beside its words.
@@ -169,7 +171,7 @@ impl Lines {
     /// is folded until they open it (`folded`).
     pub fn engine_record(&mut self) {
         debug_assert!(
-            self.0.iter().all(|l| l.act.is_none()),
+            self.0.iter().all(|l| l.act != Some(Act::EngineRecord)),
             "a detail states two engine records"
         );
         self.heading("Engine record");
@@ -224,6 +226,15 @@ impl Lines {
                 tone,
                 act: act.map(Act::Form),
             });
+        }
+    }
+
+    /// One of an endpoint's requests, which a click shows, by its place `at` among them.
+    pub fn member(&mut self, label: &str, value: &str, at: usize) {
+        let from = self.0.len();
+        self.toned(label, value, Tone::Link);
+        for l in &mut self.0[from..] {
+            l.act = Some(Act::Member(at));
         }
     }
 
