@@ -2013,6 +2013,7 @@ static int split_shapes_json(JsonBuf *b, const ForkRow *rows)
 int decide_observed_splits_json(JsonBuf *b) { return split_shapes_json(b, g_split_shapes); }
 int decide_observed_left_json(JsonBuf *b) { return split_shapes_json(b, g_left_shapes); }
 
+static FlowForcedBy decide_forced_root(JSValueConst v);
 static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, uint32_t asked,
                         int restartable, int real_arm, int *forked, const char *site) {
     int take = real_arm < 0 ? 1 : real_arm;
@@ -2049,7 +2050,9 @@ static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, 
     }
     pblob = concolic_pins_suspend();
     *forked = engine_prepare_fork(ctx, dblob, pblob, key, restartable, site, assumed_slot, env_slot,
-                                  assumed_slot >= 0 || env_slot >= 0 ? concolic_root_c(subject) : NULL);
+                                  assumed_slot >= 0 || env_slot >= 0 ? concolic_root_c(subject) : NULL,
+                                  real_arm != REAL_ARM_UNOBSERVED ? (int)decide_forced_root(subject)
+                                                                  : (int)FLOW_FORCED_NONE);
     /* This flow's own arm, onto the head the freeze emptied, under the question both arms answer, so the sibling
        and every later replay of this path check the slot against what they ask and diverge on a mismatch. */
     dec_append(take, asked, dec_subject_sig(subject));
