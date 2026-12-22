@@ -1305,21 +1305,28 @@ void flow_queue_insert_due(JSContext *ctx, JSValue *q, int n, JSValue e);
    queue's shape. 0 for an untouched flow's JS_UNDEFINED. */
 int flow_deliver_pending(const Flow *f);
 
-/* The three operations on `deliver_q`: insert by due point at arrival, take from the front at delivery, and a fork that gives
+/* Where a routed record stands on the receiving path: its due point on the path's reply clock, the sender's reply clock
+   at its emission, which the receiving edge accepted with the record's world vector (world.h's world_vec_point_ok),
+   and where the path stood when it was handed the record: its reply clock and its decision cursor there. */
+typedef struct FlowArrival { int64_t due, sent, came; int came_slot; } FlowArrival;
+
+/* The three operations on `deliver_q`: insert by due point at arrival, take one at its delivery, and a fork that gives
  * an arm its own Array naming the same entries (entries are never edited). Declared here because engine.c routes
  * and delivers while cold.c writes and reads it back, and one owner keeps the shape assert. Every mutation runs
  * inside cow_engine_write_begin/end: this is the scheduler's record about a flow, written from outside any
  * flow's delta (engine_route walks every flow), and a delta that captured it would restore a delivered message
  * when a sibling switched in. flow_deliver_take and flow_deliver_entry return an entry the caller owns. */
-void    flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin, int64_t due,
-                          int64_t sent);
-JSValue flow_deliver_take(JSContext *ctx, Flow *f);
+void    flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin, FlowArrival at);
+JSValue flow_deliver_take(JSContext *ctx, Flow *f, int i);
 JSValue flow_deliver_entry(const Flow *f, int i);
 /* Entry `i`'s due point on the flow's reply clock (engine.h's engine_route). */
 int64_t flow_deliver_due(const Flow *f, int i);
-/* Entry `i`'s point: the sender's own reply clock at the record's emission, which the receiving edge accepted with
-   the record's world vector (world.h's world_vec_point_ok). */
-int64_t flow_deliver_sent(const Flow *f, int i);
+/* The earliest-due entry that has reached `f`'s path (FlowArrival's `came`), or -1 for none. A replay holds from its
+   start every record its recording was handed, and what its path asks before a record came is asked as the recording
+   asked it, without the record; so whatever decides the path reads this entry, never the queue's length. */
+int     flow_deliver_here(const Flow *f);
+/* The point an arrival handed to `f` now came at, with `due` and `sent` as its edge stated them. */
+FlowArrival flow_arrival_now(const Flow *f, int64_t due, int64_t sent);
 /* Whether `f` stands below the ask its world was entered at, re-running toward it: an arm owing its re-ask or its
    re-reach (FLOW_REASK_COUNTERS). Its world's entry is then that ask's reply clock, flow_ask_clock(f). An unpicked
    resumed stub runs toward nothing: its counters are its parked path's, its replay's target, and its world is the
@@ -1334,6 +1341,8 @@ static inline int64_t flow_ask_clock(const Flow *f)
 }
 /* Element 3 of a delivery's or an operation's queue entry, the point its push wrote. */
 int64_t flow_queue_entry_sent(JSValueConst e);
+/* A delivery entry's points, as its push wrote them. */
+FlowArrival flow_deliver_entry_at(JSValueConst e);
 JSValue flow_deliver_fork(JSContext *ctx, const Flow *parent);
 
 /* The same operations over the commitment record `deliver_world_q`, a separate list because it outlives every

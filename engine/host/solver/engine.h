@@ -968,14 +968,15 @@ void engine_world_gone(JSContext *ctx, const char *world);
    WORLD_AT_NONE). A record whose vector or point is malformed is refused and counted. */
 void engine_route(JSContext *ctx, const char *record, const char *sender_origin, int64_t due, int64_t sent);
 
+struct FlowArrival;
 /* Put a routed record the cold tier rebuilt back on flow `f`'s delivery queue, registering its arrival on the
    ledger (engine_routed_census's `zero_delivery`, keyed on record text) in the same call. The pair is one entry
    so it cannot be separated: an unregistered push would fire `routed_rec_admitted`'s abort a session later. It
    registers before it attaches, as engine_route does, so a record whose attach aborts still counts. A rebuilt
    record is a new arrival: the ledger is process-lifetime and a park crosses a process, so a residue resumed
-   and never delivered is a loss this census states. */
+   and never delivered is a loss this census states. `at` is its points as the park wrote them. */
 void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, const char *sender_origin,
-                           int64_t due, int64_t sent);
+                           struct FlowArrival at);
 /* Append an operation the cold tier read off `f`'s path to its log (flow.h's `op_log`), taken at reply clock `at`
    and asked at the asker's point `sent`: `performed` when the member is restored and its parked run had performed
    it, so its delta holds what the program did, and `handed_back` (only with `performed`) when its program had not

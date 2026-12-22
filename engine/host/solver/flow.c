@@ -5408,6 +5408,20 @@ int64_t flow_queue_entry_sent(JSValueConst e)
     return sent;
 }
 
+FlowArrival flow_deliver_entry_at(JSValueConst e)
+{
+    JSValue cv = JS_GetPropertyUint32(pending_ctx(), e, 4), sv = JS_GetPropertyUint32(pending_ctx(), e, 5);
+    FlowArrival at = { flow_entry_due(e), flow_queue_entry_sent(e), 0, 0 };
+
+    DCHECK(JS_IsNumber(cv) && JS_VALUE_GET_TAG(sv) == JS_TAG_INT,
+           "a queued delivery does not say where its path was handed it — flow_deliver_push writes the point on "
+           "every entry");
+    CHECK(JS_ToInt64(pending_ctx(), &at.came, cv) == 0, "flow: a queued delivery's arrival could not be read");
+    at.came_slot = JS_VALUE_GET_INT(sv);
+    JS_FreeValue(pending_ctx(), cv);
+    return at;
+}
+
 static void flow_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v);
 
 /* See flow.h. The position is a binary search over the due points (an upper bound); the shift is the take's. */
@@ -5450,18 +5464,19 @@ static void flow_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue
 }
 
 /* The unmade-delivery queue (flow.h has the shape, and why all three mutators live beside the field). An entry is an
-   immutable four-element [record, senderOrigin, due, sent] Array, so insert by due point, take-from-the-front and
+   immutable [record, senderOrigin, due, sent, came, cameSlot] Array (FlowArrival), so insert by due point, take and
    fork are the whole of it. */
-void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin, int64_t due,
-                       int64_t sent) {
+void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin, FlowArrival at) {
     JSValue e;
 
     DCHECK(record != NULL && *record, "a routed delivery was queued with no record");
     DCHECK(sender_origin != NULL && *sender_origin,
            "a routed delivery was queued with no sender origin — only the trusted zone stamps one, and every "
            "`event.origin` check reads it");
-    DCHECKF(sent >= 0, "a routed delivery was queued at sender point %lld — engine_route refuses a negative clock, "
-                       "and every re-queue carries the point it accepted", (long long)sent);
+    DCHECKF(at.sent >= 0 && at.came >= 0 && at.came_slot >= 0,
+            "a routed delivery was queued at sender point %lld, handed over at reply clock %lld and decision %d — "
+            "engine_route refuses a negative clock, and every re-queue carries the points it accepted",
+            (long long)at.sent, (long long)at.came, at.came_slot);
     e = JS_NewArray(ctx);
     CHECK(!JS_IsException(e), "flow: OOM allocating a routed delivery — a dropped record is a message a peer "
                               "sent and this document never received, which the page cannot tell from having "
@@ -5469,25 +5484,57 @@ void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *
     cow_engine_write_begin();
     flow_list_put(ctx, e, 0, JS_NewString(ctx, record));
     flow_list_put(ctx, e, 1, JS_NewString(ctx, sender_origin));
-    flow_list_put(ctx, e, 2, JS_NewInt64(ctx, due));
-    flow_list_put(ctx, e, 3, JS_NewInt64(ctx, sent));
+    flow_list_put(ctx, e, 2, JS_NewInt64(ctx, at.due));
+    flow_list_put(ctx, e, 3, JS_NewInt64(ctx, at.sent));
+    flow_list_put(ctx, e, 4, JS_NewInt64(ctx, at.came));
+    flow_list_put(ctx, e, 5, JS_NewInt32(ctx, at.came_slot));
     flow_queue_insert_due(ctx, &f->deliver_q, flow_deliver_pending(f), e);
     cow_engine_write_end();
 }
 
-/* Take the earliest arrival, which is why this is a queue: HTML §9.3.3 "Posting messages" ends the window post
+FlowArrival flow_arrival_now(const Flow *f, int64_t due, int64_t sent)
+{
+    long slot = 0;
+
+    /* A resumed stub's counters are its parked path's and its replay starts at cursor 0, so what it is handed comes
+       at that path's end. */
+    if (f == flow_running()) slot = decide_cursor();
+    else if (f->dec_blob && f->resume_stub) decide_blob_stats(f->dec_blob, &slot, NULL);
+    else if (f->dec_blob) slot = decide_blob_cursor(f->dec_blob);
+    DCHECK(slot >= 0 && slot <= 0x7fffffff, "a path is longer than a decision cursor counts");
+    return (FlowArrival){ due, sent, engine_reply_clock(f), (int)slot };
+}
+
+int flow_deliver_here(const Flow *f)
+{
+    const int n = flow_deliver_pending(f);
+    FlowArrival now;
+
+    if (n == 0) return -1;
+    now = flow_arrival_now(f, 0, 0);
+    for (int i = 0; i < n; i++) {
+        JSValue e = flow_deliver_entry(f, i);
+        const FlowArrival at = flow_deliver_entry_at(e);
+
+        JS_FreeValue(pending_ctx(), e);
+        if (at.came < now.came || (at.came == now.came && at.came_slot <= now.came_slot)) return i;
+    }
+    return -1;
+}
+
+/* Take entry `i`: the earliest-due that has come, which is why this is a queue: HTML §9.3.3 "Posting messages" ends the window post
    message steps by queueing a global task on the posted message task source, and §8.1.7.1 "Definitions" gives a
    task a source to "group and serialize related tasks", so the page observes messages in arrival order. A record
    arrives at its due point, so the head is the earliest due point, whichever sender's record was routed first. */
-JSValue flow_deliver_take(JSContext *ctx, Flow *f) {
-    int n = flow_deliver_pending(f), i;
+JSValue flow_deliver_take(JSContext *ctx, Flow *f, int i) {
+    int n = flow_deliver_pending(f);
     JSValue e;
 
-    DCHECK(n > 0, "a delivery was taken from a flow whose queue is empty — the caller tested the queue to get "
-                  "here, so the two reads have come apart");
-    e = flow_deliver_entry(f, 0);
+    DCHECK(i >= 0 && i < n, "a delivery was taken at a place its queue does not hold — the caller tested the queue to "
+                            "get here, so the two reads have come apart");
+    e = flow_deliver_entry(f, i);
     cow_engine_write_begin();
-    for (i = 1; i < n; i++)
+    for (i++; i < n; i++)
         flow_list_put(ctx, f->deliver_q, (uint32_t)(i - 1),
                              JS_GetPropertyUint32(ctx, f->deliver_q, (uint32_t)i));
     flow_queue_shrink(ctx, &f->deliver_q, n - 1);
@@ -5503,7 +5550,7 @@ JSValue flow_deliver_entry(const Flow *f, int i) {
     DCHECK(i >= 0 && i < flow_deliver_pending(f),
            "a flow's delivery queue was read past its end — the caller asked it for its length to get here");
     e = JS_GetPropertyUint32(pending_ctx(), f->deliver_q, (uint32_t)i);
-    DCHECK(JS_IsObject(e), "a flow's delivery queue held something that is not a [record, senderOrigin, due, sent] "
+    DCHECK(JS_IsObject(e), "a flow's delivery queue held something that is not a delivery's "
                            "entry — it is this engine's own Array and nothing outside flow_deliver_push appends");
     return e;
 }
@@ -5514,14 +5561,6 @@ int64_t flow_deliver_due(const Flow *f, int i) {
 
     JS_FreeValue(pending_ctx(), e);
     return due;
-}
-
-int64_t flow_deliver_sent(const Flow *f, int i) {
-    JSValue e = flow_deliver_entry(f, i);
-    int64_t sent = flow_queue_entry_sent(e);
-
-    JS_FreeValue(pending_ctx(), e);
-    return sent;
 }
 
 /* The arm's own queue: a new Array naming the parent's entries. The arm is that timeline continued, so a message

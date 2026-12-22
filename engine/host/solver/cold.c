@@ -1196,9 +1196,9 @@ static void park_rec_commit(const char *vector, int taken, FlowCommitArm arm, in
     }
 }
 
-static void park_rec_deliver(const char *record, const char *sender_origin, int64_t due, int64_t sent)
+static void park_rec_deliver(const char *record, const char *sender_origin, FlowArrival at)
 {
-    char due_s[48];
+    char at_s[96];
 
     DCHECK(record != NULL && *record && sender_origin != NULL && *sender_origin,
            "a routed delivery was written to the park document missing its record or the sender ORIGIN the "
@@ -1209,10 +1209,11 @@ static void park_rec_deliver(const char *record, const char *sender_origin, int6
     park_hex(record);
     park_str(",");
     park_hex(sender_origin);
-    DCHECKF(sent >= 0, "a routed delivery was written to the park document at sender point %lld — the edge "
-                       "refused a negative clock, and the queue carries the point it accepted", (long long)sent);
-    snprintf(due_s, sizeof due_s, ",%lld,%lld", (long long)due, (long long)sent);
-    park_str(due_s);
+    DCHECKF(at.sent >= 0, "a routed delivery was written to the park document at sender point %lld — the edge "
+                          "refused a negative clock, and the queue carries the point it accepted", (long long)at.sent);
+    snprintf(at_s, sizeof at_s, ",%lld,%lld,%lld,%d", (long long)at.due, (long long)at.sent, (long long)at.came,
+             at.came_slot);
+    park_str(at_s);
 }
 
 /* THE SEGMENT ORDINALS — the cross-tier NAME of a frozen decision segment, valid only inside one park document
@@ -1485,11 +1486,12 @@ static char *park_rows_text(const Flow *f)
 
         CHECK(rec && org, "the cold tier could not read a delivery to compare two recipes");
         {
-            char *od = reclaim_malloc(strlen(org) + 48);
+            const FlowArrival at = flow_deliver_entry_at(e);
+            char *od = reclaim_malloc(strlen(org) + 96);
 
             CHECK(od != NULL, "the cold tier could not name a delivery's due point to compare two recipes");
-            snprintf(od, strlen(org) + 48, "%s,%lld,%lld", org, (long long)flow_deliver_due(f, k),
-                     (long long)flow_queue_entry_sent(e));
+            snprintf(od, strlen(org) + 96, "%s,%lld,%lld,%lld,%d", org, (long long)at.due, (long long)at.sent,
+                     (long long)at.came, at.came_slot);
             park_rows_put(&out, &len, 'm', rec, od);
             free(od);
         }
@@ -2917,14 +2919,12 @@ static void park_cut_render(ParkPut put, void *arg, int served, int n, char *con
 
 /* A member's sources: `t<read>,<cuts>,<due>,<log>,<hold_on>,<hold_end>,<held>`, then each read source, each cut's
    ordinal, each source a read is parked to cut before, each delivery as
-   `<occurrence>,<due>,<sender point>,<record hex>,<origin hex>`, each held one. */
+   `<occurrence>,<due>,<sender point>,<came>,<came slot>,<record hex>,<origin hex>` (PathDelivery), each held one. */
 typedef struct {
     int nr, nc, nd, nl, hold_on, hold_end, nh;
     char *const *read, *const *due;
     const uint32_t *cut;
-    const char *const *log, *const *held, *const *log_org, *const *held_org;
-    const int64_t *log_at, *held_at, *log_sent, *held_sent;
-    const int *log_occ, *held_occ;
+    const PathDelivery *log;   /* `nl` delivered, then `nh` held */
 } ParkSources;
 static void park_sources_render(ParkPut put, void *arg, const ParkSources *s)
 {
@@ -2935,19 +2935,14 @@ static void park_sources_render(ParkPut put, void *arg, const ParkSources *s)
     for (int i = 0; i < s->nr; i++) park_put_hex(put, arg, s->read[i]);
     for (int i = 0; i < s->nc; i++) park_put_num(put, arg, s->cut[i]);
     for (int i = 0; i < s->nd; i++) park_put_hex(put, arg, s->due[i]);
-    for (int i = 0; i < s->nl; i++) {
-        park_put_num(put, arg, s->log_occ[i]);
-        park_put_num(put, arg, s->log_at[i]);
-        park_put_num(put, arg, s->log_sent[i]);
-        park_put_hex(put, arg, s->log[i]);
-        park_put_hex(put, arg, s->log_org[i]);
-    }
-    for (int i = 0; i < s->nh; i++) {
-        park_put_num(put, arg, s->held_occ[i]);
-        park_put_num(put, arg, s->held_at[i]);
-        park_put_num(put, arg, s->held_sent[i]);
-        park_put_hex(put, arg, s->held[i]);
-        park_put_hex(put, arg, s->held_org[i]);
+    for (int i = 0; i < s->nl + s->nh; i++) {
+        park_put_num(put, arg, s->log[i].occ);
+        park_put_num(put, arg, s->log[i].at.due);
+        park_put_num(put, arg, s->log[i].at.sent);
+        park_put_num(put, arg, s->log[i].at.came);
+        park_put_num(put, arg, s->log[i].at.came_slot);
+        park_put_hex(put, arg, s->log[i].rec);
+        park_put_hex(put, arg, s->log[i].org);
     }
 }
 
@@ -3118,42 +3113,23 @@ static void park_rec_sources(const Flow *f)
 {
     int nl = source_cut_log_n(f->deliv_log), nh = f->hold_on ? source_cut_log_n(f->hold) : 0;
     uint32_t *cut = calloc((size_t)f->cuts_n + 1, sizeof *cut);
-    const char **log = calloc((size_t)(nl + nh) + 1, sizeof *log);
-    const char **org = calloc((size_t)(nl + nh) + 1, sizeof *org);
-    int64_t *at = calloc((size_t)(nl + nh) + 1, sizeof *at);
-    int64_t *sent = calloc((size_t)(nl + nh) + 1, sizeof *sent);
-    int *occ = calloc((size_t)(nl + nh) + 1, sizeof *occ);
+    PathDelivery *log = calloc((size_t)(nl + nh) + 1, sizeof *log);
     ParkSources s;
 
-    CHECK(cut && log && org && at && sent && occ, "cold: OOM writing a member's sources");
+    CHECK(cut && log, "cold: OOM writing a member's sources");
     DCHECK(f->hold_on || (f->hold == NULL && f->hold_end == 0), "a member holds no delivery hold and a hold's log");
     for (int i = 0; i < f->cuts_n; i++) {
         cut[i] = park_map_get(&g_park_cuts, PARK_SERIAL_KEY(source_cut_serial(f->cuts[i])));
         DCHECK(cut[i] != 0, "a member's cut was not written before its sources");
     }
-    for (int i = 0; i < nl + nh; i++) {
-        const struct SourceCutLog *l = i < nl ? f->deliv_log : f->hold;
-
-        log[i] = source_cut_log_rec(l, i < nl ? i : i - nl);
-        org[i] = source_cut_log_org(l, i < nl ? i : i - nl);
-        at[i] = source_cut_log_due(l, i < nl ? i : i - nl);
-        sent[i] = source_cut_log_sent(l, i < nl ? i : i - nl);
-        occ[i] = source_cut_log_occ(l, i < nl ? i : i - nl);
-    }
-    for (int i = 0; i < nl + nh; i++)
-        DCHECK(*log[i] && *org[i] && occ[i] >= 0 && sent[i] >= 0,
-               "a delivery log entry has no record, sender origin, sender point or occurrence");
+    for (int i = 0; i < nl + nh; i++) log[i] = *source_cut_log_at(i < nl ? f->deliv_log : f->hold, i < nl ? i : i - nl);
     s = (ParkSources){ f->src_read_n, f->cuts_n, f->cut_due_n, nl, f->hold_on, f->hold_end, nh, f->src_read,
-                       f->cut_due, cut, log, log + nl, org, org + nl, at, at + nl, sent, sent + nl, occ, occ + nl };
+                       f->cut_due, cut, log };
     park_open_rec();
     park_sources_render(park_put_doc, NULL, &s);
     g_parked_census.sources++;
     free(cut);
     free(log);
-    free(org);
-    free(at);
-    free(sent);
-    free(occ);
 }
 
 /* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: its acts, a
@@ -3925,7 +3901,7 @@ void cold_park_flow(Flow *f)
             CHECK(record != NULL && origin != NULL,
                   "the cold tier could not read a routed delivery off the flow it is parking — a message that "
                   "cannot be written is one the resumed session never receives");
-            park_rec_deliver(record, origin, flow_deliver_due(f, k), flow_queue_entry_sent(e));
+            park_rec_deliver(record, origin, flow_deliver_entry_at(e));
             g_parked_census.delivers++;
             JS_FreeCString(qctx, record);
             JS_FreeCString(qctx, origin);
@@ -4659,9 +4635,9 @@ typedef struct ColdRestore {
     int64_t *trail_slot, *trail_work, *trail_due;
     uint64_t *trail_id, trail_seen;
     bool sources;
-    int src_nr, src_nc, src_nd, src_nl, src_nh, hold_on, hold_end, *src_occ;
-    char **src_read, **src_due, **src_text, **src_org;
-    int64_t *src_at, *src_sent;
+    int src_nr, src_nc, src_nd, src_nl, src_nh, hold_on, hold_end;
+    char **src_read, **src_due;
+    PathDelivery *src_log;   /* `src_nl` delivered, then `src_nh` held, their strings owned */
     struct SourceCut **src_cut;
     /* Its DOM head and the chain under it (the 'N' record before its flow record), one reference on the chain. */
     void *dom_head, *dom_base;
@@ -4701,11 +4677,9 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     free(m->paid_kind); free(m->paid_key); free(m->paid_len); free(m->paid_amount);
     free(m->trail_slot); free(m->trail_work); free(m->trail_due); free(m->trail_id);
     park_strs_free(m->src_read, m->src_nr); park_strs_free(m->src_due, m->src_nd);
-    park_strs_free(m->src_text, m->src_nl + m->src_nh);
-    park_strs_free(m->src_org, m->src_nl + m->src_nh);
-    free(m->src_at);
-    free(m->src_sent);
-    free(m->src_occ); free(m->src_cut);
+    for (int i = 0; i < m->src_nl + m->src_nh; i++) { free(m->src_log[i].rec); free(m->src_log[i].org); }
+    free(m->src_log);
+    free(m->src_cut);
     memset(m, 0, sizeof *m);
     m->reg = m->fn = m->claim_fn = m->jobs = m->held = JS_UNDEFINED;
 }
@@ -5587,10 +5561,9 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
 {
     const char *q = p + 1;
     ParkSources s;
-    char **read, **due, **text, **org;
+    char **read, **due;
     uint32_t *cut;
-    int64_t *at, *sent;
-    int *occ;
+    PathDelivery *log;
     ParkBuf w = { 0 };
 
     s.nr = (int)park_field_i64(&q, end, 0, end - p);
@@ -5603,31 +5576,24 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
     CHECK(s.hold_on || (s.hold_end == 0 && s.nh == 0), "cold: a 't' record holds deliveries with no hold");
     read = calloc((size_t)s.nr + 1, sizeof *read);
     due = calloc((size_t)s.nd + 1, sizeof *due);
-    text = calloc((size_t)(s.nl + s.nh) + 1, sizeof *text);
-    org = calloc((size_t)(s.nl + s.nh) + 1, sizeof *org);
+    log = calloc((size_t)(s.nl + s.nh) + 1, sizeof *log);
     cut = calloc((size_t)s.nc + 1, sizeof *cut);
-    occ = calloc((size_t)(s.nl + s.nh) + 1, sizeof *occ);
-    at = calloc((size_t)(s.nl + s.nh) + 1, sizeof *at);
-    sent = calloc((size_t)(s.nl + s.nh) + 1, sizeof *sent);
-    CHECK(read && due && text && org && cut && occ && at && sent, "cold: OOM reading a member's sources");
+    CHECK(read && due && log && cut, "cold: OOM reading a member's sources");
     for (int i = 0; i < s.nr; i++) read[i] = park_next_text(&q, end, false);
     for (int i = 0; i < s.nc; i++) cut[i] = (uint32_t)park_next_i64(&q, end, 1, in->cuts);
     for (int i = 0; i < s.nd; i++) due[i] = park_next_text(&q, end, false);
     for (int i = 0; i < s.nl + s.nh; i++) {
-        occ[i] = (int)park_next_i64(&q, end, 0, INT32_MAX);
-        at[i] = park_next_i64(&q, end, 0, INT64_MAX);
-        sent[i] = park_next_i64(&q, end, 0, INT64_MAX);
-        text[i] = park_next_text(&q, end, false);
-        org[i] = park_next_text(&q, end, false);
-        CHECK(*text[i] && *org[i], "cold: a 't' record's delivery has no record or no sender origin");
+        log[i].occ = (int)park_next_i64(&q, end, 0, INT32_MAX);
+        log[i].at.due = park_next_i64(&q, end, 0, INT64_MAX);
+        log[i].at.sent = park_next_i64(&q, end, 0, INT64_MAX);
+        log[i].at.came = park_next_i64(&q, end, 0, INT64_MAX);
+        log[i].at.came_slot = (int)park_next_i64(&q, end, 0, INT32_MAX);
+        log[i].rec = park_next_text(&q, end, false);
+        log[i].org = park_next_text(&q, end, false);
+        CHECK(*log[i].rec && *log[i].org, "cold: a 't' record's delivery has no record or no sender origin");
     }
     CHECK(q == end, "cold: a 't' record holds more than its counts state");
-    s.read = read; s.due = due; s.cut = cut;
-    s.log = (const char *const *)text; s.held = (const char *const *)text + s.nl;
-    s.log_org = (const char *const *)org; s.held_org = (const char *const *)org + s.nl;
-    s.log_at = at; s.held_at = at + s.nl;
-    s.log_sent = sent; s.held_sent = sent + s.nl;
-    s.log_occ = occ; s.held_occ = occ + s.nl;
+    s.read = read; s.due = due; s.cut = cut; s.log = log;
     park_sources_render(park_put_buf, &w, &s);
     {
         long same = 0, differ = 0;
@@ -5641,8 +5607,7 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
     m->sources = true;
     m->src_nr = s.nr; m->src_nc = s.nc; m->src_nd = s.nd; m->src_nl = s.nl; m->src_nh = s.nh;
     m->hold_on = s.hold_on; m->hold_end = s.hold_end;
-    m->src_read = read; m->src_due = due; m->src_text = text; m->src_org = org; m->src_at = at; m->src_occ = occ;
-    m->src_sent = sent;
+    m->src_read = read; m->src_due = due; m->src_log = log;
     m->src_cut = calloc((size_t)s.nc + 1, sizeof *m->src_cut);
     CHECK(m->src_cut != NULL, "cold: OOM holding a member's cuts");
     for (int i = 0; i < s.nc; i++) m->src_cut[i] = in->cut[cut[i] - 1];
@@ -6240,10 +6205,7 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
     park_trail_install(f, m);
     if (m->sources)
         source_cut_restore(f, m->src_read, m->src_nr, m->src_cut, m->src_nc, m->src_due, m->src_nd,
-                           (const char *const *)m->src_text, (const char *const *)m->src_org, m->src_at, m->src_sent,
-                           m->src_occ, m->src_nl, m->hold_on, m->hold_end, (const char *const *)m->src_text + m->src_nl,
-                           (const char *const *)m->src_org + m->src_nl, m->src_at + m->src_nl,
-                           m->src_sent + m->src_nl, m->src_occ + m->src_nl, m->src_nh);
+                           m->src_log, m->src_nl, m->hold_on, m->hold_end, m->src_log + m->src_nl, m->src_nh);
     flow_resume_arm(f, &m->pc, true);
     f->pc = m->pc;
     engine_rows_restored(f);
@@ -6298,11 +6260,8 @@ static void park_member_end(JSContext *ctx, ParkMember *m, const ParkReplies *pr
            its history's delivery log and hold go onto the stub, whose rebuild queues them again
            (engine.c's engine_sale_rebuild). */
         if (m->sources)
-            source_cut_restore(m->f, NULL, 0, NULL, 0, NULL, 0, (const char *const *)m->src_text,
-                               (const char *const *)m->src_org, m->src_at, m->src_sent, m->src_occ, m->src_nl,
-                               m->hold_on, m->hold_end, (const char *const *)m->src_text + m->src_nl,
-                               (const char *const *)m->src_org + m->src_nl, m->src_at + m->src_nl,
-                               m->src_sent + m->src_nl, m->src_occ + m->src_nl, m->src_nh);
+            source_cut_restore(m->f, NULL, 0, NULL, 0, NULL, 0, m->src_log, m->src_nl, m->hold_on, m->hold_end,
+                               m->src_log + m->src_nl, m->src_nh);
         /* …and the replies its path took, which its replay is answered from where its recording took them, as a
            sale's rebuild keeps its member's trail (flow_rebuild_begin). Under another build no 'R' record rebuilt
            the records its rows name, and the replay's parks are asked by the request's identity. */
@@ -6639,8 +6598,9 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                trusted zone's stamp and this file may not re-derive it, so a residue that lost it would leave
                the resumed session inventing the one field every `event.origin` check is written against. */
             const char *comma, *comma2;
-            char *record, *origin, *due_end, *sent_end;
-            long long due, sent;
+            char *record, *origin, *due_end;
+            const char *rest;
+            FlowArrival at;
 
             DCHECK(last_flow != NULL,
                    "a park document holds a routed delivery before any flow — an 'm' record belongs to the "
@@ -6658,12 +6618,14 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                                 "on the receiving path is not derivable from the record");
             record = park_unhex(q, comma);
             origin = park_unhex(comma + 1, comma2);
-            due = strtoll(comma2 + 1, &due_end, 10);
+            at.due = strtoll(comma2 + 1, &due_end, 10);
             CHECK(due_end < end && *due_end == ',' && due_end > comma2 + 1,
                   "a parked routed delivery's due point is not a decimal followed by its sender point");
-            sent = strtoll(due_end + 1, &sent_end, 10);
-            CHECK(sent_end == end && sent_end > due_end + 1 && sent >= 0,
-                  "a parked routed delivery's sender point is not a decimal");
+            rest = due_end;
+            at.sent = park_next_i64(&rest, end, 0, INT64_MAX);
+            at.came = park_next_i64(&rest, end, 0, INT64_MAX);
+            at.came_slot = (int)park_next_i64(&rest, end, 0, INT32_MAX);
+            CHECK(rest == end, "cold: a parked routed delivery holds more than its points");
             /* THROUGH THE ENTRY THAT REGISTERS THE ARRIVAL, never `flow_deliver_push` directly. The ledger
                solver/engine.h keeps beside these queues is PROCESS-LIFETIME and a park crosses a process, so
                a rebuild that only PUSHED would hand this session a work item whose arrival it has no record
@@ -6671,7 +6633,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                "the delivery queue was rebuilt from the COLD TIER without replaying the arrival" as the first
                of its three causes. One entry does both, so the two cannot come apart here; an assert at the
                delivery detects the separation a whole session after the line that caused it. */
-            engine_routed_rebuilt(ctx, last_flow, record, origin, (int64_t)due, (int64_t)sent);
+            engine_routed_rebuilt(ctx, last_flow, record, origin, at);
             free(record);
             free(origin);
             c->delivers++;
