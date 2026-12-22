@@ -607,6 +607,11 @@ typedef struct Flow {
        Arrays, JS_UNDEFINED when empty, shared by a fork's arms and rebuilt without bodies that have since entered
        (engine_orphan_held_prune). Owned. */
     JSValue orphan_held;
+    /* Those closures in the order a take hands them over (quickjs.h's JS_OrphanListExtend), read from the cells at an
+       ask and extended by the cells born since; shared by a fork's arms. `orphan_taker` is this path's place in it. An
+       ask makes either again from the cells alone, so a write drops both. Owned. */
+    JSOrphanList *orphan_list;
+    JSOrphanTaker *orphan_taker;
     /* How many drives of this body's identity (solver/novelty.h's NOVELTY_DRIVE: quickjs's content locator)
        were explored when this drive was seeded: the product's, from every other document and session of this
        cluster, and this instance's own dispatched drives of it, a second compile of the same bytes included. A
@@ -643,6 +648,10 @@ typedef struct Flow {
        ask rather than copied, so an arm and a cold rebuild start none; released with the bulk (flow.c's
        flow_release_bulk). */
     JSOrphanWalk *orphan_walk;
+    /* A walk that answered an ask and may have more to hand over, kept for the next one while the flow runs nothing
+       (`orphan_walk_coord` is then where that ask left the path). Dropped with the resting one. */
+    JSOrphanWalk *orphan_kept;
+    int64_t orphan_kept_epoch;
     uint32_t orphan_walk_gen;
     int64_t orphan_walk_coord;
     /* The listener act walk this flow rests inside (core/events/listener_act.h), owned, NULL when none is open:
@@ -2701,6 +2710,10 @@ int64_t flow_compile_work_lifetime(void);
 /* Lifetime: the work charged to compile sites (FLOW_SITE_COMPILE), every row compile's work among it. */
 int64_t flow_compile_site_work_lifetime(void);
 int64_t flow_frameless_work_lifetime(void);
+/* Charges the running flow's share of the thread, and no account or coordinate of the flow, with `units` its search
+   for code to drive read in one activation (engine.c's engine_orphan_take): the search retires nothing on the path,
+   and the halves are shares of the thread, which it holds. */
+void flow_share_search(int64_t units);
 int64_t flow_charged_work_lifetime(void);
 /* Charge the running flow's site, mid-step, for the `us` units its step ran from there before the member moves to
    another site (a fork stands it at the decision). flow_age_running charges the step's remainder to the site the
