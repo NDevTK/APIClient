@@ -2315,6 +2315,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/tplowner.h"
 #include "fixture/fdfork.h"
 #include "fixture/resumeshapes.h"
+#include "fixture/writeshapes.h"
 #include "fixture/shadowattachrest.h"
 #include "fixture/htmlbytesrest.h"
 #include "fixture/compilestrrest.h"
@@ -3156,6 +3157,7 @@ TF_DOCS[] = {
     { "tplowner", HTML_TPLOWNER },
     { "fdfork", HTML_FDFORK },
     { "resumeshapes", HTML_RESUMESHAPES },
+    { "writeshapes", HTML_WRITESHAPES },
     { "shadowattachrest", HTML_SHADOWATTACHREST },
     { "htmlbytesrest", HTML_HTMLBYTESREST },
     { "compilestrrest", HTML_COMPILESTRREST },
