@@ -251,7 +251,7 @@ static JSValue sheet_title_concept(JSContext *ctx, const CssStyleSheetData *s)
            "a CSS style sheet's owner node is neither an element nor null — §6.1.1 types it as `(Element or "
            "ProcessingInstruction)?`, and this engine builds no ProcessingInstruction-owned sheet, so anything "
            "else means a creator handed over something that is not an owner node at all");
-    if (!node_is_connected(n)) return JS_NewStringLen(ctx, "", 0);
+    if (node_root(n)->type != LXB_DOM_NODE_TYPE_DOCUMENT) return JS_NewStringLen(ctx, "", 0);
     v = lxb_dom_element_get_attribute(lxb_dom_interface_element(n), (const lxb_char_t *)"title", 5, &len);
     return v ? JS_NewStringLen(ctx, (const char *)v, len) : JS_NewStringLen(ctx, "", 0);
 }

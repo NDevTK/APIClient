@@ -27,6 +27,7 @@
 #include "core/css/style_sheet_list.h"
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
+#include "core/html/html_link.h"   /* a link's alternate and explicitly enabled states */
 #include "core/idl_args.h"
 #include "core/idl_index_arg.h"
 #include "core/idl_indexed.h"
@@ -45,9 +46,10 @@ static JSClassID g_list_class;
    have made `StyleSheetList.prototype.length.call(document)` answer instead of throwing, because a Document
    would have passed the brand check on the strength of holding its own list. */
 static JSValue g_sheets_key = JS_UNDEFINED, g_view_key = JS_UNDEFINED, g_holder_key = JS_UNDEFINED,
-               g_backing_key = JS_UNDEFINED;
+               g_backing_key = JS_UNDEFINED,
+               g_preferred_key = JS_UNDEFINED;   /* the preferred style sheet set's name, on the document's wrapper */
 static JSAtom  g_atom_sheets = JS_ATOM_NULL, g_atom_view = JS_ATOM_NULL, g_atom_holder = JS_ATOM_NULL,
-               g_atom_backing = JS_ATOM_NULL;
+               g_atom_backing = JS_ATOM_NULL, g_atom_preferred = JS_ATOM_NULL;
 static int     g_id_item = -1;
 
 /* ---- INFRA's list operations over a JS Array ------------------------------------------------------------- */
@@ -236,36 +238,6 @@ void style_sheet_list_add(JSContext *ctx, JSValueConst sheet, JSValueConst owner
        else, and it is the only thing a removal after the element has left the tree can trust. */
     JS_SetProperty(ctx, (JSValue)sheet, g_atom_holder, root_wrap);   /* CONSUMES root_wrap */
     JS_FreeValue(ctx, list);
-
-    /* STEPS 2-6 ARE A PROVABLE NO-OP FOR EVERY SHEET THIS ENGINE CAN CREATE, AND THIS IS WHERE THAT STOPS
-       BEING TRUE. They are their own piece of work and are deliberately not folded in here.
-       Step 2 appends the owner node to the document's script-blocking style sheet set when it "contributes a
-       script-blocking style sheet" — whose last clause is that the user agent has not given up LOADING the
-       sheet. An inline `<style>` has no critical subresources, so it is parsed and processed in the same turn;
-       core/html/autofocus.c names `<link rel=stylesheet>` as the element that can be on that set, at the step
-       that reads it.
-       Steps 3-6 decide the DISABLED FLAG from §6.2's CSS style sheet SETS — the preferred and last set names,
-       the alternate flag, and the title they are all matched against. Step 5's first bullet unsets the flag and
-       returns for a sheet whose title is the empty string, which is every sheet with no `title` attribute, and
-       the flag is already unset. A sheet with a NON-EMPTY title is the one they can act on: step 6 SETS the
-       flag for a titled sheet that is not in the enabled set, so skipping them leaves a `<style title="x">`
-       that a real browser disables contributing to the cascade. */
-    {
-        JSValue t = css_style_sheet_title(ctx, sheet);
-        size_t tlen = 0;
-        const char *c = JS_ToCStringLen(ctx, &tlen, t);
-
-        DCHECK(c != NULL && tlen == 0,
-               "CSSOM §6.2's add a CSS style sheet reached a sheet with a NON-EMPTY TITLE, and steps 3-6 are "
-               "not built: a titled sheet names a CSS STYLE SHEET SET, and whether its disabled flag ends up "
-               "set depends on the document's PREFERRED CSS style sheet set name (§6.2, changed by the first "
-               "non-alternate titled sheet and by the HTTP `Default-Style` header) and its LAST CSS style "
-               "sheet set name (null until `selectCSSStyleSheetSet`). Give the Document those two names and "
-               "the alternate flag, then write steps 3-6 here — until then this sheet is left ENABLED and a "
-               "real browser would disable it, so the cascade resolves values the page does not show");
-        JS_FreeCString(ctx, c);
-        JS_FreeValue(ctx, t);
-    }
 }
 
 void style_sheet_list_remove(JSContext *ctx, JSValueConst sheet)
@@ -504,6 +476,65 @@ static JSValue js_style_sheets(JSContext *ctx, JSValueConst this_val, int magic)
     return cur;
 }
 
+/* ---- §6.2's CSS style sheet sets --------------------------------------------------------------------------- */
+
+void style_sheet_list_prefer(JSContext *ctx, lxb_dom_document_t *doc, const char *name, size_t len)
+{
+    JSValue w, had;
+
+    DCHECK(doc != NULL && name != NULL, "a preferred style sheet set name was given with no document or no name");
+    if (len == 0) return;
+    w = node_wrap(ctx, lxb_dom_interface_node(doc));
+    CHECK(JS_IsObject(w), "§6.2: OOM reaching a document to name its preferred style sheet set");
+    if (JS_GetOwnSlot(ctx, &had, w, g_atom_preferred) <= 0) {
+        DCHECK(!css_cascade_record_is_held(), "a preferred style sheet set was named inside a layout job, whose "
+                                              "record holds the sheets that applied before it");
+        css_cascade_input_written();
+        visual_update_document_changed(doc);
+        JS_SetProperty(ctx, w, g_atom_preferred, JS_NewStringLen(ctx, name, len));
+    } else {
+        JS_FreeValue(ctx, had);
+    }
+    JS_FreeValue(ctx, w);
+}
+
+/* Whether `title` is `doc`'s preferred CSS style sheet set name, whose initial value is the empty string. */
+static bool title_is_preferred(JSContext *ctx, lxb_dom_document_t *doc, JSValueConst title)
+{
+    JSValue w = node_wrap(ctx, lxb_dom_interface_node(doc)), name;
+    bool same = false;
+
+    CHECK(JS_IsObject(w), "§6.2: OOM reaching a document's preferred style sheet set name");
+    if (JS_GetOwnSlot(ctx, &name, w, g_atom_preferred) > 0) {
+        same = JS_IsStrictEqual(ctx, name, title);
+        JS_FreeValue(ctx, name);
+    }
+    JS_FreeValue(ctx, w);
+    return same;
+}
+
+bool style_sheet_in_enabled_set(JSContext *ctx, JSValueConst sheet)
+{
+    lxb_dom_node_t *owner = css_style_sheet_owner_node(sheet);
+    lxb_dom_element_t *link;
+    bool alternate, untitled, preferred;
+    JSValue title, empty;
+
+    if (owner == NULL) return true;
+    link = html_link_is(owner) ? lxb_dom_interface_element(owner) : NULL;
+    alternate = link != NULL && html_link_sheet_alternate(link);
+    /* A shadow tree has no sets: its sheets have no title. */
+    if (node_root(owner)->type != LXB_DOM_NODE_TYPE_DOCUMENT) return !alternate;
+    title = css_style_sheet_title(ctx, sheet);
+    empty = JS_NewStringLen(ctx, "", 0);
+    untitled = JS_IsStrictEqual(ctx, title, empty);
+    JS_FreeValue(ctx, empty);
+    preferred = !untitled && title_is_preferred(ctx, owner->owner_document, title);
+    JS_FreeValue(ctx, title);
+    if (untitled) return !alternate;
+    return preferred || (link != NULL && html_link_explicitly_enabled(ctx, link));
+}
+
 /* ---- the interface --------------------------------------------------------------------------------------- */
 
 void style_sheet_list_init(JSContext *ctx)
@@ -520,14 +551,16 @@ void style_sheet_list_init(JSContext *ctx)
     g_view_key = JS_NewPrivateSymbol(ctx, "styleSheetsView");
     g_holder_key = JS_NewPrivateSymbol(ctx, "cssStyleSheetHolder");
     g_backing_key = JS_NewPrivateSymbol(ctx, "styleSheetListBacking");
+    g_preferred_key = JS_NewPrivateSymbol(ctx, "preferredStyleSheetSet");
     CHECK(!JS_IsException(g_sheets_key) && !JS_IsException(g_view_key) && !JS_IsException(g_holder_key) &&
-          !JS_IsException(g_backing_key), "the §6.2 slot key allocations failed");
+          !JS_IsException(g_backing_key) && !JS_IsException(g_preferred_key), "the §6.2 slot key allocations failed");
     g_atom_sheets = JS_ValueToAtom(ctx, g_sheets_key);
     g_atom_view = JS_ValueToAtom(ctx, g_view_key);
     g_atom_holder = JS_ValueToAtom(ctx, g_holder_key);
     g_atom_backing = JS_ValueToAtom(ctx, g_backing_key);
+    g_atom_preferred = JS_ValueToAtom(ctx, g_preferred_key);
     CHECK(g_atom_sheets != JS_ATOM_NULL && g_atom_view != JS_ATOM_NULL && g_atom_holder != JS_ATOM_NULL &&
-          g_atom_backing != JS_ATOM_NULL, "the §6.2 slot keys could not be interned");
+          g_atom_backing != JS_ATOM_NULL && g_atom_preferred != JS_ATOM_NULL, "the §6.2 slot keys could not be interned");
     /* §6.2.2's `item` IS A MACHINE — a declaration and not a dispatch, since there is no second body for
        anything to select against. Its one `unsigned long index` can be unknown external input. */
     g_id_item = idl_method_id_step(ctx, ONE_ULONG, 1, NULL, 0, &SSL_ITEM_DECL, 0);
@@ -574,12 +607,14 @@ void style_sheet_list_free(JSRuntime *rt)
     JS_FreeAtomRT(rt, g_atom_view);
     JS_FreeAtomRT(rt, g_atom_holder);
     JS_FreeAtomRT(rt, g_atom_backing);
-    g_atom_sheets = g_atom_view = g_atom_holder = g_atom_backing = JS_ATOM_NULL;
+    JS_FreeAtomRT(rt, g_atom_preferred);
+    g_atom_sheets = g_atom_view = g_atom_holder = g_atom_backing = g_atom_preferred = JS_ATOM_NULL;
     JS_FreeValueRT(rt, g_sheets_key);
     JS_FreeValueRT(rt, g_view_key);
     JS_FreeValueRT(rt, g_holder_key);
     JS_FreeValueRT(rt, g_backing_key);
-    g_sheets_key = g_view_key = g_holder_key = g_backing_key = JS_UNDEFINED;
+    JS_FreeValueRT(rt, g_preferred_key);
+    g_sheets_key = g_view_key = g_holder_key = g_backing_key = g_preferred_key = JS_UNDEFINED;
     g_id_item = -1;
     /* THE CLASS ID IS NOT RESET HERE. It is declared under `element`, whose release ends in
        agent_state_undo — one reset, computed from the registry that already holds this slot's address and

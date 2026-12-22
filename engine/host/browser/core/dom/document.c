@@ -43,6 +43,7 @@
 #include "core/html/html_script.h"   /* §4.12.1.1's `force async`: the stamp every parser makes */
 #include "core/html/html_base_element.h"   /* §4.2.3's frozen base URL, whose two facts this record holds */
 #include "core/html/html_meta_csp.h"       /* §4.2.5.3's pragma: what one `<meta>` delivers to this container */
+#include "core/html/html_meta_default_style.h"
 #include "core/html/html_meta_referrer.h"  /* §4.2.5.1's `referrer`: the referrer policy one `<meta>` sets */
 #include "core/url/url.h"                  /* §2.4.3's fallback base URL asks whether an address matches about: */
 #include "core/frame/csp_source_list.h"   /* CSP §6.4.2.1's per-ancestor frame-ancestors match */
@@ -5102,6 +5103,7 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
             if (cur->type == LXB_DOM_NODE_TYPE_ELEMENT) {
                 document_meta_csp_inserted(lxb_dom_interface_element(cur));
                 document_meta_referrer_changed(lxb_dom_interface_element(cur));
+                html_meta_default_style_changed(lxb_dom_interface_element(cur));
             }
             if (cur->first_child) { cur = cur->first_child; continue; }
             while (cur && !cur->next) cur = cur->parent;

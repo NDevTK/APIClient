@@ -32,6 +32,7 @@
 #include "core/html/html_image.h"
 #include "core/html/html_link.h"
 #include "core/html/input_checkedness.h"
+#include "core/html/html_meta_default_style.h"
 #include "core/svg/svg_uri_reference.h"
 #include "core/timing/thread_work.h"
 #include "solver/observed_world.h"
@@ -310,6 +311,7 @@ void node_parser_insertion_steps(lxb_dom_node_t *node)
                both run "when the meta element is inserted": a later element's fetch is judged under them. */
             document_meta_csp_inserted(lxb_dom_interface_element(n));
             document_meta_referrer_changed(lxb_dom_interface_element(n));
+            html_meta_default_style_changed(lxb_dom_interface_element(n));   /* §4.2.5.3 */
             /* HTML §4.6.8.20's "becomes browsing-context connected" time for a `<link>`, whose options read the
                document base URL now, before a later `<base>` of the markup is in the tree. */
             html_link_inserted(ctx, lxb_dom_interface_element(n), /*by_parser*/ true);

@@ -32,6 +32,7 @@
 #include "solver/engine.h"
 #include "core/mime/mime_type.h"    /* the `type` attribute's groups */
 #include "core/css/css_style_sheet.h" /* the sheet a stylesheet link creates */
+#include "core/css/style_sheet_list.h"   /* a titled sheet names the preferred set */
 #include "core/css/css_sheet_build.h"   /* its rules, built a rest unit at a time */
 #include "solver/rest_unit.h"   /* the rest units the process steps rest at */
 #include "core/encoding/encoding.h" /* the decoding of its bytes */
@@ -53,7 +54,7 @@ static int      g_ready;
 static JSValue  g_state_key;
 static JSAtom   g_atom_state = JS_ATOM_NULL;
 static int      g_sheet_stepid = -1;   /* the process steps of a stylesheet's reply */
-static bool link_is_node(const lxb_dom_node_t *n)
+bool html_link_is(const lxb_dom_node_t *n)
 {
     return n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT && lxb_html_tree_node_is(n, LXB_TAG_LINK);
 }
@@ -117,12 +118,7 @@ static LinkExternalType link_rel_external_type(const char *rel, size_t rel_n)
     if (!rel) return LINK_EXT_NONE;
     if (rel_has(rel, rel_n, "preload")) return LINK_EXT_PRELOAD;
     if (rel_has(rel, rel_n, "modulepreload")) return LINK_EXT_MODULEPRELOAD;
-    /* Named residual. Not covered: `rel="alternate stylesheet"` (§4.6.8.1), which is not fetched. Next diff
-       builds: the sheet's alternate flag and CSSOM §6.2's preferred style sheet set, which leaves such a sheet
-       disabled; without them it would be built enabled. Absence shows as: the sheet missing from
-       `document.styleSheets`. */
-    if (rel_has(rel, rel_n, "stylesheet") && !rel_has(rel, rel_n, "alternate"))
-        return LINK_EXT_STYLESHEET;
+    if (rel_has(rel, rel_n, "stylesheet")) return LINK_EXT_STYLESHEET;   /* an alternate one too (§4.6.8.1) */
     for (i = 0; i < sizeof(LINK_EXT_KEYWORDS) / sizeof(LINK_EXT_KEYWORDS[0]); i++)
         if (rel_has(rel, rel_n, LINK_EXT_KEYWORDS[i])) return LINK_EXT_UNBUILT;
     return LINK_EXT_NONE;
@@ -180,6 +176,8 @@ static JSValue link_state(JSContext *ctx, JSValueConst el)
     JS_SetPropertyStr(ctx, st, "sheet", JS_NULL);
     /* The stylesheet load in flight (link_load_begin), or null. */
     JS_SetPropertyStr(ctx, st, "load", JS_NULL);
+    /* §4.2.4's explicitly enabled. */
+    JS_SetPropertyStr(ctx, st, "enabled", JS_FALSE);
     JS_DefinePropertyValue(ctx, (JSValue)el, g_atom_state, JS_DupValue(ctx, st),
                            JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     return st;
@@ -208,6 +206,43 @@ static void link_set_obtained(JSContext *ctx, JSValueConst el)
     JS_FreeValue(ctx, st);
 }
 
+bool html_link_sheet_alternate(lxb_dom_element_t *el)
+{
+    size_t n = 0;
+    const char *rel = link_attr(el, "rel", &n);
+
+    return rel != NULL && rel_has(rel, n, "alternate");
+}
+
+bool html_link_explicitly_enabled(JSContext *ctx, lxb_dom_element_t *el)
+{
+    JSValue wrap = node_wrap(ctx, lxb_dom_interface_node(el)), st, v;
+    bool on;
+
+    CHECK(!JS_IsException(wrap), "§4.6.8.23: OOM reaching a link element's processing state");
+    st = link_state(ctx, wrap);
+    v = JS_GetPropertyStr(ctx, st, "enabled");
+    DCHECK(JS_IsBool(v), "a link's explicitly enabled is not the boolean its state is made with");
+    on = JS_ToBool(ctx, v) != 0;
+    JS_FreeValue(ctx, v);
+    JS_FreeValue(ctx, st);
+    JS_FreeValue(ctx, wrap);
+    return on;
+}
+
+/* §4.2.4: "Whenever the disabled attribute is removed, set the link element's explicitly enabled attribute to true",
+   whether it is connected or not. Chrome 159.0.8154.112 unsets it when the attribute is added again. */
+static void link_set_explicitly_enabled(JSContext *ctx, lxb_dom_element_t *el, bool on)
+{
+    JSValue wrap = node_wrap(ctx, lxb_dom_interface_node(el)), st;
+
+    CHECK(!JS_IsException(wrap), "§4.6.8.23: OOM reaching a link element's processing state");
+    st = link_state(ctx, wrap);
+    JS_SetPropertyStr(ctx, st, "enabled", JS_NewBool(ctx, on));
+    JS_FreeValue(ctx, st);
+    JS_FreeValue(ctx, wrap);
+}
+
 /* The associated CSS style sheet, or JS_NULL. Owned. */
 static JSValue link_sheet_of(JSContext *ctx, JSValueConst el)
 {
@@ -231,7 +266,7 @@ static JSValue link_sheet_of(JSContext *ctx, JSValueConst el)
 static JSValue js_link_sheet(JSContext *ctx, JSValueConst this_val, int magic)
 {
     (void)magic;
-    if (!link_is_node(node_of(this_val)))
+    if (!html_link_is(node_of(this_val)))
         return JS_ThrowTypeError(ctx, "HTMLLinkElement.sheet was reached on something that is not a <link> element");
     return link_sheet_of(ctx, this_val);
 }
@@ -865,13 +900,13 @@ static void link_load_end(JSContext *ctx, JSValueConst el, lxb_dom_element_t *el
 /* Linked resource fetch setup steps 2 and 3, over a new load that replaces any in flight. `by_parser`: the parser
    has just inserted the element. A script's change of the element afterwards starts a load that blocks neither
    scripts nor rendering, though §4.6.8.23 asks only that the parser created the element: Chrome 159.0.8154.112
-   runs the script a changed `href` was blocking at once. A sheet in the body, which no longer blocks rendering,
+   runs the script a changed `href` was blocking at once. An alternate sheet blocks nothing. A sheet in the body, which no longer blocks rendering,
    holds the parser. Owned. */
 static JSValue link_load_begin(JSContext *ctx, JSValueConst el, lxb_dom_element_t *elem, bool by_parser)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(elem);
     JSValue load, st;
-    bool blocks = by_parser && link_media_matches(ctx, elem);
+    bool blocks = by_parser && !html_link_sheet_alternate(elem) && link_media_matches(ctx, elem);
 
     link_load_end(ctx, el, elem);
     load = JS_NewObjectProto(ctx, JS_NULL);
@@ -1189,6 +1224,15 @@ static void link_stylesheet(JSContext *ctx, lxb_dom_element_t *el, bool by_parse
                     EPD_LINK_ELEMENT, FETCH_CREDENTIALS_UNPLACED);
     JS_FreeValue(ctx, uv);
 
+    /* A titled sheet that is no alternate names the preferred set as its fetch starts (Chrome 159.0.8154.112),
+       where CSSOM §6.2 has it done as the sheet is added. */
+    if (!html_link_sheet_alternate(el) && !html_link_explicitly_enabled(ctx, el) &&
+        node_root(lxb_dom_interface_node(el))->type == LXB_DOM_NODE_TYPE_DOCUMENT) {
+        size_t title_n = 0;
+        const char *title = link_attr(el, "title", &title_n);
+
+        if (title) style_sheet_list_prefer(ctx, lxb_dom_interface_node(el)->owner_document, title, title_n);
+    }
     load = link_load_begin(ctx, wrap, el, by_parser);
     link_fetch_request(ctx, el, wrap, abs, "style", CSP_PARSER_METADATA_EMPTY,
                        cors_potential_request_credentials(cors_settings_attribute_state(el)),
@@ -1236,16 +1280,9 @@ static void link_fetch_and_process(JSContext *ctx, lxb_dom_element_t *el, bool b
         link_stylesheet(ctx, el, by_parser);
         return;
     case LINK_EXT_UNBUILT:
-        DFAIL("§4.2.4.3's fetch and process the linked resource was entered for an external resource link "
-              "whose own steps this engine has no component for — every such type defines its own algorithm "
-              "and its own appropriate times, so this line is reachable only if a trigger below was registered "
-              "for a type whose steps were not. Build the type's component and dispatch it above. THE "
-              "`stylesheet` EXAMPLE THIS NAMED IS BUILT — §4.6.8.23 is the arm directly above, and what it "
-              "needed was not a CSS style sheet (core/css/css_style_sheet.c has had one all along, for "
-              "`<style>`) but a FETCH, a CSS Syntax 3 §3.2 decode and a cascade that honours the sheet's "
-              "media. What remains unbuilt behind this line is `alternate stylesheet`, whose sheet §4.6.8.23 "
-              "gives a SET alternate flag that core/css/css_style_sheet.h records as having no reader, and "
-              "the four types LINK_EXT_KEYWORDS names beside them");
+        DFAIL("§4.2.4.3's fetch and process the linked resource was entered for a link type with no component — "
+              "build the type's own steps and its appropriate times (LINK_EXT_KEYWORDS names them) and dispatch it "
+              "above");
         return;
     case LINK_EXT_NONE:
         DFAIL("§4.2.4.3's fetch and process the linked resource was entered for a link element whose `rel` "
@@ -1261,7 +1298,7 @@ static void link_fetch_and_process(JSContext *ctx, lxb_dom_element_t *el, bool b
    connected element. `by_parser` is true when the parser stands at the element. */
 static void link_trigger(JSContext *ctx, lxb_dom_element_t *el, bool by_parser)
 {
-    if (!link_is_node(lxb_dom_interface_node(el))) return;
+    if (!html_link_is(lxb_dom_interface_node(el))) return;
     if (!node_is_connected(lxb_dom_interface_node(el))) return;
     if (!link_times_registered(el)) return;
     /* The steps end in a fetch, and a fetch parks on the running flow. No task is queued to reach one: §4.2.4.3
@@ -1284,7 +1321,7 @@ void html_link_removing_steps(JSContext *ctx, lxb_dom_element_t *el)
 {
     JSValue wrap;
 
-    if (!link_is_node(lxb_dom_interface_node(el))) return;
+    if (!html_link_is(lxb_dom_interface_node(el))) return;
     wrap = node_wrap(ctx, lxb_dom_interface_node(el));
     CHECK(!JS_IsException(wrap), "§4.6.8.23: OOM reaching a link element's processing state");
     link_load_end(ctx, wrap, el);
@@ -1334,7 +1371,10 @@ void html_link_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *n
     /* An attribute in a namespace is another attribute. */
     if (ns && *ns) return;
     DCHECK(local != NULL, "§4.6.8.20 was asked about an attribute change with no attribute name");
-    if (!link_is_node(lxb_dom_interface_node(el)) || !node_is_connected(lxb_dom_interface_node(el))) return;
+    if (!html_link_is(lxb_dom_interface_node(el))) return;
+    if (!strcmp(local, "disabled") && (old_val == NULL) != (val == NULL))
+        link_set_explicitly_enabled(ctx, el, val == NULL);
+    if (!node_is_connected(lxb_dom_interface_node(el))) return;
     /* A write of the value the attribute had is no change (Chrome 159.0.8154.112). */
     if (old_val && val && old_len == val_len && memcmp(old_val, val, val_len) == 0) return;
 

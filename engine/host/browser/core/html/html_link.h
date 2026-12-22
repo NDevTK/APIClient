@@ -131,4 +131,10 @@ void html_link_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *n
    `token` is ONE keyword, already in ASCII lowercase (§7.1's validation step 2). */
 bool html_link_rel_supported(const char *token, size_t len);
 
+/* Whether a node is a `<link>`, and for CSSOM §6.2's style sheet sets (core/css/style_sheet_list.h) whether its
+   `rel` has `alternate` now, and §4.2.4's explicitly enabled. */
+bool html_link_is(const lxb_dom_node_t *n);
+bool html_link_sheet_alternate(lxb_dom_element_t *el);
+bool html_link_explicitly_enabled(JSContext *ctx, lxb_dom_element_t *el);
+
 #endif

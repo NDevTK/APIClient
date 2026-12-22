@@ -29,6 +29,7 @@
 #include "quickjs.h"
 #include "core/css/css_sheet_build.h"
 #include "core/css/css_style_sheet.h"
+#include "core/css/style_sheet_list.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
@@ -213,6 +214,12 @@ bool html_style_element_update_begin(lxb_dom_element_t *el, StyleBlockUpdate *u)
             JS_FreeValue(realm, sheet);
             JS_FreeValue(realm, wrap);
             return false;
+        }
+        if (node_root(n)->type == LXB_DOM_NODE_TYPE_DOCUMENT) {
+            size_t title_n = 0;
+            const lxb_char_t *title = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"title", 5, &title_n);
+
+            if (title) style_sheet_list_prefer(realm, n->owner_document, (const char *)title, title_n);
         }
         /* THE CSS RULES, which §4.2.6's table leaves "uninitialized" and its own note says should presumably
            be the element's child text content (whatwg/html issue #2997). It has to be: §4.2.7 Interactions of

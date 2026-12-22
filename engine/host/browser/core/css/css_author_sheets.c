@@ -212,9 +212,10 @@ bool css_author_sheets_run(CssAuthorSheets *s, bool rests)
             DCHECK(css_style_sheet_is(sheet),
                    "CSSOM §6.2's list holds something that is not a CSS style sheet — its add is the one thing "
                    "that ever puts one in");
-            /* CSSOM §6.1's disabled flag, then HTML §4.2.4.1 "Processing the media attribute"'s outer gate; a
+            /* CSSOM §6.1's disabled flag, §6.2's style sheet sets, then HTML §4.2.4.1 "Processing the media attribute"'s outer gate; a
                conditional group rule inside the sheet is the emission's own question. */
-            applies = !css_style_sheet_disabled(sheet) && css_style_sheet_media_matches(ctx, sheet);
+            applies = !css_style_sheet_disabled(sheet) && style_sheet_in_enabled_set(ctx, sheet) &&
+                      css_style_sheet_media_matches(ctx, sheet);
             if (!applies) {
                 JS_FreeValue(ctx, sheet);
                 continue;

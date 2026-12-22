@@ -33,6 +33,9 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_STYLE_SHEET_LIST_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_STYLE_SHEET_LIST_H
 
+#include <stdbool.h>
+#include <stddef.h>
+
 #include <lexbor/dom/dom.h>
 
 #include "quickjs.h"
@@ -51,8 +54,8 @@ void style_sheet_list_free(JSRuntime *rt);
 /* §6.2's "ADD A CSS STYLE SHEET" step 1 — "add the CSS style sheet to the list of document or shadow root CSS
    style sheets AT THE APPROPRIATE LOCATION", which is tree order over the owner nodes. Invoked by §6.2's
    create-a-CSS-style-sheet step 2. `owner_node` is the sheet's own, passed rather than read back off the sheet
-   so the create states what it is adding. Steps 2-5 (the script-blocking set, and the disabled flag the
-   preferred CSS style sheet set name decides) are NOT here — see the assertion at the call site. */
+   so the create states what it is adding. Its other steps set
+   the disabled flag from the style sheet sets, which style_sheet_in_enabled_set answers instead. */
 void style_sheet_list_add(JSContext *ctx, JSValueConst sheet, JSValueConst owner_node);
 
 /* §6.2's "REMOVE A CSS STYLE SHEET" step 1 — "remove the CSS style sheet from the list of document or shadow
@@ -69,5 +72,19 @@ void style_sheet_list_remove(JSContext *ctx, JSValueConst sheet);
    DISCONNECTED subtree's root is a real state (its own top element), and §6.2 gives it no collection at all.
    OWNED. */
 JSValue style_sheet_list_of(JSContext *ctx, lxb_dom_node_t *root);
+
+/* §6.2's "change the preferred CSS style sheet set name", in the running flow. A document takes the first name it is
+   given, from a titled `<style>` or `<link>` or a `<meta http-equiv=default-style>`, and keeps it; the empty string
+   is no name. The section lets a later `<meta>` change it, and Chrome 159.0.8154.112 does not. */
+void style_sheet_list_prefer(JSContext *ctx, lxb_dom_document_t *doc, const char *name, size_t len);
+
+/* Whether §6.2's style sheet sets let a listed sheet apply: it has no title and is not an alternate, or its title is
+   the preferred name, or its link was explicitly enabled. The section states this as the sheet's disabled flag; in
+   Chrome 159.0.8154.112 `disabled` stays false for such a sheet, setting it false does not apply the sheet, and
+   there is no `selectedStyleSheetSet`.
+   Named residual. Not covered: Chrome asks this when a document's list of sheets changes, so a changed `title` or
+   `rel` of a link that keeps its sheet waits for that. Next diff builds: the answer kept in the list, taken again
+   at an add or a remove. Absence shows as: a `<style>` given a title of another set stops applying at once. */
+bool style_sheet_in_enabled_set(JSContext *ctx, JSValueConst sheet);
 
 #endif
