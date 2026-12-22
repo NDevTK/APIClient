@@ -1768,18 +1768,18 @@ const LDFLAGS_ABI = [
 /* The node flags every spawn that loads the ABI module passes (LDFLAGS_ABI's JSPI). */
 const ABI_NODE_FLAGS = JSPI_NODE_FLAGS;
 /* Each `QJS_EXPORT` prototype in engine/host/qjs_abi.h as an emscripten conversion signature: the return,
-   then each parameter, `p` for a pointer and `_` (no conversion) for an `int`, an `unsigned`, a `double` or
-   `void`: an i32 or an f64 crosses as itself on wasm64. Any other scalar type throws, because a 64-bit integer
-   would also need a conversion and this reading would have to guess which. */
+   then each parameter, `p` for a pointer and `_` (no conversion) for an `int`, an `unsigned`, a `double`, a
+   `uint64_t` or `void`: an i32, an f64 or an i64 crosses as itself on wasm64, and a JS caller holds the last as a
+   BigInt. Any other scalar type throws, since its width is the target's and this reading would have to guess it. */
 function abiPointerSignatures() {
   const src = readFileSync(join(HOST, "qjs_abi.h"), "utf8");
   const kind = (decl, where) => {
     if (decl.includes("*")) return "p";
     const type = decl.trim().split(/\s+/).filter((w) => !/^qjs_\w+$/.test(w));
     const scalar = type.length > 1 ? type.slice(0, -1).join(" ") : type.join(" ");
-    if (["void", "int", "unsigned", "unsigned int", "double"].includes(scalar)) return "_";
+    if (["void", "int", "unsigned", "unsigned int", "double", "uint64_t"].includes(scalar)) return "_";
     throw new Error(`[build] ${where} in engine/host/qjs_abi.h is \`${decl.trim()}\`, neither a pointer nor ` +
-                    `an i32 scalar; state its wasm64 conversion here before it crosses the ABI`);
+                    `a scalar of a fixed width; state its wasm64 conversion here before it crosses the ABI`);
   };
   const sigs = new Map();
   for (const m of src.matchAll(/^QJS_EXPORT\s+([^;(]*?)\b(qjs_\w+)\s*\(([^)]*)\)\s*;/gm)) {

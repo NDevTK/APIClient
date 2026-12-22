@@ -9,11 +9,9 @@
 //! record, and the bytes live once in the store, under `blobs/<SHA-256 hex>`, however many entries name them. A blob
 //! no entry names is deleted whenever an entry is replaced or deleted.
 //!
-//! Bounded: the entries and the blobs they name together never pass the zone's disk tier budget (spill_store.rs's
-//! DiskTier), as the spill blobs never do, so the cold tier holds at most twice that budget on disk. An instance asked
-//! to park is told its room first (ParkStore::room) and writes the members of most value that fit. A park that
-//! would still pass the budget is not kept and the earlier entry stays, which `[host] @PARKREFUSED` states; the next run then
-//! resumes the earlier frontier or starts from its seed, which costs work and loses no finding.
+//! Bounded: the entries and the blobs they name never pass the zone's disk tier budget (spill_store.rs's DiskTier).
+//! A stopping instance is told its room (ParkStore::room) and writes its most valuable members that fit; a park still
+//! past the budget is not kept and the earlier entry stays, which `[host] @PARKREFUSED` states.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
