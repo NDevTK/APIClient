@@ -341,7 +341,7 @@ static void ni_visit(JSContext *ctx, void *st, JSStepVisit *v)
 static void ni_release(JSContext *ctx, void *st)
 {
     (void)ctx;
-    node_filter_call_unlock(&((NodeIterState *)st)->f);
+    if (!JS_StepReleased()) node_filter_call_unlock(&((NodeIterState *)st)->f);
 }
 
 /* Step 4's "set iterator's candidate reference to null", which is also step 3.4's abrupt exit. */

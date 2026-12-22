@@ -20294,6 +20294,9 @@ static void *tramp_step_state_new(JSContext *ctx, const JSTrampStepDef *sd, JSVa
    owns and performs no step of any algorithm, and the machines it holds are released with it. */
 typedef enum JSStepEnd { JS_STEP_END_ABRUPT, JS_STEP_END_RESULT, JS_STEP_END_RELEASE } JSStepEnd;
 static void js_step_visit_release_state(JSContext *ctx, JSStepVisitFn visit, void *state);
+/* The machines whose `fini` runs now for a release. */
+JS_STATIC_ACTIVATION static int g_step_releases;
+bool JS_StepReleased(void) { return g_step_releases != 0; }
 /* Frees one machine, whose delegate chain the caller has taken. `visit` is the one list of what a state owns: a
    clone reads it to take references and this reads it to release them, so a `fini` states a completion and
    never releases a visited field. The block is freed here too, where tramp_step_state_new allocated it. */
@@ -20347,7 +20350,9 @@ static JSValue tramp_step_state_free_1(JSContext *ctx, void *st, JSStepEnd end)
        (7.4.11's deferred IteratorClose, 25.5.2's frame unwind, a throw handed to the context). It does not
        release what the declaration names and it does not free the block: both of those are the same operation
        for all 183 machines, so both are here. */
+    g_step_releases += end == JS_STEP_END_RELEASE;
     r = h->def->fini ? h->def->fini(ctx, st, end == JS_STEP_END_RESULT) : JS_UNDEFINED;
+    g_step_releases -= end == JS_STEP_END_RELEASE;
     if (end == JS_STEP_END_RELEASE) js_step_visit_release_state(ctx, h->def->visit, st);
     else JS_StepVisitFree(ctx, h->def->visit, st);
     js_step_census_remove(ctx->rt, h);   /* the block goes next, so the census must let go of it first */

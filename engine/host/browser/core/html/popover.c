@@ -1659,7 +1659,7 @@ static void popover_release(JSContext *ctx, void *state)
 {
     PopoverState *s = state;
 
-    if (JS_IsUndefined(s->doc) || JS_IsNull(s->doc)) return;
+    if (JS_IsUndefined(s->doc) || JS_IsNull(s->doc) || JS_StepReleased()) return;
     popover_cleanup_showing(ctx, s);
 }
 

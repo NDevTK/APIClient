@@ -954,6 +954,10 @@ typedef void (*JSStepVisitFn)(JSContext *ctx, void *state, JSStepVisit *v);
  * than a `void *`; there is one implementation, spelled two ways because C cannot cast the function type
  * without lying about it. */
 JS_EXTERN void JS_StepVisitFree(JSContext *ctx, JSStepVisitFn visit, void *state);
+/* Whether the `fini` or `release` running now is for a flow torn down while it is not switched in. The page's state it
+   would give back (a flag its algorithm raised) is then an entry of that flow's own delta and goes with it, and a write
+   would land in another flow's world; what it holds outside the page's state is given back as at every other end. */
+JS_EXTERN bool JS_StepReleased(void);
 JS_EXTERN JSStepVisit *JS_StepFreeVisitor(void);
 
 /* WHAT THE OTHER HALF OF A TEARDOWN MAY NOT TOUCH, AS A NUMBER.
