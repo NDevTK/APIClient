@@ -23,6 +23,7 @@
 #include "core/fetch/headers.h"       /* Fetch's comparison of header names */
 #include "core/timing/thread_work.h"  /* the analysis span a sighting runs in */
 #include "check.h"
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -86,10 +87,9 @@ typedef enum { WIT_VPIECE_PATH = 0, WIT_VPIECE_ADDRESS, WIT_VPIECE_HEADER, WIT_V
 typedef struct { int asked; WitSet *set; WitVerify verify; char *acts;
                  WitPiece vpiece; char *vheader; char *vroot; char *vcanon; char *world; int64_t work;
                  int queued;   /* whether it stands in the take's queue */ } Witness;
-/* `is_asset` is what the resource at this address turned out to be, written after the record exists. Whether a
-   static asset is an endpoint is decided by bytes (magic bytes and content type, not a URL suffix), which arrive on
-   a reply, while a request is recorded before its policy check (a request a policy refuses is still one the bundle
-   can make), so the flag joins two facts learned at two times. */
+/* `is_file` is whether a reply's bytes were a static file, decided by them (magic bytes and content type, not a URL
+   suffix), so it is written after the record exists. `mechanisms` is each EndpointMechanism a sighting was, a navigation
+   that sent a body being the page's code composing a request: what the record is follows from the two (endpoint_kind). */
 /* `prov` is what this record is evidence of, part of its identity rather than a label (endpoint.h has why the
    pending line's most-observed fold is right there and wrong here): every value, exclusion, bound and predicate on
    a record was observed at one grade, because a sighting at another grade cannot reach it. */
@@ -140,10 +140,11 @@ static void spans_free(EpSpans *sp) {
 }
 
 typedef struct { char *method; char *path; Param *params; int np, pcap;
-                 EpHeader *hdrs; int nh, hcap; int is_asset; int prov; int pre_program; int door;
-                 /* Every display spelling of the address this record was recorded under, owned: the string the
-                    host is handed and hands back with the reply (endpoint_mark_asset), which no scan of that
-                    string can map to `path`, because the scan reads the shape's hole mask and the string has none. */
+                 EpHeader *hdrs; int nh, hcap; int is_file; unsigned mechanisms; int prov; int pre_program; int door;
+                 /* Every spelling of the address this record was recorded under and, of a concrete one, the URL its
+                    request is sent to, owned: the string the host is handed and hands back with the reply
+                    (endpoint_mark_asset), which no scan of that string can map to `path`, because the scan reads
+                    the shape's hole mask and the string has none. */
                  char **disps; int ndisp, dispcap;
                  /* `driven` is whose act the sighting was (solver/engine.h's PENDING_DRIVEN_*), part of the
                     identity beside `prov`: a drive's values are offered as examples marked driven, so they may
@@ -178,6 +179,9 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                     each re-spelled hole with the root of the unknowns it spells (concolic_shape_root). Written
                     with `addr_root`, by the same sighting, so the two agree. Owned. */
                  EpSpans spans;
+                 /* The URL the address's first span, page bytes, reads as (request_address), owned and written with
+                    `spans`; NULL where the address begins with a hole or that is no URL. */
+                 char *resolved;
                  /* What makes the record security-relevant, per piece: the delivery root of the first sighting
                     whose address or a header (by name) an attacker source roots on a path an attacker reaches,
                     and every distinct root the body's pieces (its shape unknown, its spans) carry; NULL, or no
@@ -224,7 +228,7 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
    on an @H record is worse than a crash. */
 const char *endpoint_door_token(int door) {
     switch (door) {
-#define ENDPOINT_DOOR_ARM(id, token) case id: return token;
+#define ENDPOINT_DOOR_ARM(id, token, mechanism) case id: return token;
     ENDPOINT_DOORS(ENDPOINT_DOOR_ARM)
 #undef ENDPOINT_DOOR_ARM
     }
@@ -232,6 +236,48 @@ const char *endpoint_door_token(int door) {
                 "producer states its door and the mint refuses an unstated one, so this record reached the surface "
                 "without a producer naming the mechanism that composed it",
                 door);
+}
+
+/* What a sighting at `door` was, `sends_body` whether its request carries one. */
+static EndpointMechanism sighting_mechanism(int door, int sends_body) {
+    switch (door) {
+#define ENDPOINT_MECHANISM_ARM(id, token, mechanism) \
+    case id: return (mechanism) == EPM_NAVIGATION && sends_body ? EPM_CODE : (mechanism);
+    ENDPOINT_DOORS(ENDPOINT_MECHANISM_ARM)
+#undef ENDPOINT_MECHANISM_ARM
+    }
+    CHECK_FAILF("endpoint: a sighting states the door %d, which is none of endpoint.h's ENDPOINT_DOORS", door);
+}
+
+/* Whether the address names nothing: it begins with a hole, no hole in it has an example, and the page's own bytes in
+   it hold no letter or digit. */
+static int address_names_nothing(const Endpoint *e) {
+    if (!e->spans.n || !e->spans.s[0].hole) return 0;
+    for (int i = 0; i < e->spans.n; i++) {
+        if (e->spans.s[i].hole) continue;
+        for (const char *c = e->spans.s[i].text; *c; c++)
+            if ((unsigned char)*c >= 0x80 || isalnum((unsigned char)*c)) return 0;
+    }
+    for (int i = 0; i < e->np; i++)
+        if (e->params[i].loc == EP_PATH && e->params[i].nvals) return 0;
+    return 1;
+}
+
+static EndpointKind endpoint_kind(const Endpoint *e) {
+    DCHECK(e->mechanisms, "a record holds no sighting's mechanism");
+    if (e->is_file) return EPK_ASSET;
+    if (e->mechanisms & EPM_CODE) return address_names_nothing(e) ? EPK_UNDETERMINED : EPK_CALL;
+    return e->mechanisms & EPM_NAVIGATION ? EPK_PAGE : EPK_ASSET;
+}
+
+static const char *endpoint_kind_token(EndpointKind kind) {
+    switch (kind) {
+#define ENDPOINT_KIND_ARM(id, token) case id: return token;
+    ENDPOINT_KINDS(ENDPOINT_KIND_ARM)
+#undef ENDPOINT_KIND_ARM
+    case EPK_COUNT: break;
+    }
+    CHECK_FAILF("endpoint: a record is of the kind %d, which is none of endpoint.h's ENDPOINT_KINDS", (int)kind);
 }
 
 /* See endpoint.h. `endpoint_door_token`'s construct and severity, one list over: this runs once per emitted row
@@ -791,7 +837,7 @@ static long g_ask_suppressed;   /* declined AT the gate: a candidate/verify re-f
    request class, or dropped because a drive with no victim act stands on the path. */
 static long g_ask_origin_finding, g_ask_origin_driven;
 static long g_ask_merged;       /* reached a record this surface already held — the invisible arm */
-static long g_ask_minted;       /* created a record — the arm, and the only one, that moves `epMinted` */
+static long g_ask_minted;       /* created a record — the arm, and the only one, that moves `epEmitted` */
 /* The cut of the merged arm that `asks - preProgram` bounds from above and never states: the ask was made with a
  * program running and the record it reached was minted before any program
  * had run, running code composing an address the markup had already named. Nothing else in either census can be
@@ -2241,6 +2287,24 @@ static void endpoint_disp_add(Endpoint *e, const char *disp) {
     e->ndisp++;
 }
 
+/* The bytes the request of a concrete address `disp` is sent to: parsed against the document base and serialized with no
+   fragment (URL §4.4 URL parsing, §4.5 URL serializing), owned; NULL where it is no URL. */
+static char *request_address(JSContext *ctx, const char *disp) {
+    const char *b = document_base_url(ctx);
+    UrlRecord base, u;
+    char *out = NULL;
+
+    url_record_init(&base);
+    url_record_init(&u);
+    if (url_parse(&base, b, strlen(b), NULL) && url_parse(&u, disp, strlen(disp), &base)) {
+        out = url_serialize(&u, /*exclude_fragment*/ true);
+        CHECK(out, "endpoint: OOM serializing a request's address");
+    }
+    url_record_free(&u);
+    url_record_free(&base);
+    return out;
+}
+
 typedef struct { const char *want; int hit; } RootHas;
 
 static void root_has_visit(void *ud, const char *p, size_t n) {
@@ -2875,7 +2939,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     /* And that the boundary this bit is read against belongs to this surface's session (see g_boundary_spent).
        Asserted at the first ask, not at the reset, which is legitimate on its own (a process may end there); an ask
        arriving afterwards is graded against a boundary another document crossed. The fix is endpoint.h's
-       fourth-number residual: the any-program-started bit carried on the document the record's realm belongs to,
+       endpoint_surface_census residual: the any-program-started bit carried on the document the record's realm belongs to,
        raised where that document's first program starts, which also answers the child-navigable case. */
     DCHECK(!g_boundary_spent,
            "an @H ask arrived on a surface whose counters were reset after a program had started on this instance — "
@@ -3031,6 +3095,8 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     char *disp = NULL;
     EpSpans spans = { 0 };
     char *path = address_scan(ctx, url, &kvb, &disp, &spans);
+    char *resolved = spans.n && !spans.s[0].hole ? request_address(ctx, spans.s[0].text) : NULL;
+    char *sent = acls == EPA_CONCRETE ? request_address(ctx, disp) : NULL;
     BodyEncoding body_encoding;
     BodyNode *body_node = body_structure(ctx, body, &body_encoding);
 
@@ -3040,6 +3106,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     for (int i = 0; i < g_eps_n; i++) {                 /* merge into an existing same-identity endpoint */
         if (same_identity(&g_eps[i], method, path, prov, driven, &kvb)) {
             int had_headers = g_eps[i].nh, changed = 0, refined = 0;
+            unsigned seen = g_eps[i].mechanisms | sighting_mechanism(door, body != NULL);
             DCHECK(g_eps[i].id.hi == nid.hi && g_eps[i].id.lo == nid.lo,
                    "a sighting merged into a record whose novelty identity differs from its own — "
                    "endpoint_identity spells a field same_identity does not compare");
@@ -3065,6 +3132,8 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                point per merge that gained structure: an endpoint is one discovery however many headers arrive.
                Paid only where a gained header's identity is absent from the product (solver/novelty.h). */
             changed |= body_store(&g_eps[i], body, body_node, body_encoding);
+            changed |= seen != g_eps[i].mechanisms;
+            g_eps[i].mechanisms = seen;
             /* The record-level merge of the address class, the only field on the record with one (`door` and
                `pre_program` are properties of the mint; see the struct). A max over the ordered list, the union's
                sentence for a list longer than two, so the whose fact needed no field or merge rule of its own: a
@@ -3086,6 +3155,9 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                 spans_free(&g_eps[i].spans);
                 g_eps[i].spans = spans;
                 spans = (EpSpans){ 0 };
+                free(g_eps[i].resolved);
+                g_eps[i].resolved = resolved;
+                resolved = NULL;
             }
             /* The same max over the witness, ordered by how much is claimed: a sighting that could ask outranks one
                that could not, and a path that had chosen a witness is not taken back by one that had not.
@@ -3108,6 +3180,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                census holds only the second. */
             if (!ask_pre_program && g_eps[i].pre_program) g_ask_merged_pre_program++;
             endpoint_disp_add(&g_eps[i], disp);
+            if (sent) endpoint_disp_add(&g_eps[i], sent);
             goto done;
         }
     }
@@ -3117,12 +3190,14 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     e->method = reclaim_strdup(method); e->path = reclaim_strdup(path); e->prov = prov; e->driven = driven;
     e->id = nid;
     endpoint_disp_add(e, disp);
+    if (sent) endpoint_disp_add(e, sent);
     /* Whether any program had started when this record was born, read at the mint, the instant the fact is about;
        a read at the census would answer for the end of the run. */
     e->pre_program = !engine_any_program_started();
     /* And which mechanism composed it, decided here and never re-armed, for `pre_program`'s reason: a re-armed door
        would say a `<head>`'s own `<link>` was composed by a `fetch()` that merely asked for it again. */
     e->door = door;
+    e->mechanisms = sighting_mechanism(door, body != NULL);
     /* And whether the run had determined the address, written unconditionally rather than relying on the `memset`:
        a first sighting's class is the record's, and later ones can only raise it. */
     e->addr_class = acls;
@@ -3134,6 +3209,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     endpoint_sight_merge(e, &sight);
     e->addr_root = aroot; aroot = NULL;
     e->spans = spans; spans = (EpSpans){ 0 };
+    e->resolved = resolved; resolved = NULL;
     /* And what the composing path had chosen, written unconditionally: the max's identity element only because
        `EPW_UNASKED` happens to be zero, and the list's order is a later diff's to change. */
     e->witness_class = wcls;
@@ -3177,6 +3253,8 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
 done:
     free(path);
     free(disp);
+    free(sent);
+    free(resolved);
     /* The root this call copied and no record took: a merge that did not raise the class. Both arms that keep it
        NULL the local on the same line. */
     free(aroot);
@@ -3204,15 +3282,12 @@ void endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
 }
 
 /* The asset decision's reader: solver/reply_decode.c asks what a reply is (of `computedType`, the one type decision,
-   taken by the zone that read the bytes), and this marks the records whose replies were files, so an image's
-   address is not reported as an API endpoint. The key is the display spelling `endpoint_record` filed on each
+   taken by the zone that read the bytes), and this marks the records whose replies were files. The key is the display spelling `endpoint_record` filed on each
    record: a concolic request carries its shape to the host (core/fetch/fetch.c), so the string coming back with the
    reply is that display form, and a scan of it could not be the record's, since its hole mask stayed behind. A component that hands the host a serialization still owes this call the shape: XHR §3.5.1 The
    open() method parses, and URL Standard §1.3 "Percent-encoded bytes" puts U+007B ({) and U+007D (}) in the path
    percent-encode set, so a serialization spells holes `%7B…%7D`; core/xhr/xml_http_request.c answers through
-   `xhr_request_address`, whose projection is this display form. It marks rather than deletes: the address may be
-   recorded again in the same run and must stay suppressed, and dropping a record would shift its neighbours'
-   params. Every same-(method, path) record is marked, since what the bytes were is a fact about the address. */
+   `xhr_request_address`, whose projection is this display form. Every same-(method, path) record is marked, since what the bytes were is a fact about the address. */
 void endpoint_mark_asset(const char *method, const char *url) {
     DCHECK(method && *method && url && *url,
            "an asset verdict arrived naming no request — the reply register is keyed on the (method, url) pair the "
@@ -3222,8 +3297,8 @@ void endpoint_mark_asset(const char *method, const char *url) {
         for (int d = 0; d < g_eps[i].ndisp; d++) {
             if (strcmp(g_eps[i].disps[d], url)) continue;
             for (int j = 0; j < g_eps_n; j++)
-                if (!g_eps[j].is_asset && !strcmp(g_eps[j].method, method) && !strcmp(g_eps[j].path, g_eps[i].path)) {
-                    g_eps[j].is_asset = 1;
+                if (!g_eps[j].is_file && !strcmp(g_eps[j].method, method) && !strcmp(g_eps[j].path, g_eps[i].path)) {
+                    g_eps[j].is_file = 1;
                     endpoint_touch(j);
                 }
             break;
@@ -3231,38 +3306,19 @@ void endpoint_mark_asset(const char *method, const char *url) {
     }
 }
 
-/* The numbers the emitted array is a fraction of (endpoint.h: its length alone is three states, and the fourth
-   number says how much of the surface predates the page's own code running). One walk, the emitted arm spelled with
-   the same `is_asset` skip as `endpoint_json_array`, so the two producers cannot disagree about what an endpoint
-   is. */
-void endpoint_surface_census(long *minted, long *assets, long *emitted, long *pre_program) {
-    long a = 0, em = 0, pre = 0;
-    DCHECK(minted && assets && emitted && pre_program,
-           "the @H surface census was asked for with somewhere to put fewer than four of its numbers — the census is "
-           "a partition and is returned whole");
+/* What the emitted array holds, in one walk (endpoint.h). */
+void endpoint_surface_census(long *assets, long *emitted, long *pre_program) {
+    long a = 0, pre = 0;
+    DCHECK(assets && emitted && pre_program,
+           "the @H surface census was asked for with somewhere to put fewer than three of its numbers");
     for (int i = 0; i < g_eps_n; i++) {
-        if (g_eps[i].is_asset) a++;
-        else {
-            em++;
-            /* Counted inside the emitted arm only, so this is a subset of the figure it is read against rather
-               than of the mint. */
-            if (g_eps[i].pre_program) pre++;
-        }
+        if (endpoint_kind(&g_eps[i]) == EPK_ASSET) a++;
+        if (g_eps[i].pre_program) pre++;
     }
-    DCHECK(a + em == (long)g_eps_n,
-           "the @H surface's asset and endpoint counts do not sum to the records minted — they are one walk "
-           "over one array with a two-arm split, so a disagreement here is a record that is neither kind and "
-           "the emitted figure is about a population this census cannot see");
-    /* And the containment that makes the fourth number readable: pre-program records are a subset of the emitted
-       ones, which a reader computing the complement must be able to assume; a value above `emitted` is a raise
-       outside the skip. */
-    DCHECK(pre <= em,
-           "the @H surface counted more records minted before the first program than it emits — the pre-program "
-           "count is raised only inside the emitted arm of this walk, so a larger value is a raise outside that arm");
     /* And the two relations that span the two instruments, asserted here, the only place the record array and the
        ask counts are in one hand (endpoint_ask_census asserts its own partitions and cut). `pre <=
        g_asks_pre_program`: every pre-program record was minted by an ask whose own bit was true (the mint asserts
-       the pairing per record) and assets only make `pre` smaller, so if the two drift, `emitted - preProgram` and
+       the pairing per record), so if the two drift, `emitted - preProgram` and
        `asks - preProgram` are complements of two different boundaries; they are raised at different events on
        different structures, so the sides can disagree. `g_ask_minted == g_eps_n` fires on a record reaching `g_eps`
        by a path that did not pass endpoint_record's door: endpoint.h's funnel note, stated by something that cannot
@@ -3276,10 +3332,10 @@ void endpoint_surface_census(long *minted, long *assets, long *emitted, long *pr
            "mint is counted on the one path that grows this array, so a disagreement is a record built "
            "somewhere else, and every figure on this line is then a fraction of a population the ask census "
            "cannot see while reading as a partition of the same surface");
-    *minted = (long)g_eps_n; *assets = a; *emitted = em; *pre_program = pre;
+    *assets = a; *emitted = (long)g_eps_n; *pre_program = pre;
 }
 
-/* The ask side of the same surface (endpoint.h has what it separates that the four numbers cannot; the statics at
+/* The ask side of the same surface (endpoint.h has what it separates that the surface census cannot; the statics at
    the head of this file, each row). A second call rather than more out-parameters on the walk above: these are
    monotone scalars raised on the three paths out of one door, not on the mutable array, so reading them at another
    instant costs nothing a reader can observe. The two partitions and the cut are asserted here, where all six are
@@ -3507,19 +3563,16 @@ static void edge_num(JsonBuf *b, long v) {
    from one that does not exist, and the result document's contract refuses an empty histogram on this census by name. The keys
    are computed (door tokens off `ENDPOINT_DOORS`, through the value entry), not field names, which `json_buf_key`'s
    literal rule keeps for fields. The comma is a latch, not the loop index, because the loop starts one past
-   `EPD_UNSTATED`. The identity is a cross-check between two producers: this loop and endpoint_surface_census's walk
-   `g_eps` with the same `is_asset` skip as `endpoint_json_array`, so it fires on one of the three skips changing
-   alone; engine/build.mjs re-checks the sum against the emitted document, the independent
-   half. */
+   `EPD_UNSTATED`. The identity is this loop's sum against endpoint_surface_census's
+   count; engine/build.mjs re-checks it against the emitted document. */
 char *endpoint_door_hist_json(void) {
     JsonBuf b = JSON_BUF_AT_REST;
     long n[EPD_COUNT];
-    long minted, assets, emitted, pre_program, sum = 0;
+    long assets, emitted, pre_program, sum = 0;
     int wrote_one = 0, d, i;
 
     memset(n, 0, sizeof n);
     for (i = 0; i < g_eps_n; i++) {
-        if (g_eps[i].is_asset) continue;
         /* The range is re-asserted at the read, because the subscript is on the next line and the mint's check is
            compiled out of release: an out-of-range door would write outside this array. In release
            `endpoint_door_token` still refuses the record at the emit, so nothing publishes a fabricated door; this
@@ -3530,7 +3583,7 @@ char *endpoint_door_hist_json(void) {
                 "check", g_eps[i].door);
         n[g_eps[i].door]++;
     }
-    endpoint_surface_census(&minted, &assets, &emitted, &pre_program);
+    endpoint_surface_census(&assets, &emitted, &pre_program);
 
     json_buf_raw(&b, "{");
     for (d = EPD_UNSTATED + 1; d < EPD_COUNT; d++) {
@@ -3544,8 +3597,7 @@ char *endpoint_door_hist_json(void) {
     json_buf_raw(&b, "}");
     DCHECKF(sum == emitted,
             "the @H surface's per-door counts sum to %ld against the %ld rows it emits — the doors partition the "
-            "emitted surface over the same asset skip, so the two walks are counting different "
-            "populations", sum, emitted);
+            "emitted surface", sum, emitted);
     return json_buf_take(&b);
 }
 
@@ -3564,7 +3616,7 @@ char *endpoint_door_hist_json(void) {
 char *endpoint_address_hist_json(void) {
     JsonBuf b = JSON_BUF_AT_REST;
     long n[EPA_COUNT];
-    long minted, assets, emitted, pre_program, sum = 0;
+    long assets, emitted, pre_program, sum = 0;
     int c, i;
 
     DCHECK(EPA_CONCRETE == 0,
@@ -3584,14 +3636,13 @@ char *endpoint_address_hist_json(void) {
            "determination as the threshold `cls <= EPA_SOURCE_DETERMINED`");
     memset(n, 0, sizeof n);
     for (i = 0; i < g_eps_n; i++) {
-        if (g_eps[i].is_asset) continue;
         DCHECKF(g_eps[i].addr_class >= 0 && g_eps[i].addr_class < EPA_COUNT,
                 "an @H record reached the address-class census carrying the class %d, which is none of endpoint.h's "
                 "ENDPOINT_ADDRESS_CLASSES — the mint writes this field from `address_class_of`, which returns a "
                 "member on every arm, so something else wrote it", g_eps[i].addr_class);
         n[g_eps[i].addr_class]++;
     }
-    endpoint_surface_census(&minted, &assets, &emitted, &pre_program);
+    endpoint_surface_census(&assets, &emitted, &pre_program);
 
     /* Every class is emitted including zeroes: an absent `unknown` is an instrument that stopped writing the class,
        while an `unknown` of 0 is the run answering. */
@@ -3606,8 +3657,7 @@ char *endpoint_address_hist_json(void) {
     json_buf_raw(&b, "}");
     DCHECKF(sum == emitted,
             "the @H surface's per-address-class counts sum to %ld against the %ld rows it emits — the classes "
-            "partition the emitted surface over the same `is_asset` skip, so the two walks are counting different "
-            "populations", sum, emitted);
+            "partition the emitted surface", sum, emitted);
     return json_buf_take(&b);
 }
 
@@ -3619,7 +3669,7 @@ char *endpoint_address_hist_json(void) {
 char *endpoint_witness_hist_json(void) {
     JsonBuf b = JSON_BUF_AT_REST;
     long n[EPW_COUNT];
-    long minted, assets, emitted, pre_program, sum = 0;
+    long assets, emitted, pre_program, sum = 0;
     int c, i;
 
     DCHECK(EPW_UNASKED == 0,
@@ -3627,14 +3677,13 @@ char *endpoint_witness_hist_json(void) {
            "merge is a maximum over this order and `memset` leaves a fresh record at 0, so 0 must make no claim");
     memset(n, 0, sizeof n);
     for (i = 0; i < g_eps_n; i++) {
-        if (g_eps[i].is_asset) continue;
         DCHECKF(g_eps[i].witness_class >= 0 && g_eps[i].witness_class < EPW_COUNT,
                 "an @H record reached the witness census carrying the class %d, which is none of endpoint.h's "
                 "ENDPOINT_WITNESS_CLASSES — the mint writes this field from `witness_class_now`, which returns one "
                 "of three members, so something else wrote it", g_eps[i].witness_class);
         n[g_eps[i].witness_class]++;
     }
-    endpoint_surface_census(&minted, &assets, &emitted, &pre_program);
+    endpoint_surface_census(&assets, &emitted, &pre_program);
 
     /* Every class is emitted including zeroes, and here the two states take opposite work: an absent `may-rest-on`
        is an instrument that stopped writing the field, while a zero is a run on which no address was composed by a
@@ -3650,8 +3699,7 @@ char *endpoint_witness_hist_json(void) {
     json_buf_raw(&b, "}");
     DCHECKF(sum == emitted,
             "the @H surface's per-witness-class counts sum to %ld against the %ld rows it emits — the three classes "
-            "partition the emitted surface over the same `is_asset` skip, so the walks are counting different "
-            "populations", sum, emitted);
+            "partition the emitted surface", sum, emitted);
     return json_buf_take(&b);
 }
 
@@ -3868,6 +3916,9 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e, int whole) {
         json_buf_raw(b, ","); json_buf_key(b, "body");
         body_node_json(b, e->body_encoding, e->body_node);
     }
+    json_buf_raw(b, ","); json_buf_key(b, "kind"); json_buf_str(b, endpoint_kind_token(endpoint_kind(e)));
+    json_buf_raw(b, ","); json_buf_key(b, "resolved");
+    if (e->resolved) json_buf_str(b, e->resolved); else json_buf_raw(b, "null");
     /* And what this record is evidence of, always, in the three words the pending line spells, through
        solver/engine.h's `engine_provenance_token`, so a zone reading both about one app meets one vocabulary.
        No absence-is-the-statement here, unlike `excludes` and `bounds`: the three words cover every way this
@@ -4142,16 +4193,9 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e, int whole) {
 }
 
 int endpoint_json_array(JsonBuf *b) {
-    int wrote_one = 0;
     json_buf_raw(b, "[");
     for (int i = 0; i < g_eps_n; i++) {
-        /* A resource that turned out to be a static asset is not an endpoint, and this is the only place that can
-           act on it, since the verdict arrives after the record. The separator is a `wrote_one` latch, not the
-           loop index: an index-keyed comma would emit a leading one when record 0 is skipped, invalid JSON on a
-           document delivered in one parse. */
-        if (g_eps[i].is_asset) continue;
-        if (wrote_one) json_buf_raw(b, ",");
-        wrote_one = 1;
+        if (i) json_buf_raw(b, ",");
         endpoint_row_json(b, &g_eps[i], 1);
     }
     json_buf_raw(b, "]");
@@ -4182,15 +4226,7 @@ void endpoint_sets_json(JsonBuf *b) {
 static void take_row(JsonBuf *page, Endpoint *e) {
     e->queued = 0;
     e->stated = 1;
-    if (e->is_asset) {
-        char id[NOVELTY_ID_TEXT];
-
-        novelty_id_spell(id, sizeof id, NOVELTY_ENDPOINT, e->id);
-        json_buf_raw(page, "{"); json_buf_key(page, "identity"); json_buf_str(page, id);
-        json_buf_raw(page, ","); json_buf_key(page, "asset"); json_buf_raw(page, "true}");
-    } else {
-        endpoint_row_json(page, e, 0);
-    }
+    endpoint_row_json(page, e, 0);
     json_buf_raw(page, "\n");
 }
 
@@ -4226,7 +4262,6 @@ const char *endpoint_take(void) {
         if (c.wit < 0) continue;
         DCHECK(e->wit[c.wit].queued, "a queued witness lost its queue flag before the take reached it");
         e->wit[c.wit].queued = 0;
-        if (e->is_asset) continue;
         witness_row_json(&page, e, c.wit);
         json_buf_raw(&page, "\n");
     }
@@ -4246,6 +4281,7 @@ void endpoint_free(void) {
         free(g_eps[i].body_mime); free(g_eps[i].body_b64);
         free(g_eps[i].addr_root);
         spans_free(&g_eps[i].spans);
+        free(g_eps[i].resolved);
         free(g_eps[i].atk_addr_root);
         for (int j = 0; j < g_eps[i].natk_body; j++) free(g_eps[i].atk_body_roots[j]);
         free(g_eps[i].atk_body_roots);

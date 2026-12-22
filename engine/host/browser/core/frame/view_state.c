@@ -1,9 +1,10 @@
 /* The zone's view state applied to the presented document, one record at a time: the record's element found by a
- * tree-order walk of the document resting on one node per step (DOM §4.2.4's "the first element, in tree order,
- * within node's descendants, whose ID is elementId"), then the record performed by the DOM's own member, called
+ * tree-order walk of the document resting on one node per step, then the record performed by the DOM's own member, called
  * as a request so its IDL machinery runs its steps (the tree steps an insertion records among them): `#text` is
  * DOM §4.4 Interface Node's textContent setter, any other name DOM §4.9 Interface Element's setAttribute. The zone
- * composed both the document and the records, so an ID no element has is a broken contract, asserted. The
+ * composed both the document and the records, so an ID no element or two elements have is a broken contract. A walk
+ * therefore begins where the last one ended and goes round the document, and records in tree order cost one walk of it
+ * together (DOM §4.2.4's "the first element, in tree order, within node's descendants, whose ID is elementId"). The
  * document runs no script (the zone's policy admits none), so the members are the prototypes' own. */
 #include <stdbool.h>
 #include <stdint.h>
@@ -20,7 +21,7 @@
 
 #define VS_STAGES(X) \
     X(VS_RECORD, "the zone's view state: its next record (an element's ID, a name and a value)") \
-    X(VS_FIND,   "DOM §4.2.4 the first element in tree order whose ID is the record's, one node per step") \
+    X(VS_FIND,   "DOM §4.2.4 the element whose ID is the record's, one node per step") \
     X(VS_CALL,   "the record's member called on its element: DOM §4.4 textContent's setter or DOM §4.9 " \
                  "setAttribute")
 enum { VS_STAGES(JS_STEP_STAGE_ENUM) };
@@ -30,7 +31,8 @@ typedef struct {
     JSStepHdr hdr;              /* first: the driver writes the def and the operand bounds through it */
     uint32_t  next;             /* the next record's offset in the records argument; the block starts zeroed */
     uint32_t  id, id_len, name, name_len, value, value_len;   /* the current record's fields, as offsets */
-    lxb_dom_node_t *root, *cursor;   /* the walk; the nodes are the running flow's document's */
+    lxb_dom_node_t *root, *cursor, *begun;   /* the walk, and the node this record's began at; the nodes are the running
+                                                flow's document's */
     uint8_t   cphase;           /* the member call's request phase */
     int       argc;             /* how many of `args` the call passes */
     JSValue   fn, self, args[2];     /* the member, its element and its arguments (owned while VS_CALL stands) */
@@ -112,14 +114,15 @@ static bool vs_is_the_element(const ViewStateApply *s, const char *r, lxb_dom_no
     return id != NULL && len == s->id_len && !memcmp(id, r + s->id, len);
 }
 
-/* VS_RECORD: the next record taken and its walk begun at the document element, or the machine done. */
+/* VS_RECORD: the next record taken and its walk begun where the last one ended, the first at the document element, or the
+   machine done. */
 static int vs_record(JSContext *ctx, ViewStateApply *s, const char *r, size_t len)
 {
     if (!vs_take(s, r, len)) return JS_STEP_DONE;
-    s->root = document_root_node(ctx);
+    if (s->root == NULL) s->root = s->cursor = document_root_node(ctx);
     DCHECK(s->root != NULL, "the zone handed view state to a presented document with no document element — the "
                             "zone seats its document before it hands a record");
-    s->cursor = s->root;
+    s->begun = s->cursor;
     STEP_GOTO(s->hdr.stage, VS_FIND, NULL);
     return JS_STEP_YIELD;
 }
@@ -148,10 +151,11 @@ static JSValue vs_member(JSContext *ctx, JSValue proto, const char *name, bool s
 /* VS_FIND: one node of the walk; at the record's element, its member call set up for VS_CALL. */
 static int vs_find(JSContext *ctx, ViewStateApply *s, const char *r)
 {
-    DCHECKF(s->cursor != NULL, "the zone's view state names the ID `%.*s`, which no element of its document has — "
-            "the zone composes the document and the records from one list of IDs", (int)s->id_len, r + s->id);
     if (!vs_is_the_element(s, r, s->cursor)) {
         s->cursor = node_next_in(s->cursor, s->root);
+        if (s->cursor == NULL) s->cursor = s->root;
+        CHECKF(s->cursor != s->begun, "the zone's view state names the ID `%.*s`, which no element of its document has — "
+               "the zone composes the document and the records from one list of IDs", (int)s->id_len, r + s->id);
         return JS_STEP_YIELD;
     }
     s->self = node_wrap(ctx, s->cursor);
@@ -197,18 +201,15 @@ static int vs_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb
     ViewStateApply *s = st;
     const char *r;
     size_t len;
-    int rc;
 
     STEP_DISPATCH(VS_STAGES, s->hdr.stage, view_state_def.algorithm, JS_STEP_ABRUPT);
 
     STEP_ARM(VS_RECORD);
     STEP_ARM(VS_FIND);
     JS_FreeValue(ctx, cb_result);
-    r = JS_ToCStringLen(ctx, &len, step_arg(&s->hdr, 0));
-    CHECK(r != NULL, "view state: OOM reading the zone's records");
-    rc = s->hdr.stage == VS_RECORD ? vs_record(ctx, s, r, len) : vs_find(ctx, s, r);
-    JS_FreeCString(ctx, r);
-    return rc;
+    r = (const char *)JS_GetArrayBuffer(ctx, &len, step_arg(&s->hdr, 0));
+    DCHECK(r != NULL, "the zone's records are no buffer view_state_apply_flow made");
+    return s->hdr.stage == VS_RECORD ? vs_record(ctx, s, r, len) : vs_find(ctx, s, r);
 
     STEP_ARM(VS_CALL);
     return vs_call(ctx, s, cb_result, out_cb, out_argc);
@@ -246,7 +247,8 @@ JSValue *view_state_apply_flow(JSContext *ctx, const char *records, size_t len)
     DCHECK(view_state_records_valid(records, len), "the zone's view state is not a list of records");
     fn = JS_NewCFunction2(ctx, NULL, "applyViewState", 1, JS_CFUNC_step, g_view_state_stepid);
     CHECK(!JS_IsException(fn), "the zone's view state function could not be allocated");
-    arg = JS_NewStringLen(ctx, records, len);
+    /* A buffer, which each step reads in place where a string's bytes would be copied out of it. */
+    arg = JS_NewArrayBufferCopy(ctx, (const uint8_t *)records, len);
     CHECK(!JS_IsException(arg), "the zone's view state could not be allocated");
     base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 1, (JSValueConst *)&arg, false);
     JS_FreeValue(ctx, fn);

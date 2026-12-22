@@ -68,7 +68,7 @@ use crate::confirmation::{Answer, Ask, Confirmation};
 use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
-    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, Paused, Preview, Response,
+    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, Paused, Preview, Response, SentBy,
     UNASKED_REDIRECT, ZoneFetch, header_block, isomorphic, origin_of_url, site_of_origin,
     site_of_url,
 };
@@ -82,13 +82,13 @@ use crate::notice::{
 };
 use crate::operations::{self, Handed};
 use crate::panel_document::Panel;
-use crate::panel_document::{PanelIntent, PanelState, Section, Tab};
+use crate::panel_document::{self, PanelIntent, PanelState, RowRef, Section, Tab};
 use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
 use crate::person_send::{Speaker, stripped};
 use crate::record_detail::ProofRun;
-use crate::record_list::RecordList;
+use crate::record_list::{self, RecordList};
 use crate::registry::{
     AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, requests_oac,
     serialized_origin,
@@ -101,7 +101,7 @@ use crate::text_filter::TextFilter;
 use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
-use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part, RequestKind};
+use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{Feed, RefusedRow, RefusedWitness};
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
@@ -809,6 +809,13 @@ struct GrantAsk {
     permits: Vec<(&'static str, &'static str)>,
 }
 
+/// The row the arrow keys stand on: one by what it is, or the first or the last in view of the next state shown.
+enum Cursor {
+    On(RowRef),
+    First,
+    Last,
+}
+
 struct PanelView {
     link: PanelLink,
     open: bool,
@@ -821,6 +828,13 @@ struct PanelView {
     filter: TextFilter,
     /// Whether a solving run is still going, as the last turn saw it.
     solving: bool,
+    /// The state the panel was last handed; None before it first opened.
+    shown: Option<PanelState>,
+    /// Whether the panel has the person's keys: they clicked in it last, and not in the page or the toolbar.
+    focused: bool,
+    cursor: Option<Cursor>,
+    /// The wheel's turn over the panel in CSS pixels that has moved no row yet.
+    wheel: f64,
     /// The asks made so far, and the one shown.
     asks: u64,
     asked: Option<GrantAsk>,
@@ -1025,7 +1039,7 @@ impl PanelView {
 
     /// The shown tab's state, a detail read from `feed` and a refusal group's release from `zone`'s policy,
     /// handed to the panel thread while the panel is open.
-    fn show(&self, feed: &Feed, zone: &ZoneFetch, speakers: &[Speaker]) {
+    fn show(&mut self, feed: &Feed, zone: &ZoneFetch, speakers: &[Speaker]) {
         if self.open {
             let slots = self.link.slots;
             let mut state = match self.tab {
@@ -1052,11 +1066,101 @@ impl PanelView {
             };
             state.typing = self.filter.editing.as_ref().map(halves);
             state.solving = self.solving;
+            let edge = match self.cursor {
+                Some(Cursor::First) => state.rows.first(),
+                Some(Cursor::Last) => state.rows.last(),
+                Some(Cursor::On(_)) | None => None,
+            };
+            if let Some(row) = edge {
+                self.cursor = Some(Cursor::On(row.key.clone()));
+            }
+            if let Some(at) = self.at_cursor(&state) {
+                state.selected = Some(at);
+            }
+            self.shown = Some(state.clone());
             // The panel thread ends only when the zone drops its end.
             let _ = self
                 .link
                 .to
                 .send(ChromeInput::State(Panel { slots, state }));
+        }
+    }
+
+    /// The slot of the row the arrow keys stand on, where `state` shows it.
+    fn at_cursor(&self, state: &PanelState) -> Option<usize> {
+        let Some(Cursor::On(key)) = &self.cursor else {
+            return None;
+        };
+        state.rows.iter().position(|r| r.key == *key)
+    }
+
+    /// The view moved by `by` rows, or lines of a detail; whether it could.
+    fn scroll(&mut self, by: isize) -> bool {
+        let to = self
+            .shown
+            .as_ref()
+            .and_then(|seen| record_list::moved(seen, self.link.slots, by));
+        let Some(to) = to else { return false };
+        match self.tab {
+            Tab::Findings => self.findings.show_from(to),
+            Tab::Api => self.api.show_from(to),
+            Tab::NotSent => self.egress.show_from(to),
+            Tab::Gaps => self.gaps.show_from(to),
+        }
+        true
+    }
+
+    /// The wheel's turn since the last taken as whole rows or lines; whether the view moved.
+    fn turn_wheel(&mut self) -> bool {
+        let detail = self.shown.as_ref().is_some_and(|s| s.detail.is_some());
+        let step = f64::from(panel_document::step(detail));
+        let by = (self.wheel / step).trunc();
+        self.wheel -= by * step;
+        by != 0.0 && self.scroll(by as isize)
+    }
+
+    /// The person's key `k` on the focused panel, no field of which is edited: the arrows walk the rows, or move a
+    /// detail's lines, Enter opens the row they stand on and Escape leaves the detail. Whether it did anything.
+    fn navigate(&mut self, k: &Key) -> bool {
+        let Some(seen) = self.shown.clone() else {
+            return false;
+        };
+        let at = self.at_cursor(&seen);
+        let act = |p: &mut PanelView, intent| p.act(intent, &seen).is_ok();
+        match (k.key.as_str(), &seen.detail) {
+            ("PageUp", _) => act(self, PanelIntent::PageUp),
+            ("PageDown", _) => act(self, PanelIntent::PageDown),
+            ("Home", _) => self.scroll(isize::MIN),
+            ("End", _) => self.scroll(isize::MAX),
+            ("Escape" | "ArrowLeft", Some(_)) => act(self, PanelIntent::List),
+            ("ArrowUp", Some(_)) => self.scroll(-1),
+            ("ArrowDown", Some(_)) => self.scroll(1),
+            ("Enter" | "ArrowRight", None) => {
+                at.is_some_and(|slot| act(self, PanelIntent::Row(slot)))
+            }
+            ("ArrowUp" | "ArrowDown", None) => {
+                let down = k.key == "ArrowDown";
+                let next = match at {
+                    Some(slot) if down => seen.rows.get(slot + 1),
+                    Some(slot) => slot.checked_sub(1).map(|s| &seen.rows[s]),
+                    // Keys that begin in the list, or whose row was scrolled out of view, begin at the view's edge.
+                    None => None,
+                };
+                if let Some(row) = next {
+                    self.cursor = Some(Cursor::On(row.key.clone()));
+                    return true;
+                }
+                if at.is_some() && !self.scroll(if down { 1 } else { -1 }) {
+                    return false;
+                }
+                self.cursor = Some(if down == at.is_some() {
+                    Cursor::Last
+                } else {
+                    Cursor::First
+                });
+                true
+            }
+            _ => false,
         }
     }
 
@@ -1092,7 +1196,6 @@ impl PanelView {
     /// The person's `intent` on the panel that showed `seen`, validated against it: one made on another tab
     /// than the zone's is refused, and the rest are the shown tab's list's. Close is the caller's.
     fn act(&mut self, intent: PanelIntent, seen: &PanelState) -> Result<(), String> {
-        let slots = self.link.slots;
         match intent {
             PanelIntent::Close => unreachable!("the panel's close toggles the PageView's panel"),
             _ if seen.tab != self.tab => Err("the panel showed another tab".to_owned()),
@@ -1114,13 +1217,28 @@ impl PanelView {
                 self.refilter();
                 Ok(())
             }
+            PanelIntent::PageUp | PanelIntent::PageDown => {
+                let shown = match &seen.detail {
+                    Some(d) => d.lines.len(),
+                    None => seen.rows.len(),
+                } as isize;
+                let up = intent == PanelIntent::PageUp;
+                if self.scroll(if up { -shown } else { shown }) {
+                    Ok(())
+                } else {
+                    Err("the view showed its end".to_owned())
+                }
+            }
             _ => {
                 self.filter.leave();
+                if let PanelIntent::Row(k) = intent {
+                    self.cursor = seen.rows.get(k).map(|r| Cursor::On(r.key.clone()));
+                }
                 match self.tab {
-                    Tab::Findings => self.findings.act(intent, seen, slots),
-                    Tab::Api => self.api.act(intent, seen, slots),
-                    Tab::NotSent => self.egress.act(intent, seen, slots),
-                    Tab::Gaps => self.gaps.act(intent, seen, slots),
+                    Tab::Findings => self.findings.act(intent, seen),
+                    Tab::Api => self.api.act(intent, seen),
+                    Tab::NotSent => self.egress.act(intent, seen),
+                    Tab::Gaps => self.gaps.act(intent, seen),
                 }
             }
         }
@@ -1903,6 +2021,10 @@ impl Session {
                 api: RecordList::new(Tab::Api),
                 filter: TextFilter::default(),
                 solving: true,
+                shown: None,
+                focused: false,
+                cursor: None,
+                wheel: 0.0,
                 egress: EgressList::default(),
                 gaps: GapList::default(),
                 asks: 0,
@@ -2524,6 +2646,7 @@ impl Session {
                 // Routed as the person saw the page: over the pictures composed when the click arrived.
                 PersonAct::Click { client, screen } => {
                     v.panel.leave_field();
+                    v.panel.focused = false;
                     let (doc, client) = match (&root, &v.last) {
                         (Some(root), Some(last)) => {
                             let (doc, at) = click_target(root, last, &v.surfaces, v.ratio, client);
@@ -2606,18 +2729,30 @@ impl Session {
                         v.panel.show(self.store.feed(), &self.zone, &self.speakers);
                     }
                 }
+                // And the panel the person clicked in last, as the developer tools take a page's keys.
+                PersonAct::Key(ref k) if v.panel.open && v.panel.focused => {
+                    if k.pressed && v.panel.navigate(k) {
+                        v.panel.show(self.store.feed(), &self.zone, &self.speakers);
+                    }
+                }
                 PersonAct::Key(_) => v.owed.push_back((None, act)),
+                PersonAct::PanelWheel(delta) => v.panel.wheel += delta,
             }
         }
         let intents: Vec<(Intent, Modifiers)> =
             v.intents.try_iter().map(|(i, m, ())| (i, m)).collect();
+        if v.panel.turn_wheel() {
+            v.panel.show(self.store.feed(), &self.zone, &self.speakers);
+        }
         for (intent, modifiers) in intents {
             self.chrome_intent(intent, modifiers);
+            self.view.as_mut().expect("tested above").panel.focused = false;
         }
         let v = self.view.as_mut().expect("tested above");
         let panel: Vec<_> = v.panel.link.intents.try_iter().collect();
         let feed = self.store.feed();
         for (intent, _, seen) in panel {
+            v.panel.focused = intent != PanelIntent::Close;
             let acted = match intent {
                 PanelIntent::Close if v.panel.open => {
                     v.toggle_panel(feed, &self.zone, &self.speakers);
@@ -2816,6 +2951,9 @@ impl Session {
                             "key": text(&k.key), "code": text(&k.code), "text": text(&k.text),
                             "location": k.location, "keyCode": k.key_code, "modifiers": k.modifiers});
                         s.handed_person(i, "key", None, detail);
+                    }
+                    PersonAct::PanelWheel(_) => {
+                        unreachable!("a wheel over the panel is owed to no document")
                     }
                 }
                 Ok(())
@@ -4115,7 +4253,12 @@ impl Session {
     /// answer skipped. A stalled step that nothing answered at once rests the instance until a delivery wakes it.
     fn after_step(&mut self, i: usize, step: i32) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
-        fold_passive(&mut self.store, &mut self.zone);
+        fold_passive(
+            &mut self.store,
+            &mut self.zone,
+            &mut self.speakers,
+            &self.reg,
+        );
         fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
         // The profile's size when this step was paid, before what it filed is absorbed: Level 1's discount clock.
         let paid_at = self.store.profile_size();
@@ -6039,7 +6182,7 @@ impl Session {
         let mut store = self.store;
         let mut gone = self.gone;
         let (parks, budget) = (self.parks, self.limits.tier.budget());
-        fold_passive(&mut store, &mut self.zone);
+        fold_passive(&mut store, &mut self.zone, &mut self.speakers, &self.reg);
         let mut seen = self.refused_seen;
         fold_refused(&mut store, &self.zone, &mut seen);
         for (k, mut x) in self.instances.into_iter().enumerate() {
@@ -6290,21 +6433,22 @@ fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
 
 /// The person's world's exchanges the zone recorded since the last fold, added to `store`'s observed rows beside the
 /// solver's rows, each request of a shape its endpoint had not seen as one `[host] @OBSERVED <json>` line.
-fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch) {
-    for x in zone.take_passive() {
-        let Some(row) = store.observed(x) else {
+fn fold_passive(
+    store: &mut RecordStore,
+    zone: &mut ZoneFetch,
+    speakers: &mut Vec<Speaker>,
+    reg: &Registry,
+) {
+    for s in zone.take_passive() {
+        let speaker = s.sender.as_ref().and_then(|d| sender(reg, d));
+        let document = speaker.map(|d| numbered(speakers, d));
+        let Some(row) = store.observed(s.exchange, document) else {
             continue;
         };
         let r = row
             .requests
             .last()
             .expect("a new shape is the last request");
-        let template: Vec<&str> = row
-            .key
-            .template
-            .iter()
-            .map(|Part::Literal(s)| s.as_str())
-            .collect();
         let status = match &r.outcome {
             ObservedOutcome::Answered { status, .. } => Some(status),
             ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
@@ -6312,12 +6456,9 @@ fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch) {
         eprintln!(
             "[host] @OBSERVED {}",
             serde_json::json!({
-                "kind": match r.kind {
-                    RequestKind::Call => "call",
-                    RequestKind::Page => "page",
-                    RequestKind::Asset => "asset",
-                },
-                "method": row.key.method, "origin": row.key.origin, "template": template,
+                "kind": r.kind.token(),
+                "method": row.key.method, "origin": row.key.origin,
+                "template": row.key.template.iter().map(Part::to_string).collect::<Vec<_>>(),
                 "request": row.requests.len(), "status": status, "redirected": r.redirected,
                 "params": r.params.iter().map(|p| &p.name).collect::<Vec<_>>(),
                 "body": r.body.is_some(),
@@ -6326,37 +6467,61 @@ fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch) {
     }
 }
 
+/// Where document `d` stands, in the reader's words.
+fn place_of(reg: &Registry, d: &Seated) -> String {
+    match &d.navigable {
+        Navigable::TopLevel(None) => "the page".to_owned(),
+        Navigable::TopLevel(Some(_)) => "a window a page opened".to_owned(),
+        Navigable::Child { container, .. } => {
+            let named = |d: &&Seated| d.record.name == *container;
+            reg.holder(container)
+                .and_then(|i| reg.documents(i).find(named))
+                .map_or("a frame of a page".to_owned(), |c| {
+                    format!("a frame in {}", stripped(&c.record.url))
+                })
+        }
+    }
+}
+
+/// The number of `s` among `speakers`, added where none of them reads and speaks the same.
+fn numbered(speakers: &mut Vec<Speaker>, s: Speaker) -> usize {
+    let at = speakers.iter().position(|k| k.same(&s));
+    at.unwrap_or_else(|| {
+        speakers.push(s);
+        speakers.len() - 1
+    })
+}
+
 /// The documents of instance `x` as the registry holds them, stated to its account as the ones its next records can be
 /// seen in: the zone's records of them, which no row can name another of.
 fn speak(speakers: &mut Vec<Speaker>, reg: &Registry, x: &mut Instance) {
-    let of = |d: &Seated| Speaker {
-        record: d.record.clone(),
-        top_level_site: d.top_level_site.clone(),
-        place: match &d.navigable {
-            Navigable::TopLevel(None) => "the page".to_owned(),
-            Navigable::TopLevel(Some(_)) => "a window a page opened".to_owned(),
-            Navigable::Child { container, .. } => {
-                let holder = reg.holder(container);
-                let named = |d: &&Seated| d.record.name == *container;
-                holder
-                    .and_then(|i| reg.documents(i).find(named))
-                    .map_or("a frame of a page".to_owned(), |c| {
-                        format!("a frame in {}", stripped(&c.record.url))
-                    })
-            }
-        },
-    };
     let now = reg.documents(x.id).map(|d| {
-        let s = of(d);
-        let at = speakers.iter().position(|k| k.same(&s));
-        let at = at.unwrap_or_else(|| {
-            speakers.push(s);
-            speakers.len() - 1
-        });
-        (d.record.name.clone(), at)
+        let s = Speaker {
+            record: d.record.clone(),
+            top_level_site: d.top_level_site.clone(),
+            place: place_of(reg, d),
+        };
+        (d.record.name.clone(), numbered(speakers, s))
     });
     let now = now.collect();
     x.reporter.speak(now);
+}
+
+/// The document `sender` that made an exchange, as one a send can speak as: the zone's record of it when it asked, and
+/// where it stands. One that is gone is said to be, and one whose top-level site nothing holds any more is None.
+fn sender(reg: &Registry, sender: &SentBy) -> Option<Speaker> {
+    let name = &sender.record.name;
+    let seated = reg
+        .holder(name)
+        .and_then(|i| reg.documents(i).find(|d| d.record.name == *name));
+    Some(Speaker {
+        record: sender.record.clone(),
+        top_level_site: match seated {
+            Some(d) => d.top_level_site.clone(),
+            None => sender.top_level_site.clone()?,
+        },
+        place: seated.map_or("a document that is gone".to_owned(), |d| place_of(reg, d)),
+    })
 }
 
 /// What solving instance `x` filed since its last take folded into `store` through its account, and the surface

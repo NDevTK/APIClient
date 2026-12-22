@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use apiclient_view::assumptions::{AssumptionLog, Assumptions, Fact, FactList};
+use apiclient_view::endpoint::RequestKind;
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumed, Assumption, AttackerRoots, Body, BodyContent, Bound, Delivery,
@@ -460,10 +461,16 @@ pub fn read(
         } else {
             RecordClass::PlainApi
         },
+        kind: RequestKind::of_token(&str_of(o, "kind")?)
+            .ok_or("`kind` is none of endpoint.h's ENDPOINT_KINDS")?,
         method: str_of(o, "method")?,
         url_authority: url_authority(&address_class, &address),
         address_spans: spans(member(o, "addressSpans")?, &address, provenance)?,
         address,
+        resolved: match member(o, "resolved")? {
+            Value::Null => None,
+            v => Some(text(v, "resolved")?),
+        },
         provenance,
         driven: bool_of(o, "driven")?,
         door: str_of(o, "door")?,
