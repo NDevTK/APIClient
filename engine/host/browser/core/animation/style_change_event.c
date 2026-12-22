@@ -10,6 +10,7 @@
 #include "core/css/css_cascade_pass.h"   /* css_cascade_pass_element_shed */
 #include "core/css/css_computed_value.h"   /* css_parent_element, the chain the read walks */
 #include "core/css/css_style_declaration.h"
+#include "core/css/style_image.h"
 #include "core/dom/document.h"
 #include "core/dom/named_walk.h"
 #include "core/layout/layout_job.h"
@@ -97,9 +98,7 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
     layout_job_enter(w->job);
     ready = layout_job_drive_begin_resting(&d);
     while (ready && w->cursor != NULL) {
-        if (!walk_style_ask(w->cursor)) {
-            break;
-        }
+        if (!walk_style_ask(w->cursor) || !style_image_load_pending(lxb_dom_interface_element(w->cursor))) break;
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
         css_animations_update(lxb_dom_interface_element(w->cursor));
         css_transitions_update(lxb_dom_interface_element(w->cursor));
