@@ -11,6 +11,8 @@ os.chdir(ABS_PATH)
 import LXB
 
 lxb_css_selectors_state_function_end = "lxb_css_selectors_state_function_end"
+# The argument is one compound selector.
+lxb_css_selectors_state_function_compound = "lxb_css_selectors_state_function_compound"
 
 # Which pseudo-elements a pseudo-class may follow, as the pseudo-element families of `pseudo_elements`
 # below (`follow`). Selectors 4 §3.6.3 "Pseudo-classing Pseudo-elements" lets "any pseudo-element be followed
@@ -41,6 +43,9 @@ pseudo_classes = {
     "last-child": [], "only-child": ["VIEW_TRANSITION"], "first-of-type": [],
     "last-of-type": [], "only-of-type": [],
 
+    # https://drafts.csswg.org/css-shadow-1/#host-selector
+    "host": [],
+
     # https://fullscreen.spec.whatwg.org/#index
     "fullscreen": ELEMENT_BACKED,
 
@@ -63,6 +68,9 @@ pseudo_class_functions_dict = {
     "dir": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, ELEMENT_BACKED],
     "lang": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, ELEMENT_BACKED],
     "current": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True, []],
+    # https://drafts.csswg.org/css-shadow-1/#host-selector
+    "host": [lxb_css_selectors_state_function_compound, False, "CLOSE", False, False, []],
+    "host-context": [lxb_css_selectors_state_function_compound, False, "CLOSE", False, False, []],
     "nth-child": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True, []],
     "nth-last-child": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True, []],
     "nth-of-type": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []],
@@ -134,6 +142,9 @@ pseudo_elements = {
 unknown_webkit = [False, "USER_ACTION", None, ["PART"]]
 
 pseudo_element_functions_dict = {
+    # https://drafts.csswg.org/css-shadow-1/#slotted-pseudo, which only a tree-abiding pseudo-element may follow
+    # (state.c's lxb_css_selectors_state_pseudo_slotted).
+    "slotted": [lxb_css_selectors_state_function_compound, False, "CLOSE", False, False, []]
 }
 
 FAMILIES = ["LOGICAL", "USER_ACTION", "ELEMENT_BACKED", "SCROLLBAR", "SELECTION", "SEARCH_TEXT",

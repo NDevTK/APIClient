@@ -25,8 +25,9 @@
 
 typedef struct CssCascadedStyle CssCascadedStyle;
 
-/* An open collection for `el`, sorted under `layers`, both borrowed: the layer order outlives the record. */
-CssCascadedStyle *css_cascaded_style_create(lxb_dom_element_t *el, CssLayerOrder *layers);
+/* An open collection for `el`, sorted under the layer orders of the `n` scopes of its author match, borrowed: they outlive
+   the record. */
+CssCascadedStyle *css_cascaded_style_create(lxb_dom_element_t *el, const CssMatchScope *scopes, uint32_t n);
 void css_cascaded_style_free(CssCascadedStyle *s);
 lxb_dom_element_t *css_cascaded_style_element(const CssCascadedStyle *s);
 

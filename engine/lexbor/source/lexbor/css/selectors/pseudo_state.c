@@ -174,6 +174,29 @@ lxb_css_selectors_state_pseudo_class_function_where(lxb_css_parser_t *parser,
     return true;
 }
 
+/* css-shadow-1 §3.2.3's :host() and :host-context() and §3.2.4's ::slotted() take a <compound-selector>, which
+   lxb_css_selectors_state_function_compound checks once it is parsed. */
+bool
+lxb_css_selectors_state_pseudo_class_function_host(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_selectors_state_pseudo_class_function_is(parser, token, ctx);
+}
+
+bool
+lxb_css_selectors_state_pseudo_class_function_host_context(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_selectors_state_pseudo_class_function_is(parser, token, ctx);
+}
+
+bool
+lxb_css_selectors_state_pseudo_element_function_slotted(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_selectors_state_pseudo_class_function_is(parser, token, ctx);
+}
+
 bool
 lxb_css_selectors_state_pseudo_element_function__undef(lxb_css_parser_t *parser,
                                 const lxb_css_syntax_token_t *token, void *ctx)

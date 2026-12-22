@@ -20,7 +20,7 @@ typedef struct {
 /* An identifier's hash as a rule set keeps it: its filter bit, under its kind. */
 uint16_t selector_filter_hash(RuleKeyKind kind, uint64_t key_hash);
 
-/* `f` for the ancestors of `node`, in the tree whose root is `tree_root` where it is one (selector_match_instance's). */
+/* `f` for the ancestors of `node`, in the tree whose root is `tree_root` where it is one (SelectorTree's). */
 void selector_filter_init(SelectorFilter *f, const lxb_dom_node_t *node, const lxb_dom_node_t *tree_root);
 /* Whether one of the `n` identifiers is no ancestor's: false is no answer about the selector. */
 bool selector_filter_rejects(const SelectorFilter *f, const uint16_t *hashes, uint32_t n);

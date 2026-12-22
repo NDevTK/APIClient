@@ -89,6 +89,7 @@ lxb_css_selectors_init(lxb_css_selectors_t *selectors)
     selectors->error = 0;
     selectors->err_in_function = false;
     selectors->failed = false;
+    selectors->dropped = false;
 
     return LXB_STATUS_OK;
 }
@@ -105,6 +106,7 @@ lxb_css_selectors_clean(lxb_css_selectors_t *selectors)
         selectors->error = 0;
         selectors->err_in_function = false;
         selectors->failed = false;
+        selectors->dropped = false;
     }
 }
 

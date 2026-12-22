@@ -303,6 +303,8 @@ lxb_css_selector_destroy_pseudo_class_function(lxb_css_selector_t *selector,
             break;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HAS:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST_CONTEXT:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_IS:
             lxb_css_selector_list_destroy_chain(pseudo->data);
             break;
@@ -341,7 +343,8 @@ static void
 lxb_css_selector_destroy_pseudo_element_function(lxb_css_selector_t *selector,
                                                  lxb_css_memory_t *mem)
 {
-
+    /* ::slotted() is the one, whose argument is a list as an :is()'s is. */
+    lxb_css_selector_list_destroy_chain(selector->u.pseudo.data);
 }
 
 lxb_status_t
@@ -984,6 +987,8 @@ lxb_css_selector_serialize_pseudo_class_function(lxb_css_selector_t *selector,
             break;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HAS:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST_CONTEXT:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_IS:
             status = lxb_css_selector_serialize_list_chain(pseudo->data,
                                                            cb, ctx);
@@ -1071,6 +1076,22 @@ static lxb_status_t
 lxb_css_selector_serialize_pseudo_element_function(lxb_css_selector_t *selector,
                                                    lexbor_serialize_cb_f cb, void *ctx)
 {
+    lxb_status_t status;
+    const lxb_css_selectors_pseudo_data_func_t *func;
+
+    func = lxb_css_selector_pseudo_element_function_by_id(selector->u.pseudo.type);
+
+    lxb_css_selector_serialize_write("::", 2);
+    lxb_css_selector_serialize_write(func->name, func->length);
+    lxb_css_selector_serialize_write("(", 1);
+
+    status = lxb_css_selector_serialize_list_chain(selector->u.pseudo.data, cb, ctx);
+    if (status != LXB_STATUS_OK) {
+        return status;
+    }
+
+    lxb_css_selector_serialize_write(")", 1);
+
     return LXB_STATUS_OK;
 }
 

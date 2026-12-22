@@ -59,6 +59,11 @@ lxb_css_selectors_state_function_end(lxb_css_parser_t *parser,
                                      void *ctx, bool failed);
 
 LXB_API lxb_status_t
+lxb_css_selectors_state_function_compound(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token,
+                                     void *ctx, bool failed);
+
+LXB_API lxb_status_t
 lxb_css_selectors_state_function_forgiving(lxb_css_parser_t *parser,
                                            const lxb_css_syntax_token_t *token,
                                            void *ctx, bool failed);
