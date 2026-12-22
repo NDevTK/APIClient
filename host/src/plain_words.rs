@@ -44,16 +44,6 @@ pub fn assumption(a: &Assumption, origin: &str) -> String {
     }
 }
 
-/// Whether `x` says something a person can act on: a check on the app's state or on an attacker's input, and not a choice
-/// inside a function called with made-up arguments, nor one among a platform operation's ways to end.
-pub fn a_person_can_use(x: &Assumed) -> bool {
-    match x {
-        Assumed::Pin { source, .. } => !source.contains("orphan"),
-        Assumed::Branch { over, .. } => over.iter().any(|o| *o != Over::Driven),
-        Assumed::Outcome { .. } => false,
-    }
-}
-
 /// One decision a sighting's path took over an input another party sets, in a record of `origin`.
 pub fn assumed(x: &Assumed, origin: &str) -> String {
     match x {
