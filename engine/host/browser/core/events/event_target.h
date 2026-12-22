@@ -81,6 +81,7 @@ typedef struct EventTargetTree {
        document_global_not_fully_active. */
     JSContext *(*node_document_realm)(JSValueConst target);
     bool    (*global_not_fully_active)(JSContext *realm);
+    bool    (*is_form)(JSContext *ctx, JSValueConst target);   /* an HTML form element */
 } EventTargetTree;
 /* ONE CLAIMANT, AND NULL GIVES IT BACK. The slot is this component's state and the walk is another component's
    code, so the claimant releases it at ITS release — which core/platform.c's reverse-declaration order runs

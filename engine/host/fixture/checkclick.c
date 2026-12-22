@@ -15,6 +15,8 @@ static void probes_checkclick(const char *js, Probe *tab, int *n) {
           "a canceled click" },
         { "checkclick-reset", "kSay('reset')", "/api/kk-reset", "cl_kz11010.re_kf.a1x01o",
           "HTML §4.10.22.6: a reset button did not fire `reset` and restore each control's default" },
+        { "checkclick-nested", "kSay('nest')", "/api/kk-nest", "cl_11011.in.outother",
+          "a form's `reset` reached the listeners of a form that holds it, where Chrome stops it" },
         { "checkclick-toggle", "kSay('toggle')", "/api/kk-toggle", "cl_ks11011.truefalse.kdco.kd2oc",
           "HTML §4.11.2: a click on a summary did not open its details, close the other of its name group and fire a "
           "toggle event at each" },

@@ -46,6 +46,11 @@ static const char HTML_CHECKCLICK[] =
     "kGet('ko').value = 'p'; kGet('kz').click();"
     "kLog.push(kGet('kt').value + kBits(['kc3']) + kGet('kx').value + (kGet('ko1').selected ? 1 : 0) + (kGet('ko2').selected ? 1 : 0) + kGet('ko').value);"
     "kSay('reset');"
+    /* A form in another form, which only a script makes: the inner form's `reset` stops at the outer one. */
+    "var kIn = document.createElement('form'); kIn.id = 'kin'; kIn.innerHTML = '<button type=reset>'; kGet('kf').append(kIn);"
+    "['reset', 'other'].forEach(function (t) { kGet('kf').addEventListener(t, function (e) { kLog.push('out' + t); }); });"
+    "kIn.addEventListener('reset', function () { kLog.push('in'); }); kIn.firstChild.click();"
+    "kIn.dispatchEvent(new Event('other', { bubbles: true })); kIn.remove(); kSay('nest');"
     "['kd', 'kd2'].forEach(function (i) {"
     "  kGet(i).addEventListener('toggle', function (e) { kLog.push(i + e.oldState[0] + e.newState[0]); });"
     "});"

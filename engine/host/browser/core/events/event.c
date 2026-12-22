@@ -157,6 +157,7 @@ void event_set_canceled(JSContext *ctx, JSValueConst ev, bool on)
 /* What §2.9 reads while it walks the path. */
 bool event_bubbles(JSContext *ctx, JSValueConst ev)        { return event_read_flag(ctx, ev, "bubbles"); }
 bool event_stop_propagation(JSContext *ctx, JSValueConst ev) { return event_read_flag(ctx, ev, "stopPropagation"); }
+void event_set_stop_propagation(JSContext *ctx, JSValueConst ev) { event_write_flag(ctx, ev, "stopPropagation", true); }
 
 /* §2.2's eventPhase, which the walk sets. */
 void event_set_phase(JSContext *ctx, JSValueConst ev, int phase)

@@ -469,11 +469,17 @@ static JSContext *node_event_document_realm(JSValueConst target)
     return realm;
 }
 
+static bool node_event_is_form(JSContext *ctx, JSValueConst target)
+{
+    (void)ctx;
+    return html_form_is_form_element(target);
+}
+
 static const EventTargetTree NODE_EVENT_TREE = {
     node_get_parent, node_default_passive_target, node_event_root, node_event_shadow_root_mode,
     node_event_is_window, node_event_is_slot, node_event_is_assigned_slottable,
     node_event_is_shadow_including_inclusive_ancestor, node_event_shadow_host,
-    node_event_document_realm, document_global_not_fully_active
+    node_event_document_realm, document_global_not_fully_active, node_event_is_form
 };
 
 /* §4.2.3's children changed steps (node.h), run by insert, by remove, and by §4.10's replace data. */

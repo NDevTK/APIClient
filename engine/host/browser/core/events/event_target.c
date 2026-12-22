@@ -2637,6 +2637,22 @@ static bool dispatch_is_slot(JSContext *ctx, JSValueConst t)
     return g_tree != NULL && g_tree->is_slot(ctx, t);
 }
 
+/* Whether a bubbling event of `type` stops at path entry `item`: a `submit` or `reset`, and a form. */
+static bool dispatch_stops_at_form(JSContext *ctx, JSValueConst type, JSValueConst item)
+{
+    const char *t = event_type_cstr(ctx, type);
+    bool form = false;
+    JSValue at;
+
+    if (t && g_tree && (!strcmp(t, "submit") || !strcmp(t, "reset"))) {
+        at = event_path_invocation_target(ctx, item);
+        form = g_tree->is_form(ctx, at);
+        JS_FreeValue(ctx, at);
+    }
+    if (t) JS_FreeCString(ctx, t);
+    return form;
+}
+
 static bool dispatch_is_assigned_slottable(JSContext *ctx, JSValueConst t)
 {
     return g_tree != NULL && g_tree->is_assigned_slottable(ctx, t);
@@ -3408,6 +3424,10 @@ report_throw:
                 JS_FreeValue(ctx, related);
                 JS_FreeValue(ctx, touch);
             }
+            /* DOM §2.9 lets a form's `submit` and `reset` bubble through a form that holds it. Chrome 159.0.8154.112
+               stops them there, before the outer form's listeners. */
+            if (s->hdr.stage == DISPATCH_BUBBLE && !at_target && dispatch_stops_at_form(ctx, s->type, item))
+                event_set_stop_propagation(ctx, s->ev);
             /* Invoke step 6. A stopped event is still walked, because the steps above go on adjusting its target. */
             if (event_stop_propagation(ctx, s->ev)) {
                 JS_FreeValue(ctx, item);

@@ -62,6 +62,7 @@ JSValue event_target(JSContext *ctx, JSValueConst ev);
 bool    event_stop_immediate(JSContext *ctx, JSValueConst ev);  /* the stop-immediate-propagation flag */
 bool    event_bubbles(JSContext *ctx, JSValueConst ev);         /* does it travel up the propagation path */
 bool    event_stop_propagation(JSContext *ctx, JSValueConst ev);
+void    event_set_stop_propagation(JSContext *ctx, JSValueConst ev);
 /* §2.2's initialized flag, false only between createEvent and initEvent. dispatchEvent throws an
    "InvalidStateError" for it. */
 bool    event_initialized(JSContext *ctx, JSValueConst ev);
