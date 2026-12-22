@@ -272,8 +272,8 @@ static int64_t el_unit_at_or_after(double ms)
 static int el_example_ms(JSContext *ctx, JSValueConst m, double *out);
 
 /* The record's base is the moment of the reply-clock unit `u` past the origin it was set at: exactly for a known
-   base, and within a unit for an unknown one, whose identity a jump keeps and whose example the jump rounded up
-   to a unit (event_loop_advance_to). */
+   base. An unknown one keeps its identity and example across a jump, which rounds the example up to a unit, or
+   further where the path's arms put the moment later than its example (event_loop_advance_to). */
 static void el_base_on_unit(JSContext *ctx, JSValueConst base, int64_t u)
 {
     double ms = 0;
@@ -284,9 +284,9 @@ static void el_base_on_unit(JSContext *ctx, JSValueConst base, int64_t u)
                 "the event loop's known base is %.17g ms, set at reply unit %lld, whose moment is %.17g ms — a "
                 "writer set the base without the reply clock it stands at", ms, (long long)u, el_unit_ms(u));
     } else if (el_example_ms(ctx, base, &ms)) {
-        DCHECKF(fabs(ms * EVENT_LOOP_WORK_PER_MS - (double)u) < 1.0,
-                "the event loop's unknown base has the example %.17g ms, set at reply unit %lld — a writer set "
-                "the base without the reply clock it stands at", ms, (long long)u);
+        DCHECKF(ms * EVENT_LOOP_WORK_PER_MS - (double)u < 1.0,
+                "the event loop's unknown base has the example %.17g ms, past the reply unit %lld it was set at — a "
+                "writer set the base without the reply clock it stands at", ms, (long long)u);
     }
 }
 
@@ -1003,7 +1003,17 @@ void event_loop_advance_to(JSContext *ctx, JSValueConst when, JSValueConst due)
         if (el_identical(ctx, when, now)) {
             /* The moment the loop stands at: no unit is crossed. */
         } else if (el_example_ms(ctx, when, &b)) {
+            /* Whether this path's arms, over an unknown on either side, put the deadline after the clock, or only
+               not before it. */
+            const int arms = concolic_is(when) || concolic_is(now),
+                      after = arms && event_loop_before_decided(ctx, now, when) == 1,
+                      reached = arms && event_loop_before_decided(ctx, when, now) == 0;
+
             to = origin + el_unit_at_or_after(b);
+            /* Where the examples answer otherwise, the deadline is reached at the earliest moment the arms admit, the
+               next unit or the one the clock is at. An unknown one keeps its identity, and with it the example its
+               identity was minted with, so the loop's moment reads that example plus the work since. */
+            if (to < from + after && (after || reached)) to = from + after;
             DCHECKF(to >= from,
                     "the event loop's clock jumped to %.17g ms, before the reply clock's unit %lld it stands at — "
                     "the monotonicity ask above decided otherwise", b, (long long)(from - origin));
