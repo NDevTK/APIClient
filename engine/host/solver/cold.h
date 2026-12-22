@@ -646,11 +646,6 @@ void cold_park_flow(Flow *f);
    member (engine.c's engine_park_step asserts them). A frontier with no members writes no bytes at all, never a
    document that names no flow, which cold_resume refuses. */
 void cold_park_begin(void);
-/* How many bytes the host's store can keep of a park, records and blobs, UINT64_MAX until it is stated. Under a stated
-   room the members are written in the order of their value, and those after the last that fits are left out of the
-   document, each marked `park_left` (flow.h); cold_park_left is how many. */
-void cold_park_set_room(uint64_t bytes);
-long cold_park_left(void);
 bool cold_park_write_members(size_t bytes);
 
 /* THE PARK DOCUMENT AS THIS FILE HOLDS IT — the ';'-joined records, which is exactly the string cold_resume
@@ -763,7 +758,6 @@ typedef struct {
     long decisions;   /* 'x': its decision state beyond its chain (park_rec_decision), after its 'u' */
     long paid;        /* 'P': its paid parses (park_rec_paid), after its 'l', one per member that holds any */
     long trails;      /* 'T': its reply trail (park_rec_trail), after its 'P', one per member that holds one */
-    long trail_rows;  /* 'V': the rows of the members' reply trails, each row once per document (park_trail_rows) */
     long performed;   /* 'M': each operation its path took (flow.h's `op_log`), after its 'm' records */
     long joins;       /* 'J' and 'Q': each join its path took, then each it is owed (flow.h's `join_log`), after 'M' */
     long declines;    /* 'D': each refusal its path took (flow.h's `decl_slot`), after its 'J' and 'Q' records */
@@ -1106,9 +1100,9 @@ typedef struct {
     long decisions, decisions_identical, decisions_differ;
     /* The 'P' records, read with CHECK (a body by its 'y' ordinal) and rendered again identical or not. */
     long paid, paid_identical, paid_differ;
-    /* The 'T' and 'V' records, read with CHECK (an id by the 'R' record that rebuilt it) and rendered again identical
-       or not. */
-    long trails, trail_rows, trails_identical, trails_differ;
+    /* The 'T' records, read with CHECK (an id by the 'R' record that rebuilt it) and rendered again identical or
+       not. */
+    long trails, trails_identical, trails_differ;
     /* The 'M' records, each appended to the log of the flow before it. */
     long performed;
     /* The 'J' and 'Q' records, each appended to the joins of the flow before it. */

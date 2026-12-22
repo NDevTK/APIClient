@@ -98,6 +98,9 @@ EndpointBody endpoint_body(const char *mime, const char *bytes, size_t len, Endp
        address, recorded where core/frame/navigable.c resolves it and before any policy decides whether it  \
        loads. A markup `<iframe src>` and a script's `open()` or `location` write reach it alike. */         \
     X(EPD_NAVIGATION, "navigation", EPM_NAVIGATION)                                                         \
+    /* HTML §7.4.4 "Non-fragment synchronous navigations": an address the page's code made its document's own with  \
+       no load, which a single-page app states each of its pages by. No request is made of it. */             \
+    X(EPD_HISTORY_STATE, "history-state", EPM_NAVIGATION)                                                   \
     X(EPD_FETCH, "fetch", EPM_CODE)                                                                         \
     X(EPD_XHR, "xhr", EPM_CODE)                                                                             \
     X(EPD_BEACON, "beacon", EPM_CODE)                                                                       \
@@ -311,6 +314,9 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
    computes a request no session sent), `observed` a real load of the document, and `forced` an address that exists
    only because a gate was forced. `addressClass` cannot be re-derived from braces in `url`, since a page's own bytes
    may hold them: the run determined `concrete` and `source-determined`. */
+/* `documents`: the name (solver/world.h's world_doc_name) of each document a sighting's realm is, a worker's realm being
+   its owner's, in the order they first asked, never empty. */
+/* `operations`: each operation the request states, `{member, value}` (solver/operation.h), empty for none. */
 /* `resolved`: the URL the address's first span reads as against the document base, the path that follows it left out;
    null where the address begins with a hole, or that span is no URL. */
 /* `attackerRooted`: false, or `{address?, headers?, body?, victimAct}`, which marks the record
@@ -336,9 +342,8 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
    depended on it not at all. `[]` is a record some path reached depending on no attacker source. */
 /* `assumes`: null where no flow composed a sighting, else the minimal sets of priced decisions its sightings'
    paths rested on (solver/flow.h's flow_priced_each), none a subset of another, each by its number in `sets` or
-   null for the empty set: `[null]` is a record some path reached assuming nothing. Its facts are `{kind, name}`: `absent-read` an absent global or member read past its
-   throw, `absent-arm` an arm taking absent application state (a global, a member, a stored key, a cookie) as
-   present, `environment-arm` an arm against an environment unknown's example; `name` the source or root. */
+   null for the empty set: `[null]` is a record some path reached assuming nothing. Its facts are `{kind, name}`: `absent-arm` an arm taking absent
+   application state (a global, a member, a stored key, a cookie) as present, `environment-arm` an arm against an environment unknown's example; `name` the source or root. */
 /* `witness`: one element per distinct sighting witness, never a union of two (it would state a combination no
    flow assumed), never empty. An element is `null` where no flow stood (`witnessClass` `unasked`), else
    `{verification, world, work, acts, set}`: `world` the first such sighting's world (solver/world.h's
@@ -411,7 +416,7 @@ void    endpoint_sets_json(JsonBuf *b);
    A line names only a number or an identity an earlier line stated. A page holds lines up to a size and at least one;
    "" once every change was taken. The zone asks after each step until "", so a take costs what changed, never the
    surface. The page is this file's until the next call. */
-#define ENDPOINT_TAKE_SPELLING "endpoint-rows/4"
+#define ENDPOINT_TAKE_SPELLING "endpoint-rows/5"
 const char *endpoint_take(void);
 
 /* Marks every record of (`method`, the path shape of `url`) as a static file's address. solver/reply_decode.c calls it

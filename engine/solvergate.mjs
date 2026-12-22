@@ -1029,7 +1029,7 @@ function wfqRowsMoved(a, b) {
 }
 const DROP = new Map([
   ["", new Set(["_switches", "_flows", "_candidates", "_jobsQueued", "_jobsRun", "_unitsDone",
-                "_worldSegmentsHeld", "_worldSegmentsMade", "_worldSegmentsForked", "_parkRecords", "_parkBytes", "_parkLeft",
+                "_worldSegmentsHeld", "_worldSegmentsMade", "_worldSegmentsForked", "_parkRecords", "_parkBytes",
                 "_sourceReads", "_sinkReached", "_sinkTainted", "_sinkNeedsSender", "_sinkUndeclared",
                 /* Counted once per (routed record, timeline offered it), so their sum is the number of flows
                    standing when the host routed — see the header. Zero in this gate by construction: nothing
@@ -1106,6 +1106,8 @@ const DROP = new Map([
                    and `securitySinks`. A schedule that read an absent name a different number of times and
                    still learned the same surface passes, and one that learned less fails on the surface. */
                 "_absent",
+                /* …and the forks of the page's own run, counted as `_forkAt`'s are. */
+                "_observedSplits", "_observedLeft",
                 /* THE PLACEMENT CENSUS, FOURTEEN COUNTS IN ONE NESTED OBJECT, AND IT LEAVES WHOLE BECAUSE NOT
                    ONE OF ITS ROWS IS A GEOMETRY. That is the question to ask of it — a document's LAYOUT
                    ought to agree under every schedule even where the AMOUNT OF LAYOUT WORK does not, so a

@@ -35,6 +35,11 @@ impl Profile {
         self.dir.join("Egress Grants")
     }
 
+    /// The width the person gave the solver panel (panel_width.rs).
+    pub fn panel_width(&self) -> PathBuf {
+        self.dir.join("Panel Width")
+    }
+
     /// The solving root documents' park documents (park_store.rs).
     pub fn park_store(&self) -> PathBuf {
         self.dir.join("Park Documents")

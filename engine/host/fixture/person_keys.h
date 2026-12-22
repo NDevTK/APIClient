@@ -4,10 +4,12 @@
 #define ENGINE_HOST_FIXTURE_PERSON_KEYS_H
 
 #include <ctype.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "check.h"
 #include "test_forced_rows.h"
+#include "core/dom/document.h"
 #include "solver/engine.h"
 
 /* The page's half: `tfNext()` asks for the next key of the document's list, which the host presses at the payment after the
@@ -23,9 +25,39 @@ static inline void person_keys_event(bool pressed, const char *key, const char *
     engine_person_key(&k);
 }
 
+/* The mouse's act `name`, "MouseDown 30,12,2" (its click count, 1 where left out), "MouseMove 40,20" or "MouseUp 40,20", of
+   the first button with `modifiers` held. False for another name. */
+static inline bool person_keys_mouse(uint32_t doc, const char *name, uint32_t modifiers)
+{
+    static int clicks;
+    static uint32_t act;
+    static double was_x, was_y;
+    EnginePointer p = { .modifiers = modifiers };
+    int x, y;
+
+    if (strncmp(name, "Mouse", 5) != 0) return false;
+    p.kind = name[5] == 'D' ? ENGINE_POINTER_PRESS : name[5] == 'U' ? ENGINE_POINTER_RELEASE : ENGINE_POINTER_MOVE;
+    if (p.kind == ENGINE_POINTER_PRESS) clicks = 1;
+    CHECK(sscanf(strchr(name, ' '), " %d,%d,%d", &x, &y, &clicks) >= 2, "a fixture's mouse act names no point");
+    p.client_x = p.screen_x = x;
+    p.client_y = p.screen_y = y;
+    if (p.kind == ENGINE_POINTER_MOVE) {
+        p.movement_x = x - was_x;
+        p.movement_y = y - was_y;
+    }
+    was_x = x;
+    was_y = y;
+    p.buttons = p.kind != ENGINE_POINTER_RELEASE && clicks > 0;
+    p.clicks = p.kind == ENGINE_POINTER_MOVE ? 0 : clicks;
+    p.act = ++act;
+    if (p.kind == ENGINE_POINTER_RELEASE) clicks = 0;
+    engine_person_pointer(doc, &p);
+    return true;
+}
+
 /* The keys of `name`, "x" or "Control+Shift+ArrowLeft", pressed in order and released in reverse. A character enters its
    text unless Control is held, Enter "\r", and a Space is spelled so. */
-static inline void person_keys_tap(const char *name)
+static inline void person_keys_tap(uint32_t doc, const char *name)
 {
     static const struct { const char *name; uint32_t modifier, key_code; } M[] = {
         { "Control+", ENGINE_KEY_CONTROL, 17 }, { "Shift+", ENGINE_KEY_SHIFT, 16 },
@@ -54,13 +86,15 @@ static inline void person_keys_tap(const char *name)
     for (size_t i = 0; i < sizeof K / sizeof K[0]; i++)
         if (strcmp(key, K[i].name) == 0) code = K[i].key_code;
     if (code == 13) text = "\r";
-    if (code == 0) {
+    if (code == 0 && !person_keys_mouse(doc, key, held)) {
         CHECK(key[1] == '\0', "a fixture named a key person_keys_tap does not spell");
         code = (uint32_t)toupper((unsigned char)key[0]);
         if (!(held & ENGINE_KEY_CONTROL)) text = key;
     }
-    person_keys_event(true, key, text, code, held);
-    person_keys_event(false, key, "", code, held);
+    if (code != 0) {
+        person_keys_event(true, key, text, code, held);
+        person_keys_event(false, key, "", code, held);
+    }
     while (n-- > 0) {
         bool ctrl = strcmp(mod[n], "Control") == 0;
 
@@ -70,12 +104,13 @@ static inline void person_keys_tap(const char *name)
 }
 
 /* The host's half, at each payment (TfHost.act): presses keys[*handed] once the page has asked for it. */
-static inline void person_keys_hand(const char *name, const char *const *keys, size_t n, size_t *handed)
+static inline void person_keys_hand(JSContext *ctx, const char *name, const char *const *keys, size_t n, size_t *handed)
 {
     char asked[64];
 
     snprintf(asked, sizeof asked, "https://x.test/api/%s-next/%zu", name, *handed);
-    if (*handed < n && tf_seen_line(asked, PENDING_PINNED_NO, NULL)) person_keys_tap(keys[(*handed)++]);
+    if (*handed < n && tf_seen_line(asked, PENDING_PINNED_NO, NULL))
+        person_keys_tap(document_doc(ctx), keys[(*handed)++]);
 }
 
 #endif

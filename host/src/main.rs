@@ -31,6 +31,7 @@ mod navigation_controller;
 mod notice;
 mod operations;
 mod panel_document;
+mod panel_width;
 mod park_store;
 mod pay;
 mod permissions_policy;
@@ -367,6 +368,13 @@ fn engine_failed(f: &EngineFailure) -> ! {
 /// person's stop: closing the window, or the OS's stop request, after which the zone closes the window. The
 /// host ends when both have ended.
 fn window_main() -> ! {
+    // The width the person gave the panel is the window's to lay out from the start; the zone writes the next.
+    let args: Vec<String> = std::env::args().collect();
+    let profile = args.windows(2).find(|w| w[0] == "--user-data-dir");
+    let panel_width = profile.and_then(|w| {
+        let kept = profile::Profile::open(Path::new(&w[1])).panel_width();
+        panel_width::PanelWidth::at(&kept).read()
+    });
     let (to_ui, pages) = std::sync::mpsc::channel();
     let (chrome_to_ui, chromes) = std::sync::mpsc::channel();
     let (to_zone, environments) = std::sync::mpsc::channel::<ui::Environments>();
@@ -479,6 +487,7 @@ fn window_main() -> ! {
                 },
                 ui_to_chrome,
                 ui::PanelLink {
+                    width: panel_width.unwrap_or(panel_document::WIDTH),
                     frames: panel_frames,
                     docked,
                     acts: ui_to_panel,
@@ -766,6 +775,8 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
                 intents: panel_intents,
                 layout: w.layout,
                 slots,
+                room: w.environment.panel_room,
+                width: panel_width::PanelWidth::at(&profile.panel_width()),
                 confirm: w.confirm,
                 answers: w.answers,
             },

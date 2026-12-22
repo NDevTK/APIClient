@@ -2319,53 +2319,76 @@ JSValue pending_unshare(JSValueConst reg, int i)
 }
 
 /* ---- the census row ----------------------------------------------------------------------------------------
-   What the frontier's pending records hold, each once however many registers name it, in quickjs's bytes: a string's
-   code-unit storage, read off the value, since a census converting it would allocate a block as long as the string. A
-   string is counted by the length the record names, though the page may hold the same one. */
+   What this register costs a pager, in quickjs's bytes rather than the host allocator's: a string's code-unit
+   storage, read off the value, since a census converting it would allocate a block as long as the string. A
+   string is counted by the length the register names, because the same string is very often
+   one the page already holds and one every sibling of this flow shares.
+   It is deliberately the per-flow figure, records included, and that now OVERSTATES what the frontier holds:
+   since pending_fork shares records, N arms naming one record are counted N times here. That is what a pager
+   which cannot yet name the sharing would actually write, so it is the right number for this row until the
+   cold tier grows a shared-record row the way cow.c's frozen chain already has one. The real live figure is
+   the allocator's (`cLiveKiB` on the @HEAP line) and it is where the sharing shows up. */
 
 static long pend_str_bytes(JSValueConst v)
 {
     return (long)JS_StringStorageBytes(v);
 }
 
-static void pend_record_bytes(JSValueConst e, void *opaque)
-{
-    long total = (long)PEND_FIELD_COUNT * (long)sizeof(JSValue);   /* the record's own slots */
-    int f;
-
-    for (f = 0; f < PEND_FIELD_COUNT; f++) {
-        JSValue v = pending_get(e, f);
-        total += pend_str_bytes(v);
-        if (f == PEND_BODY) {
-            size_t bl = 0;
-            /* A record is born with no body (JS_NULL) and only pending_set_bytes writes one. The type is asked
-               before the bytes: JS_GetArrayBuffer throws on another value, and a census runs where no flow owns a
-               completion. */
-            DCHECK(JS_IsNull(v) || JS_IsArrayBuffer(v),
-                   "a pending record's body field is neither absent nor a byte sequence — it is born "
-                   "JS_NULL and only pending_set_bytes ever writes one, so a third shape here is a "
-                   "producer writing something that is not a request body into the slot a park serializes");
-            if (JS_IsArrayBuffer(v) && JS_GetArrayBuffer(pend_ctx(), &bl, v)) total += (long)bl;
-        /* The two lists of pairs: the request's headers, and the answers beyond the first. */
-        } else if ((f == PEND_HEADERS || f == PEND_EXTRA) && JS_IsObject(v)) {
-            int hn = pend_len(v), h;
-            for (h = 0; h < hn; h++) {
-                JSValue pair = JS_GetPropertyUint32(pend_ctx(), v, (uint32_t)h);
-                JSValue a = JS_GetPropertyUint32(pend_ctx(), pair, 0);
-                JSValue b = JS_GetPropertyUint32(pend_ctx(), pair, 1);
-                total += pend_str_bytes(a) + pend_str_bytes(b) + 2 * (long)sizeof(JSValue);
-                JS_FreeValue(pend_ctx(), a); JS_FreeValue(pend_ctx(), b); JS_FreeValue(pend_ctx(), pair);
-            }
-        }
-        JS_FreeValue(pend_ctx(), v);
-    }
-    *(long *)opaque += total;
-}
-
-long pending_records_bytes(void)
+long pending_bytes(JSValueConst reg)
 {
     long total = 0;
-
-    pending_index_records_each(pend_record_bytes, &total);
+    int n = pend_len(reg), i;
+    for (i = 0; i < n; i++) {
+        JSValue e = pending_entry(reg, i);
+        int f;
+        total += (long)PEND_FIELD_COUNT * (long)sizeof(JSValue);   /* the record's own slots */
+        for (f = 0; f < PEND_FIELD_COUNT; f++) {
+            JSValue v = pending_get(e, f);
+            total += pend_str_bytes(v);
+            if (f == PEND_BODY) {
+                size_t bl = 0;
+                /* NO BODY IS A POSITIVE STATEMENT AND IS READ AS ONE — never as a hole a NULL return fills.
+                 * A record is BORN with `PEND_BODY` = JS_NULL (pending_push above, from PENDING_FIELDS' own
+                 * default column) and only a request that
+                 * actually carries bytes ever replaces it (engine.c's pending_set_bytes), so on a frontier of
+                 * fetch replies almost every record's body field is JS_NULL by design.
+                 * `JS_GetArrayBuffer` THROWS on anything that is not an ArrayBuffer — "ArrayBuffer object
+                 * expected", from the class check every ArrayBuffer accessor shares — and answers NULL. Asking
+                 * it unconditionally therefore raised a TypeError per bodiless record, and `if (ptr)` read the
+                 * NULL as "add nothing" and walked on: the count was right and the COMPLETION was left standing
+                 * in the runtime. That is §Architecture's default-conceals-a-hole exactly, and the concealment
+                 * is the `if`, not the throw.
+                 * WHERE IT LANDED IS WHY IT MATTERED. `rt->current_exception` is per-RUNTIME while a completion
+                 * is per-EVALUATION (ECMA-262 §6.2.4 "The Completion Record Specification Type"; §5.2.4.3
+                 * "Shorthands for Unwrapping Completion Records" — "?" propagates an abrupt completion TO THE
+                 * CALLER), and this walk is a CENSUS: it runs in the host's own time between two scheduler
+                 * slices (cold_census, the @COLD line), where no flow is running and nothing owns a throw. The
+                 * next flow the scheduler resumed found it and read it as its own.
+                 * A CENSUS MEASURES; IT MAY NOT THROW. `pend_str_bytes` three lines above already states that
+                 * shape — it asks `JS_IsString` and answers 0 — and this is the same sentence for the same
+                 * reason. The third case, a body field that is neither absent nor a buffer, is a PRODUCER bug
+                 * and says so rather than being measured as zero. */
+                DCHECK(JS_IsNull(v) || JS_IsArrayBuffer(v),
+                       "a pending record's body field is neither absent nor a byte sequence — it is born "
+                       "JS_NULL and only pending_set_bytes ever writes one, so a third shape here is a "
+                       "producer writing something that is not a request body into the slot a park serializes");
+                if (JS_IsArrayBuffer(v) && JS_GetArrayBuffer(pend_ctx(), &bl, v)) total += (long)bl;
+            /* THE TWO PAIR LISTS, counted by one arm of this walk because they are one shape — the request's
+               headers, and the answers beyond the first that a peer's other timelines gave. A field a census
+               does not walk is a field a pager is surprised by. */
+            } else if ((f == PEND_HEADERS || f == PEND_EXTRA) && JS_IsObject(v)) {
+                int hn = pend_len(v), h;
+                for (h = 0; h < hn; h++) {
+                    JSValue pair = JS_GetPropertyUint32(pend_ctx(), v, (uint32_t)h);
+                    JSValue a = JS_GetPropertyUint32(pend_ctx(), pair, 0);
+                    JSValue b = JS_GetPropertyUint32(pend_ctx(), pair, 1);
+                    total += pend_str_bytes(a) + pend_str_bytes(b) + 2 * (long)sizeof(JSValue);
+                    JS_FreeValue(pend_ctx(), a); JS_FreeValue(pend_ctx(), b); JS_FreeValue(pend_ctx(), pair);
+                }
+            }
+            JS_FreeValue(pend_ctx(), v);
+        }
+        JS_FreeValue(pend_ctx(), e);
+    }
     return total;
 }

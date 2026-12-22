@@ -150,8 +150,6 @@ static int act_list_called(const Flow *f)
     return !f->orphan ? 0 : f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n;
 }
 
-int act_list_n(const Flow *f) { return act_list_called(f) + f->user_acts_n; }
-
 int act_list_drivable(const Flow *f)
 {
     int called;

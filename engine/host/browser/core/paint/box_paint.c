@@ -107,6 +107,7 @@ typedef struct {
        a box that declares neither meets two reasons and a field holding one of them would report whichever
        producer happened to run last. The header states the same thing from the consumer's side. */
     unsigned        why;
+    bool  selected;   /* the text is laid as Chrome lays a selected one, in white */
 } BpState;
 
 /* ONE REASON THIS OFFER LAID NOTHING, RECORDED WHERE THE DECISION IS MADE. Every caller is a producer that
@@ -1562,6 +1563,7 @@ static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx o
        CSS 2.1 §8.5's four, one property over. */
     if (control_text_is_placeholder(g->style))
         mark.color = css_color_make(CSS_COLOR_SPACE_SRGB, 0x75 / 255.0, 0x75 / 255.0, 0x75 / 255.0, 1, 0, true);
+    else if (st->selected) mark.color = css_color_make(CSS_COLOR_SPACE_SRGB, 1, 1, 1, 1, 0, true);
     else if (!css_used_color(g->style, "color", &mark.color)) return false;
     display_list_append(st->out, &mark);
     return true;
@@ -2510,11 +2512,12 @@ static bool bp_caret(BpState *st, lxb_dom_element_t *el)
     BlockFlowRun whole = { 0 };
     DisplayMark m;
     size_t at;
+    bool upstream;
 
-    if (!control_text_caret(st->ctx, el, &at)) return true;
+    if (!control_text_caret(st->ctx, el, &at, &upstream)) return true;
     bp_scrolled_content_origin(el, &x, &y);
     if (block_flow_establishes_inline_context_served(el, "core/paint/box_paint.c's box_paint_ready") &&
-        line_box_sequence_caret(el, whole, line_box_available_width_derived(), at, &dx, &dy)) {
+        line_box_sequence_caret(el, whole, line_box_available_width_derived(), at, upstream, &dx, &dy)) {
         x = css_px_add(x, dx);
         y = css_px_add(y, dy);
     } else if (layout_text_control_baseline(el, &dy)) {
@@ -2532,6 +2535,57 @@ static bool bp_caret(BpState *st, lxb_dom_element_t *el)
     m.rect[3] = display_px(css_px_add(a, css_font_descent_px(el)));
     display_list_append(st->out, &m);
     return true;
+}
+
+/* The selection of a text control that has the focus: over the text it selects, line by line, a box in Chrome's colour and
+   the text again in white (Chrome for Testing 159.0.8154.112). A line whose forced break is selected shows a space more.
+   Named residual. Not covered: `::selection`'s own colours, and the two boxes a selection has on a line of both directions.
+   Next diff builds: `::selection` as a highlight pseudo-element (css-pseudo-4 §3.2). Absence shows as: a page's own
+   selection colours ignored in a field. */
+static bool bp_selection(BpState *st, lxb_dom_element_t *el)
+{
+    const DisplayClip prior = display_list_clip(st->out);
+    BlockFlowRun whole = { 0 };
+    LineBoxAvailableWidth avail = line_box_available_width_derived();
+    LineBoxSequenceLine *v;
+    size_t from, to, n, i;
+    CssPx x, y, x0, x1, baseline;
+    bool ok = true;
+
+    if (!control_text_selected(st->ctx, el, &from, &to) ||
+        !block_flow_establishes_inline_context_served(el, "core/paint/box_paint.c's box_paint_ready"))
+        return true;
+    bp_scrolled_content_origin(el, &x, &y);
+    n = line_box_sequence_lines(el, whole, avail, &v);
+    for (i = 0; i < n && ok; i++) {
+        size_t lo = from > v[i].from ? from : v[i].from, hi = to < v[i].to ? to : v[i].to;
+        bool breaks = v[i].broken && from <= v[i].to && to > v[i].to;
+        DisplayRRect edge;
+        DisplayMark m;
+
+        if (lo > hi || (lo == hi && !breaks)) continue;
+        if (!line_box_sequence_caret(el, whole, avail, lo, false, &x0, &baseline) ||
+            !line_box_sequence_caret(el, whole, avail, hi, hi > lo, &x1, &baseline))
+            continue;
+        if (breaks) x1 = css_px_add(x1, css_font_space_px(el));
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_FILL_RECT;
+        m.color = css_color_make(CSS_COLOR_SPACE_SRGB, 0x33 / 255.0, 0x67 / 255.0, 0xD1 / 255.0, 1, 0, true);
+        m.rect[0] = display_px(css_px_add(x, css_px_min(x0, x1)));
+        m.rect[1] = display_px(css_px_add(y, v[i].top));
+        m.rect[2] = display_px(css_px_sub(css_px_max(x0, x1), css_px_min(x0, x1)));
+        m.rect[3] = display_px(css_px_sub(v[i].bottom, v[i].top));
+        display_list_append(st->out, &m);
+        memset(&edge, 0, sizeof edge);
+        memcpy(edge.rect, m.rect, sizeof edge.rect);
+        display_list_narrow_clip(st->out, &edge);
+        st->selected = true;
+        ok = bp_line_boxes(st, el);
+        st->selected = false;
+        display_list_restore_clip(st->out, prior);
+    }
+    layout_job_scratch_free(v);
+    return ok;
 }
 
 /* A colour well's swatch, the control's value in a 1px #777777 border, inside its wrapper's 4px and 2px of padding (Chrome
@@ -2581,7 +2635,7 @@ static bool bp_content(BpState *st, lxb_dom_element_t *el)
     bp_clip_to_area(el, rect, kind == CONTROL_TEXT_AREA ? 1 : 2, &area);
     memcpy(edge.rect, area.rect, sizeof edge.rect);
     display_list_narrow_clip(st->out, &edge);
-    ok = bp_line_boxes(st, el) && bp_caret(st, el);
+    ok = bp_line_boxes(st, el) && bp_selection(st, el) && bp_caret(st, el);
     display_list_restore_clip(st->out, prior);
     return ok;
 }

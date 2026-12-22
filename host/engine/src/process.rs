@@ -1073,11 +1073,6 @@ impl EngineProcess {
         self.unit_call(Call::RequestPark)
     }
 
-    /// qjs_park_room: how many bytes of this instance's park the store can keep.
-    pub fn qjs_park_room(&mut self, bytes: u64) -> Result<(), EngineFailure> {
-        self.unit_call(Call::ParkRoom(bytes))
-    }
-
     pub fn qjs_park_next(&mut self) -> Result<Vec<u8>, EngineFailure> {
         self.bytes_call(Call::ParkNext)
     }

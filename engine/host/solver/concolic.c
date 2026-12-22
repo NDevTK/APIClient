@@ -55,11 +55,14 @@ enum { CMP_ALGO_NONE = -1 };
    engine's real IEEE operation on the example and the form's arithmetic agree in every world, and a form
    whose terms cancel is the constant `c`. It is a domain fact about the value and is never inverted to
    determine a term. `term` is strcmp-sorted and distinct, `k` holds non-zero integers, `c` is an integer, and
-   `n >= 1`: a form with no terms is a concrete number and never stored. */
+   `n >= 1`: a form with no terms is a concrete number and never stored. `disp[i]` is term i's display, and `lo[i]`
+   an integer the term is at least in every world (-AFF_TERM_MAX where none is stated). */
 typedef struct {
     int     n;
     char  **term;
+    char  **disp;
     double *k;
+    double *lo;
     double  c;
 } ConcolicAffine;
 /* A long concatenation's kept lead, the bytes shape_bounded_led reads to cut its display (its head and the byte
@@ -181,6 +184,15 @@ typedef struct {
     char *rel_tok;      /* the concrete side spelled: the page's own §6.1.6.1.20 Number::toString ( x, radix ) */
     double rel_num;     /* …and its value, which is what a merge orders two bounds by */
     char *rel_subj;     /* …and the identity of the unknown side. All four written together by pred_set_bound */
+    /* On an ordering of a one-term affine value against an integer (pred_set_ordinal): the predicate a branch over it
+       asks is `T >= ord_at`, `ord_term` naming T, so every such ordering of one term is a fact about one interval. */
+    char *ord_term;
+    double ord_at, ord_lo;   /* `ord_lo`: an integer T is at least in every world */
+    /* A value that is `step_n` successive increments or successive decrements of an operand with no affine form, and
+       that operand's identity and display, so a loop's counter is named by its count and not by its history. */
+    int64_t step_n;
+    char *step_ident, *step_shape;
+    int step_op;        /* JS_CARITH_INC or JS_CARITH_DEC, read while step_n > 0 */
     /* The property name this value was read under, written only by concolic_exotic_get, so it is present
        exactly on a member read of an unknown. The call handler names the invoked method from it; recovering
        the name from the display shape would parse a string composed for a human, and a `.` in a property name
@@ -358,9 +370,13 @@ static int pieces_each(const Concolic *c, uint32_t from, uint32_t to, PieceFn fn
 static uint32_t aff_n(const void *r) { return (uint32_t)((const ConcolicAffine *)r)->n; }
 static const JSRecordField AFF_FIELDS[] = {
     { offsetof(ConcolicAffine, term), JS_REC_CSTR_ARRAY, 0, aff_n, NULL },
+    { offsetof(ConcolicAffine, disp), JS_REC_CSTR_ARRAY, 0, aff_n, NULL },
     { offsetof(ConcolicAffine, k), JS_REC_POD_ARRAY, sizeof(double), aff_n, NULL },
+    { offsetof(ConcolicAffine, lo), JS_REC_POD_ARRAY, sizeof(double), aff_n, NULL },
 };
-static const JSRecordLayout AFF_LAYOUT = { sizeof(ConcolicAffine), NULL, 0, AFF_FIELDS, 2, NULL };
+static const JSRecordLayout AFF_LAYOUT = {
+    sizeof(ConcolicAffine), NULL, 0, AFF_FIELDS, (int)(sizeof AFF_FIELDS / sizeof AFF_FIELDS[0]), NULL
+};
 static size_t unit_class_size(const void *r)
 {
     return sizeof(UnitClass) + (size_t)2 * (size_t)((const UnitClass *)r)->n * sizeof(uint16_t);
@@ -386,6 +402,7 @@ static uint32_t c_match_prog_len(const void *r) { return ((const Concolic *)r)->
 static const JSRecordField CONCOLIC_FIELDS[] = {
     C_CSTR(shape), C_CSTR(src), C_CSTR(root), C_CSTR(ident), C_CSTR(br_key), C_CSTR(cmp_tok), C_CSTR(cmp_subj),
     C_CSTR(cmp_subj_ident), C_CSTR(typeof_of), C_CSTR(cmp_typeof_of), C_CSTR(rel_tok), C_CSTR(rel_subj),
+    C_CSTR(ord_term), C_CSTR(step_ident), C_CSTR(step_shape),
     C_CSTR(member), C_CSTR(facet_src), C_CSTR(sp_meth), C_CSTR(sp_subj), C_CSTR(key_atom), C_CSTR(str_of),
     C_CSTR(str_of_shape), C_CSTR(search_recv), C_CSTR(search_tok), C_CSTR(match_recv), C_CSTR(kept_op),
     C_CSTR(pos_recv), C_CSTR(pos_tok), C_CSTR(cut_recv), C_CSTR(cut_tok),
@@ -3438,10 +3455,58 @@ static void aff_free(ConcolicAffine *a)
     int i;
 
     if (!a) return;
-    for (i = 0; i < a->n; i++) free(a->term[i]);
+    for (i = 0; i < a->n; i++) { free(a->term[i]); free(a->disp[i]); }
     free(a->term);
+    free(a->disp);
     free(a->k);
+    free(a->lo);
     free(a);
+}
+
+/* A form with room for `n` terms and none filed. */
+static ConcolicAffine *aff_new(int n)
+{
+    ConcolicAffine *a = reclaim_calloc(1, sizeof *a);
+
+    CHECK(a, "concolic: OOM recording an affine form");
+    a->term = reclaim_malloc((size_t)(n + 1) * sizeof *a->term);
+    a->disp = reclaim_malloc((size_t)(n + 1) * sizeof *a->disp);
+    a->k = reclaim_malloc((size_t)(n + 1) * sizeof *a->k);
+    a->lo = reclaim_malloc((size_t)(n + 1) * sizeof *a->lo);
+    CHECK(a->term && a->disp && a->k && a->lo, "concolic: OOM recording an affine form's terms");
+    return a;
+}
+
+/* Files the next term of `a`, its strings copied. */
+static void aff_term_push(ConcolicAffine *a, const char *term, const char *disp, double k, double lo)
+{
+    DCHECK(term != NULL && disp != NULL && k != 0.0 && lo >= -AFF_TERM_MAX && lo == trunc(lo),
+           "an affine term was filed with no name or display, a zero coefficient, or a least value that is no integer "
+           "of its range");
+    a->term[a->n] = reclaim_strdup(term);
+    a->disp[a->n] = reclaim_strdup(disp);
+    CHECK(a->term[a->n] && a->disp[a->n], "concolic: OOM copying an affine term");
+    a->k[a->n] = k;
+    a->lo[a->n++] = lo;
+}
+
+/* The form `T + c` of one term. */
+static ConcolicAffine *aff_unit(const char *term, const char *disp, double lo, double c)
+{
+    ConcolicAffine *a = aff_new(1);
+
+    aff_term_push(a, term, disp, 1.0, lo);
+    a->c = c;
+    return a;
+}
+
+/* The display of a form that is one term and a constant, `T`, `T+c` or `T-c`: heap string the caller owns, or NULL for
+   any other form. */
+static char *aff_shape(const ConcolicAffine *a)
+{
+    if (a->n != 1 || a->k[0] != 1.0) return NULL;
+    if (a->c == 0.0) return shapef("%s", a->disp[0]);
+    return shapef("%s%c%.17g", a->disp[0], a->c < 0.0 ? '-' : '+', fabs(a->c));
 }
 
 static const ConcolicAffine *aff_of(JSValueConst v)
@@ -3477,7 +3542,7 @@ static int aff_operand(JSContext *ctx, JSValueConst v, AffOperand *o)
 static int aff_lin(const AffOperand *a, double ka, const AffOperand *b, double kb, ConcolicAffine **out,
                    double *konst)
 {
-    int na = a->form ? a->form->n : 0, nb = b->form ? b->form->n : 0, i = 0, j = 0, n = 0;
+    int na = a->form ? a->form->n : 0, nb = b->form ? b->form->n : 0, i = 0, j = 0;
     double c = ka * (a->form ? a->form->c : a->c) + kb * (b->form ? b->form->c : b->c), bound;
     ConcolicAffine *r;
 
@@ -3485,26 +3550,20 @@ static int aff_lin(const AffOperand *a, double ka, const AffOperand *b, double k
     *out = NULL;
     *konst = 0.0;
     bound = fabs(c);
-    r = reclaim_calloc(1, sizeof *r);
-    CHECK(r, "concolic: OOM composing an affine form");
-    r->term = reclaim_malloc((size_t)(na + nb + 1) * sizeof *r->term);
-    r->k = reclaim_malloc((size_t)(na + nb + 1) * sizeof *r->k);
-    CHECK(r->term && r->k, "concolic: OOM composing an affine form's terms");
+    r = aff_new(na + nb);
     while (i < na || j < nb) {
         int cmp = i >= na ? 1 : j >= nb ? -1 : strcmp(a->form->term[i], b->form->term[j]);
-        const char *t = cmp <= 0 ? a->form->term[i] : b->form->term[j];
+        const ConcolicAffine *of = cmp <= 0 ? a->form : b->form;
+        const int at = cmp <= 0 ? i : j;
         double k = (cmp <= 0 ? ka * a->form->k[i++] : 0.0) + (cmp >= 0 ? kb * b->form->k[j++] : 0.0);
 
         if (k == 0.0) continue;
-        r->term[n] = reclaim_strdup(t);
-        CHECK(r->term[n], "concolic: OOM copying an affine term");
-        r->k[n++] = k;
+        aff_term_push(r, of->term[at], of->disp[at], k, of->lo[at]);
         bound += fabs(k) * AFF_TERM_MAX;
     }
-    r->n = n;
     r->c = c;
     if (bound > AFF_EXACT_MAX) { aff_free(r); return -1; }
-    if (n == 0) { aff_free(r); *konst = c; return 0; }
+    if (r->n == 0) { aff_free(r); *konst = c; return 0; }
     *out = r;
     return 1;
 }
@@ -3559,19 +3618,25 @@ static char *string_length_term(JSValueConst s)
 static void string_length_attach(JSValueConst r, JSValueConst s)
 {
     char *term = string_length_term(s);
-    ConcolicAffine *af;
 
     if (!term) return;
-    af = reclaim_calloc(1, sizeof *af);
-    CHECK(af, "concolic: OOM recording a String length's affine form");
-    af->n = 1;
-    af->term = reclaim_malloc(sizeof *af->term);
-    af->k = reclaim_malloc(sizeof *af->k);
-    CHECK(af->term && af->k, "concolic: OOM recording a String length's affine term");
-    af->term[0] = term;
-    af->k[0] = 1.0;
-    af->c = 0.0;
-    aff_attach(r, af);
+    aff_attach(r, aff_unit(term, concolic_shape_c(r) ? concolic_shape_c(r) : "{}", 0.0, 0.0));
+    free(term);
+}
+
+/* The form of `r`, the `length` read of an Array exotic object: §10.4.2 keeps it an integer below 2^32 in every world.
+   The Array can change between two reads, so the term is this read's own value and not the Array's.
+   Named residual. Not covered: a split by a separator that is not empty returns at least one element. Next diff builds:
+   that least length, kept until a write to the Array. Absence shows as: a world where such a split was empty. */
+static void array_length_attach(JSValueConst r)
+{
+    const char *f[1] = { concolic_ident_c(r) };
+    char *term;
+
+    if (!f[0]) return;
+    term = concolic_ident_compose("Array length", f, 1);
+    aff_attach(r, aff_unit(term, concolic_shape_c(r) ? concolic_shape_c(r) : "{}", 0.0, 0.0));
+    free(term);
 }
 
 static unsigned cty_of_operand(JSValueConst v);
@@ -7042,26 +7107,18 @@ static int atom_is_symbol(JSContext *ctx, JSAtom atom)
    lets a candidate inject at a precise source. The derived value carries the parent's example read through,
    so a field the record holds arrives with the server's bytes; either way it stays opaque for control flow,
    because a loaded `features.admin:false` must not concretize the gate or the admin endpoint is lost. */
-/* JSConcolicHooks.get_value_base: §6.2.5.5 GetValue ( refRecord ) step 3.a, `? ToObject(refRecord.[[Base]])`,
-   over an unknown base, asked by the interpreter's property-read operators before their [[Get]]. ToObject
-   throws a TypeError on an undefined or null base, so where this session's own value is one of those the
-   session stops at this read, and a flow reading on stands on a world this engine chose. It is asked here and
-   not in [[Get]], which every algorithm reaches, many after handling a nullish value themselves
-   (§20.1.3.6 Object.prototype.toString answers "[object Undefined]" before its tag read).
-   Named residual. Not covered: the session's own world, which throws here and moves on to the page's next
-   task; the flow reads on, marked forced, and no flow stands for it. Next diff builds: the get opcodes over
-   an unknown ask branch_arm_fork whether the base is nullish, the session's arm raising step 3.a's TypeError
-   and the sibling re-reading with that decision replayed. Absence shows as: a document whose every record
-   after such a read is graded forced, with no derived record of any later statement. */
-static void concolic_get_value_base_hook(JSContext *ctx, JSValueConst base)
+/* JSConcolicHooks.base_nullish (quickjs.h): this path's own value, where it holds one. */
+static int concolic_base_nullish_hook(JSContext *ctx, JSValueConst base)
 {
     JSValue bex;
+    int nullish;
 
-    DCHECK(concolic_is(base), "GetValue's base hook was asked of a value that is not unknown input");
-    if (!concolic_example_present(base)) return;
+    DCHECK(concolic_is(base), "a property operator's base was asked of a value that is not unknown input");
+    if (!concolic_example_present(base)) return 0;
     bex = concolic_example(ctx, base);
-    if (JS_IsUndefined(bex) || JS_IsNull(bex)) flow_mark_forced_arm(FLOW_FORCED_BASE_READ);
+    nullish = JS_IsUndefined(bex) || JS_IsNull(bex);
     JS_FreeValue(ctx, bex);
+    return nullish;
 }
 
 /* THE MEMBER STRUCTURE OF A ROOT: which member path of which declared root each member read is, by its `src` and
@@ -7540,7 +7597,10 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
         const char *name = JS_AtomToCString(ctx, atom);
 
         if (c->cut_list && name && !strcmp(name, "0")) cut_carry(r, obj);
-        if (name && !strcmp(name, "length")) concolic_type_state(r, CTY_NUMBER);
+        if (name && !strcmp(name, "length")) {
+            concolic_type_state(r, CTY_NUMBER);
+            if (!aff_of(r)) array_length_attach(r);
+        }
         if (name) JS_FreeCString(ctx, name);
     }
     free(shape);
@@ -8115,6 +8175,72 @@ static void pred_set_bound(JSValueConst pred, RelOp rel, const char *tok, double
     CHECK(c->rel_subj, "concolic: OOM recording the value an ordering is a fact about");
 }
 
+/* The ordinal of an ordering's subject, stamped on a predicate pred_new has just minted: `rel` of the one-term form
+   `f` against the finite `num`, as `T >= ord_at` or its complement. A form's value is an integer in every world, so
+   each of §13.10.1's four relations is one of the two, whatever number it is against. Answers the polarity (0 or 1),
+   or -1 where the bound leaves the integers a double holds and nothing is stamped. */
+static int pred_set_ordinal(JSValueConst pred, const ConcolicAffine *f, RelOp rel, double num)
+{
+    Concolic *c = JS_GetConcolicRecord(pred);
+    int neg = rel == REL_LT || rel == REL_LE;
+    /* `k*T + c >= at`, complemented where `neg`. */
+    double at = rel == REL_GE || rel == REL_LT ? ceil(num) : floor(num) + 1.0, v = at - f->c, k = f->k[0], m;
+    char *spelled;
+    const char *key[2];
+
+    DCHECK(c != NULL && f->n == 1 && c->ident != NULL && c->br_key == NULL,
+           "an ordinal was stamped on a value that is no ordering of a one-term form, or on one that names another "
+           "predicate");
+    if (fabs(at) > AFF_EXACT_MAX || fabs(v) > AFF_EXACT_MAX) return -1;
+    {
+        const int64_t iv = (int64_t)v, ik = (int64_t)k;
+        int64_t q = iv / ik;                              /* toward zero */
+        const int inexact = iv % ik != 0, down = (iv < 0) != (ik < 0);
+
+        if (inexact && down) q--;                         /* floor(v / k) */
+        if (ik > 0) m = (double)(q + inexact);            /* T >= ceil(v / k) */
+        else { m = (double)(q + 1); neg = !neg; }         /* T <= floor(v / k), the complement of T >= floor + 1 */
+    }
+    spelled = shapef("%.17g", m);
+    key[0] = f->term[0]; key[1] = spelled;
+    c->br_key = concolic_ident_compose("at least", key, 2);
+    c->br_neg = (signed char)neg;
+    c->ord_term = reclaim_strdup(f->term[0]);
+    CHECK(c->ord_term, "concolic: OOM recording an ordering's term");
+    c->ord_at = m;
+    c->ord_lo = f->lo[0];
+    free(spelled);
+    return neg;
+}
+
+/* What this path's orderings of the same term leave of `cond` (pred_set_ordinal), in the predicate's terms: 1 or 0, or
+   -1 where both arms stay open. A principal's always do, as concolic_strpred_outcome's. */
+int concolic_ordinal_outcome(JSValueConst cond)
+{
+    const Concolic *c = JS_GetConcolicRecord(cond);
+    ConcolicBound b;
+
+    if (!c || !c->ord_term || root_names_principal(cond)) return -1;
+    if (c->ord_at <= c->ord_lo) return 1;
+    if (!concolic_bound_read(c->ord_term, &b)) return -1;
+    if (b.has_lo && c->ord_at <= b.lo) return 1;
+    if (b.has_hi && c->ord_at >= b.hi) return 0;
+    return -1;
+}
+
+/* The arm this path took of `cond`, filed on its term: inclusive below and exclusive above, both integers. */
+void concolic_ordinal_file(JSValueConst cond, int arm)
+{
+    const Concolic *c = JS_GetConcolicRecord(cond);
+    char *txt;
+
+    if (!c || !c->ord_term) return;
+    DCHECK(arm == 0 || arm == 1, "an ordinal was filed for an arm that is neither taken nor not-taken");
+    txt = shapef("%.17g", c->ord_at);
+    concolic_bound(c->ord_term, arm ? REL_GE : REL_LT, c->ord_at, txt);
+    free(txt);
+}
+
 /* The call predicate's observation, stamped on the result concolic_call_hook has just minted; a second call for
    pred_set_bound's reason. The facts are written here together. `args` is consumed (the array and every
    string), because the caller has just built the only copy. */
@@ -8239,6 +8365,12 @@ static void pred_carry_through_not(JSValueConst dst, JSValueConst src) {
     if (s->rel_tok) {
         d->rel_tok = reclaim_strdup(s->rel_tok);
         CHECK(d->rel_tok, "concolic: OOM carrying an ordering's token through a negation");
+    }
+    if (s->ord_term) {
+        d->ord_term = reclaim_strdup(s->ord_term);
+        CHECK(d->ord_term, "concolic: OOM carrying an ordering's term through a negation");
+        d->ord_at = s->ord_at;
+        d->ord_lo = s->ord_lo;
     }
     if (s->rel_subj) {
         d->rel_subj = reclaim_strdup(s->rel_subj);
@@ -9431,7 +9563,15 @@ void concolic_rel_hook(JSContext *ctx, JSValue *sp, int op) {
                 char *txt = subj ? literal_tok(ctx, other, NULL) : NULL;
                 /* Normalised subject-left exactly once: `700 < x` is `x > 700`, so no consumer has to re-derive
                    which operand the page wrote first. */
-                if (txt) pred_set_bound(res, ca ? rel : rel_op_mirror(rel), txt, num, subj);
+                if (txt) {
+                    const RelOp on = ca ? rel : rel_op_mirror(rel);
+                    const ConcolicAffine *f = aff_of(opq);
+                    int neg = f && f->n == 1 ? pred_set_ordinal(res, f, on, num) : 0;
+
+                    /* The bound is stated in the terms of the predicate a branch asks, which the ordinal may be the
+                       complement of (decide.c's `neg`). */
+                    pred_set_bound(res, neg == 1 ? rel_op_negate(on) : on, txt, num, subj);
+                }
                 if (txt && ((const Concolic *)JS_GetConcolicRecord(opq))->src_own == 1 &&
                     concolic_src_c(opq)) {
                     Concolic *rc = JS_GetConcolicRecord(res);
@@ -9520,6 +9660,31 @@ static unsigned carith_result_types(int op, int nops, JSValueConst a, JSValueCon
     return (a_bigint && b_bigint) ? CTY_NUMERIC : CTY_NUMBER;
 }
 
+/* Whether `a` is a run of the step `op` that `op a` lengthens by one. */
+static int step_run(JSValueConst a, int op)
+{
+    const Concolic *c = JS_GetConcolicRecord(a);
+
+    return c && c->step_n > 0 && c->step_op == op;
+}
+
+/* Records on `r`, which is `op a` for an increment or a decrement, the run it is of. */
+static void step_attach(JSValueConst r, JSValueConst a, int op)
+{
+    Concolic *c = JS_GetConcolicRecord(r);
+    const Concolic *ac = JS_GetConcolicRecord(a);
+    const int run = step_run(a, op);
+    const char *of = run ? ac->step_ident : ac ? concolic_ident_c(a) : NULL;
+    const char *sh = run ? ac->step_shape : ac ? concolic_shape_c(a) : NULL;
+
+    if (!c || !of) return;
+    c->step_op = op;
+    c->step_n = run ? ac->step_n + 1 : 1;
+    c->step_ident = reclaim_strdup(of);
+    c->step_shape = reclaim_strdup(sh ? sh : "{}");
+    CHECK(c->step_ident && c->step_shape, "concolic: OOM recording a run of steps");
+}
+
 void concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
     JSValue a = sp[-nops], b = nops == 2 ? sp[-1] : JS_UNDEFINED;
     int ca = concolic_is(a), cb = nops == 2 && concolic_is(b);
@@ -9549,7 +9714,15 @@ void concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
 
     /* The operator and its operands are the identity, and so is the arity: `carith_name` spells negation and
        subtraction both `-`, and a one-member composition never writes a two-member one's bytes. */
-    if (unary) {
+    if (unary && step_run(a, op)) {
+        const Concolic *ra = JS_GetConcolicRecord(a);
+        char *count = shapef("%lld", (long long)ra->step_n + 1);
+        const char *f[2] = { ra->step_ident, count };
+
+        shape = shape_cat(ra->step_shape, op == JS_CARITH_INC ? "+" : "-", count);
+        ident = concolic_ident_compose(name, f, 2);
+        free(count);
+    } else if (unary) {
         const char *f[1];
         char *ia = ident_of_operand(ctx, a);
         shape = shape_cat(name, concolic_shape_c(a) ? concolic_shape_c(a) : "{}");
@@ -9615,11 +9788,17 @@ void concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
             sp[-nops] = k;
             return;
         }
-        if (got == 1) { free(ident); ident = aff_ident(af); }
+        if (got == 1) {
+            char *s = aff_shape(af);
+
+            free(ident); ident = aff_ident(af);
+            if (s) { free(shape); shape = s; }
+        }
         res = concolic_derived_shaped(ctx, shape, src ? src : shape, root ? root : shape,
                                       root_whose_or_unstated(derived_root_whose(ops, nops)), ident, example,
                                       unary ? JS_UNDEFINED : a);
         if (af) aff_attach(res, af);
+        else if (op == JS_CARITH_INC || op == JS_CARITH_DEC) step_attach(res, a, op);
         if (op == JS_CARITH_SUB) pos_shift(res, a, b, 1);
     }
     concolic_type_state(res, carith_result_types(op, nops, a, b));
@@ -12047,8 +12226,16 @@ static JSValue concolic_exotic_get_prototype(JSContext *ctx, JSValueConst obj) {
         return JS_GetClassProto(ctx, JS_CLASS_ARRAY);
     /* Derived once and held. The operand is the receiver, so the answer's identity is composed from this
        value's own, and two asks about one record are one question here and at the link walk's seam. */
-    if (JS_IsUninitialized(c->proto))
-        c->proto = concolic_new_derived(ctx, "[[GetPrototypeOf]]", &obj, 1, JS_UNDEFINED);
+    if (JS_IsUninitialized(c->proto)) {
+        JSValue ex, link = JS_UNDEFINED;
+
+        /* The example's own link, a primitive's being its wrapper's (§7.1.20 ToObject); a Proxy's is the page's code. */
+        if (record_example(ctx, c, &ex) && !JS_IsUndefined(ex) && !JS_IsNull(ex) && !JS_IsProxy(ex))
+            link = JS_GetPrototype(ctx, ex);
+        JS_FreeValue(ctx, ex);
+        CHECK(!JS_IsException(link), "concolic: an example's prototype could not be read");
+        c->proto = concolic_new_derived(ctx, "[[GetPrototypeOf]]", &obj, 1, link);
+    }
     /* concolic_new_derived answers JS_UNINITIALIZED only when no operand is unknown, and the receiver reached
        this entry through this class's own exotic table; said here because JS_GetPrototype's own check would
        report only that the answer is neither an Object nor null. */
@@ -14843,7 +15030,7 @@ static JSConcolicHooks g_hooks = {
     .string_class = concolic_string_class,
     .string_length_reached = concolic_string_length_reached,
     .string_keep_prefix = concolic_string_keep_prefix,
-    .get_value_base = concolic_get_value_base_hook,
+    .base_nullish = concolic_base_nullish_hook,
     .key_name = census_key_name,
     /* …and the inverse, which is not optional beside it: `key_name` is the only mechanism turning an unknown
        into bytes, so a host without this would hand an enumerating page a real string where its model says an
@@ -15162,16 +15349,7 @@ JSValue concolic_source_wrap_joint_affine(JSContext *ctx, const char *const *sha
             "integers within 2^31, so the term is an integer within 2^32 (AFF_TERM_MAX)", c, ex);
     METRIC_ADD(source_reads, 1);
     joint_compose(shapes, srcs, n, &shape, &src);
-    af = reclaim_calloc(1, sizeof *af);
-    CHECK(af, "concolic: OOM recording an affine form");
-    af->n = 1;
-    af->term = reclaim_malloc(sizeof *af->term);
-    af->k = reclaim_malloc(sizeof *af->k);
-    CHECK(af->term && af->k, "concolic: OOM recording an affine term");
-    af->term[0] = reclaim_strdup(term);
-    CHECK(af->term[0], "concolic: OOM copying an affine term");
-    af->k[0] = 1.0;
-    af->c = c;
+    af = aff_unit(term, shape, -AFF_TERM_MAX, c);
     out = concolic_derived(ctx, shape, src, src, 1u << CONCOLIC_WHOSE_WORLD, aff_ident(af), computed);
     concolic_type_state(out, CTY_NUMBER);   /* `c + T` over integers is a Number in every world */
     aff_attach(out, af);

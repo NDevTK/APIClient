@@ -246,11 +246,13 @@ void JS_ObjStateFree(JSRuntime *rt, void *blob)
 /* An object's key order, saved and put back (JSTimeTravelHooks.layout_state). §10.1.11.1 OrdinaryOwnPropertyKeys
    lists array indices ascending, then String and Symbol keys "in ascending chronological order of property
    creation", which is the order of their entries in the shape. So the blob is the shape's keys that are not array
-   indices, in shape order, each an atom reference; an index's place in the shape is not observable. */
-typedef struct JSObjLayout {
-    uint32_t n;
-    JSAtom atoms[];
-} JSObjLayout;
+   indices, in shape order; an index's place in the shape is not observable. It is a JSKeyOrder, so the many worlds
+   that each add a key to one large object hold one list of its keys between them.
+   Named residual. Not covered: a key removed or moved before the end, whose save and restore read every key after
+   it and whose list shares only the keys before it. Next diff builds: the list as a balanced tree of runs. Absence
+   shows as: the heap's bytes rising by an object's whole key count per world on a page that deletes the first key of
+   a large shared object. */
+typedef JSKeyOrder JSObjLayout;
 
 /* Is the shape entry `prs` one whose order the layout records: a live key that is not an array index. */
 static bool js_layout_orders(JSContext *ctx, const JSShapeProperty *prs)
@@ -259,25 +261,83 @@ static bool js_layout_orders(JSContext *ctx, const JSShapeProperty *prs)
     return prs->atom != JS_ATOM_NULL && !JS_AtomIsArrayIndex(ctx, &idx, prs->atom);
 }
 
+#if APICLIENT_DEV
+/* Whether a shape's `order` holds the keys below `order_at` as they stand, asked of a small shape only. */
+static bool js_key_order_stands(JSContext *ctx, JSShape *sh)
+{
+    const JSShapeProperty *prs = get_shape_prop(sh);
+    JSKeyOrder live = { NULL, 0 };
+    bool same;
+
+    if (sh->order_at > 64) return true;
+    for (int i = 0; i < sh->order_at; i++)
+        if (js_layout_orders(ctx, &prs[i])) js_key_order_push(ctx->rt, &live, prs[i].atom, 64);
+    same = js_key_order_equal(&live, &sh->order);
+    js_key_run_free(ctx->rt, live.run);
+    return same;
+}
+#endif
+
+/* Brings a shape's `order` up to its last position. An entry is only ever added past the end; a removal shortens the
+   list first (js_key_order_forget) and a compaction moves `order_at` with the entries. */
+static const JSKeyOrder *js_key_order_read(JSContext *ctx, JSShape *sh)
+{
+    const JSShapeProperty *prs = get_shape_prop(sh);
+    const uint32_t left = (uint32_t)(sh->prop_count - sh->order_at);
+
+    DCHECK(js_key_order_stands(ctx, sh), "a shape's key order is not its keys below `order_at` — an entry moved or "
+                                         "left without js_key_order_forget");
+    for (; sh->order_at < sh->prop_count; sh->order_at++)
+        if (js_layout_orders(ctx, &prs[sh->order_at]))
+            js_key_order_push(ctx->rt, &sh->order, prs[sh->order_at].atom, left);
+    return &sh->order;
+}
+
+/* The key at position `at` is about to leave the shape: its `order` ends before it. */
+static void js_key_order_forget(JSContext *ctx, JSShape *sh, int at)
+{
+    const JSShapeProperty *prs = get_shape_prop(sh);
+    uint32_t gone = 0;
+
+    if (at >= sh->order_at) return;
+    for (int i = at; i < sh->order_at; i++) gone += js_layout_orders(ctx, &prs[i]);
+    js_key_order_cut(ctx->rt, &sh->order, sh->order.n - gone);
+    sh->order_at = at;
+}
+
+/* A shape whose keys stand in the order `l` states takes `l` for its own. */
+static void js_key_order_set(JSRuntime *rt, JSShape *sh, const JSObjLayout *l)
+{
+    JSKeyRun *was = sh->order.run;
+
+    sh->order = js_key_order_dup(*l);
+    sh->order_at = sh->prop_count;
+    js_key_run_free(rt, was);
+}
+
+/* The keys of `l` in order, borrowed, in an array the caller frees; NULL for none. */
+static JSAtom *js_layout_keys(JSContext *ctx, const JSObjLayout *l)
+{
+    JSAtom *keys = l->n ? js_malloc(ctx, sizeof *keys * l->n) : NULL;
+    uint32_t n = l->n;
+
+    CHECK(keys != NULL || !l->n, "OOM reading an object's saved key order");
+    for (const JSKeyRun *r = l->run; r; r = r->parent) {
+        if (n > r->from) memcpy(keys + r->from, r->keys, sizeof *keys * (n - r->from));
+        n = n < r->from ? n : r->from;
+    }
+    return keys;
+}
+
 void *JS_ObjLayoutSave(JSContext *ctx, JSValueConst obj)
 {
-    JSObject *p;
-    JSShape *sh;
-    JSShapeProperty *prs;
     JSObjLayout *l;
-    int i;
 
     DCHECK(js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)), "a key-order capture on something that is not an object");
-    p = JS_VALUE_GET_OBJ(obj);
-    sh = p->shape;
-    l = js_malloc(ctx, sizeof(*l) + sizeof(l->atoms[0]) * (size_t)sh->prop_count);
+    l = js_malloc(ctx, sizeof(*l));
     if (!l)
         return NULL;
-    l->n = 0;
-    for (i = 0, prs = get_shape_prop(sh); i < sh->prop_count; i++, prs++) {
-        if (js_layout_orders(ctx, prs))
-            l->atoms[l->n++] = JS_DupAtom(ctx, prs->atom);
-    }
+    *l = js_key_order_dup(*js_key_order_read(ctx, JS_VALUE_GET_OBJ(obj)->shape));
     return l;
 }
 
@@ -286,6 +346,7 @@ static void js_layout_render(JSContext *ctx, JSObject *p, const JSObjLayout *l, 
 {
     size_t at = 0;
     int i, n = l ? (int)l->n : p->shape->prop_count;
+    JSAtom *keys = l ? js_layout_keys(ctx, l) : NULL;
 
     buf[0] = '\0';
     for (i = 0; i < n && at + 1 < size; i++) {
@@ -296,11 +357,12 @@ static void js_layout_render(JSContext *ctx, JSObject *p, const JSObjLayout *l, 
         if (prs && !js_layout_orders(ctx, prs))
             continue;
         w = snprintf(buf + at, size - at, "%s%s", at ? "," : "",
-                     JS_AtomGetStr(ctx, name, sizeof name, l ? l->atoms[i] : prs->atom));
+                     JS_AtomGetStr(ctx, name, sizeof name, l ? keys[i] : prs->atom));
         if (w < 0)
             break;
         at += (size_t)w;
     }
+    js_free(ctx, keys);
 }
 
 /* The restore permutes the ordered entries among the shape positions they occupy now, so an Array's `length`
@@ -314,28 +376,23 @@ void JS_ObjLayoutRestore(JSContext *ctx, JSValueConst obj, void *blob)
     JSShape *sh;
     JSShapeProperty *prs0, *tmp_s;
     JSProperty *tmp_p;
+    JSAtom *keys;
     uint32_t *pos, *ord, m = 0, k = 0, i, found;
     uint8_t *used;
     intptr_t h;
 
     DCHECK(l != NULL, "an object's key order was re-applied before any unapply had recorded one");
-    sh = p->shape;
-    prs0 = get_shape_prop(sh);
-    for (i = 0; i < (uint32_t)sh->prop_count; i++) {
-        if (js_layout_orders(ctx, &prs0[i])) {
-            if (k < l->n && prs0[i].atom == l->atoms[k])
-                k++;
-            else
-                k = UINT32_MAX - 1;
-            m++;
-        }
+    if (js_key_order_equal(js_key_order_read(ctx, p->shape), l)) {
+        js_key_order_set(ctx->rt, p->shape, l);   /* the two lists become one */
+        return;
     }
-    if (k == l->n && m == l->n)
-        return;   /* already in the saved order */
     if (js_shape_prepare_update(ctx, p, NULL))
         CHECK_FAIL("a COW key-order restore could not make the object's shape its own");
     sh = p->shape;
     prs0 = get_shape_prop(sh);
+    for (i = 0; i < (uint32_t)sh->prop_count; i++)
+        m += js_layout_orders(ctx, &prs0[i]);
+    keys = js_layout_keys(ctx, l);
     pos = js_malloc(ctx, sizeof(*pos) * (m ? m : 1));
     ord = js_malloc(ctx, sizeof(*ord) * (m ? m : 1));
     used = js_mallocz(ctx, (size_t)sh->prop_count + 1);
@@ -350,7 +407,7 @@ void JS_ObjLayoutRestore(JSContext *ctx, JSValueConst obj, void *blob)
        order after them, which is the release arm of the check below */
     for (i = 0, k = 0; i < l->n; i++) {
         JSProperty *pr;
-        JSShapeProperty *prs = find_own_property(&pr, p, l->atoms[i]);
+        JSShapeProperty *prs = find_own_property(&pr, p, keys[i]);
         uint32_t at;
 
         if (!prs)
@@ -381,7 +438,6 @@ void JS_ObjLayoutRestore(JSContext *ctx, JSValueConst obj, void *blob)
         DFAIL(why);
     }
 #endif
-    (void)found;
     for (i = 0; i < m; i++) {
         tmp_s[i] = prs0[ord[i]];
         tmp_p[i] = p->prop[ord[i]];
@@ -399,6 +455,13 @@ void JS_ObjLayoutRestore(JSContext *ctx, JSValueConst obj, void *blob)
         prs0[i].hash_next = prop_hash_end(sh)[-h - 1];
         prop_hash_end(sh)[-h - 1] = i + 1;
     }
+    if (found == l->n && m == l->n) {
+        js_key_order_set(ctx->rt, sh, l);
+    } else {
+        js_key_order_cut(ctx->rt, &sh->order, 0);
+        sh->order_at = 0;
+    }
+    js_free(ctx, keys);
     js_free(ctx, pos);
     js_free(ctx, ord);
     js_free(ctx, used);
@@ -409,12 +472,10 @@ void JS_ObjLayoutRestore(JSContext *ctx, JSValueConst obj, void *blob)
 void JS_ObjLayoutFree(JSRuntime *rt, void *blob)
 {
     JSObjLayout *l = blob;
-    uint32_t i;
 
     if (!l)
         return;
-    for (i = 0; i < l->n; i++)
-        JS_FreeAtomRT(rt, l->atoms[i]);
+    js_key_run_free(rt, l->run);
     js_free_rt(rt, l);
 }
 
@@ -423,11 +484,13 @@ void JS_ObjLayoutFree(JSRuntime *rt, void *blob)
 void JS_ObjLayoutWrite(JSContext *ctx, const void *blob, const JSStateBlobIO *io)
 {
     const JSObjLayout *l = blob;
+    JSAtom *keys = js_layout_keys(ctx, l);
     uint32_t i;
 
     io->put(&l->n, sizeof l->n, io->arg);
     for (i = 0; i < l->n; i++)
-        io->take(JS_AtomToValue(ctx, l->atoms[i]), io->arg);
+        io->take(JS_AtomToValue(ctx, keys[i]), io->arg);
+    js_free(ctx, keys);
 }
 
 void *JS_ObjLayoutRead(JSContext *ctx, const JSStateBlobIO *io)
@@ -436,15 +499,17 @@ void *JS_ObjLayoutRead(JSContext *ctx, const JSStateBlobIO *io)
     uint32_t n, i;
 
     io->get(&n, sizeof n, io->arg);
-    l = js_malloc(ctx, sizeof(*l) + sizeof(l->atoms[0]) * (size_t)n);
+    l = js_mallocz(ctx, sizeof(*l));
     CHECK(l != NULL, "OOM reading a sold member's key order");
     for (i = 0; i < n; i++) {
         JSValue v = io->next(io->arg);
-        l->atoms[i] = JS_ValueToAtom(ctx, v);
+        const JSAtom key = JS_ValueToAtom(ctx, v);
+
         JS_FreeValue(ctx, v);
-        CHECK(l->atoms[i] != JS_ATOM_NULL, "a sold member's key order holds a key that did not read back as one");
+        CHECK(key != JS_ATOM_NULL, "a sold member's key order holds a key that did not read back as one");
+        js_key_order_push(ctx->rt, l, key, n - i);
+        JS_FreeAtom(ctx, key);
     }
-    l->n = n;
     return l;
 }
 

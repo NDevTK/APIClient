@@ -80,6 +80,8 @@ pub enum Area {
     Page,
     Chrome,
     Panel,
+    /// The docked panel's left edge, which the window's own shell drags.
+    Edge,
 }
 
 /// The newest press, which the next one within its time and distance goes on counting.

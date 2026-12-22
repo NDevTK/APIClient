@@ -55,10 +55,6 @@ static void pieced_free(RecipePieced *v) {
     v->p = NULL; v->n = 0;
 }
 
-static void act_free(RecipeAct *a) {
-    free(a->by); free(a->kind); free(a->doc); free(a->target); free(a->detail); free(a->after); free(a->readiness);
-}
-
 void recipe_free(Recipe *r) {
     if (!r) return;
     free(r->sink); free(r->src); free(r->root); free(r->chain); free(r->head);
@@ -73,7 +69,10 @@ void recipe_free(Recipe *r) {
     free(r->serve);
     for (int i = 0; i < r->ndrive; i++) free(r->drive[i].doc);
     free(r->drive);
-    for (int i = 0; i < r->nact; i++) act_free(&r->act[i]);
+    for (int i = 0; i < r->nact; i++) {
+        RecipeAct *a = &r->act[i];
+        free(a->by); free(a->kind); free(a->doc); free(a->target); free(a->detail); free(a->after); free(a->readiness);
+    }
     free(r->act);
     for (int i = 0; i < r->nans; i++) free(r->ans[i].key);
     free(r->ans);
@@ -366,34 +365,6 @@ void recipe_add_act(Recipe *r, const RecipeAct *a) {
     p->target = recipe_strdup(a->target); p->detail = recipe_strdup(a->detail); p->after = recipe_strdup(a->after);
     p->readiness = recipe_strdup(a->readiness);
     DCHECK(recipe_act_refusal(p, r->nact - 1) == NULL, "a recorded act is not an `A` entry recipe.h's grammar states");
-}
-
-void recipe_drop_drive(Recipe *r, int i) {
-    DCHECKF(i >= 0 && i < r->ndrive, "drive %d of a recipe that states %d was left out", i, r->ndrive);
-    /* The next event of a listener whose first is left out is its first. */
-    for (int k = i + 1; k < r->ndrive && !r->drive[i].again; k++)
-        if (r->drive[k].locator == r->drive[i].locator && !strcmp(r->drive[k].doc, r->drive[i].doc)) {
-            r->drive[k].again = false;
-            break;
-        }
-    free(r->drive[i].doc);
-    memmove(r->drive + i, r->drive + i + 1, (size_t)(--r->ndrive - i) * sizeof *r->drive);
-}
-
-void recipe_drop_act(Recipe *r, int i) {
-    DCHECKF(i >= 0 && i < r->nact, "act %d of a recipe that states %d was left out", i, r->nact);
-    for (int k = i + 1; k < r->nact; k++) {
-        RecipeAct *a = &r->act[k];
-        char after[32];
-        long due;
-
-        if (a->after[0] != 'A' || (due = strtol(a->after + 2, NULL, 10)) < i) continue;
-        snprintf(after, sizeof after, "A %ld", due - 1);
-        free(a->after);
-        a->after = recipe_strdup(due == i ? r->act[i].after : after);
-    }
-    act_free(&r->act[i]);
-    memmove(r->act + i, r->act + i + 1, (size_t)(--r->nact - i) * sizeof *r->act);
 }
 
 void recipe_set_write(Recipe *r, int frames, uint64_t path, uint32_t end) {

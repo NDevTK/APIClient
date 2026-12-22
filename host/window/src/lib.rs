@@ -17,7 +17,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as LogicalKey, KeyCode, KeyLocation, NamedKey, PhysicalKey};
 use winit::monitor::MonitorHandle;
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, Window, WindowId};
 
 /// The window the host opens, maximised on the primary monitor.
 pub struct Spec {
@@ -152,10 +152,18 @@ pub struct Key {
     pub text: String,
 }
 
+/// The pointer's looks, named as CSS UI §5.1.1 Styling the Cursor: the cursor property names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cursor {
+    Default,
+    /// `col-resize`.
+    ColumnResize,
+}
+
 /// What the zone's UI does with the window. Every method runs on the event loop's thread.
 pub trait Shell {
-    /// Input the person gave the window.
-    fn input(&mut self, input: Input);
+    /// Input the person gave the window. Answers whether to repaint.
+    fn input(&mut self, input: Input) -> bool;
     /// A `Waker` was woken: another thread handed the shell something. Answers whether to repaint.
     fn woken(&mut self) -> bool;
     /// The window opened on `display`, before any other call but `woken`.
@@ -164,6 +172,8 @@ pub trait Shell {
     fn resized(&mut self, display: Display);
     /// The window's pixels, `width` by `height` `0x00RRGGBB` words, row-major.
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32);
+    /// What the pointer looks like where it is.
+    fn cursor(&self) -> Cursor;
     /// The person asked to close the window; it stays open, and the loop ends once `Waker::close` closes it.
     fn closed(&mut self);
 }
@@ -337,14 +347,15 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
             WindowEvent::KeyboardInput { event, .. } => Input::Key(key_of(&event, self.modifiers)),
             _ => return,
         };
-        // The window draws nothing of its own for a pointer that only moves; the page's next frame wakes it.
-        let moves = matches!(
-            input,
-            Input::PointerMoved { .. } | Input::PointerLeft { .. }
-        );
-        self.shell.input(input);
-        if let Some(o) = self.open.as_ref().filter(|_| !moves) {
-            o.window.request_redraw();
+        let repaint = self.shell.input(input);
+        if let Some(o) = &self.open {
+            o.window.set_cursor(match self.shell.cursor() {
+                Cursor::Default => CursorIcon::Default,
+                Cursor::ColumnResize => CursorIcon::ColResize,
+            });
+            if repaint {
+                o.window.request_redraw();
+            }
         }
     }
 }
