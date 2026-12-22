@@ -1,19 +1,99 @@
 //! What an endpoint is and how its requests are grouped (docs/spec/tool-output.md): the origin a request goes to, its
 //! method and its path, and under them the requests that carry the same parts.
 
+use std::cmp::Ordering;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+
+use crate::identity::Identity;
 use crate::surface::{Body, Param};
 
-/// One segment of an endpoint's path.
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+/// Why a segment is a parameter.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub enum Basis {
+    /// The page's code computed it from an unknown.
+    Computed,
+    /// The value it was seen with has an identifier's form, which is a guess the reader can split.
+    Likely,
+}
+
+/// One segment of an endpoint's path. Two that hold the same bytes and stand an unknown at the same place are equal,
+/// whatever the unknown is called and why it is one.
+#[derive(Clone, Debug)]
 pub enum Part {
     /// The bytes the address holds there.
     Literal(String),
+    Param {
+        /// The page's bytes before and behind the unknown.
+        before: String,
+        behind: String,
+        /// What a reader calls it, no other param of the template's name.
+        name: String,
+        basis: Basis,
+    },
+}
+
+impl Part {
+    /// What equality reads: the segment's bytes, or those before and behind its unknown.
+    fn bytes(&self) -> (&str, Option<&str>) {
+        match self {
+            Part::Literal(s) => (s, None),
+            Part::Param { before, behind, .. } => (before, Some(behind)),
+        }
+    }
+}
+
+impl PartialEq for Part {
+    fn eq(&self, other: &Part) -> bool {
+        self.bytes() == other.bytes()
+    }
+}
+
+impl Eq for Part {}
+
+impl PartialOrd for Part {
+    fn partial_cmp(&self, other: &Part) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Part {
+    fn cmp(&self, other: &Part) -> Ordering {
+        self.bytes().cmp(&other.bytes())
+    }
+}
+
+impl Hash for Part {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.bytes().hash(state);
+    }
+}
+
+impl fmt::Display for Part {
+    /// The segment's bytes, its unknown as its name in braces.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Part::Literal(s) => f.write_str(s),
+            Part::Param {
+                before,
+                behind,
+                name,
+                ..
+            } => write!(f, "{before}{{{name}}}{behind}"),
+        }
+    }
+}
+
+/// A template as the path it is.
+pub fn template_text(template: &[Part]) -> String {
+    template.iter().map(|p| format!("/{p}")).collect()
 }
 
 /// An endpoint: where its requests go, by what method, at which path.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct GroupKey {
-    /// The origin the request is sent to, in the URL serializer's ASCII form, and never the page's.
+    /// The origin the request is sent to, in the URL serializer's ASCII form, and never the page's; empty where no run
+    /// determined it.
     pub origin: String,
     pub method: String,
     /// The path's segments after its first `/`; a path that ends in `/` ends in an empty one.
@@ -100,9 +180,37 @@ pub struct ObservedRequest {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ObservedRow {
     pub key: GroupKey,
+    /// The records' endpoint that takes these requests' address, where one does, whose row names this one.
+    pub group: Option<GroupKey>,
     /// The first of RequestKind's order that one of its requests is.
     pub kind: RequestKind,
     pub exchanges: u64,
     /// In the order the page first sent one of each.
     pub requests: Vec<ObservedRequest>,
+}
+
+/// What the records and the person's page sent at one of a template's params.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GroupParam {
+    pub name: String,
+    pub basis: Basis,
+    /// How many distinct values the records hold, and the first few of them.
+    pub distinct: usize,
+    pub values: Vec<String>,
+}
+
+/// One endpoint's records, which a reader is shown as one row. It merges none of them.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GroupRow {
+    pub key: GroupKey,
+    /// The first of RequestKind's order that one of its records is.
+    pub kind: RequestKind,
+    /// The records, by partition and identity.
+    pub records: Vec<(String, Identity)>,
+    /// How many of them are observed, derived and forced, and how many are security-relevant.
+    pub grades: [usize; 3],
+    pub security: usize,
+    pub params: Vec<GroupParam>,
+    /// What the person's page sent here, by its own addresses' endpoints, which stand as their own rows.
+    pub observed: Vec<GroupKey>,
 }
