@@ -198,10 +198,30 @@ function assertRevision(bin, name, revision) {
                     ": it was not compiled from the revision this build installed it for");
 }
 
-/* The host crate compiled into `out` in check.h's regime (`dev`: the host-dev profile, debug assertions armed;
+/* The engine module `wasm` compiled for the machines of this platform into qjs.cwasm beside it, by the host workspace's
+   own compiler (host/engine/src/bin/compile-engine.rs); answers the digests it printed, or null where cargo refused. */
+function compileEngine(root, target, env, profile, pkgs, wasm, store) {
+  const bin = join(target, profile, exe("compile-engine")), here = join(driverDir(root), exe("compile-engine"));
+  mkdirSync(driverDir(root), { recursive: true });
+  // The host's own packages are named too, so cargo resolves the dependencies' features as in the host's build and
+  // compiles wasmtime once for both.
+  if (!lockedBuild(root, target, env, ["--locked", "--profile", profile, ...pkgs, "-p", "apiclient-engine", "--bin",
+                                       "compile-engine"], [[bin, here]])) return null;
+  const c = run(here, [wasm, store.dir, compiledBeside(wasm)], { stdio: ["ignore", "pipe", "inherit"] });
+  const digests = (c.stdout || "").trim();
+  if (c.status !== 0 || !/^[0-9a-f]{64} [0-9a-f]{64}$/.test(digests))
+    throw new Error("[native-host] compile-engine over " + wasm + " answered status " + c.status + " and " +
+                    JSON.stringify(c.stdout) + ", not two digests");
+  return digests;
+}
+
+/* Where the compiled module of the engine module `wasm` stands, which the host built with it runs. */
+export const compiledBeside = (wasm) => join(dirname(wasm), "qjs.cwasm");
+
+/* The host crate compiled into `out`, to run the engine module `wasm`, in check.h's regime (`dev`: the host-dev profile, debug assertions armed;
    else release), after `cargo fmt --check` and `cargo clippy -D warnings` over every target of the package,
    the drivers under testing/native included. Answers { ok, why }, `why` naming the step that refused. */
-export function buildNativeHost(root, store, dev, out) {
+export function buildNativeHost(root, store, dev, out, wasm) {
   const crate = join(root, "host");
   const target = cargoTarget(root, store);
   const profile = dev ? "host-dev" : "release";
@@ -215,8 +235,11 @@ export function buildNativeHost(root, store, dev, out) {
     const c = run("cargo", args, { cwd: crate, env, stdio: ["ignore", "inherit", "inherit"] });
     if (c.status !== 0) return { ok: false, why: "cargo " + args[0] + " rc=" + c.status };
   }
-  if (!lockedBuild(root, target, env, ["--locked", "--profile", profile, ...pkgs, "--bin", "apiclient-host",
-                                       "--bin", "apiclient-net-process"],
+  const module = compileEngine(root, target, env, profile, pkgs, wasm, store);
+  if (module === null) return { ok: false, why: "cargo build of compile-engine" };
+  if (!lockedBuild(root, target, { ...env, APICLIENT_ENGINE_MODULE: module },
+                   ["--locked", "--profile", profile, ...pkgs, "--bin", "apiclient-host", "--bin",
+                    "apiclient-net-process"],
                    [[join(target, profile, "apiclient-host"), out],
                     [join(target, profile, "apiclient-net-process"), netProcessBeside(out)]]))
     return { ok: false, why: "cargo build or its install" };
@@ -256,13 +279,13 @@ export function environmentLines(environment) {
    runs as its engine process (`--engine-native`, the development vehicle), in a fresh profile. `environment` is
    null, for the zone's own draw, or a recorded run's environment lines (environmentLines), which this run
    re-executes under. Answers the run's captured stdout, stderr and termination. */
-export function runNativeHost(bin, engine, url, html, store, environment) {
+export function runNativeHost(bin, engine, url, html, environment) {
   if (("wasm" in engine) === ("native" in engine))
     throw new Error("[native-host] a host run names one engine, a wasm module or a native program");
   if (environment !== null && typeof environment !== "string")
     throw new Error("[native-host] a host run's environment is null or a recorded run's lines");
   const rec = documentRecord(url, "native_host", "content-type: text/html; charset=utf-8\n", Buffer.from(html));
-  const eng = "wasm" in engine ? ["--engine", engine.wasm, "--store", store.dir] : ["--engine-native", engine.native];
+  const eng = "compiled" in engine ? ["--engine", engine.compiled] : ["--engine-native", engine.native];
   const dir = mkdtempSync(join(tmpdir(), "native-host-"));
   const userData = join(dir, "profile");
   const env = [];

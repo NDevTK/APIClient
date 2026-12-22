@@ -35,7 +35,7 @@ if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
   step "apparmor profile" sudo bash "$pkg/apparmor/install.sh" "$pkg/*"
 fi
 step "sandbox selftest" "$pkg/apiclient-host$exe" --sandbox-selftest --net-process "$pkg/apiclient-net-process$exe"
-step "headless run" bash -c 'judge "$1/apiclient-host$2" --engine "$1/qjs.wasm" --store "$3/store" \
+step "headless run" bash -c 'judge "$1/apiclient-host$2" --engine "$1/qjs.cwasm" \
   --user-data-dir "$3/headless" --net-process "$1/apiclient-net-process$2" \
   --seed "$4"' - "$pkg" "$exe" "$data" "$seed"
 case "${RUNNER_OS:-}" in
