@@ -647,7 +647,7 @@ impl Shell for Ui {
     }
 
     /// The person's close of the window asks to close the browser, as Chrome's window close does: the session checks
-    /// the person's pages and closes the window once they unloaded, or keeps it open on the person's Cancel.
+    /// whether each of the person's pages lets it unload, then closes the window, or keeps it open on their Cancel.
     fn closed(&mut self) {
         apiclient_sandbox::platform::raise_close_request();
     }

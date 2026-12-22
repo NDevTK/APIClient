@@ -748,6 +748,8 @@ impl Instance {
 struct PageView {
     /// The window's sink for the person's world's pictures: None while it has none to show, as a crashed tab.
     show: Box<dyn FnMut(Option<Picture>)>,
+    /// Closes the window; None once it did (close_window).
+    close: Option<Box<dyn FnOnce()>>,
     root: Option<InstanceId>,
     /// The instance whose document the person navigated away from, until the navigation's document is seated:
     /// HTML §7.4.6.1 unloads the displayed document when the new one is applied, and a navigation that is not
@@ -880,6 +882,14 @@ const ACTIVATION_EVENTS_PER_PRESS: u32 = 2;
 struct Presses {
     events: u32,
     routed: BTreeMap<String, u32>,
+}
+
+/// What the session does to the window itself.
+pub struct WindowSinks {
+    /// Shows a picture of the person's world, or none while it has none (a crashed tab).
+    pub show: Box<dyn FnMut(Option<Picture>)>,
+    /// Closes the window, asked once, as the session begins to stop.
+    pub close: Box<dyn FnOnce()>,
 }
 
 /// The page area's display as the window opened: its environment lines and the device pixel ratio they state.
@@ -2193,7 +2203,7 @@ impl Session {
     /// document is seated.
     pub fn show_pages(
         &mut self,
-        show: Box<dyn FnMut(Option<Picture>)>,
+        window: WindowSinks,
         display: PageDisplay,
         acts: Receiver<PersonAct>,
         chrome: Sender<ChromeInput<ChromeState>>,
@@ -2205,7 +2215,8 @@ impl Session {
             "the window is attached before the person's document is seated"
         );
         self.view = Some(PageView {
-            show,
+            show: window.show,
+            close: Some(window.close),
             root: None,
             leaving: None,
             check: None,
@@ -2500,6 +2511,15 @@ impl Session {
         }
     }
 
+    /// The window closed, once, as the session begins to stop: nothing may keep it open any more (every unload check
+    /// continued), and what the session still does, the pages' unloading and the solver's parks, needs no window.
+    /// Chrome 159.0.8154.112 hides its window at the same point (browser_view.cc's OnWindowCloseRequested).
+    fn close_window(&mut self) {
+        if let Some(close) = self.view.as_mut().and_then(|v| v.close.take()) {
+            close();
+        }
+    }
+
     /// The person's quit committed, which quits the user agent: it closes every top-level traversable of the
     /// person's world (HTML §7.3.1.6 close a top-level traversable, its check having run as the quit's), the
     /// presented one and the person's popups alike, as Chrome 155 closes a popup the person closes (pagehide,
@@ -2581,8 +2601,9 @@ impl Session {
         loop {
             self.take_close_requests();
             if self.stopping() {
-                // The person's stop: the presented traversable is closed, and a resting instance is stepped so it
-                // writes its frontier down.
+                // The person's stop: the window closes, the presented traversable is closed behind it, and a
+                // resting instance is stepped so it writes its frontier down.
+                self.close_window();
                 self.person_closed(&out);
                 self.note_rests();
                 self.wake_stalled();

@@ -182,7 +182,7 @@ pub trait Shell {
 enum Wake {
     /// The shell has something to take (`Shell::woken`).
     Shell,
-    /// The zone ended: the window closes and the loop ends, as a browser closes its windows when it quits.
+    /// The zone began to end: the window closes and the loop ends, as a browser closes its windows when it quits.
     Close,
 }
 

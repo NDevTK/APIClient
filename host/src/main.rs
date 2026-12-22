@@ -364,9 +364,9 @@ fn engine_failed(f: &EngineFailure) -> ! {
 
 /// `--window`: the session shown in the host's window. The window's event loop keeps this thread, as macOS
 /// requires of its first thread; the session runs on the zone's thread, handing each frame of the person's
-/// world to the UI (ui.rs). The person's world lives while the window is open, so the session ends at the
-/// person's stop: closing the window, or the OS's stop request, after which the zone closes the window. The
-/// host ends when both have ended.
+/// world to the UI (ui.rs). The person's world lives while the window is open, so the session begins to end at
+/// the person's stop: closing the window, or the OS's stop request. The session closes the window then and does the
+/// rest of its end with none, and the host ends when both have ended.
 fn window_main() -> ! {
     // The width the person gave the panel is the window's to lay out from the start; the zone writes the next.
     let args: Vec<String> = std::env::args().collect();
@@ -396,7 +396,7 @@ fn window_main() -> ! {
             title: "APIClient".to_owned(),
         },
         |waker| {
-            let closer = waker.clone();
+            let (closer, stopper) = (waker.clone(), waker.clone());
             let frames = |to: std::sync::mpsc::Sender<apiclient_compositor::Frame>,
                           waker: apiclient_window::Waker| {
                 move |p: apiclient_engine::protocol::Picture| {
@@ -459,6 +459,9 @@ fn window_main() -> ! {
                             .expect("the window opens before its loop ends");
                         let ended = host_main(Some(Window {
                             show: Box::new(show),
+                            close: Box::new(move || {
+                                stopper.close();
+                            }),
                             show_chrome: Box::new(show_chrome),
                             chrome: (to_chrome, chrome_inputs),
                             show_panel: Box::new(show_panel),
@@ -470,8 +473,7 @@ fn window_main() -> ! {
                             acts,
                             waker: to_window,
                         }));
-                        // The session has ended, whether the person closed the window or the OS asked the
-                        // host to stop; a window still open closes with it.
+                        // A session that failed never reached the stop that closes its window.
                         closer.close();
                         ended
                     })
@@ -613,6 +615,8 @@ struct Window {
     /// The window's sinks for pictures of the person's world (None while it has none) and of the chrome.
     show: Box<dyn FnMut(Option<apiclient_engine::protocol::Picture>)>,
     show_chrome: Box<dyn FnMut(apiclient_engine::protocol::Picture) + Send>,
+    /// Closes the window, which the session asks once as it begins to stop.
+    close: Box<dyn FnOnce()>,
     /// The chrome thread's inputs: the zone's end, which hands it states, and the thread's.
     chrome: (
         std::sync::mpsc::Sender<chrome::ChromeInput<chrome_document::ChromeState>>,
@@ -762,7 +766,10 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
             .expect("the OS refused the panel's thread");
         panel_thread = Some((to_panel.clone(), thread));
         session.show_pages(
-            w.show,
+            session::WindowSinks {
+                show: w.show,
+                close: w.close,
+            },
             session::PageDisplay {
                 environment: w.environment.page,
                 ratio: w.environment.ratio,
