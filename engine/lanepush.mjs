@@ -56,10 +56,14 @@ const LIMIT = 5, LANE_LIMIT = opt.lane === "coord" ? LIMIT : 1;
 const LOCK = "/tmp/apiclient-actions.lock";
 const pause = (s) => spawnSync("sleep", [String(s)]);
 const active = () => {
-  const r = spawnSync("gh", ["api", "repos/{owner}/{repo}/actions/runs?per_page=100"], { encoding: "utf8" });
-  if (r.status !== 0) return null;
-  return JSON.parse(r.stdout).workflow_runs.filter((w) => w.status !== "completed" && w.event !== "schedule" &&
-                                                          w.event !== "dynamic").map((w) => w.display_title);
+  const r = spawnSync("gh", ["api", "repos/{owner}/{repo}/actions/runs?per_page=100", "--jq",
+                             '.workflow_runs[]|select(.status!="completed" and .event!="schedule" and .event!="dynamic")|.display_title'],
+                      { encoding: "utf8" });
+  if (r.status !== 0) {
+    console.error(`[lanepush] the active runs were not read, asking again: ${(r.stderr || String(r.error)).trim()}`);
+    return null;
+  }
+  return r.stdout.split("\n").filter(Boolean);
 };
 const locked = (f) => {
   for (;;) {
