@@ -30,6 +30,7 @@ typedef struct {
        declaration `seq` would leave it removing one of the pair. */
     uint32_t            decl_order;
     unsigned            origin;           /* a CssOrigin */
+    const char         *base;             /* borrowed: what a relative URL in `value` resolves against, or NULL */
     bool                important;
     bool                element_attached;
     /* Whether §7.3's roll-back has removed this declaration from the cascade being re-run. It starts true and
@@ -69,7 +70,7 @@ void css_cascade_free(CssCascade *c)
 
 void css_cascade_add(CssCascade *c, CssOrigin origin, bool important, bool element_attached,
                      const CssLayerNode *layer, uint32_t specificity, uint32_t proximity, uint32_t seq,
-                     uint32_t decl_order, const char *value)
+                     uint32_t decl_order, const char *value, const char *base)
 {
     CssCascadeDecl *d;
 
@@ -103,6 +104,7 @@ void css_cascade_add(CssCascade *c, CssOrigin origin, bool important, bool eleme
     d->origin = (unsigned)origin;
     d->important = important;
     d->element_attached = element_attached;
+    d->base = base;
     d->live = true;
 }
 
@@ -290,7 +292,7 @@ static unsigned cascade_revert_rule(CssCascade *c, const CssCascadeDecl *w)
     return killed;
 }
 
-char *css_cascade_value(CssCascade *c, CssOrigin *origin)
+char *css_cascade_value(CssCascade *c, CssOrigin *origin, const char **base)
 {
     DCHECK(c != NULL, "a cascaded value was asked of no cascade");
     for (;;) {
@@ -302,6 +304,7 @@ char *css_cascade_value(CssCascade *c, CssOrigin *origin)
            off the bottom of the cascade lands, and is a real answer at both. */
         if (!w) return NULL;
         *origin = (CssOrigin)w->origin;
+        *base = w->base;
         switch (css_rollback_keyword(w->value)) {
         case CSS_ROLLBACK_NONE:
             out = reclaim_strdup(w->value);

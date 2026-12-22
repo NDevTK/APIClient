@@ -2835,13 +2835,7 @@ typedef struct JSTimeTravelHooks {
        value the entry may hold), before the running flow raises it, so a timeline that never ran or took the
        body reads JS_BODY_UNENTERED. */
     void (*body_mark)(JSContext *ctx, JSValueConst body, JSBodyMark *mark);
-    /* Capture whether the closure `fn` was entered (JS_ClosureEnteredMark) before the running flow marks it. */
-    void (*closure_mark)(JSContext *ctx, JSValueConst fn);
 } JSTimeTravelHooks;
-/* Whether, in the timeline shown, a call frame of the closure `fn` has begun or a take handed it over: 0 or 1. */
-JS_EXTERN uint8_t *JS_ClosureEnteredMark(JSValueConst fn);
-/* States how many drives the path that just made the closure `fn` had called, once, at its birth (JSOrphanBornFn). */
-JS_EXTERN void JS_ClosureSetDrives(JSValueConst fn, uint32_t drives);
 /* The mark of the bytecode `body` names (a JS_TAG_FUNCTION_BYTECODE value), the record `body_mark` above is
    handed: a cross-session read names a mark by its body. */
 JS_EXTERN JSBodyMark *JS_BodyEnteredMark(JSValueConst body);
@@ -3912,10 +3906,8 @@ typedef struct JSOrphanWalk JSOrphanWalk;
 typedef struct JSFlowMark JSFlowMark;
 /* `epoch` is the asking timeline's page epoch: how many times its page code has begun to run. A body a take of
    this timeline marked at an earlier epoch is a candidate again, since what it reaches is a function of the state
-   that code wrote; one taken at this epoch is not, so one boundary hands each body over once. `drives` is how many
-   drives its path has called: a further closure of an entered body is handed over only where it was made under that
-   count (JS_ClosureSetDrives). */
-JS_EXTERN JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach, int64_t epoch, uint32_t drives);
+   that code wrote; one taken at this epoch is not, so one boundary hands each body over once. */
+JS_EXTERN JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach, int64_t epoch);
 JS_EXTERN int      JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t *read,
                                      JSOrphanVisitFn *visit, void *opaque);
 JS_EXTERN void     JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w);
@@ -3958,7 +3950,6 @@ typedef struct {
     uint64_t reached;          /* objects the walks' reaches of the running world marked */
     uint64_t nest_read;        /* constant-pool entries read under a reached enclosing closure that ran */
     uint64_t nest_takes;       /* takes that handed over a body through its enclosing closure (`nest` >= 0) */
-    uint64_t more_takes;       /* takes that handed over a further closure of a body that ran or was taken here */
 } JSOrphanWalkCost;
 JS_EXTERN JSOrphanWalkCost JS_OrphanWalkCost(JSRuntime *rt);
 /* HOW MANY OF THAT WALK'S TAKES CAME FROM ITS PREFERRED PASS — a body whose source resolved a network door's own
@@ -4004,15 +3995,11 @@ JS_EXTERN void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *o
    bytes, not its address, so one bundle served at two URLs names each body once; changed bytes name none of the
    old bodies. A position names a member because the bytes it indexes are immutable, which also separates the
    dozens of identical one-line bodies a minifier emits.
-   It names the bytecode and JS_OrphanClosureName the closure, so two closures of one body hash the same; one
-   JS_OrphanNestClosure made is named apart from every closure the page made. Allocation-free, so it may be called
-   inside an orphan take's stint.
+   IT NAMES THE BYTECODE, NOT THE CLOSURE, for the take's reason: `entered` is a bit on the JSFunctionBytecode,
+   so two closures of one body hash the same, except that a closure JS_OrphanNestClosure made is named apart from
+   every closure the page made. ALLOCATION-FREE, so it may be called inside an orphan take's stint.
    `fn` must be an object with a bytecode body compiled by this runtime. */
 JS_EXTERN uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn);
-/* The cross-session name of the closure itself, which a take hands over: JS_OrphanHash's for the first closure of its
-   body the running path made (a closure's creation ordinal is a function of the path), and that name folded with the
-   ordinal for a later one. Allocation-free. */
-JS_EXTERN uint64_t JS_OrphanClosureName(JSContext *ctx, JSValueConst fn);
 /* The spelling of the cross-session names this engine composes (JS_OrphanHash's locator, and the creation names
    JS_CreationName folds from it), which a host writes beside every name it persists, so a name composed under
    another spelling is refused whole rather than met as a name no value has. 4: a creation site folds the builtin

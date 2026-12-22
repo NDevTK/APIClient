@@ -4,9 +4,7 @@
 //! rows that changed since its last revision.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
 
-use crate::assumptions::Assumptions;
 use crate::body::Composed;
 use crate::endpoint::{GroupKey, GroupRow, ObservedRow, RequestKind};
 use crate::identity::Identity;
@@ -277,29 +275,6 @@ pub enum Assumed {
     },
 }
 
-impl Assumed {
-    /// The key a record's list is in the order of: pins, branches, then completions, each by its text.
-    pub fn order(&self) -> (u8, &str, &str, &str, i64, &[Over]) {
-        match self {
-            Assumed::Pin {
-                source,
-                value,
-                kind,
-            } => (0, source, value, kind, 0, &[]),
-            Assumed::Branch {
-                decision,
-                taken,
-                over,
-            } => (1, decision, "", "", i64::from(*taken), over),
-            Assumed::Outcome {
-                decision,
-                completion,
-                over,
-            } => (2, decision, "", "", *completion, over),
-        }
-    }
-}
-
 /// What an assumed decision is over (concolic.h's CONCOLIC_DECISION_OVER), in that order: a decision lists each
 /// population its subject's root holds a member of.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -346,7 +321,7 @@ pub struct Witness {
     /// The flow's acts in performance order as the engine's JSON text (solver/act_list.h); None where a called
     /// member has no act a person performs.
     pub acts: Option<String>,
-    pub assumed: Assumptions,
+    pub assumed: Vec<Assumed>,
     pub proof: Option<Proof>,
 }
 
@@ -384,7 +359,7 @@ pub struct ApiRow {
     pub url_authority: UrlAuthority,
     pub needs: Option<Needs>,
     /// The minimal assumption sets; None where no flow composed a sighting.
-    pub assumes: Option<Vec<Assumptions>>,
+    pub assumes: Option<Vec<Vec<Assumption>>>,
     /// The minimal input class per attacker source, sorted by source bytewise; None where no flow composed a
     /// sighting, empty where some path reached the record depending on no attacker source.
     pub input_class: Option<Vec<SourceInput>>,
@@ -392,7 +367,7 @@ pub struct ApiRow {
     pub headers: Vec<(String, String)>,
     pub body: Option<Body>,
     /// One per distinct sighting witness; None for a sighting no flow stood at.
-    pub witnesses: Vec<Option<Arc<Witness>>>,
+    pub witnesses: Vec<Option<Witness>>,
 }
 
 /// How an attacker puts the bytes of a finding's or a parked search's source in front of the victim (solve.c's
@@ -609,19 +584,6 @@ pub struct PolicyBlock {
     pub poc: String,
 }
 
-/// One sender a path to a sink pinned (solve.h's `principalPins` row): the declared principal it compared and the
-/// value it must equal.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct SenderPin {
-    pub principal: String,
-    pub equals: String,
-    /// The type the page wrote `equals` as, and whether it compared with `==`.
-    pub kind: String,
-    pub loose: bool,
-    /// The identity compared, the principal itself or a derivation of it; None where the engine names none.
-    pub subject: Option<String>,
-}
-
 /// One instance's parked search (solve.h's parked shape): how far it got and the source's declared delivery.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ParkedSearch {
@@ -631,9 +593,8 @@ pub struct ParkedSearch {
     pub reached: u64,
     /// Why no breakout can be built from this source into the sink (`noBreakout`), where the engine says.
     pub no_breakout: Option<String>,
-    /// The senders the search waits on behind unforgeable checks (`senderDemand`): each inner list is one path's, whose
-    /// senders are needed together, and any one list is enough. Empty where no path pinned a sender.
-    pub sender_demand: Vec<Vec<SenderPin>>,
+    /// The senders a path pinned by an unforgeable check waits on, as JSON text (`senderDemand`).
+    pub sender_demand: Option<String>,
     /// The policies that refused a breakout on its own path; empty where none did.
     pub policy_blocks: Vec<PolicyBlock>,
     pub delivery: FindingDelivery,
@@ -741,22 +702,6 @@ impl Feed {
             return;
         }
         self.change(key, Some(row));
-    }
-
-    /// The row of `key`, which has one, changed where it stands.
-    pub fn edit(&mut self, key: &RowKey, change: impl FnOnce(&mut Row)) {
-        let Some((at, Some(row))) = self.rows.get_mut(key) else {
-            debug_assert!(false, "a row that is not in the feed was edited");
-            return;
-        };
-        change(row);
-        self.revision += 1;
-        let moved = self
-            .order
-            .remove(at)
-            .expect("a row's revision indexes its key");
-        self.order.insert(self.revision, moved);
-        *at = self.revision;
     }
 
     /// The row of `key` gone; a key with no row is no change.

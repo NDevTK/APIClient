@@ -185,14 +185,11 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    reask_slot: one past the decision slot the arm re-asks (the decision cursor there), 0 for a member owing none.
    reask_path, reask_framed, reask_share: its parent's path work, framed work and birth share at the fork's ask.
    reask_agent: its parent's running agent's work there, with what it had retired and not banked.
-   reask_clock: the event loop's clock as its parent's step read it last before the ask, or at the ask when it read
-     none: what the arm reads while it re-dispatches (engine.h's engine_loop_clock).
    rereach_path: an arm re-reaching its ask from a step's top (engine.c's engine_arm_rereaches): its parent's path
      work at the branch, which its own climbs back to; 0 once reached (flow.c's step charge) or for any other member.
-   A replay asks no question twice, so a path it re-executes holds 0 in all seven. */
+   A replay asks no question twice, so a path it re-executes holds 0 in all six. */
 #define FLOW_REASK_COUNTERS(X) X(int64_t, reask_slot) X(int64_t, reask_path) X(int64_t, reask_framed) \
-    X(int64_t, reask_share) X(int64_t, reask_agent) X(int64_t, reask_clock) \
-    X(int64_t, rereach_path)
+    X(int64_t, reask_share) X(int64_t, reask_agent) X(int64_t, rereach_path)
 /* The counters a path carries, each a function of the path, so a replay reaches each value where its recording
    did: inherited whole at a fork and at an arrival on a snapshot, and written whole by cold.c's 'k' record.
    path_work: the work retired on the path since the baseline, charged with every step (flow_age_running).
@@ -2618,8 +2615,6 @@ const char *flow_priced_token(FlowPricedKind kind);
 /* `f`'s priced decisions as one assumption set: entries `token \x1f name` (flow_priced_token's spelling), sorted
    bytewise, each once, `*n` of them; malloc'd, the caller frees each entry and the array; NULL for none. */
 char **flow_priced_set(const Flow *f, int *n);
-/* The same decisions as a set of the assumption log (solver/assumption_log.h), in the order the path took them. */
-int    flow_priced_log(const Flow *f);
 /* Visits each of `f`'s priced decisions, reads first and then each slot list in slot order, with its kind and
    name (borrowed, agent-lifetime); answers how many, which equals flow_assumed(f) + flow_against_env(f). */
 int   flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const char *name, void *ud), void *ud);

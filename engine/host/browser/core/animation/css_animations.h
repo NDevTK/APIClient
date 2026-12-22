@@ -35,6 +35,8 @@ void css_animations_free(JSRuntime *rt);
 
 /* Update `el`'s CSS animations from its computed values, as a style change event does. */
 void css_animations_update(lxb_dom_element_t *el);
+/* The same for an element inside one displayed as `none`, whose own style is not asked. */
+void css_animations_update_unrendered(lxb_dom_element_t *el);
 /* `el`'s CSS animations, in `animation-name` order, as an array. OWNED. */
 JSValue css_animations_of(JSContext *ctx, lxb_dom_element_t *el);
 /* Whether `el` has a CSS animation, asked without minting its wrapper. */

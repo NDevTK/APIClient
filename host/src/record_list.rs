@@ -412,7 +412,7 @@ fn parked(p: &ParkedRow) -> Record {
     let blocks = p.searches.iter().flat_map(|s| &s.policy_blocks);
     let directives: BTreeSet<&str> = blocks.map(|b| b.directive.as_str()).collect();
     said.extend(directives.iter().map(|d| format!("blocked by {d}")));
-    if p.searches.iter().any(|s| !s.sender_demand.is_empty()) {
+    if p.searches.iter().any(|s| s.sender_demand.is_some()) {
         said.push("waits on a sender".to_owned());
     }
     let view = RowView {
@@ -1007,16 +1007,14 @@ mod tests {
             params: vec![],
             headers: vec![],
             body: None,
-            witnesses: vec![Some(std::sync::Arc::new(Witness {
+            witnesses: vec![Some(Witness {
                 verification: Verification::Candidate,
                 world: "w".to_owned(),
                 work: 1,
                 acts: None,
-                assumed: apiclient_view::assumptions::AssumptionLog::default()
-                    .set(0, apiclient_view::assumptions::FactList::Assumed)
-                    .expect("the empty set"),
+                assumed: vec![],
                 proof: None,
-            }))],
+            })],
         }))
     }
 

@@ -15,12 +15,12 @@
 
 #include <stdint.h>
 #include "solver/concolic.h"
+#include "solver/paged.h"
 
-typedef enum { WIT_PIN = 0, WIT_BRANCH, WIT_OUTCOME, WIT_PRICED } WitWhat;
+typedef enum { WIT_PIN = 0, WIT_BRANCH, WIT_OUTCOME } WitWhat;
 /* One element: a pin (`subject` the source, `value` and `kind` its determination) or an assumed decision
    (`subject` the spelling, `taken` the arm or completion, `value` NULL, `over` its subject's ConcolicOver bits,
-   0 for a pin), or, in the assumption log alone, a priced decision (`subject` its name, `value` its
-   flow_priced_token). `assumed` is a pin's concolic.h fact that no example confirmed its arm; it is not part of the
+   0 for a pin). `assumed` is a pin's concolic.h fact that no example confirmed its arm; it is not part of the
    identity. Strings owned by the set. */
 typedef struct { WitWhat what; char *subject; char *value; ConcolicLit kind; int taken; int assumed; unsigned over; }
     WitEntry;
@@ -35,8 +35,6 @@ WitSet *wit_set_with(WitSet *s, WitWhat what, const char *subject, const char *v
 WitSet *wit_set_ref(WitSet *s);
 void    wit_set_unref(WitSet *s);
 int     wit_set_count(const WitSet *s);
-/* The set's number in the assumption log (solver/assumption_log.h), its elements in the order the path took them. */
-int     wit_set_log(const WitSet *s);
 int     wit_set_pins(const WitSet *s);   /* how many of the elements are pins */
 /* Whether two versions hold the same elements, `assumed` aside: a version shared by both answers at once, and
    two built apart are compared by node, which the trie's shape makes canonical. */
@@ -45,6 +43,12 @@ int     wit_set_equal(const WitSet *a, const WitSet *b);
    caller's to free. `*n` is the count; NULL for the empty set, and with `*n` nonzero where the array's allocation
    was refused at the floor, which the caller answers (a composition between steps is then absent). */
 const WitEntry **wit_set_sorted(const WitSet *s, int *n);
+/* The same order held in pages (solver/paged.h), for a composition between steps, which asks the allocator for
+   no block past a page: `*out` (empty on entry) holds the set's count of borrowed elements in `out->p.n`, sorted
+   in place and sealed. 1, or
+   0 where a page was refused at the floor (the composition is then absent); paged_free(&out->p) either way. */
+PAGED_DEFINE(WitEntryPages, const WitEntry *)
+int     wit_set_sorted_paged(const WitSet *s, WitEntryPages *out);
 int     wit_entry_cmp(const WitEntry *a, const WitEntry *b);
 
 #endif

@@ -18,7 +18,7 @@ use crate::fetch::{FetchRequest, site_of_origin};
 use crate::person_send::{self, Speaker, stripped};
 use crate::plain_words;
 use crate::record_detail::{Lines, Tone};
-use crate::request_text::{Payload, RequestText};
+use crate::request_text::{Payload, RequestText, hole_source};
 use crate::text_edit::TextEdit;
 
 /// Where a field's value stands in the record.
@@ -226,8 +226,12 @@ impl SendForm {
                 p.location == "path" && s.text.trim_matches(['{', '}']) == p.name.as_str()
             });
             let (from, attacker) = match span.map(|s| (&s.root, &s.text)) {
-                Some((Root::Attacker(r), _)) => (plain_words::source(r, origin), true),
-                Some((Root::Other(r), _)) => (plain_words::source(r, origin), false),
+                Some((Root::Attacker(r), t)) => {
+                    (plain_words::source(&hole_source(t, r), origin), true)
+                }
+                Some((Root::Other(r), t)) => {
+                    (plain_words::source(&hole_source(t, r), origin), false)
+                }
                 Some((_, text)) => (plain_words::source(text, origin), false),
                 None if p.value_class == "unknown" => {
                     ("computed by the page's code".to_owned(), false)

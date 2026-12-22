@@ -3910,7 +3910,7 @@ void cold_park_flow(Flow *f)
                "a driven orphan holds no function, is not waiting for one and is no written stub (whose bytes hold "
                "it) — so this flow lost its function while still claiming to be driving it and its record would "
                "name a body nothing in this session is calling");
-        DCHECK(JS_IsUndefined(f->fn) || engine_drive_named(pending_ctx(), f->fn, f->orphan_hash),
+        DCHECK(JS_IsUndefined(f->fn) || JS_OrphanHash(pending_ctx(), f->fn) == f->orphan_hash,
                "a driven orphan's recorded locator does not name the function it is driving — the record about "
                "to be written would send a later session to a different body and run this flow's recorded path "
                "through code that never took it");
@@ -6251,9 +6251,9 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
            "a restoring member was installed that its seed, a drive, a candidate or another arm already wrote");
     /* The drive's function is the body of the last call it built, so it is held exactly when one was built. */
     DCHECK(JS_IsUndefined(m->fn) == (f->orphan_claim_at == 0) &&
-               (JS_IsUndefined(m->fn) || engine_drive_named(ctx, m->fn, f->orphan_hash)) &&
-               (JS_IsUndefined(m->claim_fn) || (f->orphan_want && engine_drive_named(ctx, m->claim_fn,
-                                                                          f->orphan_chain[f->orphan_claim_at]))),
+               (JS_IsUndefined(m->fn) || JS_OrphanHash(ctx, m->fn) == f->orphan_hash) &&
+               (JS_IsUndefined(m->claim_fn) || (f->orphan_want && JS_OrphanHash(ctx, m->claim_fn) ==
+                                                                     f->orphan_chain[f->orphan_claim_at])),
            "a restored drive's head holds a function its claim did not build, or a handed body its chain does not "
            "wait for");
     f->fn = m->fn;

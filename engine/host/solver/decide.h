@@ -104,12 +104,6 @@ int  solver_decide_at(JSContext *ctx, JSValueConst cond, int nonforking, const c
 int  solver_decide_restartable_at(JSContext *ctx, JSValueConst cond, int nonforking, const char *site);
 #define solver_decide_restartable(ctx, cond, nonforking) \
     solver_decide_restartable_at((ctx), (cond), (nonforking), SOLVER_SITE_HERE)
-/* The same of which comes first, a deadline or an arrival (core/timing/event_loop.h's race): a question about the order
-   one world's arrivals came in, so a candidate's replay takes its recorded arm where it asks it and passes it over
-   where it does not. */
-int  solver_decide_order_at(JSContext *ctx, JSValueConst cond, int nonforking, const char *site);
-#define solver_decide_order(ctx, cond, nonforking) \
-    solver_decide_order_at((ctx), (cond), (nonforking), SOLVER_SITE_HERE)
 
 /* JSFlowControlHooks.outcome — the same decision, asked by a C BUILTIN that has no OP_if to ask it at. `over`
    is the unknown operand its completion depends on, `op` names the operation ("JSON.parse"), `n` is how many

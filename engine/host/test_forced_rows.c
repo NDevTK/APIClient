@@ -179,7 +179,7 @@ const char *param_value_next(const char *v, const char **pb, size_t *pn) {
  *
  * WHERE AN ARRAY ENDS IS ASSERTED FROM THE TWO PRODUCERS AND NOT PATTERN-MATCHED OFF THE OUTPUT. Each array's
  * own composer separates its records with a bare `,` and closes with `]`; solver/result.c's result_json then
- * composes the document as `{"facts":<rows>,"sets":<rows>,"fetchCallSites":<eps>,"securitySinks":…`. So a record's `}`
+ * composes the document as `{"fetchCallSites":<eps>,"securitySinks":<sinks>,"securityRefires":…`. So a record's `}`
  * is followed by `,{` or by `]` plus the key `after_array` names, and by nothing else. That is the fact a span
  * may not reach past, it is stated nowhere else in this file, and a producer that changes either half crashes
  * HERE instead of silently handing every row below a span that is not a record. */
@@ -612,79 +612,64 @@ static int rec_holds(const EmittedRec *r, const char *pname, const char *val) {
 
 typedef enum { REC_ASSUMES_NOTHING, REC_ASSUMES_ENVIRONMENT, REC_ASSUMES_OTHER } RecAssumes;
 
-/* Row `n` of the document's table whose rows begin `{"<name>":<n>,`, past that number and its comma. */
-static const char *rows_numbered(const char *js, const char *name, long n) {
-    char pat[48];
-    int k = snprintf(pat, sizeof pat, "{\"%s\":%ld,", name, n);
-    const char *p;
-
-    CHECK(k > 0 && (size_t)k < sizeof pat, "a table row's pattern did not fit its buffer");
-    p = strstr(js, pat);
-    CHECKF(p != NULL, "the result document names %s %ld and states no such row", name, n);
-    return p + k;
-}
-
-/* The number at `p`, or 0 for `null`; `*end` is past it. */
-static long set_number(const char *p, const char **end) {
-    char *e;
-    long n;
-
-    if (!strncmp(p, "null", 4)) { *end = p + 4; return 0; }
-    n = strtol(p, &e, 10);
-    CHECK(e > p && n > 0, "a set of assumptions is named by neither a number nor null");
-    *end = e;
-    return n;
-}
-
-/* What the worlds of `r` assume, from its `assumes`, one set of assumptions a world: nothing where some set is empty, an
-   environment fact where every set's chain names one. */
-static RecAssumes rec_assumes(const char *js, const EmittedRec *r) {
+/* What the worlds of `r` assume, from its `assumes`, a list of one set of assumptions a world: nothing where some set is
+   empty, an environment fact where every set names one. */
+static RecAssumes rec_assumes(const EmittedRec *r) {
     static const char key[] = "\"assumes\":[", env[] = "\"kind\":\"environment-arm\"";
-    const char *p = strstr(r->b, key), *end = r->b + r->n;
-    int all = 1, any = 0;
+    const char *p = strstr(r->b, key), *end = r->b + r->n, *set = NULL;
+    int depth = 1, quoted = 0, all = 1;
 
     CHECK(p != NULL && p < end, "an endpoint record carries no `assumes`, which endpoint_json_array writes for each");
-    for (p += sizeof key - 1; *p != ']'; p += *p == ',') {
-        long set = set_number(p, &p);
-        int has = 0;
+    for (p += sizeof key - 1; p < end && depth > 0; p++) {
+        if (quoted) {
+            if (*p == '\\') p++;
+            else if (*p == '"') quoted = 0;
+        } else if (*p == '"') {
+            quoted = 1;
+        } else if (*p == '[' && ++depth == 2) {
+            set = p;
+        } else if (*p == ']' && --depth == 1) {
+            const char *e = strstr(set, env);
 
-        if (!set) return REC_ASSUMES_NOTHING;
-        any = 1;
-        while (set && !has) {
-            const char *at, *row = rows_numbered(js, "set", set) + 7, *fact;
-
-            set = set_number(row, &at);
-            fact = rows_numbered(js, "fact", strtol(at + 8, NULL, 10));
-            has = !strncmp(fact, env, sizeof env - 1);
+            if (p == set + 1) return REC_ASSUMES_NOTHING;
+            if (e == NULL || e >= p) all = 0;
         }
-        all &= has;
     }
-    return all && any ? REC_ASSUMES_ENVIRONMENT : REC_ASSUMES_OTHER;
+    CHECK(depth == 0, "an endpoint record's `assumes` does not end inside the record");
+    return all && set != NULL ? REC_ASSUMES_ENVIRONMENT : REC_ASSUMES_OTHER;
 }
 
-static char g_refusal[512];
-static int g_refused;
+/* States a refused value once a process, on the line a red row's reader looks for beside it. */
+static void refused(const char *url, const char *pname, const char *val) {
+    static char **seen;
+    static size_t n, cap;
+    char line[512];
 
-const char *tf_refusal(void) { return g_refused ? g_refusal : NULL; }
-void tf_refusal_clear(void) { g_refused = 0; }
+    snprintf(line, sizeof line, "%s %s=%s", url, pname, val);
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(seen[i], line)) return;
+    if (n == cap) {
+        cap = cap ? cap * 2 : 16;
+        seen = realloc(seen, cap * sizeof *seen);
+        CHECK(seen != NULL, "out of memory recording a refused value");
+    }
+    seen[n] = strdup(line);
+    CHECK(seen[n] != NULL, "out of memory recording a refused value");
+    n++;
+    printf("@REFUSED %s: only a world that assumes an environment fact sent it so far. A row about what the engine computed "
+           "reads param_unforced_is, one about that arm param_env_arm_is\n", line);
+    fflush(stdout);
+}
 
 int param_value_is(const char *js, const char *url, const char *pname, const char *val) {
     EmittedRec r[EMITTED_REC_MAX];
-    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i, env = 0;
+    int n = emitted_records(js, url, r, EMITTED_REC_MAX);
 
     if (param_value_count_of(js, url, pname, val) == 0) return 0;
-    for (i = 0; i < n; i++) {
-        if (!rec_holds(&r[i], pname, val)) continue;
-        if (rec_assumes(js, &r[i]) != REC_ASSUMES_ENVIRONMENT) return 1;
-        env = 1;
-    }
-    DCHECK(env, "a value was counted in a statement none of whose records holds it");
-    if (!g_refused)
-        snprintf(g_refusal, sizeof g_refusal, "REFUSED: only a world that assumes an environment fact sent `%s=%s` to %s, so "
-                 "this says nothing of what the engine computed. Read it with param_unforced_is, or with "
-                 "param_env_arm_is where the row is about that arm", pname, val, url);
-    g_refused = 1;
-    return 1;
+    for (int i = 0; i < n; i++)
+        if (rec_holds(&r[i], pname, val) && rec_assumes(&r[i]) != REC_ASSUMES_ENVIRONMENT) return 1;
+    refused(url, pname, val);
+    return 0;
 }
 
 int param_env_arm_is(const char *js, const char *url, const char *pname, const char *val) {
@@ -720,7 +705,7 @@ int param_unforced_is(const char *js, const char *url, const char *pname, const 
     for (i = 0; i < n; i++) {
         const char *g = emitted_rec_grade(&r[i], &gn);
 
-        if ((gn != 6 || memcmp(g, "forced", 6) != 0) && rec_assumes(js, &r[i]) == REC_ASSUMES_NOTHING &&
+        if ((gn != 6 || memcmp(g, "forced", 6) != 0) && rec_assumes(&r[i]) == REC_ASSUMES_NOTHING &&
             rec_holds(&r[i], pname, val))
             return 1;
     }
@@ -890,7 +875,7 @@ void fork_row_impl(const char *js, int *row, const char **why,
         return;
     }
     for (i = 0; i < nworlds; i++) {
-        if (param_value_is(js, url, pname, worlds[i])) continue;
+        if (param_env_arm_is(js, url, pname, worlds[i])) continue;
         *row = 0;
         if (!*why) {
             /* The same assert, for the same reason, over the message whose last clause is the SUBJECT itself:
@@ -1537,86 +1522,18 @@ int sq_witness_has(const char *js, const char *prefix, const char *with, const c
 
 
 
-typedef struct { char *b; size_t n, cap; } RowsText;
-static void rows_put(RowsText *t, const char *p, size_t n) {
-    if (t->n + n + 1 > t->cap) {
-        t->cap = 2 * (t->n + n + 1);
-        t->b = realloc(t->b, t->cap);
-        CHECK(t->b != NULL, "a record's assumptions could not be written out");
-    }
-    memcpy(t->b + t->n, p, n);
-    t->n += n;
-    t->b[t->n] = 0;
-}
-
-/* Set `set`'s facts as a JSON array, nearest first. */
-static void rows_put_set(RowsText *t, const char *js, long set) {
-    int first = 1;
-
-    rows_put(t, "[", 1);
-    while (set) {
-        const char *row = rows_numbered(js, "set", set), *at, *fact, *end;
-
-        CHECK(!strncmp(row, "\"from\":", 7), "a set row does not state the set it extends");
-        set = set_number(row + 7, &at);
-        CHECK(!strncmp(at, ",\"fact\":", 8), "a set row does not state the fact it adds");
-        fact = rows_numbered(js, "fact", strtol(at + 8, NULL, 10));
-        end = emitted_rec_end(fact, "fact", ",\"sets\":");
-        if (!first) rows_put(t, ",", 1);
-        first = 0;
-        rows_put(t, "{", 1);
-        rows_put(t, fact, (size_t)(end - fact) + 1);
-    }
-    rows_put(t, "]", 1);
-}
-
-char *rec_stated(const char *js, const EmittedRec *r, size_t *n) {
-    static const char SET[] = "\"set\":", ASSUMES[] = "\"assumes\":[";
-    const char *p = r->b, *end = r->b + r->n;
-    RowsText t = { 0 };
-
-    rows_put(&t, "", 0);
-    while (p < end) {
-        const char *s = memmem(p, (size_t)(end - p), SET, sizeof SET - 1);
-        const char *a = memmem(p, (size_t)(end - p), ASSUMES, sizeof ASSUMES - 1);
-
-        if (s && (!a || s < a)) {
-            rows_put(&t, p, (size_t)(s - p));
-            rows_put(&t, "\"assumed\":", 10);
-            rows_put_set(&t, js, set_number(s + sizeof SET - 1, &p));
-        } else if (a) {
-            const char *q = a + sizeof ASSUMES - 1;
-
-            rows_put(&t, p, (size_t)(q - p));
-            for (p = q; *p != ']'; p += *p == ',') {
-                if (p != q) rows_put(&t, ",", 1);
-                rows_put_set(&t, js, set_number(p, &p));
-            }
-        } else {
-            rows_put(&t, p, (size_t)(end - p));
-            p = end;
-        }
-    }
-    *n = t.n;
-    return t.b;
-}
-
 /* Whether some record of the address beginning `prefix` holds every one of `needles` (NULL-terminated), a needle
-   written `!x` holding where `x` is absent from that record, its assumptions written out (rec_stated). */
+   written `!x` holding where `x` is absent from that record. */
 int rr_has(const char *js, const char *prefix, const char *const *needles) {
     EmittedRec r[EMITTED_REC_MAX];
     int n = emitted_records_prefixed(js, prefix, r, EMITTED_REC_MAX), i, k;
 
     for (i = 0; i < n; i++) {
-        size_t m;
-        char *b = rec_stated(js, &r[i], &m);
-
         for (k = 0; needles[k]; k++) {
             int neg = needles[k][0] == '!';
             const char *x = needles[k] + neg;
-            if ((memmem(b, m, x, strlen(x)) == NULL) != neg) break;
+            if ((memmem(r[i].b, r[i].n, x, strlen(x)) == NULL) != neg) break;
         }
-        free(b);
         if (!needles[k]) return 1;
     }
     return 0;
@@ -1644,22 +1561,18 @@ int cl_witness_without(const char *js, const char *url, const char *with, const 
 {
     static const char W[] = "{\"verification\":";
     EmittedRec r[EMITTED_REC_MAX];
-    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i, found = 0;
+    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i;
 
-    for (i = 0; i < n && !found; i++) {
-        size_t m;
-        char *b = rec_stated(js, &r[i], &m);
-        const char *end = b + m, *w = memmem(b, m, W, sizeof W - 1);
-
-        while (w && !found) {
+    for (i = 0; i < n; i++) {
+        const char *end = r[i].b + r[i].n, *w = memmem(r[i].b, r[i].n, W, sizeof W - 1);
+        while (w) {
             const char *next = memmem(w + 1, (size_t)(end - w - 1), W, sizeof W - 1), *stop = next ? next : end;
             size_t len = (size_t)(stop - w);
-            found = memmem(w, len, with, strlen(with)) && !memmem(w, len, without, strlen(without));
+            if (memmem(w, len, with, strlen(with)) && !memmem(w, len, without, strlen(without))) return 1;
             w = next;
         }
-        free(b);
     }
-    return found;
+    return 0;
 }
 
 
@@ -1765,7 +1678,7 @@ void cowkeyorder_rows(const char *js, Probe *tab, int *n, const char *url, const
     Probe rows[1];
 
     for (i = 0; i < 3; i++) outside += param_values_outside(js, url, pn[i], ok[i], 2, &nv);
-    fold_row(&tt, &why, param_value_is(js, url, "o", "a-b") && param_value_is(js, url, "o", "b"),
+    fold_row(&tt, &why, param_env_arm_is(js, url, "o", "a-b") && param_env_arm_is(js, url, "o", "b"),
              "NOT REACHED: the two worlds did not both read o");
     fold_row(&tt, &why, outside == 0, "a world read a shared object's keys in an order its own writes did not make");
     rows[0] = (Probe){ name, tt, url, SESS_EXPLORE, why };
@@ -1781,7 +1694,7 @@ void domundo_rows(const char *js, Probe *tab, int *n, const char *url, const cha
     static const char *const pn[6] = { "a", "t", "l", "d", "m", "n" };
     static const char *const ok[6][2] = { { "t0", "v4999" }, { "x", "w4999" }, { "en", "l4999" },
                                           { "none", "u4999" }, { "m0", "null" }, { "null", "m0" } };
-    const int reached = param_value_is(js, url, "a", "t0") && param_value_is(js, url, "a", "v4999");
+    const int reached = param_env_arm_is(js, url, "a", "t0") && param_env_arm_is(js, url, "a", "v4999");
     const char *iso_why = NULL, *held_why = NULL, *own_why = NULL;
     int iso_tt = 1, held_tt = 1, own_tt = 1, i, nv, outside = 0;
 
@@ -1857,7 +1770,7 @@ void tf_compile_rest_row(const char *js, Probe *tab, int *n, const char *row, co
 
     snprintf(reach, sizeof reach, "\"%s\"", url);
     fold_row(&tt, &why, !!strstr(js, reach), "NOT REACHED: the eval's record is absent");
-    fold_row(&tt, &why, param_value_is(js, url, key, val),
+    fold_row(&tt, &why, param_unforced_is(js, url, key, val),
              "the eval's answer is not the program's: the compile did not finish with the source it began");
     fold_row(&tt, &why, gap >= 0, "the result document carries no `sliceOverrunGapWork`");
     fold_row(&tt, &why, gap >= 0 && gap < ENGINE_QUANTUM_WORK, gapwhy);
@@ -1924,7 +1837,7 @@ void tf_cut_source_rows(const char *js, Probe *tab, int *n, const char *src, con
 void tf_nest_fold(const char *js, const TfNestWant *w, size_t nw, int *tt, const char **why) {
     DCHECK(nw > 0, "a nested layout row was folded with no value to read");
     fold_row(tt, why, tf_result_has_string(js, w[0].addr), "NOT REACHED: there is no record of the document's address, so it aborted before its fetch");
-    for (size_t i = 0; i < nw; i++) fold_row(tt, why, param_value_is(js, w[i].addr, w[i].key, w[i].want), w[i].why);
+    for (size_t i = 0; i < nw; i++) fold_row(tt, why, param_unforced_is(js, w[i].addr, w[i].key, w[i].want), w[i].why);
 }
 
 /* The result document parsed (RFC 8259): one tree per text, rebuilt when the text a reader is handed differs from

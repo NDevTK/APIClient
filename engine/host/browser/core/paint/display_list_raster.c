@@ -281,6 +281,17 @@ static void dlr_fill_rect(double x, double y, double w, double h, const CssColor
     raster_path_free(&p);
 }
 
+/* A box's two edges along an axis, at the device pixels nearest them (Blink's ToPixelSnappedRect): each edge is rounded on
+   its own, so boxes that touch still do, and an extent past 1/16 of a pixel keeps at least one. */
+static void dlr_snap_edges(double *lo, double *hi)
+{
+    double extent = *hi - *lo;
+
+    *lo = floor(*lo + 0.5);
+    *hi = floor(*hi + 0.5);
+    if (*hi == *lo && extent > 4.0 / 64.0) *hi += 1.0;
+}
+
 /* A FILL_RECT mark's area at `s` device pixels per CSS pixel, clipped to its corners' curves when it has any
    (css-backgrounds-3 §4.3 "Corner Clipping"). */
 static DlrRRect dlr_mark_rrect(const DisplayMark *m, double s)
@@ -291,6 +302,10 @@ static DlrRRect dlr_mark_rrect(const DisplayMark *m, double s)
     b.y0 = m->rect[1].px * s;
     b.x1 = b.x0 + m->rect[2].px * s;
     b.y1 = b.y0 + m->rect[3].px * s;
+    if (m->whole_px && m->kind != DISPLAY_MARK_SHADOW) {    /* a shadow's shape is not a box (dlr_shadow) */
+        dlr_snap_edges(&b.x0, &b.x1);
+        dlr_snap_edges(&b.y0, &b.y1);
+    }
     for (int c = 0; c < 4; c++) {
         b.r[c][0] = m->radii[c][0].px * s;
         b.r[c][1] = m->radii[c][1].px * s;
@@ -829,6 +844,7 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
     DlrBorderEdges b;
     double q[4][4][2];
     double w, h, t, r, bw, l;
+    DlrRRect box;
     int i;
 
     /* EVERY OPERAND BELOW IS THIS ENGINE'S OWN ARITHMETIC, which is the line CLAUDE.md draws for what a
@@ -843,8 +859,9 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
             "outer edge of an AREA, so a negative or non-finite extent is core/dom/element_view.c's rectangle "
             "having lost an operand rather than a box any layout produced",
             m->rect[2].px, m->rect[3].px);
-    w = m->rect[2].px * s;
-    h = m->rect[3].px * s;
+    box = dlr_mark_rrect(m, s);
+    w = box.x1 - box.x0;
+    h = box.y1 - box.y0;
     t = m->side[0].width.px * s;
     r = m->side[1].width.px * s;
     bw = m->side[2].width.px * s;
@@ -861,10 +878,10 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
             "core/dom/element_view.c's rectangle and core/layout/used_value.c's widths are two derivations of "
             "ONE box and this is where they meet",
             w, h, t, r, bw, l);
-    b.x0 = m->rect[0].px * s;
-    b.y0 = m->rect[1].px * s;
-    b.x1 = b.x0 + w;
-    b.y1 = b.y0 + h;
+    b.x0 = box.x0;
+    b.y0 = box.y0;
+    b.x1 = box.x1;
+    b.y1 = box.y1;
     b.xi0 = b.x0 + l;
     b.yi0 = b.y0 + t;
     b.xi1 = b.x1 - r;
@@ -942,25 +959,92 @@ typedef struct {
     ImageOrientation     orientation;   /* the mark's: the bitmap is encoded, the rectangle drawn */
     uint32_t             ow, oh;        /* the bitmap's drawn size under `orientation` */
     RasterSurface       *surface;
-    double               dx, dy, dw, dh;
+    double               dx, dy, dw, dh;   /* the drawn image, or a background layer's first tile, in device pixels */
+    double               sx, sy;           /* a background layer's steps between tiles, 0 where it does not repeat */
+    bool                 tiled;
+    bool                 filtered;         /* linear: the image is drawn at another size than its own, or off the pixel grid */
+    bool                 wrap[2];          /* a background layer's tiles touch, so a sample past one's edge is the next's */
+    uint32_t             block;            /* the image pixels a side of one pixel of the level the samples read */
     size_t               spans;
     size_t               pixels;
 } DlrImagePaint;
 
+static bool dlr_tile_axis(double p, double origin, double extent, double step, double *out);
 
-/* Straight-alpha source-over of `src`, its alpha scaled by `coverage`, onto the pixel `q`. */
-static void dlr_over(uint8_t *q, const uint8_t *src, double coverage)
+
+/* Straight-alpha source-over of the colour `c` at alpha `as` onto the pixel `q`. */
+static void dlr_over_straight(uint8_t *q, const double c[3], double as)
 {
-    double as = ((double)src[3] / 255.0) * coverage, keep, ao;
+    double keep, ao;
 
-    if (as <= 0.0) return;    /* a fully transparent source pixel changes no byte, whatever the coverage */
+    if (as <= 0.0) return;    /* a fully transparent source changes no byte */
     keep = ((double)q[3] / 255.0) * (1.0 - as);
     ao = as + keep;
     if (ao <= 0.0) { q[0] = q[1] = q[2] = q[3] = 0; return; }
-    q[0] = raster_surface_quantize((((double)src[0] / 255.0) * as + ((double)q[0] / 255.0) * keep) / ao);
-    q[1] = raster_surface_quantize((((double)src[1] / 255.0) * as + ((double)q[1] / 255.0) * keep) / ao);
-    q[2] = raster_surface_quantize((((double)src[2] / 255.0) * as + ((double)q[2] / 255.0) * keep) / ao);
+    q[0] = raster_surface_quantize((c[0] * as + ((double)q[0] / 255.0) * keep) / ao);
+    q[1] = raster_surface_quantize((c[1] * as + ((double)q[1] / 255.0) * keep) / ao);
+    q[2] = raster_surface_quantize((c[2] * as + ((double)q[2] / 255.0) * keep) / ao);
     q[3] = raster_surface_quantize(ao);
+}
+
+/* The same of the straight bytes `src`, their alpha scaled by `coverage`. */
+static void dlr_over(uint8_t *q, const uint8_t *src, double coverage)
+{
+    const double c[3] = { (double)src[0] / 255.0, (double)src[1] / 255.0, (double)src[2] / 255.0 };
+
+    dlr_over_straight(q, c, ((double)src[3] / 255.0) * coverage);
+}
+
+/* Pixel (x, y) of the image's level: the mean of the `block` by `block` pixels it stands for, premultiplied, in the drawn
+   orientation. A coordinate past an edge is the nearest pixel, or the other edge's where the axis wraps. */
+static void dlr_level_pixel(const DlrImagePaint *p, long x, long y, double c[4])
+{
+    long w = (long)(p->ow / p->block), h = (long)(p->oh / p->block);
+
+    w = w > 0 ? w : 1;
+    h = h > 0 ? h : 1;
+    x = p->wrap[0] ? (x % w + w) % w : x < 0 ? 0 : x >= w ? w - 1 : x;
+    y = p->wrap[1] ? (y % h + h) % h : y < 0 ? 0 : y >= h ? h - 1 : y;
+    c[0] = c[1] = c[2] = c[3] = 0.0;
+    for (uint32_t j = 0; j < p->block; j++)
+        for (uint32_t i = 0; i < p->block; i++) {
+            uint32_t sx = (uint32_t)x * p->block + i, sy = (uint32_t)y * p->block + j, ex, ey;
+            const uint8_t *q;
+
+            if (sx >= p->ow) sx = p->ow - 1;
+            if (sy >= p->oh) sy = p->oh - 1;
+            image_orientation_source_pixel(p->orientation, p->bm->w, p->bm->h, sx, sy, &ex, &ey);
+            q = p->bm->rgba + ((size_t)ey * (size_t)p->bm->w + (size_t)ex) * 4;
+            for (int k = 0; k < 3; k++) c[k] += (double)q[k] * (double)q[3];
+            c[3] += (double)q[3];
+        }
+    for (int k = 0; k < 3; k++) c[k] /= 255.0 * 255.0 * (double)p->block * (double)p->block;
+    c[3] /= 255.0 * (double)p->block * (double)p->block;
+}
+
+/* The straight colour of the drawn image at (x, y), in its own pixels, by its mark's filter: the pixel there (the earlier
+   one for a point between two), or linear between the four nearest pixels of the level, at the sixteenth Skia's sampler
+   rounds a weight down to. */
+static void dlr_image_sample(const DlrImagePaint *p, double x, double y, double c[4])
+{
+    double n[4][4], fx, fy;
+    long x0, y0;
+
+    if (!p->filtered) {
+        dlr_level_pixel(p, (long)floor(x - 1.0 / 8192.0), (long)floor(y - 1.0 / 8192.0), c);
+    } else {
+        x = x / p->block - 0.5;
+        y = y / p->block - 0.5;
+        x0 = (long)floor(x);
+        y0 = (long)floor(y);
+        fx = floor((x - (double)x0) * 16.0) / 16.0;
+        fy = floor((y - (double)y0) * 16.0) / 16.0;
+        for (int k = 0; k < 4; k++) dlr_level_pixel(p, x0 + (k & 1), y0 + (k >> 1), n[k]);
+        for (int k = 0; k < 4; k++)
+            c[k] = (n[0][k] * (1.0 - fx) + n[1][k] * fx) * (1.0 - fy) + (n[2][k] * (1.0 - fx) + n[3][k] * fx) * fy;
+    }
+    if (c[3] > 0.0)
+        for (int k = 0; k < 3; k++) c[k] /= c[3];
 }
 
 /* ONE RUN OF AN IMAGE, COMPOSITED. This is `raster_paint_span`'s job with a PER-PIXEL source instead of one
@@ -978,29 +1062,18 @@ static void dlr_over(uint8_t *q, const uint8_t *src, double coverage)
  * SOURCE-OVER ON STRAIGHT ALPHA, which is the operator core/graphics/raster_surface.c states and which
  * core/image/image_decoder.h's output is already in — "non-premultiplied RGBA8" in its own words — so there is no
  * un-premultiply here and there must not be one: a divide by a zero alpha is how a fully transparent source
- * pixel becomes a NaN colour.
- *
- * NAMED RESIDUAL — THE RESAMPLING IS NEAREST-NEIGHBOUR. WHAT IS NOT COVERED: css-images-3 §5.2 "Determining
- * How To Scale an Image: the image-rendering property" gives `auto` the latitude that a user agent "may use
- * any algorithm", so nearest-neighbour is CONFORMANT and this is a quality residual rather than a spec gap —
- * but that property's `smooth` and `high-quality` values ask for a filter this has none of, and `pixelated`
- * asks for exactly this one, so the three cannot be told apart today. WHAT THE NEXT DIFF BUILDS: the
- * `image-rendering` computed value read here, with a bilinear arm for `smooth`/`high-quality` and this
- * sampler kept as the `pixelated` and `crisp-edges` arm. HOW ITS ABSENCE WOULD SHOW: an image composited into
- * a rectangle that is not its natural size has hard stair-stepped edges inside it — visible on any document
- * that gives an `img` a `width` its file does not have — while its OUTER edge stays smooth, because that one
- * is the rasterizer's coverage and not this sampler's. */
+ * pixel becomes a NaN colour. */
 static void dlr_image_span(void *user, int y, int x, int len, double coverage)
 {
     DlrImagePaint *p = (DlrImagePaint *)user;
     const RasterSurface *s;
-    const DisplayBitmap *bm;
+    double tx = 0.0, ty = (double)y + 0.5 - p->dy;
     uint8_t *row;
     int i;
 
     DCHECK(p != NULL && p->surface != NULL, "an image span with no surface under it");
     s = p->surface;
-    bm = p->bm;
+    if (p->tiled && !dlr_tile_axis((double)y + 0.5, p->dy, p->dh, p->sy, &ty)) ty = -1.0;
     /* THE SAME TWO ASSERTIONS core/graphics/raster_surface.c MAKES AND FOR THE SAME REASONS, which is this
        sink discharging that file's contract rather than restating it: the bounds are a `CHECK` because the
        loop below WRITES through `x` and `y` in release as well as in dev, and the coverage is a `DCHECK`
@@ -1022,36 +1095,13 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
     row = raster_surface_at(s, x, y);
     for (i = 0; i < len; i++) {
         uint8_t *q = row + (size_t)i * 4;
-        const uint8_t *src;
-        long sx, sy;
-        uint32_t ex, ey;
+        double c[4];
 
-        /* THE SAMPLE IS TAKEN AT THE PIXEL'S CENTRE — the `+ 0.5` — which is what makes this sampler pick the
-           source pixel the destination pixel's MIDDLE lands in rather than the one its LEFT EDGE lands in.
-           WHERE IT MATTERS IS NARROWER THAN IT LOOKS, AND THE NARROW STATEMENT IS THE TRUE ONE: at a 1:1
-           composite and at any INTEGER scale the two spellings agree exactly, because the offset is then
-           smaller than one source pixel's worth of destination and floors to the same index — 2 source pixels
-           into a 2- or 40-wide destination give an identical answer with and without it. It bites at a
-           NON-INTEGER scale, where dropping it biases every sample toward the source's origin: 2 source
-           pixels into a 3-wide destination map to 0,1,1 with the offset and 0,0,1 without, so the second
-           source pixel loses a third of its area to the first. That is a half-destination-pixel shift of the
-           whole image toward the top-left, and it is a real defect rather than a rounding taste — it is also
-           exactly why a probe that only composites at 1:1 and at 20x cannot see it. */
-        sx = (long)(((double)x + (double)i + 0.5 - p->dx) * (double)p->ow / p->dw);
-        sy = (long)(((double)y + 0.5 - p->dy) * (double)p->oh / p->dh);
-        /* A SAMPLE OFF THE EDGE IS CLAMPED AND NOT SKIPPED. The rasterizer hands this sink only pixels the
-           destination rectangle covers, so a coordinate outside the source can only be the last pixel of a
-           row rounding outward by one — clamping keeps the run's colour and skipping would leave a
-           transparent seam along two edges of every scaled image. */
-        if (sx < 0) sx = 0;
-        if (sx >= (long)p->ow) sx = (long)p->ow - 1;
-        if (sy < 0) sy = 0;
-        if (sy >= (long)p->oh) sy = (long)p->oh - 1;
-        /* The sample is taken in the drawn image and read from the encoded pixel drawn there. */
-        image_orientation_source_pixel(p->orientation, bm->w, bm->h, (uint32_t)sx, (uint32_t)sy, &ex, &ey);
-        src = bm->rgba + ((size_t)ey * (size_t)bm->w + (size_t)ex) * 4;
-
-        dlr_over(q, src, coverage);
+        tx = (double)x + (double)i + 0.5 - p->dx;
+        /* A pixel between a background layer's tiles is none of theirs. */
+        if (p->tiled && (ty < 0.0 || !dlr_tile_axis((double)x + (double)i + 0.5, p->dx, p->dw, p->sx, &tx))) continue;
+        dlr_image_sample(p, tx * (double)p->ow / p->dw, ty * (double)p->oh / p->dh, c);
+        dlr_over_straight(q, c, c[3] * coverage);
     }
 }
 
@@ -1226,30 +1276,71 @@ static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, Rast
     count->pixels += p->server.nstops > 0 ? server.pixels : paint.pixels;
 }
 
+/* The tiles of a background layer stand on the box whose edges `whole_px` moved to `b`, and one as large as the mark's
+   rectangle stays so. */
+static void dlr_place_tile(const DisplayMark *m, const DlrRRect *b, double s, DisplayPx tile[4], DisplayPx step[2])
+{
+    for (int k = 0; k < 2; k++) {
+        double extent = (k ? b->y1 - b->y0 : b->x1 - b->x0) / s;
+
+        tile[k].px += (k ? b->y0 : b->x0) / s - m->rect[k].px;
+        if (tile[2 + k].px != m->rect[2 + k].px) continue;
+        if (step[k].px == tile[2 + k].px) step[k].px = extent;
+        tile[2 + k].px = extent;
+    }
+}
+
 static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
                       DisplayListRasterCount *count)
 {
     DlrImagePaint paint;
+    DlrRRect box;
     RasterPath p;
     RasterEdges e;
     size_t nspans;
+    bool one;
 
     paint.bm = display_list_bitmap(dl, m->image.bitmap);
     paint.orientation = m->image.orientation;
     image_orientation_drawn_size(paint.orientation, paint.bm->w, paint.bm->h, &paint.ow, &paint.oh);
     paint.surface = surface;
-    paint.dx = m->rect[0].px * s;
-    paint.dy = m->rect[1].px * s;
-    paint.dw = m->rect[2].px * s;
-    paint.dh = m->rect[3].px * s;
+    box = dlr_mark_rrect(m, s);
+    paint.dx = box.x0;
+    paint.dy = box.y0;
+    paint.dw = box.x1 - box.x0;
+    paint.dh = box.y1 - box.y0;
+    paint.tiled = m->tile != 0;
+    paint.sx = paint.sy = 0.0;
+    if (paint.tiled) {
+        DisplayTile t = dl->tile[m->tile - 1];
+
+        dlr_place_tile(m, &box, s, t.tile, t.step);
+        paint.dx = t.tile[0].px * s;
+        paint.dy = t.tile[1].px * s;
+        paint.dw = t.tile[2].px * s;
+        paint.dh = t.tile[3].px * s;
+        paint.sx = t.step[0].px * s;
+        paint.sy = t.step[1].px * s;
+    }
     paint.spans = 0;
     paint.pixels = 0;
     if (!(paint.dw > 0.0) || !(paint.dh > 0.0)) return;
+    paint.filtered = m->image.filter != DISPLAY_IMAGE_FILTER_NEAREST &&
+                     (paint.dw != (double)paint.ow || paint.dh != (double)paint.oh || paint.dx != floor(paint.dx) ||
+                      paint.dy != floor(paint.dy));
+    /* A layer one tile covers is that image drawn once, whose edges repeat nothing. */
+    one = box.x0 >= paint.dx && box.x1 <= paint.dx + paint.dw && box.y0 >= paint.dy && box.y1 <= paint.dy + paint.dh;
+    paint.wrap[0] = paint.tiled && !one && paint.sx == paint.dw;
+    paint.wrap[1] = paint.tiled && !one && paint.sy == paint.dh;
+    paint.block = 1;
+    while (paint.filtered && m->image.filter == DISPLAY_IMAGE_FILTER_MIPMAP &&
+           (double)(paint.ow / (paint.block * 2)) >= paint.dw && (double)(paint.oh / (paint.block * 2)) >= paint.dh)
+        paint.block *= 2;
     /* A slot whose image's decoder produced no frame (display_list_reserve_bitmap) composites nothing. */
     if (paint.bm->rgba == NULL) return;
 
     raster_path_init(&p);
-    raster_path_rect(&p, paint.dx, paint.dy, paint.dw, paint.dh);
+    dlr_rrect_contour(&p, &box);
     raster_edges_init(&e);
     raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
     nspans = raster_fill(&e, RASTER_FILL_NONZERO, surface->x, surface->y, surface->width, surface->height,
@@ -1354,13 +1445,15 @@ static void dlr_gradient_span(void *user, int y, int x, int len, double coverage
 static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
                          DisplayListRasterCount *count)
 {
-    DlrGradientPaint paint = { display_list_gradient(dl, m->gradient), s, surface, 0, 0 };
     DlrRRect b = dlr_mark_rrect(m, s);
+    DisplayGradient placed = *display_list_gradient(dl, m->gradient);
+    DlrGradientPaint paint = { &placed, s, surface, 0, 0 };
     RasterPath p;
     RasterEdges e;
     size_t nspans;
 
     if (!(b.x1 > b.x0) || !(b.y1 > b.y0)) return;
+    dlr_place_tile(m, &b, s, placed.tile, placed.step);
     raster_path_init(&p);
     if (dlr_rrect_is_square(&b)) raster_path_rect(&p, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
     else dlr_rrect_contour(&p, &b);
@@ -1372,6 +1465,237 @@ static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, 
             paint.spans);
     raster_edges_free(&e);
     raster_path_free(&p);
+    count->spans += paint.spans;
+    count->pixels += paint.pixels;
+}
+
+/* A run of rows of a shadow's shape whose two edges stand still, and the share of the open pixel row it blurs into. */
+typedef struct { double weight, x0, x1; } DlrShadowRun;
+
+/* The taps of a blur of less than 2 pixels' deviation on each side of its middle one, at most. */
+#define DLR_BLUR_TAPS 5
+
+/* A shadow's blur in device pixels: three boxes `box` wide in a row, or `taps` weights a pixel apart from the middle one
+   out. One tap alone is a hard edge. */
+typedef struct { double box, tap[DLR_BLUR_TAPS]; int taps; } DlrBlur;
+
+/* One shadow mark's sampler. */
+typedef struct {
+    DlrRRect shape;
+    DlrBlur blur;
+    bool inset;
+    const CssColor *color;
+    RasterSurface *surface;
+    DlrShadowRun *run;
+    size_t n, cap;
+    int row;
+    bool open;
+    size_t spans, pixels;
+} DlrShadowPaint;
+
+/* The modified Bessel function I_n over e^x, which the discrete Gaussian of variance `x` takes `n` pixels out. */
+static double dlr_bessel_tap(int n, double x)
+{
+    double term = exp(-x), sum = 0.0;
+
+    for (int k = 1; k <= n; k++) term *= x / 2.0 / k;
+    for (int k = 0; k < 24; k++) {
+        sum += term;
+        term *= x * x / 4.0 / ((double)(k + 1) * (k + 1 + n));
+    }
+    return sum;
+}
+
+/* css-backgrounds-3 §6.1.2 "Blurring Shadow Edges" asks for a Gaussian whose standard deviation is half the blur radius,
+   within 5%. These are Chrome 159's, as measured from it: three boxes of twice the deviation over a square box a margin
+   wider than the blur (`plain`), three of filter-effects-1 §9.14's width over any other shape, and below 2 pixels there a
+   discrete Gaussian whose taps under a hundredth are dropped. */
+static DlrBlur dlr_blur_of(double sigma, bool plain)
+{
+    DlrBlur b = { .tap = { 1.0 }, .taps = 1 };
+    double w = floor(sigma * 3.0 * sqrt(2.0 * M_PI) / 4.0 + 0.5), sum;
+
+    if (sigma <= 0.0) return b;
+    if (plain) {
+        b.box = 2.0 * sigma;
+    } else if (sigma >= 2.0) {
+        b.box = fmod(w, 2.0) != 0.0 ? w : w + 1.0 / 3.0;    /* an even width runs one box of the next one */
+    } else {
+        sum = b.tap[0] = dlr_bessel_tap(0, sigma * sigma);
+        for (double v; b.taps < DLR_BLUR_TAPS && (v = dlr_bessel_tap(b.taps, sigma * sigma)) > 0.01; b.taps++) {
+            b.tap[b.taps] = v;
+            sum += 2.0 * v;
+        }
+        for (int k = 0; k < b.taps; k++) b.tap[k] /= sum;
+    }
+    return b;
+}
+
+/* How far from an edge the blur reaches. */
+static double dlr_blur_extent(const DlrBlur *b) { return b->box > 0.0 ? 1.5 * b->box : b->taps - 0.5; }
+
+/* The share of a blurred edge's filled side at `t` pixels inside it: the three boxes integrated, or each tap's share of its
+   own pixel. */
+static double dlr_blur_share(double t, const DlrBlur *b)
+{
+    double u, q = 0.0;
+
+    if (b->box <= 0.0) {
+        for (int k = 1 - b->taps; k < b->taps; k++) q += b->tap[abs(k)] * fmin(1.0, fmax(0.0, t + k + 0.5));
+        return q;
+    }
+    u = t / b->box;
+    if (u >= 1.5) return 1.0;
+    if (u <= -1.5) return 0.0;
+    if (fabs(u) <= 0.5) return 0.5 + 0.75 * u - u * u * u / 3.0;
+    q = 1.5 - fabs(u);
+    q = q * q * q / 6.0;
+    return u > 0.0 ? 1.0 - q : q;
+}
+
+static void dlr_shadow_run(DlrShadowPaint *p, double cy, double y0, double y1, double x0, double x1)
+{
+    double w = dlr_blur_share(cy - y0, &p->blur) - dlr_blur_share(cy - y1, &p->blur);
+
+    if (!(w > 0.0) || !(x1 > x0)) return;
+    if (p->n == p->cap) {
+        p->cap = p->cap ? p->cap * 2 : 32;
+        p->run = realloc(p->run, p->cap * sizeof *p->run);
+        CHECK(p->run != NULL, "out of memory reading a shadow's rows");
+    }
+    p->run[p->n++] = (DlrShadowRun){ w, x0, x1 };
+}
+
+/* How far a corner of radii `h` by `v` cuts its edge in, `d` below the end of its curve's straight side. */
+static double dlr_corner_cut(double h, double v, double d)
+{
+    double t = v > 0.0 && d > 0.0 ? fmin(1.0, d / v) : 0.0;
+
+    return h * (1.0 - sqrt(1.0 - t * t));
+}
+
+/* The runs of the shape's rows that reach pixel row `y`: the rows between the corners as one, and the corners' in steps an
+   eighth of the blur's box, so their count is bounded whatever the radii and the blur are. */
+static void dlr_shadow_open_row(DlrShadowPaint *p, int y)
+{
+    const DlrRRect *b = &p->shape;
+    double cy = (double)y + 0.5, span = dlr_blur_extent(&p->blur);
+    double step = p->blur.box > 0.0 ? p->blur.box / 8.0 : 1.0 / 16.0;
+    double top = b->y0 + fmax(b->r[0][1], b->r[1][1]), bottom = b->y1 - fmax(b->r[2][1], b->r[3][1]);
+
+    p->row = y;
+    p->open = true;
+    p->n = 0;
+    bottom = fmax(bottom, top);
+    dlr_shadow_run(p, cy, top, bottom, b->x0, b->x1);
+    for (int half = 0; half < 2; half++) {
+        double from = fmax(half ? bottom : b->y0, cy - span), to = fmin(half ? b->y1 : top, cy + span);
+
+        for (double v = from; v < to; v += step) {
+            double e = fmin(v + step, to), mid = (v + e) * 0.5, l, r;
+
+            if (half) {
+                l = dlr_corner_cut(b->r[3][0], b->r[3][1], mid - (b->y1 - b->r[3][1]));
+                r = dlr_corner_cut(b->r[2][0], b->r[2][1], mid - (b->y1 - b->r[2][1]));
+            } else {
+                l = dlr_corner_cut(b->r[0][0], b->r[0][1], b->y0 + b->r[0][1] - mid);
+                r = dlr_corner_cut(b->r[1][0], b->r[1][1], b->y0 + b->r[1][1] - mid);
+            }
+            dlr_shadow_run(p, cy, v, e, b->x0 + l, b->x1 - r);
+        }
+    }
+}
+
+static void dlr_shadow_span(void *user, int y, int x, int len, double coverage)
+{
+    DlrShadowPaint *p = user;
+    const RasterSurface *s = p->surface;
+
+    CHECKF(y >= s->y && y - s->y < s->height && x >= s->x && len >= 1 && x - s->x <= s->width - len,
+           "a shadow span outside its surface: row %d, columns %d..%d of %dx%d at (%d, %d)", y, x, x + len - 1, s->width,
+           s->height, s->x, s->y);
+    DCHECKF(coverage > 0.0 && coverage <= 1.0, "a shadow span of coverage %g", coverage);
+    p->spans++;
+    p->pixels += (size_t)len;
+    if (s->px == NULL) return;
+    if (!p->open || p->row != y) dlr_shadow_open_row(p, y);
+    for (int i = 0; i < len; i++) {
+        double cx = (double)(x + i) + 0.5, a = 0.0;
+
+        for (size_t k = 0; k < p->n; k++)
+            a += p->run[k].weight * (dlr_blur_share(cx - p->run[k].x0, &p->blur) -
+                                     dlr_blur_share(cx - p->run[k].x1, &p->blur));
+        a = fmin(1.0, fmax(0.0, a));
+        dlr_over_straight(raster_surface_at(s, x + i, y), p->color->c, p->color->a * (p->inset ? 1.0 - a : a) * coverage);
+    }
+}
+
+/* A box's rounded edge that the list holds, at `s` device pixels per CSS pixel. */
+static DlrRRect dlr_list_rrect(const DisplayRRect *r, double s)
+{
+    DlrRRect b = { .x0 = r->rect[0].px * s, .y0 = r->rect[1].px * s };
+
+    b.x1 = b.x0 + r->rect[2].px * s;
+    b.y1 = b.y0 + r->rect[3].px * s;
+    for (int c = 0; c < 4; c++) {
+        b.r[c][0] = r->radii[c][0].px * s;
+        b.r[c][1] = r->radii[c][1].px * s;
+    }
+    return b;
+}
+
+/* One shadow mark (css-backgrounds-3 §6.1.1 "Shadow Shape, Spread, and Knockout"): an outer one is its blurred shape
+   "clipped inside the border-box of the element", an inset one what lies round its blurred opening, "clipped outside the
+   padding box". Its shape was measured from a box whose edges are drawn at whole pixels, so it moves as they do. */
+static void dlr_shadow(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
+                       DisplayListRasterCount *count)
+{
+    DlrRRect area = dlr_mark_rrect(m, s), box = dlr_list_rrect(&dl->rrect[m->shadow_box - 1], s);
+    DlrRRect *from = m->shadow_inset ? &area : &box, *shape = m->shadow_inset ? &box : &area, was = *from;
+    DlrShadowPaint paint = { .inset = m->shadow_inset, .color = &m->color, .surface = surface };
+    double sigma = m->blur.px * s * 0.5, out;
+    bool plain;
+    size_t nspans;
+    RasterPath p;
+    RasterEdges e;
+
+    if (m->whole_px) {
+        dlr_snap_edges(&from->x0, &from->x1);
+        dlr_snap_edges(&from->y0, &from->y1);
+        shape->x0 += from->x0 - was.x0;
+        shape->x1 += from->x1 - was.x1;
+        shape->y0 += from->y0 - was.y0;
+        shape->y1 += from->y1 - was.y1;
+    }
+    plain = !m->shadow_inset && dlr_rrect_is_square(shape) &&
+            fmin(shape->x1 - shape->x0, shape->y1 - shape->y0) >= 6.0 * sigma + 3.0;
+    /* Chrome 159 blurs a mask that stands on whole pixels: a plain shape's edges are the nearest, another's the pixels it
+       touches. A hard edge stands where it is, and so does an inset shadow's opening. */
+    if (sigma > 0.0 && !m->shadow_inset) {
+        shape->x0 = plain ? floor(shape->x0 + 0.5) : floor(shape->x0);
+        shape->y0 = plain ? floor(shape->y0 + 0.5) : floor(shape->y0);
+        shape->x1 = plain ? floor(shape->x1 + 0.5) : ceil(shape->x1);
+        shape->y1 = plain ? floor(shape->y1 + 0.5) : ceil(shape->y1);
+    }
+    paint.shape = *shape;
+    paint.blur = dlr_blur_of(sigma, plain);
+    out = dlr_blur_extent(&paint.blur) + 1.0;
+    raster_path_init(&p);
+    if (m->shadow_inset) {
+        dlr_rrect_contour(&p, &area);
+    } else {
+        raster_path_rect(&p, area.x0 - out, area.y0 - out, area.x1 - area.x0 + 2.0 * out, area.y1 - area.y0 + 2.0 * out);
+        dlr_rrect_contour(&p, &box);
+    }
+    raster_edges_init(&e);
+    raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
+    /* Even-odd cuts the border box out of the shadow's reach; where it stands beyond that reach the shadow is nothing. */
+    nspans = raster_fill(&e, RASTER_FILL_EVENODD, surface->x, surface->y, surface->width, surface->height, dlr_shadow_span,
+                         &paint);
+    DCHECKF(nspans == paint.spans, "a shadow's fill emitted %zu runs and the sampler received %zu", nspans, paint.spans);
+    raster_edges_free(&e);
+    raster_path_free(&p);
+    free(paint.run);
     count->spans += paint.spans;
     count->pixels += paint.pixels;
 }
@@ -1525,16 +1849,13 @@ static void dlr_clip_window(const DisplayMark *m, double s, const RasterSurface 
     w[3] = y1 > y0 ? (int)(y1 - y0) : 0;
 }
 
+/* A clip's rounded rectangle, whose edges are cut at whole pixels as its rectangle's are. */
 static DlrRRect dlr_clip_rrect(const DisplayRRect *r, double s)
 {
-    DlrRRect b = { .x0 = r->rect[0].px * s, .y0 = r->rect[1].px * s };
+    DlrRRect b = dlr_list_rrect(r, s);
 
-    b.x1 = b.x0 + r->rect[2].px * s;
-    b.y1 = b.y0 + r->rect[3].px * s;
-    for (int c = 0; c < 4; c++) {
-        b.r[c][0] = r->radii[c][0].px * s;
-        b.r[c][1] = r->radii[c][1].px * s;
-    }
+    dlr_snap_edges(&b.x0, &b.x1);
+    dlr_snap_edges(&b.y0, &b.y1);
     return b;
 }
 
@@ -1930,6 +2251,10 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
             break;
         case DISPLAY_MARK_GRADIENT:
             dlr_gradient(m, dl, s, dst, count);
+            count->marks++;
+            break;
+        case DISPLAY_MARK_SHADOW:
+            dlr_shadow(m, dl, s, dst, count);
             count->marks++;
             break;
         case DISPLAY_MARK_SURFACE:

@@ -7,7 +7,7 @@ static void probes_uasticky(const char *js, Probe *tab, int *n) {
     fold_row(&s_tt, &s_why, param_value_is(js, "/api/uas-read", "sticky", "true"),
              "NOT REACHED: no /api/uas-read?sticky=true record, so no arm read hasBeenActive after the picker "
              "settled and the clock became unknown");
-    fold_row(&s_tt, &s_why, !param_value_is(js, "/api/uas-read", "sticky", "false"),
+    fold_row(&s_tt, &s_why, param_value_count_of(js, "/api/uas-read", "sticky", "false") == 0,
              "HTML §6.4.1: a /api/uas-read?sticky=false record: a world read has sticky activation false for a "
              "Window whose activation notification steps this engine performed");
     const char *t_why = NULL; int t_tt = 1;

@@ -372,7 +372,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                       [,"sourceEncodes":".."][,"sourceDelivers":".."][,"delivery":".."][,"deliveryPrefix":"#"]
                       [,"deliveryKey":".."][,"precondition":".."][,"principalDemand":".."][,"principalPins":[..]]
                       [,"originCandidates":[..]][,"policyBlocks":[{"directive":..,"policy":..,"poc":..},..]]
-                      [,"senderDemand":[[..]..]][,"firedUnderUndeliveredSource":U]}`
+                      [,"senderDemand":[..]][,"firedUnderUndeliveredSource":U]}`
    The parked shape exists because absence is never a "safe" verdict: a sink an attacker source REACHES is
    reported whether or not its breakout has been solved, and it carries how far the search got plus the source's
    own declaration. There is deliberately no "verified":false — the entry states what was searched, never that
@@ -671,11 +671,11 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
      `originCandidates` each message origin source of the search's message template, `{"source":<src>,
                     "origins":[..]}`, with the origins its candidate runs deliver in variant order, composed from
                     the constants the detecting flow compared that source with (message_compose_origins).
-     `senderDemand` the senders a parked search waits on: a list of alternatives, each a `principalPins` list
-                    whose pins one path that reached the sink needs together. A list that contains another is
-                    left out. Emitted on the parked shape only, since a fired search has a PoC. A delivery needs a
-                    document at each `equals` that posts to the victim, a gadget; nothing in this record yet
-                    names one.
+     `senderDemand` the senders a parked search waits on, in the `principalPins` row grammar: one entry per pin
+                    of every detection whose path pinned a principal. Unlike `principalPins` the entries are
+                    alternatives, each satisfying its own path, and they are emitted on the parked shape only,
+                    since a fired search has a PoC. A delivery needs a document at `equals` that posts the
+                    payload to the victim, a gadget; nothing in this record yet names one.
    The engine owns this whole vocabulary. A delivery layer switches on these tokens and may say it cannot
    perform one, but it never decides which source uses which. */
 /* A parked entry is one source at one sink class, folded from the searches of its `writes`: each call path the page

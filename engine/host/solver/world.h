@@ -274,10 +274,6 @@ bool world_is_parked(WorldId w);
    segment on a head it received, and since a fork retires its point, the unfiltered chain would grow with the
    branches taken rather than with the flow's cross-instance history. */
 int world_serialize(WorldId w, char *dst, size_t cap);
-/* The vector a path named `w` by before it left it at a branch: what a replay standing below that branch composes the
-   record its first run sent from, and sends nothing. The text is that run's, since a world's named ancestors all
-   crossed before it was minted. */
-int world_serialize_left(WorldId w, char *dst, size_t cap);
 
 /* JUST THE HEAD OF THAT NAME — `doc:session:serial`, ONE field, no ancestry — for a reader that has to say
    WHICH TIMELINE something is of and is not asking a peer to materialize anything. Heap; the caller frees.

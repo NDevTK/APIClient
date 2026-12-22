@@ -9,7 +9,6 @@
 #include "solver/cow.h"        /* a survivor's heap COW delta */
 #include "solver/dom_cow.h"    /* …and its DOM delta head + shared base segment */
 #include "solver/decide.h"     /* …and its suspended decision vector */
-#include "solver/assumption_log.h"   /* what a path assumed, as the surface states it */
 #include "solver/concolic.h"   /* …and its suspended path constraint */
 #include "solver/cold.h"       /* …and the park document written out of all of them */
 #include "solver/dom_seal.h"   /* …and the seal's names for the document's nodes */
@@ -3172,25 +3171,6 @@ char **flow_priced_set(const Flow *f, int *n) {
     }
     *n = u;
     return a.e;
-}
-
-int flow_priced_log(const Flow *f) {
-    int r = 0, a = 0, v = 0, set = 0;
-
-    /* A read stands at the cursor of the next decision, so it precedes the slot of its own number. */
-    while (r < f->assumed_reads || a < f->assumed_slots_n || v < f->env_slots_n) {
-        const int rat = r < f->assumed_reads ? f->assumed_read_at[r] : INT_MAX;
-        const int aat = a < f->assumed_slots_n ? f->assumed_slots[a] : INT_MAX;
-        const int vat = v < f->env_slots_n ? f->env_slots[v] : INT_MAX;
-        const FlowPricedKind kind = rat <= aat && rat <= vat ? FLOW_PRICED_READ
-                                  : aat <= vat ? FLOW_PRICED_ASSUMED_ARM : FLOW_PRICED_ENV_ARM;
-        const char *name = kind == FLOW_PRICED_READ ? f->assumed_read_names[r++]
-                         : kind == FLOW_PRICED_ASSUMED_ARM ? f->assumed_slot_names[a++] : f->env_slot_names[v++];
-
-        set = assumption_log_extend(set, &(WitEntry){ .what = WIT_PRICED, .subject = (char *)name,
-                                                      .value = (char *)flow_priced_token(kind) });
-    }
-    return set;
 }
 
 /* A priced count moved: the member stands in the class of its new count at the same code site, which moves no

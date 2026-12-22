@@ -3,11 +3,11 @@
 //! parked rows. It carries no identity, so it never enters the product's novelty. A member of another shape
 //! refuses the entry.
 
-use apiclient_view::surface::{ParkedSearch, PolicyBlock, Search, SenderPin};
+use apiclient_view::surface::{ParkedSearch, PolicyBlock, Search};
 use serde_json::{Map, Value};
 
 use crate::finding_row::delivery;
-use crate::row_json::{Read, array, bool_of, count, object, str_of, text_if};
+use crate::row_json::{Read, count, object, str_of, text_if};
 
 /// The search `o` names, read before the rest so that a refusal of the rest still names what it refused.
 pub fn search(o: &Map<String, Value>) -> Read<Search> {
@@ -26,38 +26,9 @@ pub fn read(o: &Map<String, Value>) -> Read<ParkedSearch> {
         tried: count(o, "tried")?,
         reached: count(o, "reached")?,
         no_breakout: text_if(o, "noBreakout")?,
-        sender_demand: sender_demand(o)?,
+        sender_demand: o.get("senderDemand").map(Value::to_string),
         policy_blocks: policy_blocks(o)?,
         delivery: delivery(o)?,
-    })
-}
-
-/// solve.h's `senderDemand`: absent where no path pinned a sender, and neither it nor a list in it empty.
-fn sender_demand(o: &Map<String, Value>) -> Read<Vec<Vec<SenderPin>>> {
-    let Some(v) = o.get("senderDemand") else {
-        return Ok(vec![]);
-    };
-    let filled = |v| {
-        let list = array(v, "senderDemand")?;
-        if list.is_empty() {
-            return Err("`senderDemand` holds an empty list".to_owned());
-        }
-        Ok(list)
-    };
-    filled(v)?
-        .iter()
-        .map(|together| filled(together)?.iter().map(sender_pin).collect())
-        .collect()
-}
-
-fn sender_pin(v: &Value) -> Read<SenderPin> {
-    let o = object(v, "senderDemand")?;
-    Ok(SenderPin {
-        principal: str_of(o, "principal")?,
-        equals: str_of(o, "equals")?,
-        kind: str_of(o, "kind")?,
-        loose: bool_of(o, "loose")?,
-        subject: text_if(o, "subject")?,
     })
 }
 
@@ -93,46 +64,6 @@ mod tests {
             v["policyBlocks"] = b;
         }
         v.as_object().expect("an object").clone()
-    }
-
-    /// A path's senders stay together and paths stay apart; an empty list, a flat one or a pin without a member refuses
-    /// the entry.
-    #[test]
-    fn a_parked_search_states_the_senders_each_path_needs_together() {
-        let pin = |equals: &str| {
-            serde_json::json!({"principal": "origin", "equals": equals, "kind": "string", "loose": false,
-                               "subject": "origin"})
-        };
-        let of = |demand: Value| {
-            let mut o = parked(None);
-            o.insert("senderDemand".to_owned(), demand);
-            read(&o).map(|p| {
-                p.sender_demand
-                    .iter()
-                    .map(|t| t.iter().map(|p| p.equals.clone()).collect())
-                    .collect::<Vec<Vec<String>>>()
-            })
-        };
-        assert_eq!(
-            of(serde_json::json!([[pin("a"), pin("b")], [pin("c")]])).expect("a demand"),
-            [vec!["a", "b"], vec!["c"]]
-        );
-        assert!(
-            read(&parked(None))
-                .expect("a search")
-                .sender_demand
-                .is_empty()
-        );
-        let mut short = pin("a");
-        short.as_object_mut().expect("an object").remove("equals");
-        for bad in [
-            serde_json::json!([]),
-            serde_json::json!([[]]),
-            serde_json::json!([pin("a")]),
-            serde_json::json!([[short]]),
-        ] {
-            assert!(of(bad).is_err());
-        }
     }
 
     /// Each refusal states its directive, its policy and the payload; an entry with no refusal states none, and a

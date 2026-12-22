@@ -15,7 +15,7 @@ static void probes_idbkpwalk(const char *js, Probe *tab, int *n) {
 
     for (i = 0; i < 4; i++) {
         const char *why = NULL; int tt = 1;
-        fold_row(&tt, &why, param_value_is(js, "/api/idbkw-put", "got", R[i].got), R[i].why);
+        fold_row(&tt, &why, param_env_arm_is(js, "/api/idbkw-put", "got", R[i].got), R[i].why);
         rows[i] = (Probe){ R[i].row, tt, "/api/idbkw-put", SESS_EXPLORE, why };
     }
     probes_append(tab, n, rows, 4);
