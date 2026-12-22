@@ -54,6 +54,7 @@
 #include "core/html/html_base_element.h"   /* §4.2.3's get an element's target, which step 18 runs */
 #include "core/html/html_dialog.h"
 #include "core/html/html_form.h"
+#include "core/html/integer_microsyntax.h"
 #include "core/html/parse_url.h"
 #include "core/html/html_form_named.h"
 #include "core/html/hyperlink.h"   /* §4.6.5's get an element's noopener, which step 21 runs */
@@ -3315,21 +3316,19 @@ JSValue html_form_select_option_list(JSContext *ctx, lxb_dom_node_t *select)
     return arr;
 }
 
-/* §4.10.7's DISPLAY SIZE: the `size` attribute parsed as a non-negative integer, or 4 when `multiple` is
-   present and 1 otherwise. */
+/* HTML §4.10.7 "The select element"'s display size: the `size` attribute by the rules for parsing non-negative integers, or
+   where it has none, 4 with `multiple` and 1 without. The standard makes `size=0` a display size of 0; Chrome 159 reads it
+   as no size (HTMLSelectElement::ParseAttribute), so its list box has four rows and its drop-down selects its first
+   option. */
 long html_form_select_display_size(lxb_dom_element_t *sel)
 {
-    size_t len = 0, i;
+    size_t len = 0;
     const char *v = attr_of(sel, "size", &len);
-    long r = 0;
+    HtmlInteger n;
 
-    if (!v || !len) return has_attr(sel, "multiple") ? 4 : 1;
-    for (i = 0; i < len; i++) {
-        if (v[i] < '0' || v[i] > '9') return has_attr(sel, "multiple") ? 4 : 1;
-        r = r * 10 + (v[i] - '0');
-        if (r > 1000000) return r;   /* the value only ever decides "is it 1", so magnitude past this is moot */
-    }
-    return r;
+    if (v != NULL && html_parse_non_negative_integer(v, len, &n) && !n.overflow && n.value > 0 && n.value <= UINT32_MAX)
+        return (long)n.value;
+    return has_attr(sel, "multiple") ? 4 : 1;
 }
 
 JSValue html_form_placeholder_label_option(JSContext *ctx, JSValueConst select)

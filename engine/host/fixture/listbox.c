@@ -9,7 +9,8 @@ static void probes_listbox(const char *js, Probe *tab, int *n) {
         { "listbox-items", "/api/lb/items", "OK4", "a list box's boxes or colors are not Chrome's" },
         { "listbox-drop", "/api/lb/drop", "OK2", "a list box's boxes or colors are not Chrome's" },
         { "listbox-look", "/api/lb/look", "OK5", "a list box's boxes or colors are not Chrome's" },
-        { "listbox-fork-size", "/api/lbFork/size", "36", "the arm that sets the display size" },
+        { "listbox-parse", "/api/lb/parse", "OK18", "a list box's boxes or colors are not Chrome's" },
+        { "listbox-fork-size", "/api/lbFork/size", "40", "the arm that sets the display size" },
         { "listbox-fork-item", "/api/lbFork/item", "126", "the arm that makes an option taller" },
     };
     Probe rows[COUNTOF(R)];
