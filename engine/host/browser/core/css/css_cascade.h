@@ -88,12 +88,14 @@ void css_cascade_free(CssCascade *c);
    `value` is COPIED. */
 void css_cascade_add(CssCascade *c, CssOrigin origin, bool important, bool element_attached,
                      const CssLayerNode *layer, uint32_t specificity, uint32_t proximity, uint32_t seq,
-                     uint32_t decl_order, const char *value);
+                     uint32_t decl_order, const char *value, const char *base);
+/* `base` is what a relative URL in the value resolves against, css-values-4 §4.5.4 "URL Processing Model"'s style resource
+   base URL: the declaring sheet's location, or NULL for the document's base URL. BORROWED past the cascade. */
 
 /* §6's CASCADED VALUE: the declaration §6.1 sorts highest, with §7.3's roll-backs discharged. OWNED. NULL when
    no declaration was added, which is §7.1 and §7.2's "unless the cascade results in a value" and a real answer
    rather than a missing one. The layer order must be sealed. With a value, `*origin` is the origin of the
-   declaration it came from, which Blink's CascadeResolver::CollectFlags keeps for the author's. */
-char *css_cascade_value(CssCascade *c, CssOrigin *origin);
+   declaration it came from, which Blink's CascadeResolver::CollectFlags keeps for the author's, and `*base` its base. */
+char *css_cascade_value(CssCascade *c, CssOrigin *origin, const char **base);
 
 #endif
