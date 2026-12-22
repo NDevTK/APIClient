@@ -16,7 +16,6 @@
 #include "core/events/event_target.h"
 #include "core/html/close_watcher.h"
 #include "core/html/close_watcher_interface.h"
-#include "solver/concolic.h"
 
 static JSClassID g_cw_class;
 static JSValue   g_slot_key = JS_UNDEFINED;   /* the internal close watcher slot's key, the agent's */
@@ -88,28 +87,22 @@ static JSValue js_cw_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     /* Step 3. An absent member and `undefined` are the same (Web IDL §3.2.17 step 4.1.4). */
     sig = idl_dict_get(ctx, opts, "signal");
     if (!JS_IsUndefined(sig)) {
-        /* An AbortSignal, or unknown external input, which the member loop crosses as itself.
+        /* The conversion refuses an unknown, which is no platform object (Web IDL §3.2.15). */
+        DCHECK(abort_signal_is(ctx, sig), "a CloseWatcher's `signal` was converted to something that is no AbortSignal");
+        /* Step 3.1. An aborted signal takes no further algorithm. */
+        if (abort_signal_aborted(ctx, sig))
+            close_watcher_destroy(ctx, watcher);
+        else {
+            JSValueConst data[1];
+            JSValue algo;
 
-           Named residual. Not covered: an unknown `signal`, on which this skips step 3. Next diff builds: a fork
-           over whether it is a signal already aborted, one not aborted, or no AbortSignal (a TypeError), at a stage
-           of a constructor machine. Absence shows as: `new CloseWatcher({signal: unknown})` stopping a dev build. */
-        IDL_DCHECK_MEMBER(abort_signal_is(ctx, sig), sig, "signal", "`AbortSignal signal`");
-        if (abort_signal_is(ctx, sig)) {
-            /* Step 3.1. An aborted signal takes no further algorithm. */
-            if (abort_signal_aborted(ctx, sig))
-                close_watcher_destroy(ctx, watcher);
-            else {
-                JSValueConst data[1];
-                JSValue algo;
-
-                data[0] = watcher;
-                algo = JS_NewCFunctionData(ctx, js_cw_signal_destroy, 0, 0, 1, data);   /* step 3.2 */
-                CHECK(!JS_IsException(algo),
-                      "close watcher: the abort algorithm for a signal-scoped CloseWatcher could not be "
-                      "allocated — a dropped one is a watcher that outlives the signal that owns it");
-                abort_signal_add_algorithm(ctx, sig, algo);   /* the signal takes its own reference */
-                JS_FreeValue(ctx, algo);
-            }
+            data[0] = watcher;
+            algo = JS_NewCFunctionData(ctx, js_cw_signal_destroy, 0, 0, 1, data);   /* step 3.2 */
+            CHECK(!JS_IsException(algo),
+                  "close watcher: the abort algorithm for a signal-scoped CloseWatcher could not be "
+                  "allocated — a dropped one is a watcher that outlives the signal that owns it");
+            abort_signal_add_algorithm(ctx, sig, algo);   /* the signal takes its own reference */
+            JS_FreeValue(ctx, algo);
         }
     }
     JS_FreeValue(ctx, sig);
