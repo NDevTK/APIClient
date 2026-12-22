@@ -2157,6 +2157,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/operands.h"
 #include "fixture/scripts.h"
 #include "fixture/dom.h"
+#include "fixture/domerror.h"
+#include "fixture/addition.h"
+#include "fixture/domunknown.h"
+#include "fixture/domscroll.h"
+#include "fixture/domforms.h"
+#include "fixture/byidseam.h"
 #include "fixture/isolation.h"
 #include "fixture/platform.h"
 #include "fixture/windowclose.h"
@@ -2905,6 +2911,12 @@ TF_DOCS[] = {
     { "operands", HTML_OPERANDS },
     { "scripts", HTML_SCRIPTS },
     { "dom", HTML_DOM },
+    { "domerror", HTML_DOMERROR },
+    { "addition", HTML_ADDITION },
+    { "domunknown", HTML_DOMUNKNOWN },
+    { "domscroll", HTML_DOMSCROLL },
+    { "domforms", HTML_DOMFORMS },
+    { "byidseam", HTML_BYIDSEAM },
     { "isolation", HTML_ISOLATION },
     { "platform", HTML_PLATFORM },
     { "windowclose", HTML_WINDOWCLOSE },
