@@ -771,15 +771,16 @@ impl RecordStore {
 
     /// `sent` added to each endpoint it was sent to that `to` takes; those where it is the first of its shape.
     fn sent(&mut self, sent: &Kept, to: impl Fn(&GroupKey) -> bool) -> Vec<GroupKey> {
-        let (body, keys) = observed::read(&sent.exchange, &self.splits);
+        let parts = observed::read(&sent.exchange, &self.splits);
         let mut new = Vec::new();
-        for key in keys.into_iter().filter(to) {
+        for part in parts.into_iter().filter(|p| to(&p.key)) {
+            let key = part.key;
             let split = self.splits.of(&key);
             let e = self
                 .observed
                 .entry(key.clone())
                 .or_insert_with(|| Endpoint::new(key.clone(), split));
-            if e.add(sent, body.clone()) {
+            if e.add(sent, part.body, part.beside) {
                 new.push(key.clone());
             }
             self.feed.upsert(Row::Observed(Box::new(e.row.clone())));

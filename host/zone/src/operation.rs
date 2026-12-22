@@ -154,29 +154,64 @@ fn of_request(nodes: &[Node], at: usize) -> Option<Operation> {
         .map(|m| named("method", m))
 }
 
+/// An operation a request states, and the requests of its batch that state it, by their places among the body's nodes;
+/// none where the request is no batch.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Stated {
+    pub operation: Operation,
+    pub items: Vec<usize>,
+}
+
 /// The operations of a request whose body is `body` and whose query's params are `query`, each once, by value and then
 /// member.
-pub fn of(body: Option<&Composed>, query: &[(&str, &str)]) -> Vec<Operation> {
-    let mut found = Vec::new();
+pub fn of(body: Option<&Composed>, query: &[(&str, &str)]) -> Vec<Stated> {
+    let mut found: Vec<Stated> = Vec::new();
+    let mut state = |operation: Operation, item: Option<usize>| match found
+        .iter_mut()
+        .find(|s| s.operation == operation)
+    {
+        Some(s) => s.items.extend(item),
+        None => found.push(Stated {
+            operation,
+            items: item.into_iter().collect(),
+        }),
+    };
     if let Some(nodes) = body.map(|b| b.nodes.as_slice()) {
-        match nodes[0].value {
-            NodeValue::Array(_) => {
-                let batch = items(nodes, 0);
-                found.extend(batch.into_iter().filter_map(|k| of_request(nodes, k)));
+        if matches!(nodes[0].value, NodeValue::Array(_)) {
+            for k in items(nodes, 0) {
+                if let Some(o) = of_request(nodes, k) {
+                    state(o, Some(k));
+                }
             }
-            _ => found.extend(of_request(nodes, 0)),
+        } else if let Some(o) = of_request(nodes, 0) {
+            state(o, None);
         }
     }
-    let named = query
-        .iter()
-        .filter(|(n, v)| *n == "operationName" && !v.is_empty());
-    found.extend(named.map(|(n, v)| Operation {
-        member: (*n).to_owned(),
-        value: (*v).to_owned(),
-    }));
-    found.sort_by(|a, b| (&a.value, &a.member).cmp(&(&b.value, &b.member)));
-    found.dedup();
+    for (n, v) in query {
+        if *n == "operationName" && !v.is_empty() {
+            let (member, value) = ((*n).to_owned(), (*v).to_owned());
+            state(Operation { member, value }, None);
+        }
+    }
+    let by = |s: &Stated| (s.operation.value.clone(), s.operation.member.clone());
+    found.sort_by_key(by);
     found
+}
+
+/// The batch `body` with `keep` alone of its requests, and how many it held beside them.
+pub fn alone(body: &Composed, keep: &[usize]) -> (Composed, usize) {
+    let all = items(&body.nodes, 0);
+    let mut nodes = vec![Node {
+        value: NodeValue::Array(keep.len()),
+        ..body.nodes[0].clone()
+    }];
+    for &k in keep {
+        nodes.push(body.nodes[k].clone());
+        let held = body.nodes[k + 1..].iter();
+        nodes.extend(held.take_while(|n| n.depth > body.nodes[k].depth).cloned());
+    }
+    let encoding = body.encoding;
+    (Composed { encoding, nodes }, all.len() - keep.len())
 }
 
 #[cfg(test)]
@@ -215,7 +250,8 @@ mod tests {
                 panic!("a text")
             };
             let ops = of(Some(&c), &[]);
-            ops.into_iter().map(|o| (o.member, o.value)).collect()
+            let of = |s: Stated| (s.operation.member, s.operation.value);
+            ops.into_iter().map(of).collect()
         };
         let one = |m: &str, v: &str| (m.to_owned(), v.to_owned());
         assert_eq!(
@@ -235,6 +271,6 @@ mod tests {
         for none in [r#"{"method":"GET"}"#, r#"{"query":"shoes"}"#, "[]", "a"] {
             assert!(of_body(none).is_empty(), "{none}");
         }
-        assert_eq!(of(None, &[("operationName", "Z")])[0].value, "Z");
+        assert_eq!(of(None, &[("operationName", "Z")])[0].operation.value, "Z");
     }
 }

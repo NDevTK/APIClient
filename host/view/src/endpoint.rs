@@ -179,6 +179,8 @@ pub struct ObservedRequest {
     /// The headers the page set, and the body's Content-Type; never one the browser adds.
     pub headers: Vec<(String, String)>,
     pub body: Option<Body>,
+    /// How many requests of other operations the page sent in one batch with it, which `body` leaves out.
+    pub beside: usize,
     /// Whether the request included credentials, and the names of the cookies it sent.
     pub credentialed: bool,
     pub cookies: Vec<String>,
