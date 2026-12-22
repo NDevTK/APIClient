@@ -158,11 +158,13 @@ mod tests {
             .map(|r| {
                 let f: Vec<&str> = r.split(',').map(str::trim).collect();
                 let token = f[1].trim_matches('"').to_owned();
-                assert!(
-                    f[2].starts_with("0)") || f[2].starts_with("1)"),
-                    "a NOVELTY_KINDS row whose counted flag is not 0 or 1: {r}"
-                );
-                (token, f[2].starts_with('1'))
+                let used = f[2].split(')').next();
+                let counted = match used {
+                    Some("NOVELTY_COUNTED") => true,
+                    Some("NOVELTY_CREDIT" | "NOVELTY_NAME") => false,
+                    _ => panic!("a NOVELTY_KINDS row of no use novelty.h lists: {r}"),
+                };
+                (token, counted)
             })
             .collect();
         let ours: Vec<(String, bool)> = Kind::ALL
