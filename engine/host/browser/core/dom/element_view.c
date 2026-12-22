@@ -32,6 +32,7 @@
 #include "core/geometry/dom_rect_list.h"
 #include "core/idl_args.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/control_text.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/generated_content.h"
@@ -431,15 +432,15 @@ static bool ev_not_potentially_scrollable_in_either_axis(const EvTarget *t)
 }
 
 /* CSSOM VIEW §6's step 1 for the four `client*` members is "if the element has no associated box OR IF THE BOX
-   IS INLINE, return zero". An INLINE box is CSS Display's `inline flow` — a computed `display` of `inline` —
-   and NOT `inline-block`, which has a padding edge and border widths and answers with them. Anything this
-   engine cannot place in one of those two reaches step 3's DFAIL rather than a zero. */
+   IS INLINE, return zero". An INLINE box is CSS Display's `inline flow` — a computed `display` of `inline` on an
+   element that is not replaced — and NOT an atomic inline-level box, an `inline-block` or a replaced element's (CSS
+   2.2 §9.2.2 "Inline-level elements and inline boxes"), which has a padding edge and border widths and answers with
+   them. */
 static bool ev_box_is_inline(const EvTarget *t)
 {
-    CssDisplay d = css_computed_display(lxb_dom_interface_element(t->node));
-    bool inl = css_display_spells(d, CSS_KEYWORD_INLINE);
+    lxb_dom_element_t *el = lxb_dom_interface_element(t->node);
 
-    return inl;
+    return css_display_spells(css_computed_display(el), CSS_KEYWORD_INLINE) && !replaced_element_is(el);
 }
 
 /* ---- §6's `scrollTop` and `scrollLeft` ------------------------------------------------------------------- */
@@ -1119,6 +1120,17 @@ static EvExtentArea ev_scroll_extent_early(JSContext *ctx, const EvTarget *t, bo
 
 /* ---- §6's `clientWidth`, `clientHeight`, `clientTop` and `clientLeft` ------------------------------------- */
 
+/* The horizontal padding of `el` that Chrome leaves outside its client area, to `out[0]` (left) and `out[1]` (right):
+   Chrome 159.0.8154.112 answers a text field's inner editor for `clientWidth` and its left edge for `clientLeft`, where
+   §6 states the padding edge, so `<input style="border:2px solid; padding:0 10px 0 7px">` has a `clientLeft` of 9.
+   Zero for every other element, a textarea included. False is "not yet". */
+static bool ev_client_padding_ask(lxb_dom_element_t *el, CssPx out[2])
+{
+    out[0] = out[1] = css_px(0.0);
+    return control_text_kind(el) != CONTROL_TEXT_FIELD ||
+           (used_value_px_ask(el, "padding-left", &out[0]) && used_value_px_ask(el, "padding-right", &out[1]));
+}
+
 /* Steps 1 and 2, which read no layout: true with `*out` answered, false for step 3's padding edge. */
 static bool ev_client_extent_direct(JSContext *ctx, const EvTarget *t, bool vertical, JSValue *out)
 {
@@ -1192,7 +1204,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     lxb_dom_element_t *el = element_of_value(hdr->this_val);
     LayoutJobDrive d;
     EvTarget t;
-    CssPx px = css_px(0.0);
+    CssPx px = css_px(0.0), pad[2];
     int rc;
 
     (void)argc; (void)argv; (void)cb_result; (void)out_cb; (void)out_argc;
@@ -1222,7 +1234,8 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         }
     }
     while (s->measures && block_flow_drive_deferred(&d)) {
-        if (used_value_padding_edge_ask(el, vertical, &px)) {
+        if (used_value_padding_edge_ask(el, vertical, &px) && (vertical || ev_client_padding_ask(el, pad))) {
+            if (!vertical) px = css_px_sub(px, css_px_add(pad[0], pad[1]));
             done = true;
             break;
         }
@@ -1276,6 +1289,7 @@ static int g_id_client_width = -1, g_id_client_height = -1;
 static JSValue ev_client_edge(JSContext *ctx, const EvTarget *t, bool vertical)
 {
     CssLength len;
+    CssPx pad[2];
 
     /* step 1 */
     if (!t->has_box || ev_box_is_inline(t)) return ev_long(ctx, 0.0);
@@ -1287,6 +1301,10 @@ static JSValue ev_client_edge(JSContext *ctx, const EvTarget *t, bool vertical)
            "css-backgrounds-3 §3.3's `Computed value:` line is `absolute length, snapped as a border width` "
            "and every arm of that derivation produces one, so a percentage or a keyword here is a "
            "computed-value rule that did not run");
+    if (!vertical) {
+        LAYOUT_READ(ev_client_padding_ask(lxb_dom_interface_element(t->node), pad));
+        len.px = css_px_add(len.px, pad[0]);
+    }
     return ev_length_long(ctx, len.px);
 }
 
