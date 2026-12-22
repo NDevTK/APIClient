@@ -282,7 +282,9 @@ static int cow_hooks_off(void) { return g_capturing > 0 || g_swapping > 0; }
 
 /* A parked flow's teardown runs while that flow is not switched in: the world current then is the running
    flow's, or the baseline at a rest point. Whatever the freed flow wrote lives in its own delta and goes with
-   it, so its teardown writes no slot of any world. Counted so the write hooks below can refuse one. */
+   it, so its teardown writes no slot of any world. The engine's own records are no world's: a teardown may write one
+   inside cow_engine_write_begin's bracket, which no delta captures (pending.c gives back the heap of a record whose
+   last reader the flow was). Counted so the write hooks below can refuse any other. */
 static int g_releasing;
 void cow_release_scope_begin(void) { g_releasing++; }
 void cow_release_scope_end(void)
@@ -291,9 +293,10 @@ void cow_release_scope_end(void)
     g_releasing--;
 }
 #define COW_REFUSE_RELEASE_WRITE(what)                                                                      \
-    DCHECK(g_releasing == 0, "a parked flow's teardown wrote " what " — it runs in another flow's world, or " \
-                             "in the baseline at a rest point, never its own; what it entered goes with its "  \
-                             "delta, so the teardown gives back references and writes nothing")
+    DCHECK(g_releasing == 0 || g_engine_write_depth != 0,                                                   \
+           "a parked flow's teardown wrote " what " — it runs in another flow's world, or in the baseline " \
+           "at a rest point, never its own; what it entered goes with its delta, so the teardown gives "    \
+           "back references and writes nothing")
 
 /* A compile stint is no world's act (quickjs.h's JS_FlowInCompileStint): it writes only what a stint created, and
    what a stint created no world writes. Asked at every hook that names the object written, ahead of the route
