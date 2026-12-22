@@ -20,6 +20,7 @@
 #include "solver/dom_seal.h"   /* …and the node by the seal's name for it */
 #include "solver/source_cut.h" /* a member's read sources and cuts, the 'z' and 't' records */
 #include "solver/reply_record.h"   /* the reply records a member's register names, the 'R' records */
+#include "solver/act_replay.h"   /* the person's acts a path re-executes, the 'L' and 'A' records */
 #include "solver/recipe.h"   /* the digest a re-fire's 'F' record is named by */
 #include "solver/reply_bytes.h"   /* …and the store a decoding body's reply is read from, the 'Y' record */
 #include "core/crypto/secure_hash.h"   /* …and the digest confirming two bodies' bytes equal, a 'y' record's `=` */
@@ -685,8 +686,8 @@ static DeliveryCompose *park_compose_unhex(const char *p, const char *end)
      - `cand_verifying` is not state at all. solve_flow_begin sets it from `cand_src` on EVERY switch-in, so it
        is a restatement of "this flow has a candidate" that the scheduler re-derives before the flow runs an
        opcode. Carrying it would be carrying a duplicate of a field already here.
-     - `cand_eval_owned` is a verdict on a write of this run, and a rebuilt candidate replays from the baseline
-       and re-runs that write, so the replay states it again. A fire is never carried either: it is recorded
+     - What its own writes said (`cand_eval_owned` and the marks beside it) is the 'u' record's for a same-build
+       restore, and a rebuilt candidate re-runs those writes. A fire is never carried either: it is recorded
        where the marker runs, so a rebuilt flow records one only by observing it. */
 static void park_compose_hex(const DeliveryCompose *dc);
 
@@ -714,7 +715,7 @@ static void park_rec_cand(const Flow *f, long id)
        search. solve_candidate_root asserts that the search is there and knows its route; this asserts that
        what came back is a field the grammar can carry, so a record short of the whole identity cannot be
        written. */
-    root = solve_candidate_root(f->cand_src, fire_target_sink(&f->fire));
+    root = solve_candidate_root(f);
     DCHECK(root && *root,
            "an @S candidate was parked with no delivery ROOT — the source, the root, the payload and the sink "
            "class are ONE identity, and a record holding three of the four resumes a flow that fires and then "
@@ -747,6 +748,14 @@ static void park_rec_cand(const Flow *f, long id)
     park_hex(root);
     park_str(",");
     park_chain(concolic_source_chain(root, f->cand_gsrc, f->cand_gn));
+    {
+        char *in = solve_candidate_inputs(f);
+
+        if (in) park_hex(in);
+        else park_str("-");
+        park_str(",");
+        free(in);
+    }
     /* The world's further deliveries (flow_deliveries_text), `-` for none: inputs the candidate runs under, so
        a record without them would resume a verification as the unsolved fire it verifies. */
     {
@@ -786,6 +795,14 @@ static void park_rec_cand(const Flow *f, long id)
     park_str(",");
     park_compose_hex(f->compose);
     park_str(",");
+    /* The write its route ends at (flow.h's FlowCandWrite), `<frames>:<path>:<route>:<end>`. */
+    {
+        char at[96];
+
+        snprintf(at, sizeof at, "%d:%016llx:%d:%u,", f->cand_write.frames, (unsigned long long)f->cand_write.path,
+                 f->cand_write.route, (unsigned)f->cand_write.end);
+        park_str(at);
+    }
     /* The re-fire the candidate is a member of (Flow.cand_refire) by its recipe digest and marker, `-` for none:
        both are hex and decimal digits, so the field needs no hex of its own. */
     if (f->cand_refire) {
@@ -1100,9 +1117,9 @@ static void park_rec_assumed(const Flow *f)
 }
 
 /* One 'o' record per member of `f`'s chain of drives, oldest first, which is the order a resumed claimant builds
-   their calls in: `o<locator>,<r or t>,<document name hex>,<act hex, or - for none>` (flow.h's `orphan_chain`,
-   `orphan_seat_n`, `orphan_chain_doc`, `orphan_acts`), `r` for a member a seat opened, which a route handed the
-   recording, and `t` for one a take minted. A replay reads the act from the body it is handed; a restore keeps it. */
+   their calls in: `o<locator>,<r or t><, or +><document name hex>,<act hex, or - for none>` (flow.h's
+   `orphan_chain`, `orphan_seat_n`, `orphan_again`, `orphan_chain_doc`, `orphan_acts`), `r` for a member a seat
+   opened, which a route handed the recording, `t` for one a take minted, and `+` for a listener's later event. A replay reads the act from the body it is handed; a restore keeps it. */
 static void park_rec_orphan(const Flow *f)
 {
     char rec[17];
@@ -1120,7 +1137,8 @@ static void park_rec_orphan(const Flow *f)
         park_open_rec();
         park_str("o");
         park_str(rec);
-        park_str(k < f->orphan_seat_n ? ",r," : ",t,");
+        park_str(k < f->orphan_seat_n ? ",r" : ",t");
+        park_str(f->orphan_again[k] ? "+" : ",");
         park_hex(world_doc_name(f->orphan_chain_doc[k]));   /* the document the member's body belongs to */
         park_str(",");
         if (f->orphan_acts[k]) park_hex(f->orphan_acts[k]);   /* the act that calls it, which a restore keeps */
@@ -1196,9 +1214,9 @@ static void park_rec_commit(const char *vector, int taken, FlowCommitArm arm, in
     }
 }
 
-static void park_rec_deliver(const char *record, const char *sender_origin, int64_t due, int64_t sent)
+static void park_rec_deliver(const char *record, const char *sender_origin, FlowArrival at)
 {
-    char due_s[48];
+    char at_s[96];
 
     DCHECK(record != NULL && *record && sender_origin != NULL && *sender_origin,
            "a routed delivery was written to the park document missing its record or the sender ORIGIN the "
@@ -1209,10 +1227,11 @@ static void park_rec_deliver(const char *record, const char *sender_origin, int6
     park_hex(record);
     park_str(",");
     park_hex(sender_origin);
-    DCHECKF(sent >= 0, "a routed delivery was written to the park document at sender point %lld — the edge "
-                       "refused a negative clock, and the queue carries the point it accepted", (long long)sent);
-    snprintf(due_s, sizeof due_s, ",%lld,%lld", (long long)due, (long long)sent);
-    park_str(due_s);
+    DCHECKF(at.sent >= 0, "a routed delivery was written to the park document at sender point %lld — the edge "
+                          "refused a negative clock, and the queue carries the point it accepted", (long long)at.sent);
+    snprintf(at_s, sizeof at_s, ",%lld,%lld,%lld,%d", (long long)at.due, (long long)at.sent, (long long)at.came,
+             at.came_slot);
+    park_str(at_s);
 }
 
 /* THE SEGMENT ORDINALS — the cross-tier NAME of a frozen decision segment, valid only inside one park document
@@ -1265,13 +1284,13 @@ static void park_doc_agrees(void)
                g_parked_census.gapsets + g_parked_census.decisions + g_parked_census.paid +
                g_parked_census.replies + g_parked_census.chains + g_parked_census.trails +
                g_parked_census.performed + g_parked_census.joins + g_parked_census.declines +
-               g_parked_census.dom_blocks + g_parked_census.blobs + g_parked_census.refires;
+               g_parked_census.dom_blocks + g_parked_census.blobs + g_parked_census.refires + g_parked_census.acts;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
             "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
             "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld, D %ld, N %ld, "
-            "B %ld, F %ld. A record kind was written without counting itself, so every host "
+            "B %ld, F %ld, L+A %ld. A record kind was written without counting itself, so every host "
             "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
             "is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
@@ -1283,7 +1302,7 @@ static void park_doc_agrees(void)
             g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions, g_parked_census.paid,
             g_parked_census.replies, g_parked_census.chains, g_parked_census.trails, g_parked_census.performed,
             g_parked_census.joins, g_parked_census.declines, g_parked_census.dom_blocks, g_parked_census.blobs,
-            g_parked_census.refires);
+            g_parked_census.refires, g_parked_census.acts);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -1485,11 +1504,12 @@ static char *park_rows_text(const Flow *f)
 
         CHECK(rec && org, "the cold tier could not read a delivery to compare two recipes");
         {
-            char *od = reclaim_malloc(strlen(org) + 48);
+            const FlowArrival at = flow_deliver_entry_at(e);
+            char *od = reclaim_malloc(strlen(org) + 96);
 
             CHECK(od != NULL, "the cold tier could not name a delivery's due point to compare two recipes");
-            snprintf(od, strlen(org) + 48, "%s,%lld,%lld", org, (long long)flow_deliver_due(f, k),
-                     (long long)flow_queue_entry_sent(e));
+            snprintf(od, strlen(org) + 96, "%s,%lld,%lld,%lld,%d", org, (long long)at.due, (long long)at.sent,
+                     (long long)at.came, at.came_slot);
             park_rows_put(&out, &len, 'm', rec, od);
             free(od);
         }
@@ -1522,10 +1542,20 @@ static char *park_rows_text(const Flow *f)
         park_rows_put(&out, &len, 'D', at, f->decl_req[k]);
         park_rows_put(&out, &len, 'D', at, f->decl_why[k]);
     }
+    for (k = 0; act_replay_parked(f) && k < f->person.n; k++) {
+        char list[16], at[48];
+        int64_t clock;
+        int cursor;
+
+        act_replay_point(&f->person, k, &clock, &cursor);
+        snprintf(list, sizeof list, "%d", f->person.list);
+        snprintf(at, sizeof at, "%lld,%d", (long long)clock, cursor);
+        park_rows_put(&out, &len, 'A', list, at);
+    }
     return out;
 }
 
-/* Whether two parked flows write the same 'r', 'm', 'M', 'J', 'Q' and 'D' rows: the rest of what a recipe replays
+/* Whether two parked flows write the same 'r', 'm', 'M', 'J', 'Q', 'D' and 'A' rows: the rest of what a recipe replays
    beside its path. */
 static int park_rows_equal(const Flow *a, const Flow *b)
 {
@@ -1550,6 +1580,8 @@ static int park_recipe_cmp(const void *pa, const void *pb)
         int c = memcmp(a->orphan_chain, b->orphan_chain, (size_t)a->orphan_chain_n * sizeof *a->orphan_chain);
         if (c) return c;
         c = memcmp(a->orphan_chain_doc, b->orphan_chain_doc, (size_t)a->orphan_chain_n * sizeof *a->orphan_chain_doc);
+        if (c) return c;
+        c = memcmp(a->orphan_again, b->orphan_again, (size_t)a->orphan_chain_n * sizeof *a->orphan_again);
         if (c) return c;
     }
     return ca < cb ? -1 : ca > cb;
@@ -2082,10 +2114,11 @@ static void park_rec_worlds(const Flow *f)
     uint32_t n = world_chain_to(f->world, park_world_named, &chain), k = n, parent;
     char rec[40];
     const FlowPathCounters *pc = park_reached(f);
-    /* flow_ask_owed and flow_ask_clock over the reached counters; an unpicked resumed stub owes no ask. */
-    const int owed = !f->resume_stub && (pc->reask_slot != 0 || pc->rereach_path != 0);
+    const int64_t entry = world_branch_at(f->world);
+    /* flow_ask_owed and flow_ask_clock over the reached counters; an unpicked resumed stub owes no ask. A member
+       replaying another build's park holds a root world, entered before every clock, whatever its counters owe. */
+    const int owed = entry != WORLD_AT_NONE && !f->resume_stub && (pc->reask_slot != 0 || pc->rereach_path != 0);
     const int64_t clock = pc == &f->pc ? engine_reply_clock(f) : pc->path_work + pc->reply_skip,
-                  entry = world_branch_at(f->world),
                   ask = (pc->reask_slot != 0 ? pc->reask_path : pc->rereach_path) + pc->reply_skip;
 
     if (park_world_named(chain[n - 1])) k = n - 1;
@@ -2917,14 +2950,12 @@ static void park_cut_render(ParkPut put, void *arg, int served, int n, char *con
 
 /* A member's sources: `t<read>,<cuts>,<due>,<log>,<hold_on>,<hold_end>,<held>`, then each read source, each cut's
    ordinal, each source a read is parked to cut before, each delivery as
-   `<occurrence>,<due>,<sender point>,<record hex>,<origin hex>`, each held one. */
+   `<occurrence>,<due>,<sender point>,<came>,<came slot>,<record hex>,<origin hex>` (PathDelivery), each held one. */
 typedef struct {
     int nr, nc, nd, nl, hold_on, hold_end, nh;
     char *const *read, *const *due;
     const uint32_t *cut;
-    const char *const *log, *const *held, *const *log_org, *const *held_org;
-    const int64_t *log_at, *held_at, *log_sent, *held_sent;
-    const int *log_occ, *held_occ;
+    const PathDelivery *log;   /* `nl` delivered, then `nh` held */
 } ParkSources;
 static void park_sources_render(ParkPut put, void *arg, const ParkSources *s)
 {
@@ -2935,19 +2966,14 @@ static void park_sources_render(ParkPut put, void *arg, const ParkSources *s)
     for (int i = 0; i < s->nr; i++) park_put_hex(put, arg, s->read[i]);
     for (int i = 0; i < s->nc; i++) park_put_num(put, arg, s->cut[i]);
     for (int i = 0; i < s->nd; i++) park_put_hex(put, arg, s->due[i]);
-    for (int i = 0; i < s->nl; i++) {
-        park_put_num(put, arg, s->log_occ[i]);
-        park_put_num(put, arg, s->log_at[i]);
-        park_put_num(put, arg, s->log_sent[i]);
-        park_put_hex(put, arg, s->log[i]);
-        park_put_hex(put, arg, s->log_org[i]);
-    }
-    for (int i = 0; i < s->nh; i++) {
-        park_put_num(put, arg, s->held_occ[i]);
-        park_put_num(put, arg, s->held_at[i]);
-        park_put_num(put, arg, s->held_sent[i]);
-        park_put_hex(put, arg, s->held[i]);
-        park_put_hex(put, arg, s->held_org[i]);
+    for (int i = 0; i < s->nl + s->nh; i++) {
+        park_put_num(put, arg, s->log[i].occ);
+        park_put_num(put, arg, s->log[i].at.due);
+        park_put_num(put, arg, s->log[i].at.sent);
+        park_put_num(put, arg, s->log[i].at.came);
+        park_put_num(put, arg, s->log[i].at.came_slot);
+        park_put_hex(put, arg, s->log[i].rec);
+        park_put_hex(put, arg, s->log[i].org);
     }
 }
 
@@ -3118,42 +3144,23 @@ static void park_rec_sources(const Flow *f)
 {
     int nl = source_cut_log_n(f->deliv_log), nh = f->hold_on ? source_cut_log_n(f->hold) : 0;
     uint32_t *cut = calloc((size_t)f->cuts_n + 1, sizeof *cut);
-    const char **log = calloc((size_t)(nl + nh) + 1, sizeof *log);
-    const char **org = calloc((size_t)(nl + nh) + 1, sizeof *org);
-    int64_t *at = calloc((size_t)(nl + nh) + 1, sizeof *at);
-    int64_t *sent = calloc((size_t)(nl + nh) + 1, sizeof *sent);
-    int *occ = calloc((size_t)(nl + nh) + 1, sizeof *occ);
+    PathDelivery *log = calloc((size_t)(nl + nh) + 1, sizeof *log);
     ParkSources s;
 
-    CHECK(cut && log && org && at && sent && occ, "cold: OOM writing a member's sources");
+    CHECK(cut && log, "cold: OOM writing a member's sources");
     DCHECK(f->hold_on || (f->hold == NULL && f->hold_end == 0), "a member holds no delivery hold and a hold's log");
     for (int i = 0; i < f->cuts_n; i++) {
         cut[i] = park_map_get(&g_park_cuts, PARK_SERIAL_KEY(source_cut_serial(f->cuts[i])));
         DCHECK(cut[i] != 0, "a member's cut was not written before its sources");
     }
-    for (int i = 0; i < nl + nh; i++) {
-        const struct SourceCutLog *l = i < nl ? f->deliv_log : f->hold;
-
-        log[i] = source_cut_log_rec(l, i < nl ? i : i - nl);
-        org[i] = source_cut_log_org(l, i < nl ? i : i - nl);
-        at[i] = source_cut_log_due(l, i < nl ? i : i - nl);
-        sent[i] = source_cut_log_sent(l, i < nl ? i : i - nl);
-        occ[i] = source_cut_log_occ(l, i < nl ? i : i - nl);
-    }
-    for (int i = 0; i < nl + nh; i++)
-        DCHECK(*log[i] && *org[i] && occ[i] >= 0 && sent[i] >= 0,
-               "a delivery log entry has no record, sender origin, sender point or occurrence");
+    for (int i = 0; i < nl + nh; i++) log[i] = *source_cut_log_at(i < nl ? f->deliv_log : f->hold, i < nl ? i : i - nl);
     s = (ParkSources){ f->src_read_n, f->cuts_n, f->cut_due_n, nl, f->hold_on, f->hold_end, nh, f->src_read,
-                       f->cut_due, cut, log, log + nl, org, org + nl, at, at + nl, sent, sent + nl, occ, occ + nl };
+                       f->cut_due, cut, log };
     park_open_rec();
     park_sources_render(park_put_doc, NULL, &s);
     g_parked_census.sources++;
     free(cut);
     free(log);
-    free(org);
-    free(at);
-    free(sent);
-    free(occ);
 }
 
 /* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: its acts, a
@@ -3420,6 +3427,8 @@ static void park_member_shape_gaps(Flow *f, ParkCrossKinds *k)
     for (int a = 0; a < f->n_agents; a++)
         if (f->agents[a].frame || f->agents[a].parked) park_cross_kind(k, "frame");
     if (f->n_agents != 1) park_cross_kind(k, "agents");
+    /* The acts its recipe states have no record, so a restored path would state a fire without them. */
+    if (f->recipe_acts_n) park_cross_kind(k, "recipe acts");
     park_cross_record(f, k);
 }
 
@@ -3680,6 +3689,45 @@ long cold_park_restorable(void)
     return n;
 }
 
+/* How many acts of each list the park document states, by list. */
+static int *g_park_acts;
+static int g_park_acts_n;
+
+/* The person's acts `f`'s path re-executes: each of its list no earlier member's record named, as
+   `L<list>,<act hex>` in order (act_replay_list_add), then `A<list>[,<reply clock>,<decision cursor>]...`, where the
+   path took each it performed. A member its own instance's list holds no act for writes nothing. */
+static void park_rec_acts(const Flow *f)
+{
+    const int list = f->person.list;
+    char rec[48];
+
+    if (!act_replay_parked(f)) return;
+    if (list >= g_park_acts_n) {
+        g_park_acts = realloc(g_park_acts, (size_t)(list + 1) * sizeof *g_park_acts);
+        CHECK(g_park_acts != NULL, "cold: OOM naming the person's acts a park states");
+        while (g_park_acts_n <= list) g_park_acts[g_park_acts_n++] = 0;
+    }
+    for (; g_park_acts[list] < act_replay_list_n(list); g_park_acts[list]++) {
+        park_open_rec();
+        snprintf(rec, sizeof rec, "L%d,", list);
+        park_str(rec);
+        park_hex(act_replay_list_text(list, g_park_acts[list]));
+        g_parked_census.acts++;
+    }
+    park_open_rec();
+    snprintf(rec, sizeof rec, "A%d", list);
+    park_str(rec);
+    for (int k = 0; k < f->person.n; k++) {
+        int64_t clock;
+        int cursor;
+
+        act_replay_point(&f->person, k, &clock, &cursor);
+        snprintf(rec, sizeof rec, ",%lld,%d", (long long)clock, cursor);
+        park_str(rec);
+    }
+    g_parked_census.acts++;
+}
+
 void cold_park_flow(Flow *f)
 {
     const void *seg;
@@ -3925,7 +3973,7 @@ void cold_park_flow(Flow *f)
             CHECK(record != NULL && origin != NULL,
                   "the cold tier could not read a routed delivery off the flow it is parking — a message that "
                   "cannot be written is one the resumed session never receives");
-            park_rec_deliver(record, origin, flow_deliver_due(f, k), flow_queue_entry_sent(e));
+            park_rec_deliver(record, origin, flow_deliver_entry_at(e));
             g_parked_census.delivers++;
             JS_FreeCString(qctx, record);
             JS_FreeCString(qctx, origin);
@@ -3997,6 +4045,7 @@ void cold_park_flow(Flow *f)
         park_hex(f->decl_why[k]);
         g_parked_census.declines++;
     }
+    park_rec_acts(f);
     /* AND THE DOCUMENT STILL ADDS UP AFTER THE LAST RECORD THIS FLOW WROTE. park_open_rec asks BEFORE a
        record and so can never see one, and a host that calls only this primitive — a PARTIAL self-park under
        RAM pressure — never reaches cold_park's ask at all, so without this a per-flow park is checked to its
@@ -4659,9 +4708,9 @@ typedef struct ColdRestore {
     int64_t *trail_slot, *trail_work, *trail_due;
     uint64_t *trail_id, trail_seen;
     bool sources;
-    int src_nr, src_nc, src_nd, src_nl, src_nh, hold_on, hold_end, *src_occ;
-    char **src_read, **src_due, **src_text, **src_org;
-    int64_t *src_at, *src_sent;
+    int src_nr, src_nc, src_nd, src_nl, src_nh, hold_on, hold_end;
+    char **src_read, **src_due;
+    PathDelivery *src_log;   /* `src_nl` delivered, then `src_nh` held, their strings owned */
     struct SourceCut **src_cut;
     /* Its DOM head and the chain under it (the 'N' record before its flow record), one reference on the chain. */
     void *dom_head, *dom_base;
@@ -4701,11 +4750,9 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     free(m->paid_kind); free(m->paid_key); free(m->paid_len); free(m->paid_amount);
     free(m->trail_slot); free(m->trail_work); free(m->trail_due); free(m->trail_id);
     park_strs_free(m->src_read, m->src_nr); park_strs_free(m->src_due, m->src_nd);
-    park_strs_free(m->src_text, m->src_nl + m->src_nh);
-    park_strs_free(m->src_org, m->src_nl + m->src_nh);
-    free(m->src_at);
-    free(m->src_sent);
-    free(m->src_occ); free(m->src_cut);
+    for (int i = 0; i < m->src_nl + m->src_nh; i++) { free(m->src_log[i].rec); free(m->src_log[i].org); }
+    free(m->src_log);
+    free(m->src_cut);
     memset(m, 0, sizeof *m);
     m->reg = m->fn = m->claim_fn = m->jobs = m->held = JS_UNDEFINED;
 }
@@ -5265,6 +5312,45 @@ static char *park_next_text(const char **q, const char *end, bool dash)
     CHECK(strlen(s) * 2 == (size_t)(e - f), "cold: a park record's name holds a NUL");
     return s;
 }
+/* The lists of the person's acts a park document's 'L' records opened, by the park's own list number. */
+typedef struct { int *list; int n; } ParkActsIn;
+/* An 'L' record (park_rec_acts): the next act of a list, opened at its first. */
+static void park_act_read(const char *p, const char *end, ParkActsIn *in, ColdResumed *c)
+{
+    const char *q = p + 1, *why;
+    const int at = (int)park_field_i64(&q, end, 0, INT32_MAX - 1);
+    char *text;
+
+    CHECK(q < end && *q == ',', "cold: an 'L' record states no act after its list");
+    if (at >= in->n) {
+        in->list = realloc(in->list, (size_t)(at + 1) * sizeof *in->list);
+        CHECK(in->list != NULL, "cold: OOM naming a resumed park's acts");
+        while (in->n <= at) in->list[in->n++] = 0;
+    }
+    if (!in->list[at]) in->list[at] = act_replay_list_resumed();
+    text = park_unhex(q + 1, end);
+    why = act_replay_list_add(in->list[at], text);
+    CHECKF(why == NULL, "cold: an 'L' record's act was refused: %s", why ? why : "");
+    free(text);
+    c->acts++;
+}
+/* An 'A' record: the list `f`'s path performs, and where it took each act it performed. */
+static void park_acts_path_read(const char *p, const char *end, const ParkActsIn *in, Flow *f, ColdResumed *c)
+{
+    const char *q = p + 1;
+    const int at = (int)park_field_i64(&q, end, 0, INT32_MAX - 1);
+    int n = 0;
+
+    CHECK(at < in->n && in->list[at], "cold: an 'A' record names a list no 'L' record before it opened");
+    act_replay_path_resumed(f, in->list[at]);
+    for (; q < end; n++) {
+        const int64_t clock = park_next_i64(&q, end, 0, INT64_MAX);
+
+        act_replay_point_resumed(f, clock, (int)park_next_i64(&q, end, 0, INT32_MAX));
+    }
+    CHECK(n <= act_replay_list_n(in->list[at]), "cold: an 'A' record took more acts than its list holds");
+    c->acts++;
+}
 /* A 'B' record (park_blob), `B<SHA-256 hex>,<length>`: the blob the host put with that digest, interned in the reply
    store (reply_bytes_intern), the next blob ordinal. The host puts every blob its residue names, so a missing one is a broken
    contract between the two. */
@@ -5587,10 +5673,9 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
 {
     const char *q = p + 1;
     ParkSources s;
-    char **read, **due, **text, **org;
+    char **read, **due;
     uint32_t *cut;
-    int64_t *at, *sent;
-    int *occ;
+    PathDelivery *log;
     ParkBuf w = { 0 };
 
     s.nr = (int)park_field_i64(&q, end, 0, end - p);
@@ -5603,31 +5688,24 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
     CHECK(s.hold_on || (s.hold_end == 0 && s.nh == 0), "cold: a 't' record holds deliveries with no hold");
     read = calloc((size_t)s.nr + 1, sizeof *read);
     due = calloc((size_t)s.nd + 1, sizeof *due);
-    text = calloc((size_t)(s.nl + s.nh) + 1, sizeof *text);
-    org = calloc((size_t)(s.nl + s.nh) + 1, sizeof *org);
+    log = calloc((size_t)(s.nl + s.nh) + 1, sizeof *log);
     cut = calloc((size_t)s.nc + 1, sizeof *cut);
-    occ = calloc((size_t)(s.nl + s.nh) + 1, sizeof *occ);
-    at = calloc((size_t)(s.nl + s.nh) + 1, sizeof *at);
-    sent = calloc((size_t)(s.nl + s.nh) + 1, sizeof *sent);
-    CHECK(read && due && text && org && cut && occ && at && sent, "cold: OOM reading a member's sources");
+    CHECK(read && due && log && cut, "cold: OOM reading a member's sources");
     for (int i = 0; i < s.nr; i++) read[i] = park_next_text(&q, end, false);
     for (int i = 0; i < s.nc; i++) cut[i] = (uint32_t)park_next_i64(&q, end, 1, in->cuts);
     for (int i = 0; i < s.nd; i++) due[i] = park_next_text(&q, end, false);
     for (int i = 0; i < s.nl + s.nh; i++) {
-        occ[i] = (int)park_next_i64(&q, end, 0, INT32_MAX);
-        at[i] = park_next_i64(&q, end, 0, INT64_MAX);
-        sent[i] = park_next_i64(&q, end, 0, INT64_MAX);
-        text[i] = park_next_text(&q, end, false);
-        org[i] = park_next_text(&q, end, false);
-        CHECK(*text[i] && *org[i], "cold: a 't' record's delivery has no record or no sender origin");
+        log[i].occ = (int)park_next_i64(&q, end, 0, INT32_MAX);
+        log[i].at.due = park_next_i64(&q, end, 0, INT64_MAX);
+        log[i].at.sent = park_next_i64(&q, end, 0, INT64_MAX);
+        log[i].at.came = park_next_i64(&q, end, 0, INT64_MAX);
+        log[i].at.came_slot = (int)park_next_i64(&q, end, 0, INT32_MAX);
+        log[i].rec = park_next_text(&q, end, false);
+        log[i].org = park_next_text(&q, end, false);
+        CHECK(*log[i].rec && *log[i].org, "cold: a 't' record's delivery has no record or no sender origin");
     }
     CHECK(q == end, "cold: a 't' record holds more than its counts state");
-    s.read = read; s.due = due; s.cut = cut;
-    s.log = (const char *const *)text; s.held = (const char *const *)text + s.nl;
-    s.log_org = (const char *const *)org; s.held_org = (const char *const *)org + s.nl;
-    s.log_at = at; s.held_at = at + s.nl;
-    s.log_sent = sent; s.held_sent = sent + s.nl;
-    s.log_occ = occ; s.held_occ = occ + s.nl;
+    s.read = read; s.due = due; s.cut = cut; s.log = log;
     park_sources_render(park_put_buf, &w, &s);
     {
         long same = 0, differ = 0;
@@ -5641,8 +5719,7 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
     m->sources = true;
     m->src_nr = s.nr; m->src_nc = s.nc; m->src_nd = s.nd; m->src_nl = s.nl; m->src_nh = s.nh;
     m->hold_on = s.hold_on; m->hold_end = s.hold_end;
-    m->src_read = read; m->src_due = due; m->src_text = text; m->src_org = org; m->src_at = at; m->src_occ = occ;
-    m->src_sent = sent;
+    m->src_read = read; m->src_due = due; m->src_log = log;
     m->src_cut = calloc((size_t)s.nc + 1, sizeof *m->src_cut);
     CHECK(m->src_cut != NULL, "cold: OOM holding a member's cuts");
     for (int i = 0; i < s.nc; i++) m->src_cut[i] = in->cut[cut[i] - 1];
@@ -6240,10 +6317,7 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
     park_trail_install(f, m);
     if (m->sources)
         source_cut_restore(f, m->src_read, m->src_nr, m->src_cut, m->src_nc, m->src_due, m->src_nd,
-                           (const char *const *)m->src_text, (const char *const *)m->src_org, m->src_at, m->src_sent,
-                           m->src_occ, m->src_nl, m->hold_on, m->hold_end, (const char *const *)m->src_text + m->src_nl,
-                           (const char *const *)m->src_org + m->src_nl, m->src_at + m->src_nl,
-                           m->src_sent + m->src_nl, m->src_occ + m->src_nl, m->src_nh);
+                           m->src_log, m->src_nl, m->hold_on, m->hold_end, m->src_log + m->src_nl, m->src_nh);
     flow_resume_arm(f, &m->pc, true);
     f->pc = m->pc;
     engine_rows_restored(f);
@@ -6298,11 +6372,8 @@ static void park_member_end(JSContext *ctx, ParkMember *m, const ParkReplies *pr
            its history's delivery log and hold go onto the stub, whose rebuild queues them again
            (engine.c's engine_sale_rebuild). */
         if (m->sources)
-            source_cut_restore(m->f, NULL, 0, NULL, 0, NULL, 0, (const char *const *)m->src_text,
-                               (const char *const *)m->src_org, m->src_at, m->src_sent, m->src_occ, m->src_nl,
-                               m->hold_on, m->hold_end, (const char *const *)m->src_text + m->src_nl,
-                               (const char *const *)m->src_org + m->src_nl, m->src_at + m->src_nl,
-                               m->src_sent + m->src_nl, m->src_occ + m->src_nl, m->src_nh);
+            source_cut_restore(m->f, NULL, 0, NULL, 0, NULL, 0, m->src_log, m->src_nl, m->hold_on, m->hold_end,
+                               m->src_log + m->src_nl, m->src_nh);
         /* …and the replies its path took, which its replay is answered from where its recording took them, as a
            sale's rebuild keeps its member's trail (flow_rebuild_begin). Under another build no 'R' record rebuilt
            the records its rows name, and the replay's parks are asked by the request's identity. */
@@ -6392,6 +6463,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     const uint32_t dom_born_at = dom_seal_born_count();
     /* The re-fires the 'F' records stated, which the 'c' records after them name. */
     ParkRefires refires = { 0 };
+    ParkActsIn acts_in = { 0 };
 
     /* THIS IS AN APPEND, NOT A SEED, and the two used to be one act. It asserted the frontier was EMPTY and
        assigned its park-local ordinals into it as though the document were the whole of what exists — which is
@@ -6639,8 +6711,9 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                trusted zone's stamp and this file may not re-derive it, so a residue that lost it would leave
                the resumed session inventing the one field every `event.origin` check is written against. */
             const char *comma, *comma2;
-            char *record, *origin, *due_end, *sent_end;
-            long long due, sent;
+            char *record, *origin, *due_end;
+            const char *rest;
+            FlowArrival at;
 
             DCHECK(last_flow != NULL,
                    "a park document holds a routed delivery before any flow — an 'm' record belongs to the "
@@ -6658,12 +6731,14 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                                 "on the receiving path is not derivable from the record");
             record = park_unhex(q, comma);
             origin = park_unhex(comma + 1, comma2);
-            due = strtoll(comma2 + 1, &due_end, 10);
+            at.due = strtoll(comma2 + 1, &due_end, 10);
             CHECK(due_end < end && *due_end == ',' && due_end > comma2 + 1,
                   "a parked routed delivery's due point is not a decimal followed by its sender point");
-            sent = strtoll(due_end + 1, &sent_end, 10);
-            CHECK(sent_end == end && sent_end > due_end + 1 && sent >= 0,
-                  "a parked routed delivery's sender point is not a decimal");
+            rest = due_end;
+            at.sent = park_next_i64(&rest, end, 0, INT64_MAX);
+            at.came = park_next_i64(&rest, end, 0, INT64_MAX);
+            at.came_slot = (int)park_next_i64(&rest, end, 0, INT32_MAX);
+            CHECK(rest == end, "cold: a parked routed delivery holds more than its points");
             /* THROUGH THE ENTRY THAT REGISTERS THE ARRIVAL, never `flow_deliver_push` directly. The ledger
                solver/engine.h keeps beside these queues is PROCESS-LIFETIME and a park crosses a process, so
                a rebuild that only PUSHED would hand this session a work item whose arrival it has no record
@@ -6671,7 +6746,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                "the delivery queue was rebuilt from the COLD TIER without replaying the arrival" as the first
                of its three causes. One entry does both, so the two cannot come apart here; an assert at the
                delivery detects the separation a whole session after the line that caused it. */
-            engine_routed_rebuilt(ctx, last_flow, record, origin, (int64_t)due, (int64_t)sent);
+            engine_routed_rebuilt(ctx, last_flow, record, origin, at);
             free(record);
             free(origin);
             c->delivers++;
@@ -6724,11 +6799,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             c->joins++;
         } else if (kind == 'D') {
             /* A refusal the flow written before it took, which its replay answers at the park it names.
-               Named residual. Not covered: under another build the record is skipped, since a park slot is the
-               park's ordinal on the path the recording build ran. Next diff builds: the refusal named by its
-               request's identity and that request's ordinal among the path's parks of it. Absence shows as: a
-               member resumed under another build whose path took a refusal leaves it at decide.c's
-               dec_leave_path. */
+               Under another build the slot is checked against the request (decline_log_answer). */
             const char *comma;
             char *req, *why, *ep;
             long long slot;
@@ -6742,15 +6813,18 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 ;
             CHECK(comma < end, "cold: a 'D' record does not state the refusal's reason after its request");
             c->declines++;
-            if (!c->same_build) {
-                c->declines_skipped++;
-            } else {
-                req = park_unhex(ep + 1, comma);
-                why = park_unhex(comma + 1, end);
-                engine_decline_rebuilt(last_flow, (int64_t)slot, req, why);
-                free(req);
-                free(why);
-            }
+            req = park_unhex(ep + 1, comma);
+            why = park_unhex(comma + 1, end);
+            engine_decline_rebuilt(last_flow, (int64_t)slot, req, why, !c->same_build);
+            free(req);
+            free(why);
+        } else if (kind == 'L') {
+            park_act_read(p, end, &acts_in, c);
+        } else if (kind == 'A') {
+            DCHECK(last_flow != NULL && m.f == last_flow,
+                   "a park document holds a path's acts before any flow — an 'A' record belongs to the flow written "
+                   "immediately before it");
+            park_acts_path_read(p, end, &acts_in, last_flow, c);
         } else if (kind == 'k') {
             /* The counters the parked path had reached, for the flow written immediately before (park_rec_counters). */
             FlowPathCounters pc;
@@ -6874,7 +6948,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             uint32_t doc;
             bool seat;
 
-            DCHECK(end - q > 19 && q[16] == ',' && (q[17] == 'r' || q[17] == 't') && q[18] == ',',
+            DCHECK(end - q > 19 && q[16] == ',' && (q[17] == 'r' || q[17] == 't') && (q[18] == ',' || q[18] == '+'),
                    "a parked orphan locator is not sixteen hex digits, how the member was handed and a document "
                    "name — the name is fixed width so a short one cannot be read as a valid name, so this document "
                    "was not written by this engine's park, or by a build whose 'o' record stated no hand-over; drop "
@@ -6918,7 +6992,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             DCHECK(!seat || last_flow->orphan_seat_n == last_flow->orphan_chain_n,
                    "a parked chain member a seat opened follows one a take minted — a seat opens a chain before "
                    "any take extends it, and park_rec_orphan writes the chain oldest first");
-            flow_orphan_chain_push(last_flow, hash, act, doc, 1);
+            flow_orphan_chain_push(last_flow, hash, act, doc, q[18] == '+');
             last_flow->orphan_seat_n += seat;
             c->orphans++;
         } else if (kind == 'j') {
@@ -7036,7 +7110,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             Flow *fl;
             bool restores;
             const char *sb, *xb, *rb;
-            char *root;
+            char *root, *inputs;
             char sname[32];
             size_t sl;
             bool refire_refused = false;
@@ -7089,6 +7163,15 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             root = park_unhex(rb, q);
             q = park_comma(q);
             q = park_chain_declare(q, end);
+            {
+                const char *ib;
+
+                for (ib = q; q < end && *q != ','; q++)
+                    ;
+                CHECK(q < end, "cold: a parked @S candidate has no payload after its route's input classes");
+                inputs = q - ib == 1 && *ib == '-' ? NULL : park_unhex(ib, q);
+                q = park_comma(q);
+            }
             {
                 const char *db;
 
@@ -7153,6 +7236,17 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 q = park_comma(q);
             }
             {
+                int frames, route, got = 0;
+                unsigned long long path;
+                unsigned at_end;
+
+                CHECK(sscanf(q, "%d:%16llx:%d:%u%n", &frames, &path, &route, &at_end, &got) == 4 && q + got < end &&
+                          q[got] == ',' && frames >= 0 && route >= 0,
+                      "cold: a parked @S candidate states no write its route ends at after its composition");
+                fl->cand_write = (FlowCandWrite){ frames, (uint64_t)path, route, at_end, 0 };
+                q = park_comma(q + got);
+            }
+            {
                 const char *fb;
                 char digest[65], marker[SOLVE_WITNESS_MARKER_DIGITS + 1];
 
@@ -7193,11 +7287,13 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                record at this door, with the delivery table it asks of a freshly derived escape. */
             {
                 const char *sink = refire_refused ? NULL
-                                                  : solve_resume_candidate(fl->cand_src, root, sname, fl->cand_payload);
+                                                  : solve_resume_candidate(fl->cand_src, root, sname, fl->cand_payload,
+                                                                           &fl->cand_write, inputs);
 
                 if (sink) fire_target_sink_set(&fl->fire, sink);
             }
             free(root);
+            free(inputs);
             if (fl->fire.kind == FIRE_NONE) {
                 /* WITHDRAWN — this build's carrier rules have moved past the session that wrote this record,
                    and the bytes are refused rather than replayed. THE FLOW SURVIVES AND ONLY THE SUBSTITUTION
@@ -7224,6 +7320,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 free(fl->cand_head);    fl->cand_head = NULL;
                 delivery_compose_free(fl->compose); fl->compose = NULL;
                 fl->cand_refire = 0;
+                fl->cand_write = (FlowCandWrite){ 0 };
                 flow_observed_class_moved(fl);
                 c->cands_withdrawn++;
             } else {
@@ -7288,6 +7385,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     park_member_end(ctx, &m, &replies, &renamed, c);   /* the last member, before the tables it names go */
     park_dom_in_free(&dom_in);
     free(refires.r);
+    free(acts_in.list);
     dom_seal_born_truncate(dom_born_at);   /* a kept member's nodes need no name past its own records */
     CHECK(gaps_next == PARK_GAPS_NONE && world_is_none(world_next),
           "cold: a park document ends with a member's gap set or world chain and no flow record");
@@ -7392,11 +7490,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                     c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed +
                     c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets + c->decisions +
                     c->paid + c->replies + c->chains + c->trails + c->performed + c->joins + c->declines +
-                    c->dom_blocks + c->blobs + c->refires,
+                    c->dom_blocks + c->blobs + c->refires + c->acts,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
             "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld, "
-            "D %ld, N %ld, B %ld, F %ld. A "
+            "D %ld, N %ld, B %ld, F %ld, L+A %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
@@ -7404,12 +7502,12 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
                 c->pin_blobs + c->registers + c->scalars + c->assumed + c->program_bodies + c->cuts +
                 c->program_rows + c->sources + c->gapsets + c->decisions + c->paid + c->replies + c->chains +
-                c->trails + c->performed + c->joins + c->declines + c->dom_blocks + c->blobs + c->refires,
+                c->trails + c->performed + c->joins + c->declines + c->dom_blocks + c->blobs + c->refires + c->acts,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
             c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed, c->program_bodies, c->cuts,
             c->program_rows, c->sources, c->gapsets, c->decisions, c->paid, c->replies, c->chains, c->trails,
-            c->performed, c->joins, c->declines, c->dom_blocks, c->blobs, c->refires);
+            c->performed, c->joins, c->declines, c->dom_blocks, c->blobs, c->refires, c->acts);
     DCHECK(c->dom_blocks == c->dom_blocks_identical + c->dom_blocks_differ + c->dom_blocks_skipped,
            "an 'N' record was counted with no outcome");
     DCHECK(c->replies == c->replies_identical + c->replies_differ + c->replies_skipped,
@@ -7552,6 +7650,7 @@ void cold_free(void)
     memset(&g_cross, 0, sizeof g_cross);
     park_born_free(&g_park_born);   /* …and the cross-session form's names */
     g_park_scripts_n = 0;
+    free(g_park_acts); g_park_acts = NULL; g_park_acts_n = 0;
     park_map_free(&g_park_bodies);
     park_map_free(&g_park_cuts);
     park_map_free(&g_park_replies);

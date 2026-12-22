@@ -7,7 +7,7 @@
  * that order, so two writes of one recipe are byte-equal and no two byte strings read as one recipe.
  *
  *     recipe  = magic entry*
- *     magic   = "apiclient-recipe/4" "\n"
+ *     magic   = "apiclient-recipe/5" "\n"
  *     entry   = kind field* "\n"         kinds appear in the order of RecipeKind below
  *     field   = length ":" octets        a literal: `length` in decimal without a leading zero, then that many
  *                                        octets, none of them NUL
@@ -19,12 +19,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define RECIPE_MAGIC "apiclient-recipe/4\n"
+#define RECIPE_MAGIC "apiclient-recipe/5\n"
 /* The slot class of the witness marker: a recipe states the witness by its class, never by a marker, so its
    digest is the same for every session that fills it. */
 #define RECIPE_SLOT_WITNESS 'w'
 
-/* The entry kinds, in the order a recipe holds them. `F` and `P` occur once; `H` and `L` at most once; `O` and `A`
+/* The entry kinds, in the order a recipe holds them. `F` and `P` occur once; `W`, `H` and `L` at most once; `O` and `A`
    keep the order the fired path performed them in; every other kind is a set, written sorted by its fields. */
 typedef enum {
     /* F sink source root chain: the finding the recipe fires — solve.c's sink class name, the injection identity
@@ -34,8 +34,10 @@ typedef enum {
     /* P piece*: the payload delivered at the source, a pieced value whose witness markers are `@w` slots; a
        request finding's has none, since its fire is the request leaving for the attacker's host. */
     RECIPE_PAYLOAD = 'P',
-    /* W frames path: a sink write the finding's search owns, by the call path the page stood on when it handed
-       the sink its value (JS_RunningCallPathHash: its frame count in decimal, its hash in 16 lower-case hex).
+    /* W frames path end: the sink write the finding's search owns, by the call path the page stood on when it handed
+       the sink its value (JS_RunningCallPathHash: its frame count in decimal, its hash in 16 lower-case hex), and
+       the path's sink writes before the last one at that call path the candidate reads (solver/flow.h's
+       FlowCandWrite), in decimal.
        Named residual. Not covered: a write named across builds, since the hash folds bytecode offsets. Next
        diff builds: the write named by the cross-session locators of its frames' bodies and their source
        positions. Absence shows as: a re-fire under another build that never fires at a write it reaches. */
@@ -56,10 +58,11 @@ typedef enum {
        `source` (the payload when it is the finding's own base). A re-fire answers that request from this entry
        and sends nothing; it is the attacker's act, where an `R` entry is a reply another party sent. */
     RECIPE_SERVE = 'S',
-    /* O locator document: a drive the fired path called, in call order — a function the page never called, or a
+    /* O locator document again: a drive the fired path called, in call order — a function the page never called, or a
        listener the person's act reaches — by its cross-session name (16 lower-case hex digits of quickjs's
        JS_OrphanHash locator) and the document its body belongs to, by its creation path below the session's seed
-       document (solver/world.h's world_doc_seed_path; empty for the seed itself). */
+       document (solver/world.h's world_doc_seed_path; empty for the seed itself). `again` is `later` for a
+       listener's later event, whose body an earlier drive called, else `first`. */
     RECIPE_DRIVE = 'O',
     /* A by kind document target detail after readiness: an act a person performed in the window presenting the session
        (`by` is `person`), one the tool performed for the victim (`tool`: a scroll, a close request, an activation,
@@ -120,13 +123,13 @@ typedef struct { RecipePiece *p; int n; } RecipePieced;
 typedef struct { char *src, *val; } RecipeGate;
 typedef struct { char *src; RecipePieced val; } RecipeDelivery;
 typedef struct { char *method, *url, *src; } RecipeServe;
-typedef struct { uint64_t locator; char *doc; } RecipeDrive;
+typedef struct { uint64_t locator; char *doc; bool again; } RecipeDrive;
 typedef struct { char *by, *kind, *doc, *target, *detail, *after, *readiness; } RecipeAct;
 /* The act kinds an `A` entry names, space-separated. */
 #define RECIPE_ACT_KINDS                                                                                        \
     "click wheel key scroll close-request activation traverse fragment navigate quit leave resize view-state open unload-prompt"
 
-typedef struct { int frames; uint64_t path; } RecipeWrite;
+typedef struct { int frames; uint64_t path; uint32_t end; } RecipeWrite;   /* `frames` 0 for none */
 typedef struct { char *key; int arm; } RecipeAnswer;
 typedef struct { char *api; uint32_t call; char *value; } RecipeEnv;
 typedef struct {
@@ -144,7 +147,7 @@ typedef struct {
 typedef struct Recipe {
     char *sink, *src, *root, *chain;
     RecipePieced payload;
-    RecipeWrite *write; int nwrite;
+    RecipeWrite write;
     char *head;
     int lead;
     RecipeGate *gate; int ngate;
@@ -171,11 +174,11 @@ void    recipe_add_gate(Recipe *r, const char *src, const char *val);
 void    recipe_add_cosource(Recipe *r, const char *src);
 void    recipe_add_delivery(Recipe *r, const char *src, const char *val);
 void    recipe_add_serve(Recipe *r, const char *method, const char *url, const char *src);
-void    recipe_add_drive(Recipe *r, uint64_t locator, const char *doc);
+void    recipe_add_drive(Recipe *r, uint64_t locator, const char *doc, bool again);
 void    recipe_add_act(Recipe *r, const RecipeAct *a);
 /* Why `a`, the `index`-th act of its sequence, is not an `A` entry this grammar states, or NULL. */
 const char *recipe_act_refusal(const RecipeAct *a, int index);
-void    recipe_add_write(Recipe *r, int frames, uint64_t path);
+void    recipe_set_write(Recipe *r, int frames, uint64_t path, uint32_t end);
 void    recipe_add_answer(Recipe *r, const char *key, int arm);
 void    recipe_add_reply(Recipe *r, const RecipeReply *rep);
 void    recipe_add_env(Recipe *r, const char *api, uint32_t call, const char *value);

@@ -145,7 +145,7 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                     the shape's hole mask and the string has none. */
                  char **disps; int ndisp, dispcap;
                  /* Each distinct place of the page's code a sighting's request was composed at (EpSite). */
-                 struct EpSite *sites; int nsites, sitescap;
+                 struct EpSite *sites; int nsites, sitescap; int last_literal;
                  /* `driven` is whose act the sighting was (solver/engine.h's PENDING_DRIVEN_*), part of the
                     identity beside `prov`: a drive's values are offered as examples marked driven, so they may
                     not merge into the page's own record. */
@@ -2153,8 +2153,8 @@ static int same_identity(Endpoint *e, const char *method, const char *path, int 
 }
 
 /* The NOVELTY_ENDPOINT identity of a sighting: `same_identity`'s fields in its order, each param as its location
-   and its name. Two sightings `same_identity` merges have one identity, asserted at the merge. It names the record's
-   row and is worth nothing: what a record is paid for is its endpoint's (endpoint_pay).
+   and its name. Two sightings `same_identity` merges have one identity, and endpoint_record asserts both
+   directions of that, so a field added to one and not the other fires at the first sighting it separates.
    Named residual. Not covered: a path-relative address is spelled as the page wrote it, so two documents of one
    origin whose bases differ name two resources with one identity. Next diff builds: the record keyed by the
    address resolved against its realm's base URL, here and in `same_identity` at once. Absence shows as: one
@@ -2174,6 +2174,19 @@ static NoveltyId endpoint_identity(const char *method, const char *path, int pro
     id = novelty_id(NOVELTY_ENDPOINT, f, n);
     free(f);
     return id;
+}
+
+/* Files the NOVELTY_HEADER identity of each header `e` gained from index `from` on, a header name on the
+   record's own identity, and answers whether any of them is novel. */
+static int endpoint_note_headers(const Endpoint *e, int from) {
+    char eid[33];
+    int novel = 0;
+    snprintf(eid, sizeof eid, "%016llx%016llx", (unsigned long long)e->id.hi, (unsigned long long)e->id.lo);
+    for (int j = from; j < e->nh; j++) {
+        const char *f[2] = { eid, e->hdrs[j].name };
+        novel |= novelty_note(NOVELTY_HEADER, novelty_id(NOVELTY_HEADER, f, 2));
+    }
+    return novel;
 }
 
 /* The address's path, re-spelled by path_scan, and its path and query params into `kvb`: the one speller of a
@@ -2238,113 +2251,6 @@ static char *request_address(JSContext *ctx, const char *disp) {
     url_record_free(&u);
     url_record_free(&base);
     return out;
-}
-
-/* Whether the `n` bytes at `s` have an identifier's form: a UUID (RFC 9562 §4 "UUID Format"), a decimal number, or 16
-   hexadecimal digits or more. It is the user's judgment (22 December 2026) and is read alike by the grouping the
-   reader is shown (host/zone/src/template.rs), so what is paid and what is shown are one endpoint. */
-static int identifier_form(const char *s, size_t n) {
-    size_t digits = 0, hex = 0, dashes = 0;
-
-    for (size_t i = 0; i < n; i++) {
-        digits += isdigit((unsigned char)s[i]) != 0;
-        hex += isxdigit((unsigned char)s[i]) != 0;
-        dashes += s[i] == '-' && (i == 8 || i == 13 || i == 18 || i == 23);
-    }
-    return n > 0 && (digits == n || (hex == n && n >= 16) || (n == 36 && dashes == 4 && hex == 32));
-}
-
-/* An unknown in a template's text: a byte URL §4.5 "URL serializing" writes in no address. */
-enum { TEMPLATE_UNKNOWN = 1 };
-
-/* `e`'s address as its endpoint's template, owned: the URL it goes to with each segment of its path that holds an unknown
-   as the page's bytes around it, and each one of an identifier's form as an unknown alone. An address that begins with an
-   unknown is read with its example there, as the reader's grouping reads it. */
-static char *endpoint_template(JSContext *ctx, const Endpoint *e) {
-    char *start = e->resolved ? reclaim_strdup(e->resolved) : NULL, *t, *out;
-    size_t n = 1, w = 0;
-    int first = e->resolved ? 1 : 0;
-
-    for (int i = 0; !start && e->spans.n && i < e->np; i++)
-        if (e->params[i].loc == EP_PATH && e->params[i].nvals) {
-            start = request_address(ctx, e->params[i].vals[0]);
-            if (!start) break;
-            start[strcspn(start, "?")] = 0;
-            first = 1;
-        }
-    if (start) n += strlen(start);
-    for (int i = first; i < e->spans.n; i++) n += e->spans.s[i].hole ? 1 : strlen(e->spans.s[i].text);
-    t = reclaim_malloc(n);
-    out = reclaim_malloc(n);
-    CHECK(t && out, "endpoint: OOM spelling an endpoint's template");
-    t[0] = 0;
-    if (start) strcpy(t, start);
-    for (int i = first; i < e->spans.n; i++) {
-        size_t at = strlen(t);
-
-        if (e->spans.s[i].hole) { t[at] = TEMPLATE_UNKNOWN; t[at + 1] = 0; }
-        else strcpy(t + at, e->spans.s[i].text);
-    }
-    free(start);
-    {
-        const char *p = strstr(t, "://"), *path = p ? strchr(p + 3, '/') : NULL;
-
-        if (path) { memcpy(out, t, (size_t)(path - t)); w = (size_t)(path - t); }
-        else path = t;
-        for (const char *s = path;; ) {
-            size_t m = strcspn(s, "/");
-            const char *a = memchr(s, TEMPLATE_UNKNOWN, m), *b = a;
-
-            for (const char *c = a; c && c < s + m; c++) if (*c == TEMPLATE_UNKNOWN) b = c;
-            if (a) {
-                memcpy(out + w, s, (size_t)(a - s) + 1); w += (size_t)(a - s) + 1;
-                memcpy(out + w, b + 1, (size_t)(s + m - b - 1)); w += (size_t)(s + m - b - 1);
-            } else if (identifier_form(s, m)) {
-                out[w++] = TEMPLATE_UNKNOWN;
-            } else {
-                memcpy(out + w, s, m); w += m;
-            }
-            if (!s[m]) break;
-            out[w++] = '/';
-            s += m + 1;
-        }
-        out[w] = 0;
-    }
-    free(t);
-    return out;
-}
-
-/* Pays the running flow what `e`'s sighting taught (docs/spec/tool-output.md "Learning is paid by the same groups"): one
-   point where its endpoint is new to the product, else one where a parameter's name or a header's is new there. A page,
-   like a call, is an endpoint. An asset and an address no run determined are none and earn nothing; a script's code is
-   worth what running it emits. Every identity is filed, so a later sighting anywhere is known by it. */
-static void endpoint_pay(JSContext *ctx, const Endpoint *e) {
-    EndpointKind kind = endpoint_kind(e);
-    char gid[33];
-    char *t;
-    NoveltyId id;
-    int novel, param = 0, params = 0, header = 0;
-
-    if (kind == EPK_ASSET || kind == EPK_UNDETERMINED) return;
-    t = endpoint_template(ctx, e);
-    id = novelty_id(NOVELTY_GROUP, (const char *const[]){ e->method, t }, 2);
-    free(t);
-    novel = novelty_file(NOVELTY_GROUP, id);
-    novelty_credit(NOVELTY_GROUP, novel);
-    snprintf(gid, sizeof gid, "%016llx%016llx", (unsigned long long)id.hi, (unsigned long long)id.lo);
-    for (int j = 0; j < e->np; j++) {
-        /* The template holds the path's. */
-        if (e->params[j].loc == EP_PATH) continue;
-        params++;
-        param |= novelty_file(NOVELTY_PARAM, novelty_id(NOVELTY_PARAM, (const char *const[]){
-            gid, ep_loc_name[e->params[j].loc], e->params[j].name }, 3));
-    }
-    for (int j = 0; j < e->nh; j++)
-        header |= novelty_file(NOVELTY_HEADER, novelty_id(NOVELTY_HEADER, (const char *const[]){
-            gid, e->hdrs[j].name }, 2));
-    if (novel) return;
-    if (params) novelty_credit(NOVELTY_PARAM, param);
-    if (e->nh) novelty_credit(NOVELTY_HEADER, header);
 }
 
 /* Where the page's code composed a request: the call path it stood on with who waits for the running job
@@ -3167,11 +3073,11 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
 
     body_names(&kvb, body, body_node);
     NoveltyId nid = endpoint_identity(method, path, prov, driven, &kvb);
-    EpSite site = sighting_mechanism(door, body != NULL) == EPM_CODE ? site_now(ctx) : (EpSite){ 0, 0, 0, 0 };
+    EpSite site = sighting_mechanism(door, body != NULL) != EPM_LOAD ? site_now(ctx) : (EpSite){ 0, 0, 0, 0 };
 
     for (int i = 0; i < g_eps_n; i++) {                 /* merge into an existing same-identity endpoint */
         if (same_identity(&g_eps[i], method, path, prov, driven, &kvb)) {
-            int changed = 0, refined = 0, gained = 0;
+            int had_headers = g_eps[i].nh, changed = 0, refined = 0;
             unsigned seen = g_eps[i].mechanisms | sighting_mechanism(door, body != NULL);
             DCHECK(g_eps[i].id.hi == nid.hi && g_eps[i].id.lo == nid.lo,
                    "a sighting merged into a record whose novelty identity differs from its own — "
@@ -3189,11 +3095,16 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                    two sightings may disagree about it. */
                 g_eps[i].params[j].has_hole |= kvb.e[j].has_hole;
             }
-            /* A header name this record did not have, or its first sighting by another mechanism, may teach the endpoint
-               something: structure, bounded by the code, where a param's value is data and earns nothing. */
+            /* A required header this endpoint did not have is emitted output, credited to the WFQ: the identity is
+               method + path + param names and locations, so a flow building a differently shaped request earns its
+               point below, and what reaches here is a flow that called a known endpoint and revealed it also wants
+               `Authorization`, a content type or an API key, which this engine exists to learn. Structure, not
+               data: a header name is bounded by the code, while a param value (`param_add_val`, which earns
+               nothing) is unbounded in the input, and a loop over opaque data could mint credit without limit. One
+               point per merge that gained structure: an endpoint is one discovery however many headers arrive.
+               Paid only where a gained header's identity is absent from the product (solver/novelty.h). */
             changed |= body_store(&g_eps[i], body, body_node, body_encoding);
-            gained = seen != g_eps[i].mechanisms;
-            changed |= gained;
+            changed |= seen != g_eps[i].mechanisms;
             g_eps[i].mechanisms = seen;
             /* The record-level merge of the address class, the only field on the record with one (`door` and
                `pre_program` are properties of the mint; see the struct). A max over the ordered list, the union's
@@ -3226,8 +3137,10 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                sighting read `no-witness`. */
             if (wcls > g_eps[i].witness_class) { g_eps[i].witness_class = wcls; changed = 1; }
             changed |= endpoint_witness_add(&g_eps[i], &wit, &marked);
-            if (endpoint_merge_headers(&g_eps[i], hdrs, nhdrs, &refined) > 0) gained = changed = 1;
-            if (gained) endpoint_pay(ctx, &g_eps[i]);
+            if (endpoint_merge_headers(&g_eps[i], hdrs, nhdrs, &refined) > 0) {
+                novelty_credit(NOVELTY_HEADER, endpoint_note_headers(&g_eps[i], had_headers));
+                changed = 1;
+            }
             if (changed || refined) endpoint_touch(i);
             /* The arm the surface has no row for: a merge teaches the record structure and moves no census figure
                (not `minted`, not `emitted`, not `preProgram`, whose flag belongs to the mint), so running code
@@ -3258,6 +3171,11 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     /* And which mechanism composed it, decided here and never re-armed, for `pre_program`'s reason: a re-armed door
        would say a `<head>`'s own `<link>` was composed by a `fetch()` that merely asked for it again. */
     e->door = door;
+    { extern int JS_SourceHoldsToken(JSContext *ctx, const char *t, size_t n);
+      size_t pn = strcspn(path, "?#"); const char *l = path + pn;
+      while (l > path && l[-1] == '/') { l--; pn--; }
+      while (l > path && l[-1] != '/') l--;
+      e->last_literal = site.frames && path + pn > l ? JS_SourceHoldsToken(ctx, l, (size_t)(path + pn - l)) : -1; }
     e->mechanisms = sighting_mechanism(door, body != NULL);
     /* And whether the run had determined the address, written unconditionally rather than relying on the `memset`:
        a first sighting's class is the record's, and later ones can only raise it. */
@@ -3296,12 +3214,21 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
         e->np++;
     }
     body_store(e, body, body_node, body_encoding);
+    /* The count is dropped here: every header of a brand-new record is new, and the discovery credited is the
+       endpoint, so a request's header count does not enter the ranking. A record new here whose identity the
+       product already holds is paid nothing for itself, and its headers are then asked about as a merge's are:
+       a second document's sighting of a known endpoint can still be the first to carry `Authorization`. */
     {
         int refined = 0;
         (void)endpoint_merge_headers(e, hdrs, nhdrs, &refined);
     }
     endpoint_touch(g_eps_n - 1);
-    endpoint_pay(ctx, e);
+    {
+        int novel = novelty_note(NOVELTY_ENDPOINT, nid);
+        int hnovel = endpoint_note_headers(e, 0);
+        novelty_credit(NOVELTY_ENDPOINT, novel);
+        if (!novel && e->nh) novelty_credit(NOVELTY_HEADER, hnovel);
+    }
 done:
     free(path);
     free(disp);
@@ -3970,6 +3897,7 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
     json_buf_raw(b, ","); json_buf_key(b, "kind"); json_buf_str(b, endpoint_kind_token(endpoint_kind(e)));
     json_buf_raw(b, ","); json_buf_key(b, "resolved");
     if (e->resolved) json_buf_str(b, e->resolved); else json_buf_raw(b, "null");
+    json_buf_raw(b, e->last_literal < 0 ? ",\"lastLiteral\":null" : e->last_literal ? ",\"lastLiteral\":true" : ",\"lastLiteral\":false");
     json_buf_raw(b, ","); json_buf_key(b, "sites"); json_buf_raw(b, "[");
     for (int j = 0; j < e->nsites; j++) {
         char t[128];

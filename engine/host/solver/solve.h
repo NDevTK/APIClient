@@ -260,6 +260,9 @@ int solve_eval_sink_announced(void);
    and nothing appended later is missed — the two halves the old `if (tried) continue` could not both say. */
 int  solve_seed_candidates(JSContext *ctx);   /* seeds whatever each search has added since last time */
 int  solve_seeds_owed(void);   /* whether solve_seed_candidates has a payload to consider; it may still withdraw it */
+/* The frontier has no member left to run: lifts the wait of the searches a page keeps extending (solve.c's
+   search_waits) for the next solve_seed_candidates, and answers whether that gives it a payload. */
+int  solve_seeds_release(void);
 /* How many candidate flows this document has seeded in total. Each one RE-RUNS the page, so this number times
    the page's cost is most of what an @S search spends — and it is what says whether a run got slower because
    there were more searches or because each search grew. */
@@ -290,10 +293,9 @@ void solve_flow_end(struct Flow *f);
    sink search's, as solve_flow_end does. */
 void solve_flow_forked(const struct Flow *sib);
 void solve_flow_retired(const struct Flow *f);
-/* Whether candidate `f` has not yet stood at a write a detection of its search stood at, while that search holds
-   one: its recorded route, which ends at such a write, has not been met to its end. 0 for a flow that is no sink
-   search's, and for a search that holds no write yet (one resumed from a park record), whose route end is
-   unknown. */
+/* Whether candidate `f` has not yet stood at a write of its search's call path: its recorded route, which ends at one,
+   has not been met to its end. 0 for a flow that is no sink search's, and for a search whose write no page frame
+   names. */
 int solve_candidate_short_of_write(const struct Flow *f);
 
 /* THE DELIVERY ROOT OF THE SEARCH A LIVE CANDIDATE BELONGS TO — the PARK's half of what the call below is the
@@ -306,7 +308,11 @@ int solve_candidate_short_of_write(const struct Flow *f);
    thing: a record is rebuilt alone, by a session that has nothing else, so it has to be whole.
    Aborts rather than answering for a candidate whose search this session does not hold, or for a search that
    never learned its root — this is the last moment either fact exists in this process. */
-const char *solve_candidate_root(const char *src, const char *sink_name);
+const char *solve_candidate_root(const struct Flow *f);
+/* The minimal input classes the running search's route holds over each attacker source, as text
+   solve_resume_candidate reads back (owned), or NULL where no exploring flow has read them. They come from the
+   constraints of the flow that detected the sink, which a resumed candidate does not carry. */
+char       *solve_candidate_inputs(const struct Flow *f);
 
 /* A PARKED @S CANDIDATE IS COMING BACK — the cold tier's one call, and it does the whole of what a resumed
    candidate needs this file to know. It answers the sink table's OWN pointer for `sink_name`, which is what
@@ -346,8 +352,9 @@ const char *solve_candidate_root(const char *src, const char *sink_name);
    candidate fields and keeps the FLOW: the recipe outlives the bytes, so the path comes back as an ordinary
    exploration flow that re-detects the sink and re-opens the search against the table this call just
    narrowed. See cold.c's 'c' arm, which is the one caller. */
+struct FlowCandWrite;   /* the write the record names (solver/flow.h); its `search` is written where it is accepted */
 const char *solve_resume_candidate(const char *src, const char *root, const char *sink_name,
-                                   const char *payload);
+                                   const char *payload, struct FlowCandWrite *w, const char *inputs);
 
 /* EVERY DETECTED SINK as a JSON ARRAY (caller frees). Two entry shapes, because a sink is in one of two states
    and they must never be confused:
@@ -356,7 +363,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                       [,"sourceDelivers":".."][,"delivery":".."][,"deliveryPrefix":"#"][,"deliveryKey":".."]
                       [,"precondition":".."][,"principalDemand":".."][,"principalPins":[..]][,"originCandidates":[..]]
                       [,"pinnedSources":[..]],"assumes":[..],"inputClass":[..]}`
-     parked search  `{"sink":..,"source":..,"search":"parked","tried":N,"resumed":R,"resumedWithdrawn":RW,
+     parked search  `{"sink":..,"source":..,"search":"parked","writes":Q,"tried":N,"resumed":R,"resumedWithdrawn":RW,
                       "reached":M,"turns":T,
                       "substituted":D,"sinkStrings":X,"runwayPerMille":R2,"survived":S,
                       "survivedOf":L[,"survivedAt":A,"survivedTo":O],"escaped":E[,"fires":F][,"witnessed":W]
@@ -671,6 +678,9 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                     payload to the victim, a gadget; nothing in this record yet names one.
    The engine owns this whole vocabulary. A delivery layer switches on these tokens and may say it cannot
    perform one, but it never decides which source uses which. */
+/* A parked entry is one source at one sink class, folded from the searches of its `writes`: each call path the page
+   writes the source at, and each string of its own shape there, is searched on its own (solve.c's Cand). The counts
+   are their sums, and the runway, `survived` to `survivedBy` and `payloads` describe the one that got furthest. */
 int solve_json_array(JsonBuf *b, JSContext *ctx);   /* written at the end of `b`; 0 when `b` was lost */
 /* The fire-verified findings stored since the take last reached the end, for the trusted zone's record store: the
    line SOLVE_TAKE_SPELLING, then one line per finding, each a row as solve_json_array writes it with `identity`

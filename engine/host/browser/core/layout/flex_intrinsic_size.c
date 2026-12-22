@@ -69,28 +69,19 @@ static IntrinsicInlineSizes fis_item_cross_contribution(lxb_dom_element_t *conta
         /* §4's anonymous block container flex item: one CSS 2.2 §9.4.2 "Inline formatting contexts" over the
            sequence (core/layout/intrinsic_size.h's run entry), with zero edges because it is unstyleable (the
            NULL that entry reads as an anonymous box). */
-        lxb_dom_node_t *end = flex_item_text_sequence_end(container, child);
-        /* §4's sequence as a box-tree sibling range: `BlockFlowRun` reads `after`'s next box-tree sibling, so
-           `{ box_tree_prev_sibling(container, child), end }` is `[child, end)` (a NULL `after` meaning the
-           container's start). Not `child->prev`, which css-display-3 §2.5 "Box Generation: the none and
-           contents keywords"' splice makes NULL inside a `contents` element. The run cannot begin inside an
-           inline box: §4 blockifies every item ("if the computed display value of an element's nearest
-           ancestor element (skipping display:contents ancestors) is flex or inline-flex, the element's own
-           display value is blockified"), which is why CSS 2.2 §9.2.1.1's runs and these share one entry. */
         BlockFlowRun seq;
         IntrinsicInlineSizes run;
 
-        seq.after = box_tree_child_node(box_tree_prev_sibling(container, box_tree_child_of_node(child)));
-        seq.end = end;
+        seq = flex_item_text_sequence_run(container, child);
         run = intrinsic_inline_run_sizes(container, seq);
-        *next = end;
+        *next = seq.end;
         return intrinsic_outer_contribution(NULL, run);
     }
     case FLEX_ITEM_CHILD_ELEMENT: {
         lxb_dom_element_t *item = lxb_dom_interface_element(child);
 
         fis_require_parallel(container, item);
-        *next = box_tree_child_node(box_tree_next_sibling(container, box_tree_child_of_node(child)));
+        *next = flex_container_next_child(container, child);
         return intrinsic_inline_contributions(item);
     }
     case FLEX_ITEM_CHILD_NONE:
@@ -108,7 +99,7 @@ static IntrinsicInlineSizes fis_item_cross_contribution(lxb_dom_element_t *conta
            width. */
         none.min_content = css_px(0.0);
         none.max_content = css_px(0.0);
-        *next = box_tree_child_node(box_tree_next_sibling(container, box_tree_child_of_node(child)));
+        *next = flex_container_next_child(container, child);
         return none;
     }
 }
@@ -411,20 +402,16 @@ static FisMainSizes fis_child_main_contribution(lxb_dom_element_t *container, lx
     case FLEX_ITEM_CHILD_TEXT: {
         /* §4's anonymous block container flex item, whose §9.9.3 contribution is its measurement (see the
            §9.9.1 banner above) with zero edges (the NULL the entry reads as an anonymous box). */
-        lxb_dom_node_t *end = flex_item_text_sequence_end(container, child);
         BlockFlowRun seq;
 
-        /* The box-tree member before the sequence, as in the cross walk: a position in css-display-3 §2.5's
-           spliced sequence, never a DOM sibling. */
-        seq.after = box_tree_child_node(box_tree_prev_sibling(container, box_tree_child_of_node(child)));
-        seq.end = end;
-        *next = end;
+        seq = flex_item_text_sequence_run(container, child);
+        *next = seq.end;
         return fis_outer_main(NULL, vertical, fis_measure_run(container, seq, vertical));
     }
     case FLEX_ITEM_CHILD_ELEMENT: {
         lxb_dom_element_t *item = lxb_dom_interface_element(child);
 
-        *next = box_tree_child_node(box_tree_next_sibling(container, box_tree_child_of_node(child)));
+        *next = flex_container_next_child(container, child);
         if (flex_item_is_collapsed(item)) {
             FisMainSizes none;
 
@@ -451,7 +438,7 @@ static FisMainSizes fis_child_main_contribution(lxb_dom_element_t *container, lx
         memset(&none, 0, sizeof none);
         none.min_content = css_px(0.0);
         none.max_content = css_px(0.0);
-        *next = box_tree_child_node(box_tree_next_sibling(container, box_tree_child_of_node(child)));
+        *next = flex_container_next_child(container, child);
         return none;
     }
 }
@@ -462,7 +449,7 @@ static FisMainSizes fis_main_sizes(lxb_dom_element_t *el, bool vertical, bool mu
        sequence, enumerated as core/layout/flex_line.c collects the line. Every member is a node
        (css-display-3 §2.3 "Generating Marker Boxes: the list-item keyword" pairs `list-item` with `flow` or
        `flow-root` only). */
-    lxb_dom_node_t *c = box_tree_child_node(box_tree_first_child(el));
+    lxb_dom_node_t *c = flex_container_first_child(el);
     FisMainSizes out;
     CssPx gap = flex_container_gap(el, FLEX_AXIS_MAIN, NULL);
     bool any = false;
@@ -474,7 +461,7 @@ static FisMainSizes fis_main_sizes(lxb_dom_element_t *el, bool vertical, bool mu
     out.min_content = css_px(0.0);
     out.max_content = css_px(0.0);
     while (c != NULL) {
-        lxb_dom_node_t *next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
+        lxb_dom_node_t *next = flex_container_next_child(el, c);
         FlexItemChildKind kind = flex_item_child_kind(el, c);
         FisMainSizes one;
         bool counts;
@@ -544,13 +531,13 @@ static CssPx fis_item_hypothetical_main(lxb_dom_element_t *container, lxb_dom_el
    otherwise). */
 static size_t fis_line_items(lxb_dom_element_t *el, bool with_cross, FisLineItem **out)
 {
-    lxb_dom_node_t *c = box_tree_child_node(box_tree_first_child(el));
+    lxb_dom_node_t *c = flex_container_first_child(el);
     FisLineItem *items = NULL;
     size_t n = 0, cap = 0, doc_index = 0;
     AspectRatioPass pass = with_cross ? ASPECT_RATIO_CONTRIBUTION : ASPECT_RATIO_USED;
 
     while (c != NULL) {
-        lxb_dom_node_t *next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
+        lxb_dom_node_t *next = flex_container_next_child(el, c);
         FlexItemChildKind kind = flex_item_child_kind(el, c);
         FisLineItem it;
         bool counts;
@@ -573,7 +560,7 @@ static size_t fis_line_items(lxb_dom_element_t *el, bool with_cross, FisLineItem
             /* §4.4 "Collapsed Items" keeps a collapsed item's cross-axis strut and gives it no main size. */
             it.order = flex_item_order(item);
             it.main = flex_item_is_collapsed(item) ? css_px(0.0) : fis_item_hypothetical_main(el, item, pass);
-            next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
+            next = flex_container_next_child(el, c);
         }
         DCHECK(next != c, "css-flexbox-1 §4's item walk did not advance past the child it had just collected");
         items[n++] = it;
@@ -640,14 +627,14 @@ static CssPx fis_column_lines_max_content(lxb_dom_element_t *el)
    cross-axis strut. */
 static IntrinsicInlineSizes fis_cross_sizes(lxb_dom_element_t *el, bool multi_line)
 {
-    lxb_dom_node_t *c = box_tree_child_node(box_tree_first_child(el));
+    lxb_dom_node_t *c = flex_container_first_child(el);
     IntrinsicInlineSizes out;
 
     /* An empty container's maximum over no items is zero (§6 "Flex Lines"). */
     out.min_content = css_px(0.0);
     out.max_content = css_px(0.0);
     while (c != NULL) {
-        lxb_dom_node_t *next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
+        lxb_dom_node_t *next = flex_container_next_child(el, c);
         FlexItemChildKind kind = flex_item_child_kind(el, c);
         IntrinsicInlineSizes one;
 
@@ -729,7 +716,7 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
         if (!used_value_content_ask(el, true, &h)) return false;
     }
     if (!w->begun) {
-        w->at = box_tree_child_node(box_tree_first_child(el));
+        w->at = flex_container_first_child(el);
         w->begun = true;
     }
     while (w->at != NULL) {
@@ -738,13 +725,12 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
         FlexItemChildKind kind;
 
         if (layout_job_allowance_spent()) return false;
-        next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
+        next = flex_container_next_child(el, c);
         kind = flex_item_child_kind(el, c);
         if (kind == FLEX_ITEM_CHILD_TEXT) {
             BlockFlowRun seq;
 
-            seq.after = box_tree_child_node(box_tree_prev_sibling(el, box_tree_child_of_node(c)));
-            seq.end = flex_item_text_sequence_end(el, c);
+            seq = flex_item_text_sequence_run(el, c);
             if (!intrinsic_inline_run_sizes_ask(el, seq) || (column_lines && !intrinsic_block_run_size_ask(el, seq)))
                 return false;
             next = seq.end;
@@ -770,21 +756,20 @@ static bool fis_item_heights_ask(lxb_dom_element_t *el)
     CssPx h;
 
     if (!box_tree_children_style_ask(el)) return false;
-    c = box_tree_child_node(box_tree_first_child(el));
+    c = flex_container_first_child(el);
 
     /* css-flexbox-1 §4 "Flex Items": "Each in-flow child of a flex container becomes a flex item", over the
        classification §9.9.1's own walk steps — so a `display: none` child (css-display-3 §2.5: it generates no
        boxes) and §4.1's absolutely-positioned one are no item and have no height to ask. A text sequence is
        §4's anonymous item, measured as `fis_measure_run` measures it. */
     while (c != NULL) {
-        lxb_dom_node_t *next = box_tree_child_node(box_tree_next_sibling(el, box_tree_child_of_node(c)));
+        lxb_dom_node_t *next = flex_container_next_child(el, c);
         FlexItemChildKind kind = flex_item_child_kind(el, c);
 
         if (kind == FLEX_ITEM_CHILD_TEXT) {
             BlockFlowRun seq;
 
-            seq.after = box_tree_child_node(box_tree_prev_sibling(el, box_tree_child_of_node(c)));
-            seq.end = flex_item_text_sequence_end(el, c);
+            seq = flex_item_text_sequence_run(el, c);
             if (!intrinsic_block_run_size_ask(el, seq)) return false;
             next = seq.end;
         } else if (kind == FLEX_ITEM_CHILD_ELEMENT && !replaced_element_of(lxb_dom_interface_element(c)).replaced) {

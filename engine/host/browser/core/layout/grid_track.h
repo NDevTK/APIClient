@@ -73,7 +73,7 @@ typedef struct {
     bool                 vertical;
     GridSizingConstraint constraint;
     bool                 as_if_empty;   /* css-contain-2 §3.1's sizing as if empty: no item is placed */
-    BoxTreeChild         cursor;
+    lxb_dom_node_t      *cursor;        /* the child asked next (flex_item.h); NULL past the last */
     bool                 items_done, sized;
     GridPlacement        placement;
     size_t               items;

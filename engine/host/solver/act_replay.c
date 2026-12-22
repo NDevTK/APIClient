@@ -7,16 +7,39 @@
 #include "core/dom/node.h"
 #include "core/fetch/fetch.h"
 #include "solver/act_replay.h"
+#include "solver/decide.h"
+#include "solver/engine.h"
 #include "solver/flow.h"
 #include "solver/reply_record.h"
 #include "solver/solve.h"
 #include "solver/world.h"
 
-/* The acts relayed, in performed order, owned; whether this instance re-executes the person's world, and whether
-   that world still runs. */
-static RecipeAct *g_acts;
-static int g_acts_n, g_acts_cap;
+/* The person's acts of one world, in performed order, owned, each beside the record it was relayed as. */
+typedef struct { RecipeAct *a; char **text; int n, cap; } ActList;
+/* List 0 is the one relayed to this instance; the rest are resumed parks', whose worlds ended with their session. */
+static ActList *g_lists;
+static int g_lists_n;
+/* Whether this instance re-executes the person's world, and whether that world still runs. */
 static bool g_replays, g_person_live;
+
+/* The points one path took its acts at. A path appends in place while its points are all of them, and takes a copy
+   where another path sharing them went on. */
+typedef struct { int64_t clock; int cursor; } ActPoint;
+struct ActTakes { int refs, n, cap; ActPoint *at; };
+/* The boundary act `k` of path `f` was let through at (act_replay_point_reached), which its performance logs: the
+   point the performance itself has reached by then holds the act's own work. */
+static struct { const Flow *f; int k; ActPoint at; } g_open;
+
+static ActList *list_of(int list)
+{
+    if (g_lists_n == 0) {
+        g_lists = calloc(1, sizeof *g_lists);
+        CHECK(g_lists != NULL, "act replay: OOM opening the relayed acts");
+        g_lists_n = 1;
+    }
+    DCHECKF(list >= 0 && list < g_lists_n, "list %d of the person's acts was asked of %d", list, g_lists_n);
+    return &g_lists[list];
+}
 
 void act_replay_set_person(void)
 {
@@ -37,14 +60,42 @@ static char *own(const char *s, size_t n)
 
 const char *act_replay_add(const char *record)
 {
+    DCHECK(g_replays && g_person_live,
+           "the person's act was relayed to an instance that does not re-execute the person's world, or after "
+           "that world ended");
+    return act_replay_list_add(0, record);
+}
+
+int act_replay_list_resumed(void)
+{
+    ActList *grown;
+
+    (void)list_of(0);
+    grown = realloc(g_lists, (size_t)(g_lists_n + 1) * sizeof *grown);
+    CHECK(grown != NULL, "act replay: OOM opening a resumed park's acts");
+    g_lists = grown;
+    g_lists[g_lists_n] = (ActList){ 0 };
+    return g_lists_n++;
+}
+
+int act_replay_list_n(int list) { return list_of(list)->n; }
+
+const char *act_replay_list_text(int list, int i)
+{
+    const ActList *l = list_of(list);
+
+    DCHECKF(i >= 0 && i < l->n, "act %d of a list of %d was asked", i, l->n);
+    return l->text[i];
+}
+
+const char *act_replay_list_add(int list, const char *record)
+{
+    ActList *l = list_of(list);
     char *field[6];
     const char *p = record, *why;
     RecipeAct a;
     int n = 0;
 
-    DCHECK(g_replays && g_person_live,
-           "the person's act was relayed to an instance that does not re-execute the person's world, or after "
-           "that world ended");
     for (;;) {
         size_t len = strcspn(p, "\t");
 
@@ -66,20 +117,23 @@ const char *act_replay_add(const char *record)
     }
     if (!strcmp(field[4], "none")) field[4][0] = 0;
     a = (RecipeAct){ own("person", 6), field[0], field[1], field[2], field[3], field[4], field[5] };
-    why = recipe_act_refusal(&a, g_acts_n);
+    why = recipe_act_refusal(&a, l->n);
     if (why != NULL) {
         free(a.by); free(a.kind); free(a.doc); free(a.target); free(a.detail); free(a.after); free(a.readiness);
         return why;
     }
-    if (g_acts_n == g_acts_cap) {
-        int cap = g_acts_cap ? 2 * g_acts_cap : 4;
-        RecipeAct *grown = realloc(g_acts, (size_t)cap * sizeof *grown);
+    if (l->n == l->cap) {
+        int cap = l->cap ? 2 * l->cap : 4;
+        RecipeAct *grown = realloc(l->a, (size_t)cap * sizeof *grown);
+        char **texts = realloc(l->text, (size_t)cap * sizeof *texts);
 
-        CHECK(grown != NULL, "act replay: OOM keeping a relayed act");
-        g_acts = grown;
-        g_acts_cap = cap;
+        CHECK(grown != NULL && texts != NULL, "act replay: OOM keeping a relayed act");
+        l->a = grown;
+        l->text = texts;
+        l->cap = cap;
     }
-    g_acts[g_acts_n++] = a;
+    l->text[l->n] = own(record, strlen(record));
+    l->a[l->n++] = a;
     return NULL;
 }
 
@@ -99,28 +153,158 @@ static const RecipeAct *acts_of(const Flow *f, int *n, bool *all)
     const Recipe *r = solve_refire_recipe(f);
 
     *all = r != NULL;
-    *n = r ? r->nact : g_replays ? g_acts_n : 0;
-    return r ? r->act : g_replays ? g_acts : NULL;
+    if (r) {
+        *n = r->nact;
+        return r->act;
+    }
+    *n = list_of(f->person.list)->n;
+    return list_of(f->person.list)->a;
 }
 
 int act_replay_next(const Flow *f)
 {
     bool all;
-    int n = 0, total;
+    int n, total;
 
     (void)acts_of(f, &total, &all);
-    if (all) n = f->recipe_acts_n;
-    else
-        for (int i = 0; i < f->recipe_acts_n; i++) n += !strcmp(f->recipe_acts[i].by, "person");
+    n = all ? f->recipe_acts_n : f->person.done;
     DCHECKF(n <= total || all, "a path performed %d of the person's acts where %d were relayed", n, total);
     return n < total ? n : -1;
 }
 
-bool act_replay_follows_person(const Flow *f) { return g_replays && !solve_refire_recipe(f); }
+void act_replay_took(Flow *f)
+{
+    PersonPath *p = &f->person;
+    struct ActTakes *t = p->takes;
+    ActPoint here = { engine_reply_clock(f), decide_cursor() };
+    bool prompt;
+
+    if (!engine_session_forks() || solve_refire_recipe(f)) return;
+    DCHECKF(p->done < act_replay_list_n(p->list), "a path performed act %d of the person's %d", p->done,
+            act_replay_list_n(p->list));
+    /* An unload prompt is answered where the page reaches it, inside a task and past no boundary's gate. */
+    prompt = !strcmp(list_of(p->list)->a[p->done].kind, "unload-prompt");
+    DCHECKF(prompt || (g_open.f == f && g_open.k == p->done),
+            "act %d of the person's was performed past no boundary that let it through", p->done);
+    if (!prompt) here = g_open.at;
+    if (p->done < p->n) {
+        DCHECKF(prompt || !flow_in_prefix(f) || (t->at[p->done].clock == here.clock && t->at[p->done].cursor == here.cursor),
+                "a rebuilt member performed the person's act %d at reply clock %lld, slot %d, where its path did at "
+                "%lld, slot %d", p->done, (long long)here.clock, here.cursor, (long long)t->at[p->done].clock,
+                t->at[p->done].cursor);
+        p->done++;
+        return;
+    }
+    if (t == NULL || t->n != p->n) {
+        struct ActTakes *own_t = calloc(1, sizeof *own_t);
+
+        CHECK(own_t != NULL, "act replay: OOM logging where a path performed an act");
+        own_t->refs = 1;
+        own_t->n = own_t->cap = p->n;
+        own_t->at = p->n ? malloc((size_t)p->n * sizeof *own_t->at) : NULL;
+        CHECK(!p->n || own_t->at != NULL, "act replay: OOM logging where a path performed an act");
+        if (p->n) memcpy(own_t->at, t->at, (size_t)p->n * sizeof *own_t->at);
+        if (t) t->refs--;   /* another path holds it, or it would be this path's to append to */
+        DCHECK(t == NULL || t->refs > 0, "a path's logged acts ran past its own with no other path holding them");
+        p->takes = t = own_t;
+    }
+    if (t->n == t->cap) {
+        t->cap = t->cap ? 2 * t->cap : 4;
+        t->at = realloc(t->at, (size_t)t->cap * sizeof *t->at);
+        CHECK(t->at != NULL, "act replay: OOM logging where a path performed an act");
+    }
+    t->at[t->n++] = here;
+    p->n++;
+    p->done++;
+}
+
+bool act_replay_point_reached(const Flow *f, int k, bool resting)
+{
+    const PersonPath *p = &f->person;
+    const ActPoint *at;
+
+    g_open.f = f;
+    g_open.k = k;
+    g_open.at = (ActPoint){ engine_reply_clock(f), decide_cursor() };
+    if (solve_refire_recipe(f)) return true;
+    if (k >= p->n) return !flow_in_prefix(f);
+    at = &p->takes->at[k];
+    return (g_open.at.clock >= at->clock && g_open.at.cursor >= at->cursor) || (resting && !flow_in_prefix(f));
+}
+
+void act_replay_path_share(PersonPath *dst, const PersonPath *src, int done)
+{
+    DCHECK(dst->takes == NULL && dst->n == 0 && dst->done == 0 && done <= src->n,
+           "a path took another's performed acts over ones it holds, or performed more than it took");
+    *dst = *src;
+    dst->done = done;
+    if (dst->takes) dst->takes->refs++;
+}
+
+void act_replay_path_release(PersonPath *p)
+{
+    struct ActTakes *t = p->takes;
+
+    if (t && --t->refs == 0) {
+        free(t->at);
+        free(t);
+    }
+    *p = (PersonPath){ 0 };
+}
+
+void act_replay_route_owed(Flow *f, const PersonPath *route)
+{
+    const int done = f->person.done;
+
+    DCHECKF(f->person.n <= route->n && (f->person.n == 0 || f->person.list == route->list),
+            "a candidate's snapshot took %d of the person's acts where its route took %d of list %d", f->person.n,
+            route->n, route->list);
+    act_replay_path_release(&f->person);
+    act_replay_path_share(&f->person, route, done);
+}
+
+bool act_replay_parked(const Flow *f) { return !solve_refire_recipe(f) && act_replay_list_n(f->person.list) > 0; }
+
+void act_replay_point(const PersonPath *p, int i, int64_t *clock, int *cursor)
+{
+    DCHECKF(i >= 0 && i < p->n, "point %d of the %d a path took was asked", i, p->n);
+    *clock = p->takes->at[i].clock;
+    *cursor = p->takes->at[i].cursor;
+}
+
+void act_replay_path_resumed(Flow *f, int list)
+{
+    DCHECK(f->person.takes == NULL && f->person.list == 0, "a resumed member's person path was stated twice");
+    f->person.list = list;
+    f->person.takes = calloc(1, sizeof *f->person.takes);
+    CHECK(f->person.takes != NULL, "act replay: OOM resuming where a path performed the person's acts");
+    f->person.takes->refs = 1;
+}
+
+void act_replay_point_resumed(Flow *f, int64_t clock, int cursor)
+{
+    struct ActTakes *t = f->person.takes;
+
+    DCHECK(t != NULL && t->refs == 1 && f->person.done == 0, "a resumed point was appended to a path not resumed");
+    t->at = realloc(t->at, (size_t)(t->n + 1) * sizeof *t->at);
+    CHECK(t->at != NULL, "act replay: OOM resuming where a path performed the person's acts");
+    t->at[t->n++] = (ActPoint){ clock, cursor };
+    t->cap = t->n;
+    f->person.n = t->n;
+}
+
+bool act_replay_follows_person(const Flow *f)
+{
+    int k;
+
+    if (solve_refire_recipe(f)) return false;
+    if (f->person.list == 0) return g_replays;
+    return (k = act_replay_next(f)) >= 0 && !strcmp(act_replay_at(f, k)->kind, "unload-prompt");
+}
 
 bool act_replay_awaits_person(const Flow *f)
 {
-    return act_replay_person_live() && !solve_refire_recipe(f) && act_replay_next(f) < 0;
+    return act_replay_person_live() && f->person.list == 0 && !solve_refire_recipe(f) && act_replay_next(f) < 0;
 }
 
 const RecipeAct *act_replay_at(const Flow *f, int k)

@@ -7,6 +7,7 @@
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "solver/act_record.h"
+#include "solver/act_replay.h"
 #include "solver/engine.h"
 #include "solver/flow.h"
 #include "solver/solve.h"
@@ -31,6 +32,7 @@ void act_record(struct Flow *f, JSContext *ctx, const char *by, const char *kind
     }
     flow_recipe_act_push(f, by, kind, document_doc(ctx), name ? name : word, detail, document_readiness_of(document));
     free(name);
+    if (!strcmp(by, "person")) act_replay_took(f);
     /* The person's world states each of the person's acts to the zone as it is performed, with its due point, so
        the solving instance re-executing that world performs it as a recorded input (solver/act_replay.h):
        `person.act <kind> <document> <target> <detail> <after> <readiness>`, `none` for no due input. */

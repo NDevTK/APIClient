@@ -525,7 +525,7 @@ void cold_census_release(ColdCensus *out);
  *                                 refuses it BY NAME rather than reading it as a shorter chain of arms that
  *                                 would all be plausible and all be unverifiable.
  *     f<seg-id|->,<val>           a flow standing on that segment, carrying its WFQ reward
- *     c<seg-id|->,<val>,<sink>,<src-hex>,<root-hex>,<chain-hex|->,<dl-hex|->,<gates-hex|->,<lead>,<co-hex|->,<refire|->,<payload>
+ *     c<seg-id|->,<val>,<sink>,<src-hex>,<root-hex>,<chain-hex|->,<inputs-hex|->,<dl-hex|->,<gates-hex|->,<lead>,<co-hex|->,<head-hex|->,<composition-hex|->,<write>,<refire|->,<payload>
  *                                 an @S CANDIDATE SESSION: an 'f' record PLUS the substitution that makes it a
  *                                 candidate rather than an exploration flow. A candidate is an ordinary member
  *                                 of the one frontier, so it branches and is preempted like anything else and
@@ -761,6 +761,8 @@ typedef struct {
     long performed;   /* 'M': each operation its path took (flow.h's `op_log`), after its 'm' records */
     long joins;       /* 'J' and 'Q': each join its path took, then each it is owed (flow.h's `join_log`), after 'M' */
     long declines;    /* 'D': each refusal its path took (flow.h's `decl_slot`), after its 'J' and 'Q' records */
+    long acts;        /* 'L': each of the person's acts a member's path re-executes, once per document; 'A': where the
+                         path of the member before it took them (act_replay.h's act_replay_took), after its 'D' */
     long replies;     /* 'R': the reply records registers name (park_rec_reply), once per document */
     long refires;     /* 'F': each re-fire a member names (park_rec_refire), once per document */
     /* 'N': the DOM delta in the cross-session form (cold.c's park_dom_member) — blocks (frozen segments, once
@@ -1105,8 +1107,10 @@ typedef struct {
     long performed;
     /* The 'J' and 'Q' records, each appended to the joins of the flow before it. */
     long joins;
-    /* The 'D' records: under the same build each appended to the refusals of the flow before it, else skipped. */
-    long declines, declines_skipped;
+    /* The 'D' records, each appended to the refusals of the flow before it. */
+    long declines;
+    /* The 'L' and 'A' records, each act of a resumed list and each member's path over one. */
+    long acts;
     /* The 'R' records: under the same build, each added to this session's store and its reply written again
        identical to the record's bytes or not; skipped under another. `register_replies` counts the parks of the
        'e' records read that name one, each resolved to the record an 'R' rebuilt. */

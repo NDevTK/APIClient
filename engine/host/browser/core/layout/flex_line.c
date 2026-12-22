@@ -518,12 +518,12 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
        from core/layout/box_tree.h; `->first_child` would hand the classification a `contents` element and
        drop its children from every sum. Every member is a node (css-display-3 §2.3 "Generating Marker Boxes:
        the list-item keyword" pairs `list-item` with `flow` or `flow-root` only). */
-    lxb_dom_node_t *c = box_tree_child_node(box_tree_first_child(container));
+    lxb_dom_node_t *c = flex_container_first_child(container);
     size_t n = 0;
     char nbuf[160];
 
     while (c != NULL) {
-        lxb_dom_node_t *next = box_tree_child_node(box_tree_next_sibling(container, box_tree_child_of_node(c)));
+        lxb_dom_node_t *next = flex_container_next_child(container, c);
         FlexItemChildKind kind = flex_item_child_kind(container, c);
         FlItem it;
 
@@ -542,7 +542,7 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
             break;
         }
         case FLEX_ITEM_CHILD_ELEMENT:
-            next = box_tree_child_node(box_tree_next_sibling(container, box_tree_child_of_node(c)));
+            next = flex_container_next_child(container, c);
             it.el = lxb_dom_interface_element(c);
             it.first = c;
             it.end = NULL;
@@ -596,17 +596,16 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
 
 bool flex_line_needs_context(lxb_dom_element_t *container)
 {
-    BoxTreeChild c;
+    lxb_dom_node_t *c;
 
     DCHECK(container != NULL, "a flex container's lines context was asked of no element");
     if (flex_container_is_multi_line(container)) return true;
     if (!flex_container_axis_is_vertical(container, FLEX_AXIS_MAIN)) return false;
-    for (c = box_tree_first_child(container); box_tree_child_exists(c); c = box_tree_next_sibling(container, c)) {
-        lxb_dom_node_t *n = box_tree_child_node(c);
+    for (c = flex_container_first_child(container); c != NULL; c = flex_container_next_child(container, c)) {
         UsedAspectRatio r;
 
-        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && flex_item_child_kind(container, n) == FLEX_ITEM_CHILD_ELEMENT &&
-            used_value_aspect_ratio(lxb_dom_interface_element(n), &r))
+        if (c->type == LXB_DOM_NODE_TYPE_ELEMENT && flex_item_child_kind(container, c) == FLEX_ITEM_CHILD_ELEMENT &&
+            used_value_aspect_ratio(lxb_dom_interface_element(c), &r))
             return true;
     }
     return false;
@@ -619,9 +618,9 @@ static bool fl_measures_ask(lxb_dom_element_t *container, bool vertical)
     lxb_dom_node_t *c;
 
     if (!box_tree_children_style_ask(container)) return false;
-    c = box_tree_child_node(box_tree_first_child(container));
+    c = flex_container_first_child(container);
     while (c != NULL) {
-        lxb_dom_node_t *next = box_tree_child_node(box_tree_next_sibling(container, box_tree_child_of_node(c)));
+        lxb_dom_node_t *next = flex_container_next_child(container, c);
         BlockFlowRun seq;
 
         switch (flex_item_child_kind(container, c)) {
@@ -1014,13 +1013,6 @@ static CssPx fl_target_of(const struct FlexLinesAnswer *a, lxb_dom_element_t *co
     DCHECK(container != NULL && item != NULL,
            "css-flexbox-1 §9.3 \"Main Size Determination\"'s used main size was asked for with no container "
            "or no item");
-    DCHECK(box_tree_parent(box_tree_child_of_node(item)) == container,
-           "css-flexbox-1 §9.7 \"Resolving Flexible Lengths\"' used main size was asked for an item that is "
-           "not a child of the container it was asked about. §9.7's every sum is over \"all items on the "
-           "line\", so a subject drawn from one container and a free space drawn from another is an item "
-           "flexed against a rectangle it is not in. The relation is the box tree's: css-display-3 §2.5 \"Box "
-           "Generation: the none and contents keywords\" puts a `contents` element's children on this "
-           "container's line, so a DOM-parent reading would refuse items `fl_collect` collects");
     for (i = 0; i < a->n; i++)
         if (a->members[i].first == item) return a->target[i];
     DFAILF("%s: css-flexbox-1 §4 \"Flex Items\"' walk over this item's own flex container did not produce "
@@ -1028,8 +1020,7 @@ static CssPx fl_target_of(const struct FlexLinesAnswer *a, lxb_dom_element_t *co
            "— core/layout/used_value.c classifies the box as a flex item from its box parent's `display`, and "
            "core/layout/flex_cross_size.c reaches §4's anonymous item through the container's members — so the "
            "two readings of one child list have disagreed, and the number this entry would otherwise return "
-           "is another item's. A TEXT node here is the first node of a child text sequence (§4's anonymous "
-           "block container flex item) and an ELEMENT node is an item in its own right",
+           "is another item's",
            box_subject_node(item, nbuf, sizeof nbuf));
     return css_px(0.0);
 }

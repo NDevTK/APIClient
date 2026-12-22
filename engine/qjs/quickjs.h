@@ -2572,7 +2572,8 @@ JS_EXTERN void JS_FlowStepReask(void);
    the slice, moves no work on the path. */
 JS_EXTERN void JS_FlowStepRest(void);
 /* Has the running step machine's step been marked rested — the scheduler took a rest inside it, offered by the
-   step or taken by a call-root flow the step started (JS_CallAsFlow)? Such a step yields at its next point. */
+   step or taken by a call-root flow the step started (JS_CallAsFlow)? A caller told yes yields at once: its next
+   entry continues the same dispatch, uncounted. */
 JS_EXTERN int JS_FlowStepRested(void);
 /* Takes the retired-work count, leaving it zero: the scheduler banks it on the running flow's clock where a
    step ends with that flow still running, so work retired after the step's last poll is not lost. */
@@ -5032,6 +5033,10 @@ JS_EXTERN JSValue JS_NewCFunction2(JSContext *ctx, JSCFunction *func,
    JS_IntrinsicName answers it in that realm; the definition replaces a creation name minted during the setup
    of a realm a path made. */
 JS_EXTERN void JS_SetDefName(JSContext *ctx, JSValueConst v, const char *spelling);
+/* Names builtin `fn` of `ctx`, which host code defines on `home` under the function name `name`, by that definition,
+   where JS_IntrinsicName names `home` by its class slot or as the global object; does nothing for another home, for a
+   value that is no C function, and for a function already defined elsewhere. */
+JS_EXTERN void JS_SetDefHome(JSContext *ctx, JSValueConst fn, JSValueConst home, const char *name);
 JS_EXTERN JSValue JS_NewCFunction3(JSContext *ctx, JSCFunction *func,
                                    const char *name,
                                    int length, JSCFunctionEnum cproto, int magic,

@@ -18,6 +18,10 @@
 
 typedef struct SourceCut SourceCut;
 
+/* One delivery a path made: the record, the sender origin the trusted zone stamped on it, its points, and its
+   occurrence, how many deliveries of the same record from the same origin the path made before it. */
+typedef struct { char *rec, *org; FlowArrival at; int occ; } PathDelivery;
+
 /* The running flow has read declared source `src` (concolic_source_wrap's door): its history now holds a read a
    later delivery could not re-answer. No-op with no flow running or a flow already holding the read. */
 void source_read_note(const char *src);
@@ -37,11 +41,11 @@ int  source_cut_due(const Flow *f);
    reference and clear the ask. */
 void source_cut_leave(Flow *f, Flow *standby);
 
-/* The routed record `record`, stamped with the sender origin `origin`, due at `due` on the running flow's reply
-   clock and emitted at the sender's point `sent`, was delivered on that flow (engine.c's flow_deliver, at the take):
+/* The routed record `record`, stamped with the sender origin `origin`, with its points `at`, was delivered on the
+   running flow (engine.c's flow_deliver, at the take):
    its log holds it with its occurrence, and the take lands an arrival slot named by record, origin and occurrence
    (decide_arrival_landed), where a replay delivers it again. */
-void source_cut_note_delivery(const char *record, const char *origin, int64_t due, int64_t sent);
+void source_cut_note_delivery(const char *record, const char *origin, FlowArrival at);
 /* A frozen copy of `f`'s delivery log, taken with a search's route (solve.c's cand_learn_path); owned by the
    caller, freed with source_cut_log_free. */
 struct SourceCutLog *source_cut_log_freeze(const Flow *f);
@@ -93,27 +97,19 @@ Flow *source_cut_standby(const SourceCut *c);
 Flow *source_cut_next_shed(int all, const Flow *keep);
 
 /* The cold tier's reads (cold.c's 'z' and 't' records): a cut's serial, unique for the process's life, whether a
-   search has held it, and its sources (borrowed); a log's entries in delivery order, each with its sender origin,
-   due point, sender's point and occurrence. */
+   search has held it, and its sources (borrowed); a log's entries in delivery order. */
 uint64_t source_cut_serial(const SourceCut *c);
 int source_cut_served(const SourceCut *c);
 int source_cut_srcs(const SourceCut *c, char *const **srcs);
 int source_cut_log_n(const struct SourceCutLog *l);
-const char *source_cut_log_rec(const struct SourceCutLog *l, int i);
-int source_cut_log_occ(const struct SourceCutLog *l, int i);
-const char *source_cut_log_org(const struct SourceCutLog *l, int i);
-int64_t source_cut_log_due(const struct SourceCutLog *l, int i);
-int64_t source_cut_log_sent(const struct SourceCutLog *l, int i);
+const PathDelivery *source_cut_log_at(const struct SourceCutLog *l, int i);
 
 /* The cold tier's restore (cold.c): a cut whose standby was shed, rebuilt from its 'z' record with one reference
    the caller holds; and a restored member's read sources, cuts (each held once more), parked asks, delivery log
    and hold, onto a member holding none. */
 SourceCut *source_cut_rebuilt(char *const *srcs, int n, int served);
 void source_cut_restore(Flow *f, char *const *read, int nr, SourceCut *const *cuts, int nc, char *const *due, int nd,
-                        const char *const *log, const char *const *log_org, const int64_t *log_due,
-                        const int64_t *log_sent, const int *log_occ, int nl, int hold_on, int hold_end,
-                        const char *const *held, const char *const *held_org, const int64_t *held_due,
-                        const int64_t *held_sent, const int *held_occ, int nh);
+                        const PathDelivery *log, int nl, int hold_on, int hold_end, const PathDelivery *held, int nh);
 
 /* An arm was forked off a standby for a candidate (engine_cut_arm). */
 void source_cut_count_arm(void);

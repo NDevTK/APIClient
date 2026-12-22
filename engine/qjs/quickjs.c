@@ -1009,6 +1009,7 @@ struct JSContext {
        realms a path makes; 0 for a realm made outside any flow or where no ordinal is minted. */
     uint32_t creation_ord;
     uint32_t flow_gen;       /* the fork generation the realm was created at (JSObject's flow_gen) */
+    uint32_t def_home_slot;  /* the class slot js_def_home_slot answered last, 0 for none: a hint it checks */
     struct list_head link;
     JSAgentRecord *agent;    /* realm.[[AgentSignifier]]: set once by JS_SetRealmAgent, owned by rt */
 
@@ -2247,7 +2248,9 @@ struct JSObject {
                (`%Array.prototype.push%`), with `creation_ord` 0. One made while page code stands is named by
                creation: `creation_ord` nonzero and `site` its creation site (js_creation_site) folded to the 32
                bits this union has room for, which the ordinal counts, so the fold costs locality only. Both 0 is
-               no name. */
+               no name. A builtin the host defined on an object a class slot names (JS_SetDefHome) holds that slot in
+               `creation_ord` under JS_DEF_ON_SLOT and its own name in `def_name`, spelled when asked
+               (js_cfunc_home_name). */
             uint32_t creation_ord;
             union {
                 uint32_t site;
@@ -5468,10 +5471,12 @@ static inline void set_value(JSContext *ctx, JSValue *pval, JSValue new_val)
     JS_FreeValue(ctx, old_val);
 }
 
+static void js_name_home_members(JSContext *ctx, JSClassID class_id, JSValueConst home);
 void JS_SetClassProto(JSContext *ctx, JSClassID class_id, JSValue obj)
 {
     DCHECK(class_id < ctx->rt->class_count, "class_id < ctx->rt->class_count");
     set_value(ctx, &ctx->class_proto[class_id], obj);
+    js_name_home_members(ctx, class_id, obj);
 }
 
 JSValue JS_GetClassProto(JSContext *ctx, JSClassID class_id)
@@ -5485,6 +5490,7 @@ void JS_SetClassCtor(JSContext *ctx, JSClassID class_id, JSValue obj)
     DCHECK(class_id < ctx->rt->class_count,
            "a class id past this runtime's class table asked for its intrinsic constructor slot");
     set_value(ctx, &ctx->class_ctor[class_id], obj);
+    js_name_home_members(ctx, class_id, obj);
 }
 
 JSValue JS_GetClassCtor(JSContext *ctx, JSClassID class_id)
@@ -9669,6 +9675,7 @@ static JSValue js_new_cfunction(JSContext *ctx, JSCFunction *func, const char *n
         const uint32_t folded = (uint32_t)(site ^ (site >> 32));   /* the site the name spells, so the stem's */
 
         p->u.cfunc.creation_ord = js_mint_creation_ord(ctx, "cf", folded);
+        CHECK((p->u.cfunc.creation_ord & 0x80000000u) == 0, "a C function's creation ordinal outgrew 31 bits");
         if (p->u.cfunc.creation_ord != 0)   /* a compile stint mints none, and the union stays a null name */
             p->u.cfunc.named.site = folded;
     }
@@ -9707,6 +9714,7 @@ JSValue JS_NewCFunction3(JSContext *ctx, JSCFunction *func,
     return js_new_cfunction(ctx, func, name, length, cproto, magic, proto_val, n_fields, JS_ATOM_NULL);
 }
 
+static bool js_cfunc_on_slot(const JSObject *p);
 void JS_SetDefName(JSContext *ctx, JSValueConst v, const char *spelling)
 {
     JSObject *p = JS_VALUE_GET_OBJ(v);
@@ -9723,7 +9731,7 @@ void JS_SetDefName(JSContext *ctx, JSValueConst v, const char *spelling)
     CHECK(a != JS_ATOM_NULL, "OOM naming a host-made object by its definition");
     /* The definition replaces a creation name a realm a path made minted during its setup. */
     if (p->class_id == JS_CLASS_C_FUNCTION) {
-        DCHECK(p->u.cfunc.creation_ord != 0 || p->u.cfunc.named.def_name == JS_ATOM_NULL,
+        DCHECK(!js_cfunc_on_slot(p) && (p->u.cfunc.creation_ord != 0 || p->u.cfunc.named.def_name == JS_ATOM_NULL),
                "a C function was given a second definition name");
         p->u.cfunc.creation_ord = 0;
         p->u.cfunc.named.def_name = a;
@@ -9733,6 +9741,119 @@ void JS_SetDefName(JSContext *ctx, JSValueConst v, const char *spelling)
     p->u.tail.creation_ord = 0;
     p->u.tail.def_name = a;
     p->u.tail.def_realm = ctx->serial;
+}
+
+/* The `creation_ord` of a builtin defined on a class slot's object: the slot shifted up by one, the low bit set for
+   the slot's prototype, or JS_DEF_SLOT_GLOBAL for the global object. No minted ordinal reaches the bit
+   (js_new_cfunction). */
+#define JS_DEF_ON_SLOT     0x80000000u
+#define JS_DEF_SLOT_GLOBAL (JS_DEF_ON_SLOT | 0x7fffffffu)
+static bool js_cfunc_on_slot(const JSObject *p)
+{
+    return (p->u.cfunc.creation_ord & JS_DEF_ON_SLOT) != 0;
+}
+
+static JSObject *js_slot_object(JSValueConst slot)
+{
+    return js_tag_is_object_cell(JS_VALUE_GET_TAG(slot)) ? JS_VALUE_GET_OBJ(slot) : NULL;
+}
+
+/* The slot JS_IntrinsicName names `home` by in `ctx`, as a JS_DEF_ON_SLOT value, or 0 for an object it names another
+   way or not at all. The installs of one home follow each other, so the last answer is tried first. */
+static uint32_t js_def_home_slot(JSContext *ctx, JSObject *home)
+{
+    const uint32_t last = ctx->def_home_slot;
+    const JSRuntime *rt = ctx->rt;
+    int i, j;
+
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(ctx->global_obj)) && JS_VALUE_GET_OBJ(ctx->global_obj) == home)
+        return JS_DEF_SLOT_GLOBAL;
+    if (last) {
+        const uint32_t i = (last & ~JS_DEF_ON_SLOT) >> 1;
+
+        if (js_slot_object(last & 1 ? ctx->class_proto[i] : ctx->class_ctor[i]) == home)
+            return last;
+    }
+    if (!ctx->class_proto || !ctx->class_ctor) return 0;
+    for (i = 0; i < rt->class_count; i++) {
+        bool proto;
+
+        if (rt->class_array[i].is_realm_value_slot) continue;
+        proto = js_slot_object(ctx->class_proto[i]) == home;
+        if (!proto && js_slot_object(ctx->class_ctor[i]) != home) continue;
+        for (j = 0; j < i; j++)   /* a lower slot of the same class name has the name (JS_IntrinsicName) */
+            if (!rt->class_array[j].is_realm_value_slot
+                && rt->class_array[j].class_name == rt->class_array[i].class_name
+                && js_slot_object(proto ? ctx->class_proto[j] : ctx->class_ctor[j]) != NULL)
+                return 0;
+        return ctx->def_home_slot = JS_DEF_ON_SLOT | (uint32_t)i << 1 | proto;
+    }
+    return 0;
+}
+
+void JS_SetDefHome(JSContext *ctx, JSValueConst fn, JSValueConst home, const char *name)
+{
+    JSObject *p;
+    uint32_t slot;
+
+    if (!JS_IsObject(fn) || !JS_IsObject(home)) return;
+    p = JS_VALUE_GET_OBJ(fn);
+    if (p->class_id != JS_CLASS_C_FUNCTION || p->u.cfunc.realm != ctx
+        || js_cfunc_on_slot(p) || (p->u.cfunc.creation_ord == 0 && p->u.cfunc.named.def_name != JS_ATOM_NULL))
+        return;   /* no builtin of this realm, or one its first definition named */
+    if (!(slot = js_def_home_slot(ctx, JS_VALUE_GET_OBJ(home)))) return;
+    p->u.cfunc.creation_ord = slot;
+    p->u.cfunc.named.def_name = JS_NewAtom(ctx, name);
+    CHECK(p->u.cfunc.named.def_name != JS_ATOM_NULL, "OOM naming a builtin by its definition");
+}
+
+/* `home` has just become the object of class slot `class_id`: the builtins installed on it before that, when nothing
+   named it, are named as one installed after is. */
+static void js_name_home_members(JSContext *ctx, JSClassID class_id, JSValueConst home)
+{
+    JSObject *p = js_slot_object(home);
+    JSShape *sh;
+
+    if (p == NULL || ctx->rt->class_array[class_id].is_realm_value_slot) return;
+    sh = p->shape;
+    for (int i = 0; i < sh->prop_count; i++) {
+        const JSShapeProperty *prs = &get_shape_prop(sh)[i];
+        const JSProperty *pr = &p->prop[i];
+        const int kind = prs->flags & JS_PROP_TMASK;
+        char ab[ATOM_GET_STR_BUF_SIZE], nb[JS_INTRINSIC_NAME_MAX];
+        const char *a;
+
+        if (prs->atom == JS_ATOM_NULL || __JS_AtomIsTaggedInt(prs->atom)) continue;
+        if (kind != JS_PROP_NORMAL && kind != JS_PROP_GETSET) continue;
+        if (kind == JS_PROP_NORMAL && js_slot_object(pr->u.value) == NULL) continue;
+        a = intrinsic_atom_str(ctx->rt, ab, sizeof ab, prs->atom);
+        if (a == NULL) continue;
+        for (int half = 0; half < (kind == JS_PROP_GETSET ? 2 : 1); half++) {
+            JSObject *f = kind == JS_PROP_NORMAL ? js_slot_object(pr->u.value)
+                          : half ? pr->u.getset.setter : pr->u.getset.getter;
+            const int n = snprintf(nb, sizeof nb, "%s%s", kind == JS_PROP_NORMAL ? "" : half ? "set " : "get ", a);
+
+            if (f != NULL && n > 0 && n < (int)sizeof nb) JS_SetDefHome(ctx, js_object_value(f), home, nb);
+        }
+    }
+}
+
+/* The definition name of a builtin on a class slot's object, as js_def_name composes a function list's: an accessor
+   function's name carries its `get ` or `set `, which stands before the home. Returns snprintf's length. */
+static int js_cfunc_home_name(JSRuntime *rt, const JSObject *p, char *buf, size_t buf_size)
+{
+    const uint32_t slot = p->u.cfunc.creation_ord;
+    char nb[JS_INTRINSIC_NAME_MAX], hb[ATOM_GET_STR_BUF_SIZE];
+    const char *name = intrinsic_atom_str(rt, nb, sizeof nb, p->u.cfunc.named.def_name), *home = "globalThis";
+    const bool half = name && (!strncmp(name, "get ", 4) || !strncmp(name, "set ", 4));
+
+    DCHECK(js_cfunc_on_slot(p), "a builtin was asked the home of a definition it does not name");
+    if (slot != JS_DEF_SLOT_GLOBAL)
+        home = intrinsic_atom_str(rt, hb, sizeof hb, rt->class_array[(slot & ~JS_DEF_ON_SLOT) >> 1].class_name);
+    CHECK(name != NULL && home != NULL, "a builtin's definition name is longer than an intrinsic name");
+    return snprintf(buf, buf_size, "%.*s%%%s%s%s%s%%", half ? 4 : 0, name, home,
+                    slot != JS_DEF_SLOT_GLOBAL && (slot & 1) ? ".prototype" : "", name[half ? 4 : 0] == '[' ? "" : ".",
+                    name + (half ? 4 : 0));
 }
 
 /* Note: at least 'length' arguments will be readable in 'argv' */
@@ -10324,7 +10445,7 @@ static void js_c_function_finalizer(JSRuntime *rt, JSValueConst val)
 {
     JSObject *p = JS_VALUE_GET_OBJ(val);
 
-    if (p->u.cfunc.creation_ord == 0 && p->u.cfunc.named.def_name != JS_ATOM_NULL)
+    if ((p->u.cfunc.creation_ord == 0 || js_cfunc_on_slot(p)) && p->u.cfunc.named.def_name != JS_ATOM_NULL)
         JS_FreeAtomRT(rt, p->u.cfunc.named.def_name);
     if (p->u.cfunc.realm)
         JS_FreeContext(p->u.cfunc.realm);
@@ -27147,9 +27268,11 @@ static JSStackFrame *js_page_frame(JSRuntime *rt)
    charges, which the host banks apart already; work a page frame stood over counts down the stand's rest instead.
    `rt` is the runtime the work ran in, NULL for none (no flow base holds the thread, so no page code can stand). */
 static _Thread_local uint64_t g_flow_frameless_work = 0;
+/* 1 while the pump resumes a call-root flow that page code's own call made (JSReactionFlow.over_page). */
+static _Thread_local bool g_flow_over_page;
 static inline void js_flow_frameless_charge(JSRuntime *rt, uint64_t units)
 {
-    if (rt == NULL || js_page_frame(rt) == NULL)
+    if (rt == NULL || (!g_flow_over_page && js_page_frame(rt) == NULL))
         g_flow_frameless_work += units;
     else
         js_flow_stand_retire(units);
@@ -27192,7 +27315,7 @@ void JS_FlowStepRest(void)
 {
     DCHECK(g_step_running != NULL,
            "a rest was declared with no step machine running — only a running step yields at its own rest point");
-    g_step_running->rested = 1;
+    g_step_running->rested = JS_REST_STEP;
 }
 /* A host charge inside an unpriced span (quickjs-unpriced.h) retires nothing: the probe an assert's condition
    shares with priced code is work only where a release build makes it too. */
@@ -32190,6 +32313,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* Whether this entry continues a step that yielded to re-ask (JS_FlowStepReask), whose dispatch
                    was counted at that step's own entry. */
                 int reentered;
+                /* Whether a call-root flow the step started took a rest the step did not yield for (JS_REST_SETTLE). */
+                bool settle_rested;
                 int st;
                 g_step_chain = tf_top; g_step_running = h;
                 /* THE STAGE IS A SPEC STEP, ASSERTED WHERE EVERY MACHINE PASSES. A converted machine declares
@@ -32237,12 +32362,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             "dispatch — a re-ask yields with no progress and its next entry is not counted, so "
                             "the step before the ask must retire nothing", st,
                             (unsigned long long)(js_flow_work_pos() - step_at - !reentered));
+                    /* The step ran on past that flow's rest, so its next entry is counted as on a path that took none. */
+                    settle_rested = h->rested == JS_REST_SETTLE;
+                    if (settle_rested) h->rested = 0;
                     DCHECKF(!h->rested || st == JS_STEP_YIELD,
                             "the step machine for %s (stage %u) returned %d after the scheduler took a rest offered "
                             "inside its step — the step suspends at a taken rest, so it yields there",
                             h->def != NULL && h->def->algorithm != NULL ? h->def->algorithm : "(no algorithm)",
                             (unsigned)h->stage, st);
-                    DCHECKF(g_flow_preempt_yes == rests_at || h->rested,
+                    DCHECKF(g_flow_preempt_yes == rests_at || h->rested || settle_rested,
                             "the scheduler took %llu rests inside the step machine for %s (stage %u), which did not "
                             "mark it rested — its next entry would count the dispatch again, so its path's work "
                             "would depend on where the scheduler rested; offer the rest through js_step_rest_offer",
@@ -50601,7 +50729,7 @@ static void fg_cfunc(FGWriter *w, FGBuf *out, JSObject *p)
     fg_put(out, &p->u.cfunc.magic, sizeof p->u.cfunc.magic);
     fg_u8(out, p->is_constructor);
     fg_u32(out, p->u.cfunc.creation_ord);
-    if (p->u.cfunc.creation_ord != 0) {
+    if (p->u.cfunc.creation_ord != 0 && !js_cfunc_on_slot(p)) {
         fg_u32(out, p->u.cfunc.named.site);
     } else if (p->u.cfunc.named.def_name == JS_ATOM_NULL) {
         fg_u8(out, 'N');
@@ -51956,7 +52084,7 @@ static void fg_rcfunc(FGReader *r, JSObject *p)
     p->is_constructor = fg_r8(r) != 0;
     /* The shell's name is none (JS_FlowGraphRead), so the finalizer frees only an atom this read wrote. */
     p->u.cfunc.creation_ord = fg_r32(r);
-    if (p->u.cfunc.creation_ord != 0) {
+    if (p->u.cfunc.creation_ord != 0 && !js_cfunc_on_slot(p)) {
         p->u.cfunc.named.site = fg_r32(r);
     } else {
         const uint8_t t = fg_r8(r);
@@ -66984,7 +67112,7 @@ static bool js_step_rest_offer(int ykind)
     if (!js_flow_preempt(ykind))
         return false;
     if (g_step_running != NULL)
-        g_step_running->rested = 1;
+        g_step_running->rested = JS_REST_STEP;
     return true;
 }
 
@@ -89718,6 +89846,10 @@ typedef struct JSReactionFlow {
      * timeline, so it owes its completion to the same host. An arm that dropped the answer would leave
      * the host's latch unwritten for exactly the arm that reached the step producing it. */
     uint8_t take_result;
+    /* Whether the call was made with a page frame beneath it (js_page_frame): a settle a built-in makes for page
+       code (js_settle_as_flow), whose work serves that code. The pump resumes a parked one with no frame beneath
+       it, and its work is still that code's (js_flow_frameless_charge). */
+    uint8_t over_page;
 } JSReactionFlow;
 
 static void js_reaction_park_resume(JSContext *ctx, void *opaque);
@@ -89877,6 +90009,7 @@ static JSAsyncFunctionState *flow_reaction_clone_alloc(JSContext *ctx, JSAsyncFu
     /* …AND THE COMPLETION CONTRACT, which is not a reference and is still the arm's to keep: the sibling
        completes the SAME call and owes its value to the SAME host. See the field. */
     c->take_result = sr->take_result;
+    c->over_page = sr->over_page;
     return &c->fs;
 }
 
@@ -90027,7 +90160,11 @@ static JSValue reaction_flow_step(JSContext *ctx, JSReactionFlow *rf)
    so an uncaught completion from this half of a job stood in the per-runtime slot until the next flow found it. */
 static void js_reaction_park_resume(JSContext *ctx, void *opaque)
 {
+    const bool prev = g_flow_over_page;
+
+    g_flow_over_page = ((JSReactionFlow *)opaque)->over_page;
     JS_FreeValue(ctx, reaction_flow_step(ctx, (JSReactionFlow *)opaque));
+    g_flow_over_page = prev;
 }
 
 /* …AND THE SAME RELEASE FOR A PARK THAT WILL NEVER RUN — WHICH IS JS_FlowFree'S TWO STEPS, NOT reaction_flow_free
@@ -90897,7 +91034,7 @@ static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uin
 
 /* A call-root base (reaction_call_flow_init, embedded in a JSReactionFlow): 'r', the callee it calls, its
    argument count (which sizes its block), its flags (a pending throw, a live point on its chain, a block other
-   frames share), the record's phase and take_result, its capability and hook promise, its live slot count, and
+   frames share), the record's phase, take_result and over_page, its capability and hook promise, its live slot count, and
    then its live slots (the pushed [this, callee, args...] and what the trampoline left above them) or for a
    shared block its held index (fg_held_buf). It runs no bytecode, so it has no pc and no cells. */
 static void fg_base_step_root(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
@@ -90925,6 +91062,7 @@ static void fg_base_step_root(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
     fg_u8(out, (uint8_t)(s->throw_flag | (bt != NULL) << 3 | held << 4));
     fg_u8(out, rf->phase);
     fg_u8(out, rf->take_result);
+    fg_u8(out, rf->over_page);
     fg_value(w, out, rf->resolve);
     fg_value(w, out, rf->reject);
     fg_value(w, out, rf->hook_promise);
@@ -90951,11 +91089,13 @@ static JSAsyncFunctionState *fg_rbase_step_root(FGReader *r)
     flags = fg_r8(r);
     rf->phase = fg_r8(r);
     rf->take_result = fg_r8(r);
+    rf->over_page = fg_r8(r);
     rf->resolve = fg_rvalue(r);
     rf->reject = fg_rvalue(r);
     rf->hook_promise = fg_rvalue(r);
     live = fg_r32(r);
-    CHECK(argc <= UINT16_MAX && live <= STEP_FLOW_SLOTS + argc && rf->phase <= 1 && rf->take_result <= 1,
+    CHECK(argc <= UINT16_MAX && live <= STEP_FLOW_SLOTS + argc && rf->phase <= 1 && rf->take_result <= 1 &&
+              rf->over_page <= 1,
           "flow graph: a call-root base's counts or phase are not the ones its block and record allow");
     slots = STEP_FLOW_SLOTS + argc;
     s->this_val = JS_UNDEFINED;
@@ -91105,22 +91245,26 @@ static int js_settle_as_flow(JSContext *ctx, JSValueConst func, JSValueConst val
     rf->hook_promise = JS_UNDEFINED;   /* no .then invocation here, so no BEFORE/AFTER bracket to close */
     rf->phase = 1;   /* there is no handler phase: the settle is the entire flow */
     rf->take_result = 0;   /* a resolving function's own result is not an answer anybody asked for */
+    rf->over_page = g_flow_over_page || js_page_frame(ctx->rt) != NULL;
     uint64_t rests_at = g_flow_preempt_yes;
     int r;
 
     if (reaction_call_flow_init(ctx, &rf->fs, JS_UNDEFINED, func, 1, vc(&value)) < 0) { reaction_flow_free(ctx, rf); return -1; }
     r = JS_IsException(reaction_flow_step(ctx, rf)) ? -1 : 0;
     /* Called inside a running step machine's step (a host settle a built-in's algorithm makes), a rest the
-       call-root flow took — it parked into the pump — is the step's: the step is marked rested and yields at its
-       next point (JS_FlowStepRested), and its next entry continues the same dispatch uncounted. */
-    if (g_flow_preempt_yes != rests_at && g_step_running != NULL)
-        g_step_running->rested = 1;
+       call-root flow took — it parked into the pump — is marked on the step, which may yield for it at its next
+       point (JS_FlowStepRested) or run on as though none was taken. */
+    if (g_flow_preempt_yes != rests_at && g_step_running != NULL && !g_step_running->rested)
+        g_step_running->rested = JS_REST_SETTLE;
     return r;
 }
 
 int JS_FlowStepRested(void)
 {
-    return g_step_running != NULL && g_step_running->rested;
+    if (g_step_running == NULL || !g_step_running->rested)
+        return 0;
+    g_step_running->rested = JS_REST_STEP;   /* the asker yields for it */
+    return 1;
 }
 
 /* THE HOST-FACING FORM. A reply the trusted host owes a page is delivered by CALLING something — a promise's
@@ -92123,18 +92267,18 @@ int JS_RunningSiteHash(JSContext *ctx, uint64_t *out)
    not the machine's. Next diff builds: the same naming around the trampoline's in-place C call for a CONT_STEP
    requester. Absence shows as: two step builtins calling one C callback at one site sharing its ordinals. */
 /* The definition name a creation folds for the callee `f`: a C function defined at agent setup, else none. */
-static JSAtom js_creation_builtin(JSValueConst f)
+static const JSObject *js_creation_builtin(JSValueConst f)
 {
     const JSObject *p = JS_VALUE_GET_TAG(f) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(f) : NULL;
 
-    return p && p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.creation_ord == 0 ? p->u.cfunc.named.def_name
-                                                                                  : JS_ATOM_NULL;
+    return p && p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.named.def_name != JS_ATOM_NULL
+           && (p->u.cfunc.creation_ord == 0 || js_cfunc_on_slot(p)) ? p : NULL;
 }
 
 static int js_creation_site(JSContext *ctx, uint64_t *site)
 {
     JSRuntime *rt = ctx->rt;
-    JSAtom builtin = JS_ATOM_NULL;
+    const JSObject *builtin = NULL;
     JSStackFrame *sf;
 
     for (sf = rt->current_stack_frame; sf != NULL; sf = sf->prev_frame) {
@@ -92149,10 +92293,19 @@ static int js_creation_site(JSContext *ctx, uint64_t *site)
     }
     if (sf == NULL || !JS_RunningSiteHash(ctx, site))
         return 0;
-    if (builtin != JS_ATOM_NULL) {
-        JSString *name = rt->atom_array[builtin];
+    if (builtin == NULL) return 1;
+    if (js_cfunc_on_slot(builtin)) {
+        char nb[2 * JS_INTRINSIC_NAME_MAX];
+        const int n = js_cfunc_home_name(rt, builtin, nb, sizeof nb);
 
-        DCHECK(!__JS_AtomIsTaggedInt(builtin), "a builtin's definition name is an integer atom");
+        CHECK(n > 0 && n < (int)sizeof nb, "a builtin's definition name outgrew its buffer");
+        *site = orphan_hash_bytes(orphan_hash_u32(*site, (uint32_t)n), nb, (size_t)n);
+        return 1;
+    }
+    {
+        JSString *name = rt->atom_array[builtin->u.cfunc.named.def_name];
+
+        DCHECK(!__JS_AtomIsTaggedInt(builtin->u.cfunc.named.def_name), "a builtin's definition name is an integer atom");
         *site = orphan_hash_u32(*site, name->len);
         for (uint32_t i = 0; i < name->len; i++)
             *site = orphan_hash_u32(*site, name->is_wide_char ? str16(name)[i] : str8(name)[i]);
@@ -92316,6 +92469,26 @@ int JS_RunningRequestPathHash(JSContext *ctx, uint64_t *out, int *waiters)
     return n;
 }
 
+/* MEASURE ONLY */
+int JS_SourceHoldsToken(JSContext *ctx, const char *t, size_t n)
+{
+    struct list_head *el;
+
+    list_for_each(el, &ctx->rt->gc_obj_list) {
+        JSGCObjectHeader *gp = list_entry(el, JSGCObjectHeader, link);
+        const JSFunctionBytecode *b;
+        const char *c, *end;
+
+        if (JS_GC_TYPE(gp) != JS_GC_OBJ_TYPE_FUNCTION_BYTECODE) continue;
+        b = (const JSFunctionBytecode *)gp;
+        if (!b->source || (size_t)b->source_len < n + 2) continue;
+        end = b->source + b->source_len;
+        for (c = b->source + 1; c + n < end && (c = memchr(c, t[0], (size_t)(end - n - c))) != NULL; c++)
+            if (!memcmp(c, t, n) && strchr("'\"`/", c[-1]) && c[n] && strchr("'\"`/?\\", c[n])) return 1;
+    }
+    return 0;
+}
+
 /* The source text of the function the nearest page frame runs (js_page_frame's), when that function was compiled
    under the script name `script_name`: JSFunctionBytecode.source, which the parser keeps for every function.
    Answers NULL at host time and for a body of any other script. Borrowed; valid while that frame stands. */
@@ -92461,6 +92634,8 @@ int JS_IntrinsicName(JSContext *ctx, JSValueConst v, char *buf, size_t buf_size)
     /* A builtin a realm's function list defined, named by its definition (js_def_name): one per (home, entry),
        since an entry is instantiated once on its home. Only this realm's, as a class slot names only this
        realm's object: the name carries no realm. */
+    if (p->class_id == JS_CLASS_C_FUNCTION && js_cfunc_on_slot(p))
+        return p->u.cfunc.realm == ctx ? js_cfunc_home_name(rt, p, buf, buf_size) : -1;
     if (p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.creation_ord == 0 &&
         p->u.cfunc.named.def_name != JS_ATOM_NULL) {
         char db[JS_INTRINSIC_NAME_MAX];
@@ -92571,7 +92746,7 @@ static JSContext *js_intrinsic_realm(JSContext *ctx, JSValueConst v)
 
     if (js_tag_is_object_cell(JS_VALUE_GET_TAG(v))) {
         p = JS_VALUE_GET_OBJ(v);
-        if (p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.creation_ord == 0 &&
+        if (p->class_id == JS_CLASS_C_FUNCTION && (p->u.cfunc.creation_ord == 0 || js_cfunc_on_slot(p)) &&
             p->u.cfunc.named.def_name != JS_ATOM_NULL)
             return p->u.cfunc.realm;
         if (p->class_id == JS_CLASS_OBJECT && p->u.object.def_name != JS_ATOM_NULL) {
@@ -92744,7 +92919,8 @@ static int js_creation_parts(JSRuntime *rt, JSObject *p, const char **tag, uint6
     /* A C function host code made while page code stood (JS_NewCFunction3); a builtin a function list defined is
        JS_IntrinsicName's. Its site is folded to 32 bits, see u.cfunc. */
     if (p->class_id == JS_CLASS_C_FUNCTION) {
-        *tag = "cf"; *site = p->u.cfunc.named.site; *ord = p->u.cfunc.creation_ord;
+        *tag = "cf"; *site = p->u.cfunc.named.site;
+        *ord = js_cfunc_on_slot(p) ? 0 : p->u.cfunc.creation_ord;
         return 1;
     }
     /* An Array, whose site is where the page was standing, and the other classes that carry the array member's

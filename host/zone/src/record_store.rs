@@ -344,6 +344,9 @@ pub struct RecordStore {
     /// partition solved.
     parked: HashMap<(String, Search), BTreeMap<ReporterId, ParkedSearch>>,
     found: BTreeSet<(String, Search)>,
+    /// Each stated finding's kept sighting: its recipe's digest and how many things its PoC relies on
+    /// (finding_row::relies_on).
+    finding_kept: BTreeMap<(String, Identity), (String, usize)>,
     /// The searches with a finding that states no claim about the server, and the finding of one that has only such
     /// a claim, under the partition.
     proven: BTreeSet<(String, Search)>,
@@ -377,6 +380,7 @@ impl RecordStore {
             gap_totals: HashMap::new(),
             parked: HashMap::new(),
             found: BTreeSet::new(),
+            finding_kept: BTreeMap::new(),
             proven: BTreeSet::new(),
             claimed: BTreeMap::new(),
             groups: Groups::default(),
@@ -618,7 +622,19 @@ impl RecordStore {
             }
             self.proven.insert(key);
         }
-        self.feed.upsert(Row::Finding(Box::new(row)));
+        // One finding sighted by several instances keeps the PoC that relies on the fewest things, the first told
+        // among equals; a sighting of the recipe kept is that finding restated.
+        let relies = finding_row::relies_on(o);
+        let kept = (r.partition.clone(), identity);
+        let states = self
+            .finding_kept
+            .get(&kept)
+            .is_none_or(|(digest, least)| *digest == row.recipe_digest || relies < *least);
+        if states {
+            self.finding_kept
+                .insert(kept, (row.recipe_digest.clone(), relies));
+            self.feed.upsert(Row::Finding(Box::new(row)));
+        }
         // The search it fired out of is solved in the partition, so no instance's parked statement stands for it.
         self.found.insert((r.partition.clone(), search.clone()));
         self.restate_parked(&r.partition, &search);
@@ -1425,6 +1441,98 @@ mod tests {
                 [("eval".to_owned(), true), ("innerHTML".to_owned(), false)]
             );
         }
+    }
+
+    /// One finding told by several instances keeps the PoC that relies on the fewest things, whichever arrives first,
+    /// and the first told among equals; the kept recipe told again restates its row.
+    #[test]
+    fn a_finding_keeps_the_poc_that_relies_on_least() {
+        let row = |digest: &str, assumes: usize, acts: usize, searched: u32| {
+            let assumed: Vec<Value> = (0..assumes)
+                .map(
+                    |i| serde_json::json!({"kind": "absent-arm", "name": format!("window.__x{i}")}),
+                )
+                .collect();
+            let mut v = serde_json::json!({"identity": "finding 0123456789abcdef0123456789abcdef", "sink": "eval",
+                                           "source": "location.hash", "poc": "x", "firesOn": "script-run",
+                                           "searched": searched, "assumes": assumed, "attack": [],
+                                           "recipeDigest": digest, "recipe": "00", "inputClass": []});
+            if acts > 0 {
+                v["acts"] = vec![serde_json::json!({"kind": "click"}); acts].into();
+            }
+            v.to_string()
+        };
+        let told = [
+            (row("aa", 1, 1, 3), "aa", 3),
+            (row("bb", 1, 0, 4), "bb", 4),
+            (row("cc", 0, 1, 5), "bb", 4),
+            (row("aa", 1, 1, 6), "bb", 4),
+            (row("bb", 1, 0, 7), "bb", 7),
+            (row("dd", 0, 0, 8), "dd", 8),
+        ];
+        let dir = Scratch::new("least");
+        let mut s = dir.open();
+        for (i, (line, digest, searched)) in told.iter().enumerate() {
+            let r = s.reporter("https://a.test");
+            s.finding(&r, line).unwrap();
+            let rows: Vec<_> = s.feed().rows().collect();
+            let [Row::Finding(f)] = rows[..] else {
+                panic!("{rows:?}");
+            };
+            assert_eq!(
+                (f.recipe_digest.as_str(), f.searched),
+                (*digest, *searched),
+                "after sighting {i}"
+            );
+        }
+    }
+
+    /// Two documents of one page, one loaded from the attack's own long address, tell one finding with neither
+    /// claiming anything of the server: they tie, so the first told stands whichever address it states. Between two
+    /// that claim, the one with fewer claims stands.
+    #[test]
+    fn a_tie_between_two_addresses_keeps_the_first_told() {
+        let row = |digest: &str, address: &str, claims: usize| {
+            let mut steps =
+                vec![serde_json::json!({"step": "open", "address": address}); claims.max(1)];
+            for s in steps.iter_mut().take(claims) {
+                s["serverClaim"] = "same-document".into();
+            }
+            serde_json::json!({"identity": "finding 0123456789abcdef0123456789abcdef", "sink": "innerHTML",
+                               "source": "location.pathname", "poc": "/<img src=x>", "firesOn": "script-run",
+                               "searched": 3, "delivery": "url-path", "deliveryPrefix": "/", "assumes": [],
+                               "attack": steps, "recipeDigest": digest, "recipe": "00", "inputClass": []})
+            .to_string()
+        };
+        let (short, long) = (
+            "https://a.test/<img src=x>",
+            "https://a.test/a/b/<img src=x>",
+        );
+        let kept = |name: &str, told: [String; 2]| {
+            let dir = Scratch::new(name);
+            let mut s = dir.open();
+            for line in &told {
+                let r = s.reporter("https://a.test");
+                s.finding(&r, line).unwrap();
+            }
+            let rows: Vec<_> = s.feed().rows().collect();
+            let [Row::Finding(f)] = rows[..] else {
+                panic!("{rows:?}");
+            };
+            f.recipe_digest.clone()
+        };
+        assert_eq!(
+            kept("tie-a", [row("aa", short, 0), row("bb", long, 0)]),
+            "aa"
+        );
+        assert_eq!(
+            kept("tie-b", [row("bb", long, 0), row("aa", short, 0)]),
+            "bb"
+        );
+        assert_eq!(
+            kept("claims", [row("cc", short, 2), row("dd", long, 1)]),
+            "dd"
+        );
     }
 
     /// A finding row is a SinkFinding, or a RequestFinding for the request class, keyed by its identity; a row

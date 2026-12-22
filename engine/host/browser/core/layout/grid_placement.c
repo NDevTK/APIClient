@@ -11,33 +11,24 @@
 #include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
-lxb_dom_element_t *grid_item_element(lxb_dom_node_t *item)
+lxb_dom_element_t *grid_item_element(lxb_dom_element_t *container, lxb_dom_node_t *item)
 {
     DCHECK(item != NULL, "a grid item's element was asked of no item");
-    return item->type == LXB_DOM_NODE_TYPE_ELEMENT ? lxb_dom_interface_element(item) : NULL;
+    return flex_container_child_is_text(container, item) ? NULL : lxb_dom_interface_element(item);
 }
 
 /* css-grid-1 §6 "Grid Items" states css-flexbox-1 §4's rule word for word — "Each in-flow child of a grid container
    becomes a grid item, and each child text sequence is wrapped in an anonymous block container grid item", a
    white-space-only sequence not rendered — and §9 takes an absolutely positioned child out of the grid's layout, as
    §4.1 does a flex container's, so §4's classification answers for a grid. */
-lxb_dom_node_t *grid_item_next(lxb_dom_element_t *container, BoxTreeChild *c)
+lxb_dom_node_t *grid_item_next(lxb_dom_element_t *container, lxb_dom_node_t **c)
 {
-    char buf[160];
+    while (*c != NULL) {
+        lxb_dom_node_t *n = *c;
+        FlexItemChildKind kind = flex_item_child_kind(container, n);
 
-    while (box_tree_child_exists(*c)) {
-        lxb_dom_node_t *n = c->node;
-        FlexItemChildKind kind;
-
-        if (box_tree_child_is_generated(*c))
-            DFAILF("%s has a ::marker or text-sequence child box, which css-grid-1 §6 \"Grid Items\" makes a grid "
-                   "item. BUILD it as an item of the track sizing",
-                   box_subject(container, buf, sizeof buf));
-        kind = flex_item_child_kind(container, n);
-        if (kind == FLEX_ITEM_CHILD_TEXT)
-            *c = box_tree_child_of_node(flex_item_text_sequence_end(container, n));
-        else
-            *c = box_tree_next_sibling(container, *c);
+        *c = kind == FLEX_ITEM_CHILD_TEXT ? flex_item_text_sequence_end(container, n)
+                                          : flex_container_next_child(container, n);
         if (kind != FLEX_ITEM_CHILD_NONE) return n;
     }
     return NULL;
@@ -299,7 +290,7 @@ static void gp_tracks_release(void *tracks)
 
 void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if_empty, GridPlacement *out)
 {
-    BoxTreeChild c;
+    lxb_dom_node_t *c;
     CssGridTemplateAreas areas;
     CssGridAutoFlow flow;
     GpAxis row_axis, col_axis;
@@ -328,7 +319,7 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     row_axis.explicit_tracks = explicit_rows;
     col_axis.explicit_tracks = explicit_columns;
     /* An empty run's sequence is not read, as its styles were not asked (grid_track_question_run). */
-    c = as_if_empty ? box_tree_child_of_node(NULL) : box_tree_first_child(container);
+    c = as_if_empty ? NULL : flex_container_first_child(container);
     while ((item = grid_item_next(container, &c)) != NULL) {
         if (n == cap) {
             lxb_dom_node_t **grown = layout_job_scratch_realloc(items, (cap = cap ? 2 * cap : 8) * sizeof *grown);
@@ -345,8 +336,8 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
         bool row_def, col_def;
         size_t row_at, col_at, rs, cs;
 
-        row_def = gp_axis_resolve(grid_item_element(items[i]), &row_axis, &row_at, &rs);
-        col_def = gp_axis_resolve(grid_item_element(items[i]), &col_axis, &col_at, &cs);
+        row_def = gp_axis_resolve(grid_item_element(container, items[i]), &row_axis, &row_at, &rs);
+        col_def = gp_axis_resolve(grid_item_element(container, items[i]), &col_axis, &col_at, &cs);
         it[i].major_def = flow.column ? col_def : row_def;
         it[i].minor_def = flow.column ? row_def : col_def;
         it[i].major = flow.column ? col_at : row_at;

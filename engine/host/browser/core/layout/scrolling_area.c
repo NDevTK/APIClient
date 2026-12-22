@@ -402,14 +402,13 @@ static bool sa_is_grid_container(lxb_dom_element_t *el)
 /* css-grid-1 §6's anonymous grid items of `c` folded in, the same way. */
 static bool sa_anon_grid_items_fold(lxb_dom_element_t *c, bool vertical, bool ending_at_hi, CssPx *best)
 {
-    BoxTreeChild at;
-    lxb_dom_node_t *item;
+    lxb_dom_node_t *at, *item;
     CssPx origin, x, y, w, h, lo;
 
     if (!box_tree_children_style_ask(c)) return false;
-    at = box_tree_first_child(c);
+    at = flex_container_first_child(c);
     while ((item = grid_item_next(c, &at)) != NULL) {
-        if (grid_item_element(item) != NULL) continue;
+        if (grid_item_element(c, item) != NULL) continue;
         if (!sa_content_origin(c, vertical, &origin) || !grid_anonymous_item_box_ask(c, item, &x, &y, &w, &h)) return false;
         lo = css_px_add(origin, vertical ? y : x);
         *best = ending_at_hi ? css_px_max(*best, css_px_add(lo, vertical ? h : w)) : css_px_min(*best, lo);

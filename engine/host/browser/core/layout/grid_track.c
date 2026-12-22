@@ -10,6 +10,7 @@
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"   /* the style ask placement makes of the items before it reads them */
+#include "core/layout/flex_item.h"
 #include "core/layout/grid_anonymous_item.h"
 #include "core/layout/grid_explicit_tracks.h"
 #include "core/layout/grid_placement.h"
@@ -38,8 +39,7 @@ static const CssGridTrackSize *gt_track_size_of(const GridExplicitTracks *ex, co
 /* `item`'s number among `container`'s grid items, in order-modified document order. */
 static size_t gt_item_index(lxb_dom_element_t *container, lxb_dom_element_t *item)
 {
-    BoxTreeChild c = box_tree_first_child(container);
-    lxb_dom_node_t *it;
+    lxb_dom_node_t *c = flex_container_first_child(container), *it;
     size_t k = 0;
 
     for (; (it = grid_item_next(container, &c)) != NULL; k++)
@@ -371,7 +371,7 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
     g->as_if_empty = as_if_empty;
     /* css-contain-2 §3.1's empty box has no items, so its sequence is never read: under a resting drive nothing
        asked its styles (grid_track_question_run). */
-    g->cursor = as_if_empty ? box_tree_child_of_node(NULL) : box_tree_first_child(container);
+    g->cursor = as_if_empty ? NULL : flex_container_first_child(container);
     g->items_done = as_if_empty;
     g->sized = false;
     g->items = 0;
@@ -467,7 +467,7 @@ static bool gt_span_limited(const GridAxisSizing *g, size_t start, size_t span)
 static bool gt_contributions_ask(const GridAxisSizing *g, lxb_dom_node_t *named, GridContribution *out)
 {
     IntrinsicInlineSizes c;
-    lxb_dom_element_t *item = grid_item_element(named);
+    lxb_dom_element_t *item = grid_item_element(g->container, named);
     CssPx area_max;
     char buf[160], cbuf[160];
 
@@ -1035,8 +1035,7 @@ static void gt_size(GridAxisSizing *g)
 
 bool grid_axis_sizing_step(GridAxisSizing *g)
 {
-    lxb_dom_node_t *item;
-    BoxTreeChild next;
+    lxb_dom_node_t *item, *next;
 
     DCHECK(g != NULL && g->container != NULL && !g->sized, "css-grid-1 §11.3 was stepped after it ended");
     if (g->items_done) {
@@ -1196,7 +1195,7 @@ static const struct GridAxisAnswer *gt_answer_of(const GridAxisSizing *g)
     CssPx *base = (CssPx *)(a + 1), *offset = base + g->ntracks, lead, between, o;
     lxb_dom_node_t **items = (lxb_dom_node_t **)(offset + g->ntracks), *it;
     size_t *start = (size_t *)(items + g->placement.n), *span = start + g->placement.n, t, k = 0;
-    BoxTreeChild c;
+    lxb_dom_node_t *c;
 
     DCHECK(g->sized, "a grid axis was memoized before its tracks were sized");
     gt_alignment(g, &lead, &between);
@@ -1208,7 +1207,7 @@ static const struct GridAxisAnswer *gt_answer_of(const GridAxisSizing *g)
         if (!g->tracks[t].collapsed) o = css_px_add(o, css_px_add(g->gap, between));
     }
     /* The steps' own walk, so item `k` is placement cell `k`; an empty run placed none and reads no sequence. */
-    c = g->as_if_empty ? box_tree_child_of_node(NULL) : box_tree_first_child(g->container);
+    c = g->as_if_empty ? NULL : flex_container_first_child(g->container);
     while ((it = grid_item_next(g->container, &c)) != NULL) {
         const GridCell *cell;
 

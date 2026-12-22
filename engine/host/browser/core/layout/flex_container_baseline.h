@@ -4,10 +4,9 @@
  * longhand": `auto` "specifies last-baseline alignment for inline-block, first-baseline alignment for everything
  * else"), a block container's baseline walk, and css-align-3 §9.1's baseline of an item that is itself a flex
  * container (core/layout/box_baseline.h). */
-/* Named residual. Not covered: §4's anonymous item as the item that gives the baseline, an item in
- * last-baseline alignment, and the last baseline set, each refused by name. Next diff builds: the anonymous
- * item's placement in core/layout/flex_position.h. How its absence would show: a flex container whose first
- * item is bare text aborting at this file's refusal. */
+/* Named residual. Not covered: an item in last-baseline alignment on the startmost line, and the last baseline set,
+ * each refused by name. Next diff builds: §8.5's last baseline set. How its absence would show: a container with an
+ * `align-self: last baseline` item aborting at this file's refusal. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_FLEX_CONTAINER_BASELINE_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_FLEX_CONTAINER_BASELINE_H
 

@@ -906,6 +906,13 @@ const char *engine_host_requests(void);
    told. A notice is immutable once sent, so nothing un-sends it when the flow parks or is outranked, and it
    needs no COW capture. */
 void        engine_host_notify(JSContext *ctx, const char *op);
+/* The same for a routed record (engine_record_head), which the running flow's path sends a peer once: a member the
+   pager rebuilt re-executes the call without sending, since its first run sent the record in this session.
+   Named residual. Not covered: a member resumed from a park sends again what the earlier session sent, and its peer,
+   resumed from its own park, holds that record too. Next diff builds: the park stating whether the peer's document was
+   parked with it, and the resumed member withholding as a rebuilt one does. Absence shows as: a resumed peer's
+   listener called twice for one post. */
+void        engine_routed_notify(JSContext *ctx, const char *op);
 /* Drain the notices posted since the last call, newline-joined; "" when there are none. */
 const char *engine_host_notices(void);
 
@@ -968,14 +975,15 @@ void engine_world_gone(JSContext *ctx, const char *world);
    WORLD_AT_NONE). A record whose vector or point is malformed is refused and counted. */
 void engine_route(JSContext *ctx, const char *record, const char *sender_origin, int64_t due, int64_t sent);
 
+struct FlowArrival;
 /* Put a routed record the cold tier rebuilt back on flow `f`'s delivery queue, registering its arrival on the
    ledger (engine_routed_census's `zero_delivery`, keyed on record text) in the same call. The pair is one entry
    so it cannot be separated: an unregistered push would fire `routed_rec_admitted`'s abort a session later. It
    registers before it attaches, as engine_route does, so a record whose attach aborts still counts. A rebuilt
    record is a new arrival: the ledger is process-lifetime and a park crosses a process, so a residue resumed
-   and never delivered is a loss this census states. */
+   and never delivered is a loss this census states. `at` is its points as the park wrote them. */
 void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, const char *sender_origin,
-                           int64_t due, int64_t sent);
+                           struct FlowArrival at);
 /* Append an operation the cold tier read off `f`'s path to its log (flow.h's `op_log`), taken at reply clock `at`
    and asked at the asker's point `sent`: `performed` when the member is restored and its parked run had performed
    it, so its delta holds what the program did, and `handed_back` (only with `performed`) when its program had not
@@ -990,8 +998,9 @@ void engine_perform_back_rebuilt(struct Flow *f, const char *record);
    and `taken` when the member is restored and its parked run had laid it. Read in the order the park wrote them. */
 void engine_join_rebuilt(struct Flow *f, const char *name, int64_t at, bool taken, bool owed);
 /* A refusal the cold tier read off `f`'s recipe: its path took the trusted zone's refusal `why` of its park at slot
-   `slot`, whose request was `req` (`method url`; flow.h's `decl_slot`). Read in the order the park wrote them. */
-void engine_decline_rebuilt(struct Flow *f, int64_t slot, const char *req, const char *why);
+   `slot`, whose request was `req` (`method url`; flow.h's `decl_slot`), counted by another build's run when `foreign`. Read in the order the park
+   wrote them. */
+void engine_decline_rebuilt(struct Flow *f, int64_t slot, const char *req, const char *why, bool foreign);
 /* A candidate `f` standing on a route whose path took the operations `log` at the reply clocks `at`, asked at the
    points `sent` (`n` of them, its flow.h `op_log`, `op_at` and `op_sent`): those past what `f` already holds (a cut
    arm holds its snapshot's, a prefix, whose entries past `op_done` its snapshot's replay still owed) are owed to its
@@ -1856,10 +1865,12 @@ void engine_orphan_claims(long *met, long *unmet);
    cursor (engine_orphan_resume), which leave the recorded path. Lifetime. */
 void engine_orphan_resumes(long *built, long *off_record);
 /* Seats `f`, a freshly seeded @S candidate, on the `n` drives its search's detecting flow had called (each body's
-   locator `hash[i]` and the handle `doc[i]` of the document it belongs to), in that order. The candidate waits for
+   locator `hash[i]`, the handle `doc[i]` of the document it belongs to and `again[i]`, flow.h's `orphan_again`), in
+   that order. The candidate waits for
    each body as a resumed drive does (engine_orphan_route) and builds each call where its replay runs out, so it
    stands on the detecting flow's whole path and a fire states that path's acts. Copies the arrays. */
-void engine_orphan_wait_seat(struct Flow *f, const uint64_t *hash, const uint32_t *doc, int n);
+void engine_orphan_wait_seat(struct Flow *f, const uint64_t *hash, const uint32_t *doc,
+                             const unsigned char *again, int n);
 
 /* The DOM registers the wrapper identity map's counter for the scheduler's diagnostic line, so the solver does
    not include node.h and pull in Lexbor. */

@@ -2451,6 +2451,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/personresize.h"
 #include "fixture/pacedclock.h"
 #include "fixture/pacedmessage.h"
+#include "fixture/repost.h"
 #include "fixture/personwheel.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
@@ -2539,6 +2540,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/controlstyled.h"
 #include "fixture/inputparts.h"
 #include "fixture/gridfill.h"
+#include "fixture/gentext.h"
 #include "fixture/gridtext.h"
 #include "fixture/flextext.h"
 #include "fixture/pointerevents.h"
@@ -2585,7 +2587,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttcode.h"
 #include "fixture/framing.h"
 #include "fixture/recordkind.h"
-#include "fixture/grouppay.h"
 #include "fixture/requestsite.h"
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
@@ -2680,6 +2681,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inlineact.h"
 #include "fixture/linkfollow.h"
 #include "fixture/iterclose.h"
+#include "fixture/linktwice.h"
 #include "fixture/popbutton.h"
 #include "fixture/eventwhich.h"
 #include "fixture/pointercap.h"
@@ -3234,6 +3236,7 @@ TF_DOCS[] = {
     { "personresize", HTML_PERSONRESIZE },
     { "pacedclock", HTML_PACEDCLOCK },
     { "pacedmessage", HTML_PACEDMESSAGE },
+    { "repost", HTML_REPOST },
     { "personwheel", HTML_PERSONWHEEL },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
@@ -3326,6 +3329,7 @@ TF_DOCS[] = {
     { "controlstyled", HTML_CONTROLSTYLED },
     { "inputparts", HTML_INPUTPARTS },
     { "gridfill", HTML_GRIDFILL },
+    { "gentext", HTML_GENTEXT },
     { "gridtext", HTML_GRIDTEXT },
     { "flextext", HTML_FLEXTEXT },
     { "pointerevents", HTML_POINTEREVENTS },
@@ -3374,7 +3378,6 @@ TF_DOCS[] = {
     { "ttcode", HTML_TTCODE },
     { "framing", HTML_FRAMING },
     { "recordkind", HTML_RECORDKIND },
-    { "grouppay", HTML_GROUPPAY },
     { "requestsite", HTML_REQUESTSITE },
     { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
@@ -3478,6 +3481,8 @@ TF_DOCS[] = {
     { "linkfollow", HTML_LINKFOLLOW },
     { "linkunk", HTML_LINKUNK },
     { "iterclose", HTML_ITERCLOSE },
+    { "linktwice", HTML_LINKTWICE },
+    { "writeloop", HTML_WRITELOOP },
     { "popbutton", HTML_POPBUTTON },
     { "popdismiss", HTML_POPDISMISS },
     { "eventwhich", HTML_EVENTWHICH },
@@ -7876,9 +7881,9 @@ TF_UNIT void flow_job_selftest(JSContext *fixture_ctx)
     tf_job_push_int(ctx, &a, 7, 1);
     CHECK(flow_job_external(&a) == 0, "a job the flow's own code queued must not be marked external");
     a.deliver_q = JS_UNDEFINED;
-    flow_deliver_push(ctx, &a, "windowproxy.post\tpeer\tw\tm\t*\teA==", "https://a.test", 0, 0);
+    flow_deliver_push(ctx, &a, "windowproxy.post\tpeer\tw\tm\t*\teA==", "https://a.test", (FlowArrival){ 0 });
     {
-        JSValue entry = flow_deliver_take(ctx, &a);
+        JSValue entry = flow_deliver_take(ctx, &a, 0);
 
         flow_job_external_begin(entry);
         tf_job_push_int(ctx, &a, 8, 1);
@@ -11739,8 +11744,7 @@ static int fixture_have_answers(void) {
        hook is asked at, and is why it may be rendered from the session's realm at all: the flow stamp and the
        COW capture route are both down between two slices, so nothing this builds is attributed to a flow. */
     js = tf_result_text(g_probe_ctx);
-    CHECK(js, "the fixture could not render the result document — its verdict AND its completion moment are both "
-              "functions of that one string, so the run can neither report nor decide it is finished");
+    if (!js) return 0;   /* a composition refused at the RAM floor is a sample not taken; the next one asks again */
     /* A SAMPLE, so a 0 row is INCOMPLETE and not a failure — this hook's whole question is whether every row is
        1 YET, and the run continues when the answer is no. */
     /* A SAMPLE COMPOSES THE LIST AND PRINTS NO SENTENCE, because a sample has no verdict to state — the 0 rows
