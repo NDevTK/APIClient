@@ -2674,6 +2674,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inlineact.h"
 #include "fixture/linkfollow.h"
 #include "fixture/iterclose.h"
+#include "fixture/linktwice.h"
 #include "fixture/popbutton.h"
 #include "fixture/eventwhich.h"
 #include "fixture/pointercap.h"
@@ -3470,6 +3471,8 @@ TF_DOCS[] = {
     { "linkfollow", HTML_LINKFOLLOW },
     { "linkunk", HTML_LINKUNK },
     { "iterclose", HTML_ITERCLOSE },
+    { "linktwice", HTML_LINKTWICE },
+    { "writeloop", HTML_WRITELOOP },
     { "popbutton", HTML_POPBUTTON },
     { "popdismiss", HTML_POPDISMISS },
     { "eventwhich", HTML_EVENTWHICH },

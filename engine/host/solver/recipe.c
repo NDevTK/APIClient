@@ -74,7 +74,6 @@ void recipe_free(Recipe *r) {
         free(a->by); free(a->kind); free(a->doc); free(a->target); free(a->detail); free(a->after); free(a->readiness);
     }
     free(r->act);
-    free(r->write);
     for (int i = 0; i < r->nans; i++) free(r->ans[i].key);
     free(r->ans);
     for (int i = 0; i < r->nreply; i++) {
@@ -362,12 +361,10 @@ void recipe_add_act(Recipe *r, const RecipeAct *a) {
     DCHECK(recipe_act_refusal(p, r->nact - 1) == NULL, "a recorded act is not an `A` entry recipe.h's grammar states");
 }
 
-void recipe_add_write(Recipe *r, int frames, uint64_t path) {
-    RecipeWrite *w = recipe_grow(&r->write, &r->nwrite, sizeof *r->write);
-
+void recipe_set_write(Recipe *r, int frames, uint64_t path, uint32_t end) {
     DCHECK(frames > 0, "a sink write was recorded at host time, which no page frame names");
-    w->frames = frames;
-    w->path = path;
+    DCHECK(r->write.frames == 0, "a recipe was given a second sink write");
+    r->write = (RecipeWrite){ frames, path, end };
 }
 
 void recipe_add_answer(Recipe *r, const char *key, int arm) {
@@ -444,12 +441,6 @@ static void put_pieced(RecipeBuf *w, const RecipePieced *v) {
     }
 }
 
-static int write_cmp(const void *pa, const void *pb) {
-    const RecipeWrite *a = pa, *b = pb;
-
-    if (a->frames != b->frames) return a->frames < b->frames ? -1 : 1;
-    return a->path < b->path ? -1 : a->path > b->path;
-}
 static int gate_cmp(const void *a, const void *b) {
     return strcmp(((const RecipeGate *)a)->src, ((const RecipeGate *)b)->src);
 }
@@ -509,18 +500,15 @@ char *recipe_write(const Recipe *r, size_t *len) {
     put_str(&w, r->sink); put_str(&w, r->src); put_str(&w, r->root); put_str(&w, r->chain ? r->chain : "");
     put_end(&w);
     put_kind(&w, RECIPE_PAYLOAD); put_pieced(&w, &r->payload); put_end(&w);
-    {
-        RecipeWrite *s = sorted_copy(r->write, r->nwrite, sizeof *r->write, write_cmp);
-
-        for (int i = 0; i < r->nwrite; i++) {
-            put_kind(&w, RECIPE_WRITE);
-            snprintf(num, sizeof num, "%d", s[i].frames);
-            put_str(&w, num);
-            snprintf(num, sizeof num, "%016llx", (unsigned long long)s[i].path);
-            put_str(&w, num);
-            put_end(&w);
-        }
-        free(s);
+    if (r->write.frames) {
+        put_kind(&w, RECIPE_WRITE);
+        snprintf(num, sizeof num, "%d", r->write.frames);
+        put_str(&w, num);
+        snprintf(num, sizeof num, "%016llx", (unsigned long long)r->write.path);
+        put_str(&w, num);
+        snprintf(num, sizeof num, "%u", (unsigned)r->write.end);
+        put_str(&w, num);
+        put_end(&w);
     }
     if (r->head) { put_kind(&w, RECIPE_HEAD); put_str(&w, r->head); put_end(&w); }
     if (r->lead) {
@@ -727,8 +715,8 @@ Recipe *recipe_read(const char *text, size_t len, const char **why) {
 
         if (rank < 0) REFUSE("an entry of a kind this format does not have");
         if (rank < last) REFUSE("an entry out of the format's kind order");
-        if (rank == last && (kind == RECIPE_FINDING || kind == RECIPE_PAYLOAD || kind == RECIPE_HEAD ||
-                             kind == RECIPE_LEAD))
+        if (rank == last && (kind == RECIPE_FINDING || kind == RECIPE_PAYLOAD || kind == RECIPE_WRITE ||
+                             kind == RECIPE_HEAD || kind == RECIPE_LEAD))
             REFUSE("a kind that occurs once occurs twice");
         if (rank != last) { free(prev); prev = NULL; have_prev_reply = 0; }
         last = rank;
@@ -744,20 +732,21 @@ Recipe *recipe_read(const char *text, size_t len, const char **why) {
             seen_p = 1;
             break;
         case RECIPE_WRITE: {
-            char *fr, *path;
+            char *fr, *path, *end;
             long v;
-            RecipeWrite *s = recipe_grow(&r->write, &r->nwrite, sizeof *r->write);
 
             LIT(fr);
             if (!dec_of(fr, 1 << 30, &v) || v == 0) { free(fr); REFUSE("a sink write's frame count is not a positive decimal"); }
             free(fr);
-            s->frames = (int)v;
+            r->write.frames = (int)v;
             LIT(path);
             if (!is_hex(path, 16)) { free(path); REFUSE("a sink write's path is not sixteen lower-case hex digits"); }
-            s->path = strtoull(path, NULL, 16);
+            r->write.path = strtoull(path, NULL, 16);
             free(path);
-            if (r->nwrite > 1 && write_cmp(&r->write[r->nwrite - 2], s) >= 0)
-                REFUSE("sink write entries out of order or repeated");
+            LIT(end);
+            if (!dec_of(end, INT32_MAX, &v)) { free(end); REFUSE("a sink write's end is not a decimal"); }
+            free(end);
+            r->write.end = (uint32_t)v;
             break;
         }
         case RECIPE_HEAD:

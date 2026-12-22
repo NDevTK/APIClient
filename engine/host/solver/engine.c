@@ -7857,7 +7857,9 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
         flow_cosources_copy(sib, parent);
         flow_parses_copy(sib, parent);
         sib->cand_eval_owned = parent->cand_eval_owned;
+        sib->cand_write = parent->cand_write;
         sib->cand_at_write = parent->cand_at_write;
+        sib->cand_escaped = parent->cand_escaped;
         sib->cand_markup_exec = parent->cand_markup_exec;
         sib->cand_sink_pre = parent->cand_sink_pre;
         /* Where the payload came from is a fact about the bytes, so both arms have it; an arm without it would
@@ -7906,7 +7908,7 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     DCHECK(!!sib->cand_src == !!parent->cand_src && !!sib->cand_payload == !!parent->cand_payload &&
            sib->fire.kind == parent->fire.kind && sib->cand_dn == parent->cand_dn && sib->cand_gn == parent->cand_gn &&
            sib->cand_con == parent->cand_con && sib->cand_lead == parent->cand_lead &&
-           !sib->cand_head == !parent->cand_head &&
+           !sib->cand_head == !parent->cand_head && sib->cand_write.search == parent->cand_write.search &&
            sib->cand_resumed == parent->cand_resumed && sib->cand_refire == parent->cand_refire &&
            sib->cand_refire_left == parent->cand_refire_left,
            "an arm of an @S candidate session left the fork without the substitution or its provenance — both are "
@@ -19981,6 +19983,7 @@ static int engine_sched_slice(void) {
         Flow *best = flow_next_to_run(incumbent, FLOW_SCAN_NEXT);
         /* Nothing left to run: the frontier is empty, or every member is waiting on the host (the stall), decided
            by asking each member rather than by counting unproductive picks. */
+        if (!best && solve_seeds_release()) continue;
         if (!best) break;
         if (best != cur) {                  /* context switch: swap COW delta + decision + pins */
             /* The ledger's row for this dispatch, read before the switch moves anything, so its terms are the ones
