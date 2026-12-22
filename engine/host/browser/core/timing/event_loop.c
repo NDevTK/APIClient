@@ -418,7 +418,7 @@ static int el_rel(JSContext *ctx, JSValueConst a, const char *a_name, JSValueCon
     }
     /* THE SEAM BUILDS THE SIBLING BEFORE ANSWERING, so the FORKED bit never comes back here — see decide.h,
        and see event_loop.h for why every caller of the ask is between a flow's tasks and can promise it. */
-    d = solver_decide_restartable(ctx, pred, real);
+    d = a_name ? solver_decide_order(ctx, pred, real) : solver_decide_restartable(ctx, pred, real);
     JS_FreeValue(ctx, pred);
     DCHECK(d >= 0,
            "the event loop's clock was asked to order two moments and the solver answered that neither is "
