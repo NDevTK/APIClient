@@ -1657,9 +1657,8 @@ static int sj_push(JSContext *ctx, JSJsonStr *s)
     return 0;
 }
 
-/* Release the top frame. The cycle-detection pop rides here rather than at the one normal-completion site
-   because the walk is a DFS: frames leave in reverse order of arrival, which is exactly the order a stack
-   truncation needs, and a frame torn down MID-WALK owes the same pop as one that finished. */
+/* Release the top frame, finished: the walk is a DFS, so frames leave in reverse order of arrival, the order the cycle
+   stack's truncation needs. */
 /* WHAT ONE SERIALIZE LEVEL OWNS. `pushed` is NOT here: popping the cycle-detection stack is the algorithm
    UNWINDING, not a reference being released, and a clone must copy the frame without unwinding anything. */
 static void js_sj_frame_visit(JSContext *ctx, void *elem, JSStepVisit *v)
@@ -2541,9 +2540,9 @@ static JSValue js_json_str_fini(JSContext *ctx, void *st, bool take_result)
 {
     JSJsonStr *s = st;
     JSValue r = take_result ? s->result : JS_UNDEFINED;
-    /* the UNWIND first, while the cycle stack is still alive: sj_pop pops it for a frame that pushed. Only
-       then does the declaration release everything, the frame array included. */
-    while (s->sp > 0) sj_pop(ctx, s);
+    /* The declaration releases the levels still open. The cycle stack is not unwound for them: nothing reads it once
+       this walk ends, and a parked flow's walk ends in another flow's timeline, where a pop would write the array the
+       arms of its forks share. */
     if (take_result) s->result = JS_UNDEFINED;
     return r;
 }
