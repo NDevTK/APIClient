@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The shards' area files as one result file. An area of the list with no file, or a file with no summary, is a row that
-# says so, and the exit status is then 1.
+# says so, and the exit status is then 1. The files' rows go to <out>-files.tsv, where two revisions are compared.
 #   wpt_table.sh <out.md> <areas> <area files' directory>
 set -u
 out="$1" areas="$2" dir="$3" bad=0
@@ -26,5 +26,6 @@ done < "$areas"
     | awk '{n=$1; $1=""; c[$0]+=n} END{for(k in c) printf "%6d%s\n", c[k], k}' | sort -rn | head -60
   echo '```'
 } >> "$out"
+cat "$dir"/*.tsv 2>/dev/null | LC_ALL=C sort > "${out%.md}-files.tsv"
 cat "$out"
 exit $bad
