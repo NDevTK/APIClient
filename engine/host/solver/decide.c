@@ -2492,35 +2492,17 @@ int solver_decide_restartable_at(JSContext *ctx, JSValueConst cond, int nonforki
  * §Learning-from-replies makes the real arm primary; the rest follow ascending. `real` is dropped after the first
  * question, since a flow past it has contradicted the example, and an unobserved real makes dec_fork_here take arm
  * 1, so a new question always ends the walk. With `real` unstated, completion 0 is asked first, so the parent
- * keeps the ordinary completion, which is also the release arm of an ask no seam answered.
+ * keeps the ordinary completion, which is also the release arm of an ask no seam answered. A replay asks in the order
+ * its record did (outcome_next).
  * The walk answers N questions while asking N-1, so it settles at its exit (outcome_settle): which completions get
  * slots depends on `real`, so one fact could otherwise sit under two keys (at n == 2, "is it 1" and "is it 0"), and
  * the sibling this seam mints, whose example it contradicts, would compose the other spelling and re-fork it. */
-/* The elimination order: the i-th completion asked about, as a permutation of [0, n). A function, not an array,
- * because it is read on every ask of every replaying sibling and has nothing to own; its caller asserts it is a
- * bijection. With `real` unstated it is the identity permutation. */
-static int outcome_nth(int i, int n, int real) {
-    int c;
-
-    DCHECK(i >= 0 && i < n, "the elimination order was asked for a position outside the completions the "
-                            "machine declared — a position past the end names no completion, and the walk "
-                            "that reads it would answer with one the machine has no algorithm for");
-    if (real == JS_OUTCOME_REAL_UNSTATED) c = i;
-    else if (i == 0) c = real;
-    else c = (i - 1 < real) ? (i - 1) : i;   /* ascending over the others: shift past the hole `real` left */
-    /* The order's range, asserted at its origin: the value becomes the seam's return and the step driver's
-       `h->fork_arm`, where an undeclared completion is an arm the machine has no algorithm for. */
-    DCHECK(c >= 0 && c < n,
-           "the elimination order named a completion outside the ones the machine declared — the walk would "
-           "hand the step driver an arm no branch of that machine answers");
-    return c;
-}
 
 /* decide.h's solver_outcome_key: the one speller of an outcome question's key, used by the walk and by the settle,
  * which must file facts under the names the walk looks up. */
 char *solver_outcome_key(JSValueConst over, const char *op, int c) {
-    /* Sized from the bound on `c`: solver_outcome asserts `n <= SOLVER_FORKED_BIT` (0x100) and outcome_nth
-       asserts `c < n`, so the widest value is `255`. A truncated completion would file two completions under one
+    /* Sized from the bound on `c`: solver_outcome asserts `n <= SOLVER_FORKED_BIT` (0x100) and outcome_next
+       answers below n, so the widest value is `255`. A truncated completion would file two completions under one
        key; the DCHECKF fails if the bound and this size stop agreeing. */
     char which[4];
     const char *f[3];
@@ -2599,9 +2581,50 @@ static void outcome_note_assumed(JSValueConst over, const char *op, int c) {
     free(key);
 }
 
+/* The completion this ask's record questions next, or -1 when the record at the cursor asks none of the `left`
+   completions of `op` over `over`. An arrival that has not landed and a slot over or touching the running
+   candidate's delivery are read past, as dec_replay passes them. */
+static int outcome_recorded(JSValueConst over, const char *op, int n, const bool *left) {
+    int total = dec_total(), hit = -1;
+    uint32_t *hash;
+
+    if (g_c >= total) return -1;
+    hash = malloc((size_t)n * sizeof *hash);
+    CHECK(hash != NULL, "decide: OOM reading an outcome's recorded question");
+    for (int d = 0; d < n; d++) {
+        char *key = left[d] ? solver_outcome_key(over, op, d) : NULL;
+
+        hash[d] = key ? dec_key_hash(key) : 0;
+        free(key);
+    }
+    for (int at = g_c; at < total && hit < 0; at++) {
+        uint32_t recorded, roots;
+
+        (void)dec_at(at, &recorded, &roots);
+        for (int d = 0; d < n && hit < 0; d++)
+            if (hash[d] != 0 && hash[d] == recorded) hit = d;
+        if (!dec_key_is_arrival(recorded) && concolic_root_sig_delivered(roots) == CONCOLIC_ROOT_SIG_NONE) break;
+    }
+    free(hash);
+    return hit;
+}
+
+/* Which of the `left` completions is asked next: the one the path's record asks here, since the run that recorded
+   it may have stood on another example (a candidate's delivery is one); else the machine's own, `real`, whose arm is
+   the parent's; else the lowest. */
+static int outcome_next(JSValueConst over, const char *op, int n, int real, const bool *left) {
+    int c = outcome_recorded(over, op, n, left);
+
+    if (c >= 0) return c;
+    if (real != JS_OUTCOME_REAL_UNSTATED && left[real]) return real;
+    for (c = 0; !left[c]; c++) {}
+    return c;
+}
+
 int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, int real,
                       const char *site) {
     int i, forked = 0, slot;
+    bool left[SOLVER_FORKED_BIT];   /* the completions this walk has not eliminated */
 
     if (!g_running) return -1;
     /* The operation and the site go in the message, so a reader can tell which of the interpreter's callers
@@ -2641,20 +2664,15 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
     DCHECK(op != NULL,
            "a native operation asked the outcome seam to decide a completion without naming ITSELF — the "
            "operation is half the predicate, and two operations over one operand would be one fact");
+    for (i = 0; i < n; i++) left[i] = true;
     for (i = 0; i < n - 1; i++) {
-        int c = outcome_nth(i, n, real);
-        /* The machine's declaration is read at the question it is about: at i == 0 the question is "is the
-           completion `real`", so the observed arm is 1; past it, this flow has recorded that it is not. */
-        int real_arm = (i == 0 && real != JS_OUTCOME_REAL_UNSTATED) ? 1 : REAL_ARM_UNOBSERVED;
+        int c = outcome_next(over, op, n, real, left);
+        /* The machine's declaration answers "is the completion `c`" until this walk eliminates `real`; past that,
+           this flow has recorded that the example does not hold. */
+        int real_arm = real == JS_OUTCOME_REAL_UNSTATED || !left[real] ? REAL_ARM_UNOBSERVED : c == real;
         char *key;
         int arm;
 
-        /* The order is a permutation: `real` is asked at position 0 and skipped after, so meeting it again would
-           ask one completion twice and another never. */
-        DCHECK(i == 0 || real == JS_OUTCOME_REAL_UNSTATED || c != real,
-               "the elimination order asked about the machine's REAL completion a second time — the order must "
-               "be a permutation of the completions, and a repeat leaves one of them with no question and one "
-               "flow standing on a completion nothing eliminated");
         key = solver_outcome_key(over, op, c);
         /* A NULL key is decided exactly as decide_branch decides it: decide_arm's keyless arm. */
         /* Not restartable: an outcome ask comes from a C body mid-algorithm, so the sibling's resume point can only
@@ -2665,7 +2683,8 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
         arm = decide_arm(ctx, key, over, 0, SOLVER_NO_NONFORKING_ARM, real_arm, -1, &forked, site);
         free(key);
         /* The arm this flow ends on, against the machine's declaration, as decide_branch does, before the forked
-           bit (a message to the driver, not part of the arm) is composed. Only i == 0 can fire it. */
+           bit (a message to the driver, not part of the arm) is composed. Only a question asked before `real` is
+           eliminated can fire it. */
         dec_note_priced(over, decide_note_forced_arm(over, real_arm, arm), slot);
         if (arm == 1) {
             /* The answer, written under every name it has (see outcome_settle), after decide_note_forced_arm,
@@ -2675,9 +2694,10 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
             if (c != real) outcome_note_assumed(over, op, c);
             return forked ? (c | SOLVER_FORKED_BIT) : c;
         }
-        /* One fork per ask: dec_fork_here keeps arm 1 for both values this walk passes (1 and UNOBSERVED), so a
-           new question always returns above. A sibling prepared here would precede a second prepare into
-           engine_prepare_fork's one-occupant slot, dropping the first sibling's blobs. */
+        left[c] = false;
+        /* One fork per ask: a new question passes 1 or UNOBSERVED (only the record asks past `real`), and
+           dec_fork_here keeps arm 1 for both, so it always returns above. A sibling prepared here would precede a
+           second prepare into engine_prepare_fork's one-occupant slot, dropping the first sibling's blobs. */
         DCHECK(!forked,
                "an outcome question that ELIMINATED a completion still minted a sibling — the walk is about to "
                "ask a second new question inside one ask, and the step driver takes exactly ONE clone per "
@@ -2688,8 +2708,8 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
        claims no slot; `forked` is 0 here by the assert above. It still needs a record: the settle writes the
        completion this walk proved, so a later ask that composes this completion's key finds it. */
     {
-        int last = outcome_nth(n - 1, n, real);
-        outcome_settle(over, op, n, last, 0);   /* the walk's first ask found the example's completion refused */
+        int last = outcome_next(over, op, n, real, left);
+        outcome_settle(over, op, n, last, last == real);
         if (last != real) outcome_note_assumed(over, op, last);
         return last;
     }
