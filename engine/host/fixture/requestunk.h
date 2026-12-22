@@ -2,7 +2,9 @@
    interceptor wraps every call in. Each statement builds `new Request(url)` from a query parameter, fetches it,
    and compiles the reply with `new Function`.
    - `?src=` is wrapped and fetched wherever it points, so the attacker hosts the reply: the compiled text is
-     attacker input rooted in the query.
+     attacker input rooted in the query. The page never calls the function it compiled, whose body then never
+     runs (Chrome 159, as ECMAScript §20.2.1.1 constructs and does not call), so no fire there is a finding.
+   - `?run=` is the same and the page calls the function, so the attacker's text runs at load.
    - `?page=` (falling back to the seed, TF_SERVED's `/files/fpseed.txt`) is fetched only when it resolves to
      this document's own origin, by the page's own `new URL(url, location.href).origin` test, which the
      request's URL shares: its sink must carry no source rooted in the query.
@@ -28,6 +30,10 @@ static const char HTML_REQUESTUNK[] =
     "  var req = new Request(url);"
     "  fetch('/api/rqu-built');"
     "  new Function('x', await (await fetch(req)).text());"
+    "})();"
+    "(async function () {"
+    "  var url = rquParam('run');"
+    "  if (url) new Function(await (await fetch(new Request(url))).text())();"
     "})();"
     "(async function () {"
     "  var url = rquParam('page') || '/files/fpseed.txt';"
