@@ -2360,7 +2360,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
        nothing else saying so. Emitted on every document, including ones with no rows, because the run that
        finds nothing is the one whose reasons are wanted. solver/absent.c states the population, denominator,
        kinds and identity. */
-    JsonBuf absent = JSON_BUF_AT_REST, splits = JSON_BUF_AT_REST;
+    JsonBuf absent = JSON_BUF_AT_REST, splits = JSON_BUF_AT_REST, left = JSON_BUF_AT_REST;
     /* …and what the order was denominated in: solver/quantum.h's composer, a property of the host, without
        which two `_wfq` orderings are not comparable (see result.h). */
     JsonBuf quantum = JSON_BUF_AT_REST;
@@ -2400,7 +2400,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     }
     if (!c) ok &= result_swap_json(&swap);
     if (!c) ok &= decide_fork_json(&forkAt);
-    ok &= absent_json(&absent) & decide_observed_splits_json(&splits);
+    ok &= absent_json(&absent) & decide_observed_splits_json(&splits) & decide_observed_left_json(&left);
     ok &= quantum_json(&quantum);
     ok &= novelty_json(&novelty);
     ok &= gap_report_json(&gaps);
@@ -2415,7 +2415,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
         json_buf_free(&env); json_buf_free(&observed);
         json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
-        json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits);
+        json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits); json_buf_free(&left);
         json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps);
         json_buf_lose(doc);
         return 0;
@@ -2509,7 +2509,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
             const JsonBuf *const pieces[] = { &eps, &sinks, &refires, &errs, &errsRetracted, &errsExplored, &posts, &env,
                                               &observed, &gaps,
                                               &scensus, &layoutm, &concolicm, &schema, wfqp, coldp, heapp, swapp, forkAtp,
-                                              &absent, &splits, &novelty, &quantum };
+                                              &absent, &splits, &left, &novelty, &quantum };
         json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"fetchCallSites\":%s,\"securitySinks\":%s,"
                              /* …and the re-fires of recipes this instance was handed (solve_refires_json). */
                              "\"securityRefires\":%s,\"pageErrors\":%s,"
@@ -2613,6 +2613,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"_absent\":%s,"
                              /* …and the values with no example the page's own run split over (solver/decide.h). */
                              "\"_observedSplits\":%s,"
+                             "\"_observedLeft\":%s,"
                              /* …and what the render spent on geometry: lifetime counters of this agent, every one
                                 differenceable. `childTopAsks` counts asks for a box's position under CSS 2.1
                                 §9.4.1 "Block formatting contexts", `childTopServed` those
@@ -2696,7 +2697,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
         json_buf_free(&env); json_buf_free(&observed);
     json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
-    json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits);
+    json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits); json_buf_free(&left);
     json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps);
     return !doc->lost;
 }
