@@ -13,6 +13,7 @@
 //! navigable's document of another agent cluster) shares their grammar and is asked by rendezvous instead
 //! (core/frame/navigable_provision.h), so it is read here (`provision_record`) and answered by the session.
 
+use apiclient_zone::document_name::name_parent;
 use apiclient_zone::egress_policy::{
     DocRecord, Driven, Marks, Pinned, Reach, Stated, marks_contract,
 };
@@ -31,7 +32,7 @@ use url::Url;
 use crate::fetch::DocumentRecord;
 use crate::navigation_controller::Applied;
 use crate::permissions_policy::InheritedPolicy;
-use crate::registry::{InstanceId, Registry, name_parent};
+use crate::registry::{InstanceId, Registry};
 
 /// navigable_notice.h's provision record: the split length, and each field's position in it.
 const PROVISION_PARTS: usize = 31;

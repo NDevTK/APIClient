@@ -54,6 +54,7 @@ use apiclient_sandbox::pump::{Next, Pump};
 use apiclient_view::identity::Identity;
 use apiclient_window::{Key, Modifiers};
 use apiclient_zone::chrome_request::CacheMode;
+use apiclient_zone::document_name::name_parent;
 use apiclient_zone::egress_policy::{
     Actor, Admission, Answerer, Body, Bytes, Decision, DocRecord, Driven, Marks, Pinned, Reach,
     Role, Stated, signal_name, signal_value_name,
@@ -88,8 +89,8 @@ use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
 use crate::person_send::{Speaker, stripped};
 use crate::registry::{
-    AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, name_parent,
-    requests_oac, serialized_origin,
+    AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, requests_oac,
+    serialized_origin,
 };
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
 use crate::result_delta;
@@ -6105,8 +6106,8 @@ fn fold_passive(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut usize) {
     }
 }
 
-/// The documents of instance `x` as the registry holds them, stated to its account as the ones its next records are seen
-/// in: the zone's records of them, which no row can name another of.
+/// The documents of instance `x` as the registry holds them, stated to its account as the ones its next records can be
+/// seen in: the zone's records of them, which no row can name another of.
 fn speak(speakers: &mut Vec<Speaker>, reg: &Registry, x: &mut Instance) {
     let of = |d: &Seated| Speaker {
         record: d.record.clone(),
@@ -6125,11 +6126,14 @@ fn speak(speakers: &mut Vec<Speaker>, reg: &Registry, x: &mut Instance) {
             }
         },
     };
-    let now = reg.documents(x.id).map(of).map(|s| {
-        speakers.iter().position(|k| k.same(&s)).unwrap_or_else(|| {
+    let now = reg.documents(x.id).map(|d| {
+        let s = of(d);
+        let at = speakers.iter().position(|k| k.same(&s));
+        let at = at.unwrap_or_else(|| {
             speakers.push(s);
             speakers.len() - 1
-        })
+        });
+        (d.record.name.clone(), at)
     });
     let now = now.collect();
     x.reporter.speak(now);

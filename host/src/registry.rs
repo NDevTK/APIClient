@@ -15,6 +15,7 @@ use url::Url;
 
 use fetch_metadata::Origin;
 
+use apiclient_zone::document_name::name_parent;
 use apiclient_zone::egress_policy::Role;
 
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_url};
@@ -561,20 +562,6 @@ fn minted_below(name: &str, ancestor: &str) -> bool {
         n = p;
     }
     false
-}
-
-/// The document `name` was minted from, or None for a name with no creator component.
-pub fn name_parent(name: &str) -> Option<&str> {
-    let (parent, tail) = name.rsplit_once('.')?;
-    let (ordinal, history) = tail.split_once('-')?;
-    let ok = !parent.is_empty()
-        && !ordinal.is_empty()
-        && ordinal.bytes().all(|b| b.is_ascii_digit())
-        && history.len() == 16
-        && history
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    ok.then_some(parent)
 }
 
 #[cfg(test)]

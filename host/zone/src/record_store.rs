@@ -27,6 +27,7 @@ use apiclient_view::surface::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::document_name::{document_of_world, name_parent};
 use crate::{api_row, entry_row, finding_row, parked_row};
 
 /// A reporter of this store, numbered from 1; 0 files what an earlier session restored.
@@ -280,13 +281,28 @@ pub struct Reporter {
     /// Its instance's parked searches as it last stated them.
     parked: HashMap<Search, ParkedSearch>,
     /// The documents its instance holds, by the session's numbers for the zone's records of them.
-    speakers: Vec<usize>,
+    speakers: Vec<(String, usize)>,
 }
 
 impl Reporter {
-    /// The documents the instance holds now are `speakers`, which the records it states next were seen in.
-    pub fn speak(&mut self, speakers: Vec<usize>) {
+    /// The documents the zone seated in the instance by now, by name, the first one first.
+    pub fn speak(&mut self, speakers: Vec<(String, usize)>) {
         self.speakers = speakers;
+    }
+
+    /// The document a sighting stood in, by the name of its world: one of the instance's, or the nearest one it was
+    /// minted from. A sighting no flow stood at (a park's) names none and is the first document's.
+    fn seen_at(&self, world: Option<&str>) -> Option<usize> {
+        let Some(world) = world else {
+            return self.speakers.first().map(|(_, s)| *s);
+        };
+        let mut name = document_of_world(world)?;
+        loop {
+            if let Some((_, s)) = self.speakers.iter().find(|(n, _)| n == name) {
+                return Some(*s);
+            }
+            name = name_parent(name)?;
+        }
     }
 
     pub fn partition(&self) -> &str {
@@ -579,13 +595,17 @@ impl RecordStore {
         let after = row.as_ref().and_then(solver_match_key);
         match row {
             Some(row) => {
-                self.feed.upsert(Row::Api(Box::new(row)));
                 let seen = self.seen_in.entry(key).or_default();
-                for s in &r.speakers {
-                    if !seen.contains(s) {
-                        seen.push(*s);
+                let worlds = row
+                    .witnesses
+                    .iter()
+                    .map(|w| w.as_ref().map(|w| &w.world[..]));
+                for s in worlds.filter_map(|w| r.seen_at(w)) {
+                    if !seen.contains(&s) {
+                        seen.push(s);
                     }
                 }
+                self.feed.upsert(Row::Api(Box::new(row)));
             }
             None => {
                 self.feed.remove(&key);
@@ -715,8 +735,11 @@ impl RecordStore {
         self.feed.upsert(Row::Refused(Box::new(row)));
     }
 
-    /// The documents the API record `key` was seen in, oldest first: what the zone holds of the instances that stated it,
-    /// and nothing their rows say.
+    /// The documents the API record `key` was seen in, oldest first: the zone's own records of them. A row says only which
+    /// of its instance's documents, all of one origin, a sighting stood in.
+    /// Named residual. Not covered: a sighting that repeats an earlier one's witness in another document, which the engine
+    /// keeps the first world of. Next diff: endpoint.c states each record's documents. Its absence shows as a request a
+    /// frame and its page both make that the panel offers to send as one of them only.
     pub fn seen_in(&self, key: &RowKey) -> &[usize] {
         self.seen_in.get(key).map_or(&[], Vec::as_slice)
     }
@@ -1701,17 +1724,18 @@ mod tests {
         assert!(matched(&s, 0).is_empty() && matched(&s, 1).is_empty());
     }
 
-    /// The documents a record was seen in are the ones the zone stated of its reporter: a row that names another
-    /// document, origin, partition or cookie changes none of them, and another partition's reporter of the same
-    /// identity adds none.
+    /// The documents a record was seen in are the zone's, of its reporter's instance: a row that names another origin,
+    /// partition, cookie or instance's document changes none of them, and another partition's reporter of the same
+    /// identity adds none. Of its own instance's, a record is seen in those its sightings stood in and no other.
     #[test]
     fn a_record_was_seen_where_the_zone_says() {
         let dir = Scratch::new("seen-in");
         let mut s = dir.open();
         let mut mine = s.reporter("https://a.test");
         let mut other = s.reporter("https://evil.test");
-        mine.speak(vec![3]);
-        other.speak(vec![7]);
+        let frame = "1.4-0123456789abcdef";
+        mine.speak(vec![("1".to_owned(), 3), (frame.to_owned(), 4)]);
+        other.speak(vec![("2".to_owned(), 7)]);
         let mut lying: Value =
             serde_json::from_str(&concrete_line(A, "https://a.test/api/me")).expect("a row");
         for (member, claim) in [
@@ -1727,11 +1751,16 @@ mod tests {
         let at = |p: &str| RowKey::Record(p.to_owned(), Identity::parse(A).expect("an identity"));
         s.records(&other, &page(&lying.to_string()));
         assert_eq!(s.seen_in(&at("https://a.test")), [0usize; 0]);
-        assert_eq!(s.seen_in(&at("https://evil.test")), [7]);
+        assert_eq!(
+            s.seen_in(&at("https://evil.test")),
+            [7],
+            "the sighting no flow stood at, and not the one it says stood in document 1"
+        );
         let honest = concrete_line(A, "https://a.test/api/me");
         assert!(s.records(&mine, &page(&honest)).is_empty());
-        mine.speak(vec![3, 4]);
-        assert!(s.records(&mine, &page(&honest)).is_empty());
+        assert_eq!(s.seen_in(&at("https://a.test")), [3]);
+        let below = honest.replace("1:0:3", &format!("{frame}.2-0123456789abcdef:0:9"));
+        assert!(s.records(&mine, &page(&below)).is_empty());
         assert_eq!(s.seen_in(&at("https://a.test")), [3, 4]);
         assert_eq!(s.seen_in(&at("https://evil.test")), [7]);
     }
