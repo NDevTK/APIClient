@@ -17148,7 +17148,6 @@ static struct {
     ParkPhase phase;
     int next;       /* the registry position the phase resumes at */
     int members;
-    int64_t us;     /* the pricing clock at the open, for @PARKED */
 } g_park;
 
 bool engine_parking(void) { return g_park.phase != PARK_IDLE; }
@@ -17159,9 +17158,6 @@ static void engine_park_open(JSContext *ctx, Flow *cur)
     g_park.phase = PARK_RESTORES;
     g_park.next = 0;
     g_park.members = flow_count();
-    g_park.us = quantum_thread_us();
-    /* A park's two ends on stderr, so a host ended inside one says so. */
-    fprintf(stderr, "@PARKING {\"members\":%d}\n", g_park.members);
     /* Every flow's decision state is read from its own blob. */
     if (cur) flow_switch_out(ctx, cur);
 #if APICLIENT_DEV
@@ -17197,8 +17193,6 @@ static void engine_park_close(JSContext *ctx)
                 i, flow_count(), step_unit_name(flow_at(i)->step_unit), flow_jobs_held(flow_at(i)));
     g_parked = 1;
     g_park.phase = PARK_IDLE;
-    fprintf(stderr, "@PARKED {\"members\":%d,\"records\":%ld,\"bytes\":%lld,\"us\":%lld}\n", g_park.members,
-            cold_park_records(), (long long)cold_park_bytes(), (long long)(quantum_thread_us() - g_park.us));
 }
 
 /* The open park's next quantum: true once the residue is written. Its phases, each over the whole registry:
