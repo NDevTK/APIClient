@@ -485,8 +485,11 @@ static int64_t g_branch_retired_work = 0;
    first, which is a tier. W is the price of one finding in silence (FLOW_SILENCE_WORK, asserted equal where it is
    defined): the observed world may spend at a code site what one finding is worth before a priced world competes
    there. A floor of one pull buys nothing, since the running flow keeps the thread for its quantum and the aging
-   step separates the two at the next one. Whole work units keep flow_optimism_den an exact integer. */
+   step separates the two at the next one. Whole work units keep flow_optimism_den an exact integer.
+   A code site's own service raises the floor by one part in FLOW_PRICED_LEVEL of itself, so priced members at two
+   sites are not level: the site served less is first, as it is among unpriced ones. */
 #define FLOW_PRICED_WORK ((int64_t)4500000)
+#define FLOW_PRICED_LEVEL 1024
 
 /* A member's optimism from its operands: `1/(1 + max(served/(1+fit), W*priced)/Q + seen)`, the one expression the
    order, its index and the census operands compose. `fit` is the member's @S fitness (flow_distance, in [0, 1]), the
@@ -497,7 +500,8 @@ static int64_t g_branch_retired_work = 0;
    unweighted count to the bit. Non-decreasing in `fit`, which is what lets the index bound a treap by its largest
    key. */
 static double site_optimism(int64_t served, int64_t seen, int64_t priced, double fit) {
-    double v = (double)served / (1.0 + fit), least = (double)(priced * FLOW_PRICED_WORK);
+    double v = (double)served / (1.0 + fit);
+    double least = priced ? (double)(priced * FLOW_PRICED_WORK) + v / FLOW_PRICED_LEVEL : 0.0;
     return 1.0 / (1.0 + (v > least ? v : least) / (double)ENGINE_PULL_WORK + (double)seen);
 }
 
@@ -6614,6 +6618,8 @@ static double flow_optimism_unpriced(const Flow *f) {
    W = FLOW_PRICED_WORK, one exact integer: what the census's spread rows and engine.c's rank asserts read. */
 int64_t flow_optimism_den(const Flow *f) {
     int64_t least = FLOW_PRICED_WORK * f->at->priced;
+
+    if (least) least += f->at->code->served / FLOW_PRICED_LEVEL;
 
     return ENGINE_PULL_WORK * (1 + f->at->seen) + (f->at->code->served > least ? f->at->code->served : least);
 }

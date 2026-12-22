@@ -83,7 +83,8 @@ static const char HTML_SALEASYNC[] =
     "</body></html>";
 
 /* `sale`'s shape where, at the act, a holder outside the sold member (test_forced.c's g_tf_keep) names the
-   member's owed record, so its restore gives that record back rather than a copy of it. */
+   member's owed record, so its restore gives that record back rather than a copy of it. The owing member is still
+   in its program when the bill first lists the request, so no fork shares the record before the sale. */
 static const char HTML_SALEKEEP[] =
     "<!doctype html><html><body>"
     "<script>"
@@ -91,10 +92,9 @@ static const char HTML_SALEKEEP[] =
     "if (slKeep) {"
     "  fetch('/api/sl-keep-owed').then(function (r) { return r.text(); })"
     "    .then(function (t) { fetch('/api/sl-keep-done?b=' + t.length); });"
-    "} else {"
-    TF_SALE_BUSY
-    "  fetch('/api/sl-keep-busy?n=' + slN);"
     "}"
+    TF_SALE_BUSY
+    "if (!slKeep) fetch('/api/sl-keep-busy?n=' + slN);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
