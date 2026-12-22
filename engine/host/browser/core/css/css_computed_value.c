@@ -53,6 +53,7 @@
 #include "core/css/css_touch_action.h"
 #include "core/css/css_value_parse.h"
 #include "core/css/css_serialize.h"
+#include "core/css/css_image_set.h"
 #include "core/css/css_syntax_match.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_individual_transform.h"
@@ -3582,6 +3583,31 @@ static void computed_image_item(lxb_dom_element_t *el, const char *property, con
         DFAILF("`%s: %.*s`: a gradient whose colours or lengths do not resolve is invalid at computed-value time "
                "(css-variables-1 §3.1); BUILD the unset fallback for an image list", property, (int)len, item);
         break;
+    /* css-images-4 §2.4: each option's image computed, its resolution in dppx (§7.4's canonical unit) and its type. */
+    case CSS_IMAGE_SET: {
+        CssImageSet set;
+        bool ok = css_image_set_parse(item, len, &set);
+
+        DCHECK(ok, "an image-set() css_image_kind read does not read again");
+        json_buf_raw(b, "image-set(");
+        for (size_t i = 0; ok && i < set.n; i++) {
+            if (i > 0) json_buf_raw(b, ", ");
+            computed_image_item(el, property, set.v[i].image, strlen(set.v[i].image), b);
+            text = css_length_serialize_number_in(set.v[i].dppx, "dppx", LXB_CSS_NUMBER_FORM_CSSOM);
+            json_buf_raw(b, " ");
+            json_buf_raw(b, text);
+            free(text);
+            if (set.v[i].type == NULL) continue;
+            text = css_serialize_string(set.v[i].type, strlen(set.v[i].type));
+            json_buf_raw(b, " type(");
+            json_buf_raw(b, text);
+            json_buf_raw(b, ")");
+            free(text);
+        }
+        json_buf_raw(b, ")");
+        if (ok) css_image_set_free(&set);
+        return;
+    }
     case CSS_IMAGE_NOT_AN_IMAGE:
         /* A guard: core/css/css_shorthand.c admits a non-`none` value of these properties only through
            `css_image_is_image`, so a cascaded value outside the grammar came from a write that bypassed it. */
