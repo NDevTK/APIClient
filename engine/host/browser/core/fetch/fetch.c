@@ -1403,11 +1403,15 @@ bool fetch_reply_redirect_refused(JSContext *ctx, JSValueConst reply, const char
     DCHECK(JS_IsObject(reply), "a network error was asked for its redirects");
     list = JS_GetPropertyStr(ctx, reply, "urlList");
     CHECK(!JS_IsException(list) && JS_GetLength(ctx, list, &n) == 0, "fetch: OOM reading a reply's URL list");
-    for (int64_t i = 0; i < n && !refused; i++) {
+    /* A list of one URL is a reply with no redirect, and its URL may be an unknown: a reply that no server sent is built
+       with the request's own address alone (fetch_reply_unaddressed). A longer list is the zone's, whose request had bytes. */
+    for (int64_t i = 0; n > 1 && i < n && !refused; i++) {
         JSValue v = JS_GetPropertyInt64(ctx, list, i);
-        const char *s = JS_ToCString(ctx, v);
+        const char *s;
         UrlRecord rec;
 
+        DCHECK(JS_IsString(v), "a reply that was redirected states an address that is not known bytes");
+        s = JS_ToCString(ctx, v);
         CHECK(s != NULL, "fetch: OOM reading a reply's URL");
         JS_FreeValue(ctx, v);
         if (i == 0) {
