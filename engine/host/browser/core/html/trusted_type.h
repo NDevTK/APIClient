@@ -25,5 +25,10 @@ JSValue trusted_type_create(JSContext *ctx, TrustedTypeKind kind, JSValue data);
 bool trusted_type_is(JSValueConst v, TrustedTypeKind kind);
 /* The associated data of an instance of `kind` (asserted): its stringification. OWNED. */
 JSValue trusted_type_data(JSContext *ctx, JSValueConst v, TrustedTypeKind kind);
+/* The brand of a `(TrustedType or DOMString)` position (idl_arg_iface): an instance of any of the three interfaces, which
+   is what Trusted Types §4's `TrustedType` typedef is. */
+bool trusted_type_is_any(JSContext *ctx, JSValueConst v);
+/* What `v` stringifies to where it is an instance of any of the three, else a dup of `v`. OWNED. */
+JSValue trusted_type_unwrap(JSContext *ctx, JSValueConst v);
 
 #endif

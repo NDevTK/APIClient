@@ -49,6 +49,20 @@ bool trusted_type_is(JSValueConst v, TrustedTypeKind kind)
     return JS_IsObject(v) && JS_GetClassID(v) == g_class[kind];
 }
 
+bool trusted_type_is_any(JSContext *ctx, JSValueConst v)
+{
+    (void)ctx;
+    return trusted_type_is(v, TRUSTED_TYPE_HTML) || trusted_type_is(v, TRUSTED_TYPE_SCRIPT) ||
+           trusted_type_is(v, TRUSTED_TYPE_SCRIPT_URL);
+}
+
+JSValue trusted_type_unwrap(JSContext *ctx, JSValueConst v)
+{
+    for (int k = 0; k < TRUSTED_TYPE_KIND_N; k++)
+        if (trusted_type_is(v, (TrustedTypeKind)k)) return trusted_type_data(ctx, v, (TrustedTypeKind)k);
+    return JS_DupValue(ctx, v);
+}
+
 static bool tt_is_html(JSValueConst v)       { return trusted_type_is(v, TRUSTED_TYPE_HTML); }
 static bool tt_is_script(JSValueConst v)     { return trusted_type_is(v, TRUSTED_TYPE_SCRIPT); }
 static bool tt_is_script_url(JSValueConst v) { return trusted_type_is(v, TRUSTED_TYPE_SCRIPT_URL); }

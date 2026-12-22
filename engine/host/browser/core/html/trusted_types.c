@@ -438,12 +438,9 @@ bool trusted_types_attribute_data(const char *element_ns, const char *element_lo
     return false;
 }
 
-/* NAMED RESIDUAL. Not covered: the attribute and script sinks (setAttribute, setAttributeNS, setAttributeNode,
-   the reflected `srcdoc` and script `src`, script text) declare a DOMString, so a policy-made value is
-   stringified before §3.9 sees it and §3.5 step 1 never matches; only the markup sinks declare the union. Next
-   diff: their `(TrustedType or DOMString)` and `(TrustedScriptURL or USVString)` unions, with §3.9 step 3.3's
-   unwrap. How its absence shows: under an enforcing `require-trusted-types-for 'script'`, an attribute sink
-   handed a TrustedScriptURL or TrustedHTML throws the TypeError a browser does not. */
+/* Named residual. Not covered: the `baseVal` of an SVG script's `href`, which declares a DOMString alone. Next diff builds:
+   its `(TrustedScriptURL or DOMString)`. Absence shows as: `script.href.baseVal = policy.createScriptURL(u)` throwing under
+   `require-trusted-types-for 'script'`. */
 int trusted_types_compliant_attribute_value_run(JSContext *ctx, JSStepHdr *hdr, TrustedTypesCompliantRun *r,
                                                 const char *element_ns, const char *element_local,
                                                 const char *attr_ns, const char *attr_local, JSValueConst value,
@@ -451,16 +448,22 @@ int trusted_types_compliant_attribute_value_run(JSContext *ctx, JSStepHdr *hdr, 
 {
     TrustedTypeKind kind;
     char sink[96];
+    JSValue input;
+    int c;
 
     /* STEP 1 is inside tt_ns_is: the empty string IS the null namespace. STEP 2: get Trusted Type data for
        attribute. STEP 3: a null answer returns the value as it stands — this is nearly every attribute the
        platform has, and it is why setAttribute is not a Trusted Types sink in general. */
     if (!trusted_types_attribute_data(element_ns, element_local, attr_ns, attr_local, &kind, sink, sizeof(sink))) {
         JS_FreeValue(ctx, in);
-        *pout = JS_DupValue(ctx, value);
+        *pout = trusted_type_unwrap(ctx, value);
         return 0;
     }
     /* STEPS 4-6: the mapped type and sink, straight into §3.5 with 'script' as the sink group — which is the
-       only group the standard defines, and which trusted_types_required already answers for all three types. */
-    return trusted_types_compliant_string_run(ctx, hdr, r, kind, value, sink, in, pout, out_cb, out_argc);
+       only group the standard defines, and which trusted_types_required already answers for all three types. An instance
+       of another type than the sink's is its string there. */
+    input = trusted_type_is(value, kind) ? JS_DupValue(ctx, value) : trusted_type_unwrap(ctx, value);
+    c = trusted_types_compliant_string_run(ctx, hdr, r, kind, input, sink, in, pout, out_cb, out_argc);
+    JS_FreeValue(ctx, input);
+    return c;
 }

@@ -102,6 +102,8 @@ static JSAtom g_attrs_key = JS_ATOM_NULL;   /* the slot of an element's NamedNod
 
 static const IdlArgType IDL_1STR[1] = { IDL_DOMSTRING };
 static const IdlArgType IDL_2STR[2] = { IDL_DOMSTRING, IDL_DOMSTRING };
+/* `setAttribute(DOMString qualifiedName, (TrustedType or DOMString) value)`. */
+static const IdlArgType SET_ATTR_ARGS[2] = { IDL_DOMSTRING, IDL_STRING_UNLESS_IFACE };
 static const IdlArgType ADJ_HTML[2] = { IDL_DOMSTRING, IDL_STRING_UNLESS_IFACE };
 #include "core/dom/attr_list.h"
 #include "core/dom/mutation_observer.h"
@@ -1552,7 +1554,7 @@ static int js_el_reflect_sink_set(JSContext *ctx, JSStepHdr *hdr, void *st, int 
     lxb_dom_element_t *el = element_of_value(hdr->this_val);
     char nsbuf[128], lobuf[64];
     const char *ns, *local;
-    JSValue out;
+    JSValue out, given;
     int r;
 
     DCHECK(argc == 1, "a reflected setter reached its body without its converted value");
@@ -1560,8 +1562,13 @@ static int js_el_reflect_sink_set(JSContext *ctx, JSStepHdr *hdr, void *st, int 
     *presult = JS_UNDEFINED;
     if (!el) { JS_FreeValue(ctx, cb_result); return JS_STEP_DONE; }
     element_ns_and_local(el, &ns, &local, nsbuf, sizeof(nsbuf), lobuf, sizeof(lobuf));
+    /* The union's string member is `src`'s USVString. */
+    given = f->kind == REFLECT_URL && JS_IsString(argv[0]) ? JS_ToScalarValueString(ctx, JS_DupValue(ctx, argv[0]))
+                                                           : JS_DupValue(ctx, argv[0]);
+    CHECK(!JS_IsException(given), "a reflected setter could not convert its string");
     r = trusted_types_compliant_attribute_value_run(ctx, hdr, &((ReflectSinkState *)st)->tt, ns, local, NULL, f->attr,
-                                                    argv[0], cb_result, &out, out_cb, out_argc);
+                                                    given, cb_result, &out, out_cb, out_argc);
+    JS_FreeValue(ctx, given);
     if (r) return r < 0 ? JS_STEP_ABRUPT : r;
     el_set_attribute_internal(ctx, hdr->this_val, f->attr, out);
     JS_FreeValue(ctx, out);
@@ -1770,10 +1777,20 @@ int element_declare_reflections(JSContext *ctx, const char *iface, const ElRefle
         DCHECK(r[i].kind != REFLECT_LONG || !r[i].has_dflt ||
                (r[i].dflt >= -2147483648LL && r[i].dflt <= 2147483647LL),
                "a reflected `long` declared a [ReflectDefault] outside §3.2.4.5's long range");
-        g_reflect_set[g_reflect_n] =
-            reflect_is_sink(&g_reflect[g_reflect_n])
-                ? idl_setter_id_step(ctx, t, r[i].kind == REFLECT_STRING_NULL_EMPTY, &REFLECT_SINK_STEP, g_reflect_n)
-                : idl_setter_id(ctx, t, r[i].kind == REFLECT_STRING_NULL_EMPTY, js_el_reflect_set, g_reflect_n);
+        if (reflect_is_sink(&g_reflect[g_reflect_n])) {
+            /* `(TrustedScriptURL or USVString) src` of a script and `(TrustedHTML or DOMString) srcdoc` of an iframe. The
+               same attribute of another interface declares a string alone. */
+            const int trusted = !strcmp(iface, "HTMLScriptElement") && !strcmp(r[i].attr, "src") ? TRUSTED_TYPE_SCRIPT_URL
+                              : !strcmp(iface, "HTMLIFrameElement") && !strcmp(r[i].attr, "srcdoc") ? TRUSTED_TYPE_HTML
+                                                                                                  : -1;
+
+            g_reflect_set[g_reflect_n] = idl_setter_id_step(ctx, trusted < 0 ? t : IDL_STRING_UNLESS_IFACE, false,
+                                                            &REFLECT_SINK_STEP, g_reflect_n);
+            if (trusted >= 0) idl_iface_brand(trusted_type_class((TrustedTypeKind)trusted));
+        } else {
+            g_reflect_set[g_reflect_n] =
+                idl_setter_id(ctx, t, r[i].kind == REFLECT_STRING_NULL_EMPTY, js_el_reflect_set, g_reflect_n);
+        }
         g_reflect_n++;
     }
     return base;
@@ -2608,7 +2625,7 @@ void element_init(JSContext *ctx)
     static const IdlArgType TOGGLE[2] = { IDL_DOMSTRING, IDL_BOOLEAN };
     /* `(DOMString? namespace, DOMString localName)` */
     static const IdlArgType NS_LOCAL[2] = { IDL_DOMSTRING_NULLABLE, IDL_DOMSTRING };
-    static const IdlArgType NS_QNAME_VALUE[3] = { IDL_DOMSTRING_NULLABLE, IDL_DOMSTRING, IDL_DOMSTRING };
+    static const IdlArgType NS_QNAME_VALUE[3] = { IDL_DOMSTRING_NULLABLE, IDL_DOMSTRING, IDL_STRING_UNLESS_IFACE };
     static const IdlArgType ONE_ATTR[1] = { IDL_INTERFACE };
     JSClassDef d = { "Element" };
 
@@ -2631,7 +2648,8 @@ void element_init(JSContext *ctx)
     idl_this_iface(element_is, "Element");
     /* `setAttribute(DOMString qualifiedName, (TrustedType or DOMString) value)`, with `value` declared as its
        DOMString arm. */
-    g_id_set_attr = idl_method_id_step(ctx, IDL_2STR, 2, NULL, 0, &EL_SET_ATTR_STEP, 0);
+    g_id_set_attr = idl_method_id_step(ctx, SET_ATTR_ARGS, 2, NULL, 0, &EL_SET_ATTR_STEP, 0);
+    idl_arg_iface(1, trusted_type_is_any, "TrustedType");
     idl_this_iface(element_is, "Element");
     /* webkitMatchesSelector is `matches` under another name, and has its declaration. */
     g_id_matches = idl_method_id_step(ctx, IDL_1STR, 1, NULL, 0, document_qs_decl(), 2);
@@ -2674,6 +2692,7 @@ void element_init(JSContext *ctx)
     idl_this_iface(element_is, "Element");
     /* `setAttributeNS(DOMString? namespace, DOMString qualifiedName, (TrustedType or DOMString) value)` */
     g_id_set_attr_ns = idl_method_id_step(ctx, NS_QNAME_VALUE, 3, NULL, 0, &EL_SET_ATTR_NS_STEP, 0);
+    idl_arg_iface(2, trusted_type_is_any, "TrustedType");
     idl_this_iface(element_is, "Element");
     g_id_get_attr_node = idl_method_id(ctx, IDL_1STR, 1, js_el_get_attribute_node, 0);
     idl_this_iface(element_is, "Element");
