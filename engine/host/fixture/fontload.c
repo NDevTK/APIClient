@@ -43,6 +43,9 @@ static void probes_fontload(const char *js, Probe *tab, int *n) {
         { "font-same-style-later", "fl-o-second.woff2",
           "css-fonts-4 §5.2: of two rules of one style, the later one was not requested (reverse order of "
           "rule definition)" },
+        { "font-same-style-earlier", "fl-o-first.woff2",
+          "css-fonts-4 §5.2: a face whose resource is no font is treated as not present, and the earlier rule of its style was "
+          "not requested" },
         { "font-weight-range", "fl-v-range.woff2",
           "css-fonts-4 §4.4: a face whose font-weight descriptor is the range `100 900` was not requested for "
           "weight 700" },
@@ -73,9 +76,6 @@ static void probes_fontload(const char *js, Probe *tab, int *n) {
           "css-fonts-4 §5.2: the 400 face was requested for weight 600 text whose family has a 700 face" },
         { "font-style-italic-other", "fl-i-normal.woff2",
           "css-fonts-4 §5.2: the normal face was requested for italic text whose family has an italic face" },
-        { "font-same-style-earlier", "fl-o-first.woff2",
-          "css-fonts-4 §5.2: the earlier of two rules of one style was requested though the later one has "
-          "the character" },
         { "font-width-condensed-other", "fl-s-normal.woff2",
           "css-fonts-4 §5.2: the normal-width face was requested for condensed text whose family has a 75% "
           "face" },
