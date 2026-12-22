@@ -19212,19 +19212,19 @@ static JSValue js_enum_key_value(JSContext *ctx, JSValueConst obj, JSAtom atom)
 {
     JSValue name = JS_AtomToValue(ctx, atom);
     if (JS_IsString(name)) {
-        JSValue k = g_concolic.key_value(ctx, name);
-        /* …or the own slot `obj` holds there, filled by a write through an environment unknown: its key is that
-           unknown in every world, a String by §7.1.21 ToPropertyKey. */
-        if (JS_IsUninitialized(k)) {
-            JSValue sk = js_unknown_key_slot_key(ctx, obj, atom);
+        /* The own slot `obj` holds there, filled by a write through an unknown: its key is that unknown in every
+           world, a String by §7.1.21 ToPropertyKey. */
+        JSValue k = js_unknown_key_slot_key(ctx, obj, atom);
 
-            if (JS_IsException(sk)) { JS_FreeValue(ctx, name); return sk; }
-            if (!JS_IsUninitialized(sk)) {
-                k = g_concolic.to_str(ctx, sk);
-                JS_FreeValue(ctx, sk);
-                if (JS_IsException(k)) { JS_FreeValue(ctx, name); return k; }
-            }
+        if (!JS_IsUninitialized(k) && !JS_IsException(k)) {
+            JSValue sk = k;
+
+            k = g_concolic.to_str(ctx, sk);
+            JS_FreeValue(ctx, sk);
         }
+        if (JS_IsException(k)) { JS_FreeValue(ctx, name); return k; }
+        /* …or a name minted for an unknown whose write left no record, which carries no example. */
+        if (JS_IsUninitialized(k)) k = g_concolic.key_value(ctx, name);
         if (!JS_IsUninitialized(k)) {
             JS_FreeValue(ctx, name);
             name = k;
@@ -28134,10 +28134,10 @@ static JSValueConst js_unknown_key_slot_holder(JSContext *ctx, JSValueConst obj,
     return obj;
 }
 
-/* A write through the unknown `key` whose key_name is its example's (key_owner answers a String) records on the
-   slot's holder, under a private name the page cannot list, `name -> [owner, value, key]`: in every world where
-   the key is no other member the write filled the key's own slot, so a read through the same key answers `val`
-   and the slot's key is `key` itself. The record is ordinary heap state, so the per-flow delta captures it as
+/* A write through the unknown `key` records on the slot's holder, under a private name the page cannot list,
+   `name -> [owner, value, key]`, `owner` being key_owner's name or, where the key's own name is the slot's, that
+   name: in every world where the key is no other member the write filled the key's own slot, so a read through the
+   same key answers `val` and the slot's key is `key` itself, with the example this path holds for it. The record is ordinary heap state, so the per-flow delta captures it as
    any slot. -1 on an exception. */
 static int js_unknown_key_slot_note(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val)
 {
@@ -28153,11 +28153,12 @@ static int js_unknown_key_slot_note(JSContext *ctx, JSValueConst obj, JSValueCon
         is_typed_array(JS_VALUE_GET_OBJ(obj)->class_id))
         return 0;
     owner = g_concolic.key_owner(ctx, key);
-    if (JS_IsUninitialized(owner)) return 0;
     if (JS_IsException(owner)) return -1;
-    DCHECK(JS_IsString(owner), "key_owner answered a slot owner that is not a String");
     name = JS_ValueToAtom(ctx, key);
     if (name == JS_ATOM_NULL) { JS_FreeValue(ctx, owner); return -1; }
+    if (JS_IsUninitialized(owner)) owner = JS_AtomToString(ctx, name);
+    if (JS_IsException(owner)) { JS_FreeAtom(ctx, name); return -1; }
+    DCHECK(JS_IsString(owner), "key_owner answered a slot owner that is not a String");
     obj = js_unknown_key_slot_holder(ctx, obj, name);
     p = JS_VALUE_GET_OBJ(obj);
     prs = find_own_property(&pr, p, JS_ATOM_Private_unknown_key_slots);
@@ -28272,8 +28273,8 @@ static int js_key_partition_keys(JSContext *ctx, JSValueConst base, JSValueConst
                 JSValue name = JS_AtomToString(ctx, a), minted;
 
                 if (JS_IsException(name)) { js_free_prop_enum(ctx, tab, len); ret = -1; goto done; }
-                minted = g_concolic.key_value(ctx, name);
-                if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, js_object_value(p), a);
+                minted = js_unknown_key_slot_key(ctx, js_object_value(p), a);
+                if (JS_IsUninitialized(minted)) minted = g_concolic.key_value(ctx, name);
                 if (JS_IsException(minted)) {
                     JS_FreeValue(ctx, name); js_free_prop_enum(ctx, tab, len); ret = -1; goto done;
                 }
@@ -28326,8 +28327,8 @@ static JSValue js_key_partition_ask(JSContext *ctx, JSValueConst skey, JSAtom a,
     pair[0] = js_dup(skey);
     pair[1] = JS_AtomToString(ctx, a);
     if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); return JS_EXCEPTION; }
-    minted = g_concolic.key_value(ctx, pair[1]);
-    if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, js_object_value(holder), a);
+    minted = js_unknown_key_slot_key(ctx, js_object_value(holder), a);
+    if (JS_IsUninitialized(minted)) minted = g_concolic.key_value(ctx, pair[1]);
     if (JS_IsException(minted)) { JS_FreeValue(ctx, pair[1]); JS_FreeValue(ctx, pair[0]); return JS_EXCEPTION; }
     if (!JS_IsUninitialized(minted)) {
         JS_FreeValue(ctx, pair[1]);
