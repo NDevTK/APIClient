@@ -17,7 +17,7 @@ static void probes_idlindex(const char *js, Probe *tab, int *n) {
     fold_row(&idxkey_tt, &idxkey_why, param_value_is(js, "/api/idxkey", "v", "agree"),
              "/api/idxkey was recorded and never with `agree` — every world that reached it contradicted "
              "itself, so this is the row below with nothing left to compare against");
-    fold_row(&idxkey_tt, &idxkey_why, !param_value_is(js, "/api/idxkey", "v", "split"),
+    fold_row(&idxkey_tt, &idxkey_why, param_value_count_of(js, "/api/idxkey", "v", "split") == 0,
              "a flow read one unknown `index` as INSIDE document.styleSheets and PAST THE END of a NodeList "
              "built two longer — no world admits both, so this flow answered `index == k` one way at CSSOM "
              "§6.2.2's item(index) and another way at DOM §4.2.10's. The elimination chain's constraint key is "
@@ -53,7 +53,7 @@ static void probes_idlindex(const char *js, Probe *tab, int *n) {
     fold_row(&pkkey_tt, &pkkey_why, param_value_is(js, "/api/pkkey", "v", "agree"),
              "/api/pkkey was recorded and never with `agree` — every world that reached it contradicted "
              "itself, so this is the row below with nothing left to compare against");
-    fold_row(&pkkey_tt, &pkkey_why, !param_value_is(js, "/api/pkkey", "v", "split"),
+    fold_row(&pkkey_tt, &pkkey_why, param_value_count_of(js, "/api/pkkey", "v", "split") == 0,
              "a flow read one unknown `index` as PAST THE END of an eight-element NodeList and INSIDE an "
              "eight-rule CSSRuleList — no index admits both, so this flow answered `index == e` one way at "
              "DOM §4.2.10 Old-style collections' item(index) and the other way at CSSOM §6.4.1 The CSSRuleList "
@@ -89,7 +89,7 @@ static void probes_idlindex(const char *js, Probe *tab, int *n) {
     fold_row(&nnmkey_tt, &nnmkey_why, param_value_is(js, "/api/nnmkey", "v", "agree"),
              "/api/nnmkey was recorded and never with `agree` — every world that reached it contradicted "
              "itself, so this is the row below with nothing left to compare against");
-    fold_row(&nnmkey_tt, &nnmkey_why, !param_value_is(js, "/api/nnmkey", "v", "split"),
+    fold_row(&nnmkey_tt, &nnmkey_why, param_value_count_of(js, "/api/nnmkey", "v", "split") == 0,
              "a flow read one unknown `index` as INSIDE a two-token DOMTokenList and PAST THE END of a "
              "five-attribute NamedNodeMap — no index admits both, so this flow answered `index == k` one way "
              "at DOM §7.1 Interface DOMTokenList's item(index) and another way at DOM §4.9.1 Interface "
@@ -120,7 +120,7 @@ static void probes_idlindex(const char *js, Probe *tab, int *n) {
              "the chain forked and NO world reached the past-the-end answer, so the parent never walked its "
              "two positions to exhaustion — §6.6.1's \"If there is no indexth object in the collection, then "
              "the method must return the empty string\" is the terminal and nothing emitted it");
-    fold_row(&cssditem_tt, &cssditem_why, !param_value_is(js, "/api/cssditem", "v", "null"),
+    fold_row(&cssditem_tt, &cssditem_why, param_value_count_of(js, "/api/cssditem", "v", "null") == 0,
              "a world past the end of the declaration block answered NULL where §6.6.1 says the empty string — "
              "the chain's past-the-end flag was given this family's usual answer instead of this member's, "
              "which is the one thing core/idl_index_arg.c does not decide and every caller states itself");
@@ -149,7 +149,7 @@ static void probes_idlindex(const char *js, Probe *tab, int *n) {
     fold_row(&cdsplit_tt, &cdsplit_why, param_value_is(js, "/api/cdsplit", "v", "agree"),
              "/api/cdsplit was recorded and never with `agree` — every world that reached it contradicted "
              "itself, so this is the row below with nothing left to compare against");
-    fold_row(&cdsplit_tt, &cdsplit_why, !param_value_is(js, "/api/cdsplit", "v", "split"),
+    fold_row(&cdsplit_tt, &cdsplit_why, param_value_count_of(js, "/api/cdsplit", "v", "split") == 0,
              "a flow read one unknown `offset` as WITHIN a two-unit Text node and PAST THE END of a nine-unit "
              "one — no offset admits both, so this flow answered `offset == k` one way at DOM §4.11 Interface "
              "Text's split a Text node step 2 and another way at DOM §4.10 Interface CharacterData's substring "
