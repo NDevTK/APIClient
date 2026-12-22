@@ -1732,7 +1732,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         /* The Document's address as the value the page computed it from, while it is still that value's: a redirect
            gives it the responding server's. */
         if (concolic_is(nav_load_arg(s, NAV_LOAD_ARG_URL)) && !strcmp(dest_url, addr)) {
-            document_set_url(cctx, JS_DupValue(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL)), 0);
+            document_set_url(cctx, JS_DupValue(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL)), document_url_nav(cctx));
             session_history_set_active_entry_address(cctx);
         }
         /* HTML §7.4.1.2 "Document state"'s resource onto the entry the realm builder has just minted, which
@@ -2385,26 +2385,24 @@ JSValue navigable_navigate_computed(JSContext *ctx, JSValueConst proxy, const ch
                                     initial_insertion);
 }
 
-/* See navigable.h. §7.4.2.2 step 6's sandboxing question is asked as navigable_navigate asks it, for the same
-   caller. The load job's request is declined in nav_load_fetch_unaddressed.
-   Named residual. Not covered: the arms an address decides before the fetch — §7.4.2.2 step 21's `javascript:`
-   URL (a URL sink) and §4.8.5's shared attribute processing steps 3 and 4 (self-nesting, about:blank). Next diff
-   builds: those questions forked over the unknown's string domain, with solve_url_sink announced on the
-   `javascript:` arm. Absence shows as: an `<iframe>` whose `src` an attacker source roots producing no URL-sink
-   finding. */
+/* See navigable.h. The load job's request is declined in nav_load_fetch_unaddressed. A navigable another instance
+   holds is only recorded: that instance's load would be of no address either.
+   Named residual. Not covered: what an address decides before the fetch — a parse failure (window.open's and
+   Location's SyntaxError), a fragment navigation, about:blank, and an `<iframe>` nested in itself. Next diff builds:
+   those questions forked over the unknown's string domain. Absence shows as: a page's catch around
+   `location.assign(x)` never running for an unknown `x`. */
 void navigable_navigate_unknown(JSContext *ctx, JSValueConst proxy, JSValueConst destination,
                                 const char *referrer_policy)
 {
-    DCHECK(window_proxy_is(proxy) && !window_proxy_is_remote(proxy),
-           "a navigation to an unknown destination was asked of something that is not a navigable this agent holds");
+    DCHECK(window_proxy_is(proxy), "a navigation to an unknown destination was asked of something that is no navigable");
     DCHECK(concolic_is(destination) && !concolic_example_present(destination),
            "navigable_navigate_unknown was given a destination with bytes or with an example — those have an "
            "address and navigate through navigable_navigate");
-    DCHECK(navigation_sandboxing_allowed(ctx, proxy) == NAVIGATION_SANDBOXING_ALLOWED,
-           "§7.4.2.4 refused, or needs transient activation for, a navigation whose caller cannot suspend or "
-           "observe a refusal");
+    DCHECK(navigation_sandboxing_allowed(ctx, proxy) != NAVIGATION_SANDBOXING_DISALLOWED,
+           "§7.4.2.4 refuses a navigation whose caller has not asked it");
     endpoint_record(ctx, "GET", destination, NULL, 0, NULL, engine_prov_of_running_path(),
                     engine_driven_of_running_path(), EPD_NAVIGATION, FETCH_CREDENTIALS_UNPLACED);
+    if (window_proxy_is_remote(proxy)) return;
     nav_load_enqueue_address(ctx, proxy, destination, origin_agent(),
                              serialized_policy_container_of(document_policy(ctx)), /*about_base*/ NULL,
                              /*document_resource*/ NULL, JS_UNDEFINED, /*post*/ NULL, referrer_policy,
@@ -2501,6 +2499,12 @@ static bool nav_sandboxing_refused(JSContext *ctx, bool exceptions_enabled, JSVa
     return false;
 }
 
+/* Whether a held destination is unknown and holds no example (NavigationComputed's `url` with no bytes). */
+static bool nav_computed_unaddressed(JSValueConst url)
+{
+    return concolic_is(url) && !concolic_example_present(url);
+}
+
 /* §7.4.2.2 past step 6: the navigate event when owed (true, held by `w`), else the load (false, its answer in
    `*presult`). */
 static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w, JSValueConst proxy, const char *url,
@@ -2516,6 +2520,12 @@ static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w,
     JSValue state;
     JSContext *tctx = NULL;
 
+    if (url == NULL) {
+        DCHECK(document_resource == NULL && post == NULL, "a navigation to an unknown address carries a resource");
+        navigable_navigate_unknown(ctx, proxy, computed->url, referrer_policy);
+        *presult = JS_DupValue(ctx, proxy);
+        return false;
+    }
     addr = window_proxy_is_remote(proxy) ? NULL : nav_event_destination(ctx, proxy, url);
     if (addr != NULL) tctx = nav_event_owed(ctx, proxy, addr);
     if (tctx == NULL) {
@@ -2574,6 +2584,8 @@ bool navigable_navigate_computed_begin(JSContext *ctx, NavigableNavigateWork *w,
     DCHECK(window_proxy_is(proxy), "something that is not a WindowProxy was navigated");
     DCHECK(!strcmp(requested_handling, "auto") || !strcmp(requested_handling, "replace"),
            "§7.4.2.2 was handed a NavigationHistoryBehavior its callers do not produce");
+    DCHECK((url == NULL) == nav_computed_unaddressed(computed->url),
+           "a navigation's destination has bytes exactly where the value it was computed from does");
     /* Step 6, over the snapshot step 2 took: sourceDocument is this realm's document. */
     switch (navigation_sandboxing_allowed(ctx, proxy)) {
     case NAVIGATION_SANDBOXING_ALLOWED:
@@ -2628,9 +2640,9 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
         proxy = w->proxy; url_v = w->url; refpol_v = w->referrer_policy; resource_v = w->resource;
         source = w->source_element; form_data = w->form_data;
         w->proxy = w->url = w->referrer_policy = w->resource = w->source_element = w->form_data = JS_UNDEFINED;
-        url = document_address_example(ctx, url_v);
+        url = nav_computed_unaddressed(url_v) ? NULL : document_address_example(ctx, url_v);
         refpol = JS_ToCString(ctx, refpol_v);
-        CHECK(url != NULL && refpol != NULL, "navigation: OOM reading a navigation's operands");
+        CHECK(refpol != NULL, "navigation: OOM reading a navigation's operands");
         post = nav_post_view(ctx, resource_v, &post_view, parts);
         srcdoc = nav_resource_string(ctx, resource_v);
         {
@@ -2644,7 +2656,7 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
         if (srcdoc != NULL) JS_FreeCString(ctx, srcdoc);
         nav_post_release(ctx, post, parts);
         JS_FreeCString(ctx, refpol);
-        JS_FreeCString(ctx, url);
+        if (url != NULL) JS_FreeCString(ctx, url);
         JS_FreeValue(ctx, proxy); JS_FreeValue(ctx, url_v); JS_FreeValue(ctx, refpol_v);
         JS_FreeValue(ctx, resource_v); JS_FreeValue(ctx, source); JS_FreeValue(ctx, form_data);
         if (!owed) return 0;
@@ -4095,6 +4107,11 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     WindowType window_type;
     /* §7.2.2.1 step 3's urlRecord, as the only thing steps 15 and 16.1 ask about it. */
     bool url_is_null;
+    /* Step 3's url is an unknown with no example, so it has no bytes (navigable_navigate_unknown). `computed` is the
+       url as the value the page computed it from. */
+    bool unaddressed = false;
+    NavigationComputed computed = NAVIGATION_COMPUTED_NONE;
+    JSValue url_v = JS_UNDEFINED;
     /* Whether the traversable the rules created was created at its destination (a noopener one), so step 15's
        navigate is not owed. */
     bool at_destination = false;
@@ -4122,14 +4139,13 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        Only for a non-empty URL, step 4's own condition, and whatever the taint, because a candidate's concrete
        value must be observed too. */
     /* Unknown input's bytes are its example or the proposal above, a concatenation holding none derived again over
-       its holes' proposals (concolic_rederive): document_address_example is the one place an address value is
-       spent for its bytes, and it names the unknown-address capability for a value holding none. */
+       its holes' proposals (concolic_rederive). */
     url = NULL;
     if (argc > 0) {
-        JSValue a = concolic_rederive(ctx, argv[0]);
-
-        url = document_address_example(ctx, a);
-        JS_FreeValue(ctx, a);
+        url_v = concolic_rederive(ctx, argv[0]);
+        if (concolic_is(url_v)) computed.url = url_v;
+        unaddressed = nav_computed_unaddressed(url_v);
+        if (!unaddressed) url = document_address_example(ctx, url_v);
     }
     /* The target is a navigable's name and not a sink. §7.3.1.7 compares it for equality with every name in the
        group, which no string made from an unknown can answer. */
@@ -4163,9 +4179,10 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     /* No source element: `window.open` is called from script, so §4.2.3's reset of the target does not run. */
     /* §7.2.2.1 step 3: an empty or omitted URL leaves urlRecord null, and step 16.1 then does not navigate, so
        `open("", "_self")` changes nothing. */
-    url_is_null = url == NULL || *url == '\0';
+    url_is_null = !unaddressed && (url == NULL || *url == '\0');
     /* The arrival (see above). */
     if (argc > 0 && !url_is_null && hdr->stage == OPEN_CHOOSE && solve_url_sink(ctx, argv[0])) {
+        JS_FreeValue(ctx, url_v);
         if (url) JS_FreeCString(ctx, url);
         if (target) JS_FreeCString(ctx, target);
         if (features) JS_FreeCString(ctx, features);
@@ -4173,7 +4190,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     }
     /* §7.2.2.1 step 4: "If urlRecord is failure, then throw a \"SyntaxError\" DOMException", asked before
        step 12 chooses or creates anything, so a bad URL opens no window. */
-    if (!url_is_null) {
+    if (url != NULL && !url_is_null) {
         char *parsed = NULL;
         const Origin *parsed_origin = NULL;
         bool parsed_js = false;
@@ -4181,6 +4198,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
 
         free(parsed);
         if (!ok) {
+            JS_FreeValue(ctx, url_v);
             if (features) JS_FreeCString(ctx, features);
             JS_FreeCString(ctx, url);
             if (target) JS_FreeCString(ctx, target);
@@ -4219,6 +4237,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         int rc = user_activation_transient_run(ctx, hdr, &s->ua_phase, &activated);
 
         if (rc) {
+            JS_FreeValue(ctx, url_v);
             if (features) JS_FreeCString(ctx, features);
             if (url) JS_FreeCString(ctx, url);
             if (target) JS_FreeCString(ctx, target);
@@ -4243,6 +4262,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         int rc = user_activation_transient_run(ctx, hdr, &s->ua_phase, &activated);
 
         if (rc) {
+            JS_FreeValue(ctx, url_v);
             if (features) JS_FreeCString(ctx, features);
             if (url) JS_FreeCString(ctx, url);
             if (target) JS_FreeCString(ctx, target);
@@ -4264,6 +4284,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                                        "already parsed");
     /* "If targetNavigable is null, then return null" (step 13). */
     if (JS_IsNull(s->result)) {
+        JS_FreeValue(ctx, url_v);
         if (url) JS_FreeCString(ctx, url);
         if (target) JS_FreeCString(ctx, target);
         *presult = JS_NULL;
@@ -4275,11 +4296,17 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        navigation, so neither navigates.
        Named residual: the URL and history update steps for `about:blank?query` are not covered. The next diff
        runs §7.4.4's steps on the created document's URL. Its absence shows as the popup's `location.href`
-       reading `about:blank` after `open("about:blank?x")`. */
-    if (window_type != WINDOW_TYPE_EXISTING_OR_NONE && !at_destination && !url_is_null &&
-        !url_matches_about_blank(ctx, url)) {
-        JSValue r = navigable_navigate(ctx, s->result, url, /*documentResource*/ NULL, /*post*/ NULL,
-                                       feat.noreferrer ? "no-referrer" : "", /*initialInsertion*/ false);
+       reading `about:blank` after `open("about:blank?x")`.
+       Named residual. Not covered: a noopener traversable's destination as the value it was computed from, since one
+       is created at its destination, in another agent cluster, from bytes. Next diff builds: the value on the
+       create's notice to the zone. Absence shows as: a noopener popup's `location.search` being concrete where the
+       page computed it, and one opened at an unknown with no example staying at about:blank unrecorded. */
+    if (window_type != WINDOW_TYPE_EXISTING_OR_NONE && !at_destination && unaddressed) {
+        navigable_navigate_unknown(ctx, s->result, url_v, feat.noreferrer ? "no-referrer" : "");
+    } else if (window_type != WINDOW_TYPE_EXISTING_OR_NONE && !at_destination && !url_is_null &&
+               !url_matches_about_blank(ctx, url)) {
+        JSValue r = navigable_navigate_computed(ctx, s->result, url, /*documentResource*/ NULL, &computed,
+                                                feat.noreferrer ? "no-referrer" : "", /*initialInsertion*/ false);
         JS_FreeValue(ctx, s->result);
         s->result = r;
     }
@@ -4300,15 +4327,16 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             JSValue r = JS_UNDEFINED;
 
             if (hdr->stage != OPEN_NAVIGATE &&
-                navigable_navigate_begin(ctx, &s->nav, s->result, url, /*documentResource*/ NULL, /*post*/ NULL,
-                                         feat.noreferrer ? "no-referrer" : "", "auto",
-                                         USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL,
-                                         /*form_data_entry_list*/ JS_NULL, /*exceptionsEnabled*/ false, &r))
+                navigable_navigate_computed_begin(ctx, &s->nav, s->result, url, &computed, /*documentResource*/ NULL,
+                                                  /*post*/ NULL, feat.noreferrer ? "no-referrer" : "", "auto",
+                                                  USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL,
+                                                  /*form_data_entry_list*/ JS_NULL, /*exceptionsEnabled*/ false, &r))
                 STEP_GOTO(hdr->stage, OPEN_NAVIGATE, NULL);
             if (hdr->stage == OPEN_NAVIGATE) {
                 int rc = navigable_navigate_run(ctx, hdr, &s->nav, cb_result, out_cb, out_argc, &r);
 
                 if (rc != 0) {
+                    JS_FreeValue(ctx, url_v);
                     if (url) JS_FreeCString(ctx, url);
                     if (target) JS_FreeCString(ctx, target);
                     return rc;
@@ -4321,6 +4349,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         if (!s->noopener && !JS_IsNull(s->result) && !JS_IsUndefined(s->result))
             window_proxy_set_opener(ctx, s->result, document_window_proxy(ctx));
     }
+    JS_FreeValue(ctx, url_v);
     if (url) JS_FreeCString(ctx, url);
     /* Steps 17 and 18. Step 18 returns null under `noopener` unless the target is `_self`, `_parent` or `_top`,
        whose navigable the page already holds. `target` here is as the page wrote it, before step 5's mapping,

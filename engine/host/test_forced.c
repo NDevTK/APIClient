@@ -2545,6 +2545,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/formsched.h"
 #include "fixture/jsframe.h"
 #include "fixture/ifrunk.h"
+#include "fixture/locunk.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -3261,6 +3262,7 @@ TF_DOCS[] = {
     { "formsched", HTML_FORMSCHED },
     { "jsframe", HTML_JSFRAME },
     { "ifrunk", HTML_IFRUNK },
+    { "locunk", HTML_LOCUNK },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },

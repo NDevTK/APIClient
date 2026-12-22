@@ -228,13 +228,8 @@ static char *loc_component(const UrlRecord *rec, bool want_query)
 
 /* Whether the attacker's own navigation produces this Location's address, so that its query and fragment are
    attacker sources: a top-level traversable that no page opened, at an HTTP(S) URL. Any other document's
-   address is the page's (a frame's or a popup's) or the standard's (about:blank, about:srcdoc).
-
-   Named residual. Not covered: a document the page navigated to an address computed from an attacker source,
-   whose address is installed as bytes, and a top-level document that the page's own navigation loaded, whose
-   components count as the attacker's. Next diff builds: the new document's address installed as the value its
-   navigation computed (document_set_url), with the page's provenance. Absence shows as: a frame's
-   location.search being concrete when its URL was derived from location.hash. */
+   address is the page's (a frame's or a popup's) or the standard's (about:blank, about:srcdoc). One the page's own
+   navigation loaded in the top-level traversable counts, since the attacker can open that address too. */
 static bool loc_attacker_addressed(JSContext *ctx, const char *scheme)
 {
     JSValueConst proxy;
@@ -645,12 +640,37 @@ static int loc_fragment_sandbox_run(JSContext *ctx, JSStepHdr *hdr, LocNavigate 
     return JS_STEP_ABRUPT;
 }
 
+/* The cross-document arm of the Location-object navigate, to `addr`, or to an unknown `dest` with no bytes where
+   it is NULL. It runs as the incumbent's document, whose sandboxing §7.4.2.2 step 6 asks about, with no
+   documentResource and no referrer policy. The navigate event runs page code, so the member parks on the record. */
+static LocArm loc_navigate_document(JSContext *ctx, LocNavigate *w, const char *addr, JSValueConst dest,
+                                    const char *requested_handling)
+{
+    JSContext *src = loc_incumbent(ctx);
+    const NavigationComputed computed = { concolic_is(dest) ? dest : JS_UNDEFINED, JS_UNDEFINED };
+    JSValue r;
+
+    w->source = JS_DupValue(ctx, document_window_proxy(src));
+    if (navigable_navigate_computed_begin(src, &w->doc, document_window_proxy(ctx), addr, &computed,
+                                          /*documentResource*/ NULL, /*post*/ NULL, "", requested_handling,
+                                          USER_NAVIGATION_INVOLVEMENT_NONE, /*source_element*/ JS_NULL,
+                                          /*form_data_entry_list*/ JS_NULL, /*exceptionsEnabled*/ true, &r))
+        return LOC_ARM_DOCUMENT;
+    CHECK(!JS_IsUndefined(r),
+          "§7.4.2.2's navigate refused a URL this component serialized out of a parsed record — a serialized "
+          "URL re-parses, so this is a round-trip the URL component broke rather than anything a page did");
+    /* Step 6's SecurityError. */
+    if (JS_IsException(r)) return LOC_ARM_THREW;
+    JS_FreeValue(ctx, r);
+    return LOC_ARM_NONE;
+}
+
 static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord *target,
                                  JSValueConst dest, unsigned dest_nav, const char *requested_handling)
 {
     const char *history_handling;
     char *addr;
-    JSValue r;
+    LocArm arm;
 
     DCHECK(!loc_document_is_null(ctx),
            "§7.2.4's Location-object navigate ran for a Location whose relevant Document is NULL — every one "
@@ -680,30 +700,9 @@ static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord
         w->source = JS_DupValue(ctx, document_window_proxy(src));
         return LOC_ARM_FRAGMENT_SANDBOX;
     }
-    /* The other arm runs as the incumbent's document, whose sandboxing step 6 asks about. There is no
-       documentResource and no referrer policy. The navigate event runs page code, so the member parks on the
-       record. */
-    {
-        JSContext *src = loc_incumbent(ctx);
-
-        w->source = JS_DupValue(ctx, document_window_proxy(src));
-        if (navigable_navigate_begin(src, &w->doc, document_window_proxy(ctx), addr, /*documentResource*/ NULL,
-                                     /*post*/ NULL, "",
-                                     requested_handling, USER_NAVIGATION_INVOLVEMENT_NONE,
-                                     /*source_element*/ JS_NULL, /*form_data_entry_list*/ JS_NULL,
-                                     /*exceptionsEnabled*/ true, &r)) {
-            free(addr);
-            return LOC_ARM_DOCUMENT;
-        }
-    }
+    arm = loc_navigate_document(ctx, w, addr, dest, requested_handling);
     free(addr);
-    CHECK(!JS_IsUndefined(r),
-          "§7.4.2.2's navigate refused a URL this component serialized out of a parsed record — a serialized "
-          "URL re-parses, so this is a round-trip the URL component broke rather than anything a page did");
-    /* Step 6's SecurityError. */
-    if (JS_IsException(r)) return LOC_ARM_THREW;
-    JS_FreeValue(ctx, r);
-    return LOC_ARM_NONE;
+    return arm;
 }
 
 /* Announces a destination to the solver's URL sink, whose one vector is a `javascript:` URL. Only href, assign
@@ -728,34 +727,38 @@ static JSValue loc_example_string(JSContext *ctx, JSValueConst val)
     return ex;
 }
 
+/* Whether a member was given an unknown that has no example, so its destination has no bytes and is navigated to
+   as the value (loc_navigate_document). The hash setter's has the address's own. */
+static bool loc_value_unaddressed(JSContext *ctx, JSValueConst val)
+{
+    JSValue ex;
+    bool none;
+
+    if (!concolic_is(val)) return false;
+    ex = loc_example_string(ctx, val);
+    none = JS_IsUndefined(ex);
+    JS_FreeValue(ctx, ex);
+    return none;
+}
+
 /* The value a member was given, as bytes. An unknown gives its example, and the destination is then derived
-   from the unknown (loc_destination). `fragment_alone` is the hash setter's: without an example it goes on with
-   the empty string, since only the fragment is unknown. For any other member the destination is then not known,
-   and document_address_example ends the run. NULL with an exception pending. */
-static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, const char *op, bool fragment_alone,
-                                   size_t *len)
+   from the unknown (loc_destination). Without an example the hash setter goes on with the empty string, since only
+   the fragment is unknown; no other member asks (loc_value_unaddressed). NULL with an exception pending. */
+static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, bool fragment_alone, size_t *len)
 {
     JSValue ex;
     const char *b;
 
     if (!concolic_is(val)) return JS_ToCStringLen(ctx, len, val);
     ex = loc_example_string(ctx, val);
-    if (JS_IsUndefined(ex) && fragment_alone) {
+    DCHECK(!JS_IsUndefined(ex) || fragment_alone, "a Location member asked an unknown with no example for its bytes");
+    if (JS_IsUndefined(ex)) {
         JSValue empty = JS_NewString(ctx, "");
 
         b = JS_ToCStringLen(ctx, len, empty);
         JS_FreeValue(ctx, empty);
         CHECK(b != NULL, "location: OOM spelling the empty string");
         return b;
-    }
-    if (JS_IsUndefined(ex)) {
-        JSValue dest = concolic_builtin_hook(ctx, val, op, JS_UNDEFINED);
-
-        b = document_address_example(ctx, dest);   /* aborts: there are no bytes */
-        CHECK_FAIL("document_address_example answered bytes for a destination carrying no example");
-        JS_FreeCString(ctx, b);
-        JS_FreeValue(ctx, dest);
-        return NULL;
     }
     b = JS_ToCStringLen(ctx, len, ex);
     JS_FreeValue(ctx, ex);
@@ -764,10 +767,10 @@ static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, const char 
 }
 
 /* The destination of href, assign and replace as a value: the serialization of `dest`, derived from `val` when
-   that is unknown. Owned. */
+   that is unknown. `dest` is NULL where `val` has no example. Owned. */
 static JSValue loc_whole_destination(JSContext *ctx, JSValueConst val, const char *op, const UrlRecord *dest)
 {
-    JSValue v = loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false));
+    JSValue v = dest ? loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false)) : JS_UNDEFINED;
 
     if (!concolic_is(val)) return v;
     v = concolic_builtin_hook(ctx, val, op, v);   /* consumes the serialization */
@@ -777,14 +780,14 @@ static JSValue loc_whole_destination(JSContext *ctx, JSValueConst val, const cha
 }
 
 /* A setter's destination as a value. A component setter's comes from this document's address and the value
-   together (url_location_set_unknown), where either is unknown. Owned. */
+   together (url_location_set_unknown), where either is unknown. `dest` is as above. Owned. */
 static JSValue loc_destination(JSContext *ctx, JSValueConst val, int magic, const UrlRecord *dest)
 {
     JSValue v, here, d, ex;
     bool has_example = true;
 
     if (magic == LOC_HREF) return loc_whole_destination(ctx, val, LOC_SETTER_OP[magic], dest);
-    v = loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false));
+    v = dest ? loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false)) : JS_UNDEFINED;
     /* A value without an example ran the steps on a stand-in, so `dest` is no example. */
     if (concolic_is(val)) {
         ex = loc_example_string(ctx, val);
@@ -947,7 +950,21 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
        read it. The hash setter does without. */
     if (magic != LOC_HASH && document_address_propose(val, &w->proposed)) return JS_STEP_YIELD;
     if (loc_announce_url_sink(ctx, val, magic == LOC_HREF)) return JS_STEP_DONE;
-    v = loc_value_bytes(ctx, val, LOC_SETTER_OP[magic], magic == LOC_HASH, &vlen);
+    /* Named residual. Not covered: what a component setter does with a value it cannot use (`protocol` and an
+       opaque path return without navigating), and `protocol` with one that is no scheme, which throws. Next diff
+       builds: those as decisions over the value, before this. Absence shows as: `location.protocol = x` for an
+       unknown `x` recording a navigation in every world. */
+    if (magic != LOC_HASH && loc_value_unaddressed(ctx, val)) {
+        JSValue dest = loc_destination(ctx, val, magic, NULL);
+
+        arm = loc_navigate_document(ctx, w, NULL, dest, "auto");
+        JS_FreeValue(ctx, dest);
+        if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
+        if (arm == LOC_ARM_THREW) return JS_STEP_ABRUPT;
+        STEP_GOTO(hdr->stage, LOC_NAV_DOCUMENT, NULL);
+        return JS_STEP_YIELD;
+    }
+    v = loc_value_bytes(ctx, val, magic == LOC_HASH, &vlen);
     if (!v) return JS_STEP_ABRUPT;
 
     /* href parses the whole value and has no copy of the url. */
@@ -1179,7 +1196,16 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     /* As in the setters. */
     if (document_address_propose(argv[0], &w->proposed)) return JS_STEP_YIELD;
     if (loc_announce_url_sink(ctx, argv[0], true)) return JS_STEP_DONE;
-    v = loc_value_bytes(ctx, argv[0], LOC_ASSIGN_OP[magic], /*fragment_alone*/ false, &vlen);
+    if (loc_value_unaddressed(ctx, argv[0])) {
+        dest = loc_whole_destination(ctx, argv[0], LOC_ASSIGN_OP[magic], NULL);
+        arm = loc_navigate_document(ctx, w, NULL, dest, magic == LOC_ASSIGN ? "auto" : "replace");
+        JS_FreeValue(ctx, dest);
+        if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
+        if (arm == LOC_ARM_THREW) return JS_STEP_ABRUPT;
+        STEP_GOTO(hdr->stage, LOC_NAV_DOCUMENT, NULL);
+        return JS_STEP_YIELD;
+    }
+    v = loc_value_bytes(ctx, argv[0], /*fragment_alone*/ false, &vlen);
     if (!v) return JS_STEP_ABRUPT;
     url_record_init(&target);
     if (!loc_encoding_parse(ctx, v, vlen, &target, &nav)) {

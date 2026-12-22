@@ -316,7 +316,9 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
 /* What the page computed a navigation's `url` or string `document_resource` from, where that is unknown external
    input: a value whose example those bytes are, else JS_UNDEFINED. The load's request goes to the example's bytes
    and is recorded as the unknown, and the Document it creates keeps the value as its address
-   (core/dom/document.h's document_url_value), so its own Location derives from the same source. Borrowed. */
+   (core/dom/document.h's document_url_value), so its own Location derives from the same source. A `url` whose value
+   holds no example has no bytes: the caller passes NULL for them, and navigable_navigate_unknown performs what is
+   left of the navigation. Borrowed. */
 typedef struct {
     JSValueConst url;
     JSValueConst resource;
@@ -327,8 +329,8 @@ JSValue navigable_navigate_computed(JSContext *ctx, JSValueConst proxy, const ch
                                     const NavigationComputed *computed, const char *referrer_policy,
                                     bool initial_insertion);
 
-/* HTML §4.8.5's navigate an iframe or frame of `proxy`, a navigable this agent holds, to `destination`: unknown
-   external input with no example, so no address. The navigable keeps its active document; the navigation is
+/* HTML §7.4.2.2's navigate of `proxy`, past its sandboxing question, to `destination`: unknown external input with
+   no example, so no address. The navigable keeps its active document; the navigation is
    recorded on the @H surface with what the run computed (the unknown, its provenance, the running path's marks)
    and its load job's request is declined by this engine before any host sees it, since a request holding a value
    with no example never leaves (solver/engine.h's engine_host_request_unaddressed). Borrows `destination`. */
