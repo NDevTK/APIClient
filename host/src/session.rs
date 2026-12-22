@@ -68,7 +68,7 @@ use crate::confirmation::{Answer, Ask, Confirmation};
 use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
-    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, Paused, Preview, Response,
+    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, Paused, Preview, Response, SentBy,
     UNASKED_REDIRECT, ZoneFetch, header_block, isomorphic, origin_of_url, site_of_origin,
     site_of_url,
 };
@@ -4115,7 +4115,12 @@ impl Session {
     /// answer skipped. A stalled step that nothing answered at once rests the instance until a delivery wakes it.
     fn after_step(&mut self, i: usize, step: i32) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
-        fold_passive(&mut self.store, &mut self.zone);
+        fold_passive(
+            &mut self.store,
+            &mut self.zone,
+            &mut self.speakers,
+            &self.reg,
+        );
         fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
         // The profile's size when this step was paid, before what it filed is absorbed: Level 1's discount clock.
         let paid_at = self.store.profile_size();
@@ -6039,7 +6044,7 @@ impl Session {
         let mut store = self.store;
         let mut gone = self.gone;
         let (parks, budget) = (self.parks, self.limits.tier.budget());
-        fold_passive(&mut store, &mut self.zone);
+        fold_passive(&mut store, &mut self.zone, &mut self.speakers, &self.reg);
         let mut seen = self.refused_seen;
         fold_refused(&mut store, &self.zone, &mut seen);
         for (k, mut x) in self.instances.into_iter().enumerate() {
@@ -6290,9 +6295,16 @@ fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
 
 /// The person's world's exchanges the zone recorded since the last fold, added to `store`'s observed rows beside the
 /// solver's rows, each request of a shape its endpoint had not seen as one `[host] @OBSERVED <json>` line.
-fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch) {
-    for x in zone.take_passive() {
-        let Some(row) = store.observed(x) else {
+fn fold_passive(
+    store: &mut RecordStore,
+    zone: &mut ZoneFetch,
+    speakers: &mut Vec<Speaker>,
+    reg: &Registry,
+) {
+    for s in zone.take_passive() {
+        let speaker = s.sender.as_ref().and_then(|d| sender(reg, d));
+        let document = speaker.map(|d| numbered(speakers, d));
+        let Some(row) = store.observed(s.exchange, document) else {
             continue;
         };
         let r = row
@@ -6326,37 +6338,61 @@ fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch) {
     }
 }
 
+/// Where document `d` stands, in the reader's words.
+fn place_of(reg: &Registry, d: &Seated) -> String {
+    match &d.navigable {
+        Navigable::TopLevel(None) => "the page".to_owned(),
+        Navigable::TopLevel(Some(_)) => "a window a page opened".to_owned(),
+        Navigable::Child { container, .. } => {
+            let named = |d: &&Seated| d.record.name == *container;
+            reg.holder(container)
+                .and_then(|i| reg.documents(i).find(named))
+                .map_or("a frame of a page".to_owned(), |c| {
+                    format!("a frame in {}", stripped(&c.record.url))
+                })
+        }
+    }
+}
+
+/// The number of `s` among `speakers`, added where none of them reads and speaks the same.
+fn numbered(speakers: &mut Vec<Speaker>, s: Speaker) -> usize {
+    let at = speakers.iter().position(|k| k.same(&s));
+    at.unwrap_or_else(|| {
+        speakers.push(s);
+        speakers.len() - 1
+    })
+}
+
 /// The documents of instance `x` as the registry holds them, stated to its account as the ones its next records can be
 /// seen in: the zone's records of them, which no row can name another of.
 fn speak(speakers: &mut Vec<Speaker>, reg: &Registry, x: &mut Instance) {
-    let of = |d: &Seated| Speaker {
-        record: d.record.clone(),
-        top_level_site: d.top_level_site.clone(),
-        place: match &d.navigable {
-            Navigable::TopLevel(None) => "the page".to_owned(),
-            Navigable::TopLevel(Some(_)) => "a window a page opened".to_owned(),
-            Navigable::Child { container, .. } => {
-                let holder = reg.holder(container);
-                let named = |d: &&Seated| d.record.name == *container;
-                holder
-                    .and_then(|i| reg.documents(i).find(named))
-                    .map_or("a frame of a page".to_owned(), |c| {
-                        format!("a frame in {}", stripped(&c.record.url))
-                    })
-            }
-        },
-    };
     let now = reg.documents(x.id).map(|d| {
-        let s = of(d);
-        let at = speakers.iter().position(|k| k.same(&s));
-        let at = at.unwrap_or_else(|| {
-            speakers.push(s);
-            speakers.len() - 1
-        });
-        (d.record.name.clone(), at)
+        let s = Speaker {
+            record: d.record.clone(),
+            top_level_site: d.top_level_site.clone(),
+            place: place_of(reg, d),
+        };
+        (d.record.name.clone(), numbered(speakers, s))
     });
     let now = now.collect();
     x.reporter.speak(now);
+}
+
+/// The document `sender` that made an exchange, as one a send can speak as: the zone's record of it when it asked, and
+/// where it stands. One that is gone is said to be, and one whose top-level site nothing holds any more is None.
+fn sender(reg: &Registry, sender: &SentBy) -> Option<Speaker> {
+    let name = &sender.record.name;
+    let seated = reg
+        .holder(name)
+        .and_then(|i| reg.documents(i).find(|d| d.record.name == *name));
+    Some(Speaker {
+        record: sender.record.clone(),
+        top_level_site: match seated {
+            Some(d) => d.top_level_site.clone(),
+            None => sender.top_level_site.clone()?,
+        },
+        place: seated.map_or("a document that is gone".to_owned(), |d| place_of(reg, d)),
+    })
 }
 
 /// What solving instance `x` filed since its last take folded into `store` through its account, and the surface
