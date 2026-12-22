@@ -10,8 +10,8 @@ static void probes_ownsplit(const char *js, Probe *tab, int *n) {
              "example was lost");
     fold_row(&left, &lwhy, !!strstr(js, "\"_observedLeft\":{}"),
              "the page's own run went on in no world of its own: `_observedLeft` names the decision where it left");
-    fold_row(&left, &lwhy, param_value_is(js, "/api/osend", "caught", "5"),
-             "the page's own run read, wrote or called past a TypeError a browser throws");
+    fold_row(&left, &lwhy, param_value_is(js, "/api/osend", "caught", "6"),
+             "the page's own run read, wrote or called past an error a browser throws");
     const Probe rows[] = { { "ownsplit-end", end, "/api/osend", SESS_EXPLORE, ewhy },
                            { "ownsplit-one", one, "osPairs", SESS_EXPLORE, why, .reach = "ownsplit-end" },
                            { "ownsplit-throws", left, "__osState", SESS_EXPLORE, lwhy, .gate = "ownsplit-end" } };
