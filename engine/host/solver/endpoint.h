@@ -73,15 +73,15 @@ EndpointBody endpoint_body(const char *mime, const char *bytes, size_t len, Endp
     /* HTML §4.12.1.1 "Processing model": a program load whose `<script src>` a parser inserted, read off   \
        the park's `parser document` mark and never off the queue its reply is delivered at; a `<script src>` \
        a `document.write` put in the tree is parser-inserted too. */                                         \
-    X(EPD_DOCUMENT_SCRIPT, "document-script", EPM_LOAD)                                                     \
+    X(EPD_DOCUMENT_SCRIPT, "document-script", EPM_PROGRAM)                                                  \
     /* a `<script src>` no parser inserted: running code put the element in the tree */                     \
-    X(EPD_INJECTED_SCRIPT, "injected-script", EPM_LOAD)                                                     \
+    X(EPD_INJECTED_SCRIPT, "injected-script", EPM_PROGRAM)                                                  \
     /* a dynamic `import()`: a program load with no element */                                               \
-    X(EPD_MODULE_IMPORT, "module-import", EPM_LOAD)                                                         \
+    X(EPD_MODULE_IMPORT, "module-import", EPM_PROGRAM)                                                      \
     /* a `<script src>` whose address running code assigned as an unknown this engine cannot fetch. The     \
        attribute holds a concolic value only where a script wrote it, so this door is never                 \
        parser-inserted (asserted in core/html/html_script.c). */                                             \
-    X(EPD_SCRIPT_ELEMENT, "script-element", EPM_LOAD)                                                       \
+    X(EPD_SCRIPT_ELEMENT, "script-element", EPM_PROGRAM)                                                    \
     /* HTML §4.2.4.3 "Fetching and processing a resource from a link element", preloads included. A `<link>` \
        the markup declared and one a script created reach it alike, and the door cannot say which. */       \
     X(EPD_LINK_ELEMENT, "link-element", EPM_LOAD)                                                           \
@@ -130,8 +130,9 @@ typedef enum {
 } EndpointDoor;
 
 /* What a door's mechanism is for: the page's own code composing a request, a browsing context or the person taking the
-   address (a form, a link, a frame, a download), or an element, an import or a reply loading a file. */
-typedef enum { EPM_CODE = 1, EPM_NAVIGATION = 2, EPM_LOAD = 4 } EndpointMechanism;
+   address (a form, a link, a frame, a download), an element or a reply loading a file, or an element or an import loading
+   a program the page runs. */
+typedef enum { EPM_CODE = 1, EPM_NAVIGATION = 2, EPM_LOAD = 4, EPM_PROGRAM = 8 } EndpointMechanism;
 
 /* What a record is, published as `kind`. It is a fact of the record's sightings and of its reply, never of how the
    address looks. */
