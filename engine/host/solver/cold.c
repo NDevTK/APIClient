@@ -4170,8 +4170,9 @@ static struct {
     ColdParkCross cross_before;
     long deep_written, restorable_would, left, members;
     bool restorable_asked;
-    uint64_t most;   /* the most one member's records took */
 } g_park_run;
+/* A member's records were taken back out of the document, which names what they alone defined no more (park_cut). */
+static bool g_park_was_cut;
 static uint64_t g_park_room = UINT64_MAX;
 void cold_park_set_room(uint64_t bytes) { g_park_room = bytes; }
 long cold_park_left(void) { return g_park_run.left; }
@@ -4226,8 +4227,82 @@ static Flow *park_member_at(int k)
 /* What the document takes of the store: its records and the blobs they name. */
 static uint64_t park_stored_bytes(void) { return cold_park_bytes() + g_park_blob_bytes; }
 
+/* Where the document stood before a member's records. */
+typedef struct {
+    size_t len;
+    long recs;
+    uint32_t blobs;
+    uint64_t blob_bytes;
+    ColdParked census;
+    ColdParkCross cross;
+#if APICLIENT_DEV
+    uint64_t digest;
+#endif
+} ParkMark;
+static ParkMark park_mark(void)
+{
+    return (ParkMark){ g_park_len, g_park_recs, g_park_blob_n, g_park_blob_bytes, g_parked_census, g_cross,
+#if APICLIENT_DEV
+                       g_park_stream_digest,
+#endif
+    };
+}
+
+/* Takes the records of `f`, the member written since `m`, back out of the document, and leaves `f` out of it. The names
+   those records gave stay given, so nothing may be written after: a record would name what the document lost. */
+static void park_cut(const ParkMark *m, Flow *f)
+{
+    DCHECK(f->paged && m->len < g_park_len && m->blobs <= g_park_blob_n, "a park was cut back to no earlier point");
+    while (g_park_len > m->len) {
+        const size_t over = g_park_len - m->len, take = over < g_park_open_len ? over : g_park_open_len;
+        ParkSealed *e;
+
+        g_park_open_len -= take;
+        g_park_len -= take;
+        if (g_park_len == m->len) break;
+        e = &g_park_sealed[--g_park_sealed_n];
+        if (e->resident) {
+            free(g_park_open);
+            g_park_open = e->resident;
+        } else {
+            engine_spill_read(e->key, 0, (uint8_t *)g_park_open, e->len);
+            engine_spill_drop(e->key, e->len);
+            g_park_spilled--;
+        }
+        g_park_open_len = e->len;
+    }
+    while (g_park_blob_n > m->blobs) {
+        ParkBlob *b = &g_park_blob[--g_park_blob_n];
+
+        if (b->key) engine_spill_drop(b->key, b->len);
+        free(b->resident);
+    }
+    g_park_blob_bytes = m->blob_bytes;
+    g_park_recs = m->recs;
+    g_parked_census = m->census;
+    g_cross = m->cross;
+#if APICLIENT_DEV
+    g_park_stream_digest = m->digest;
+#endif
+    f->paged = 0;
+    f->park_left = true;
+    g_park_was_cut = true;
+#if APICLIENT_DEV
+    {
+        size_t held = g_park_open_len;
+
+        for (long i = 0; i < g_park_sealed_n; i++) held += g_park_sealed[i].len;
+        DCHECKF(held == m->len && g_park_len == m->len,
+                "a park cut back to %zu byte(s) holds %zu in its blocks and counts %zu — the records taken out are not "
+                "exactly the last member's", m->len, held, g_park_len);
+    }
+#endif
+    park_doc_agrees();
+}
+
 void cold_park_begin(void)
 {
+    DCHECK(!g_park_was_cut, "a park began in a document a member was taken back out of, whose names it would reuse");
     DCHECK(!g_park_run.open, "a whole-frontier park began inside another");
     memset(&g_park_run, 0, sizeof g_park_run);
     g_park_run.open = true;
@@ -4267,12 +4342,11 @@ bool cold_park_write_members(size_t bytes)
 
     DCHECK(g_park_run.open, "a park's members were written before the park began or after it ended");
     for (; (f = park_member_at(g_park_run.next)) != NULL; g_park_run.next++) {
-        const uint64_t stood = park_stored_bytes();
+        const ParkMark mark = park_mark();
         int funded;
 
         if (cold_park_bytes() - from >= bytes) return false;
-        /* Room for one more is judged by the most a member took so far, since its own records are known once written. */
-        if (g_park_room != UINT64_MAX && g_park_run.most && stood + g_park_run.most > g_park_room) {
+        if (g_park_was_cut) {
             f->park_left = true;
             g_park_run.left++;
             continue;
@@ -4284,13 +4358,22 @@ bool cold_park_write_members(size_t bytes)
         if (park_flow_deep(f)) g_park_run.deep_written++;
         cold_park_flow(f);
         engine_park_fund_end(funded);
-        if (park_stored_bytes() - stood > g_park_run.most) g_park_run.most = park_stored_bytes() - stood;
+        /* What a member takes is known once it is written, since the first to stand on a segment, a reply or a trail
+           writes it for all. The one that passes the room is taken back out, and the park ends there. The first stays:
+           a document naming no member reads as a drained frontier, and the host refuses one past its room. */
+        if (park_stored_bytes() > g_park_room && g_park_run.next > 0) {
+            park_cut(&mark, f);
+            g_park_run.left++;
+        }
     }
     if (cold_park_bytes() != from) return false;   /* the end's walks take a rest of their own */
     cow_kinds_walk_end();
     park_twins_check();
     cold_parked(&after);
     g_park_run.members = after.flows - g_park_run.before.flows + after.cands - g_park_run.before.cands;
+    DCHECKF(g_park_run.left == 0 || g_park_run.members > 0,
+            "a park left %ld member(s) out for want of room and names none — the first is written whatever its size, "
+            "since the host reads a document without one as a drained frontier", g_park_run.left);
     ParkOrder_free(&g_park_order);
     DCHECKF(!g_park_run.restorable_asked || g_park_run.left ||
                 g_cross.restorable - g_park_run.cross_before.restorable == g_park_run.restorable_would,
@@ -7852,6 +7935,7 @@ void cold_free(void)
     free(g_park_blob); g_park_blob = NULL; g_park_blob_n = g_park_blob_cap = 0;
     g_park_blob_bytes = 0;
     g_park_room = UINT64_MAX;
+    g_park_was_cut = false;
     memset(&g_park_run, 0, sizeof g_park_run);
     free(g_park_blob_page); g_park_blob_page = NULL; g_park_blob_page_cap = 0;
     park_given_free();
