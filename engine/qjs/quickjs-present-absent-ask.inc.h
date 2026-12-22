@@ -182,7 +182,8 @@ static void js_absent_note_has(JSContext *ctx, JSValueConst base, JSAtom prop, J
     /* THE NAME IS BOUND: not a miss, and nothing to say about it. Read through JS_ToBool rather than off the
        tag because §10.5.7 step 8 hands a Proxy's `has` trap result through ToBoolean, so a trap anywhere on a
        chain is free to have returned something else and the engine's own normalisation is the answer. */
-    if (JS_ToBool(ctx, answer))
+    /* An unknown answer, an unknown object's, is no miss either. */
+    if (JS_IsConcolic(answer) || JS_ToBool(ctx, answer))
         return;
     /* AND THE BASE DECIDES WHOSE MISS IT IS. The census's owed arm is about names a standard puts ON THE
        GLOBAL OBJECT, so `"Node" in gon` is a field of an app record that happens to be spelled like an
