@@ -9075,12 +9075,10 @@ static int engine_claim_recorded(const Flow *fl) {
     return fl != flow_running() || fl->orphan_claim_at >= fl->orphan_seat_n;
 }
 
-/* Whether chain member `k` calls a body an earlier member called in the same document: a listener's later event,
-   which no birth or take hands over again. */
+/* Whether chain member `k` is a listener's later event, which no birth or take hands over again. */
 static int orphan_member_repeats(const Flow *f, int k) {
-    for (int j = 0; j < k; j++)
-        if (f->orphan_chain[j] == f->orphan_chain[k] && f->orphan_chain_doc[j] == f->orphan_chain_doc[k]) return 1;
-    return 0;
+    DCHECKF(k >= 0 && k < f->orphan_chain_n, "member %d of a chain of %d drives was asked", k, f->orphan_chain_n);
+    return f->orphan_again[k];
 }
 
 /* Hands this body to every resumed drive waiting for it and answers how many there were. Every one, not the first:
@@ -9285,8 +9283,8 @@ static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64
     return n;
 }
 
-void engine_orphan_wait_seat(Flow *f, const uint64_t *hash, const uint32_t *doc, int n) {
-    DCHECK(f && hash && doc && n > 0 && f->cand_src && !f->orphan_seated && !f->orphan && f->orphan_chain_n == 0 &&
+void engine_orphan_wait_seat(Flow *f, const uint64_t *hash, const uint32_t *doc, const unsigned char *again, int n) {
+    DCHECK(f && hash && doc && again && n > 0 && f->cand_src && !f->orphan_seated && !f->orphan && f->orphan_chain_n == 0 &&
                JS_IsUndefined(f->fn),
            "a wait was seated on something other than a fresh, unseeded @S candidate holding no drive — the seat is "
            "the candidate's whole chain, so a flow already driving would carry two");
@@ -9301,7 +9299,7 @@ void engine_orphan_wait_seat(Flow *f, const uint64_t *hash, const uint32_t *doc,
     f->orphan_want = 1;
     f->orphan_claim_at = 0;
     /* The act is read when the member's call is built, in the candidate's own world, as for a resumed drive. */
-    for (int i = 0; i < n; i++) flow_orphan_chain_push(f, hash[i], NULL, doc[i], 1);
+    for (int i = 0; i < n; i++) flow_orphan_chain_push(f, hash[i], NULL, doc[i], again[i]);
     g_orphan_waits_seated += n;
     g_orphan_claims_closed = 0;
 }
@@ -10025,7 +10023,7 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
            "exactly those");
     sib->dispatch_due = 1;
     sib->call_pos = pos;
-    flow_orphan_chain_push(sib, hash, act, doc, act != NULL);
+    flow_orphan_chain_push(sib, hash, act, doc, act != NULL && flow_orphan_chain_holds(sib, hash, doc));
     sib->orphan_claim_at = sib->orphan_chain_n;
     /* And how much of this body the product had already explored, read at the seed: the drive's key is the
        body's locator (solver/novelty.h's NOVELTY_DRIVE), which is its script's content and its position there,
