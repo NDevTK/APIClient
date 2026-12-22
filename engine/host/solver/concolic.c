@@ -5150,8 +5150,22 @@ int concolic_head_is_payloads(const char *head)
     return head != NULL && strchr(head, HEAD_PAYLOAD_SLOT) != NULL;
 }
 
-/* `bytes` (consumed) at the composed `head`'s place for them where the walk reached the base row, owned. */
-static char *head_join(const char *head, int row, char *bytes)
+static char *json_quote(JSContext *ctx, const char *s, size_t n);
+
+/* Whether the base's own bytes, which `root`'s chain composed, are a JSON object's text. */
+static int root_writes_json_object(const char *root)
+{
+    int row = root ? root_declared_row(root) : -1, last = -1;
+
+    for (; row >= 0 && g_srcs[row].parent; row = src_row(g_srcs[row].parent, strlen(g_srcs[row].parent)))
+        if (!g_srcs[row].getter) last = row;
+    return last >= 0 && g_srcs[last].json && *g_srcs[last].json;
+}
+
+/* `bytes` (consumed), delivered for `root`, at the composed `head`'s place for them where the walk reached the base
+   row, owned. No text before a JSON object leaves it one, so a head that ends in tuples goes in a member of the
+   object's own, between the `&` that divide it from the text around it (URL §5.1). */
+static char *head_join(const char *head, const char *root, int row, char *bytes)
 {
     const char *slot;
     char *out;
@@ -5159,6 +5173,18 @@ static char *head_join(const char *head, int row, char *bytes)
 
     if (!head || !bytes || row < 0 || g_srcs[row].parent) return bytes;
     slot = strchr(head, HEAD_PAYLOAD_SLOT);
+    if (*head && !slot && head[strlen(head) - 1] == '&' && root_writes_json_object(root)) {
+        char *amp = shape_cat("&", head), *q = json_quote(pending_ctx(), amp, strlen(amp));
+
+        bn = strlen(bytes);
+        DCHECK(bn > 2 && bytes[0] == '{' && bytes[bn - 1] == '}', "a JSON row composed no object's text");
+        bytes[bn - 1] = 0;
+        out = shape_cat(bytes, ",\"x\":", q, "}");
+        free(amp);
+        free(q);
+        free(bytes);
+        return out;
+    }
     hn = slot ? (size_t)(slot - head) : strlen(head);
     bn = strlen(bytes);
     out = reclaim_malloc(hn + bn + (slot ? strlen(slot + 1) : 0) + 1);
@@ -5192,7 +5218,7 @@ char *concolic_candidate_poc(const char *root, const char *payload, const char *
 
     row = row_chain_walk(root, &bytes, 1);
     DCHECK(bytes != NULL, "a fired PoC's markup could not be composed from the path its candidate was delivered by");
-    return head_join(head, row, bytes);
+    return head_join(head, root, row, bytes);
 }
 
 static const SubFacet *tuple_read(const char *base, int *n);
@@ -6115,7 +6141,7 @@ void concolic_set_candidate(const char *src, const char *root, const char *paylo
            and the candidate cannot fire. */
         g_cand_bytes = lead_join(lead, payload);
         row = row_chain_walk(root, &g_cand_bytes, 0);
-        g_cand_bytes = head_join(head, row, g_cand_bytes);
+        g_cand_bytes = head_join(head, root, row, g_cand_bytes);
         if (g_cand_bytes && row >= 0 && g_srcs[row].prefix == '/' && !url_path_kept(g_cand_bytes)) {
             free(g_cand_bytes);   /* the URL parser removes a dot segment, so no address reads back as these bytes */
             g_cand_bytes = NULL;
@@ -6506,7 +6532,7 @@ void concolic_set_gates(char *const *srcs, char *const *vals, char *const *heads
                 CHECK(g_gbase_src[g_gbase_n] != NULL, "concolic: OOM installing a gate's base");
                 /* The base's head goes first, as the candidate's does (concolic_set_candidate); a gate joining
                    a base already placed shares that base's head. */
-                g_gbase_bytes[g_gbase_n++] = head_join(heads ? heads[i] : NULL, base, bytes);
+                g_gbase_bytes[g_gbase_n++] = head_join(heads ? heads[i] : NULL, srcs[i], base, bytes);
             }
         }
 }
@@ -10283,7 +10309,7 @@ JSValue concolic_new_json_parse(JSContext *ctx, JSValueConst text, JSValue value
     DCHECK(concolic_is(text) && tc != NULL,
            "JSON.parse's unknown-text value was minted over a text that is not unknown");
     if (row < 0 || g_srcs[row].path || (message && !node) ||
-        (g_srcs[row].parent && !(tsrc && !strcmp(tsrc, g_srcs[row].src)))) {
+        (g_srcs[row].parent && !g_srcs[row].getter && !(tsrc && !strcmp(tsrc, g_srcs[row].src)))) {
         r = concolic_new_derived(ctx, "JSON.parse", &text, 1, value);
         if (concolic_is(r)) concolic_mark_json_value(r);   /* a pin on the text's source answers its value */
         return r;
