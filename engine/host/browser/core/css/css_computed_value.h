@@ -490,6 +490,8 @@ CssPx css_font_advance_measure_px(lxb_dom_element_t *el, FontId face, uint32_t c
 /* css-values-4 §6.1.1's `ch` on `el`, in CSS pixels: the typical advance measure of "0" in the face that
    renders it, at `el`'s own computed `font-size`. css-text-3 §4.1.2's 0.5ch tab threshold is its reader. */
 CssPx css_font_ch_px(lxb_dom_element_t *el);
+/* The same of U+0020. */
+CssPx css_font_space_px(lxb_dom_element_t *el);
 
 /* CSS 2.1 §17.6.1 "The separated borders model" — THE FOURTH SHAPE A COMPUTED VALUE COMES IN, and the reason
  * this property gets an entry of its own rather than a row in either list above. §17.6.1's `Computed value:`
