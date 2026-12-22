@@ -10426,7 +10426,7 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, cons
 }
 
 /* Notes on `f` that the act calling the member `key` (orphan_member_key) was asked at this boundary and not taken, and
-   whether it was (a dev build's); released with the acts asked, when page code runs. A replay asks an act once at a
+   whether it was; released with the acts asked, when page code runs. A replay asks an act once at a
    boundary, so a second answer a record holds there is one no replay reads. */
 static void act_passed_text(uint64_t key, char out[32]) { snprintf(out, 32, "passed %016llx", (unsigned long long)key); }
 static bool act_passed(const Flow *f, uint64_t key) {
@@ -10436,7 +10436,6 @@ static bool act_passed(const Flow *f, uint64_t key) {
     return flow_act_asked(f, text);
 }
 static void act_pass_note(Flow *f, uint64_t key) {
-#if APICLIENT_DEV
     char text[32], *own;
 
     if (act_passed(f, key)) return;   /* another act of the same body */
@@ -10444,10 +10443,6 @@ static void act_pass_note(Flow *f, uint64_t key) {
     own = reclaim_strdup(text);
     CHECK(own != NULL, "engine: OOM noting an act not taken");
     flow_act_asked_push(f, own);
-#else
-    (void)f;
-    (void)key;
-#endif
 }
 
 /* An act another party performs on a listener's target: the person's click, typing or drop, or the attacker's
@@ -11455,6 +11450,22 @@ static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
            "a drive takes its act at a boundary where the act was asked and not taken — its record would hold two "
            "answers of one ask, and the act rung takes the act of the drive that waits for it (engine_listener_act)");
     return engine_orphan_resume(ctx, f, ORPHAN_CALL_AT_RECORD);
+}
+
+/* A drive of a listener act that is about to leave its record at a rest, its act asked at this boundary and declined
+   there as the record's path declined it: the ask is taken back, record and note, and the act rung builds the call
+   at the next step of the same boundary (engine_act_drive_resume), which writes the act in the declined slot's
+   place. False, and nothing moved, where the record does not end so. */
+static bool engine_act_drive_take_back(JSContext *ctx, Flow *f) {
+    char text[32];
+    uint64_t key;
+
+    if (!g_sess_forking || !engine_drive_is_act(ctx, f)) return false;
+    key = orphan_member_key(f->orphan_chain[f->orphan_claim_at], f->orphan_chain_doc[f->orphan_claim_at]);
+    if (!act_passed(f, key) || !decide_arrival_take_back(LISTENER_ACT_WHY, key)) return false;
+    act_passed_text(key, text);
+    flow_act_asked_drop(f, text);
+    return true;
 }
 
 /* HTML §4.12.1.1 Processing model step 33: an external script's fetch begins when the element is prepared, not when
@@ -15628,6 +15639,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                             "but an arrival its record takes later — its recording ran on from here, so a step "
                             "before this one ran or was answered otherwise", (long long)f->pc.path_work,
                             (long long)f->resume_pc.path_work);
+                    if (engine_act_drive_take_back(ctx, f)) {
+                        g_step_unit = STEP_UNIT_HELD_ARRIVAL;
+                        return 0;
+                    }
                     decide_leave_path();
                 }
                 if (ready) pending_restamp_answered(f->pending, flow_work_seq_next);
