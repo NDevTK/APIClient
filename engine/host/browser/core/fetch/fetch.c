@@ -1,21 +1,9 @@
-/* THE FETCH API — Blink core/fetch, as a STEP MACHINE.
- *
- * `fetch(input, init)`: the request's URL comes from `input` (a USVString, or a Request whose `url` attribute
- * names it) and its method from `init.method`, defaulting to GET. Every request forced execution reaches
- * funnels one endpoint into the @H surface, whether or not it ever fires — that is the tool's headline output,
- * and endpoint_record owns the shape/literal decision.
- *
- * IT IS A STEP MACHINE BECAUSE ITS ARGUMENTS ARE THE PAGE'S OBJECTS. Both IDL reads are ordinary [[Get]]s on
- * values the page supplied, so each is one accessor or Proxy trap away from being the page's code — and running
- * that from a C builtin with no flow base is what the engine's twelve internal-method entries abort on. The
- * first version of this file read them with JS_GetPropertyStr and aborted on
- * `fetch(new Proxy({url:"/q"}, {get(){}}))` immediately. Each read is a REQUEST now: the machine parks, the
- * trap runs on the tramp where it can suspend and fork, and the machine is re-entered with the answer.
- *
- * IT DOES NOT FETCH. SECURITY.md puts every byte of network behind the trusted safeFetch chokepoint the sandbox
- * cannot reach, so the promise is PENDING and the URL goes on the flow's own register: the trusted host fetches
- * it, qjs_provide fills the entry, and the flow's continuation resumes with the body. The flow cannot finish
- * while a reply is owed, which is what keeps reply-gated code reachable. */
+/* Fetch §5.6 Fetch methods' `fetch(input, init)`, the seam through which every component owes the host a
+   request, Fetch §4.1 Main fetch's checks, and the reply record. See fetch.h.
+
+   The member is a step machine, since its conversions run the page's code. It fetches nothing: the promise is
+   pending, the request is parked on the flow that made it, and the flow goes on when the host delivers the
+   reply (SECURITY.md). Every request that is reached is recorded as an endpoint, sent or not. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,9 +13,9 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "solver/endpoint.h"
-#include "solver/engine.h"     /* the ONE composition of what a request this running code builds is evidence of */
+#include "solver/engine.h"     /* the provenance of the running path */
 #include "solver/multipart_batch.h"
-#include "solver/reply_bytes.h"   /* a reply body is stored once by content */
+#include "solver/reply_bytes.h"
 #include "core/agent_state.h"
 #include "core/fetch/fetch.h"
 #include "core/fetch/integrity_policy.h"
@@ -40,39 +28,27 @@
 #include "core/fetch/headers.h"
 #include "core/fetch/port_blocking.h"
 #include "core/fetch/body.h"
-#include "core/byte_reader.h"   /* Infra's parse JSON from bytes, shared with `Response.json()` */
+#include "core/byte_reader.h"   /* Infra's parse JSON from bytes */
 #include "core/fetch/response.h"
-#include "core/events/event_target.h"   /* §8.1.4.7's listener at the global, read by the race */
-#include "core/fetch/reply_source.h"   /* the one spelling of a reply's source identity */
-#include "core/url/origin.h"           /* §4.1's response tainting against this agent's origin */
+#include "core/events/event_target.h"   /* §8.1.4.7's listener at the global */
+#include "core/fetch/reply_source.h"
+#include "core/url/origin.h"           /* this agent's origin */
 #include "core/streams/readable_stream.h"
 #include "core/fetch/request.h"
-#include "core/dom/abort.h"    /* §5.6 step 4's already-aborted signal, and RequestInit's one interface brand */
-#include "core/idl_args.h"     /* §5.6's IDL, declared rather than hand-rolled — see fetch_init */
-#include "core/realm.h"        /* the realm-kind answer the receiver resolution and the install read */
+#include "core/dom/abort.h"
+#include "core/idl_args.h"
+#include "core/realm.h"
 #include "solver/reclaim.h"
-#include "solver/reply_body.h"   /* a streamed head's body source and its parks */
-#include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
+#include "solver/reply_body.h"   /* a streamed reply's source and its parks */
+#include <lexbor/core/base.h>   /* the engine's allocator */
 
-/* The id JS_RegisterStepDef handed this runtime, and the two IDL attribute names the machine reads by. Atoms
-   belong to a runtime, and SECURITY.md gives this build one WASM instance per DOCUMENT — one runtime — so these
-   are that runtime's. The DCHECK at install is what makes a second one impossible rather than merely unlikely. */
 static const FetchProvider *g_provider;
-/* The body-piece machine's id (below), which the head delivery above it mints closures of. */
+/* The body machine's step id, defined below its machine. */
 static int g_body_stepid;
 
-/* §4.4's URL parse, against HTML's API base URL. Both of Fetch's entry points that take a URL STRING come
-   here, so a relative endpoint — which is how a bundle names its own API — resolves the same way from both.
-   A document with no address has no base, and the parse is then absolute-only: that is the honest answer for a
-   platform-less build rather than a base this component invented. */
+/* The base is the document base URL of the running realm (HTML §2.4.3). Without one only an absolute URL parses. */
 bool fetch_parse_url(JSContext *ctx, UrlRecord *rec, const char *url, size_t len)
 {
-    /* THE BASE IS THE READING REALM'S DOCUMENT BASE URL, asked of the Document rather than of a module-static
-       copy. HTML says "the current settings object's API base URL", which §8.1.5.1 defines as "the current
-       BASE URL of window's associated Document" — §2.4.3's document base URL, so a page shipping
-       `<base href="/app/v2/">` moves every `fetch("api/users")` in it and this is the line that carries that.
-       With one realm per same-origin document the current settings object is whichever realm is running: an
-       opener and a popup have two, and one stored copy answers with whichever installed last. */
     const char *base_str = document_base_url(ctx);
     UrlRecord base;
     bool ok;
@@ -87,14 +63,7 @@ bool fetch_parse_url(JSContext *ctx, UrlRecord *rec, const char *url, size_t len
 
 void fetch_set_provider(const FetchProvider *p) { g_provider = p; }
 
-/* FETCH §2.2.5 "Requests"' DESTINATION TYPE, ENUMERATED — see fetch.h for why it is an export of THIS
-   component rather than a `static` in one of its three consumers. The list is the standard's, in the
-   standard's order: "the empty string, `audio`, `audioworklet`, `document`, `embed`, `font`, `frame`,
-   `iframe`, `image`, `json`, `manifest`, `object`, `paintworklet`, `report`, `script`, `serviceworker`,
-   `sharedworker`, `style`, `text`, `track`, `video`, `webidentity`, `worker`, or `xslt`".
-   `fetch` IS NOT IN IT, and that absence is the whole reason §2.2.7 "Miscellaneous" has to define a POTENTIAL
-   destination separately ("`fetch` or a destination which is not the empty string") and a translation from one
-   to the other. A caller holding an `as`-attribute keyword holds a potential destination, not a destination. */
+/* In the standard's order. */
 bool fetch_is_destination_type(const char *destination)
 {
     static const char *const TYPES[] = {
@@ -110,13 +79,6 @@ bool fetch_is_destination_type(const char *destination)
     return false;
 }
 
-/* FETCH §2.2.5 "Requests"' SCRIPT-LIKE, ENUMERATED — see fetch.h for why it is an export. The list is the
-   standard's own sentence: "A request's destination is script-like if it is `audioworklet`, `paintworklet`,
-   `script`, `serviceworker`, `sharedworker`, or `worker`."
-   IT IS A STRICT SUBSET OF THE TABLE ABOVE AND IS NOT DERIVED FROM IT, because the two answer different
-   questions: `document` and `style` are destination types and are not script-like, and `xslt` is a
-   destination type that CAUSES script execution and is still not script-like (§2.2.5's note). A predicate
-   written as `a destination type that is not data` would be a third reading of a rule neither list states. */
 bool fetch_is_script_like(const char *destination)
 {
     static const char *const SCRIPT_LIKE[] = {
@@ -124,20 +86,12 @@ bool fetch_is_script_like(const char *destination)
     };
     size_t i;
 
-    /* THE SAME REFUSAL THE PREDICATE ABOVE MAKES: a request with no destination is a caller that has not read
-       §2.2.5 — every request has one and the EMPTY STRING is a destination, never the absence of one. It is a
-       `false` rather than an assert for the same reason: this answers a question ABOUT a string, and the
-       callers that must not be handed a null one assert that where the field is read. */
     if (!destination) return false;
     for (i = 0; i < sizeof SCRIPT_LIKE / sizeof *SCRIPT_LIKE; i++)
         if (!strcmp(destination, SCRIPT_LIKE[i])) return true;
     return false;
 }
 
-/* FETCH §2.2.5 "Requests"' CREDENTIALS MODE, IN THE TWO DIRECTIONS ONE MAPPING GOES — see core/fetch/fetch.h
-   for why the domain is an enum and the wire spelling is only here. The three words are §2.2.5's own: "A
-   request has an associated credentials mode, which is `omit`, `same-origin`, or `include`. Unless stated
-   otherwise, it is `same-origin`." */
 const char *fetch_credentials_token(FetchCredentialsMode m)
 {
     switch (m) {
@@ -146,11 +100,7 @@ const char *fetch_credentials_token(FetchCredentialsMode m)
     case FETCH_CREDENTIALS_INCLUDE:     return "include";
     case FETCH_CREDENTIALS_UNPLACED:    break;
     }
-    /* A GUARD OVER A DOMAIN THIS ENGINE ENUMERATES, and fatal rather than dev-only because the alternative in
-       release is not a wrong word but an UNINITIALISED one: the caller is about to state a credential fact to
-       the party that decides from it. `_UNPLACED` reaches here only from a record whose producer never wrote
-       the field, which `fetch_owe` refuses first — so this is the same refusal at the one entry that could be
-       reached by a component that does not go through the seam. */
+    /* Fatal in release too, where falling through would hand the zone an uninitialized word. */
     CHECK_FAIL("a request's credentials mode was spelled for the wire and is not one Fetch §2.2.5 \"Requests\" "
                "defines — the domain is `omit`, `same-origin` and `include`, and the zero is core/fetch/fetch.h's "
                "_UNPLACED, which is a producer that stated nothing rather than a request in a fourth state");
@@ -172,10 +122,6 @@ FetchCredentialsMode fetch_credentials_of_token(const char *token)
     return FETCH_CREDENTIALS_UNPLACED;
 }
 
-/* FETCH §2.2.5 "Requests"' MODE, spelled for the wire. The words are §2.2.5's own: "A request has an
-   associated mode, which is `same-origin`, `cors`, `no-cors`, `navigate`, `websocket`, or `webtransport`."
-   Fatal on `_UNPLACED` for `fetch_credentials_token`'s reason: the trusted zone decides from this word whether
-   the reply may be read by the page at all. */
 const char *fetch_address_token(FetchAddressClass a)
 {
     switch (a) {
@@ -229,9 +175,6 @@ const char *fetch_mode_token(FetchMode m)
     return NULL;
 }
 
-/* Referrer Policy §3 "Referrer Policies": the empty string, "no-referrer", "no-referrer-when-downgrade",
-   "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", or
-   "unsafe-url". */
 const char *fetch_referrer_policy_static(const char *p)
 {
     static const char *const POLICIES[] = {
@@ -256,11 +199,9 @@ char *fetch_referrer_policy_of_response(const HeaderList *headers)
     bool ok = true;
 
     if (value) {
-        /* "Let policy-tokens be the result of extracting header list values given `Referrer-Policy`": the
-           `1#(policy-token / extension-token)` list of Referrer Policy §4.1, where an extension-token is
-           `1*( ALPHA / "-" )`. A member outside that grammar makes the extraction a failure, which yields no
-           tokens. "For each token in policy-tokens, if token is a referrer policy and token is not the empty
-           string, then set policy to token": the last known one wins. */
+        /* The header's value is a list of policy-tokens and extension-tokens (Referrer Policy §4.1). A member
+           outside that grammar makes the extraction fail, which leaves no tokens. The last one that is a known
+           policy wins. */
         for (p = value; ok && (tok = strsep(&p, ",")) != NULL; ) {
             size_t n;
             while (*tok == ' ' || *tok == '\t') tok++;
@@ -311,7 +252,6 @@ const char *fetch_referrer_policy_for_wire(JSContext *ctx, const char *policy)
     return *policy ? policy : policy_container_referrer_policy(document_policy(ctx));
 }
 
-/* FETCH §2.2.5 "Requests"' MODE, from the word §5.4's record holds. */
 FetchMode fetch_mode_of_token(const char *token)
 {
     if (token) {
@@ -330,20 +270,6 @@ FetchMode fetch_mode_of_token(const char *token)
     return FETCH_MODE_UNPLACED;
 }
 
-/* THE SAME SEAM, FOR A COMPONENT WHOSE OWN STANDARD SAYS "FETCH REQUEST" — see fetch.h. `value` is the second
-   parameter the provider takes and is JS_UNDEFINED here for the reason it is at `fetch()`'s own call: the
-   URL form of the park owes its answer to the host, and a value supplied up front is a reply nobody asked
-   for.
-   AND §4.3 SCHEME FETCH RUNS HERE, WHICH IS WHY THIS IS A SEAM AND NOT A FORWARDER. Every component whose
-   standard says "fetch request" reaches the host through this one function, so this is the point at which the
-   question "who answers these bytes" can be asked ONCE for all of them — and it was being asked at `fetch()`
-   and at XMLHttpRequest and NOWHERE ELSE, so an `<img src="data:image/svg+xml,…">` and a
-   `<link rel=preload>` of one went to the trusted zone, which can fetch nothing but an HTTP(S) scheme and
-   answered a refusal the page cannot tell from a network failure. §4.3 answers it with a 200 out of bytes that
-   were already in this address space, and `deliver` is exactly the processResponse steps that answer needs. */
-/* FETCH §4.1 "Main fetch" STEP 6 — see core/fetch/fetch.h. It is a forwarder to Mixed Content §4.1 and
-   nothing else, which is the point: the STEP is Fetch's and the ALGORITHM is that standard's, and a caller
-   that reached into the other standard directly would be spelling Fetch's step ordering at its own site. */
 char *fetch_main_upgrade(JSContext *ctx, const char *url, const char *destination, const char *initiator)
 {
     DCHECK(url != NULL, "§4.1 step 6 was asked about a request with no address — every caller resolved one "
@@ -365,17 +291,13 @@ void fetch_main_report_csp(JSContext *ctx, const char *url, const char *destinat
            "§4.1 step 4 was asked about a request with no address or no destination — CSP §6.8.1 switches on "
            "the destination, and every caller resolved the address before building the request");
     url_record_init(&rec);
-    /* THE REPORTER IS THIS REALM, as at step 7: §2.4.2 reads "request's client's global object". */
+    /* The reporter is the client's global, as at step 7. */
     if (url_parse(&rec, url, strlen(url), NULL))
         policy_report_violations_for_request(csp_reporter(ctx), document_policy(ctx), &rec, destination,
                                              metadata, /*redirect count*/ 0);
     url_record_free(&rec);
 }
 
-/* FETCH §4.1 "Main fetch" STEP 7 — see core/fetch/fetch.h for why it is one component and what each caller
-   owes it. The disjunction is written ONCE here; the four hand-written copies that stood at `fetch()`,
-   §4.8.4.3.5, §4.6.8.20 and §3.5.2's send() are calls to it, and the fifth entry that had no copy at all —
-   §4.12.1.1's `<script src>` — is reached through solver/engine.c's park. */
 int fetch_main_blocked(JSContext *ctx, const char *url, const char *destination,
                        CspRequestMetadata metadata, FetchMode mode)
 {
@@ -389,25 +311,13 @@ int fetch_main_blocked(JSContext *ctx, const char *url, const char *destination,
            "§4.1 step 7 was asked about a request stating no DESTINATION — CSP §6.8.1 \"Get the effective "
            "directive for request\" switches on it, so a request without one would be governed by whichever "
            "directive that switch's trailing row names rather than by the one its algorithm creates it for");
-    /* AN UNPARSEABLE ADDRESS IS NOT BLOCKED BY THIS STEP, which is what all four copies did (each guarded its
-       disjunction with `url_parse(...) && (...)`) and is kept because it is right: §4.1 step 7 asks about a
-       request's URL, and a string that names none is a failure the caller's own algorithm answers. */
-    /* THE MODE IS REFUSED WHERE IT IS UNSTATED, and this assert is the deliverable as much as the disjunct
-       below is. The integrity-policy check's early-allow arm is a CONJUNCTION with the mode, so a producer
-       that left it zero does not fail open here — it silently REFUSES a `<script src integrity crossorigin>`
-       a browser loads, the element fires `error` instead of `load`, and this engine explores a path the real
-       page never takes with an endpoint surface smaller than the real one. Nothing downstream would crash,
-       which is exactly why the check has to be here. */
     DCHECK(mode != FETCH_MODE_UNPLACED,
            "§4.1 step 7 was asked about a request stating no MODE — Fetch §2.2.5 \"Requests\" gives every "
            "request one, and the fourth disjunct's early-allow arm is a conjunction with it, so an unstated "
            "mode is not a missing detail: it flips that arm and refuses a request carrying integrity metadata "
            "that a browser loads. State the mode the algorithm creating this request names (HTML §2.5.1's "
            "create a potential-CORS request answers it from the element's `crossorigin` state)");
-    /* Mixed Content §4.4 step 1.4 reads "request's target browsing context has no parent browsing context"
-       only for a `document` destination, a navigation request, whose client is a Window's; §4.3 decides a
-       worker client from its own origin alone ("If settings' global object is a window" guards the ancestor
-       walk). So the navigable is asked only there, and a worker client never reaches it. */
+    /* Mixed Content §4.4 step 1.4 reads the parent navigable of a "document" request only, and no worker makes one. */
     if (!strcmp(destination, "document")) {
         DCHECK(!realm_global_is_worker(ctx),
                "a worker client stated a `document` destination — no algorithm a worker runs creates a "
@@ -415,27 +325,10 @@ int fetch_main_blocked(JSContext *ctx, const char *url, const char *destination,
         has_parent = !window_proxy_is_top_level(document_window_proxy(ctx));
     }
     url_record_init(&rec);
-    /* THE DISJUNCTION IS §4.1 STEP 7'S AND IS WRITTEN AS ONE — bad port, MIXED CONTENT, Content Security
-       Policy, and Subresource Integrity §3.8.2's Integrity Policy. ALL FOUR ARE ASKED HERE, and
-       core/fetch/fetch.h keeps the shape of why the second of them landed last. This sentence named mixed
-       content as STILL ABSENT while the call to it stood six lines below, which is the way an absence note
-       fails: it closes the question, so nobody greps, and it outlives the thing it denies.
-       C's `||` IS THE STANDARD'S OWN SHORT-CIRCUIT and not an optimisation: a request blocked by a bad port
-       is a network error whatever a policy would have said, so the later checks are not merely redundant but
-       are asked of a request the algorithm has already answered. */
+    /* A URL that does not parse is not blocked: the caller's algorithm answers for it. */
     blocked = url_parse(&rec, url, strlen(url), NULL) &&
               (fetch_block_bad_port(&rec) == FETCH_PORT_BLOCKED ||
-               /* MIXED CONTENT, THE SECOND DISJUNCT, ASKED OF THE ADDRESS STEP 6 HAS ALREADY REWRITTEN. This
-                  component judges whatever `url` it is handed, so the ORDER is the caller's obligation and the
-                  contract for it is stated at fetch_main_upgrade — a caller that judges the pre-upgrade
-                  address refuses an `<img src="http://…">` on an https page that a browser loads, and nothing
-                  crashes when it does.
-                  Step 1.4's parent question is answered above. */
                mixed_content_should_block_fetching(ctx, &rec, destination, has_parent) ||
-               /* THE REPORTER IS THIS REALM. §4.1.2 step 3.3.1 runs §5.5 "Report a violation" for every
-                  policy that refuses, and §2.4.1 reads the GLOBAL OBJECT's url off it — `ctx` is the client
-                  here for the same reason the line above gives about the URL parse and the policy container,
-                  and is the global §2.4.2 means by "request's client's global object". */
                policy_should_block_request(csp_reporter(ctx), document_policy(ctx), &rec, destination,
                                            metadata, /*redirect count*/ 0) == CSP_REQUEST_BLOCKED ||
                integrity_policy_should_block_request(
@@ -472,18 +365,7 @@ void fetch_owe(JSContext *ctx, JSValueConst deliver, const FetchRequest *req)
            "a request was owed to the host without stating its METHOD — Fetch §2.2.5 \"Requests\" gives every "
            "request one (`GET` unless stated otherwise), so a component that reached this seam unnamed "
            "dropped a field rather than made a request that lacks it");
-    /* AND ITS DESTINATION, ASSERTED HERE AS WELL AS AT THE PARK because THIS is where the component that
-       dropped it is still on the stack. Fetch §2.2.5 "Requests" gives every request a destination, and the
-       trusted zone decides from it whether the reply may be ingested as CODE — so a component that reaches
-       this seam without one is not making a request that lacks the field, it is making one whose reply will be
-       classified by silence. The EMPTY STRING is §2.2.5's own default and passes: what does not is NULL.
-       AND IT IS THE ENUMERATION AND NOT MERELY PRESENCE, which is the correction. Asking only "is it there"
-       admitted a word §2.2.5 does not define, and the consumers do not fail alike on one: CSP §6.8.1's
-       trailing "Return connect-src" answers an unlisted row, the chokepoint's script-like predicate answers
-       false for one, and the pending join aborts — so a component stating `fetch` (the `as` keyword, which
-       §2.2.7 Miscellaneous translates to the EMPTY string and which is not a destination) reached three
-       consumers, was right at two of them by accident, and killed a dev build at the third with the producing
-       component long gone from the stack. Here it is still on it. */
+    /* Asserted here, where the component that built the request is still on the stack. */
     DCHECK(fetch_is_destination_type(req->destination),
            "a request was owed to the host stating a DESTINATION that is not one Fetch §2.2.5 Requests "
            "enumerates — §2.2.5 gives every request one (\"unless stated otherwise it is the empty string\") "
@@ -491,13 +373,6 @@ void fetch_owe(JSContext *ctx, JSValueConst deliver, const FetchRequest *req)
            "names (`image` at §4.8.4.3.5, `script` at §8.1.4.2, the empty string at §5.6's fetch()), and if "
            "you hold an `as`-attribute keyword run Fetch §2.2.7 Miscellaneous' translate a potential "
            "destination over it first — `fetch` is a POTENTIAL destination and not a destination");
-    /* …AND ITS MODE, FOR THE SAME REASON AND WITH A SHARPER CONSEQUENCE. Fetch §2.2.5 "Requests" gives every
-       request one, and unlike the destination — whose wrong value reaches three consumers that fail loudly at
-       one of them — a wrong or unstated MODE fails at NONE of them: its single reader is §4.1 step 7's
-       Integrity Policy disjunct, whose early-allow arm is a conjunction with it, so a zero silently refuses a
-       request carrying integrity metadata that a browser loads. There is no downstream abort to catch it and
-       no gate here that would notice a slightly smaller endpoint surface, which is why the guard is at the
-       door rather than at the symptom. */
     DCHECK(req->mode != FETCH_MODE_UNPLACED,
            "a request was owed to the host without stating its MODE — Fetch §2.2.5 \"Requests\" gives every "
            "request one, and §4.1 step 7's Integrity Policy check reads it in a conjunction with the "
@@ -507,17 +382,6 @@ void fetch_owe(JSContext *ctx, JSValueConst deliver, const FetchRequest *req)
            "create a potential-CORS request answers it from the element's `crossorigin` state — "
            "core/html/cors_settings_attribute.h; XHR states `cors`; §5.4's constructor `cors` for a request "
            "built from a string)");
-    /* …AND ITS CREDENTIALS MODE, ASSERTED HERE FOR THE DESTINATION'S REASON EXACTLY: this is the last line at
-       which the component that built the request is still on the stack. Fetch §2.2.5 "Requests" gives every
-       request one, and the party that knows which is the algorithm that CREATED it — HTML §2.5.1
-       "Terminology"'s create a potential-CORS request for an `<img>` and a `<link rel=preload>`, HTML §2.5.4
-       "CORS settings attributes"' CORS settings attribute credentials mode for a `modulepreload`, §5.4
-       "Request class"'s `RequestInit` for a `fetch()`. Those algorithms DISAGREE about the No CORS state, so
-       there is no default this seam could supply that is right for more than one of its callers, and the zero
-       is not a fourth state but a producer that stated nothing.
-       THE ENGINE STATES AND THE ZONE DECIDES. This is not a credential policy and there is no `if` about it
-       anywhere below: SECURITY.md puts SOP, CORS and credentials behind the trusted chokepoint, and what this
-       assert buys that zone is a request it can decide ABOUT rather than one it has to guess at. */
     DCHECK(req->credentials != FETCH_CREDENTIALS_UNPLACED,
            "a request was owed to the host stating no CREDENTIALS MODE — Fetch §2.2.5 \"Requests\" gives every "
            "request one (\"unless stated otherwise, it is `same-origin`\") and the trusted zone decides the "
@@ -525,89 +389,46 @@ void fetch_owe(JSContext *ctx, JSValueConst deliver, const FetchRequest *req)
            "request that lacks the field, it is making one whose cookies are decided by silence. State the "
            "mode the algorithm creating this request names — core/html/cors_settings_attribute.h holds HTML "
            "§2.5.1's and §2.5.4's two answers over the element's `crossorigin` state, and they differ");
-    /* §4.3 SCHEME FETCH, FIRST. A scheme this agent answers is answered here and the host is never told about
-       it; only §4.3's "HTTP(S) scheme" arm reaches the provider. The blob URL entry is JS_UNDEFINED because no
-       standard but §5.4's Request constructor has one to have captured (core/fetch/scheme_fetch.h). */
+    /* §4.3 Scheme fetch first. It has no captured blob URL entry, which only a Request has. */
     if (scheme_fetch_answer(ctx, deliver, req, JS_UNDEFINED))
         return;
     g_provider->owe(ctx, deliver, JS_UNDEFINED, req);
 }
 
 static int    g_fetch_stepid = -1;
-static JSRuntime *g_fetch_rt;   /* the runtime §5.6's step definitions are registered in */
+static JSRuntime *g_fetch_rt;   /* the runtime that §5.6's step definitions are registered in */
 
 typedef struct JSFetchState JSFetchState;
 struct JSFetchState {
-    /* §5.4 steps 5-6's URL, AS A VALUE — see the FETCH_URL_STR stage. It is not a `char *` and it is not on
-       the §2.2.5 record beside the rest of the request, because a `fetch('/api/u?uid=' + state.id)` address is
-       UNKNOWN EXTERNAL INPUT and a concolic cannot ride a `const char *`. That is also the one thing keeping
-       §5.6 step 2's literal Request construction out of reach — request.h's residual states it. */
+    /* §5.4 steps 5 and 6's URL as the page's own value, which the endpoint surface reports. It may be an unknown. */
     JSValue   url;
-    /* §5.4 step 5's parsed URL, serialized: the request's URL from that step on, whatever page code in the
-       stages after it does to the document base URL. JS_UNDEFINED for a Request input (step 6 supplies the
-       URL) and for a concolic whose example step 5 could not ground (fetch_park reads that as an address with
-       no bytes). `url` stays the page's own value, which is what the endpoint surface reports. */
+    /* §5.4 step 5's parsed URL, serialized: the request's URL from then on, whatever page code does to the
+       document base URL. JS_UNDEFINED for a Request input, and for an unknown whose example did not ground it. */
     JSValue   req_url;
-    JSValue   input;    /* the argument ITSELF — a Request carries a captured blob URL entry the URL cannot */
-    /* §5.4 steps 10-27, applied by request.c's ONE implementation of them over the CONVERTED dictionary. This
-       used to be a lone `JSValue method`: the only one of `RequestInit`'s seventeen members this machine kept,
-       beside `headers` and `body`, with the other thirteen never read at all.
-       ITS NINE FIELDS ARE JSValues AND THEY ARE DECLARED — `js_fetch_visit` names them through
-       `request_record_visit`, so a deep fork RE-TAKES them and the driver's teardown discharges them. They were
-       `js_strdup`'d `char *`, which is a heap pointer on a byte-copied struct, which is the rule stated on
-       `body_mime` below: freed by both arms. That is what the deleted `js_fetch_unforkable` had to refuse a
-       fork for, and the record was the first of its three terms to stop being one; the refusal itself is gone
-       now that the last of them is declared — see the block above this machine's definition. BECAUSE THEY ARE DECLARED, THIS MACHINE'S `release` MUST NOT
-       FREE THEM — idl_args.c's release fold aborts on a release that moved a declared slot. */
+    JSValue   input;    /* kept for a Request's captured blob URL entry */
+    /* §5.4 steps 10 to 27's record (request.h). request_record_visit declares its fields, so `release` must not
+       free them. */
     RequestRecord rec;
-    RequestInitForks init_forks;   /* the forks request_init_apply answered across this stage's re-entries */
-    /* §5.2's EXTRACTED BODY, AND IT IS DECLARED TOO — `js_fetch_visit` names everything it owns through
-       `body_state_visit`: §2.2.4 "Bodies"' stream, §5.2's unknown `object`, the bytes, and §10.4.5.18's span
-       record. A POST that dropped its body asked the server a different question, and a POST this machine
-       refused to fork asked nobody anything: the body was the SECOND of this struct's three undeclared
-       allocations and its conversion deleted the second of three fork terms. BECAUSE IT IS DECLARED, THIS
-       MACHINE'S `release` MUST NOT CALL body_state_free — the same fold that aborts on a moved record slot
-       aborts on a moved body slot, naming this member. */
+    RequestInitForks init_forks;   /* the forks that request_init_apply has answered, over this stage's re-entries */
+    /* §5.2's extracted body. body_state_visit declares it, so `release` must not free it. */
     BodyState body;
-    /* THE TYPE Fetch §5.2's extract a body RETURNS BESIDE THE BODY — Fetch §5.2 calls it `type` and never
-       `Content-Type`, which is the header a CALLER sets from it. As a JS STRING rather than a malloc'd one:
-       a step state is BYTE-COPIED at a deep fork and only what `visit` names is re-taken, so a heap pointer
-       here would be freed by both arms. JS_UNDEFINED for a body whose arm has no type. */
+    /* The type that §5.2 returns beside the body. JS_UNDEFINED for a body that has none. */
     JSValue   body_mime;
-    /* A FLAG, not a test on the slot. A zeroed step state's JSValue is the INTEGER 0 and not JS_UNDEFINED, so
-       "is this slot filled yet" asked of the slot answers YES for every request. The first stage can PARK — on
-       §5.4 step 6's `url` read — and a parked stage is re-entered at its first line, so the capture below is
-       gated on a flag rather than on what a slot happens to hold. */
+    /* The first stage has filled the slots. A zeroed state's JSValue is the integer 0, so no slot can be asked. */
     uint8_t   captured;
-    /* Whether §5.4 step 5 parses the unknown input's example (FETCH_GROUND's arm): 1 for the example's world, 0
-       for the world where the input is another value; 1 where nothing was asked. */
+    /* Whether §5.4 step 5 parses the unknown input's example: 0 in the world where the input is another value. */
     uint8_t   ground;
-    /* WHETHER THIS STATE REACHED §5.6 STEP 12 AND OFFERED THE @H SURFACE AN ADDRESS, and WHERE IT WAS STANDING
-       — the two facts the teardown census below needs and cannot ask anyone for. `release` is handed the body
-       state alone, so `hdr->stage` is not in its hand at all and the stage has to be MIRRORED here; the mirror
-       is written by the wrapper around this machine's body, AFTER the body has run, because the stages fall
-       through (a single entry at FETCH_URL can leave standing at FETCH_CALL) and a mirror taken on the way IN
-       would name the stage a state was ENTERED at rather than the one it died at.
-       BOTH ARE PLAIN BYTES AND NEITHER IS DECLARED TO `visit`, which is correct and is the one thing to check
-       when adding a field here: a deep fork BYTE-COPIES this struct, so a scalar is carried to both arms with
-       no ownership to split — and carrying them is what makes a forked arm's own teardown file itself under
-       the stage IT was standing at rather than under its parent's. */
+    /* For the endpoint edge census, which `release` feeds: whether the state offered the surface an address, and
+       the stage it stands at, since `release` is given the state alone. Both are copied to each arm of a fork. */
     uint8_t   offered;
-    /* THE MIRROR IS THE SAME WIDTH AS THE THING IT MIRRORS. JSStepHdr::stage is a `uint16_t`, and a narrower
-       copy of it would not be a smaller number, it would be a DIFFERENT stage: stage 258 truncates to 2, which
-       this machine's table names, so the teardown would file a state under an arm it never stood at and the
-       partition would still sum. There is nothing to save here and a wrong row is the one failure this census
-       cannot report. */
+    /* as wide as JSStepHdr's stage */
     uint16_t  stage_at;
-    HeadersFill fill;   /* the fill's cursor: it parks per key, so it cannot be a loop here */
-    /* What the request carries: §5.4 steps 12 and 33's header list, the pairs core/fetch/headers.h declares,
-       which hold an unknown value as itself. Built with `captured`. */
+    HeadersFill fill;   /* parks at each key */
+    /* §5.4's header list, as header pairs (core/fetch/headers.h), which can hold unknown values. */
     JSValue hdrs;
 };
 
-/* WHAT THIS MACHINE OWNS. Declared once and read by both consumers: the teardown releases each, and the
-   deep-fork clone takes a second reference — a concolic branch inside the `url` getter forks the flow at that
-   depth, and the two arms must not share one answer slot. */
+/* Everything the state owns. The teardown releases each, and a fork takes a second reference. */
 static void js_fetch_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     JSFetchState *s = st;
@@ -615,71 +436,31 @@ static void js_fetch_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->req_url);
     v->val(ctx, &s->input);
     v->val(ctx, &s->body_mime);
-    /* §2.2.5's REQUEST RECORD — its nine fields, through the record's own one list (request.h). It is here
-       rather than open-coded because the list belongs to the record: a tenth field is one edit in request.c and
-       this machine does not have to be told. This is the line that deleted a fork refusal. */
     request_record_visit(ctx, &s->rec, v);
-    /* §5.2's EXTRACTED BODY — its stream, its unknown `object`, its bytes and its §10.4.5.18 span record,
-       through the body's own one list (body.h). It is here rather than open-coded for the reason the record's
-       line above is: the list belongs to the BodyState, and a fifth owned field is one edit in body.c. This is
-       the line that deleted the second of this machine's three fork refusals. */
     body_state_visit(ctx, &s->body, v);
-    headers_fill_visit(ctx, &s->fill, v);   /* the fill's own slots — it parks mid-conversion like any machine */
+    headers_fill_visit(ctx, &s->fill, v);
     v->val(ctx, &s->hdrs);
 }
 
-/* Everything this state owns is declared through `visit` and discharged by the driver: core/idl_args.c folds
-   every declared slot's identity on each side of this call, so a free of one left here aborts there. */
+/* Only the census: the driver releases every slot that `visit` declares, and core/idl_args.c asserts that none
+   moved here. */
 static void js_fetch_release(JSContext *ctx, void *st)
 {
     JSFetchState *s = st;
-    /* AND THE OUTCOME HALF OF THE EDGE CENSUS, HERE BECAUSE HERE IS WHERE EVERY STATE ENDS — originals and
-       deep-fork copies alike, whether the member completed or was abandoned parked, since idl_args.c's
-       teardown discharges this release on both edges. `captured` is the gate and not a guard past a broken
-       invariant: a state torn down before its first stage ran never entered §5.4 at all, so it belongs to the
-       ARGUMENT CONVERSION's population and not to this one, which solver/endpoint.h names as this census's
-       own residual rather than folding in as a seventh arm. */
+    /* A state torn down before its first stage ran belongs to the argument conversion. */
     if (s->captured) endpoint_fetch_edge_freed(s->stage_at, s->offered);
-    /* AND NOT THE HEADER LIST. It is declared through `visit` now, so idl_args.c's one teardown discharges it;
-       freeing it here as well would be the second list beside the declaration that this file's own
-       `request_record_visit` line argues against, and core/idl_args.c's fingerprint bracket is what says so —
-       it folds the slots this `visit` names across this call and asserts they are unmoved. This `release`
-       survives for the census edge alone, which is NOT a reference and which no declaration can name. */
 }
 
-/* Park the request on the FLOW that issued it: the URL the trusted host must fetch, and the capability that
-   delivers the body into this flow's continuation. There is ONE pending register and it is the flow's own —
-   a second one beside it cannot resolve into the flow that owns the reaction, which is the whole point. */
-/* THE REPLY BECOMES A RESPONSE HERE, in the component that promised one. The host delivers a reply RECORD and
-   knows nothing about the Fetch API; this closure sits between them, so `fetch()` keeps its contract (a
-   Promise<Response>) without the host learning what a Response is. func_data = [resolve, reject].
-   A NULL delivery is §5.6's NETWORK ERROR and REJECTS with a TypeError. It used to be stringified into the
-   body like any other value, so a request the host could not satisfy resolved with a Response reading "null"
-   — a page's `.catch` never ran, and the failure arrived disguised as data.
-   THE URL IS NOT CAPTURED HERE ANY MORE. This closure held the REQUEST's URL and handed it to the Response as
-   its `url`, which is a different fact from the one §2.2.6 defines: the response's URL is the LAST item of its
-   URL LIST, and the list is what the fetch — which is the trusted host's — observed. A captured request URL
-   cannot express a redirect at all, so `redirected` had nothing to read and was the literal `false`. The list
-   rides the reply record instead, and this capture is gone with the question it answered. */
-/* THE REPLY'S DELIVERY IS A STEP MACHINE, because settling the promise is the PAGE'S code. 27.5.1.3 step 2.f
- * reads `Get(resolution, "then")` off the value being resolved with, and the value here is a Response — an
- * ordinary object whose prototype the page owns, so `Object.prototype.then = { get(){…} }` makes that read the
- * page's, and prototype pollution is a gadget class this engine exists to RUN rather than assume away. It was a
- * JS_Call out of the host's pump: an activation with no flow base, where a loop in that getter drives to
- * completion. body.c fixed exactly this for its readers; this is the same defect one layer out.
- *
- * It is a CLOSURE machine — JS_NewStepClosure — because a reaction knows which promise it belongs to only by
- * capture, and the work it does (settling) is work only a machine may do. Those two were mutually exclusive
- * before: JS_NewCFunctionData gives capture without the machine, JS_CFUNC_step gives the machine without
- * capture. What it captured is read back off the callee its own header carries. */
+/* The delivery of a reply to `fetch()`: a closure over the promise's two resolving functions and the call's
+   record. It makes a Response of the reply record, or a TypeError of a network error, and settles the promise.
+
+   It is a step machine, because resolving with a Response reads its `then`, which the page can define on
+   Object.prototype. That code runs on a flow base, where it can suspend. */
 enum { FETCH_DELIVER_RESOLVE = 0, FETCH_DELIVER_REJECT, FETCH_DELIVER_RECORD };
 
-/* The fetch() call's own record, which §5.6 keeps as locals that step 11's abort steps and step 12's
-   processResponse both read: `aborted` is locallyAborted, `response` is responseObject, null until
-   processResponse makes one, and `controller` is the delivery closure the host was owed the request with, null
-   until fetch_park mints it (a request blocked or answered before the host is reached has none). A null-prototype
-   object no page can reach, so it rides the flow's heap like any
-   other value and its reads run nothing of the page's. */
+/* The call's record: `aborted` is §5.6's locallyAborted, `response` its responseObject or null, and
+   `controller` the delivery closure that the host was owed the request with, or null for a request that never
+   reached the host. No page can reach it. */
 static JSValue fetch_call_record_new(JSContext *ctx)
 {
     JSValue rec = JS_NewObjectProto(ctx, JS_NULL);
@@ -699,9 +480,6 @@ static bool fetch_call_aborted(JSContext *ctx, JSValueConst rec)
     return JS_ToBool(ctx, v);
 }
 
-/* WHERE THIS MACHINE RESTS. §5.6 step 12's processResponse is what a reply runs, and its five sub-steps split
-   exactly once: everything up to and including "creating a Response object" runs on the engine's own values,
-   and the settle is the page's code. */
 #define FETCH_DELIVER_STAGES(X) \
     X(FETCH_DELIVER_BUILD, "Fetch §5.6 fetch(input, init) step 12's processResponse steps 3-4 (a network " \
                            "error's TypeError, or the Response object for the reply)") \
@@ -711,11 +489,11 @@ enum { FETCH_DELIVER_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const js_fetch_deliver_steps[] = { FETCH_DELIVER_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
-    JSStepHdr hdr;      /* FIRST — the driver writes the def and the operand bounds through it */
-    uint8_t   cphase;   /* the settle call's own phase, held across a suspension */
-    uint8_t   reject;   /* which of the capability's two functions this delivery settles with */
-    JSValue   value;    /* the Response, or the TypeError a null delivery makes (owned) */
-    JSValue   cb[3];    /* the call request buffer: [this, resolving function, value] */
+    JSStepHdr hdr;      /* must be first */
+    uint8_t   cphase;   /* held across a suspension */
+    uint8_t   reject;   /* settle with the reject function */
+    JSValue   value;    /* the Response or the TypeError (owned) */
+    JSValue   cb[3];    /* this, the resolving function, the value */
 } JSFetchDeliverState;
 
 static void js_fetch_deliver_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -737,22 +515,19 @@ static int js_fetch_deliver_step(JSContext *ctx, void *st, JSValue cb_result, JS
 
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        /* processResponse's first step: "If locallyAborted is true, then abort these steps." The abort steps
-           have already rejected p, so the reply the host still delivered settles nothing. */
+        /* processResponse step 1. The abort steps have already rejected the promise. */
         if (fetch_call_aborted(ctx, JS_StepClosureData(&s->hdr, FETCH_DELIVER_RECORD))) {
             s->value = JS_UNDEFINED;
             return JS_STEP_DONE;
         }
         if (JS_IsNull(body_v)) {
-            /* The host could not fetch it. §5.6 rejects with a TypeError, and the message is the one every
-               browser uses, because a page that matches on it is matching on that. */
+            /* The message every browser gives. */
             JS_ThrowTypeError(ctx, "Failed to fetch");
             s->value = JS_GetException(ctx);
             s->reject = 1;
         } else if (reply_body_streamed(ctx, body_v)) {
-            /* A HEAD WHOSE BODY IS STILL ARRIVING: Fetch §5.6's processResponse runs once the response's head is
-               available, so the Response is built now over a stream with nothing in it yet, and §4.7's fetch
-               tasks feed it piece by piece through the body delivery, parked here on the reply's source. */
+            /* The head came before its body. The Response is built over an empty stream, which Fetch §4.7's
+               fetch tasks feed through the body delivery parked on the reply's source. */
             JSValue ul_v = JS_GetPropertyStr(ctx, body_v, "urlList");
             char *stx = fetch_reply_status_text(ctx, body_v);
             int status = fetch_reply_status(ctx, body_v);
@@ -780,59 +555,29 @@ static int js_fetch_deliver_step(JSContext *ctx, void *st, JSValue cb_result, JS
             reply_body_park(ctx, body_v, body_deliver, 0, document_environment_doc(ctx));
             JS_FreeValue(ctx, body_deliver);
         } else if (fetch_reply_type(ctx, body_v) == FETCH_REPLY_OPAQUE) {
-            /* A `no-cors` request to another origin: Fetch §4.1 "Main fetch" makes its response an opaque
-               filtered response, and the page reads nothing of it. The trusted zone sent no bytes for it; the
-               Response is built from the type alone, so a record that carried some still exposes none. */
+            /* An opaque filtered response is built from the type alone, so bytes on the record would not reach
+               the page. */
             s->value = response_new_opaque(ctx);
             if (JS_IsException(s->value)) return JS_STEP_ABRUPT;
         } else {
-            /* THE REPLY THE HOST BUILT. It is this engine's own object, so these reads run none of the page's
-               code — the value never passes through the page's hands between the host and here. */
-            /* §2.2.6's URL LIST, which is the whole of what `url` and `redirected` are, and the one field only
-               the host can answer: the fetch is the TRUSTED zone's (SECURITY.md), so the redirect chain is
-               observed there and crosses here as TEXT carrying its type — an Array of serialized URLs. */
+            /* §2.2.6's URL list, which only the host can state. */
             JSValue ul_v = JS_GetPropertyStr(ctx, body_v, "urlList");
             JSValue bd_v = JS_GetPropertyStr(ctx, body_v, "body");
-            /* §2.2.6's STATUS MESSAGE, THROUGH THE ONE READER OF THAT FIELD (fetch.h), for the reason the
-               status and the header list beside it are. This was `JS_ToCString(...)` and `stx ? stx : ""` at
-               the call — the same default the status carried, at the one field where "" is not a rare legal
-               value but what every HTTP/2 reply legitimately has, so a record that had lost the field was
-               indistinguishable from the ordinary case and the REFUSAL REASON a blocked request carries here
-               would have been deleted in silence. */
             char *stx = fetch_reply_status_text(ctx, body_v);
-            /* THE BODY, AS BYTES. §2.2.5 makes a response's body a byte sequence and the record now carries one
-               (fetch.h), so this is a read of the bytes rather than a re-encode of a string somebody else had
-               already decoded — which is what `arrayBuffer()` used to under-report at the first interior NUL
-               and what `text()` used to answer U+FFFD for on every byte its own charset would have named. */
             size_t body_len = 0;
             const uint8_t *body = fetch_body_bytes(ctx, bd_v, &body_len);
             HeaderList hl = { 0 };
-            /* §2.2.6's STATUS, THROUGH THE ONE READER OF THAT FIELD (fetch.h), for the reason the header list
-               one line down is read through one. This was `int32_t status = 200; JS_ToInt32(ctx, &status, v);`
-               — a DEFAULT on a field every producer writes, and the worse of the two the record had: a reply
-               that arrived without one settled the page's `fetch()` with `response.ok === true` and a 200 it
-               was never sent, which is a refusal read as a success and is exactly the plausible datum
-               CLAUDE.md §Architecture counts. The reader asserts the field instead. */
             int status = fetch_reply_status(ctx, body_v);
-            /* THE RECORD'S HEADER LIST, through the ONE reader of that field (above). The pair walk stood here
-               written out, and a second consumer of the same record — the script decode that needs the
-               `Content-Type` charset — would have been a second copy of it. */
             fetch_reply_header_list(ctx, body_v, &hl);
-            /* THE ENGINE↔HOST CONTRACT, ASSERTED AT THE EDGE IT CROSSES. A reply without a URL list is not a
-               reply this component can answer `url` or `redirected` from, and taking `undefined` for it would
-               make every response report no redirect — the exact silence the literal `false` used to be. */
             DCHECK(JS_IsArray(ul_v),
                    "the host delivered a reply carrying no `urlList` — §2.2.6's URL list is what `url` and "
                    "`redirected` are, and the host is the only zone that performed the fetch that grew it");
-            /* NON-NULL BY CONSTRUCTION AND ASSERTED ANYWAY: this arm runs only where `body_v` is not the
-               JSON `null`, which is the one input the reader answers NULL for, so a NULL here is the null
-               test above and the reader having parted company about what a network error is. */
             DCHECK(stx != NULL,
                    "the reply delivery read a NULL status message off a record that is not a network error — "
                    "fetch_reply_status_text answers NULL for the JSON `null` alone, and this arm already "
                    "tested for that, so the two disagree about which reply has no response at all");
             {
-                /* A reply no server sent carries its body as an unknown (fetch_reply_unknown). */
+                /* The body of a reply that no server sent. */
                 JSValue ub = fetch_reply_unknown_body(ctx, body_v);
                 int cors = fetch_reply_type(ctx, body_v) == FETCH_REPLY_CORS;
 
@@ -850,7 +595,6 @@ static int js_fetch_deliver_step(JSContext *ctx, void *st, JSValue cb_result, JS
             JS_FreeValue(ctx, bd_v);
             if (JS_IsException(s->value)) return JS_STEP_ABRUPT;
         }
-        /* "Set responseObject to the result of creating a Response object", which the abort steps read. */
         if (!s->reject)
             JS_SetPropertyStr(ctx, (JSValue)JS_StepClosureData(&s->hdr, FETCH_DELIVER_RECORD), "response",
                               JS_DupValue(ctx, s->value));
@@ -862,13 +606,13 @@ static int js_fetch_deliver_step(JSContext *ctx, void *st, JSValue cb_result, JS
     r = step_call_run(ctx, &s->cphase, STEP_CB(s->cb),
                       JS_StepClosureData(&s->hdr, s->reject ? FETCH_DELIVER_REJECT : FETCH_DELIVER_RESOLVE),
                       JS_UNDEFINED, 1, (JSValueConst *)&s->value, cb_result, &settled, out_cb, out_argc);
-    if (r > 0) return r;          /* parked ON THE SETTLE; the `then` read runs with a flow base under it */
+    if (r > 0) return r;          /* parked in the settle */
     JS_FreeValue(ctx, settled);
     return JS_STEP_DONE;
 }
 
 static const JSTrampStepDef js_fetch_deliver_def = {
-    /* a resolving function's return value is undefined and unobservable, so there is no completion to state */
+    /* no completion: a resolving function's result is not observable */
     sizeof(JSFetchDeliverState), js_fetch_deliver_step, NULL, 0,
     .visit = js_fetch_deliver_visit,
     .algorithm = "Fetch §5.6 fetch(input, init) step 12's processResponse",
@@ -882,8 +626,7 @@ bool fetch_is_delivery(JSContext *ctx, JSValueConst deliver)
     return JS_IsStepClosureOf(ctx, deliver, g_deliver_stepid);
 }
 
-/* See fetch.h. Either resolving function names the same promise, so asking the resolve half answers for both.
-   The Response and the TypeError are made in the closure's realm, whose global §8.1.4.7 notifies. */
+/* Both resolving functions name one promise. The Response and the TypeError are made in the closure's realm. */
 bool fetch_delivery_runs_page_code(JSContext *ctx, JSValueConst deliver, bool can_fulfil, bool can_reject)
 {
     JSContext *realm;
@@ -908,18 +651,14 @@ bool fetch_delivery_runs_page_code(JSContext *ctx, JSValueConst deliver, bool ca
     return runs;
 }
 
-/* ONE PIECE OF A STREAMED RESPONSE BODY INTO ITS STREAM — Fetch §4.7 "HTTP-network fetch"'s fetch task: each
-   piece the transmission yields is enqueued into the response body's stream, which is closed when the
-   transmission is done normally and errored with a TypeError when it ends otherwise. The closure is minted per
-   Response by the head delivery below (data: [the stream]) and called with a piece from solver/reply_body.h, or
-   JS_NULL for a decline's failure arm. A stream that no longer takes pieces (the page cancelled it, or §5.6's
-   abort steps errored it) is left as it is. Each op is the controller's own (Streams §4.9.4), reached as an
-   abstract operation rather than through the page-visible members, and a call of the page's code where it
-   settles a read request, so this is a machine.
-   Named residual. Not covered: a body every flow has stopped reading (cancelled or aborted) is not cancelled
-   at the trusted zone, which reads on until the server ends it. Next diff: a terminate notice naming the
-   stream token once no park on its source remains. Absence shows as a zone send that outlives every reader
-   of its body. */
+/* Feeds one piece of a streamed body into its stream (Fetch §4.7 HTTP-network fetch's fetch task): enqueue,
+   close, or error with a TypeError. The closure holds the stream. The argument is a piece from
+   solver/reply_body.h, or JS_NULL for the failure arm of a declined request. A stream that the page cancelled
+   or aborted takes no piece. */
+
+/* Named residual. Not covered: a body that every flow has stopped reading is not cancelled at the trusted zone.
+   Next diff builds: a terminate notice naming the stream once no park on its source is left. Absence shows as:
+   a send in the zone that outlives every reader of its body. */
 #define FETCH_BODY_STAGES(X) \
     X(FETCH_BODY_PIECE, "Fetch §4.7 HTTP-network fetch's fetch task (enqueue a piece into the response " \
                         "body's stream, close it, or error it with a TypeError)")
@@ -927,12 +666,12 @@ enum { FETCH_BODY_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const js_fetch_body_steps[] = { FETCH_BODY_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
-    JSStepHdr hdr;      /* FIRST — the driver writes the def and the operand bounds through it */
-    uint8_t   cphase;   /* the controller call's phase, held across a suspension */
+    JSStepHdr hdr;      /* must be first */
+    uint8_t   cphase;   /* held across a suspension */
     uint8_t   began;    /* the op and its argument are chosen */
-    uint8_t   op;       /* ReplyBodyOp */
-    JSValue   arg;      /* the chunk, or the TypeError (owned) */
-    JSValue   cb[3];    /* the call request buffer: [this, function, argument] */
+    uint8_t   op;
+    JSValue   arg;      /* the chunk or the TypeError (owned) */
+    JSValue   cb[3];    /* this, the function, the argument */
 } JSFetchBodyState;
 
 static void js_fetch_body_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -964,7 +703,7 @@ static int js_fetch_body_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
             size_t n = 0;
             const uint8_t *b = fetch_body_bytes(ctx, ab, &n);
 
-            /* A chunk of this flow's own: the page may write into what it reads. */
+            /* The flow's own copy, since the page may write into it. */
             s->arg = JS_NewUint8ArrayCopy(ctx, b, n);
             JS_FreeValue(ctx, ab);
             if (JS_IsException(s->arg)) { s->arg = JS_UNDEFINED; return JS_STEP_ABRUPT; }
@@ -987,7 +726,7 @@ static int js_fetch_body_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
 }
 
 static const JSTrampStepDef js_fetch_body_def = {
-    /* the task's return value is not read, so there is no completion to state */
+    /* no completion: nothing reads the task's result */
     sizeof(JSFetchBodyState), js_fetch_body_step, NULL, 0,
     .visit = js_fetch_body_visit,
     .algorithm = "Fetch §4.7 HTTP-network fetch's fetch task over a response body's stream",
@@ -1008,14 +747,9 @@ bool fetch_body_delivery_open(JSContext *ctx, JSValueConst deliver)
     return readable_ctrl_can_close_or_enqueue(ctx, readable_stream_controller(stream));
 }
 
-/* Fetch §5.6 "Fetch methods" step 11's abort steps, added to requestObject's signal: set locallyAborted, then
-   abort the fetch() call with p, request, responseObject and the signal's abort reason — reject p (a no-op
-   once processResponse has settled it) and, when responseObject exists and its body is still readable, error
-   that body with the reason. The request's body was extracted by the constructor and no page holds its
-   stream, so cancelling it observes nothing and is not performed. "Abort controller" is the provider's
-   `cancel` (fetch_cancel) over the record's `controller`: the flow stops waiting on the park, and the send
-   stays with the zone, which was handed it at the park.
-   Closure data: [reject, the call's record, requestObject's signal]. */
+/* Fetch §5.6 step 11's abort steps, added to requestObject's signal: abort the controller, reject the promise,
+   and error a response body that is still readable. The body of the request is not cancelled, since no page
+   holds its stream. A send that the zone was handed goes on there. */
 enum { FETCH_ABORT_REJECT_FN = 0, FETCH_ABORT_RECORD, FETCH_ABORT_SIGNAL };
 #define FETCH_ABORT_STAGES(X) \
     X(FETCH_ABORT_REJECT, "Fetch §5.6 fetch(input, init) step 11's abort steps (set locallyAborted; abort a " \
@@ -1026,11 +760,11 @@ enum { FETCH_ABORT_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const js_fetch_abort_steps[] = { FETCH_ABORT_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
-    JSStepHdr hdr;      /* FIRST — the driver writes the def and the operand bounds through it */
-    uint8_t   cphase;   /* the current call's phase, held across a suspension */
-    JSValue   reason;   /* requestObject's signal's abort reason (owned) */
-    JSValue   stream;   /* responseObject's readable body stream, while it is errored (owned) */
-    JSValue   cb[3];    /* the call request buffer: [this, function, argument] */
+    JSStepHdr hdr;      /* must be first */
+    uint8_t   cphase;   /* held across a suspension */
+    JSValue   reason;   /* the signal's abort reason (owned) */
+    JSValue   stream;   /* the response body's stream, while it is errored (owned) */
+    JSValue   cb[3];    /* this, the function, the argument */
 } JSFetchAbortState;
 
 static void js_fetch_abort_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -1056,7 +790,6 @@ static int js_fetch_abort_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
             s->reason = abort_signal_reason(ctx, JS_StepClosureData(&s->hdr, FETCH_ABORT_SIGNAL));
             s->stream = JS_UNDEFINED;
             JS_SetPropertyStr(ctx, (JSValue)rec, "aborted", JS_TRUE);
-            /* "Abort controller with requestObject's signal's abort reason", before p is rejected. */
             if (!JS_IsNull(controller)) fetch_cancel(ctx, controller);
             JS_FreeValue(ctx, controller);
         }
@@ -1092,7 +825,7 @@ static int js_fetch_abort_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
 }
 
 static const JSTrampStepDef js_fetch_abort_def = {
-    /* an abort algorithm's return value is not read, so there is no completion to state */
+    /* no completion: nothing reads an abort algorithm's result */
     sizeof(JSFetchAbortState), js_fetch_abort_step, NULL, 0,
     .visit = js_fetch_abort_visit,
     .algorithm = "Fetch §5.6 fetch(input, init) step 11's abort steps",
@@ -1100,9 +833,6 @@ static const JSTrampStepDef js_fetch_abort_def = {
 };
 static int g_abort_stepid = -1;
 
-/* THE RECORD'S HEADER LIST, READ BACK — see fetch.h. It runs none of the page's code: the record is this
-   engine's own object, built by fetch_reply_new or parsed by qjs_provide out of the trusted zone's JSON, so
-   every read below is an ordinary own-property read on a plain Object. */
 void fetch_reply_header_list(JSContext *ctx, JSValueConst reply, HeaderList *out)
 {
     JSValue hs_v, len_v;
@@ -1114,12 +844,8 @@ void fetch_reply_header_list(JSContext *ctx, JSValueConst reply, HeaderList *out
     DCHECK(JS_IsObject(reply) || JS_IsNull(reply),
            "a header list was asked of something that is not the host's reply record — the record is an object "
            "and a network error is the JSON `null`, and there is no third thing this edge carries");
-    if (!JS_IsObject(reply)) return;   /* a network error has no headers, which is not the same as none named */
+    if (!JS_IsObject(reply)) return;
     hs_v = JS_GetPropertyStr(ctx, reply, "headers");
-    /* THE FIELD IS ASSERTED, NEVER DEFAULTED. Every producer of this record fills it — fetch_reply_new writes
-       an Array whatever the host knew, and every host that crosses JSON writes `[[name, value], …]` — so a
-       record without one is a producer that stopped, not a response that had no headers (that is an EMPTY
-       array, which this walk reads as the zero headers it is). */
     DCHECK(JS_IsArray(hs_v),
            "the host's reply record carries no `headers` array — a response with no headers is the EMPTY one, "
            "so an absent field is a producer that did not build this record, and every read below would be a "
@@ -1139,8 +865,6 @@ void fetch_reply_header_list(JSContext *ctx, JSValueConst reply, HeaderList *out
     JS_FreeValue(ctx, hs_v);
 }
 
-/* ---- §2.2.5's BODY on that same record — see fetch.h for why it is bytes and not text ------------------- */
-
 void fetch_reply_set_body(JSContext *ctx, JSValueConst reply, const uint8_t *bytes, size_t n)
 {
     JSValue v;
@@ -1154,11 +878,8 @@ void fetch_reply_set_body(JSContext *ctx, JSValueConst reply, const uint8_t *byt
            "host with no body at all passes an empty one");
 #if APICLIENT_DEV
     {
-        /* THE HALF OF THE SEAM THAT CANNOT BE SEEN FROM THE OTHER SIDE. The trusted zone's record is JSON, so
-           the only way a decoded string can still reach the engine is a producer that kept writing `body` into
-           that text — and it would arrive here as a plausible reply whose body is a STRING, which every reader
-           below would then read as zero bytes. Asked before the write, because after it the field is ours; asked
-           of the record's own slot, because its prototype is the page's Object.prototype. */
+        /* The zone's record is JSON, so a producer that still wrote a decoded `body` into it would show here
+           only. The record's own slot is asked. */
         JSAtom body_atom = JS_NewAtom(ctx, "body");
         JSValue had = JS_UNDEFINED;
         int own;
@@ -1175,16 +896,13 @@ void fetch_reply_set_body(JSContext *ctx, JSValueConst reply, const uint8_t *byt
         JS_FreeValue(ctx, had);
     }
 #endif
-    /* The body is the store's immutable buffer for these bytes (solver/reply_bytes.h), shared by every record whose
-       body is the same sequence. Every caller funds a first copy at rest (solver/engine.h's engine_rest_arm), and a
-       refusal at the floor stops in JS_ThrowOutOfMemory, so what reaches the CHECK is a body past the instance's
-       whole limit. */
+    /* The caller funds a first copy at rest (engine_rest_arm), so what reaches the CHECK is a body larger than
+       the instance's limit. */
     v = reply_bytes_intern(ctx, bytes, n);
     CHECK(!JS_IsException(v), "fetch: a delivered reply's body is larger than the instance's whole memory limit, "
                               "which no relocation can fund — the flow parked on it would resume reading a "
                               "successful response with nothing in it");
-    /* An own define, never a [[Set]]: the record's prototype is the page's Object.prototype, and a [[Set]] would
-       run a setter the page put there in the host's own time (fetch_reply_with_list states the rule). */
+    /* Defined, not set (fetch_reply_with_list). */
     CHECK(JS_DefinePropertyValueStr(ctx, reply, "body", v, JS_PROP_C_W_E) >= 0,
           "fetch: a reply record refused its body");
 }
@@ -1194,11 +912,8 @@ JSValue fetch_reply_body(JSContext *ctx, JSValueConst reply)
     DCHECK(JS_IsObject(reply) || JS_IsNull(reply),
            "a body was asked of something that is not the host's reply record — qjs_provide parses the trusted "
            "zone's JSON and every host builds the same record, and a network error is the JSON `null`");
-    /* A NETWORK ERROR HAS NO BODY, and the empty byte sequence is what its readers measure: a script that did
-       not load runs nothing, and a reader of a reply that never arrived reads zero bytes. The fetch kind never
-       reaches here — it rejects on the same value, in the delivery machine. */
     if (!JS_IsObject(reply)) {
-        /* Immutable like every record's body, so a reader holding it in place (solver/dyn_body.h) reads one kind. */
+        /* Immutable, as every record's body is. */
         JSValue none = JS_NewArrayBufferCopy(ctx, (const uint8_t *)"", 0);
 
         if (!JS_IsException(none))
@@ -1206,8 +921,7 @@ JSValue fetch_reply_body(JSContext *ctx, JSValueConst reply)
         return none;
     }
     {
-        /* The record's own slot, which fetch_reply_set_body defines: a [[Get]] would walk to the page's
-           Object.prototype and run a getter there. */
+        /* The record's own slot, so that no getter of the page runs. */
         JSAtom body_atom = JS_NewAtom(ctx, "body");
         JSValue b = JS_UNDEFINED;
         int own;
@@ -1230,9 +944,7 @@ const uint8_t *fetch_body_bytes(JSContext *ctx, JSValueConst body, size_t *out_n
     size_t n = 0;
     uint8_t *p;
 
-    /* ASKED BEFORE `JS_GetArrayBuffer`, WHICH THROWS. A body that is not a byte sequence is a producer that
-       did not build this record, and leaving that as a live TypeError would surface three frames later inside
-       whatever the caller does next — a page's own error, for a host's mistake. */
+    /* Before JS_GetArrayBuffer, which would leave a TypeError pending. */
     DCHECK(JS_IsArrayBuffer(body),
            "a reply's body is not a byte sequence — Fetch §2.2.5 makes a body one, every producer of this "
            "record writes an ArrayBuffer, and a STRING here is a zone that ran a decode this engine owns");
@@ -1245,69 +957,21 @@ const uint8_t *fetch_body_bytes(JSContext *ctx, JSValueConst body, size_t *out_n
     return p ? p : EMPTY;
 }
 
-/* THE REPLY, as one engine-built object every host delivers. It is engine-built, so the reads on the other
-   side run none of the page's code — which is why this is an object and not a second provider callback.
-   `url_list` is §2.2.6's URL list, and it is a PARAMETER rather than a field this function invents: a host
-   that followed a redirect saw a list of more than one, a host that did not saw the request's own URL, and
-   only the host knows which. It is the same shape the trusted zone's JSON reply carries, so there is ONE reply
-   record and not one per host. This builder takes the list as the Array it is (taken), so a reply no server sent
-   can carry a request's unknown current URL in it; fetch_reply_new below builds it from serialized URLs. */
+/* Builds the reply record. `url_list` is taken, so a reply that no server sent can hold an unknown URL.
+
+   Each field is defined and never set. A set can walk the prototype chain, and would then run or be refused by
+   what a page put there, between two slices of the scheduler. An allocation failure is fatal, since a flow is
+   parked on this reply. */
 static JSValue fetch_reply_with_list(JSContext *ctx, int status, const char *status_text, const HeaderList *headers,
                                      const char *body, size_t body_len, JSValue url_list,
                                      const char *computed_type, const char *type)
 {
-    /* No prototype, as JS_ParseJSONHostRecord's root: a field the record lacks is absent to the readers. */
+    /* No prototype, so that a missing field reads as absent. */
     JSValue o = JS_NewObjectProto(ctx, JS_NULL), h, v;
     int i;
 
-    /* A RECORD THIS FUNCTION FAILED TO BUILD IS NOT A REPLY, AND IT USED TO BE RETURNED AS ONE. Eleven
-       allocations and property writes stood here and not one return value was read, so every way this can fail
-       produced the SAME answer as success: an object. A caller cannot tell those apart — `JS_IsObject` says yes
-       to both — and the flow parked on the reply is resumed with a Response built out of nothing, which is the
-       consumer-defaults rule from the other side: the producer handed over a plausible datum in place of a
-       measurement.
-       IT WAS NOT HYPOTHETICAL. The smoke fixture aborted in the delivery on a record whose own property list
-       was EMPTY — `fields=(none)`, engine.c's provide-side contract assert — which is exactly what this
-       function returns when the writes below fail and it reports nothing.
-       THEY ARE `CHECK`, NOT `DCHECK`, AND THAT IS LOAD-BEARING TWICE OVER. An allocation failure is CLAUDE.md's
-       named CHECK case — a dropped work item corrupts the frontier, and a reply is the work item a suspended
-       flow is waiting on — so it must abort in release too, where there is no version of this the engine may
-       proceed past. And a DCHECK's condition is UNEVALUATED in release: writing the record inside one would
-       compile the whole build away and return the empty object always. The side effects belong in the
-       condition here precisely because this macro keeps them. */
     CHECK(!JS_IsException(o), "fetch: OOM allocating the host's reply record — the flow parked on this reply "
                               "would resume holding a Response with no status, no headers and no body");
-    /* EVERY FIELD BELOW IS AN OWN DEFINE, NEVER A [[Set]], AND THAT IS A STATEMENT ABOUT WHOSE OBJECT THIS IS.
-     *
-     * This record belongs to the TRUSTED ZONE — it is what a host hands the engine when a flow's fetch is
-     * answered — but it is built out of an ordinary `JS_NewObject`, so its prototype is the PAGE'S
-     * `Object.prototype`. `JS_SetPropertyStr` is [[Set]] — ECMA-262 §10.1.9 "[[Set]] ( propertyKey, value,
-     * receiver )", which delegates to §10.1.9.2 "OrdinarySetWithOwnDescriptor ( obj, propertyKey, value,
-     * receiver, ownDesc )", whose first step is "If ownDesc is undefined, then Let parent be ? obj.[[GetPrototypeOf]]()"
-     * — the prototype-chain walk. So writing `body`, `status`, `headers`, `statusText`, `urlList` or `computedType` through it
-     * consults whatever the page put on that chain. Three things follow, and each of them has been observed as
-     * a different-looking bug elsewhere in this tree:
-     *   (1) an ACCESSOR on Object.prototype named for one of these fields makes this function CALL PAGE CODE —
-     *       and it is called in the HOST's own time, between two scheduler slices, where a flow may be parked
-     *       and there is no flow base to run anything on. That is the exact state quickjs.c's parked-flow
-     *       assert aborts on ("the page's own code was entered while a flow is PARKED"), reached from a host
-     *       that never meant to run anything at all — and an accessor IS page bytecode, so it is caught at the
-     *       bytecode dispatch where that assert now stands rather than at this function's own door;
-     *   (2) a FROZEN Object.prototype, or a non-writable data property on it, makes the [[Set]] REFUSE, and
-     *       JS_SetPropertyStr refuses by THROWING — leaving a completion standing in the per-runtime exception
-     *       slot during the host's own time, which the next flow the scheduler resumes then finds as its own;
-     *   (3) prototype pollution is a thing this engine exists to FIND (§@S names it beside DOM-clobbering), so
-     *       a page that pollutes Object.prototype could read every URL, status and body the trusted zone
-     *       delivers, and substitute values in them. The untrusted side must not be able to see this record
-     *       being built, let alone intercept it.
-     * solver/cow.c reached the identical conclusion for the identical reason and wrote it down at its own
-     * restore ("This was a JS_SetProperty: a [[Set]], an operation THROUGH the slot, which walks the prototype
-     * chain, calls a setter, and consults `writable` and `extensible` — and refuses by THROWING"). Same
-     * sentence, different file. A define creates an OWN data property: no chain walk, no setter, no consult,
-     * nothing for a page to reach. JS_PROP_C_W_E is exactly the shape a plain assignment would have produced,
-     * so every reader — including engine.c's own provide-side field census — sees what it saw before. */
-    /* §2.2.6's URL LIST FIRST, because it is the field the delivery reads before any other and the one a host
-       cannot invent (fetch.h). A list that failed to build must never reach the record as `undefined`. */
     CHECK(!JS_IsException(url_list), "fetch: OOM building a reply's §2.2.6 URL list — `url` and `redirected` are "
                                      "read off nothing else, so the Response would report a different address "
                                      "than the one that was fetched");
@@ -1319,10 +983,6 @@ static JSValue fetch_reply_with_list(JSContext *ctx, int status, const char *sta
     v = JS_NewString(ctx, status_text ? status_text : "");
     CHECK(!JS_IsException(v), "fetch: OOM allocating a reply's status message");
     CHECK(JS_DefinePropertyValueStr(ctx, o, "statusText", v, JS_PROP_C_W_E) >= 0, "fetch: a reply record refused its status message");
-    /* §2.2.5's body, as the byte sequence it is: never a string, whose construction is a decode no standard asked
-       for, so each consumer runs its own standard's decode. It is the store's immutable buffer for these bytes
-       (solver/reply_bytes.h), the kind fetch_reply_set_body writes, so a reader holding it in place
-       (solver/dyn_body.h) reads one kind whichever builder made the record. */
     v = reply_bytes_intern(ctx, (const uint8_t *)body, body_len);
     CHECK(!JS_IsException(v), "fetch: OOM allocating a reply's body — a body that silently became empty is a "
                               "page reading a successful response with nothing in it");
@@ -1344,57 +1004,12 @@ static JSValue fetch_reply_with_list(JSContext *ctx, int status, const char *sta
     }
     CHECK(JS_DefinePropertyValueStr(ctx, o, "headers", h, JS_PROP_C_W_E) >= 0,
           "fetch: a reply record refused its header list");
-    /* AND WHAT THE HOST DECIDED THIS RESOURCE IS (fetch.h). THE COMMENT THAT STOOD HERE SAID "Asserted rather
-       than defaulted at the WRITE" AND THE NEXT LINE DEFAULTED: `computed_type ? computed_type : ""` is the
-       `?:`-past-a-broken-invariant §Offensive-programming bans by name, standing under the very assert that
-       forbids it — and a DCHECK's condition is not evaluated at all in release, so a host that had not sniffed
-       shipped a record POSITIVELY STATING that neither the server nor the bytes named this resource. The
-       default did not lose a decision; it fabricated one.
-       WHY THE `statusText` DEFAULT IN THIS SAME FUNCTION IS RIGHT AND THIS ONE WAS NOT — the asymmetry is in
-       the standards rather than in the fields. Fetch §2.2.6 "Responses" gives that field a default ITSELF:
-       "A response has an associated status message", and "Unless stated otherwise it is the empty byte
-       sequence." A computed type has none. MIME Sniffing §5.1 "Interpreting the resource metadata" spends its
-       `undefined` on the SUPPLIED type — "If supplied type is not a MIME type, the supplied MIME type is
-       undefined" — and MIME Sniffing §7 "Determining the computed MIME type of a resource" assigns on every
-       arm it can take, ending unconditionally with "The computed MIME type is the supplied MIME type". So ""
-       here is THE SNIFF HAVING RUN and answering an undefined supplied type, which is exactly the fact a host that
-       never ran it has not established. It is a value the HOST states, never one this entry may state for it.
-       IT IS A `CHECK` BECAUSE REMOVING THE `?:` MAKES THE POINTER LOAD-BEARING IN RELEASE, which
-       §Offensive-programming makes the promotion's own mechanical trigger — a dev abort traded for a release
-       segfault is not a repair — and because continuing means stamping a sniff result no host computed onto the
-       one field `solver/engine.c` reads to decide whether a reply's bytes are QUEUED AS A PROGRAM. That is
-       `fetch_reply_status_text`'s own argument about this record ("continuing means answering
-       `response.statusText` with a phrase no producer wrote") arriving at the field where the fabrication is
-       CORB-adjacent. IT FIRES FOR NOBODY TODAY: every producer passes a literal, a CHECKed essence, or its own
-       deliberate "", so this makes an already impossible state unspellable rather than reporting a live one.
-       NAMED RESIDUAL — ONE VALUE STILL CARRIES TWO FACTS, AND THE SECOND HAS NO PRODUCER.
-         NOT COVERED: the sniff is an algorithm over a WHOLE resource, so a head built before its body is complete has
-         no computed type at all, and that is a different fact from the sniff having run and answered an undefined
-         supplied type. Both are "".
-         WHAT THE NEXT DIFF BUILDS: nothing here. A value for the unrun state is minted by whichever diff
-         builds a producer that can BE in it, because one stated now would have no writer and no reader —
-         every consumer already refuses "", `mime_type_extract` failing on it because MIME Sniffing §4.4
-         "Parsing a MIME type" admits no empty token, so neither compile door reaches `mime_type_is_javascript`.
-         HOW ITS ABSENCE WOULD SHOW: a reply whose header list names a parseable `Content-Type` while its
-         `computedType` is empty — a pair the sniff's final arm cannot produce, and the first thing a head-before-body
-         producer would emit.
-         AND EXACTLY ONE CONSUMER IS BLOCKED WITHOUT THAT PRODUCER, WHICH DECIDES WHICH LANDING MINTS THE VALUE
-         AND IS WHY THE CLAUSE ABOVE SAYS `nothing here` RATHER THAN `not yet`. BLOCKED and not WANTED is the
-         whole of the distinction, and the weaker word is the one that picks the landing: the head-before-body
-         producer is NOT part of the chunk seam core/xhr/xml_http_request.c's XR_LOADING residual names, and
-         XHR would nonetheless BENEFIT from it — its stage machine already has `processResponse` and
-         `processBodyChunk` as SEPARATE stages (XR_RESPONSE before XR_LOADING) and feeds BOTH from the one
-         whole reply XR_WAIT waits for, so its XHR_HEADERS_RECEIVED fires at the wrong time. Wrong, and not
-         BLOCKED: it synthesizes that state and proceeds. The only algorithm in this tree that CANNOT
-         synthesize the head is HTML §9.2.2 "The EventSource
-         interface"' constructor step 15, which puts its refusal and its announce in `processResponse` — "if
-         res's status is not 200, or if res's `Content-Type` is not `text/event-stream`, then fail the
-         connection. Otherwise, announce the connection and interpret res's body line by line." — and an event
-         stream has no end of body to synthesize at. So a diff that builds this producer under XHR builds one
-         with no reader; it lands with that constructor, and core/eventsource/event_source_parser.h carries the
-         ordering and the two-member split.
-       RETIREMENT: this record goes when a computed type reaches this entry as a value that cannot be spelled
-       absent — the state and the string in one — because a default is then unwritable rather than forbidden. */
+    /* Stated by the host, and never "" on its behalf: "" says that the sniff ran and named nothing.
+       solver/engine.c decides from this field whether the body runs as a program. */
+
+    /* Named residual. Not covered: a head that arrives before its body, whose type no sniff has computed yet.
+       It has "" too. Next diff builds: a value for that state, with the first reader that needs it. Absence
+       shows as: an empty `computedType` beside a `Content-Type` that parses. */
     CHECK(computed_type != NULL,
           "a host built a reply without stating what it computed the resource to be — the sniff belongs to "
           "whoever read the bytes, and a host that has not decided is not finished building this record; a "
@@ -1404,7 +1019,6 @@ static JSValue fetch_reply_with_list(JSContext *ctx, int status, const char *sta
     CHECK(!JS_IsException(v), "fetch: OOM allocating a reply's computed MIME type");
     CHECK(JS_DefinePropertyValueStr(ctx, o, "computedType", v, JS_PROP_C_W_E) >= 0,
           "fetch: a reply record refused its computed MIME type");
-    /* The filtered response this is (fetch.h), stated by the host; the reader is fatal on anything else. */
     CHECK(type != NULL && (!strcmp(type, "basic") || !strcmp(type, "cors") || !strcmp(type, "opaque")),
           "a host built a reply without stating which Fetch §2.2.6 filtered response it is");
     v = JS_NewString(ctx, type);
@@ -1425,9 +1039,8 @@ JSValue fetch_reply_new(JSContext *ctx, int status, const char *status_text, con
                                  response_url_list(ctx, url_list, url_list_n), computed_type, type);
 }
 
-/* A reply no server sent, of filtered type `type`, with the URL list `url_list` (taken): no body for JS_UNDEFINED
-   (an opaque reply), an unknown body for a concolic, or the bytes of a String a candidate re-fire substituted.
-   `body` is consumed. */
+/* A reply that no server sent, with the URL list `url_list`. `body` is JS_UNDEFINED for no body, an unknown, or
+   the String that a candidate substitutes. Both are taken. */
 static JSValue fetch_reply_forced_with(JSContext *ctx, JSValue url_list, const char *type, JSValue body,
                                        const HeaderList *headers, const char *computed_type)
 {
@@ -1437,7 +1050,7 @@ static JSValue fetch_reply_forced_with(JSContext *ctx, JSValue url_list, const c
         o = fetch_reply_with_list(ctx, 200, "", headers, "", 0, url_list, computed_type, type);
     } else if (concolic_is(body)) {
         o = fetch_reply_with_list(ctx, 200, "", headers, "", 0, url_list, computed_type, type);
-        /* Whatever bytes a server sends, text() makes a String of them. */
+        /* `text()` makes a String of any bytes. */
         concolic_mark_json_value(body);
         CHECK(JS_DefinePropertyValueStr(ctx, o, "unknownBody", body, JS_PROP_C_W_E) >= 0,
               "fetch: a reply record refused its unknown body");
@@ -1457,7 +1070,6 @@ static JSValue fetch_reply_forced_with(JSContext *ctx, JSValue url_list, const c
     return o;
 }
 
-/* The same, with no header list: a reply no server answered states no header. */
 static JSValue fetch_reply_forced(JSContext *ctx, JSValue url_list, const char *type, JSValue body)
 {
     return fetch_reply_forced_with(ctx, url_list, type, body, NULL, "");
@@ -1472,12 +1084,11 @@ JSValue fetch_reply_unknown(JSContext *ctx, const char *url, const char *mode)
     bool same;
 
     url_record_init(&u);
-    /* The address a park carries went through the URL parser, so it parses again. */
+    /* It parsed when it was parked. */
     CHECK(fetch_parse_url(ctx, &u, url, strlen(url)), "fetch: a declined request's address does not parse");
     same = origin_same_as_url(origin_agent(), &u);
     url_record_free(&u);
-    /* §4.1 Main fetch's response tainting: same origin is basic, `cors` is cors, `no-cors` is opaque. A
-       `same-origin` request to another origin is a network error, which the failure arm already is. */
+    /* §4.1's response tainting. A `same-origin` request to another origin is a network error. */
     type = same ? "basic" : m == FETCH_MODE_CORS ? "cors" : m == FETCH_MODE_NO_CORS ? "opaque" : NULL;
     if (!type)
         return JS_UNINITIALIZED;
@@ -1490,8 +1101,7 @@ JSValue fetch_reply_unknown(JSContext *ctx, const char *url, const char *mode)
         shape = lexbor_malloc(n);
         CHECK(shape != NULL, "fetch: OOM spelling an unknown reply body's provenance");
         snprintf(shape, n, "{%s}", src);   /* a source's shape is its provenance in braces (concolic.h) */
-        /* The world's: a server states these bytes, and no example: no server was asked. A candidate re-fire
-           substituting its payload at this source answers those bytes instead. */
+        /* The world's bytes, with no example, since no server was asked. */
         body = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_ALL, JS_UNDEFINED);
         free(shape);
         free(src);
@@ -1530,10 +1140,9 @@ JSValue fetch_main_same_origin_unknown(JSContext *ctx, JSValueConst current)
 
     DCHECK(concolic_is(current), "the same-origin test over an unknown current URL was asked of a known one — a "
                                  "known address is parsed and compared (fetch_reply_unknown)");
-    /* §7.1.1 step 1: an opaque origin is same origin only with itself, and a URL's origin is a new one. */
+    /* An opaque origin is same origin only with itself (HTML §7.1.1), and a URL's is a new one. */
     if (origin_is_opaque(self))
         return JS_FALSE;
-    /* URL §6.1's origin getter over the record, as a page's `new URL(address, base).origin` reads it. */
     origin = url_member_unknown(ctx, current, URL_ORIGIN);
     mine = JS_NewString(ctx, origin_serialized(self));
     CHECK(!JS_IsException(mine), "fetch: OOM spelling this agent's origin");
@@ -1543,8 +1152,7 @@ JSValue fetch_main_same_origin_unknown(JSContext *ctx, JSValueConst current)
     return same;
 }
 
-/* The URL list «current» of a reply to an unknown address under `m`, or JS_UNDEFINED for `same-origin`, whose
-   only completion at another origin is the network error. */
+/* The URL list of a reply to an unknown address, or JS_UNDEFINED for `same-origin`, which can only fail. */
 static JSValue fetch_reply_unaddressed_list(JSContext *ctx, JSValueConst current, FetchMode m)
 {
     JSValue list;
@@ -1554,9 +1162,7 @@ static JSValue fetch_reply_unaddressed_list(JSContext *ctx, JSValueConst current
                                  "the display shape of the address is no URL");
     if (m == FETCH_MODE_SAME_ORIGIN)
         return JS_UNDEFINED;
-    /* §4.1 Main fetch: "If internalResponse's URL list is empty, then set it to a clone of request's URL list",
-       which is « current URL » for a request no redirect grew. Defined, never [[Set]], for response_url_list's
-       reason: the Array's prototype is the page's. */
+    /* Main fetch's clone of the request's URL list. */
     list = JS_NewArray(ctx);
     CHECK(!JS_IsException(list), "fetch: OOM building an unaddressed reply's URL list");
     CHECK(JS_DefinePropertyValueUint32(ctx, list, 0, JS_DupValue(ctx, current), JS_PROP_C_W_E) >= 0,
@@ -1574,7 +1180,7 @@ JSValue fetch_reply_attacker_body(JSContext *ctx, const char *src)
     JSValue body;
 
     CHECK(shape != NULL, "fetch: OOM spelling the attacker's reply body's provenance");
-    snprintf(shape, n, "{%s}", src);   /* a source's shape is its provenance in braces (concolic.h) */
+    snprintf(shape, n, "{%s}", src);   /* as above */
     body = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_ALL, JS_UNDEFINED);
     lexbor_free(shape);
     return body;
@@ -1602,17 +1208,13 @@ JSValue fetch_reply_attacker_served(JSContext *ctx, const char *url, const char 
     JSValue o;
 
     DCHECK(src != NULL && *src && url != NULL && *url, "the attacker's server answered with no source or no URL");
-    /* §4.1 Main fetch step 12: a `same-origin` request to another origin is a network error. */
     if (m == FETCH_MODE_SAME_ORIGIN)
         return JS_NULL;
     DCHECK(m == FETCH_MODE_NO_CORS || m == FETCH_MODE_CORS,
            "a request reached the attacker's server in a mode §4.1 step 12 does not answer over HTTP(S)");
-    /* The reply the serve contract states: 200 with
-       the act's bytes and `Content-Type: text/javascript`, which a module script's JavaScript MIME type test
-       reads. Its CORS headers pass Fetch §4.10 for every request, which the "cors" type states; an opaque
-       filtered response's header list is « » (Fetch §2.2.6 Responses). The computed type stays empty: it is
-       the trusted zone's sniff, which no serve act passes, and the program queue that reads it learns the
-       app's own chunks, so it must not run the attacker's bytes as code the page never runs. */
+    /* What a serve act promises: status 200, its bytes and `Content-Type: text/javascript`, which a module
+       script's type test reads. An opaque response shows no headers. The computed type stays empty, because the
+       program queue that reads it runs the app's own chunks. */
     if (m == FETCH_MODE_CORS) header_list_append(&hl, "Content-Type", "text/javascript");
     o = fetch_reply_forced_with(ctx, response_url_list(ctx, list, 1), m == FETCH_MODE_CORS ? "cors" : "opaque",
                                 fetch_reply_attacker_body(ctx, src), &hl, "");
@@ -1640,16 +1242,16 @@ JSValue fetch_reply_unaddressed_world(JSContext *ctx, JSValueConst current, cons
     n = strlen(src) + 3;
     shape = lexbor_malloc(n);
     CHECK(shape != NULL, "fetch: OOM spelling an unknown reply body's provenance");
-    snprintf(shape, n, "{%s}", src);   /* a source's shape is its provenance in braces (concolic.h) */
-    /* The world's, as fetch_reply_unknown's body is: the server states these bytes, and no example. */
+    snprintf(shape, n, "{%s}", src);
+    /* The world's bytes, with no example. */
     body = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_ALL, JS_UNDEFINED);
     lexbor_free(shape);
     free(src);
     return fetch_reply_forced(ctx, list, "cors", body);
 }
 
-/* One of fetch_reply_unknown's two fields, read as the record's OWN slot: every other record lacks both, and a
-   [[Get]] would then walk the page's Object.prototype and could run its getter. Owned, or JS_UNDEFINED. */
+/* A field that most records lack, read as the record's own slot, so that no getter of the page runs. Owned, or
+   JS_UNDEFINED. */
 static JSValue fetch_reply_own_field(JSContext *ctx, JSValueConst reply, const char *name)
 {
     JSAtom a = JS_NewAtom(ctx, name);
@@ -1677,7 +1279,7 @@ bool fetch_reply_unobserved(JSContext *ctx, JSValueConst reply)
     JSValue v;
     bool r;
 
-    if (!JS_IsObject(reply)) return false;   /* a network error is nobody's reply */
+    if (!JS_IsObject(reply)) return false;
     v = fetch_reply_own_field(ctx, reply, "unobserved");
     r = JS_IsBool(v) && JS_ToBool(ctx, v);
     JS_FreeValue(ctx, v);
@@ -1705,15 +1307,13 @@ FetchReplyType fetch_reply_type(JSContext *ctx, JSValueConst reply)
     else if (s && !strcmp(s, "opaque")) t = FETCH_REPLY_OPAQUE;
     if (s) JS_FreeCString(ctx, s);
     JS_FreeValue(ctx, v);
-    /* Fatal in release: the type decides whether the page may read the body, and an unread field would be
-       answered by whichever arm a consumer wrote as its else. */
+    /* Fatal in release too, since the type decides whether the page may read the body. */
     CHECK(t != 0, "the host's reply record states no Fetch §2.2.6 filtered response type (`basic`, `cors` or "
                   "`opaque`) — the trusted zone decides it from the request's mode and origin, and an absent one "
                   "is a producer that stopped stating it");
     return t;
 }
 
-/* THE COMPUTED TYPE, READ BACK — see fetch.h for why it is read and never derived. */
 char *fetch_reply_computed_type(JSContext *ctx, JSValueConst reply)
 {
     JSValue v;
@@ -1724,12 +1324,8 @@ char *fetch_reply_computed_type(JSContext *ctx, JSValueConst reply)
            "a computed MIME type was asked of something that is not the host's reply record — qjs_provide "
            "parses the trusted zone's JSON and every C host builds the same record, and a network error is "
            "the JSON `null`");
-    if (!JS_IsObject(reply)) return NULL;   /* a network error: nothing answered, so nothing was computed */
+    if (!JS_IsObject(reply)) return NULL;
     v = JS_GetPropertyStr(ctx, reply, "computedType");
-    /* THE FIELD IS ASSERTED, NEVER DEFAULTED — CLAUDE.md's greppable contract, from the reader's end. The
-       trusted zone's `safeFetch` stamps it on every path it has and `fetch_reply_new` takes it as a parameter,
-       so `undefined` here is a producer that stopped and would otherwise become a plausible "no type" that is
-       indistinguishable from a server that really named none. */
     DCHECK(JS_IsString(v),
            "the host's reply record carries no `computedType` — the zone that READ THE BYTES is the one that "
            "may decide what a resource is, and a record without that decision is a producer that did not "
@@ -1741,8 +1337,6 @@ char *fetch_reply_computed_type(JSContext *ctx, JSValueConst reply)
     return out;
 }
 
-/* §2.2.6 "Responses"' STATUS MESSAGE, READ BACK — see fetch.h for why the empty string is the one
-   default that cannot show as one. */
 char *fetch_reply_status_text(JSContext *ctx, JSValueConst reply)
 {
     JSValue v;
@@ -1753,9 +1347,7 @@ char *fetch_reply_status_text(JSContext *ctx, JSValueConst reply)
            "a status message was asked of something that is not the host's reply record — qjs_provide parses "
            "the trusted zone's JSON and every C host builds the same record, and a network error is the JSON "
            "`null`");
-    /* §2.2.6 gives a network error the EMPTY status message, so answering "" here would be spec-correct and
-       would delete the distinction this reader exists for. NULL says nothing answered; "" says it answered and
-       named nothing. */
+    /* NULL and not "", which is what an HTTP/2 reply has. */
     if (!JS_IsObject(reply)) return NULL;
     v = JS_GetPropertyStr(ctx, reply, "statusText");
     DCHECK(JS_IsString(v),
@@ -1767,8 +1359,6 @@ char *fetch_reply_status_text(JSContext *ctx, JSValueConst reply)
            "account of a blocked request would arrive here already deleted, wearing the shape of an ordinary "
            "HTTP/2 reply");
     s = JS_ToCString(ctx, v);
-    /* ALWAYS FATAL, for `status`' coercion reason: there is no message to continue with, and continuing means
-       answering `response.statusText` with a phrase no producer wrote. */
     CHECK(s != NULL,
           "fetch: a reply record's `statusText` would not read back as a C string — the field is written as a "
           "string by every producer, so this is OOM or a value the page put where the trusted zone's reason "
@@ -1780,7 +1370,6 @@ char *fetch_reply_status_text(JSContext *ctx, JSValueConst reply)
     return out;
 }
 
-/* Fetch §2.2.6 "Responses"' URL, the last item of the record's URL list; see fetch.h. */
 char *fetch_reply_url(JSContext *ctx, JSValueConst reply)
 {
     JSValue ul, last;
@@ -1809,11 +1398,6 @@ char *fetch_reply_url(JSContext *ctx, JSValueConst reply)
     return out;
 }
 
-/* §2.2.6 "Responses"' STATUS, READ BACK — see fetch.h for why it is one reader and not a literal per caller. */
-/* Fetch §2.2.3 "Statuses"' null body status, as the one spelling of that list in this tree — see fetch.h for
-   why it is not a `static` in the consumer that happened to need it first. It is the SAME five statuses
-   core/fetch/response.c's §5.5 "Response class" constructor test asks about and the same five Fetch §4.1
-   "Main fetch" nulls a body for, so a reader here and a reader there cannot disagree. */
 int fetch_status_is_null_body(int status)
 {
     return status == 101 || status == 103 || status == 204 || status == 205 || status == 304;
@@ -1829,22 +1413,15 @@ int fetch_reply_status(JSContext *ctx, JSValueConst reply)
            "a status was asked of something that is not the host's reply record — qjs_provide parses the "
            "trusted zone's JSON and every C host builds the same record, and a network error is the JSON "
            "`null`");
-    if (!JS_IsObject(reply)) return 0;   /* §2.2.6: a network error's status IS 0 — the answer, not a sentinel */
+    if (!JS_IsObject(reply)) return 0;   /* §2.2.6's status of a network error */
     v = JS_GetPropertyStr(ctx, reply, "status");
-    /* THE FIELD IS ASSERTED, NEVER DEFAULTED. `fetch_reply_new` defines it on every record and the trusted
-       zone stamps it on the JSON qjs_provide parses, so `undefined` here is a producer that stopped — and it
-       is the one absence that cannot show as one, because its coercion is 0 and 0 is a status §2.2.6 gives a
-       meaning to. */
+    /* An absent status would coerce to 0, the status of a network error. */
     DCHECK(JS_IsNumber(v),
            "the host's reply record carries no `status` — every producer writes a NUMBER there, and an absent "
            "one coerces to 0, which is Fetch §2.2.6 \"Responses\"' NETWORK-ERROR status: every reply this "
            "engine ever fetched would read as a request that never reached a server, with nothing to say so");
     coerced = JS_ToInt32(ctx, &st, v);
     JS_FreeValue(ctx, v);
-    /* ALWAYS FATAL, BECAUSE THERE IS NO ANSWER TO CONTINUE WITH. A status that would not coerce is a value the
-       page put where the trusted zone's number belongs, and every consumer of this reader decides from the
-       number whether the server ANSWERED the request or REFUSED it — so proceeding on a guess is the reply of
-       a refusal being mined as though it described the resource. */
     CHECK(coerced == 0,
           "fetch: a reply record's `status` refused an integer coercion — the field is written as a number by "
           "every producer, so a value that throws out of ToNumber is not a status this seam can report");
@@ -1855,19 +1432,15 @@ int fetch_reply_status(JSContext *ctx, JSValueConst reply)
     return st;
 }
 
-/* SETTLING A REQUEST §4.1 MAIN FETCH STEP 7 REFUSED — a bad port, or a Content Security Policy that blocks it.
-   The settle runs through a FLOW, because resolving reads `then` off the value and the page owns that
-   prototype. `value` is consumed.
-   §4.3's two locally-answered schemes used to settle through here as well, out of two arms written into this
-   function. They are core/fetch/scheme_fetch.c's now, and they settle through the SAME `deliver` closure a
-   host reply settles through — which is why this is left with the one caller that has no reply at all. */
+/* Settles the promise of a request that Main fetch blocked, through a flow, because resolving can run the
+   page's code. `value` is consumed. */
 static void fetch_settle_local(JSContext *ctx, JSValue *resolving, JSValue value, int reject)
 {
     if (JS_IsException(value))
         return;
     if (JS_CallAsFlow(ctx, resolving[reject], value) < 0) {
         JSValue exc = JS_GetException(ctx);
-        JS_FreeValue(ctx, exc);   /* the page's own handler threw; that is its completion, not this call's */
+        JS_FreeValue(ctx, exc);   /* the page's own handler threw */
     }
     JS_FreeValue(ctx, value);
 }
@@ -1883,7 +1456,7 @@ FetchBodyClass fetch_body_class_of(const BodyState *b, bool grounded)
     switch (body_state_content(b, &bytes, &len)) {
     case BODY_NONE:   return FETCH_BODY_NONE;
     case BODY_SHAPE:  return grounded ? FETCH_BODY_EXAMPLE : FETCH_BODY_UNKNOWN;
-    case BODY_STREAM: return FETCH_BODY_UNKNOWN;   /* refused before the park (js_fetch's stream DCHECK) */
+    case BODY_STREAM: return FETCH_BODY_UNKNOWN;   /* refused before the park */
     case BODY_BYTES:  break;
     }
     DCHECK(!grounded, "a body holding bytes was said to be grounded on an unknown's example — only BODY_SHAPE "
@@ -1893,25 +1466,9 @@ FetchBodyClass fetch_body_class_of(const BodyState *b, bool grounded)
         if (span[i].example == NULL) return FETCH_BODY_UNKNOWN;
     return nspan > 0 ? FETCH_BODY_EXAMPLE : FETCH_BODY_CONCRETE;
 }
-/* FIVE FACTS OF THIS REQUEST COME OFF §2.2.5's RECORD, AND THIS IS WHERE BYTES ARE BORROWED OUT OF THEM. The
-   record carries JSValues so a deep fork can re-take them (request.h); the host seam below carries
-   `const char *`, because `FetchRequest` and `CspRequestMetadata` are read by the TRUSTED ZONE across a
-   boundary no JSValue crosses.
-   THEY SPLIT BY WHETHER ANYTHING DOWNSTREAM HOLDS THE POINTER, which is the only thing that decides where a
-   borrow is given back. `FetchRequest.method` and `.destination` are `const char *` members and
-   `CspRequestMetadata.integrity` is a borrowed pointer, so those THREE must outlive `fetch_owe` and are taken
-   near the top and released at the single exit. `mode` and `credentials` are CONSUMED INTO AN ENUM
-   (`FetchMode`, `FetchCredentialsMode`) and nothing downstream holds their tokens at all: the mode's borrow is
-   given back on the line after it is read, and `credentials` is hoisted beside the three only because its read
-   sits inside two nested blocks where a fourth local-and-free bracket would be noise — stated so a reader does
-   not take its position for a lifetime requirement it does not have.
-   A CONVERSION PER READ WOULD BE THE SAME BYTES SEVERAL TIMES AND THE SAME OWNERSHIP RULE SEVERAL TIMES, which
-   is the shape a later diff gets wrong by one. The record was filled by §5.4 steps 10-27, and a request that
-   reached this seam is one whose method the standard has already normalized and refused. */
-/* The bytes the host edge is handed for a request record field that §5.4 can leave unknown (the method, the
-   referrer, the integrity metadata), owned (JS_FreeCString), with their length, and what they are: the String
-   itself; for an unknown, its example where it has one at the park — an arm that contradicted the example
-   since §5.4 derived the field grounds nothing, as the body's does — and its display shape otherwise. */
+/* The bytes and class of a request record's field that §5.4 can leave unknown (the method, the referrer, the
+   integrity metadata): the String, or an unknown's example where it has one now, or its display shape. Owned:
+   free with JS_FreeCString. */
 static FetchMethodClass fetch_record_bytes(JSContext *ctx, JSValueConst v, const char **pbytes, size_t *plen)
 {
     JSValue ex;
@@ -1940,32 +1497,13 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
     JSValue promise, resolving[2], deliver, call;
     JSValueConst data[3];
     const char *u;
-    /* §5.4 step 2'S PARSED URL, kept for the host below. See where it is filled. */
+    /* §5.4 step 5's parsed URL, for the host */
     char *abs = NULL;
-    /* FETCH §2.2.5's TWO METADATA FIELDS OF THIS REQUEST, composed HERE because the block below declares a
-       `UrlRecord rec` that shadows this function's request record — and read off the RECORD rather than
-       written as constants, for the reason `req.destination` two screens down is read off it: §5.4 is the one
-       application of RequestInit and a second copy of any of its members drifts from it.
-       THE INTEGRITY METADATA IS A REAL FIELD A PAGE CAN SET. §5.4 "Request class"'s constructor states it —
-       "If init[\"integrity\"] exists, then set request's integrity metadata to it" — so `fetch(u, {integrity:
-       \"sha256-…\"})` carries a digest that CSP §6.7.2.4 is entitled to see. It does not change THIS call's
-       verdict today and that is the algorithm's doing rather than a shortcut: §6.8.1 gives a `fetch()` the
-       empty destination, whose effective directive is `connect-src`, and §6.1.2.1 "connect-src Pre-request
-       check" has no integrity arm — only the script directives reach §6.7.1.1. Carrying the field anyway is
-       what keeps the request's state a fact about the REQUEST rather than about the check that happens to
-       read it, so the day §6.8.1 routes one of these to a script directive nothing here has to change.
-       THE CRYPTOGRAPHIC NONCE METADATA AND THE PARSER METADATA ARE BOTH UNSTATED, and that is §5.4's answer
-       and not this file's: the constructor sets neither on any path, and there is no element behind a
-       `fetch()` for §2.2.5's note — "generally populated from attributes and flags on the HTML element
-       responsible for creating a request" — to draw either from. Each holds its initial empty string. They
-       are written out rather than left to csp_request_metadata_unstated because the INTEGRITY beside them is
-       stated, and this record's three fields do not all come from one claim. */
+    /* The integrity metadata comes from §5.4's `integrity` member. The constructor sets neither the nonce nor
+       the parser metadata, so both keep their initial value. */
     CspRequestMetadata csp_meta;
     FetchMode req_mode;
-    /* THE BORROWS THAT OUTLIVE THE SEAM — see this function's banner for which of them have to and which is
-       here for shape. NULL-initialized so the single exit's give-back is one unconditional run of four frees
-       rather than four tests: `JS_FreeCString` over NULL is a no-op, and the early return above happens before
-       any of them is taken. */
+    /* Borrowed from the record until fetch_owe has returned, and freed at the one exit. */
     const char *m_method = NULL, *m_dest = NULL, *m_integrity = NULL, *m_cred = NULL;
     const char *m_ref = NULL, *m_refpol = NULL;
     size_t integrity_len = 0, scratch_len = 0;
@@ -1975,7 +1513,6 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
     promise = JS_NewPromiseCapability(ctx, resolving);
     if (JS_IsException(promise))
         return promise;
-    /* §5.6 step 11, before step 12's fetch: the abort steps go on requestObject's signal, when there is one. */
     call = fetch_call_record_new(ctx);
     if (abort_signal_is(ctx, signal)) {
         JSValue algo;
@@ -1986,21 +1523,15 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
         DCHECK(g_abort_stepid >= 0, "fetch() added its abort steps before their machine was declared");
         algo = JS_NewStepClosure(ctx, g_abort_stepid, 0, 3, data);
         CHECK(!JS_IsException(algo), "fetch: OOM minting §5.6 step 11's abort steps");
-        abort_signal_add_algorithm(ctx, signal, algo);   /* BORROWED: the signal takes its own reference */
+        abort_signal_add_algorithm(ctx, signal, algo);   /* borrowed: the signal takes its own reference */
         JS_FreeValue(ctx, algo);
     }
-    /* THE CONCRETE PROJECTION IS ASKED FOR EXPLICITLY. A URL built out of unknown external input is a CONCOLIC,
-       and the ToString boundary owes C a real string rather than one — so this edge reads the concolic's own
-       SHAPE, which is the display form the @H surface reports ("/api/{location.hash}"). Coercing it
-       generically would either crash at that boundary or, worse, quietly de-taint the URL. */
-    /* What the URL is (core/fetch/fetch.h's FetchAddressClass): §5.4 step 5 left `req_url` a string beside a
-       concolic `url` exactly where it grounded the address on its example. */
+    /* An unknown address is given to the host as its display shape, asked for by name, because converting the
+       value would lose its source. */
+    /* `req_url` is a string beside an unknown `url` exactly where its example grounded it. */
     address = !concolic_is(url) ? FETCH_ADDRESS_CONCRETE
             : JS_IsString(req_url) ? FETCH_ADDRESS_EXAMPLE : FETCH_ADDRESS_UNKNOWN;
     if (concolic_is(url)) {
-        /* the SHAPE, made a real string first, so there is exactly ONE ownership rule for `u` below. A live
-           concolic always HAS one (solver/concolic.c mints it with the value), so the `: "{}"` that stood here
-           guarded a state that cannot arise and would have sent this request to an address spelled `{}`. */
         const char *sh = concolic_shape_c(url);
         JSValue sv;
         DCHECK(sh != NULL, "a concolic URL reached §5.4 with no display shape — the shape is what this edge "
@@ -2012,9 +1543,7 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
     } else {
         u = JS_ToCString(ctx, url);
     }
-    /* ALWAYS FATAL: request_init_apply returns 0 only with every field placed (its closing assert), and the
-       bytes borrowed below are a release read of these values. The integrity's LENGTH is the value's own:
-       §2.2.5's integrity metadata is a byte sequence and a JS string may hold an interior NUL. */
+    /* An integrity string may hold a U+0000, so its length is taken from the value. */
     CHECK(rec != NULL && (JS_IsString(rec->integrity) || concolic_is(rec->integrity)),
           "fetch() reached the host edge with a request record carrying no integrity metadata — Fetch §5.4 "
           "step 23 fills it on every path and §2.2.5 makes the empty string its initial value, so an absent "
@@ -2027,48 +1556,30 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
     m_refpol    = JS_ToCString(ctx, rec->referrer_policy);
     CHECK(m_integrity && m_method && m_dest && m_cred && m_ref && m_refpol,
           "OOM borrowing the §2.2.5 request record's bytes for the trusted host seam");
-    /* An unknown integrity with no example is stated as one, so §4.1 step 7's two readers of the field
-       (CSP §6.7.1.1 step 1.2 and SRI §3.8.2 step 3) answer over the unknown rather than over its shape. */
     csp_meta = integrity_class == FETCH_METHOD_UNKNOWN
              ? csp_request_metadata_integrity_unknown(/*cryptographic nonce metadata*/ "", 0,
                                                       /*parser metadata*/ CSP_PARSER_METADATA_EMPTY)
              : csp_request_metadata(/*cryptographic nonce metadata*/ "", 0,
                                     m_integrity, integrity_len,
                                     /*parser metadata*/ CSP_PARSER_METADATA_EMPTY);
-    /* AND §2.2.5's MODE, READ HERE FOR csp_meta's REASON: the §4.3 block below declares its own `UrlRecord
-       rec`, which shadows the request record, so both facts this function takes OFF that record are taken
-       before the shadow rather than reached for inside it. */
     {
-        /* THE MODE IS CONSUMED INTO A DOMAIN AND NOT CARRIED, so its bytes are borrowed and given back right
-           here rather than joining the four above: `FetchMode` is an enum and nothing downstream holds the
-           token. */
         const char *mode_c = JS_ToCString(ctx, rec->mode);
         CHECK(mode_c != NULL, "OOM borrowing §2.2.5's mode for §4.1 step 7's Integrity Policy disjunct");
         req_mode = fetch_mode_of_token(mode_c);
         JS_FreeCString(ctx, mode_c);
     }
     if (u) {
-        /* §4.3 SCHEME FETCH: "Switch on request's current URL's scheme". The scheme is what the URL PARSER
-           says it is and not what the string starts with, so the URL is parsed here and every arm below reads
-           that record — which is also what lets §6 have the parsed URL it asserts on. A concrete URL is
-           parsed from §5.4 step 5's serialization (`req_url`), which the parser accepts against any base. A
-           concolic's shape may parse or not, and is none of the local arms either way. */
+        /* The parsed URL decides the scheme. A shape may parse or not. */
         UrlRecord rec;
         const char *scheme;
-        /* What is parsed: §5.4 step 5's serialization where the string arm made one, else the value's own
-           string (a Request input's URL, or a concolic's shape). */
         const char *pu = JS_IsString(req_url) ? JS_ToCString(ctx, req_url) : NULL;
         const char *src = pu ? pu : u;
 
         CHECK(!JS_IsString(req_url) || pu != NULL, "OOM borrowing Fetch §5.4 step 5's parsed URL");
         url_record_init(&rec);
         scheme = fetch_parse_url(ctx, &rec, src, strlen(src)) ? rec.scheme : NULL;
-        /* WHETHER THIS FLOW HAS A URL AT ALL, asked ONCE because two different steps below turn on the same
-           one fact. A CONCOLIC's parse produced a record out of a DISPLAY FORM: its shape
-           `/api/u?uid={state}.id` does parse, and it is not the address the request will go to — §5.4 step 2's
-           URL is unknown for exactly as long as the value is, unless step 5 grounded it on its example. Every algorithm that reads a URL record as the
-           request's URL is therefore off for it, which is why the serialization below and §2.9 above it read
-           this and not the parse's own success. */
+        /* A shape can parse, and is still not the address that the request goes to, so no algorithm below reads
+           it as the request's URL. */
         bool url_is_real = address != FETCH_ADDRESS_UNKNOWN;
 
         DCHECK(scheme != NULL || !url_is_real,
@@ -2076,31 +1587,10 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
                "§5.4 step 5's own serialization (FETCH_RECORD), or a Request input's serialized URL, and a "
                "serialized URL parses against any base, so this is the parser and its serializer disagreeing");
 
-        /* §4.1 MAIN FETCH STEP 7, and it runs HERE — before §4.3's scheme fetch, which is step 12 — because
-           that is the order the two steps are in. "If should request be blocked due to a bad port, should
-           fetching request be blocked as mixed content, should request be blocked by Content Security Policy,
-           or should request be blocked by Integrity Policy Policy returns blocked, then set response to a
-           network error", and §5.6 step 12's processResponse
-           step 3 makes a network error a rejected TypeError. It is the same settle §4.3's two local schemes
-           reject through, and it returns before the host is owed anything: a blocked request must never
-           become a pending entry, or the flow parks forever on a reply the trusted zone was never asked for.
-           THE STEP IS ONE DISJUNCTION AND IS WRITTEN AS ONE. CSP §4.1.2 is the second of its three checks
-           (core/frame/policy_container.h), asked of THIS document's policy container with Fetch §2.2.5's
-           DESTINATION for a `fetch()`, which is the EMPTY STRING — §6.8.1's first row, and the reason
-           `connect-src` is the directive that governs this call. A fresh request has a REDIRECT COUNT of 0,
-           which is what makes a `script-src https://cdn/a/` path-part mean the path it says.
-           A CONCOLIC IS ALLOWED, and soundly so rather than by omission: §2.9 asks whether the port is one of
-           83 numbers, an unknown value answers neither yes nor no, and the solver's rule for an undecided
-           predicate is that uncertainty KEEPS the arm. Blocking on the accident that a shape's text carried
-           `:25` would delete a real endpoint from the surface. The same sentence covers §4.1.2: a policy is
-           matched against a URL, and a shape is not the URL the request will go to. */
-        /* FETCH §4.1 "Main fetch" STEP 6, BEFORE STEP 7. §5.4's Request has the EMPTY destination, which is
-           none of Mixed Content §4.1's three, so this answers NULL and `abs` below is the address step 2
-           resolved. It is asked anyway, for the reason the disjunction is one component: a step some entries
-           ask and others do not is one missing capability wearing two names. */
+        /* §4.1 Main fetch steps 4, 6 and 7, before §4.3's scheme fetch. A blocked request is a network error,
+           which rejects the promise, and never becomes a park. An unknown address is not blocked: no check can
+           answer for it. */
         if (url_is_real) {
-            /* §5.4's constructor steps set no INITIATOR — the field's §2.2.5 initial value — so NULL is this
-               algorithm's answer and not a value this entry failed to read off the record. */
             char *up;
 
             fetch_main_report_csp(ctx, src, /*destination*/ "", csp_meta);   /* §4.1 step 4 */
@@ -2127,35 +1617,14 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
             JS_FreeValue(ctx, call);
             return promise;
         }
-        /* §5.4 STEP 2'S ANSWER, KEPT RATHER THAN THROWN AWAY — and this is the whole of the fix. The parse
-           above already resolved the page's string against the API base URL, which is what step 2 says the
-           request's URL IS; the record was then freed and the host was handed `u`, the RAW string the page
-           wrote. So a bundle's ordinary `fetch('/api/users')` asked the trusted zone to fetch the nine
-           characters `/api/users`, and Fetch §4.1 "Main fetch" — "If internalResponse's URL list is empty,
-           then set it to a clone of request's URL list" — gave the reply a list whose one member is a
-           relative reference. `response.url` then runs the URL
-           parser back over that member with NO BASE, because every item of a URL list is absolute by the time
-           it is in one, and refuses it: `a response's URL list held a string the URL parser refuses`, which is
-           where the WPT corpus aborts. Every host was papering over it differently — the smoke fixture
-           re-resolves against the document address before building its reply, the WPT runner passes `req.url`
-           straight through and aborts — which is exactly the shape of a contract that was never stated.
-           IT ALSO GIVES THE ENDPOINT SURFACE ITS HOST. `<METHOD> <host><path>` is the identity a learned schema
-           is filed under (engine.c), and a relative reference has no host to file it by, so two origins'
-           `/api/users` were one key.
-           A CONCOLIC IS EXEMPT, and that is not an oversight to tidy later: its shape is a DISPLAY form, not a
-           URL. `/api/u?uid={state}.id` does parse — the parser percent-encodes the braces — and serializing it
-           would hand back `%7Bstate%7D.id`, which is the quiet de-tainting the projection above exists to
-           prevent. A shape stays the shape. */
+        /* The host is given the parsed URL, since the page's string may be relative. A shape is kept as it is:
+           serialized, its braces would be escaped. */
         if (url_is_real)
             abs = url_serialize(&rec, /*exclude_fragment*/ false);
         url_record_free(&rec);
         JS_FreeCString(ctx, pu);
     }
     if (u) {
-        /* TWO CAPTURES, not three. The request's URL used to ride the closure and become the Response's `url`;
-           §2.2.6 makes that the last item of the response's URL LIST, which the trusted host observes and
-           delivers on the reply — so the capture is gone rather than kept beside the list as a second answer
-           to one question. */
         data[FETCH_DELIVER_RESOLVE] = resolving[0];
         data[FETCH_DELIVER_REJECT] = resolving[1];
         data[FETCH_DELIVER_RECORD] = call;
@@ -2164,11 +1633,6 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
         if (!JS_IsException(deliver)) {
             FetchRequest req = {0};
             JS_SetPropertyStr(ctx, call, "controller", JS_DupValue(ctx, deliver));
-            /* `GET` IS THE REQUEST'S OWN METHOD, NOT A HOLE FILLED HERE — Fetch §2.2.5 "Requests": "A request has an
-               associated method (a method). Unless stated otherwise it is `GET`." The park is keyed on
-               (method, url) (solver/engine.h), so a request that reached the seam unnamed would collect another
-               request's reply. IT IS ON THE RECORD NOW, which is where this comment said it belonged: §5.4
-               step 25 writes it there, and `GET` is what step 12 leaves standing for a page that named none. */
             DCHECK(*m_method,
                    "fetch() reached the host edge with a request record carrying no method — Fetch §5.4 step 25 "
                    "fills it on every path and §2.2.5 gives a request `GET` unless stated otherwise, so an "
@@ -2176,49 +1640,17 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
                    "bytes rather than the value because that is what the park is keyed on");
             req.method = m_method;
             req.method_class = method_class;
-            /* AND THE METADATA THE CHECK ABOVE WAS GIVEN, ON THE REQUEST — so the park's own §4.1 step 7 asks
-               the identical question of the identical request. It is the same value and not a second reading
-               of §5.4: `csp_meta` is composed once, above, out of the record's integrity and §5.4's unstated
-               nonce. */
             req.metadata = csp_meta;
-            /* THE PARSED URL WHERE THERE IS ONE. `u` survives as the fallback for the two inputs that have no
-               parsed form: a concolic's shape, and a relative reference in a document with no address at all
-               (fetch_parse_url is absolute-only then, which is the honest answer for a platform-less build). */
+            /* The parsed URL, or an unknown's shape. */
             req.url = abs ? abs : u;
-            /* AND ITS DESTINATION IS THE EMPTY STRING, WHICH IS A VALUE AND NOT AN OMISSION. Fetch §2.2.5
-               "Requests" gives a request a destination and says "unless stated otherwise it is the empty
-               string"; §5.4's Request constructor states nothing otherwise, and §2.2.5's own table puts
-               `fetch()` and XMLHttpRequest on the row whose destination is "" and whose CSP directive is
-               `connect-src`. So this is the request's real destination — the positive statement `these bytes
-               are data, not a resource of a type`, which is what makes the trusted zone's CORB class a fact
-               read off the request rather than a guess made about the address. It is READ off the record now
-               rather than written here, because §2.2.5 puts it on the request and both of §5's entry points
-               fill it through the one function that does. */
             req.destination = m_dest;
-            /* AND ITS CREDENTIALS MODE, OFF THE SAME RECORD — §5.4 step 19 is "If init[\"credentials\"] exists,
-               then set request's credentials mode to it", over a request that already holds §2.2.5's
-               `same-origin` for an input that named none, and request_init_apply writes exactly that. It is
-               READ here rather than decided here for `destination`'s reason: §5.4 puts the field on the
-               request and the one function that applies that dictionary fills it.
-               THIS MACHINE'S OWN BANNER RECORDS THIS FIELD AS A DEFECT THE DICTIONARY CONVERSION CLOSED
-               ("the other thirteen were accepted by the page and dropped on the floor"), and it closed half
-               of it: `{credentials: "include"}` has been CONVERTED and answerable through
-               `request.credentials` since that diff, and it still reached the network as nothing at all,
-               because this record had nowhere to put it. This line is the other half. */
             req.credentials = fetch_credentials_of_token(m_cred);
-            /* …AND FETCH §2.2.5's MODE, off the same record and for the identical reason. §5.4's constructor
-               steps set it — "Let mode be init["mode"] if it exists, and fallbackMode otherwise", where a
-               request built from a STRING has fallbackMode `cors`, which is what makes an ordinary
-               `fetch(url)` a CORS request. request_init_apply writes that word; this reads it back as the
-               domain, and its only consumer is §4.1 step 7's Integrity Policy disjunct. */
             req.mode = req_mode;
-            /* …AND §2.2.5's REFERRER AND REFERRER POLICY, off the same record. The record holds the referrer in
-               the form §5.4's getter answers (request_referrer_apply), so "" is "no-referrer" and
-               "about:client" is "client"; anything else is the URL step 14 kept. */
+            /* The record holds what §5.4's getter answers: "" for "no-referrer" and "about:client" for "client". */
             req.referrer = !*m_ref ? "no-referrer" : !strcmp(m_ref, "about:client") ? "client" : m_ref;
             req.referrer_unknown = referrer_class == FETCH_METHOD_UNKNOWN;
             req.referrer_policy = m_refpol;
-            req.keepalive = rec->keepalive != 0;   /* §5.4 step 24 */
+            req.keepalive = rec->keepalive != 0;
             req.address = address;
             req.address_value = url;
             if (request_is(input)) {
@@ -2232,14 +1664,8 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
             req.body = body;
             req.body_len = body_len;
             req.body_class = body_class;
-            /* §4.3 SCHEME FETCH, ASKED HERE AND NOT ONLY AT THE SEAM BELOW, BECAUSE THIS CALLER HOLDS ONE INPUT
-               NO OTHER CALLER HAS: §5.4's CAPTURED blob URL entry. A `Request` resolved its `blob:` URL when it
-               was built, so a page that revoked the URL afterwards still fetches; a URL STRING has nothing to
-               have captured and the store is consulted for it. Every other component reaches §4.3 through
-               `fetch_owe`, which asks with no capture because no other standard has a Request to have made one.
-               The seam asks AGAIN on the way past and cannot disagree: the capture is read by §4.3's `blob` arm
-               alone, and a request that reached the line below took the `HTTP(S) scheme` arm, which no capture
-               can move. */
+            /* Asked here with a Request's captured blob URL entry, so that a blob: URL revoked since then still
+               answers. fetch_owe asks again without it, for a request that is HTTP(S) by then. */
             if (!scheme_fetch_answer(ctx, deliver, &req, request_blob_entry(input)))
                 fetch_owe(ctx, deliver, &req);
             JS_FreeValue(ctx, deliver);
@@ -2247,9 +1673,6 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
         JS_FreeCString(ctx, u);
     }
     free(abs);
-    /* THE BORROWED STRINGS, BACK AT THE ONE EXIT — after `fetch_owe`, because `FetchRequest.method`,
-       `.destination` and `CspRequestMetadata.integrity` hold them BY POINTER and the trusted host reads them
-       inside that call. */
     JS_FreeCString(ctx, m_integrity);
     JS_FreeCString(ctx, m_method);
     JS_FreeCString(ctx, m_dest);
@@ -2262,45 +1685,10 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
     return promise;
 }
 
-/* §5.6 "Fetch methods"' `fetch(input, init)` NEVER THROWS, AND THAT IS NOW A DECLARATION.
- *
- * §3.7.7 Operations' `Try` wraps the brand check, the overload resolution, EVERY argument conversion and the
- * method steps, and its last steps are "if an exception E was thrown: If op has a return type that is a promise
- * type, then return ! Call(%Promise.reject%, %Promise%, «E»)". §5.6's IDL is
- * `[NewObject] Promise<Response> fetch(RequestInfo input, optional RequestInit init = {})`, so an invalid
- * header value, a refused method, a `{mode: "navigate"}` or a `{credentials: "always"}` all REJECT — a page
- * writes `fetch(u, init).catch(...)` and a synchronous throw goes straight past the catch it wrote.
- *
- * A HAND-ROLLED `fetch_reject_pending` STOOD HERE and every stage of this machine had to remember to call it.
- * It could only ever cover the throws this file's OWN copy of §5.4 made; the ones Web IDL makes during the
- * dictionary conversion — which is where thirteen of `RequestInit`'s members now get their TypeErrors — were
- * never reachable from it at all. `idl_returns_promise` states the rule once, in the place §3.7.7 puts it. */
+/* fetch() performs §5.4's constructor steps inline, since the request never becomes a Request object. `init` is
+   the converted RequestInit, from the table that the constructor declares (request_init_members), so nothing
+   below reads the page's object. Every throw becomes a rejection, by idl_returns_promise (Web IDL §3.7.7). */
 
-/* WHERE THIS MACHINE RESTS, AS THE TWO STANDARDS NUMBER IT.
- *
- * §5.6 "Fetch methods"' `fetch(input, init)` is THIRTEEN steps, and its SECOND one is
- * "Let requestObject be the result of invoking the initial value of Request as constructor with input and init
- * as arguments" — so the algorithm this machine walks is §5.4's, and every stage below but the last names a
- * step of it. (This banner said "three steps" and that was simply wrong; the count is the spec's own, taken by
- * walking its `<ol>` with list depth tracked, which is also how §5.4's forty-two were counted.)
- *
- * IT PERFORMS §5.4 INLINE because the request it builds never becomes a Request OBJECT, and it may not yet be
- * one: §5.4 step 5 parses the input STRING, and this tool's headline input is a URL built out of unknown
- * external input, which no `const char *` can carry. request.h's residual on `request_init_apply` states what
- * that costs and what closes it. What is NOT a consequence of that, and was the defect, is the INIT: `init` is
- * `RequestInit`, Web IDL §3.2.17 Dictionary types converts it member by member IN LEXICOGRAPHICAL ORDER before
- * step 1 of either algorithm, and this machine used to do that conversion ITSELF with three [[Get]]s — `body`,
- * `headers`, `method` — out of a dictionary with SEVENTEEN members. The other thirteen were accepted by the
- * page and dropped on the floor: `{credentials: "include"}` reached the network as "same-origin",
- * `{mode: "navigate"}` and `{cache: "only-if-cached"}` built requests a browser refuses, `{keepalive: true}`
- * was extracted as false, and `{signal}` produced a request that could not be aborted. Those are WRONG ANSWERS,
- * and the reason they could exist is that the second copy of §5.4 had no way of being told the first had grown
- * a step.
- *
- * SO THE DICTIONARY IS THE DECLARATION'S NOW — the SAME `RequestInit` table §5.4's own constructor declares
- * (request_init_members) — and the five stages that hand-read it are gone with it. Nothing below reads a
- * property of `init` at all: it is the engine-built converted dictionary, so the whole span from step 10 to
- * step 27 runs in one stage that cannot park. */
 #define FETCH_STAGES(X) \
     X(FETCH_URL = IDL_STEP_FIRST, \
       "Fetch §5.4 new Request(input, init) steps 5-6 (the request's URL: the input Request's own, or the " \
@@ -2323,25 +1711,19 @@ enum { FETCH_STAGES(JS_STEP_STAGE_ENUM) };
 #define FETCH_GROUND_OP "Fetch §5.4 step 5 (the unknown input is its example, or another value)"
 static const char *const js_fetch_steps[] = { FETCH_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* The realm fetch() runs in, which is its receiver's: Web IDL §3.7.7 "Operations" takes "the this value, if it
-   is not null or undefined, or realm's global object otherwise", and Fetch §5.6 "Fetch methods" reads "this's
-   relevant realm" for the Response. Chrome 155 also takes the request's client, its URL's base and the
-   returned promise from the receiver, so a fetch taken from another window and called on this one is this
-   window's request (measured with the iframe live and removed). A receiver whose document is not fully
-   active answers NULL with a TypeError pending, as Chrome 155 rejects it on the line after the iframe's
-   removal; §5.6 states no such step for fetch() (fetchLater's step does), so Chrome is the oracle here. The
-   test is the Window's navigable being null (window_proxy_navigable_null), which §7.3.1.6's sever makes true
-   synchronously, ahead of §7.5.10's queued destroy. Asked at each stage that reads the client, since page
-   code between stages can remove the receiver's iframe. */
+/* The realm fetch() runs in, its receiver's: Web IDL §3.7.7 Operations takes the global of a missing receiver,
+   and Chrome takes the request's client, its base URL and the promise from the receiver too, so
+   `other.fetch(u)` is the other window's request.
+
+   A receiver whose navigable is gone answers NULL with a TypeError pending. §5.6 has no such step; Chrome 155
+   rejects on the line after the iframe's removal. It is asked at each stage that reads the client, since page
+   code between them can remove the frame. */
 static JSContext *fetch_receiver_realm(JSContext *ctx, JSValueConst this_val)
 {
     JSValueConst nav;
 
     if (realm_global_is_worker(ctx)) {
-        /* A worker realm's one global is the only WorkerGlobalScope its code can reach (HTML §8.1.2.1: one
-           realm per worker agent), so §3.7.7's receiver is this realm or not a WorkerGlobalScope at all. Its
-           client is the worker's environment settings object (HTML §10.2.6.2), which document_base_url,
-           document_referrer_source and document_policy answer for this realm. */
+        /* A worker realm's code can reach one WorkerGlobalScope, its own. */
         JSValue g = JS_GetGlobalObject(ctx);
         bool own = JS_IsUndefined(this_val) || JS_IsNull(this_val) || JS_IsStrictEqual(ctx, this_val, g);
 
@@ -2382,45 +1764,29 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     JSValueConst input = argc > 0 ? argv[0] : JS_UNDEFINED;
     JSValueConst init  = argc > 1 ? argv[1] : JS_UNDEFINED;
     HeadersGuard guard;
-    HeaderList hl = { 0 };   /* the header list as the surface and the host are shown it, stated at the edge */
+    HeaderList hl = { 0 };   /* the header list as the surface and the host are shown it */
     int r, prov, driven;
-    /* THE HOST EDGE'S ONE READING OF WHAT THIS REQUEST'S BODY IS — see the switch at the edge below. */
     const char *body_bytes = NULL;
     size_t body_bytes_len = 0;
     BodyContent body_kind = BODY_NONE;
 
     if (hdr->stage == FETCH_URL) {
-        /* THE ONE-TIME CAPTURE, GATED ON A FLAG AND NOT ON A SLOT: the flag is also what the release reads to
-           pair endpoint_fetch_edge_began with its teardown row. A zeroed step state's JSValue is the INTEGER 0
-           and not JS_UNDEFINED, so "is this slot filled" is never the question; the flag is.
-           THE INPUT IS KEPT rather than read back off the arguments later, because a Request carries a captured
-           blob URL entry that its `url` string cannot express. */
         if (!s->captured) {
             if (!fetch_receiver_realm(ctx, hdr->this_val)) {
                 JS_FreeValue(ctx, cb_result);
                 return -1;
             }
             s->captured = 1;
-            /* THE CONSTRUCTION BEGAN — the ASK this edge owes the @H surface, raised once per world in which a
-               page-level `fetch()` call reached this body. solver/endpoint.h states why it may be paired by a
-               containment with neither the teardown rows nor the call row: a copy forked after this line
-               inherits the flag and does not come through here, and a copy forked in the prologue's
-               conversions comes through here again against the one call. */
+            /* One ask for each world whose call reached this body. A copy that a fork made after this line does
+               not come here (solver/endpoint.h). */
             endpoint_fetch_edge_began();
             s->input = JS_DupValue(ctx, input);
             s->url = s->req_url = s->body_mime = JS_UNDEFINED;
-            s->hdrs = header_pairs_new(ctx);   /* before any stage that appends to it */
-            /* …AND §2.2.5's RECORD, FOR THE SAME REASON AS THE TWO SLOTS ABOVE AND ONE MORE: its nine fields
-               are DECLARED to this machine's `visit`, so a deep-fork copy arrives holding its own references to
-               them and inherits `captured` — running this on a sibling would drop nine references the clone
-               took. The flag is what keeps the init on the original's single first entry, which is the same
-               thing it does for `input`. */
+            s->hdrs = header_pairs_new(ctx);
             request_record_init(&s->rec);
         }
-        /* Fetch §5.4 Request class step 5 takes a USVString input as the URL to parse; step 6.2 takes a Request
-           input's request, whose URL is read off the record (request_url) and not through the page-visible `url`
-           attribute. Which arm runs is a brand, Web IDL §3.2.25 Union types' resolution of `RequestInfo = Request
-           or USVString`, never a shape test: a concolic URL is carried as an object and is the string member. */
+        /* §5.4 steps 5 and 6. The arm of `Request or USVString` is a brand test, since an unknown URL is
+           carried as an object. A Request's URL is read off its record, and not through its `url` attribute. */
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
         s->url = request_is(input) ? request_url(ctx, input) : JS_DupValue(ctx, input);
@@ -2428,19 +1794,11 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         hdr->stage = FETCH_URL_STR;
     }
     if (hdr->stage == FETCH_URL_STR) {
-        /* THE UNION'S OTHER MEMBER, CONVERTED — and it is its own stage because ToString on a page object runs
-           the PAGE's code, so it is a request the machine parks on rather than a coercion performed from C.
-           A CONCOLIC IS NOT CONVERTED HERE, and that is the one exception this stage must state rather than
-           discover. Its value is not known yet, so there is no string to produce; fetch_park asks it for its
-           SHAPE explicitly at the ToString boundary, and stringifying it here would hand that boundary a plain
-           string and DE-TAINT the URL — the endpoint would still be recorded, and it would be recorded as
-           though the page had computed it. Primitives need no stage either: `JS_ToCString` in fetch_park is
-           already ToString for every one of them. */
+        /* ToString on a page's object runs the page's code. An unknown stays as it is, since converting it
+           would lose its source. */
         if (JS_IsObject(s->url) && !concolic_is(s->url)) {
             JSValue str;
-            /* An object may answer unknown input (a URL whose record is unknown serializes to one): that
-               unknown is the string member, carried as an unknown input is, so the request is classed and
-               recorded by it. */
+            /* An object may answer an unknown, as a URL over an unknown record does. */
             r = step_tostring_carry_run(ctx, hdr, s->url, cb_result, &str, out_cb, out_argc);
             if (r > 0) return r;
             if (r < 0) return -1;
@@ -2453,15 +1811,13 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         hdr->stage = FETCH_GROUND;
     }
     if (hdr->stage == FETCH_GROUND) {
-        /* The address of an unknown input is grounded on its example below, which is the world this session
-           observed. Where the input's own bytes leave its host open, the world where it is another value is a
-           second completion of step 5: its request is the attacker's to point, and its reply the attacker's
-           server's (engine.c's declined arm names that source), so it runs too. Outcome 0, the example's, is
-           the completion run on the operand's example.
-           Named residual. Not covered: the same two worlds for a Request input (request.c's
-           request_url_unknown_parse) and for XMLHttpRequest's open(), which ground on the example alone. Next
-           diff builds: their grounding asked as this question. Absence shows as: a reply source read from an
-           XMLHttpRequest whose host the fragment decides, parked with no attacker-server search. */
+        /* An unknown address is grounded on its example below, the world this session observed. Where the
+           input's own bytes leave the host open, the world where it is another value runs as well: the attacker
+           chooses the server, and its reply. Outcome 0 is the example's. */
+
+        /* Named residual. Not covered: the same two worlds for a Request input and for XMLHttpRequest's open(),
+           which ground on the example alone. Next diff builds: this question asked there. Absence shows as: an
+           XMLHttpRequest whose host the fragment decides, with no attacker-server search over its reply. */
         JSContext *rctx = fetch_receiver_realm(ctx, hdr->this_val);
         int arm;
 
@@ -2483,32 +1839,22 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         hdr->stage = FETCH_RECORD;
     }
     if (hdr->stage == FETCH_RECORD) {
-        /* §5.4's "this's relevant settings object", for the request the receiver's realm constructs. */
         JSContext *rctx = fetch_receiver_realm(ctx, hdr->this_val);
 
         if (!rctx) {
             JS_FreeValue(ctx, cb_result);
             return -1;
         }
-        /* §5.4 steps 10-27 through the one implementation of them (request.h). None of this can park: the
-           declaration converted every member before this machine's first stage ran. A Request input's record
-           is step 12's carry-forward; its header list is carried below and its body at FETCH_BODY.
-           Named residual. Not covered: a Request input's signal (step 6.3), so this request's signal follows
-           init["signal"] alone. Next diff builds: step 29's « signal » holding the input's signal where
-           init["signal"] does not replace it, at the two reads of init["signal"] below. Absence shows as a
-           fetch of a Request whose own signal was aborted being sent. */
+        /* §5.4 steps 10 to 27 (request.h). The declaration has converted every member. */
+
+        /* Named residual. Not covered: a Request input's signal (step 6.3): this request follows init["signal"]
+           alone. Next diff builds: step 29's list holding the input's signal where init["signal"] does not
+           replace it, at the two reads of init["signal"] below. Absence shows as: a fetch of a Request whose
+           own signal was aborted is sent. */
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        /* §5.4 STEP 5, the string arm, through the constructor's own implementation: a string the URL parser
-           refuses, or one carrying credentials, is a TypeError and the promise rejects. The parsed URL IS the
-           request's URL from here on, so it is held in `req_url` before the stages below run page code that
-           could move the document base URL. A Request input contributes its parsed URL (step 6). A concolic
-           has no bytes to parse yet; fetch_park reads its shape. */
-        /* An address composed out of unknown input is grounded on its example where it has one: the example is
-           the address the page computes from what this session observed, so it is step 5's input for that
-           session. An example that does not parse grounds nothing and the address stays unknown, rather than
-           throwing step 5's TypeError for every world the unknown admits. fetch_park reads the outcome off
-           `req_url`: a string beside a concolic `url` is a grounded address. */
+        /* An example that does not parse grounds nothing, and the address stays unknown: step 5's TypeError is
+           not every world's. */
         if (!request_is(s->input) && concolic_is(s->url) && s->ground) {
             JSValue ex = concolic_example(ctx, s->url);
 
@@ -2536,8 +1882,7 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
             }
             JS_FreeValue(ctx, ex);
         }
-        /* A Request built from an unknown input grounded its URL on the input's example the same way, at its own
-           §5.4 step 5 (request_url_unknown). */
+        /* A Request grounded its own unknown URL at its construction. */
         if (request_is(s->input) && concolic_is(s->url)) {
             const char *grounded = NULL;
 
@@ -2571,14 +1916,11 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
             JS_FreeValue(ctx, s->req_url);
             s->req_url = v;
         }
-        /* A positive answer is step 25.2's fork over an unknown method, with `s->rec` re-initialized: this
-           stage is re-entered at its top, and everything above re-runs over values it frees first. */
+        /* A fork over an unknown method re-enters this stage at its top, and `rec` is initialized again. */
         r = request_init_apply(rctx, hdr, &s->init_forks, init, request_record_of(s->input), &s->rec);
         if (r != 0) return r;
-        /* §5.4 step 12's "A copy of request's header list" for a Request input, whose Headers object's list
-           is its request's (step 31), so a header the page wrote through `request.headers` is on it. It is
-           re-appended under this request's guard as step 33.4 does and dropped where init["headers"] exists
-           (steps 33.2-33.3), which request.c's constructor states the equivalence of. */
+        /* §5.4 step 12's copy of the input's header list, under this request's guard as step 33.4 appends it.
+           init["headers"] replaces it. */
         if (request_is(s->input)) {
             JSValue hv = idl_dict_get(ctx, init, "headers");
             bool given = !JS_IsUndefined(hv);
@@ -2595,8 +1937,7 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         hdr->stage = FETCH_GUARD;
     }
 
-    /* §5.4 steps 31 and 32.2's guard, a function of the mode step 18 settled: "request", or
-       "request-no-cors" under a "no-cors" mode, which drops what that mode does not admit. */
+    /* §5.4 steps 31 and 32's guard, by the mode. */
     DCHECK(JS_IsString(s->rec.mode) && (JS_IsString(s->rec.method) || concolic_is(s->rec.method)),
            "the fetch machine reached §5.4 step 32 with an unfilled request record — every stage from here on "
            "reads the mode and the method, and request_init_apply fills both or fails, so a record with "
@@ -2606,9 +1947,8 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     guard = request_str_is(ctx, s->rec.mode, "no-cors") ? HEADERS_GUARD_REQUEST_NO_CORS : HEADERS_GUARD_REQUEST;
 
     if (hdr->stage == FETCH_GUARD) {
-        /* §5.4 step 32.1: under a "no-cors" mode the method must be a CORS-safelisted method — §2.2.1 Methods'
-           `GET`, `HEAD` or `POST` — and anything else is a TypeError. Its own stage because it forks over an
-           unknown method and the header fill after it parks (request.c's constructor states the same). */
+        /* §5.4 step 32.1. A stage of its own, because it can fork over an unknown method and the header fill
+           after it parks. */
         bool safelisted = true;
 
         JS_FreeValue(ctx, cb_result);
@@ -2624,8 +1964,6 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         hdr->stage = FETCH_HEADERS;
     }
     if (hdr->stage == FETCH_HEADERS) {
-        /* §5.1: a request's header list has guard "request" — the names the browser owns (Host, Cookie,
-           Origin, the method-override family carrying CONNECT/TRACE/TRACK) are dropped rather than sent. */
         {
             JSValue hv = idl_dict_get(ctx, init, "headers");
             r = headers_fill_run(ctx, hdr, &s->fill, hv, s->hdrs, guard, cb_result, out_cb, out_argc);
@@ -2639,19 +1977,16 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     if (hdr->stage == FETCH_BODY) {
         JSValue bv = idl_dict_get(ctx, init, "body");
         bool init_body = !JS_IsUndefined(bv) && !JS_IsNull(bv);
-        /* §5.4 step 34: "Let inputBody be input's request's body if input is a Request object; otherwise
-           null." */
         const BodyState *input_body = request_is(s->input) ? request_body(s->input) : NULL;
 
         if (input_body && !input_body->has) input_body = NULL;
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        /* §5.4 step 35: a body with a GET or a HEAD is a TypeError, whether it is the init's or the input
-           Request's. The method is the record's, so this is the test the constructor makes. */
+        /* §5.4 step 35, for the body of init or of the input. */
         if (init_body || input_body) {
             bool get_head = false;
 
-            /* Asked before this stage writes anything, because a fork re-enters it at its top. */
+            /* Before this stage writes anything, because a fork re-enters it at its top. */
             r = request_method_in_step(ctx, hdr, s->rec.method, REQUEST_METHOD_GET_OR_HEAD, &get_head);
             if (r > 0) { JS_FreeValue(ctx, bv); return r; }
             if (get_head) {
@@ -2662,28 +1997,18 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         }
         if (init_body) {
             char *mime = NULL;
-            /* §5.4 step 37.1 extracts "with keepalive set to request's keepalive", the value step 24 read out
-               of the dictionary: §5.2's ReadableStream arm throws a TypeError where keepalive is true. */
+            /* §5.2 refuses a stream where keepalive is true. */
             if (body_extract(ctx, &s->body, bv, s->rec.keepalive != 0, &mime) < 0) {
                 free(mime);
                 JS_FreeValue(ctx, bv);
                 return -1;
             }
-            /* §5.4 step 37.4's type: appended only where the init's own headers do not already name one, which
-               the fill above has decided — so it is appended after asking the list. */
+            /* Appended below, once the header list is asked. */
             JS_FreeValue(ctx, s->body_mime);
             s->body_mime = mime ? JS_NewString(ctx, mime) : JS_UNDEFINED;
             free(mime);
-            /* WHY A NULL SOURCE MEANS A STREAM: Fetch §5.2 "BodyInit unions"' extract opens by letting source
-               be null and every arm but the ReadableStream one assigns over it, so a body whose source is null
-               came from that arm and no other. core/fetch/body.h stores the fact because it cannot be derived.
-               FETCH §5.4 "Request class" STEP 39 is what then applies, and both of its sub-steps are §5.4's:
-               step 39.1 throws a TypeError when initBody is non-null and init["duplex"] does not exist, and
-               step 39.2 throws one when this's request's mode is neither "same-origin" nor "cors". The whole
-               step was unreachable here, because `duplex` and `mode` were two of the thirteen members this
-               machine never read. It is the PRESENCE of `duplex` and never its value: `RequestDuplex` has the
-               one value "half", so Web IDL §3.2.18 Enumeration types has already refused every other spelling
-               at the conversion. */
+            /* Only §5.2's ReadableStream arm leaves the source null. §5.4 step 39 then needs `duplex`, whose
+               one value the conversion has checked, and the mode "same-origin" or "cors". */
             if (s->body.source_null) {
                 JSValue dv = idl_dict_get(ctx, init, "duplex");
                 bool has_duplex = !JS_IsUndefined(dv);
@@ -2704,26 +2029,23 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
             }
         }
         JS_FreeValue(ctx, bv);
-        /* §5.4 steps 38-41: the input Request's body is this request's only where the init supplied none. */
         if (!init_body && input_body) {
             bool locked = false;
 
-            /* Step 39.2, for a body whose source is null (§5.2's ReadableStream arm). */
+            /* Step 39.2. */
             if (input_body->source_null && !request_str_is(ctx, s->rec.mode, "same-origin") &&
                 !request_str_is(ctx, s->rec.mode, "cors")) {
                 JS_ThrowTypeError(ctx, "a fetch with a ReadableStream body must have mode \"same-origin\" "
                                        "or \"cors\"");
                 return -1;
             }
-            /* Step 41.1: "If inputBody is unusable, then throw a TypeError", §2.2.4 Bodies' disturbed or
-               locked. */
+            /* Step 41.1: the body is unusable (§2.2.4). */
             readable_stream_query(input_body->stream, NULL, &locked);
             if (input_body->used || readable_stream_disturbed(input_body->stream) || locked) {
                 JS_ThrowTypeError(ctx, "a Request whose body is disturbed or locked cannot be fetched");
                 return -1;
             }
-            /* Step 41.2: "Set finalBody to the result of creating a proxy for inputBody", which leaves the
-               input Request's body disturbed (core/fetch/body.h). */
+            /* Step 41.2, which leaves the input's body disturbed. */
             if (body_create_proxy(ctx, s->input, input_body, &s->body) < 0)
                 return -1;
         }
@@ -2733,19 +2055,10 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     DCHECK(hdr->stage == FETCH_CALL,
            "the fetch machine was re-entered at a stage §5.4 and §5.6 do not have between them");
     JS_FreeValue(ctx, cb_result);
-    /* The request's client, the endpoint it is recorded under and the promise and Response §5.6 step 12
-       makes are the receiver realm's. */
     JSContext *rctx = fetch_receiver_realm(ctx, hdr->this_val);
     if (!rctx) return -1;
-    /* Fetch §5.6 "Fetch methods" STEP 4: "If requestObject's signal is aborted, then: Abort the fetch() call with p, request, null,
-       and requestObject's signal's abort reason. Return p." — and aborting a fetch() call step 1 is "Reject
-       promise with error", which §3.7.7's promise return type makes a throw from here.
-       IT ASKS init["signal"] AND NOT A REQUEST OBJECT'S, and the two give the same answer for this step. §5.4
-       step 30 sets the request object's signal to DOM §3.2 Interface AbortSignal's create a dependent abort
-       signal over « init["signal"] », whose step 2 is "For each signal of signals: if signal is aborted, then
-       set resultSignal's abort reason to signal's abort reason and return resultSignal" — so a dependent
-       signal built from an aborted source is aborted, with that source's reason.
-       A signal aborted after this line is step 11's, whose abort steps fetch_park adds (js_fetch_abort_step). */
+    /* §5.6 step 4. init["signal"] gives the answer of §5.4 step 30's dependent signal, which takes the abort
+       reason of an aborted source. A later abort is step 11's (js_fetch_abort_step). */
     {
         JSValue sig = idl_dict_get(ctx, init, "signal");
 
@@ -2758,62 +2071,36 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         }
         JS_FreeValue(ctx, sig);
     }
-    /* §5.4 step 37.4, asked of the list the fill built: the extracted type is appended only where the init's
-       own headers named no `Content-Type`. */
+    /* §5.4 step 37.4. */
     if (!JS_IsUndefined(s->body_mime)) {
         char *have = header_pairs_get(ctx, s->hdrs, "Content-Type");
         const char *m = have ? NULL : JS_ToCString(ctx, s->body_mime);
         if (m) { header_pairs_append(ctx, s->hdrs, "Content-Type", m); JS_FreeCString(ctx, m); }
         free(have);
     }
-    /* WHAT THE BODY IS, READ ONCE FOR THE WHOLE EDGE. Three of core/fetch/body.h's four arms reach here and
-       they are three different facts this edge used to average into `bytes == NULL`:
-       BODY_BYTES is the ordinary request; BODY_SHAPE is a body built out of UNKNOWN EXTERNAL INPUT, whose
-       DISPLAY SHAPE is what the @H surface records for exactly the reason fetch_park above records a concolic
-       URL's; and BODY_STREAM has no bytes at all yet. */
     body_kind = body_state_content(&s->body, &body_bytes, &body_bytes_len);
-    /* A STREAM-BACKED BODY HAS NO BYTES YET, AND THE PARK TAKES BYTES. Fetch §5.2's ReadableStream arm sets the
-       body's stream and leaves `source` null — there is nothing to send until the stream is READ — while every
-       other arm produces the bytes during extraction. This park read `bytes`, which the stream arm never
-       writes, so `fetch(u, {method:"POST", body: stream})` went to the host as a POST with an EMPTY body and
-       the endpoint surface recorded that request as the one the page made. What to build is Fetch §5.2's
-       transmission: fully read the body's stream BEFORE this point — a stage of this machine that acquires a
-       reader and reads to the end, the way body.c's readers do, driven as a FLOW because each read answers a
-       promise — and hand the park the bytes it produced.
-       IT IS ASKED OF THE ARM AND NO LONGER OF `bytes == NULL`, which was true of an UNKNOWN body too — so the
-       commonest POST a bundle writes aborted here under a message about a stream it does not have. */
+    /* Named residual. Not covered: a stream body, whose bytes are in the stream while the park takes bytes.
+       Next diff builds: the full read of the stream as a stage of this machine, before this point. Absence
+       shows as: `fetch(u, {method: "POST", body: stream, duplex: "half"})` stops a dev build, and a release
+       build lists it with an empty body and never sends it. */
     DCHECK(body_kind != BODY_STREAM,
            "fetch() reached the host edge with a STREAM-BACKED request body: Fetch §5.2's ReadableStream arm leaves "
            "the bytes in the stream and this edge takes bytes. Build the full read as a stage of this machine "
            "(acquire a reader, read to the end, accumulate) and park with those bytes");
-    /* WHAT THIS REQUEST IS EVIDENCE OF, READ ONCE FOR THE WHOLE ACT. The outer endpoint below and the
-       sub-requests its body names are the same `fetch()` call being composed by the same running code, so
-       they are one act and take one answer — asking the flow twice would let two records of one act disagree
-       if the path forked between the two reads. §scheduler's "an operation takes its inputs with it", read at
-       the smallest scale there is. */
+    /* One answer for the request and the sub-requests in its body, which one act composed. */
     prov = engine_prov_of_running_path();
     driven = engine_driven_of_running_path();
     header_pairs_state(ctx, s->hdrs, &hl);
     {
-        /* The surface's own header shape, built from the list — two fields either way, so this is a projection
-           and not a second representation. The solver must not learn what a HeaderList is. */
+        /* The surface's own form of the header list, which does not know HeaderList. */
         EndpointHeader *eh = NULL;
         int i;
-        /* AND THE BODY, WHICH IS HALF OF WHAT A POST IS. The type that governs the read is the one the request
-           will SEND, and Fetch §5.4 "Request class" step 37.4 says which that is: the extracted mime is
-           appended only "if type is non-null and this's headers's header list does not contain `Content-Type`".
-           So the header list wins here for the same reason it wins above. */
         EndpointBody eb;
         const EndpointBody *ebp = NULL;
-        /* WHICH BYTES OF THE PAYLOAD THE PAGE DID NOT DETERMINE, projected out of the body state for the
-           reason the header list is projected above: the solver must not learn what a BodyState is. The same
-           projection stands at core/frame/navigator_beacon.c, which is the other producer whose body state is
-           still alive at its record call; there is no third, because XHR's slot holds a STRING by the time it
-           records (see the residual there). */
         EndpointBodySpan *espan = NULL;
         int nespan = 0;
         char *body_ct = NULL;
-        const char *ext_mime = NULL;   /* step 37.4's extracted type, used only where the list names none */
+        const char *ext_mime = NULL;   /* step 37.4's type, used only where the list names none */
         if (hl.n) {
             eh = js_malloc(ctx, sizeof(*eh) * (size_t)hl.n);
             if (!eh) { header_list_free(&hl); return -1; }
@@ -2823,25 +2110,8 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
                 eh[i].root = hl.e[i].root;
             }
         }
-        /* BOTH ARMS THAT HAVE SOMETHING TO SAY. A BODY_SHAPE contributes its display form, which is what a
-           reviewer replays a derived POST with and what a sniffer can never produce — CLAUDE.md
-           §What-the-tool-produces' "what the bundle CAN do but didn't". Recording nothing for it, which is
-           what testing `s->body.bytes` did, reported the POST as BODYLESS.
-           THE SURFACE IS TOLD WHICH OF THE TWO IT HAS, which it could not be asked before: EndpointBody now
-           carries a `kind` and this line states it from the arm body_state_content just answered. The
-           residual that stood here is retired by that, and what it was RIGHT about is worth keeping — a
-           display shape did arrive at the surface looking like a payload, and the surface base64'd it into a
-           record promising a reviewer those were the bytes the request sent.
-           IT ASKED FOR ONE CONSEQUENCE THIS DIFF DELIBERATELY DID NOT TAKE, recorded here because the next
-           reader would otherwise build it. The clause said a shape body should state that its FIELDS are
-           unknown INSTEAD OF being parsed. Parsing it is in fact how the fields of most unknown-bearing
-           bodies are learned at all: a page that composes its payload by joining text carries every operand's
-           display form into the result, so `'{"id":"' + id + '"}'` reaches the surface spelling
-           `{"id":"{state}.id"}` and the JSON arm names `id` with the hole as its value — which is exactly the
-           report this tool exists to produce. Refusing the parse would have thrown that away to close a case
-           the shape grammar makes unreachable: an ATOMIC shape is a brace-wrapped source path, which is not a
-           JSON text, and the one that does parse (`{}`) yields no fields. So the parse stays and only the
-           REPLAYABLE-BYTES claim is refused, which is where the fabrication actually was. */
+        /* An unknown body contributes its display shape, whose fields the surface parses: `{"id":"{state}.id"}`
+           names `id`. */
         if (body_kind == BODY_BYTES || body_kind == BODY_SHAPE) {
             body_ct = header_list_get(&hl, "content-type");
             if (!body_ct && !JS_IsUndefined(s->body_mime)) ext_mime = JS_ToCString(ctx, s->body_mime);
@@ -2872,44 +2142,23 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
             }
             eb.span = espan;
             eb.nspan = nespan;
-            /* The arm the line above already took, carried instead of dropped — BODY_SHAPE's bytes are the
-               display spelling of an unknown and must never be published as what the request sends.
-               A SPANNED BODY IS REFUSED THE SAME CLAIM FOR A SECOND REASON AND UNDER ITS OWN NAME: some of
-               these bytes are an unknown's EXAMPLE and some are a byte nobody wrote, because §10.4.5.18 skips
-               the block write entirely for an unknown carrying no example rather than inventing one. So the
-               request does not send exactly these bytes and no record of it may say that it does.
-               IT STOOD AS EPB_SHAPE AND THAT WAS THE REFUSAL WITHOUT THE STATEMENT, which solver/endpoint.c's
-               own shape arm names as the trap it fell into once: a shape is a C string naming WHICH SOURCE
-               composes a body, and these are BYTES with a per-range provenance already on `params`, so
-               grading them as a shape recorded neither — the surface's `body_named` test then dropped them
-               entirely. EPB_EXAMPLE is that refusal with the fact kept.
-               BODY_SHAPE STILL WINS THE TEST, and that ordering is the assertion rather than a tie-break: a
-               shape body has no data block for a span to name an offset into (core/fetch/body.c captures
-               spans only on the BufferSource arm), so the two are disjoint and the surface's mint DCHECKs the
-               pairing — a shape arriving with spans fires there instead of quietly becoming an example. */
+            /* What the bytes are: the shape of an unknown, a block with unknown parts, or what is sent. A block
+               with unknown parts is no payload, since the bytes of a part without an example are ones that
+               nobody wrote. A shape has no parts, which the surface asserts. */
             eb.kind = body_kind == BODY_SHAPE ? EPB_SHAPE : (nespan > 0 ? EPB_EXAMPLE : EPB_SENT);
-            /* The unknown a shape body spells, whose root the surface marks the request by (body.h's `unknown`). */
+            /* the unknown that a shape spells */
             eb.root = body_kind == BODY_SHAPE ? concolic_root_c(s->body.unknown) : NULL;
             ebp = &eb;
         }
-        /* AND THE SECOND HALF OF THE ASK, ON THE LINE BEFORE THE DOOR. It counts OFFERS and never records —
-           the surface's own gate may still suppress this one, and telling those two apart is what the census
-           this pair feeds exists for. Asserted rather than assumed to happen once: a second offer from one
-           state would double this edge's share of the surface's asks, and it would do it silently, because
-           the door below would record the same address twice and merge it. */
+        /* Counts the offer and not the record, which the surface may suppress. */
         DCHECK(!s->offered,
                "a fetch state reached §5.6 step 12 twice — this stage does not park, so a second arrival is a "
                "re-entry the machine's own stage assert did not refuse, and the edge census would count one "
                "construction as two offers while the surface merged the second address into the first");
         s->offered = 1;
         endpoint_fetch_edge_offered();
-        /* THE METHOD'S BYTES, BORROWED FOR THE ONE CALL — the surface identifies an endpoint by (method, url)
-           and takes a `const char *`, and the record carries a value. It is taken and given back HERE rather
-           than hoisted beside the host seam's four, because this is a different edge with a different
-           lifetime: `endpoint_record` is done with the bytes when it returns, where `FetchRequest` holds its
-           pointers across `fetch_owe`. */
         {
-            /* An unknown method is identified by its display shape, as XHR's is (concolic_name_cstr). */
+            /* An unknown method is named by its display shape. */
             const char *em = concolic_is(s->rec.method) ? concolic_name_cstr(ctx, s->rec.method)
                                                         : JS_ToCString(ctx, s->rec.method);
             const char *ec;
@@ -2928,37 +2177,22 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         js_free(ctx, espan);
         js_free(ctx, eh);
     }
-    /* AND THE SUB-REQUESTS THE BODY ITSELF NAMES. A batch API takes N calls in ONE request — `POST /batch`
-       whose `multipart/mixed` body holds `GET /v1/animals/pony HTTP/1.1`, `POST /v1/farms HTTP/1.1`, … — and
-       those N addresses were composed by the page's own code, so each is evidence about the app exactly as
-       the request carrying them is. The line above recorded exactly one of them and the other N were discarded.
-       AND AT THE OUTER REQUEST'S OWN GRADE, handed down rather than re-read: a sub-request is written inside
-       a body this same running code composed, so it is evidence of exactly what the request carrying it is
-       evidence of. */
-    /* BODY_BYTES ONLY, AND THAT IS A STATEMENT RATHER THAN A GUARD. A batch parse reads addresses OUT of a
-       body; run over a DISPLAY SHAPE it would read them out of a spelling of a hole and record sub-requests
-       the page never composed — the fabrication CLAUDE.md §@H forbids, arriving one layer in. An unknown body
-       genuinely names no sub-requests THIS RUN KNOWS OF, which is what passing none says. */
+    /* A batch request's body names requests that the page composed too (`multipart/mixed`), each recorded with
+       this request's provenance. A shape is not parsed for them: its addresses would be the shape's. */
     multipart_batch_learn(rctx, &hl, s->body_mime,
                           body_kind == BODY_BYTES ? body_bytes : NULL,
                           body_kind == BODY_BYTES ? body_bytes_len : 0, prov, driven);
-    /* Fetch §5.6 "Fetch methods" STEP 12's "fetch given request", and steps 1 and 13's promise: the endpoint the flow parks on. */
-    /* The park takes the body's bytes with their class beside it (fetch_body_class_of): a body with no example
-       goes as its shape, listed and judged, and the trusted zone never sends it. */
-    /* §5.4 step 30's requestObject signal: a dependent signal over init["signal"], made in this's relevant
-       realm, so the abort steps run after init["signal"]'s own `abort` listeners (DOM §3.2 "signal abort" runs a
-       dependent's abort steps after its source's). Its flag test cannot fork here: step 4 above asked this same
-       operand, and the flow's decision for it stands. */
+    /* §5.4 step 30's signal, so that the abort steps run after the listeners of init["signal"]. Its test cannot
+       fork here, since step 4 asked the same operand. */
     {
         JSValue isig = idl_dict_get(ctx, init, "signal");
         JSValue rsig = JS_UNDEFINED;
-        /* A body built out of unknown input is sent as its example where the flow holds one: the example is
-           the body the page computes from what this session observed, read at the park, so an arm that
-           contradicted it since the extraction grounds nothing. The surface above keeps the shape.
-           Named residual. Not covered: an example that is `undefined` or `null`, whose world sends §5.2's null
-           body without the string arm's Content-Type. Next diff: the park states that world's request (no body,
-           the header list without the extracted type) as grounded. Absence shows as a POST of a field the page
-           reads as absent listed with the body class `unknown` and never sent. */
+        /* An unknown body is sent as its example, read now, since an arm may have contradicted it after the
+           extraction. The surface keeps the shape. */
+
+        /* Named residual. Not covered: an example that is `undefined` or `null`, whose world sends no body and
+           no extracted type. Next diff builds: that request stated at the park as grounded. Absence shows as: a
+           POST of a field that the page reads as absent, listed with the body class `unknown` and never sent. */
         size_t ground_len = 0;
         char *ground = body_kind == BODY_SHAPE ? body_state_example_bytes(ctx, &s->body, &ground_len) : NULL;
         FetchBodyClass cls = fetch_body_class_of(&s->body, ground != NULL);
@@ -2975,22 +2209,8 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     return 0;
 }
 
-/* THE STAGE THIS STATE IS STANDING AT, MIRRORED ONTO THE STATE SO THE TEARDOWN CAN READ IT. `release` is
- * handed the body state and nothing else — idl_args.c calls it with `idl_body_state(m, st)` — so `hdr->stage`
- * is not in its hand, and the edge census's whole content is WHICH STAGE a construction died at.
- *
- * IT IS A WRAPPER AND NOT A LINE AT THE TOP OF THE BODY, AND THE DIFFERENCE IS THE WHOLE POINT. This machine's
- * stages FALL THROUGH: one entry at FETCH_URL can run §5.4's construction end to end and leave standing at
- * FETCH_CALL, so a mirror taken on the way IN records the stage a state was ENTERED at, which for every state
- * that dies after its first entry is the wrong answer — and wrong in the direction that piles the whole
- * population onto the first row. Taken on the way OUT it is right on both edges a state can leave by: the body
- * sets `hdr->stage` to the stage it will resume at before returning a park, and a body that THREW leaves it at
- * the stage the throw came from.
- *
- * IT IS ALSO WHY THERE IS NO MIRROR AT THE FIVE `hdr->stage =` ASSIGNMENTS INSIDE. Writing it at each of them
- * is the same fact in five places, with an obligation at every stage a later diff adds and nothing to catch
- * the one that is missed — which is the second-list shape idl_args.h's own `visit` contract exists to end, one
- * field over. There is one write, it cannot be forgotten, and it costs one call per step. */
+/* Records the stage that the state stands at, for `release`. It is written after the body ran, because the
+   stages fall through. */
 static int js_fetch_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                          JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
@@ -3000,27 +2220,16 @@ static int js_fetch_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
     return r;
 }
 
-/* This machine forks at every stage because everything it owns is declared: a step state is byte-copied at a
-   deep fork and the declared slots are taken a second time through `visit`, so an undeclared heap pointer
-   would be held by two arms and freed twice. §2.2.5's request record is nine values (request_record_visit),
-   §5.2's extracted body is body_state_visit's list, and §5.4's header list is a value. A zeroed state's
-   JSValue is the integer 0 and not JS_UNDEFINED, so no stage asks a slot whether it is filled; `captured`
-   answers. */
 static const IdlStepDecl js_fetch_decl = {
     js_fetch_step, sizeof(JSFetchState), js_fetch_visit, js_fetch_release,
     "Fetch §5.6 Fetch methods' fetch(input, init), performing §5.4 new Request(input, init) inline",
     js_fetch_steps,
-    /* `catches_abrupt` = 0: this member PROPAGATES — a throwing header value or body `toString` is the page's
-       to see at the call it wrote, and the epilogue re-raises it. */
+    /* throws propagate to the caller */
     0
 };
 
 
-/* Fetch §5.6 "Fetch methods"' member, on the object Web IDL §3.7.3 puts it on, in every realm. It is declared on
-   `partial interface mixin WindowOrWorkerGlobalScope`, so HTML §8.2's two includes make it a `Window` member (the
-   global) and a `WorkerGlobalScope` member (`WorkerGlobalScope.prototype`); idl_global_member_target asks that
-   conditional of browser/idl_exposure.h. Installed through the declaration, so `length` and the argument
-   conversion are Web IDL §3.7.7 Operations' own. */
+/* §5.6's member, on the global of a Window and on WorkerGlobalScope.prototype (idl_global_member_target). */
 static void fetch_install_realm(JSContext *ctx)
 {
     JSValue global = JS_GetGlobalObject(ctx), target;
@@ -3032,8 +2241,6 @@ static void fetch_install_realm(JSContext *ctx)
     JS_FreeValue(ctx, global);
 }
 
-/* §5.1, §5.5 and §5.4's agent-wide declarations, made at agent init so their per-realm prototypes are in
-   core/realm.h's list before the agent's first realm runs it, and §5.6's per-realm `fetch`. */
 void fetch_init(JSContext *ctx)
 {
     JSRuntime *rt = JS_GetRuntime(ctx);
@@ -3041,66 +2248,39 @@ void fetch_init(JSContext *ctx)
     DCHECK(g_fetch_rt == NULL || g_fetch_rt == rt,
            "fetch was declared into a second runtime — its step ids belong to the first, and one WASM "
            "instance is one document");
-    /* A crash, not an early return: fetch has one declaration site (core/platform.c's row), so a second entry is
-       a release that forgot its latch (core/agent_state.h). */
     DCHECK(g_fetch_stepid < 0, "fetch_init ran twice — §5's machines are declared once per AGENT");
-    /* THIS MACHINE'S STAGE TABLE, HANDED TO THE @H SURFACE'S EDGE CENSUS. It is `js_fetch_steps[]` itself and
-       never a copy — a table of literals with static storage, so the surface may key rows on it for the life
-       of the session and a stage added to FETCH_STAGES adds a row there with no edit at all.
-       `IDL_STEP_FIRST` IS PASSED RATHER THAN ASSUMED BY THE READER, because a member's stages are numbered
-       from it and which constant that is belongs to idl_args.h: the census keys `steps[stage - first]`, so the
-       base is the machine's to state and a copy of the number on the other side would be wrong the day the
-       prologue grows a stage.
-       AND THE NAME A PROGRAM SPELLS TO REACH THIS MACHINE AT ALL, which is this component's fact and not the
-       census's: it is the same literal `idl_install_method` installs this member under below, and the surface
-       keys its compile report on it so that a document whose bundle spells `fetch` and whose call rows read
-       zero is a FINDING there rather than a zero indistinguishable from a bundle that spells none. Two literals
-       in one file rather than one because the install is a §5.6 step and the declaration is a census's; a
-       reader who changes one changes both, and they are ninety lines apart in the same function. */
+    /* The table that names this machine's stages to the endpoint edge census, and the name by which a program
+       calls it. */
     endpoint_fetch_edge_declare("fetch", js_fetch_steps, IDL_STEP_FIRST);
     g_fetch_rt = rt;
-    /* The reply's delivery, declared once for the runtime — every parked fetch mints a CLOSURE over this
-       one definition rather than a definition per request. */
     g_deliver_stepid = JS_RegisterStepDef(rt, &js_fetch_deliver_def);
     g_abort_stepid = JS_RegisterStepDef(rt, &js_fetch_abort_def);
     g_body_stepid = JS_RegisterStepDef(rt, &js_fetch_body_def);
-    /* §5.4's BODY IS A STREAM — `.body` answers one, and "clone a body" tees one — so §4 is not an
-       optional neighbour of this component, it is a dependency. Each host installing it separately meant
-       the dependency held only where a host had remembered: test_forced's fixture reached `res.clone()`
-       with §4's class ids never minted and aborted at the DCHECK that says so. */
+    /* A body is a stream, so Streams is declared with it. */
     readable_stream_init(ctx);
     response_init(ctx);
     headers_init(ctx);
     request_init(ctx);
-    /* Fetch §5.6 "Fetch methods"' `[NewObject] Promise<Response> fetch(RequestInfo input, optional RequestInit init = {})`, AS
-       ITS IDL — and the dictionary is §5.4's OWN TABLE, borrowed from the component that declares it rather
-       than restated here. That is the whole of the fix: a second hand-written member list is exactly how
-       thirteen of `RequestInit`'s seventeen members went missing from this entry point and not the other, and
-       a list this file could not see growing is a list this file would have gone on being wrong about.
-       `input` is IDL_ANY because `RequestInfo = Request or USVString` is a UNION whose arm decides which of
-       §5.4 steps 5 and 6 runs, and the brand test for that arm is `request_is` at the FETCH_URL stage —
-       Web IDL §3.2's union resolution, asked where the two arms differ rather than at the conversion. */
+    /* §5.6's `[NewObject] Promise<Response> fetch(RequestInfo input, optional RequestInit init = {})`, over the
+       constructor's own table of members. `input` is IDL_ANY, since FETCH_URL resolves the union by its brand. */
     {
         int nmembers = 0;
         const IdlDictMember *members = request_init_members(&nmembers);
         static const IdlArgType FETCH_ARGS[2] = { IDL_ANY, IDL_DICT };
 
         g_fetch_stepid = idl_method_id_step(ctx, FETCH_ARGS, 2, members, nmembers, &js_fetch_decl, 0);
-        idl_optional_from(1);      /* Fetch §5.6 "Fetch methods": `optional RequestInit init = {}` */
+        idl_optional_from(1);
         idl_iface_brand(abort_signal_class());   /* RequestInit's one interface-typed member */
-        idl_returns_promise();     /* §3.7.7: every throw above becomes the rejection §5.6 step 2 states */
+        idl_returns_promise();
     }
     agent_state_id("fetch", &g_fetch_stepid, "Fetch §5.6 Fetch methods' machine, and the declaration latch");
     agent_state_id("fetch", &g_deliver_stepid, "the reply-delivery machine every parked fetch closes over");
     agent_state_ptr("fetch", &g_fetch_rt, "the runtime §5.6's step definitions are registered in");
-    /* After `worker_global_scope` in core/platform.c's list: the install below reads §3.7.3's object that
-       component builds, and per-realm intrinsics run in declaration order. */
+    /* After `worker_global_scope`, whose object the install reads. */
     realm_declare_intrinsic(fetch_install_realm);
 }
 
-/* The agent-wide handles fetch_init set, given back; core/agent_state.h asserts each at the end of the release
-   column. The components fetch_init declares (§4's ReadableStream, §5's Response, Headers and Request) have
-   their own releases, which the host teardowns call. */
+/* The interfaces that fetch_init declares have their own releases. */
 void fetch_free(JSRuntime *rt)
 {
     (void)rt;
@@ -3109,6 +2289,6 @@ void fetch_free(JSRuntime *rt)
     g_abort_stepid = -1;
     g_body_stepid = -1;
     g_fetch_rt = NULL;
-    reply_source_free();   /* the reply rows Response and XMLHttpRequest declared (core/fetch/reply_source.h) */
+    reply_source_free();   /* the rows that Response and XMLHttpRequest declared */
 }
 
