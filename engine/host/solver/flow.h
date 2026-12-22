@@ -576,6 +576,10 @@ typedef struct Flow {
        the creating history mints alike (solver/world.h). A replay hands a member only that document's body, since
        the same locator names a body in every document that compiles the script. Parallel to `orphan_chain`. */
     uint32_t *orphan_chain_doc;
+    /* Beside each member, whether it is a listener's later event, calling a body an earlier member called
+       (engine.c's engine_listener_act). Two bodies of one document may share a locator (one text compiled twice), so
+       a repeated name alone does not say so. Parallel to `orphan_chain`. */
+    unsigned char *orphan_again;
     /* Beside each chain member, the user act that runs its body as a listener (core/events/listener_act.h's
        envelope step, malloc'd), or NULL where no act a page user can perform calls it, or where a resumed drive
        has not yet built that member's call. A fire verified under the chain states these acts; one verified
@@ -2460,10 +2464,10 @@ int64_t flow_site_served(const Flow *f);
 /* Does `f` stand at the code site (`kind`, `key`)? */
 int     flow_stands_at(const Flow *f, int kind, uint64_t key);
 /* A flow's chain of drives (`orphan_chain`): one more member, or an arm's copy of its parent's first `n`. */
-/* Takes `act` (may be NULL); `doc` is the handle of the member's body's document. `repeat` admits a body the chain
-   already holds: a listener's later event (engine.c's engine_listener_act), where a take hands a body over once per
-   timeline. */
-void  flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, uint32_t doc, int repeat);
+/* Takes `act` (may be NULL); `doc` is the handle of the member's body's document, and `again` its `orphan_again`. */
+void  flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, uint32_t doc, int again);
+/* Whether `f`'s chain holds a body of `doc` under the locator `hash` (flow.h's `orphan_again`). */
+bool  flow_orphan_chain_holds(const Flow *f, uint64_t hash, uint32_t doc);
 void  flow_orphan_chain_copy(Flow *dst, const Flow *src, int n);
 /* Append a modelled user act (`act` consumed) performed after `at` called drive members; copy `src`'s acts. */
 void  flow_user_act_push(Flow *f, char *act, int at);

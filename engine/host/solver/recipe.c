@@ -165,12 +165,13 @@ void recipe_add_delivery(Recipe *r, const char *src, const char *val) {
     recipe_pieced_of(&d->val, val);
 }
 
-void recipe_add_drive(Recipe *r, uint64_t locator, const char *doc) {
+void recipe_add_drive(Recipe *r, uint64_t locator, const char *doc, bool again) {
     RecipeDrive *d = recipe_grow(&r->drive, &r->ndrive, sizeof *r->drive);
 
     DCHECK(doc != NULL, "a drive was recorded with no document");
     d->locator = locator;
     d->doc = recipe_strdup(doc);
+    d->again = again;
 }
 
 static int is_seed_path(const char *s);
@@ -552,6 +553,7 @@ char *recipe_write(const Recipe *r, size_t *len) {
         snprintf(num, sizeof num, "%016llx", (unsigned long long)r->drive[i].locator);
         put_str(&w, num);
         put_str(&w, r->drive[i].doc);
+        put_str(&w, r->drive[i].again ? "later" : "first");
         put_end(&w);
     }
     for (int i = 0; i < r->nact; i++) {
@@ -797,7 +799,8 @@ Recipe *recipe_read(const char *text, size_t len, const char **why) {
             break;
         }
         case RECIPE_DRIVE: {
-            char *loc;
+            char *loc, *again;
+            bool held = false;
             RecipeDrive *d = recipe_grow(&r->drive, &r->ndrive, sizeof *r->drive);
 
             LIT(loc);
@@ -806,6 +809,16 @@ Recipe *recipe_read(const char *text, size_t len, const char **why) {
             free(loc);
             LIT(d->doc);
             if (!is_seed_path(d->doc)) REFUSE("a drive's document is not a creation path below the seed document");
+            LIT(again);
+            d->again = !strcmp(again, "later");
+            if (!d->again && strcmp(again, "first")) {
+                free(again);
+                REFUSE("a drive that is neither its body's first nor a later event of it");
+            }
+            free(again);
+            for (int i = 0; i + 1 < r->ndrive; i++)
+                held = held || (r->drive[i].locator == d->locator && !strcmp(r->drive[i].doc, d->doc));
+            if (d->again && !held) REFUSE("a drive that is a later event of a body no earlier drive calls");
             break;
         }
         case RECIPE_ACT: {
