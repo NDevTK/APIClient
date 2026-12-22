@@ -341,8 +341,6 @@ METRIC(host_answers_foreclosed, "hostAnswersForeclosed", LIFETIME, "holder", PRO
    retired count is the flows the peer's exhaustion ended. Left minus retired is the standbys still waiting. */
 METRIC(answer_standbys, "answerStandbys", LIFETIME, "flow", PROCESS, "solver/engine.c", INT)
 METRIC(answer_standbys_retired, "answerStandbysRetired", LIFETIME, "flow", PROCESS, "solver/engine.c", INT)
-/* The drive rows (solver/flow.h's `row`) that made every choice they held. */
-METRIC(drive_rows_retired, "driveRowsRetired", LIFETIME, "flow", PROCESS, "solver/engine.c", INT)
 /* @S candidates the same arm retired because their delivery contradicted an arm their recorded path took
    (solver/decide.c's dec_replay): a pruned timeline, never a leave that keeps exploring. */
 METRIC(cands_contradicted, "candsContradicted", LIFETIME, "flow", PROCESS, "solver/engine.c", INT)
@@ -405,6 +403,7 @@ METRIC(reply_outstanding, "replyOutstanding", GAUGE, "record", AGENT, "solver/pe
    trails took of them. A row is one flow taking one record, so arms forked after it share the row
    and arms forked before it each add one; neither number bounds the other. */
 METRIC(reply_records, "replyRecords", LIFETIME, "record", AGENT, "solver/reply_record.c", INT)
+METRIC(reply_answers, "replyAnswers", LIFETIME, "answer", AGENT, "solver/reply_record.c", INT)
 METRIC(reply_trail_rows, "replyTrailRows", LIFETIME, "row", AGENT, "solver/reply_record.c", INT)
 METRIC(paged_reqs, "pagedReqs", LIFETIME, "request", PROCESS, "solver/engine.c", INT)
 METRIC(paged_asks, "pagedAsks", LIFETIME, "ask", PROCESS, "solver/engine.c", INT)

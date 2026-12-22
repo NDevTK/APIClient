@@ -5,6 +5,7 @@
 #include "solver/reply_body.h"   /* the open body sources released at teardown */
 #include "solver/reply_record.h" /* a flow's reply trail, and the store released at teardown */
 #include "solver/reply_bytes.h"  /* the reply body store, released beside it */
+#include "solver/reply_value.h"  /* …and the replies held by what the zone stated */
 #include "solver/engine.h"     /* ENGINE_QUANTUM_WORK: the scheduler's slice is this file's service quantum */
 #include "solver/cow.h"        /* a survivor's heap COW delta */
 #include "solver/dom_cow.h"    /* …and its DOM delta head + shared base segment */
@@ -2722,8 +2723,8 @@ void flow_stand_series(uint64_t *digest, int64_t *moves) {
    the count is a fact about the product at the drive's arrival, as the clock it is placed at is, and not about any
    executed prefix, so nothing on either drive's path could make them agree. */
 void flow_orphan_seen_restored(Flow *f) {
-    DCHECK(f != NULL && (f->orphan || f->row) && f->started && f->restore == NULL && !f->resume_armed && f->at != NULL,
-           "a drive count was restored on a member that is neither a drive nor a drive row the cold tier is keeping");
+    DCHECK(f != NULL && f->orphan && f->started && f->restore == NULL && !f->resume_armed && f->at != NULL,
+           "a drive count was restored on a member that is not a drive the cold tier is keeping");
     flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
 }
 
@@ -2734,14 +2735,6 @@ void flow_set_orphan_seen(Flow *f, int64_t seen) {
            "at its body — engine.c stands the drive at its body before it writes the count");
     f->orphan_seen = seen;
     flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
-}
-
-void flow_row_rank(Flow *f) {
-    const bool acts = (f->row & FLOW_ROW_ACTS) != 0, seeds = (f->row & (FLOW_ROW_FRESH | FLOW_ROW_PAST)) != 0;
-
-    DCHECK((acts || seeds) && f->at != NULL, "a world that is no drive row, or one with no choice left, was ranked as one");
-    f->orphan_seen = acts && (!seeds || f->row_act_seen < f->row_seed_seen) ? f->row_act_seen : f->row_seed_seen;
-    if (f->at->seen != f->orphan_seen) flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
 }
 
 /* The other kind of quantity in the weight. flow_credit_emit is a ledger entry: it records that something was
@@ -3016,7 +3009,7 @@ static int flow_priced(const Flow *f) { return flow_assumed(f) + flow_against_en
 static int flow_observed_class(const Flow *f) {
     if (flow_in_prefix(f)) return f->resume_observed;
     return !flow_path_forced(f) && flow_priced(f) == 0 && !f->orphan && f->cand_src == NULL && f->user_acts_n == 0 &&
-           !f->path_peer_driven && !f->resume_stub && !f->row;
+           !f->path_peer_driven && !f->resume_stub;
 }
 
 int flow_observed(const Flow *f) { return flow_observed_class(f); }
@@ -3048,7 +3041,6 @@ static const char *flow_observed_left_why(const Flow *f) {
     if (f->cand_src) return "an @S candidate";
     if (f->user_acts_n) return "an act this tool performs";
     if (f->path_peer_driven) return "a peer's drive";
-    if (f->row) return "a drive row";
     return "a resume";
 }
 
@@ -3126,8 +3118,8 @@ static void flow_share_charge(int64_t us, int replay) {
     if (g_share_own.contended || (s != FLOW_SHARE_OBSERVED && g_share_rest.contended)) g_share_contended_work[s] += us;
 }
 
-void flow_share_search(int64_t units) {
-    DCHECK(g_running != NULL && units >= 0, "a search was charged to no share, or for less than nothing");
+void flow_share_spent(int64_t units) {
+    DCHECK(g_running != NULL && units >= 0, "work of no path was charged to no share, or for less than nothing");
     flow_share_charge(units, 0);
 }
 
@@ -4473,10 +4465,9 @@ void flow_orphan_walk_end(JSContext *ctx, Flow *f) {
     JS_OrphanWalkFree(rt, f->orphan_kept);
     JS_OrphanTakerFree(rt, f->orphan_taker);
     JS_OrphanListFree(rt, f->orphan_list);
-    JS_OrphanListFree(rt, f->orphan_fresh);
     f->orphan_walk = f->orphan_kept = NULL;
     f->orphan_taker = NULL;
-    f->orphan_list = f->orphan_fresh = NULL;
+    f->orphan_list = NULL;
 }
 
 void flow_release_bulk(JSContext *ctx, Flow *f) {
@@ -5065,6 +5056,7 @@ void flow_registry_free(JSContext *ctx) {
     reply_body_reset(ctx);
     /* And the reply records, after the flows whose trails name them, then the bodies they shared. */
     reply_record_reset(ctx);
+    reply_value_reset(ctx);
     reply_bytes_reset(ctx);
     pending_free_ctx(ctx);
 }
@@ -6880,31 +6872,6 @@ static int flow_order_cmp(const FlowOrderKey *a, const FlowOrderKey *b) {
 static int flow_residency_cmp(const FlowOrderKey *a, const FlowOrderKey *b) {
     if (a->share != b->share) return a->share < b->share ? 1 : -1;
     return flow_order_cmp(a, b);
-}
-
-static FlowTieSample g_tie_sample;
-FlowTieSample flow_tie_sample(void) { return g_tie_sample; }
-
-void flow_tie_sample_take(const Flow *best) {
-    const FlowOrderKey k = flow_order_key(best);
-    const long cost = best->delta ? cow_install_cost(best->delta) : 0;
-    long least = cost;
-    int level = 0;
-
-    for (int i = 0; i < g_flows_n; i++) {
-        const Flow *m = FLOW_AT(i);
-        FlowOrderKey o;
-
-        if (m == best || !m->ix_in || m->cold || m->delta == NULL || m->at->share != best->at->share) continue;
-        o = flow_order_key(m);
-        if (flow_order_cmp_level(&o, &k) != 0) continue;
-        level = 1;
-        if (cow_install_cost(m->delta) < least) least = cow_install_cost(m->delta);
-    }
-    g_tie_sample.picks++;
-    g_tie_sample.level += level;
-    g_tie_sample.cost += cost;
-    g_tie_sample.least += least;
 }
 
 static int flow_order_above(const Flow *a, const Flow *b) {

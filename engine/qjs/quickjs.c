@@ -539,6 +539,8 @@ struct JSRuntime {
     int orphan_script_takes_cap;
     JSOrphanBornFn *orphan_born;
     void *orphan_born_opaque;
+    JSProgramCallFn *program_call;   /* JS_SetProgramCallHook's */
+    void *program_call_opaque;
     /* The request-site census (JS_NetSiteCensus): every live body holding a site, linked through its
        `net_site_link`, and two lifetime counts over every body this runtime compiled. Nothing branches on
        them; they are a measurement. */
@@ -9120,12 +9122,34 @@ static void js_body_mark_entered(JSContext *ctx, JSFunctionBytecode *b, uint8_t 
     b->mark.entered = mark;
     b->mark.epoch = epoch;
 }
-/* Marks the closure `p` entered in the running timeline (`u.func.entered`), captured first as a body's mark is. */
-static void js_closure_mark_entered(JSContext *ctx, JSObject *p)
+/* Whether `b` declares a function. */
+static bool js_body_has_nested(const JSFunctionBytecode *b)
 {
-    if (p->u.func.entered) return;
+    for (int i = 0; i < b->cpool_count; i++)
+        if (JS_VALUE_GET_TAG(b->cpool[i]) == JS_TAG_FUNCTION_BYTECODE) return true;
+    return false;
+}
+/* Marks the closure `p` entered in the running timeline (`u.func.entered`), captured first as a body's mark is.
+   Whether this is its first entry there. */
+static bool js_closure_mark_entered(JSContext *ctx, JSObject *p)
+{
+    if (p->u.func.entered) return false;
     if (g_time_travel.closure_mark) g_time_travel.closure_mark(ctx, js_object_value(p));
     p->u.func.entered = 1;
+    return true;
+}
+/* Tells the host of the call that entered `sf` with `argc` arguments, where a program's own code made it
+   (quickjs.h's JSProgramCallFn). A builtin's callback is the builtin's call. */
+static void js_program_call_tell(JSRuntime *rt, const JSStackFrame *sf, int argc)
+{
+    const JSStackFrame *by = sf->prev_frame;
+    const JSFunctionBytecode *pb;
+
+    if (argc == 0 || by == NULL || by->is_call_root || !JS_IsUndefined(sf->step_func)) return;
+    if (!JS_FunctionHasBody(by->cur_func)) return;
+    pb = JS_VALUE_GET_OBJ(by->cur_func)->u.func.function_bytecode;
+    if (pb->is_program && !pb->from_eval && !pb->from_inline_script)
+        rt->program_call(pb->realm, sf->cur_func, pb->filename, rt->program_call_opaque);
 }
 void JS_ClosureSetDrives(JSValueConst fn, uint32_t drives)
 {
@@ -29766,8 +29790,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        label every entry into a bytecode body reaches before its first opcode — the C entry below, each of the
        trampoline's pushes (do_tramp_call, the construct push, the apply reshape), and the coroutine resume —
        so the mark cannot be missed by a call shape nobody thought of. See JSFunctionBytecode.mark. */
-    js_body_mark_entered(ctx, b, JS_BODY_RAN, 0);
-    if (!b->is_program) js_closure_mark_entered(ctx, JS_VALUE_GET_OBJ(sf->cur_func));
+    if (b->mark.entered != JS_BODY_RAN) {
+        js_body_mark_entered(ctx, b, JS_BODY_RAN, 0);
+        if (g_time_travel.nest_ran && js_body_has_nested(b)) g_time_travel.nest_ran(ctx);
+    }
+    bool first_entry = !b->is_program && js_closure_mark_entered(ctx, JS_VALUE_GET_OBJ(sf->cur_func));
     b->ran = 1;
     /* AND IT IS STANDING SOMEWHERE, from this instant. The frame is born with a NULL cur_pc — three separate
        birth sites write that NULL — and until the body reached an opcode that happened to store one, a stack
@@ -29777,6 +29804,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        call shape can forget, and `pc` is already exactly what it should say — the body's first byte on a fresh
        entry, the resume point on a coroutine resume, both of which are where the frame is about to execute. */
     sf->cur_pc = pc;
+    if (first_entry && rt->program_call) js_program_call_tell(rt, sf, argc);
     /* A direct eval whose parse rested resumes inside its opcode, past the dispatch that counted it when it first
        ran (JSEvalHold.rested), so where the scheduler rested moves no work on the path. */
     if (unlikely(sf->eval_hold != NULL) && sf->eval_hold->rested) {
@@ -51428,7 +51456,8 @@ static const void *fg_code_at(int64_t off, uint8_t kind)
     uintptr_t a = kind == 't' ? (uintptr_t)(void *)JS_FlowGraphCrossWrite : (uintptr_t)fg_data_anchor;
     return (const void *)(a + (uintptr_t)off);
 }
-/* The cross-session form's header, before the graph's own bytes: the root and cell root counts, then each anchor ('g', a
+/* The cross-session form's header, before the graph's own bytes: the root and cell root counts, the count of the
+   activations its await continuations write, then each anchor ('g', a
    baseline name and the shape the reader checks it against; 'y' and a predefined atom; 's' and a symbol's seal
    name; 'b' and a born name; 'c', a
    body born after the seal: its program's name, its locator high and low, and its shape), each baseline cell's
@@ -51449,6 +51478,7 @@ uint8_t *JS_FlowGraphCrossWriteCells(JSContext *ctx, const JSValueConst *roots, 
 
     fg_u32(&o, g->n_roots);
     fg_u32(&o, g->n_cell_roots);
+    fg_u32(&o, g->n_acts);
     fg_u32(&o, g->n_anchors);
     for (uint32_t i = 0; i < g->n_anchors; i++) {
         JSValueConst a = g->anchors[i];
@@ -51539,6 +51569,8 @@ int JS_FlowGraphCrossReadCells(JSContext *ctx, const uint8_t *bytes, size_t len,
     if (g->n_roots != (uint32_t)n) goto done;
     FGX_U32(g->n_cell_roots);
     if (g->n_cell_roots != (uint32_t)n_cells) goto done;
+    FGX_U32(g->n_acts);
+    if (g->n_acts > len) goto done;
     FGX_U32(k);
     if (k > len) goto done;
     g->anchors = fg_grow(NULL, sizeof *g->anchors * (k + 1));
@@ -91721,6 +91753,12 @@ void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *opaque)
     rt->orphan_born_opaque = opaque;
 }
 
+void JS_SetProgramCallHook(JSRuntime *rt, JSProgramCallFn *hook, void *opaque)
+{
+    rt->program_call = hook;
+    rt->program_call_opaque = opaque;
+}
+
 /* IS THIS GC OBJECT A BODY THE PAGE DEFINED AND NOBODY HAS EVER ENTERED — the candidate test, factored out so
    that the walk and its take ask ONE question and cannot come apart. It is a pure predicate: it
    decides nothing, marks nothing and allocates nothing, and it hands back the object and its body so neither
@@ -92927,42 +92965,6 @@ int JS_FunctionArgCount(JSValueConst fn)
 {
     DCHECK(JS_FunctionHasBody(fn), "the formal parameter count was asked of a value with no bytecode body");
     return JS_VALUE_GET_OBJ(fn)->u.func.function_bytecode->arg_count;
-}
-
-int JS_FunctionPlaceRead(JSContext *ctx, JSValueConst fn, JSFunctionPlace *out)
-{
-    const JSFunctionBytecode *b;
-
-    DCHECK(JS_FunctionHasBody(fn), "the place of a function was asked of a value with no bytecode body");
-    b = JS_VALUE_GET_OBJ(fn)->u.func.function_bytecode;
-    out->line = b->line_num;
-    out->column = b->col_num;
-    out->params_n = b->arg_count;
-    out->name = NULL;
-    out->script = JS_AtomToCString(ctx, b->filename);
-    if (out->script == NULL)
-        return 0;
-    if (b->func_name != JS_ATOM_NULL && b->func_name != JS_ATOM_empty_string &&
-        (out->name = JS_AtomToCString(ctx, b->func_name)) == NULL) {
-        JS_FreeCString(ctx, out->script);
-        return 0;
-    }
-    return 1;
-}
-
-const char *JS_FunctionParamName(JSContext *ctx, JSValueConst fn, int i)
-{
-    const JSFunctionBytecode *b;
-    const char *name;
-
-    DCHECK(JS_FunctionHasBody(fn), "a parameter's name was asked of a value with no bytecode body");
-    b = JS_VALUE_GET_OBJ(fn)->u.func.function_bytecode;
-    DCHECK(i >= 0 && i < b->arg_count, "a parameter's name was asked past the function's formal parameters");
-    if (b->vardefs[i].var_name == JS_ATOM_NULL)
-        return NULL;
-    name = JS_AtomToCString(ctx, b->vardefs[i].var_name);
-    CHECK(name != NULL, "out of memory naming a function's parameter");
-    return name;
 }
 
 uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn)

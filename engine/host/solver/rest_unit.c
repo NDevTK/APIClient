@@ -192,7 +192,7 @@ static void ru_overrun_check(void)
            "computation run to completion under it) is made an ask, and the number is not what to change. "
            "Fired from the unit's end, LOWER THE NUMBER FOR THIS KIND IN rest_unit.c unless the per-item cost "
            "itself has grown. Of it, "
-           "host charges are %llu units over %llu box questions, %llu line items, %llu rule tests, %llu served "
+           "host charges are %llu units over %llu box questions, %llu line items, %llu selector steps, %llu served "
            "style asks, %llu CSS bytes, %llu decoded bytes, %llu HTML bytes and %llu orphan entries; %llu "
            "script bytes were parsed; the rest is retired opcodes",
            (int)g_rest_kind, rest_unit_items(g_rest_kind), (long long)spent, (long long)ENGINE_QUANTUM_WORK,

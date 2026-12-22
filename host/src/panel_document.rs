@@ -93,6 +93,23 @@ pub enum Section {
     Assets,
 }
 
+/// Whose servers a section's requests go to, the page's own first.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Site {
+    Own,
+    /// The registrable domain of another, or its host where that has none.
+    Other(String),
+    /// The address begins with what no run worked out.
+    Unknown,
+}
+
+/// What one heading of a list stands over: a section, or of the requests those to one site.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Heading {
+    pub section: Section,
+    pub site: Site,
+}
+
 /// A section's name and what it holds.
 pub fn section_words(s: Section) -> (&'static str, &'static str) {
     match s {
@@ -101,7 +118,7 @@ pub fn section_words(s: Section) -> (&'static str, &'static str) {
             "Reached, not proven",
             "input gets there and no payload has run yet, which does not mean it is safe",
         ),
-        Section::Requests => ("Requests", "what the page's code asks its servers"),
+        Section::Requests => ("Requests", "what the page's code asks its own site"),
         Section::EntryPoints => (
             "Ways in",
             "events the page listens for that someone else can cause",
@@ -134,7 +151,7 @@ pub enum RowRef {
         value: String,
     },
     Gap(Construct),
-    Section(Section),
+    Section(Heading),
 }
 
 /// What a row's colour says beside its words.
@@ -739,7 +756,10 @@ mod tests {
 
     fn row(main: &str, tone: RowTone) -> RowView {
         RowView {
-            key: RowRef::Section(Section::Requests),
+            key: RowRef::Section(Heading {
+                section: Section::Requests,
+                site: Site::Own,
+            }),
             lead: "GET".to_owned(),
             main: main.to_owned(),
             sub: "sent on this visit".to_owned(),

@@ -630,6 +630,21 @@ typedef struct ConcolicCompose ConcolicCompose;
    offset, and refuse a payload carrying an excluded token; absence shows as a parked search with
    `substituted` > 0 and `sinkStrings` 0 behind such a gate. */
 ConcolicCompose *concolic_compose_head(const char *root, const char *at);
+/* The value of a URL-carried base source of `root` that holds a payload in its middle, so that every facet the running
+   flow filed on its read holds of the whole: a template concolic_compose_payload puts each payload in, owned. NULL
+   where no program (concolic_match_facet) is filed on the read, whose facets a head with an open tail meets as well.
+   `*captured` is 1 where `at` reads a numbered capture off the match of one of those programs, which then reads the
+   payload whole: only such a value delivers it there.
+   Named residual. Not covered: a path that also holds its list to carry a tuple. Next diff builds: the tuples' values
+   searched beside the payload's place. Absence shows as: a parked search with `substituted` over 0 and `sinkStrings` 0
+   behind a match of the address and a parameter of it. */
+ConcolicCompose *concolic_compose_around(const char *root, const char *at, int *captured);
+/* The template `tmpl` with `payload` behind `lead` filler units as the component delivers it, to be composed: its result
+   is a head for that payload alone (concolic_head_is_payloads). NULL where the component delivers it as units a string
+   domain cannot spell. Owned. */
+ConcolicCompose *concolic_compose_payload(const ConcolicCompose *tmpl, const char *root, const char *payload, int lead);
+/* Whether `head` (NULL for none) holds the place of one payload, and what follows it. */
+int concolic_head_is_payloads(const char *head);
 /* The whole value a URL-carried base source of `root` holds so that every facet the running flow filed on its
    read holds, a program facet among them, captured: the string domain's witness with each held tuple, without
    the component's prefix. NULL where no program facet is filed on the read or a member holds a unit the
@@ -1044,6 +1059,8 @@ int         concolic_member_delivered(const char *p, size_t n);
 int         concolic_root_assumable_any(const char *root);
 /* Does any member of `root` name a reply's bytes (concolic_declare_observed_precondition)? 0 for NULL. */
 int         concolic_root_reply_any(const char *root);
+/* Whether `root` names one source alone. */
+int         concolic_root_lone(const char *root);
 /* Does any member of `root` name a source declared with a browser delivery? 0 for NULL. The quantifier a record
    asks to learn whether an attacker source roots it at all, so two declaring members answer 1 rather than
    crashing as concolic_source_delivery does, which must name one member's envelope. */

@@ -2835,6 +2835,9 @@ typedef struct JSTimeTravelHooks {
        value the entry may hold), before the running flow raises it, so a timeline that never ran or took the
        body reads JS_BODY_UNENTERED. */
     void (*body_mark)(JSContext *ctx, JSValueConst body, JSBodyMark *mark);
+    /* A body that declares functions ran for the first time in the running timeline: one its call did not close over
+       is from here on a body JS_OrphanWalkStep can hand over. May be NULL. */
+    void (*nest_ran)(JSContext *ctx);
     /* Capture whether the closure `fn` was entered (JS_ClosureEnteredMark) before the running flow marks it. */
     void (*closure_mark)(JSContext *ctx, JSValueConst fn);
 } JSTimeTravelHooks;
@@ -3962,13 +3965,6 @@ JS_EXTERN bool JS_FunctionHasBody(JSValueConst v);
 /* The formal parameter count of a function object with a bytecode body (JSFunctionBytecode.arg_count), the
    count the orphan take hands over beside a body. */
 JS_EXTERN int JS_FunctionArgCount(JSValueConst fn);
-/* Where the page wrote `fn`, a function with a bytecode body, as Error.prototype.stack states a frame's place: its
-   script, line and column, with the name the page's bytes give it (NULL for none). `name` and `script` are the
-   caller's (JS_FreeCString). Answers 0 on allocation failure, with nothing to free. */
-typedef struct { const char *name, *script; int line, column, params_n; } JSFunctionPlace;
-JS_EXTERN int JS_FunctionPlaceRead(JSContext *ctx, JSValueConst fn, JSFunctionPlace *out);
-/* The name of its formal parameter `i`, the caller's, or NULL for one with no name (a pattern). */
-JS_EXTERN const char *JS_FunctionParamName(JSContext *ctx, JSValueConst fn, int i);
 /* What the takes cost: `entries / walks` is the mean count of closures one walk lists, and
    `full_candidates / walks_full` the mean candidate population over the walks whose reach ended. An ask of a take is
    answered by a list, by a walk kept from an earlier ask, or by a walk of its own, so a host that counts its asks
@@ -4026,6 +4022,11 @@ JS_EXTERN uint32_t JS_OrphanGen(JSRuntime *rt);
    over with its real cells while the constant-pool descent skips the body; JS_BODY_UNENTERED for nothing. */
 typedef int JSOrphanBornFn(JSContext *ctx, JSValueConst fn, int arg_count, void *opaque);
 JS_EXTERN void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *opaque);
+/* Told when the top-level code of a script or a module fetched from `script_name` (no eval's, and no inline script's,
+   which is named by its document) calls the function `fn` with an argument and `fn` enters for the first time in the running timeline. `ctx` is the
+   program's realm. Everything is borrowed, and the hook runs none of the page's code. */
+typedef void JSProgramCallFn(JSContext *ctx, JSValueConst fn, JSAtom script_name, void *opaque);
+JS_EXTERN void JS_SetProgramCallHook(JSRuntime *rt, JSProgramCallFn *hook, void *opaque);
 /* THE CROSS-SESSION NAME OF ONE ORPHAN'S BODY — what a host writes down so a LATER session can drive the same
    function again. A function object is a live heap reference and a position in the heap walk is a fact about one
    heap, so the locator is what the BUNDLE determines: the content digest of the script the body was compiled

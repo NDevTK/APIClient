@@ -497,9 +497,25 @@ lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originatin
     PseudoElement *pe;
 
     for (pe = slot->pseudo; pe != NULL; pe = pe->next)
-        if (pe->id == id) return lxb_dom_interface_element(&pe->element);
+        if (pe->corresponding == NULL && pe->id == id) return lxb_dom_interface_element(&pe->element);
     layout_job_commit_begin(&commit, NULL, NULL);
     pe = pseudo_element_create(originating, id);
+    layout_job_commit_end(&commit);
+    pe->next = slot->pseudo;
+    slot->pseudo = pe;
+    return lxb_dom_interface_element(&pe->element);
+}
+
+lxb_dom_element_t *css_cascade_pass_instance(lxb_dom_element_t *corresponding, lxb_dom_element_t *parent)
+{
+    CpElement *slot = cp_slot(cp_held(), corresponding);
+    LayoutJobCommit commit;
+    PseudoElement *pe;
+
+    for (pe = slot->pseudo; pe != NULL; pe = pe->next)
+        if (pe->corresponding != NULL && pe->originating == parent) return lxb_dom_interface_element(&pe->element);
+    layout_job_commit_begin(&commit, NULL, NULL);
+    pe = pseudo_element_create_instance(corresponding, parent);
     layout_job_commit_end(&commit);
     pe->next = slot->pseudo;
     slot->pseudo = pe;

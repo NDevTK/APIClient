@@ -136,7 +136,8 @@ typedef enum { EPM_CODE = 1, EPM_NAVIGATION = 2, EPM_LOAD = 4 } EndpointMechanis
 /* What a record is, published as `kind`. It is a fact of the record's sightings and of its reply, never of how the
    address looks. */
 #define ENDPOINT_KINDS(X)                                                                                    \
-    /* some sighting is the page's own code's or a navigation's that sends a body, and no reply was a file */ \
+    /* some sighting is the page's own code's or a navigation's that sends a body, and no reply was a file; or \
+       the reply is a script that hands data to a function the address names */                             \
     X(EPK_CALL,         "call")                                                                              \
     /* a document's address: every sighting is a navigation or a load, and some is a navigation */           \
     X(EPK_PAGE,         "page")                                                                              \
@@ -424,6 +425,9 @@ const char *endpoint_take(void);
    whether a resource is one is a test over the reply's bytes, not the URL, and the verdict is about the resource, so a
    later sighting of the address does not take it back. */
 void    endpoint_mark_asset(const char *method, const char *url);
+/* The same of an address whose reply is a script that handed data to a function its query names (named_callback.h), which
+   is a call's whatever the bytes are. */
+void    endpoint_mark_data(const char *method, const char *url);
 
 /* The record array in one walk: `emitted` records, of which `assets` are of the asset kind and `pre_program` were minted
    before this instance had started any program.
