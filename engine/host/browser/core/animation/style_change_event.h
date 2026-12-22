@@ -39,6 +39,10 @@ void style_change_walk_destroy(JSContext *ctx, void *walk);
    event's work growing with the Document's elements, not the written ones: a write and an offsetWidth read in a
    loop charge a whole walk per iteration. */
 int style_change_event_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx);
+/* The same for a frame no one is shown (core/rendering/rendering.h), where laying the text out in a paint is what would
+   start its font loads: the walk starts them, and runs for a pending visual update too, since written text is no cascade
+   input. */
+int style_change_event_run_frame(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx);
 /* The same over the Document `node` belongs to, whose realm must exist. */
 int style_change_event_run_for(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, lxb_dom_node_t *node);
 

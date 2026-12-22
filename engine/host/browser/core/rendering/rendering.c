@@ -22,6 +22,7 @@
 #include "core/frame/visual_viewport.h"
 #include "core/html/autofocus.h"
 #include "core/html/focus.h"
+#include "core/html/html_iframe.h"   /* iframe_child_navigable */
 #include "core/css/css_computed_value.h"
 #include "core/css/css_style_declaration.h"   /* step 22 asks the root's author match first */
 #include "core/css/media_query_list.h"
@@ -71,6 +72,8 @@ static JSClassID g_driver_slot = JS_INVALID_CLASS_ID;
 static int    g_ready;
 /* The decline census (rendering.h's RenderingCensus): process lifetime counts, reset by nothing. */
 STATIC_INSTRUMENT static RenderingCensus g_census;
+static int    g_shows;      /* rendering_shows_frames: this agent's pictures are read */
+STATIC_INSTRUMENT static int g_updated;   /* an update the rendering has asked it, so it can no longer be stated */
 
 /* What step 1's walk set aside, by clause; filled only for the in-parallel step 1's ask. */
 typedef struct { long none, hidden, blocked, idle; } RenderingExclusions;
@@ -317,12 +320,15 @@ typedef struct JSUpdateRendering {
     int64_t   quiet_framed;
 } JSUpdateRendering;
 
-/* Step 22's paint of one document across its rests: the layout job its offers ask on and the frame being
-   walked. A fork sheds it and the copy paints the document again from its first offer: the walk is
-   re-derivable from the tree and cascade the copy stands on, and both arms' trees are equal at the fork. */
+/* Step 22 of one document across its rests: the layout job its asks are made on, the frame being walked, whose walk
+   has `painted` once it is published, and the child navigables sized so far. A fork sheds it and the copy paints the
+   document again from its first offer: the walk is re-derivable from the tree and cascade the copy stands on, and both
+   arms' trees are equal at the fork. */
 typedef struct UrPaint {
     LayoutJob          *job;
     DocumentPaintFrame *frame;
+    bool                painted;
+    int                 sized;
 } UrPaint;
 
 static void ur_paint_destroy(JSContext *ctx, void *p)
@@ -499,13 +505,14 @@ static void steps_12_to_13(JSContext *docctx)
    read (core/layout/used_value.h, core/css/css_computed_value.h), so the geometry §3.4.1 reads next is current.
    What resolving style does produce is CSS Animations' animations (core/animation/css_animations.h), so the step
    runs the style change event's resting walk over doc (ur_style_recalc) when a cascade input was written since
-   its last one. */
+   its last one. In an agent that paints no frame it is also where a text's font loads start. */
 
 /* Step 16.2.1's style change event over docs[i]'s document, run when doc's cascade inputs moved since its last
    one. Returns a step code for the machine to return, or 0 when doc's CSS animations are current. */
 static int ur_style_recalc(JSContext *ctx, JSUpdateRendering *s, JSContext *docctx)
 {
-    return style_change_event_run(ctx, &s->hdr, &s->swalk, docctx);
+    return g_shows ? style_change_event_run(ctx, &s->hdr, &s->swalk, docctx)
+                   : style_change_event_run_frame(ctx, &s->hdr, &s->swalk, docctx);
 }
 
 /* WHERE docs[i] STANDS INSIDE STEP 16. The step is three parts per document, and they are NOT three stages,
@@ -577,15 +584,41 @@ static void steps_20_and_21(JSContext *docctx)
                 "performance_observer_declare_entry_type, then both steps");
 }
 
-/* Step 22's close and step 23. Step 22 is "update the rendering or user interface of doc and its node navigable
-   to reflect the current state": the paint UR_PAINT walks (`frame`, finished, owned and consumed here) is kept by
-   core/paint/painted_frame.h as what doc looks like until its next rendering opportunity, and doc then reflects
-   its current state, so its pending visual update is taken. */
-static void step_22_close_and_23(JSContext *docctx, DocumentPaintFrame *frame)
+/* HTML §15.3.2's sizes of doc's child navigables, from its container's layout. Returns a step code for the machine to
+   return where an ask rests, or 0 when each is written. */
+static int ur_size_children(JSContext *ctx, JSUpdateRendering *s, JSContext *docctx, UrPaint *u)
 {
-    painted_frame_publish(docctx, frame);
-    /* The frame sizes doc's child navigables (HTML §15.3.2): a same-instance child reads it, a peer's is told. */
-    viewport_size_children(docctx, painted_frame_last(docctx));
+    JSValue nav;
+
+    while (nav = iframe_child_navigable(docctx, u->sized), window_proxy_is(nav)) {
+        int rc = layout_job_fork(ctx, &s->hdr, u->job);
+        bool done;
+
+        if (rc) { JS_FreeValue(ctx, nav); return rc; }
+        rest_unit_begin(REST_UNIT_LAYOUT_WORK);
+        layout_job_enter(u->job);
+        done = viewport_size_child(docctx, nav);
+        layout_job_leave(u->job);
+        rest_unit_end();
+        JS_FreeValue(ctx, nav);
+        if (layout_job_declined(u->job)) {
+            rc = layout_job_fork(ctx, &s->hdr, u->job);
+            return rc ? rc : JS_STEP_YIELD;
+        }
+        if (!done) {
+            layout_job_rested(u->job);
+            METRIC_ADD(paint_rests, 1);
+            return JS_STEP_YIELD;
+        }
+        u->sized++;
+    }
+    JS_FreeValue(ctx, nav);
+    return 0;
+}
+
+/* Step 22's close and step 23: doc reflects its current state, so its pending visual update is taken. */
+static void step_22_close_and_23(JSContext *docctx)
+{
     visual_update_taken(docctx);
     /* STEP 23 — "process top layer removals given doc", which is CSS Positioned Layout Level 4 §3.3 Top Layer
        Manipulation's own algorithm and whose note names this step as its ONE caller: "this is intended to be
@@ -1398,9 +1431,12 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
 
     DCHECK(s->hdr.stage == UR_PAINT,
            "update the rendering resumed into a stage §8.1.7.3 does not have");
-    /* STEPS 20-23 for each doc. Step 22 paints, which is work of the document's size, so it rests between CSS 2.1
-       §E.2's offers: each activation paints rest_unit_items(REST_UNIT_PAINT_OFFERS) of them on the job the
-       paint owns, and the next activation continues at the offer the walk stopped before. */
+    /* STEPS 20-23 for each doc. Step 22 is "update the rendering or user interface of doc and its node navigable to
+       reflect the current state". Where a reader is shown the user interface (rendering_shows_frames) that is a paint,
+       kept by core/paint/painted_frame.h as what doc looks like until its next rendering opportunity. It is work of the
+       document's size, so it rests between CSS 2.1 §E.2's offers: each activation paints
+       rest_unit_items(REST_UNIT_PAINT_OFFERS) of them on the job the step owns, and the next continues at the offer the
+       walk stopped before. The sizes of doc's child navigables, which script reads, are written in every agent. */
     JS_FreeValue(ctx, cb_result);
     if (s->i >= s->ndocs) {
         DCHECKF(s->quiet_framed < 0 || engine_framed_coord() == s->quiet_framed,
@@ -1427,34 +1463,45 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             u->job = layout_job_new();
             s->paint = u;
         }
-        if (u->frame == NULL) {
-            int rc = ur_paint_root_style_ask(ctx, s, docctx, u);
+        g_updated = 1;
+        if (g_shows && !u->painted) {
+            if (u->frame == NULL) {
+                int rc = ur_paint_root_style_ask(ctx, s, docctx, u);
+
+                if (rc) return rc;
+                layout_job_enter(u->job);
+                u->frame = document_paint_begin(docctx, document_associated(docctx));
+            } else {
+                int rc = layout_job_fork(ctx, &s->hdr, u->job);
+
+                if (rc) return rc;
+                layout_job_enter(u->job);
+            }
+            while (n-- > 0 && document_paint_ready(u->frame) && (more = document_paint_step(u->frame))) {}
+            if (!more) document_paint_finish(u->frame);
+            layout_job_leave(u->job);
+            if (layout_job_declined(u->job)) {
+                int rc = layout_job_fork(ctx, &s->hdr, u->job);
+
+                return rc ? rc : JS_STEP_YIELD;
+            }
+            if (more) {
+                layout_job_rested(u->job);
+                METRIC_ADD(paint_rests, 1);
+                return JS_STEP_YIELD;
+            }
+            painted_frame_publish(docctx, u->frame);
+            u->frame = NULL;
+            u->painted = true;
+        }
+        {
+            int rc = ur_size_children(ctx, s, docctx, u);
 
             if (rc) return rc;
-            layout_job_enter(u->job);
-            u->frame = document_paint_begin(docctx, document_associated(docctx));
-        } else {
-            int rc = layout_job_fork(ctx, &s->hdr, u->job);
-
-            if (rc) return rc;
-            layout_job_enter(u->job);
-        }
-        while (n-- > 0 && document_paint_ready(u->frame) && (more = document_paint_step(u->frame))) {}
-        if (!more) document_paint_finish(u->frame);
-        layout_job_leave(u->job);
-        if (layout_job_declined(u->job)) {
-            int rc = layout_job_fork(ctx, &s->hdr, u->job);
-
-            return rc ? rc : JS_STEP_YIELD;
-        }
-        if (more) {
-            layout_job_rested(u->job);
-            METRIC_ADD(paint_rests, 1);
-            return JS_STEP_YIELD;
         }
         s->paint = NULL;
         layout_job_free(u->job);
-        step_22_close_and_23(docctx, u->frame);
+        step_22_close_and_23(docctx);
         free(u);
     }
     s->i++;
@@ -1691,9 +1738,21 @@ void rendering_init(JSContext *ctx)
     engine_set_rendering_hook(rendering_run_opportunity);
     event_loop_deadline_source_set(EVENT_LOOP_DEADLINE_RENDERING, &rendering_deadline_ops);
     agent_state_flag("rendering", &g_ready, "the declaration latch");
+    agent_state_flag("rendering", &g_shows, "whether this agent's frames are read");
+    agent_state_flag("rendering", &g_updated, "whether an update the rendering has asked that");
     agent_state_id("rendering", &g_stepid, "§8.1.7.3's update-the-rendering machine");
     agent_state_realm_slot("rendering", &g_driver_slot, "the per-realm slot the task source's driver is held in");
 }
+
+void rendering_shows_frames(void)
+{
+    DCHECK(g_ready, "an agent was said to show its frames before its rendering was declared");
+    DCHECK(!g_updated, "an agent was said to show its frames after an update the rendering that painted none: whether it "
+                       "paints is its role for its whole life, since the work of a paint is on each path's clock");
+    g_shows = 1;
+}
+
+bool rendering_frames_shown(void) { return g_shows != 0; }
 
 void rendering_install_driver(JSContext *ctx)
 {
@@ -1715,6 +1774,7 @@ void rendering_free(JSRuntime *rt)
        core/platform.c's one list, whose declare pass is unconditional. */
     DCHECK(g_ready, "§8.1.7.3's rendering machinery was released in an agent that never declared it");
     g_ready = 0;
+    g_shows = g_updated = 0;
     /* §8.1.7.3'S IN-PARALLEL HALF IS GIVEN BACK BY THE COMPONENT THAT CLAIMED IT. The slot lives on the ONE
        frontier (solver/engine.c) and names `rendering_run_opportunity` in this file — the defect
        core/agent_state.h found in idb_transaction. solver_agent_free asserts it. */
