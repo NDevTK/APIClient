@@ -30,7 +30,7 @@ use apiclient_view::surface::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::document_name::{document_of_world, name_parent};
+use crate::document_name::name_parent;
 use crate::groups::{Groups, Moved};
 use crate::observed::{self, Endpoint, Exchange, Kept};
 use crate::splits::{self, Splits};
@@ -303,13 +303,8 @@ impl Reporter {
         self.speakers = speakers;
     }
 
-    /// The document a sighting stood in, by the name of its world: one of the instance's, or the nearest one it was
-    /// minted from. A sighting no flow stood at (a park's) names none and is the first document's.
-    fn seen_at(&self, world: Option<&str>) -> Option<usize> {
-        let Some(world) = world else {
-            return self.speakers.first().map(|(_, s)| *s);
-        };
-        let mut name = document_of_world(world)?;
+    /// The zone's document of the name an engine states: one of the instance's, or the nearest one it was minted from.
+    fn seated(&self, mut name: &str) -> Option<usize> {
         loop {
             if let Some((_, s)) = self.speakers.iter().find(|(n, _)| n == name) {
                 return Some(*s);
@@ -608,10 +603,17 @@ impl RecordStore {
             .ok_or("no `identity` novelty.h spells")?;
         let key = RowKey::Record(r.partition.clone(), identity);
         let mut row = api_row::read(&r.partition, identity, o, &r.log)?;
+        let documents = api_row::documents(o)?;
         if let Some(was) = r.rows.get_mut(&identity) {
             row.witnesses = std::mem::take(&mut was.witnesses);
         }
         r.rows.insert(identity, row.clone());
+        for s in documents.iter().filter_map(|name| r.seated(name)) {
+            let seen = self.seen_in.entry(key.clone()).or_default();
+            if !seen.contains(&s) {
+                seen.push(s);
+            }
+        }
         self.api_stated_by.insert(key, r.id);
         self.api_row(row);
         Ok(())
@@ -626,7 +628,6 @@ impl RecordStore {
         o: &serde_json::Map<String, Value>,
     ) -> Result<(), String> {
         let (of, at, w) = api_row::witness_line(o, &r.log)?;
-        let seen = r.seen_at(w.as_ref().map(|w| &w.world[..]));
         let row = r
             .rows
             .get_mut(&of)
@@ -652,12 +653,6 @@ impl RecordStore {
         } else {
             let row = row.clone();
             self.api_row(row);
-        }
-        if let Some(s) = seen {
-            let seen = self.seen_in.entry(key).or_default();
-            if !seen.contains(&s) {
-                seen.push(s);
-            }
         }
         Ok(())
     }
@@ -833,10 +828,7 @@ impl RecordStore {
     }
 
     /// The documents the API record `key` was seen in, oldest first: the zone's own records of them. A row says only which
-    /// of its instance's documents, all of one origin, a sighting stood in.
-    /// Named residual. Not covered: a sighting that repeats an earlier one's witness in another document, which the engine
-    /// keeps the first world of. Next diff: endpoint.c states each record's documents. Its absence shows as a request a
-    /// frame and its page both make that the panel offers to send as one of them only.
+    /// of its instance's documents, all of one origin, asked for it.
     pub fn seen_in(&self, key: &RowKey) -> &[usize] {
         self.seen_in.get(key).map_or(&[], Vec::as_slice)
     }
@@ -1754,7 +1746,7 @@ mod tests {
         };
         serde_json::json!({
             "identity": id, "kind": "call", "method": "GET", "url": "https://a.test/u/{location.hash}",
-            "resolved": "https://a.test/u/", "operations": [], "addressSpans": [{"text": "https://a.test/u/"},
+            "resolved": "https://a.test/u/", "operations": [], "documents": ["1"], "addressSpans": [{"text": "https://a.test/u/"},
                              {"text": "{location.hash}", "root": "location.hash", "attackerSource": true}],
             "provenance": "derived", "driven": false, "door": "fetch", "mintedAt": "post-program",
             "addressClass": "unknown", "witnessClass": "may-rest-on",
@@ -2262,7 +2254,7 @@ mod tests {
 
     /// The documents a record was seen in are the zone's, of its reporter's instance: a row that names another origin,
     /// partition, cookie or instance's document changes none of them, and another partition's reporter of the same
-    /// identity adds none. Of its own instance's, a record is seen in those its sightings stood in and no other.
+    /// identity adds none. Of its own instance's, a record is seen in those that asked for it and no other.
     #[test]
     fn a_record_was_seen_where_the_zone_says() {
         let dir = Scratch::new("seen-in");
@@ -2283,26 +2275,27 @@ mod tests {
         ] {
             lying[member] = serde_json::json!(claim);
         }
-        let page = |row: &str, world: &str| {
-            let mut lines = vec![row.to_owned()];
-            lines.extend(witness_lines(A, "candidate", world));
-            record_page(&lines)
+        let page = |row: &str, documents: &[&str]| {
+            let mut v: Value = serde_json::from_str(row).expect("a row");
+            v["documents"] = serde_json::json!(documents);
+            record_page(&[v.to_string()])
         };
         let at = |p: &str| RowKey::Record(p.to_owned(), Identity::parse(A).expect("an identity"));
-        s.records(&mut other, &record_page(&assumption_lines()));
-        s.records(&mut mine, &record_page(&assumption_lines()));
-        s.records(&mut other, &page(&lying.to_string(), "1:0:3"));
+        s.records(&mut other, &page(&lying.to_string(), &["1", "2"]));
         assert_eq!(s.seen_in(&at("https://a.test")), [0usize; 0]);
         assert_eq!(
             s.seen_in(&at("https://evil.test")),
             [7],
-            "the sighting no flow stood at, and not the one it says stood in document 1"
+            "its own document, and not the one of another instance it names"
         );
         let honest = concrete_line(A, "https://a.test/api/me");
-        assert!(s.records(&mut mine, &page(&honest, "1:0:3")).is_empty());
+        assert!(s.records(&mut mine, &page(&honest, &["1"])).is_empty());
         assert_eq!(s.seen_in(&at("https://a.test")), [3]);
-        let below = format!("{frame}.2-0123456789abcdef:0:9");
-        assert!(s.records(&mut mine, &page(&honest, &below)).is_empty());
+        let below = format!("{frame}.2-0123456789abcdef");
+        assert!(
+            s.records(&mut mine, &page(&honest, &["1", &below]))
+                .is_empty()
+        );
         assert_eq!(s.seen_in(&at("https://a.test")), [3, 4]);
         assert_eq!(s.seen_in(&at("https://evil.test")), [7]);
     }
