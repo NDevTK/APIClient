@@ -98,6 +98,9 @@ EndpointBody endpoint_body(const char *mime, const char *bytes, size_t len, Endp
        address, recorded where core/frame/navigable.c resolves it and before any policy decides whether it  \
        loads. A markup `<iframe src>` and a script's `open()` or `location` write reach it alike. */         \
     X(EPD_NAVIGATION, "navigation", EPM_NAVIGATION)                                                         \
+    /* HTML §7.4.4 "Non-fragment synchronous navigations": an address the page's code made its document's own with  \
+       no load, which a single-page app states each of its pages by. No request is made of it. */             \
+    X(EPD_HISTORY_STATE, "history-state", EPM_NAVIGATION)                                                   \
     X(EPD_FETCH, "fetch", EPM_CODE)                                                                         \
     X(EPD_XHR, "xhr", EPM_CODE)                                                                             \
     X(EPD_BEACON, "beacon", EPM_CODE)                                                                       \

@@ -2554,7 +2554,8 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
 /* Does this door's request leave from code the running flow ran, through engine.c's park, so that the flow
    standing here is the one that sent it? An import()'s load parks in the call's own job, at the call's path
    (JS_RunningCallPathHash). Navigations (a form submission included) leave through the navigate algorithm, a
-   batch part never leaves on its own, and the remaining doors record off a park or a reply. */
+   batch part never leaves on its own, a history state asks for nothing, and the remaining doors record off a park or a
+   reply. */
 static int door_sends_request(int door) {
     switch ((EndpointDoor)door) {
     case EPD_SCRIPT_ELEMENT: case EPD_LINK_ELEMENT: case EPD_IMAGE_ELEMENT: case EPD_IMAGE_INPUT:
@@ -2562,7 +2563,7 @@ static int door_sends_request(int door) {
     case EPD_MODULE_IMPORT:
         return 1;
     case EPD_DOCUMENT_SCRIPT: case EPD_INJECTED_SCRIPT: case EPD_FORM_SUBMIT:
-    case EPD_NAVIGATION: case EPD_DOWNLOAD: case EPD_BATCH_PART: case EPD_REPLY_CHUNK:
+    case EPD_NAVIGATION: case EPD_HISTORY_STATE: case EPD_DOWNLOAD: case EPD_BATCH_PART: case EPD_REPLY_CHUNK:
         return 0;
     case EPD_UNSTATED: case EPD_COUNT:
         break;
