@@ -238,6 +238,8 @@ void      cow_capture_module_eval(JSContext *ctx, void *mod);
    first raises it, holding `body` (the bytecode) for the life of the entry, so a body one timeline ran or took is
    still unentered in every other. */
 void      cow_capture_body_mark(JSContext *ctx, JSValueConst body, JSBodyMark *mark);
+/* Install as JSTimeTravelHooks.closure_mark: the same for one closure's own mark (JS_ClosureEnteredMark). */
+void      cow_capture_closure_mark(JSContext *ctx, JSValueConst fn);
 
 /* Capture a BROWSER COMPONENT's own mutable C record (`n` bytes at `p`) before this flow changes it. A component
    that keeps state in its class opaque writes it where no property hook and no engine hook can see, so that write
@@ -515,6 +517,7 @@ void cow_install_time_travel_hooks(JSTimeTravelGenFork gen_fork, uint64_t (*time
     X(OBJECT,   "object")   \
     X(ITER,     "iter")     \
     X(BODY,     "body")     \
+    X(CLOSURE,  "closure")  \
     X(LAYOUT,   "layout")
 
 /* HOW WIDE ONE OF THE TWO KIND HISTOGRAMS IS AS JSON, DERIVED FROM THE LIST RATHER THAN COUNTED BY HAND — the
