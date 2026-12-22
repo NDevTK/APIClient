@@ -2520,6 +2520,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pointerevents.h"
 #include "fixture/canvasimg.h"
 #include "fixture/canvas2d.h"
+#include "fixture/controlpaint.h"
 #include "fixture/listbox.h"
 #include "fixture/colorscheme.h"
 #include "fixture/perspective.h"
@@ -3291,6 +3292,7 @@ TF_DOCS[] = {
     { "pointerevents", HTML_POINTEREVENTS },
     { "canvasimg", HTML_CANVASIMG },
     { "canvas2d", HTML_CANVAS2D },
+    { "controlpaint", HTML_CONTROLPAINT },
     { "listbox", HTML_LISTBOX },
     { "colorscheme", HTML_COLORSCHEME },
     { "perspective", HTML_PERSPECTIVE },
