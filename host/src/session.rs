@@ -3237,7 +3237,9 @@ impl Session {
         let refused = v.panel.egress.fold(feed);
         let gaps = v.panel.gaps.fold(feed);
         let findings = v.panel.findings.fold(feed);
-        let api = v.panel.api.fold(feed);
+        let page = v.history.current_url();
+        let moved = page.is_some_and(|url| v.panel.api.on_page(url));
+        let api = v.panel.api.fold(feed) || moved;
         // One that rests until something new reaches it has run what it could.
         let mut solvers = self.instances.iter().filter(|x| !x.observed).peekable();
         let solver = if !self.waiting_trunks.is_empty() {
