@@ -107,7 +107,7 @@ static void probes_dommatrix(const char *js, Probe *tab, int *n) {
     fold_row(&df_tt, &df_why, !!strstr(js, "\"/api/dmfork\""),
              "NOT REACHED: no /api/dmfork record, so the document aborted before its second fetch");
     fold_row(&df_tt, &df_why,
-             param_env_arm_is(js, "/api/dmfork", "s", "true") && param_env_arm_is(js, "/api/dmfork", "s", "false"),
+             param_value_is(js, "/api/dmfork", "s", "true") && param_value_is(js, "/api/dmfork", "s", "false"),
              "Geometry Interfaces §6.4's m13 setter over an unknown value does not run both arms of its "
              "is 2D test — one arm was decided by the value's example");
     const Probe rows[] = {

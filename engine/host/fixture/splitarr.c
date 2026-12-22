@@ -6,12 +6,12 @@ static void splitarr_rows(const char *js, const char *cb, const char *ty, const 
                           const char **why) {
     fold_row(tt, why, param_value_is(js, cb, "w", "saCB"),
              "no callback record: map's callback never ran over the split's elements on any flow");
-    fold_row(tt, why, param_value_is(js, ty, "w", "saARRAY") && param_value_count_of(js, ty, "w", "saNOTARRAY") == 0,
+    fold_row(tt, why, param_value_is(js, ty, "w", "saARRAY") && !param_value_is(js, ty, "w", "saNOTARRAY"),
              "Array.isArray over the mapped split answered false on some flow, or was reached on none");
-    fold_row(tt, why, param_value_is(js, ty, "k", "saOBJECT") && param_value_count_of(js, ty, "k", "saNOTOBJECT") == 0,
+    fold_row(tt, why, param_value_is(js, ty, "k", "saOBJECT") && !param_value_is(js, ty, "k", "saNOTOBJECT"),
              "typeof over the mapped split answered something other than \"object\" on some flow");
     fold_row(tt, why, (param_value_is(js, so, "w", "saREPEAT") || param_value_is(js, so, "w", "saUNIQUE")) &&
-                      param_value_count_of(js, so, "w", "saTHREW") == 0,
+                      !param_value_is(js, so, "w", "saTHREW"),
              "`.some` over the mapped split threw on some flow, or completed on none");
 }
 

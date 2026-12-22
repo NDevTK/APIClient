@@ -8,7 +8,7 @@ static void probes_cowport(const char *js, Probe *tab, int *n) {
              "NOT REACHED: arm `a`'s frame port did not carry a message before the frame was removed");
     fold_row(&tt, &why, param_value_is(js, "/api/cowport", "v", "a-posted"),
              "NOT REACHED: arm `a` did not post through the frame's port after removing the frame");
-    fold_row(&tt, &why, param_value_count_of(js, "/api/cowport", "v", "a-after") == 0,
+    fold_row(&tt, &why, !param_value_is(js, "/api/cowport", "v", "a-after"),
              "a port of a destroyed Document still carried a message to its entangled port");
     const char *why2 = NULL; int tt2 = 1;
     fold_row(&tt2, &why2, param_value_is(js, "/api/cowport", "v", "b-posted"),

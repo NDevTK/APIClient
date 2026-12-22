@@ -58,6 +58,11 @@ enum { TCS_M_SELECT = 0, TCS_M_START, TCS_M_END, TCS_M_DIRECTION, TCS_M_SET_RANG
  * exclusion list) while `email.selectionStart` is null (Email IS in the offset members'), and a single
  * predicate would answer one of those two wrongly for eight states. */
 
+/* The states whose control holds text the person types, so "a text entry cursor position": every state the five offset
+   members apply to, and Email and Number, where Chrome 159.0.8154.112 types at the cursor while `selectionStart` is
+   null. */
+static bool tcs_has_cursor(HtmlInputState st);
+
 /* §4.10.20's `selectionStart`, `selectionEnd`, `selectionDirection`, `setRangeText()` and `setSelectionRange()`
    — listed as NOT applying by every state except Text, Search, Telephone, URL and Password, whose four
    sections list only `checked`/`files`/`valueAsDate`/`valueAsNumber`/`stepDown`/`stepUp` (Password also
@@ -120,10 +125,15 @@ static bool tcs_has_selectable_text(HtmlInputState st)
     return input_value_mode(st) != INPUT_VALUE_MODE_FILENAME;
 }
 
-bool text_control_selection_applies(const lxb_dom_node_t *n)
+static bool tcs_has_cursor(HtmlInputState st)
+{
+    return st == INPUT_STATE_EMAIL || st == INPUT_STATE_NUMBER || tcs_offsets_apply(st);
+}
+
+bool text_control_selection_has_cursor(const lxb_dom_node_t *n)
 {
     if (html_form_is_textarea(n)) return true;
-    return tcs_offsets_apply(html_form_input_state(n));
+    return tcs_has_cursor(html_form_input_state(n));
 }
 
 /* ---- the control, and its relevant value ------------------------------------------------------------------ */
@@ -165,7 +175,9 @@ static bool tcs_receiver(JSContext *ctx, JSValueConst wrap, int magic, const cha
    "replaced\nB" over the raw one. OWNED. */
 static JSValue tcs_relevant_value(JSContext *ctx, JSValueConst wrap, const TcsControl *c)
 {
-    return c->is_textarea ? html_form_textarea_api_value(ctx, wrap) : input_value_get(ctx, wrap);
+    if (c->is_textarea) return html_form_textarea_api_value(ctx, wrap);
+    /* A number field's cursor stands in the text it shows. */
+    return c->st == INPUT_STATE_NUMBER ? input_value_shown(ctx, c->el) : input_value_get(ctx, wrap);
 }
 
 /* THE LENGTH OF THE RELEVANT VALUE IN UTF-16 CODE UNITS, which is the unit §4.10.20 measures every offset in:
@@ -451,7 +463,7 @@ static bool tcs_control_of(JSValueConst wrap, TcsControl *out)
     out->is_textarea = html_form_is_textarea(n);
     out->st = out->is_textarea ? INPUT_STATE_NONE : html_form_input_state(n);
     out->el = NULL;
-    if (!out->is_textarea && !tcs_offsets_apply(out->st)) return false;
+    if (!out->is_textarea && !tcs_has_cursor(out->st)) return false;
     if (!n || n->type != LXB_DOM_NODE_TYPE_ELEMENT) return false;
     out->el = lxb_dom_interface_element(n);
     return true;
@@ -757,7 +769,7 @@ static JSValue tcs_splice(JSContext *ctx, JSValueConst value, uint32_t start, ui
 static void tcs_set_relevant_value(JSContext *ctx, JSValueConst wrap, const TcsControl *c, JSValueConst v)
 {
     if (c->is_textarea) html_form_textarea_set_raw_value(ctx, wrap, v);
-    else                input_value_set_relevant(ctx, wrap, v);
+    else                input_value_set_shown(ctx, wrap, v);
 }
 
 /* §4.10.20's `setRangeText(replacement [, start, end [, selectionMode ] ])`, in full. */
@@ -909,7 +921,7 @@ void text_control_selection_user_replace(JSContext *ctx, JSValueConst wrap, uint
                                          JSValueConst text)
 {
     TcsControl c;
-    uint32_t new_len;
+    uint32_t new_len, at;
     JSValue value, spliced, none;
 
     CHECK(tcs_control_of(wrap, &c), "a person's edit was applied to an element with no text entry cursor position");
@@ -919,8 +931,11 @@ void text_control_selection_user_replace(JSContext *ctx, JSValueConst wrap, uint
     JS_FreeValue(ctx, value);
     tcs_set_relevant_value(ctx, wrap, &c, spliced);
     JS_FreeValue(ctx, spliced);
-    tcs_store_offset(ctx, c.el, TCS_START, start + new_len);
-    tcs_store_offset(ctx, c.el, TCS_END, start + new_len);
+    /* A text spliced into an unknown value with no example measures as the empty one. */
+    at = tcs_relevant_length(ctx, wrap, &c);
+    if (at > start + new_len) at = start + new_len;
+    tcs_store_offset(ctx, c.el, TCS_START, at);
+    tcs_store_offset(ctx, c.el, TCS_END, at);
     none = JS_NewString(ctx, TCS_DIR_NONE);
     CHECK(!JS_IsException(none), "text control selection: the `none` direction could not be allocated");
     node_internal_slot_set(ctx, lxb_dom_interface_node(c.el), TCS_DIR, none);

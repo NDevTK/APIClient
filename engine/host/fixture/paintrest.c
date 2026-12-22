@@ -1,6 +1,4 @@
 #include "test_forced_rows.h"
-#include "test_forced_host.h"
-#include "core/rendering/rendering.h"
 
 /* The rows of the `paintrest` document (fixture/paintrest.h). */
 static void probes_paintrest(const char *js, Probe *tab, int *n) {
@@ -24,5 +22,3 @@ static void probes_paintrest(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_paintrest);
-/* Its paint is what it measures, so its frames are shown. */
-TF_HOST(paintrest, .docs = TF_HOST_DOCS("paintrest"), .begin = rendering_shows_frames);

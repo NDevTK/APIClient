@@ -3,11 +3,12 @@
  * §5.2 "Matching font styles" iterates "over the font families named by the font-family property", resolving
  * a generic family to "the appropriate font family name to be used" and any other name "among fonts defined
  * via @font-face rules and then among available installed fonts (this may include font aliases)" by §5.1
- * "Localized name matching". The `@font-face` half and the load it starts are core/css/css_font_selector.h's,
- * which adds a loaded web face to the list at its family's place. Each matched family is narrowed to one face by
- * the element's computed `font-weight`, so the family walk gives an ordered set of faces: FontFallbackList,
- * Blink's name for it. A character takes the first face whose character map contains it, then §5.2's "installed
- * font fallback procedure", then the missing glyph of the first available font. */
+ * "Localized name matching". The `@font-face` half and the load it starts are core/css/css_font_selector.h's;
+ * a face it loads is not yet one this walk can select, so the list here holds installed faces only. Each
+ * matched family is narrowed to one face by the element's computed `font-weight`, so the family walk gives an
+ * ordered set of faces: FontFallbackList, Blink's name for it. A character takes the first face whose character
+ * map contains it, then §5.2's "installed font fallback procedure", then the missing glyph of the first
+ * available font. */
 /* An installed family's face is the one Chrome 155's font manager returns, not §5.2's narrowing, which differs
  * where a page can see it. §5.2 checks weights above a desired weight over 500 first, so a family of a 400 and a
  * 700 face answers 501 with the 700 face. Chrome on Linux asks fontconfig for the nearest weight on fontconfig's
@@ -48,28 +49,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "core/css/css_unicode_range.h"
-#include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 
-/* A loaded face of an `@font-face` family of the list, for the characters its rule gives it. */
-typedef struct {
-    FontId id;
-    unsigned before;             /* how many of the list's installed faces come ahead of it */
-    bool synthetic_bold;
-    bool all;                    /* the rule has no unicode-range: every character */
-    CssUnicodeRangeSet range;    /* owned; unread where `all` */
-} FontFallbackWebFace;
-
-/* The faces a computed `font-family` names, in list order: the distinct installed ones, or the default font alone when
-   it names none, and between them the web faces loaded, which font_matching_add_web_face adds. An installed face appears
-   once, so `face` is bounded by the installed set, not by the family list. font_fallback_list_free releases it. */
+/* The distinct installed faces a computed `font-family` names, in list order, or the default font alone when
+   it names none. A face appears once, so the list is bounded by the installed set, not by the family list. */
 typedef struct {
     unsigned n;
     InstalledFont face[INSTALLED_FONT_COUNT];
-    bool named;   /* `face` holds families the list names, not the default font in their absence */
-    FontFallbackWebFace *web;
-    size_t nweb;
     /* The Noto Sans CJK face of the content language's script, and whether that script is a CJK one (which
        puts the face first in the installed fallback). */
     InstalledFont cjk;
@@ -87,11 +73,6 @@ typedef struct {
    computed value having gone wrong, and crashes. */
 void font_matching_resolve(const char *computed_family, const char *lang, size_t lang_len, double weight,
                            FontFallbackList *out);
-void font_fallback_list_free(FontFallbackList *l);
-/* Adds the web face `id` after those of `l` already added and after its first `before` installed ones; `range` is moved
-   out of, or NULL for every character. */
-void font_matching_add_web_face(FontFallbackList *l, FontId id, unsigned before, bool synthetic_bold,
-                                CssUnicodeRangeSet *range);
 
 /* §5.2's installed half for one item of the family list: the face, at `weight` (as font_matching_resolve's),
    of the family a generic family resolves to or a family name or alias names by §5.1, for content in `lang`.
@@ -105,15 +86,14 @@ bool font_matching_installed_face_named(const char *name, InstalledFont *out);
 
 /* §5.2's first available font: "the first font for which the character U+0020 (space) is not excluded by a
    unicode-range, given the font families in the font-family list (or a user agent's default font if none are
-   available)". A web face still loading is not available (Blink's DeterminePrimarySimpleFontData passes it over), and
-   is not in the list. */
-FontId font_matching_first_available(const FontFallbackList *l);
+   available)". Installed faces have no unicode-range, so it is the list's first face. */
+InstalledFont font_matching_first_available(const FontFallbackList *l);
 
 /* The face §5.2 renders `cp` with: the first face of `l` whose character map contains it, else at a weight of
    600 or more `l`'s standard face if it does, else the installed font fallback, else the first available font,
    whose .notdef is §5.2's "missing character glyph from a default font". `*synthetic_bold` receives whether
    Chrome draws it with synthetic bold; NULL for a caller that reads only advances, which it leaves unchanged.
    `cp` is a Unicode scalar value (asserted). */
-FontId font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, bool *synthetic_bold);
+InstalledFont font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, bool *synthetic_bold);
 
 #endif

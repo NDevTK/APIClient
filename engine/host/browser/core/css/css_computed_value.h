@@ -309,9 +309,7 @@ CssDisplay css_hypothetical_static_display(lxb_dom_element_t *el);
 
 /* css-display-3 §2's COMPUTED `display` on `el`: §7's defaulting, then §2.5's Appendix B rule, §2.8's root rule
    and §2.7's blockification over the pair. A declaration outside §2's grammar is invalid at computed-value
-   time. It is the `display` `el`'s box is generated with, so an input that is no checkbox or radio button,
-   a select and a textarea never answer `flex` or `grid`: Chrome 159.0.8154.112 lays each out as under `flow-root` or
-   `inline-block` whatever getComputedStyle says, where a button element is the container its `display` names. */
+   time. */
 CssDisplay css_computed_display(lxb_dom_element_t *el);
 
 /* Is it the value the one keyword `k` spells (core/css/css_display.h's `css_display_spells`)? */
@@ -453,7 +451,7 @@ CssPx css_font_descent_px(lxb_dom_element_t *el);
 void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out);
 /* css-fonts-4 §2.2's computed `font-weight` of `el`: "a number". */
 double css_computed_font_weight(lxb_dom_element_t *el);
-FontId css_first_available_font(lxb_dom_element_t *el);
+InstalledFont css_first_available_font(lxb_dom_element_t *el);
 
 /* The same walk over the initial `font-family`, which css-values-4 §6.1.1 sends a font-relative unit to
    "outside the context of an element (such as in media queries)" and on an element with no parent. */
@@ -485,7 +483,7 @@ CssPx css_font_size_px(lxb_dom_element_t *el);
    the definition, and font_metrics.h, for what answering either with the other reports.
    A `vertical-rl` or `vertical-lr` writing mode crashes in the direction resolution this shares with `ch` and
    `ic`, which names what reading css-writing-modes-4 §5.1's `text-orientation` there needs. */
-CssPx css_font_advance_measure_px(lxb_dom_element_t *el, FontId face, uint32_t codepoint);
+CssPx css_font_advance_measure_px(lxb_dom_element_t *el, InstalledFont face, uint32_t codepoint);
 
 /* css-values-4 §6.1.1's `ch` on `el`, in CSS pixels: the typical advance measure of "0" in the face that
    renders it, at `el`'s own computed `font-size`. css-text-3 §4.1.2's 0.5ch tab threshold is its reader. */

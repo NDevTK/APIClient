@@ -48,7 +48,7 @@ static void probes_xdmulti(const char *js, Probe *tab, int *n) {
     }
     const char *xdm_own_why = NULL;
  int xdm_own = 1;
-    fold_row(&xdm_own, &xdm_own_why, param_value_count_of(js, "/api/xdmsecond", "d", "xdmstep") == 0,
+    fold_row(&xdm_own, &xdm_own_why, !param_value_is(js, "/api/xdmsecond", "d", "xdmstep"),
              "the second delivery's `e.data` read as `xdmstep`, the value the FIRST delivery's equality pinned: "
              "two messages shared one source identity, so one message's pin decided another's input");
     const Probe rows[] = {

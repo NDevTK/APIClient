@@ -15,7 +15,7 @@ static void probes_roundedclip(const char *js, Probe *tab, int *n) {
 
     for (int i = 0; i < (int)COUNTOF(PX) && wrong < 0; i++) {
         snprintf(key, sizeof key, "p%d", i);
-        if (param_value_count_of(js, "/api/rclippaint", key, PX[i]) == 0) wrong = i;
+        if (!param_value_is(js, "/api/rclippaint", key, PX[i])) wrong = i;
         /* A point of the canvas shows no box's ink in any world. */
         for (int k = 0; k < (int)COUNTOF(PX) && !strcmp(PX[i], "00ff00"); k++)
             if (strcmp(PX[k], "00ff00") && param_value_is(js, "/api/rclippaint", key, PX[k])) wrong = i;

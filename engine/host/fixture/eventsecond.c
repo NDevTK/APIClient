@@ -23,8 +23,8 @@ static void probes_eventsecond(const char *js, Probe *tab, int *n) {
 
     const char *why = NULL; int tt = 1;
     FORK_ROW(js, &tt, &why, "/api/es/world", "h", "the connection's error handler", "kept_firstRe", "set_second3");
-    fold_row(&tt, &why, param_value_count_of(js, "/api/es/world", "h", "kept_second3") == 0 &&
-                        param_value_count_of(js, "/api/es/world", "h", "set_firstRe") == 0,
+    fold_row(&tt, &why, !param_value_is(js, "/api/es/world", "h", "kept_second3") &&
+                        !param_value_is(js, "/api/es/world", "h", "set_firstRe"),
              "the request's error ran the handler the other world set");
     const Probe world[] = { { "eventsecond-world", tt, "/api/es/world", SESS_EXPLORE, why } };
     probes_append(tab, n, world, 1);

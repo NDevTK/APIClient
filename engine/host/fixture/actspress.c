@@ -10,10 +10,10 @@ static void probes_actspress(const char *js, Probe *tab, int *n) {
 
     fold_row(&ar_tt, &ar_why, sq_witness_has(js, "/api/ap/click", alone, NULL),
              "NOT REACHED: no witness of an /api/ap/click record states a click on #apBtn as its world's first act");
-    fold_row(&pd_tt, &pd_why, param_value_count_of(js, "/api/ap/click", "p", "false") == 0,
+    fold_row(&pd_tt, &pd_why, !param_value_is(js, "/api/ap/click", "p", "false"),
              "an /api/ap/click record with p=false: a click reached #apBtn's listener with no pointerdown fired at "
              "it first, which no person's click does (Pointer Events' handle native mouse down)");
-    fold_row(&fo_tt, &fo_why, param_value_count_of(js, "/api/ap/click", "f", "false") == 0,
+    fold_row(&fo_tt, &fo_why, !param_value_is(js, "/api/ap/click", "f", "false"),
              "an /api/ap/click record with f=false: a click reached #apBtn's listener with the button unfocused, "
              "although the press runs the focusing steps on a click focusable target (Pointer Events' handle "
              "native mouse down)");

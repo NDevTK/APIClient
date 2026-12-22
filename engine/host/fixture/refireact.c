@@ -30,18 +30,14 @@ static void fixture_ask_refireact(const char *js) {
     at = rec ? strstr(rec, "\"recipe\":\"") : NULL;
     text = at && at < rec + span ? rf_recipe_of(rec, &len) : NULL;
     r = text ? recipe_read(text, len, &why) : NULL;
-    /* The three acts in order among the path's others: the tool's close requests are offered beside them. */
+    /* The two acts in order among the path's others: the tool's close requests are offered beside them. */
     g_rfa_acts = 0;
     g_rfa_unforced = r && r->nans == 0;
-    for (int i = 0, met = 0; r && i < r->nact; i++) {
-        static const struct { const char *by, *kind, *target; } want[] = {
-            { "tool", "activation", "document" }, { "person", "press", "parse#4" }, { "person", "release", "parse#4" }
-        };
-
-        met += met < (int)COUNTOF(want) && !strcmp(r->act[i].by, want[met].by) &&
-               !strcmp(r->act[i].kind, want[met].kind) && !strcmp(r->act[i].target, want[met].target);
-        g_rfa_acts = met == (int)COUNTOF(want);
-    }
+    for (int i = 0, act = -1; r && i < r->nact; i++)
+        if (act < 0 && !strcmp(r->act[i].by, "tool") && !strcmp(r->act[i].kind, "activation")) act = i;
+        else if (act >= 0 && !strcmp(r->act[i].by, "person") && !strcmp(r->act[i].kind, "click") &&
+                 !strcmp(r->act[i].target, "parse#4"))
+            g_rfa_acts = 1;
     recipe_free(r);
     free(text);
     g_rfa_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
@@ -51,13 +47,9 @@ static void fixture_ask_refireact(const char *js) {
 static void refireact_consult(JSContext *ctx) {
     if (!tf_exploring()) return;
     if (!g_rfa_relayed) {
-        static const char *const acts[] = { TF_REFIREACT_ACTS };
+        const char *why = engine_person_act_relayed(TF_REFIREACT_ACT);
 
-        for (size_t i = 0; i < COUNTOF(acts); i++) {
-            const char *why = engine_person_act_relayed(acts[i]);
-
-            DCHECKF(why == NULL, "the fixture's relayed act %zu was refused: %s", i, why ? why : "");
-        }
+        DCHECKF(why == NULL, "the fixture's relayed click was refused: %s", why ? why : "");
         engine_person_world_ended();
         g_rfa_relayed = 1;
     }
@@ -94,8 +86,8 @@ static void probes_refireact(const char *js, Probe *tab, int *n) {
              "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so the person's click never reached "
              "the write on an activated path");
     fold_row(&a_tt, &a_why, g_rfa_acts == 1,
-             "the finding's recipe does not hold the tool's activation and, after it, the person's press and release "
-             "on the button among its `A` entries");
+             "the finding's recipe does not hold the tool's activation and, after it, the person's click on the "
+             "button among its `A` entries");
     fold_row(&q_tt, &q_why, g_rfa_unforced == 1,
              "the finding's recipe states a forced arm: the sticky activation question its activation act entails "
              "was written as a `Q` entry");

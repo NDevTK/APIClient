@@ -15,7 +15,6 @@
 #include "core/css/font_metrics.h"
 #include "core/dom/document.h"
 #include "core/fonts/font_matching.h"
-#include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 #include "core/fonts/open_type_metrics.h"
 #include "core/html/html_form.h"
@@ -44,12 +43,9 @@ static const char *const LTC_INVALID_CHAR_WIDTH_FAMILIES[] = {
 static double ltc_zero_width(lxb_dom_element_t *el)
 {
     FontFallbackList faces;
-    FontId zero;
 
     css_font_fallback_list(el, &faces);
-    zero = font_matching_font_for_character(&faces, '0', NULL);
-    font_fallback_list_free(&faces);
-    return css_font_advance_measure_px(el, zero, '0').px;
+    return css_font_advance_measure_px(el, font_matching_font_for_character(&faces, '0', NULL), '0').px;
 }
 
 /* HasValidAvgCharWidth: the primary font's average is usable unless it exceeds 1.7 zeros (a face matching it
@@ -57,14 +53,14 @@ static double ltc_zero_width(lxb_dom_element_t *el)
    an AtomicString set, so the name match is case-sensitive. */
 static bool ltc_has_valid_avg_char_width(lxb_dom_element_t *el)
 {
-    FontId primary = css_first_available_font(el);
+    InstalledFont primary = css_first_available_font(el);
     CssFontFamilyList list = { 0 };
     char *family = css_computed_value(el, "font-family");
     const char *first;
     bool listed = false;
     unsigned i;
 
-    if (open_type_metrics_covers(font_data_metrics(primary), '0') &&
+    if (open_type_metrics_covers(installed_font_metrics(primary), '0') &&
         font_metrics_avg_char_width_em(primary) * css_font_size_px(el).px > ltc_zero_width(el) * 1.7) {
         free(family);
         return false;

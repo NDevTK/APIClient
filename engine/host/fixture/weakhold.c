@@ -12,12 +12,12 @@ static void probes_weakhold(const char *js, Probe *tab, int *n) {
              "the WeakRef");
     fold_row(&wh_tt, &wh_why, param_value_is(js, "/api/whref", "v", "held1"),
              "deref() did not answer its target after collections ran");
-    fold_row(&wh_tt, &wh_why, param_value_count_of(js, "/api/whref", "v", "gone") == 0,
+    fold_row(&wh_tt, &wh_why, !param_value_is(js, "/api/whref", "v", "gone"),
              "deref() answered undefined: the shared collector emptied a WeakRef, so its answer is not a function "
              "of one flow's path");
     /* The callback is code the page never calls, so the orphan drive runs it over an unknown held value; only the
        registered one, `cell`, is a cleanup the collector owed. */
-    fold_row(&wh_tt, &wh_why, param_value_count_of(js, "/api/whclean", "h", "cell") == 0,
+    fold_row(&wh_tt, &wh_why, !param_value_is(js, "/api/whclean", "h", "cell"),
              "the FinalizationRegistry's cleanup callback ran with its cell's held value: the shared collector "
              "freed a registered target");
     const Probe rows[] = {

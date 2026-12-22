@@ -39,19 +39,6 @@ char *css_shadow_computed(JSContext *realm, const CssFontMetrics *font, CssColor
    `current`, the element's used `color`. OWNED. */
 char *css_shadow_resolved(const char *computed, const CssColor *current);
 
-/* One `<shadow>`'s used values: its lengths in CSS pixels, in the value's order, and its colour in sRGB. */
-typedef struct {
-    CssColor color;
-    double   x, y, blur, spread;
-    bool     inset;
-} CssShadow;
-
-/* The shadows of a computed value `css_shadow_computed` produced, in its order (the first is on top), `currentcolor`
-   being `current`; answers how many, zero for `none`, and `*out` takes them, OWNED (free).
-   Named residual. Not covered: the environment facts of a length, which the computed value's text does not keep. Next: a
-   computed shadow of typed lengths. Absence shows as: a shadow in `vw` that names no viewport in the display list. */
-size_t css_shadow_used(const char *computed, CssShadowKind kind, const CssColor *current, CssShadow **out);
-
 /* Whether a computed value is `none`, the value that paints no shadow. */
 bool css_shadow_is_none(const char *computed);
 

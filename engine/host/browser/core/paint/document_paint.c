@@ -259,12 +259,6 @@ static uint32_t dp_rounded_clips(const void *r)
            "a published frame's rounded clips hold spare capacity — document_paint_finish seals them");
     return (uint32_t)f->dl.rrect_n;
 }
-static uint32_t dp_tiles(const void *r)
-{
-    const DocumentPaintFrame *f = r;
-    DCHECK(f->dl.tile_cap == f->dl.tile_n, "a published frame's tiles hold spare capacity — document_paint_finish seals them");
-    return (uint32_t)f->dl.tile_n;
-}
 static uint32_t dp_title_bytes(const void *r)
 {
     return ((const DocumentPaintFrame *)r)->title_n;
@@ -281,14 +275,12 @@ static const JSRecordField DP_FRAME_FIELDS[] = {
       &DP_GRADIENT_LAYOUT },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, rrect), JS_REC_POD_ARRAY, sizeof(DisplayRRect),
       dp_rounded_clips, NULL },
-    { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, tile), JS_REC_POD_ARRAY, sizeof(DisplayTile), dp_tiles,
-      NULL },
     { offsetof(DocumentPaintFrame, walk), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, ctx), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, root), JS_REC_NULL, 0, NULL, NULL },
 };
 const JSRecordLayout DOCUMENT_PAINT_FRAME_LAYOUT = {
-    sizeof(DocumentPaintFrame), NULL, 0, DP_FRAME_FIELDS, 10, NULL
+    sizeof(DocumentPaintFrame), NULL, 0, DP_FRAME_FIELDS, 9, NULL
 };
 
 bool document_paint_finished(const DocumentPaintFrame *f)
@@ -319,6 +311,27 @@ const DisplayList *document_paint_list(const DocumentPaintFrame *f)
 {
     DCHECK(f != NULL && f->walk == NULL, "a frame's display list was asked for while its paint is still walking");
     return &f->dl;
+}
+
+bool document_paint_child_box(const DocumentPaintFrame *f, uint32_t navigable, double out[2])
+{
+    const DisplayMark *found = NULL;
+
+    DCHECK(f != NULL && f->walk == NULL && navigable != 0,
+           "a child navigable's box was asked of no frame, of one still walking, or for no navigable");
+    if (!f->region || !f->walked) return false;
+    for (size_t i = 0; i < f->dl.n; i++) {
+        const DisplayMark *m = &f->dl.v[i];
+
+        if (m->kind != DISPLAY_MARK_SURFACE || m->surface != navigable) continue;
+        DCHECKF(found == NULL, "child navigable %u has two surface marks in one frame — an iframe's replaced "
+                "content is one atomic item of CSS 2.1 §E.2", navigable);
+        found = m;
+    }
+    if (found == NULL) return false;
+    out[0] = found->rect[2].px;
+    out[1] = found->rect[3].px;
+    return true;
 }
 
 /* A same-instance child navigable's picture: the frame its own step 22 last published in the running world,

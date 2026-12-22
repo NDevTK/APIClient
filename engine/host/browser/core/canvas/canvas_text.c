@@ -13,7 +13,6 @@
 #include "core/css/css_filter.h"
 #include "core/css/css_shorthand.h"
 #include "core/css/css_font_family.h"
-#include "core/css/css_font_selector.h"
 #include "core/css/css_font_shorthand.h"
 #include "core/css/css_length.h"
 #include "core/css/font_metrics.h"
@@ -28,7 +27,7 @@
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 struct CanvasTextGlyph {
-    FontId face;
+    InstalledFont face;
     uint16_t      glyph;
     bool          bold;
     double        x, y;   /* the pen position, y down */
@@ -264,7 +263,7 @@ typedef struct {
     size_t        lo, hi;
     UBiDiLevel    level;
     UScriptCode   script;
-    FontId face;
+    InstalledFont face;
     bool          bold;
     double        width;
     HarfBuzzGlyph *glyphs;
@@ -316,7 +315,7 @@ static CtRun *ct_runs(const FontFallbackList *faces, const uint32_t *cps, const 
     *nruns = 0;
     for (i = 0; i < n; i++) {
         bool bold = false;
-        FontId face = r != NULL && ct_extends(cps[i]) ? r->face
+        InstalledFont face = r != NULL && ct_extends(cps[i]) ? r->face
                                                              : font_matching_font_for_character(faces, cps[i], &bold);
 
         if (r != NULL && ct_extends(cps[i])) bold = r->bold;
@@ -389,9 +388,9 @@ static void ct_shape(const CanvasState *s, double size, const uint32_t *cps, siz
 }
 
 /* SimpleFontData::NormalizedTypoAscent and Descent: the em divided as the face's typographic metrics are, in 1/64 px. */
-static void ct_em_box(FontId face, double size, double *ascent, double *descent)
+static void ct_em_box(InstalledFont face, double size, double *ascent, double *descent)
 {
-    const OpenTypeMetrics *m = font_data_metrics(face);
+    const OpenTypeMetrics *m = installed_font_metrics(face);
     double a = m->has_os2 ? m->os2_typo_ascender : m->hhea_ascender;
     double d = -(double)(m->has_os2 ? m->os2_typo_descender : m->hhea_descender);
 
@@ -467,7 +466,7 @@ static void ct_place(CanvasText *t, CtRun *runs, size_t nruns, bool *any)
 void canvas_text_prepare(JSContext *ctx, const CanvasState *s, const char *text, size_t len, bool rtl, CanvasText *out)
 {
     const char *font = JS_ToCString(ctx, s->font);
-    char *family, *size, *weight, *style, *width;
+    char *family, *size, *weight;
     CanvasTextMetrics *m = &out->metrics;
     FontFallbackList faces;
     double em_ascent, em_descent, shift, up;
@@ -482,21 +481,16 @@ void canvas_text_prepare(JSContext *ctx, const CanvasState *s, const char *text,
     family = css_font_shorthand_component(font, "font-family");
     size = css_font_shorthand_component(font, "font-size");
     weight = css_font_shorthand_component(font, "font-weight");
-    style = css_font_shorthand_component(font, "font-style");
-    width = css_font_shorthand_component(font, "font-stretch");
-    CHECK(family != NULL && size != NULL && weight != NULL && style != NULL && width != NULL,
-          "a drawing state's font is no `font` value");
+    CHECK(family != NULL && size != NULL && weight != NULL, "a drawing state's font is no `font` value");
     JS_FreeCString(ctx, font);
     out->size = strtod(size, NULL);
     font_matching_resolve(family, NULL, 0, fmin(fmax(cf_weight(weight), 1), 1000), &faces);
-    if (s->direction != CANVAS_DIRECTION_INHERIT) rtl = s->direction == CANVAS_DIRECTION_RTL;
-    cps = ct_code_points(text, len, &n);
-    css_font_selector_context_faces(ctx, family, weight, style, width, cps, n, &faces);
     free(family);
     free(size);
     free(weight);
-    free(style);
-    free(width);
+
+    if (s->direction != CANVAS_DIRECTION_INHERIT) rtl = s->direction == CANVAS_DIRECTION_RTL;
+    cps = ct_code_points(text, len, &n);
     if (n != 0) {
         levels = ct_levels(cps, n, rtl);
         runs = ct_runs(&faces, cps, levels, n, &nruns);
@@ -515,7 +509,6 @@ void canvas_text_prepare(JSContext *ctx, const CanvasState *s, const char *text,
     m->font_ascent = round(font_metrics_ascent_em(font_matching_first_available(&faces)) * out->size);
     m->font_descent = round(font_metrics_descent_em(font_matching_first_available(&faces)) * out->size);
     ct_em_box(font_matching_first_available(&faces), out->size, &em_ascent, &em_descent);
-    font_fallback_list_free(&faces);
     up = ct_baseline(s->baseline, m, em_ascent, em_descent);
     shift = s->align == CANVAS_ALIGN_CENTER ? -m->width / 2
             : s->align == CANVAS_ALIGN_RIGHT || s->align == (rtl ? CANVAS_ALIGN_START : CANVAS_ALIGN_END) ? -m->width : 0;

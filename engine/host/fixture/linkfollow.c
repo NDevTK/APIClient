@@ -32,8 +32,8 @@ static void probes_linkfollow(const char *js, Probe *tab, int *n) {
 
     why = NULL; tt = 1;
     FORK_ROW(js, &tt, &why, "/api/lf/world", "h", "the link's fragment and the address its click left", "lf_lf", "other_other");
-    fold_row(&tt, &why, param_value_count_of(js, "/api/lf/world", "h", "lf_other") == 0 &&
-                        param_value_count_of(js, "/api/lf/world", "h", "other_lf") == 0,
+    fold_row(&tt, &why, !param_value_is(js, "/api/lf/world", "h", "lf_other") &&
+                        !param_value_is(js, "/api/lf/world", "h", "other_lf"),
              "a click moved one world's address by the other's link");
     const Probe world[] = { { "linkfollow-world", tt, "lfPing.hash = 'other'", SESS_EXPLORE, why } };
     probes_append(tab, n, world, 1);
