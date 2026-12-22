@@ -290,7 +290,9 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
        `@RESULTDELTA` partials ('deltas'), which `foldLost` says could not be folded. */
     resultFrom, resultPartials: partials, deltaBytes, foldLost, resultBytes, resultsOverCap, lastPrintedKept,
     parkBytes, stderrOverCap,
-    parks: records.filter((r) => r.name === '@PARKED').map((r) => r.body),
+    /* Each instance whose frontier was written down: what it rested on, and what was written once it was. */
+    parks: records.filter((r) => r.name === '@PARKING').map((r) => ({ ...r.body,
+      ...records.find((q) => q.name === '@PARKED' && q.body.instance === r.body.instance)?.body })),
     /* The widest step of each kind (engine.h's engine_step_widest_json); null where no whole result was printed. */
     stepWidest: result && result._cold ? result._cold.stepWidest ?? null : null,
     pageErrors: result && Array.isArray(result.pageErrors) ? result.pageErrors.map((m) => String(m).slice(0, 400)) : null,
@@ -329,9 +331,10 @@ function pageApiOf(requests) {
    and an engine record names the construct that ended the run. */
 function terminalOf({ code, signal, why, err, panic, stopAskedS, killedS, result, parks = [] }) {
   /* A park's `@PARKING` with no `@PARKED` after it: the write its engine was inside. */
-  const open = parks.filter((p) => p.name === '@PARKING').length - parks.filter((p) => p.name === '@PARKED').length;
-  const unended = open > 0 ? `, ${open} engine(s) inside a park (${parks.filter((p) => p.name === '@PARKING')
-    .map((p) => p.body.members).join(', ')} members asked)` : '';
+  const written = new Set(parks.filter((p) => p.name === '@PARKED').map((p) => p.body.instance));
+  const open = parks.filter((p) => p.name === '@PARKING' && !written.has(p.body.instance));
+  const unended = open.length ? `, inside the park of ${open.map((p) =>
+    `${p.body.person ? 'the person\'s' : 'solving'} instance ${p.body.instance}`).join(', ')}` : '';
   if (killedS !== null) return { kind: 'backstop-killed', at: `asked to stop at ${stopAskedS}s, killed at ${killedS}s${unended}` };
   if (why) return { kind: why.cond === null ? 'DCHECK/DFAIL' : why.cond === 'unreachable' ? 'DFAIL'
                          : why.phase === 'assert' ? 'DCHECK' : 'WHY:' + why.phase,
