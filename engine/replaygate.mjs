@@ -14,7 +14,7 @@
  * Exit 0 when every scored document's replay runs pass; 1 otherwise. Each run's log is <out>/<doc>.<mode>.log
  * and the table is <out>/replaygate.md. A document's line says NOT REPLAYED where no mode resumed a parked member. */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const argv = process.argv.slice(2);
@@ -88,9 +88,10 @@ for (const doc of docs) {
      falls earlier in it, which is still mid-run. */
   const at = String(Math.max(1, Math.floor(plain.events / 2)));
   const park = run(doc, "park", ["--cold-park", store, "--park-at-events", at]);
-  /* A frontier with no member standing at that event writes no store: the cold half is not exercised there, which
+  /* A frontier with no member standing at that event writes no store, or an empty one: the cold half is not exercised there, which
      the table states rather than scoring it. */
-  const parked = park.ok && existsSync(store);
+  const holds = (f) => existsSync(f) && statSync(f).size > 0;
+  const parked = park.ok && holds(store);
   const resume = parked ? run(doc, "resume", ["--cold-resume", store, "--cold-resume-other-build",
                                                 ...environmentArgs(park.log, store)])
                : park.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
@@ -99,7 +100,7 @@ for (const doc of docs) {
   rmSync(sliceStore, { recursive: true, force: true });
   const slicePark = run(doc, "slice-park", ["--slice-work", SLICE_WORK, "--cold-park", sliceStore,
                                              "--park-at-events", at]);
-  const slice = slicePark.ok && existsSync(sliceStore)
+  const slice = slicePark.ok && holds(sliceStore)
     ? run(doc, "slice-resume", ["--slice-work", SLICE_WORK, "--cold-resume", sliceStore, "--cold-resume-other-build",
                                 ...environmentArgs(slicePark.log, sliceStore)])
     : slicePark.ok ? { ok: true, na: true, rc: null, why: "", log: "" }

@@ -488,6 +488,19 @@ static PagePlace place_on_line(const LineBoxCharacter *v, size_t n, size_t line,
     return out;
 }
 
+/* The x a run of moves by a line keeps to: where there is none yet, the whole pixel the caret stands in, which is the point
+   Chrome 159 hit tests a line at. */
+static bool goal_ask(const Paragraph *p, double *goal)
+{
+    const LineBoxCharacter *c = &p->v[p->at < p->to || p->at == p->from ? (p->at < p->n ? p->at : p->n - 1) : p->at - 1];
+    FlowPoint o;
+
+    if (!isnan(*goal)) return true;
+    if (!flow_content_origin_ask(p->block, &o)) return false;
+    *goal = floor(o.x.px + (p->at < p->to || p->at == p->from ? c->left : c->right).px);
+    return true;
+}
+
 /* A move by a line from the paragraph `p` the caret is in: to the line beside it, in the text beside this one where it is the
    last here. */
 static bool line_move_ask(const Paragraph *p, PageMove move, lxb_dom_node_t *root, double *goal, PagePlace *out)
@@ -510,11 +523,11 @@ static bool line_move_ask(const Paragraph *p, PageMove move, lxb_dom_node_t *roo
             return true;
         }
         while (i + 1 < p->n && p->v[i + 1].line == c->line) i++;
-        *out = place_at(&p->v[i], !p->v[i].forced_break);
+        /* A space the line wraps at is past its end. */
+        *out = place_at(&p->v[i], !p->v[i].forced_break && !(i + 1 < p->to && p->v[i].cp == ' '));
         return true;
     }
-    if (!flow_content_origin_ask(p->block, &o)) return false;
-    if (isnan(*goal)) *goal = floor((o.x.px + (p->at < p->to || p->at == p->from ? c->left : c->right).px) * 64) / 64;
+    if (!goal_ask(p, goal) || !flow_content_origin_ask(p->block, &o)) return false;
     x = *goal - o.x.px;
     if (up ? c->line > 0 : c->line < p->v[p->n - 1].line) {
         *out = place_on_line(p->v, p->n, up ? c->line - 1 : c->line + 1, x);
@@ -539,7 +552,9 @@ static bool line_move_ask(const Paragraph *p, PageMove move, lxb_dom_node_t *roo
 
 bool page_place_move_ask(PagePlace at, PageMove move, lxb_dom_node_t *root, double *goal, PagePlace *out)
 {
-    bool back = move == PAGE_MOVE_LEFT || move == PAGE_MOVE_WORD_LEFT || move == PAGE_MOVE_BACKSPACE, found, ok;
+    bool back = move == PAGE_MOVE_LEFT || move == PAGE_MOVE_WORD_LEFT || move == PAGE_MOVE_BACKSPACE ||
+                move == PAGE_MOVE_SENTENCE_LEFT || move == PAGE_MOVE_SENTENCE_START, found, ok;
+    bool stays = move == PAGE_MOVE_SENTENCE_START || move == PAGE_MOVE_SENTENCE_END;
     PagePlace other;
     Paragraph p;
     size_t u, to;
@@ -557,16 +572,32 @@ bool page_place_move_ask(PagePlace at, PageMove move, lxb_dom_node_t *root, doub
         paragraph_release(&p);
         return ok;
     }
-    u = p.first[p.at - p.from];
-    if (back ? u == 0 : u == p.units) {
-        ok = back ? paragraph_previous_ask(&p, root, &other) : paragraph_next_ask(&p, &other);
-        if (ok && place_under(other, root)) *out = other;
+    if (move == PAGE_MOVE_PARAGRAPH_UP || move == PAGE_MOVE_PARAGRAPH_DOWN) {
+        /* A line's move from the paragraph's first line, or its last, keeping to where the caret was. */
+        ok = goal_ask(&p, goal);
+        p.at = move == PAGE_MOVE_PARAGRAPH_UP ? p.from : p.to;
+        ok = ok && line_move_ask(&p, move == PAGE_MOVE_PARAGRAPH_UP ? PAGE_MOVE_UP : PAGE_MOVE_DOWN, root, goal, out);
         paragraph_release(&p);
         return ok;
+    }
+    if (move == PAGE_MOVE_PARAGRAPH_START || move == PAGE_MOVE_PARAGRAPH_END) {
+        *out = paragraph_place(&p, move == PAGE_MOVE_PARAGRAPH_START ? 0 : p.units, move == PAGE_MOVE_PARAGRAPH_END);
+        paragraph_release(&p);
+        return true;
+    }
+    u = p.first[p.at - p.from];
+    if (!stays && (back ? u == 0 : u == p.units)) {
+        ok = back ? paragraph_previous_ask(&p, root, &other) : paragraph_next_ask(&p, &other);
+        paragraph_release(&p);
+        if (!ok || !place_under(other, root)) return ok;
+        *out = other;
+        return move != PAGE_MOVE_SENTENCE_LEFT || page_place_move_ask(other, PAGE_MOVE_SENTENCE_START, root, goal, out);
     }
     to = move == PAGE_MOVE_LEFT        ? text_boundary_previous_character(p.str, p.units, u)
          : move == PAGE_MOVE_BACKSPACE ? text_boundary_backspace(p.str, p.units, u)
          : move == PAGE_MOVE_RIGHT     ? text_boundary_next_character(p.str, p.units, u)
+         : move == PAGE_MOVE_SENTENCE_LEFT || move == PAGE_MOVE_SENTENCE_START ? text_boundary_previous_sentence(p.str, p.units, u)
+         : move == PAGE_MOVE_SENTENCE_RIGHT || move == PAGE_MOVE_SENTENCE_END  ? text_boundary_next_sentence(p.str, p.units, u)
          : move == PAGE_MOVE_WORD_LEFT ? text_boundary_previous_word(p.str, p.units, u)
                                        : text_boundary_next_word(p.str, p.units, u);
     *out = paragraph_place(&p, to, !back);

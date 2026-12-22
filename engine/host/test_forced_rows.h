@@ -623,6 +623,22 @@ void cowkeyorder_rows(const char *js, Probe *tab, int *n, const char *url, const
 void domundo_rows(const char *js, Probe *tab, int *n, const char *url, const char *const names[3]);
 long tf_census_row(const char *js, const char *census, const char *key);
 int s_fired_with(const char *js, const char *sink, const char *const *needles, int n);
+/* One statement of a source-reach document (fixture/srcreach.h): its row's name, the record its value arm sends, the
+   source its markup @S record is keyed by (`exact`) or holds, and the page text that names it. */
+typedef struct { const char *row, *arm, *token; int exact; const char *key; } SrcReach;
+/* Appends one row per statement, answered where the value arm ran and the markup @S record exists. */
+void src_reach_rows(const char *js, const SrcReach *t, int count, Probe *tab, int *n);
+/* Whether the markup @S record whose source is `token` (holds it, unless `exact`) is fire-verified: 1 when it carries a
+   PoC, 0 when it is parked, -1 when there is none. */
+int src_fired(const char *js, const char *token, int exact);
+/* The rows of a request that sends a value the page stored from an attacker source (fixture/storedreq.h). */
+typedef struct {
+    int reached_tt, marked_tt, open_tt, verified_tt;
+    const char *reached_why, *marked_why, *open_why, *verified_why;
+} StoredSend;
+/* Those rows for the request at `prefix`; `again` where a later load reads the value, so that the chain needs the attacker
+   to open the address a second time. */
+StoredSend stored_send(const char *js, const char *prefix, int again);
 
 
 /* The entry point row (solver/entry_point.h) whose line holds every one of the `n` `needles`, or NULL for none,

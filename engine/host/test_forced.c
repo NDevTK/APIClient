@@ -2154,7 +2154,17 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/idlindex.h"
 #include "fixture/fetchreply.h"
 #include "fixture/modules.h"
+#include "fixture/importmap.h"
+#include "fixture/bindingworlds.h"
+#include "fixture/modulespecifier.h"
+#include "fixture/moduleentry.h"
+#include "fixture/cryptoexport.h"
+#include "fixture/injectedscript.h"
 #include "fixture/operands.h"
+#include "fixture/accessorfork.h"
+#include "fixture/asyncdispose.h"
+#include "fixture/byobmin.h"
+#include "fixture/ctorfork.h"
 #include "fixture/scripts.h"
 #include "fixture/dom.h"
 #include "fixture/domerror.h"
@@ -2451,11 +2461,18 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/tuplegate.h"
 #include "fixture/replysrc.h"
 #include "fixture/storedreq.h"
+#include "fixture/storedtoken.h"
+#include "fixture/storednote.h"
 #include "fixture/recordrank.h"
 #include "fixture/requestpieces.h"
 #include "fixture/requestroute.h"
 #include "fixture/clobber.h"
 #include "fixture/srcreach.h"
+#include "fixture/srccontainer.h"
+#include "fixture/srcstring.h"
+#include "fixture/srcfragment.h"
+#include "fixture/srcmember.h"
+#include "fixture/srcmessage.h"
 #include "fixture/cutboot.h"
 #include "fixture/envbeside.h"
 #include "fixture/armnode.h"
@@ -2490,6 +2507,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/undokeys.h"
 #include "fixture/pageselect.h"
 #include "fixture/richkeys.h"
+#include "fixture/selectionmodify.h"
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
@@ -2778,6 +2796,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/workererror.h"
 #include "fixture/xhrredirect.h"
 #include "fixture/uspiter.h"
+#include "fixture/uspeach.h"
+#include "fixture/uspmutate.h"
+#include "fixture/uspappend.h"
 #include "fixture/hdrclass.h"
 #include "fixture/fileparsetext.h"
 #include "fixture/requestunk.h"
@@ -2908,7 +2929,17 @@ TF_DOCS[] = {
     { "idlindex", HTML_IDLINDEX },
     { "fetchreply", HTML_FETCHREPLY },
     { "modules", HTML_MODULES },
+    { "importmap", HTML_IMPORTMAP },
+    { "bindingworlds", HTML_BINDINGWORLDS },
+    { "modulespecifier", HTML_MODULESPECIFIER },
+    { "moduleentry", HTML_MODULEENTRY },
+    { "cryptoexport", HTML_CRYPTOEXPORT },
+    { "injectedscript", HTML_INJECTEDSCRIPT },
     { "operands", HTML_OPERANDS },
+    { "accessorfork", HTML_ACCESSORFORK },
+    { "asyncdispose", HTML_ASYNCDISPOSE },
+    { "byobmin", HTML_BYOBMIN },
+    { "ctorfork", HTML_CTORFORK },
     { "scripts", HTML_SCRIPTS },
     { "dom", HTML_DOM },
     { "domerror", HTML_DOMERROR },
@@ -3269,6 +3300,11 @@ TF_DOCS[] = {
     { "windowname", HTML_WINDOWNAME },
     { "clobber", HTML_CLOBBER },
     { "srcreach", HTML_SRCREACH },
+    { "srccontainer", HTML_SRCCONTAINER },
+    { "srcstring", HTML_SRCSTRING },
+    { "srcfragment", HTML_SRCFRAGMENT },
+    { "srcmember", HTML_SRCMEMBER },
+    { "srcmessage", HTML_SRCMESSAGE },
     { "srcreachneg", HTML_SRCREACHNEG },
     { "cutboot", HTML_CUTBOOT },
     { "envbeside", HTML_ENVBESIDE },
@@ -3304,6 +3340,7 @@ TF_DOCS[] = {
     { "undokeys", HTML_UNDOKEYS },
     { "pageselect", HTML_PAGESELECT },
     { "richkeys", HTML_RICHKEYS },
+    { "selectionmodify", HTML_SELECTIONMODIFY },
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
@@ -3618,6 +3655,9 @@ TF_DOCS[] = {
     { "workererror", HTML_WORKERERROR },
     { "workererror-cancel", HTML_WORKERERROR_CANCEL },
     { "uspiter", HTML_USPITER },
+    { "uspeach", HTML_USPEACH },
+    { "uspmutate", HTML_USPMUTATE },
+    { "uspappend", HTML_USPAPPEND },
     { "hdrclass", HTML_HDRCLASS },
     { "fileparse-text", HTML_FILEPARSE_TEXT },
     { "requestunk", HTML_REQUESTUNK },
@@ -3651,6 +3691,8 @@ TF_DOCS[] = {
     { "replysrc", HTML_REPLYSRC },
     { "replysrcbare", HTML_REPLYSRCBARE },
     { "storedreq", HTML_STOREDREQ },
+    { "storedtoken", HTML_STOREDTOKEN },
+    { "storednote", HTML_STOREDNOTE },
     { "recordrank", HTML_RECORDRANK },
     { "recordrankframe", HTML_RECORDRANKFRAME, OPENER_POLICY_SAME_ORIGIN, .xfo = "DENY" },
     { "requestpieces", HTML_REQUESTPIECES },

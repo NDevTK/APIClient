@@ -189,6 +189,7 @@ static int ps_move_of(EditorCommand c, bool *extends)
         { EDITOR_MOVE_LEFT, PAGE_MOVE_LEFT },           { EDITOR_MOVE_RIGHT, PAGE_MOVE_RIGHT },
         { EDITOR_MOVE_WORD_LEFT, PAGE_MOVE_WORD_LEFT }, { EDITOR_MOVE_WORD_RIGHT, PAGE_MOVE_WORD_RIGHT },
         { EDITOR_MOVE_UP, PAGE_MOVE_UP },               { EDITOR_MOVE_DOWN, PAGE_MOVE_DOWN },
+        { EDITOR_MOVE_PARAGRAPH_BACKWARD, PAGE_MOVE_PARAGRAPH_UP }, { EDITOR_MOVE_PARAGRAPH_FORWARD, PAGE_MOVE_PARAGRAPH_DOWN },
         { EDITOR_MOVE_TO_BEGINNING_OF_LINE, PAGE_MOVE_LINE_START },
         { EDITOR_MOVE_TO_END_OF_LINE, PAGE_MOVE_LINE_END },
         { EDITOR_MOVE_TO_BEGINNING_OF_DOCUMENT, PAGE_MOVE_START },
@@ -213,28 +214,45 @@ bool page_selection_takes(JSContext *ctx, JSValueConst target, EditorCommand c)
     return extends || html_editing_host_of(p.backward ? p.start_node : p.end_node) != NULL;
 }
 
-/* The document's internal slot of the x a run of moves by a line keeps to, dropped by every other selection. */
+/* The document's internal slot of the x a run of moves by a line keeps to, with the place the last one went to: [x, node,
+   offset]. A selection that is elsewhere since ended the run. */
 #define PS_GOAL "pageSelectionGoal"
 
 static void ps_goal_of(JSContext *ctx, PageSelectionRun *r)
 {
-    JSValue v = node_internal_slot(ps_document(ctx), PS_GOAL);
+    JSValue v = node_internal_slot(ps_document(ctx), PS_GOAL), x, node, offset;
+    uint32_t at = 0;
+    SelectionPoints p;
 
     r->goal = NAN;
-    if (JS_IsNumber(v)) JS_ToFloat64(ctx, &r->goal, v);
+    if (JS_IsObject(v) && selection_points(ctx, ps_document(ctx), &p)) {
+        x = JS_GetPropertyUint32(ctx, v, 0);
+        node = JS_GetPropertyUint32(ctx, v, 1);
+        offset = JS_GetPropertyUint32(ctx, v, 2);
+        JS_ToUint32(ctx, &at, offset);
+        if (node_of(node) == (p.backward ? p.start_node : p.end_node) && at == (p.backward ? p.start : p.end))
+            JS_ToFloat64(ctx, &r->goal, x);
+        JS_FreeValue(ctx, x);
+        JS_FreeValue(ctx, node);
+        JS_FreeValue(ctx, offset);
+    }
     JS_FreeValue(ctx, v);
 }
 
-static void ps_goal_keep(JSContext *ctx, const PageSelectionRun *r)
+static void ps_goal_keep(JSContext *ctx, const PageSelectionRun *r, PagePlace focus)
 {
-    bool line = r->command != EDITOR_NONE && (r->command - 1) / 2 >= (EDITOR_MOVE_UP - 1) / 2 &&
-                (r->command - 1) / 2 <= (EDITOR_MOVE_DOWN - 1) / 2;
-    JSValue v = node_internal_slot(ps_document(ctx), PS_GOAL);
+    bool extends;
+    int move = r->modifies ? r->move : ps_move_of(r->command, &extends);
+    bool line = move == PAGE_MOVE_UP || move == PAGE_MOVE_DOWN || move == PAGE_MOVE_PARAGRAPH_UP || move == PAGE_MOVE_PARAGRAPH_DOWN;
+    JSValue v, node;
 
-    if (!line && !JS_IsUninitialized(v)) node_internal_slot_clear(ctx, ps_document(ctx), PS_GOAL);
-    JS_FreeValue(ctx, v);
     if (!line || isnan(r->goal)) return;
-    v = JS_NewFloat64(ctx, r->goal);
+    v = JS_NewArray(ctx);
+    node = node_wrap(ctx, focus.node);
+    CHECK(!JS_IsException(v) && !JS_IsException(node), "page selection: OOM keeping a line's x");
+    JS_DefinePropertyValueUint32(ctx, v, 0, JS_NewFloat64(ctx, r->goal), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, v, 1, node, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, v, 2, JS_NewUint32(ctx, focus.offset), JS_PROP_C_W_E);
     node_internal_slot_set(ctx, ps_document(ctx), PS_GOAL, v);
     JS_FreeValue(ctx, v);
 }
@@ -259,7 +277,8 @@ static bool ps_command_ask(JSContext *ctx, PageSelectionRun *r)
         r->over = JS_DupValue(ctx, r->target);
         return true;
     }
-    move = ps_move_of(r->command, &extends);
+    move = r->modifies ? r->move : ps_move_of(r->command, &extends);
+    if (r->modifies) extends = r->extends;
     if (!selection_points(ctx, ps_document(ctx), &p)) return true;
     start = (PagePlace){ p.start_node, p.start };
     end = (PagePlace){ p.end_node, p.end };
@@ -319,7 +338,16 @@ static void ps_begin(JSContext *ctx, PageSelectionRun *r, JSValueConst target)
     JS_FreeValue(ctx, r->over);
     r->target = JS_DupValue(ctx, target);
     r->picked = r->over = JS_UNDEFINED;
-    r->backward = false;
+    r->backward = r->modifies = false;
+}
+
+void page_selection_begin_modify(JSContext *ctx, PageSelectionRun *r, PageMove move, bool extends)
+{
+    ps_begin(ctx, r, JS_NULL);
+    r->command = EDITOR_NONE;
+    r->modifies = true;
+    r->move = (uint8_t)move;
+    r->extends = extends;
 }
 
 bool page_selection_begin(JSContext *ctx, PageSelectionRun *r, JSValueConst target, const EnginePointer *act)
@@ -376,7 +404,7 @@ int page_selection_run(JSContext *ctx, JSStepHdr *hdr, PageSelectionRun *r, JSVa
         rest_unit_begin(REST_UNIT_LAYOUT_WORK);
         layout_job_enter(r->job);
         ready = layout_job_drive_begin_resting(&d) &&
-                (r->command != EDITOR_NONE ? ps_command_ask(ctx, r) : ps_act_ask(ctx, r));
+                (r->command != EDITOR_NONE || r->modifies ? ps_command_ask(ctx, r) : ps_act_ask(ctx, r));
         layout_job_drive_end(&d);
         layout_job_leave(r->job);
         rest_unit_end();
@@ -423,7 +451,7 @@ int page_selection_run(JSContext *ctx, JSStepHdr *hdr, PageSelectionRun *r, JSVa
 
         selection_person_set(ctx, ps_document(ctx), &p);
     }
-    ps_goal_keep(ctx, r);
+    ps_goal_keep(ctx, r, r->backward ? start : end);
     if (r->command == EDITOR_NONE || r->command == EDITOR_SELECT_ALL) return 0;
     r->reveals = true;
     return JS_STEP_YIELD;
