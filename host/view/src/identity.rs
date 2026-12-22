@@ -18,6 +18,8 @@ pub enum Kind {
     Param,
     /// A header name on one endpoint.
     Header,
+    /// A program the page loads, by its address's template.
+    Script,
     /// solver/solve.c's search identity: sink class and injection source.
     Sink,
     /// A fire-verified PoC for that same (class, source).
@@ -31,11 +33,12 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 10] = [
         Kind::Endpoint,
         Kind::Group,
         Kind::Param,
         Kind::Header,
+        Kind::Script,
         Kind::Sink,
         Kind::Finding,
         Kind::Sender,
@@ -50,6 +53,7 @@ impl Kind {
             Kind::Group => "group",
             Kind::Param => "param",
             Kind::Header => "header",
+            Kind::Script => "script",
             Kind::Sink => "sink",
             Kind::Finding => "finding",
             Kind::Sender => "sender",
