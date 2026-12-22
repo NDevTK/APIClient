@@ -18,5 +18,7 @@ void selection_change_schedule(JSContext *ctx, lxb_dom_node_t *target);
 void selection_change_enter_control(JSContext *ctx, lxb_dom_node_t *control);
 /* Whether the selection of `control`'s document is in it. */
 bool selection_change_in_control(lxb_dom_node_t *control);
+/* The selection of `doc` is in its own text now, in no control. */
+void selection_change_leave_control(JSContext *ctx, lxb_dom_node_t *doc);
 
 #endif

@@ -15,6 +15,7 @@
 #include "core/editing/caret_reveal.h"
 #include "core/editing/clipboard_commands.h"
 #include "core/editing/editing_behavior.h"
+#include "core/editing/page_selection.h"
 #include "core/events/event_target.h"
 #include "core/layout/layout_job.h"
 
@@ -30,6 +31,7 @@ typedef struct {
     bool        edited;     /* the text changed, so `input` follows */
     CaretReveal reveal;
     ClipboardCommandRun clipboard;
+    PageSelectionRun page;   /* a command over the document's selection */
     bool        refused;    /* a beforeinput was canceled, or a listener left nothing to edit */
 } EditorRun;
 

@@ -149,6 +149,7 @@ bool selection_controller_selecting(JSContext *ctx)
 {
     int unit = mouse_pointer_fact(ctx, MOUSE_POINTER_SELECT_UNIT);
 
+    /* A page's units (page_selection.c) are the negative ones, its press on the selection with them. */
     return unit != UNIT_NONE && unit != UNIT_ON_SELECTION && (mouse_pointer_fact(ctx, MOUSE_POINTER_BUTTONS) & 1) != 0;
 }
 
@@ -168,8 +169,8 @@ bool selection_controller_begin(JSContext *ctx, SelectionControllerRun *r, JSVal
     r->control = act->kind == ENGINE_POINTER_PRESS ? JS_DupValue(ctx, target) : mouse_pointer_get(ctx, MOUSE_POINTER_SELECTING);
     r->act = *act;
     r->selected = false;
-    if (JS_IsNull(r->control) || !editor_takes(ctx, r->control, EDITOR_SELECT_ALL)) {
-        if (act->kind == ENGINE_POINTER_RELEASE && unit != UNIT_NONE) selecting_ends(ctx);
+    if (JS_IsNull(r->control) || !editing_text_is(ctx, r->control)) {
+        if (act->kind == ENGINE_POINTER_RELEASE && unit > UNIT_NONE) selecting_ends(ctx);
         return false;
     }
     switch (act->kind) {

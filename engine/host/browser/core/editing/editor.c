@@ -10,6 +10,7 @@
 #include "core/dom/node.h"
 #include "core/editing/editing_text.h"
 #include "core/editing/editor.h"
+#include "core/editing/page_selection.h"
 #include "core/editing/text_boundary.h"
 #include "core/editing/undo_stack.h"
 #include "core/events/input_event.h"
@@ -28,7 +29,7 @@
 #include "solver/engine.h"
 #include "solver/rest_unit.h"
 
-enum { ED_CLIPBOARD = 0, ED_MOVE, ED_BEFOREINPUT, ED_EDIT, ED_FOCUS, ED_REVEAL, ED_INPUT };
+enum { ED_PAGE = 0, ED_CLIPBOARD, ED_MOVE, ED_BEFOREINPUT, ED_EDIT, ED_FOCUS, ED_REVEAL, ED_INPUT };
 
 /* The inputType of an edit (Input Events Level 2 §5.1.2's table), NULL for a command that edits nothing. */
 static const char *ed_input_type(EditorCommand c)
@@ -336,6 +337,7 @@ void editor_run_init(EditorRun *r)
 
     r->target = r->text = r->ev = JS_UNDEFINED;
     clipboard_commands_init(&r->clipboard);
+    page_selection_init(&r->page);
     STEP_CB_FOREACH(r->cb, k) r->cb[k] = JS_UNDEFINED;
 }
 
@@ -346,6 +348,7 @@ void editor_run_visit(JSContext *ctx, EditorRun *r, JSStepVisit *v)
     v->tree(ctx, (void **)&r->job, NULL, 0, &layout_job_step_ops);
     caret_reveal_visit(ctx, &r->reveal, v);
     clipboard_commands_visit(ctx, &r->clipboard, v);
+    page_selection_visit(ctx, &r->page, v);
     v->val(ctx, &r->target);
     v->val(ctx, &r->text);
     v->val(ctx, &r->ev);
@@ -365,8 +368,8 @@ bool editor_takes(JSContext *ctx, JSValueConst el, EditorCommand c)
         JS_FreeValue(ctx, step);
         return has;
     }
-    if (!html_form_is_textarea(n) && !text_control_selection_has_cursor(n)) return false;
-    return !html_form_control_is_disabled(ctx, el);
+    return editing_text_is(ctx, el) || (!html_form_is_textarea(n) && !text_control_selection_has_cursor(n) &&
+                                        page_selection_takes(ctx, el, c));
 }
 
 void editor_begin(JSContext *ctx, EditorRun *r, JSValueConst el, EditorCommand c, JSValueConst text)
@@ -375,11 +378,16 @@ void editor_begin(JSContext *ctx, EditorRun *r, JSValueConst el, EditorCommand c
     DCHECK(editor_takes(ctx, el, c), "an editing command began at an element that does not take it");
     JS_FreeValue(ctx, r->target);
     JS_FreeValue(ctx, r->text);
-    r->target = ed_is_history(c) ? undo_stack_target(ctx, node_of(el), c == EDITOR_REDO) : JS_DupValue(ctx, el);
+    r->target = ed_is_history(c)           ? undo_stack_target(ctx, node_of(el), c == EDITOR_REDO)
+                : clipboard_commands_is(c) ? clipboard_commands_target(ctx, el)
+                                           : JS_DupValue(ctx, el);
     r->text = JS_DupValue(ctx, text);
     r->command = (uint8_t)c;
-    r->stage = clipboard_commands_is(c) ? ED_CLIPBOARD : ed_input_type(c) != NULL ? ED_BEFOREINPUT : ED_MOVE;
+    r->stage = clipboard_commands_is(c)                         ? ED_CLIPBOARD
+               : !ed_is_history(c) && !editing_text_is(ctx, el) ? ED_PAGE
+               : ed_input_type(c) != NULL                       ? ED_BEFOREINPUT : ED_MOVE;
     r->refused = false;
+    if (r->stage == ED_PAGE) page_selection_begin_command(ctx, &r->page, el, c);
 }
 
 /* Fires the input event `type` of the command: a request while the listeners run, then 0 with `*not_canceled`. */
@@ -454,15 +462,16 @@ int editor_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, JSValue in, JSValue
     EditingText t;
     int rc;
 
+    if (r->stage == ED_PAGE) return page_selection_run(ctx, hdr, &r->page, in, out_cb, out_argc);
     if (r->stage == ED_CLIPBOARD) {
         JSValue text;
 
-        if ((rc = clipboard_commands_run(ctx, &r->clipboard, r->target, r->command, in, &changed, &text, out_cb, out_argc)))
+        if ((rc = clipboard_commands_run(ctx, hdr, &r->clipboard, r->target, r->command, in, &changed, &text, out_cb, out_argc)))
             return rc;
         in = JS_UNDEFINED;
         JS_FreeValue(ctx, r->text);
         r->text = text;
-        if (!changed || !document_fully_active(ctx) || !editor_takes(ctx, r->target, EDITOR_SELECT_ALL)) return 0;
+        if (!changed || !document_fully_active(ctx) || !editing_text_is(ctx, r->target)) return 0;
         changed = false;
         r->stage = ED_BEFOREINPUT;
     }
@@ -472,7 +481,7 @@ int editor_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, JSValue in, JSValue
             return 0;
         }
         if ((rc = ed_fire(ctx, r, "beforeinput", &in, &not_canceled, out_cb, out_argc))) return rc;
-        if (!not_canceled || !document_fully_active(ctx) || !editor_takes(ctx, r->target, EDITOR_SELECT_ALL) ||
+        if (!not_canceled || !document_fully_active(ctx) || !editing_text_is(ctx, r->target) ||
             !(ed_is_history(r->command) ? ed_history_stands(ctx, r) : ed_mutable(ctx, r->target))) {
             r->refused = true;
             JS_FreeValue(ctx, in);
@@ -497,7 +506,7 @@ int editor_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, JSValue in, JSValue
             rc = focus_element_run(ctx, r->target, &r->fphase, STEP_CB(r->cb), v, out_cb, out_argc);
             if (rc > 0) return rc;
         }
-        if (!document_fully_active(ctx) || !editor_takes(ctx, r->target, EDITOR_SELECT_ALL)) {
+        if (!document_fully_active(ctx) || !editing_text_is(ctx, r->target)) {
             JS_FreeValue(ctx, in);
             return 0;
         }

@@ -6,6 +6,14 @@
 #include "core/editing/editing_text.h"
 #include "core/html/html_form.h"
 
+bool editing_text_is(JSContext *ctx, JSValueConst el)
+{
+    lxb_dom_node_t *n = node_of(el);
+
+    return n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT &&
+           (html_form_is_textarea(n) || text_control_selection_has_cursor(n)) && !html_form_control_is_disabled(ctx, el);
+}
+
 void editing_text_open(JSContext *ctx, JSValueConst el, EditingText *t)
 {
     t->string = text_control_selection_text(ctx, el);
