@@ -27268,9 +27268,11 @@ static JSStackFrame *js_page_frame(JSRuntime *rt)
    charges, which the host banks apart already; work a page frame stood over counts down the stand's rest instead.
    `rt` is the runtime the work ran in, NULL for none (no flow base holds the thread, so no page code can stand). */
 static _Thread_local uint64_t g_flow_frameless_work = 0;
+/* 1 while the pump resumes a call-root flow that page code's own call made (JSReactionFlow.over_page). */
+static _Thread_local bool g_flow_over_page;
 static inline void js_flow_frameless_charge(JSRuntime *rt, uint64_t units)
 {
-    if (rt == NULL || js_page_frame(rt) == NULL)
+    if (rt == NULL || (!g_flow_over_page && js_page_frame(rt) == NULL))
         g_flow_frameless_work += units;
     else
         js_flow_stand_retire(units);
@@ -89844,6 +89846,10 @@ typedef struct JSReactionFlow {
      * timeline, so it owes its completion to the same host. An arm that dropped the answer would leave
      * the host's latch unwritten for exactly the arm that reached the step producing it. */
     uint8_t take_result;
+    /* Whether the call was made with a page frame beneath it (js_page_frame): a settle a built-in makes for page
+       code (js_settle_as_flow), whose work serves that code. The pump resumes a parked one with no frame beneath
+       it, and its work is still that code's (js_flow_frameless_charge). */
+    uint8_t over_page;
 } JSReactionFlow;
 
 static void js_reaction_park_resume(JSContext *ctx, void *opaque);
@@ -90003,6 +90009,7 @@ static JSAsyncFunctionState *flow_reaction_clone_alloc(JSContext *ctx, JSAsyncFu
     /* …AND THE COMPLETION CONTRACT, which is not a reference and is still the arm's to keep: the sibling
        completes the SAME call and owes its value to the SAME host. See the field. */
     c->take_result = sr->take_result;
+    c->over_page = sr->over_page;
     return &c->fs;
 }
 
@@ -90153,7 +90160,11 @@ static JSValue reaction_flow_step(JSContext *ctx, JSReactionFlow *rf)
    so an uncaught completion from this half of a job stood in the per-runtime slot until the next flow found it. */
 static void js_reaction_park_resume(JSContext *ctx, void *opaque)
 {
+    const bool prev = g_flow_over_page;
+
+    g_flow_over_page = ((JSReactionFlow *)opaque)->over_page;
     JS_FreeValue(ctx, reaction_flow_step(ctx, (JSReactionFlow *)opaque));
+    g_flow_over_page = prev;
 }
 
 /* …AND THE SAME RELEASE FOR A PARK THAT WILL NEVER RUN — WHICH IS JS_FlowFree'S TWO STEPS, NOT reaction_flow_free
@@ -91023,7 +91034,7 @@ static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uin
 
 /* A call-root base (reaction_call_flow_init, embedded in a JSReactionFlow): 'r', the callee it calls, its
    argument count (which sizes its block), its flags (a pending throw, a live point on its chain, a block other
-   frames share), the record's phase and take_result, its capability and hook promise, its live slot count, and
+   frames share), the record's phase, take_result and over_page, its capability and hook promise, its live slot count, and
    then its live slots (the pushed [this, callee, args...] and what the trampoline left above them) or for a
    shared block its held index (fg_held_buf). It runs no bytecode, so it has no pc and no cells. */
 static void fg_base_step_root(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
@@ -91051,6 +91062,7 @@ static void fg_base_step_root(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
     fg_u8(out, (uint8_t)(s->throw_flag | (bt != NULL) << 3 | held << 4));
     fg_u8(out, rf->phase);
     fg_u8(out, rf->take_result);
+    fg_u8(out, rf->over_page);
     fg_value(w, out, rf->resolve);
     fg_value(w, out, rf->reject);
     fg_value(w, out, rf->hook_promise);
@@ -91077,11 +91089,13 @@ static JSAsyncFunctionState *fg_rbase_step_root(FGReader *r)
     flags = fg_r8(r);
     rf->phase = fg_r8(r);
     rf->take_result = fg_r8(r);
+    rf->over_page = fg_r8(r);
     rf->resolve = fg_rvalue(r);
     rf->reject = fg_rvalue(r);
     rf->hook_promise = fg_rvalue(r);
     live = fg_r32(r);
-    CHECK(argc <= UINT16_MAX && live <= STEP_FLOW_SLOTS + argc && rf->phase <= 1 && rf->take_result <= 1,
+    CHECK(argc <= UINT16_MAX && live <= STEP_FLOW_SLOTS + argc && rf->phase <= 1 && rf->take_result <= 1 &&
+              rf->over_page <= 1,
           "flow graph: a call-root base's counts or phase are not the ones its block and record allow");
     slots = STEP_FLOW_SLOTS + argc;
     s->this_val = JS_UNDEFINED;
@@ -91231,6 +91245,7 @@ static int js_settle_as_flow(JSContext *ctx, JSValueConst func, JSValueConst val
     rf->hook_promise = JS_UNDEFINED;   /* no .then invocation here, so no BEFORE/AFTER bracket to close */
     rf->phase = 1;   /* there is no handler phase: the settle is the entire flow */
     rf->take_result = 0;   /* a resolving function's own result is not an answer anybody asked for */
+    rf->over_page = g_flow_over_page || js_page_frame(ctx->rt) != NULL;
     uint64_t rests_at = g_flow_preempt_yes;
     int r;
 
