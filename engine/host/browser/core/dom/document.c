@@ -115,6 +115,7 @@ static const IdlArgType IDL_NSSTR_STR[2] = { IDL_DOMSTRING_NULLABLE, IDL_DOMSTRI
 #include "core/dom/tree_walker.h"
 #include "core/dom/range.h"
 #include "core/dom/selection.h"        /* Selection API §2's per-document selection, §4.1's getSelection */
+#include "core/dom/selection_change.h"
 #include "core/dom/node_interface.h"   /* the one place a Document is made; see that header */
 #include <lexbor/core/base.h>   /* lexbor_realloc, lexbor_malloc */
 #include "core/timing/hr_time.h"
@@ -2052,6 +2053,16 @@ const char *document_address_example(JSContext *ctx, JSValueConst address)
           "release build and the address is unknown external input, whose ToString has no concolic semantics — "
           "a dev build names the capability to build at the arm above this line");
     return bytes;
+}
+
+bool document_address_unstated(JSContext *ctx, JSValueConst address)
+{
+    char *page;
+
+    if (!concolic_is(address) || concolic_example_present(address)) return false;
+    page = url_unknown_in_fragment_alone(ctx, address);
+    free(page);
+    return page == NULL;
 }
 
 /* See document.h. The proposal is made at the source, so every later read on this path gives the same bytes. */
@@ -4465,6 +4476,7 @@ void document_init(JSContext *ctx)
     dom_implementation_init(ctx);
     /* After element_init, which declares the Range class that addRange brands against. */
     selection_init(ctx);
+    selection_change_declare(ctx);
     page_visibility_init(ctx);
     /* HTML §3.1.5's document load timing info is a Document's, built by document_install_proto below. */
     document_load_timing_init(ctx);
@@ -5308,6 +5320,7 @@ void document_agent_free(JSRuntime *rt)
     script_blocking_free();
     page_visibility_free();
     document_load_timing_free();
+    selection_change_free();
     selection_free();
     dom_implementation_free();
     document_type_free();

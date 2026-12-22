@@ -386,18 +386,12 @@ static const char *link_href_bytes(JSContext *ctx, JSValueConst href)
     return s;
 }
 
-/* Whether `href` is unknown input with no bytes: no example once its holes' domains have proposed, and more than its
-   fragment unknown. */
+/* document_address_unstated of the followed `href`, read at its holes' proposals. */
 static bool link_href_unaddressed(JSContext *ctx, JSValueConst href)
 {
-    JSValue a;
-    char *page = NULL;
-    bool none;
+    JSValue a = concolic_rederive(ctx, href);
+    bool none = document_address_unstated(ctx, a);
 
-    if (!concolic_is(href)) return false;
-    a = concolic_rederive(ctx, href);
-    none = !concolic_example_present(a) && !(page = url_unknown_in_fragment_alone(ctx, a));
-    free(page);
     JS_FreeValue(ctx, a);
     return none;
 }

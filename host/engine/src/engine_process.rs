@@ -332,16 +332,11 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_set_popups_allowed();
             Event::Unit
         }
-        Call::PersonClick {
-            doc,
-            client_x,
-            client_y,
-            screen_x,
-            screen_y,
-        } => {
-            inst.qjs_person_click(&doc, client_x, client_y, screen_x, screen_y);
+        Call::PersonPointer { doc, act } => {
+            inst.qjs_person_pointer(&doc, &act);
             Event::Unit
         }
+        Call::PersonMoveWaiting => Event::I32(inst.qjs_person_move_waiting()),
         Call::PaceClock => {
             inst.qjs_pace_clock();
             Event::Unit

@@ -84,8 +84,10 @@
 #include "core/html/html_form.h"
 #include "core/html/input_checkedness.h"
 #include "core/html/input_number.h"
+#include "core/html/number_text.h"
 #include "core/html/input_value.h"
 #include "core/html/number_microsyntax.h"
+#include "core/html/text_control_change.h"
 #include "core/html/text_control_selection.h"
 #include "core/idl_args.h"
 #include "core/dom/attr.h"   /* attr_value_concolic — the `value` attribute's concolic value */
@@ -104,6 +106,7 @@
    written at four sites and read at none is the broken contract CLAUDE.md §A-FIELD-A-CONSUMER-DEFAULTS names. */
 /* The claimant of the typed-text sources (input_value_user_edit), given back at input_value_free. */
 #define IV_COMPONENT "input_value"
+#define IV_TEXT   "text"             /* the text a number field shows where it is not its value; absent where it is */
 #define IV_VALUE  "value"            /* §4.10.5.1's ELEMENT'S VALUE, already sanitized */
 #define IV_FILES  "selectedFiles"    /* §4.10.5.1.17's LIST OF SELECTED FILES, as the FileList that IS one */
 
@@ -482,6 +485,36 @@ JSValue input_value_current(JSContext *ctx, lxb_dom_element_t *el)
     return iv_sanitize(ctx, el, st, iv_content_attr(ctx, el, ""), NULL);
 }
 
+JSValue input_value_shown(JSContext *ctx, lxb_dom_element_t *el)
+{
+    JSValue text = node_internal_slot(lxb_dom_interface_node(el), IV_TEXT);
+
+    DCHECK(JS_IsUninitialized(text) || html_form_input_state(lxb_dom_interface_node(el)) == INPUT_STATE_NUMBER,
+           "an input that is no number field shows a text beside its value; the type change drops it");
+    return JS_IsUninitialized(text) ? input_value_current(ctx, el) : text;
+}
+
+bool input_value_is_bad_input(JSContext *ctx, lxb_dom_element_t *el)
+{
+    JSValue text = node_internal_slot(lxb_dom_interface_node(el), IV_TEXT), value;
+    size_t n = 0, vn = 0;
+    const char *s;
+    bool bad;
+
+    if (JS_IsUninitialized(text)) return false;
+    value = input_value_current(ctx, el);
+    s = JS_ToCStringLen(ctx, &vn, value);
+    CHECK(s != NULL, "input: a number field's value could not be read");
+    JS_FreeCString(ctx, s);
+    JS_FreeValue(ctx, value);
+    s = JS_ToCStringLen(ctx, &n, text);
+    CHECK(s != NULL, "input: a number field's text could not be read");
+    JS_FreeCString(ctx, s);
+    JS_FreeValue(ctx, text);
+    bad = n != 0 && vn == 0;   /* the sanitization emptied what the text stands for */
+    return bad;
+}
+
 JSValue input_value_get(JSContext *ctx, JSValueConst wrap)
 {
     lxb_dom_element_t *el;
@@ -527,6 +560,15 @@ JSValue input_value_get(JSContext *ctx, JSValueConst wrap)
     return JS_NewStringLen(ctx, "", 0);
 }
 
+/* Drops the text a number field shows beside its value, so that it shows the value. */
+static void iv_text_drop(JSContext *ctx, lxb_dom_element_t *el)
+{
+    JSValue text = node_internal_slot(lxb_dom_interface_node(el), IV_TEXT);
+
+    if (!JS_IsUninitialized(text)) iv_slot_clear(ctx, el, IV_TEXT);
+    JS_FreeValue(ctx, text);
+}
+
 /* §4.10.5.4 step 5's "IS DIFFERENT FROM oldValue" — a comparison of two values this engine produced. AN
    UNKNOWN ON EITHER SIDE IS UNDECIDABLE AND COUNTS AS DIFFERENT, which is the sound direction: uncertainty
    keeps the arm, and the arm is the cursor move the standard makes on a real change. */
@@ -560,6 +602,95 @@ void input_value_set_relevant(JSContext *ctx, JSValueConst wrap, JSValueConst va
        step 2. The sanitization the `value` setter runs at its step 4 is deliberately NOT run here; see the
        header. */
     iv_slot_set(ctx, el, IV_VALUE, val);
+}
+
+void input_value_set_shown(JSContext *ctx, JSValueConst wrap, JSValueConst text)
+{
+    lxb_dom_element_t *el;
+    HtmlInputState st = iv_state_of(wrap, &el);
+    size_t n = 0;
+    const char *s;
+    char *stated;
+    JSValue value;
+
+    if (st != INPUT_STATE_NUMBER || concolic_is(text)) {
+        input_value_set_relevant(ctx, wrap, text);
+        return;
+    }
+    s = JS_ToCStringLen(ctx, &n, text);
+    CHECK(s != NULL, "input: the text a person left in a number field could not be read");
+    stated = lexbor_malloc(n + 1);
+    CHECK(stated != NULL, "input: OOM reading a number field's text");
+    value = JS_NewStringLen(ctx, stated, number_text_value(s, n, stated));
+    CHECK(!JS_IsException(value), "input: OOM building a number field's value");
+    lexbor_free(stated);
+    JS_FreeCString(ctx, s);
+    value = iv_sanitize(ctx, el, st, value, NULL);
+    iv_slot_set(ctx, el, IV_VALUE, value);
+    if (iv_value_differs(ctx, value, text)) iv_slot_set(ctx, el, IV_TEXT, text);
+    else                                    iv_text_drop(ctx, el);
+    JS_FreeValue(ctx, value);
+}
+
+/* `typed` as a field of one line takes it (Blink's TextFieldInputType::HandleBeforeTextInsertedEvent): the line breaks at
+   its end left out and each other one a space. Owned. */
+static JSValue iv_one_line(JSContext *ctx, JSValueConst typed)
+{
+    size_t n = 0, w = 0;
+    const uint16_t *s = JS_ToCStringLenUTF16(ctx, &n, typed);
+    uint16_t *line;
+    JSValue out;
+
+    CHECK(s != NULL, "input: a typed text could not be read in code units");
+    while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) n--;
+    line = lexbor_malloc((n + 1) * sizeof *line);
+    CHECK(line != NULL, "input: OOM bringing a typed text to one line");
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] == '\r' && i + 1 < n && s[i + 1] == '\n') i++;
+        line[w++] = s[i] == '\n' || s[i] == '\r' ? ' ' : s[i];
+    }
+    out = JS_NewStringUTF16(ctx, line, w);
+    CHECK(!JS_IsException(out), "input: OOM building a line of typed text");
+    lexbor_free(line);
+    JS_FreeCStringUTF16(ctx, s);
+    return out;
+}
+
+JSValue input_value_admitted_text(JSContext *ctx, JSValueConst wrap, uint32_t start, uint32_t end, JSValueConst typed)
+{
+    lxb_dom_element_t *el;
+    JSValue shown, example, out;
+    const uint16_t *s = NULL, *t;
+    size_t sn = 0, tn = 0;
+    char *text;
+
+    if (iv_state_of(wrap, &el) != INPUT_STATE_NUMBER) return iv_one_line(ctx, typed);
+    shown = input_value_shown(ctx, el);
+    example = concolic_is(shown) ? concolic_example(ctx, shown) : JS_DupValue(ctx, shown);
+    JS_FreeValue(ctx, shown);
+    if (JS_IsString(example)) {
+        s = JS_ToCStringLenUTF16(ctx, &sn, example);
+        CHECK(s != NULL, "input: a number field's text could not be read in code units");
+    }
+    t = JS_ToCStringLenUTF16(ctx, &tn, typed);
+    CHECK(t != NULL, "input: a typed text could not be read in code units");
+    text = lexbor_malloc(tn + 1);
+    CHECK(text != NULL, "input: OOM filtering a typed text");
+    out = JS_NewStringLen(ctx, text, number_text_filter(s, sn, start, end, t, tn, text));
+    CHECK(!JS_IsException(out), "input: OOM building a filtered text");
+    lexbor_free(text);
+    JS_FreeCStringUTF16(ctx, t);
+    if (s != NULL) JS_FreeCStringUTF16(ctx, s);
+    JS_FreeValue(ctx, example);
+    return out;
+}
+
+bool input_value_person_types(JSContext *ctx, JSValueConst wrap)
+{
+    lxb_dom_element_t *el;
+
+    return iv_state_of(wrap, &el) == INPUT_STATE_NUMBER ? html_form_input_is_mutable(ctx, wrap)
+                                                       : input_value_user_types(ctx, wrap);
 }
 
 bool input_value_user_types(JSContext *ctx, JSValueConst wrap)
@@ -625,6 +756,7 @@ JSValue input_value_set(JSContext *ctx, JSValueConst wrap, JSValueConst val)
            entry list: `input.value = location.hash` then `submit()` is an endpoint carrying an attacker
            source. */
         if (has_cursor) old = input_value_get(ctx, wrap);              /* step 1 */
+        iv_text_drop(ctx, el);   /* Chrome 159 shows the value afterwards, one equal to the old value too */
         now = iv_sanitize(ctx, el, st, JS_DupValue(ctx, val), NULL);
         iv_slot_set(ctx, el, IV_VALUE, now);
         JS_FreeValue(ctx, now);
@@ -822,6 +954,8 @@ void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
        same composition arriving at the moment the standard's own step 2 says it should. iv_sanitize answers a
        value unchanged for every state that defines no algorithm, so "if one is defined" is its own switch and
        not a condition restated here. */
+    iv_text_drop(ctx, el);
+    text_control_change_drop(ctx, el);
     own = iv_dirty(el);
     if (!JS_IsUninitialized(own)) {
         bool changed = false;
@@ -957,6 +1091,7 @@ void input_value_reset(JSContext *ctx, JSValueConst wrap)
 
     DCHECK(st != INPUT_STATE_NONE, "§4.10.5's reset algorithm ran on an element that is not an `input`");
     iv_slot_clear(ctx, el, IV_VALUE);
+    iv_text_drop(ctx, el);
     input_checkedness_reset(ctx, el);
     if (st == INPUT_STATE_FILE) input_files_clear(ctx, wrap);
     text_control_selection_value_changed(ctx, wrap);
@@ -1415,6 +1550,27 @@ static JSValue js_input_set_value_as_date(JSContext *ctx, JSValueConst this_val,
     return iv_set_converted(ctx, this_val, input_number_date_to_string(ctx, st, JS_GetDateValue(val)));
 }
 
+/* The double nearest the decimal number `v` stands for, where `v` was computed from the decimal numbers `a` and `b`: a sum of
+   tenths is a tenth, as Blink's Decimal has it (0.2 and a step of 0.1 are 0.3 and not 0.30000000000000004). */
+static double iv_decimal_sum(double v, double a, double b)
+{
+    char text[64];
+    int places;
+
+    for (places = 0; places <= 17; places++) {
+        double pa, pb;
+
+        snprintf(text, sizeof text, "%.*f", places, a);
+        pa = strtod(text, NULL);
+        snprintf(text, sizeof text, "%.*f", places, b);
+        pb = strtod(text, NULL);
+        if (pa == a && pb == b) break;
+    }
+    if (places > 17 || fabs(v) >= 1e15) return v;
+    snprintf(text, sizeof text, "%.*f", places, v);
+    return strtod(text, NULL);
+}
+
 /* §4.10.5.4's stepUp(n) and stepDown(n) STEPS 5 THROUGH 11 — the half of the algorithm that is arithmetic over
  * a starting value, split out so the unknown-value path can run the very same steps over the example rather
  * than a second implementation of them.
@@ -1475,7 +1631,63 @@ static JSValue iv_step_apply(JSContext *ctx, HtmlInputState st, const InputStepR
            "that touches it and it clamps to the largest aligned value not greater than that maximum");
     /* Step 11: "Let value as string be the result of running the algorithm to convert a number to a string, as
        defined for the input element's type attribute's current state, on value." */
-    return input_number_to_string(ctx, st, value);
+    return input_number_to_string(ctx, st, iv_decimal_sum(value, r->step, before));
+}
+
+bool input_value_spin(JSContext *ctx, JSValueConst wrap, bool up, JSValue *text, bool *asks)
+{
+    lxb_dom_element_t *el;
+    HtmlInputState st = iv_state_of(wrap, &el);
+    InputStepRange r;
+    JSValue value, example, s;
+    double x = 0, next;
+    bool have = false;
+
+    DCHECK(st == INPUT_STATE_NUMBER, "an arrow key steps a number field only");
+    input_step_range_of(el, st, &r);
+    value = input_value_current(ctx, el);
+    example = concolic_is(value) ? concolic_example(ctx, value) : JS_DupValue(ctx, value);
+    if (JS_IsString(example)) {
+        size_t len = 0;
+        const char *cs = JS_ToCStringLen(ctx, &len, example);
+
+        CHECK(cs != NULL, "input: a number field's value could not be read for a step");
+        have = input_number_from_string(st, cs, len, &x);
+        JS_FreeCString(ctx, cs);
+    }
+    JS_FreeValue(ctx, example);
+    next = r.has_step ? r.step : 1;   /* `step=any` steps by the default step */
+    if (!up) next = -next;
+    if (!have) {
+        x = 0;
+        if (r.has_min && x < r.min - next) x = r.min - next;
+        if (r.has_max && x > r.max - next) x = r.max - next;
+    }
+    *asks = true;
+    s = JS_UNDEFINED;
+    if (up ? r.has_min && x < r.min : r.has_max && x > r.max) {
+        *asks = false;
+        s = input_number_to_string(ctx, st, up ? r.min : r.max);
+    } else if (!(up ? r.has_max && x >= r.max : r.has_min && x <= r.min)) {
+        if (!r.has_step) {
+            double to = x + next;
+
+            if (r.has_max && to > r.max) to = r.max;
+            if (r.has_min && to < r.min) to = r.min;
+            s = input_number_to_string(ctx, st, iv_decimal_sum(to, 1, x));
+        } else if (!(r.has_min && r.has_max && input_step_align_up(r.min, &r) > r.max)) {
+            s = iv_step_apply(ctx, st, &r, x, true, 1, up);
+        }
+    }
+    if (!JS_IsUndefined(s) && concolic_is(value)) {
+        JSValue derived = concolic_new_derived(ctx, up ? "a number field's step up" : "a number field's step down",
+                                               (JSValueConst[]){ value }, 1, s);
+
+        s = derived;
+    }
+    JS_FreeValue(ctx, value);
+    *text = s;
+    return !JS_IsUndefined(s);
 }
 
 enum { IV_STEP_DOWN = 0, IV_STEP_UP = 1 };

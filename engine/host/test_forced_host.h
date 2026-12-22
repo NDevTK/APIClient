@@ -23,6 +23,7 @@ typedef struct TfAsk {
 typedef struct TfHost {
     const char *const *docs;            /* the TF_DOCS members or flag-selected pages these hooks serve
                                            (TF_HOST_DOCS) */
+    bool person_world;                  /* the exploring run is the person's world: it forks nothing and holds no unknown */
     void (*begin)(void);                /* once, after the park hook is installed and before the engine runs */
     void (*act)(JSContext *ctx);        /* at each payment, before its notices and its bill are read */
     void (*asked)(const TfAsk *a);      /* each line of a payment's bill, once its address is resolved */

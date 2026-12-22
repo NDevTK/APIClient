@@ -1,19 +1,26 @@
 /* The mouse pointer's state in one document. It is an object of the document's realm, so each flow writes its own copy:
    a world that captures the pointer retargets the events of its own press alone.
 
-   A removal is followed as Blink's MouseEventManager and PointerEventManager do (159.0.8154.112): the pressed element's
-   ends the click, the pending capture's clears it, and the events go on at the nearest element that stays. */
+   A removal is followed as Blink's MouseEventManager, PointerEventManager and Document do (159.0.8154.112): the pressed
+   element's ends the click, the pending capture's clears it, and the events and the designation go on at the nearest
+   element that stays. */
 #include "check.h"
 #include "core/input/mouse_pointer.h"
 
 #include "core/agent_state.h"
+#include "core/css/css_cascade_pass.h"
+#include "core/dom/document.h"
 #include "core/dom/element.h"
+#include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
+#include "core/html/html_form.h"
 #include "core/realm.h"
 
-/* The record's elements after the MousePointerSlots. */
-#define MOUSE_POINTER_BUTTON MOUSE_POINTER_SLOTS
+/* The record's elements after the MousePointerSlots: the facts, then whether each OVER slot holds a stand-in. */
+#define MP_FACT(f) ((uint32_t)MOUSE_POINTER_SLOTS + (uint32_t)(f))
+#define MP_STANDS_IN(slot) (MP_FACT(MOUSE_POINTER_FACTS) + (uint32_t)((slot) == MOUSE_POINTER_MOUSE_OVER))
+#define MP_RECORD_N (MP_FACT(MOUSE_POINTER_FACTS) + 2)
 
 static JSClassID g_slot = JS_INVALID_CLASS_ID;
 
@@ -33,6 +40,19 @@ static void record_set(JSContext *ctx, uint32_t i, JSValue v)
     JS_FreeValue(ctx, rec);
 }
 
+static int32_t record_int(JSContext *ctx, uint32_t i)
+{
+    JSValue v = record_get(ctx, i);
+
+    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_INT, "the mouse pointer's record holds a fact that is no integer");
+    return JS_VALUE_GET_INT(v);
+}
+
+static bool slot_is_over(MousePointerSlot slot)
+{
+    return slot == MOUSE_POINTER_OVER || slot == MOUSE_POINTER_MOUSE_OVER;
+}
+
 JSValue mouse_pointer_get(JSContext *ctx, MousePointerSlot slot)
 {
     JSValue v = record_get(ctx, slot);
@@ -43,38 +63,62 @@ JSValue mouse_pointer_get(JSContext *ctx, MousePointerSlot slot)
 
 void mouse_pointer_set(JSContext *ctx, MousePointerSlot slot, JSValueConst el)
 {
-    DCHECK(slot < MOUSE_POINTER_SLOTS && (JS_IsNull(el) || (node_of(el) && node_of(el)->type == LXB_DOM_NODE_TYPE_ELEMENT)),
+    lxb_dom_node_t *now = JS_IsNull(el) ? NULL : node_of(el), *was = NULL;
+
+    DCHECK(slot < MOUSE_POINTER_SLOTS && (JS_IsNull(el) || (now && now->type == LXB_DOM_NODE_TYPE_ELEMENT)),
            "the mouse pointer's record was given something that is no element");
+    if (slot == MOUSE_POINTER_HOVER || slot == MOUSE_POINTER_ACTIVE) {
+        JSValue old = mouse_pointer_get(ctx, slot);
+
+        was = JS_IsNull(old) ? NULL : node_of(old);
+        JS_FreeValue(ctx, old);
+        if (was == now) return;
+        css_cascade_element_state_written(now != NULL ? now : was);
+    }
     record_set(ctx, slot, JS_DupValue(ctx, el));
+    if (slot_is_over(slot)) record_set(ctx, MP_STANDS_IN(slot), JS_NewInt32(ctx, 0));
 }
 
-void mouse_pointer_press(JSContext *ctx, JSValueConst el)
+bool mouse_pointer_stands_in(JSContext *ctx, MousePointerSlot slot)
 {
-    mouse_pointer_end(ctx);   /* a press whose document stopped being active ended without its last event */
-    mouse_pointer_set(ctx, MOUSE_POINTER_DOWN, el);
-    mouse_pointer_set(ctx, MOUSE_POINTER_OVER, el);
-    record_set(ctx, MOUSE_POINTER_BUTTON, JS_TRUE);
+    DCHECK(slot_is_over(slot), "a stand-in was asked of a slot that has none");
+    return record_int(ctx, MP_STANDS_IN(slot)) != 0;
 }
 
-void mouse_pointer_release(JSContext *ctx) { record_set(ctx, MOUSE_POINTER_BUTTON, JS_FALSE); }
+int32_t mouse_pointer_fact(JSContext *ctx, MousePointerFact fact) { return record_int(ctx, MP_FACT(fact)); }
 
-void mouse_pointer_end(JSContext *ctx)
+void mouse_pointer_set_fact(JSContext *ctx, MousePointerFact fact, int32_t v)
 {
-    for (int i = 0; i < MOUSE_POINTER_SLOTS; i++) record_set(ctx, i, JS_NULL);
-    mouse_pointer_release(ctx);
+    DCHECK(fact < MOUSE_POINTER_FACTS, "the mouse pointer's record was given a fact it does not hold");
+    record_set(ctx, MP_FACT(fact), JS_NewInt32(ctx, v));
 }
 
-bool mouse_pointer_pressed(JSContext *ctx)
-{
-    JSValue v = record_get(ctx, MOUSE_POINTER_BUTTON);
+bool mouse_pointer_pressed(JSContext *ctx) { return mouse_pointer_fact(ctx, MOUSE_POINTER_BUTTONS) != 0; }
 
-    DCHECK(JS_IsBool(v), "the mouse pointer's record does not say whether a button is down");
-    return JS_VALUE_GET_BOOL(v);
+/* HTML §4.16.3: an element is designated by the pointer itself, by a flat tree descendant's designation, or as the
+   labeled control of a label that is designated; `:active` follows the same three (Blink's HTMLLabelElement). */
+bool mouse_pointer_designates(MousePointerSlot slot, const lxb_dom_node_t *node)
+{
+    JSContext *realm = node->owner_document != NULL
+                           ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
+    lxb_dom_node_t *n;
+    JSValue el;
+    bool yes = false;
+
+    DCHECK(slot == MOUSE_POINTER_HOVER || slot == MOUSE_POINTER_ACTIVE, "a pseudo-class read a slot that is no designation");
+    if (realm == NULL) return false;
+    el = mouse_pointer_get(realm, slot);
+    for (n = JS_IsNull(el) ? NULL : node_of(el); n != NULL && !yes; n = flat_tree_parent(n))
+        yes = n == node || html_form_label_control(realm, n) == node;
+    JS_FreeValue(realm, el);
+    return yes;
 }
 
 void mouse_pointer_removed(JSContext *ctx, lxb_dom_node_t *root, lxb_dom_node_t *parent)
 {
-    static const uint8_t HELD[] = { MOUSE_POINTER_PENDING, MOUSE_POINTER_DOWN, MOUSE_POINTER_OVER };
+    static const uint8_t HELD[] = { MOUSE_POINTER_PENDING, MOUSE_POINTER_DOWN, MOUSE_POINTER_OVER,
+                                    MOUSE_POINTER_MOUSE_OVER, MOUSE_POINTER_HOVER, MOUSE_POINTER_ACTIVE,
+                                    MOUSE_POINTER_SELECTING };
 
     DCHECK(root->parent != parent, "the mouse pointer was told of a removal that has not happened");
     for (size_t i = 0; i < sizeof HELD; i++) {
@@ -83,12 +127,14 @@ void mouse_pointer_removed(JSContext *ctx, lxb_dom_node_t *root, lxb_dom_node_t 
         if (!JS_IsNull(el) && shadow_root_is_shadow_including_inclusive_ancestor(root, node_of(el))) {
             JSValue stays = JS_NULL;
 
-            if (HELD[i] == MOUSE_POINTER_OVER) {
+            if (HELD[i] != MOUSE_POINTER_PENDING && HELD[i] != MOUSE_POINTER_DOWN && HELD[i] != MOUSE_POINTER_SELECTING) {
                 lxb_dom_node_t *p = shadow_root_is(parent) ? lxb_dom_interface_node(shadow_root_host(parent)) : parent;
 
                 if (p && p->type == LXB_DOM_NODE_TYPE_ELEMENT) stays = node_wrap(ctx, p);
             }
+            /* The elements that stay keep their designation, so the cascade has nothing to be told. */
             record_set(ctx, HELD[i], stays);
+            if (slot_is_over(HELD[i])) record_set(ctx, MP_STANDS_IN(HELD[i]), JS_NewInt32(ctx, 1));
         }
         JS_FreeValue(ctx, el);
     }
@@ -97,10 +143,12 @@ void mouse_pointer_removed(JSContext *ctx, lxb_dom_node_t *root, lxb_dom_node_t 
 static void mouse_pointer_install(JSContext *ctx)
 {
     JSValue rec = JS_NewArray(ctx);
+    uint32_t i;
 
     CHECK(!JS_IsException(rec), "a realm's mouse pointer record could not be allocated");
     realm_value_set(ctx, g_slot, rec);
-    mouse_pointer_end(ctx);
+    for (i = 0; i < MP_RECORD_N; i++)
+        record_set(ctx, i, i < MOUSE_POINTER_SLOTS ? JS_NULL : JS_NewInt32(ctx, 0));
 }
 
 void mouse_pointer_init(JSContext *ctx)

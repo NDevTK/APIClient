@@ -1312,7 +1312,7 @@ int engine_held_open(void) { return g_referenced || g_presented || act_replay_pe
 int engine_presented(void) { return g_presented; }
 
 /* The acts the zone handed this instance of the person's world that no timeline has taken yet, oldest first: the
-   person's clicks and wheels (engine_person_click, engine_person_wheel), which need no presented instance, and the zone's view state
+   person's pointer acts and wheels (engine_person_pointer, engine_person_wheel), which need no presented instance, and the zone's view state
    (engine_view_state), the person's history traversals (engine_person_traverse), resizes of the window
    (engine_person_resize), keys (engine_person_key), the navigation's start (engine_person_navigate), the request to
    close the browser (engine_person_quit) and the navigation away or close (engine_person_leave). Input waiting
@@ -1320,13 +1320,13 @@ int engine_presented(void) { return g_presented; }
    that does not fork has one timeline per document, so each act is taken once. `records` is owned (malloc'd)
    until the act is taken, as are a key's strings. */
 typedef enum {
-    PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY, PRESENTED_NAVIGATE,
+    PRESENTED_POINTER, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY, PRESENTED_NAVIGATE,
     PRESENTED_QUIT, PRESENTED_LEAVE, PRESENTED_WHEEL, PRESENTED_FRAGMENT
 } PresentedActKind;
 typedef struct {
     PresentedActKind kind;
-    uint32_t doc;                                    /* a click's or a wheel's document */
-    double client_x, client_y, screen_x, screen_y;   /* a click */
+    uint32_t doc;                                    /* a pointer act's or a wheel's document */
+    EnginePointer pointer;
     char  *records;                                  /* view state, or a fragment navigation's URL */
     size_t records_len;
     int32_t delta;                                   /* a traversal */
@@ -9543,7 +9543,7 @@ static JSValue engine_attacker_drop_event(JSContext *ctx, uint64_t hash, int pos
 static JSValue *engine_act_click_call(JSContext *ctx, JSValueConst fn) {
     JSContext *realm = engine_listener_realm(ctx, fn);   /* where its act was read */
     JSValue view, target = listener_act_target(realm, fn, &view), click, *base;
-    JSValueConst argv[2];
+    JSValueConst argv[1];
 
     DCHECK(JS_IsObject(target),
            "a click act's listener is held by no node of the world its call is built in, or by a node no "
@@ -9552,8 +9552,7 @@ static JSValue *engine_act_click_call(JSContext *ctx, JSValueConst fn) {
            "click no person's pointer can perform there, and must not offer one where no element reaches it");
     click = mouse_event_manager_click_new(realm);
     argv[0] = target;
-    argv[1] = view;
-    base = JS_FlowNewCall(ctx, click, JS_UNDEFINED, 2, argv, false);
+    base = JS_FlowNewCall(ctx, click, JS_UNDEFINED, 1, argv, false);
     CHECK(base != NULL, "engine: a click act's call frame could not be allocated");
     JS_FreeValue(ctx, click);
     JS_FreeValue(ctx, target);
@@ -10594,7 +10593,7 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
 
 /* Whether an act of kind `k` is routed to its document by the zone's hit test, over any instance's surface; the others
    address the window or its focus. Its target is its own hit test's answer, which its machine records. */
-static bool presented_act_hit_tested(PresentedActKind k) { return k == PRESENTED_CLICK || k == PRESENTED_WHEEL; }
+static bool presented_act_hit_tested(PresentedActKind k) { return k == PRESENTED_POINTER || k == PRESENTED_WHEEL; }
 
 /* The strings of a queued key, given back once its act is taken. */
 static void presented_key_free(EngineKey *k) {
@@ -10663,7 +10662,7 @@ static char *presented_act_detail(const PresentedAct *c) {
 /* The `A` entry kind of presented act kind `k` (solver/recipe.h's RECIPE_ACT_KINDS). */
 static const char *presented_act_kind(PresentedActKind k) {
     switch (k) {
-    case PRESENTED_CLICK: return "click";
+    case PRESENTED_POINTER: break;   /* its machine names it */
     case PRESENTED_VIEW_STATE: return "view-state";
     case PRESENTED_TRAVERSE: return "traverse";
     case PRESENTED_FRAGMENT: return "fragment";
@@ -10679,8 +10678,7 @@ static const char *presented_act_kind(PresentedActKind k) {
 }
 
 /* The oldest presented act, taken by `f` at a task boundary as its task source's next task (HTML §8.1.7.1 Generic
-   task sources): a person's click on the user interaction task source, its call core/input/mouse_event_manager.h's
-   person click, a wheel, its call core/input/mouse_wheel_event_manager.h's, and a key, its call core/input/keyboard_event_manager.h's; the zone's view state on the DOM manipulation task source, its call core/frame/view_state.h's. The
+   task sources): a pointer act on the user interaction task source, its call core/input/mouse_event_manager.h's, a wheel, its call core/input/mouse_wheel_event_manager.h's, and a key, its call core/input/keyboard_event_manager.h's; the zone's view state on the DOM manipulation task source, its call core/frame/view_state.h's. The
    call is installed as the flow's frame. A resize runs no code: the top-level traversable shows the next display
    reading, a cascade input, and HTML §8.1.7.3's next rendering opportunity runs CSSOM View §13.1's resize steps
    and evaluates media queries over it (core/frame/viewport.h's viewport_resize_pending makes one due). The act
@@ -10698,7 +10696,7 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
                (presented_act_hit_tested(c.kind) || c.kind == PRESENTED_QUIT || (c.kind == PRESENTED_LEAVE && c.closed) ||
                 g_presented),
                "the person's act was taken in a session that forks, by a flow that is not running, or with a frame "
-               "live, or an act other than a click, a wheel, a quit or a close in an instance no window presents — an act is "
+               "live, or an act other than the pointer's, a wheel, a quit or a close in an instance no window presents — an act is "
                "queued only in the person's world and taken at a task boundary");
         memmove(g_presented_acts, g_presented_acts + 1, (size_t)--g_presented_acts_n * sizeof *g_presented_acts);
         /* A quit or a close names no document: it reaches every top-level traversable of the agent, through its first
@@ -10732,9 +10730,8 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         flow_install_base(f, doc, view_state_apply_flow(doc, c.records, c.records_len));
         free(c.records);
         break;
-    case PRESENTED_CLICK:
-        flow_install_base(f, doc, mouse_event_manager_person_click_flow(doc, c.client_x, c.client_y, c.screen_x,
-                                                                        c.screen_y));
+    case PRESENTED_POINTER:
+        flow_install_base(f, doc, mouse_event_manager_pointer_flow(doc, &c.pointer, JS_UNDEFINED));
         break;
     case PRESENTED_WHEEL:
         flow_install_base(f, doc, mouse_wheel_event_manager_flow(doc, &c.wheel, JS_UNDEFINED));
@@ -10810,14 +10807,22 @@ static char *replayed_string(JSContext *ctx, JSValueConst obj, const char *name)
     return out;
 }
 
+/* The pointer act a recorded kind names, or -1. */
+static int replayed_pointer_kind(const char *kind) {
+    return !strcmp(kind, "move")            ? ENGINE_POINTER_MOVE
+           : !strcmp(kind, "press")         ? ENGINE_POINTER_PRESS
+           : !strcmp(kind, "release")       ? ENGINE_POINTER_RELEASE
+           : !strcmp(kind, "pointer-leave") ? ENGINE_POINTER_LEAVE : -1;
+}
+
 /* Skips every out-of-view target but the one a recorded scroll names. */
 static bool replayed_scroll_other(void *arg, lxb_dom_element_t *t) { return t != arg; }
 
 /* The next act of `f`'s list (solver/act_replay.h), performed by `f` at this task boundary when its due point holds:
    the path consumed the input its `after` names, the act's document is a fully active document of this agent at the
    recorded readiness or later (HTML §3.1.5), and its target exists there. A recorded input is no fork and marks
-   nothing, as engine_person_act's act is not. A click or a wheel is performed at the element its record names, with
-   the recorded point, rather than hit-tested again. The tool's scroll and close request are performed as the arms of
+   nothing, as engine_person_act's act is not. A pointer act or a wheel is performed at the element its record names,
+   with the recorded point, rather than hit-tested again. The tool's scroll and close request are performed as the arms of
    engine_user_scroll and engine_close_request_fork that take them, once the act would do what it did when recorded:
    the target is an observed target out of view, or the close request steps would act; the attacker's open as
    engine_open_again's arm that opens, once an open is available. The tool's activation is HTML §6.4.2 Processing
@@ -10849,10 +10854,10 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
     if (!attacker && !strcmp(a->kind, "unload-prompt")) return STEP_UNIT_NONE;
     if (attacker ? strcmp(a->kind, "open")
         : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
-                 : strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
+                 : replayed_pointer_kind(a->kind) < 0 && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
                        strcmp(a->kind, "quit") && strcmp(a->kind, "leave") && strcmp(a->kind, "traverse") &&
                        strcmp(a->kind, "fragment") && strcmp(a->kind, "resize") && strcmp(a->kind, "wheel")) {
-        DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's click, wheel, "
+        DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's pointer acts, wheel, "
                "key, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, close request and "
                "activation, and the attacker's open: build its delivery here as engine_person_act or the act's "
                "modelled arm performs it", a->by, a->kind);
@@ -10940,15 +10945,24 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
         return STEP_UNIT_PERSON_ACT;
     }
     act_record(f, doc, "person", a->kind, el, el ? NULL : a->target, a->detail);
-    if (!strcmp(a->kind, "click")) {
-        JSValue target;
+    if (replayed_pointer_kind(a->kind) >= 0) {
+        EnginePointer p = { .kind = (EnginePointerKind)replayed_pointer_kind(a->kind),
+                            .client_x = replayed_number(doc, detail, "clientX"),
+                            .client_y = replayed_number(doc, detail, "clientY"),
+                            .screen_x = replayed_number(doc, detail, "screenX"),
+                            .screen_y = replayed_number(doc, detail, "screenY"),
+                            .movement_x = replayed_number(doc, detail, "movementX"),
+                            .movement_y = replayed_number(doc, detail, "movementY"),
+                            .button = (int32_t)replayed_number(doc, detail, "button"),
+                            .buttons = (uint32_t)replayed_number(doc, detail, "buttons"),
+                            .modifiers = (uint32_t)replayed_number(doc, detail, "modifiers"),
+                            .clicks = (int32_t)replayed_number(doc, detail, "clicks"),
+                            .act = (uint32_t)replayed_number(doc, detail, "act") };
+        JSValue target = el != NULL ? node_wrap(doc, lxb_dom_interface_node(el)) : JS_NULL;
 
-        DCHECK(el != NULL, "a relayed click names no element, which the person's hit test always found");
-        target = node_wrap(doc, lxb_dom_interface_node(el));
-        flow_install_base(f, doc, mouse_event_manager_recorded_click_flow(
-                                      doc, target, document_window_of(document), replayed_number(doc, detail, "clientX"),
-                                      replayed_number(doc, detail, "clientY"), replayed_number(doc, detail, "screenX"),
-                                      replayed_number(doc, detail, "screenY")));
+        DCHECK((el == NULL) == (p.kind == ENGINE_POINTER_LEAVE),
+               "a relayed pointer act names no element, which the person's hit test always found, or a leave names one");
+        flow_install_base(f, doc, mouse_event_manager_pointer_flow(doc, &p, target));
         JS_FreeValue(doc, target);
     } else if (!strcmp(a->kind, "wheel")) {
         EngineWheel w = { .client_x = replayed_number(doc, detail, "clientX"),
@@ -11043,12 +11057,17 @@ void engine_person_world_ended(void) {
     for (int i = 0; i < n; i++) flow_clear_host_owed(flow_at(i));
 }
 
-void engine_person_click(uint32_t doc, double client_x, double client_y, double screen_x, double screen_y) {
+void engine_person_pointer(uint32_t doc, const EnginePointer *a) {
     DCHECK(g_sess_live && !g_sess_forking,
-           "the person's click was handed to an instance whose session ended or forks — the zone routes the "
+           "the person's pointer act was handed to an instance whose session ended or forks — the zone routes the "
            "person's input to the instances of the person's world only");
-    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_CLICK, .doc = doc, .client_x = client_x,
-                                               .client_y = client_y, .screen_x = screen_x, .screen_y = screen_y });
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_POINTER, .doc = doc, .pointer = *a });
+}
+
+int engine_person_move_waiting(void) {
+    for (int i = 0; i < g_presented_acts_n; i++)
+        if (g_presented_acts[i].kind == PRESENTED_POINTER && g_presented_acts[i].pointer.kind == ENGINE_POINTER_MOVE) return 1;
+    return 0;
 }
 
 void engine_person_wheel(uint32_t doc, const EngineWheel *w) {
@@ -21608,12 +21627,12 @@ int engine_census_emit(ResultCensus *keep)
     return 1;
 }
 
-static void run_scheduler(JSContext *ctx, const char *recipes) {
+static void run_scheduler(JSContext *ctx, const char *recipes, int forking) {
     int r;
     /* The residue this host was handed, or NULL. Seeding from a residue is engine_sched_begin's own alternative to
        seeding a boot flow, and a host with a file is as much a store as one with an object store; the store is the
        caller's business and the choice the scheduler's, made in one place. */
-    engine_sched_begin(ctx, NULL, NULL, NULL, 0, /*forking*/1, recipes);
+    engine_sched_begin(ctx, NULL, NULL, NULL, 0, forking, recipes);
     for (;;) {
         /* Does this host want the residue? Level-1 eviction is the host's decision (only it sees the other
            documents' engines and the summed working set), so it is a seam, as the stall payment is: the scheduler
@@ -21690,7 +21709,11 @@ static void run_scheduler(JSContext *ctx, const char *recipes) {
 
 /* Explore: seed the boot flow or a parked residue, then drain the frontier, forking at every concolic branch. */
 void engine_run(JSContext *ctx, const char *recipes) {
-    run_scheduler(ctx, recipes);
+    run_scheduler(ctx, recipes, /*forking*/1);
+}
+
+void engine_run_person_world(JSContext *ctx) {
+    run_scheduler(ctx, NULL, /*forking*/0);
 }
 
 /* Whether the frontier has already gone down in this teardown. Not agent state: it is zero outside the window

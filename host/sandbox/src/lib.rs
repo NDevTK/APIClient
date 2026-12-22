@@ -16,9 +16,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub mod frame;
+pub mod local_socket;
 pub mod platform;
 pub mod pump;
 pub mod socket;
+#[cfg(unix)]
+mod unix_local_socket;
 #[cfg(unix)]
 mod unix_socket;
 

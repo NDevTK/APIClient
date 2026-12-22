@@ -15,8 +15,10 @@ import { toolIdentity } from "./obj_store.mjs";
 const SELF = fileURLToPath(import.meta.url);
 const HOST = join(dirname(SELF), "host"), BROWSER = join(HOST, "browser");
 /* The units, and the headers they include from engine/host, relative to engine/host. */
-const UNITS = ["browser/core/intl/unicode_locale_id.cc", "browser/core/intl/case_map.cc"];
-const HEADERS = ["browser/core/intl/unicode_locale_id.h", "browser/core/intl/case_map.h"];
+const UNITS = ["browser/core/intl/unicode_locale_id.cc", "browser/core/intl/case_map.cc",
+               "browser/core/editing/text_boundary.cc"];
+const HEADERS = ["browser/core/intl/unicode_locale_id.h", "browser/core/intl/case_map.h",
+                 "browser/core/editing/text_boundary.h"];
 
 function must(r, what) {
   if (r.status !== 0)

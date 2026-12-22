@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use apiclient_view::surface::{Change, Construct, Feed, GapRow, Row, RowKey};
 
 use crate::panel_document::{
-    self, Count, Detail, PanelIntent, PanelState, RowRef, RowTone, RowView, Tab,
+    self, Count, Detail, PanelIntent, PanelState, Room, RowRef, RowTone, RowView, Tab,
 };
 use crate::record_detail::{DetailLine, Lines};
 use crate::record_list::Paged;
@@ -138,8 +138,8 @@ impl GapList {
         })
     }
 
-    fn detail_lines(&self, c: &Construct) -> Vec<DetailLine> {
-        let mut l = Lines::default();
+    fn detail_lines(&self, c: &Construct, columns: usize) -> Vec<DetailLine> {
+        let mut l = Lines::new(columns);
         l.heading("Engine gap");
         l.field("site file", &c.site_file);
         l.field("message", &c.message);
@@ -181,16 +181,16 @@ impl GapList {
     }
 
     /// The panel's state with `slots` row slots.
-    pub fn view(&self, slots: usize) -> PanelState {
+    pub fn view(&self, room: Room) -> PanelState {
         let rows: Vec<RowView> = self
             .passing()
             .skip(self.first)
-            .take(slots)
+            .take(room.slots)
             .map(|c| self.row(c))
             .collect();
-        let n = panel_document::lines(slots);
+        let n = panel_document::lines(room.slots);
         let detail = self.detail.as_ref().map(|c| {
-            let lines = self.detail_lines(c);
+            let lines = self.detail_lines(c, room.columns);
             let first = self.detail_first.min(lines.len().saturating_sub(1));
             Detail {
                 title: said(&c.message),
@@ -263,6 +263,7 @@ impl GapList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel_document::room;
 
     fn gap(partition: &str, file: &str, message: &str, reached: u64) -> Row {
         Row::Gap(GapRow {
@@ -296,7 +297,7 @@ mod tests {
         feed.upsert(gap("https://a.test", "z.c", "unbuilt z", 3));
         assert!(l.fold(&feed));
         assert!(!l.fold(&feed), "an unchanged feed is no change");
-        let shown = l.view(5);
+        let shown = l.view(room(5));
         let rows: Vec<(&str, &str)> = shown
             .rows
             .iter()
@@ -314,13 +315,13 @@ mod tests {
         );
         assert_eq!((l.count(), shown.tab), ((2, 2), Tab::Gaps));
         l.filter(&Words::of("A.C"));
-        assert_eq!((l.count(), l.view(5).total), ((2, 1), 1));
+        assert_eq!((l.count(), l.view(room(5)).total), ((2, 1), 1));
         l.filter(&Words::default());
         feed.upsert(gap("https://a.test", "a.c", "unbuilt a", 5));
         feed.remove(&gap("https://b.test", "z.c", "unbuilt z", 1).key());
         feed.remove(&gap("https://a.test", "z.c", "unbuilt z", 3).key());
         l.fold(&feed);
-        let rows: Vec<String> = l.view(5).rows.into_iter().map(|r| r.sub).collect();
+        let rows: Vec<String> = l.view(room(5)).rows.into_iter().map(|r| r.sub).collect();
         assert_eq!(rows, ["a.c:7 \u{B7} crossed 5 times in https://a.test"]);
     }
 
@@ -332,14 +333,14 @@ mod tests {
         feed.upsert(gap("https://a.test", "a.c", "unbuilt a", 2));
         feed.upsert(gap("https://b.test", "a.c", "unbuilt a", 1));
         l.fold(&feed);
-        let shown = l.view(3);
+        let shown = l.view(room(3));
         assert!(l.act(PanelIntent::Sort, &shown).is_err());
         assert!(
             l.act(PanelIntent::Row(1), &shown).is_err(),
             "slot 1 showed nothing"
         );
         l.act(PanelIntent::Row(0), &shown).unwrap();
-        let d = l.view(40).detail.expect("the detail is shown");
+        let d = l.view(room(40)).detail.expect("the detail is shown");
         assert_eq!(d.title, "unbuilt a");
         let origins: Vec<&str> = d
             .lines
@@ -348,9 +349,9 @@ mod tests {
             .map(|x| x.value.as_str())
             .collect();
         assert_eq!(origins, ["https://a.test", "https://b.test"]);
-        let shown = l.view(3);
+        let shown = l.view(room(3));
         assert!(l.act(PanelIntent::Grant, &shown).is_err());
         l.act(PanelIntent::List, &shown).unwrap();
-        assert_eq!(l.view(3).detail, None);
+        assert_eq!(l.view(room(3)).detail, None);
     }
 }

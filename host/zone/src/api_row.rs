@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use apiclient_view::assumptions::{AssumptionLog, Assumptions, Fact, FactList};
-use apiclient_view::endpoint::RequestKind;
+use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumed, Assumption, AttackerRoots, Body, BodyContent, Bound, Delivery,
@@ -423,6 +423,11 @@ fn text_root(v: &Value) -> Read<String> {
     text(v, "addressSpans.root")
 }
 
+/// The names of the documents the record `o` states asked for it.
+pub fn documents(o: &Map<String, Value>) -> Read<Vec<String>> {
+    texts(member(o, "documents")?, "documents")
+}
+
 /// The record `o` stated, in `partition`; its identity is an endpoint's.
 pub fn read(
     partition: &str,
@@ -471,6 +476,16 @@ pub fn read(
             Value::Null => None,
             v => Some(text(v, "resolved")?),
         },
+        operations: array(member(o, "operations")?, "operations")?
+            .iter()
+            .map(|v| {
+                let v = object(v, "operations")?;
+                Ok(Operation {
+                    member: str_of(v, "member")?,
+                    value: str_of(v, "value")?,
+                })
+            })
+            .collect::<Read<_>>()?,
         provenance,
         driven: bool_of(o, "driven")?,
         door: str_of(o, "door")?,

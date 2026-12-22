@@ -11,6 +11,7 @@
 #ifndef TF_CANVAS_INK
 #error "a fixture document is included before TF_CANVAS_INK, the page ink every document ends with"
 #endif
+#include "fixture/person_click.h"
 
 /* The input: the parse's fourth element (html, head, body first). */
 static const char HTML_FRAMEFOCUSIN[] =
@@ -30,7 +31,6 @@ static const char HTML_FRAMEFOCUSIN[] =
 
 /* The person's click on the input as the person's world states it (`person.act`'s fields), after the document
    completed and due on no reply. */
-#define TF_FRAMEFOCUSIN_IN \
-    "click\t\tparse#4\t{\"clientX\":20,\"clientY\":10,\"screenX\":220,\"screenY\":110}\tnone\tcomplete"
+#define TF_FRAMEFOCUSIN_IN TF_PERSON_CLICK("parse#4", "20", "10", "220", "110", "1", "2")
 
 #endif

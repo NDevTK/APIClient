@@ -163,9 +163,23 @@ async function waitForRoom(needMiB, id) {
   }
 }
 
+/* What a partial's surface held, by the engine work retired when it was read, so two runs compare at equal work and not at
+   the stop, which depends on the box: the addresses loaded as scripts (and those a drive asked for), and the calls. */
+const SCRIPT_DOORS = new Set(['document-script', 'injected-script', 'module-import', 'script-element']);
+function growthOf(doc, atS) {
+  const rows = doc.fetchCallSites ?? [];
+  const count = (p) => new Set(rows.filter(p).map((c) => `${c.method} ${c.url}`)).size;
+  return { atS, work: doc._workRetired ?? null, scripts: count((c) => SCRIPT_DOORS.has(c.door)),
+           drivenScripts: count((c) => SCRIPT_DOORS.has(c.door) && c.driven), calls: count((c) => c.kind === 'call') };
+}
+
 /* One seed's engine run, started once the cgroup's room exceeds the cap plus 500 MiB, under a soft
    `prlimit --data` of the cap. At the wall backstop the zone is asked to stop (SIGTERM, its own park-and-print
-   path) and GRACE_S later its process group is killed; each is its own terminal event, never DONE. */
+   path) and GRACE_S later its process group is killed; each is its own terminal event, never DONE. The backstop
+   counts from the seed's document (`@SEED`): the host's first run of an engine compiles its module, tens of seconds of
+   CPU before any engine runs, so a clock from the spawn would measure the compiler (`seedS` states what came before).
+   A host that states no seed within SEED_S is stopped by that. */
+const SEED_S = 600;
 async function runSeed(art, seed, outDir, backstopS, capMiB) {
   const { room, waitedS } = await waitForRoom(capMiB + 500, seed.id);
   /* The host's profile, fresh for each seed, so no seed's run starts from another's product. */
@@ -174,11 +188,12 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
                 '--engine', join(art, 'qjs.wasm'), '--store', STORE, '--user-data-dir', userData,
                 '--net-process', join(art, 'apiclient-net-process'), ...trustAnchorArgs(), '--seed', seed.url];
   const t0 = Date.now();
+  let seedS = null;
   const child = spawn('nice', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let lastResult = null, partials = 0, deltaBytes = 0, parkBytes = 0, otherStdout = 0;
   const fold = resultFold();
   let foldLost = null;
-  const records = [], counts = {}, loose = [];
+  const records = [], counts = {}, loose = [], growth = [];
   const sends = [], paid = [], declined = [], logs = [], observedResults = [];
   let why = null, err = null, panic = null;
   let resultBytes = 0, resultsOverCap = 0, lastPrintedKept = false;
@@ -187,7 +202,8 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
       partials++; deltaBytes += bytes;
       if (foldLost !== null) return;
       if (!buf) { foldLost = `a delta of ${bytes} bytes, over the ${RESULT_CAP}-byte cap`; return; }
-      try { fold.apply(buf.subarray(13).toString('utf8')); } catch (e) { foldLost = String(e.message); }
+      try { fold.apply(buf.subarray(13).toString('utf8')); } catch (e) { foldLost = String(e.message); return; }
+      growth.push(growthOf(fold.document(), Math.round((Date.now() - t0) / 100) / 10));
     } else if (head.startsWith('@RESULT ')) {
       resultBytes = bytes;
       lastPrintedKept = buf !== null;
@@ -218,6 +234,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     counts[r.name] = (counts[r.name] || 0) + 1;
     records.push(r);
     const b = r.body || {};
+    if (r.name === '@SEED' && seedS === null) seedS = (Date.now() - t0) / 1000;
     if (r.name === '@SEND') {
       const dest = (b.headers || []).find((h) => /^sec-fetch-dest:/i.test(h));
       sends.push({ order: sends.length, atMs: Date.now() - t0, method: b.method, url: b.url, hop: b.hop,
@@ -232,12 +249,12 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     else if (r.name === '@WHY' && !why) why = b;
     else if (r.name === '@E' && !err) err = b;
   });
-  let stopAskedS = null, killedS = null, stoppedByCensus = false;
+  let stopAskedS = null, killedS = null, stoppedByCensus = false;   /* seconds since the spawn */
   const timer = setInterval(() => {
     const s = (Date.now() - t0) / 1000;
     /* The stop request goes to the zone alone (nice and prlimit exec it, so it holds the child's pid): the
        engine process must keep running for the zone to park it and print the result. */
-    if (stopAskedS === null && (s >= backstopS || censusStop)) {
+    if (stopAskedS === null && (s >= (seedS === null ? SEED_S : seedS + backstopS) || censusStop)) {
       stopAskedS = Math.round(s); stoppedByCensus = censusStop;
       try { process.kill(child.pid, 'SIGTERM'); } catch { /* ended */ }
     }
@@ -274,7 +291,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   }
   const summary = {
     id: seed.id, url: seed.url, control: !!seed.control, artifacts: art, revision: stampOf(art).head,
-    regime: stampOf(art).assertRegime, started: new Date(t0).toISOString(), wallS, backstopS, capMiB,
+    regime: stampOf(art).assertRegime, started: new Date(t0).toISOString(), wallS, seedS, backstopS, capMiB,
     roomAtStartMiB: room, waitedForRoomS: waitedS, load1AtStart: os.loadavg()[0],
     exit: { code, signal }, stop: { askedS: stopAskedS, killedS, byCensus: stoppedByCensus }, terminal,
     seed: (records.find((r) => r.name === '@SEED') || {}).body || null,
@@ -289,7 +306,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     /* The surface above is the whole `@RESULT` when it fit RESULT_CAP (`resultFrom` 'whole'), else the folded
        `@RESULTDELTA` partials ('deltas'), which `foldLost` says could not be folded. */
     resultFrom, resultPartials: partials, deltaBytes, foldLost, resultBytes, resultsOverCap, lastPrintedKept,
-    parkBytes, stderrOverCap,
+    parkBytes, stderrOverCap, growth,
     /* Each instance whose frontier was written down: what it rested on, and what was written once it was. */
     parks: records.filter((r) => r.name === '@PARKING').map((r) => ({ ...r.body,
       ...records.find((q) => q.name === '@PARKED' && q.body.instance === r.body.instance)?.body })),
@@ -321,7 +338,7 @@ function observedOf({ head, doc, unparsable }) {
 /* The endpoints of the page's own API calls (an address a redirect chose is the server's), with how many addresses its
    other requests went to. */
 function pageApiOf(requests) {
-  const at = (r) => `${r.method} ${r.origin}/${r.template.join('/')}`;
+  const at = (r) => `${r.method} ${r.origin}/${r.template.join('/')}${r.operation ? ` ${r.operation}` : ''}`;
   const kinds = (k) => new Set(requests.filter((r) => r.kind === k && !r.redirected).map(at));
   const calls = kinds('call');
   return { endpoints: calls.size, calls: [...calls], pages: kinds('page').size, assets: kinds('asset').size };

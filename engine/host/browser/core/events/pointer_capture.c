@@ -99,7 +99,7 @@ static const IdlStepDecl PC_DECL = {
 
 /* ---- process pending pointer capture ---- */
 
-enum { PCR_BEGIN = 0, PCR_LOST, PCR_GOT, PCR_REMOVED };
+enum { PCR_BEGIN = 0, PCR_LOST, PCR_OVER, PCR_GOT, PCR_REMOVED };
 
 void pointer_capture_run_visit(JSContext *ctx, PointerCaptureRun *r, JSStepVisit *v)
 {
@@ -109,21 +109,22 @@ void pointer_capture_run_visit(JSContext *ctx, PointerCaptureRun *r, JSStepVisit
     v->val(ctx, &r->to);
     v->val(ctx, &r->target);
     v->val(ctx, &r->ev);
+    boundary_event_run_visit(ctx, &r->over, v);
     STEP_CB_FOREACH(r->cb, k) v->val(ctx, &r->cb[k]);
 }
 
 /* Begins the fire of `type` at `el`, or at its document where `el` is no longer connected. */
 static void pcr_fire(JSContext *ctx, PointerCaptureRun *r, uint8_t stage, const char *type, JSValueConst el,
-                     PointerCaptureEvent event, void *arg)
+                     PointerEventMaker make, void *arg)
 {
     lxb_dom_node_t *n = node_of(el);
 
     r->stage = stage;
     r->target = node_is_connected(n) ? JS_DupValue(ctx, el) : node_wrap(ctx, lxb_dom_interface_node(n->owner_document));
-    r->ev = event(ctx, arg, type);
+    r->ev = make(ctx, arg, type, JS_NULL);
 }
 
-int pointer_capture_run(JSContext *ctx, PointerCaptureRun *r, PointerCaptureEvent event, void *arg, JSValue in,
+int pointer_capture_run(JSContext *ctx, PointerCaptureRun *r, PointerEventMaker make, void *arg, JSValue in,
                         JSValue **out_cb, int *out_argc)
 {
     JSValue held;
@@ -147,7 +148,7 @@ int pointer_capture_run(JSContext *ctx, PointerCaptureRun *r, PointerCaptureEven
         r->stage = PCR_LOST;
         if (!JS_IsNull(held)) {
             mouse_pointer_set(ctx, MOUSE_POINTER_CAPTURE, JS_NULL);
-            pcr_fire(ctx, r, PCR_LOST, "lostpointercapture", held, event, arg);
+            pcr_fire(ctx, r, PCR_LOST, "lostpointercapture", held, make, arg);
         }
         JS_FreeValue(ctx, held);
     }
@@ -162,13 +163,16 @@ int pointer_capture_run(JSContext *ctx, PointerCaptureRun *r, PointerCaptureEven
             r->ev = r->target = JS_UNDEFINED;
         }
         got = !JS_IsNull(r->to) && node_is_connected(node_of(r->to));
-        if (r->stage == PCR_LOST && got) {
-            mouse_pointer_set(ctx, MOUSE_POINTER_OVER, r->to);
-            pcr_fire(ctx, r, PCR_GOT, "gotpointercapture", r->to, event, arg);
+        if (r->stage == PCR_LOST && got) r->stage = PCR_OVER;
+        if (r->stage == PCR_OVER) {
+            rc = boundary_event_run(ctx, &r->over, MOUSE_POINTER_OVER, r->to, make, arg, in, out_cb, out_argc);
+            if (rc > 0) return rc;
+            in = JS_UNDEFINED;
+            pcr_fire(ctx, r, PCR_GOT, "gotpointercapture", r->to, make, arg);
             continue;
         }
         if (r->stage == PCR_GOT && !got) {   /* its listener removed it */
-            pcr_fire(ctx, r, PCR_REMOVED, "lostpointercapture", r->to, event, arg);
+            pcr_fire(ctx, r, PCR_REMOVED, "lostpointercapture", r->to, make, arg);
             continue;
         }
         if (r->stage == PCR_GOT) mouse_pointer_set(ctx, MOUSE_POINTER_CAPTURE, r->to);

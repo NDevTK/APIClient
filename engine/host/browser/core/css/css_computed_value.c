@@ -31,6 +31,7 @@
 #include "core/css/css_shadow.h"
 #include "core/css/css_filter.h"
 #include "core/css/css_font_family.h"
+#include "core/css/css_font_selector.h"
 #include "core/css/css_font_face_descriptors.h"
 #include "core/css/css_font_variant.h"
 #include "core/css/css_gradient.h"
@@ -1140,14 +1141,18 @@ void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out)
     lang = element_style_locale(el, &lang_len);
     font_matching_resolve(family, lang, lang_len, css_computed_font_weight(el), out);
     free(family);
+    css_font_selector_add_loaded_faces(el, out);
 }
 
-InstalledFont css_first_available_font(lxb_dom_element_t *el)
+FontId css_first_available_font(lxb_dom_element_t *el)
 {
     FontFallbackList l;
+    FontId first;
 
     css_font_fallback_list(el, &l);
-    return font_matching_first_available(&l);
+    first = font_matching_first_available(&l);
+    font_fallback_list_free(&l);
+    return first;
 }
 
 void css_initial_font_fallback_list(FontFallbackList *out)
@@ -1184,7 +1189,7 @@ static void css_cv_metric_faces(lxb_dom_element_t *el, FontFallbackList *out)
    (`CSS_ENV_DEFAULT_FONT_SIZE` through the `em` chain), while whether the FACE is itself a picked fact — and
    how many facts one face is — is a change to css_length.h's vocabulary that font_metrics.h states it owns.
    Inventing one here would answer that question from the wrong file. */
-CssPx css_font_advance_measure_px(lxb_dom_element_t *el, InstalledFont face, uint32_t codepoint)
+CssPx css_font_advance_measure_px(lxb_dom_element_t *el, FontId face, uint32_t codepoint)
 {
     DCHECK(el != NULL, "css-values-4 §6.1.1's advance measure was asked for with no element. The section states "
                        "it over \"the element on which it is used\" — both the glyph's orientation and the size "
@@ -1193,15 +1198,22 @@ CssPx css_font_advance_measure_px(lxb_dom_element_t *el, InstalledFont face, uin
                         font_metrics_advance_measure_em(face, codepoint, css_cv_advance_direction(el, codepoint)));
 }
 
-CssPx css_font_ch_px(lxb_dom_element_t *el)
+/* The advance of the character `cp` in the face that renders it for `el`. */
+static CssPx cv_character_advance(lxb_dom_element_t *el, uint32_t cp)
 {
     FontFallbackList faces;
+    FontId face;
 
     css_font_fallback_list(el, &faces);
-    return css_px_scale(css_font_size_px(el), font_metrics_typical_advance_measure_em(
-                                                  font_matching_font_for_character(&faces, 0x0030, NULL), 0x0030,
-                                                  css_cv_advance_direction(el, 0x0030)));
+    face = font_matching_font_for_character(&faces, cp, NULL);
+    font_fallback_list_free(&faces);
+    return css_px_scale(css_font_size_px(el),
+                        font_metrics_typical_advance_measure_em(face, cp, css_cv_advance_direction(el, cp)));
 }
+
+CssPx css_font_ch_px(lxb_dom_element_t *el) { return cv_character_advance(el, 0x0030); }
+
+CssPx css_font_space_px(lxb_dom_element_t *el) { return cv_character_advance(el, 0x0020); }
 
 /* §6.1.1's "THE COMPUTED METRICS CORRESPONDING TO THE INITIAL VALUES of the font and line-height properties",
    which is the answer for `lh` on an element with no parent and for `rlh` in a document with no root element.
@@ -1302,6 +1314,7 @@ static CssPx css_cv_font_metric(void *p, CssFontMetric which)
         CssPx base = css_cv_font_size_base(f, root_relative);
         lxb_dom_element_t *on, *metrics_el;
         FontFallbackList faces;
+        FontId face;
         uint32_t codepoint;
 
         /* THE FACE IS THE ONE OF THE ELEMENT WHOSE `font-size` THE BASE ABOVE WAS, by the same two rules: the
@@ -1314,7 +1327,11 @@ static CssPx css_cv_font_metric(void *p, CssFontMetric which)
                              ? NULL : lxb_dom_interface_element(root);
         else
             metrics_el = f->affecting ? css_parent_element(f->el) : f->el;
+        codepoint = which == CSS_FONT_METRIC_IC || which == CSS_FONT_METRIC_RIC ? 0x6C34 : 0x0030;
         css_cv_metric_faces(metrics_el, &faces);
+        face = which == CSS_FONT_METRIC_CAP || which == CSS_FONT_METRIC_RCAP
+                   ? font_matching_first_available(&faces) : font_matching_font_for_character(&faces, codepoint, NULL);
+        font_fallback_list_free(&faces);
 
         /* §6.1.1's `cap` IS THE ONE THAT IS NOT A SPEC RATIO, so it leaves through its own component entry
            rather than through the table below: "in the cases where it is impossible or impractical to
@@ -1322,22 +1339,16 @@ static CssPx css_cv_font_metric(void *p, CssFontMetric which)
            modelled face rather than a number §6.1.1 fixes. core/css/font_metrics.h forms the product so the
            reader's font size and this user agent's face are unioned there and not here. */
         if (which == CSS_FONT_METRIC_CAP || which == CSS_FONT_METRIC_RCAP)
-            return font_metrics_ascent_px(css_cv_realm(f->el), font_matching_first_available(&faces), base);
+            return font_metrics_ascent_px(css_cv_realm(f->el), face, base);
         /* §6.1.1's `ex` IS NOT AN ADVANCE MEASURE and leaves before the pair below: "the used x-height of the
            first available font" is a HEIGHT of the face, so no orientation selects between two numbers for it
            and there is no element to ask. */
         if (which == CSS_FONT_METRIC_EX || which == CSS_FONT_METRIC_REX)
             return css_px_scale(base, font_metrics_x_height_em());
-        switch (which) {
-        case CSS_FONT_METRIC_IC:
-        case CSS_FONT_METRIC_RIC: codepoint = 0x6C34; break;  /* §6.1.1's "水" (CJK water ideograph, U+6C34) */
-        default:
-            DCHECK(which == CSS_FONT_METRIC_CH || which == CSS_FONT_METRIC_RCH,
-                   "css_length.h's font-metric enumeration named a unit this component answers no arm for — "
-                   "the two are one list and have come apart");
-            codepoint = 0x0030;                               /* §6.1.1's "0" (ZERO, U+0030) */
-            break;
-        }
+        DCHECK(which == CSS_FONT_METRIC_IC || which == CSS_FONT_METRIC_RIC || which == CSS_FONT_METRIC_CH ||
+                   which == CSS_FONT_METRIC_RCH,
+               "css_length.h's font-metric enumeration named a unit this component answers no arm for — "
+               "the two are one list and have come apart");
         /* §6.1.1's `rch` is "the value of the ch unit ON THE ROOT ELEMENT" and its `ric` is the same sentence
            for `ic`, so for both the whole computation moves there — the orientation included. A document with
            no root element takes §6.1.1's own clause for that case and the initial values with it, which
@@ -1348,9 +1359,8 @@ static CssPx css_cv_font_metric(void *p, CssFontMetric which)
            fixes what `ch` and `ic` are worth when the face cannot supply the glyph's measure, and a face that
            does not cover "水" — most Latin faces, this user agent's included — is that case; measuring
            .notdef there would report the width of a tofu box as the typical advance of a CJK letter. */
-        return css_px_scale(base, font_metrics_typical_advance_measure_em(
-                                      font_matching_font_for_character(&faces, codepoint, NULL), codepoint,
-                                      css_cv_advance_direction(on, codepoint)));
+        return css_px_scale(base, font_metrics_typical_advance_measure_em(face, codepoint,
+                                                                         css_cv_advance_direction(on, codepoint)));
     }
     DCHECK(which == CSS_FONT_METRIC_EM || which == CSS_FONT_METRIC_REM,
            "css_length.h's font-metric enumeration named a metric this component answers no arm for — the two "

@@ -1406,22 +1406,38 @@ QJS_EXPORT void qjs_set_presented(void)
     engine_set_presented();
 }
 
-/* The person clicked document `doc` of this instance (solver/world.h's document name) at client point (client_x,
-   client_y), CSS pixels from its viewport's origin, which is screen point (screen_x, screen_y): queued for that
-   document's next task boundary (engine_person_click). The zone's hit test over the composed surfaces chose the
-   document, the top-level one or a child it embeds, and translated the point through the embedding. Host time,
-   between steps, after qjs_begin. */
-QJS_EXPORT void qjs_person_click(const char *doc, double client_x, double client_y, double screen_x,
-                                 double screen_y)
+/* The person's pointer acted over document `doc` of this instance (solver/world.h's document name), solver/engine.h's
+   EnginePointer members: queued for that document's next task boundary (engine_person_pointer). The zone's hit test over
+   the composed surfaces chose the document, the top-level one or a child it embeds, and translated the point through the
+   embedding; from a press until every button is up it is the press's. Host time, between steps, after qjs_begin. */
+QJS_EXPORT void qjs_person_pointer(const char *doc, int kind, double client_x, double client_y, double screen_x,
+                                   double screen_y, double movement_x, double movement_y, int button, int buttons,
+                                   int modifiers, int clicks, unsigned act)
 {
+    EnginePointer a = { .kind = (EnginePointerKind)kind, .client_x = client_x, .client_y = client_y, .screen_x = screen_x,
+                        .screen_y = screen_y, .movement_x = movement_x, .movement_y = movement_y, .button = button,
+                        .buttons = (uint32_t)buttons, .modifiers = (uint32_t)modifiers, .clicks = clicks, .act = act };
+    bool pressing = kind == ENGINE_POINTER_PRESS;
+
     DCHECK_TAKES_ARRIVALS();
-    DCHECK(g_begun && g_observed_world, "the person's click was handed to an instance that does not run the "
+    DCHECK(g_begun && g_observed_world, "the person's pointer act was handed to an instance that does not run the "
                                         "person's world, or before its frontier was seeded");
-    CHECK(doc != NULL && doc[0] != '\0', "the person's click was handed with no document name");
-    engine_person_click(world_doc_intern(doc), client_x, client_y, screen_x, screen_y);
+    CHECK(doc != NULL && doc[0] != '\0', "the person's pointer act was handed with no document name");
+    DCHECKF(kind >= ENGINE_POINTER_MOVE && kind <= ENGINE_POINTER_LEAVE && isfinite(client_x) && isfinite(client_y) &&
+                button >= 0 && button <= 2 && buttons >= 0 && buttons <= 7 && modifiers >= 0 && modifiers <= 15 &&
+                act != 0 && (pressing ? clicks >= 1 && buttons != 0 : clicks >= 0),
+            "the zone's pointer act is none: kind %d at (%g, %g), button %d of %d, modifiers %d, clicks %d, act %u", kind,
+            client_x, client_y, button, buttons, modifiers, clicks, act);
+    engine_person_pointer(world_doc_intern(doc), &a);
 }
 
-/* The person turned a mouse wheel by (`delta_x`, `delta_y`) CSS pixels over document `doc`, at qjs_person_click's point
+/* Whether a move the zone handed still waits for its timeline (engine_person_move_waiting). Host time, between steps. */
+QJS_EXPORT int qjs_person_move_waiting(void)
+{
+    return engine_person_move_waiting();
+}
+
+/* The person turned a mouse wheel by (`delta_x`, `delta_y`) CSS pixels over document `doc`, at qjs_person_pointer's point
    and routed as it is, with the ENGINE_KEY_* `modifiers` held: queued for that document's next task boundary
    (engine_person_wheel). Host time, between steps, after qjs_begin. */
 QJS_EXPORT void qjs_person_wheel(const char *doc, double client_x, double client_y, double screen_x,
@@ -1603,9 +1619,9 @@ QJS_EXPORT const char *qjs_person_resize(const char *lines)
 /* The intent qjs_person_hit_intent last answered, owned; host-time state, written between steps only. */
 static char *g_hit_intent;
 
-/* The `data-intent` of the element the person's click hit, or of its nearest ancestor element that has one (core/
+/* The `data-intent` of the element the person's newest act hit, or of its nearest ancestor element that has one (core/
    input/mouse_event_manager.h), "" for none or where its document is no longer active: how the zone learns which of
-   the chrome's elements the person acted on. The click is the running flow's newest act, whose record names the
+   the chrome's elements the person acted on. The act is the running flow's newest, whose record names the
    element the hit test found; the zone asks after the rest that stated it (`person.act`). Host time, between steps;
    the string is borrowed until the next ask. */
 QJS_EXPORT const char *qjs_person_hit_intent(void)
@@ -1622,9 +1638,10 @@ QJS_EXPORT const char *qjs_person_hit_intent(void)
     DCHECK(f != NULL && flow_is_member(f) && f->recipe_acts_n > 0,
            "the person's hit was asked with no running timeline, or one that recorded no act");
     a = &f->recipe_acts[f->recipe_acts_n - 1];
-    DCHECKF(!strcmp(a->by, "person") && !strcmp(a->kind, "click") && element_creation_name_well_formed(a->target),
+    DCHECKF(!strcmp(a->by, "person") && (!strcmp(a->kind, "press") || !strcmp(a->kind, "release")) &&
+                element_creation_name_well_formed(a->target),
             "the person's hit was asked when the running timeline's newest act is %s's %s at %s, not the person's "
-            "click at an element: the zone asks after the rest in which the instance stated the click",
+            "press or release at an element: the zone asks after the rest in which the instance stated it",
             a->by, a->kind, a->target);
     docctx = a->doc == document_doc(g_ctx)                              ? g_ctx
              : window_proxy_document_state(a->doc) == WP_DOC_ACTIVE ? window_proxy_realm_of_document(a->doc)

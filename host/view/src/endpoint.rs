@@ -89,7 +89,15 @@ pub fn template_text(template: &[Part]) -> String {
     template.iter().map(|p| format!("/{p}")).collect()
 }
 
-/// An endpoint: where its requests go, by what method, at which path.
+/// What a server that answers every request at one address reads to tell them apart (solver/operation.h).
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct Operation {
+    /// The member that names it: `operationName`, `query`, `sha256Hash` or `method`.
+    pub member: String,
+    pub value: String,
+}
+
+/// An endpoint: where its requests go, by what method, at which path, for which operation.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct GroupKey {
     /// The origin the request is sent to, in the URL serializer's ASCII form, and never the page's; empty where no run
@@ -98,6 +106,8 @@ pub struct GroupKey {
     pub method: String,
     /// The path's segments after its first `/`; a path that ends in `/` ends in an empty one.
     pub template: Vec<Part>,
+    /// None where its requests state none. A batch is of each operation it states.
+    pub operation: Option<Operation>,
 }
 
 /// What a request is, by who composes it and what answers it.
@@ -182,6 +192,8 @@ pub struct ObservedRow {
     pub key: GroupKey,
     /// The records' endpoint that takes these requests' address, where one does, whose row names this one.
     pub group: Option<GroupKey>,
+    /// As GroupRow's.
+    pub split: Vec<usize>,
     /// The first of RequestKind's order that one of its requests is.
     pub kind: RequestKind,
     pub exchanges: u64,
@@ -213,4 +225,6 @@ pub struct GroupRow {
     pub params: Vec<GroupParam>,
     /// What the person's page sent here, by its own addresses' endpoints, which stand as their own rows.
     pub observed: Vec<GroupKey>,
+    /// The segments that are their own bytes because the reader split the guess that grouped them.
+    pub split: Vec<usize>,
 }
