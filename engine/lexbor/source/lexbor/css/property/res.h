@@ -309,9 +309,18 @@ static const uintptr_t lxb_css_property_place_self_longhands[2] = {
     LXB_CSS_PROPERTY_JUSTIFY_SELF
 };
 
-static const uintptr_t lxb_css_property_pointer_events_keywords[2] = {
+static const uintptr_t lxb_css_property_pointer_events_keywords[11] = {
     LXB_CSS_VALUE_AUTO,
-    LXB_CSS_VALUE_NONE
+    LXB_CSS_VALUE_NONE,
+    LXB_CSS_VALUE_BOUNDING_BOX,
+    LXB_CSS_VALUE_VISIBLEPAINTED,
+    LXB_CSS_VALUE_VISIBLEFILL,
+    LXB_CSS_VALUE_VISIBLESTROKE,
+    LXB_CSS_VALUE_VISIBLE,
+    LXB_CSS_VALUE_PAINTED,
+    LXB_CSS_VALUE_FILL,
+    LXB_CSS_VALUE_STROKE,
+    LXB_CSS_VALUE_ALL
 };
 
 static const uintptr_t lxb_css_property_resize_keywords[7] = {
@@ -868,7 +877,7 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
     {(lxb_char_t *) "pointer-events", 14, LXB_CSS_PROPERTY_POINTER_EVENTS, lxb_css_property_state__keyword,
      lxb_css_property__keyword_create, lxb_css_property__keyword_destroy, lxb_css_property__keyword_serialize,
      &(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}, NULL, 0, NULL, NULL,
-     lxb_css_property_pointer_events_keywords, 2},
+     lxb_css_property_pointer_events_keywords, 11},
     {(lxb_char_t *) "position", 8, LXB_CSS_PROPERTY_POSITION, lxb_css_property_state_position,
      lxb_css_property_position_create, lxb_css_property_position_destroy, lxb_css_property_position_serialize,
      &(lxb_css_property_position_t) {.type = LXB_CSS_POSITION_STATIC}, NULL, 0, NULL, NULL, NULL, 0},

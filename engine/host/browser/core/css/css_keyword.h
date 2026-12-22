@@ -178,7 +178,13 @@
     X(LOWERCASE,          "lowercase") \
     X(MATH_AUTO,          "math-auto") \
     X(ALL,                "all") \
-    X(BALANCE,            "balance")
+    X(BALANCE,            "balance") \
+    X(BOUNDING_BOX,       "bounding-box") \
+    X(VISIBLEPAINTED,     "visiblepainted") \
+    X(VISIBLEFILL,        "visiblefill") \
+    X(VISIBLESTROKE,      "visiblestroke") \
+    X(PAINTED,            "painted") \
+    X(STROKE,             "stroke")
 
 /* INVALID is zero so a zeroed value that is not a keyword holds no keyword. */
 typedef enum {

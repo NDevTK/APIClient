@@ -2516,6 +2516,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/menulist.h"
 #include "fixture/gridtext.h"
 #include "fixture/flextext.h"
+#include "fixture/pointerevents.h"
 #include "fixture/canvasimg.h"
 #include "fixture/canvas2d.h"
 #include "fixture/listbox.h"
@@ -3285,6 +3286,7 @@ TF_DOCS[] = {
     { "menulist", HTML_MENULIST },
     { "gridtext", HTML_GRIDTEXT },
     { "flextext", HTML_FLEXTEXT },
+    { "pointerevents", HTML_POINTEREVENTS },
     { "canvasimg", HTML_CANVASIMG },
     { "canvas2d", HTML_CANVAS2D },
     { "listbox", HTML_LISTBOX },

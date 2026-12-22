@@ -239,9 +239,17 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        <line-style> without `hidden`. */
     case CSS_KEYWORDS_OUTLINE_STYLE:
         return k != CSS_KEYWORD_HIDDEN && (k == CSS_KEYWORD_AUTO || css_keyword_set_has(CSS_KEYWORDS_LINE_STYLE, k));
-    /* css-ui-4 §6.2 "Exclusion from Hit-testing: the pointer-events property": `auto | none`. */
+    /* css-ui-4 §6.2 "Exclusion from Hit-testing: the pointer-events property"'s `auto | none`, and the values SVG 2 §15.6
+       "The 'pointer-events' property" adds for SVG elements, which Chrome 159.0.8154.112 takes on any element, hits a CSS
+       box under as under `auto`, and serializes in lowercase.
+       Named residual. Not covered: a shape under one of them is hit by its box, whatever its fill, stroke and visibility.
+       Next diff builds: the shape's own geometry in core/layout/hit_test.h. Absence shows as: a click beside a thin SVG
+       line, inside its box, taking the line. */
     case CSS_KEYWORDS_POINTER_EVENTS:
-        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_NONE;
+        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_NONE || k == CSS_KEYWORD_BOUNDING_BOX ||
+               k == CSS_KEYWORD_VISIBLEPAINTED || k == CSS_KEYWORD_VISIBLEFILL || k == CSS_KEYWORD_VISIBLESTROKE ||
+               k == CSS_KEYWORD_VISIBLE || k == CSS_KEYWORD_PAINTED || k == CSS_KEYWORD_FILL || k == CSS_KEYWORD_STROKE ||
+               k == CSS_KEYWORD_ALL;
     /* css-lists-3 §3.5 "Positioning Markers: The list-style-position property": `inside | outside`. */
     case CSS_KEYWORDS_LIST_STYLE_POSITION:
         return k == CSS_KEYWORD_INSIDE || k == CSS_KEYWORD_OUTSIDE;

@@ -316,8 +316,9 @@ styles = {
     "caption-side": {"values": ["top", "bottom"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_TOP}"},
     "table-layout": {"values": ["auto", "fixed"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "border-collapse": {"values": ["separate", "collapse"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_SEPARATE}"},
-    # css-ui-4 §6.2 "Exclusion from Hit-testing: the pointer-events property".
-    "pointer-events": {"values": ["auto", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    # css-ui-4 §6.2 "Exclusion from Hit-testing: the pointer-events property", with SVG 2 §15.6 "The 'pointer-events'
+    # property"'s values.
+    "pointer-events": {"values": ["auto", "none", "bounding-box", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted", "fill", "stroke", "all"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     # css-fonts-4 §6.3 "Kerning: the font-kerning property".
     "font-kerning": {"values": ["auto", "normal", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     # css-fonts-4 §6.4 "Ligatures: the font-variant-ligatures property" to §6.10 and its font-variant-emoji, and §6.11 "Overall shorthand for font
