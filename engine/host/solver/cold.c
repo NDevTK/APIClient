@@ -2084,10 +2084,11 @@ static void park_rec_worlds(const Flow *f)
     uint32_t n = world_chain_to(f->world, park_world_named, &chain), k = n, parent;
     char rec[40];
     const FlowPathCounters *pc = park_reached(f);
-    /* flow_ask_owed and flow_ask_clock over the reached counters; an unpicked resumed stub owes no ask. */
-    const int owed = !f->resume_stub && (pc->reask_slot != 0 || pc->rereach_path != 0);
+    const int64_t entry = world_branch_at(f->world);
+    /* flow_ask_owed and flow_ask_clock over the reached counters; an unpicked resumed stub owes no ask. A member
+       replaying another build's park holds a root world, entered before every clock, whatever its counters owe. */
+    const int owed = entry != WORLD_AT_NONE && !f->resume_stub && (pc->reask_slot != 0 || pc->rereach_path != 0);
     const int64_t clock = pc == &f->pc ? engine_reply_clock(f) : pc->path_work + pc->reply_skip,
-                  entry = world_branch_at(f->world),
                   ask = (pc->reask_slot != 0 ? pc->reask_path : pc->rereach_path) + pc->reply_skip;
 
     if (park_world_named(chain[n - 1])) k = n - 1;
