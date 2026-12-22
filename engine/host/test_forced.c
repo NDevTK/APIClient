@@ -2448,6 +2448,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pacedmessage.h"
 #include "fixture/repost.h"
 #include "fixture/assumeloop.h"
+#include "fixture/closurekinds.h"
 #include "fixture/personwheel.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
@@ -3230,6 +3231,7 @@ TF_DOCS[] = {
     { "pacedmessage", HTML_PACEDMESSAGE },
     { "repost", HTML_REPOST },
     { "assumeloop", HTML_ASSUMELOOP },
+    { "closurekinds", HTML_CLOSUREKINDS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
