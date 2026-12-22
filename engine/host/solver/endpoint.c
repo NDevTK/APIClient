@@ -2418,7 +2418,7 @@ static void endpoint_pay(JSContext *ctx, const Endpoint *e) {
 
 /* Files the document of the realm a sighting was asked in on `e`; whether it is a further one. */
 static int endpoint_document_add(JSContext *ctx, Endpoint *e) {
-    const uint32_t doc = document_doc(ctx);
+    const uint32_t doc = document_environment_doc(ctx);
 
     for (int i = 0; i < e->ndocs; i++) if (e->docs[i] == doc) return 0;
     e->docs = reclaim_realloc(e->docs, (size_t)(e->ndocs + 1) * sizeof *e->docs);
