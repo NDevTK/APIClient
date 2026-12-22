@@ -326,6 +326,14 @@ static void sale_act(JSContext *ctx) {
     tf_keep_watch();
 }
 
+/* `salekeep`'s host owes its reply until the act has sold: the payment that first lists the request can find its
+   member the one switched in, which is not sold, and a reply served then leaves the act nothing to hold. `line` is
+   the request's address or its line of the bill. */
+static int sale_holds(const char *line) {
+    return !g_tf_pressure_none && !g_tf_sale.listed && strstr(line, "/api/sl-keep-owed") != NULL;
+}
+static int sale_hold(const TfAsk *a) { return sale_holds(a->abs); }
+
 static JSValue sale_reply(JSContext *ctx, const TfAsk *a) {
     return !strcmp(a->abs, TF_BODY_FLOOR_URL) ? tf_body_floor(ctx) : JS_UNINITIALIZED;
 }
@@ -1472,4 +1480,4 @@ TF_HOST(sale, .docs = TF_HOST_DOCS(
     "salestore", "saletake", "saleawait", "saleindexof", "salepairs", "salepairsof", "salebody", "salewide",
     "saleunfunded", "saledom", "saletokens", "salemark", "salewproxy", "saleawaitrej", "salectl", "saledrive",
     "salestep"),
-        .act = sale_act, .reply = sale_reply);
+        .act = sale_act, .hold = sale_hold, .holds = sale_holds, .reply = sale_reply);
