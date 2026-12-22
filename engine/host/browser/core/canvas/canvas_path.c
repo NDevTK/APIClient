@@ -653,6 +653,10 @@ int canvas_path_round_rect(JSContext *ctx, JSValueConst path, const double rect[
         return 0;
     }
     for (k = 0; k < 4; k++) memcpy(r[k], radii->r[PICK[radii->n - 1][k]], sizeof r[k]);
+    /* A corner one of whose radii is zero is square, and Chrome 159.0.8154.112 counts neither of them in the scale below,
+       where the standard's step counts the other (measured by a 40 by 0 corner beside a 40 by 40 one). */
+    for (k = 0; k < 4; k++)
+        if (r[k][0] == 0 || r[k][1] == 0) r[k][0] = r[k][1] = 0;
     /* css-backgrounds-3 §4.5 "Corner Overlap": side k joins corners k and k + 1, along x where k is even. */
     for (k = 0; k < 4; k++) {
         side = fabs(rect[2 + k % 2]);
