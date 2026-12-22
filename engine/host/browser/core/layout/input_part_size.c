@@ -43,7 +43,8 @@ static CssPx ip_advance(lxb_dom_element_t *el, const uint32_t *cp)
 
     css_font_fallback_list(el, &faces);
     while (cp[n] != 0) n++;
-    for (lo = 0; lo < n && size.px != 0.0; lo = hi) {
+    if (size.px == 0.0) return css_px_scale(size, 0.0);
+    for (lo = 0; lo < n; lo = hi) {
         HarfBuzzShapeRequest q = { .face = font_matching_font_for_character(&faces, cp[lo], NULL), .font_size_px = size.px,
                                    .script = USCRIPT_LATIN };
         LayoutJobCommit commit;
@@ -57,7 +58,6 @@ static CssPx ip_advance(lxb_dom_element_t *el, const uint32_t *cp)
         free(g);
         layout_job_commit_end(&commit);
     }
-    font_fallback_list_free(&faces);
     return css_px_scale(size, em);
 }
 

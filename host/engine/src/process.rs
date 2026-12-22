@@ -18,8 +18,7 @@ use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 use super::abi::{InitFacts, RequestIdentity};
 use super::engine_process::switch_of;
 use super::protocol::{
-    AnswerType, Call, Event, IDENTITY, PersonKey, PersonPointer, PersonWheel, Picture,
-    frames_from_engine,
+    AnswerType, Call, Event, IDENTITY, PersonKey, PersonWheel, Picture, frames_from_engine,
 };
 use super::spill_store::{DiskTier, SpillStore};
 
@@ -879,27 +878,21 @@ impl EngineProcess {
         self.unit_call(Call::PersonQuit)
     }
 
-    /// The person's mouse acted over the instance's document named `doc`; between steps, after `qjs_begin`.
-    pub fn qjs_person_pointer(
+    /// The person clicked the instance's document named `doc` at a client point of its viewport, in CSS pixels,
+    /// which is the given screen point; between steps, after `qjs_begin`.
+    pub fn qjs_person_click(
         &mut self,
         doc: &str,
-        act: PersonPointer,
+        client: (f64, f64),
+        screen: (f64, f64),
     ) -> Result<(), EngineFailure> {
-        self.unit_call(Call::PersonPointer {
+        self.unit_call(Call::PersonClick {
             doc: doc.as_bytes().to_vec(),
-            act,
+            client_x: client.0,
+            client_y: client.1,
+            screen_x: screen.0,
+            screen_y: screen.1,
         })
-    }
-
-    /// Whether a move handed still waits for its document's next task; between steps, after `qjs_begin`.
-    pub fn qjs_person_move_waiting(&mut self) -> Result<bool, EngineFailure> {
-        match self.i32_call(Call::PersonMoveWaiting)? {
-            0 => Ok(false),
-            1 => Ok(true),
-            v => Err(EngineFailure(format!(
-                "qjs_person_move_waiting answered {v}, neither yes nor no"
-            ))),
-        }
     }
 
     /// The instance's timers and frames keep real time (`qjs_paced_wait`); before `qjs_begin`.
@@ -953,7 +946,7 @@ impl EngineProcess {
         self.unit_call(Call::WatchProof(marker.as_bytes().to_vec()))
     }
 
-    /// The `data-intent` the person's newest act hit, empty for none: the element of the zone's chrome document
+    /// The `data-intent` the person's last click hit, empty for none: the element of the zone's chrome document
     /// the person acted on. The instance states it, so the caller checks it against the intents it wrote.
     pub fn qjs_person_hit_intent(&mut self) -> Result<Vec<u8>, EngineFailure> {
         self.bytes_call(Call::PersonHitIntent)

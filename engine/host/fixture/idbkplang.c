@@ -4,16 +4,16 @@
    answer admits and prunes the holding arm of the one it excludes. */
 static void probes_idbkplang(const char *js, Probe *tab, int *n) {
     const char *v_why = NULL; int v_tt = 1;
-    fold_row(&v_tt, &v_why, param_env_arm_is(js, "/api/idbkl-eq", "got", "ok-ab"),
+    fold_row(&v_tt, &v_why, param_value_is(js, "/api/idbkl-eq", "got", "ok-ab"),
              "no /api/idbkl-eq?got=ok-ab record: the valid world never held the key path equal to \"a.b\"");
-    fold_row(&v_tt, &v_why, param_value_count_of(js, "/api/idbkl-eq", "got", "ok-dots") == 0,
+    fold_row(&v_tt, &v_why, !param_value_is(js, "/api/idbkl-eq", "got", "ok-dots"),
              "a /api/idbkl-eq?got=ok-dots record: the valid world held the key path equal to \"a..b\", which "
              "§2.5 refuses");
     const char *i_why = NULL; int i_tt = 1;
-    fold_row(&i_tt, &i_why, param_env_arm_is(js, "/api/idbkl-eq", "got", "SyntaxError-dots"),
+    fold_row(&i_tt, &i_why, param_value_is(js, "/api/idbkl-eq", "got", "SyntaxError-dots"),
              "no /api/idbkl-eq?got=SyntaxError-dots record: the SyntaxError world never held the key path equal "
              "to \"a..b\"");
-    fold_row(&i_tt, &i_why, param_value_count_of(js, "/api/idbkl-eq", "got", "SyntaxError-ab") == 0,
+    fold_row(&i_tt, &i_why, !param_value_is(js, "/api/idbkl-eq", "got", "SyntaxError-ab"),
              "a /api/idbkl-eq?got=SyntaxError-ab record: the SyntaxError world held the key path equal to "
              "\"a.b\", which §2.5 admits");
     const Probe rows[] = {

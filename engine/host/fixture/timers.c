@@ -35,7 +35,7 @@ static void probes_timers(const char *js, Probe *tab, int *n) {
              "That is the SCHEDULE and not the cancellation");
     fold_row(&timerclr_tt, &timerclr_why, param_value_is(js, "/api/timerclr", "v", "cleared"),
              "the surviving string-handled timer did not fire, so this run says nothing about the cleared one");
-    fold_row(&timerclr_tt, &timerclr_why, param_value_count_of(js, "/api/timerclr", "v", "notcleared") == 0,
+    fold_row(&timerclr_tt, &timerclr_why, !param_value_is(js, "/api/timerclr", "v", "notcleared"),
              "§8.7's clearTimeout did not remove a STRING handler's entry — the timer initialization steps "
              "returned a handle that names nothing and the program ran anyway");
     const char *timerdelay_why = NULL;
@@ -60,7 +60,7 @@ static void probes_timers(const char *js, Probe *tab, int *n) {
              "NOT REACHED: there is no /api/timerhandle record at all, so this run did not answer the statement");
     fold_row(&timerhandle_tt, &timerhandle_why, param_value_is(js, "/api/timerhandle", "h", "next"),
              "§8.7's handle counter did not give the second timer the identifier after the first's");
-    fold_row(&timerhandle_tt, &timerhandle_why, param_value_count_of(js, "/api/timerhandle", "h", "reused") == 0,
+    fold_row(&timerhandle_tt, &timerhandle_why, !param_value_is(js, "/api/timerhandle", "h", "reused"),
              "§8.7's handle counter gave two LIVE timers one identifier, so clearTimeout would clear the wrong one");
     /* §8.7 step 4 asked about an unknown `timeout`: the fork has a consumer, so the document survives it.
        A 0 here is an ABORT at the fork seam and not a missing endpoint — see the statement that produces it. */

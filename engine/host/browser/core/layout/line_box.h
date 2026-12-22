@@ -58,7 +58,6 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_length.h"
-#include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 #include "core/layout/block_flow.h"
 
@@ -197,7 +196,7 @@ bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineB
 typedef struct {
     uint16_t glyph;             /* the glyph id in `face`, shaped from css-text-3 §4.1.1 Phase I characters */
     lxb_dom_element_t *style;   /* the inline box it is in, whose `color` it has */
-    FontId face;         /* the face it was shaped in and is drawn from (core/fonts/font_matching.h) */
+    InstalledFont face;         /* the face it was shaped in and is drawn from (core/fonts/font_matching.h) */
     bool synthetic_bold;        /* drawn with Chrome's synthetic bold (core/fonts/font_matching.h) */
     CssPx font_size;            /* the size it is set at, its box's `font-size` but for a synthesized small capital */
     CssPx origin_x;             /* the pen position, from the content box's left edge (horizontal-tb, asserted) */

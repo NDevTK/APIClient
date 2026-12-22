@@ -2173,14 +2173,14 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                     for (j = 0; j < sd->n; j++)
                         if (sd->value[j])
                             css_match_result_add(m, sd->name[j], sd->value[j], sd->important[j], layer,
-                                                 (uint32_t)spec, proximity, at->seq + at->rule, j, sheet->location);
+                                                 (uint32_t)spec, proximity, at->seq + at->rule, j);
                     continue;
                 }
                 cssd_decls_from_list(st->declarations, view->text, strlen(view->text), &rd);
                 for (j = 0; j < rd.n; j++)
                     if (rd.v[j].exact)
                         css_match_result_add(m, rd.v[j].name, rd.v[j].exact, rd.v[j].important, layer,
-                                             (uint32_t)spec, proximity, at->seq + at->rule, j, sheet->location);
+                                             (uint32_t)spec, proximity, at->seq + at->rule, j);
                 cssd_decls_free(&rd);
             }
         }
@@ -4859,18 +4859,6 @@ char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
             "Build the property, or read the supported name it stands for", name);
     v = css_cascaded_style_value(cssd_cascaded_style_of(el), name);
     return v != NULL ? cssd_strdup(v) : NULL;
-}
-
-const char *cssom_cascaded_sheet(lxb_dom_element_t *el, const char *name)
-{
-    return css_cascaded_style_base(cssd_cascaded_style_of(el), name);
-}
-
-const char *cssom_cascaded_base(lxb_dom_element_t *el, const char *name)
-{
-    const char *base = cssom_cascaded_sheet(el, name);
-
-    return base != NULL ? base : document_base_url_of(lxb_dom_interface_node(el)->owner_document);
 }
 
 bool cssom_author_declares(lxb_dom_element_t *el, const char *const *names, size_t n)

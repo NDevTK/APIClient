@@ -6,7 +6,7 @@ static void probes_idbnameorder(const char *js, Probe *tab, int *n) {
     const char *e_why = NULL; int e_tt = 1;
     fold_row(&e_tt, &e_why, param_value_is(js, "/api/idbo-open", "arm", "1-1-0-1"),
              "no /api/idbo-open?arm=1-1-0-1 record: no arm opened 'app' after the queued delete removed it");
-    fold_row(&e_tt, &e_why, param_value_count_of(js, "/api/idbo-open", "arm", "0-2-1-1") == 0,
+    fold_row(&e_tt, &e_why, !param_value_is(js, "/api/idbo-open", "arm", "0-2-1-1"),
              "an arm opened 'app' at version 2 with its store: it ran ahead of the deleteDatabase queued before "
              "it, which Indexed Database §2.8.2's queue for that name orders first");
     const char *f_why = NULL; int f_tt = 1;

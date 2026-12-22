@@ -121,7 +121,6 @@
 
 #include "core/css/css_length.h"
 #include "core/graphics/raster_path.h"
-#include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 #include "quickjs.h"
 
@@ -130,7 +129,7 @@ typedef enum { FONT_METRICS_FACE_ASCENT, FONT_METRICS_FACE_DESCENT, FONT_METRICS
 
 /* Which face and which of its metrics an environment fact is. False for a fact that is no face's.
    core/frame/viewport.c answers a font fact's value here. */
-bool font_metrics_fact_face(CssEnvFact fact, FontId *face, FontMetricsFaceFact *which);
+bool font_metrics_fact_face(CssEnvFact fact, InstalledFont *face, FontMetricsFaceFact *which);
 
 /* §6.1.1's ASSUMED X-HEIGHT, as a MULTIPLE OF THE EM — the form the section states it in, and the form that
    makes it independent of any element's computed `font-size`. The caller multiplies. It is a HEIGHT of the
@@ -174,7 +173,7 @@ typedef enum {
    reported as exactly one em wide.
    A VERTICAL advance of a face with no 'vhea'/'vmtx' CRASHES here rather than substituting the horizontal one,
    naming css-writing-modes-4 §5.1.1 "Vertical Typesetting and Font Features"'s synthesis as the work. */
-double font_metrics_advance_measure_em(FontId font, uint32_t codepoint,
+double font_metrics_advance_measure_em(InstalledFont font, uint32_t codepoint,
                                        FontMetricsAdvanceDirection direction);
 
 /* css-values-4 §6.1.1's `ch` AND `ic` — the section's own "TYPICAL advance measure" of the "0" (ZERO, U+0030)
@@ -190,16 +189,16 @@ double font_metrics_advance_measure_em(FontId font, uint32_t codepoint,
    things make that antecedent true and the face is asked about both: it may have no glyph for the codepoint,
    and it may have no metrics for the axis. Asking for any OTHER codepoint crashes, because §6.1.1 assumes a
    value for these two and for no others. */
-double font_metrics_typical_advance_measure_em(FontId font, uint32_t codepoint,
+double font_metrics_typical_advance_measure_em(InstalledFont font, uint32_t codepoint,
                                                FontMetricsAdvanceDirection direction);
 
 /* `font`'s average character width as a multiple of the em, as Blink's SimpleFontData::AvgCharWidth takes it
    from Skia: 'OS/2'.xAvgCharWidth where the face states one, else the advance of 'x'. A text control's
    character width (core/layout/layout_text_control.h) is its one reader. */
-double font_metrics_avg_char_width_em(FontId font);
+double font_metrics_avg_char_width_em(InstalledFont font);
 /* `font`'s 'head' xMax − xMin as a multiple of the em: Skia's fXMax − fXMin, which Blink's SimpleFontData
    rounds at the used size into MaxCharWidth on Linux and Android. */
-double font_metrics_x_extent_em(FontId font);
+double font_metrics_x_extent_em(InstalledFont font);
 
 /* CSS 2.1 §10.8.1's `A` — `font`'s "characteristic height above the baseline" — for that face
    rendered at `font_size`, in CSS pixels. It is the used value css-values-4 §6.1.1's `cap` unit falls back to.
@@ -210,18 +209,18 @@ double font_metrics_x_extent_em(FontId font);
    `realm` IS THE ELEMENT'S DOCUMENT'S, never the running one, for the reason every other picked fact takes one
    (core/frame/viewport.h): the source key is keyed on the document that read it. A document no navigable
    presents CRASHES rather than being handed a bare number, exactly as core/css/font_size_functions.h does. */
-CssPx font_metrics_ascent_px(JSContext *realm, FontId font, CssPx font_size);
+CssPx font_metrics_ascent_px(JSContext *realm, InstalledFont font, CssPx font_size);
 /* Both `A` above and `D` below are rounded to whole CSS pixels at the size, as real Chrome rounds them. */
 
 /* `font`'s CSS 2.1 §10.8.1 `A` and `D` as fractions of the em: the values of the face's two environment facts
    that core/frame/viewport.h's `viewport_env_fact_value` answers. */
-double font_metrics_ascent_em(FontId font);
-double font_metrics_descent_em(FontId font);
+double font_metrics_ascent_em(InstalledFont font);
+double font_metrics_descent_em(InstalledFont font);
 /* `font`'s 'hhea'.lineGap as a fraction of the em, the value of its line-gap environment fact. */
-double font_metrics_line_gap_em(FontId font);
+double font_metrics_line_gap_em(InstalledFont font);
 /* `font`'s underline, from its 'post' table, as fractions of the em: `*offset` the distance from the baseline
    down to the line's top edge, `*thickness` its thickness. False for a face with no 'post'. */
-bool font_metrics_underline_em(FontId font, double *offset, double *thickness);
+bool font_metrics_underline_em(InstalledFont font, double *offset, double *thickness);
 
 /* `font`'s line spacing at `font_size`, in CSS pixels: the rounded `A` and `D` below plus the face's rounded line
    gap, which is real Chrome's choice (font_metrics.c cites it). It is CSS 2.1 §10.8's used value for
@@ -230,7 +229,7 @@ bool font_metrics_underline_em(FontId font, double *offset, double *thickness);
    and it is css-values-4 §6.1.1's `lh` conversion ("converting normal to an absolute length by using only the
    metrics of the first available font"). Three sentences, one number, one entry — so a page cannot read two
    different answers for `line-height: normal` through `getComputedStyle` and through `1lh`. */
-CssPx font_metrics_normal_line_height_px(JSContext *realm, FontId font, CssPx font_size);
+CssPx font_metrics_normal_line_height_px(JSContext *realm, InstalledFont font, CssPx font_size);
 
 /* CSS 2.2 §10.8.1 "Leading and half-leading"'s `D` — `font`'s "depth below the baseline" —
    at `font_size`, in CSS pixels. IT IS THE HALF OF THE PAIR §10.8.1 NEEDS APART, and its reader is the reason
@@ -241,7 +240,7 @@ CssPx font_metrics_normal_line_height_px(JSContext *realm, FontId font, CssPx fo
    `AD` above answers `line-height: normal` and this answers where the BASELINE sits inside it; a caller that
    subtracted one from the other would be re-deriving a picked number through arithmetic instead of reading
    the face. core/layout/line_box.h is that caller. */
-CssPx font_metrics_descent_px(JSContext *realm, FontId font, CssPx font_size);
+CssPx font_metrics_descent_px(JSContext *realm, InstalledFont font, CssPx font_size);
 
 /* The outline of glyph `glyph` of `font`, appended to `out` in the destination's own pixels with `origin` the pen
  * position and its y the baseline (core/fonts/glyph_outline.h draws it). The glyph is the one HarfBuzz shaped the
@@ -249,7 +248,7 @@ CssPx font_metrics_descent_px(JSContext *realm, FontId font, CssPx font_size);
  * draw for a character no face covers. `em_px` is how many of the destination's pixels one em is: a caller
  * rasterizing at `devicePixelRatio` multiplies it in, since this entry reads no viewport. `synthetic_bold`
  * emboldens the outline as Chrome's scaler does (core/fonts/font_matching.h). */
-void font_metrics_glyph_outline(FontId font, uint16_t glyph, double em_px, double origin_x, double origin_y,
+void font_metrics_glyph_outline(InstalledFont font, uint16_t glyph, double em_px, double origin_x, double origin_y,
                                 bool synthetic_bold, RasterPath *out);
 
 #endif

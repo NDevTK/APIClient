@@ -7,7 +7,7 @@ static void probes_frametree(const char *js, Probe *tab, int *n) {
 
     fold_row(&tt, &why, param_value_is(js, "/api/ft", "o", FT_BOTH "aegbfd"),
              "window[i] does not list the frames in the order they were created");
-    fold_row(&tt, &why, param_env_arm_is(js, "/api/ft", "o", FT_BOTH "egbfd"),
+    fold_row(&tt, &why, param_value_is(js, "/api/ft", "o", FT_BOTH "egbfd"),
              "the world that removed a frame lists it, or the other world lost it");
     const Probe rows[] = { { "frametree", tt, "/api/ft", SESS_EXPLORE, why } };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

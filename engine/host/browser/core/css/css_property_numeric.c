@@ -208,7 +208,6 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "height",                    S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "hyphens",                   S_NONE,      0 },
     { "image-orientation",         S_NONE,      0 },
-    { "image-rendering",           S_NONE,      0 },
     { "inline-size",               S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "inset-block-end",           S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "inset-block-start",         S_WHOL,     N_(LENGTH_PERCENTAGE) },

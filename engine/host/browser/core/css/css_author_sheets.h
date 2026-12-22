@@ -29,9 +29,6 @@ typedef struct {
     uint64_t            digest;
     /* CSS Cascade 6 §3.5.4's root for the sheet's `@scope` rules with no `<scope-start>`, or NULL for none */
     const lxb_dom_node_t *implicit_scope_root;
-    /* CSSOM §6.1's location, which a relative URL of the sheet resolves against (css-values-4 §4.5.4 "URL Processing
-       Model"), or NULL for an embedded sheet; owned by the set */
-    char               *location;
 } CssAuthorSheet;
 
 typedef struct CssAuthorSheets CssAuthorSheets;

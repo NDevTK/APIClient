@@ -498,8 +498,6 @@ bool event_target_has_listener_for(JSContext *ctx, JSValueConst target, const ch
 /* Whether a target on the path `ev` would take from `target` holds a live listener for `type` that is not passive, so
    that dispatching it can cancel. Runs no page code. */
 bool event_target_path_blocks(JSContext *ctx, JSValueConst target, JSValueConst ev, const char *type);
-/* Whether a target on that path holds a live listener for `type` at all. Runs no page code. */
-bool event_target_path_listens(JSContext *ctx, JSValueConst target, JSValueConst ev, const char *type);
 /* The type under which `fn` is a live listener on `target`, or NULL; the first match in list order. malloc'd. */
 char *event_target_listener_type_of(JSContext *ctx, JSValueConst target, JSValueConst fn);
 /* Hands each live listener on `target` to `visit` with its type, in the order event_target_listener_type_of

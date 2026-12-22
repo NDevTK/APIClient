@@ -9,7 +9,6 @@
 #include "core/css/font_metrics.h"
 #include "core/fonts/glyph_outline.h"
 #include "core/fonts/harfbuzz_shaper.h"
-#include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 #include "core/fonts/open_type_metrics.h"
 
@@ -21,19 +20,7 @@ static const struct { CssEnvFact ascent, descent, line_gap; } FONT_METRICS_FACT[
 #undef FONT_METRICS_FACT_ROW
 };
 
-/* `em` of the face `font` at `font_size`: for an installed face the environment's fact, which this user agent picked, and
-   for a web font's the number its file states. */
-static CssPx font_metrics_face_px(JSContext *realm, FontId font, CssPx font_size, FontMetricsFaceFact which, double em)
-{
-    CssEnvFact fact;
-
-    if (!font_data_is_installed(font)) return css_px_scale(font_size, em);
-    fact = which == FONT_METRICS_FACE_ASCENT    ? FONT_METRICS_FACT[font].ascent
-           : which == FONT_METRICS_FACE_DESCENT ? FONT_METRICS_FACT[font].descent : FONT_METRICS_FACT[font].line_gap;
-    return css_px_mul(font_size, css_px_fact(fact, realm));
-}
-
-bool font_metrics_fact_face(CssEnvFact fact, FontId *face, FontMetricsFaceFact *which)
+bool font_metrics_fact_face(CssEnvFact fact, InstalledFont *face, FontMetricsFaceFact *which)
 {
     int f;
 
@@ -42,7 +29,7 @@ bool font_metrics_fact_face(CssEnvFact fact, FontId *face, FontMetricsFaceFact *
         else if (FONT_METRICS_FACT[f].descent == fact) *which = FONT_METRICS_FACE_DESCENT;
         else if (FONT_METRICS_FACT[f].line_gap == fact) *which = FONT_METRICS_FACE_LINE_GAP;
         else continue;
-        *face = (FontId)f;
+        *face = (InstalledFont)f;
         return true;
     }
     return false;
@@ -87,10 +74,10 @@ double font_metrics_x_height_em(void)
    face that draws it, .notdef included when no installed face covers it, and its advance is a real
    measurement of the glyph that is really there, which is the number a line break has to be computed from.
    THAT IS A DIFFERENT QUESTION FROM §6.1.1's `ch` AND `ic`, and the entry below is the other one. */
-double font_metrics_advance_measure_em(FontId font, uint32_t codepoint,
+double font_metrics_advance_measure_em(InstalledFont font, uint32_t codepoint,
                                        FontMetricsAdvanceDirection direction)
 {
-    const OpenTypeMetrics *face = font_data_metrics(font);
+    const OpenTypeMetrics *face = installed_font_metrics(font);
     uint16_t glyph;
 
     DCHECK(direction == FONT_METRICS_ADVANCE_HORIZONTAL || direction == FONT_METRICS_ADVANCE_VERTICAL,
@@ -159,10 +146,10 @@ static const struct { uint32_t cp; FontMetricsAdvanceDirection dir; double em; }
    synthesize vertical font metrics for fonts that lack them. (This specification does not define heuristics
    for synthesizing such metrics.)" — at which point the measure becomes determinable and the assumption stops
    applying. Until then the crash that names that work lives at the entry above, where a line break asks. */
-double font_metrics_typical_advance_measure_em(FontId font, uint32_t codepoint,
+double font_metrics_typical_advance_measure_em(InstalledFont font, uint32_t codepoint,
                                                FontMetricsAdvanceDirection direction)
 {
-    const OpenTypeMetrics *face = font_data_metrics(font);
+    const OpenTypeMetrics *face = installed_font_metrics(font);
     unsigned i;
 
     DCHECK(direction == FONT_METRICS_ADVANCE_HORIZONTAL || direction == FONT_METRICS_ADVANCE_VERTICAL,
@@ -186,38 +173,38 @@ double font_metrics_typical_advance_measure_em(FontId font, uint32_t codepoint,
     return 0.0;
 }
 
-double font_metrics_avg_char_width_em(FontId font)
+double font_metrics_avg_char_width_em(InstalledFont font)
 {
-    const OpenTypeMetrics *face = font_data_metrics(font);
+    const OpenTypeMetrics *face = installed_font_metrics(font);
 
     /* SimpleFontData::PlatformInit: Skia's fAvgCharWidth, 'OS/2'.xAvgCharWidth over the em, where it is not
        zero; otherwise the advance of 'x'. */
     if (face->has_os2 && face->os2_avg_char_width != 0) {
-        DCHECKF(!font_data_is_installed(font) || face->os2_avg_char_width > 0, "installed face %s states a negative xAvgCharWidth (%d)",
-                font_data_name(font), face->os2_avg_char_width);
+        DCHECKF(face->os2_avg_char_width > 0, "installed face %s states a negative xAvgCharWidth (%d)",
+                installed_font_family(font), face->os2_avg_char_width);
         return (double)face->os2_avg_char_width / face->units_per_em;
     }
     if (open_type_metrics_covers(face, 'x'))
         return font_metrics_advance_measure_em(font, 'x', FONT_METRICS_ADVANCE_HORIZONTAL);
     DFAILF("installed face %s has no 'OS/2'.xAvgCharWidth and no 'x', where Blink's SimpleFontData answers the "
            "face's x-height. Build the face's own x-height ('OS/2'.sxHeight, else the 'x' bounds)",
-           font_data_name(font));
+           installed_font_family(font));
     return font_metrics_x_height_em();
 }
 
-double font_metrics_x_extent_em(FontId font)
+double font_metrics_x_extent_em(InstalledFont font)
 {
-    const OpenTypeMetrics *face = font_data_metrics(font);
+    const OpenTypeMetrics *face = installed_font_metrics(font);
 
-    DCHECKF(!font_data_is_installed(font) || face->head_x_max >= face->head_x_min, "installed face %s's 'head' box has xMax %d below xMin %d",
-            font_data_name(font), face->head_x_max, face->head_x_min);
+    DCHECKF(face->head_x_max >= face->head_x_min, "installed face %s's 'head' box has xMax %d below xMin %d",
+            installed_font_family(font), face->head_x_max, face->head_x_min);
     return (double)(face->head_x_max - face->head_x_min) / face->units_per_em;
 }
 
 /* The face's underline position and thickness ('post'), in ems; false when the face has no 'post'. */
-bool font_metrics_underline_em(FontId font, double *offset, double *thickness)
+bool font_metrics_underline_em(InstalledFont font, double *offset, double *thickness)
 {
-    const OpenTypeMetrics *face = font_data_metrics(font);
+    const OpenTypeMetrics *face = installed_font_metrics(font);
 
     DCHECK(offset != NULL && thickness != NULL, "a face's underline was asked with nowhere to put it");
     if (!face->has_post) return false;
@@ -257,33 +244,33 @@ static FontVerticalMetrics font_vertical_metrics(const OpenTypeMetrics *face)
     return v;
 }
 
-double font_metrics_ascent_em(FontId font)
+double font_metrics_ascent_em(InstalledFont font)
 {
-    const OpenTypeMetrics *face = font_data_metrics(font);
+    const OpenTypeMetrics *face = installed_font_metrics(font);
 
     return (double)font_vertical_metrics(face).ascender / face->units_per_em;
 }
 
-double font_metrics_descent_em(FontId font)
+double font_metrics_descent_em(InstalledFont font)
 {
-    const OpenTypeMetrics *face = font_data_metrics(font);
+    const OpenTypeMetrics *face = installed_font_metrics(font);
 
     /* Negated: a descender measured up from the baseline becomes §10.8.1's depth below it. */
     return (double)-font_vertical_metrics(face).descender / face->units_per_em;
 }
 
-double font_metrics_line_gap_em(FontId font)
+double font_metrics_line_gap_em(InstalledFont font)
 {
-    const OpenTypeMetrics *face = font_data_metrics(font);
+    const OpenTypeMetrics *face = installed_font_metrics(font);
     int gap = font_vertical_metrics(face).line_gap;
 
-    DCHECKF(!font_data_is_installed(font) || gap >= 0,
+    DCHECKF(gap >= 0,
             "installed face %s has a negative line gap (%d design units); the line spacing adds it, so lines "
-            "would be set closer than their own ascent and descent", font_data_name(font), gap);
+            "would be set closer than their own ascent and descent", installed_font_family(font), gap);
     return (double)gap / face->units_per_em;
 }
 
-CssPx font_metrics_ascent_px(JSContext *realm, FontId font, CssPx font_size)
+CssPx font_metrics_ascent_px(JSContext *realm, InstalledFont font, CssPx font_size)
 {
     if (realm == NULL)
         DFAIL("CSS 2.1 §10.8.1 (Leading and half-leading)'s `A` was asked for with no realm. The NUMBER needs "
@@ -294,17 +281,17 @@ CssPx font_metrics_ascent_px(JSContext *realm, FontId font, CssPx font_size)
               "css-values-4 §6.1.1 unit resolving on an element, and every element has a node document; one "
               "that is no navigable's ACTIVE document reaches this exactly as core/css/font_size_functions.c's "
               "`medium` does and takes the same answer");
-    DCHECK(!font_data_is_installed(font) || font_metrics_ascent_em(font) >= font_metrics_x_height_em(),
+    DCHECK(font_metrics_ascent_em(font) >= font_metrics_x_height_em(),
            "an installed face's ascent is below the x-height css-values-4 §6.1.1 assumes for it, so a `1cap` "
            "box (an undeterminable cap-height falls back to the ascent) would be shorter than a `1ex` one");
     /* THE PRODUCT IS FORMED HERE so the two facts are unioned by css_length.h's arithmetic rather than by
        whichever caller remembered to: the answer is a joint function of the reader's font size, which the
        operand already carries, and of this user agent's face. */
     return font_metrics_blink_round("Blink SimpleFontData ascent: round(size * ascent)",
-                                    font_metrics_face_px(realm, font, font_size, FONT_METRICS_FACE_ASCENT, font_metrics_ascent_em(font)));
+                                    css_px_mul(font_size, css_px_fact(FONT_METRICS_FACT[font].ascent, realm)));
 }
 
-CssPx font_metrics_normal_line_height_px(JSContext *realm, FontId font, CssPx font_size)
+CssPx font_metrics_normal_line_height_px(JSContext *realm, InstalledFont font, CssPx font_size)
 {
     CssPx descent;
 
@@ -319,23 +306,24 @@ CssPx font_metrics_normal_line_height_px(JSContext *realm, FontId font, CssPx fo
     descent = font_metrics_descent_px(realm, font, font_size);
     return css_px_add(css_px_add(font_metrics_ascent_px(realm, font, font_size), descent),
                       font_metrics_blink_round("Blink SimpleFontData line gap: round(size * lineGap)",
-                                               font_metrics_face_px(realm, font, font_size, FONT_METRICS_FACE_LINE_GAP,
-                                                                    font_metrics_line_gap_em(font))));
+                                               css_px_mul(font_size,
+                                                          css_px_fact(FONT_METRICS_FACT[font].line_gap,
+                                                                      realm))));
 }
 
-CssPx font_metrics_descent_px(JSContext *realm, FontId font, CssPx font_size)
+CssPx font_metrics_descent_px(JSContext *realm, InstalledFont font, CssPx font_size)
 {
     if (realm == NULL)
         DFAIL("CSS 2.2 §10.8.1 (Leading and half-leading)'s `D` was asked for with no realm — the same "
               "question the ascent above answers, for the same reason: the two metrics are a source key each, "
               "and a key is keyed on the document that read it");
     /* §10.8.1's `D` is a depth below the baseline. */
-    DCHECK(!font_data_is_installed(font) || font_metrics_descent_em(font) >= 0.0,
+    DCHECK(font_metrics_descent_em(font) >= 0.0,
            "an installed face's `D` is NEGATIVE. CSS 2.2 §10.8.1 defines it as \"a depth below\" "
            "the baseline, so a negative one puts the baseline below the bottom of the face and makes every "
            "half-leading split in core/layout/line_box.c place a box above a line it sits below");
     return font_metrics_blink_round("Blink SimpleFontData descent: round(size * descent)",
-                                    font_metrics_face_px(realm, font, font_size, FONT_METRICS_FACE_DESCENT, font_metrics_descent_em(font)));
+                                    css_px_mul(font_size, css_px_fact(FONT_METRICS_FACT[font].descent, realm)));
 }
 
 /* ---- the SHAPE of a glyph, out of the same face -------------------------------------------------------- */
@@ -353,23 +341,23 @@ static double font_metrics_embolden_px(const OpenTypeMetrics *face, double em_px
     return (double)(em / 24) / 64.0;
 }
 
-void font_metrics_glyph_outline(FontId font, uint16_t glyph, double em_px, double origin_x, double origin_y,
+void font_metrics_glyph_outline(InstalledFont font, uint16_t glyph, double em_px, double origin_x, double origin_y,
                                 bool synthetic_bold, RasterPath *out)
 {
-    const OpenTypeMetrics *face = font_data_metrics(font);
+    const OpenTypeMetrics *face = installed_font_metrics(font);
     bool drawn;
 
     DCHECKF(glyph < face->num_glyphs,
             "a glyph outline was asked for glyph %u of installed face %s, which has %u; the glyph came from "
             "HarfBuzz shaping this face, which answers only its own glyph ids", (unsigned)glyph,
-            font_data_name(font), (unsigned)face->num_glyphs);
+            installed_font_family(font), (unsigned)face->num_glyphs);
     DCHECKF(em_px > 0.0 && isfinite(em_px),
             "a glyph outline was asked for at %g device pixels per em; a used `font-size` is a finite "
             "non-negative length (css-fonts-4 §2.5) and a zero one lays no glyph", em_px);
-    drawn = glyph_outline_append(font_data_harfbuzz(font), glyph, origin_x, origin_y,
+    drawn = glyph_outline_append(harfbuzz_shaper_font(font), glyph, origin_x, origin_y,
                                  em_px / (double)face->units_per_em,
                                  synthetic_bold ? font_metrics_embolden_px(face, em_px) : 0.0, out);
-    DCHECKF(drawn || !font_data_is_installed(font),
+    DCHECKF(drawn,
             "glyph %u of installed face %s has no outline HarfBuzz draws; every installed face carries "
-            "TrueType or CFF outlines for every glyph", (unsigned)glyph, font_data_name(font));
+            "TrueType or CFF outlines for every glyph", (unsigned)glyph, installed_font_family(font));
 }

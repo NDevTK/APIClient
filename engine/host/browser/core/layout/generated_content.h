@@ -18,10 +18,6 @@
 #include <lexbor/css/selectors/pseudo_const.h>
 #include <lexbor/dom/dom.h>
 
-/* Whether a rule names `el`'s ::before or ::after and `el` is an element that has one: no pseudo-element itself, and none
-   whose contents a replaced element or a control stands for. */
-bool generated_content_styled(lxb_dom_element_t *el, lxb_css_selector_pseudo_element_id_t id);
-
 /* `el`'s ::before (`id` LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE) or ::after (_AFTER) record when it generates a
    box, borrowed from the held cascade record; NULL when it does not. `el` is a source-document element or a
    pseudo-element record, which has none. */

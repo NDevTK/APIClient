@@ -16,9 +16,9 @@ static void probes_uspunion(const char *js, Probe *tab, int *n) {
              "NOT REACHED or wrong: the record arm over `{\"b\":\"2\"}` did not read `b` back as 2");
     fold_row(&un_tt, &un_why, !!strstr(js, "\"/api/uspn\""),
              "NOT REACHED: get() and has() over an unknown list with an unknown name sent no record");
-    fold_row(&un_tt, &un_why, param_env_arm_is(js, "/api/uspn", "v", "1-true"),
+    fold_row(&un_tt, &un_why, param_value_is(js, "/api/uspn", "v", "1-true"),
              "no world took the unknown name as the example's `a` and read its pair back");
-    fold_row(&un_tt, &un_why, param_env_arm_is(js, "/api/uspn", "v", "null-false"),
+    fold_row(&un_tt, &un_why, param_value_is(js, "/api/uspn", "v", "null-false"),
              "no world took the unknown name as one the list does not hold");
     const Probe rows[] = {
         { "usp-init-union-unknown", uu_tt, "/api/uspq", SESS_EXPLORE, uu_why },

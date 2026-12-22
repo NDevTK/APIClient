@@ -11,14 +11,13 @@ use std::sync::mpsc::{Receiver, Sender};
 
 use apiclient_engine::abi::{ENGINE_STEP_STALLED, ENGINE_STEP_YIELD};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
-use apiclient_engine::protocol::{Grade, PersonWheel, Picture, PointerKind};
+use apiclient_engine::protocol::{Grade, PersonWheel, Picture};
 use apiclient_sandbox::Role;
 use apiclient_sandbox::pump::{Pump, Waker};
 
 use crate::bad_message::{self, World, received_bad_message};
 use apiclient_window::Modifiers;
 
-use crate::pointer::PointerInput;
 use crate::session::{
     Begin, EngineBinary, modifier_bits, refuse_unless, seat_document, top_level_facts,
 };
@@ -65,12 +64,16 @@ pub type Found<S> = (<S as Shown>::Intent, Modifiers, <S as Shown>::Seen);
 /// The intent a click's hit test found, with what the drawn state shows.
 type Hit<S> = (<S as Shown>::Intent, <S as Shown>::Seen);
 
-/// What reaches a chrome thread: the zone's state to show, the person's acts in the surface's area, or
-/// the zone's end.
+/// What reaches a chrome thread: the zone's state to show, the person's click in the surface's area at a
+/// client point of its viewport, which is the given screen point, in CSS pixels, or the zone's end.
 pub enum ChromeInput<S> {
     State(S),
-    /// The mouse over the surface; the zone reads the modifiers of a click beside its intent.
-    Pointer(PointerInput),
+    Click {
+        client: (f64, f64),
+        screen: (f64, f64),
+        /// The modifier keys held at the release, which the zone reads beside the intent.
+        modifiers: Modifiers,
+    },
     /// The person turned the wheel over the surface by `delta` CSS pixels.
     Wheel {
         client: (f64, f64),
@@ -105,8 +108,6 @@ pub fn run<S: Shown>(
         process: None,
         latest: None,
         shown: None,
-        acts: 0,
-        pressed: None,
         show,
     };
     let mut queued: VecDeque<ChromeInput<S>> = VecDeque::new();
@@ -127,6 +128,8 @@ pub fn run<S: Shown>(
                 c.latest = Some(state);
                 c.draw()
             }
+            // A click before the first state lands on no chrome the person saw; one on a picture of an instance
+            // that has gone has no instance to hit-test it, and seats a fresh one instead.
             // A reading joins the environment a fresh instance is seated under, and a seated one is resized to it.
             ChromeInput::Resize(reading) => {
                 c.e.environment.push_str(&reading);
@@ -145,30 +148,20 @@ pub fn run<S: Shown>(
                 delta,
                 modifiers: modifier_bits(&modifiers),
             }),
-            // An act before the first state is over no chrome the person saw; a press on a picture of an instance that
-            // has gone has no instance to hit-test it, and seats a fresh one instead.
-            ChromeInput::Pointer(_) if c.latest.is_none() => continue,
-            ChromeInput::Pointer(p) if c.process.is_none() => match p.kind {
-                PointerKind::Press => c.draw(),
-                _ => continue,
-            },
-            ChromeInput::Pointer(mut p) => {
-                // The moves that followed while the surface drew are one.
-                while let Some(ChromeInput::Pointer(q)) = queued.front()
-                    && p.coalesces(q)
+            ChromeInput::Click { .. } if c.latest.is_none() => continue,
+            ChromeInput::Click { .. } if c.process.is_none() => c.draw(),
+            ChromeInput::Click {
+                client,
+                screen,
+                modifiers,
+            } => c.click(client, screen).map(|intent| {
+                // A zone that has ended takes nothing.
+                if let Some((intent, seen)) = intent
+                    && intents.send((intent, modifiers, seen)).is_ok()
                 {
-                    p.coalesce(*q);
-                    queued.pop_front();
+                    zone.wake();
                 }
-                c.pointer(p).map(|intent| {
-                    // A zone that has ended takes nothing.
-                    if let Some((intent, seen)) = intent
-                        && intents.send((intent, p.modifiers, seen)).is_ok()
-                    {
-                        zone.wake();
-                    }
-                })
-            }
+            }),
         };
         // A fresh instance is seated by the next input only, a new state or the person's click, never by the
         // failure: a document the instance always fails on costs one instance per input, as Chromium's crashed
@@ -194,9 +187,6 @@ struct Chrome<S, F: FnMut(Picture)> {
     latest: Option<S>,
     /// The state the instance last drew.
     shown: Option<S>,
-    /// The pointer acts handed so far, which number them, and the intent of the element the newest press hit.
-    acts: u32,
-    pressed: Option<Vec<u8>>,
     show: F,
 }
 
@@ -252,35 +242,30 @@ impl<S: Shown, F: FnMut(Picture)> Chrome<S, F> {
         Ok(())
     }
 
-    /// The person's pointer act, shown where it changed what the surface draws. A release of the primary button on an
-    /// element of the intent its press hit is a click on it: the intent, with what the state the person clicked shows.
-    fn pointer(&mut self, act: PointerInput) -> Result<Option<Hit<S>>, EngineFailure> {
+    /// The person's click at `client` (`screen`), and the intent of the element its hit test found, if any,
+    /// with what the state the person clicked on shows.
+    fn click(
+        &mut self,
+        client: (f64, f64),
+        screen: (f64, f64),
+    ) -> Result<Option<Hit<S>>, EngineFailure> {
         let p = self
             .process
             .as_mut()
-            .expect("a pointer act is handed to a seated instance");
-        self.acts += 1;
-        p.qjs_person_pointer(DOCUMENT, act.person(self.acts))?;
+            .expect("a click is handed to a seated instance");
+        p.qjs_person_click(DOCUMENT, client, screen)?;
         let notices = rest(p)?;
-        // An act the document could not observe states none: a move within an element, a press with no root.
+        (self.show)(picture(p)?);
+        // A click whose document had no root, or was no longer active, hit nothing and recorded no act; the
+        // intent is asked of the act the rest stated, never of an earlier click's.
         if !notices
             .split(|&b| b == b'\n')
-            .any(|l| l.starts_with(b"person.act\t"))
+            .any(|l| l.starts_with(b"person.act\tclick\t"))
         {
             return Ok(None);
         }
-        (self.show)(picture(p)?);
-        let word = match act.kind {
-            PointerKind::Press | PointerKind::Release if act.button == 0 => {
-                p.qjs_person_hit_intent()?
-            }
-            _ => return Ok(None),
-        };
-        if act.kind == PointerKind::Press {
-            self.pressed = Some(word);
-            return Ok(None);
-        }
-        if self.pressed.take().as_ref() != Some(&word) || word.is_empty() {
+        let word = p.qjs_person_hit_intent()?;
+        if word.is_empty() {
             return Ok(None);
         }
         let seen = self
@@ -300,7 +285,6 @@ impl<S: Shown, F: FnMut(Picture)> Chrome<S, F> {
     /// failed as it was seated was shut down by `seat`.
     fn gone(&mut self, f: EngineFailure) {
         self.shown = None;
-        self.pressed = None;
         if let Some(mut p) = self.process.take() {
             received_bad_message(&mut p, World::Chrome, None, f);
         }

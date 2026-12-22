@@ -25,7 +25,7 @@ static void probes_rxlegacy(const char *js, Probe *tab, int *n) {
     }
     fold_row(&i_tt, &i_why, param_value_is(js, "/api/rx-iso", "v", "r-r") && param_value_is(js, "/api/rx-iso", "v", "t-t"),
              "NOT REACHED: the fork over the fragment did not report both arms' RegExp.$1");
-    fold_row(&i_tt, &i_why, param_value_count_of(js, "/api/rx-iso", "v", "r-t") == 0 && param_value_count_of(js, "/api/rx-iso", "v", "t-r") == 0,
+    fold_row(&i_tt, &i_why, !param_value_is(js, "/api/rx-iso", "v", "r-t") && !param_value_is(js, "/api/rx-iso", "v", "t-r"),
              "a world read another world's match through RegExp.$1: the realm's legacy statics are not per flow");
     rows[COUNTOF(want)] = (Probe){ "rx-iso", i_tt, "/api/rx-iso", SESS_EXPLORE, i_why };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

@@ -247,7 +247,7 @@ static void probes_replyrecord(const char *js, Probe *tab, int *n) {
              "NOT REACHED: no /api/rr-csp-done?b=22 record, so the member owing /api/rr-csp-owed did not report "
              "after its rebuild");
     fold_row(&ct, &cwhy, param_value_is(js, "/api/rr-csp-done", "i", "1") &&
-                         param_value_count_of(js, "/api/rr-csp-done", "i", "none") == 0,
+                         !param_value_is(js, "/api/rr-csp-done", "i", "none"),
              "a member reported without the head script's global, so a replay judged the script's fetch under a "
              "meta policy the parser had not yet reached on its path");
     const char *mwhy = NULL, *mrwhy;
