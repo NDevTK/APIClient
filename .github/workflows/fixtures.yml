@@ -1,7 +1,7 @@
-# The one run a range gets before it lands (engine/landtest.mjs): the native dev fixture binary built once and its
-# documents run over many runners, those whose fixture the range changed replayed, and beside them the release host the
-# coordinator runs on real sites. No push and no lane starts it. The table is ci/<sha>/fixtures.md on the ci-results
-# branch, and engine/getbuild.mjs fetches both programs.
+# The native dev fixture binary built once and its documents run over a few runners. Started by engine/ghtest.mjs alone,
+# which holds how many runs stand at once: a lane names the documents its change reaches, and a range that is about to
+# land runs every one, replays those whose fixture it changed and builds the release host for real sites. No push starts
+# it. The table is ci/<sha>/fixtures.md on the ci-results branch, and engine/getbuild.mjs fetches the programs.
 name: fixtures
 
 on:
@@ -16,14 +16,24 @@ on:
       replay:
         description: "Documents to park and resume as well; `all`, `changed` for the fixtures the range changed, or empty for none"
         default: ""
+      lane:
+        description: "Who asked, and whose compiled objects to start from"
+        default: coord
+      release:
+        description: "Build the release host too"
+        type: boolean
+        default: false
+      machines:
+        description: "Runners the documents are spread over"
+        default: "2"
 
-run-name: "fixtures ${{ inputs.ref }}"
+run-name: "fixtures ${{ inputs.lane }} ${{ inputs.ref }}"
 
 permissions:
   contents: read
 
 env:
-  SHARDS: 14
+  SHARDS: ${{ inputs.machines }}
 
 jobs:
   build:
@@ -51,8 +61,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: engine/.work/obj
-          key: obj-native-${{ github.run_id }}
-          restore-keys: obj-native-
+          key: obj-native-${{ inputs.lane }}-${{ github.run_id }}
+          restore-keys: |
+            obj-native-${{ inputs.lane }}-
+            obj-native-coord-
+            obj-native-
       - name: Build
         shell: bash
         run: node engine/build.mjs native
@@ -105,6 +118,7 @@ jobs:
           retention-days: 5
 
   release-host:
+    if: inputs.release
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -131,13 +145,19 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: engine/.work/obj
-          key: obj-release-host-${{ github.run_id }}
-          restore-keys: obj-release-host-
+          key: obj-release-host-${{ inputs.lane }}-${{ github.run_id }}
+          restore-keys: |
+            obj-release-host-${{ inputs.lane }}-
+            obj-release-host-coord-
+            obj-release-host-
       - uses: actions/cache@v4
         with:
           path: engine/.work/cargo-host-*
-          key: cargo-release-host-${{ github.run_id }}
-          restore-keys: cargo-release-host-
+          key: cargo-release-host-${{ inputs.lane }}-${{ github.run_id }}
+          restore-keys: |
+            cargo-release-host-${{ inputs.lane }}-
+            cargo-release-host-coord-
+            cargo-release-host-
       - name: Build
         shell: bash
         run: |
