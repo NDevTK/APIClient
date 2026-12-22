@@ -2566,6 +2566,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/listimage.h"
 #include "fixture/ruleset.h"
 #include "fixture/shadowcascade.h"
+#include "fixture/adoptedsheets.h"
 #include "fixture/groupedreplaced.h"
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
@@ -3418,6 +3419,8 @@ TF_DOCS[] = {
     { "listimage", HTML_LISTIMAGE },
     { "ruleset", HTML_RULESET },
     { "shadowcascade", HTML_SHADOWCASCADE },
+    { "adoptedsheets", HTML_ADOPTEDSHEETS },
+    { "adoptedfork", HTML_ADOPTEDFORK },
     { "groupedreplaced", HTML_GROUPEDREPLACED },
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
