@@ -460,6 +460,7 @@ static bool bp_background_color_at(BpState *st, lxb_dom_element_t *el, const Css
         return true;
     }
     mark.kind = DISPLAY_MARK_FILL_RECT;
+    mark.whole_px = 1;
     for (int i = 0; i < 4; i++) mark.rect[i] = display_px(rect[i]);
     mark.color = color;
     /* css-backgrounds-3 §4.3 "Corner Clipping": "backgrounds clip to the curve specified by background-clip", the
@@ -644,6 +645,7 @@ static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_el
             gr.step[0] = display_px(css_px(step[0]));
             gr.step[1] = display_px(css_px(step[1]));
             mark.kind = DISPLAY_MARK_GRADIENT;
+            mark.whole_px = canvas == NULL;
             if (canvas != NULL) {
                 for (k = 0; k < 4; k++) mark.rect[k] = display_px(canvas[k]);
             } else {
@@ -742,6 +744,7 @@ static bool bp_shadows(BpState *st, lxb_dom_element_t *el, const CssPx rect[4], 
             (!inset && (shape.rect[2].px <= 0.0 || shape.rect[3].px <= 0.0)))
             continue;
         mark.kind = DISPLAY_MARK_SHADOW;
+        mark.whole_px = 1;
         mark.color = s->color;
         mark.blur = (DisplayPx){ s->blur, mark.rect[2].env };
         mark.shadow_inset = inset;
@@ -865,6 +868,7 @@ static bool bp_border_at(BpState *st, lxb_dom_element_t *el, const CssPx rect[4]
         if (!css_used_color(el, COLORS[i], &mark.side[i].color)) return false;
     }
     mark.kind = DISPLAY_MARK_BORDER;
+    mark.whole_px = 1;
     for (int i = 0; i < 4; i++) mark.rect[i] = display_px(rect[i]);
     bp_radii(el, rect, &mark);
     display_list_append(st->out, &mark);
@@ -934,6 +938,7 @@ static bool bp_outline(BpState *st, lxb_dom_element_t *el)
             radii[c][i] = r;
         }
     mark.kind = DISPLAY_MARK_BORDER;
+    mark.whole_px = 1;
     for (i = 0; i < 2; i++) {
         mark.rect[i] = display_px(css_px_sub(rect[i], g[i]));
         outer[i] = css_px_add(rect[2 + i], css_px_add(g[i], g[i]));
@@ -1098,6 +1103,7 @@ static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap, u
 
     memset(&m, 0, sizeof m);
     m.kind = DISPLAY_MARK_IMAGE;
+    m.whole_px = 1;
     bp_content_box_origin(el, &box[0], &box[1]);
     box[2] = used_value_content_px(el, false);
     box[3] = used_value_content_px(el, true);
