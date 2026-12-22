@@ -16,6 +16,7 @@ use apiclient_view::surface::{
     SenderPin, UrlAuthority, Verification,
 };
 
+use crate::conditions;
 use crate::plain_words;
 use crate::poc_steps::{self, Actor};
 use crate::record_row::{self, counted};
@@ -603,31 +604,32 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         .find(|w| w.acts.is_some())
         .or_else(|| sightings.next());
     let checks = shown.map_or_else(Vec::new, |w| w.assumed.assumed());
-    let (said, inner): (Vec<_>, Vec<_>) = checks
-        .iter()
-        .partition(|x| plain_words::a_person_can_use(x));
-    for x in said {
-        l.field("needs", &plain_words::assumed(x, &a.partition));
+    let own = checks.iter().map(|x| conditions::of(x, &a.partition));
+    let (needs, inside) = conditions::said(own.collect());
+    for x in &needs {
+        l.field("needs", x);
     }
-    if !inner.is_empty() {
-        l.field(
-            "and",
-            &format!(
-                "{} inside the code it runs, listed in the engine record",
-                counted(inner.len() as u64, "choice")
-            ),
-        );
-    }
-    let sets = a.assumes.iter().flatten();
-    for (k, set) in sets.filter(|s| !s.is_empty()).enumerate() {
-        for (i, x) in set.priced().iter().enumerate() {
-            let label = match (i, k) {
-                (0, 0) => "needs",
-                (0, _) => "or needs",
+    // Each set of states is one way there; a way a new visitor has is no need.
+    let mut or = false;
+    for set in a.assumes.iter().flatten() {
+        let states = set.priced();
+        let states = states.iter().map(|x| conditions::of_state(x, &a.partition));
+        let (mut ways, _) = conditions::said(states.collect());
+        ways.retain(|w| !needs.contains(w));
+        for (i, x) in ways.iter().enumerate() {
+            let label = match (i, or) {
+                (0, false) => "needs",
+                (0, true) => "or needs",
                 _ => "and",
             };
-            l.field(label, &plain_words::assumption(x, &a.partition));
+            l.field(label, x);
         }
+        or |= !ways.is_empty();
+    }
+    if inside > 0 {
+        let n = counted(inside as u64, "choice");
+        let what = format!("{n} inside the code it runs, listed in the engine record");
+        l.field("and", &what);
     }
     if a.attacker.is_some() {
         for i in a.input_class.iter().flatten() {
