@@ -1433,11 +1433,12 @@ bool url_parse_query_is_base(UrlRecord *out, const char *input, size_t len, cons
 }
 
 /* url_prefix_state, with the record the prefix's bytes build left in `out` (initialised here; the caller frees). */
-static UrlPrefixState url_prefix_parse(const char *prefix, size_t len, const UrlRecord *base, UrlRecord *out)
+static UrlPrefixState url_prefix_parse(const char *prefix, size_t len, const UrlRecord *base, int encoding,
+                                       UrlRecord *out)
 {
     int st = -1;
 
-    (void)url_parse_into(out, prefix, len, base, encoding_utf8(), -1, &st, NULL);
+    (void)url_parse_into(out, prefix, len, base, encoding, -1, &st, NULL);
     switch (st) {
     case -1:                                  return URL_PREFIX_FAILED;
     case ST_SCHEME_START:                     return URL_PREFIX_SCHEME_START;
@@ -1469,7 +1470,7 @@ static UrlPrefixState url_prefix_parse(const char *prefix, size_t len, const Url
 UrlPrefixState url_prefix_state(const char *prefix, size_t len, const UrlRecord *base)
 {
     UrlRecord u;
-    UrlPrefixState s = url_prefix_parse(prefix, len, base, &u);
+    UrlPrefixState s = url_prefix_parse(prefix, len, base, encoding_utf8(), &u);
 
     url_record_free(&u);
     return s;
@@ -1477,7 +1478,7 @@ UrlPrefixState url_prefix_state(const char *prefix, size_t len, const UrlRecord 
 
 UrlPrefixState url_prefix_record(const char *prefix, size_t len, const UrlRecord *base, UrlRecord *out)
 {
-    return url_prefix_parse(prefix, len, base, out);
+    return url_prefix_parse(prefix, len, base, encoding_utf8(), out);
 }
 
 bool url_prefix_decides_host(UrlPrefixState s)
@@ -2088,7 +2089,7 @@ static unsigned url_setter_page_decided(JSContext *ctx, JSValueConst rec, UrlRec
     if (concolic_kept_operands(rec, "href=", &ops) == 2) {
         size_t len;
         char *in = url_page_prefix(ctx, ops[1], &len);
-        unsigned m = url_prefix_decided(url_prefix_parse(in, len, NULL, page), page);
+        unsigned m = url_prefix_decided(url_prefix_parse(in, len, NULL, encoding_utf8(), page), page);
 
         free(in);
         return m;
@@ -2129,6 +2130,19 @@ static unsigned url_setter_page_decided(JSContext *ctx, JSValueConst rec, UrlRec
     return 0;
 }
 
+/* The `encoding` argument the parse that made the unknown record `rec` had: UTF-8 unless url_parse_unknown kept one. */
+static int url_record_encoding(JSContext *ctx, JSValueConst rec)
+{
+    const JSValue *ops;
+    int32_t encoding = encoding_utf8();
+
+    if (concolic_kept_operands(rec, "URL", &ops) == 3) {
+        DCHECK(JS_IsNumber(ops[2]), "a URL record's parse kept a third operand that is no encoding");
+        JS_ToInt32(ctx, &encoding, ops[2]);
+    }
+    return encoding;
+}
+
 /* The members of the unknown URL record `rec` its page bytes decide (url_prefix_decided), with `page`
    (initialised here; the caller frees) the record those bytes build: the input's page bytes parsed against its
    base, where an unknown base's own page bytes stand for it and decide only what they decide of the base, or for
@@ -2155,7 +2169,7 @@ static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRec
     } else if (n > 1 && concolic_is(ops[1])) {
         char *bd = url_page_prefix(ctx, ops[1], &len);
 
-        base_mask = url_prefix_decided(url_prefix_parse(bd, len, NULL, &b), &b);
+        base_mask = url_prefix_decided(url_prefix_parse(bd, len, NULL, encoding_utf8(), &b), &b);
         free(bd);
         have_base = base_mask != 0;
     } else if (n > 1 && JS_IsString(ops[1])) {
@@ -2171,7 +2185,7 @@ static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRec
         return 0;
     }
     in = url_page_prefix(ctx, ops[0], &len);
-    st = url_prefix_parse(in, len, have_base ? &b : NULL, page);
+    st = url_prefix_parse(in, len, have_base ? &b : NULL, url_record_encoding(ctx, rec), page);
     free(in);
     url_record_free(&b);
     if (st == URL_PREFIX_QUERY && url_query_ends_at_fragment(ctx, ops[0]))
@@ -2721,6 +2735,114 @@ JSValue url_construct_unknown(JSContext *ctx, int argc, JSValueConst *argv)
         if (JS_IsException(real)) { JS_FreeValue(ctx, JS_GetException(ctx)); real = JS_UNDEFINED; }
     }
     return concolic_new_derived_kept(ctx, "URL", argv, url_operand_count(argc), real);
+}
+
+JSValue url_parse_unknown(JSContext *ctx, JSValueConst input, const char *base, int encoding, const UrlRecord *example)
+{
+    const JSValue *of;
+    JSValue ops[3] = { JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED }, ex = JS_UNDEFINED, rec, href;
+    int n = 1;
+
+    DCHECK(concolic_is(input), "the unknown arm of a URL parse was asked of an input the page determined");
+    /* The href of a record this file keeps parses back to that record. */
+    if (concolic_kept_operands(input, "href", &of) == 1) return JS_DupValue(ctx, input);
+    ops[0] = JS_DupValue(ctx, input);
+    if (base && *base) {
+        ops[n++] = JS_NewString(ctx, base);
+        CHECK(!JS_IsException(ops[1]), "url: OOM spelling the base of an unknown URL's parse");
+        if (encoding != encoding_utf8()) ops[n++] = JS_NewInt32(ctx, encoding);
+    }
+    if (example) {
+        UrlRecord copy;
+
+        url_record_init(&copy);
+        CHECK(url_record_copy(&copy, example), "url: OOM copying the parse of an unknown input's example");
+        ex = url_wrap(ctx, &copy);
+        CHECK(!JS_IsException(ex), "url: OOM wrapping the parse of an unknown input's example");
+    }
+    rec = concolic_new_derived_kept(ctx, "URL", (JSValueConst *)ops, n, ex);
+    DCHECK(concolic_is(rec), "a URL record parsed from an unknown input is no unknown");
+    href = url_member_unknown(ctx, rec, URL_HREF);
+    JS_FreeValue(ctx, rec);
+    for (int i = 0; i < n; i++) JS_FreeValue(ctx, ops[i]);
+    return href;
+}
+
+/* Whether the last path segment of the input bytes `in` is one §4.4's path state would drop at their end though
+   more bytes make it another segment: a single- or double-dot URL path segment (URL §4.3). */
+static bool url_prefix_ends_in_dots(const char *in, size_t len)
+{
+    size_t at = len, dots = 0;
+
+    while (at > 0 && in[at - 1] != '/' && in[at - 1] != '\\') at--;
+    while (at < len) {
+        if (in[at] == '.') at++;
+        else if (len - at >= 3 && in[at] == '%' && in[at + 1] == '2' && (in[at + 2] | 0x20) == 'e') at += 3;
+        else return false;
+        dots++;
+    }
+    return dots == 1 || dots == 2;
+}
+
+/* url_address_spelling for a record the query setters derived: what precedes the query, where the record they ran
+   on decides it, then the value past its own `?`. */
+static char *url_query_set_spelling(JSContext *ctx, JSValueConst rec, JSValueConst *of, size_t *skip)
+{
+    static const char *const OP[] = { "search=", "Location.search=", "query=" };
+    const unsigned want = 1u << URL_HOST | 1u << URL_PATHNAME;
+
+    for (size_t i = 0; i < sizeof OP / sizeof *OP; i++) {
+        const JSValue *ops;
+        UrlRecord page;
+        char *out = NULL, *value;
+        size_t n;
+
+        if (concolic_kept_operands(rec, OP[i], &ops) != 2 || !concolic_is(ops[1])) continue;
+        if ((url_record_page_decided(ctx, rec, &page) & want) == want) {
+            free(page.query);
+            page.query = xstrdup("");
+            out = url_serialize(&page, /*exclude_fragment*/ true);
+            CHECK(out != NULL, "url: OOM spelling what precedes an unknown query");
+            value = url_page_prefix(ctx, ops[1], &n);
+            *of = ops[1];
+            *skip = strcmp(OP[i], "query=") && n > 0 && value[0] == '?';
+            free(value);
+        }
+        url_record_free(&page);
+        return out;
+    }
+    return NULL;
+}
+
+char *url_address_spelling(JSContext *ctx, JSValueConst v, const char *document_base, JSValueConst *of, size_t *skip)
+{
+    const JSValue *rec, *ops;
+    UrlRecord page;
+    char *in, *out = NULL;
+    size_t len;
+    int n;
+
+    if (concolic_kept_operands(v, "href", &rec) != 1) return NULL;
+    n = concolic_kept_operands(rec[0], "URL", &ops);
+    if (!n) return url_query_set_spelling(ctx, rec[0], of, skip);
+    if (!concolic_is(ops[0])) return NULL;
+    in = url_page_prefix(ctx, ops[0], &len);
+    if ((url_record_page_decided(ctx, rec[0], &page) & 1u << URL_HOST) && !url_prefix_ends_in_dots(in, len)) {
+        out = url_serialize(&page, /*exclude_fragment*/ false);
+        CHECK(out != NULL, "url: OOM spelling what an unknown URL's page bytes decide");
+        *skip = len;
+    } else if (n == 1 || (JS_IsString(ops[1]) && document_base != NULL)) {
+        const char *base = n > 1 ? JS_ToCString(ctx, ops[1]) : NULL;
+
+        CHECK(n == 1 || base != NULL, "url: OOM reading an unknown URL's base");
+        if (n == 1 || !strcmp(base, document_base)) out = xstrdup("");
+        if (base) JS_FreeCString(ctx, base);
+        *skip = 0;
+    }
+    if (out) *of = ops[0];
+    url_record_free(&page);
+    free(in);
+    return out;
 }
 
 JSValue url_location_set_unknown(JSContext *ctx, const char *op, JSValueConst address, JSValueConst value,

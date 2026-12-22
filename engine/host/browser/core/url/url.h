@@ -218,6 +218,18 @@ JSValue url_serialize_unknown(JSContext *ctx, JSValueConst unknown, bool exclude
    one or a known URL's serialization, and the assigned value `value`, either of them unknown, both borrowed: the
    derived record's href, so the members the page's bytes decide stay decided. Owned. */
 JSValue url_href_set_unknown(JSContext *ctx, JSValueConst url, int member, JSValueConst value);
+/* The href of the record §4.4 URL parsing makes of the unknown `input` (borrowed) with `base` (NULL for none) and
+   `encoding` (one of encoding.h's), which HTML §2.4.2's encoding-parse is (core/html/parse_url.h). With UTF-8 it is
+   the value `new URL(input, base).href` is. `example` is the parse of the input's example, borrowed, or NULL. Owned. */
+JSValue url_parse_unknown(JSContext *ctx, JSValueConst input, const char *base, int encoding, const UrlRecord *example);
+/* How the unknown address `v` (borrowed) reads where it is the href of a record url.c keeps: the bytes answered
+   (malloc'd), then the spelling of `*of` (borrowed from `v`) past its first `*skip` bytes. They are the serialization
+   of what the input's page bytes decide, or none ahead of an input that leaves its host open and was parsed against
+   no base or `document_base`, which reads as the page wrote it. NULL for any other value.
+   Named residual. Not covered: a record whose last setter wrote another component than the query. Next diff builds:
+   the setter's value between the serializations of what precedes and what follows its component. Absence shows as: a
+   request to `u.pathname = '/v1/' + x` recorded by its derivation. */
+char *url_address_spelling(JSContext *ctx, JSValueConst v, const char *document_base, JSValueConst *of, size_t *skip);
 /* HTML §7.2.4 "The Location interface"'s component setter `op` ("Location.hash=" and its six siblings) over
    unknown input: the destination record derived from this Document's address value `address` (a string, or the
    href of an unknown record url.c keeps) and the assigned value `value`, both borrowed, so the members the

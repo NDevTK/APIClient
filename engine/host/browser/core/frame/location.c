@@ -32,6 +32,7 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/url/url.h"
+#include "core/html/parse_url.h"
 #include "core/dom/document.h"   /* the document's address */
 #include "core/encoding/encoding.h"      /* the document's encoding, for the search setter */
 #include "core/frame/navigation_sandboxing.h"   /* §7.4.2.4, for a fragment destination */
@@ -81,7 +82,6 @@ static const char *const LOC_SETTER_OP[] = { LOC_MEMBERS(LOC_SETTER_OP_ONE) };
 /* The magic of assign and replace. */
 enum { LOC_ASSIGN, LOC_REPLACE };
 /* Their derivations' names, by that magic. */
-static const char *const LOC_ASSIGN_OP[] = { "Location.assign()", "Location.replace()" };
 
 /* The class is the brand (Web IDL §3.7.6 "Attributes", §3.7.7 "Operations"). */
 static JSClassID g_loc_class;
@@ -784,17 +784,16 @@ static const char *loc_value_bytes(JSContext *ctx, JSValueConst val, bool fragme
     return b;
 }
 
-/* The destination of href, assign and replace as a value: the serialization of `dest`, derived from `val` when
-   that is unknown. `dest` is NULL where `val` has no example. Owned. */
-static JSValue loc_whole_destination(JSContext *ctx, JSValueConst val, const char *op, const UrlRecord *dest)
+/* The destination of href, assign and replace as a value: the serialization of `dest`, or the parse of `val` where
+   that is unknown (loc_encoding_parse's, relative to the entry settings object). `dest` is NULL where `val` has no
+   example. Owned. */
+static JSValue loc_whole_destination(JSContext *ctx, JSValueConst val, const UrlRecord *dest)
 {
-    JSValue v = dest ? loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false)) : JS_UNDEFINED;
+    JSContext *entry = JS_GetEntryScriptRealm(ctx);
 
-    if (!concolic_is(val)) return v;
-    v = concolic_builtin_hook(ctx, val, op, v);   /* consumes the serialization */
-    DCHECK(concolic_is(v), "§7.2.4's destination over unknown input answered with something that is not a "
-                           "derivation — the value is unknown, so the address its member computes is");
-    return v;
+    if (concolic_is(val)) return html_encoding_parse_unknown_url(entry ? entry : ctx, val);
+    DCHECK(dest != NULL, "a Location destination of known bytes was asked for before its parse");
+    return loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false));
 }
 
 /* A setter's destination as a value. A component setter's comes from this document's address and the value
@@ -804,7 +803,7 @@ static JSValue loc_destination(JSContext *ctx, JSValueConst val, int magic, cons
     JSValue v, here, d, ex;
     bool has_example = true;
 
-    if (magic == LOC_HREF) return loc_whole_destination(ctx, val, LOC_SETTER_OP[magic], dest);
+    if (magic == LOC_HREF) return loc_whole_destination(ctx, val, dest);
     v = dest ? loc_string(ctx, url_serialize(dest, /*exclude_fragment*/ false)) : JS_UNDEFINED;
     /* A value without an example ran the steps on a stand-in, so `dest` is no example. */
     if (concolic_is(val)) {
@@ -1221,7 +1220,7 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     }
     if (loc_announce_url_sink(ctx, argv[0], true)) return JS_STEP_DONE;
     if (loc_value_unaddressed(ctx, argv[0])) {
-        dest = loc_whole_destination(ctx, argv[0], LOC_ASSIGN_OP[magic], NULL);
+        dest = loc_whole_destination(ctx, argv[0], NULL);
         arm = loc_navigate_document(ctx, w, NULL, dest, magic == LOC_ASSIGN && !w->replace ? "auto" : "replace");
         JS_FreeValue(ctx, dest);
         if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
@@ -1240,7 +1239,7 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
         return JS_STEP_ABRUPT;
     }
     JS_FreeCString(ctx, v);
-    dest = loc_whole_destination(ctx, argv[0], LOC_ASSIGN_OP[magic], &target);
+    dest = loc_whole_destination(ctx, argv[0], &target);
     arm = loc_navigate_begin(ctx, w, &target, dest, nav, magic == LOC_ASSIGN && !w->replace ? "auto" : "replace");
     JS_FreeValue(ctx, dest);
     url_record_free(&target);

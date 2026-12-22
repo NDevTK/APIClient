@@ -33,7 +33,7 @@ static void probes_requestunk(const char *js, Probe *tab, int *n) {
        composed behind the head the page's own `indexOf('page=')` test states, so the slice reaches the request. */
     const char *pv_why = NULL; int pv_tt = 1;
     fold_row(&pv_tt, &pv_why,
-             sq_witness_has(js, "{URL(location.search.slice(location.search.indexOf(\\\"page=\\\")",
+             sq_witness_has(js, "{location.search.slice(location.search.indexOf(\\\"page=\\\")",
                             "{\"verification\":\"verified\"", NULL),
              "no witness of the record of the `page=` Request is verified, so a delivery at the query did not reach "
              "the request carrying it: the value was not composed behind the head the page's slice tests for");

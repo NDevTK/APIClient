@@ -17,6 +17,8 @@ static void probes_locunk(const char *js, Probe *tab, int *n) {
         int at = 1, ct = 1, nt = 1;
 
         fold_row(&at, &why, tf_seen_unforced(DOCS[i].at), "no unforced load of the example address");
+        fold_row(&at, &why, !!strstr(js, "\"url\":\"https://x.test/ifrunk/{navigator.language.html}\""),
+                 "the navigation's record does not state the origin and path the page wrote around the unknown");
         fold_row(&ct, &cwhy, param_value_is(js, "/api/ifu-child", "q", DOCS[i].q),
                  "NOT REACHED: the navigated frame's Document ran no script");
         fold_row(&ct, &cwhy, !!strstr(js, "\"/api/ifu-childfork"),

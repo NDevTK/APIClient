@@ -939,6 +939,52 @@ static char *url_display(JSContext *ctx, JSValueConst url, unsigned char **mask)
     return r;
 }
 
+/* An address's display spelling and where its holes stand in the value that owns them: `text` holds `ahead` bytes no
+   value spells, then the spelling of `of` (borrowed from the address) past its first `skip` bytes. */
+typedef struct { char *text; unsigned char *mask; JSValueConst of; size_t ahead, skip; } AddressSpelling;
+
+/* url_display, with an address a URL parse computed read as the page's bytes decide it (url_address_spelling), so a
+   link, a `location` and a frame name the endpoint a fetch of the same string names. */
+static AddressSpelling address_spelling(JSContext *ctx, JSValueConst url) {
+    AddressSpelling a = { NULL, NULL, url, 0, 0 };
+    JSValueConst of = JS_UNDEFINED;
+    char *ahead = concolic_is(url) ? url_address_spelling(ctx, url, document_base_url(ctx), &of, &a.skip) : NULL;
+    unsigned char *mask;
+    char *tail;
+    size_t n;
+
+    if (!ahead) {
+        a.text = url_display(ctx, url, &a.mask);
+        return a;
+    }
+    a.of = of;
+    a.ahead = strlen(ahead);
+    tail = url_display(ctx, of, &mask);
+    n = strlen(tail);
+    DCHECK(a.skip <= n, "an address's spelling passes more bytes of its input than the input spells");
+    a.text = reclaim_malloc(a.ahead + (n - a.skip) + 1);
+    a.mask = reclaim_calloc(a.ahead + (n - a.skip) + 1, 1);
+    CHECK(a.text && a.mask, "endpoint: OOM spelling an address");
+    memcpy(a.text, ahead, a.ahead);
+    memcpy(a.text + a.ahead, tail + a.skip, n - a.skip + 1);
+    memcpy(a.mask + a.ahead, mask + a.skip, n - a.skip);
+    free(ahead); free(tail); free(mask);
+    return a;
+}
+
+/* The root of the unknowns the bytes `[start, end)` of the spelling meet (concolic_shape_root). */
+static char *address_spelling_root(const AddressSpelling *a, size_t start, size_t end) {
+    if (end <= a->ahead) return NULL;
+    return concolic_shape_root(a->of, start < a->ahead ? a->skip : start - a->ahead + a->skip,
+                               end - a->ahead + a->skip);
+}
+
+/* The identity of the unknown whose hole is exactly those bytes (concolic_hole_ident). Borrowed. */
+static const char *address_spelling_ident(const AddressSpelling *a, size_t start, size_t end) {
+    if (start < a->ahead) return NULL;
+    return concolic_hole_ident(a->of, start - a->ahead + a->skip, end - a->ahead + a->skip);
+}
+
 /* Whether the run had determined this address, read off the test `url_display` makes. A concolic `url` is an
  * address some segment of which entered the program at a source. Nothing about the address's text is consulted.
  * Both concolic members are url_display's concolic branch, so `cls != EPA_CONCRETE` is exactly `concolic_is(url)`
@@ -1420,7 +1466,7 @@ static int *query_align(const char *shape, const unsigned char *shm, const char 
    no example where any operand has none (concolic.h), so a gate-contradicted arm arrives exampleless and falls
    back to the shape. path_scan performs the same read for a path segment. */
 static void kv_pairs(KvBuf *b, const char *text, const unsigned char *thm, const char *ex, EpLoc loc,
-                     JSValueConst owner, size_t owner_off) {
+                     const AddressSpelling *owner, size_t owner_off) {
     int npair = 0, i = 0;
     /* NULL for both ways there is nothing to align against (no example, or no unique reading), one answer to this
        walk: it has no bytes to attribute to a hole. `query_align`'s banner tells them apart. */
@@ -1462,7 +1508,7 @@ static void kv_pairs(KvBuf *b, const char *text, const unsigned char *thm, const
         /* The domain is a fact about the value the run computed here, found by the reference the owning address
            keeps to the unknown it spelled over these bytes. */
         at = owner_off + (size_t)(vl - text);
-        ident = holed ? concolic_hole_ident(owner, at, at + vn) : NULL;
+        ident = holed && owner ? address_spelling_ident(owner, at, at + vn) : NULL;
         /* The example where it holds bytes. An empty one (`location.hash` on an address with no fragment) is a
            value param_add_val records as no value at all, so the param would carry neither bytes nor the hole
            they came through; the shape is that provenance, and it is what the param then carries. */
@@ -1679,11 +1725,11 @@ static char *path_param_name(const char *seg) {
    literal prefix (`u{state}.id`) is folded in, since where it ends is invisible here. A brace the page wrote is
    path percent-encode set data (URL §1.3 "Percent-encoded bytes") and is spelled `%7B`/`%7D`, so a brace in the
    template is always a hole. An unnameable hole (`{}`) mints nothing and keeps its shape, as lib/learn.js's
-   reconcile refuses the same segment. `owner` is the address whose shape `shape` begins, and a param's domain is
+   reconcile refuses the same segment. `owner` is the address spelling `shape` begins, and a param's domain is
    read under the identity of the unknown it holds the reference to over those bytes. Returns the re-spelled path,
    malloc'd, and, where `spans` is non-NULL, the same path as spans into it, each hole with its root. */
-static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, const char *ex, JSValueConst owner,
-                       EpSpans *spans) {
+static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, const char *ex,
+                       const AddressSpelling *owner, EpSpans *spans) {
     int nseg = 0, i = 0;
     /* NULL for both ways there is nothing to align against (no example, or no unique reading), one answer to this
        walk: it has no bytes to attribute to a hole. `path_align`'s banner tells them apart. */
@@ -1738,7 +1784,7 @@ static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, 
             json_buf_raw(&p, lit);
             if (spans)
                 spans_add(spans, lit, ln, holed,
-                          holed && an ? concolic_shape_root(owner, (size_t)(a - shape), (size_t)(a - shape) + an)
+                          holed && an ? address_spelling_root(owner, (size_t)(a - shape), (size_t)(a - shape) + an)
                                       : NULL);
             free(lit);
         } else {
@@ -1755,13 +1801,13 @@ static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, 
 
                 CHECK(hole, "endpoint: OOM spelling a path hole's span");
                 spans_add(spans, hole, strlen(hole), 1,
-                          concolic_shape_root(owner, (size_t)(a - shape), (size_t)(a - shape) + an));
+                          address_spelling_root(owner, (size_t)(a - shape), (size_t)(a - shape) + an));
                 free(hole);
             }
             /* The value is the concrete example aligned out of the URL; it may carry a `/`, because a hole stands
                over the run of example segments its value occupied. */
             kv_add(out, name, nlen, span ? b : "", span ? bn : 0, EP_PATH, 1,
-                   concolic_hole_ident(owner, (size_t)(a - shape), (size_t)(a - shape) + an));
+                   address_spelling_ident(owner, (size_t)(a - shape), (size_t)(a - shape) + an));
         }
         free(seg); free(name);
         i++;
@@ -1916,7 +1962,7 @@ static int body_params(JSContext *ctx, KvBuf *out, const EndpointBody *body) {
     } else if (mt.type && mt.subtype && !strcmp(mt.type, "application") &&
                !strcmp(mt.subtype, "x-www-form-urlencoded")) {
         /* No example list for a body: see the residual below. */
-        kv_pairs(out, text, NULL, NULL, EP_BODY, JS_UNDEFINED, 0);
+        kv_pairs(out, text, NULL, NULL, EP_BODY, NULL, 0);
     }
     /* Named residual. Not covered: the value of a body field the page composed out of an unknown. Both arms above
        read one byte sequence, the display form (a concatenation carries its operands' display forms into the
@@ -2274,8 +2320,9 @@ static char *address_scan(JSContext *ctx, JSValueConst url, KvBuf *kvb, char **d
     /* The spelling's own `/`, `?` and `&` are the page's bytes only: a hole this engine spelled (an operator, a
        joint's separator, a member path) is one unknown and no syntax, so the split reads the hole mask. Every byte
        of a concrete address is the page's, so its mask is all page. */
-    unsigned char *dhm;
-    char *disp = url_display(ctx, url, &dhm);
+    const AddressSpelling at = address_spelling(ctx, url);
+    unsigned char *dhm = at.mask;
+    char *disp = at.text;
     char *ex = url_example(ctx, url);
     const char *dq = disp;
     while (*dq && !(*dq == '?' && kv_is_page(disp, dhm, dq))) dq++;
@@ -2288,10 +2335,10 @@ static char *address_scan(JSContext *ctx, JSValueConst url, KvBuf *kvb, char **d
        its absence shows: a path param whose example stops at a `?` its computed value carries on past. */
     char *expath = !ex ? NULL : *dq ? url_path_of(ex) : reclaim_strdup(ex);
     CHECK(dhm && shape_path && (!ex || expath), "endpoint: OOM copying an address's path half");
-    char *path = path_scan(kvb, shape_path, dhm, expath, url, spans);
+    char *path = path_scan(kvb, shape_path, dhm, expath, &at, spans);
     { const char *eq = ex ? strchr(ex, '?') : NULL;
       if (*dq && dq[1])
-          kv_pairs(kvb, dq + 1, dhm ? dhm + (dq + 1 - disp) : NULL, (eq && eq[1]) ? eq + 1 : NULL, EP_QUERY, url,
+          kv_pairs(kvb, dq + 1, dhm ? dhm + (dq + 1 - disp) : NULL, (eq && eq[1]) ? eq + 1 : NULL, EP_QUERY, &at,
                    (size_t)(dq + 1 - disp)); }
     if (disp_out) *disp_out = disp;
     else free(disp);

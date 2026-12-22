@@ -21,5 +21,8 @@ bool html_encoding_parse_url_of(const lxb_dom_document_t *doc, const char *url, 
 /* …and serialized: malloc'd, or NULL for a failure. */
 char *html_encoding_parse_and_serialize_url(JSContext *ctx, const char *url, size_t len);
 char *html_encoding_parse_and_serialize_url_of(const lxb_dom_document_t *doc, const char *url, size_t len);
+/* …of unknown input, serialized: the value url_parse_unknown composes, its example the parse of the input's. Owned. */
+JSValue html_encoding_parse_unknown_url(JSContext *ctx, JSValueConst input);
+JSValue html_encoding_parse_unknown_url_of(JSContext *ctx, const lxb_dom_document_t *doc, JSValueConst input);
 
 #endif

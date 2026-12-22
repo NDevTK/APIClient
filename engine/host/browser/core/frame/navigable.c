@@ -4450,7 +4450,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        url as the value the page computed it from. */
     bool unaddressed = false;
     NavigationComputed computed = NAVIGATION_COMPUTED_NONE;
-    JSValue url_v = JS_UNDEFINED;
+    JSValue url_v = JS_UNDEFINED, parsed_v = JS_UNDEFINED;
     /* Whether the traversable the rules created was created at its destination (a noopener one), so step 15's
        navigate is not owed. */
     bool at_destination = false;
@@ -4648,6 +4648,11 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         s->result = JS_UNDEFINED;
         return JS_STEP_DONE;
     }
+    if (concolic_is(url_v) && !unaddressed && !url_is_null && hdr->stage != OPEN_NAVIGATE) {
+        JSContext *entry = JS_GetEntryScriptRealm(ctx);
+
+        computed.url = parsed_v = html_encoding_parse_unknown_url(entry ? entry : ctx, url_v);
+    }
     /* §7.2.2.1 step 15's navigate, for a traversable created holding its initial about:blank. A null urlRecord
        becomes about:blank, and an about:blank one takes the URL and history update steps instead of a
        navigation, so neither navigates.
@@ -4693,6 +4698,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                 int rc = navigable_navigate_run(ctx, hdr, &s->nav, cb_result, out_cb, out_argc, &r);
 
                 if (rc != 0) {
+                    JS_FreeValue(ctx, parsed_v);
                     JS_FreeValue(ctx, url_v);
                     if (url) JS_FreeCString(ctx, url);
                     if (target) JS_FreeCString(ctx, target);
@@ -4706,6 +4712,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         if (!s->noopener && !JS_IsNull(s->result) && !JS_IsUndefined(s->result))
             window_proxy_set_opener(ctx, s->result, document_window_proxy(ctx));
     }
+    JS_FreeValue(ctx, parsed_v);
     JS_FreeValue(ctx, url_v);
     if (url) JS_FreeCString(ctx, url);
     /* Steps 17 and 18. Step 18 returns null under `noopener` unless the target is `_self`, `_parent` or `_top`,

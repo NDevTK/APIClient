@@ -12,6 +12,8 @@ static void probes_ifrunk(const char *js, Probe *tab, int *n) {
              "no unforced load of the inserted frame's example address");
     fold_row(&at, &why, tf_seen_unforced("https://x.test/ifrunk/en-US.html?b"),
              "no unforced load of the example address an attribute change gave the frame");
+    fold_row(&at, &why, !!strstr(js, "\"url\":\"https://x.test/ifrunk/{navigator.language.html}\""),
+             "the frame's record does not state the origin and path the page wrote around the unknown");
     fold_row(&ct, &cwhy, param_value_is(js, "/api/ifu-child", "q", "?a"),
              "NOT REACHED: the inserted frame's Document ran no script");
     fold_row(&ct, &cwhy, !!strstr(js, "\"/api/ifu-childfork"),

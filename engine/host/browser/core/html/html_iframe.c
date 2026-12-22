@@ -201,10 +201,11 @@ static IframeDestination iframe_destination(JSContext *ctx, JSValueConst wrap, b
 
         JS_FreeValue(ctx, v);
         v = r;
-        d.computed.url = v;
         d.unaddressed = !concolic_example_present(v);
+        d.computed.url = d.unaddressed ? v : html_encoding_parse_unknown_url(ctx, v);
         if (d.unaddressed) return d;
         c = document_address_example(ctx, v);
+        JS_FreeValue(ctx, v);
     } else {
         c = JS_ToCString(ctx, v);
         JS_FreeValue(ctx, v);
