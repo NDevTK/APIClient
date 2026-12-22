@@ -85,7 +85,7 @@ fn when_sent(a: &ApiRow) -> Vec<String> {
         (_, Provenance::Derived) => "sent by the page's code".to_owned(),
         (_, Provenance::Forced) => "behind a check this visit did not pass".to_owned(),
     }];
-    let acts = a.witnesses.iter().flatten().find_map(|w| w.acts.as_deref());
+    let acts = a.simplest().and_then(|w| w.acts.as_deref());
     said.extend(acts.and_then(after_acts));
     said.extend(a.body.as_ref().and_then(fields_sent));
     said.extend(attacker_part(a));

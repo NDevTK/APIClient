@@ -1689,12 +1689,12 @@ static const Cons *cons_chain_find(const char *key, uint32_t kh) {
    follows what the solver tracks, not what the page ran. It hashes one key, which concolic_ident_compose keeps short
    however long the path that spelled it, and probes the head and one index per span of the chain. A domain's search
    reads what the page grew, and is charged where it runs (THREAD_WORK_STRING_DOMAIN). */
-static const Cons *cons_find(const char *key) {
-    uint32_t kh = cons_hash(key);
+static const Cons *cons_find_hashed(const char *key, uint32_t kh) {
     int i = cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh);
     if (i >= 0) return &g_pins[i];
     return cons_chain_find(key, kh);
 }
+static const Cons *cons_find(const char *key) { return cons_find_hashed(key, cons_hash(key)); }
 /* The writable entry for `key`: the head's, copying the chain's fact up into the head the first time this flow
    narrows one it inherited. Every field copies up: a fact dropped here would vanish whenever a context switch
    fell between the gate that proved it and the request that carries the value. */
@@ -4203,8 +4203,40 @@ int concolic_src_determined(const char *src) {
    candidate walks the chain to its base (concolic_set_candidate). */
 typedef struct { const char *component; char *src; char *encode; char prefix; SourceDeliverKind deliver;
                  int principal; char *key; char *parent; char *(*serialize)(const char *s, size_t n);
-                 char *path; char *json; char *event; int getter; }
+                 char *path; char *json; char *event; int getter;
+                 struct ReadKeys *read;   /* read_keys of `src`, made at the first ask; owned */ }
         SourceDelivery;
+/* The keys of the constraint entries that state what a path asked of source `src`'s reads: the path of the source, its
+   read's identity (the one its mint composes), the domain rows about that identity and its tuple. Each with its hash,
+   since a sighting asks every declared source for all of them. */
+enum { READ_SRC, READ_IDENT, READ_TUPLE, READ_EXCL, READ_LOOSEEQ, READ_BOUND, READ_STRPRED, READ_SUBSTR, READ_KEYS };
+typedef struct ReadKeys { char *key[READ_KEYS]; uint32_t hash[READ_KEYS]; } ReadKeys;
+
+static ReadKeys *read_keys(const char *src)
+{
+    const char *f[1] = { src };
+    ReadKeys *k = reclaim_calloc(1, sizeof *k);
+
+    CHECK(k, "concolic: OOM naming a source's read");
+    k->key[READ_SRC] = reclaim_strdup(src);
+    k->key[READ_IDENT] = concolic_ident_compose("s", f, 1);
+    k->key[READ_TUPLE] = concolic_ident_compose("tuple", f, 1);
+    CHECK(k->key[READ_SRC] && k->key[READ_IDENT] && k->key[READ_TUPLE], "concolic: OOM naming a source's read");
+    k->key[READ_EXCL] = DOMAIN_KEY("excl", k->key[READ_IDENT]);
+    k->key[READ_LOOSEEQ] = DOMAIN_KEY("looseeq", k->key[READ_IDENT]);
+    k->key[READ_BOUND] = DOMAIN_KEY("bound", k->key[READ_IDENT]);
+    k->key[READ_STRPRED] = DOMAIN_KEY("strpred", k->key[READ_IDENT]);
+    k->key[READ_SUBSTR] = DOMAIN_KEY("substr", k->key[READ_IDENT]);
+    for (int i = 0; i < READ_KEYS; i++) k->hash[i] = cons_hash(k->key[i]);
+    return k;
+}
+
+static void read_keys_free(ReadKeys *k)
+{
+    for (int i = 0; k && i < READ_KEYS; i++) free(k->key[i]);
+    free(k);
+}
+
 static SourceDelivery *g_srcs;
 static int g_srcs_n, g_srcs_cap;
 /* The operation concolic_new_component_serialized keeps its component read under. */
@@ -4466,6 +4498,7 @@ void concolic_declare_source(const char *component, const char *src, const char 
     g_srcs[g_srcs_n].json = NULL;
     g_srcs[g_srcs_n].event = NULL;
     g_srcs[g_srcs_n].getter = 0;
+    g_srcs[g_srcs_n].read = NULL;
     CHECK(g_srcs[g_srcs_n].src && g_srcs[g_srcs_n].encode, "concolic: OOM declaring a source's delivery");
     g_srcs_n++;
 }
@@ -4496,6 +4529,7 @@ void concolic_undeclare_sources(const char *component)
         free(g_srcs[i].path);
         free(g_srcs[i].json);
         free(g_srcs[i].event);
+        read_keys_free(g_srcs[i].read);
         /* The order of the rest is preserved rather than closed with a swap: lookups are by identity, but a
            walk's order must not depend on which unrelated component released first. */
         memmove(&g_srcs[i], &g_srcs[i + 1], (size_t)(g_srcs_n - i - 1) * sizeof *g_srcs);
@@ -6355,46 +6389,54 @@ int concolic_path_proposals(const char *root,
     return found;
 }
 
-/* Whether the domain row of class `tag` about the value whose identity is `ident` states anything. An uncharged
-   read: the input class is bookkeeping a record takes, not the flow's work. */
-static int domain_row_states(const char *tag, const char *ident)
+/* Whether the domain row `which` of a source's read states anything. An uncharged read: the input class is bookkeeping
+   a record takes, not the flow's work. */
+static int read_row_states(const ReadKeys *k, int which)
 {
-    char *key = DOMAIN_KEY(tag, ident);
-    const Cons *c = cons_find(key);
+    const Cons *c = cons_find_hashed(k->key[which], k->hash[which]);
 
-    free(key);
     return c && (c->nexcl || c->nleq || c->bnd || c->npred || c->nsub || c->nrx);
 }
 
-/* The class of the reads of source path `src` on the running flow's path, raised from `cls`. */
+/* The class of the reads of the source `k` names on the running flow's path, raised from `cls`. */
+static ConcolicInputClass read_class(const ReadKeys *k, ConcolicInputClass cls)
+{
+    const Cons *e = cons_find_hashed(k->key[READ_SRC], k->hash[READ_SRC]);
+    const Cons *t = cons_find_hashed(k->key[READ_IDENT], k->hash[READ_IDENT]);
+
+    if ((e && e->val) || (t && t->tostr)) return CONCOLIC_INPUT_EXACT;
+    if (cls < CONCOLIC_INPUT_DOMAIN &&
+        ((e && (e->lang_in || e->lang_out)) || read_row_states(k, READ_EXCL) || read_row_states(k, READ_LOOSEEQ) ||
+         read_row_states(k, READ_BOUND) || read_row_states(k, READ_STRPRED) || read_row_states(k, READ_SUBSTR) ||
+         ((t = cons_find_hashed(k->key[READ_TUPLE], k->hash[READ_TUPLE])) && t->nsub)))
+        return CONCOLIC_INPUT_DOMAIN;
+    return cls < CONCOLIC_INPUT_TYPE && e && e->types_out ? CONCOLIC_INPUT_TYPE : cls;
+}
+
+/* read_class of source path `src`, which need not be a declared row. */
 static ConcolicInputClass src_read_class(const char *src, ConcolicInputClass cls)
 {
-    const char *f[1] = { src };
-    char *ident = concolic_ident_compose("s", f, 1), *tkey = concolic_ident_compose("tuple", f, 1);
-    const Cons *e = cons_find(src), *t;
+    ReadKeys *k = read_keys(src);
 
-    CHECK(ident && tkey, "concolic: OOM naming a source's read");
-    t = cons_find(ident);
-    if ((e && e->val) || (t && t->tostr)) cls = CONCOLIC_INPUT_EXACT;
-    else if (cls < CONCOLIC_INPUT_DOMAIN &&
-             ((e && (e->lang_in || e->lang_out)) || domain_row_states("excl", ident) ||
-              domain_row_states("looseeq", ident) || domain_row_states("bound", ident) ||
-              domain_row_states("strpred", ident) || domain_row_states("substr", ident) ||
-              ((t = cons_find(tkey)) && t->nsub)))
-        cls = CONCOLIC_INPUT_DOMAIN;
-    else if (cls < CONCOLIC_INPUT_TYPE && e && e->types_out)
-        cls = CONCOLIC_INPUT_TYPE;
-    free(ident);
-    free(tkey);
+    cls = read_class(k, cls);
+    read_keys_free(k);
     return cls;
+}
+
+/* read_class of declared row `row`'s source. */
+static ConcolicInputClass row_read_class(int row, ConcolicInputClass cls)
+{
+    if (!g_srcs[row].read) g_srcs[row].read = read_keys(g_srcs[row].src);
+    return read_class(g_srcs[row].read, cls);
 }
 
 /* The class of the read of row `row`'s own source on the running flow's path (see concolic.h). */
 static ConcolicInputClass row_input_class(int row)
 {
-    ConcolicInputClass cls = src_read_class(g_srcs[row].src, CONCOLIC_INPUT_ANY);
+    const int facet = facet_row(row);
+    ConcolicInputClass cls = row_read_class(row, CONCOLIC_INPUT_ANY);
 
-    return facet_row(row) == row ? cls : src_read_class(g_srcs[facet_row(row)].src, cls);
+    return facet == row ? cls : row_read_class(facet, cls);
 }
 
 /* A member read under a structured source that the path constrained makes the whole value's class a domain at

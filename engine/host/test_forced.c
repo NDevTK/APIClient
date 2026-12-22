@@ -2549,6 +2549,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/repost.h"
 #include "fixture/persontype.h"
 #include "fixture/assumeloop.h"
+#include "fixture/sightings.h"
+#include "fixture/sightways.h"
 #include "fixture/closurekinds.h"
 #include "fixture/orphanlist.h"
 #include "fixture/handparam.h"
@@ -3391,6 +3393,8 @@ TF_DOCS[] = {
     { "repost", HTML_REPOST },
     { "persontype", HTML_PERSONTYPE },
     { "assumeloop", HTML_ASSUMELOOP },
+    { "sightings", HTML_SIGHTINGS },
+    { "sightways", HTML_SIGHTWAYS },
     { "closurekinds", HTML_CLOSUREKINDS },
     { "orphanlist", HTML_ORPHANLIST },
     { "handparam", HTML_HANDPARAM },
