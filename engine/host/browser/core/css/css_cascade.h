@@ -92,7 +92,8 @@ void css_cascade_add(CssCascade *c, CssOrigin origin, bool important, bool eleme
 
 /* §6's CASCADED VALUE: the declaration §6.1 sorts highest, with §7.3's roll-backs discharged. OWNED. NULL when
    no declaration was added, which is §7.1 and §7.2's "unless the cascade results in a value" and a real answer
-   rather than a missing one. The layer order must be sealed. */
-char *css_cascade_value(CssCascade *c);
+   rather than a missing one. The layer order must be sealed. With a value, `*origin` is the origin of the
+   declaration it came from, which Blink's CascadeResolver::CollectFlags keeps for the author's. */
+char *css_cascade_value(CssCascade *c, CssOrigin *origin);
 
 #endif

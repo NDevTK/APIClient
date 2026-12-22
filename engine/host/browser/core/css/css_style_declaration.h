@@ -28,6 +28,10 @@ void cssom_init(JSContext *ctx);
    the user-agent origin "is equivalent to unset" — which is answered as that keyword for §7 to resolve. */
 char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name);
 
+/* Whether the cascaded value of any of the `n` longhands `names` came from the author origin: Blink's
+   HasAuthorBackground and HasAuthorBorder, over the longhands the caller means by them. `el`'s style has been asked. */
+bool cssom_author_declares(lxb_dom_element_t *el, const char *const *names, size_t n);
+
 /* Whether the longhand `name`'s whole `Value:` line is `<color>`, over the longhands lexbor's registry types. */
 bool css_property_value_is_color(const char *name);
 

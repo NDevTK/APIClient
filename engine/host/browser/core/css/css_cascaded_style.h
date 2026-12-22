@@ -53,5 +53,7 @@ void css_cascaded_style_resolve(CssCascadedStyle *s);
    declaration. The first grouped ask runs phase two; a grouped ask during phase two crashes, its answer not
    yet whole. */
 const char *css_cascaded_style_value(CssCascadedStyle *s, const char *name);
+/* Whether `name` has a cascaded value and the declaration it came from is of the author origin. Asked as the value is. */
+bool css_cascaded_style_from_author(CssCascadedStyle *s, const char *name);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_CSS_CSS_CASCADED_STYLE_H */

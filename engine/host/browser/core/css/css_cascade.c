@@ -290,7 +290,7 @@ static unsigned cascade_revert_rule(CssCascade *c, const CssCascadeDecl *w)
     return killed;
 }
 
-char *css_cascade_value(CssCascade *c)
+char *css_cascade_value(CssCascade *c, CssOrigin *origin)
 {
     DCHECK(c != NULL, "a cascaded value was asked of no cascade");
     for (;;) {
@@ -301,6 +301,7 @@ char *css_cascade_value(CssCascade *c)
         /* §7.1 and §7.2's "unless the cascade results in a value" — which is also where a roll-back that ran
            off the bottom of the cascade lands, and is a real answer at both. */
         if (!w) return NULL;
+        *origin = (CssOrigin)w->origin;
         switch (css_rollback_keyword(w->value)) {
         case CSS_ROLLBACK_NONE:
             out = reclaim_strdup(w->value);

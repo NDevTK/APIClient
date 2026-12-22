@@ -4814,29 +4814,11 @@ void cssom_style_settle(lxb_dom_element_t *el)
     if (!cssom_style_ask(el)) layout_job_miss();
 }
 
-/* THE CASCADE's answer for one property, from the element's cascaded style. What comes out is the cascaded
-   value — the declaration that won — which is not yet the computed value and is not yet CSSOM §9's resolved
-   value; css_computed_value.c owns both of those steps. NULL is "no declaration won", which css-cascade-5 §7.1
-   and §7.2 are written for; §7.3's cascade-dependent keywords are discharged inside the sort. */
-char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
+/* `el`'s cascaded style, borrowed from its cascade record and built where a shed released it. */
+static CssCascadedStyle *cssd_cascaded_style_of(lxb_dom_element_t *el)
 {
     CssCascadedStyle *s;
-    const char *v;
-    char *out;
 
-    DCHECK(g_ready, "the cascade was resolved before cssom_init built the CSS parser it parses every layer "
-                    "with — the component is initialised with the DOM, so a caller reaching it first is a "
-                    "component ordered ahead of the browser's own setup");
-    DCHECK(el != NULL && name != NULL, "the cascade was asked to resolve with no element or no property name");
-    DCHECK(!css_shorthand_is_shorthand(name),
-           "a SHORTHAND was asked of the cascade, and the cascade is over LONGHANDS ONLY, so NO layer declares "
-           "one: the answer would be the property's initial value with nothing to say the longhands that DID "
-           "set it were never looked at. §6.6.1's getPropertyValue owns the shorthand step, and both paths that "
-           "can be asked for one run it BEFORE reaching here; a third caller must run it too");
-    DCHECKF((name[0] == '-' && name[1] == '-') || cssom_supported_css_property_named(name) != NULL,
-            "the cascade was asked for `%s`, a name outside CSSOM §2's supported set; a block of properties drops "
-            "a declaration of such a name (cssd_decls_collect_declaration), so the read can only answer NULL. "
-            "Build the property, or read the supported name it stands for", name);
     css_computed_style_require_record();
     cssom_style_settle(el);
     s = css_cascade_pass_cascaded_ask(el);
@@ -4851,9 +4833,42 @@ char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
         if (paid) thread_work_residency_end();
         layout_job_commit_end(&commit);
     }
-    v = css_cascaded_style_value(s, name);
-    out = v != NULL ? cssd_strdup(v) : NULL;
-    return out;
+    return s;
+}
+
+/* THE CASCADE's answer for one property, from the element's cascaded style. What comes out is the cascaded
+   value — the declaration that won — which is not yet the computed value and is not yet CSSOM §9's resolved
+   value; css_computed_value.c owns both of those steps. NULL is "no declaration won", which css-cascade-5 §7.1
+   and §7.2 are written for; §7.3's cascade-dependent keywords are discharged inside the sort. */
+char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
+{
+    const char *v;
+
+    DCHECK(g_ready, "the cascade was resolved before cssom_init built the CSS parser it parses every layer "
+                    "with — the component is initialised with the DOM, so a caller reaching it first is a "
+                    "component ordered ahead of the browser's own setup");
+    DCHECK(el != NULL && name != NULL, "the cascade was asked to resolve with no element or no property name");
+    DCHECK(!css_shorthand_is_shorthand(name),
+           "a SHORTHAND was asked of the cascade, and the cascade is over LONGHANDS ONLY, so NO layer declares "
+           "one: the answer would be the property's initial value with nothing to say the longhands that DID "
+           "set it were never looked at. §6.6.1's getPropertyValue owns the shorthand step, and both paths that "
+           "can be asked for one run it BEFORE reaching here; a third caller must run it too");
+    DCHECKF((name[0] == '-' && name[1] == '-') || cssom_supported_css_property_named(name) != NULL,
+            "the cascade was asked for `%s`, a name outside CSSOM §2's supported set; a block of properties drops "
+            "a declaration of such a name (cssd_decls_collect_declaration), so the read can only answer NULL. "
+            "Build the property, or read the supported name it stands for", name);
+    v = css_cascaded_style_value(cssd_cascaded_style_of(el), name);
+    return v != NULL ? cssd_strdup(v) : NULL;
+}
+
+bool cssom_author_declares(lxb_dom_element_t *el, const char *const *names, size_t n)
+{
+    CssCascadedStyle *s = cssd_cascaded_style_of(el);
+    size_t i;
+
+    for (i = 0; i < n; i++)
+        if (css_cascaded_style_from_author(s, names[i])) return true;
+    return false;
 }
 
 /* ---- §6.6's DECLARATIONS: where the two backings keep them, and how a member edits them ------------------- */

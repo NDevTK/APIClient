@@ -6,6 +6,7 @@
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_style_declaration.h"
 #include "core/html/html_form.h"
 #include "core/html/integer_microsyntax.h"
 #include "core/layout/layout_theme.h"
@@ -113,6 +114,46 @@ static LayoutThemeAppearance lt_with_element_type(lxb_dom_element_t *el, LayoutT
     }
 }
 
+/* css_properties.json5's `is_background` and `is_border` longhands, a logical one answered by its physical partner. */
+static const char *const LT_BACKGROUND_AND_BORDER[] = {
+    "background-attachment", "background-clip", "background-color", "background-image", "background-origin",
+    "background-position", "background-size",
+    "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+    "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
+    "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+    "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
+    "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat",
+};
+
+/* IsControlStyled: whether the author's background or border, or for a field and a menu list any shadow, replaces the
+   theme's part. */
+static bool lt_is_control_styled(lxb_dom_element_t *el, LayoutThemeAppearance appearance)
+{
+    char *shadow;
+    bool field, none;
+
+    switch (appearance) {
+    case LAYOUT_THEME_APPEARANCE_PUSH_BUTTON: case LAYOUT_THEME_APPEARANCE_SQUARE_BUTTON:
+    case LAYOUT_THEME_APPEARANCE_BUTTON: case LAYOUT_THEME_APPEARANCE_PROGRESS_BAR: case LAYOUT_THEME_APPEARANCE_METER:
+        field = false;
+        break;
+    case LAYOUT_THEME_APPEARANCE_MENULIST: case LAYOUT_THEME_APPEARANCE_SEARCH_FIELD:
+    case LAYOUT_THEME_APPEARANCE_TEXT_AREA: case LAYOUT_THEME_APPEARANCE_TEXT_FIELD:
+        field = true;
+        break;
+    default:
+        return false;
+    }
+    if (cssom_author_declares(el, LT_BACKGROUND_AND_BORDER,
+                              sizeof LT_BACKGROUND_AND_BORDER / sizeof LT_BACKGROUND_AND_BORDER[0]))
+        return true;
+    if (!field) return false;
+    shadow = css_computed_value(el, "box-shadow");
+    none = strcmp(shadow, "none") == 0;
+    free(shadow);
+    return !none;
+}
+
 LayoutThemeAppearance layout_theme_effective_appearance(lxb_dom_element_t *el)
 {
     char *computed;
@@ -135,14 +176,6 @@ LayoutThemeAppearance layout_theme_effective_appearance(lxb_dom_element_t *el)
         }
     DCHECKF(known, "a computed `appearance` of `%s` is outside lexbor's row", computed);
     free(computed);
-    /* AdjustAppearanceWithAuthorStyle: IsControlStyled downgrades a push, square or plain button, a progress
-       bar, a meter, a menu list, a search field, a text area or a text field whose background or border an
-       author declared, the menu list to `menulist-button` and the rest to `none`; it never applies to a
-       checkbox or a radio.
-       Named residual. Not covered: that downgrade, which asks whether the winning declaration of a background
-       or border longhand (or `box-shadow`, for the fields and menu list) came from the author origin, which
-       core/css/css_cascade.h does not answer. Next diff builds that answer and the downgrade. Absence shows as
-       a text field or button an author gave a border or background keeping its native appearance, where Chrome
-       paints the author's CSS box. */
-    return out;
+    if (!lt_is_control_styled(el, out)) return out;
+    return out == LAYOUT_THEME_APPEARANCE_MENULIST ? LAYOUT_THEME_APPEARANCE_MENULIST_BUTTON : LAYOUT_THEME_APPEARANCE_NONE;
 }

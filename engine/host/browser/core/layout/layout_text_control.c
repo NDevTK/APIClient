@@ -215,13 +215,13 @@ static CssPx ltc_font_height(lxb_dom_element_t *el)
 
 /* The menu list's inner element's line height: MenuListInnerElement::CustomStyleForLayoutObject gives an initial
    (`normal`) line height the primary font's Height, and LayoutTheme::AdjustMenuListStyle resets the select's
-   line height to the initial value where its effective appearance is `menulist`. */
+   line height to the initial value where its effective appearance is `menulist` or `menulist-button`. */
 static CssPx ltc_menu_list_line(lxb_dom_element_t *el, LayoutThemeAppearance appearance)
 {
-    bool initial = css_computed_line_height(el).kind == CSS_LINE_HEIGHT_NORMAL;
-
-    return appearance == LAYOUT_THEME_APPEARANCE_MENULIST || initial ? ltc_font_height(el)
-                                                                     : css_used_line_height_px(el);
+    if (appearance == LAYOUT_THEME_APPEARANCE_MENULIST || appearance == LAYOUT_THEME_APPEARANCE_MENULIST_BUTTON ||
+        css_computed_line_height(el).kind == CSS_LINE_HEIGHT_NORMAL)
+        return ltc_font_height(el);
+    return css_used_line_height_px(el);
 }
 
 /* LayoutThemeDefault::PopupInternalPaddingStart and End (inline) and Top and Bottom (block) of a select whose

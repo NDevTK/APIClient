@@ -38,6 +38,7 @@ typedef struct {
 typedef struct {
     const char *name;     /* NULL is empty */
     char       *value;    /* owned; NULL is css-cascade-5 §4.2's empty output */
+    CssOrigin   origin;   /* the winning declaration's, where there is a value */
 } CsdValue;
 
 typedef enum {
@@ -187,7 +188,7 @@ static uint32_t csd_probe(const CsdValue *tab, uint32_t cap, const char *name)
     return i;
 }
 
-static void csd_store(CssCascadedStyle *s, const char *name, char *value)
+static void csd_store(CssCascadedStyle *s, const char *name, char *value, CssOrigin origin)
 {
     uint32_t i = csd_probe(s->tab, s->tab_cap, name);
 
@@ -196,6 +197,7 @@ static void csd_store(CssCascadedStyle *s, const char *name, char *value)
     DCHECK(s->tab_used * 2 < s->tab_cap, "an element's cascaded values outgrew the table sized for them");
     s->tab[i].name = name;
     s->tab[i].value = value;
+    s->tab[i].origin = origin;
     s->tab_used++;
 }
 
@@ -237,7 +239,7 @@ static void csd_add_run(const CssCascadedStyle *s, CssCascade *c, uint32_t start
 /* The cascade over one run, or over a group pair's two runs together (css-logical-1 §4: "This shared value is
    determined by cascading the declarations of both properties together as one"). Owned. */
 static char *csd_cascade(const CssCascadedStyle *s, const char *name, uint32_t start, uint32_t len,
-                         uint32_t pstart, uint32_t plen)
+                         uint32_t pstart, uint32_t plen, CssOrigin *origin)
 {
     CssCascade *c = css_cascade_create(s->layers);
     unsigned hints = 0, uas = 0;
@@ -253,7 +255,7 @@ static char *csd_cascade(const CssCascadedStyle *s, const char *name, uint32_t s
             "css-logical-1 §4 group pair on one element. Each origin is one Order of Appearance position, so "
             "give the origin's table an order over its rows and pass it as the declaration position",
             name, hints, uas);
-    out = css_cascade_value(c);
+    out = css_cascade_value(c, origin);
     css_cascade_free(c);
     return out;
 }
@@ -279,11 +281,14 @@ void css_cascaded_style_resolve(CssCascadedStyle *s)
     s->phase = CSD_UNGROUPED;
     for (i = 0; i < s->n; i += len) {
         const char *name = s->by_name[i].name;
+        CssOrigin origin = CSS_ORIGIN_UA;
+        char *value;
         bool physical;
 
         csd_run(s, name, &len);
         if (css_logical_group_of(name, &physical) != CSS_LOGICAL_GROUP_NONE) continue;
-        csd_store(s, name, csd_cascade(s, name, i, len, 0, 0));
+        value = csd_cascade(s, name, i, len, 0, 0, &origin);
+        csd_store(s, name, value, origin);
     }
     s->phase = CSD_UNGROUPED_DONE;
 }
@@ -299,6 +304,7 @@ static void csd_resolve_grouped(CssCascadedStyle *s)
         const char *name = s->by_name[i].name;
         const char *partner;
         uint32_t pstart, plen;
+        CssOrigin origin = CSS_ORIGIN_UA;
         bool physical;
         char *value;
 
@@ -311,14 +317,14 @@ static void csd_resolve_grouped(CssCascadedStyle *s)
                 "different mapping logic, so a grouped property always has a partner and is never its own",
                 name, partner != NULL ? "itself" : "no partner");
         pstart = csd_run(s, partner, &plen);
-        value = csd_cascade(s, name, i, len, pstart, plen);
-        csd_store(s, name, value);
-        csd_store(s, partner, value != NULL ? csd_strdup(value) : NULL);
+        value = csd_cascade(s, name, i, len, pstart, plen, &origin);
+        csd_store(s, name, value, origin);
+        csd_store(s, partner, value != NULL ? csd_strdup(value) : NULL, origin);
     }
     s->phase = CSD_RESOLVED;
 }
 
-const char *css_cascaded_style_value(CssCascadedStyle *s, const char *name)
+static const CsdValue *csd_resolved(CssCascadedStyle *s, const char *name)
 {
     bool physical, grouped;
     uint32_t i;
@@ -334,5 +340,17 @@ const char *css_cascaded_style_value(CssCascadedStyle *s, const char *name)
             "group, so this is a pairing step that reads its own element's unfinished answers", name);
     if (grouped && s->phase == CSD_UNGROUPED_DONE) csd_resolve_grouped(s);
     i = csd_probe(s->tab, s->tab_cap, name);
-    return s->tab[i].name != NULL ? s->tab[i].value : NULL;
+    return &s->tab[i];
+}
+
+const char *css_cascaded_style_value(CssCascadedStyle *s, const char *name)
+{
+    return csd_resolved(s, name)->value;
+}
+
+bool css_cascaded_style_from_author(CssCascadedStyle *s, const char *name)
+{
+    const CsdValue *v = csd_resolved(s, name);
+
+    return v->value != NULL && v->origin == CSS_ORIGIN_AUTHOR;
 }
