@@ -893,12 +893,18 @@ void text_control_selection_edit_range(JSContext *ctx, JSValueConst wrap, TcsEdi
     s = tcs_slot_offset(ctx, c.el, TCS_START);
     e = tcs_slot_offset(ctx, c.el, TCS_END);
     len = tcs_relevant_length(ctx, wrap, &c);
-    DCHECK(s <= e && e <= len, "a text control's stored selection is outside its relevant value — every write of "
-                               "the value clamps it");
+    v = tcs_relevant_value(ctx, wrap, &c);
+    DCHECK(s <= e && (e <= len || concolic_is(v)), "a text control's stored selection is outside its relevant value — "
+                                                   "every write of the value clamps it");
+    /* An unknown value is measured by its example, which the path's later answers about it may shorten. */
+    if (e > len) e = len;
+    if (s > e) s = e;
     *start = s;
     *end = e;
-    if (s != e || edit == TCS_EDIT_INSERT) return;
-    v = tcs_relevant_value(ctx, wrap, &c);
+    if (s != e || edit == TCS_EDIT_INSERT) {
+        JS_FreeValue(ctx, v);
+        return;
+    }
     text = concolic_is(v) ? concolic_example(ctx, v) : JS_DupValue(ctx, v);
     JS_FreeValue(ctx, v);
     if (JS_IsString(text)) {
@@ -923,7 +929,7 @@ void text_control_selection_user_replace(JSContext *ctx, JSValueConst wrap, uint
                                          JSValueConst text)
 {
     TcsControl c;
-    uint32_t new_len, at;
+    uint32_t new_len;
     JSValue value, spliced, none;
 
     CHECK(tcs_control_of(wrap, &c), "a person's edit was applied to an element with no text entry cursor position");
@@ -933,11 +939,8 @@ void text_control_selection_user_replace(JSContext *ctx, JSValueConst wrap, uint
     JS_FreeValue(ctx, value);
     tcs_set_relevant_value(ctx, wrap, &c, spliced);
     JS_FreeValue(ctx, spliced);
-    /* A text spliced into an unknown value with no example measures as the empty one. */
-    at = tcs_relevant_length(ctx, wrap, &c);
-    if (at > start + new_len) at = start + new_len;
-    tcs_store_offset(ctx, c.el, TCS_START, at);
-    tcs_store_offset(ctx, c.el, TCS_END, at);
+    tcs_store_offset(ctx, c.el, TCS_START, start + new_len);
+    tcs_store_offset(ctx, c.el, TCS_END, start + new_len);
     none = JS_NewString(ctx, TCS_DIR_NONE);
     CHECK(!JS_IsException(none), "text control selection: the `none` direction could not be allocated");
     node_internal_slot_set(ctx, lxb_dom_interface_node(c.el), TCS_DIR, none);
