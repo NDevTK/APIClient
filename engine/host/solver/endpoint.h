@@ -98,6 +98,9 @@ EndpointBody endpoint_body(const char *mime, const char *bytes, size_t len, Endp
        address, recorded where core/frame/navigable.c resolves it and before any policy decides whether it  \
        loads. A markup `<iframe src>` and a script's `open()` or `location` write reach it alike. */         \
     X(EPD_NAVIGATION, "navigation", EPM_NAVIGATION)                                                         \
+    /* HTML §7.4.4 "Non-fragment synchronous navigations": an address the page's code made its document's own with  \
+       no load, which a single-page app states each of its pages by. No request is made of it. */             \
+    X(EPD_HISTORY_STATE, "history-state", EPM_NAVIGATION)                                                   \
     X(EPD_FETCH, "fetch", EPM_CODE)                                                                         \
     X(EPD_XHR, "xhr", EPM_CODE)                                                                             \
     X(EPD_BEACON, "beacon", EPM_CODE)                                                                       \
@@ -311,6 +314,7 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
    computes a request no session sent), `observed` a real load of the document, and `forced` an address that exists
    only because a gate was forced. `addressClass` cannot be re-derived from braces in `url`, since a page's own bytes
    may hold them: the run determined `concrete` and `source-determined`. */
+/* `operations`: each operation the request states, `{member, value}` (solver/operation.h), empty for none. */
 /* `resolved`: the URL the address's first span reads as against the document base, the path that follows it left out;
    null where the address begins with a hole, or that span is no URL. */
 /* `attackerRooted`: false, or `{address?, headers?, body?, victimAct}`, which marks the record

@@ -10,9 +10,13 @@ use std::fmt;
 /// novelty.h's NOVELTY_KINDS, in its order.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum Kind {
-    /// solver/endpoint.c's record identity.
+    /// solver/endpoint.c's record identity, which names a row and stands in no set.
     Endpoint,
-    /// A header name on one endpoint identity.
+    /// An endpoint: a method and a path template.
+    Group,
+    /// A query or body parameter's name on one endpoint.
+    Param,
+    /// A header name on one endpoint.
     Header,
     /// solver/solve.c's search identity: sink class and injection source.
     Sink,
@@ -27,8 +31,10 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [
+    pub const ALL: [Kind; 9] = [
         Kind::Endpoint,
+        Kind::Group,
+        Kind::Param,
         Kind::Header,
         Kind::Sink,
         Kind::Finding,
@@ -41,6 +47,8 @@ impl Kind {
     pub fn token(self) -> &'static str {
         match self {
             Kind::Endpoint => "endpoint",
+            Kind::Group => "group",
+            Kind::Param => "param",
             Kind::Header => "header",
             Kind::Sink => "sink",
             Kind::Finding => "finding",
@@ -150,11 +158,13 @@ mod tests {
             .map(|r| {
                 let f: Vec<&str> = r.split(',').map(str::trim).collect();
                 let token = f[1].trim_matches('"').to_owned();
-                assert!(
-                    f[2].starts_with("0)") || f[2].starts_with("1)"),
-                    "a NOVELTY_KINDS row whose counted flag is not 0 or 1: {r}"
-                );
-                (token, f[2].starts_with('1'))
+                let used = f[2].split(')').next();
+                let counted = match used {
+                    Some("NOVELTY_COUNTED") => true,
+                    Some("NOVELTY_CREDIT" | "NOVELTY_NAME") => false,
+                    _ => panic!("a NOVELTY_KINDS row of no use novelty.h lists: {r}"),
+                };
+                (token, counted)
             })
             .collect();
         let ours: Vec<(String, bool)> = Kind::ALL

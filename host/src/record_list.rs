@@ -824,6 +824,7 @@ mod tests {
             method: "GET".to_owned(),
             address: address.to_owned(),
             resolved: None,
+            operations: vec![],
             address_spans: vec![Segment {
                 text: address.to_owned(),
                 provenance: Provenance::Observed,

@@ -102,7 +102,7 @@ use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
-use apiclient_view::surface::{Feed, RefusedRow, RefusedWitness};
+use apiclient_view::surface::{Feed, RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
 use apiclient_zone::record_store::{RecordStore, Reporter};
@@ -6304,28 +6304,31 @@ fn fold_passive(
     for s in zone.take_passive() {
         let speaker = s.sender.as_ref().and_then(|d| sender(reg, d));
         let document = speaker.map(|d| numbered(speakers, d));
-        let Some(row) = store.observed(s.exchange, document) else {
-            continue;
-        };
-        let r = row
-            .requests
-            .last()
-            .expect("a new shape is the last request");
-        let status = match &r.outcome {
-            ObservedOutcome::Answered { status, .. } => Some(status),
-            ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
-        };
-        eprintln!(
-            "[host] @OBSERVED {}",
-            serde_json::json!({
-                "kind": r.kind.token(),
-                "method": row.key.method, "origin": row.key.origin,
-                "template": row.key.template.iter().map(Part::to_string).collect::<Vec<_>>(),
-                "request": row.requests.len(), "status": status, "redirected": r.redirected,
-                "params": r.params.iter().map(|p| &p.name).collect::<Vec<_>>(),
-                "body": r.body.is_some(),
-            })
-        );
+        for key in store.observed(s.exchange, document) {
+            let Some(Row::Observed(row)) = store.feed().get(&RowKey::Observed(key)) else {
+                unreachable!("an endpoint the page just sent a request to has a row")
+            };
+            let r = row
+                .requests
+                .last()
+                .expect("a new shape is the last request");
+            let status = match &r.outcome {
+                ObservedOutcome::Answered { status, .. } => Some(status),
+                ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
+            };
+            eprintln!(
+                "[host] @OBSERVED {}",
+                serde_json::json!({
+                    "kind": r.kind.token(),
+                    "method": row.key.method, "origin": row.key.origin,
+                    "template": row.key.template.iter().map(Part::to_string).collect::<Vec<_>>(),
+                    "request": row.requests.len(), "status": status, "redirected": r.redirected,
+                    "params": r.params.iter().map(|p| &p.name).collect::<Vec<_>>(),
+                    "body": r.body.is_some(),
+                    "operation": row.key.operation.as_ref().map(|o| &o.value),
+                })
+            );
+        }
     }
 }
 
