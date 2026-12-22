@@ -1654,6 +1654,22 @@ void decide_leave_path(void) {
 }
 
 /* See decide.h. */
+bool decide_arrival_take_back(const char *why, uint64_t what) {
+    uint32_t asked = dec_arrival_hash(why, &what, sizeof what), k = 0, r;
+    int at = g_c;
+
+    DCHECK(g_running, "an arrival was taken back while no flow's decision state was loaded");
+    do {
+        if (--at < 0 || dec_at(at, &k, &r) != 0 || !dec_key_is_arrival(k)) return false;
+    } while (k != asked);
+    for (int i = 0; i < g_owed_n; i++)
+        DCHECK(g_owed[i] < at, "an arrival owed past the one taken back — the slots between are ones this flow answered");
+    g_c = at;
+    dec_leave_path();
+    return true;
+}
+
+/* See decide.h. */
 void decide_arrival_taken(const char *why, uint64_t what) {
     uint32_t asked = dec_arrival_hash(why, &what, sizeof what);
 
