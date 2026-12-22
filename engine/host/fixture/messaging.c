@@ -54,7 +54,8 @@ static void probes_messaging(const char *js, Probe *tab, int *n) {
     {
         char need[160];
 
-        snprintf(need, sizeof need, "\"senderDemand\":[{\"principal\":\"%s\",\"equals\":\"https://a.example\"",
+        /* In any place of the list: a path an earlier delivery's handlers ran on carries that delivery's pins too. */
+        snprintf(need, sizeof need, "{\"principal\":\"%s\",\"equals\":\"https://a.example\"",
                  g_xd_osrc);
         fold_row(&xd_sender, &xd_sender_why,
                  *g_xd_dsrc && s_field(js, "innerHTML", g_xd_dsrc, "\"search\":\"parked\""),
@@ -66,9 +67,14 @@ static void probes_messaging(const char *js, Probe *tab, int *n) {
     }
     const char *xd_nosink_why = NULL;
  int xd_nosink = 1;
-    fold_row(&xd_nosink, &xd_nosink_why, !strstr(js, "\"equals\":\"https://b.example\""),
-             "a sender demand names `https://b.example`, whose handler reaches no sink: a pin is recorded as a "
-             "demand only where an attacker value arrives at a sink");
+    {
+        char never[160];
+
+        snprintf(never, sizeof never, "{\"principal\":\"%s\",\"equals\":\"https://b.example\"", g_xd_osrc);
+        fold_row(&xd_nosink, &xd_nosink_why, !*g_xd_dsrc || !s_field(js, "innerHTML", g_xd_dsrc, never),
+                 "the parked search names `https://b.example` as this delivery's sender, whose handler reaches no sink: a "
+                 "pin is recorded as a demand only where an attacker value arrives at a sink");
+    }
     const char *bc_msg_ran_why = NULL;
  int bc_msg_ran = 1;
     fold_row(&bc_msg_ran, &bc_msg_ran_why, param_value_is(js, "/api/bcmsg", "v", "bcENTER"),

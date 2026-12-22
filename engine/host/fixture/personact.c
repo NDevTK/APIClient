@@ -12,9 +12,10 @@ static const struct { EnginePointerKind kind; const char *word; } ACTS[] = {
 static int g_pa_handed;
 static bool g_pa_stated[COUNTOF(ACTS)];
 
-/* Hands the page's world the person's three acts at (50, 40) once its document has loaded. */
+/* Hands the page's world the person's three acts at (50, 40) once its `load` listener has asked for /api/pa-loaded: the host
+   stands between steps here, where no flow's own state is read. */
 static void personact_act(JSContext *ctx) {
-    if (g_pa_handed || !document_completely_loaded(ctx)) return;
+    if (g_pa_handed || !tf_seen_line("https://x.test/api/pa-loaded", PENDING_PINNED_NO, NULL)) return;
     for (size_t i = 0; i < COUNTOF(ACTS); i++) {
         bool press = ACTS[i].kind == ENGINE_POINTER_PRESS, release = ACTS[i].kind == ENGINE_POINTER_RELEASE;
         const EnginePointer p = { .kind = ACTS[i].kind, .client_x = 50, .client_y = 40, .screen_x = 50, .screen_y = 115,

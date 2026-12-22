@@ -16,6 +16,7 @@ static const char HTML_PERSONACT[] =
     "<!doctype html><html><body style='margin:0'>"
     "<button id=paB style='position:absolute;left:20px;top:20px;width:100px;height:40px'>act</button>"
     "<script>paB.addEventListener('click',function(e){fetch('/api/pa-click?v='+e.clientX+'_'+e.clientY+'_'+e.detail)});"
+    "addEventListener('load',function(){fetch('/api/pa-loaded')});"
     "var paN=0;(function paTick(){if(++paN<400)setTimeout(paTick,0)})()</script>"
     TF_CANVAS_INK
     "</body></html>";
