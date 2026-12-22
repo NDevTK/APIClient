@@ -91,7 +91,7 @@ fn needs(v: &Value) -> Read<Option<Needs>> {
 }
 
 /// One assumption set (flow.c's flow_priced_set as endpoint_assume_set_json writes it), refused where an entry's
-/// `kind` is none of flow_priced_token's three words.
+/// `kind` is neither of flow_priced_token's two words.
 pub fn assumption_set(set: &Value) -> Read<Vec<Assumption>> {
     array(set, "assumes")?
         .iter()
@@ -101,8 +101,8 @@ pub fn assumption_set(set: &Value) -> Read<Vec<Assumption>> {
 
 fn assumption(a: &Map<String, Value>) -> Read<Assumption> {
     let kind = str_of(a, "kind")?;
-    if !["absent-read", "absent-arm", "environment-arm"].contains(&kind.as_str()) {
-        return Err(format!("`assumes.kind` `{kind}` is none of the three"));
+    if !["absent-arm", "environment-arm"].contains(&kind.as_str()) {
+        return Err(format!("`assumes.kind` `{kind}` is neither of the two"));
     }
     Ok(Assumption {
         kind,
@@ -315,7 +315,7 @@ fn over(v: &Value) -> Read<Vec<Over>> {
         .iter()
         .map(|w| {
             let w = text(w, "over")?;
-            Over::from_token(&w).ok_or_else(|| format!("`over` `{w}` is none of the three"))
+            Over::from_token(&w).ok_or_else(|| format!("`over` `{w}` is neither of the two"))
         })
         .collect::<Read<Vec<_>>>()?;
     if over.is_empty() || over.windows(2).any(|w| w[0] >= w[1]) {

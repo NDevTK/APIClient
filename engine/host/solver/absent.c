@@ -42,7 +42,7 @@
 #include "solver/concolic.h"
 
 #define ABSENT_COMPONENT "absent"   /* the claimant of the precondition rows this file declares */
-#include "solver/flow.h"     /* flow_mark_forced_arm, for the read this session throws at */
+#include "solver/flow.h"     /* flow_running_unit_seq */
 #include "browser/i18n_names.h"
 #include "browser/language_names.h"
 #include "browser/obsolete_names.h"
@@ -922,18 +922,15 @@ JSValue absent_read_hook(JSContext *ctx, JSValueConst obj, JSAtom name, JSConcol
     r = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_ALL, JS_UNDEFINED);
     /* The example is the absence, so an arm against it takes the member as present (decide.c's assumption). */
     if (concolic_is(r)) concolic_source_precondition_absent(ABSENT_COMPONENT, src);
-    /* What this session itself reads here. A property read that misses answers undefined (§10.1.8.1
-       OrdinaryGet step 2.b), which the unknown holds as its example, so every derivation computes the session's
-       value from it and decide.c marks the arm the session does not take forced. An identifier no binding
-       resolves throws (§6.2.5.5 GetValue step 2), so the session stops at this read and the flow reading on
-       stands on a world this engine chose from here. A pin answers bytes, not a record, and holds nothing. */
+    /* What this path itself reads here. A property read that misses answers undefined (§10.1.8.1 OrdinaryGet step
+       2.b), which the unknown holds as its example, so every derivation computes the path's own value from it and
+       decide.c marks the arm it does not take forced. An identifier no binding resolves throws (§6.2.5.5 GetValue step
+       2): the operator forks over that (JS_CONCOLIC_ABSENT_ANSWERS_THROW), and the arm reading on has no example. */
     switch (answer) {
     case JS_CONCOLIC_ABSENT_ANSWERS_UNDEFINED:
         if (concolic_is(r)) concolic_hold_undefined(r);
         break;
     case JS_CONCOLIC_ABSENT_ANSWERS_THROW:
-        flow_mark_forced_arm(FLOW_FORCED_ABSENT_READ);
-        flow_note_assumed_read(src);   /* reading past the throw takes the absent name as present */
         break;
     }
 done:

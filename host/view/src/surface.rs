@@ -165,8 +165,8 @@ pub struct SourceInput {
     pub class: InputClass,
 }
 
-/// One priced decision a sighting's path rested on (solver/flow.h's flow_priced_each): `absent-read`,
-/// `absent-arm` or `environment-arm`, and the source or root it names.
+/// One priced decision a sighting's path rested on (solver/flow.h's flow_priced_each): `absent-arm`
+/// or `environment-arm`, and the source or root it names.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Assumption {
     pub kind: String,
