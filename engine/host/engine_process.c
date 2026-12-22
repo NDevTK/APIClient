@@ -50,7 +50,7 @@ enum {
     K_PERSON_LEAVE, K_SET_REPLAYS_PERSON, K_PERSON_ACT, K_PERSON_ENDED, K_PERSON_NAVIGATE, K_PERSON_DISPLAY,
     K_PERSON_QUIT, K_PACE_CLOCK, K_PACED_WAIT, K_PACED_REACHED, K_PERSON_WHEEL, K_PAINT_SERIAL,
     K_PERSON_FRAGMENT, K_WATCH_PROOF,
-    K_PERSON_MOVE_WAITING,
+    K_PERSON_MOVE_WAITING, K_PARK_ROOM,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -669,6 +669,7 @@ int engine_process_main(void)
             break;
         }
         case K_REQUEST_PARK: qjs_request_park(); answer_unit(); break;
+        case K_PARK_ROOM: qjs_park_room(take_u64(&c, "park room")); answer_unit(); break;
         case K_PAINT: answer_picture(qjs_paint()); break;
         case K_PAINT_DOCUMENT: answer_picture(qjs_paint_document(take_str(&c, "document name"))); break;
         case K_PAINT_SERIAL: answer_string(qjs_paint_serial(take_str(&c, "document name")), "qjs_paint_serial"); break;
@@ -698,7 +699,7 @@ int engine_process_main(void)
                 memcpy(&p[i], &bits, sizeof bits);
             }
             for (int i = 0; i < 5; i++) n[i] = take_u64(&c, "the person's pointer act's button, modifiers or number");
-            CHECKF(kind <= 3 && n[0] <= 2 && n[1] <= 7 && n[2] <= 15 && n[3] <= INT32_MAX && n[4] <= UINT32_MAX,
+            CHECKF(kind <= 3 && n[0] <= 2 && n[1] <= 7 && n[2] <= ENGINE_KEY_ALL && n[3] <= INT32_MAX && n[4] <= UINT32_MAX,
                    "the zone handed a pointer act of kind %llu with button %llu of %llu, modifiers %llu, clicks %llu",
                    (unsigned long long)kind, (unsigned long long)n[0], (unsigned long long)n[1], (unsigned long long)n[2],
                    (unsigned long long)n[3]);
@@ -719,7 +720,7 @@ int engine_process_main(void)
                 memcpy(&p[i], &bits, sizeof bits);
             }
             modifiers = take_u64(&c, "the person's wheel's modifiers");
-            CHECKF(modifiers <= 15, "the zone handed a wheel modifiers %llu", (unsigned long long)modifiers);
+            CHECKF(modifiers <= ENGINE_KEY_ALL, "the zone handed a wheel modifiers %llu", (unsigned long long)modifiers);
             qjs_person_wheel(doc, p[0], p[1], p[2], p[3], p[4], p[5], (int)modifiers);
             answer_unit();
             break;

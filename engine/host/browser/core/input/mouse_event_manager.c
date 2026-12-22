@@ -35,6 +35,7 @@
 #include "core/events/mouse_event.h"
 #include "core/events/pointer_capture.h"
 #include "core/events/pointer_event.h"
+#include "core/events/ui_event.h"
 #include "core/html/focus.h"
 #include "core/html/html_form.h"
 #include "core/html/popover_light_dismiss.h"
@@ -217,10 +218,7 @@ static JSValue ptr_event(JSContext *ctx, void *arg, const char *type, JSValueCon
     /* -1 as the dictionary's conversion leaves it, the `unsigned short` mouse_event.c folds back. */
     JS_SetPropertyStr(ctx, init, "button", JS_NewInt32(ctx, !move ? a->button : e->pointer ? 0xFFFF : 0));
     JS_SetPropertyStr(ctx, init, "buttons", JS_NewInt32(ctx, (int32_t)a->buttons));
-    JS_SetPropertyStr(ctx, init, "shiftKey", JS_NewBool(ctx, a->modifiers & ENGINE_KEY_SHIFT));
-    JS_SetPropertyStr(ctx, init, "ctrlKey", JS_NewBool(ctx, a->modifiers & ENGINE_KEY_CONTROL));
-    JS_SetPropertyStr(ctx, init, "altKey", JS_NewBool(ctx, a->modifiers & ENGINE_KEY_ALT));
-    JS_SetPropertyStr(ctx, init, "metaKey", JS_NewBool(ctx, a->modifiers & ENGINE_KEY_META));
+    ui_event_init_held(ctx, init, a->modifiers);
     if (!e->pointer) {
         ev = mouse_event_new_derived(ctx, mouse_event_proto(ctx), name, init, /*trusted*/ true);
         JS_FreeValue(ctx, name);

@@ -46,12 +46,14 @@ use apiclient_engine::abi::{
 };
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits, engine_text};
 use apiclient_engine::protocol::{
-    Grade, PERSON_KEY_ALT, PERSON_KEY_CONTROL, PERSON_KEY_META, PERSON_KEY_SHIFT, PaintLayer,
-    PersonKey, PersonWheel, Picture, PointerKind,
+    Grade, PERSON_KEY_ALT, PERSON_KEY_ALT_GRAPH, PERSON_KEY_CAPS_LOCK, PERSON_KEY_CONTROL,
+    PERSON_KEY_META, PERSON_KEY_NUM_LOCK, PERSON_KEY_SHIFT, PaintLayer, PersonKey, PersonWheel,
+    Picture, PointerKind,
 };
 use apiclient_net::{Header, NetProcess};
 use apiclient_sandbox::pump::{Next, Pump};
 use apiclient_view::identity::Identity;
+use apiclient_window::clipboard::{self, Selection};
 use apiclient_window::{Key, Modifiers};
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::document_name::name_parent;
@@ -64,6 +66,7 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 use crate::bad_message::{self, World, received_bad_message};
 use crate::chrome::{ChromeInput, Found};
 use crate::chrome_document::{ChromeState, Intent};
+use crate::clipboard_access::{self, Access};
 use crate::confirmation::{Answer, Ask, Confirmation};
 use crate::egress_list::{EgressList, Group};
 use crate::environment;
@@ -627,9 +630,11 @@ struct Instance {
     pace: Option<Pace>,
     /// The serial of the last frame the zone took of each document it holds (qjs_paint_serial), "" its root's.
     painted: BTreeMap<String, u64>,
-    /// The person's acts the zone handed it that it has not yet stated performed, where a solving instance
-    /// re-executes its world: the zone's record a `person.act` notice is attested against (attest_person_act).
+    /// The person's acts the zone handed it that it has not yet stated performed: the zone's record a `person.act`
+    /// notice is attested against (attest_person_act).
     handed: VecDeque<HandedAct>,
+    /// What the act its world performs may still do with the person's clipboard. Nothing between acts.
+    clipboard: Access,
 }
 
 /// An instance whose page's timers and frames keep real time (qjs_pace_clock): real time follows its clock from one
@@ -695,7 +700,8 @@ impl Instance {
     }
 
     /// The state its last step ended it in, by the count its last result document `doc` states of what a park wrote,
-    /// each park begun or written stated as `[host] @PARKED <json>`.
+    /// each park begun or written stated as `[host] @PARKED <json>`, `members` the ones
+    /// written and `left` the ones the store had no room for.
     fn end_park(
         &self,
         doc: &serde_json::Map<String, serde_json::Value>,
@@ -704,16 +710,17 @@ impl Instance {
             let n = doc.get(k).and_then(serde_json::Value::as_u64);
             n.ok_or_else(|| EngineFailure(format!("the result document states no count {k}")))
         };
-        let (records, bytes, flows) = (
+        let (records, bytes, left, members) = (
             count("_parkRecords")?,
             count("_parkBytes")?,
-            count("_flows")?,
+            count("_parkLeft")?,
+            count("_parkMembers")?,
         );
         if self.parking || records > 0 {
             eprintln!(
                 "[host] @PARKED {}",
-                serde_json::json!({"instance": self.id.0, "person": self.observed, "members": flows,
-                                   "records": records, "bytes": bytes})
+                serde_json::json!({"instance": self.id.0, "person": self.observed, "members": members,
+                                   "records": records, "bytes": bytes, "left": left})
             );
         }
         Ok(if records > 0 {
@@ -1541,6 +1548,9 @@ impl PageView {
     }
 }
 
+/// A text read for the paste that instance asked for as that rendezvous; None where the clipboard holds none.
+type ClipboardText = (InstanceId, u32, Option<String>);
+
 pub struct Session {
     /// The window showing the person's world; None for a headless run.
     view: Option<PageView>,
@@ -1564,6 +1574,8 @@ pub struct Session {
     /// This process's hold on the profile until release_profile, and the starts it was handed while the person
     /// decides whether to close the browser.
     singleton: Option<ProcessSingleton>,
+    /// Where the clipboard's thread hands each text read, with the paste's instance and rendezvous.
+    clipboard_reads: (Sender<ClipboardText>, Receiver<ClipboardText>),
     starts: Vec<SecondStart>,
     /// The documents a record was seen in, each once: the zone's own records, which a person's send speaks as.
     speakers: Vec<Speaker>,
@@ -1576,6 +1588,9 @@ pub struct Session {
     /// session has taken (platform::close_requests).
     quit: Quit,
     closes_taken: u64,
+    /// No instance ran and nothing was owed to one while one rested on what only a peer or the person could bring, so
+    /// the session ended: every frontier is written down as at the person's stop.
+    rested: bool,
     instances: Vec<Instance>,
     /// The solving browsing context group re-executing each person's world that still runs, by that world's
     /// root instance: the person's acts its instances state are relayed to it (relay_person_act).
@@ -2038,6 +2053,7 @@ impl Session {
             park_lock_owed: None,
             waiting_trunks: Vec::new(),
             singleton: None,
+            clipboard_reads: std::sync::mpsc::channel(),
             starts: Vec::new(),
             speakers: Vec::new(),
             refused_seen: 0,
@@ -2045,6 +2061,7 @@ impl Session {
             held: Held::default(),
             quit: Quit::Idle,
             closes_taken: 0,
+            rested: false,
             instances: Vec::new(),
             replays: BTreeMap::new(),
             trunk_prompts: BTreeMap::new(),
@@ -2126,9 +2143,24 @@ impl Session {
         eprintln!("[host] @PROFILERELEASED {{}}");
     }
 
-    /// The person asked the host to stop, or in web-test mode the harness printed its verdict.
+    /// How many bytes of solving instance `i`'s park the store can keep beside the other solving instances', None for a
+    /// session that keeps none.
+    fn park_room(&self, i: usize) -> Option<u64> {
+        let sharing = self
+            .instances
+            .iter()
+            .filter(|x| !x.observed && x.state != State::Gone)
+            .count() as u64;
+        self.parks
+            .as_ref()
+            .map(|p| p.room(&self.instances[i].residue, self.limits.tier.budget()) / sharing.max(1))
+    }
+
+    /// The person asked the host to stop, the session came to rest (`rested`), or in web-test mode the harness printed
+    /// its verdict.
     fn stopping(&self) -> bool {
         apiclient_sandbox::platform::session_ending()
+            || self.rested
             || self.quit == Quit::Committed
             || self.web_test.as_ref().is_some_and(|(r, _)| r.done())
     }
@@ -2565,6 +2597,7 @@ impl Session {
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
             painted: BTreeMap::new(),
             handed: VecDeque::new(),
+            clipboard: Access::default(),
         });
         self.reg.seat(id, seated);
         if let Some(old) = left
@@ -2714,6 +2747,7 @@ impl Session {
         loop {
             self.take_close_requests();
             self.take_second_starts();
+            self.take_clipboard_reads();
             self.take_park_lock()?;
             let quit_due = self.quit_due();
             if self.stopping() {
@@ -2846,7 +2880,11 @@ impl Session {
                 "a solving step stayed held with no pick before it out"
             );
             if out.is_empty() && !self.owes() && !self.presenting() && paced_due.is_none() {
-                return Ok(());
+                if self.rested || self.instances.iter().all(|x| x.state.ended()) {
+                    return Ok(());
+                }
+                self.rested = true;
+                continue;
             }
             // With no process left (the network process too has ended), a window still takes the person's acts
             // and stop; a session no window shows has returned above.
@@ -4279,13 +4317,13 @@ impl Session {
                 "a solving instance stated a person's act, which only the person's world performs: {n:?}"
             )));
         }
-        let Some(key) = self.replay_of(i) else {
+        if self.view.is_none() {
             return Ok(());
-        };
+        }
         let at = self.instances[i].id;
         let reg = &self.reg;
         // A document name is unique within its browsing context group only: every person's root is the seed.
-        let group = self.replays[&key].person;
+        let group = reg.group(at).expect("a seated instance is in a group");
         let record = attest_person_act(
             &mut self.instances[i].handed,
             pay::PERSON_ROOT_NAME,
@@ -4293,6 +4331,10 @@ impl Session {
             &n,
         )
         .map_err(EngineFailure)?;
+        self.instances[i].clipboard = clipboard_access::of_act(&record);
+        let Some(key) = self.replay_of(i) else {
+            return Ok(());
+        };
         let doc = format!("{}{}", pay::PERSON_ROOT_NAME, n.doc);
         match self.counterpart(i, key, &doc) {
             Ok(to) => self.deliver_person_act(to, record),
@@ -4337,8 +4379,76 @@ impl Session {
         solving.ok_or(name)
     }
 
-    /// The zone's record of the person's act it handed instance `i` (attest_person_act): kept only while a solving
-    /// group re-executes `i`'s world, since no other statement of it is relayed.
+    /// The person's clipboard, or `primary`, read for the paste instance `i`'s world performs, asked as rendezvous `req`; its text is
+    /// written into `i` alone. Any other ask, a solving instance's re-execution of the paste among them, is refused at
+    /// once with nothing read: that paste enters nothing there. Answers whether it was answered now.
+    fn clipboard_read(&mut self, i: usize, req: u32, on: Selection) -> Result<bool, EngineFailure> {
+        let me = &mut self.instances[i];
+        let at = me.id;
+        if me.clipboard.read != Some(on) {
+            eprintln!(
+                "[host] @CLIPBOARDREFUSED {}",
+                serde_json::json!({"instance": at.0, "of": "read", "on": format!("{on:?}"), "person": me.observed})
+            );
+            let refused = Owed::HostDecline {
+                req,
+                reason: "no paste of the person's asks for their clipboard".to_owned(),
+            };
+            refused.write(&mut me.process)?;
+            return Ok(true);
+        }
+        me.clipboard.read = None;
+        self.owed_reqs.insert((at, req));
+        let (to, waker) = (self.clipboard_reads.0.clone(), self.pump.waker());
+        clipboard::read_text(on, move |text| {
+            // A session that ended takes nothing.
+            if to.send((at, req, text)).is_ok() {
+                waker.wake();
+            }
+        });
+        Ok(false)
+    }
+
+    /// Each clipboard text read since the last turn, handed to the paste that asked for it, or that there was none.
+    fn take_clipboard_reads(&mut self) {
+        while let Ok((at, req, text)) = self.clipboard_reads.1.try_recv() {
+            eprintln!(
+                "[host] @CLIPBOARDREAD {}",
+                serde_json::json!({"instance": at.0, "bytes": text.as_ref().map(String::len)})
+            );
+            let answer = match text {
+                Some(t) => serde_json::json!({"text": t}),
+                None => serde_json::Value::Null,
+            };
+            let owed = Owed::HostAnswer {
+                req,
+                answer: answer.to_string(),
+            };
+            self.owe(at, owed, Clears::Req(req));
+        }
+    }
+
+    /// Instance `i`'s world copied or selected `text`: put on `on` where such an act of the person's is the one it
+    /// performs, else refused.
+    fn clipboard_write(&mut self, i: usize, on: Selection, text: &str) {
+        let me = &mut self.instances[i];
+        let done = if me.clipboard.take_write(on) {
+            clipboard::write_text(on, text)
+        } else {
+            Err("no act of the person's writes it".to_owned())
+        };
+        let (verb, why) = match done {
+            Ok(()) => ("@CLIPBOARDWRITTEN", None),
+            Err(why) => ("@CLIPBOARDREFUSED", Some(why)),
+        };
+        eprintln!(
+            "[host] {verb} {}",
+            serde_json::json!({"instance": me.id.0, "of": "write", "on": format!("{on:?}"), "person": me.observed,
+                               "bytes": text.len(), "why": why})
+        );
+    }
+
+    /// The zone's record of the person's act it handed instance `i` (attest_person_act), which a window's person does.
     fn handed_person(
         &mut self,
         i: usize,
@@ -4358,7 +4468,7 @@ impl Session {
         detail: serde_json::Value,
         act: u32,
     ) {
-        if self.replay_of(i).is_some() {
+        if self.view.is_some() && self.instances[i].observed {
             self.instances[i].handed.push_back(HandedAct {
                 kind,
                 doc,
@@ -4677,6 +4787,10 @@ impl Session {
         }
         let stopping = self.stopping();
         let closing = self.person_closing();
+        // The solving instances that stop together share what the store can keep, evenly.
+        let room = (stopping && !self.instances[i].parking && !self.instances[i].observed)
+            .then(|| self.park_room(i))
+            .flatten();
         let me = &mut self.instances[i];
         // Stepped for another reason, it states its wait again when it next rests.
         if let Some(pace) = &mut me.pace {
@@ -4688,6 +4802,9 @@ impl Session {
         // result is printed as at any end, then the park document (qjs_park_next), which finish keeps in the
         // profile's park store for the next run's qjs_begin.
         if !me.parking && stopping && !(me.observed && closing) {
+            if let Some(bytes) = room {
+                me.process.qjs_park_room(bytes)?;
+            }
             me.process.qjs_request_park()?;
             me.begin_park(Rest::Work);
         }
@@ -4866,6 +4983,10 @@ impl Session {
             if self.owed_reqs.contains(&(at, asked.req)) {
                 continue;
             }
+            if let Some(on) = notice::clipboard_read(asked.op)? {
+                answered |= self.clipboard_read(i, asked.req, on)?;
+                continue;
+            }
             if asked.op == "unload.prompt" {
                 answered |= self.unload_prompt(i, asked.req)?;
                 continue;
@@ -4928,6 +5049,8 @@ impl Session {
         let me = &mut self.instances[i];
         if step == ENGINE_STEP_STALLED && !answered && me.inbox.is_empty() {
             me.state = State::Stalled;
+            // Its world performs no act any more.
+            me.clipboard = Access::default();
             if let Some(pace) = &mut me.pace
                 && let Some(ms) = me.process.qjs_paced_wait()?
             {
@@ -5098,6 +5221,10 @@ impl Session {
             Effect::UnloadChecked { canceled } => self.unload_checked(i, canceled),
             Effect::NavigationRestart => self.restart_navigation(i),
             Effect::ProofRan => self.proof_ran(i),
+            Effect::ClipboardWrite(on, text) => {
+                self.clipboard_write(i, on, &text);
+                Ok(())
+            }
             Effect::QuitChecked { canceled } => self.quit_checked(i, canceled),
             Effect::UnloadDone => self.unload_done(i),
             Effect::PersonAct(n) => self.relay_person_act(i, n),
@@ -6706,6 +6833,7 @@ impl Session {
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
             painted: BTreeMap::new(),
             handed: VecDeque::new(),
+            clipboard: Access::default(),
         });
         self.release_held_acts(d.group, &name);
         Ok(())
@@ -6716,7 +6844,8 @@ impl Session {
     /// @PEERRESULT <head> <json>` and `[host] @PEERPARK <head> <records>` (two documents are two finding sets,
     /// never merged), and each instance of the person's world's as `[host] @OBSERVEDRESULT <head> <json>`; each
     /// solving instance's last identities folded into the record store, with its partition's size after as
-    /// `[host] @SURFACE <json>`, and its park kept in the park store under its key; every instance torn down.
+    /// `[host] @SURFACE <json>`, and its park kept in the park store under its key; every instance torn down. What
+    /// was filed after the profile was let go of, which no file holds, is counted as `[host] @SURFACEUNWRITTEN <json>`.
     /// An instance gone during the session prints nothing, one failing here goes as it fails (bad_message.rs),
     /// and a session any instance left ends in a failure naming them. Named residual. Not covered: the zone's
     /// acceptance of a result document by the census row sets the engine declares (engine/census_rows.mjs reads them), so a document is printed as the
@@ -6799,6 +6928,14 @@ impl Session {
                 bad_message::gone(world, Some(id), &f);
                 gone.push(f);
             }
+        }
+        // Each solving step before the release was folded in there, and a park runs no page code, so a count here is
+        // something a step filed late.
+        if store.unwritten() > 0 {
+            eprintln!(
+                "[host] @SURFACEUNWRITTEN {}",
+                serde_json::json!({"changes": store.unwritten()})
+            );
         }
         // A session an instance left has no whole result: what it would have found is missing from the surface.
         match gone.first() {
@@ -7132,6 +7269,9 @@ pub fn modifier_bits(m: &Modifiers) -> u32 {
         (m.control, PERSON_KEY_CONTROL),
         (m.alt, PERSON_KEY_ALT),
         (m.meta, PERSON_KEY_META),
+        (m.alt_graph, PERSON_KEY_ALT_GRAPH),
+        (m.caps_lock, PERSON_KEY_CAPS_LOCK),
+        (m.num_lock, PERSON_KEY_NUM_LOCK),
     ]
     .iter()
     .filter(|(held, _)| *held)

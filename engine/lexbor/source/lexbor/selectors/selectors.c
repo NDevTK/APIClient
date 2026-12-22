@@ -375,12 +375,19 @@ lxb_selectors_entry_make_first(lxb_selectors_t *selectors,
     return entry;
 }
 
+/* The parent a combinator steps to: none above the root of the tree matched in. */
+lxb_inline lxb_dom_node_t *
+lxb_selectors_parent(const lxb_selectors_t *selectors, const lxb_dom_node_t *node)
+{
+    return node == selectors->tree_root ? NULL : node->parent;
+}
+
 lxb_inline lxb_dom_node_t *
 lxb_selectors_descendant(lxb_selectors_t *selectors,
                          lxb_selectors_entry_t *entry,
                          lxb_dom_node_t *node)
 {
-    node = node->parent;
+    node = lxb_selectors_parent(selectors, node);
 
     while (node != NULL) {
         if ((node->type == LXB_DOM_NODE_TYPE_ELEMENT || node == selectors->scope)
@@ -389,7 +396,7 @@ lxb_selectors_descendant(lxb_selectors_t *selectors,
             return node;
         }
 
-        node = node->parent;
+        node = lxb_selectors_parent(selectors, node);
     }
 
     return NULL;
@@ -468,7 +475,7 @@ lxb_inline lxb_dom_node_t *
 lxb_selectors_child(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
                     lxb_dom_node_t *root)
 {
-    root = root->parent;
+    root = lxb_selectors_parent(selectors, root);
 
     if (root != NULL
         && (root->type == LXB_DOM_NODE_TYPE_ELEMENT || root == selectors->scope)
@@ -516,7 +523,7 @@ lxb_inline lxb_dom_node_t *
 lxb_selectors_sibling(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
                       lxb_dom_node_t *node)
 {
-    node = node->prev;
+    node = node == selectors->tree_root ? NULL : node->prev;
 
     while (node != NULL) {
         if (node->type == LXB_DOM_NODE_TYPE_ELEMENT) {
@@ -558,7 +565,7 @@ lxb_inline lxb_dom_node_t *
 lxb_selectors_following(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
                         lxb_dom_node_t *node)
 {
-    node = node->prev;
+    node = node == selectors->tree_root ? NULL : node->prev;
 
     while (node != NULL) {
         if (node->type == LXB_DOM_NODE_TYPE_ELEMENT &&

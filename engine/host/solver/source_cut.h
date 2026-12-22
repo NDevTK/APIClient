@@ -65,6 +65,9 @@ struct SourceCutLog *source_cut_rebuild_hold(Flow *f, int path_len);
    its recorded path decides: an arm of a snapshot by its hold, any other flow where its record took the delivery
    (decide_arrival_ahead), which a flow past its record's end takes at once. */
 int  source_cut_delivery_ready(const Flow *f, const char *record, const char *origin);
+/* Ends the running flow `f`'s delivery hold once the path it replays lies behind it with every held record delivered:
+   from there a record, a question or a join comes at its due point, as on any path. */
+void source_cut_hold_settle(Flow *f);
 /* The key the next delivery of `record` from `origin` lands its arrival slot under on `f`'s path (the take's
    decide_arrival_landed): its sender origin, text and occurrence. */
 uint64_t source_cut_routed_key(const Flow *f, const char *record, const char *origin);

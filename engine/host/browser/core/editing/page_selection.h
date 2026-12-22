@@ -14,6 +14,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/editing/editing_behavior.h"
+#include "core/editing/page_place.h"
 #include "core/editing/selection_reveal.h"
 #include "core/editing/page_place.h"
 #include "core/events/event_target.h"
@@ -34,6 +35,9 @@ typedef struct {
     bool          fires;     /* selectstart is being fired */
     bool          reveals;   /* the end a command moved is brought into view */
     bool          backward;
+    bool          modifies;  /* a script's Selection.modify(), by `move` */
+    bool          extends;
+    uint8_t       move;      /* PageMove */
     double        goal;      /* the x a move by a line keeps to, NAN for none */
     JSValue       picked;    /* what is selected once it was not canceled, a live range while a listener runs (owned) */
 } PageSelectionRun;
@@ -48,6 +52,9 @@ bool page_selection_begin(JSContext *ctx, PageSelectionRun *r, JSValueConst targ
 /* Whether `c` changes the selection of the document `target` is in, which is in no control. */
 bool page_selection_takes(JSContext *ctx, JSValueConst target, EditorCommand c);
 void page_selection_begin_command(JSContext *ctx, PageSelectionRun *r, JSValueConst target, EditorCommand c);
+/* Begins Selection API §3's modify(): the selection's focus moved by `move`, with its anchor where `extends` is false. No
+   selectstart is fired for it, and nothing scrolls. */
+void page_selection_begin_modify(JSContext *ctx, PageSelectionRun *r, PageMove move, bool extends);
 /* Runs it: a step code to return, or 0 once it is over. `in` is a re-entry's completion, consumed on every entry. */
 int page_selection_run(JSContext *ctx, JSStepHdr *hdr, PageSelectionRun *r, JSValue in, JSValue **out_cb, int *out_argc);
 

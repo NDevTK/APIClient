@@ -1424,8 +1424,8 @@ QJS_EXPORT void qjs_person_pointer(const char *doc, int kind, double client_x, d
                                         "person's world, or before its frontier was seeded");
     CHECK(doc != NULL && doc[0] != '\0', "the person's pointer act was handed with no document name");
     DCHECKF(kind >= ENGINE_POINTER_MOVE && kind <= ENGINE_POINTER_LEAVE && isfinite(client_x) && isfinite(client_y) &&
-                button >= 0 && button <= 2 && buttons >= 0 && buttons <= 7 && modifiers >= 0 && modifiers <= 15 &&
-                act != 0 && (pressing ? clicks >= 1 && buttons != 0 : clicks >= 0),
+                button >= 0 && button <= 2 && buttons >= 0 && buttons <= 7 && modifiers >= 0 &&
+                modifiers <= (int)ENGINE_KEY_ALL && act != 0 && (pressing ? clicks >= 1 && buttons != 0 : clicks >= 0),
             "the zone's pointer act is none: kind %d at (%g, %g), button %d of %d, modifiers %d, clicks %d, act %u", kind,
             client_x, client_y, button, buttons, modifiers, clicks, act);
     engine_person_pointer(world_doc_intern(doc), &a);
@@ -1450,7 +1450,8 @@ QJS_EXPORT void qjs_person_wheel(const char *doc, double client_x, double client
                                         "person's world, or before its frontier was seeded");
     CHECK(doc != NULL && doc[0] != '\0', "the person's wheel was handed with no document name");
     DCHECKF(isfinite(delta_x) && isfinite(delta_y) && (delta_x != 0.0 || delta_y != 0.0) && modifiers >= 0 &&
-                modifiers <= 15, "the zone's wheel turns by (%g, %g) with modifiers %d", delta_x, delta_y, modifiers);
+                modifiers <= (int)ENGINE_KEY_ALL,
+            "the zone's wheel turns by (%g, %g) with modifiers %d", delta_x, delta_y, modifiers);
     engine_person_wheel(world_doc_intern(doc), &w);
 }
 
@@ -1500,7 +1501,8 @@ QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, c
                                         "person's world, or before its frontier was seeded");
     CHECK(key != NULL && code != NULL && text != NULL, "qjs_person_key was handed no key, code or text");
     DCHECKF((pressed == 0 || pressed == 1) && (repeat == 0 || repeat == 1) && location >= 0 && location <= 3 &&
-                key_code >= 0 && modifiers >= 0 && modifiers <= 15 && *key != '\0' && (pressed || *text == '\0'),
+                key_code >= 0 && modifiers >= 0 && modifiers <= (int)ENGINE_KEY_ALL && *key != '\0' &&
+                (pressed || *text == '\0'),
             "the zone's key is not one UI Events states: pressed %d repeat %d location %d keyCode %d modifiers %d "
             "key \"%s\" text \"%s\"", pressed, repeat, location, key_code, modifiers, key, text);
     engine_person_key(&k);
@@ -2962,6 +2964,11 @@ QJS_EXPORT void qjs_request_park(void)
                     "write out, and the host would store an empty residue over whatever it had");
     engine_request_park();
 }
+
+/* How many bytes of this instance's park, its records and its blobs, the host's store can keep; every byte until it says.
+   A park that would pass it writes the members of most value and says how many it left (solver/cold.h's
+   cold_park_set_room). Stated again before each park, since another instance's park takes of the same store. */
+QJS_EXPORT void qjs_park_room(uint64_t bytes) { cold_park_set_room(bytes); }
 
 /* A host instrument's program, asked of every live timeline: how a driver obtains a JS value computed in the
    analysed document's realm with this engine's unknowns on their concrete examples (solver/engine.h's
