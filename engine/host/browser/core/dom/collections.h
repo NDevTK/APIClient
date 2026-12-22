@@ -78,6 +78,20 @@ JSValue collections_document_named(JSContext *ctx, JSValueConst owner, const cha
    A predicate, not a name. */
 JSValue collections_links(JSContext *ctx, JSValueConst owner);
 
+/* HTML §4.10.7 The select element's `options` and `selectedOptions` of the select `select` wraps, [SameObject]:
+   an HTMLOptionsCollection of its list of options and an HTMLCollection of the selected ones. Owned. */
+JSValue collections_options(JSContext *ctx, JSValueConst select);
+JSValue collections_selected_options(JSContext *ctx, JSValueConst select);
+/* HTMLOptionsCollection's implementation test, and the select such a collection is rooted on (NULL for any other
+   value). */
+bool collections_is_options(JSValueConst v);
+lxb_dom_node_t *collections_options_select(JSContext *ctx, JSValueConst v);
+
+/* The `length` getter, `item` and `namedItem` declared for one more interface (`iface`, implemented by what `is`
+   accepts): an HTMLOptionsCollection's own, and HTMLSelectElement's, which act like its options collection's. */
+typedef struct { int length, item, named_item; } CollectionMembers;
+void collections_declare_members(JSContext *ctx, bool (*is)(JSValueConst), const char *iface, CollectionMembers *m);
+
 /* HTML §3.1.7 "DOM tree accessors"' getElementsByName, LIVE over `owner`'s subtree and — alone among the
    by-name walks here — a NodeList rather than an HTMLCollection, because that is what its IDL line returns.
    Its filter is HTML §2.1.3 "XML compatibility"'s HTML ELEMENTS whose `name` attribute is IDENTICAL to

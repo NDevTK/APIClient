@@ -3530,7 +3530,8 @@ for (const [path, { masked }] of env.sources) {
 const indexedTable = new Set(indexedRows);
 const indexedUnbacked = indexedRows.filter((i) => !indexedDecls.has(i) && (installedBy.has(i) || stubbedBy.has(i)));
 const indexedUnbuilt = indexedRows.filter((i) => !indexedDecls.has(i) && !installedBy.has(i) && !stubbedBy.has(i));
-const indexedStray = [...indexedDecls.keys()].filter((i) => !indexedTable.has(i)).sort();
+/* An interface that inherits its getter (HTMLOptionsCollection, HTMLCollection's) names no row of its own. */
+const indexedStray = [...indexedDecls.keys()].filter((i) => !chainOf(i).some((b) => indexedTable.has(b))).sort();
 console.log(`[idl-audit] §3.7.9 step 1.1 census over ${ROOT_SAID}: ${indexedRows.length} interfaces declare an ` +
             `indexed property getter; ${indexedRows.length - indexedUnbacked.length - indexedUnbuilt.length} ` +
             `built with an IdlIndexedDecl, ${indexedUnbacked.length} built without one, ` +

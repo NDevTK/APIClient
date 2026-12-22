@@ -27,6 +27,7 @@
 #include "core/html/custom_elements.h"
 #include "core/html/html_base_element.h"
 #include "core/html/html_details.h"
+#include "core/html/html_option.h"
 #include "core/html/html_dialog.h"
 #include "core/html/html_iframe.h"
 #include "core/html/html_image.h"
@@ -248,6 +249,7 @@ int node_insert_run(JSContext *ctx, JSStepHdr *hdr, NodeInsertState *s, int base
             lxb_dom_node_t *n = s->cursor;
 
             realm = document_realm_of(n);
+            html_option_inserted(realm ? realm : ctx, n);                       /* STEP 7.7.1, connected or not */
             if (s->connected) {
                 html_base_element_insertion_steps(n);                           /* STEP 7.7.1 */
                 if (s->realm_steps) element_insertion_steps(n);
@@ -307,6 +309,7 @@ void node_parser_insertion_steps(lxb_dom_node_t *node)
     for (n = node; connected && n; n = node_next_in(n, node)) {                 /* STEP 7.7 */
         html_base_element_insertion_steps(n);
         if (ctx && n->type == LXB_DOM_NODE_TYPE_ELEMENT) {
+            html_option_inserted(ctx, n);
             /* HTML §4.2.5.3 "Pragma directives"' content security policy state, then HTML §4.2.5.1's `referrer`,
                both run "when the meta element is inserted": a later element's fetch is judged under them. */
             document_meta_csp_inserted(lxb_dom_interface_element(n));

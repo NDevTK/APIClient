@@ -49,6 +49,7 @@
 #include "core/frame/csp_source_list.h"   /* CSP §6.4.2.1's per-ancestor frame-ancestors match */
 #include "core/dom/dom_token_list.h"
 #include "core/dom/collections.h"
+#include "core/html/html_options_collection.h"
 #include "core/dom/mutation_observer.h"
 #include "core/dom/attr.h"
 #include "core/dom/attr_list.h"
@@ -5055,6 +5056,7 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
     range_install(ctx, global);             /* §5.3 AbstractRange, §5.5 StaticRange, §5.6 Range */
     selection_install(ctx, global);         /* Selection API §3 Selection, its interface object */
     collections_install(ctx, global);       /* §4.2.10.1 Interface NodeList, §4.2.10.2 Interface HTMLCollection */
+    html_options_collection_install(ctx, global);   /* HTML §2.6.4.3 HTMLOptionsCollection */
     mutation_observer_install(ctx, global); /* §4.3.1 MutationObserver, §4.3.3 MutationRecord */
     attr_install(ctx, global);              /* §4.9.1/§4.9.2 NamedNodeMap and Attr */
     document_fragment_install(ctx, global); /* §4.7 DocumentFragment, which is constructible */

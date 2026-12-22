@@ -45,6 +45,7 @@
 #include "core/input/mouse_pointer.h"
 #include "core/html/autofocus.h"
 #include "core/html/html_element.h"
+#include "core/html/html_select.h"
 #include "core/svg/svg_element.h"   /* SVG 2 §4.4.1 */
 #include "core/svg/svg_uri_reference.h"
 #include "core/html/custom_elements.h"
@@ -2437,6 +2438,8 @@ static void element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const ch
     html_base_element_attr_changed(rctx, el, ns, local);
     /* HTML §4.10.10 "The option element": `selected`, whose steps depend on whether it was added or removed. */
     html_option_attr_changed(rctx, el, ns, local, old_val, val);
+    /* HTML §4.10.7 "The select element": `size` and `multiple`. */
+    html_select_attr_changed(rctx, el, ns, local, old_val, val);
     /* HTML §4.11.4 "The dialog element": `open`, likewise. This makes and destroys a dialog's close watcher. */
     html_dialog_attr_changed(rctx, el, ns, local, old_val, val);
     /* HTML §4.11.1 "The details element": `open` and `name`. */

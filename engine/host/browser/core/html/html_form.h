@@ -320,6 +320,10 @@ JSValue html_form_select_option_list(JSContext *ctx, lxb_dom_node_t *select);
    walk of `select`'s descendants (its first for NULL), or NULL at the end. The list of options is the `option`
    elements among the nodes it answers. */
 lxb_dom_node_t *html_form_option_list_walk_next(lxb_dom_node_t *select, lxb_dom_node_t *node);
+/* HTML §4.10.7's display size of a select. */
+long html_form_select_display_size(lxb_dom_element_t *sel);
+/* HTML §4.10.10: whether an option is disabled, by its own attribute or its optgroup's. */
+bool html_option_is_disabled(lxb_dom_node_t *opt);
 
 /* §4.10.10's "collect option text given option and false" (an option's `text`), one node of the option's
    subtree per step: `begin`, then `step` until `done`; `result` borrows the stripped and collapsed text until
@@ -347,12 +351,6 @@ JSValue html_form_selected_options(JSContext *ctx, JSValueConst select);
    and the display size are this file's reads. Idempotent, and a write that changes nothing records nothing, so
    §4.10.10's readers may run it at every read rather than each carrying a copy of its outcome. */
 void html_form_selectedness_setting_algorithm(JSContext *ctx, lxb_dom_node_t *select);
-
-/* THE SELECT WHOSE LIST OF OPTIONS HOLDS THIS OPTION, or NULL — what §4.10.10's "cause the element to ask for a
-   reset" resolves. NOT the nearest `select` ancestor: §4.10.7's walk stops descending at a nested `optgroup`, a
-   `datalist`, an `hr` and an `option`, so an option under one of those has a select ancestor and is in no list
-   of options, and the candidate's own list is what decides. */
-lxb_dom_node_t *html_form_select_of_option(JSContext *ctx, lxb_dom_node_t *opt);
 
 /* Step 5.1's first condition: "field has a `datalist` element ancestor". */
 bool html_form_has_datalist_ancestor(JSValueConst wrap);

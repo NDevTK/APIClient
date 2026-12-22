@@ -56,7 +56,8 @@
 #include "core/html/parse_url.h"
 #include "core/html/html_form_named.h"
 #include "core/html/hyperlink.h"   /* §4.6.5's get an element's noopener, which step 21 runs */
-#include "core/html/html_option.h"   /* §4.10.10's SELECTEDNESS, which §4.10.7's algorithm below is the writer of */
+#include "core/html/html_option.h"
+#include "core/html/html_select.h"   /* §4.10.7's selectedness algorithm's other members */
 #include "core/html/input_checkedness.h"
 #include "core/html/input_picker.h"
 #include "core/html/input_value.h"
@@ -64,6 +65,7 @@
 #include "core/html/text_control_selection.h"
 #include "core/html/user_activation.h"
 #include "core/url/url.h"
+#include "core/timing/thread_work.h"
 #include "solver/concolic.h"
 #include "solver/dom_cow.h"
 #include "solver/endpoint.h"
@@ -2830,13 +2832,7 @@ static bool form_control_receiver(JSContext *ctx, JSValueConst this_val, int i, 
    §4.10.4's `label`, §4.10.10's `option` and §4.10.16's `legend` — each DELEGATE by a different algorithm and
    are each built at the section that states them: form_label_control below, core/html/html_option.c's ancestor
    walk, and js_legend_form below. None of the three is a listed form-associated element and none has a form
-   owner, which is why none of them could ever have been an eighth row of the table above.
-   ITS OPTION CLAUSE'S STATED REASON WAS WRONG, and it is recorded rather than deleted because the next reader
-   will re-derive it the same way: it said §4.10.10's walk is not html_form_select_of_option because the two
-   `disagree for exactly the options that sit under one of those` bail-out ancestors, and they agree for EVERY
-   tree — §4.10.7's descent skips the DESCENDANTS of exactly those elements, so `reached by the descent` and
-   `no bail-out ancestor between` are one condition. The remedy was right and the reason was not; the reasons
-   that do hold are at the walk, where whoever doubts it will be standing. */
+   owner, which is why none of them could ever have been an eighth row of the table above. */
 static JSValue js_form_control_form(JSContext *ctx, JSValueConst this_val, int magic)
 {
     if (!form_control_receiver(ctx, this_val, magic, "form")) return JS_EXCEPTION;
@@ -3062,7 +3058,6 @@ bool html_form_control_is_disabled(JSContext *ctx, JSValueConst wrap)
     return form_node_is_disabled(node_of(wrap));
 }
 
-static bool option_is_disabled(lxb_dom_node_t *opt);   /* §4.10.10's, defined with the list of options below */
 
 bool html_element_actually_disabled(JSContext *realm, lxb_dom_node_t *n, bool *kind)
 {
@@ -3080,7 +3075,7 @@ bool html_element_actually_disabled(JSContext *realm, lxb_dom_node_t *n, bool *k
     }
     if (tag_is(n, "optgroup") || tag_is(n, "option")) {
         *kind = true;
-        if (tag_is(n, "optgroup") ? has_attr(lxb_dom_interface_element(n), "disabled") : option_is_disabled(n))
+        if (tag_is(n, "optgroup") ? has_attr(lxb_dom_interface_element(n), "disabled") : html_option_is_disabled(n))
             return true;
         sel = html_option_nearest_ancestor_select(n);
         return sel != NULL && form_node_is_disabled(sel);
@@ -3270,7 +3265,7 @@ bool html_form_needs_dirname_entry(JSValueConst wrap)
 
 /* An option's DISABLEDNESS, §4.10.10's own steps — its `disabled` attribute, or the first ancestor optgroup's,
    stopping at a select/hr/datalist/option. NOT the form-control rule: an option is not a form control. */
-static bool option_is_disabled(lxb_dom_node_t *opt)
+bool html_option_is_disabled(lxb_dom_node_t *opt)
 {
     lxb_dom_node_t *a;
 
@@ -3322,7 +3317,7 @@ JSValue html_form_select_option_list(JSContext *ctx, lxb_dom_node_t *select)
 
 /* §4.10.7's DISPLAY SIZE: the `size` attribute parsed as a non-negative integer, or 4 when `multiple` is
    present and 1 otherwise. */
-static long select_display_size(lxb_dom_element_t *sel)
+long html_form_select_display_size(lxb_dom_element_t *sel)
 {
     size_t len = 0, i;
     const char *v = attr_of(sel, "size", &len);
@@ -3348,7 +3343,7 @@ JSValue html_form_placeholder_label_option(JSContext *ctx, JSValueConst select)
     /* §4.10.7's three conditions, in the order it states them: `required` is specified, the display size is 1,
        and the FIRST option in the list of options has the empty string as its value and the select — not an
        optgroup — as its parent. */
-    if (!sel || !has_attr(sel, "required") || select_display_size(sel) != 1) return JS_NULL;
+    if (!sel || !has_attr(sel, "required") || html_form_select_display_size(sel) != 1) return JS_NULL;
     list = html_form_select_option_list(ctx, n);
     if (js_array_len(ctx, list) == 0) { JS_FreeValue(ctx, list); return JS_NULL; }
     first = JS_GetPropertyUint32(ctx, list, 0);
@@ -3364,96 +3359,33 @@ JSValue html_form_placeholder_label_option(JSContext *ctx, JSValueConst select)
     return r;
 }
 
-/* §4.10.7's SELECTEDNESS SETTING ALGORITHM, both of its steps, as the WRITE the standard states:
- *   1. "If element's multiple attribute is absent, and element's display size is 1, and no option elements in
- *      the element's list of options have their selectedness set to true, then set the selectedness of the
- *      first option element in the list of options in tree order that is not disabled, if any, to true, and
- *      return."
- *   2. "If element's multiple attribute is absent, and two or more option elements in element's list of options
- *      have their selectedness set to true, then set the selectedness of all but the last option element with
- *      its selectedness set to true in the list of options in tree order to false."
- * Step 1 is why `<select name=x><option>a<option>b</select>` submits `x=a` with no `selected` attribute
- * anywhere. Every write goes through html_option_set_selectedness, which records nothing when the answer would
- * not change — so this being IDEMPOTENT is a property of the delta and not only of the arithmetic, which is
- * what lets §4.10.10's readers run it rather than each carrying a copy of its outcome. */
+/* HTML §4.10.7 The select element: "To run the selectedness setting algorithm given select". A write that changes
+   nothing records nothing, so a reader of selectedness may run it at each read.
+   Named residual. Not covered: a rest inside the walk, which visits every node the list of options is found among in
+   one step, charged as work. Next diff builds: the walk as a machine the readers embed, over
+   html_form_option_list_walk_next. Absence shows as: one step of `select.value` charged thousands of nodes. */
 void html_form_selectedness_setting_algorithm(JSContext *ctx, lxb_dom_node_t *select)
 {
-    lxb_dom_element_t *sel;
-    JSValue list;
-    uint32_t len, i;
-    bool multiple;
-    int selected_n = 0, last_selected = -1, first_enabled = -1;
+    lxb_dom_element_t *sel, *first_enabled = NULL, *last_selected = NULL;
+    lxb_dom_node_t *n;
 
     DCHECK(select != NULL && tag_is(select, "select"),
-           "§4.10.7's selectedness setting algorithm was run on something that is not a select element — it is "
-           "stated over a select's LIST OF OPTIONS, so a caller that reached here with anything else has "
-           "resolved an option's select wrongly");
+           "the selectedness setting algorithm was run on something that is not a select element");
     sel = lxb_dom_interface_element(select);
-    multiple = has_attr(sel, "multiple");
-    if (multiple) return;   /* both steps are conditioned on the attribute being ABSENT */
-    list = html_form_select_option_list(ctx, select);
-    len = js_array_len(ctx, list);
-    for (i = 0; i < len; i++) {
-        JSValue opt = JS_GetPropertyUint32(ctx, list, i);
-        lxb_dom_node_t *on = node_of(opt);
+    if (has_attr(sel, "multiple") || html_select_shows_none(select)) return;
+    for (n = html_form_option_list_walk_next(select, NULL); n; n = html_form_option_list_walk_next(select, n)) {
+        lxb_dom_element_t *option = lxb_dom_interface_element(n);
 
-        if (on && html_option_selectedness(lxb_dom_interface_element(on))) {
-            selected_n++;
-            last_selected = (int)i;
+        thread_work_charge(THREAD_WORK_DOM_WALK, 1);
+        if (!html_option_is(n)) continue;
+        if (html_option_selectedness(option)) {
+            if (last_selected) html_option_set_selectedness(ctx, last_selected, false);
+            last_selected = option;
         }
-        if (first_enabled < 0 && on && !option_is_disabled(on)) first_enabled = (int)i;
-        JS_FreeValue(ctx, opt);
+        if (!first_enabled && !html_option_is_disabled(n)) first_enabled = option;
     }
-    if (select_display_size(sel) == 1 && selected_n == 0) {                     /* step 1 */
-        if (first_enabled >= 0) {
-            JSValue opt = JS_GetPropertyUint32(ctx, list, (uint32_t)first_enabled);
-
-            html_option_set_selectedness(ctx, element_of_value(opt), true);
-            JS_FreeValue(ctx, opt);
-        }
-        JS_FreeValue(ctx, list);
-        return;   /* "and return" — the step's own last clause, and step 2 has nothing to clear anyway */
-    }
-    if (selected_n >= 2) {                                                      /* step 2 */
-        for (i = 0; i < len; i++) {
-            JSValue opt;
-
-            if ((int)i == last_selected) continue;   /* "all but the LAST" */
-            opt = JS_GetPropertyUint32(ctx, list, i);
-            if (node_of(opt)) html_option_set_selectedness(ctx, element_of_value(opt), false);
-            JS_FreeValue(ctx, opt);
-        }
-    }
-    JS_FreeValue(ctx, list);
-}
-
-/* THE SELECT WHOSE LIST OF OPTIONS HOLDS THIS OPTION, or NULL — what §4.10.10's "cause the element to ask for a
-   reset" needs, since §4.10.7 states the reset over "an option element in the list of options". MEMBERSHIP IS
-   NOT AN ANCESTOR TEST and is not re-derived here: the nearest `select` ancestor is only a CANDIDATE, because
-   §4.10.7's walk stops descending at a nested `optgroup`, a `datalist`, an `hr` and an `option`, so an option
-   inside one of those has a select ancestor and is in no list of options. The candidate's own list is what
-   decides, which keeps ONE statement of what that list is. */
-lxb_dom_node_t *html_form_select_of_option(JSContext *ctx, lxb_dom_node_t *opt)
-{
-    lxb_dom_node_t *a, *select = NULL;
-    JSValue list;
-    uint32_t len, i;
-    bool found = false;
-
-    if (!opt) return NULL;
-    for (a = opt->parent; a; a = a->parent)
-        if (tag_is(a, "select")) { select = a; break; }
-    if (!select) return NULL;
-    list = html_form_select_option_list(ctx, select);
-    len = js_array_len(ctx, list);
-    for (i = 0; i < len && !found; i++) {
-        JSValue o = JS_GetPropertyUint32(ctx, list, i);
-
-        found = node_of(o) == opt;
-        JS_FreeValue(ctx, o);
-    }
-    JS_FreeValue(ctx, list);
-    return found ? select : NULL;
+    if (!last_selected && first_enabled && html_form_select_display_size(sel) == 1)
+        html_option_set_selectedness(ctx, first_enabled, true);
 }
 
 JSValue html_form_selected_options(JSContext *ctx, JSValueConst select)
@@ -3477,7 +3409,7 @@ JSValue html_form_selected_options(JSContext *ctx, JSValueConst select)
         lxb_dom_node_t *on = node_of(opt);
 
         /* §4.10.22.4 step 5.6's own condition: selectedness true AND not disabled. */
-        if (on && html_option_selectedness(lxb_dom_interface_element(on)) && !option_is_disabled(on))
+        if (on && html_option_selectedness(lxb_dom_interface_element(on)) && !html_option_is_disabled(on))
             JS_DefinePropertyValueUint32(ctx, out, k++, JS_DupValue(ctx, opt), JS_PROP_C_W_E);
         JS_FreeValue(ctx, opt);
     }

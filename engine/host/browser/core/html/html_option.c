@@ -13,8 +13,11 @@
 #include "core/dom/document.h"
 #include "core/dom/element.h"
 #include "core/dom/node.h"
+#include "core/dom/node_replace.h"
 #include "core/html/html_form.h"
 #include "core/html/html_option.h"
+#include "core/html/html_select.h"
+#include "core/timing/thread_work.h"
 #include "solver/concolic.h"
 #include "solver/dom_cow.h"
 
@@ -23,7 +26,7 @@
 #define OPT_SELECTEDNESS "selectedness"
 #define OPT_DIRTINESS    "optionDirtiness"
 
-static int  g_id_factory = -1, g_id_set_selected = -1;
+static int  g_id_factory = -1, g_id_set_selected = -1, g_id_set_text = -1;
 static bool g_ready;
 
 static bool opt_tag_is(const lxb_dom_node_t *n, const char *name)
@@ -34,6 +37,16 @@ static bool opt_tag_is(const lxb_dom_node_t *n, const char *name)
     if (!n || n->type != LXB_DOM_NODE_TYPE_ELEMENT || n->ns != LXB_NS_HTML) return false;
     local = lxb_dom_element_local_name(lxb_dom_interface_element((lxb_dom_node_t *)n), &len);
     return local && len == strlen(name) && memcmp(local, name, len) == 0;
+}
+
+bool html_option_is(const lxb_dom_node_t *n)
+{
+    return opt_tag_is(n, "option");
+}
+
+bool html_optgroup_is(const lxb_dom_node_t *n)
+{
+    return opt_tag_is(n, "optgroup");
 }
 
 /* ---- §4.10.10's two boolean states ------------------------------------------------------------------------ */
@@ -115,7 +128,7 @@ JSValue html_option_text(JSContext *ctx, lxb_dom_element_t *opt)
     return out;
 }
 
-static void option_set_dirtiness(JSContext *ctx, lxb_dom_element_t *opt)
+void html_option_set_dirtiness(JSContext *ctx, lxb_dom_element_t *opt)
 {
     if (html_option_dirtiness(opt)) return;
     node_internal_slot_set(ctx, lxb_dom_interface_node(opt), OPT_DIRTINESS, JS_TRUE);
@@ -136,17 +149,42 @@ void html_option_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
                               const char *old_val, const char *val)
 {
     bool present;
+    lxb_dom_node_t *select;
 
-    (void)val;
-    if (ns != NULL || !local || strcmp(local, "selected") != 0) return;
-    if (!opt_tag_is(lxb_dom_interface_node(el), "option")) return;
-    if (html_option_dirtiness(el)) return;   /* "if its dirtiness is false" — the whole of what dirtiness does */
-    /* The new state is read off the element (this hook runs AFTER the write), and the old one off `old_val`,
-       which is NULL exactly when the attribute was absent: present afterwards with a non-NULL old value is a
-       value overwrite, neither added nor removed, and the steps name nothing to do. */
-    present = dom_attr_get_ns(el, NULL, "selected") != NULL;
-    if (present && old_val != NULL) return;   /* a value overwrite: neither added nor removed */
-    html_option_set_selectedness(ctx, el, present);
+    if (ns != NULL || !local || (strcmp(local, "selected") != 0 && strcmp(local, "disabled") != 0)) return;
+    if (!html_option_is(lxb_dom_interface_node(el)) || !old_val == !val) return;
+    select = html_option_nearest_ancestor_select(lxb_dom_interface_node(el));
+    /* Whether the attribute is present now is read off the element, since this runs after the write. */
+    present = strcmp(local, "selected") == 0 && dom_attr_get_ns(el, NULL, "selected") != NULL;
+    if (strcmp(local, "selected") == 0 && !html_option_dirtiness(el)) {
+        html_option_set_selectedness(ctx, el, present);
+        if (present && select) {
+            html_select_option_selected(ctx, select, lxb_dom_interface_node(el));
+            return;
+        }
+    }
+    if (select) html_select_reset_selectedness(ctx, select);
+}
+
+void html_option_inserted(JSContext *ctx, lxb_dom_node_t *n)
+{
+    lxb_dom_node_t *select;
+
+    if (!html_option_is(n)) return;
+    select = html_option_nearest_ancestor_select(n);
+    if (!select) return;
+    if (html_option_selectedness(lxb_dom_interface_element(n))) html_select_option_selected(ctx, select, n);
+    else html_select_reset_selectedness(ctx, select);
+}
+
+/* The select whose list the option was in: its ancestors within the removed tree, then `parent` and its. */
+void html_option_removed(JSContext *ctx, lxb_dom_node_t *n, lxb_dom_node_t *parent)
+{
+    lxb_dom_node_t *select;
+
+    if (!html_option_is(n) || html_option_nearest_ancestor_select(n)) return;
+    select = html_select_is(parent) ? parent : html_option_nearest_ancestor_select(parent);
+    if (select) html_select_reset_selectedness(ctx, select);
 }
 
 void html_option_ask_for_a_reset(JSContext *ctx, lxb_dom_element_t *opt)
@@ -154,7 +192,7 @@ void html_option_ask_for_a_reset(JSContext *ctx, lxb_dom_element_t *opt)
     lxb_dom_node_t *select;
 
     if (!opt) return;
-    select = html_form_select_of_option(ctx, lxb_dom_interface_node(opt));
+    select = html_option_nearest_ancestor_select(lxb_dom_interface_node(opt));
     if (select) html_form_selectedness_setting_algorithm(ctx, select);
 }
 
@@ -174,39 +212,9 @@ static lxb_dom_element_t *option_receiver(JSContext *ctx, JSValueConst this_val,
 
 /* ---- §4.10.10's `form` IDL attribute ---------------------------------------------------------------------- */
 
-/* HTML §4.10.10 "The option element"'s OWN ANCESTOR WALK: "To get the nearest ancestor select given an Element
-   element, run these steps. They return a select or null."
-     1. "Let ancestorOptgroup be null."
-     2. "For each ancestor of element's ancestors, in reverse tree order:"
-        1. "If ancestor is a datalist, hr, or option element, then return null."
-        2. "If ancestor is an optgroup element:"
-           1. "If ancestorOptgroup is not null, then return null."
-           2. "Set ancestorOptgroup to ancestor."
-        3. "If ancestor is a select, then return ancestor."
-     3. "Return null."
-   REVERSE TREE ORDER OVER ANCESTORS IS NEAREST-FIRST, which is the whole of what the bail-outs mean: they are
-   about what stands BETWEEN the element and its select, so a root-first walk would answer the select for
-   `<select><datalist><option>` and make every step under it dead.
-
-   WHY THIS IS NOT html_form_select_of_option, AND THE REASON IS NOT THE ONE THE RESIDUAL THAT ORDERED IT GAVE.
-   That residual said the two `disagree for exactly the options that sit under one of those` bail-out
-   ancestors — ITS OWN WORDS, backticked here because they are this tree's prose and not a standard's. THEY DO
-   NOT DISAGREE: §4.10.7's list of options skips the DESCENDANTS of a `select`, `hr`, `option`, `datalist` or
-   nested `optgroup`, and a node is skipped over only when it is an ancestor of the option — so `reached by the
-   descent from S` and `no bail-out ancestor strictly between the option and S` are the same condition, the
-   select arm being vacuous because S is the first select ancestor. Both answer NULL for every one of the named
-   shapes, and the equality holds for every tree.
-   THE REAL REASONS ARE THREE, AND EACH OUTLIVES THAT COINCIDENCE:
-     - It is a coincidence. The two skip lists are stated in two sections over two different concepts — one is
-       MEMBERSHIP of a select's list of options, the other is a walk "given an Element" with three call sites in
-       the standard — and nothing makes them move together. A shared predicate would be §A-PREDICATE-THAT-
-       ANSWERS-TWO-QUESTIONS exactly: agreeing only by a fact stated in another function.
-     - The two IMPLEMENTATIONS here already disagree. This walk asks the NAMESPACE (opt_tag_is), and
-       html_form.c's list-of-options descent does not (its tag_is is local-name only), so a foreign-namespace
-       element whose local name is `datalist` between a select and an option empties that select's list of
-       options while leaving this walk's answer the select — and this walk is the one the standard agrees with.
-     - It costs a subtree. select_of_option builds the whole list of options as a JS array, minting a wrapper
-       per option, to answer what the standard answers with a parent loop and no allocation. */
+/* HTML §4.10.10 The option element: "To get the nearest ancestor select given element". Reverse tree order over ancestors
+   is nearest first, so the ancestors that end the walk are the ones between the element and its select, and the option
+   elements a select is the answer for are exactly its list of options. */
 lxb_dom_node_t *html_option_nearest_ancestor_select(const lxb_dom_node_t *element)
 {
     lxb_dom_node_t *ancestor;
@@ -270,6 +278,8 @@ static JSValue js_option_get_selected(JSContext *ctx, JSValueConst this_val, int
 static JSValue js_option_set_selected(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     lxb_dom_element_t *el = option_receiver(ctx, this_val, "selected");
+    lxb_dom_node_t *select;
+    bool on;
 
     (void)magic;
     if (!el) return JS_EXCEPTION;
@@ -277,10 +287,103 @@ static JSValue js_option_set_selected(JSContext *ctx, JSValueConst this_val, JSV
                            "is the declaration's conversion and it FORKS an unknown value there, so a body that "
                            "coerced it here would answer `true` for every concolic and collapse the world the "
                            "fork exists to keep");
-    html_option_set_selectedness(ctx, el, JS_ToBool(ctx, val) != 0);
-    option_set_dirtiness(ctx, el);
-    html_option_ask_for_a_reset(ctx, el);
+    on = JS_ToBool(ctx, val) != 0;
+    select = html_option_nearest_ancestor_select(lxb_dom_interface_node(el));
+    html_option_ask_for_a_reset(ctx, el);   /* the state assigned over is the settled one */
+    /* Chromium leaves an option of a select alone, its dirtiness too, when the assignment changes nothing
+       (measured in Chrome 159.0.8154.112, whose source cites crbug.com/570367). */
+    if (select && html_option_selectedness(el) == on) return JS_UNDEFINED;
+    html_option_set_selectedness(ctx, el, on);
+    html_option_set_dirtiness(ctx, el);
+    if (!select) return JS_UNDEFINED;
+    if (on) html_select_option_selected(ctx, select, lxb_dom_interface_node(el));
+    else html_select_reset_selectedness(ctx, select);
     return JS_UNDEFINED;
+}
+
+/* ---- `index` and `text` ------------------------------------------------------------------------------------ */
+
+/* "An option element's index is the number of option elements that are in the same list of options but that come
+   before it in tree order. If the option element is not in a list of options, then the option element's index is
+   zero." */
+static JSValue js_option_index(JSContext *ctx, JSValueConst this_val, int magic)
+{
+    lxb_dom_element_t *el = option_receiver(ctx, this_val, "index");
+    lxb_dom_node_t *opt, *select, *n;
+    int32_t index = 0;
+
+    (void)magic;
+    if (!el) return JS_EXCEPTION;
+    opt = lxb_dom_interface_node(el);
+    select = html_option_nearest_ancestor_select(opt);
+    if (!select) return JS_NewInt32(ctx, 0);
+    for (n = html_form_option_list_walk_next(select, NULL); n && n != opt;
+         n = html_form_option_list_walk_next(select, n)) {
+        thread_work_charge(THREAD_WORK_DOM_WALK, 1);
+        if (html_option_is(n)) index++;
+    }
+    DCHECK(n == opt, "an option's nearest ancestor select has a list of options without it");
+    return JS_NewInt32(ctx, index);
+}
+
+/* "The text getter steps are to return the result of get HTML-aware text content given this and false." */
+static JSValue js_option_get_text(JSContext *ctx, JSValueConst this_val, int magic)
+{
+    lxb_dom_element_t *el = option_receiver(ctx, this_val, "text");
+
+    (void)magic;
+    return el ? html_option_text(ctx, el) : JS_EXCEPTION;
+}
+
+#define OPTION_TEXT_SET_STAGES(X) \
+    X(OTS_START, "HTML §4.10.10 text setter steps (DOM §4.4 string replace all steps 1-2)") \
+    NODE_REPLACE_ALL_ALGO_STAGES(X, OTS_RA, "HTML §4.10.10 text setter steps → DOM §4.4 string replace all step 3") \
+    X(OTS_DONE,  "HTML §4.10.10 text setter steps (replace all is done)")
+enum { IDL_STEP_STAGE_BASE(OPTION_TEXT_SET_STAGES) OPTION_TEXT_SET_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const OPTION_TEXT_SET_STEPS[] = { OPTION_TEXT_SET_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+static void option_text_set_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    node_replace_all_visit(ctx, st, v);
+}
+
+static const char *option_text_set_script_forbidden(int stage, const void *st)
+{
+    (void)st;
+    return node_replace_all_script_forbidden(stage, OTS_RA_RM_RANGES);
+}
+
+/* "The text setter steps are to string replace all with the given value within this." */
+static int js_option_set_text(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
+                              JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    (void)out_cb; (void)out_argc;
+    JS_FreeValue(ctx, cb_result);
+    *presult = JS_UNDEFINED;
+    STEP_DISPATCH(OPTION_TEXT_SET_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(OTS_START);
+    DCHECK(argc == 1, "HTMLOptionElement.text= reached its body without its converted value");
+    if (node_string_replace_all_start(ctx, hdr, st, argv[0], node_of(hdr->this_val), OTS_RA_RM_RANGES, OTS_DONE) < 0)
+        return JS_STEP_ABRUPT;
+    return JS_STEP_YIELD;
+
+    NODE_REPLACE_ALL_ALGO_STAGES(JS_STEP_STAGE_ARM, OTS_RA, "")
+    return node_replace_all_run(ctx, hdr, st, OTS_RA_RM_RANGES);
+
+    STEP_ARM(OTS_DONE);
+    return JS_STEP_DONE;
+}
+
+static const IdlStepDecl OPTION_TEXT_SET_STEP = {
+    js_option_set_text, sizeof(NodeReplaceAllState), option_text_set_visit, NULL,
+    "HTML §4.10.10 HTMLOptionElement text setter (over DOM §4.4 string replace all)", OPTION_TEXT_SET_STEPS,
+    .script_forbidden = option_text_set_script_forbidden
+};
+
+static bool option_value_is(JSValueConst v)
+{
+    return html_option_is(node_of(v));
 }
 
 /* ---- Web IDL §3.7.2's `Option` ---------------------------------------------------------------------------- */
@@ -413,6 +516,8 @@ void html_option_declare(JSContext *ctx)
                      "second one would leave the member ids every realm's `Option` and `selected` were minted "
                      "with naming declarations nothing else refers to");
     g_id_set_selected = idl_setter_id(ctx, IDL_BOOLEAN, false, js_option_set_selected, 0);
+    g_id_set_text = idl_setter_id_step(ctx, IDL_DOMSTRING, false, &OPTION_TEXT_SET_STEP, 0);
+    idl_this_iface(option_value_is, "HTMLOptionElement");
     /* `Option(optional DOMString text = "", optional DOMString value, optional boolean defaultSelected = false,
        optional boolean selected = false)` — every position optional, which is what makes the function object's
        `length` 0 (Web IDL §3.7.2: "Let length be the length of the shortest argument list of the entries in
@@ -437,6 +542,8 @@ void html_option_install_members(JSContext *ctx, JSValueConst option_proto)
     /* `form` takes NO setter id — `readonly attribute HTMLFormElement? form`, and its declaration is the whole
        of what makes an assignment to it silent in sloppy mode and a TypeError in strict. */
     idl_install_accessor(ctx, option_proto, "form", js_option_form, 0, -1);
+    idl_install_accessor(ctx, option_proto, "text", js_option_get_text, 0, g_id_set_text);
+    idl_install_accessor(ctx, option_proto, "index", js_option_index, 0, -1);
 }
 
 void html_option_install_global(JSContext *ctx, JSValueConst global, JSValueConst proto)
@@ -473,4 +580,5 @@ void html_option_free(JSRuntime *rt)
     g_ready = false;
     g_id_factory = -1;
     g_id_set_selected = -1;
+    g_id_set_text = -1;
 }

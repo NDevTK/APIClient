@@ -34,33 +34,11 @@ static bool atom_is_string(JSContext *ctx, JSAtom prop)
     return s;
 }
 
-/* §3.9'S ONE QUESTION ABOUT A WRITE TO AN INDEX: does the interface declare an INDEXED PROPERTY SETTER? Three
- * of §3.9's internal methods read it and none of them may answer it differently — §3.9.1
- * [[GetOwnProperty]]'s LegacyPlatformObjectGetOwnProperty step 1.2.7 sets desc.[[Writable]] from it ("If O
- * implements an interface with an indexed property setter, then set desc.[[Writable]] to true, otherwise set
- * it to false."),
- * §3.9.2 [[Set]] step 1.1 decides from it whether to invoke one, and §3.9.3 [[DefineOwnProperty]] step 1.2
- * refuses on it. So it is answered ONCE, here, and read three times.
- *
- * NAMED RESIDUAL — the code below is CORRECT for every interface that reaches it and NARROWER than §3.9.3.
- *  WHAT IS NOT COVERED: an interface that DECLARES an indexed property setter, spelled
- *    `setter undefined (unsigned long index, T value)` in its IDL. A grep of that spelling over the checked-out
- *    @webref IDL finds nine, in three standards: HTML §2.6.4.3 The HTMLOptionsCollection interface and §4.10.7
- *    The select element (the INTERFACE section — §15.5.16 carries the same title for the rendering), SVG's five
- *    list interfaces, and CSS Typed OM's CSSUnparsedValue and CSSTransformValue. Of these this engine builds
- *    only HTMLSelectElement's indexed GETTER (core/html/html_select.c), so this answers `false` for every
- *    decl; `select[0] = option` is therefore refused.
- *  WHAT THE NEXT DIFF BUILDS: a `setter` callback on IdlIndexedDecl, this predicate returning `d->setter !=
- *    NULL`, and §3.9.7's invoke an indexed property setter steps (ToUint32 on P, the `creating` flag, the
- *    conversion of V to the type of the operation's second argument) called from step 1.3 of the define arm
- *    below, where the DCHECK there stands today.
- *  HOW ITS ABSENCE WOULD SHOW: on the day such an interface is added and this still answers false,
- *    `select.options[0] = new Option()` is refused instead of replacing the option, and
- *    `Object.getOwnPropertyDescriptor(select.options, "0").writable` reads false where a browser reads true. */
+/* Whether the interface declares an indexed property setter: what §3.9.1's descriptor states as [[Writable]],
+   §3.9.2 [[Set]] step 1.1 invokes, and §3.9.3 [[DefineOwnProperty]] step 1.2 refuses without. */
 static bool has_indexed_setter(const IdlIndexedDecl *d)
 {
-    (void)d;
-    return false;
+    return d->set_step != NULL;
 }
 
 /* The per-object state: the interface's decl, borrowed, and the index cache the decl asks for (`cache_size`
@@ -192,7 +170,8 @@ static bool idl_indexed_declared(const char *iface)
                 "interface name, a length or an item — the decl is a static per-interface constant, so the "  \
                 "class that resolved this one built it incomplete (interface_name=%s)",                       \
                 (d)->interface_name ? (d)->interface_name : "(unnamed)");                                     \
-        DCHECKF(!(d)->interface_name || idl_indexed_declared((d)->interface_name),                            \
+        DCHECKF(!(d)->interface_name ||                                                                       \
+                    idl_indexed_declared((d)->getter_interface ? (d)->getter_interface : (d)->interface_name), \
                 "%s's decl answers indexed properties and browser/idl_indexed_getters.h says its IDL has no " \
                 "indexed property getter — fix the decl's interface, or regenerate the table with "           \
                 "`node engine/idlgen.mjs --regen`", (d)->interface_name);                                     \
@@ -293,17 +272,14 @@ int idl_indexed_define_own_property(JSContext *ctx, JSValueConst obj, JSAtom pro
                 return JS_RefuseOrThrowTypeError(ctx, flags,
                                                  "an indexed property of a legacy platform object cannot be "
                                                  "defined from a descriptor that is not a data descriptor");
-            /* Step 1.2. The DCHECK is has_indexed_setter's residual made into a crash: the moment that
-               predicate can answer true, step 1.3 — §3.9.7's invoke an indexed property setter — must exist,
-               and this refusal must stop being the answer. */
-            DCHECKF(!has_indexed_setter(d),
-                    "%s declares an INDEXED PROPERTY SETTER and Web IDL §3.9.3 step 1.3 is not built — the "
-                    "define must invoke it through §3.9.7's invoke an indexed property setter (ToUint32 on P, "
-                    "the `creating` flag, the conversion of V to the setter's second argument type) instead of "
-                    "refusing here", d->interface_name);
+            /* Step 1.2, for an interface with no indexed property setter.
+               Named residual. Not covered: step 1.3, a define on an index of an interface that has one. A [[Set]]
+               runs the setter as a step (IdlIndexedDecl.set_step); this is the C [[DefineOwnProperty]], which
+               cannot rest. Next diff builds: a step [[DefineOwnProperty]] on JSClassExoticMethods, asked by
+               Object.defineProperty and Reflect.defineProperty, that calls the same function. Absence shows as:
+               `Object.defineProperty(select, "0", {value: option})` throwing a TypeError. */
             return JS_RefuseOrThrowTypeError(ctx, flags,
-                                             "this interface declares no indexed property setter, so an "
-                                             "indexed property of it cannot be defined or assigned");
+                                             "an indexed property of this interface cannot be defined");
         }
     }
     return JS_DefineProperty(ctx, obj, prop, val, getter, setter, flags | JS_PROP_NO_EXOTIC);
@@ -392,10 +368,18 @@ static JSValue idl_indexed_get_own_step(JSContext *ctx, JSValueConst obj, JSAtom
     if (d->named && !JS_AtomIsIndex(ctx, &i, prop) && atom_is_string(ctx, prop) &&
         idl_named_hidden_by_prototype(ctx, obj, prop))
         return JS_UNDEFINED;   /* the prototype answers: no walk for a member's own name */
-    DCHECK(!has_indexed_setter(d),
-           "an indexed interface with a step [[GetOwnProperty]] has an indexed property setter, whose descriptor "
-           "is writable where the class's get_own_property_step_flags state it is not");
     return d->own_step(ctx, obj, prop);
+}
+
+/* JSClassExoticMethods.set_property_step: §3.9.2 [[Set]] step 1.1, which invokes the indexed property setter
+   on O with P and V where O and Receiver are the same object and P is an array index. Owned. */
+static JSValue idl_indexed_set_step(JSContext *ctx, JSValueConst obj, JSAtom prop)
+{
+    const IdlIndexedDecl *d = decl_of(obj);
+    uint32_t i;
+
+    DCHECK(d != NULL, "an object of the indexed-property class has no decl at a keyed write");
+    return has_indexed_setter(d) && JS_AtomIsIndex(ctx, &i, prop) ? d->set_step(ctx) : JS_UNDEFINED;
 }
 
 /* JSClassExoticMethods.get_own_property_names_step: the decl's own step, or JS_UNDEFINED. Owned. */
@@ -414,9 +398,13 @@ static JSClassExoticMethods g_exotic = {
     .get_own_property = idl_indexed_get_own,
     .get_own_property_step = idl_indexed_get_own_step,
     .get_own_property_names_step = idl_indexed_own_names_step,
+    .set_property_step = idl_indexed_set_step,
     /* Web IDL §3.9.7 Abstract operations, LegacyPlatformObjectGetOwnProperty steps 1.2.7-8, for a decl with no
        indexed property setter: not writable, enumerable, configurable. A named property's descriptor differs,
-       so a step answers op 2 for an index only. */
+       so a step answers op 2 for an index only.
+       Named residual. Not covered: an index of a decl with a setter, whose descriptor is writable. Next diff
+       builds: the flags asked per object and key. Absence shows as:
+       `Object.getOwnPropertyDescriptor(select.options, "0").writable` false. */
     .get_own_property_step_flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE,
     .get_own_property_names = idl_indexed_own_names,
     .define_own_property = idl_indexed_define_own,

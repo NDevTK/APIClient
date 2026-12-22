@@ -7,10 +7,9 @@
    owns the steps installs it on the prototype it is handed here. */
 
 /* Named residual. Not covered: the members engine/idlgen.mjs lists as absent on these interfaces. Next diff
-   builds, in this order: HTMLSelectElement's value, options, selectedIndex, selectedOptions, type and add();
-   the constraint validation members on the controls and the form, over constraint_validation.c; and
-   HTMLTableElement's rows, tBodies and insertRow(). Absence shows as: a TypeError from
-   `select.options[select.selectedIndex]`, `form.checkValidity()` and `table.rows.length`. */
+   builds, in this order: HTMLTableElement's rows, tBodies and insertRow() and the section and row members beside them;
+   and the constraint validation members on the controls and the form, over constraint_validation.c. Absence shows as:
+   a TypeError from `table.rows.length` and `form.checkValidity()`. */
 #include <string.h>
 
 #include <lexbor/html/html.h>   /* <template>'s content */
@@ -256,7 +255,7 @@ static const ElReflect R_TEXTAREA[] = {
     { "readOnly", "readonly", REFLECT_BOOL },
 };
 static const ElReflect R_SELECT[] = {
-    { "name", "name", REFLECT_STRING },
+    { "name", "name", REFLECT_STRING }, { "size", "size", REFLECT_ULONG },
     { "disabled", "disabled", REFLECT_BOOL }, { "multiple", "multiple", REFLECT_BOOL },
     { "required", "required", REFLECT_BOOL },
 };

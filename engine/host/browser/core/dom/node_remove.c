@@ -22,6 +22,7 @@
 #include "core/dom/slot.h"
 #include "core/html/custom_elements.h"
 #include "core/html/html_base_element.h"
+#include "core/html/html_option.h"
 #include "core/input/mouse_pointer.h"
 #include "core/timing/thread_work.h"
 
@@ -40,15 +41,15 @@ void node_remove_start(JSStepHdr *hdr, NodeRemoveState *s, lxb_dom_node_t *node,
 }
 
 /* Steps 11 and 14.1's removing steps, and 13 and 14.2's disconnectedCallback, for one node. */
-static void node_remove_node_steps(const NodeRemoveState *s, lxb_dom_node_t *n)
+static void node_remove_node_steps(JSContext *ctx, const NodeRemoveState *s, lxb_dom_node_t *n)
 {
-    JSContext *realm;
+    JSContext *realm = document_realm_of(n);
 
+    html_option_removed(realm ? realm : ctx, n, s->parent);
     if (!s->parent_connected) return;
     html_base_element_removing_steps(n);
     if (s->realm_steps) element_removing_steps(n);
     if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) return;
-    realm = document_realm_of(n);
     if (realm) custom_elements_disconnected(realm, lxb_dom_interface_element(n));
 }
 
@@ -133,14 +134,14 @@ int node_remove_run(JSContext *ctx, JSStepHdr *hdr, NodeRemoveState *s, int base
         s->parent_connected = node_is_connected(s->parent);                    /* STEP 12 */
         s->realm_steps = s->parent_connected && document_realm_of(s->parent) != NULL;
         if (s->realm_steps) mouse_pointer_removed(document_realm_of(s->parent), s->node, s->parent);
-        node_remove_node_steps(s, s->node);                                    /* STEPS 11 and 13 */
+        node_remove_node_steps(ctx, s, s->node);                                   /* STEPS 11 and 13 */
         s->cursor = shadow_root_next_in_shadow_including(ctx, s->node, s->node);
         hdr->stage = base + NODE_REMOVE_PHASE_DESCENDANTS;
         return JS_STEP_YIELD;
 
     case NODE_REMOVE_PHASE_DESCENDANTS:                                        /* STEP 14 */
         if (s->cursor) {
-            node_remove_node_steps(s, s->cursor);                              /* STEPS 14.1-14.2 */
+            node_remove_node_steps(ctx, s, s->cursor);                              /* STEPS 14.1-14.2 */
             thread_work_charge(THREAD_WORK_DOM_WALK, 1);
             s->cursor = shadow_root_next_in_shadow_including(ctx, s->cursor, s->node);
             return JS_STEP_YIELD;

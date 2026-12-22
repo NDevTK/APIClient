@@ -50,6 +50,10 @@
 
 #include "quickjs.h"
 
+/* Whether `n` is an HTML `option`, or an HTML `optgroup`, element. */
+bool html_option_is(const lxb_dom_node_t *n);
+bool html_optgroup_is(const lxb_dom_node_t *n);
+
 /* §4.10.10's SELECTEDNESS, read RAW — the per-flow slot if one has been written, the `selected` content
    attribute otherwise. RAW means "without asking §4.10.7's selectedness setting algorithm to run first", which
    is what the algorithm ITSELF must use and what every other reader must not: a reader that skips the reset
@@ -74,6 +78,7 @@ bool html_option_dirtiness(const lxb_dom_element_t *opt);
 /* The option's part of §4.10.7's reset algorithm for select elements: its selectedness is that of its `selected`
    attribute again, and its dirtiness false. */
 void html_option_reset(JSContext *ctx, lxb_dom_element_t *opt);
+void html_option_set_dirtiness(JSContext *ctx, lxb_dom_element_t *opt);
 
 /* §4.10.10's ATTRIBUTE CHANGE STEPS for `selected`: "Whenever an option element's selected attribute is added,
    if its dirtiness is false, its selectedness must be set to true. Whenever an option element's selected
@@ -91,6 +96,12 @@ void html_option_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
    selectedness setting algorithm." A no-op for an option in no select's list of options, which is what a
    freshly constructed one is. */
 void html_option_ask_for_a_reset(JSContext *ctx, lxb_dom_element_t *opt);
+
+/* The option HTML element insertion and removing steps, for one node of an inserted or removed tree, connected or
+   not: what they leave of the selectedness of the select whose list the option entered or left, which
+   html_select.h's state holds between reads. `parent` is the node the tree was removed from. */
+void html_option_inserted(JSContext *ctx, lxb_dom_node_t *n);
+void html_option_removed(JSContext *ctx, lxb_dom_node_t *n, lxb_dom_node_t *parent);
 
 /* §4.10.10's AGENT-WIDE DECLARATIONS — the `selected` setter and the legacy factory function's argument list.
    Called once per agent from core/html/html_element.c's declare, which owns the element-interface table

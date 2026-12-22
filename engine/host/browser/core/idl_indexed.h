@@ -28,6 +28,12 @@ typedef struct {
        undefined, 4) answering an Array of the index strings in ascending order, or JS_UNDEFINED where `length`
        answers in place. Owned. NULL exactly when `own_step` is. */
     JSValue (*own_names_step)(JSContext *ctx, JSValueConst self);
+    /* The interface's indexed property setter (Web IDL §3.9.7's invoke an indexed property setter) as the function
+       JSClassExoticMethods.set_property_step hands the keyed entry, f(undefined, key, value, receiver). Owned.
+       NULL when the IDL declares none. */
+    JSValue (*set_step)(JSContext *ctx);
+    /* The interface the getter is inherited from, for one whose own definition declares none; else NULL. */
+    const char *getter_interface;
 } IdlIndexedDecl;
 
 /* This object's cache, or NULL where the interface declares none. All zero means that nothing is cached: the

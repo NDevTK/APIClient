@@ -10,6 +10,7 @@
 #include "core/html/html_form.h"
 #include "core/html/html_option.h"
 #include "core/html/html_output.h"
+#include "core/html/html_select.h"
 #include "core/html/input_value.h"
 #include "core/html/text_control_selection.h"
 #include "core/idl_args.h"
@@ -55,6 +56,8 @@ static void select_reset(JSContext *ctx, lxb_dom_node_t *select)
     while ((n = html_form_option_list_walk_next(select, n)) != NULL)
         if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && n->ns == LXB_NS_HTML && n->local_name == LXB_TAG_OPTION)
             html_option_reset(ctx, lxb_dom_interface_element(n));
+    /* A select a page set to no option shows one again, then of several selected options the last stays. */
+    html_select_reset_selectedness(ctx, select);
     html_form_selectedness_setting_algorithm(ctx, select);
 }
 

@@ -45,6 +45,10 @@
 #include "core/dom/collections.h"
 #include "core/dom/document_named.h"   /* §3.1.7's named element, the document-named kind's filter */
 #include "core/dom/attr_list.h"   /* dom_attr_generation, which an attribute-filtered cache keys on */
+#include "core/html/html_form.h"
+#include "core/html/html_option.h"
+#include "core/html/html_options_collection.h"
+#include "core/html/html_select.h"
 #include "core/dom/element.h"   /* element_id_bytes — DOM §4.9's ID, which both named lookups below are over */
 #include "core/timing/thread_work.h"
 #include "solver/concolic.h"
@@ -68,12 +72,15 @@ static int     g_ready;
    take. The two child kinds walk the owner's child list; the two by-name kinds walk its whole subtree, which is
    what makes getElementsByTagName's result track a page that inserts a matching element anywhere under it. */
 enum { COLL_CHILD_NODES = 0, COLL_CHILDREN, COLL_STATIC, COLL_BY_TAG, COLL_BY_TAG_NS, COLL_BY_CLASS,
-       COLL_LINKS, COLL_NAMED, COLL_BY_ELEM_NAME, COLL_DOC_NAMED };
+       COLL_LINKS, COLL_NAMED, COLL_BY_ELEM_NAME, COLL_DOC_NAMED,
+       COLL_OPTIONS,            /* HTML §4.10.7's `options`: the elements in the select's list of options */
+       COLL_SELECTED_OPTIONS }; /* ...`selectedOptions`: those of them whose selectedness is true */
 
 static bool coll_is_descendant(int kind)
 {
     return kind == COLL_BY_TAG || kind == COLL_BY_TAG_NS || kind == COLL_BY_CLASS ||
-           kind == COLL_LINKS || kind == COLL_NAMED || kind == COLL_BY_ELEM_NAME || kind == COLL_DOC_NAMED;
+           kind == COLL_LINKS || kind == COLL_NAMED || kind == COLL_BY_ELEM_NAME || kind == COLL_DOC_NAMED ||
+           kind == COLL_OPTIONS || kind == COLL_SELECTED_OPTIONS;
 }
 
 /* WHICH KINDS ARE §4.2.10.2 HTMLCollectionS, stated POSITIVELY — the traversal and the interface are two
@@ -86,7 +93,8 @@ static bool coll_is_descendant(int kind)
 static bool coll_is_htmlcollection(int kind)
 {
     return kind == COLL_CHILDREN || kind == COLL_BY_TAG || kind == COLL_BY_TAG_NS ||
-           kind == COLL_BY_CLASS || kind == COLL_LINKS || kind == COLL_NAMED || kind == COLL_DOC_NAMED;
+           kind == COLL_BY_CLASS || kind == COLL_LINKS || kind == COLL_NAMED || kind == COLL_DOC_NAMED ||
+           kind == COLL_OPTIONS || kind == COLL_SELECTED_OPTIONS;
 }
 
 static JSValue coll_slots(JSContext *ctx, JSValueConst v)
@@ -242,7 +250,7 @@ bool collections_window_named_is(lxb_dom_element_t *el, const char *name, size_t
     return false;
 }
 
-static bool coll_takes(int kind, const CollQuery *qy, const lxb_dom_node_t *c)
+static bool coll_takes(int kind, const CollQuery *qy, const lxb_dom_node_t *root, const lxb_dom_node_t *c)
 {
     const char *name = qy ? qy->name : NULL;
     size_t nlen = qy ? qy->nlen : 0;
@@ -306,6 +314,10 @@ static bool coll_takes(int kind, const CollQuery *qy, const lxb_dom_node_t *c)
         return lxb_dom_element_has_attribute((lxb_dom_element_t *)c, (const lxb_char_t *)"href", 4);
     }
     if (kind == COLL_DOC_NAMED) return document_named_element_is((lxb_dom_element_t *)c, name, nlen);
+    /* An option is in a select's list of options exactly when that select is its nearest ancestor select. */
+    if (kind == COLL_OPTIONS || kind == COLL_SELECTED_OPTIONS)
+        return html_option_is(c) && html_option_nearest_ancestor_select(c) == root &&
+               (kind == COLL_OPTIONS || html_option_selectedness(lxb_dom_interface_element((lxb_dom_node_t *)c)));
     return true;
 }
 
@@ -415,7 +427,8 @@ static CollCache *coll_cache(JSValueConst self, lxb_dom_node_t *owner, int kind)
     CollCache *c = idl_indexed_cache(self);
     uint64_t attr_gen = coll_filters_attributes(kind) ? dom_attr_generation() : 0;
 
-    if (!c) return NULL;
+    /* Selectedness is an internal slot, whose writes move neither version. */
+    if (!c || kind == COLL_SELECTED_OPTIONS) return NULL;
     if (c->version != dom_cow_version() || c->owner != owner || c->attr_gen != attr_gen) {
         memset(c, 0, sizeof *c);
         c->version = dom_cow_version();
@@ -436,6 +449,13 @@ typedef struct {
     int             kind;
     uint8_t         begun, forward;
 } CollWalk;
+
+/* HTML §4.10.7 The select element: the selectedness setting algorithm, for the kind whose filter reads its outcome
+   (html_option.h says why it runs at the read). */
+static void coll_settle(JSContext *ctx, int kind, lxb_dom_node_t *root)
+{
+    if (kind == COLL_SELECTED_OPTIONS) html_form_selectedness_setting_algorithm(ctx, root);
+}
 
 static void coll_walk_begin(CollWalk *w, int kind, lxb_dom_node_t *root, lxb_dom_node_t *from, int forward,
                             uint64_t want)
@@ -472,7 +492,7 @@ static bool coll_walk_takes(JSContext *ctx, JSValueConst self, const CollWalk *w
     bool takes;
 
     coll_query(ctx, self, w->kind, &q);
-    takes = coll_takes(w->kind, &q, c);
+    takes = coll_takes(w->kind, &q, w->root, c);
     coll_query_free(ctx, &q);
     return takes;
 }
@@ -513,6 +533,7 @@ static bool coll_length_rest(JSContext *ctx, JSValueConst self, CollWalk *w, uin
         if (cc && cc->has_length) { *plen = cc->length; return false; }
         /* THE TREE AS IT IS NOW. That walk is the liveness — there is nothing here to invalidate or refresh,
            because the version says when what was counted stopped describing the tree. */
+        coll_settle(ctx, kind, n);
         coll_walk_begin(w, kind, n, NULL, 1, 0);
     }
     c = coll_walk_next(w);
@@ -563,6 +584,7 @@ static bool coll_item_rest(JSContext *ctx, JSValueConst self, uint32_t i, CollWa
             if (i == cc->index) { *pres = node_wrap(ctx, cc->node); return false; }
             coll_walk_begin(w, kind, n, cc->node, i > cc->index, i > cc->index ? i - cc->index : cc->index - i);
         } else {
+            coll_settle(ctx, kind, n);
             coll_walk_begin(w, kind, n, NULL, 1, (uint64_t)i + 1);
         }
     }
@@ -618,6 +640,7 @@ static bool coll_named_rest(JSContext *ctx, JSValueConst self, const char *name,
            supported-property-names algorithm, whose `name` clause appends a value "neither the empty string nor
            is in result". */
         if (nlen == 0) return false;
+        coll_settle(ctx, kind, n);
         coll_walk_begin(w, kind, n, NULL, 1, 0);
     }
     c = coll_walk_next(w);
@@ -881,6 +904,17 @@ static const IdlIndexedDecl NODELIST_INDEXED = { "NodeList", coll_length_c, coll
                                                  nodelist_own_step, coll_own_names_step };
 static const IdlIndexedDecl HTMLCOLL_INDEXED = { "HTMLCollection", coll_length_c, coll_item_c, coll_named_c,
                                                  sizeof(CollCache), htmlcoll_own_step, coll_own_names_step };
+/* HTML §2.6.4.3 The HTMLOptionsCollection interface: an HTMLCollection with an indexed property setter. */
+static const IdlIndexedDecl HTMLOPTIONS_INDEXED = { "HTMLOptionsCollection", coll_length_c, coll_item_c, coll_named_c,
+                                                    sizeof(CollCache), htmlcoll_own_step, coll_own_names_step,
+                                                    html_options_indexed_setter, "HTMLCollection" };
+
+/* The collection a member of `this_val` answers from: `this_val`, or a select's options collection, which HTML
+   §4.10.7's length, item and namedItem act like. Owned. */
+static JSValue coll_subject(JSContext *ctx, JSValueConst this_val)
+{
+    return html_select_is(node_of(this_val)) ? collections_options(ctx, this_val) : JS_DupValue(ctx, this_val);
+}
 
 /* ---- the members ------------------------------------------------------------------------------------------ */
 
@@ -895,12 +929,17 @@ static int js_coll_length(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
                           JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
     uint32_t len;
+    JSValue self;
+    bool more;
 
     (void)argc; (void)argv; (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
     *presult = JS_UNDEFINED;
     DCHECK(hdr->stage == COLL_LENGTH_COUNT, "a collection's length resumed into a stage it does not have");
-    if (coll_length_rest(ctx, hdr->this_val, st, &len)) return JS_STEP_YIELD;
+    self = coll_subject(ctx, hdr->this_val);
+    more = coll_length_rest(ctx, self, st, &len);
+    JS_FreeValue(ctx, self);
+    if (more) return JS_STEP_YIELD;
     *presult = JS_NewUint32(ctx, len);
     return JS_STEP_DONE;
 }
@@ -960,8 +999,8 @@ static int js_coll_item(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
                         JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
     CollItemState *s = state;
-    bool past_end = false;
-    JSValue r;
+    bool past_end = false, more;
+    JSValue r, self;
 
     (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);   /* this machine makes no request that delivers a value */
@@ -971,8 +1010,12 @@ static int js_coll_item(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
            "one `unsigned long index` is required, so Web IDL §3.6's argument-count check refuses a shorter call");
     if (hdr->stage == COLL_ITEM_COUNT) {
         /* Only an unknown index asks the count: the chain's positions are the collection's indices. */
-        if (concolic_is(argv[0]) && coll_length_rest(ctx, hdr->this_val, &s->walk, &s->length))
-            return JS_STEP_YIELD;
+        if (concolic_is(argv[0])) {
+            self = coll_subject(ctx, hdr->this_val);
+            more = coll_length_rest(ctx, self, &s->walk, &s->length);
+            JS_FreeValue(ctx, self);
+            if (more) return JS_STEP_YIELD;
+        }
         memset(&s->walk, 0, sizeof s->walk);
         hdr->stage = COLL_ITEM_READ;
     }
@@ -991,7 +1034,10 @@ static int js_coll_item(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, J
         s->index = idl_index_arg_known(ctx, argv[0], COLL_ITEM_ALGORITHM);
         s->known = 1;
     }
-    if (coll_item_rest(ctx, hdr->this_val, s->index, &s->walk, &r)) return JS_STEP_YIELD;
+    self = coll_subject(ctx, hdr->this_val);
+    more = coll_item_rest(ctx, self, s->index, &s->walk, &r);
+    JS_FreeValue(ctx, self);
+    if (more) return JS_STEP_YIELD;
     *presult = JS_IsUndefined(r) ? JS_NULL : r;
     return JS_STEP_DONE;
 }
@@ -1012,7 +1058,7 @@ static int js_coll_named_item(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
     const char *name;
     size_t n;
     bool more;
-    JSValue r;
+    JSValue r, self;
 
     (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
@@ -1029,7 +1075,9 @@ static int js_coll_named_item(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
         name = JS_ToCStringLen(ctx, &n, argv[0]);   /* `DOMString key`, a string when it is not unknown */
     }
     if (!name) return JS_STEP_ABRUPT;
-    more = coll_named_rest(ctx, hdr->this_val, name, n, st, &r);
+    self = coll_subject(ctx, hdr->this_val);
+    more = coll_named_rest(ctx, self, name, n, st, &r);
+    JS_FreeValue(ctx, self);
     JS_FreeCString(ctx, name);
     if (more) return JS_STEP_YIELD;
     *presult = JS_IsUndefined(r) ? JS_NULL : r;
@@ -1052,9 +1100,9 @@ static JSValue coll_new(JSContext *ctx, JSValueConst proto, const IdlIndexedDecl
        DECL, and a kind added on one side and not the other is a divergence no reader of either site can see.
        Both operands are this engine's own (a builder picks them together), never a page's, which is what
        makes this a DCHECK rather than a refusal. */
-    DCHECK((decl == &HTMLCOLL_INDEXED) == coll_is_htmlcollection(kind),
-           "a collection's kind and its interface disagree — coll_is_htmlcollection must name exactly the "
-           "kinds built with HTMLCOLL_INDEXED, or §4.2.10.2's named getter answers for a NodeList");
+    DCHECK((decl != &NODELIST_INDEXED) == coll_is_htmlcollection(kind) &&
+               (decl == &HTMLOPTIONS_INDEXED) == (kind == COLL_OPTIONS),
+           "a collection's kind and its interface disagree, so one interface's members answer for the other's");
     obj = idl_indexed_new(ctx, proto, decl);
     if (JS_IsException(obj)) return obj;
     slots = JS_NewObjectProto(ctx, JS_NULL);
@@ -1122,6 +1170,54 @@ JSValue collections_children(JSContext *ctx, JSValueConst owner)
         JS_FreeValue(ctx, proto);
         return r;
     }
+}
+
+JSValue collections_options(JSContext *ctx, JSValueConst select)
+{
+    JSValue proto = html_options_collection_proto(ctx);
+    JSValue r = coll_cached(ctx, select, COLL_OPTIONS, proto, &HTMLOPTIONS_INDEXED);
+
+    JS_FreeValue(ctx, proto);
+    return r;
+}
+
+JSValue collections_selected_options(JSContext *ctx, JSValueConst select)
+{
+    JSValue proto = htmlcollection_proto(ctx);
+    JSValue r = coll_cached(ctx, select, COLL_SELECTED_OPTIONS, proto, &HTMLCOLL_INDEXED);
+
+    JS_FreeValue(ctx, proto);
+    return r;
+}
+
+bool collections_is_options(JSValueConst v)
+{
+    return idl_indexed_is(v, &HTMLOPTIONS_INDEXED);
+}
+
+lxb_dom_node_t *collections_options_select(JSContext *ctx, JSValueConst v)
+{
+    JSValue owner;
+    lxb_dom_node_t *n;
+
+    if (!collections_is_options(v)) return NULL;
+    coll_kind(ctx, v, &owner);
+    n = node_of(owner);
+    JS_FreeValue(ctx, owner);   /* the collection holds its owner's wrapper */
+    return n;
+}
+
+void collections_declare_members(JSContext *ctx, bool (*is)(JSValueConst), const char *iface, CollectionMembers *m)
+{
+    static const IdlArgType ONE_ULONG[1] = { IDL_UNSIGNED_LONG };
+    static const IdlArgType ONE_STR[1] = { IDL_DOMSTRING };
+
+    m->length = idl_getter_id_step(ctx, &COLL_LENGTH_DECL, 0);
+    idl_this_iface(is, iface);
+    m->item = idl_method_id_step(ctx, ONE_ULONG, 1, NULL, 0, &COLL_ITEM_DECL, 0);
+    idl_this_iface(is, iface);
+    m->named_item = idl_method_id_step(ctx, ONE_STR, 1, NULL, 0, &COLL_NAMED_DECL, 0);
+    idl_this_iface(is, iface);
 }
 
 /* DOM §4.5 "Interface Document" and §4.9 "Interface Element" getElementsByTagName /
@@ -1205,6 +1301,7 @@ void collections_init(JSContext *ctx)
     DCHECK(!g_ready, "collections_init ran twice — the interfaces are declared once per AGENT");
     idl_indexed_declare(&NODELIST_INDEXED);
     idl_indexed_declare(&HTMLCOLL_INDEXED);
+    idl_indexed_declare(&HTMLOPTIONS_INDEXED);
     g_key = JS_NewPrivateSymbol(ctx, "collectionSlots");
     g_cache_key = JS_NewPrivateSymbol(ctx, "collectionCache");
     CHECK(!JS_IsException(g_key) && !JS_IsException(g_cache_key),

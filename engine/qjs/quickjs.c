@@ -24466,7 +24466,7 @@ static inline bool tramp_set_passes(JSContext *ctx, JSObject *p) {
 /* …or the first object whose class answers `atom` with a step [[GetOwnProperty]] (tramp_step_exotic), asked after
    its own slots as JS_GetOwnPropertyInternal2 asks them: 10.1.9.1 OrdinarySet step 1's ownDesc is that answer,
    and the keyed entry's GP_SET runs the class's step for it. */
-static inline JSObject *tramp_proto_keyed_write(JSContext *ctx, JSValueConst obj, JSAtom atom) {
+static inline JSObject *tramp_keyed_write_walk(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     JSObject *p = tramp_walk_base(ctx, obj, atom);
     if (!p) return NULL;
     for (;;) {
@@ -24479,6 +24479,28 @@ static inline JSObject *tramp_proto_keyed_write(JSContext *ctx, JSValueConst obj
         p = js_walk_proto(ctx, p);
         if (!p) return NULL;
     }
+}
+/* Whether `p`'s class runs a [[Set]] of `atom` on `p` itself as a step (JSClassExoticMethods.set_property_step). */
+static bool tramp_set_step(JSContext *ctx, JSObject *p, JSAtom atom) {
+    const JSClassExoticMethods *em;
+    JSValue f;
+    bool step;
+
+    if (!p->is_exotic) return false;
+    em = ctx->rt->class_array[p->class_id].exotic;
+    if (!em || !em->set_property_step) return false;
+    f = em->set_property_step(ctx, js_object_value(p), atom);
+    step = js_tag_is_object_cell(JS_VALUE_GET_TAG(f));
+    DCHECK(step || JS_IsUndefined(f), "a step [[Set]] answered neither a function nor undefined");
+    JS_FreeValue(ctx, f);
+    return step;
+}
+/* The link whose part of a write to `obj`, the receiver, runs on the chain: `obj` where its own class sets the key by
+   a step, or a link above whose [[Set]] or [[GetOwnProperty]] does. */
+static inline JSObject *tramp_proto_keyed_write(JSContext *ctx, JSValueConst obj, JSAtom atom) {
+    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) && tramp_set_step(ctx, JS_VALUE_GET_OBJ(obj), atom))
+        return JS_VALUE_GET_OBJ(obj);
+    return tramp_keyed_write_walk(ctx, obj, atom);
 }
 /* Whether `p`'s class answers `atom` with a step [[GetOwnProperty]] (JSClassExoticMethods.get_own_property_step):
    a read reaching it forks, so it runs on the chain and never from C. */
@@ -34930,6 +34952,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSValue method = JS_UNDEFINED, keyval = JS_UNDEFINED, tgt = JS_UNDEFINED, handler = JS_UNDEFINED;
                 JSObject *accessor = NULL;
                 bool step_gop = false;   /* the object's class answers the key with a step [[GetOwnProperty]] */
+                bool step_set = false;   /* the object's class runs this [[Set]] as a step */
                 /* read + reset, like every other input: a receiver or a no-throw left standing would apply to
                    whatever this frame requests next. UNINITIALIZED receiver means "the object itself", which is
                    what every builtin's Get/Set performs and what the spec's default receiver is. */
@@ -35122,9 +35145,20 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            JS_GetPropertyInternal / JS_SetPropertyInternal2 below and reached the trap from C with
                            no flow base. The two answers are mutually exclusive by construction: the proxy is
                            exotic and carries no own slot, so a walk that reaches it found no accessor first. */
-                        ir.tramp_px = ir.gp_op == GP_GET ? tramp_proto_keyed_read(ctx, js_object_value(po), ir.gp_atom)
-                                                   : tramp_proto_keyed_write(ctx, js_object_value(po), ir.gp_atom);
-                        if (ir.tramp_px == po) {
+                        step_set = ir.gp_op == GP_SET && js_tag_is_object_cell(JS_VALUE_GET_TAG(gp_recv_r)) &&
+                                   JS_VALUE_GET_OBJ(gp_recv_r) == po && tramp_set_step(ctx, po, ir.gp_atom);
+                        ir.tramp_px = step_set ? NULL
+                                    : ir.gp_op == GP_GET ? tramp_proto_keyed_read(ctx, js_object_value(po), ir.gp_atom)
+                                                   : tramp_keyed_write_walk(ctx, js_object_value(po), ir.gp_atom);
+                        if (step_set) {
+                            /* the class's own [[Set]] for the key, called f(undefined, key, value, receiver) as a
+                               `set` trap is, with no target and so no invariant over its answer */
+                            method = rt->class_array[po->class_id].exotic->set_property_step(ctx, ir.gp_obj,
+                                                                                             ir.gp_atom);
+                            keyval = JS_AtomToValue(ctx, ir.gp_atom);
+                            if (JS_IsException(keyval)) { JS_FreeValue(ctx, method); JUMP(getprop_throw); }
+                            handler = js_dup(ir.gp_obj);
+                        } else if (ir.tramp_px == po) {
                             /* this object's own [[GetOwnProperty]] forks over the key, so its step function
                                answers the read from here on (JSClassExoticMethods.get_own_property_step) */
                             step_gop = true;
@@ -35135,7 +35169,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             JUMP(do_getprop_tramp);
                         }
                         /* a HasProperty never invokes a getter, which is why GP_HAS is not in this arm */
-                        if (!step_gop)
+                        if (!step_gop && !step_set)
                             accessor = ir.gp_op == GP_GET
                                        ? tramp_accessor_getter(ctx, js_object_value(po), ir.gp_atom)
                                        : tramp_accessor_setter(ctx, js_object_value(po), ir.gp_atom);
@@ -35161,7 +35195,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         /* a Proxy or a step-answering link above the primitive takes the request, the primitive
                            its receiver, exactly as above an object (tramp_walk_base answers its own keys) */
                         ir.tramp_px = ir.gp_op == GP_GET ? tramp_proto_keyed_read(ctx, ir.gp_obj, ir.gp_atom)
-                                                   : tramp_proto_keyed_write(ctx, ir.gp_obj, ir.gp_atom);
+                                                   : tramp_keyed_write_walk(ctx, ir.gp_obj, ir.gp_atom);
                         if (ir.tramp_px) {
                             ir.gp_obj = js_object_value(ir.tramp_px);
                             ir.gp_recv = gp_recv_r; ir.gp_no_throw = gp_nothrow_r;
