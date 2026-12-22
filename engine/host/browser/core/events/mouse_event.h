@@ -35,24 +35,21 @@ JSValue mouse_event_new_derived(JSContext *ctx, JSValue proto, JSValueConst type
    inherits it. They are at level 3 of the read order (Web IDL §3.2.17), after EventInit, UIEventInit and
    EventModifierInit, so an inheriting dictionary puts its own at level 4. */
 
-/* Named residual. Not covered: Chrome 159's types. Its screen and client coordinates are double, as CSSOM View
-   §10 has them: a non-finite one throws a TypeError, MouseEvent floors them and PointerEvent keeps the
-   fraction. Its movementX and movementY are long. Next diff builds: these six rows with Chrome's types, and the
-   floor in js_md_get for an event that is no PointerEvent. Absence shows as: `new PointerEvent("m", {clientX:
-   1.5}).clientX` answering 1. */
+/* The screen and client coordinates are double and movementX and movementY are long, as Chrome 159.0.8154.112 has
+   them. js_md_get floors a coordinate where Chrome does. */
 
 /* Named residual. Not covered: Chrome 159's `button`, which is 0 on a MouseEvent for -1 and for mousemove,
    mouseover, mouseout, mouseenter and mouseleave. Next diff builds: that read in the `button` getter. Absence
    shows as: `new MouseEvent("mousemove", {button: 2}).button` answering 2. */
 #define MOUSE_EVENT_INIT_MEMBERS                                                                          \
     { "button", IDL_UNSIGNED_SHORT, false, NULL, 3 }, { "buttons", IDL_UNSIGNED_SHORT, false, NULL, 3 },  \
-    { "clientX", IDL_LONG, false, NULL, 3 }, { "clientY", IDL_LONG, false, NULL, 3 },                     \
+    { "clientX", IDL_DOUBLE, false, NULL, 3 }, { "clientY", IDL_DOUBLE, false, NULL, 3 },                     \
     /* members of a partial dictionary sort among its own */                                                 \
-    { "movementX", IDL_DOUBLE, false, NULL, 3 }, { "movementY", IDL_DOUBLE, false, NULL, 3 },             \
+    { "movementX", IDL_LONG, false, NULL, 3 }, { "movementY", IDL_LONG, false, NULL, 3 },             \
     /* EventTarget is no class: a node, a Window and an XMLHttpRequest implement it, so the member           \
        names a predicate. */                                                                                 \
     { "relatedTarget", IDL_INTERFACE_NULLABLE, false, NULL, 3, NULL, IDL_DEFAULT_NULL,                    \
       .iface_is = event_target_is_value, .iface_name = "EventTarget" },                                   \
-    { "screenX", IDL_LONG, false, NULL, 3 }, { "screenY", IDL_LONG, false, NULL, 3 }
+    { "screenX", IDL_DOUBLE, false, NULL, 3 }, { "screenY", IDL_DOUBLE, false, NULL, 3 }
 
 #endif

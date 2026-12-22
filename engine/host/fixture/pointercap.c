@@ -41,6 +41,13 @@ static void probes_eventoffset(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, at, 1);
 
     why = NULL; tt = 1;
+    fold_row(&tt, &why, param_value_is(js, "/api/eo/frac", "l",
+                                       "-1_2_-4_2_3_-3_4.-0.6_2.9_-3.2_2.9_2.9_-3.2_4.-1_2_-4_2_3_-3_4"),
+             "a coordinate's fraction is not kept by a pointer event alone");
+    const Probe frac[] = { { "eventoffset-fraction", tt, "clientX: 2.9", SESS_EXPLORE, why } };
+    probes_append(tab, n, frac, 1);
+
+    why = NULL; tt = 1;
     FORK_ROW(js, &tt, &why, "/api/eo/world", "l", "the position a scrolled list gives an event", "22_72", "22_102");
     const Probe world[] = { { "eventoffset-world", tt, "eoList.scrollTop = 80", SESS_EXPLORE, why } };
     probes_append(tab, n, world, 1);

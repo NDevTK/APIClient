@@ -47,6 +47,10 @@ static const char HTML_EVENTOFFSET[] =
     "  var at; el.addEventListener('m', function (e) { at = Math.round(e.offsetX) + '_' + Math.round(e.offsetY); }, { once: true });"
     "  el.dispatchEvent(new MouseEvent('m', { clientX: x, clientY: y })); return at;"
     "}"
+    /* A pointer event keeps a coordinate's fraction, a mouse event and a click do not. */
+    "fetch('/api/eo/frac?l=' + [[MouseEvent, 'm'], [PointerEvent, 'pointermove'], [PointerEvent, 'click']].map(function (c) {"
+    "  var e = new c[0](c[1], { screenX: -0.6, clientX: 2.9, clientY: -3.2, movementX: 4.9 });"
+    "  return [e.screenX, e.x, e.clientY, e.pageX, e.offsetX, e.offsetY, e.movementX].join('_'); }).join('.'));"
     "eoList.scrollTop = 50;"
     "fetch('/api/eo/at?l=' + [eoAt(eoRow, 60, 50), eoAt(eoList, 60, 50), eoAt(eoTurn, 260, 120)].join('.'));"
     "if (location.hash.length > 3) eoList.scrollTop = 80;"

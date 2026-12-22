@@ -28,6 +28,7 @@
 #include "core/events/event_target.h"
 #include "core/events/input_device_capabilities.h"
 #include "core/events/mouse_event.h"
+#include "core/events/pointer_event.h"
 #include "core/events/ui_event.h"
 #include "core/frame/viewport.h"
 #include "core/idl_lang_types.h"
@@ -160,16 +161,16 @@ static int md_init_slots(JSContext *ctx, JSValueConst ev, JSValueConst init)
        other members carry it to the slot. md_page_coord adds the scroll offset to these two in C. Next diff
        builds: that sum over an unknown (core/frame/viewport.h), then ui_event_dict_num here. Absence shows as:
        `new MouseEvent("m", {clientX: unknown})` stopping a dev build where screenX does not. */
-    JS_SetPropertyStr(ctx, slots, "clientX", JS_NewInt32(ctx, ui_event_dict_i32(ctx, init, "clientX")));
-    JS_SetPropertyStr(ctx, slots, "clientY", JS_NewInt32(ctx, ui_event_dict_i32(ctx, init, "clientY")));
+    JS_SetPropertyStr(ctx, slots, "clientX", JS_NewFloat64(ctx, ui_event_dict_f64(ctx, init, "clientX")));
+    JS_SetPropertyStr(ctx, slots, "clientY", JS_NewFloat64(ctx, ui_event_dict_f64(ctx, init, "clientY")));
     /* No dictionary member sets these two. */
     JS_SetPropertyStr(ctx, slots, "layerX", JS_NewInt32(ctx, 0));
     JS_SetPropertyStr(ctx, slots, "layerY", JS_NewInt32(ctx, 0));
     /* Pointer Lock 2.0 §7, with §6's un-initialized 0. */
     JS_SetPropertyStr(ctx, slots, "movementX",
-                      ui_event_dict_num(ctx, init, "movementX", JS_NewFloat64(ctx, 0.0)));
+                      ui_event_dict_num(ctx, init, "movementX", JS_NewInt32(ctx, 0)));
     JS_SetPropertyStr(ctx, slots, "movementY",
-                      ui_event_dict_num(ctx, init, "movementY", JS_NewFloat64(ctx, 0.0)));
+                      ui_event_dict_num(ctx, init, "movementY", JS_NewInt32(ctx, 0)));
     /* Read as a number, since the fold computes with it. */
     md_set_button(ctx, ev, slots, md_button_of(ctx, init));
     JS_SetPropertyStr(ctx, slots, "buttons",
@@ -214,6 +215,32 @@ static const char *const MD_SLOT[] = {
     "movementX", "movementY",
 };
 
+/* Whether the coordinates of `ev` are read as whole pixels, as Chrome 159.0.8154.112 reads those of every event but a
+   PointerEvent that is no `click`, `auxclick` or `contextmenu`: the position floored, and offsetX and offsetY rounded.
+   Its type is the one it has at the read. */
+static bool md_whole_pixels(JSContext *ctx, JSValueConst ev)
+{
+    return !pointer_event_is_value(ctx, ev) || event_type_is(ctx, ev, "click") || event_type_is(ctx, ev, "auxclick") ||
+           event_type_is(ctx, ev, "contextmenu");
+}
+
+/* `v`, a coordinate slot's value, floored. Consumed. */
+static JSValue md_floor(JSContext *ctx, JSValue v)
+{
+    JSValue ex = JS_UNDEFINED, r;
+    double x = 0.0;
+
+    if (!concolic_is(v)) {
+        JS_ToFloat64(ctx, &x, v);
+        JS_FreeValue(ctx, v);
+        return JS_NewFloat64(ctx, floor(x));
+    }
+    if (idl_number_of(ctx, IDL_DOUBLE, v, &x)) ex = JS_NewFloat64(ctx, floor(x));
+    r = concolic_builtin_hook(ctx, v, "floor", ex);
+    JS_FreeValue(ctx, v);
+    return r;
+}
+
 static JSValue js_md_get(JSContext *ctx, JSValueConst this_val, int magic)
 {
     JSValue slots = md_slots(ctx, this_val), v;
@@ -226,7 +253,7 @@ static JSValue js_md_get(JSContext *ctx, JSValueConst this_val, int magic)
     }
     v = JS_GetPropertyStr(ctx, slots, MD_SLOT[magic]);
     JS_FreeValue(ctx, slots);
-    return v;
+    return magic <= MD_CLIENT_Y && md_whole_pixels(ctx, this_val) ? md_floor(ctx, v) : v;
 }
 
 void mouse_event_state_to_init(JSContext *ctx, JSValueConst ev, JSValueConst init)
@@ -290,7 +317,13 @@ static JSValue js_md_get_page(JSContext *ctx, JSValueConst this_val, int magic)
 
     if (!md_page_coord(ctx, this_val, magic, &page))
         return JS_ThrowTypeError(ctx, "a MouseEvent attribute was read on something that is not one");
-    return JS_NewFloat64(ctx, page);
+    return JS_NewFloat64(ctx, md_whole_pixels(ctx, this_val) ? floor(page) : page);
+}
+
+/* offsetX or offsetY where it is the page coordinate `page`. */
+static JSValue md_offset_of_page(JSContext *ctx, JSValueConst ev, double page)
+{
+    return JS_NewFloat64(ctx, md_whole_pixels(ctx, ev) ? round(page) : page);
 }
 
 /* CSSOM View §10's offsetX and offsetY. While the event is dispatched, the coordinate is relative to the
@@ -345,7 +378,7 @@ static int js_md_offset_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     }
     /* Step 2, which is also what step 1 subtracts from. */
     if (!event_dispatch_flag(ctx, hdr->this_val)) {
-        *presult = JS_NewFloat64(ctx, page);
+        *presult = md_offset_of_page(ctx, hdr->this_val, page);
         return JS_STEP_DONE;
     }
     target = event_target(ctx, hdr->this_val);
@@ -353,7 +386,7 @@ static int js_md_offset_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     JS_FreeValue(ctx, target);
     /* The box test below is asked of elements only. */
     if (n == NULL || n->type != LXB_DOM_NODE_TYPE_ELEMENT) {
-        *presult = JS_NewFloat64(ctx, page);
+        *presult = md_offset_of_page(ctx, hdr->this_val, page);
         return JS_STEP_DONE;
     }
     if (s->job == NULL) {
@@ -394,14 +427,17 @@ static int js_md_offset_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         return JS_STEP_YIELD;
     }
     if (!boxed) {
-        *presult = JS_NewFloat64(ctx, page);
+        *presult = md_offset_of_page(ctx, hdr->this_val, page);
         return JS_STEP_DONE;
     }
     /* In CssPx, so that a padding edge which depends on the viewport's size makes offsetX a function of it too.
        The client coordinate carries no such fact. */
     off = magic == MD_CLIENT_Y ? css_px_sub(at[1], origin.y) : css_px_sub(at[0], origin.x);
-    *presult = viewport_env_derived(off, VIEWPORT_LENGTH_NUMBER, idl_member_types("MouseEvent", "offsetX"),
-                                    JS_NewFloat64(ctx, off.px));
+    *presult = md_whole_pixels(ctx, hdr->this_val)
+                   ? viewport_env_derived_long(off, JS_NewFloat64(ctx, off.env == CSS_ENV_NONE ? round(off.px)
+                                                                                               : floor(off.px + 0.5)))
+                   : viewport_env_derived(off, VIEWPORT_LENGTH_NUMBER, idl_member_types("MouseEvent", "offsetX"),
+                                          JS_NewFloat64(ctx, off.px));
     return JS_STEP_DONE;
 }
 
