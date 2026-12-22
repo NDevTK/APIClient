@@ -11,6 +11,7 @@
 #include "core/css/css_cascaded_style.h"
 #include "core/css/css_layer_order.h"
 #include "core/css/css_logical.h"
+#include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
 
@@ -338,7 +339,14 @@ static const CsdValue *csd_resolved(CssCascadedStyle *s, const char *name)
             "`%s`'s cascaded value was asked while its element's logical groups are being paired. css-logical-1 "
             "§4 asks only `writing-mode`, `direction` and `text-orientation` mid-pairing, and those are in no "
             "group, so this is a pairing step that reads its own element's unfinished answers", name);
-    if (grouped && s->phase == CSD_UNGROUPED_DONE) csd_resolve_grouped(s);
+    if (grouped && s->phase == CSD_UNGROUPED_DONE) {
+        LayoutJobCommit commit;
+
+        /* The record keeps what the pairing writes, whichever layout body asks first. */
+        layout_job_commit_begin(&commit, NULL, NULL);
+        csd_resolve_grouped(s);
+        layout_job_commit_end(&commit);
+    }
     i = csd_probe(s->tab, s->tab_cap, name);
     return &s->tab[i];
 }
