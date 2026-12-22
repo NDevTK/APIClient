@@ -65,66 +65,90 @@ EndpointBody endpoint_body(const char *mime, const char *bytes, size_t len, Endp
    of) nor `mintedAt` (when): a `<link>` below a `<head>` script is minted post-program and is still markup.
    It is the first sighting's mechanism and is never re-armed, and it is not part of `same_identity`: two
    mechanisms reaching one address are one endpoint, and splitting it would scatter one request's params.
-   Columns: id and wire token. One list keeps the enum, the token table and the door census in step. The
-   three program doors share one call site,
+   Columns: id, wire token and the mechanism's class (EndpointMechanism). One list keeps the enum, the token table
+   and the door census in step. The three program doors share one call site,
    solver/engine.c's park consumer, whose `program_load_door` reads the park kind for `module-import` and the
    parser-inserted mark for the two element doors, because a kind is a queue position and not an origin. */
 #define ENDPOINT_DOORS(X)                                                                                    \
     /* HTML §4.12.1.1 "Processing model": a program load whose `<script src>` a parser inserted, read off   \
        the park's `parser document` mark and never off the queue its reply is delivered at; a `<script src>` \
        a `document.write` put in the tree is parser-inserted too. */                                         \
-    X(EPD_DOCUMENT_SCRIPT, "document-script")                                                                \
+    X(EPD_DOCUMENT_SCRIPT, "document-script", EPM_LOAD)                                                     \
     /* a `<script src>` no parser inserted: running code put the element in the tree */                     \
-    X(EPD_INJECTED_SCRIPT, "injected-script")                                                                \
+    X(EPD_INJECTED_SCRIPT, "injected-script", EPM_LOAD)                                                     \
     /* a dynamic `import()`: a program load with no element */                                               \
-    X(EPD_MODULE_IMPORT,   "module-import")                                                                  \
+    X(EPD_MODULE_IMPORT, "module-import", EPM_LOAD)                                                         \
     /* a `<script src>` whose address running code assigned as an unknown this engine cannot fetch. The     \
        attribute holds a concolic value only where a script wrote it, so this door is never                 \
        parser-inserted (asserted in core/html/html_script.c). */                                             \
-    X(EPD_SCRIPT_ELEMENT,  "script-element")                                                                 \
+    X(EPD_SCRIPT_ELEMENT, "script-element", EPM_LOAD)                                                       \
     /* HTML §4.2.4.3 "Fetching and processing a resource from a link element", preloads included. A `<link>` \
        the markup declared and one a script created reach it alike, and the door cannot say which. */       \
-    X(EPD_LINK_ELEMENT,    "link-element")                                                                   \
+    X(EPD_LINK_ELEMENT, "link-element", EPM_LOAD)                                                           \
     /* HTML §4.8.4.3.5 "Updating the image data", its source set and its undecided arm. An `<img>` the      \
        parser built and one `new Image()` composed are one door. */                                          \
-    X(EPD_IMAGE_ELEMENT,   "image-element")                                                                  \
+    X(EPD_IMAGE_ELEMENT, "image-element", EPM_LOAD)                                                         \
     /* HTML §4.10.5.1.19 "Image Button state (type=image)": an `<input type=image>`'s own image fetch, a   \
        different algorithm from an `img`'s over the same destination. Markup and script reach it alike. */  \
-    X(EPD_IMAGE_INPUT,     "image-input")                                                                    \
+    X(EPD_IMAGE_INPUT, "image-input", EPM_LOAD)                                                             \
     /* a `<form action>` from the markup and one whose action a script wrote reach core/html/html_form.c's  \
        one recording pair alike */                                                                           \
-    X(EPD_FORM_SUBMIT,     "form-submit")                                                                    \
+    X(EPD_FORM_SUBMIT, "form-submit", EPM_NAVIGATION)                                                       \
     /* HTML §7.4.2.2 "Beginning navigation"'s destination, and §7.4's create when it folds one in: a page   \
        address, recorded where core/frame/navigable.c resolves it and before any policy decides whether it  \
        loads. A markup `<iframe src>` and a script's `open()` or `location` write reach it alike. */         \
-    X(EPD_NAVIGATION,      "navigation")                                                                     \
-    X(EPD_FETCH,           "fetch")                                                                          \
-    X(EPD_XHR,             "xhr")                                                                            \
-    X(EPD_BEACON,          "beacon")                                                                         \
+    X(EPD_NAVIGATION, "navigation", EPM_NAVIGATION)                                                         \
+    X(EPD_FETCH, "fetch", EPM_CODE)                                                                         \
+    X(EPD_XHR, "xhr", EPM_CODE)                                                                             \
+    X(EPD_BEACON, "beacon", EPM_CODE)                                                                       \
     /* HTML §4.6.7 "Hyperlink auditing": a URL of a followed hyperlink's `ping` attribute */                 \
-    X(EPD_PING,            "ping")                                                                           \
+    X(EPD_PING, "ping", EPM_CODE)                                                                           \
     /* HTML §4.6.6 "Downloading resources": the URL of a hyperlink with a `download` attribute, which no     \
        navigable loads */                                                                                    \
-    X(EPD_DOWNLOAD,        "download")                                                                       \
+    X(EPD_DOWNLOAD, "download", EPM_NAVIGATION)                                                             \
     /* WebSockets §2.2 "Opening handshake": a socket's address, recorded where its constructor parks the \
        handshake */                                                                                         \
-    X(EPD_WEBSOCKET,       "websocket")                                                                      \
+    X(EPD_WEBSOCKET, "websocket", EPM_CODE)                                                                 \
     /* HTML §9.2.2 "The EventSource interface": an event stream's address, recorded where its constructor    \
        creates step 8's request */                                                                          \
-    X(EPD_EVENT_SOURCE,    "event-source")                                                                   \
+    X(EPD_EVENT_SOURCE, "event-source", EPM_CODE)                                                           \
     /* a sub-request written inside a multipart batch body the page composed */                              \
-    X(EPD_BATCH_PART,      "batch-part")                                                                     \
+    X(EPD_BATCH_PART, "batch-part", EPM_CODE)                                                               \
     /* an address a reply named (solver/reply_decode.c) and no line of the page composed */                  \
-    X(EPD_REPLY_CHUNK,     "reply-chunk")
+    X(EPD_REPLY_CHUNK, "reply-chunk", EPM_LOAD)
 
 typedef enum {
     EPD_UNSTATED = 0,   /* nobody said; endpoint_record refuses it */
-#define ENDPOINT_DOOR_MEMBER(id, token) id,
+#define ENDPOINT_DOOR_MEMBER(id, token, mechanism) id,
     ENDPOINT_DOORS(ENDPOINT_DOOR_MEMBER)
 #undef ENDPOINT_DOOR_MEMBER
     EPD_COUNT           /* list end; the members take no explicit values, so the enum is dense and the mint's
                            range check is a membership test */
 } EndpointDoor;
+
+/* What a door's mechanism is for: the page's own code composing a request, a browsing context or the person taking the
+   address (a form, a link, a frame, a download), or an element, an import or a reply loading a file. */
+typedef enum { EPM_CODE = 1, EPM_NAVIGATION = 2, EPM_LOAD = 4 } EndpointMechanism;
+
+/* What a record is, published as `kind`. It is a fact of the record's sightings and of its reply, never of how the
+   address looks. */
+#define ENDPOINT_KINDS(X)                                                                                    \
+    /* some sighting is the page's own code's or a navigation's that sends a body, and no reply was a file */ \
+    X(EPK_CALL,         "call")                                                                              \
+    /* a document's address: every sighting is a navigation or a load, and some is a navigation */           \
+    X(EPK_PAGE,         "page")                                                                              \
+    /* a reply's bytes were a static file, or every sighting is a load */                                    \
+    X(EPK_ASSET,        "asset")                                                                             \
+    /* a call whose address no run determined: it begins with an unknown that has no example, and the page   \
+       wrote no name in the rest of it, so it names no endpoint */                                           \
+    X(EPK_UNDETERMINED, "undetermined")
+
+typedef enum {
+#define ENDPOINT_KIND_MEMBER(id, token) id,
+    ENDPOINT_KINDS(ENDPOINT_KIND_MEMBER)
+#undef ENDPOINT_KIND_MEMBER
+    EPK_COUNT
+} EndpointKind;
 
 /* The one wire token of a door. A value outside the list is a CHECK, not a DCHECK: this runs once per emitted
    row in every build, and a release fallthrough would publish a plausible mechanism name nothing ran. */
@@ -273,21 +297,20 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
                            const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov, int driven,
                            int door, int creds, SolveWriteSite at);
 
-/* The @H surface as a malloc'd JSON array (caller frees), one object per record not marked an asset; it is an
-   array and not a document because result.h composes the document. Record keys:
+/* The @H surface as a malloc'd JSON array (caller frees), one object per record; it is an array and
+   not a document because result.h composes the document. Record keys:
      `identity` (solver/novelty.h's spelling of the record's identity); `method`; `url` (the path shape);
        `addressSpans` (`url` as spans, a hole's with its root); a request body as `body` (solver/body_node.h), or as
-       `bodyBase64`, the bytes it sends, where no structure was read, with its type as `bodyMime`; `provenance` (`observed`|`derived`|`forced`); `driven`
+       `bodyBase64`, the bytes it sends, where no structure was read, with its type as `bodyMime`; `kind`
+       (ENDPOINT_KINDS); `provenance` (`observed`|`derived`|`forced`); `driven`
        (a boolean: the sighting was minted inside a drive of a function the page never called); `door`;
        `mintedAt` (`pre-program`|`post-program`); `addressClass`; `witnessClass`; `witness`
        (below); `addressRoot` (null for a `concrete` address, false when the value has no root, else the
        root's name); `attackerRooted` (below); `params`; `headers` (an object, only when a header was seen).
-   Every class key is always present, since its words are exhaustive. `provenance` is the record's, its grade
-   being part of the identity: `derived` is the headline claim (the app's code computes a request no session
-   sent), `observed` a real load of the document, and `forced` an address that exists only because a gate was
-   forced, never to be reported as either other word. `addressClass` cannot be re-derived from braces in
-   `url`: a learner of live traffic mints `{path_*}` holes into addresses it reads `concrete` for. Q1 (determined) is `concrete` or `source-determined`; Q2 is `unknown`, so a consumer reading Q2 as
-   `!= "concrete"` over-claims. */
+   `provenance` is the record's, its grade being part of the identity: `derived` is the headline claim (the app's code
+   computes a request no session sent), `observed` a real load of the document, and `forced` an address that exists
+   only because a gate was forced. `addressClass` cannot be re-derived from braces in `url`, since a page's own bytes
+   may hold them: the run determined `concrete` and `source-determined`. */
 /* `attackerRooted`: false, or `{address?, headers?, body?, victimAct}`, which marks the record
    security-relevant: each piece an attacker source rooted on a path an attacker reaches (every act on it one the
    attacker performs or a victim performs on the page) names its first such sighting's root (`headers` as an
@@ -373,33 +396,30 @@ int     endpoint_json_array(JsonBuf *b);   /* written at the end of `b`; 0 when 
 void    endpoint_assume_set_json(JsonBuf *b, char *const *e, int n);
 /* The rows that changed since the take last reached the end, for the trusted zone's record store: the line
    ENDPOINT_TAKE_SPELLING, then one line per changed record in the order it first changed, each a row as
-   endpoint_json_array writes it, or `{identity, asset: true}` for a record whose address turned out to be a static
-   asset. A page holds rows up to a size and at least one; "" once every change was taken. The zone asks after each
-   step until "", so a take costs the rows that changed, never the surface. The page is this file's until the
-   next call. */
-#define ENDPOINT_TAKE_SPELLING "endpoint-rows/1"
+   endpoint_json_array writes it. A page holds rows up to a size and at least one; "" once every
+   change was taken. The zone asks after each step until "", so a take costs the rows that changed, never the
+   surface. The page is this file's until the next call. */
+#define ENDPOINT_TAKE_SPELLING "endpoint-rows/3"
 const char *endpoint_take(void);
 
-/* Marks every record of (`method`, the path shape of `url`) as a static asset. solver/reply_decode.c calls it
-   with the pair the reply register was keyed on when the trusted zone's `computedType` says the reply is a
-   file: whether a resource is a static asset is a test over the reply's bytes, not the URL. The record is kept
-   and omitted from the emit and from the histograms, so a later sighting of the address stays an asset; the
-   verdict is about the resource, not the sighting. */
+/* Marks every record of (`method`, the path shape of `url`) as a static file's address. solver/reply_decode.c calls it
+   with the pair the reply register was keyed on when the trusted zone's `computedType` says the reply is a file:
+   whether a resource is one is a test over the reply's bytes, not the URL, and the verdict is about the resource, so a
+   later sighting of the address does not take it back. */
 void    endpoint_mark_asset(const char *method, const char *url);
 
-/* Partitions the record array in one walk: `minted` records, of which `assets` were marked files and `emitted`
-   were not, and `pre_program`, the emitted records minted before this instance had started any program. The
-   identities are asserted here. `emitted` uses the emit's own skip, so the array's length reads as a fraction.
+/* The record array in one walk: `emitted` records, of which `assets` are of the asset kind and `pre_program` were minted
+   before this instance had started any program.
    `emitted - pre_program` is a ceiling on what forced execution contributed, never a measure of it: a markup
    address can be minted after the first program starts. It is not a count of `prov`, because a browser
    algorithm's subresources (links, images) are graded `derived` by `engine_prov_of_running_path`, which never
-   answers `observed`. Four outputs of one call, so they are one instant.
+   answers `observed`. Three outputs of one call, so they are one instant.
    Named residual. Not covered: markup of a child navigable's document, minted after the root has started
    programs, so it widens the complement without any code having composed it. Next diff: the boundary taken
    per Document, an any-program-started bit on the Document the record's realm belongs to, raised where that
    document's first program starts. Absence shows as: a complement that grows with the number of child
    navigables while the array beside it holds only files. */
-void    endpoint_surface_census(long *minted, long *assets, long *emitted, long *pre_program);
+void    endpoint_surface_census(long *assets, long *emitted, long *pre_program);
 
 /* Counts taken at endpoint_record's entry, before the suppression gate (the ask, not the outcome): `asks` is
    every call and `pre_program` those made before any program started; `suppressed` (a candidate/verify

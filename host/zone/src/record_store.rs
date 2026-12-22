@@ -39,7 +39,7 @@ const RESTORED: ReporterId = 0;
 const MAGIC: &str = "apiclient-record-store/1";
 /// A take page's first line: solver/endpoint.h's ENDPOINT_TAKE_SPELLING for endpoint rows, solver/solve.h's
 /// SOLVE_TAKE_SPELLING for findings.
-const RECORD_SPELLING: &str = "endpoint-rows/1";
+const RECORD_SPELLING: &str = "endpoint-rows/3";
 const FINDING_SPELLING: &str = "finding-rows/1";
 const ENTRY_SPELLING: &str = "entry-rows/3";
 /// The change lines a partition file may hold beyond twice its identities before it is compacted.
@@ -516,8 +516,7 @@ impl RecordStore {
 
     /// One page of the surface rows `r`'s instance states changed (qjs_record_take: the line RECORD_SPELLING,
     /// FINDING_SPELLING or ENTRY_SPELLING, then one JSON row per line) folded into the API, Findings or Entry
-    /// points rows of its partition, each
-    /// upserted by its identity, and a record stated an asset removed. A page with another first line is refused
+    /// points rows of its partition, each upserted by its identity. A page with another first line is refused
     /// whole and a row of another shape alone. The rows describe this session's builds, so they are not kept in
     /// the profile.
     pub fn records(&mut self, r: &Reporter, page: &str) -> Vec<Refusal> {
@@ -569,33 +568,18 @@ impl RecordStore {
             .and_then(Identity::parse)
             .ok_or("no `identity` novelty.h spells")?;
         let key = RowKey::Record(r.partition.clone(), identity);
-        let row = if o.get("asset") == Some(&Value::Bool(true)) {
-            if o.len() != 2 {
-                return Err("an asset statement carries other members".to_owned());
-            }
-            None
-        } else {
-            Some(api_row::read(&r.partition, identity, o)?)
-        };
-        match row {
-            Some(row) => {
-                let seen = self.seen_in.entry(key).or_default();
-                let worlds = row
-                    .witnesses
-                    .iter()
-                    .map(|w| w.as_ref().map(|w| &w.world[..]));
-                for s in worlds.filter_map(|w| r.seen_at(w)) {
-                    if !seen.contains(&s) {
-                        seen.push(s);
-                    }
-                }
-                self.feed.upsert(Row::Api(Box::new(row)));
-            }
-            None => {
-                self.feed.remove(&key);
-                self.seen_in.remove(&key);
+        let row = api_row::read(&r.partition, identity, o)?;
+        let seen = self.seen_in.entry(key).or_default();
+        let worlds = row
+            .witnesses
+            .iter()
+            .map(|w| w.as_ref().map(|w| &w.world[..]));
+        for s in worlds.filter_map(|w| r.seen_at(w)) {
+            if !seen.contains(&s) {
+                seen.push(s);
             }
         }
+        self.feed.upsert(Row::Api(Box::new(row)));
         Ok(())
     }
 
@@ -973,6 +957,7 @@ fn load(path: &Path, stem: &str, partition: &str, seq: &mut u64) -> Partition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_view::endpoint::RequestKind;
     use apiclient_view::surface::{
         Assumed, Bound, Change, EntryRow, EntryValue, InputClass, Over, Performer, Proof,
         Provenance, RecordClass, Root, SourceInput, UrlAuthority,
@@ -1480,7 +1465,7 @@ mod tests {
                 serde_json::json!("the run that verified it called a member no person's act calls");
         }
         serde_json::json!({
-            "identity": id, "method": "GET", "url": "https://a.test/u/{location.hash}",
+            "identity": id, "kind": "call", "method": "GET", "url": "https://a.test/u/{location.hash}",
             "addressSpans": [{"text": "https://a.test/u/"},
                              {"text": "{location.hash}", "root": "location.hash", "attackerSource": true}],
             "provenance": "derived", "driven": false, "door": "fetch", "mintedAt": "post-program",
@@ -1495,8 +1480,8 @@ mod tests {
         .to_string()
     }
 
-    /// A take page upserts each row by its identity, re-classed when a later take marks it; an asset statement
-    /// removes it; a row of another shape is refused alone and a page of another first line whole.
+    /// A take page upserts each row by its identity, re-classed when a later take marks it and re-kinded
+    /// when its reply shows it is a file; a row of another shape is refused alone and a page of another first line whole.
     #[test]
     fn records_fill_the_api_rows() {
         let dir = Scratch::new("records");
@@ -1598,15 +1583,25 @@ mod tests {
                 && matches!(a.witnesses[1].as_ref().and_then(|w| w.proof.as_ref()), Some(Proof::Refused(_)))),
             "{changes:?}"
         );
-        let asset = serde_json::json!({"identity": A, "asset": true}).to_string();
+        let mut asset: Value =
+            serde_json::from_str(&api_line(A, true, "verified")).expect("a row");
+        asset["kind"] = Value::from("asset");
         let bad = api_line(B, false, "nearly");
-        let got = s.records(&r, &page(&[asset, bad]));
+        let got = s.records(&r, &page(&[asset.to_string(), bad]));
         assert_eq!(got.len(), 1, "{got:?}");
         assert!(got[0].reason.contains("verification"), "{got:?}");
+        let kinds: Vec<RequestKind> = s
+            .feed()
+            .rows()
+            .map(|x| match x {
+                Row::Api(a) => a.kind,
+                other => panic!("{other:?}"),
+            })
+            .collect();
         assert_eq!(
-            s.feed().rows().count(),
-            0,
-            "the asset's row is gone and the refused row never came"
+            kinds,
+            [RequestKind::Asset],
+            "the record is the asset its reply showed it to be, and the refused row never came"
         );
         assert_eq!(s.records(&r, "novelty/2\n").len(), 1);
         assert_eq!(s.records(&r, &format!("{RECORD_SPELLING}\n{{}}")).len(), 1);

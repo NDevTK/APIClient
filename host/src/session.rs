@@ -101,7 +101,7 @@ use crate::text_filter::TextFilter;
 use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
-use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part, RequestKind};
+use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{Feed, RefusedRow, RefusedWitness};
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
@@ -6324,11 +6324,7 @@ fn fold_passive(
         eprintln!(
             "[host] @OBSERVED {}",
             serde_json::json!({
-                "kind": match r.kind {
-                    RequestKind::Call => "call",
-                    RequestKind::Page => "page",
-                    RequestKind::Asset => "asset",
-                },
+                "kind": r.kind.token(),
                 "method": row.key.method, "origin": row.key.origin, "template": template,
                 "request": row.requests.len(), "status": status, "redirected": r.redirected,
                 "params": r.params.iter().map(|p| &p.name).collect::<Vec<_>>(),

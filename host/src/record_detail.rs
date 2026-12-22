@@ -1027,6 +1027,7 @@ pub fn tests_row() -> ApiRow {
             digest: 1,
         },
         class: RecordClass::SecurityApi,
+        kind: apiclient_view::endpoint::RequestKind::Call,
         method: "GET".to_owned(),
         address: "/api/users/{id}/{t}{u}?v=1".to_owned(),
         address_spans: vec![

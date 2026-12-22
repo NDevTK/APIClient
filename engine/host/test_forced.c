@@ -1050,6 +1050,10 @@ static const char MSGIMGLOAD_PREVIEW_PNG[] =
     "<linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff00ff\"/>"                                  \
     "<stop offset=\"1\" stop-color=\"#ff00ff\"/></linearGradient></svg>"
 static const TfServed TF_SERVED[] = {
+    /* fixture/recordkind.h's replies whose bytes are files. */
+    { "https://x.test/rk/pixel", "image/gif", "GIF89a" },
+    { "https://x.test/rk/style", "text/css", "a{}" },
+    { "https://x.test/rk/code", "text/javascript", "1" },
     /* fixture/csphop.h's requests, each answered over one redirect. */
     { "https://x.test/rr/f", "application/json", "{}", .to = "https://other.test/rr/f" },
     { "https://x.test/rr/x", "application/json", "{}", .to = "https://other.test/rr/x" },
@@ -2580,6 +2584,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttattr.h"
 #include "fixture/ttcode.h"
 #include "fixture/framing.h"
+#include "fixture/recordkind.h"
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
 #include "fixture/xlocfork.h"
@@ -3366,6 +3371,7 @@ TF_DOCS[] = {
     { "ttattr", HTML_TTATTR },
     { "ttcode", HTML_TTCODE },
     { "framing", HTML_FRAMING },
+    { "recordkind", HTML_RECORDKIND },
     { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
