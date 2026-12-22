@@ -16,10 +16,11 @@ static void pacedclock_begin(void) {
     if (tf_exploring()) engine_pace_clock();
 }
 
+/* The driver calls a listener with no timer, so a driven path's request says nothing of when a timer fired. */
 static void pacedclock_asked(const TfAsk *a) {
     const char *at = strstr(a->abs, "/api/pc-") ? strstr(a->abs, "?at=") : NULL;
 
-    if (at && atoi(at + 4) > g_pc_reached && !g_pc_early) g_pc_early = atoi(at + 4);
+    if (at && !strcmp(a->driven, PENDING_DRIVEN_NO) && atoi(at + 4) > g_pc_reached && !g_pc_early) g_pc_early = atoi(at + 4);
 }
 
 /* Real time reaches the moment the resting frontier waits for. */
