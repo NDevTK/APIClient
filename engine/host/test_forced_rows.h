@@ -366,19 +366,19 @@ const char *param_values_in(const EmittedRec *r, const char *pname);
 /* Whether a record of `url` states a body with a member or field `name` whose value is the known text `text`. */
 int body_field_is(const char *js, const char *url, const char *name, const char *text);
 int param_value_count(const char *js, const char *url, const char *pname);
+/* Whether a world that assumes no environment fact sent `val` in param `pname` of `url`. 0, stated on an `@REFUSED` line,
+   where only worlds that assume one did: the equal arm of a page's comparison sends the agreeing value whatever the engine
+   computed. That no world sent a value is `param_value_count_of(...) == 0`. */
 int param_value_is(const char *js, const char *url, const char *pname, const char *val);
+/* How many of the values the records of `url` hold in `pname` are `val`, whatever their worlds assume. */
 int param_value_count_of(const char *js, const char *url, const char *pname, const char *val);
 /* Whether the page's unforced run sent `val` in param `pname` of `url`: the answer to compare with a browser's. A
    comparison over a value the environment decides runs both arms, and its equal arm sends the agreeing value whatever
    the engine computed. It reads the statement's record that is not forced and assumes nothing, and the query of the
    unforced request, where a value holding an environment fact carries its example. */
 int param_unforced_is(const char *js, const char *url, const char *pname, const char *val);
-/* `param_value_is` for a row about an arm the page takes in another environment, which that reader refuses. */
+/* Whether any world sent `val`: for a row about an arm the page takes in another environment. */
 int param_env_arm_is(const char *js, const char *url, const char *pname, const char *val);
-/* What `param_value_is` refused since the last tf_refusal_clear, or NULL: a value that only records assuming an
-   environment fact hold. The table states the first of a run as `@REFUSED` (test_forced.c's refusal_state). */
-const char *tf_refusal(void);
-void tf_refusal_clear(void);
 /* Whether the page's own comparison, reported at `url` as `<name>OK` or `<name>BAD`, is OK in its unforced run. A
    comparison over a value the environment decides runs both arms, so a forced world's report is no verdict. */
 int page_verdict(const char *js, const char *url, const char *name);

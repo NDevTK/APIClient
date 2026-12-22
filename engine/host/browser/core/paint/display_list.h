@@ -222,6 +222,7 @@
 #include "core/css/css_color.h"
 #include "core/css/css_length.h"
 #include "core/css/css_gradient.h"
+#include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 #include "core/image/image_orientation.h"
 #include "core/paint/svg_paint_server.h"
@@ -265,6 +266,8 @@ typedef enum {
                                     image at four separate items and this is the ONE kind all four want — see
                                     the header's own paragraph for why the pixels are the LIST's and the mark
                                     carries an INDEX */
+    DISPLAY_MARK_SHADOW,         /* one `<shadow>` of a box-shadow (css-backgrounds-3 §6.1): `rect` and `radii` are the
+                                    shape that casts an outer one, or the padding box an inset one is seen through */
     DISPLAY_MARK_SURFACE         /* an embedded surface: the child navigable `surface` names presents its
                                     active document's own rendering in `rect` (its container's content box), clipped
                                     to `rect` and its inner `radii` (HTML §15.4.1 "Embedded content"'s iframe) */
@@ -327,7 +330,7 @@ typedef struct {
    drawn is the one measured. */
 typedef struct {
     uint16_t glyph;              /* the glyph id in `face` HarfBuzz shaped the run to */
-    InstalledFont face;          /* the face css-fonts-4 §5.2 renders it with */
+    FontId face;          /* the face css-fonts-4 §5.2 renders it with */
     bool synthetic_bold;         /* drawn with Chrome's synthetic bold (core/fonts/font_matching.h) */
     DisplayPx origin_x, origin_y; /* the PEN POSITION; `origin_y` is the BASELINE */
     DisplayPx em;                 /* css-values-4 §6.1.1's em — the used `font-size` this glyph is scaled to */
@@ -343,6 +346,13 @@ typedef struct {
     uint32_t w, h;
     size_t   n;
 } DisplayBitmap;
+
+/* How an image drawn at another size than its own is sampled, as measured from Chrome 159.0.8154.112. */
+typedef enum {
+    DISPLAY_IMAGE_FILTER_MIPMAP = 1,   /* linear, from the smallest halving of the image no smaller than the drawing */
+    DISPLAY_IMAGE_FILTER_LINEAR,       /* linear between the image's own pixels */
+    DISPLAY_IMAGE_FILTER_NEAREST       /* the image's pixel at the point */
+} DisplayImageFilter;
 
 /* What a `DISPLAY_MARK_IMAGE` says beside its rectangle: an INDEX into the list's own bitmap array, and the
    orientation the bitmap, which is in its encoded orientation, is drawn into the rectangle with.
@@ -383,6 +393,7 @@ typedef struct {
 typedef struct {
     uint32_t bitmap;             /* an index into the list's own bitmap array — see the paragraph above */
     ImageOrientation orientation;   /* core/image/image_orientation.h's TransformFromDefault into `rect` */
+    DisplayImageFilter filter;
 } DisplayImage;
 
 /* One path, owned by the list: an SVG shape's equivalent path (SVG 2 §9.3 "Path data") in its user units and
@@ -413,6 +424,13 @@ typedef struct {
     DisplayPx tile[4];
     DisplayPx step[2];
 } DisplayGradient;
+
+/* How a background layer's image covers its mark's area (css-backgrounds-3 §2.4 "Tiling Images: the background-repeat
+   property"): the first tile, as a gradient's, and the step between tiles on each axis, 0 where it does not repeat. */
+typedef struct {
+    DisplayPx tile[4];
+    DisplayPx step[2];
+} DisplayTile;
 
 /* A rectangle with rounded corners: x, y, width and height, and each corner's horizontal and vertical radius from the
    top left clockwise. */
@@ -468,14 +486,24 @@ typedef struct {
        in top-left, top-right, bottom-right, bottom-left order, each horizontal then vertical. All zero is a
        square box. §4.5 "Overlapping Curves" has been applied, so two radii along one side never exceed it. */
     DisplayPx         radii[4][2];
+    /* Whether `rect` is a box's, whose edges are drawn at the device pixels nearest them; a shadow's box then is. */
+    uint8_t           whole_px;
     /* The GROUP_BEGIN kind's opacity, in [0, 1). */
     double            opacity;
     /* The GROUP_BEGIN kind's bounds beside `rect`, written by the list: whether a mark it holds is the canvas,
        whose area is infinite, and the index + 1 of the group enclosing it (0 for none). */
     uint32_t          group_parent;
     uint8_t           group_unbounded;
+    /* The SHADOW kind's index + 1 into the list's rounded rectangles, of the border box an outer shadow is cut out of or
+       the opening an inset one falls around; its blur radius; and which of the two it is. */
+    uint32_t          shadow_box;
+    uint8_t           shadow_inset;
+    DisplayPx         blur;
     /* The PATH kind's index into the list's own paths. */
     uint32_t          path;
+    /* The IMAGE kind's index + 1 into the list's own tiles, of a background layer whose tiles `rect` and `radii` cut; 0 for
+       an image that fills `rect`. */
+    uint32_t          tile;
     /* The GRADIENT kind's index into the list's own gradients. */
     uint32_t          gradient;
     /* The SURFACE kind's child navigable, named by the document it was created presenting (solver/world.h's
@@ -487,6 +515,10 @@ typedef struct {
        kind or the canvas kind. */
     DisplayClip       clip;
 } DisplayMark;
+
+/* How far a blurred edge reaches on either side of itself, in blur radii: three standard deviations, each half the blur
+   radius (css-backgrounds-3 §6.1.2 "Blurring Shadow Edges"). */
+#define DISPLAY_SHADOW_REACH 1.5
 
 /* A SEQUENCE OF MARKS, in the order CSS 2.1 §E.2 "Painting order" offered them. A zeroed struct is a valid
    EMPTY list — `display_list_init` states that rather than arranging it — so a list that has never been
@@ -510,6 +542,10 @@ typedef struct {
     DisplayGradient *grad;
     size_t         grad_n;
     size_t         grad_cap;
+    /* The tiles the background images of this list name, owned here for the bitmaps' reason. */
+    DisplayTile   *tile;
+    size_t         tile_n;
+    size_t         tile_cap;
     /* The index + 1 of the innermost GROUP_BEGIN not yet closed, 0 for none: the group an appended mark's
        visual rect is united into. */
     size_t         open_group;
@@ -544,6 +580,10 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark);
 void display_list_set_clip(DisplayList *dl, const DisplayPx rect[4], const DisplayRRect *rounded, size_t n);
 /* Narrows the clip that stands to `edge` too. */
 void display_list_narrow_clip(DisplayList *dl, const DisplayRRect *edge);
+/* Lays the tile an IMAGE mark of a background layer names, and answers that name. */
+uint32_t display_list_add_tile(DisplayList *dl, const DisplayTile *tile);
+/* Lays a rounded rectangle a SHADOW mark names, and answers that name. */
+uint32_t display_list_add_shadow_box(DisplayList *dl, const DisplayRRect *box);
 /* The clip that stands, and one read from the same list set again. */
 DisplayClip display_list_clip(const DisplayList *dl);
 void display_list_restore_clip(DisplayList *dl, DisplayClip clip);

@@ -1,5 +1,6 @@
 /* css-fonts-4 §5.2 "Matching font styles" over a document's `@font-face` rules. See css_font_selector.h. */
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -7,9 +8,11 @@
 
 #include "check.h"
 #include "quickjs.h"
+#include "quickjs-step.h"
 #include "core/agent_state.h"
 #include "core/realm.h"
 #include "core/css/css_author_sheets.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_font_face_descriptors.h"
 #include "core/css/css_font_family.h"
@@ -17,18 +20,26 @@
 #include "core/css/css_font_src.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_unicode_range.h"
+#include "core/crypto/secure_hash.h"
 #include "core/dom/document.h"
+#include "core/dom/node.h"
 #include "core/fetch/fetch.h"
 #include "core/dom/element_language.h"
+#include "core/fonts/font_container.h"
+#include "core/fonts/font_data.h"
 #include "core/fonts/font_matching.h"
 #include "core/frame/policy_container.h"
+#include "core/layout/layout_job.h"
 #include "core/loader/script_fetch.h"   /* Fetch §2.2.3 "Statuses"' ok status */
+#include "core/timing/thread_work.h"
 #include "solver/engine.h"
 #include "solver/flow.h"
 #include "solver/reclaim.h"
+#include "solver/rest_unit.h"
 
-/* A font resource's state in its document's record, stored as the word beside it. SEL_NONE is an absent
-   key: a resource never asked for. */
+/* A font resource's state in its document's record, stored as the word beside it, a loaded one's followed by a space and
+   the SHA-256 of its OpenType bytes, which names its face (core/fonts/font_data.h). SEL_NONE is an absent key: a resource
+   never asked for. */
 typedef enum { SEL_NONE = 0, SEL_LOADING, SEL_LOADED, SEL_ERROR, SEL_STATES } SelState;
 static const char *const SEL_WORD[SEL_STATES] = { NULL, "loading", "loaded", "error" };
 
@@ -46,6 +57,7 @@ typedef struct {
     CssFontFaceStyle style;
     bool matched;               /* in §5.2's matching set for the walk's element, after its narrowing */
     bool rests;                 /* this walk has found the face loading, loaded or local */
+    FontId id;                  /* …and the loaded or local one's face, else FONT_ID_NONE */
     bool absent;                /* …or every src item failed, which no later read of the record undoes */
 } SelFace;
 
@@ -78,8 +90,8 @@ static JSValue sel_record(JSContext *ctx)
     return rec;
 }
 
-/* The state in `ctx`'s document of the resource css_font_src_resource names `name`. */
-static SelState sel_state(JSContext *ctx, const char *name)
+/* The state in `ctx`'s document of the resource css_font_src_resource names `name`, and a loaded one's face. */
+static SelState sel_state(JSContext *ctx, const char *name, FontId *face)
 {
     JSValue rec = sel_record(ctx), v = JS_GetPropertyStr(ctx, rec, name);
     SelState state = SEL_NONE;
@@ -87,53 +99,174 @@ static SelState sel_state(JSContext *ctx, const char *name)
     int i;
 
     JS_FreeValue(ctx, rec);
+    *face = FONT_ID_NONE;
     if (JS_IsUndefined(v)) return SEL_NONE;
     s = JS_ToCString(ctx, v);
     CHECK(s != NULL, "css-fonts: OOM reading a font resource's state");
     for (i = SEL_LOADING; i < SEL_STATES; i++)
-        if (strcmp(s, SEL_WORD[i]) == 0) state = (SelState)i;
+        if (strncmp(s, SEL_WORD[i], strlen(SEL_WORD[i])) == 0) state = (SelState)i;
+    if (state == SEL_LOADED) {
+        *face = font_data_web(s + strlen(SEL_WORD[SEL_LOADED]) + 1);
+        DCHECK(*face != FONT_ID_NONE, "a document's loaded font names a face this process never made; the delivery that "
+                                      "wrote it makes the face first");
+    }
     DCHECKF(state != SEL_NONE, "a font resource's state is `%s`, which is none of the three this file writes", s);
     JS_FreeCString(ctx, s);
     JS_FreeValue(ctx, v);
     return state;
 }
 
-static void sel_set_state(JSContext *ctx, const char *name, SelState state)
+static void sel_set_state(JSContext *ctx, const char *name, SelState state, const char *key)
 {
+    char word[80];
     JSValue rec = sel_record(ctx);
 
-    DCHECK(state > SEL_NONE && state < SEL_STATES, "a font resource was given a state that is not one of the three");
-    JS_SetPropertyStr(ctx, rec, name, JS_NewString(ctx, SEL_WORD[state]));
+    DCHECK(state > SEL_NONE && state < SEL_STATES && (key != NULL) == (state == SEL_LOADED),
+           "a font resource was given a state that is not one of the three, or a loaded one with no face");
+    snprintf(word, sizeof word, "%s%s%s", SEL_WORD[state], key != NULL ? " " : "", key != NULL ? key : "");
+    JS_SetPropertyStr(ctx, rec, name, JS_NewString(ctx, word));
     JS_FreeValue(ctx, rec);
 }
 
-/* css-fonts-4 §4.8.2's processResponse for the fetch of `func_data[0]`: a network error (the host's null) or
-   a status that is not an ok status is a failed load, and css-fonts-4 §5.2 then treats the face "as not
-   present in the family". Chrome 153 marks a face whose font answered 404 `error` and moves to the next src
-   item. An ok reply is recorded as loaded and its bytes are left unread (css_font_selector.h's first
-   residual). */
-static JSValue sel_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic,
-                           JSValueConst *func_data)
-{
-    const char *url;
-    bool ok;
+/* ---- the reply ------------------------------------------------------------------------------------------------- */
 
-    (void)this_val; (void)magic;
-    DCHECK(argc >= 1 && (JS_IsObject(argv[0]) || JS_IsNull(argv[0])),
-           "a font reply was delivered as something other than the host's reply record or null for a network "
-           "error");
-    ok = argc >= 1 && JS_IsObject(argv[0]) && script_fetch_status_ok(fetch_reply_status(ctx, argv[0]));
-    url = JS_ToCString(ctx, func_data[0]);
-    CHECK(url != NULL, "css-fonts: OOM reading the address a font reply answered");
-    DCHECKF(sel_state(ctx, url) == SEL_LOADING,
-            "a font reply for %s arrived for a resource that is not loading; the fetch is issued once per "
-            "document and writes `loading` before it parks", url);
-    sel_set_state(ctx, url, ok ? SEL_LOADED : SEL_ERROR);
-    JS_FreeCString(ctx, url);
-    if (!JS_IsNull(func_data[1]))   /* the load-event delay sel_fetch raised */
-        document_load_event_delay_lower(ctx, JS_DupValue(ctx, func_data[1]));
-    return JS_UNDEFINED;
+/* css-fonts-4 §4.8.2's processResponse: a network error (the host's null) or a status that is not an ok status is a
+   failed load, and css-fonts-4 §5.2 then treats the face "as not present in the family", as Chrome 153 marks a face whose
+   font answered 404 `error` and moves to the next src item. An ok reply's file is decoded, and one that is no font fails
+   too. A step machine, since the decode is of bytes the server chose. */
+#define FONT_REPLY_STAGES(X) \
+    X(FONT_REPLY_RESPONSE, "css-fonts-4 §4.8.2 Font fetching requirements' processResponse (the response read)") \
+    X(FONT_REPLY_DECODE,   "css-fonts-4 §4.8.2 Font fetching requirements' processResponse (the font file decoded)")
+enum { FONT_REPLY_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const FONT_REPLY_STEPS[] = { FONT_REPLY_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    JSStepHdr      hdr;       /* first: the driver writes through it */
+    bool           started;
+    JSValue        body;      /* the reply's body, whose bytes the decode borrows (owned) */
+    double         steps;     /* the decode's coordinate: its steps so far, each of one rest unit's work */
+    FontContainer *file;      /* the decode at `steps`, a re-derivable cache */
+} FontReply;
+
+static int g_reply_stepid = -1;
+
+static void font_reply_file_destroy(JSContext *ctx, void *p)
+{
+    (void)ctx;
+    font_container_free(p);
 }
+
+static void font_reply_visit(JSContext *ctx, void *stp, JSStepVisit *v)
+{
+    FontReply *s = stp;
+
+    /* A new state is zeroed, and a zeroed JSValue is not JS_UNDEFINED. */
+    if (!s->started) return;
+    v->val(ctx, &s->body);
+    v->cache(ctx, (void **)&s->file, font_reply_file_destroy);
+}
+
+/* The load of the resource `name` ended: with the face of `key`, or NULL for none. */
+static void sel_loaded(JSContext *ctx, JSStepHdr *hdr, const char *key)
+{
+    JSValueConst delay = JS_StepClosureData(hdr, 1);
+    const char *name = JS_ToCString(ctx, JS_StepClosureData(hdr, 0));
+    FontId unused;
+
+    CHECK(name != NULL, "css-fonts: OOM reading the address a font reply answered");
+    DCHECKF(sel_state(ctx, name, &unused) == SEL_LOADING,
+            "a font reply for %s arrived for a resource that is not loading; the fetch is issued once per "
+            "document and writes `loading` before it parks", name);
+    sel_set_state(ctx, name, key != NULL ? SEL_LOADED : SEL_ERROR, key);
+    JS_FreeCString(ctx, name);
+    /* The text laid out in the fallback is laid out again, and a failed face's element walks on to its next one. */
+    css_cascade_element_state_written(node_of(document_object(ctx)));
+    if (!JS_IsNull(delay)) document_load_event_delay_lower(ctx, JS_DupValue(ctx, delay));   /* sel_fetch raised it */
+}
+
+/* The key of an OpenType file: its SHA-256 in hexadecimal. */
+static void sel_key(const uint8_t *v, size_t len, char key[65])
+{
+    uint8_t digest[32];
+    SecureHash h;
+    size_t i;
+
+    secure_hash_init(&h, SECURE_HASH_SHA256);
+    secure_hash_update(&h, v, len);
+    secure_hash_finish(&h, digest, sizeof digest);
+    for (i = 0; i < sizeof digest; i++) snprintf(key + 2 * i, 3, "%02x", digest[i]);
+}
+
+static int font_reply_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    FontReply *s = stp;
+    JSValueConst reply = step_arg(&s->hdr, 0);
+    size_t unit = rest_unit_items(REST_UNIT_IMAGE_DECODE_BYTES), n = 0;
+    const uint8_t *bytes;
+    FontContainerStatus st;
+    char key[65];
+
+    (void)out_cb; (void)out_argc;
+    JS_FreeValue(ctx, cb_result);
+    STEP_DISPATCH(FONT_REPLY_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(FONT_REPLY_RESPONSE);
+    {
+        DCHECK(s->hdr.argc >= 1 && (JS_IsObject(reply) || JS_IsNull(reply)),
+               "a font reply was delivered as something other than the host's reply record or null for a network "
+               "error");
+        if (!JS_IsObject(reply) || !script_fetch_status_ok(fetch_reply_status(ctx, reply))) {
+            sel_loaded(ctx, &s->hdr, NULL);
+            return JS_STEP_DONE;
+        }
+        s->started = true;
+        s->body = fetch_reply_body(ctx, reply);
+        s->hdr.stage = FONT_REPLY_DECODE;
+        return JS_STEP_YIELD;
+    }
+
+    STEP_ARM(FONT_REPLY_DECODE);
+    {
+        bytes = fetch_body_bytes(ctx, s->body, &n);
+        if (s->file == NULL) {
+            double k;
+
+            s->file = font_container_new(bytes, n);
+            thread_work_residency_begin();
+            for (k = 0; k < s->steps; k++) {
+                st = font_container_step(s->file, unit);
+                DCHECK(st == FONT_CONTAINER_DECODING, "a font file's decode replayed to the step its path stood at ended "
+                                                      "before it; a decode is a function of its bytes");
+                (void)st;
+            }
+            thread_work_residency_end();
+        }
+        rest_unit_begin(REST_UNIT_IMAGE_DECODE_BYTES);
+        st = font_container_step(s->file, unit);
+        /* An image's rate: the bytes come out of a deflate or Brotli stream as a PNG's do. */
+        thread_work_charge(THREAD_WORK_IMAGE_DECODE, unit);
+        rest_unit_end();
+        s->steps++;
+        if (st == FONT_CONTAINER_DECODING) return JS_STEP_YIELD;
+        if (st == FONT_CONTAINER_DECODED) {
+            size_t len;
+            uint8_t *sfnt = font_container_take(s->file, &len);
+
+            sel_key(sfnt, len, key);
+            thread_work_charge(THREAD_WORK_DECODE, len);
+            if (font_data_web_add(key, sfnt, len) == FONT_ID_NONE) st = FONT_CONTAINER_INVALID;
+        }
+        font_container_free(s->file);
+        s->file = NULL;
+        sel_loaded(ctx, &s->hdr, st == FONT_CONTAINER_DECODED ? key : NULL);
+        return JS_STEP_DONE;
+    }
+}
+
+static const JSTrampStepDef font_reply_def = {
+    sizeof(FontReply), font_reply_step, NULL, 0, .visit = font_reply_visit,
+    .algorithm = "css-fonts-4 §4.8.2 Font fetching requirements' processResponse", .steps = FONT_REPLY_STEPS
+};
 
 /* css-fonts-4 §4.8.2 "Font fetching requirements" for the resolved `url`, the resource `name`: css-values-4 §4.5.4's request
    (destination "font", mode "cors", credentials mode "same-origin", referrer `referrer`), through Fetch
@@ -156,7 +289,7 @@ static bool sel_fetch(JSContext *ctx, const char *url, const char *name, const c
     up = fetch_main_upgrade(ctx, abs, "font", NULL);
     if (up != NULL) { free(abs); abs = up; }
     if (fetch_main_blocked(ctx, abs, "font", meta, FETCH_MODE_CORS)) {
-        sel_set_state(ctx, name, SEL_ERROR);
+        sel_set_state(ctx, name, SEL_ERROR, NULL);
         free(abs);
         return false;
     }
@@ -168,11 +301,11 @@ static bool sel_fetch(JSContext *ctx, const char *url, const char *name, const c
     delay = document_load_event_delay_raise(ctx, lxb_dom_interface_node(document_associated(ctx)));
     data[0] = urlv;
     data[1] = delay;
-    deliver = JS_NewCFunctionData(ctx, sel_deliver, 1, 0, 2, data);
+    deliver = JS_NewStepClosure(ctx, g_reply_stepid, 1, 2, data);
     CHECK(!JS_IsException(deliver), "css-fonts: OOM allocating a font reply's processResponse steps");
     JS_FreeValue(ctx, urlv);
     JS_FreeValue(ctx, delay);
-    sel_set_state(ctx, name, SEL_LOADING);
+    sel_set_state(ctx, name, SEL_LOADING, NULL);
     req.method = "GET";
     req.url = abs;
     req.destination = "font";
@@ -223,8 +356,8 @@ static bool sel_item_supported(const CssFontSrcItem *it)
     return true;
 }
 
-/* Whether a `local()` item names an installed face (css-fonts-4 §4.3.3.1 "Local font fallback"). */
-static bool sel_item_local(const CssFontSrcItem *it)
+/* Whether a `local()` item names an installed face (css-fonts-4 §4.3.3.1 "Local font fallback"), which goes to `*id`. */
+static bool sel_item_local(const CssFontSrcItem *it, FontId *id)
 {
     CssFontFamilyList names = { 0 };
     InstalledFont face;
@@ -233,14 +366,16 @@ static bool sel_item_local(const CssFontSrcItem *it)
     found = css_font_family_list(it->local, &names) && names.n == 1 && names.v[0].name != NULL &&
             font_matching_installed_face_named(names.v[0].name, &face);
     css_font_family_list_free(&names);
+    if (found) *id = face;
     return found;
 }
 
 /* §5.2's "load the font" for one face: its src items in order, each skipped when unsupported, a failed
    resource moving to the next. True when the face rests on an item: a local face, or a resource that is
-   loading or loaded, which css-fonts-4 §3.2 lays out with a fallback without loading a fallback's font.
-   False when every item failed, where §5.2 treats the face as not present and moves to the next family. */
-static bool sel_face_load(CssFontSelectorWalk *w, const SelFace *f)
+   loading or loaded, which css-fonts-4 §3.2 lays out with a fallback without loading a fallback's font; `f->id` is the
+   local or loaded one's face. False when every item failed, where §5.2 treats the face as not present and moves to the
+   next family, and, where `load` is false, when the item it would load is not asked for yet. */
+static bool sel_face_load(CssFontSelectorWalk *w, SelFace *f, bool load)
 {
     const CssFontSrcList *items = css_font_src_list(f->src);
     /* css-values-4 §4.5.4's style resource base URL: the sheet's location, else the document's base URL. */
@@ -259,11 +394,12 @@ static bool sel_face_load(CssFontSelectorWalk *w, const SelFace *f)
         const char *name;
         SelState state;
 
-        if (it->local != NULL) { rests = sel_item_local(it); continue; }
+        if (it->local != NULL) { rests = sel_item_local(it, &f->id); continue; }
         if (!sel_item_supported(it)) continue;
         name = css_font_src_resource(f->src, i, base);
         if (name == NULL) continue;   /* §4.5.4's fetch a style resource: "If that failed, return." */
-        state = sel_state(w->ctx, name);
+        state = sel_state(w->ctx, name, &f->id);
+        if (state == SEL_NONE && !load) return false;
         if (state == SEL_NONE) {
             char *abs = css_font_src_resolve(f->src, i, base);
 
@@ -311,6 +447,7 @@ static void sel_push_face(CssFontSelectorWalk *w, const CssRuleFontFace *rule)
     w->faces = grown;
     f = &w->faces[w->nfaces++];
     memset(f, 0, sizeof *f);
+    f->id = FONT_ID_NONE;
     f->src = css_font_src_ref(rule->src);
     f->location = rule->location != NULL ? reclaim_strdup(rule->location) : NULL;
     CHECK(rule->location == NULL || f->location != NULL,
@@ -467,13 +604,18 @@ static void sel_narrow_style(SelFace *f, size_t n, CssFontFaceStyle want)
         if (f[i].matched && sel_style_distance(want, f[i].style) != best) f[i].matched = false;
 }
 
-/* §5.2's narrowing of one family's faces "to a single face using other font properties", against `style`'s
-   computed font-width, font-style and font-weight. What stays matched is one composite face: rules "with
+/* The font properties a family's faces are narrowed by, as computed values, and the content language. */
+typedef struct {
+    const char *family, *weight, *style, *width;
+    const char *lang;     /* NULL when unknown */
+    size_t lang_len;
+} SelFont;
+
+/* §5.2's narrowing of one family's faces "to a single face using other font properties", against the computed
+   font-width, font-style and font-weight of `font`. What stays matched is one composite face: rules "with
    identical font descriptor values but differing unicode-range values". */
-static void sel_narrow(lxb_dom_element_t *style, SelFace *f, size_t n)
+static void sel_narrow(const SelFont *font, SelFace *f, size_t n)
 {
-    char *weight = css_computed_value(style, "font-weight"), *slant = css_computed_value(style, "font-style"),
-         *width = css_computed_value(style, "font-stretch");
     CssFontRange w, s;
     CssFontFaceStyle st;
     bool read;
@@ -481,16 +623,12 @@ static void sel_narrow(lxb_dom_element_t *style, SelFace *f, size_t n)
 
     /* A computed value of each property is a value its descriptor's grammar reads too: the property's values
        are the descriptor's single-value forms. */
-    read = weight != NULL && slant != NULL && width != NULL && css_font_face_weight(weight, &w) &&
-           css_font_face_style(slant, &st) && css_font_face_width(width, &s);
+    read = css_font_face_weight(font->weight, &w) && css_font_face_style(font->style, &st) &&
+           css_font_face_width(font->width, &s);
     if (!read)
-        DFAILF("an element's computed font-weight `%s`, font-style `%s` or font-stretch `%s` is not a "
+        DFAILF("a computed font-weight `%s`, font-style `%s` or font-stretch `%s` is not a "
                "number, a keyword or an angle; build the missing form (a math function, `left`/`right`) in "
-               "core/css/css_font_face_descriptors.c's property-side reads", weight ? weight : "(none)",
-               slant ? slant : "(none)", width ? width : "(none)");
-    free(weight);
-    free(slant);
-    free(width);
+               "core/css/css_font_face_descriptors.c's property-side reads", font->weight, font->style, font->width);
     for (i = 0; i < n; i++) f[i].matched = true;
     if (!read) return;
     sel_narrow_width(f, n, s.lo);
@@ -498,22 +636,15 @@ static void sel_narrow(lxb_dom_element_t *style, SelFace *f, size_t n)
     sel_narrow_weight(f, n, w.lo);
 }
 
-CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
+static CssFontSelectorWalk *sel_walk_open(lxb_dom_node_t *doc, const SelFont *font, double weight)
 {
-    lxb_dom_node_t *doc;
     const CssRuleFontFace *rules;
     CssFontFamilyList list = { 0 };
     CssFontSelectorWalk *w;
     uint32_t nrules = 0, r;
-    char *family;
     bool parsed, any_web = false;
-    size_t i, lang_len;
-    const char *lang = element_style_locale(style, &lang_len);
-    double weight;
+    size_t i;
 
-    DCHECK(style != NULL && style->node.owner_document != NULL,
-           "css-fonts-4 §5.2's walk was asked for no element or one with no node document");
-    doc = lxb_dom_interface_node(style->node.owner_document);
     rules = css_author_sheets_font_faces(cssom_author_sheets(doc), &nrules);
     if (nrules == 0) return NULL;
 
@@ -521,11 +652,8 @@ CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
     CHECK(w != NULL, "css-fonts: OOM building css-fonts-4 §5.2's walk");
     w->ctx = document_realm_of(doc);
     DCHECK(w->ctx != NULL, "an element being laid out is in a document with no realm record");
-    family = css_computed_value(style, "font-family");
-    weight = css_computed_font_weight(style);
-    parsed = css_font_family_list(family, &list);
-    DCHECKF(parsed, "an element's computed `font-family` `%s` is outside css-fonts-4 §2.1's grammar", family);
-    free(family);
+    parsed = css_font_family_list(font->family, &list);
+    DCHECKF(parsed, "a computed `font-family` `%s` is outside css-fonts-4 §2.1's grammar", font->family);
     for (i = 0; i < list.n; i++) {
         SelFamily fam = { false, INSTALLED_FONT_COUNT, w->nfaces, 0 };
 
@@ -536,11 +664,11 @@ CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
                 if (sel_names_match(list.v[i].name, rules[r].family)) sel_push_face(w, &rules[r]);
         fam.n = w->nfaces - fam.first;
         if (fam.n > 0) {
-            sel_narrow(style, &w->faces[fam.first], fam.n);
+            sel_narrow(font, &w->faces[fam.first], fam.n);
             fam.web = true;
             any_web = true;
             sel_push_family(w, fam);
-        } else if (font_matching_installed_family(list.v[i].generic, list.v[i].name, lang, lang_len, weight,
+        } else if (font_matching_installed_family(list.v[i].generic, list.v[i].name, font->lang, font->lang_len, weight,
                                                   &fam.installed)) {
             sel_push_family(w, fam);
         }
@@ -551,6 +679,92 @@ CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
         return NULL;
     }
     return w;
+}
+
+CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
+{
+    CssFontSelectorWalk *w;
+    lxb_dom_node_t *doc;
+    uint32_t nrules = 0;
+    char *family, *weight, *slant, *width;
+    SelFont font = { 0 };
+
+    DCHECK(style != NULL && style->node.owner_document != NULL,
+           "css-fonts-4 §5.2's walk was asked for no element or one with no node document");
+    doc = lxb_dom_interface_node(style->node.owner_document);
+    /* Most documents have no rule, and none of the values below is read for them. */
+    (void)css_author_sheets_font_faces(cssom_author_sheets(doc), &nrules);
+    if (nrules == 0) return NULL;
+    family = css_computed_value(style, "font-family");
+    weight = css_computed_value(style, "font-weight");
+    slant = css_computed_value(style, "font-style");
+    width = css_computed_value(style, "font-stretch");
+    font = (SelFont){ .family = family, .weight = weight, .style = slant, .width = width };
+    font.lang = element_style_locale(style, &font.lang_len);
+    w = sel_walk_open(doc, &font, css_computed_font_weight(style));
+    free(family);
+    free(weight);
+    free(slant);
+    free(width);
+    return w;
+}
+
+/* Blink's kBoldThreshold: a face that supports no weight as high is emboldened for a desired one that is
+   (CSSSegmentedFontFace::GetFontData). */
+#define SEL_BOLD_THRESHOLD 600.0
+
+static void sel_add_loaded_faces(CssFontSelectorWalk *w, FontFallbackList *out)
+{
+    InstalledFont seen[INSTALLED_FONT_COUNT];
+    unsigned before = 0, u;
+    size_t i, k;
+
+    for (i = 0; i < w->nfamilies; i++) {
+        const SelFamily *fam = &w->families[i];
+
+        if (!fam->web) {
+            for (u = 0; u < before && seen[u] != fam->installed; u++) {}
+            if (u == before) seen[before++] = fam->installed;
+            continue;
+        }
+        for (k = fam->first + fam->n; k-- > fam->first;) {
+            SelFace *f = &w->faces[k];
+
+            if (!f->matched || !sel_face_load(w, f, false) || f->id == FONT_ID_NONE) continue;
+            font_matching_add_web_face(out, f->id, before,
+                                       f->weight.hi < SEL_BOLD_THRESHOLD && out->weight >= SEL_BOLD_THRESHOLD,
+                                       f->all ? NULL : &f->range);
+        }
+    }
+}
+
+void css_font_selector_add_loaded_faces(lxb_dom_element_t *style, FontFallbackList *out)
+{
+    CssFontSelectorWalk *w = css_font_selector_walk_open(style);
+
+    if (w == NULL) return;
+    sel_add_loaded_faces(w, out);
+    css_font_selector_walk_free(w);
+}
+
+void css_font_selector_context_faces(JSContext *ctx, const char *family, const char *weight, const char *style,
+                                     const char *width, const uint32_t *cps, size_t n, FontFallbackList *out)
+{
+    const SelFont font = { .family = family, .weight = weight, .style = style, .width = width };
+    lxb_dom_node_t *doc = node_of(document_object(ctx));
+    LayoutJob *job = layout_job_new();
+    CssFontSelectorWalk *w;
+    size_t i;
+
+    layout_job_enter(job);   /* the document's sheet set is read under a cascade record */
+    w = sel_walk_open(doc, &font, out->weight);
+    if (w != NULL) {
+        for (i = 0; i < n; i++) css_font_selector_walk_character(w, cps[i]);
+        sel_add_loaded_faces(w, out);
+        css_font_selector_walk_free(w);
+    }
+    layout_job_leave(job);
+    layout_job_free(job);
 }
 
 void css_font_selector_walk_free(CssFontSelectorWalk *w)
@@ -597,10 +811,12 @@ void css_font_selector_walk_character(CssFontSelectorWalk *w, uint32_t cp)
             if (!face->matched || !(face->all || css_unicode_range_includes(&face->range, cp))) continue;
             if (face->absent) continue;
             if (!face->rests) {
-                face->rests = sel_face_load(w, face);
+                face->rests = sel_face_load(w, face, true);
                 face->absent = !face->rests;
             }
-            if (face->rests) return;
+            /* A loaded face without the character leaves it to the next, which may have to load. */
+            if (face->rests && (face->id == FONT_ID_NONE || open_type_metrics_covers(font_data_metrics(face->id), cp)))
+                return;
         }
     }
 }
@@ -611,6 +827,9 @@ void css_font_selector_init(JSContext *ctx)
 {
     DCHECK(g_rt == NULL, "css_font_selector_init ran twice; one declaration per agent");
     g_rt = JS_GetRuntime(ctx);
+    g_reply_stepid = JS_RegisterStepDef(g_rt, &font_reply_def);
+    CHECK(g_reply_stepid >= 0, "no step id for a font reply's processResponse");
+    agent_state_id("css_font_selector", &g_reply_stepid, "a font reply's processResponse (core/css/css_font_selector.c)");
     g_slot = realm_value_declare(ctx, "css-fonts-4 §4.8.2 a document's font resources");
     agent_state_ptr("css_font_selector", &g_rt, "the runtime the font-resource realm-value slot was declared in");
     agent_state_realm_slot("css_font_selector", &g_slot, "the per-realm slot a document's font resources live in");
@@ -634,5 +853,6 @@ void css_font_selector_free(JSRuntime *rt)
     DCHECK(g_rt != NULL, "the font selector was released in an agent that never declared it");
     DCHECK(g_rt == rt, "the font selector was released against a runtime other than the one it was declared in");
     g_slot = JS_INVALID_CLASS_ID;
+    g_reply_stepid = -1;
     g_rt = NULL;
 }
