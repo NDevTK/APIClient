@@ -42,6 +42,7 @@ static const char HTML_LINKUNK[] =
     "fetch('/api/lu/parts?p=' + luSet.pathname + '&h=' + luSet.hash.slice(1) + '&s=' + luSet.search.slice(3));"
     "if (luHash.length > 2) luSet.hash = 'w';"
     "fetch('/api/lu/world?h=' + luSet.hash.slice(1) + '&s=' + luSet.search.slice(3));"
+    "var luAny = document.createElement('a'); luAny.href = luHash; luAny.click(); fetch('/api/lu/any?r=ran');"
     "var luGo = document.createElement('a'); luGo.href = '/api/lu/page?q=' + luHash; luGo.click();"
     "</script>"
     TF_CANVAS_INK

@@ -1,4 +1,5 @@
 #include "test_forced_rows.h"
+#include "core/frame/location_source.h"
 
 /* The rows of the `linkfollow` and `linkunk` documents (fixture/linkfollow.h). */
 static void probes_linkfollow(const char *js, Probe *tab, int *n) {
@@ -39,7 +40,7 @@ static void probes_linkfollow(const char *js, Probe *tab, int *n) {
 }
 
 static void probes_linkunk(const char *js, Probe *tab, int *n) {
-    static const char *const PAGE[] = { "\"door\":\"navigation\"", NULL };
+    static const char *const PAGE[] = { "\"door\":\"navigation\"", NULL }, *const HASH[] = { LOCATION_HASH_SRC };
     static char said[2][1200];
     const char *why = NULL; int tt = 1;
 
@@ -48,6 +49,13 @@ static void probes_linkunk(const char *js, Probe *tab, int *n) {
                                         "navigation", said[0], sizeof said[0]));
     const Probe page[] = { { "linkunk-page", tt, "luGo.click()", SESS_EXPLORE, why } };
     probes_append(tab, n, page, 1);
+
+    why = NULL; tt = 1;
+    fold_row(&tt, &why, param_value_is(js, "/api/lu/any", "r", "ran"),
+             "the program did not run on past a link to an unknown");
+    fold_row(&tt, &why, s_fired_with(js, "location", HASH, 1), "no `javascript:` PoC of the hash fired");
+    const Probe any[] = { { "linkunk-any", tt, "luAny.click()", SESS_EXPLORE, why } };
+    probes_append(tab, n, any, 1);
 
     why = NULL; tt = 1;
     fold_row(&tt, &why, param_value_is(js, "/api/lu/parts", "p", "/api/lu/set") &&

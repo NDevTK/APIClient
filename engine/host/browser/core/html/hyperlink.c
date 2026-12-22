@@ -15,6 +15,8 @@
 #include "quickjs.h"
 #include "solver/solve.h"
 #include "solver/concolic.h"
+#include "solver/endpoint.h"
+#include "solver/engine.h"
 #include "core/html/hyperlink.h"
 #include "core/html/hyperlink_audit.h"
 #include "core/html/hyperlink_download.h"
@@ -405,6 +407,22 @@ static const char *link_href_bytes(JSContext *ctx, JSValueConst href)
     return s;
 }
 
+/* Whether `href` is unknown input with no bytes: no example once its holes' domains have proposed, and more than its
+   fragment unknown. */
+static bool link_href_unaddressed(JSContext *ctx, JSValueConst href)
+{
+    JSValue a;
+    char *page = NULL;
+    bool none;
+
+    if (!concolic_is(href)) return false;
+    a = concolic_rederive(ctx, href);
+    none = !concolic_example_present(a) && !(page = url_unknown_in_fragment_alone(ctx, a));
+    free(page);
+    JS_FreeValue(ctx, a);
+    return none;
+}
+
 /* The followed URL as an address value: `url`, or the derivation of an unknown href, whose example it is. Owned. */
 static JSValue link_address_value(JSContext *ctx, JSValueConst el, JSValueConst href, const char *url)
 {
@@ -479,6 +497,19 @@ enter:
     DCHECK(JS_IsString(hrefv) || concolic_is(hrefv),
            "a hyperlink with no href was picked as an activation target — hyperlink_has_activation is what decides "
            "that, and it reads the same attribute");
+    /* A request holding a value with no example never leaves, so a link to one is recorded and the document stays.
+       Named residual. Not covered: the rest of the activation over such an href (its pings, its download, the
+       navigable its target names and the navigate event). Next diff builds: each step over the unknown as its operand.
+       Absence shows as: a `navigate` listener that a click on such a link does not run. */
+    if (link_href_unaddressed(ctx, hrefv)) {
+        address = link_address_value(ctx, el, hrefv, NULL);
+        endpoint_record(ctx, "GET", address, NULL, 0, NULL, engine_prov_of_running_path(),
+                        engine_driven_of_running_path(), EPD_NAVIGATION, FETCH_CREDENTIALS_UNPLACED);
+        JS_FreeValue(ctx, address);
+        JS_FreeValue(ctx, hrefv);
+        *phase = LINK_CHOOSE;
+        return JS_STEP_DONE;
+    }
     /* Steps 4, 5 and 9. */
     href = link_href_bytes(ctx, hrefv);
     url = link_url_string(ctx, href);
