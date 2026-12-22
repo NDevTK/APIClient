@@ -358,6 +358,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_person_fragment(&url);
             Event::Unit
         }
+        Call::PersonCommand(command) => {
+            inst.qjs_person_command(&command);
+            Event::Unit
+        }
         Call::WatchProof(marker) => {
             inst.qjs_watch_proof(&marker);
             Event::Unit

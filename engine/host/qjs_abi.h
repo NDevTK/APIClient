@@ -64,6 +64,7 @@ QJS_EXPORT void qjs_person_wheel(const char *doc, double client_x, double client
                                  double screen_y, double delta_x, double delta_y, int modifiers);
 QJS_EXPORT void qjs_person_traverse(int delta);
 QJS_EXPORT void qjs_person_fragment(const char *url);
+QJS_EXPORT void qjs_person_command(const char *command);
 /* The person opened a finding's proof here; its marker is watched for (main.c). */
 QJS_EXPORT void qjs_watch_proof(const char *marker);
 /* The person pressed or released a key in the presenting window (main.c). */

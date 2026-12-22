@@ -79,10 +79,22 @@ impl Frame {
     }
 }
 
-/// One frame placed at `at`: its pixel (0, 0) lands on `at`'s corner, and nothing of it outside `at` shows.
+/// One frame placed at `at`: its pixel `from` lands on `at`'s corner, and nothing of it outside `at` shows.
 pub struct Layer<'a> {
     pub frame: &'a Frame,
+    pub from: (u32, u32),
     pub at: Rect,
+}
+
+impl<'a> Layer<'a> {
+    /// The frame's own corner on `at`'s.
+    pub fn whole(frame: &'a Frame, at: Rect) -> Layer<'a> {
+        Layer {
+            frame,
+            from: (0, 0),
+            at,
+        }
+    }
 }
 
 /// The window's split into the chrome's band across its top and the page's area below it.
@@ -115,16 +127,16 @@ pub fn compose(target: &mut [u32], width: u32, height: u32, background: u32, lay
     for l in layers {
         let x_end =
             l.at.x
-                .saturating_add(l.at.width.min(l.frame.width))
+                .saturating_add(l.at.width.min(l.frame.width.saturating_sub(l.from.0)))
                 .min(width);
         let y_end =
             l.at.y
-                .saturating_add(l.at.height.min(l.frame.height))
+                .saturating_add(l.at.height.min(l.frame.height.saturating_sub(l.from.1)))
                 .min(height);
         for y in l.at.y..y_end {
             let row = y as usize * width as usize;
             for x in l.at.x..x_end {
-                let px = l.frame.at(x - l.at.x, y - l.at.y);
+                let px = l.frame.at(x - l.at.x + l.from.0, y - l.at.y + l.from.1);
                 let t = &mut target[row + x as usize];
                 *t = over(px, *t);
             }
@@ -460,6 +472,7 @@ mod tests {
             0x00ff_ffff,
             &[
                 Layer {
+                    from: (0, 0),
                     frame: &red,
                     at: Rect {
                         x: 1,
@@ -469,6 +482,7 @@ mod tests {
                     },
                 },
                 Layer {
+                    from: (0, 0),
                     frame: &half_blue,
                     at: Rect {
                         x: 0,

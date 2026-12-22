@@ -73,6 +73,7 @@
 #include "core/loader/script_fetch.h"   /* HTML §8.1.4.2: where a fetched body becomes a script's source text */
 #include "core/loader/import_map.h"   /* HTML §8.1.4.2's resolve a module integrity metadata */
 #include "core/loader/document_scripts.h"   /* §4.12.1.1's schedule, for engine_run's caller that states none */
+#include "core/editing/editor.h"          /* a command the person chose in the window's own menu */
 #include "core/frame/window_message.h"   /* the receiving half of a routed `windowproxy.post` */
 #include "core/html/user_activation.h"   /* the receiving half of a routed `useractivation.notify` */
 #include "core/events/message_port.h"    /* the receiving half of a routed `messageport.post` */
@@ -1325,13 +1326,13 @@ int engine_presented(void) { return g_presented; }
    until the act is taken, as are a key's strings. */
 typedef enum {
     PRESENTED_POINTER, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY, PRESENTED_NAVIGATE,
-    PRESENTED_QUIT, PRESENTED_LEAVE, PRESENTED_WHEEL, PRESENTED_FRAGMENT
+    PRESENTED_QUIT, PRESENTED_LEAVE, PRESENTED_WHEEL, PRESENTED_FRAGMENT, PRESENTED_COMMAND
 } PresentedActKind;
 typedef struct {
     PresentedActKind kind;
     uint32_t doc;                                    /* a pointer act's or a wheel's document */
     EnginePointer pointer;
-    char  *records;                                  /* view state, or a fragment navigation's URL */
+    char  *records;                                  /* view state, a fragment navigation's URL, or a command's name */
     size_t records_len;
     int32_t delta;                                   /* a traversal */
     uint32_t display_call;                           /* a resize: the display reading it moves to */
@@ -10802,6 +10803,9 @@ static char *presented_act_detail(const PresentedAct *c) {
     case PRESENTED_FRAGMENT:
         json_buf_key(&b, "url"); json_buf_str(&b, c->records);
         break;
+    case PRESENTED_COMMAND:
+        json_buf_key(&b, "command"); json_buf_str(&b, c->records);
+        break;
     case PRESENTED_KEY:
         json_buf_printf(&b, "\"pressed\":%s,\"repeat\":%s,", c->key.pressed ? "true" : "false",
                         c->key.repeat ? "true" : "false");
@@ -10837,6 +10841,7 @@ static const char *presented_act_kind(PresentedActKind k) {
     case PRESENTED_VIEW_STATE: return "view-state";
     case PRESENTED_TRAVERSE: return "traverse";
     case PRESENTED_FRAGMENT: return "fragment";
+    case PRESENTED_COMMAND: return "command";
     case PRESENTED_RESIZE: return "resize";
     case PRESENTED_KEY: return "key";
     case PRESENTED_NAVIGATE: return "navigate";
@@ -10878,7 +10883,8 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         DCHECK(doc != NULL || (presented_act_hit_tested(c.kind) && c.doc != document_doc(ctx)),
                "the person acted on a window whose top-level traversable shows no document of this agent — route "
                "the person's input to the instance holding the active document");
-        if (doc == NULL && (c.kind == PRESENTED_VIEW_STATE || c.kind == PRESENTED_FRAGMENT)) free(c.records);
+        if (doc == NULL && (c.kind == PRESENTED_VIEW_STATE || c.kind == PRESENTED_FRAGMENT || c.kind == PRESENTED_COMMAND))
+            free(c.records);
         if (doc == NULL && c.kind == PRESENTED_KEY) presented_key_free(&c.key);
     }
     /* A destination the page's own history steps left in another document is no act of this one. */
@@ -10887,13 +10893,13 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         free(c.records);
         return true;
     }
-    /* The path's record of the act, before any of it runs; a hit-tested act's machine records its own. A key addresses the document's focus and every other act the window. The zone's
+    /* The path's record of the act, before any of it runs; a hit-tested act's machine records its own. A key and a command address the document's focus and every other act the window. The zone's
        view state is the zone's own act on its chrome, so the tool's. */
     if (!presented_act_hit_tested(c.kind)) {
         char *detail = presented_act_detail(&c);
 
         act_record(f, doc, c.kind == PRESENTED_VIEW_STATE ? "tool" : "person", presented_act_kind(c.kind), NULL,
-                   c.kind == PRESENTED_KEY ? "document" : "window", detail);
+                   c.kind == PRESENTED_KEY || c.kind == PRESENTED_COMMAND ? "document" : "window", detail);
         free(detail);
     }
     switch (c.kind) {
@@ -10912,6 +10918,10 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         break;
     case PRESENTED_FRAGMENT:
         flow_install_base(f, doc, fragment);
+        free(c.records);
+        break;
+    case PRESENTED_COMMAND:
+        flow_install_base(f, doc, editor_person_command_flow(doc, c.records));
         free(c.records);
         break;
     case PRESENTED_KEY:
@@ -11025,11 +11035,11 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
     if (!attacker && !strcmp(a->kind, "unload-prompt")) return STEP_UNIT_NONE;
     if (attacker ? strcmp(a->kind, "open")
         : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
-                 : replayed_pointer_kind(a->kind) < 0 && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
+                 : replayed_pointer_kind(a->kind) < 0 && strcmp(a->kind, "key") && strcmp(a->kind, "command") && strcmp(a->kind, "navigate") &&
                        strcmp(a->kind, "quit") && strcmp(a->kind, "leave") && strcmp(a->kind, "traverse") &&
                        strcmp(a->kind, "fragment") && strcmp(a->kind, "resize") && strcmp(a->kind, "wheel")) {
         DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's pointer acts, wheel, "
-               "key, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, close request and "
+               "key, command, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, close request and "
                "activation, and the attacker's open: build its delivery here as engine_person_act or the act's "
                "modelled arm performs it", a->by, a->kind);
         return STEP_UNIT_NONE;
@@ -11111,6 +11121,17 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
         free(url);
         JS_FreeValue(doc, detail);
         if (base == NULL) return STEP_UNIT_NONE;
+        act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
+        flow_install_base(f, doc, base);
+        return STEP_UNIT_PERSON_ACT;
+    }
+    if (!strcmp(a->kind, "command")) {
+        char *command = replayed_string(doc, detail, "command");
+        JSValue *base = editor_person_command_flow(doc, command);
+
+        CHECKF(base != NULL, "a relayed act performs the command `%s`, which the editor does not have", command);
+        free(command);
+        JS_FreeValue(doc, detail);
         act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
         flow_install_base(f, doc, base);
         return STEP_UNIT_PERSON_ACT;
@@ -11279,6 +11300,16 @@ void engine_person_key(const EngineKey *k) {
     own.text = strdup(k->text);
     CHECK(own.key && own.code && own.text, "engine: OOM queueing the person's key");
     engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_KEY, .key = own });
+}
+
+void engine_person_command(const char *command) {
+    char *own = strdup(command);
+
+    DCHECK(g_presented && g_sess_live && !g_sess_forking,
+           "the person's command was handed to an instance no window presents, or one whose session ended or forks — "
+           "the zone hands the person's acts to the presented instance only");
+    CHECK(own != NULL, "engine: OOM queueing the person's command");
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_COMMAND, .records = own });
 }
 
 void engine_person_leave(bool closed) {

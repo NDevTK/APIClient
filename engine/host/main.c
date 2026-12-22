@@ -42,6 +42,7 @@
 #include "browser/core/mime/mime_type.h"             /* §7.4.5's computed type is a MIME type record */
 #include "browser/core/frame/ancestor_throttle.h"   /* whether a response may be shown in its frame */
 #include "browser/core/frame/navigable.h"
+#include "browser/core/editing/editing_behavior.h"   /* the names qjs_person_command takes */
 #include "browser/core/input/mouse_event_manager.h"   /* the intent qjs_person_hit_intent reads off the hit */
 #include "browser/core/dom/creation_name.h"   /* the element an act names */
 #include "browser/core/dom/node.h"
@@ -1475,6 +1476,18 @@ QJS_EXPORT void qjs_person_fragment(const char *url)
                                         "the person's world, or before its frontier was seeded");
     CHECK(url != NULL && strchr(url, '#') != NULL, "the zone handed a fragment navigation to an address with none");
     engine_person_fragment(url);
+}
+
+/* The person chose the editing command of that name in the window's own menu: queued for the presented document's next
+   task boundary (engine_person_command). Host time, between steps, after qjs_begin. */
+QJS_EXPORT void qjs_person_command(const char *command)
+{
+    DCHECK_TAKES_ARRIVALS();
+    DCHECK(g_begun && g_observed_world, "the person's command was handed to an instance that does not run the person's "
+                                        "world, or before its frontier was seeded");
+    CHECK(command != NULL && editing_behavior_command_named(command) != EDITOR_NONE,
+          "the zone handed a command the editor does not have");
+    engine_person_command(command);
 }
 
 /* The person opened a finding's proof, the address this instance's document is loaded from: its witness's marker is
