@@ -632,7 +632,7 @@ impl RecordList {
             return false;
         };
         let text = feed.get(key).and_then(|row| record_detail::copy(row, form));
-        self.said = match text.map(|t| clipboard::write_text(&t)) {
+        self.said = match text.map(|t| clipboard::write_text(clipboard::Selection::Clipboard, &t)) {
             Some(Ok(())) => "copied".to_owned(),
             Some(Err(why)) => format!("not copied: {why}"),
             None => "not copied: the record is gone".to_owned(),
