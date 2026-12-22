@@ -1,5 +1,6 @@
 /* The creation ordinals a path has minted, per stem (mint_count.h says what a stem is and why it is counted apart). */
 #include "solver/mint_count.h"
+#include "solver/reclaim.h"
 #include "check.h"
 #include <stdlib.h>
 #include <string.h>
@@ -27,18 +28,20 @@ struct MintCount {
 
 static int mc_slots(uint32_t map) { return __builtin_popcount(map); }
 
-/* `n` (the caller's reference, consumed) as a node only the caller reaches, with room for `grow` more slots. */
+/* `n` (the caller's reference, consumed) as a node only the caller reaches, with room for `grow` more slots. An
+   allocation may sell another member, whose references to the running path's nodes go with it, so the last reference to
+   `n` may be this one by the time it is copied. */
 static MintCount *mc_unshare(MintCount *n, int grow) {
     int cnt = mc_slots(n->map);
     MintCount *c;
 
     if (n->refs == 1) {
         if (!grow) return n;
-        c = realloc(n, sizeof *c + (size_t)(cnt + grow) * sizeof(McSlot));
+        c = reclaim_realloc(n, sizeof *c + (size_t)(cnt + grow) * sizeof(McSlot));
         CHECK(c, "mint_count: OOM growing a trie node");
         return c;
     }
-    c = malloc(sizeof *c + (size_t)(cnt + grow) * sizeof(McSlot));
+    c = reclaim_malloc(sizeof *c + (size_t)(cnt + grow) * sizeof(McSlot));
     CHECK(c, "mint_count: OOM copying a shared trie node");
     c->refs = 1;
     c->map = n->map;
@@ -46,7 +49,7 @@ static MintCount *mc_unshare(MintCount *n, int grow) {
     memcpy(c->s, n->s, (size_t)cnt * sizeof(McSlot));
     for (int i = 0; i < cnt; i++)
         if (c->s[i].sub) c->s[i].sub->refs++;
-    n->refs--;   /* shared, so this is not its last reference */
+    mint_count_release(n);
     return c;
 }
 
@@ -72,7 +75,7 @@ static MintCount *mc_add(MintCount *n, unsigned sh, uint64_t stem, uint32_t by, 
 
     DCHECK(sh <= MC_SHIFT_MAX, "two mint-count stems were found equal in every level and not equal");
     if (!n) {
-        n = malloc(sizeof *n + sizeof(McSlot));
+        n = reclaim_malloc(sizeof *n + sizeof(McSlot));
         CHECK(n, "mint_count: OOM allocating a trie node");
         n->refs = 1;
         n->map = bit;
@@ -114,12 +117,23 @@ static MintCount *mc_add(MintCount *n, unsigned sh, uint64_t stem, uint32_t by, 
     return n;
 }
 
-uint32_t mint_count_next(MintCount **count, uint64_t stem) {
+/* `*count` with `stem` raised by `by`: the holder names no node while mc_add's allocations may run a sale. */
+static uint32_t mc_raise(MintCount **count, uint64_t stem, uint32_t by) {
+    MintCount *n = *count;
     uint32_t now = 0;
 
+    *count = NULL;
+    n = mc_add(n, 0, stem, by, &now);
+    n->total += by;
+    *count = n;
+    return now;
+}
+
+uint32_t mint_count_next(MintCount **count, uint64_t stem) {
+    uint32_t now;
+
     DCHECK(count != NULL, "a creation ordinal was minted on no count");
-    *count = mc_add(*count, 0, stem, 1, &now);
-    (*count)->total++;
+    now = mc_raise(count, stem, 1);
     DCHECK(now > 0 && now == mint_count_of(*count, stem), "a stem's next ordinal is not what its count now holds");
     return now;
 }
@@ -133,12 +147,9 @@ uint32_t mint_count_of(const MintCount *count, uint64_t stem) {
 uint64_t mint_count_total(const MintCount *count) { return count ? count->total : 0; }
 
 void mint_count_enter(MintCount **count, uint64_t stem, uint32_t ordinals) {
-    uint32_t now = 0;
-
     DCHECK(count != NULL && ordinals > 0 && !mc_find(*count, stem),
            "a written count entered a stem twice, or with no ordinals");
-    *count = mc_add(*count, 0, stem, ordinals, &now);
-    (*count)->total += ordinals;
+    mc_raise(count, stem, ordinals);
 }
 
 void mint_count_each(const MintCount *count, void (*each)(void *ud, uint64_t stem, uint32_t ordinals), void *ud) {

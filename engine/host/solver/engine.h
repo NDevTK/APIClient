@@ -205,9 +205,12 @@ void engine_work_settle(JSContext *ctx);
    baseline's coordinate, from which every path starts. */
 int64_t engine_clock_coord(void);
 /* The reply clock every agent's event-loop clock reads (core/timing/event_loop.h's event_loop_now): the running
-   flow's (engine_reply_clock); while an arm re-dispatches what precedes its re-ask, the ask's (its parent's path
-   work there plus its waits), since those steps are its parent's and read the clock the parent read; 0 with no
-   flow running, the baseline's. */
+   flow's (engine_reply_clock); while an arm re-dispatches what precedes its re-ask, what its parent read there last
+   (flow.h's `reask_clock`), so a question composed over the clock is the one its fork asked; 0 with no flow running,
+   the baseline's.
+   Named residual. Not covered: a re-dispatched native that reads the clock at two coordinates before its ask.
+   Next diff builds: the parent's coordinate at the resume point, counted from. Absence shows as: "a member forked
+   before re-asking the question its own fork asked" from a question over two moments. */
 int64_t engine_loop_clock(void);
 /* Whether `f` re-executes below the coordinate its rebuild recorded, read at the running member's clock now
    (engine_clock_coord) and at a parked member's step boundary. flow_in_prefix asks it of the open step's start,
@@ -271,10 +274,10 @@ void engine_set_checkpoint_hook(void (*fn)(JSContext *ctx));
  * JS_CFUNC_STEP_DEF, never to ask less. It does not stash unconditionally, because an unconsumed stash would
  * abort the next fork far from its cause. `asked` is the constraint key, or NULL. `assumed_slot` and `env_slot`
  * are the sibling's priced arm (solver/flow.h's FlowPathMarks) and `priced_name` its subject's root, non-NULL
- * exactly when one of them is a slot. Requires a running flow in a forking session
- * (asserted). */
+ * exactly when one of them is a slot; `against` is that arm's FlowForcedBy where its example contradicts it. Requires
+ * a running flow in a forking session (asserted). */
 int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const char *asked, int restartable,
-                        const char *site, int assumed_slot, int env_slot, const char *priced_name);
+                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against);
 
 /* Whether this session forks at all (explore vs verify). The interpreter and step driver read the policy
  * through the flow-control hook table, whose absent `branch`/`outcome` already mean the ordinary arm (-1, or
@@ -1016,6 +1019,10 @@ void engine_rows_restored(const struct Flow *f);
 /* …and a drive the cold tier restored with a claim no body was handed yet opens the routing latch, so the body its
    own run builds is handed to it (engine_orphan_born), as a sale's rebuild opens it. */
 void engine_drive_restored(const struct Flow *f);
+/* Whether `hash` is a name a chain of drives calls the closure `fn` by: its own (JS_OrphanClosureName), which a take
+   records, or its body's (JS_OrphanHash), which a listener's act does, since a listener is found again by its target
+   and its body and not by how many closures the path made. */
+bool engine_drive_named(JSContext *ctx, JSValueConst fn, uint64_t hash);
 
 /* Inbound: a cross-agent operation (core/frame/remote_op.h) another instance's flow is parked on, routed here
    because this instance holds the document it names. It is attached to every live timeline, because one

@@ -6,7 +6,8 @@
    first format is unknown, a linked sheet's relative address (test_forced.c's FONTLOAD_SHEET), text no script
    measures, and white space only. After it, §5.2's narrowing: two weights under normal text and under weight
    600, normal and italic under italic text, two rules of one style, a weight range, two widths under
-   condensed text, and a face with no weight descriptor beside a bold one under bold text.
+   condensed text, and a face with no weight descriptor beside a bold one under bold text. Last, a text whose data a
+   timer changes to a character of its face's range: Chrome 159.0.8154.112 then requests fl-data.
    Chrome 153.0.8010.12 loading this markup requests fl-used, fl-comp-latin, fl-fmt.ttf, fl-ext, fl-paint,
    fl-w-400, fl-b-700, fl-i-italic, fl-o-second, fl-v-range, fl-s-condensed and fl-a-700 and no other font.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
@@ -43,6 +44,7 @@ static const char HTML_FONTLOAD[] =
     "@font-face{font-family:FlS;src:url(/fonts/fl-s-condensed.woff2);font-stretch:75%}"
     "@font-face{font-family:FlA;src:url(/fonts/fl-a-auto.woff2)}"
     "@font-face{font-family:FlA;src:url(/fonts/fl-a-700.woff2);font-weight:700}"
+    "@font-face{font-family:FlData;src:url(/fonts/fl-data.woff2);unicode-range:U+30-39}"
     "</style><link rel=stylesheet href='/sheet/fontload.css'></head><body>"
     "<p id=flu style=\"font-family:FlUsed,sans-serif\">hello</p><p style=\"font-family:flused\">again</p>"
     "<p id=fln style=\"font-family:FlNone;display:none\">hello</p>"
@@ -60,7 +62,9 @@ static const char HTML_FONTLOAD[] =
     "<p id=flv style=\"font-family:FlV;font-weight:700\">hello</p>"
     "<p id=flst style=\"font-family:FlS;font-stretch:condensed\">hello</p>"
     "<p id=fla style=\"font-family:FlA;font-weight:bold\">hello</p>"
+    "<p id=fld style=\"font-family:FlData\">hello</p>"
     "<script>"
+    "setTimeout(function(){ document.getElementById('fld').firstChild.data = '7'; }, 100);"
     "var flH = ['flu','flr','flc','fli','flf','fle','fls','flw','flb','flit','flo','flv','flst','fla'].map(function(i){"
       "return document.getElementById(i).offsetHeight > 0 ? 1 : 0; }).join('');"
     "fetch('/api/fontload?h=' + flH);"

@@ -790,10 +790,12 @@ static JSValue js_svg_resource_state(JSContext *ctx, JSValueConst this_val, int 
    (core/paint/painted_frame.h), rasterized as the composite does (document_paint_raster, so an iframe shows its
    child navigable's active document now) at the viewport's device ratio, as "rrggbb" hex; null where no rendering
    opportunity has painted the document, it has no rendered region, or the point lies outside it. A fixture's
-   own surface. */
+   own surface. The last raster answers for its frame until another is asked of, since a frame is immutable
+   (document_paint_serial), unless it shows a child navigable. */
 static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    static RasterSurface out;
+    static uint64_t held;
     const DocumentPaintFrame *frame = painted_frame_last(ctx);
-    RasterSurface out;
     DocumentPaintCount count;
     double x, y, dpr = viewport_device_pixel_ratio(ctx);
     uint8_t px[4];
@@ -804,18 +806,19 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     if (argc < 2 || JS_ToFloat64(ctx, &x, argv[0]) < 0 || JS_ToFloat64(ctx, &y, argv[1]) < 0)
         return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
     if (frame == NULL) return JS_NULL;
-    if (!document_paint_raster(frame, &out, &count)) {
+    if (held != document_paint_serial(frame)) {
+        const DisplayList *dl = document_paint_list(frame);
+
         raster_surface_free(&out);
-        return JS_NULL;
+        document_paint_raster(frame, &out, &count);
+        held = document_paint_serial(frame);
+        for (size_t i = 0; i < dl->n; i++)
+            if (dl->v[i].kind == DISPLAY_MARK_SURFACE) held = 0;
     }
     dx = (int)floor(x * dpr);
     dy = (int)floor(y * dpr);
-    if (dx < 0 || dy < 0 || dx >= out.width || dy >= out.height) {
-        raster_surface_free(&out);
-        return JS_NULL;
-    }
+    if (dx < 0 || dy < 0 || dx >= out.width || dy >= out.height) return JS_NULL;
     raster_surface_get(&out, dx, dy, px);
-    raster_surface_free(&out);
     snprintf(hex, sizeof hex, "%02x%02x%02x", px[0], px[1], px[2]);
     return JS_NewString(ctx, hex);
 }
@@ -1049,6 +1052,8 @@ static const char MSGIMGLOAD_PREVIEW_PNG[] =
     "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"hand\" width=\"20\" height=\"20\" fill=\"#0000ff\"/>"  \
     "<linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff00ff\"/>"                                  \
     "<stop offset=\"1\" stop-color=\"#ff00ff\"/></linearGradient></svg>"
+/* fixture/ownrun.h's scripts: about a quantum of work each. */
+#define OWNRUN_WORK "for (var orj = 0; orj < 6000; orj++) orn += orj % 3;"
 static const TfServed TF_SERVED[] = {
     /* fixture/recordkind.h's replies whose bytes are files. */
     { "https://x.test/rk/pixel", "image/gif", "GIF89a" },
@@ -1130,6 +1135,10 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/sheet/lsmissing.css", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/sheet/ls4.css", "text/css", "html { color: red }" },
     { "https://x.test/sheet/ls5.css", "text/css", "html { color: red }" },
+    { "https://x.test/sheet/or.css", "text/css", "html { color: rgb(1, 2, 3) }" },
+    { "https://x.test/chunk/or1.js", "text/javascript", OWNRUN_WORK },
+    { "https://x.test/chunk/or2.js", "text/javascript", OWNRUN_WORK },
+    { "https://x.test/chunk/or3.js", "text/javascript", OWNRUN_WORK },
     /* The sheets and scripts of fixture/sheetblock.h's documents. */
     { "https://x.test/pl/missing.js", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/pl/missing.css", "text/plain", "Not Found", 0, 404 },
@@ -2160,6 +2169,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/linkimage.h"
 #include "fixture/fontload.h"
 #include "fixture/focusbox.h"
+#include "fixture/focusring.h"
 #include "fixture/altbutton.h"
 #include "fixture/inputbutton.h"
 #include "fixture/pseudostate.h"
@@ -2452,6 +2462,11 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pacedclock.h"
 #include "fixture/pacedmessage.h"
 #include "fixture/repost.h"
+#include "fixture/persontype.h"
+#include "fixture/assumeloop.h"
+#include "fixture/closurekinds.h"
+#include "fixture/orphanlist.h"
+#include "fixture/handparam.h"
 #include "fixture/personwheel.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
@@ -2538,6 +2553,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/svgres.h"
 #include "fixture/menulist.h"
 #include "fixture/controlstyled.h"
+#include "fixture/bgimage.h"
+#include "fixture/imagescale.h"
+#include "fixture/fitcontrol.h"
 #include "fixture/inputparts.h"
 #include "fixture/gridfill.h"
 #include "fixture/gentext.h"
@@ -2587,6 +2605,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttcode.h"
 #include "fixture/framing.h"
 #include "fixture/recordkind.h"
+#include "fixture/operation.h"
+#include "fixture/grouppay.h"
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
 #include "fixture/xlocfork.h"
@@ -2625,6 +2645,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/mrconsole.h"
 #include "fixture/framemargin.h"
 #include "fixture/framefocus.h"
+#include "fixture/childsize.h"
 #include "fixture/framefocusin.h"
 #include "fixture/framenav.h"
 #include "fixture/idbname.h"
@@ -2807,6 +2828,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/mediasrc.h"
 #include "fixture/tasetunk.h"
 #include "fixture/cellref.h"
+#include "fixture/ownrun.h"
+#include "fixture/looplen.h"
+#include "fixture/ownsplit.h"
 #if !APICLIENT_DEV
 #include "fixture/gapsite.h"   /* crosses DFAIL constructs, which abort a dev build */
 #endif
@@ -2885,6 +2909,7 @@ TF_DOCS[] = {
     { "linkimage", HTML_LINKIMAGE },
     { "fontload", HTML_FONTLOAD },
     { "focusbox", HTML_FOCUSBOX },
+    { "focusring", HTML_FOCUSRING },
     { "altbutton", HTML_ALTBUTTON },
     { "inputbutton", HTML_INPUTBUTTON },
     { "pseudostate", HTML_PSEUDOSTATE },
@@ -2929,6 +2954,9 @@ TF_DOCS[] = {
     { "modload", HTML_MODLOAD },
     { "scripterr", HTML_SCRIPTERR },
     { "dwspin", HTML_DWSPIN },
+    { "ownrun", HTML_OWNRUN },
+    { "looplen", HTML_LOOPLEN },
+    { "ownsplit", HTML_OWNSPLIT, .cookie = "ossrv=s1; Path=/p" },
     { "sheetblock", HTML_SHEETBLOCK },
     { "sheetfork", HTML_SHEETFORK },
     { "dwpause", HTML_DWPAUSE },
@@ -3237,6 +3265,11 @@ TF_DOCS[] = {
     { "pacedclock", HTML_PACEDCLOCK },
     { "pacedmessage", HTML_PACEDMESSAGE },
     { "repost", HTML_REPOST },
+    { "persontype", HTML_PERSONTYPE },
+    { "assumeloop", HTML_ASSUMELOOP },
+    { "closurekinds", HTML_CLOSUREKINDS },
+    { "orphanlist", HTML_ORPHANLIST },
+    { "handparam", HTML_HANDPARAM },
     { "personwheel", HTML_PERSONWHEEL },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
@@ -3327,6 +3360,9 @@ TF_DOCS[] = {
     { "svgres", HTML_SVGRES },
     { "menulist", HTML_MENULIST },
     { "controlstyled", HTML_CONTROLSTYLED },
+    { "bgimage", HTML_BGIMAGE },
+    { "imagescale", HTML_IMAGESCALE },
+    { "fitcontrol", HTML_FITCONTROL },
     { "inputparts", HTML_INPUTPARTS },
     { "gridfill", HTML_GRIDFILL },
     { "gentext", HTML_GENTEXT },
@@ -3378,6 +3414,8 @@ TF_DOCS[] = {
     { "ttcode", HTML_TTCODE },
     { "framing", HTML_FRAMING },
     { "recordkind", HTML_RECORDKIND },
+    { "operation", HTML_OPERATION },
+    { "grouppay", HTML_GROUPPAY },
     { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
@@ -3421,6 +3459,7 @@ TF_DOCS[] = {
     { "mruid", HTML_MRUID },
     { "mrconsole", HTML_MRCONSOLE },
     { "framemargin", HTML_FRAMEMARGIN, .frame = "20,-" },
+    { "childsize", HTML_CHILDSIZE },
     { "framefocus", HTML_FRAMEFOCUS, .frame = "-,-" },
     { "framefocusin", HTML_FRAMEFOCUSIN, .frame = "-,-" },
     { "framenav", HTML_FRAMENAV },
@@ -3810,7 +3849,7 @@ static const char *tf_doc_frame(const char *name) {
    (main.c's qjs_init): a parent in another instance, the creator's policy container, Permissions Policy §9.5's
    answer for a container with no `allow` in a document with no policy, the ancestor list, no opener, `frame`, the
    container's HTML §15.3.2 margins, and the size the peer's update the rendering states for the container
-   (core/frame/viewport.h's viewport_size_children), taken before the document's first script: an `iframe` with no
+   (core/frame/viewport.h's viewport_size_child), taken before the document's first script: an `iframe` with no
    author size, CSS 2.1 §10.3.2's 300 by 150. */
 #define TF_FRAME_PARENT_DOC "tfparent"
 #define TF_FRAME_PARENT_ORIGIN "https://a.test"
@@ -11174,18 +11213,6 @@ unsigned long g_probe_frontier_gen;
 long g_tf_walk_at_run = -1;
 
 
-/* States the first value `param_value_is` refused in this process. Named residual. Not covered: a row that takes its answer
-   from it still passes, since rows about an environment fact's other arm read it too. Next diff builds: those rows on
-   param_env_arm_is, and then every row of a refusing function answering 0. Absence shows as: this line under a passing row. */
-static void refusal_state(void) {
-    static bool stated;
-
-    if (stated || tf_refusal() == NULL) return;
-    stated = true;
-    printf("@REFUSED %s\n", tf_refusal());
-    fflush(stdout);
-}
-
 /* Fill `out` with the rows this invocation carries and answer how many. Every row's `ok` is computed by the
    functions above from the same bytes, so the mid-run report and the final one are the same function of
    them. */
@@ -11213,9 +11240,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
         int from_ = np;                                                                      \
         DCHECK(full || k < sel.n, "a sample reached a probe function the full pass did not count"); \
         DCHECK(k < USHRT_MAX, "the probe table has more functions than a row's owner can name");   \
-        tf_refusal_clear();                                                                  \
         if (full || sel.keep[k]) fn(js, probes, &np);                                        \
-        refusal_state();                                                                     \
         for (int r_ = from_; r_ < np; r_++) owner[r_] = (unsigned short)k;                   \
         k++;                                                                                 \
     } while (0)
@@ -21680,6 +21705,8 @@ int main(int argc, char **argv) {
     /* The fixture document is the one this process was named, the way a person names a seed. */
     engine_set_arrival(engine_arrival_of_token("observed,undriven,unpinned"));
     tf_host_begin();
+    /* A document that reads its painted frame is one whose frames are shown; every other one solves. */
+    if (doc_name != NULL && strstr(tf_doc_named(doc_name), "paintedFramePixel")) rendering_shows_frames();
     {
         ThreadWorkCensus at_run;
 

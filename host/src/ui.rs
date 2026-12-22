@@ -12,12 +12,12 @@ use std::time::Instant;
 
 use apiclient_compositor::{Frame, Layer, compose, split};
 use apiclient_sandbox::pump::Waker;
-use apiclient_window::{Button, Display, Input, Key, Modifiers, Rect, Shell};
+use apiclient_window::{Button, Display, Input, Key, Modifiers, Pointer, Rect, Shell};
 
 use crate::chrome::ChromeInput;
 use crate::chrome_document::ChromeState;
 use crate::confirmation::{Answer, Confirmation, Shown};
-use crate::panel_document::{self, Panel};
+use crate::panel_document::{self, Panel, Room};
 use crate::{chrome_document, environment};
 
 /// The height of the chrome's band across the window's top, in logical pixels; the page's area is below it.
@@ -45,6 +45,10 @@ pub enum PersonAct {
     },
     /// The wheel turned over the solver panel, whose rows the zone moves, by CSS pixels down.
     PanelWheel(f64),
+    /// The panel's area is this large now, in CSS pixels.
+    PanelArea { width: u32, height: u32 },
+    /// The person dragged the panel to this width.
+    PanelWidth(u32),
     /// A key pressed or released: the omnibox's while it is edited, the solver panel's where the person clicked in it
     /// last, else the page's focused element's.
     Key(Key),
@@ -62,12 +66,13 @@ pub struct ActLink {
 
 /// The person's environment as the window opened (environment.rs's lines): the page's, whose viewport is the
 /// page's area, the chrome's, whose viewport is the chrome's band, and the panel's, whose viewport is the area
-/// the panel docks in, with the number of row slots its height holds.
+/// the panel docks in, with what that area holds and the row slots the monitor's height does.
 pub struct Environments {
     pub page: String,
     pub chrome: String,
     pub panel: String,
     pub panel_slots: usize,
+    pub panel_room: Room,
     /// Device pixels per CSS pixel, as every line states it: the scale of every picture the zone composes.
     pub ratio: f64,
 }
@@ -85,6 +90,8 @@ struct Areas {
 /// The window's end of the solver panel: its frames, the zone's word on whether it is docked, and where the
 /// person's clicks on it go.
 pub struct PanelLink {
+    /// Its width in CSS pixels, as the profile keeps it.
+    pub width: u32,
     pub frames: Receiver<Frame>,
     pub docked: Receiver<bool>,
     pub acts: Sender<ChromeInput<Panel>>,
@@ -97,6 +104,17 @@ pub struct ConfirmLink {
     pub answers: Sender<Answer>,
     pub repaint: apiclient_window::Waker,
 }
+
+/// The width of the panel in a window `window` CSS pixels wide where the person gave it `wanted`: it leaves the page as little
+/// as the panel itself can be given, or half of a window too narrow for both.
+fn panel_width(window: f64, wanted: f64) -> f64 {
+    let least = f64::from(panel_document::MIN_WIDTH);
+    let most = (window - least).max((window / 2.0).floor()).max(1.0);
+    wanted.clamp(least.min(most), most).round()
+}
+
+/// How near the panel's left edge the pointer takes hold of it, in CSS pixels to either side.
+const EDGE: f64 = 4.0;
 
 pub struct Ui {
     /// The person's world's frames, or None while it has none to show (a crashed tab).
@@ -112,8 +130,11 @@ pub struct Ui {
     /// Whether the zone docks the panel, and its last frame.
     docked: bool,
     panel: Option<Frame>,
-    /// The panel's width in logical pixels, as the window opened.
+    /// The panel's width in logical pixels, and the one the person gave it, which a narrower window takes from it.
     panel_width: f64,
+    wanted_width: f64,
+    /// How far right of the panel's left edge the pointer took hold of it, while the person drags it.
+    dragged: Option<f64>,
     confirm_link: ConfirmLink,
     /// The confirmation shown, and whether the window owes a repaint since one was answered.
     confirming: Option<Shown>,
@@ -153,10 +174,12 @@ impl Ui {
             environment: Some(environment),
             acts,
             chrome_acts,
-            panel_link,
             docked: false,
             panel: None,
             panel_width: 0.0,
+            wanted_width: f64::from(panel_link.width),
+            dragged: None,
+            panel_link,
             confirm_link,
             confirming: None,
             answered: false,
@@ -199,6 +222,14 @@ impl Ui {
             .then_some((cx, cy))
     }
 
+    /// How far right of the docked panel's left edge the pointer is, where it is near enough to take hold of it.
+    fn over_edge(&self) -> Option<f64> {
+        let ((x, y), inner) = (self.pointer?, self.inner?);
+        let from = x / self.scale - self.page_width(&inner);
+        let below = y / self.scale >= f64::from(CHROME_HEIGHT);
+        (self.docked && below && from.abs() <= EDGE).then_some(from)
+    }
+
     /// The window pixel (x, y) as a point of the chrome's viewport, in CSS pixels, when it lies over the chrome's
     /// band.
     fn chrome_point(&self, (x, y): (f64, f64)) -> Option<(f64, f64)> {
@@ -210,13 +241,10 @@ impl Ui {
 
     /// The viewports of the page, the chrome and the panel on `display`, and the client window: the chrome's band
     /// across the inner area's top, the page's area below it, less the panel's at its right while it is docked.
-    /// The panel is at most half the window's width.
     fn areas(&mut self, display: &Display) -> Areas {
         let inner = display.inner;
         let band = f64::from(CHROME_HEIGHT);
-        self.panel_width = f64::from(panel_document::WIDTH)
-            .min((inner.width / 2.0).floor())
-            .max(1.0);
+        self.panel_width = panel_width(inner.width, self.wanted_width);
         let below = Rect {
             x: inner.x,
             y: inner.y + band,
@@ -244,11 +272,11 @@ impl Ui {
     /// The display's next reading, stated to the person's world, the chrome and the panel when the areas moved
     /// since the last one: CSSOM View §13.1's resize steps observe each viewport that changed. Areas too small to
     /// hold a whole CSS pixel state nothing, and each document keeps the last reading until the window grows.
-    /// Named residual. Not covered: the panel's row slots, which keep the count the height the window opened at
-    /// holds. Next diff states them with the reading. Absence shows as the docked panel listing as many rows as the
-    /// first height held after the window grows or shrinks.
+    /// The panel's edge states where it was let go, and nothing while it is dragged.
     fn state_reading(&mut self) {
-        let Some(display) = self.display else { return };
+        let Some(display) = self.display.filter(|_| self.dragged.is_none()) else {
+            return;
+        };
         let areas = self.areas(&display);
         let whole = |r: &Rect| r.width.round() >= 1.0 && r.height.round() >= 1.0;
         if self.stated == Some(areas)
@@ -279,6 +307,10 @@ impl Ui {
         self.act(PersonAct::Resize {
             call,
             reading: environment::reading(call, &display, areas.page),
+        });
+        self.act(PersonAct::PanelArea {
+            width: areas.panel.width.round() as u32,
+            height: areas.panel.height.floor() as u32,
         });
         self.stated = Some(areas);
     }
@@ -358,10 +390,33 @@ impl Shell for Ui {
             return self.confirming_input(input);
         }
         match input {
-            Input::PointerMoved { x, y } => self.pointer = Some((x, y)),
+            Input::PointerMoved { x, y } => {
+                self.pointer = Some((x, y));
+                if let (Some(held), Some(inner)) = (self.dragged, self.inner) {
+                    self.wanted_width = inner.width - (x / self.scale - held);
+                    if let Some(display) = self.display {
+                        self.areas(&display);
+                        self.wanted_width = self.panel_width;
+                    }
+                }
+            }
             Input::PointerLeft => {
                 self.pointer = None;
                 self.pressed = None;
+            }
+            Input::PointerButton {
+                button: Button::Primary,
+                pressed: true,
+                ..
+            } if self.over_edge().is_some() => self.dragged = self.over_edge(),
+            Input::PointerButton {
+                button: Button::Primary,
+                pressed: false,
+                ..
+            } if self.dragged.is_some() => {
+                self.dragged = None;
+                self.act(PersonAct::PanelWidth(self.panel_width as u32));
+                self.state_reading();
             }
             Input::PointerButton {
                 button: Button::Primary,
@@ -451,7 +506,14 @@ impl Shell for Ui {
             page: environment::lines(&display, areas.page),
             chrome: environment::lines(&display, areas.chrome),
             panel: environment::lines(&display, areas.panel),
-            panel_slots: panel_document::slots(areas.page.height.floor() as u32),
+            // The tallest the window can be on its monitor.
+            panel_slots: panel_document::slots(
+                display.monitor.height.max(areas.panel.height).ceil() as u32,
+            ),
+            panel_room: Room::of(
+                areas.panel.width.round() as u32,
+                areas.panel.height.floor() as u32,
+            ),
             ratio: environment::device_ratio(&display),
         });
     }
@@ -510,6 +572,16 @@ impl Shell for Ui {
         any
     }
 
+    fn pointer(&self) -> Pointer {
+        let edge =
+            self.dragged.is_some() || self.confirming.is_none() && self.over_edge().is_some();
+        if edge {
+            Pointer::ColumnResize
+        } else {
+            Pointer::Default
+        }
+    }
+
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32) {
         let band = (f64::from(CHROME_HEIGHT) * self.scale).round() as u32;
         let (chrome, mut page) = split(width, height, band);
@@ -545,5 +617,22 @@ impl Shell for Ui {
     /// the person's pages and closes the window once they unloaded, or keeps it open on the person's Cancel.
     fn closed(&mut self) {
         apiclient_sandbox::platform::raise_close_request();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_leaves_the_page_room() {
+        assert_eq!(panel_width(1400.0, 440.0), 440.0);
+        assert_eq!(panel_width(1400.0, 40.0), 320.0);
+        assert_eq!(panel_width(1400.0, 1390.0), 1080.0);
+        assert_eq!(
+            panel_width(500.0, 440.0),
+            250.0,
+            "a window too narrow for both"
+        );
     }
 }

@@ -3,7 +3,10 @@
 //! and nothing absent is defaulted. The one fact the zone adds is the URL-authority signal, computed by the
 //! egress decision's own reader of an address.
 
-use apiclient_view::endpoint::RequestKind;
+use std::sync::Arc;
+
+use apiclient_view::assumptions::{AssumptionLog, Assumptions, Fact, FactList};
+use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumed, Assumption, AttackerRoots, Body, BodyContent, Bound, Delivery,
@@ -91,29 +94,87 @@ fn needs(v: &Value) -> Read<Option<Needs>> {
 pub fn assumption_set(set: &Value) -> Read<Vec<Assumption>> {
     array(set, "assumes")?
         .iter()
-        .map(|a| {
-            let a = object(a, "assumes")?;
-            let kind = str_of(a, "kind")?;
-            if !["absent-read", "absent-arm", "environment-arm"].contains(&kind.as_str()) {
-                return Err(format!("`assumes.kind` `{kind}` is none of the three"));
-            }
-            Ok(Assumption {
-                kind,
-                name: str_of(a, "name")?,
-            })
-        })
+        .map(|a| assumption(object(a, "assumes")?))
         .collect()
 }
 
-fn assumes(v: &Value) -> Read<Option<Vec<Vec<Assumption>>>> {
+fn assumption(a: &Map<String, Value>) -> Read<Assumption> {
+    let kind = str_of(a, "kind")?;
+    if !["absent-read", "absent-arm", "environment-arm"].contains(&kind.as_str()) {
+        return Err(format!("`assumes.kind` `{kind}` is none of the three"));
+    }
+    Ok(Assumption {
+        kind,
+        name: str_of(a, "name")?,
+    })
+}
+
+/// A set of `log` named by its number, null for the empty one.
+fn set(v: &Value, log: &AssumptionLog, list: FactList) -> Read<Assumptions> {
+    let n = if v.is_null() { 0 } else { number(v, "set")? };
+    log.set(n, list)
+}
+
+fn assumes(v: &Value, log: &AssumptionLog) -> Read<Option<Vec<Assumptions>>> {
     if v.is_null() {
         return Ok(None);
     }
     array(v, "assumes")?
         .iter()
-        .map(assumption_set)
+        .map(|v| set(v, log, FactList::Priced))
         .collect::<Read<_>>()
         .map(Some)
+}
+
+/// A number a line states or names, from 1.
+fn number(v: &Value, what: &str) -> Read<u64> {
+    v.as_u64()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| format!("`{what}` is not a number from 1"))
+}
+
+/// A `{fact, ...}` line (endpoint.h's endpoint_facts_json) into `log`.
+pub fn fact_line(o: &Map<String, Value>, log: &AssumptionLog) -> Read<()> {
+    let fact = if o.contains_key("name") {
+        Fact::Priced(assumption(o)?)
+    } else {
+        Fact::Assumed(assumed(o)?)
+    };
+    log.state_fact(number(member(o, "fact")?, "fact")?, fact)
+}
+
+/// A `{set, from, fact}` line into `log`.
+pub fn set_line(o: &Map<String, Value>, log: &AssumptionLog) -> Read<()> {
+    let from = match member(o, "from")? {
+        Value::Null => 0,
+        v => number(v, "from")?,
+    };
+    log.state_set(
+        number(member(o, "set")?, "set")?,
+        from,
+        number(member(o, "fact")?, "fact")?,
+    )
+}
+
+/// A `{witness, of, ...}` line: the witness's index in the record `of` names, and the witness.
+pub fn witness_line(
+    o: &Map<String, Value>,
+    log: &AssumptionLog,
+) -> Read<(Identity, usize, Option<Arc<Witness>>)> {
+    let at = member(o, "witness")?
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or("`witness` is not an index")?;
+    let of = str_of(o, "of")?;
+    let of = Identity::parse(&of).ok_or("`of` is no identity novelty.h spells")?;
+    let w = match o.get("asked") {
+        Some(Value::Bool(false)) if o.len() == 3 => None,
+        Some(_) => {
+            return Err("`asked` is stated beside a witness's members, or not false".to_owned());
+        }
+        None => Some(Arc::new(witness(o, log)?)),
+    };
+    Ok((of, at, w))
 }
 
 /// endpoint.h's `inputClass`: null where no flow composed a sighting.
@@ -262,8 +323,7 @@ fn over(v: &Value) -> Read<Vec<Over>> {
     Ok(over)
 }
 
-fn assumed(v: &Value) -> Read<Assumed> {
-    let o = object(v, "assumed")?;
+fn assumed(o: &Map<String, Value>) -> Read<Assumed> {
     if o.contains_key("source") {
         return Ok(Assumed::Pin {
             source: str_of(o, "source")?,
@@ -288,11 +348,7 @@ fn assumed(v: &Value) -> Read<Assumed> {
     }
 }
 
-fn witness(v: &Value) -> Read<Option<Witness>> {
-    if v.is_null() {
-        return Ok(None);
-    }
-    let o = object(v, "witness")?;
+fn witness(o: &Map<String, Value>, log: &AssumptionLog) -> Read<Witness> {
     let verification = match str_of(o, "verification")?.as_str() {
         "no-candidate" => Verification::NoCandidate,
         "candidate" => Verification::Candidate,
@@ -317,7 +373,7 @@ fn witness(v: &Value) -> Read<Option<Witness>> {
         return Err("a proof on a witness that is not verified, or none on one that is".to_owned());
     }
     let acts = member(o, "acts")?;
-    Ok(Some(Witness {
+    Ok(Witness {
         verification,
         world: str_of(o, "world")?,
         work: member(o, "work")?
@@ -328,12 +384,9 @@ fn witness(v: &Value) -> Read<Option<Witness>> {
             Value::Array(_) => Some(acts.to_string()),
             _ => return Err("`acts` is not null or an array".to_owned()),
         },
-        assumed: array(member(o, "assumed")?, "assumed")?
-            .iter()
-            .map(assumed)
-            .collect::<Read<_>>()?,
+        assumed: set(member(o, "set")?, log, FactList::Assumed)?,
         proof,
-    }))
+    })
 }
 
 /// endpoint.c's `addressSpans`, at the record's `provenance`, refused unless their texts spell `address`.
@@ -370,8 +423,18 @@ fn text_root(v: &Value) -> Read<String> {
     text(v, "addressSpans.root")
 }
 
+/// The names of the documents the record `o` states asked for it.
+pub fn documents(o: &Map<String, Value>) -> Read<Vec<String>> {
+    texts(member(o, "documents")?, "documents")
+}
+
 /// The record `o` stated, in `partition`; its identity is an endpoint's.
-pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read<ApiRow> {
+pub fn read(
+    partition: &str,
+    identity: Identity,
+    o: &Map<String, Value>,
+    log: &AssumptionLog,
+) -> Read<ApiRow> {
     if identity.kind != Kind::Endpoint {
         return Err("an API row whose identity is not an endpoint's".to_owned());
     }
@@ -395,13 +458,6 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
             _ => Err("a `credentials` member is not a string or null".to_owned()),
         })
         .collect::<Read<_>>()?;
-    let witnesses = array(member(o, "witness")?, "witness")?
-        .iter()
-        .map(witness)
-        .collect::<Read<Vec<_>>>()?;
-    if witnesses.is_empty() {
-        return Err("a record with no sighting witness".to_owned());
-    }
     Ok(ApiRow {
         partition: partition.to_owned(),
         identity,
@@ -420,6 +476,16 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
             Value::Null => None,
             v => Some(text(v, "resolved")?),
         },
+        operations: array(member(o, "operations")?, "operations")?
+            .iter()
+            .map(|v| {
+                let v = object(v, "operations")?;
+                Ok(Operation {
+                    member: str_of(v, "member")?,
+                    value: str_of(v, "value")?,
+                })
+            })
+            .collect::<Read<_>>()?,
         provenance,
         driven: bool_of(o, "driven")?,
         door: str_of(o, "door")?,
@@ -430,7 +496,7 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         credentials,
         destinations: texts(member(o, "destinations")?, "destinations")?,
         needs: needs(member(o, "attackerNeeds")?)?,
-        assumes: assumes(member(o, "assumes")?)?,
+        assumes: assumes(member(o, "assumes")?, log)?,
         input_class: input_class(member(o, "inputClass")?)?,
         params: array(member(o, "params")?, "params")?
             .iter()
@@ -438,6 +504,6 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
             .collect::<Read<_>>()?,
         headers,
         body: body(o)?,
-        witnesses,
+        witnesses: Vec::new(),
     })
 }

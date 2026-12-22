@@ -108,6 +108,13 @@ static int g_running = 0;
    0. */
 typedef struct { char *key; long n, err; } ForkRow;
 static ForkRow g_fork_keys[DECIDE_FORK_KEYS];
+/* The displays of the values the page's own run (flow_observed) forked over with no example, so neither arm is forced
+   and both stay its own: admitted as the predicates are, and published by decide_observed_splits_json. */
+#define DECIDE_SPLIT_SHAPE_MAX 240   /* bytes of a display a row keeps */
+#define DECIDE_SPLIT_GAP " ... "     /* what a row writes for the bytes it leaves out */
+static ForkRow g_split_shapes[DECIDE_FORK_KEYS];
+static ForkRow g_left_shapes[DECIDE_FORK_KEYS];   /* decide_note_observed_left's rows */
+static const char *g_left_over;                   /* the display of the decision being marked, borrowed; NULL for none */
 static struct { char *key; long n; } *g_fork_mech;   /* grows: bounded by this tree, never by a document */
 static int  g_fork_mech_n, g_fork_mech_cap;
 static long g_fork_total;
@@ -234,6 +241,22 @@ static uint32_t dec_arrival_hash(const char *why, const void *what, size_t n) {
 }
 
 static int dec_key_is_arrival(uint32_t asked) { return (asked & DEC_KEY_ARRIVAL) != 0; }
+
+/* An order ask (solver_decide_order_at): which of a deadline and an arrival came first. Its slots carry this in place of
+   their subject's root signature, a whole signature of no name, since they state the order one world's arrivals came
+   in and no gate of the page's. */
+#define DEC_ORDER_SIG CONCOLIC_ROOT_SIG_WHOLE
+static int g_order_ask;
+static uint32_t dec_subject_sig(JSValueConst subject) {
+    return g_order_ask ? DEC_ORDER_SIG : concolic_root_sig(subject);
+}
+
+/* Whether a replay of the candidate `f` passes the slot (`asked`, `roots`) over, owing it in place: an arrival, or an
+   order the recorded world decided. The delivered bytes may send a request the recorded path never got to send, or have
+   it answered where the recorded one was refused, so the candidate's arrivals are others in number and order. */
+static int dec_slot_owed(const Flow *f, uint32_t asked, uint32_t roots) {
+    return dec_key_is_arrival(asked) || (roots == DEC_ORDER_SIG && f && f->cand_payload);
+}
 
 /* The history name's hash (decide_history_name) of an empty history, and the hash after one more slot: FNV-1a over
    each program slot's question and arm. An arrival slot leaves it as it was (decide_history_name says why). */
@@ -572,6 +595,10 @@ void decide_free(void) {
     for (i = 0; i < DECIDE_FORK_KEYS; i++) {
         free(g_fork_keys[i].key);
         g_fork_keys[i].key = NULL; g_fork_keys[i].n = g_fork_keys[i].err = 0;
+        free(g_split_shapes[i].key);
+        g_split_shapes[i].key = NULL; g_split_shapes[i].n = g_split_shapes[i].err = 0;
+        free(g_left_shapes[i].key);
+        g_left_shapes[i].key = NULL; g_left_shapes[i].n = g_left_shapes[i].err = 0;
     }
     for (i = 0; i < g_fork_mech_n; i++) free(g_fork_mech[i].key);
     free(g_fork_mech); g_fork_mech = NULL; g_fork_mech_n = g_fork_mech_cap = 0;
@@ -1413,6 +1440,7 @@ static int dec_arrival_ahead(uint32_t asked, uint32_t lead, int arm) {
         BOOK_UNITS(&span, 1);
         if (k == asked && (arm < 0 || e == arm)) { BOOK_END(&span); return 0; }
         if (concolic_root_sig_delivered(r) == CONCOLIC_ROOT_SIG_DELIVERED) continue;
+        if (!dec_key_is_arrival(k) && dec_slot_owed(flow_running(), k, r)) continue;   /* and so is an order's */
         /* The arrival step's own question at the cursor is that step's; the first other slot stands between and
            answers the question, whatever stands past it. A key is never 0, so a spent `lead` matches nothing. */
         if (k == lead) { lead = 0; continue; }
@@ -1595,7 +1623,8 @@ int decide_arrival_recorded(const char *why, uint64_t what) {
     for (i = g_c; i < dec_total(); i++) {
         e = dec_at(i, &k, &r);
         if (k == asked) return e ? 1 : 0;
-        if (!dec_key_is_arrival(k) && concolic_root_sig_delivered(r) == CONCOLIC_ROOT_SIG_NONE) return -1;
+        if (!dec_slot_owed(flow_running(), k, r) && concolic_root_sig_delivered(r) == CONCOLIC_ROOT_SIG_NONE)
+            return -1;
     }
     return -1;
 }
@@ -1723,6 +1752,23 @@ static uint32_t dec_sig_bloom(uint32_t sig) {
     return (sig & CONCOLIC_ROOT_SIG_WHOLE) ? 1u << ((sig & ~CONCOLIC_ROOT_SIG_WHOLE) % 31u) : sig;
 }
 
+/* The recorded arm of an order the running candidate asks: an owed slot's, or one the scan at the cursor reaches past
+   what a replay passes. -1 where its record decided no such order. */
+static int dec_order_replay(uint32_t asked) {
+    int arm = dec_owed_take(asked, -1);
+    uint32_t recorded, roots;
+
+    if (arm >= 0) return arm;
+    for (int at = g_c; at < dec_total(); at++) {
+        (void)dec_at(at, &recorded, &roots);
+        if (recorded == asked) return dec_replay(asked, 0);
+        if (!dec_slot_owed(flow_running(), recorded, roots) &&
+            concolic_root_sig_delivered(roots) == CONCOLIC_ROOT_SIG_NONE)
+            return -1;
+    }
+    return -1;
+}
+
 /* The slot that is a running candidate's question `asked_sig` spelled over its delivered source's unknown on the
  * recorded path, or -1. A question over a delivered source and another root is keyed from the delivered bytes in
  * the candidate (its read answers them as a String) and from the source's unknown on the path: one branch, two
@@ -1736,7 +1782,9 @@ static int dec_respelled_at(uint32_t asked_sig) {
     if (!asked_sig || concolic_root_sig_delivered(asked_sig) != CONCOLIC_ROOT_SIG_NONE) return -1;
     for (at = g_c; at < total; at++) {
         (void)dec_at(at, &recorded, &roots);
-        if (!dec_key_is_arrival(recorded) && concolic_root_sig_delivered(roots) != CONCOLIC_ROOT_SIG_DELIVERED) break;
+        if (!dec_slot_owed(flow_running(), recorded, roots) &&
+            concolic_root_sig_delivered(roots) != CONCOLIC_ROOT_SIG_DELIVERED)
+            break;
     }
     if (at == total || concolic_root_sig_delivered(roots) != CONCOLIC_ROOT_SIG_TOUCHES) return -1;
     return (dec_sig_bloom(asked_sig) & ~dec_sig_bloom(roots)) == 0 ? at : -1;
@@ -1746,9 +1794,9 @@ static int dec_respelled_at(uint32_t asked_sig) {
  * or -1 when the record does not answer it at the cursor (a divergence, which dec_leave_path ends the vector at
  * unless the cursor reached the end).
  *
- * The scan passes, in recorded order, an arrival that has not landed (owed in place, dec_owe_arrival) and a slot
- * over or touching a source the running candidate delivers: its question is spelled from delivered bytes, so the
- * run answered it by the real predicate or asks it under another key, and it is consumed with no arm.
+ * The scan passes, in recorded order, a slot owed in place (dec_slot_owed) and one over or touching a source the
+ * running candidate delivers: its question is spelled from delivered bytes, so the run answered it by the real
+ * predicate or asks it under another key, and it is consumed with no arm.
  *
  * Any other slot there is a program question this run did not ask. With a delivered slot passed before it, no
  * touching one, over no delivered source, and a program question asked (an arrival lands when it lands), the
@@ -1771,7 +1819,7 @@ static int dec_replay(uint32_t asked, uint32_t asked_sig) {
         for (at = g_c; at < total; at++) {
             (void)dec_at(at, &recorded, &roots);
             if (recorded == asked) break;
-            if (dec_key_is_arrival(recorded)) { arrivals++; continue; }
+            if (dec_slot_owed(f, recorded, roots)) { arrivals++; continue; }
             blocked = concolic_root_sig_delivered(roots);
             if (blocked == CONCOLIC_ROOT_SIG_TOUCHES) { touched++; continue; }
             if (blocked != CONCOLIC_ROOT_SIG_DELIVERED) break;
@@ -1812,7 +1860,7 @@ static int dec_replay(uint32_t asked, uint32_t asked_sig) {
            is consumed. */
         for (; g_c < at; g_c++) {
             (void)dec_at(g_c, &recorded, &roots);
-            if (dec_key_is_arrival(recorded)) dec_owe_arrival(g_c);
+            if (dec_slot_owed(f, recorded, roots)) dec_owe_arrival(g_c);
             else { g_replay_delivered++; flow_observe_replay(f, g_c + 1, total); }
         }
         arm = dec_at(g_c, &recorded, &roots) ? 1 : 0;
@@ -1918,6 +1966,54 @@ static unsigned dec_subject_over(JSValueConst v) {
     return over;
 }
 
+/* Files the display of `subject` as a value the running flow's own run split over: its source is at the start and the
+   operation that lost the example at the end, so a long one keeps both, cut at character boundaries. */
+static void split_shape_admit(ForkRow *rows, const char *why, const char *shape)
+{
+    char cut[DECIDE_SPLIT_SHAPE_MAX + sizeof DECIDE_SPLIT_GAP + 64];
+    size_t n = shape ? strlen(shape) : 0, head = n, tail = n;
+
+    if (n > DECIDE_SPLIT_SHAPE_MAX) {
+        head = DECIDE_SPLIT_SHAPE_MAX / 3;
+        tail = n - (DECIDE_SPLIT_SHAPE_MAX - head);
+        while (head && ((unsigned char)shape[head] & 0xC0) == 0x80) head--;
+        while (tail < n && ((unsigned char)shape[tail] & 0xC0) == 0x80) tail++;
+    }
+    snprintf(cut, sizeof cut, "%s%s%.*s%s%s", why, *why && n ? ": " : "", (int)head, shape ? shape : "",
+             tail < n ? DECIDE_SPLIT_GAP : "", tail < n ? shape + tail : "");
+    ss_admit(rows, DECIDE_FORK_KEYS, cut);
+}
+
+static void decide_note_observed_split(JSValueConst subject)
+{
+    split_shape_admit(g_split_shapes, "", concolic_shape_c(subject));
+}
+
+void decide_note_observed_left(const char *why)
+{
+    split_shape_admit(g_left_shapes, why, g_left_over);
+}
+
+/* {display: at least this many}, for the rows of one table. */
+static int split_shapes_json(JsonBuf *b, const ForkRow *rows)
+{
+    int members = 0;
+
+    json_buf_raw(b, "{");
+    for (int i = 0; i < DECIDE_FORK_KEYS; i++) {
+        if (!rows[i].key) continue;
+        if (members++) json_buf_raw(b, ",");
+        json_buf_str(b, rows[i].key);
+        json_buf_printf(b, ":%ld", rows[i].n - rows[i].err);
+    }
+    json_buf_raw(b, "}");
+    return !b->lost;
+}
+
+int decide_observed_splits_json(JsonBuf *b) { return split_shapes_json(b, g_split_shapes); }
+int decide_observed_left_json(JsonBuf *b) { return split_shapes_json(b, g_left_shapes); }
+
+static FlowForcedBy decide_forced_root(JSValueConst v);
 static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, uint32_t asked,
                         int restartable, int real_arm, int *forked, const char *site) {
     int take = real_arm < 0 ? 1 : real_arm;
@@ -1935,9 +2031,11 @@ static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, 
     DCHECK(key != NULL && asked == dec_key_hash(key),
            "a fork was asked over no key, or under a question hash that is not its key's — decide_arm forks "
            "only a question with a key, and records its slot under that key's hash");
+    if (real_arm == REAL_ARM_UNOBSERVED && flow_running() && flow_observed(flow_running()))
+        decide_note_observed_split(subject);
     if (real_arm == REAL_ARM_UNOBSERVED) g_fork_unobserved++;
     else                                 g_fork_observed++;
-    dblob = decide_fork_blob(g_c, !take, asked, concolic_root_sig(subject));
+    dblob = decide_fork_blob(g_c, !take, asked, dec_subject_sig(subject));
     if (flow_running() && flow_running()->orphan) {
         size_t kn = strlen(key);
         char *ok = reclaim_malloc(kn + sizeof DECIDE_FORK_ORPHAN_FIELD);
@@ -1952,10 +2050,12 @@ static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, 
     }
     pblob = concolic_pins_suspend();
     *forked = engine_prepare_fork(ctx, dblob, pblob, key, restartable, site, assumed_slot, env_slot,
-                                  assumed_slot >= 0 || env_slot >= 0 ? concolic_root_c(subject) : NULL);
+                                  assumed_slot >= 0 || env_slot >= 0 ? concolic_root_c(subject) : NULL,
+                                  real_arm != REAL_ARM_UNOBSERVED ? (int)decide_forced_root(subject)
+                                                                  : (int)FLOW_FORCED_NONE);
     /* This flow's own arm, onto the head the freeze emptied, under the question both arms answer, so the sibling
        and every later replay of this path check the slot against what they ask and diverge on a mismatch. */
-    dec_append(take, asked, concolic_root_sig(subject));
+    dec_append(take, asked, dec_subject_sig(subject));
     g_c++;
     return take;
 }
@@ -1986,7 +2086,7 @@ static int dec_answer_here(const char *key, JSValueConst subject, uint32_t asked
                     "front of this site in a non-forking session, not the site. The question was: %s", name);
     }
     /* Recorded under the question decide_arm computed, as in dec_fork_here. */
-    dec_append(nonforking, asked, concolic_root_sig(subject));
+    dec_append(nonforking, asked, dec_subject_sig(subject));
     g_c++;
     return nonforking;
 }
@@ -2045,6 +2145,25 @@ static void dec_keyless_gap(JSContext *ctx, JSValueConst subject) {
    new decision, since the other two are answers this flow already has, and re-deciding them from an example
    would be a second evaluator. Both entries assert `subject` is a concolic (decide_branch's guard,
    solver_outcome's DCHECK). */
+/* Whether the running candidate asks of a reply its recorded path never had: its delivered bytes completed the address
+   of a request that path had refused, so the page reads an answer there and asks what no slot of the record from the
+   cursor on answers. The record still stands, since what it asks next is asked when the run comes to it.
+   Named residual. Not covered: a reply both worlds have, asked about only on an arm the delivery took against the
+   record; it is read as such a reply, so the contradiction is met at the next question over anything else. Next diff
+   builds: the replies of the requests whose address the delivery completed, noted on the flow as they are answered,
+   asked here. Absence shows as: a candidate retired as contradicted some questions after the arm it left at. */
+static int dec_reply_unrecorded(JSValueConst subject, uint32_t asked) {
+    uint32_t recorded, roots;
+
+    if (!flow_running() || !flow_running()->cand_payload || !concolic_root_reply_any(concolic_root_c(subject)))
+        return 0;
+    for (int at = g_c; at < dec_total(); at++) {
+        (void)dec_at(at, &recorded, &roots);
+        if (recorded == asked) return 0;
+    }
+    return 1;
+}
+
 static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int restartable, int nonforking,
                       int real_arm, int refined, int *forked, const char *site) {
     uint32_t asked = key ? dec_key_hash(key) : 0;
@@ -2091,14 +2210,20 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
            arm with no fork and no slot, which a replay reproduces because it reads the same example. */
         dec_keyless_gap(ctx, subject);
         arm = real_arm < 0 ? 1 : real_arm;
-    } else if (g_c < dec_total() && (arm = dec_replay(asked, concolic_root_sig(subject))) >= 0) {   /* REPLAY */
+    } else if (g_order_ask && flow_running() && flow_running()->cand_payload && g_c < dec_total()) {
+        /* A candidate's order its record decided takes that arm, and one of its own arrivals' its example's, with no
+           slot: the order is no part of the path that reaches the sink. */
+        if ((arm = dec_order_replay(asked)) < 0) arm = real_arm < 0 ? 1 : real_arm;
+    } else if (g_c < dec_total() && real_arm != REAL_ARM_UNOBSERVED && dec_reply_unrecorded(subject, asked)) {
+        arm = real_arm;   /* and one of a reply only its world has, with no slot for the same reason */
+    } else if (g_c < dec_total() && (arm = dec_replay(asked, dec_subject_sig(subject))) >= 0) {   /* REPLAY */
         /* the cursor moved inside dec_replay, and only because the slot answered this question */
     } else if (arm != DEC_REPLAY_CONTRADICTED && dec_answer_of(key, asked) >= 0) {
         /* A recipe's forced arm: an input of the run this member re-executes, recorded as a slot as an answered
            decision is, so the path it stands on holds every arm it took. */
         if (g_c < dec_total()) dec_leave_path();
         arm = g_ans->arm[dec_answer_of(key, asked)];
-        dec_append(arm, asked, concolic_root_sig(subject));
+        dec_append(arm, asked, dec_subject_sig(subject));
         g_c++;
     } else if (arm == DEC_REPLAY_CONTRADICTED) {
         /* The delivery took an arm the recorded path did not, so this candidate's timeline does not exist from
@@ -2225,7 +2350,9 @@ static int decide_note_forced_arm(JSValueConst v, int real_arm, int arm) {
            "an arm that is neither taken nor not-taken was compared against an example — the contradiction is "
            "between TWO booleans, so a third value here is a decision seam that answered something else");
     if (real_arm == REAL_ARM_UNOBSERVED || arm == real_arm) return 0;
+    g_left_over = concolic_shape_c(v);
     flow_mark_forced_arm(decide_forced_root(v));
+    g_left_over = NULL;
     ident = concolic_ident_c(v);
     if (ident) concolic_contradict_example(ident);
     ident = concolic_cmp_subject_ident(v);
@@ -2282,6 +2409,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
         refined = 1;
     }
     if (refined < 0 && op == OPCMP_NONE) refined = concolic_strpred_outcome(cond);
+    if (refined < 0 && op == OPCMP_NONE) refined = concolic_ordinal_outcome(cond);
     /* The address component whose string domain answers this question, and the facets its read held before it. */
     pread = concolic_propose_read(cond);
     pfacets = pread ? concolic_read_facets(pread) : 0;
@@ -2377,6 +2505,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
                    "file the true arm's constraint under a path that may run the false one");
             concolic_bound(rsubj, arm ? rel : rel_op_negate(rel), rnum, rtok);
             concolic_ordering_facet(cond, arm);
+            concolic_ordinal_file(cond, arm);
         }
     }
     /* The third class: a method call over an unknown whose result is the boolean tested, §@H's headline shape
@@ -2404,6 +2533,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     concolic_search_facet(cond, arm);
     /* A branch over a RegExp match's result files what the match fixes on its subject. */
     concolic_match_facet(cond, arm);
+    concolic_cut_facet(ctx, cond, arm);
     /* An arm the component's observed example contradicts, over a question whose answer this path filed on the
        component's read (an equality's failing arm, the read's own truthy arm, a substring or program facet), has
        the read's string domain propose the component's example before the flow's next opcode (CLAUDE.md's solver
@@ -2458,6 +2588,16 @@ int solver_decide_at(JSContext *ctx, JSValueConst cond, int nonforking, const ch
     return decide_branch(ctx, cond, 0, nonforking, site);
 }
 
+int solver_decide_order_at(JSContext *ctx, JSValueConst cond, int nonforking, const char *site) {
+    int r;
+
+    DCHECK(!g_order_ask, "an order was asked while another stood unanswered");
+    g_order_ask = 1;
+    r = solver_decide_restartable_at(ctx, cond, nonforking, site);
+    g_order_ask = 0;
+    return r;
+}
+
 int solver_decide_restartable_at(JSContext *ctx, JSValueConst cond, int nonforking, const char *site) {
     int r = decide_branch(ctx, cond, 1, nonforking, site);
     DCHECK(r < 0 || !SOLVER_FORKED(r),
@@ -2492,35 +2632,17 @@ int solver_decide_restartable_at(JSContext *ctx, JSValueConst cond, int nonforki
  * §Learning-from-replies makes the real arm primary; the rest follow ascending. `real` is dropped after the first
  * question, since a flow past it has contradicted the example, and an unobserved real makes dec_fork_here take arm
  * 1, so a new question always ends the walk. With `real` unstated, completion 0 is asked first, so the parent
- * keeps the ordinary completion, which is also the release arm of an ask no seam answered.
+ * keeps the ordinary completion, which is also the release arm of an ask no seam answered. A replay asks in the order
+ * its record did (outcome_next).
  * The walk answers N questions while asking N-1, so it settles at its exit (outcome_settle): which completions get
  * slots depends on `real`, so one fact could otherwise sit under two keys (at n == 2, "is it 1" and "is it 0"), and
  * the sibling this seam mints, whose example it contradicts, would compose the other spelling and re-fork it. */
-/* The elimination order: the i-th completion asked about, as a permutation of [0, n). A function, not an array,
- * because it is read on every ask of every replaying sibling and has nothing to own; its caller asserts it is a
- * bijection. With `real` unstated it is the identity permutation. */
-static int outcome_nth(int i, int n, int real) {
-    int c;
-
-    DCHECK(i >= 0 && i < n, "the elimination order was asked for a position outside the completions the "
-                            "machine declared — a position past the end names no completion, and the walk "
-                            "that reads it would answer with one the machine has no algorithm for");
-    if (real == JS_OUTCOME_REAL_UNSTATED) c = i;
-    else if (i == 0) c = real;
-    else c = (i - 1 < real) ? (i - 1) : i;   /* ascending over the others: shift past the hole `real` left */
-    /* The order's range, asserted at its origin: the value becomes the seam's return and the step driver's
-       `h->fork_arm`, where an undeclared completion is an arm the machine has no algorithm for. */
-    DCHECK(c >= 0 && c < n,
-           "the elimination order named a completion outside the ones the machine declared — the walk would "
-           "hand the step driver an arm no branch of that machine answers");
-    return c;
-}
 
 /* decide.h's solver_outcome_key: the one speller of an outcome question's key, used by the walk and by the settle,
  * which must file facts under the names the walk looks up. */
 char *solver_outcome_key(JSValueConst over, const char *op, int c) {
-    /* Sized from the bound on `c`: solver_outcome asserts `n <= SOLVER_FORKED_BIT` (0x100) and outcome_nth
-       asserts `c < n`, so the widest value is `255`. A truncated completion would file two completions under one
+    /* Sized from the bound on `c`: solver_outcome asserts `n <= SOLVER_FORKED_BIT` (0x100) and outcome_next
+       answers below n, so the widest value is `255`. A truncated completion would file two completions under one
        key; the DCHECKF fails if the bound and this size stop agreeing. */
     char which[4];
     const char *f[3];
@@ -2599,9 +2721,52 @@ static void outcome_note_assumed(JSValueConst over, const char *op, int c) {
     free(key);
 }
 
+/* The completion this ask's record questions next, or -1 when the record at the cursor asks none of the `left`
+   completions of `op` over `over`. An arrival that has not landed and a slot over or touching the running
+   candidate's delivery are read past, as dec_replay passes them. */
+static int outcome_recorded(JSValueConst over, const char *op, int n, const bool *left) {
+    int total = dec_total(), hit = -1;
+    uint32_t *hash;
+
+    if (g_c >= total) return -1;
+    hash = malloc((size_t)n * sizeof *hash);
+    CHECK(hash != NULL, "decide: OOM reading an outcome's recorded question");
+    for (int d = 0; d < n; d++) {
+        char *key = left[d] ? solver_outcome_key(over, op, d) : NULL;
+
+        hash[d] = key ? dec_key_hash(key) : 0;
+        free(key);
+    }
+    for (int at = g_c; at < total && hit < 0; at++) {
+        uint32_t recorded, roots;
+
+        (void)dec_at(at, &recorded, &roots);
+        for (int d = 0; d < n && hit < 0; d++)
+            if (hash[d] != 0 && hash[d] == recorded) hit = d;
+        if (!dec_slot_owed(flow_running(), recorded, roots) &&
+            concolic_root_sig_delivered(roots) == CONCOLIC_ROOT_SIG_NONE)
+            break;
+    }
+    free(hash);
+    return hit;
+}
+
+/* Which of the `left` completions is asked next: the one the path's record asks here, since the run that recorded
+   it may have stood on another example (a candidate's delivery is one); else the machine's own, `real`, whose arm is
+   the parent's; else the lowest. */
+static int outcome_next(JSValueConst over, const char *op, int n, int real, const bool *left) {
+    int c = outcome_recorded(over, op, n, left);
+
+    if (c >= 0) return c;
+    if (real != JS_OUTCOME_REAL_UNSTATED && left[real]) return real;
+    for (c = 0; !left[c]; c++) {}
+    return c;
+}
+
 int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, int real,
                       const char *site) {
     int i, forked = 0, slot;
+    bool left[SOLVER_FORKED_BIT];   /* the completions this walk has not eliminated */
 
     if (!g_running) return -1;
     /* The operation and the site go in the message, so a reader can tell which of the interpreter's callers
@@ -2641,20 +2806,15 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
     DCHECK(op != NULL,
            "a native operation asked the outcome seam to decide a completion without naming ITSELF — the "
            "operation is half the predicate, and two operations over one operand would be one fact");
+    for (i = 0; i < n; i++) left[i] = true;
     for (i = 0; i < n - 1; i++) {
-        int c = outcome_nth(i, n, real);
-        /* The machine's declaration is read at the question it is about: at i == 0 the question is "is the
-           completion `real`", so the observed arm is 1; past it, this flow has recorded that it is not. */
-        int real_arm = (i == 0 && real != JS_OUTCOME_REAL_UNSTATED) ? 1 : REAL_ARM_UNOBSERVED;
+        int c = outcome_next(over, op, n, real, left);
+        /* The machine's declaration answers "is the completion `c`" until this walk eliminates `real`; past that,
+           this flow has recorded that the example does not hold. */
+        int real_arm = real == JS_OUTCOME_REAL_UNSTATED || !left[real] ? REAL_ARM_UNOBSERVED : c == real;
         char *key;
         int arm;
 
-        /* The order is a permutation: `real` is asked at position 0 and skipped after, so meeting it again would
-           ask one completion twice and another never. */
-        DCHECK(i == 0 || real == JS_OUTCOME_REAL_UNSTATED || c != real,
-               "the elimination order asked about the machine's REAL completion a second time — the order must "
-               "be a permutation of the completions, and a repeat leaves one of them with no question and one "
-               "flow standing on a completion nothing eliminated");
         key = solver_outcome_key(over, op, c);
         /* A NULL key is decided exactly as decide_branch decides it: decide_arm's keyless arm. */
         /* Not restartable: an outcome ask comes from a C body mid-algorithm, so the sibling's resume point can only
@@ -2665,7 +2825,8 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
         arm = decide_arm(ctx, key, over, 0, SOLVER_NO_NONFORKING_ARM, real_arm, -1, &forked, site);
         free(key);
         /* The arm this flow ends on, against the machine's declaration, as decide_branch does, before the forked
-           bit (a message to the driver, not part of the arm) is composed. Only i == 0 can fire it. */
+           bit (a message to the driver, not part of the arm) is composed. Only a question asked before `real` is
+           eliminated can fire it. */
         dec_note_priced(over, decide_note_forced_arm(over, real_arm, arm), slot);
         if (arm == 1) {
             /* The answer, written under every name it has (see outcome_settle), after decide_note_forced_arm,
@@ -2675,9 +2836,10 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
             if (c != real) outcome_note_assumed(over, op, c);
             return forked ? (c | SOLVER_FORKED_BIT) : c;
         }
-        /* One fork per ask: dec_fork_here keeps arm 1 for both values this walk passes (1 and UNOBSERVED), so a
-           new question always returns above. A sibling prepared here would precede a second prepare into
-           engine_prepare_fork's one-occupant slot, dropping the first sibling's blobs. */
+        left[c] = false;
+        /* One fork per ask: a new question passes 1 or UNOBSERVED (only the record asks past `real`), and
+           dec_fork_here keeps arm 1 for both, so it always returns above. A sibling prepared here would precede a
+           second prepare into engine_prepare_fork's one-occupant slot, dropping the first sibling's blobs. */
         DCHECK(!forked,
                "an outcome question that ELIMINATED a completion still minted a sibling — the walk is about to "
                "ask a second new question inside one ask, and the step driver takes exactly ONE clone per "
@@ -2688,8 +2850,8 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
        claims no slot; `forked` is 0 here by the assert above. It still needs a record: the settle writes the
        completion this walk proved, so a later ask that composes this completion's key finds it. */
     {
-        int last = outcome_nth(n - 1, n, real);
-        outcome_settle(over, op, n, last, 0);   /* the walk's first ask found the example's completion refused */
+        int last = outcome_next(over, op, n, real, left);
+        outcome_settle(over, op, n, last, last == real);
         if (last != real) outcome_note_assumed(over, op, last);
         return last;
     }

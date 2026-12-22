@@ -967,6 +967,7 @@ int lre_compile_poll(void *opaque, size_t bytes, bool ask)
     (void)opaque;
     DCHECK_PRICED("an assert's condition or a dev build's second derivation compiled a regexp — its pattern bytes "
                   "are work a release build does not retire. Check the compiled program, not a second compile");
+    if (g_flow_analysis_depth != 0) return 0;   /* the solver's own program (quickjs.h's JS_FlowAnalysisBegin) */
     g_regexp_compile_bytes += bytes;
     /* A literal's compile inside a script's compile stint is that compile's work, as its tokenizer's is. */
     if (g_compile_stint) {

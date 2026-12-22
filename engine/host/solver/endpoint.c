@@ -1,5 +1,6 @@
 /* @H endpoint surface — see endpoint.h. Findings are C data; params + values merge in C; emit is C. */
 #include "solver/endpoint.h"
+#include "solver/assumption_log.h"
 #include "core/json_buf.h"
 #include "solver/compose.h"   /* the edge splices' leading comma */
 #include "solver/metrics.h"   /* the edge rows, declared in solver/metrics/{fetch,xhr}_edge.def */
@@ -7,6 +8,7 @@
 #include "solver/concolic.h"
 #include "solver/engine.h"    /* the provenance's one wire spelling; this surface prints the same three words */
 #include "solver/flow.h"
+#include "solver/operation.h"
 #include "solver/novelty.h"   /* what a mint or a header gain is worth: its identity against the product */
 #include "solver/pending.h"   /* …and PROV_*, the vocabulary those words spell */
 #include "solver/act_list.h"   /* the acts a sighting's flow performed */
@@ -84,7 +86,8 @@ typedef enum { WIT_VPIECE_PATH = 0, WIT_VPIECE_ADDRESS, WIT_VPIECE_HEADER, WIT_V
    path coordinate there (engine_clock_coord), so a reader can step to the world and the work that emitted it. Not
    part of the identity: a witness two sightings share keeps the first one's. */
 typedef struct { int asked; WitSet *set; WitVerify verify; char *acts;
-                 WitPiece vpiece; char *vheader; char *vroot; char *vcanon; char *world; int64_t work; } Witness;
+                 WitPiece vpiece; char *vheader; char *vroot; char *vcanon; char *world; int64_t work;
+                 int queued;   /* whether it stands in the take's queue */ } Witness;
 /* `is_file` is whether a reply's bytes were a static file, decided by them (magic bytes and content type, not a URL
    suffix), so it is written after the record exists. `mechanisms` is each EndpointMechanism a sighting was, a navigation
    that sent a body being the page's code composing a request: what the record is follows from the two (endpoint_kind). */
@@ -211,12 +214,17 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                  /* The body's structure and encoding (solver/body_node.h), one reference, with every sighting's
                     texts merged into it; NULL while no sighting had one. */
                  BodyNode *body_node; BodyEncoding body_encoding;
+                 /* The operations its request states (solver/operation.h), part of the identity. */
+                 Operations ops;
+                 /* The documents its sightings were asked by, each once: a worker's realm is its owner's. */
+                 uint32_t *docs; int ndocs;
                  Witness *wit; int nwit, witcap;
                  /* The record's identity against the product (solver/novelty.h), over exactly the fields
                     `same_identity` compares, written at the mint and asserted equal at every merge. */
                  NoveltyId id;
-                 /* Whether the record stands in the take's queue: its row changed since the zone last took it. */
-                 int queued; } Endpoint;
+                 /* Whether the record's row stands in the take's queue (it changed since the zone last took it), and
+                    whether the zone has taken it once. */
+                 int queued, stated; } Endpoint;
 
 /* See endpoint.h. The switch is generated from the list the enum is, so a door added to `ENDPOINT_DOORS` gains its
    arm in the same expansion, unlike `ep_loc_name`'s hand-kept table, which needs a `CHECK` at every subscript. The
@@ -418,10 +426,68 @@ static void witness_over_json(JsonBuf *b, unsigned over) {
     json_buf_raw(b, "]");
 }
 
-/* One record's `witness` value (endpoint.h): an array with one element per distinct sighting witness, `null`
-   for a sighting no flow stood at, else `{assumed, verification}`, and a verified one's proof. */
-static void witness_json(JsonBuf *b, const Endpoint *e) {
+/* Fact `n` of the assumption log (endpoint.h's ENDPOINT_TAKE_SPELLING). */
+static void fact_json(JsonBuf *b, int n) {
+    const WitEntry *x = assumption_log_fact(n);
 
+    json_buf_raw(b, "{"); json_buf_key(b, "fact"); json_buf_printf(b, "%d,", n);
+    switch (x->what) {
+    case WIT_PIN:
+        json_buf_key(b, "source"); json_buf_str(b, x->subject);
+        json_buf_raw(b, ","); json_buf_key(b, "value"); json_buf_str(b, x->value);
+        json_buf_raw(b, ","); json_buf_key(b, "kind"); json_buf_str(b, concolic_lit_report_name(x->kind));
+        break;
+    case WIT_BRANCH:
+        json_buf_key(b, "decision"); json_buf_str(b, x->subject);
+        json_buf_raw(b, ","); json_buf_key(b, "taken"); json_buf_raw(b, x->taken ? "true" : "false");
+        witness_over_json(b, x->over);
+        break;
+    case WIT_OUTCOME:
+        json_buf_key(b, "decision"); json_buf_str(b, x->subject);
+        json_buf_raw(b, ","); json_buf_key(b, "completion"); json_buf_printf(b, "%d", x->taken);
+        witness_over_json(b, x->over);
+        break;
+    case WIT_PRICED:
+        json_buf_key(b, "kind"); json_buf_str(b, x->value);
+        json_buf_raw(b, ","); json_buf_key(b, "name"); json_buf_str(b, x->subject);
+        break;
+    }
+    json_buf_raw(b, "}");
+}
+
+/* A set's number, or null for the empty set. */
+static void set_ref_json(JsonBuf *b, int set) {
+    if (set) json_buf_printf(b, "%d", set);
+    else     json_buf_raw(b, "null");
+}
+
+/* Set `n` of the assumption log. */
+static void set_json(JsonBuf *b, int n) {
+    const AssumptionSet s = assumption_log_set(n);
+
+    json_buf_raw(b, "{"); json_buf_key(b, "set"); json_buf_printf(b, "%d,", n);
+    json_buf_key(b, "from"); set_ref_json(b, s.from);
+    json_buf_raw(b, ","); json_buf_key(b, "fact"); json_buf_printf(b, "%d}", s.fact);
+}
+
+/* An asked witness's members, without the braces. */
+static void witness_members_json(JsonBuf *b, const Endpoint *e, const Witness *w) {
+    DCHECK(w->acts != NULL, "an asked witness carries no act list — witness_now writes one");
+    CHECK(w->verify >= WIT_VERIFY_NO_CANDIDATE && w->verify <= WIT_VERIFY_VERIFIED,
+          "endpoint: a sighting witness states a verification outside its three states");
+    DCHECK(w->world != NULL && w->work >= 0, "an asked witness names no world or coordinate — witness_now "
+                                             "writes both from the flow it asked");
+    json_buf_key(b, "verification"); json_buf_str(b, wit_verify_token[w->verify]);
+    json_buf_raw(b, ","); json_buf_key(b, "world"); json_buf_str(b, w->world);
+    json_buf_raw(b, ","); json_buf_key(b, "work"); json_buf_printf(b, "%lld", (long long)w->work);
+    json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, w->acts);
+    json_buf_raw(b, ","); json_buf_key(b, "set"); set_ref_json(b, wit_set_log(w->set));
+    if (w->verify == WIT_VERIFY_VERIFIED) witness_proof_json(b, e, w);
+}
+
+/* One record's `witness` value in the surface document (endpoint.h): an array with one element per distinct sighting
+   witness, `null` for a sighting no flow stood at. */
+static void witness_json(JsonBuf *b, const Endpoint *e) {
     DCHECK(e->nwit >= 1, "an @H record carries no sighting witness — every mint and merge files one");
     json_buf_raw(b, "[");
     for (int i = 0; i < e->nwit; i++) {
@@ -432,58 +498,25 @@ static void witness_json(JsonBuf *b, const Endpoint *e) {
             json_buf_raw(b, "null");
             continue;
         }
-        DCHECK(w->acts != NULL, "an asked witness carries no act list — witness_now writes one");
-        CHECK(w->verify >= WIT_VERIFY_NO_CANDIDATE && w->verify <= WIT_VERIFY_VERIFIED,
-              "endpoint: a sighting witness states a verification outside its three states");
-        DCHECK(w->world != NULL && w->work >= 0, "an asked witness names no world or coordinate — witness_now "
-                                                 "writes both from the flow it asked");
-        json_buf_raw(b, "{"); json_buf_key(b, "verification"); json_buf_str(b, wit_verify_token[w->verify]);
-        json_buf_raw(b, ","); json_buf_key(b, "world"); json_buf_str(b, w->world);
-        json_buf_raw(b, ","); json_buf_key(b, "work"); json_buf_printf(b, "%lld", (long long)w->work);
-        json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, w->acts);
-        json_buf_raw(b, ","); json_buf_key(b, "assumed");
-        json_buf_raw(b, "[");
-        WitEntryPages ents = { PAGED_INIT(const WitEntry *, reclaim_calloc) };
-        if (!wit_set_sorted_paged(w->set, &ents)) {
-            /* Between steps the refusal cannot sell a flow: the composition is absent and composed again. */
-            CHECK(b->at_rest, "endpoint: OOM listing a witness");
-            WitEntryPages_free(&ents);
-            json_buf_lose(b);
-            return;
-        }
-        for (size_t j = 0; j < ents.p.n; j++) {
-            const WitEntry *x = *WitEntryPages_at(&ents, j);
-            if (j) json_buf_raw(b, ",");
-            json_buf_raw(b, "{");
-            switch (x->what) {
-            case WIT_PIN:
-                json_buf_key(b, "source"); json_buf_str(b, x->subject);
-                json_buf_raw(b, ","); json_buf_key(b, "value"); json_buf_str(b, x->value);
-                json_buf_raw(b, ","); json_buf_key(b, "kind"); json_buf_str(b, concolic_lit_report_name(x->kind));
-                break;
-            case WIT_BRANCH:
-                json_buf_key(b, "decision"); json_buf_str(b, x->subject);
-                json_buf_raw(b, ","); json_buf_key(b, "taken"); json_buf_raw(b, x->taken ? "true" : "false");
-                witness_over_json(b, x->over);
-                break;
-            case WIT_OUTCOME: {
-                char num[16];
-                int wrote = snprintf(num, sizeof num, "%d", x->taken);
-                CHECK(wrote > 0 && (size_t)wrote < sizeof num, "endpoint: a completion index did not fit");
-                json_buf_key(b, "decision"); json_buf_str(b, x->subject);
-                json_buf_raw(b, ","); json_buf_key(b, "completion"); json_buf_raw(b, num);
-                witness_over_json(b, x->over);
-                break;
-            }
-            }
-            json_buf_raw(b, "}");
-        }
-        json_buf_raw(b, "]");
-        WitEntryPages_free(&ents);
-        if (w->verify == WIT_VERIFY_VERIFIED) witness_proof_json(b, e, w);
+        json_buf_raw(b, "{");
+        witness_members_json(b, e, w);
         json_buf_raw(b, "}");
     }
     json_buf_raw(b, "]");
+}
+
+/* Witness `i` of `e` as a line of a take page. */
+static void witness_row_json(JsonBuf *b, const Endpoint *e, int i) {
+    const Witness *w = &e->wit[i];
+    char id[NOVELTY_ID_TEXT];
+
+    novelty_id_spell(id, sizeof id, NOVELTY_ENDPOINT, e->id);
+    json_buf_raw(b, "{"); json_buf_key(b, "witness"); json_buf_printf(b, "%d,", i);
+    json_buf_key(b, "of"); json_buf_str(b, id);
+    json_buf_raw(b, ",");
+    if (w->asked) witness_members_json(b, e, w);
+    else { json_buf_key(b, "asked"); json_buf_raw(b, "false"); }
+    json_buf_raw(b, "}");
 }
 
 /* The witness's identity as text: each entry's fields composed, then the entries, with concolic_ident_compose's
@@ -638,7 +671,7 @@ static void witness_queue(const Endpoint *e, Witness *w, const WitMarked *m) {
         free(payload);
     } else if (m->vroot && witness_marked_delivery(m, &d)) {
         const char **f = reclaim_calloc((size_t)(5 + 3 * d.n), sizeof *f);
-        ConcolicCompose *whole = concolic_compose_value(d.own), *head = concolic_compose_head(d.own);
+        ConcolicCompose *whole = concolic_compose_value(d.own), *head = concolic_compose_head(d.own, NULL);
         ConcolicCompose **gc = reclaim_calloc((size_t)(d.n ? d.n : 1), sizeof *gc);
         char *wid = concolic_compose_ident(whole), *hid = concolic_compose_ident(head);
         char **gid = reclaim_calloc((size_t)(d.n ? d.n : 1), sizeof *gid);
@@ -652,7 +685,7 @@ static void witness_queue(const Endpoint *e, Witness *w, const WitMarked *m) {
         CHECK((!m->vheader || w->vheader) && w->vroot, "endpoint: OOM naming a verification's piece");
         f[0] = piece_tag[m->vpiece]; f[1] = m->vheader ? m->vheader : ""; f[2] = d.own; f[3] = wid; f[4] = hid;
         for (int i = 0; i < d.n; i++) {
-            gc[i] = concolic_compose_head(d.g[i].src);
+            gc[i] = concolic_compose_head(d.g[i].src, NULL);
             gid[i] = concolic_compose_ident(gc[i]);
             CHECK(gid[i], "endpoint: OOM spelling a verification's key");
             f[5 + 3 * i] = d.g[i].src; f[6 + 3 * i] = d.g[i].val; f[7 + 3 * i] = gid[i];
@@ -678,8 +711,12 @@ static void witness_queue(const Endpoint *e, Witness *w, const WitMarked *m) {
 /* Files a sighting's witness on its record, taking ownership: a witness the record already holds is the same
    statement and is freed, anything else is one more, and is queued for verification when firing can check it
    (witness_queue). A held witness no run could check is queued by a later sighting that marks. `*w` is empty
-   afterwards either way. Answers whether the record's witnesses changed. */
-static int endpoint_witness_add(Endpoint *e, Witness *w, const WitMarked *m) {
+   afterwards either way. A witness filed or raised is queued for the zone's take. */
+static Endpoint *endpoint_at(int i);                   /* defined with the queue, below */
+static void endpoint_witness_touch(int ep, int wit);
+static void endpoint_witness_add(int ep, Witness *w, const WitMarked *m) {
+    Endpoint *e = endpoint_at(ep);
+
     for (int i = 0; i < e->nwit; i++)
         if (witness_same(&e->wit[i], w)) {
             WitVerify was = e->wit[i].verify;
@@ -687,7 +724,8 @@ static int endpoint_witness_add(Endpoint *e, Witness *w, const WitMarked *m) {
                 witness_queue(e, &e->wit[i], m);
             witness_free(w);
             w->asked = 0;
-            return e->wit[i].verify != was;
+            if (e->wit[i].verify != was) endpoint_witness_touch(ep, i);
+            return;
         }
     DCHECK(w->vcanon == NULL && w->verify == WIT_VERIFY_NO_CANDIDATE,
            "a sighting witness reached its record already keyed or verified — both are written here");
@@ -702,7 +740,7 @@ static int endpoint_witness_add(Endpoint *e, Witness *w, const WitMarked *m) {
     w->set = NULL; w->asked = 0; w->verify = WIT_VERIFY_NO_CANDIDATE;
     w->acts = NULL; w->vpiece = WIT_VPIECE_PATH; w->vheader = NULL; w->vroot = NULL; w->vcanon = NULL;
     w->world = NULL; w->work = 0;
-    return 1;
+    endpoint_witness_touch(ep, e->nwit - 1);
 }
 
 /* A value carrying a `{hole}` is a shape, an unknown the code did not compute, and a hole-free one is the real
@@ -747,20 +785,41 @@ static Endpoint *g_eps = NULL;
 static int g_eps_n = 0, g_eps_cap = 0;
 static int g_suppress = 0;   /* a candidate/verify re-run's requests are @S artifacts, not real @H */
 
-/* The records whose row changed since the zone's take last reached the end (endpoint_take), by index in `g_eps`,
-   each once: a record is never removed from `g_eps`, so an index names it for the surface's life. */
-PAGED_DEFINE(EndpointQueue, int)
-static EndpointQueue g_queue = { PAGED_INIT(int, reclaim_calloc) };
+static Endpoint *endpoint_at(int i) {
+    DCHECK(i >= 0 && i < g_eps_n, "a record outside the surface was read");
+    return &g_eps[i];
+}
+
+/* What changed since the zone's take last reached the end (endpoint_take), each once: a record's row (`wit` -1) or
+   one of its witnesses. Neither is ever removed, so an index names it for the surface's life. */
+typedef struct { int ep, wit; } EndpointChange;
+PAGED_DEFINE(EndpointQueue, EndpointChange)
+static EndpointQueue g_queue = { PAGED_INIT(EndpointChange, reclaim_calloc) };
 static size_t g_queue_n, g_queue_taken;
+static int g_facts_stated, g_sets_stated;   /* how much of the assumption log the zone has taken */
 static char *g_take_page;   /* the take's last page, owned until the next take */
 
-/* Record `i`'s row changed: queued for the zone's next take unless it already stands there. */
-static void endpoint_touch(int i) {
-    DCHECK(i >= 0 && i < g_eps_n, "a record outside the surface was marked changed");
-    if (g_eps[i].queued) return;
+static void endpoint_queue(int ep, int wit) {
     CHECK(EndpointQueue_grow(&g_queue, g_queue_n + 1), "endpoint: OOM queueing a changed record for the zone's take");
-    *EndpointQueue_at(&g_queue, g_queue_n++) = i;
-    g_eps[i].queued = 1;
+    *EndpointQueue_at(&g_queue, g_queue_n++) = (EndpointChange){ ep, wit };
+}
+
+/* Record `i`'s row changed, its witnesses aside: queued for the zone's next take unless it already stands there. */
+static void endpoint_touch(int i) {
+    Endpoint *e = endpoint_at(i);
+
+    if (e->queued) return;
+    e->queued = 1;
+    endpoint_queue(i, -1);
+}
+
+static void endpoint_witness_touch(int ep, int wit) {
+    Endpoint *e = endpoint_at(ep);
+
+    DCHECK(wit >= 0 && wit < e->nwit, "a witness its record does not hold was marked changed");
+    if (e->wit[wit].queued) return;
+    e->wit[wit].queued = 1;
+    endpoint_queue(ep, wit);
 }
 
 /* The ask, which the outcome figures cannot carry: endpoint_surface_census walks the record array, so it counts
@@ -2135,30 +2194,34 @@ static int param_add_val(Param *p, const char *v) {   /* merge a validValue (ded
     return 1;
 }
 
-/* An endpoint's identity is (method, path, provenance, param set); the same identity merges param values. A param's
+/* An endpoint's identity is (method, path, provenance, param set, operations); the same identity merges param values. A param's
    location is part of it: an `id` in the path and an `id` in the body are two different things to send. The
    provenance is part of it, which makes "forced replies are never merged into observed data" a property of this
    structure: a forced sighting cannot reach a record built from derived ones, so no value learned only because a
    gate was forced is published as one the app computes (endpoint.h has why the pending line folds and this does
    not). */
 static int same_identity(Endpoint *e, const char *method, const char *path, int prov, int driven,
-                         const KvBuf *kv) {
+                         const KvBuf *kv, const Operations *ops) {
     if (e->prov != prov || e->driven != driven || strcmp(e->method, method) || strcmp(e->path, path) ||
         e->np != kv->n) return 0;
     for (int i = 0; i < kv->n; i++)
         if (e->params[i].loc != kv->e[i].loc || strcmp(e->params[i].name, kv->e[i].name)) return 0;
+    if (e->ops.n != ops->n) return 0;
+    for (int i = 0; i < ops->n; i++)
+        if (strcmp(e->ops.op[i].member, ops->op[i].member) || strcmp(e->ops.op[i].value, ops->op[i].value)) return 0;
     return 1;
 }
 
 /* The NOVELTY_ENDPOINT identity of a sighting: `same_identity`'s fields in its order, each param as its location
-   and its name. Two sightings `same_identity` merges have one identity, and endpoint_record asserts both
-   directions of that, so a field added to one and not the other fires at the first sighting it separates.
+   and its name. Two sightings `same_identity` merges have one identity, asserted at the merge. It names the record's
+   row and is worth nothing: what a record is paid for is its endpoint's (endpoint_pay).
    Named residual. Not covered: a path-relative address is spelled as the page wrote it, so two documents of one
    origin whose bases differ name two resources with one identity. Next diff builds: the record keyed by the
    address resolved against its realm's base URL, here and in `same_identity` at once. Absence shows as: one
    record, paid once, where documents at two paths of one origin each request a different resource. */
-static NoveltyId endpoint_identity(const char *method, const char *path, int prov, int driven, const KvBuf *kv) {
-    const char **f = reclaim_malloc((size_t)(4 + 2 * kv->n) * sizeof *f);
+static NoveltyId endpoint_identity(const char *method, const char *path, int prov, int driven, const KvBuf *kv,
+                                   const Operations *ops) {
+    const char **f = reclaim_malloc((size_t)(4 + 2 * kv->n + 2 * ops->n) * sizeof *f);
     NoveltyId id;
     int n = 0;
     CHECK(f, "endpoint: OOM spelling an endpoint's identity");
@@ -2169,22 +2232,10 @@ static NoveltyId endpoint_identity(const char *method, const char *path, int pro
         f[n++] = ep_loc_name[kv->e[i].loc];
         f[n++] = kv->e[i].name;
     }
+    for (int i = 0; i < ops->n; i++) { f[n++] = ops->op[i].member; f[n++] = ops->op[i].value; }
     id = novelty_id(NOVELTY_ENDPOINT, f, n);
     free(f);
     return id;
-}
-
-/* Files the NOVELTY_HEADER identity of each header `e` gained from index `from` on, a header name on the
-   record's own identity, and answers whether any of them is novel. */
-static int endpoint_note_headers(const Endpoint *e, int from) {
-    char eid[33];
-    int novel = 0;
-    snprintf(eid, sizeof eid, "%016llx%016llx", (unsigned long long)e->id.hi, (unsigned long long)e->id.lo);
-    for (int j = from; j < e->nh; j++) {
-        const char *f[2] = { eid, e->hdrs[j].name };
-        novel |= novelty_note(NOVELTY_HEADER, novelty_id(NOVELTY_HEADER, f, 2));
-    }
-    return novel;
 }
 
 /* The address's path, re-spelled by path_scan, and its path and query params into `kvb`: the one speller of a
@@ -2249,6 +2300,129 @@ static char *request_address(JSContext *ctx, const char *disp) {
     url_record_free(&u);
     url_record_free(&base);
     return out;
+}
+
+/* Whether the `n` bytes at `s` have an identifier's form: a UUID (RFC 9562 §4 "UUID Format"), a decimal number, or 16
+   hexadecimal digits or more. It is the user's judgment (22 December 2026) and is read alike by the grouping the
+   reader is shown (host/zone/src/template.rs), so what is paid and what is shown are one endpoint. */
+static int identifier_form(const char *s, size_t n) {
+    size_t digits = 0, hex = 0, dashes = 0;
+
+    for (size_t i = 0; i < n; i++) {
+        digits += isdigit((unsigned char)s[i]) != 0;
+        hex += isxdigit((unsigned char)s[i]) != 0;
+        dashes += s[i] == '-' && (i == 8 || i == 13 || i == 18 || i == 23);
+    }
+    return n > 0 && (digits == n || (hex == n && n >= 16) || (n == 36 && dashes == 4 && hex == 32));
+}
+
+/* An unknown in a template's text: a byte URL §4.5 "URL serializing" writes in no address. */
+enum { TEMPLATE_UNKNOWN = 1 };
+
+/* `e`'s address as its endpoint's template, owned: the URL it goes to with each segment of its path that holds an unknown
+   as the page's bytes around it, and each one of an identifier's form as an unknown alone. An address that begins with an
+   unknown is read with its example there, as the reader's grouping reads it. */
+static char *endpoint_template(JSContext *ctx, const Endpoint *e) {
+    char *start = e->resolved ? reclaim_strdup(e->resolved) : NULL, *t, *out;
+    size_t n = 1, w = 0;
+    int first = e->resolved ? 1 : 0;
+
+    for (int i = 0; !start && e->spans.n && i < e->np; i++)
+        if (e->params[i].loc == EP_PATH && e->params[i].nvals) {
+            start = request_address(ctx, e->params[i].vals[0]);
+            if (!start) break;
+            start[strcspn(start, "?")] = 0;
+            first = 1;
+        }
+    if (start) n += strlen(start);
+    for (int i = first; i < e->spans.n; i++) n += e->spans.s[i].hole ? 1 : strlen(e->spans.s[i].text);
+    t = reclaim_malloc(n);
+    out = reclaim_malloc(n);
+    CHECK(t && out, "endpoint: OOM spelling an endpoint's template");
+    t[0] = 0;
+    if (start) strcpy(t, start);
+    for (int i = first; i < e->spans.n; i++) {
+        size_t at = strlen(t);
+
+        if (e->spans.s[i].hole) { t[at] = TEMPLATE_UNKNOWN; t[at + 1] = 0; }
+        else strcpy(t + at, e->spans.s[i].text);
+    }
+    free(start);
+    {
+        const char *p = strstr(t, "://"), *path = p ? strchr(p + 3, '/') : NULL;
+
+        if (path) { memcpy(out, t, (size_t)(path - t)); w = (size_t)(path - t); }
+        else path = t;
+        for (const char *s = path;; ) {
+            size_t m = strcspn(s, "/");
+            const char *a = memchr(s, TEMPLATE_UNKNOWN, m), *b = a;
+
+            for (const char *c = a; c && c < s + m; c++) if (*c == TEMPLATE_UNKNOWN) b = c;
+            if (a) {
+                memcpy(out + w, s, (size_t)(a - s) + 1); w += (size_t)(a - s) + 1;
+                memcpy(out + w, b + 1, (size_t)(s + m - b - 1)); w += (size_t)(s + m - b - 1);
+            } else if (identifier_form(s, m)) {
+                out[w++] = TEMPLATE_UNKNOWN;
+            } else {
+                memcpy(out + w, s, m); w += m;
+            }
+            if (!s[m]) break;
+            out[w++] = '/';
+            s += m + 1;
+        }
+        out[w] = 0;
+    }
+    free(t);
+    return out;
+}
+
+/* Pays the running flow what `e`'s sighting taught (docs/spec/tool-output.md "Learning is paid by the same groups"): one
+   point where its endpoint or an operation there is new to the product, else one where a parameter's name or a header's
+   is new there. A page, like a call, is an endpoint. An asset and an address no run determined are none and earn
+   nothing; a script's code is worth what running it emits. Every identity is filed, so a later sighting anywhere is
+   known by it. */
+static void endpoint_pay(JSContext *ctx, const Endpoint *e) {
+    EndpointKind kind = endpoint_kind(e);
+    char *t;
+    int novel = 0, param = 0, params = 0, header = 0;
+
+    if (kind == EPK_ASSET || kind == EPK_UNDETERMINED) return;
+    t = endpoint_template(ctx, e);
+    /* Each operation is an endpoint, and a request that states none is one. */
+    for (int o = 0; o < (e->ops.n ? e->ops.n : 1); o++) {
+        const char *member = e->ops.n ? e->ops.op[o].member : "", *value = e->ops.n ? e->ops.op[o].value : "";
+        const NoveltyId id = novelty_id(NOVELTY_GROUP, (const char *const[]){ e->method, t, member, value }, 4);
+        char gid[33];
+
+        novel |= novelty_file(NOVELTY_GROUP, id);
+        snprintf(gid, sizeof gid, "%016llx%016llx", (unsigned long long)id.hi, (unsigned long long)id.lo);
+        for (int j = 0; j < e->np; j++) {
+            /* The template holds the path's. */
+            if (e->params[j].loc == EP_PATH) continue;
+            params++;
+            param |= novelty_file(NOVELTY_PARAM, novelty_id(NOVELTY_PARAM, (const char *const[]){
+                gid, ep_loc_name[e->params[j].loc], e->params[j].name }, 3));
+        }
+        for (int j = 0; j < e->nh; j++)
+            header |= novelty_file(NOVELTY_HEADER, novelty_id(NOVELTY_HEADER, (const char *const[]){
+                gid, e->hdrs[j].name }, 2));
+    }
+    free(t);
+    novelty_credit(NOVELTY_GROUP, novel);
+    if (novel) return;
+    if (params) novelty_credit(NOVELTY_PARAM, param);
+    if (e->nh) novelty_credit(NOVELTY_HEADER, header);
+}
+
+/* Files the document of the realm a sighting was asked in on `e`; whether it is a further one. */
+static int endpoint_document_add(JSContext *ctx, Endpoint *e) {
+    const uint32_t doc = document_environment_doc(ctx);
+
+    for (int i = 0; i < e->ndocs; i++) if (e->docs[i] == doc) return 0;
+    e->docs = reclaim_realloc(e->docs, (size_t)(e->ndocs + 1) * sizeof *e->docs);
+    CHECK(e->docs, "endpoint: OOM filing the document a request was asked by");
+    e->docs[e->ndocs++] = doc;
+    return 1;
 }
 
 typedef struct { const char *want; int hit; } RootHas;
@@ -2316,7 +2490,7 @@ void endpoint_verify_alias(const char *key, const char *of) {
             if (g_eps[i].wit[j].vcanon && !strcmp(g_eps[i].wit[j].vcanon, vc) &&
                 g_eps[i].wit[j].verify != WIT_VERIFY_VERIFIED) {
                 g_eps[i].wit[j].verify = WIT_VERIFY_VERIFIED;
-                endpoint_touch(i);
+                endpoint_witness_touch(i, j);
             }
     }
     if (g_verified_n >= g_verified_cap) {
@@ -2381,7 +2555,7 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
             if (strcmp(path, vp) ||
                 (w->vpiece != WIT_VPIECE_PATH && !verify_piece_rooted(w, concolic_root_c(url), hdrs, nhdrs, body)))
                 continue;
-            if (w->verify != WIT_VERIFY_VERIFIED) endpoint_touch(i);
+            if (w->verify != WIT_VERIFY_VERIFIED) endpoint_witness_touch(i, j);
             w->verify = WIT_VERIFY_VERIFIED;
             raised = 1;
         }
@@ -2419,7 +2593,8 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
 /* Does this door's request leave from code the running flow ran, through engine.c's park, so that the flow
    standing here is the one that sent it? An import()'s load parks in the call's own job, at the call's path
    (JS_RunningCallPathHash). Navigations (a form submission included) leave through the navigate algorithm, a
-   batch part never leaves on its own, and the remaining doors record off a park or a reply. */
+   batch part never leaves on its own, a history state asks for nothing, and the remaining doors record off a park or a
+   reply. */
 static int door_sends_request(int door) {
     switch ((EndpointDoor)door) {
     case EPD_SCRIPT_ELEMENT: case EPD_LINK_ELEMENT: case EPD_IMAGE_ELEMENT: case EPD_IMAGE_INPUT:
@@ -2427,7 +2602,7 @@ static int door_sends_request(int door) {
     case EPD_MODULE_IMPORT:
         return 1;
     case EPD_DOCUMENT_SCRIPT: case EPD_INJECTED_SCRIPT: case EPD_FORM_SUBMIT:
-    case EPD_NAVIGATION: case EPD_DOWNLOAD: case EPD_BATCH_PART: case EPD_REPLY_CHUNK:
+    case EPD_NAVIGATION: case EPD_HISTORY_STATE: case EPD_DOWNLOAD: case EPD_BATCH_PART: case EPD_REPLY_CHUNK:
         return 0;
     case EPD_UNSTATED: case EPD_COUNT:
         break;
@@ -2527,8 +2702,8 @@ static int endpoint_mark_attacker_rooted(Endpoint *e, const char *addr, const En
 /* A sighting's facts beside the mark (see the struct). */
 typedef enum { EPDST_NONE = 0, EPDST_SAME_ORIGIN, EPDST_CROSS_ORIGIN, EPDST_UNKNOWN } EpDest;
 static const char *const ep_dest_token[] = { NULL, "same-origin", "cross-origin", "unknown" };
-/* One sighting's assumption set: entries `kind \x1f name`, sorted and distinct. */
-typedef struct EpAssumeSet { char **e; int n; } EpAssumeSet;
+/* One sighting's assumption set: entries `kind \x1f name`, sorted and distinct, and its set in the assumption log. */
+typedef struct EpAssumeSet { char **e; int n, log; } EpAssumeSet;
 /* One attacker source's minimal input class (concolic.h's ConcolicInputClass); `src` owned. */
 typedef struct EpInput { char *src; int cls; } EpInput;
 /* `delivery` is a marking sighting's `{victimAct, sources}` as owned JSON, NULL for one that marks nothing. `in`
@@ -2700,7 +2875,10 @@ static void endpoint_sight_now(JSContext *ctx, EpSight *sg, JSValueConst url, co
         concolic_input_constrained_each(sight_input_visit, sg);
         if (sg->nin > 1) qsort(sg->in, (size_t)sg->nin, sizeof *sg->in, sight_input_cmp);
     }
-    if (asked) sg->as.e = flow_priced_set(flow_running(), &sg->as.n);
+    if (asked) {
+        sg->as.e = flow_priced_set(flow_running(), &sg->as.n);
+        sg->as.log = flow_priced_log(flow_running());
+    }
 }
 
 /* Merges a sighting into its record (see the struct for each rule); takes the sighting's owned fields. */
@@ -2780,7 +2958,7 @@ static int endpoint_sight_merge(Endpoint *e, EpSight *sg) {
     CHECK(e->asets, "endpoint: OOM merging a sighting's assumptions");
     e->asets[w] = sg->as;
     e->nasm = w + 1;
-    sg->as.e = NULL; sg->as.n = 0;
+    sg->as = (EpAssumeSet){ 0 };
     return 1;
 }
 
@@ -3044,11 +3222,15 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     BodyNode *body_node = body_structure(ctx, body, &body_encoding);
 
     body_names(&kvb, body, body_node);
-    NoveltyId nid = endpoint_identity(method, path, prov, driven, &kvb);
+    Operations ops = operations_of_body(body_node);
+
+    for (int i = 0; i < kvb.n; i++)
+        if (kvb.e[i].loc == EP_QUERY && !kvb.e[i].has_hole) operations_of_query(&ops, kvb.e[i].name, kvb.e[i].val);
+    NoveltyId nid = endpoint_identity(method, path, prov, driven, &kvb, &ops);
 
     for (int i = 0; i < g_eps_n; i++) {                 /* merge into an existing same-identity endpoint */
-        if (same_identity(&g_eps[i], method, path, prov, driven, &kvb)) {
-            int had_headers = g_eps[i].nh, changed = 0, refined = 0;
+        if (same_identity(&g_eps[i], method, path, prov, driven, &kvb, &ops)) {
+            int changed = 0, refined = 0, gained = 0;
             unsigned seen = g_eps[i].mechanisms | sighting_mechanism(door, body != NULL);
             DCHECK(g_eps[i].id.hi == nid.hi && g_eps[i].id.lo == nid.lo,
                    "a sighting merged into a record whose novelty identity differs from its own — "
@@ -3066,16 +3248,11 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                    two sightings may disagree about it. */
                 g_eps[i].params[j].has_hole |= kvb.e[j].has_hole;
             }
-            /* A required header this endpoint did not have is emitted output, credited to the WFQ: the identity is
-               method + path + param names and locations, so a flow building a differently shaped request earns its
-               point below, and what reaches here is a flow that called a known endpoint and revealed it also wants
-               `Authorization`, a content type or an API key, which this engine exists to learn. Structure, not
-               data: a header name is bounded by the code, while a param value (`param_add_val`, which earns
-               nothing) is unbounded in the input, and a loop over opaque data could mint credit without limit. One
-               point per merge that gained structure: an endpoint is one discovery however many headers arrive.
-               Paid only where a gained header's identity is absent from the product (solver/novelty.h). */
+            /* A header name this record did not have, or its first sighting by another mechanism, may teach the endpoint
+               something: structure, bounded by the code, where a param's value is data and earns nothing. */
             changed |= body_store(&g_eps[i], body, body_node, body_encoding);
-            changed |= seen != g_eps[i].mechanisms;
+            gained = seen != g_eps[i].mechanisms;
+            changed |= gained | endpoint_document_add(ctx, &g_eps[i]);
             g_eps[i].mechanisms = seen;
             /* The record-level merge of the address class, the only field on the record with one (`door` and
                `pre_program` are properties of the mint; see the struct). A max over the ordered list, the union's
@@ -3107,11 +3284,9 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                `if (wcls == EPW_MAY_REST_ON)` would leave an `unasked` record `unasked` for ever once a later
                sighting read `no-witness`. */
             if (wcls > g_eps[i].witness_class) { g_eps[i].witness_class = wcls; changed = 1; }
-            changed |= endpoint_witness_add(&g_eps[i], &wit, &marked);
-            if (endpoint_merge_headers(&g_eps[i], hdrs, nhdrs, &refined) > 0) {
-                novelty_credit(NOVELTY_HEADER, endpoint_note_headers(&g_eps[i], had_headers));
-                changed = 1;
-            }
+            endpoint_witness_add(i, &wit, &marked);
+            if (endpoint_merge_headers(&g_eps[i], hdrs, nhdrs, &refined) > 0) gained = changed = 1;
+            if (gained) endpoint_pay(ctx, &g_eps[i]);
             if (changed || refined) endpoint_touch(i);
             /* The arm the surface has no row for: a merge teaches the record structure and moves no census figure
                (not `minted`, not `emitted`, not `preProgram`, whose flag belongs to the mint), so running code
@@ -3156,7 +3331,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     /* And what the composing path had chosen, written unconditionally: the max's identity element only because
        `EPW_UNASKED` happens to be zero, and the list's order is a later diff's to change. */
     e->witness_class = wcls;
-    endpoint_witness_add(e, &wit, &marked);
+    endpoint_witness_add(g_eps_n - 1, &wit, &marked);
     /* And the ask and the mint are one instant. The bit is monotone and raised `++`-only at engine.c's single
        program-start line, so the two differ only if something on the path above (a display spelling, a path scan,
        a JSON body parse) runs page code. None does; the assert keeps a later diff from splitting the ask census's
@@ -3178,26 +3353,20 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
         e->np++;
     }
     body_store(e, body, body_node, body_encoding);
-    /* The count is dropped here: every header of a brand-new record is new, and the discovery credited is the
-       endpoint, so a request's header count does not enter the ranking. A record new here whose identity the
-       product already holds is paid nothing for itself, and its headers are then asked about as a merge's are:
-       a second document's sighting of a known endpoint can still be the first to carry `Authorization`. */
+    e->ops = ops; ops = (Operations){ 0 };
+    (void)endpoint_document_add(ctx, e);
     {
         int refined = 0;
         (void)endpoint_merge_headers(e, hdrs, nhdrs, &refined);
     }
     endpoint_touch(g_eps_n - 1);
-    {
-        int novel = novelty_note(NOVELTY_ENDPOINT, nid);
-        int hnovel = endpoint_note_headers(e, 0);
-        novelty_credit(NOVELTY_ENDPOINT, novel);
-        if (!novel && e->nh) novelty_credit(NOVELTY_HEADER, hnovel);
-    }
+    endpoint_pay(ctx, e);
 done:
     free(path);
     free(disp);
     free(sent);
     free(resolved);
+    operations_free(&ops);
     /* The root this call copied and no record took: a merge that did not raise the class. Both arms that keep it
        NULL the local on the same line. */
     free(aroot);
@@ -3819,7 +3988,8 @@ char *endpoint_xhr_edge_rows(void) {
 /* Serialize the @H surface directly to a JSON string in C (caller frees), with core/json_buf.h's writer. */
 /* One record's row (endpoint.h's record keys), `identity` first: solver/novelty.h's spelling of the record's
    identity, which keys the row in the trusted zone's store. */
-static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
+/* A record's row, with its witnesses for the surface document (`whole`) and without them for a take page. */
+static void endpoint_row_json(JsonBuf *b, const Endpoint *e, int whole) {
     char id[NOVELTY_ID_TEXT];
 
     novelty_id_spell(id, sizeof id, NOVELTY_ENDPOINT, e->id);
@@ -3859,6 +4029,19 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
         body_node_json(b, e->body_encoding, e->body_node);
     }
     json_buf_raw(b, ","); json_buf_key(b, "kind"); json_buf_str(b, endpoint_kind_token(endpoint_kind(e)));
+    json_buf_raw(b, ","); json_buf_key(b, "operations"); json_buf_raw(b, "[");
+    for (int j = 0; j < e->ops.n; j++) {
+        json_buf_raw(b, j ? ",{" : "{"); json_buf_key(b, "member"); json_buf_str(b, e->ops.op[j].member);
+        json_buf_raw(b, ","); json_buf_key(b, "value"); json_buf_str(b, e->ops.op[j].value);
+        json_buf_raw(b, "}");
+    }
+    json_buf_raw(b, "]");
+    json_buf_raw(b, ","); json_buf_key(b, "documents"); json_buf_raw(b, "[");
+    for (int j = 0; j < e->ndocs; j++) {
+        if (j) json_buf_raw(b, ",");
+        json_buf_str(b, world_doc_name(e->docs[j]));
+    }
+    json_buf_raw(b, "]");
     json_buf_raw(b, ","); json_buf_key(b, "resolved");
     if (e->resolved) json_buf_str(b, e->resolved); else json_buf_raw(b, "null");
     /* And what this record is evidence of, always, in the three words the pending line spells, through
@@ -3892,8 +4075,7 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
        may beside the class, adjacent so the pair is legible per row. Written on every row in every build. */
     json_buf_raw(b, ","); json_buf_key(b, "witnessClass");
     json_buf_str(b, endpoint_witness_class_token(e->witness_class));
-    json_buf_raw(b, ","); json_buf_key(b, "witness");
-    witness_json(b, e);
+    if (whole) { json_buf_raw(b, ","); json_buf_key(b, "witness"); witness_json(b, e); }
     /* And the root the address class was derived from (`concolic_root_c`), the per-row observation a reader
        checks the class's whose narrowing against; it reads the root, not the display shape, since whose unknown
        it is is a fact about the root. Three JSON types, each a positive statement: `null` where the class says
@@ -3990,7 +4172,7 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
         json_buf_raw(b, "[");
         for (int k = 0; k < e->nasm; k++) {
             if (k) json_buf_raw(b, ",");
-            endpoint_assume_set_json(b, e->asets[k].e, e->asets[k].n);
+            set_ref_json(b, e->asets[k].log);
         }
         json_buf_raw(b, "]");
     }
@@ -4139,34 +4321,73 @@ int endpoint_json_array(JsonBuf *b) {
     json_buf_raw(b, "[");
     for (int i = 0; i < g_eps_n; i++) {
         if (i) json_buf_raw(b, ",");
-        endpoint_row_json(b, &g_eps[i]);
+        endpoint_row_json(b, &g_eps[i], 1);
     }
     json_buf_raw(b, "]");
     return !b->lost;
 }
 
-/* A take page's target size: rows are added until the page holds this many bytes, and a page holds at least one
-   row, whatever its size. */
+/* A take page's target size: lines are added until the page holds this many bytes, and a page holds at least one
+   line, whatever its size. */
 enum { ENDPOINT_TAKE_PAGE = 64 * 1024 };
 
+void endpoint_facts_json(JsonBuf *b) {
+    json_buf_raw(b, "[");
+    for (int i = 1; i <= assumption_log_facts(); i++) {
+        if (i > 1) json_buf_raw(b, ",");
+        fact_json(b, i);
+    }
+    json_buf_raw(b, "]");
+}
+void endpoint_sets_json(JsonBuf *b) {
+    json_buf_raw(b, "[");
+    for (int i = 1; i <= assumption_log_sets(); i++) {
+        if (i > 1) json_buf_raw(b, ",");
+        set_json(b, i);
+    }
+    json_buf_raw(b, "]");
+}
+
+static void take_row(JsonBuf *page, Endpoint *e) {
+    e->queued = 0;
+    e->stated = 1;
+    endpoint_row_json(page, e, 0);
+    json_buf_raw(page, "\n");
+}
+
 const char *endpoint_take(void) {
+    const int facts = assumption_log_facts(), sets = assumption_log_sets();
     JsonBuf page = { 0 };
-    int rows = 0;
 
     free(g_take_page);
     g_take_page = NULL;
+    /* A log that grew for a sighting no row states waits for the next row. */
     if (g_queue_taken == g_queue_n) {
         g_queue_n = g_queue_taken = 0;
         return "";
     }
     json_buf_raw(&page, ENDPOINT_TAKE_SPELLING "\n");
-    while (g_queue_taken < g_queue_n && (page.n < ENDPOINT_TAKE_PAGE || rows == 0)) {
-        Endpoint *e = &g_eps[*EndpointQueue_at(&g_queue, g_queue_taken++)];
+    /* The log first, whole, so every number a row states is one an earlier line stated. */
+    while (g_facts_stated < facts && page.n < ENDPOINT_TAKE_PAGE) {
+        fact_json(&page, ++g_facts_stated);
+        json_buf_raw(&page, "\n");
+    }
+    while (g_facts_stated == facts && g_sets_stated < sets && page.n < ENDPOINT_TAKE_PAGE) {
+        set_json(&page, ++g_sets_stated);
+        json_buf_raw(&page, "\n");
+    }
+    while (g_facts_stated == facts && g_sets_stated == sets && g_queue_taken < g_queue_n &&
+           page.n < ENDPOINT_TAKE_PAGE) {
+        const EndpointChange c = *EndpointQueue_at(&g_queue, g_queue_taken++);
+        Endpoint *e = endpoint_at(c.ep);
 
-        DCHECK(e->queued, "a queued record lost its queue flag before the take reached it");
-        e->queued = 0;
-        rows++;
-        endpoint_row_json(&page, e);
+        /* A record's row precedes its first witness, which its mint queues ahead of it; the row's own entry then
+           finds nothing left to state. */
+        if (e->queued && (c.wit < 0 || !e->stated)) take_row(&page, e);
+        if (c.wit < 0) continue;
+        DCHECK(e->wit[c.wit].queued, "a queued witness lost its queue flag before the take reached it");
+        e->wit[c.wit].queued = 0;
+        witness_row_json(&page, e, c.wit);
         json_buf_raw(&page, "\n");
     }
     g_take_page = json_buf_take(&page);
@@ -4183,9 +4404,11 @@ void endpoint_free(void) {
            an obligation at every such site, which a field added to one and not the other silently breaks. */
         body_node_free(g_eps[i].body_node);
         free(g_eps[i].body_mime); free(g_eps[i].body_b64);
+        operations_free(&g_eps[i].ops);
         free(g_eps[i].addr_root);
         spans_free(&g_eps[i].spans);
         free(g_eps[i].resolved);
+        free(g_eps[i].docs);
         free(g_eps[i].atk_addr_root);
         for (int j = 0; j < g_eps[i].natk_body; j++) free(g_eps[i].atk_body_roots[j]);
         free(g_eps[i].atk_body_roots);
@@ -4218,6 +4441,7 @@ void endpoint_free(void) {
     }
     free(g_eps); g_eps = NULL; g_eps_n = g_eps_cap = 0;
     EndpointQueue_free(&g_queue); g_queue_n = g_queue_taken = 0;
+    g_facts_stated = g_sets_stated = 0;
     free(g_take_page); g_take_page = NULL;
     for (int i = 0; i < g_verified_n; i++) {
         free(g_verified[i].key); free(g_verified[i].attack); free(g_verified[i].recipe);
