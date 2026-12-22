@@ -5951,7 +5951,7 @@ if (TARGET === "native-host") {
       STAGE_HOST.WASM));
   }
   const natPath = ABI.why === null ? nativeProgramPath("none", ABI.regime, "none") : null;
-  const natWhy = natPath === null ? ABI.why : notBuiltHere(REVISION, natPath, ABI.regime, "native-host");
+  const natWhy = natPath === null ? ABI.why : notBuiltHere(REVISION, natPath, ABI.regime, ABI.regime === "dev" ? "native" : "native " + ABI.regime);
   if (natWhy !== null) stages.push(onHost(skipped("native program (" + regime + ")", natWhy), STAGE_HOST.NATIVE));
   let natRun = null;
   if (natWhy === null && hostRun !== null) {

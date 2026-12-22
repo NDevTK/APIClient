@@ -86,6 +86,7 @@ jobs:
         shell: bash
         run: |
           sudo bash host/sandbox/apparmor/install.sh "$PWD/engine/host/out/**"
+          node engine/build.mjs native
           node engine/build.mjs native-host
       - name: Areas
         id: lists

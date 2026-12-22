@@ -2460,8 +2460,8 @@ const HOST = join(OUT, "apiclient-host"), NET = join(OUT, "apiclient-net-process
 const ENGINE_BIN = join(OUT, "qjs-native-none");
 for (const f of [HOST, NET, ENGINE_BIN, ENGINE_BIN + ".build.json"])
   if (!existsSync(f)) {
-    console.error(`[wpt] ${f} is absent — \`node engine/build.mjs native-host\` installs the host and the native ` +
-                  "engine this gate runs");
+    console.error(`[wpt] ${f} is absent — \`node engine/build.mjs native\` installs the engine this gate runs and ` +
+                  "`node engine/build.mjs native-host` the host");
     process.exit(1);
   }
 {

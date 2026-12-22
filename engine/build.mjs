@@ -7,8 +7,7 @@
  *   node engine/build.mjs native [release] -> the native program alone (out/qjs-native-none[-release])
  *   node engine/build.mjs native leak|address|undefined -> the same under that sanitizer
  *   node engine/build.mjs native reach     -> the reach recorder's program and its reach table
- *   node engine/build.mjs native-host      -> the wasm build, the native host (host/) and the native program in
- *                                             the wasm artifact's regime
+ *   node engine/build.mjs native-host [release] -> the wasm build and the native host (host/) that runs it
  */
 import { spawnSync, spawn } from "node:child_process";
 import { mkdirSync, existsSync, copyFileSync, readdirSync, writeFileSync, readFileSync, renameSync, rmSync, openSync, closeSync, symlinkSync } from "node:fs";
@@ -2085,8 +2084,7 @@ const STAGES = [onHost(ABI_LIST, STAGE_HOST.SOURCE),
                 onHost(ABI_LINK, STAGE_HOST.WASM)];
 
 /* `native-host`: the native host (the Rust crate host/) linted, compiled and installed beside the production ABI
-   artifact, and the native engine program in that artifact's regime, which `node engine/stages.mjs native-host`
-   runs the host over as its engine process. */
+   artifact. The native engine program its `--engine-native` runs is the `native` target's. */
 if (NATIVE_HOST_MODE) {
   const label = "native host (" + WASM_REGIME + ")";
   if (ABI_LINK.code) STAGES.push(onHost(skipped(label, "the production ABI link did not link"), STAGE_HOST.WASM));
@@ -2096,8 +2094,6 @@ if (NATIVE_HOST_MODE) {
                                  : { label, verdict: "FAILED — " + linked.why, code: 1, kind: STAGE_KIND.DEFECT },
                        STAGE_HOST.WASM));
   }
-  const nat = await nativeProgram("none", WASM_REGIME, "none");
-  STAGES.push(onHost(nat.stage, STAGE_HOST.NATIVE));
   report(STAGES, [], ACT.COMPILE, REVISION, null);
 }
 

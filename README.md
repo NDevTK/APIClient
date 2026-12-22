@@ -120,7 +120,7 @@ installed, each refusing an artifact whose stamp is not this checkout's build:
 
 ```
 node engine/stages.mjs native [min]  # the native build's fixture documents and their parity stages
-node engine/stages.mjs native-host   # the Rust host over a fixture, on the WASM engine and the native one
+node engine/stages.mjs native-host   # the Rust host over a fixture, on the WASM engine and, where built, the native one
 node engine/stages.mjs gates [min]   # the gate suite (slow), after the default build
 ```
 
