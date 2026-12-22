@@ -613,6 +613,8 @@ struct Instance {
     /// Where the person's close stands in it (person_closed), and when it no longer waits for the page's unloading.
     close: Close,
     close_until: Option<Instant>,
+    /// The last display reading of the environment it resumed a residue under; None for one that resumed none.
+    resumed_reading: Option<u32>,
     /// The quits handed to it whose `quit.checked` it has not stated.
     quits_owed: u32,
     /// The person's instance whose document this one's navigation replaced, while that document's unload runs:
@@ -813,9 +815,76 @@ struct Replay {
     person: GroupId,
     /// None while the trunk waits for the park store (WaitingTrunk).
     solving: Option<GroupId>,
+    display: ReplayedDisplay,
     /// The records of acts on documents whose counterpart no solving instance has seated yet, by that counterpart's
     /// name, in the person's order: the re-execution has not created it yet.
     held: BTreeMap<String, Vec<String>>,
+}
+
+/// The window's display readings as the solving root of a replay counts them. One that resumes a residue runs under the
+/// environment of the run that parked it, whose own later readings come before every one of this window's.
+struct ReplayedDisplay {
+    /// The window's reading the person's world began on; each later one is an act of that world.
+    first: u32,
+    /// The last of the window's readings the trunk's record holds.
+    held: u32,
+    /// How far the trunk's calls are ahead of the window's.
+    ahead: i64,
+    /// The later readings handed to the person's world while the trunk waits, in order.
+    waiting: Vec<(u32, String)>,
+}
+
+impl ReplayedDisplay {
+    fn call(&self, window: u32) -> u32 {
+        u32::try_from(i64::from(window) + self.ahead)
+            .expect("a reading after the first is after the trunk's first")
+    }
+
+    /// The trunk seated: `resumed` is the last reading of the residue's environment, and None for a trunk of this
+    /// session's, which holds the window's up to `window`. Answers the waiting readings it is still to be handed.
+    fn seated(&mut self, resumed: Option<u32>, window: u32) -> Vec<String> {
+        let waiting = std::mem::take(&mut self.waiting);
+        let Some(last) = resumed else {
+            self.held = window;
+            return Vec::new();
+        };
+        self.ahead = i64::from(last) - i64::from(self.first);
+        self.held = waiting.last().map_or(self.first, |(call, _)| *call);
+        waiting
+            .iter()
+            .map(|(call, r)| environment::as_call(r, self.call(*call)))
+            .collect()
+    }
+
+    /// The window's reading `call` handed to the person's world: what the trunk, `seated` or not, is handed of it now.
+    fn next(&mut self, call: u32, reading: &str, seated: bool) -> Option<String> {
+        if !seated {
+            self.waiting.push((call, reading.to_owned()));
+            return None;
+        }
+        if call <= self.held {
+            return None;
+        }
+        self.held = call;
+        Some(environment::as_call(reading, self.call(call)))
+    }
+
+    /// An attested act's record as the trunk performs it: a resize names the reading by the trunk's own call.
+    fn act(&self, record: String) -> String {
+        if self.ahead == 0 || !record.starts_with("resize\t") {
+            return record;
+        }
+        let mut fields: Vec<&str> = record.split('\t').collect();
+        let detail: serde_json::Value =
+            serde_json::from_str(fields[3]).expect("the zone composed the detail");
+        let window = detail["displayCall"]
+            .as_u64()
+            .and_then(|c| u32::try_from(c).ok())
+            .expect("the zone states a resize's reading");
+        let detail = serde_json::json!({"displayCall": self.call(window)}).to_string();
+        fields[3] = &detail;
+        fields.join("\t")
+    }
 }
 
 /// The seed's document whose solving instance is not seated yet: the finishing host of the last session still writes
@@ -824,8 +893,8 @@ struct WaitingTrunk {
     doc: pay::SeedDocument,
     /// The person's root instance it re-executes; None for one that failed as it was seated.
     person: Option<InstanceId>,
-    /// The acts of the person's world, by their documents, where that world ended first.
-    ended: Option<BTreeMap<String, Vec<String>>>,
+    /// The replay, where the person's world ended first.
+    ended: Option<Replay>,
 }
 
 /// The person's navigation of the presented traversable from the browser UI while HTML §7.4.2.2 navigate's
@@ -2591,6 +2660,7 @@ impl Session {
             close: Close::NotHanded,
             close_until: None,
             quits_owed: 0,
+            resumed_reading: None,
             after_unload: None,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
@@ -3412,10 +3482,12 @@ impl Session {
                             // The person's world states the act only once it performs it, so the reading
                             // reaches the solving instance first.
                             if let Some(key) = s.replay_of(i) {
-                                let trunk = s
-                                    .counterpart(i, key, &doc)
-                                    .expect("the re-execution's root is seated with the person's");
-                                s.deliver(trunk, Delivery::PersonDisplay(reading.clone()));
+                                let trunk = s.counterpart(i, key, &doc).ok();
+                                let r = s.replays.get_mut(&key).expect("replay_of found it");
+                                let stated = r.display.next(call, &reading, r.solving.is_some());
+                                if let (Some(to), Some(lines)) = (trunk, stated) {
+                                    s.deliver(to, Delivery::PersonDisplay(lines));
+                                }
                             }
                         }
                     }
@@ -4179,10 +4251,17 @@ impl Session {
         // The solving root's group re-executes the person's presented world, taking the person's acts as that
         // world performs them.
         let person = person.filter(|_| self.view.is_some());
+        let first = self.view.as_ref().map_or(0, |v| v.root_call);
         if let Some(p) = person {
             let replay = Replay {
                 person: self.reg.group(p).expect("a seated instance is in a group"),
                 solving: None,
+                display: ReplayedDisplay {
+                    first,
+                    held: first,
+                    ahead: 0,
+                    waiting: Vec::new(),
+                },
                 held: BTreeMap::new(),
             };
             self.replays.insert(p, replay);
@@ -4233,23 +4312,31 @@ impl Session {
             }
             return Ok(());
         };
-        if !replays {
+        let Some(window) = self.view.as_ref().map(|v| v.display_call) else {
             return Ok(());
-        }
+        };
+        let resumed = self.instances[before].resumed_reading;
         let group = self
             .reg
             .group(trunk)
             .expect("a seated instance is in a group");
         if let Some(r) = t.person.and_then(|p| self.replays.get_mut(&p)) {
             r.solving = Some(group);
+            for lines in r.display.seated(resumed, window) {
+                self.deliver(trunk, Delivery::PersonDisplay(lines));
+            }
             self.release_held_acts(group, &t.doc.record.name);
             return Ok(());
         }
-        let mut held = t.ended.unwrap_or_default();
-        for record in held.remove(&t.doc.record.name).unwrap_or_default() {
-            self.deliver_person_act(trunk, record);
+        if let Some(mut r) = t.ended {
+            for lines in r.display.seated(resumed, window) {
+                self.deliver(trunk, Delivery::PersonDisplay(lines));
+            }
+            for record in r.held.remove(&t.doc.record.name).unwrap_or_default() {
+                self.deliver_person_act(trunk, r.display.act(record));
+            }
+            never_performed(&r.held);
         }
-        never_performed(&held);
         self.deliver(trunk, Delivery::PersonEnded);
         Ok(())
     }
@@ -4339,7 +4426,10 @@ impl Session {
         };
         let doc = format!("{}{}", pay::PERSON_ROOT_NAME, n.doc);
         match self.counterpart(i, key, &doc) {
-            Ok(to) => self.deliver_person_act(to, record),
+            Ok(to) => {
+                let record = self.replays[&key].display.act(record);
+                self.deliver_person_act(to, record);
+            }
             Err(name) => {
                 let r = self.replays.get_mut(&key).expect("replay_of found it");
                 r.held.entry(name).or_default().push(record);
@@ -4490,7 +4580,7 @@ impl Session {
             let mut waiting = self.waiting_trunks.iter_mut();
             if let Some(t) = waiting.find(|t| t.person == Some(at)) {
                 t.person = None;
-                t.ended = Some(r.held);
+                t.ended = Some(r);
             }
             return;
         };
@@ -4529,7 +4619,14 @@ impl Session {
             .replays
             .values_mut()
             .find(|r| r.solving == Some(group))
-            .and_then(|r| r.held.remove(name))
+            .and_then(|r| {
+                let held = r.held.remove(name)?;
+                Some(
+                    held.into_iter()
+                        .map(|a| r.display.act(a))
+                        .collect::<Vec<_>>(),
+                )
+            })
         else {
             return;
         };
@@ -4600,7 +4697,11 @@ impl Session {
             navigable: Navigable::TopLevel(None),
             declared,
         };
-        self.add_root(process, seated, oac, reporter, role)
+        let resumed = residue.map(|r| environment::last_reading(&r.environment));
+        self.add_root(process, seated, oac, reporter, role)?;
+        let root = self.instances.last_mut().expect("the root was just added");
+        root.resumed_reading = resumed;
+        Ok(())
     }
 
     /// `doc` seated under `record` in `process`; answers the instance's account with the record store and
@@ -6829,6 +6930,7 @@ impl Session {
             close: Close::NotHanded,
             close_until: None,
             quits_owed: 0,
+            resumed_reading: None,
             after_unload: None,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
@@ -7296,6 +7398,53 @@ fn person_key(k: &Key) -> PersonKey {
 
 #[cfg(test)]
 mod tests {
+    use super::ReplayedDisplay;
+
+    fn display(first: u32) -> ReplayedDisplay {
+        ReplayedDisplay {
+            first,
+            held: first,
+            ahead: 0,
+            waiting: Vec::new(),
+        }
+    }
+
+    fn reading(call: u32) -> String {
+        format!("viewport-size {call} 960,825\nwindow-rect {call} 0,0,1400,900\n")
+    }
+
+    fn resize(call: u32) -> String {
+        format!("resize\t\twindow\t{{\"displayCall\":{call}}}\tparse#4\tcomplete")
+    }
+
+    #[test]
+    fn a_resumed_trunk_counts_on_from_its_own_readings() {
+        // The run that parked it had two resizes, and this window had one before the page was loaded.
+        let mut d = display(1);
+        assert!(d.seated(Some(2), 1).is_empty());
+        assert_eq!(d.next(2, &reading(2), true), Some(reading(3)));
+        assert_eq!(d.act(resize(2)), resize(3));
+        assert_eq!(d.next(3, &reading(3), true), Some(reading(4)));
+        let key = "key\t\tdocument\t{\"key\":\"a\"}\tnone\tcomplete".to_owned();
+        assert_eq!(d.act(key.clone()), key);
+    }
+
+    #[test]
+    fn a_waiting_trunk_is_handed_what_its_record_lacks() {
+        let mut resumed = display(0);
+        assert_eq!(resumed.next(1, &reading(1), false), None);
+        assert_eq!(resumed.next(2, &reading(2), false), None);
+        assert_eq!(resumed.seated(Some(5), 2), [reading(6), reading(7)]);
+        assert_eq!(resumed.next(3, &reading(3), true), Some(reading(8)));
+        // One of this session's holds every reading the window made before it was seated, handed on or not.
+        let mut fresh = display(0);
+        assert_eq!(fresh.next(1, &reading(1), false), None);
+        assert!(fresh.seated(None, 2).is_empty());
+        assert_eq!(fresh.next(2, &reading(2), true), None);
+        assert_eq!(fresh.next(3, &reading(3), true), Some(reading(3)));
+        assert_eq!(fresh.act(resize(3)), resize(3));
+    }
+
     #[test]
     fn a_page_kept_busy_makes_up_for_no_timer() {
         let t = std::time::Instant::now();
