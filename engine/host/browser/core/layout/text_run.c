@@ -510,6 +510,9 @@ static void tr_text_character(TextRunMeasure *m, TextRunText *t, uint32_t cp, ui
         /* The same item HTML §15.3.4's `br` adds; §4.1.1 step 1's removal of the spaces beside it is §4.1.2's
            trimming at the two line edges the break makes. */
         tr_append_forced_break(m, t->style);
+        m->items[m->count - 1].src = t->src;
+        m->items[m->count - 1].src_off = off;
+        m->items[m->count - 1].src_len = (uint8_t)len;
         return;
     case WHITE_SPACE_SPACE:
         /* U+0020 is what every path through §4.1.1 leaves of a collapsed run; it carries the inline of the run's
@@ -1796,6 +1799,13 @@ uint32_t text_run_measure_item_cp(const TextRunMeasure *m, size_t i)
            "author wrote — ask `text_run_measure_item_is_text` first, which is what every walk over a line's "
            "items already asks for CSS 2.2 §9.4.2's zero-height rule");
     return m->items[i].cp;
+}
+
+const lxb_dom_node_t *text_run_measure_item_break_source(const TextRunMeasure *m, size_t i, uint32_t *off)
+{
+    DCHECK(text_run_measure_item_is_forced_break(m, i), "the source of a line break was asked of another item");
+    *off = m->items[i].src_off;
+    return m->items[i].src;
 }
 
 bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_dom_node_t **node, uint32_t *off,

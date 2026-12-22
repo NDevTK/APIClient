@@ -1789,6 +1789,70 @@ size_t element_view_text_rects_px(const lxb_dom_node_t *text, uint32_t start, ui
     return n;
 }
 
+/* That caret in the space `flow_text_fragment_rects_ask` answers in, `*found` false for none. */
+static bool ev_caret_flow_rect_ask(const lxb_dom_node_t *n, uint32_t offset, FlowRect *r, bool *found)
+{
+    lxb_dom_element_t *style = NULL;
+    LineBoxCharacter *v = NULL;
+    const LineBoxCharacter *c = NULL;
+    size_t count = 0, i;
+    bool after = false;
+    FlowPoint o;
+
+    *found = false;
+    if (!line_box_characters_ask(n, &style, &v, &count)) return false;
+    for (i = 0; i < count && (c == NULL || after); i++) {
+        if (v[i].node != n) continue;
+        c = &v[i];
+        after = !c->forced_break && c->offset + c->length <= offset;
+    }
+    if (c != NULL && !flow_content_origin_ask(style, &o)) {
+        layout_job_scratch_free(v);
+        return false;
+    }
+    if (c != NULL) {
+        *found = true;
+        r->x = css_px_add(o.x, after == c->rtl ? c->left : c->right);
+        r->y = css_px_add(o.y, c->top);
+        r->width = css_px(0);
+        r->height = css_px_sub(c->bottom, c->top);
+    }
+    layout_job_scratch_free(v);
+    return true;
+}
+
+bool element_view_caret_rect_ask(const lxb_dom_node_t *n, uint32_t offset, LayoutJobDrive *d)
+{
+    lxb_dom_node_t *p = flat_tree_parent(n);
+    FlowRect r;
+    bool found;
+
+    (void)d;
+    if (!element_view_box_tests_ask(p)) return false;
+    if (!element_view_subtree_has_boxes(p)) return true;
+    return ev_caret_flow_rect_ask(n, offset, &r, &found) && css_transform_matrix_current_ask(lxb_dom_interface_element(p));
+}
+
+bool element_view_caret_rect_px(const lxb_dom_node_t *n, uint32_t offset, CssPx out[4])
+{
+    lxb_dom_element_t *p = lxb_dom_interface_element(flat_tree_parent(n));
+    FlowRect r;
+    CssPx b[4];
+    EvTarget t;
+    bool found = false;
+
+    if (!element_view_subtree_has_boxes(lxb_dom_interface_node(p))) return false;
+    ev_target_of_element(p, &t);
+    LAYOUT_READ(ev_caret_flow_rect_ask(n, offset, &r, &found));
+    if (!found) return false;
+    b[0] = css_px_sub(r.x, css_px(element_scroll_position(p, false)));
+    b[1] = css_px_sub(r.y, css_px(element_scroll_position(p, true)));
+    b[2] = r.width;
+    b[3] = r.height;
+    ev_client_rect_px(&t, p, b, out);
+    return true;
+}
+
 size_t element_view_client_rects_px(lxb_dom_element_t *el, CssPx (**out)[4])
 {
     EvTarget t;
