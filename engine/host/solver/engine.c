@@ -14822,6 +14822,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
         if (r >= 0) return r;
     }
     source_cut_hold_settle(f);
+    /* A verification another of its runs settled ends here, before it runs more of the page. */
+    if (!f->compose && witness_verify_over(f)) f->cand_measured = 1;
     /* The rest point between two steps, where the scheduler names the agent this step runs. */
     FlowNextUnit nu = flow_next_unit(ctx, f);
     if (nu.arm == NEXT_AGENT) {
