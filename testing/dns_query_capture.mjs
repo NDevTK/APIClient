@@ -43,8 +43,19 @@ async function capture(url) {
     return null;
   }
   console.error(`${url}: the first NetLog event came ${took} ms after the launch`);
-  // A NetLog file Chrome ends cleanly is one JSON object; one cut short ends after an event, without its `]}`.
-  try { return JSON.parse(text); } catch { return JSON.parse(text.replace(/,?$/, ']}')); }
+  try { return JSON.parse(text); } catch { return JSON.parse(closed(text)); }
+}
+
+/* A NetLog cut short, ended after its last whole event. Chrome writes one event a line, then `]}`, and a stop can
+   fall anywhere between them. */
+function closed(text) {
+  const lines = text.split('\n');
+  while (lines.length) {
+    const event = lines.pop().replace(/[,\]\s]*$/, '');
+    try { JSON.parse(event); } catch { continue; }
+    return [...lines, event].join('\n') + ']}';
+  }
+  throw new Error('the NetLog holds no whole event');
 }
 
 /* How a transaction's attempt was sent, by its event (net/log/net_log_event_type_list.h). */
