@@ -97,21 +97,12 @@ bool html_script_value_is(JSValueConst v);
 void html_script_init(JSContext *ctx);
 void html_script_free(JSRuntime *rt);
 
-/* WHAT A PARSER STAMPS ON THE `script` ELEMENTS IT INSERTS, applied to the tree the parse produced. Two stamps
-   and they are not the same population, which is why one walk takes the mode rather than two walking the tree:
-     ALWAYS — §4.12.1.1's `force async` is "set to false by the HTML parser and the XML parser on script
-   elements they insert". Every parse, document and fragment alike, and it is what makes a parsed `<script>`
-   with no `async` attribute answer `async` FALSE — without it the boolean's initial true would answer true for
-   every element in the page's markup.
-     `inert` — §13.2.6.4.4's `script` start tag under §13.2.4.5's INERT scripting mode, which §13.4 makes the
-   default of every FRAGMENT parse: "set the script element's already started to true (fragment case)". A
-   DOCUMENT parse's scripts run, so it passes false.
-   IT RUNS AT THE PARSE BOUNDARY rather than at each start tag because the tree builder is lexbor's and not
-   this engine's. That substitution is unobservable (except in a child navigable's load, whose scripts run during
-   its parse: core/dom/document.h's document_parsed residual) and is so
-   because of something this engine asserts elsewhere: a parse runs NO page code, so nothing can look at a
-   `script` element between the start tag that created it and the end of the parse that produced it. */
-void html_script_parsed(JSContext *ctx, lxb_dom_node_t *root, bool inert);
+/* What a parser stamps on the `script` elements it inserts, over the finished tree `root` of a parse. Every parse's
+   have their force async set to false (§4.12.1.1), so a parsed `<script>` without `async` answers false. `inert` is
+   §13.2.4.5's Inert scripting mode, §13.4's default for a fragment parse, which sets already started. A parse runs
+   no page code, so nothing sees a `script` between its start tag and this. `markup` (borrowed) is what a fragment or
+   DOMParser parse ran over, whose data blocks core/loader/data_block.h marks; undefined for any other parse. */
+void html_script_parsed(JSContext *ctx, lxb_dom_node_t *root, bool inert, JSValueConst markup);
 
 /* ---- HTML §4.12.1.1 "Processing model" STEP 36 — REPORTED BY `prepare`, PERFORMED BY A STEP MACHINE --------
  *

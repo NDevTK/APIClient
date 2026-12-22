@@ -80,6 +80,7 @@
 #include "core/dom/render_blocking.h"
 #include "core/html/autofocus.h"
 #include "core/dom/unknown_markup.h"
+#include "core/loader/data_block.h"
 #include "core/html/focus.h"
 #include "core/dom/document_fragment.h"
 #include "core/dom/shadow_root.h"
@@ -4396,6 +4397,7 @@ void document_init(JSContext *ctx)
     autofocus_init(ctx);
     /* The regions of unknown markup, which HTML §7.2.2.3's named access asks. */
     unknown_markup_init(ctx);
+    data_block_init(ctx);
     fullscreen_init(ctx);
     document_named_init(ctx);
     realm_declare_intrinsic(document_install_proto);
@@ -4474,6 +4476,7 @@ void document_install_proto(JSContext *ctx)
     /* With the realm, so that a flow finds the lists there. */
     autofocus_install_document(ctx);
     unknown_markup_install_document(ctx);
+    data_block_install_document(ctx);
     {
         /* XMLDocument.prototype, which has no members of its own. Before JS_SetClassProto takes `proto`. */
         JSValue xproto = JS_NewObjectProto(ctx, proto);
@@ -5106,7 +5109,7 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
     }
     /* HTML §4.12.1.1's `force async`, set to false on the scripts the parser made, before the first of them can
        read `async`. */
-    html_script_parsed(ctx, lxb_dom_interface_node(dom), /*inert*/false);
+    html_script_parsed(ctx, lxb_dom_interface_node(dom), /*inert*/false, /*markup*/ JS_UNDEFINED);
     /* HTML §4.8.11.2: a media element made with a `src` runs resource selection at once. The walk includes
        shadow trees. */
     media_element_parsed(ctx, lxb_dom_interface_node(dom));
@@ -5217,6 +5220,7 @@ void document_agent_free(JSRuntime *rt)
     document_named_free();
     fullscreen_free(rt);
     unknown_markup_free();
+    data_block_free(rt);
     autofocus_free();
     focus_free();
     render_blocking_free();

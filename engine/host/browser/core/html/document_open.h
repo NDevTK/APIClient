@@ -96,6 +96,8 @@ bool document_parser_pending(JSContext *ctx, JSValueConst doc_obj);
    `script` (empty on entry) holds that report. */
 void document_parser_process(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom,
                              ScriptImmediate *script);
+/* Whether the parser is inside that step, so what it parses is text a write put there and not the response's. */
+bool document_parser_writing(void);
 /* A pending parsing-blocking script made at a nonzero script nesting level, moved onto the Document for the outer
    parser (HTML §13.2.6.4.8, "If the script nesting level is not zero"), and taken back by the one that executes
    it into `script` (empty on entry). */

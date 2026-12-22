@@ -16,6 +16,7 @@
 #include "core/html/html_parse.h"
 #include "core/loader/document_load_timing.h"
 #include "core/scripting.h"   /* step 16's parser takes its scripting flag from the Document */
+#include "solver/static_guard.h"
 #include "solver/cow.h"
 #include "solver/dom_cow.h"
 #include "solver/world.h"
@@ -232,6 +233,10 @@ bool document_parser_pending(JSContext *ctx, JSValueConst doc_obj)
     return pending;
 }
 
+STATIC_ACTIVATION static bool g_writing;
+
+bool document_parser_writing(void) { return g_writing; }
+
 void document_parser_process(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom,
                              ScriptImmediate *script)
 {
@@ -249,7 +254,9 @@ void document_parser_process(JSContext *ctx, JSValueConst doc_obj, lxb_dom_docum
         /* "Stopping when the tokenizer reaches the insertion point": it is reached when nothing before it is
            left. The state is recorded at a pause too, since the paused script may fork. */
         rec_enter(ctx, rec, dom);
+        g_writing = true;
         used = html_parse_document_write_to_script(lxb_html_interface_document(dom), p, upto, script);
+        g_writing = false;
         rec_leave(ctx, rec, dom);
         rec_put_kept(ctx, rec, p + used, n - used, NULL, 0, NULL, 0);
     }

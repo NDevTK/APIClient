@@ -195,7 +195,8 @@ static JSValue domparser_concrete(JSContext *ctx, JSValueConst v)
  * built by document_new has no navigable and no Window, and lexbor's own `scripting` is false on a document
  * created with lxb_html_document_create — which is what makes `<noscript>` parse as MARKUP and is what
  * DOMParser-parseFromString-html.html's last subtest asserts. */
-static JSValue parse_html_from_a_string(JSContext *ctx, const char *url, const char *html, size_t len)
+static JSValue parse_html_from_a_string(JSContext *ctx, const char *url, const char *html, size_t len,
+                                        JSValueConst compliant)
 {
     lxb_html_document_t *dom = dom_document_create();
     lxb_dom_node_t *root;
@@ -248,7 +249,7 @@ static JSValue parse_html_from_a_string(JSContext *ctx, const char *url, const c
          to false by the HTML parser … on script elements they insert") and says nothing about a scripting
          mode, so the `<script>` that gets moved out carries the same flag it would have carried in any other
          document. */
-    html_script_parsed(ctx, root, /*inert*/false);
+    html_script_parsed(ctx, root, /*inert*/false, compliant);
     html_style_element_parsed(ctx, root, /*popped*/false);
     media_element_parsed(ctx, root);
     /* HTML §4.8.4.3.2 for the same tree, beside the media walk and for its reason. It costs a tag test per
@@ -400,7 +401,6 @@ static JSValue js_domparser_parse_from_string(JSContext *ctx, JSValueConst this_
     }
 
     concrete = domparser_concrete(ctx, compliant);
-    JS_FreeValue(ctx, compliant);
     DCHECK(JS_IsString(concrete),
            "parseFromString reached its parse with markup that is neither a string nor unknown external input — "
            "the IDL declaration is what converts the argument, and running the page's toString from here is the "
@@ -408,8 +408,9 @@ static JSValue js_domparser_parse_from_string(JSContext *ctx, JSValueConst this_
     markup = JS_ToCStringLen(ctx, &len, concrete);
     JS_FreeValue(ctx, concrete);
     JS_FreeCString(ctx, type);
-    if (!markup) return JS_EXCEPTION;
-    doc = parse_html_from_a_string(ctx, url, markup, len);
+    if (!markup) { JS_FreeValue(ctx, compliant); return JS_EXCEPTION; }
+    doc = parse_html_from_a_string(ctx, url, markup, len, compliant);
+    JS_FreeValue(ctx, compliant);
     JS_FreeCString(ctx, markup);
     return doc;                                  /* step 5 */
 }

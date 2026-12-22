@@ -496,7 +496,7 @@ int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s, JSValu
            BEFORE ANY NODE IS PLACED, which is what makes the substitution of one walk for a per-start-tag
            stamp unobservable: this parse runs no page code, so nothing can look at a `script` element between
            the start tag that created it and this statement. */
-        html_script_parsed(ctx, s->frag, /*inert*/ s->scripting == FRAG_SCRIPTING_INERT);
+        html_script_parsed(ctx, s->frag, /*inert*/ s->scripting == FRAG_SCRIPTING_INERT, s->compliant);
         /* HTML §13.2.6.4.4's template start tag steps, over the fragment this parse just built and before the
            placement, while the hosts are still this parse's private nodes. hostIsRoot is the template whose
            parent is the fragment: its current node was §13.4's root element, so

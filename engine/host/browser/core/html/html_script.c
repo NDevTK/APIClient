@@ -31,6 +31,8 @@
 #include "solver/dyn_body.h"   /* the decoded source a parsing-blocking script is compiled from */
 #include <math.h>   /* INFINITY: a parsing-blocking script's suspension has no timeout */
 #include "core/url/url.h"        /* HTML §4.12.1.1's "encoding-parsing a URL given src, relative to el's node document" */
+#include "core/loader/data_block.h"
+#include "core/html/document_open.h"
 #include "core/loader/document_scripts.h"   /* HTML §4.12.1.1's type-string steps, asked ONCE for both halves */
 #include "core/html/html_script.h"
 #include "core/html/html_parse.h"   /* §13.2.6.4.8: the parse pauses at a script it must execute */
@@ -764,9 +766,10 @@ static lxb_dom_node_t *template_content(lxb_dom_node_t *n)
     return t->content ? &t->content->node : NULL;
 }
 
-void html_script_parsed(JSContext *ctx, lxb_dom_node_t *root, bool inert)
+void html_script_parsed(JSContext *ctx, lxb_dom_node_t *root, bool inert, JSValueConst markup)
 {
     lxb_dom_node_t *n = root, *content;
+    int scripts = 0;
 
     if (!root) return;
     /* AN ITERATIVE DESCENT: this is a parse product, so its depth is the markup's, and a recursive walk would put the page's nesting on the C
@@ -790,6 +793,7 @@ void html_script_parsed(JSContext *ctx, lxb_dom_node_t *root, bool inert)
             if (!script_force_async_stated(ctx, n)) script_set_force_async(ctx, n, false);
             /* …and §13.2.4.5's INERT mode's own stamp, which is the FRAGMENT parse's alone. */
             if (inert) script_set_already_started(ctx, n);
+            data_block_parsed(ctx, n, markup, scripts++);
         }
         content = template_content(n);
         if (content && content->first_child) { n = content->first_child; continue; }
@@ -1336,6 +1340,8 @@ void html_script_parser_prepare(lxb_dom_node_t *script, ScriptImmediate *imm)
        §14.2 states the same of the XML parser). Stamped here, the first moment the element's realm is in hand:
        between its start tag and this end tag the tokenizer is in script data and no script can read it. */
     script_set_force_async(ctx, script, false);
+    if (document_active_realm_of(lxb_dom_interface_node(script->owner_document)) == ctx && !document_parser_writing())
+        data_block_served(ctx, script);
     /* "PREPARE THE SCRIPT ELEMENT SCRIPT", and it is PARSER-INSERTED — §13.2.6.4.4 'The "in head" insertion
        mode' set this element's parser document when it created it, which is the fact steps 4 and 14 turn on and
        which decides whether a `<script src>` with no `async` attribute is a parser-blocking script or a member

@@ -1317,6 +1317,8 @@ static const TfServed TF_SERVED[] = {
       "import('./xrdep.js').then(function (m) { xrDep(m.v); });", 0, 0,
       "https://x.test/moved/deep/xrchunk.js#f" },
     { "https://x.test/moved/deep/xrdep.js", "text/javascript", "export var v = 'deep';" },
+    /* The markup fixture/datablock.h fetches. */
+    { "https://x.test/files/db.html", "text/html", "<p>p</p><script type=application/json>{\"beta\":false}</script>" },
     { "https://x.test/files/xr1252.html", "text/html;charset=windows-1252", "<p>caf\xe9" },
     /* HTML_WORKERERROR's dedicated worker throws in its message handler (DOM's inner invoke reports it);
        HTML_WORKERERROR_CANCEL's throws at its top level (run a classic script step 8 reports it). */
@@ -2544,6 +2546,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/transitionstart.h"
 #include "fixture/formsched.h"
 #include "fixture/jsframe.h"
+#include "fixture/datablock.h"
 #include "fixture/ifrunk.h"
 #include "fixture/locunk.h"
 #include "fixture/lochashbail.h"
@@ -3261,6 +3264,7 @@ TF_DOCS[] = {
     { "transitionstart", HTML_TRANSITIONSTART },
     { "formsched", HTML_FORMSCHED },
     { "jsframe", HTML_JSFRAME },
+    { "datablock", HTML_DATABLOCK },
     { "ifrunk", HTML_IFRUNK },
     { "locunk", HTML_LOCUNK },
     { "lochashbail", HTML_LOCHASHBAIL },

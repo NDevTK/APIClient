@@ -344,7 +344,7 @@ int xml_fragment_step(JSContext *ctx, XmlFragmentParse *s)
            AT THE PARSE BOUNDARY and before any node is placed, for core/html/html_script.h's own reason: this
            parse runs no page code, so nothing can look at a `script` element between the start tag that
            created it and this statement. */
-        html_script_parsed(ctx, s->root, /*inert*/ true);
+        html_script_parsed(ctx, s->root, /*inert*/ true, /*markup*/ JS_UNDEFINED);
         s->phase = XF_READY;
         return 0;
 

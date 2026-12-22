@@ -1,4 +1,4 @@
-/* HTML §4.12.1's data blocks — see data_block.h for what this is and why the value is a triple. */
+/* HTML §4.12.1 "The script element"'s data blocks; see data_block.h. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,29 +6,28 @@
 #include <lexbor/dom/dom.h>
 
 #include "check.h"
+#include "core/agent_state.h"
+#include "core/dom/document.h"
+#include "core/dom/node.h"
+#include "core/frame/window_proxy.h"
 #include "core/loader/data_block.h"
 #include "core/loader/document_scripts.h"
 #include "core/html/html_script.h"
+#include "core/realm.h"
 #include "solver/concolic.h"
+#include "solver/world.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 int data_block_is(lxb_dom_element_t *el)
 {
-    /* THE TAG QUESTION IS ASKED WHERE THE ELEMENT LIVES. §4.12.1 is about `script` elements and HTML §4.12.1.1's
-       type-string steps are about nothing else, so script_block_type answers CLASSIC for any element with no
-       `type` attribute — an ordinary `<div>` included. Without the brand test in front of it every element
-       whose `type` attribute happens to be unmatched (`<input type=whatever>`, `<button type=x>`) would be a
-       data block, and its text would leave the DOM as unknown input. */
+    /* script_block_type answers for any element's `type` attribute, an `<input type=x>`'s included. */
     if (!el || !html_script_is(lxb_dom_interface_node(el)))
         return 0;
     return script_block_type(el) == SCRIPT_TYPE_NONE;
 }
 
-/* IS THIS ID SPELLABLE AS A HOLE? A shape names its unknown between braces and endpoint.c's consumer reads
-   one back with `/\{([^{}]+)\}/`, so a name carrying a brace is a hole the report can print and the reviewer
-   can never substitute — and a name that ends the hole early is worse than a generic one, because it takes
-   the parameter's value with it. The set kept here is what an author writes an id out of; anything else falls
-   back to the position, which is a fact about the document just as much. */
+/* Whether an id can stand in a hole: a shape names its unknown between braces, which endpoint.c's reader matches with
+   `{[^{}]+}`, so a brace in a name would end it early. */
 static int id_is_spellable(const lxb_char_t *s, size_t n)
 {
     size_t i;
@@ -46,113 +45,160 @@ static int id_is_spellable(const lxb_char_t *s, size_t n)
     return 1;
 }
 
-/* Pre-order over the document, the walk that gives a `script` element its document-order position. */
-static lxb_dom_node_t *next_in(lxb_dom_node_t *n, lxb_dom_node_t *root)
+/* A data block's slot: what its child text content is, where the page's own program did not write it. A String is
+   the name of a served block (data_block_served); an unknown is that text's own value, a derivation of the unknown
+   markup it was parsed from (data_block_parsed). Undefined, and absent, is a text the page composed. */
+static JSAtom    g_atom_text = JS_ATOM_NULL;
+/* The realm's served `script` elements so far, {n: their count, "#<id>": a block named by that id}. */
+static JSClassID g_slot = JS_INVALID_CLASS_ID;
+
+static void data_block_set(JSContext *ctx, lxb_dom_node_t *script, JSValue v)
 {
-    if (n->first_child)
-        return n->first_child;
-    while (n != root) {
-        if (n->next)
-            return n->next;
-        n = n->parent;
-        if (!n)
-            return NULL;
-    }
-    return NULL;
+    JSValue wrap = node_wrap(ctx, script);
+
+    CHECK(JS_IsObject(wrap), "data_block: OOM wrapping a data block");
+    CHECK(JS_DefinePropertyValue(ctx, wrap, g_atom_text, v, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) >= 0,
+          "data_block: OOM recording a data block's text");
+    JS_FreeValue(ctx, wrap);
 }
 
-/* WHICH BLOCK THESE BYTES CAME OUT OF, AS THE DOCUMENT ITSELF NAMES IT — the provenance half of §@H's shape,
-   which says WHO must supply the parameter. Two spellings and both are the document's own:
-     `script#__NEXT_DATA__`  — its `id`, which is also how the author's own code finds it (getElementById),
-     `script[3]`             — its position among the document's `script` elements in tree order, which is
-                               `document.scripts[3]` and is what a reader opens the document and counts.
-   A NAME THAT IS NOT UNIQUE IS ONE NAME FOR SEVERAL UNKNOWNS, and every predicate over any of them would then
-   decide all of them — the same trap absent.c states for a truncated path. Ids are unique in a conforming
-   document and a position is unique in any document, so each spelling identifies one block.
-   THE POSITION COSTS A DOCUMENT WALK and is paid at the READ rather than cached, because a cache would be a
-   second answer to "where is this element" that the tree can move out from under: `document.scripts` is a
-   live list and a block inserted before this one renumbers it. A data block's text is read once by the code
-   that parses it, so the walk is bounded by that and not by a loop.
-   AND THE `getElementById` PARENTHETICAL IS NARROWER THAN THE READ BELOW, DELIBERATELY. This read is a
-   QUALIFIED-NAME read, so it also names a block whose `id` is in a non-null namespace — and DOM §4.9's ID
-   change steps fire only "if localName is id, namespace is null", so `getElementById` does NOT find that
-   block and the two spellings part company for it. The read is NOT routed to §4.9's ID (core/dom/element.h's
-   element_id_bytes) and that is a decision: this is §@H's PROVENANCE half, a name saying WHO must supply the
-   parameter, and a cross-session name is a key a parked flow's answers are filed under — re-spelling one
-   orphans them. Both candidate answers are valid names (the namespaced id, or the position the fallback
-   gives), so the change would buy no correctness and spend a key. What it costs is this sentence: for such a
-   block the parenthetical above is false, and a reader who needs the name to BE the getElementById spelling
-   has found the question rather than the answer. */
-static char *data_block_name(lxb_dom_element_t *el)
+/* The slot's value, owned, or JS_UNDEFINED. */
+static JSValue data_block_text_of(JSContext *ctx, const lxb_dom_node_t *script)
 {
-    lxb_dom_node_t *node = lxb_dom_interface_node(el), *root, *n;
-    size_t idl = 0;
+    JSValueConst wrap = node_wrap_peek(script);
+    JSValue v;
+
+    if (!JS_IsObject(wrap) || JS_GetOwnSlot(ctx, &v, wrap, g_atom_text) <= 0) return JS_UNDEFINED;
+    return v;
+}
+
+/* The name of the served `script` element at `i` among the document's: `script#<id>`, or `script[<i>]` where it has
+   no id a hole can spell, or one an earlier block took. A child document's scripts are numbered apart, so its
+   names end in its own (`@<name>`). Owned (lexbor_free). */
+static char *data_block_name(JSContext *ctx, JSValueConst rec, lxb_dom_element_t *el, int32_t i)
+{
+    JSValueConst self = document_window_proxy(ctx);
+    const char *frame = window_proxy_is(self) && !window_proxy_is_top_level(self) ? world_doc_name(document_doc(ctx))
+                                                                                  : "";
+    size_t idl = 0, cap;
     const lxb_char_t *id = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"id", 2, &idl);
     char *out;
-    int i = 0;
 
+    if (!id) idl = 0;
+    cap = strlen(frame) + idl + sizeof "script[]@" + 20;
+    out = (char *)lexbor_malloc(cap);
+    CHECK(out != NULL, "data_block: OOM naming a data block");
     if (id && id_is_spellable(id, idl)) {
-        size_t len = strlen("script#") + idl + 1;
-        out = (char *)lexbor_malloc(len);
-        CHECK(out != NULL, "data_block: OOM naming a data block by its id");
-        snprintf(out, len, "script#%.*s", (int)idl, (const char *)id);
-        return out;
+        JSValue taken;
+
+        snprintf(out, cap, "#%.*s", (int)idl, (const char *)id);
+        taken = JS_GetPropertyStr(ctx, rec, out);
+        if (JS_IsUndefined(taken)) {
+            CHECK(JS_SetPropertyStr(ctx, rec, out, JS_TRUE) >= 0, "data_block: OOM recording a data block's id");
+            snprintf(out, cap, "script#%.*s%s%s", (int)idl, (const char *)id, *frame ? "@" : "", frame);
+            return out;
+        }
+        JS_FreeValue(ctx, taken);
     }
-    /* AN ELEMENT WITH NO OWNER DOCUMENT HAS NO POSITION IN ONE, and it is not a state to default past: every
-       element this engine hands to script was created by a document (§4.5's createElement) or parsed into
-       one, so a NULL here is the node heap and the DOM disagreeing about what an element is. */
-    DCHECK(node->owner_document != NULL,
-           "a data block was named while belonging to no document — an element's position among the "
-           "document's script elements is the only name it has when it carries no id, and an element with no "
-           "owner document was never created by one");
-    root = node->owner_document ? lxb_dom_interface_node(node->owner_document) : node;
-    for (n = root; n != NULL; n = next_in(n, root)) {
-        if (n == node)
-            break;
-        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && html_script_is(n))
-            i++;
-    }
-    out = (char *)lexbor_malloc(sizeof "script[]" + 20);
-    CHECK(out != NULL, "data_block: OOM naming a data block by its position");
-    snprintf(out, sizeof "script[]" + 20, "script[%d]", i);
+    snprintf(out, cap, "script[%d]%s%s", (int)i, *frame ? "@" : "", frame);
     return out;
+}
+
+void data_block_served(JSContext *ctx, lxb_dom_node_t *script)
+{
+    JSValue rec = realm_value_get(ctx, g_slot), n = JS_GetPropertyStr(ctx, rec, "n"), v;
+    int32_t i = 0;
+    char *name;
+
+    CHECK(JS_ToInt32(ctx, &i, n) == 0, "data_block: the count of a document's scripts is no number");
+    CHECK(JS_SetPropertyStr(ctx, rec, "n", JS_NewInt32(ctx, i + 1)) >= 0, "data_block: OOM counting a script");
+    if (data_block_is(lxb_dom_interface_element(script))) {
+        name = data_block_name(ctx, rec, lxb_dom_interface_element(script), i);
+        v = JS_NewString(ctx, name);
+        CHECK(!JS_IsException(v), "data_block: OOM recording a data block's name");
+        lexbor_free(name);
+        data_block_set(ctx, script, v);
+    }
+    JS_FreeValue(ctx, rec);
+}
+
+void data_block_parsed(JSContext *ctx, lxb_dom_node_t *script, JSValueConst markup, int i)
+{
+    lxb_char_t *text;
+    size_t len = 0;
+    char op[48];
+
+    if (!concolic_is(markup) || !data_block_is(lxb_dom_interface_element(script))) return;
+    text = lxb_dom_node_text_content(script, &len);
+    snprintf(op, sizeof op, "data block %d", i);
+    data_block_set(ctx, script, concolic_builtin_hook(ctx, markup, op,
+                                                      JS_NewStringLen(ctx, text ? (const char *)text : "", len)));
+    if (text) lxb_dom_document_destroy_text(script->owner_document, text);
+}
+
+/* DOM §4.2.3's children changed steps, which a write of the text runs too: the text is the page's from here on. */
+static void data_block_children_changed(JSContext *ctx, lxb_dom_node_t *parent)
+{
+    JSValue v;
+
+    if (!html_script_is(parent)) return;
+    v = data_block_text_of(ctx, parent);
+    if (!JS_IsUndefined(v)) data_block_set(ctx, parent, JS_UNDEFINED);
+    JS_FreeValue(ctx, v);
 }
 
 JSValue data_block_wrap_text(JSContext *ctx, lxb_dom_element_t *el, JSValue text)
 {
-    char *src, *shape;
+    const char *src;
+    char *shape;
     size_t n;
-    JSValue r;
+    JSValue r, of;
 
-    /* A host that is not exploring gets the browser's own answer, the string §4.12.1's own reader would see,
-       from the source mint (concolic_new). */
-    if (!data_block_is(el))
-        return text;
-    /* THE BYTES ARE THE EXAMPLE AND THERE IS NEVER A SECOND ONE. A door that handed this an already-minted
-       value would be a second entry wrapping the first's answer, and the composed shape would then name a
-       parse of a parse — which is a provenance no read performed. */
-    DCHECK(!concolic_is(text),
-           "a data block's text reached the mint already carrying a provenance — two doors have wrapped one "
-           "read, and the value would report a derivation the run never made");
-    DCHECK(JS_IsString(text),
-           "a data block's child text content is not a string — §4.12.1.1 reads a data block as the element's "
-           "child text content and every door that computes it concatenates Text data, so a non-string here "
-           "is a door handing over something that is not this element's text");
-
-    src = data_block_name(el);
+    if (!data_block_is(el)) return text;
+    of = data_block_text_of(ctx, lxb_dom_interface_node(el));
+    if (JS_IsUndefined(of)) return text;
+    DCHECK(JS_IsString(text), "a data block's child text content is not a string");
+    if (concolic_is(of)) {
+        JS_FreeValue(ctx, text);
+        return of;
+    }
+    src = JS_ToCString(ctx, of);
+    CHECK(src != NULL, "data_block: OOM reading a data block's name");
     n = strlen(src) + 3;
     shape = (char *)lexbor_malloc(n);
     CHECK(shape != NULL, "data_block: OOM spelling the provenance of a data block's content");
     snprintf(shape, n, "{%s}", src);
-    /* SERVED, AND IT IS THE REASON THIS MINT EXISTS AT ALL: §4.12.1 Embedding custom non-visible data with
-       the data-* attributes' block is the element's own CHILD TEXT CONTENT, so the bytes STAND IN THE
-       DOCUMENT this engine was served and the value is minted unknown anyway, deliberately, so a gate over
-       it FORKS instead of being decided for the whole run. A parse of those bytes states this value, so
-       §What-the-tool-produces' "it exists only at run time" is FALSE of an address composed from it — which
-       is why this is a member of its own and not the world's. */
-    /* Child text content is a String; `text` is consumed as the example. */
+    /* Served and minted unknown: the bytes stand in the document, and a gate over them forks. */
     r = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_SERVED, CONCOLIC_TYF_STRING, text);
-    free(shape);
-    free(src);
+    lexbor_free(shape);
+    JS_FreeCString(ctx, src);
+    JS_FreeValue(ctx, of);
     return r;
+}
+
+void data_block_init(JSContext *ctx)
+{
+    DCHECK(g_atom_text == JS_ATOM_NULL, "data_block_init ran twice — its slots are declared once per agent");
+    g_atom_text = JS_NewPrivateAtom(ctx, "dataBlockText");
+    CHECK(g_atom_text != JS_ATOM_NULL, "data_block: the slot key could not be interned");
+    g_slot = realm_value_declare(ctx, "the document's count of served script elements, and their data blocks' ids");
+    agent_state_realm_slot("document", &g_slot, "the per-realm record of served script elements");
+    node_add_children_changed_hook(data_block_children_changed);
+}
+
+void data_block_install_document(JSContext *ctx)
+{
+    JSValue rec = JS_NewObjectProto(ctx, JS_NULL);
+
+    CHECK(!JS_IsException(rec) && JS_SetPropertyStr(ctx, rec, "n", JS_NewInt32(ctx, 0)) >= 0,
+          "data_block: this realm's record of served scripts could not be allocated");
+    realm_value_set(ctx, g_slot, rec);
+}
+
+void data_block_free(JSRuntime *rt)
+{
+    DCHECK(g_atom_text != JS_ATOM_NULL, "data blocks were released in an agent that never declared them");
+    JS_FreeAtomRT(rt, g_atom_text);
+    g_atom_text = JS_ATOM_NULL;
+    agent_state_reached("document");
 }
