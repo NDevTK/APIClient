@@ -119,6 +119,8 @@ struct Shape {
 pub struct Endpoint {
     pub row: ObservedRow,
     held: Vec<(Shape, BTreeMap<Slot, VecDeque<String>>)>,
+    /// The documents that sent each of the row's requests, oldest first, by the session's numbers for the zone's records.
+    documents: Vec<Vec<usize>>,
 }
 
 /// `value` sent at `slot`: the values sent there before, the last one first, without it.
@@ -155,11 +157,17 @@ impl Endpoint {
                 requests: Vec::new(),
             },
             held: Vec::new(),
+            documents: Vec::new(),
         }
     }
 
-    /// `x`, an exchange of this endpoint; whether no earlier one had its shape.
-    pub fn add(&mut self, x: Exchange) -> bool {
+    /// The documents that sent the row's request `k`.
+    pub fn documents(&self, k: usize) -> &[usize] {
+        &self.documents[k]
+    }
+
+    /// `x`, an exchange of this endpoint that `document` sent; whether no earlier one had its shape.
+    pub fn add(&mut self, x: Exchange, document: Option<usize>) -> bool {
         debug_assert_eq!(key_of(&x), self.row.key, "an exchange of another endpoint");
         let kind = kind_of(&x);
         let (address, q) = match x.url.split_once('?') {
@@ -191,8 +199,11 @@ impl Endpoint {
         let known = self.held.iter().position(|(s, _)| *s == shape);
         let k = known.unwrap_or_else(|| {
             self.held.push((shape, BTreeMap::new()));
+            self.documents.push(Vec::new());
             self.held.len() - 1
         });
+        let seen = &mut self.documents[k];
+        seen.extend(document.filter(|d| !seen.contains(d)));
         let values = &mut self.held[k].1;
         for p in &mut params {
             let before = sent(values, named(p), &p.examples[0].text);
@@ -283,10 +294,11 @@ pub mod tests {
     fn a_poll_is_one_request() {
         let mut e = Endpoint::new(key_of(&gql("[]")));
         for k in 0..100 {
-            let new = e.add(gql(&format!(r#"[{{"at":{k}}},{{"at":{k}}}]"#)));
+            let new = e.add(gql(&format!(r#"[{{"at":{k}}},{{"at":{k}}}]"#)), Some(k % 2));
             assert_eq!(new, k == 0);
         }
-        assert!(e.add(gql(r#"[{"other":1}]"#)));
+        assert!(e.add(gql(r#"[{"other":1}]"#), None));
+        assert_eq!((e.documents(0), e.documents(1)), (&[0, 1][..], &[][..]));
         assert_eq!((e.row.exchanges, e.row.requests.len()), (101, 2));
         let r = &e.row.requests[0];
         assert_eq!((r.kind, r.exchanges), (RequestKind::Call, 100));
@@ -308,8 +320,8 @@ pub mod tests {
     fn a_query_keeps_its_spelling() {
         let at = |q: &str| exchange("GET", &format!("https://a.test/s/?{q}"), "", "text/html");
         let mut e = Endpoint::new(key_of(&at("")));
-        e.add(at("q=a%20b&q=c&flag"));
-        assert!(!e.add(at("q=d&flag&q=c")));
+        e.add(at("q=a%20b&q=c&flag"), None);
+        assert!(!e.add(at("q=d&flag&q=c"), None));
         let r = &e.row.requests[0];
         assert_eq!(r.address, "https://a.test/s/");
         let texts = |k: usize| -> Vec<&str> {
