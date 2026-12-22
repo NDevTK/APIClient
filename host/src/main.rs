@@ -40,6 +40,7 @@ mod poc_steps;
 mod profile;
 mod record_detail;
 mod record_list;
+mod record_row;
 mod registry;
 mod request_text;
 mod requests;
