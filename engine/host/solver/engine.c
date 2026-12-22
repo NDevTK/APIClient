@@ -10336,6 +10336,9 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
     mine = f->orphan_want && f->orphan_chain[f->orphan_claim_at] == hash &&
            f->orphan_chain_doc[f->orphan_claim_at] == doc;
     recorded = decide_arrival_recorded(LISTENER_ACT_WHY, orphan_member_key(hash, doc));
+    /* A drive whose record holds no slot of its act (a seated search's, a path off its record) takes the act at its
+       first ask, so the slot it records stands where a replay of it asks the act again. */
+    if (recorded < 0 && mine && !decide_arrival_held(LISTENER_ACT_WHY, orphan_member_key(hash, doc))) recorded = 1;
     if (recorded == 1 && !mine) decide_leave_path();
     if (recorded >= 0) {
         StepUnit unit = STEP_UNIT_LISTENER_ACT;
