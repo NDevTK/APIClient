@@ -1,29 +1,22 @@
-/* CSP §2.2.1's parse and §6.8's directive algorithms — see csp_directive_list.h for why this is one component
- * and why the source list is not part of it.
- *
- * THE PARSE IS THE STANDARD'S STEPS IN THE STANDARD'S ORDER, and three of them are the ones an ad-hoc scanner
- * always drops: a token is STRIPPED of leading and trailing ASCII whitespace before anything is read from it,
- * a token that is not an ASCII string is DISCARDED WHOLE rather than parsed for the part that is ASCII, and a
- * directive whose name is already in this policy is IGNORED rather than merged or replaced. The duplicate rule
- * is the one with teeth: `script-src 'unsafe-inline'; script-src 'self'` permits inline script, because the
- * SECOND directive does not exist — while the very same two directives written as two comma-delimited POLICIES
- * intersect and forbid it. A scanner that takes the last-seen directive gets both of those backwards.
- *
- * ONE DEVIATION FROM THE LETTER, and it is editorial rather than substantive: §2.2.1 step 3.5 says "let
- * directive value be the result of splitting TOKEN on ASCII whitespace", which read literally would put the
- * directive's own NAME into its value. It cannot mean that — §6.7.2.7 decides 'none' by testing that the
- * source list's size is 1, so `script-src 'none'` would have a list of size 2 and 'none' would never take
- * effect anywhere. The name is collected from the token by "collecting a sequence of code points", which in
- * INFRA advances a position, and the value is the REMAINDER. That is what is implemented. */
+/* CSP §2.2.1's parse and §6.8's directive algorithms. See csp_directive_list.h.
+
+   §2.2.1 splits the whole token, name included, into the value. Taken literally `script-src 'none'` would have
+   a value of two strings, and §6.7.2.7 would never read `'none'`. The value here is the text after the name,
+   which is also what Chrome takes. */
+
+/* Named residual. Not covered: Chrome's order of the checks on a directive's value. Chrome 159 records a
+   directive's name before it looks at the value's characters, so a directive it discards for a byte outside
+   ASCII still makes a later one of that name a duplicate; the step here discards the token first. Next diff
+   builds: the duplicate test over the names of discarded tokens. Absence shows as: `script-src é; script-src
+   'none'` blocks the page's scripts, which run in Chrome. */
 #include <stdlib.h>
 #include <string.h>
 
 #include "check.h"
 #include "core/frame/csp_directive_list.h"
-#include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include <lexbor/core/base.h>   /* the engine's allocator */
 
-/* INFRA's ASCII WHITESPACE: TAB, LF, FF, CR, SPACE. Spelled out rather than reached for through <ctype.h>,
-   whose isspace() is locale-dependent and includes VT. */
+/* Infra's ASCII whitespace. isspace() depends on the locale and takes U+000B. */
 static bool csp_ws(char c)
 {
     return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
@@ -55,8 +48,7 @@ bool csp_token_is(CspToken token, const char *ascii_lowercase)
     return true;
 }
 
-/* Two token slices, compared the way §2.2.1 compares directive names: the standard lowercases the name before
-   the containment test, so the test is ASCII case-insensitive. */
+/* §2.2.1's containment test over directive names, which it has lowercased. */
 static bool csp_tokens_equal_ci(CspToken a, CspToken b)
 {
     size_t i;
@@ -71,8 +63,7 @@ static bool csp_tokens_equal_ci(CspToken a, CspToken b)
     return true;
 }
 
-/* §2.3's value: "the result of splitting the remainder on ASCII whitespace" — INFRA's split, which strips and
-   yields no empty strings. */
+/* §2.3's value: Infra's split on ASCII whitespace, which yields no empty strings. */
 static void csp_directive_split_value(CspDirective *d)
 {
     size_t i = 0;
@@ -94,7 +85,7 @@ static void csp_directive_split_value(CspDirective *d)
     }
 }
 
-/* §2.2.1 steps 3.6-3.8: append a directive to the policy's directive set. */
+/* §2.2.1's append of a directive to the policy's directive set. */
 static void csp_policy_append(CspPolicy *policy, CspToken name, CspToken value_text)
 {
     CspDirective *grown = lexbor_realloc(policy->directives, (policy->n_directives + 1) * sizeof *grown);
@@ -110,7 +101,6 @@ static void csp_policy_append(CspPolicy *policy, CspToken name, CspToken value_t
     csp_directive_split_value(d);
 }
 
-/* §2.2.1 over ONE serialized policy. */
 void csp_policy_parse(CspPolicy *out, const char *text, size_t len, CspDisposition disposition)
 {
     size_t pos = 0;
@@ -123,13 +113,10 @@ void csp_policy_parse(CspPolicy *out, const char *text, size_t len, CspDispositi
     DCHECK(disposition == CSP_DISPOSITION_ENFORCE || disposition == CSP_DISPOSITION_REPORT,
            "a CSP policy was parsed with no §2.2 disposition — §2.2.1 takes one from its caller, \"enforce\" or "
            "\"report\", and a policy without one cannot answer any consumer's per-policy step");
-    /* §2.2.1 step 2: "Let policy be a new policy with an empty directive set, a source of source, and a
-       disposition of disposition." */
     out->disposition = disposition;
     if (!text || !len) return;
 
-    /* "For each token returned by STRICTLY SPLITTING serialized on U+003B SEMICOLON" — strictly, so an empty
-       token between two semicolons is produced and then discarded by step 3.2 rather than skipped silently. */
+    /* The tokens of a strict split on U+003B, where an empty one is discarded below. */
     for (;;) {
         size_t s = pos, e;
         size_t k, name_end;
@@ -139,24 +126,22 @@ void csp_policy_parse(CspPolicy *out, const char *text, size_t len, CspDispositi
         while (pos < len && text[pos] != ';') pos++;
         e = pos;
 
-        /* 3.1: strip leading and trailing ASCII whitespace from token. */
         while (s < e && csp_ws(text[s])) s++;
         while (e > s && csp_ws(text[e - 1])) e--;
-        /* 3.2: an empty token, or one that is not an ASCII string, is discarded WHOLE. */
+        /* An empty token, or one that is not an ASCII string, is discarded whole. */
         for (k = s; k < e; k++)
             if ((unsigned char)text[k] > 0x7F) { ascii = false; break; }
         if (e > s && ascii) {
-            /* 3.3: the directive name is the leading run of non-whitespace code points. */
+            /* The directive's name. */
             name_end = s;
             while (name_end < e && !csp_ws(text[name_end])) name_end++;
             name.p = text + s;
             name.n = name_end - s;
-            /* 3.5: the value is the remainder, split on ASCII whitespace. Its leading whitespace is dropped
-               here so that value_text is exactly the bytes another standard's parse would be handed. */
+            /* The value, whose leading whitespace is dropped. */
             while (name_end < e && csp_ws(text[name_end])) name_end++;
             value_text.p = text + name_end;
             value_text.n = e - name_end;
-            /* 3.4: a directive whose name is ALREADY in this policy is IGNORED — the first one wins. */
+            /* The first directive of a name wins. Two comma-delimited policies would both apply. */
             for (k = 0; k < out->n_directives; k++)
                 if (csp_tokens_equal_ci(out->directives[k].name, name)) { duplicate = true; break; }
             if (!duplicate)
@@ -164,7 +149,7 @@ void csp_policy_parse(CspPolicy *out, const char *text, size_t len, CspDispositi
         }
 
         if (pos >= len) break;
-        pos++;   /* past the U+003B that ended this token */
+        pos++;   /* past the U+003B */
     }
 }
 
@@ -175,9 +160,7 @@ void csp_list_parse(CspList *out, const char *serialized, size_t len, const Orig
     DCHECK(out->policies == NULL && out->n_policies == 0,
            "a CSP list was parsed over one that already holds policies — csp_list_free frees exactly what ONE "
            "parse allocated, so the earlier parse's directive arrays would be unreachable and unfreed");
-    /* §2.2.2's LAST STEP, and it is performed before the parse rather than after it so that a list which comes
-       out with zero policies still carries the origin: `csp_list_free` zeroes only what it allocated, and a
-       caller that later merges into this list must not find the origin missing because the text was empty. */
+    /* Set even when no policy follows, since a caller may append to the list. */
     out->self_origin = self_origin;
     csp_list_append(out, serialized, len, disposition);
 }
@@ -191,7 +174,6 @@ void csp_list_append(CspList *out, const char *serialized, size_t len, CspDispos
         DCHECK(len == 0 || serialized != NULL, "a CSP list parse was given a length with no bytes");
         return;
     }
-    /* A serialized CSP LIST is comma-delimited (§2.2). */
     for (;;) {
         size_t start = pos;
         CspPolicy policy;
@@ -199,9 +181,8 @@ void csp_list_append(CspList *out, const char *serialized, size_t len, CspDispos
         while (pos < len && serialized[pos] != ',') pos++;
         memset(&policy, 0, sizeof policy);
         csp_policy_parse(&policy, serialized + start, pos - start, disposition);
-        /* §2.2.2: "if policy's directive set is NOT EMPTY, append policy to policies." An empty one is not a
-           policy that permits everything, it is not a policy at all — which matters because every caller's
-           quantifier runs over this list, and an "any policy requires X" question would otherwise count it. */
+        /* §2.2.2 appends a policy only when its directive set is not empty. A question that asks whether any
+           policy requires something would otherwise count it. */
         if (policy.n_directives) {
             CspPolicy *grown = lexbor_realloc(out->policies, (out->n_policies + 1) * sizeof *grown);
             CHECK(grown != NULL, "CSP: OOM appending a policy to a CSP list");
@@ -213,7 +194,7 @@ void csp_list_append(CspList *out, const char *serialized, size_t len, CspDispos
                    "here leaks — the append and the count have disagreed");
         }
         if (pos >= len) break;
-        pos++;   /* past the U+002C that ended this policy */
+        pos++;   /* past the U+002C */
     }
 }
 
@@ -268,7 +249,7 @@ void csp_policy_remove_directive(CspPolicy *policy, const char *name)
             memmove(&policy->directives[i], &policy->directives[i + 1],
                     (policy->n_directives - i - 1) * sizeof *policy->directives);
             policy->n_directives--;
-            continue;   /* the shift moved a not-yet-tested directive into `i` */
+            continue;   /* `i` now holds the next directive */
         }
         i++;
     }
@@ -290,7 +271,7 @@ char *csp_policy_serialize(const CspPolicy *policy)
         if (i) len += 2;                                     /* "; " */
         len += policy->directives[i].name.n;
         if (policy->directives[i].value_text.n)
-            len += 1 + policy->directives[i].value_text.n;    /* " " + value */
+            len += 1 + policy->directives[i].value_text.n;    /* " " and the value */
     }
     out = lexbor_malloc(len + 1);
     CHECK(out != NULL, "CSP: OOM serializing a policy");
@@ -330,44 +311,16 @@ const CspDirective *csp_policy_directive(const CspPolicy *policy, const char *na
     return NULL;
 }
 
-/* NAMED RESIDUAL — WHAT IS NOT COVERED: §6.8.1's STEP 1, which runs BEFORE the switch below and reads a field
- * this function does not take — "If request's initiator is `prefetch` or `prerender`, return default-src."
- * The switch is §6.8.1's step 2, and it is the whole of the answer for every request THIS engine makes, which
- * is what keeps this a residual rather than a defect: Fetch §2.2.5's initiator is carried
- * (core/fetch/fetch.h's FetchRequest), and the only two values any site in this tree ever states are the
- * empty one and `imageset` — Mixed Content §4.1 step 1.5's, which is that field's one reader here.
- * IT IS THE SMALLER HALF OF THE GAP, AND THE LARGER HALF IS NAMED SO THE NEXT READER DOES NOT BUILD THIS ONE
- * ALONE. §6.7.2.1 "Does request violate policy?" has its own step 1 — "If request's initiator is `prefetch`,
- * then return the result of executing §6.7.2.2 … on request, policy, and self-origin" — and §6.7.2.2 "Does
- * resource hint request violate policy?" is the algorithm that actually decides a resource hint: it takes the
- * policy's `default-src`, answers Does Not Violate when there is none, and otherwise admits the request if it
- * matches the source list of ANY of thirteen named directives. That is the union §6.2.1 states in prose —
- * "governed by the union of servers allowed in all of a policy's directives' source lists" — and it is why the
- * destination switch below cannot approximate it: routing a prefetch to `connect-src` makes
- * `default-src 'none'; img-src <host>` REFUSE a request the standard allows. Neither step is built; derive it
- * rather than trusting this line. THE PATHSPEC EXCLUDES THIS FILE DELIBERATELY: the paragraph you are
- * reading names the section, so a grep that counted it would answer nonzero by construction and read as
- * the thing being present. The second line is the control — a section this tree really does implement.
- * Neither pathspec spells a solidus followed by a star, which is not a style note: the first draft of these
- * two lines wrote the subtree as a double wildcard and clang answered -Wcomment on both of them.
- *     git grep -c '6[.]7[.]2[.]2' -- engine/host ':!*csp_directive_list.c' | wc -l   answers 0
- *     git grep -c '6[.]7[.]2[.]1' -- engine/host ':!*csp_directive_list.c' | wc -l   answers 8
- * WHAT THE NEXT DIFF BUILDS, AND IT IS NOT EITHER OF THOSE: HTML §4.6.8.19 Link type "prefetch"'s processing
- * model, in core/html/html_link.c. `prefetch` is in that file's `rel` supported-token set and has no
- * processing model, so NOTHING IN THIS ENGINE EVER CREATES A REQUEST WHOSE INITIATOR IS `prefetch` — and an
- * initiator parameter threaded here before one exists is a field with no writer, which is the shape this
- * codebase spends most of its time deleting. The request comes first; §6.7.2.2, §6.7.2.1's step 1 and this
- * function's step 1 land WITH its first consumer, together, because each alone answers half a question.
- * HOW ITS ABSENCE WOULD SHOW: a document that declares a resource hint and a policy naming a `default-src`
- * alongside some other fetch directive is judged by the directive this switch picks from the hint's
- * DESTINATION instead of by the union of the policy's lists — so a hint the standard permits is reported as
- * refused, and the observation is a securitypolicyviolation event for a request a browser makes silently. */
+/* Named residual. Not covered: a resource hint. §6.8.1 step 1 answers `default-src` for a request whose
+   initiator is "prefetch" or "prerender", and §6.7.2.1 step 1 hands a "prefetch" request to §6.7.2.2, which
+   admits it when any fetch directive of the policy allows its URL. Next diff builds: HTML §4.6.8.19 Link type
+   "prefetch"'s request (core/html/html_link.c), with both steps, since no request here has that initiator yet.
+   Absence shows as: no request and no violation for `<link rel=prefetch>`, where Chrome 159 sends one that
+   `default-src 'none'; img-src <host>` allows and reports `default-src` for one that no directive allows. */
 const char *csp_effective_directive_for_request(const char *destination)
 {
-    /* §6.8.1's switch, in the standard's own row order. The rows are Fetch §2.2.5's destination literals; the
-       comparison is exact rather than case-insensitive because a destination is set by Fetch and by the HTML
-       elements that make requests, never parsed out of a header, so a mixed-case one would be a caller
-       inventing a value the platform does not produce — which the assert below says. */
+    /* §6.8.1's switch. The rows are Fetch §2.2.5's destinations, which the algorithms creating requests state,
+       so the compare is exact. */
     static const struct { const char *destination, *directive; } ROWS[] = {
         { "",              "connect-src" },       /* fetch(), XMLHttpRequest, EventSource, WebSocket */
         { "manifest",      "manifest-src" },
@@ -398,27 +351,20 @@ const char *csp_effective_directive_for_request(const char *destination)
            "§6.8.1 was asked for the effective directive of a request with NO destination — Fetch §2.2.5 gives "
            "every request one, and the EMPTY STRING is a destination (it is §6.8.1's first row and the one a "
            "`fetch()` has), never the absence of one");
-    /* §6.8.1's "report" row returns NULL: a violation report upload is governed by no fetch directive, which
-       is what stops a report to a blocked endpoint from being blocked and never sent. */
+    /* A violation report's upload, which no fetch directive governs. */
     if (!strcmp(destination, "report"))
         return NULL;
     for (i = 0; i < sizeof ROWS / sizeof *ROWS; i++)
         if (!strcmp(destination, ROWS[i].destination))
             return ROWS[i].directive;
-    /* §6.8.1's trailing "Return connect-src", whose own note says it is "intended for new fetch destinations
-       that are added and which don't explicitly fall into one of the other categories". It is the standard's
-       default and not this file's guess, so a destination Fetch adds tomorrow is governed rather than free —
-       and it is the reason this function has no DFAIL for an unknown row. */
+    /* §6.8.1's answer for any other destination. */
     return "connect-src";
 }
 
 const char *csp_effective_directive_for_inline_checks(CspInlineType type)
 {
     switch (type) {
-    /* §6.8.2: "script" AND "navigation" both map to script-src-elem. The navigation row is the one that is
-       easy to get wrong and expensive to get wrong: a javascript: URL is governed with the script ELEMENT, so
-       `script-src-attr 'none'` does not touch it, and §6.1.11 states the same thing from the other side
-       ("script-src-elem applies to inline checks whose type is 'script' and 'navigation'"). */
+    /* A `javascript:` URL is governed as a script element is, so `script-src-attr 'none'` does not touch it. */
     case CSP_INLINE_SCRIPT:
     case CSP_INLINE_NAVIGATION:       return "script-src-elem";
     case CSP_INLINE_SCRIPT_ATTRIBUTE: return "script-src-attr";
@@ -433,8 +379,7 @@ const char *csp_effective_directive_for_inline_checks(CspInlineType type)
 
 const char *const *csp_fetch_directive_fallback_list(const char *directive_name)
 {
-    /* §6.8.3, one row per switch arm, in the standard's own order. The rows are static because they are the
-       standard's text and not state; the arrays end in NULL so a caller walks them without a second count. */
+    /* §6.8.3's switch, each row ending in NULL. */
     static const char *const SCRIPT_ELEM[] = { "script-src-elem", "script-src", "default-src", NULL };
     static const char *const SCRIPT_ATTR[] = { "script-src-attr", "script-src", "default-src", NULL };
     static const char *const STYLE_ELEM[]  = { "style-src-elem", "style-src", "default-src", NULL };
@@ -447,9 +392,8 @@ const char *const *csp_fetch_directive_fallback_list(const char *directive_name)
     static const char *const MEDIA[]       = { "media-src", "default-src", NULL };
     static const char *const FONT[]        = { "font-src", "default-src", NULL };
     static const char *const IMG[]         = { "img-src", "default-src", NULL };
-    /* §6.8.3's trailing "return «»". `script-src`, `style-src`, `child-src` and `default-src` land here, and
-       that is correct rather than a gap: they are only ever ENTRIES in another directive's list, never what
-       §6.8.1 or §6.8.2 returns, so nothing ever asks for their own. */
+    /* A name that §6.8.1 and §6.8.2 never answer: `script-src`, `style-src`, `child-src` and `default-src` are
+       entries of other names' lists only. */
     static const char *const NONE[]        = { NULL };
 
     DCHECK(directive_name != NULL && csp_is_ascii_lowercase(directive_name),
@@ -505,7 +449,6 @@ const CspDirective *csp_policy_governing_directive(const CspPolicy *policy, cons
             return d;
         }
     }
-    /* No directive of this policy governs the check. §6.8.4 says No for every one of them, and §4.2.3's loop
-       therefore leaves `result` at "Allowed" — a policy that says NOTHING about this behavior. */
+    /* The policy says nothing about this check. */
     return NULL;
 }
