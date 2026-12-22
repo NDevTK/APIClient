@@ -223,7 +223,7 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
     X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, in_compile, 0, 1) \
-    X(int, reporting, 0, FLOW_REPORTING_ERROR) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
+    X(int, reporting, 0, FLOW_REPORTING_ERROR) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, handler_compile, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
     X(int, path_pinned, 0, 1) \
@@ -759,6 +759,10 @@ typedef struct Flow {
      * catches a listener's), and its normal completion is a value that has to be read.
      * Carried by a fork; not cold-tier state (a replay re-reaches its own exhaustion). */
     int   close_req;
+    /* Is this flow's live frame the compile of an inline handler for an act (engine_listener_act)? It runs none of the
+     * page's code, so the acts this timeline was asked stay asked. Not carried by a fork, which such a frame never
+     * makes, and no cold-tier state. */
+    int   handler_compile;
     /* Whether this timeline was asked the close request (engine_close_request_fork) and nothing since can change
      * its answer: raised on both arms at the ask, released when page code runs (a resumed frame other than the
      * request's, or a job), since only page code can establish a watcher or change a member's get enabled state,

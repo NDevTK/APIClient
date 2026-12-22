@@ -88,7 +88,7 @@ static const EventHandlerTerms *g_handler_terms;
 static int g_dispatch_pair_stepid = -1;
 /* Step machines rather than C functions, because converting `type` runs the page's ToString. */
 static int g_add_stepid = -1, g_remove_stepid = -1, g_dispatch_stepid = -1;
-static int g_click_stepid = -1, g_simulated_click_stepid = -1;
+static int g_click_stepid = -1, g_simulated_click_stepid = -1, g_handler_act_stepid = -1;
 /* The class of a plain EventTarget, whose per-context prototype slot holds the realm's EventTarget.prototype.
    Every interface that inherits EventTarget chains to it. It is per realm because a C function runs in the
    realm that made it, and an unqualified `addEventListener` registers on that realm's global. */
@@ -125,7 +125,7 @@ static IdlDictMember ADD_OPTS[] = {
 enum { ADD_OPTS_SIGNAL = 3 };
 static const IdlDictMember REMOVE_OPTS[] = { { "capture", IDL_BOOLEAN, false, NULL, 0 } };
 
-static const JSTrampStepDef js_dispatch_def, js_dispatch_pair_def, js_click_def, js_simulated_click_def;
+static const JSTrampStepDef js_dispatch_def, js_dispatch_pair_def, js_click_def, js_simulated_click_def, js_handler_act_def;
 
 void event_target_init(JSContext *ctx)
 {
@@ -182,13 +182,15 @@ void event_target_init(JSContext *ctx)
     g_dispatch_pair_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_dispatch_pair_def);
     g_click_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_click_def);
     g_simulated_click_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_simulated_click_def);
+    g_handler_act_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_handler_act_def);
     CHECK(g_dispatch_stepid >= 0 && g_dispatch_pair_stepid >= 0 && g_click_stepid >= 0 &&
-              g_simulated_click_stepid >= 0,
+              g_simulated_click_stepid >= 0 && g_handler_act_stepid >= 0,
           "§2.9's dispatch machines could not be registered with this runtime");
     agent_state_id("event_target", &g_dispatch_stepid, "§2.7's dispatchEvent machine");
     agent_state_id("event_target", &g_dispatch_pair_stepid, "§2.9's internal dispatch machine");
     agent_state_id("event_target", &g_click_stepid, "§2.9's synthetic-click dispatch machine");
     agent_state_id("event_target", &g_simulated_click_stepid, "§2.9's dispatch machine for a label's click");
+    agent_state_id("event_target", &g_handler_act_stepid, "HTML §8.1.8.1's compile of a handler for an act");
     /* Slots other components claim. Each claimant clears its own at its release, which event_target_free asserts. */
     agent_state_ptr("event_target", &g_tree, "§2.9's tree walk, claimed by core/dom/node.c");
     agent_state_ptr("event_target", &g_activation, "§2.9's activation behavior, claimed by core/html/activation_behavior.c");
@@ -681,13 +683,11 @@ bool event_target_has_listener_for(JSContext *ctx, JSValueConst target, const ch
 
 static JSValue handler_map(JSContext *ctx, JSValueConst target, int create);
 
-/* The value of a listener record's callback, a new reference: for an event handler's place in the list, the handler's
-   own value, JS_NULL where that is null or not compiled yet.
+static JSValue uncompiled_body(JSContext *ctx, JSValueConst h);
+static bool uncompiled_refused(JSContext *ctx, JSValueConst h);
 
-   Named residual. Not covered: a handler a content attribute gives (`<button onclick="…">`) that no event has reached,
-   whose value is its source text. Next diff builds: get the current value of the event handler (HTML §8.1.8.1) for the
-   act walk of core/events/listener_act.c, resting as the dispatch's does. Absence shows as: a page whose clicks are
-   inline handlers driven by no click. */
+/* The value of a listener record's callback, a new reference: for an event handler's place in the list, the handler's
+   own value, which is JS_NULL or, until something asks for it, the uncompiled handler. */
 static JSValue rec_listener_value(JSContext *ctx, JSValueConst target, JSAtom type, JSValueConst rec)
 {
     JSValue cb = JS_GetPropertyStr(ctx, rec, "cb"), map;
@@ -698,9 +698,18 @@ static JSValue rec_listener_value(JSContext *ctx, JSValueConst target, JSAtom ty
     if (!JS_IsObject(map)) { JS_FreeValue(ctx, map); return JS_NULL; }
     cb = JS_GetProperty(ctx, map, type);
     JS_FreeValue(ctx, map);
-    if (JS_IsFunction(ctx, cb)) return cb;
+    if (JS_IsFunction(ctx, cb) || event_target_handler_uncompiled(ctx, cb)) return cb;
     JS_FreeValue(ctx, cb);
     return JS_NULL;
+}
+
+bool event_target_handler_uncompiled(JSContext *ctx, JSValueConst cb)
+{
+    JSValue body = uncompiled_body(ctx, cb);
+    bool yes = !JS_IsUndefined(body);
+
+    JS_FreeValue(ctx, body);
+    return yes && !uncompiled_refused(ctx, cb);
 }
 
 /* Calls `visit` with the type and callback of each listener not removed, until it returns true. Returns whether
@@ -1407,6 +1416,17 @@ static JSValue uncompiled_body(JSContext *ctx, JSValueConst h)
     return b;
 }
 
+/* Whether a compile for an act (event_target_handler_compile_flow) found that `h`, an uncompiled handler, has no
+   function to give. The handler stays uncompiled, so the event that reaches it reports its SyntaxError. */
+static bool uncompiled_refused(JSContext *ctx, JSValueConst h)
+{
+    JSValue v = JS_GetPropertyStr(ctx, h, "refused");
+    bool refused = !JS_IsUndefined(v);
+
+    JS_FreeValue(ctx, v);
+    return refused;
+}
+
 /* The object environments that get the current value of the event handler step 3.9 puts around a handler (HTML
    §8.1.8.1): the node document for an element's handler, the form owner where there is one, and the element. A
    Window's handler has none. The bit number is the object's index in the carrier that handler_source's `with`
@@ -1414,6 +1434,10 @@ static JSValue uncompiled_body(JSContext *ctx, JSValueConst h)
 #define EH_SCOPE_DOCUMENT (1u << 0)
 #define EH_SCOPE_FORM     (1u << 1)
 #define EH_SCOPE_ELEMENT  (1u << 2)
+
+/* The head of the handler function, with step 3.9's parameter list. */
+static const char EH_PRE1[] = "(function (event) {\n";
+static const char EH_PRE5[] = "(function (event, source, lineno, colno, error) {\n";
 
 /* The program whose value is the handler function of HTML §8.1.8.1 step 3.9. Its length goes to `plen`, since a
    body may hold U+0000. Owned by the caller, who releases it with free().
@@ -1431,12 +1455,10 @@ static JSValue uncompiled_body(JSContext *ctx, JSValueConst h)
      close the wrapper. Step 3.7's probe refuses such a body, and handler_compile_run asserts that it ran. */
 static char *handler_source(JSContext *ctx, JSValueConst body, bool five, unsigned layers, size_t *plen)
 {
-    static const char PRE1[] = "(function (event) {\n";
-    static const char PRE5[] = "(function (event, source, lineno, colno, error) {\n";
     static const char POST[] = "\n})";
     static const char *const HEAD[3] = { "with (this[0]) ", "with (this[1]) ", "with (this[2]) " };
-    const char *pre = five ? PRE5 : PRE1;
-    size_t npre = (five ? sizeof PRE5 : sizeof PRE1) - 1;
+    const char *pre = five ? EH_PRE5 : EH_PRE1;
+    size_t npre = (five ? sizeof EH_PRE5 : sizeof EH_PRE1) - 1;
     size_t nbody = 0, nhead = 0, at = 0;
     const char *b = JS_ToCStringLen(ctx, &nbody, body);
     /* the semicolon after a program with heads */
@@ -1474,12 +1496,13 @@ static char *handler_source(JSContext *ctx, JSValueConst body, bool five, unsign
 
 /* A compile of HTML §8.1.8.1 step 3, held by the calling machine. `stage` is 0 when none is in flight,
    EHC_PROBE while step 3.7's parse rests, EHC_PARSE while step 3.9's program is parsed, and EHC_EVAL while it
-   is evaluated. `carrier` holds the scope objects between the parse and the evaluation. `accepted` is the
+   is evaluated. `for_act` is a compile no event asked for, whose refusal changes nothing a page can see. `carrier` holds the scope objects between the parse and the evaluation. `accepted` is the
    handler step 3.7 last found parsable. `syntax_error` is step 3.7.2's, which the caller takes and reports. */
 enum { EHC_EVAL = 1, EHC_PARSE = 2, EHC_PROBE = 3 };
 typedef struct {
     uint8_t       stage;
     uint8_t       layers;
+    bool          for_act;
     JSValue       carrier;
     JSValue       accepted;
     JSValue       syntax_error;
@@ -1490,6 +1513,7 @@ static void eh_compile_init(EhCompile *c)
 {
     c->stage = 0;
     c->layers = 0;
+    c->for_act = false;
     c->carrier = JS_UNDEFINED;
     c->accepted = JS_UNDEFINED;
     c->syntax_error = JS_UNDEFINED;
@@ -1531,7 +1555,8 @@ static int handler_current_run(JSContext *ctx, EhCompile *c, JSValueConst target
        159.0.8154.112 makes it null, so an element whose handler was asked for in a template's contents has none once
        it is inserted. Asked before the probe starts and not when it resumes. */
     if (!JS_IsUndefined(body) && c->stage == 0 && g_handler_terms->scripts_refused(ctx, target)) {
-        JS_SetPropertyStr(ctx, map, type, JS_NULL);
+        if (c->for_act) JS_SetPropertyStr(ctx, h, "refused", JS_TRUE);
+        else JS_SetPropertyStr(ctx, map, type, JS_NULL);
         JS_FreeValue(ctx, body);
         JS_FreeValue(ctx, h);
         JS_FreeValue(ctx, map);
@@ -1571,6 +1596,9 @@ static int handler_current_run(JSContext *ctx, EhCompile *c, JSValueConst target
             JS_FreeValue(ctx, probe);
             JS_FreeValue(ctx, c->accepted);
             c->accepted = JS_DupValue(ctx, h);
+        } else if (c->for_act) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_SetPropertyStr(ctx, h, "refused", JS_TRUE);
         } else {
             /* Steps 3.7.2 and 3.7.3: the caller reports it, since a report parks.
 
@@ -1584,7 +1612,7 @@ static int handler_current_run(JSContext *ctx, EhCompile *c, JSValueConst target
         JS_FreeValue(ctx, body);
         if (!parsable) {
             /* Step 3.7.1 sets the value to null and leaves the listener, so this is not handler_deactivate. */
-            JS_SetPropertyStr(ctx, map, type, JS_NULL);
+            if (!c->for_act) JS_SetPropertyStr(ctx, map, type, JS_NULL);
             JS_FreeValue(ctx, map);
             JS_FreeValue(ctx, h);
             *pout = JS_NULL;
@@ -1781,6 +1809,105 @@ static int handler_compile_run(JSContext *ctx, EhCompile *c, uint8_t *cphase, JS
     }
     *pout = fn;
     return 0;
+}
+
+/* The compile of an uncompiled handler for the act walk (event_target.h): its arguments are the target and the type. */
+#define EHA_STAGES(X)                                                                                          \
+    X(EHA_GET, "HTML §8.1.8.1 get the current value of the event handler step 3 (the compile alone, for an act "  \
+               "that will reach the handler)")
+enum { EHA_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const EHA_STEPS[] = { EHA_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    JSStepHdr hdr;       /* first */
+    uint8_t   started;   /* the fields below hold JS_UNDEFINED, which zeroed bytes are not */
+    uint8_t   cphase;
+    EhCompile ehc;
+    JSValue   cb[2];
+} EhActCompile;
+
+static void eha_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    EhActCompile *s = st;
+    int i;
+
+    if (!s->started) return;
+    STEP_CB_FOREACH(s->cb, i) v->val(ctx, &s->cb[i]);
+    eh_compile_visit(ctx, &s->ehc, v);
+}
+
+static int eha_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    EhActCompile *s = st;
+    JSValueConst target = step_arg(&s->hdr, 0);
+    const char *type = JS_ToCString(ctx, step_arg(&s->hdr, 1));
+    JSValue h = JS_UNDEFINED;
+    int r = 0, k;
+
+    CHECK(type != NULL, "an inline handler's compile: OOM reading its event type");
+    if (!s->started) {
+        s->started = 1;
+        STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
+        eh_compile_init(&s->ehc);
+        s->ehc.for_act = true;
+    }
+    if (s->ehc.stage == 0 || s->ehc.stage == EHC_PROBE) {
+        bool owed;
+
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        r = handler_current_run(ctx, &s->ehc, target, type, &h);
+        owed = r == 0 && handler_compile_owed(ctx, h);
+        JS_FreeValue(ctx, h);
+        if (!owed) goto out;
+        h = JS_UNDEFINED;
+    }
+    r = handler_compile_run(ctx, &s->ehc, &s->cphase, STEP_CB(s->cb), target, type, cb_result, &h, out_cb, out_argc);
+    if (r == 0) JS_FreeValue(ctx, h);   /* step 3.12 wrote it to the map */
+out:
+    JS_FreeCString(ctx, type);
+    return r > 0 ? r : r < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
+}
+
+static const JSTrampStepDef js_handler_act_def = {
+    sizeof(EhActCompile), eha_step, NULL, 0,
+    .visit = eha_visit,
+    .algorithm = "HTML §8.1.8.1 get the current value of the event handler, for an act",
+    .steps = EHA_STEPS
+};
+
+JSValue *event_target_handler_compile_flow(JSContext *ctx, JSValueConst target, const char *type)
+{
+    JSValue fn = JS_NewCFunction2(ctx, NULL, "compileHandler", 2, JS_CFUNC_step, g_handler_act_stepid);
+    JSValue t = JS_NewString(ctx, type), *base;
+    JSValueConst argv[2] = { event_target_receiver(ctx, target), t };
+
+    CHECK(!JS_IsException(fn) && !JS_IsException(t), "an inline handler's compile: OOM building its call");
+    base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 2, argv, false);
+    CHECK(base != NULL, "an inline handler's compile: OOM allocating its frame");
+    JS_FreeValue(ctx, t);
+    JS_FreeValue(ctx, fn);
+    return base;
+}
+
+char *event_target_handler_text(JSContext *ctx, JSValueConst fn)
+{
+    size_t n = 0, at;
+    const char *src = JS_FunctionSource(ctx, fn, EVENT_HANDLER_SCRIPT_NAME, &n);
+    char *out;
+
+    /* A function the handler's own body made has that script name too, and rarely the wrapper's text. */
+    if (src == NULL) return NULL;
+    at = sizeof EH_PRE1 - 2;   /* the wrapper's parenthesis is outside the function */
+    if (n < at || memcmp(src, EH_PRE1 + 1, at)) at = sizeof EH_PRE5 - 2;
+    if (n < at + 2 || (at == sizeof EH_PRE5 - 2 && memcmp(src, EH_PRE5 + 1, at)) || memcmp(src + n - 2, "\n}", 2))
+        return NULL;
+    n = strnlen(src + at, n - at - 2);   /* to the first U+0000 */
+    out = lexbor_malloc(n + 1);
+    CHECK(out != NULL, "an inline handler's text: OOM");
+    memcpy(out, src + at, n);
+    out[n] = '\0';
+    return out;
 }
 
 /* HTML §8.1.8.1's activate an event handler. The listener's callback is the marker, so DOM §2.7's own rule

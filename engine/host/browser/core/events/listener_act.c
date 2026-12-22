@@ -19,6 +19,7 @@
 #include "core/html/html_form.h"
 #include "core/html/input_checkedness.h"
 #include "core/html/input_value.h"
+#include "core/json_buf.h"
 #include "core/timing/thread_work.h"
 #include "solver/reclaim.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -168,16 +169,22 @@ static bool typing_type(const char *type)
     return !strcmp(type, "input") || !strcmp(type, "keyup") || !strcmp(type, "change");
 }
 
+/* An act's envelope, whose `handler` is the listener's name, or an inline handler's text. */
 static char *act_json(JSContext *ctx, JSValueConst fn, const char *kind, const char *type, const char *target)
 {
-    char *name = handler_name(ctx, fn);
-    size_t n = strlen(kind) + strlen(type) + strlen(target) + (name ? strlen(name) : 0) + 80;
-    char *out = lexbor_malloc(n);
+    char *name = handler_name(ctx, fn), *out;
+    JsonBuf b = { 0 };
 
-    CHECK(out, "listener act: OOM spelling an act");
-    snprintf(out, n, "{\"kind\":\"%s\",\"target\":\"%s\",\"type\":\"%s\"%s%s%s}", kind, target, type,
-             name ? ",\"handler\":\"" : "", name ? name : "", name ? "\"" : "");
+    if (!name) name = event_target_handler_text(ctx, fn);
+    json_buf_printf(&b, "{\"kind\":\"%s\",\"target\":\"%s\",\"type\":\"%s\"", kind, target, type);
+    if (name) {
+        json_buf_raw(&b, ",\"handler\":");
+        json_buf_str(&b, name);
+    }
+    json_buf_raw(&b, "}");
     free(name);
+    out = json_buf_take(&b);
+    CHECK(out != NULL, "listener act: OOM spelling an act");
     return out;
 }
 
@@ -398,6 +405,8 @@ struct ListenerActWalk {
     void *arg;
     JSValue fn;
     char *act, *key;
+    bool compiles;             /* the walk stops at a handler to compile, rather than passing it */
+    char *compile_type;        /* its type, where it stopped at one */
 };
 
 static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
@@ -406,6 +415,12 @@ static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
     char *act, *key;
 
     w->read++;
+    if (w->compiles && event_target_handler_uncompiled(w->ctx, cb)) {
+        if (!act_type_ok(type) && (w->u || strcmp(type, "message"))) return false;
+        w->compile_type = reclaim_strdup(type);
+        CHECK(w->compile_type, "listener act: OOM reading a handler's type");
+        return true;
+    }
     if (!JS_FunctionHasBody(cb)) return false;
     for (size_t i = 0; i < w->seen_n; i++) if (JS_VALUE_GET_PTR(w->seen[i]) == JS_VALUE_GET_PTR(cb)) return false;
     /* Met first here, so this is the holder and the type listener_act_of answers for it. */
@@ -437,7 +452,7 @@ static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
     return true;
 }
 
-ListenerActWalk *listener_act_walk_new(JSContext *ctx)
+ListenerActWalk *listener_act_walk_new(JSContext *ctx, bool compiles)
 {
     lxb_dom_document_t *d = document_associated(ctx);
     ListenerActWalk *w;
@@ -448,6 +463,7 @@ ListenerActWalk *listener_act_walk_new(JSContext *ctx)
     w->ctx = ctx;
     w->doc = w->next = lxb_dom_interface_node(d);
     w->fn = JS_UNDEFINED;
+    w->compiles = compiles;
     return w;
 }
 
@@ -460,7 +476,7 @@ static int walk_step_read(ListenerActWalk *w, uint64_t nodes,
                           JSValue *fn, char **key, char **act)
 {
     bool found = false;
-    JSValueConst win;
+    JSValueConst win, target = JS_UNDEFINED;
 
     DCHECK(w != NULL && !w->done && nodes >= 1 && skip != NULL && fn != NULL && key != NULL && act != NULL,
            "a listener act walk was stepped after its end, for no node, with no skip predicate or nowhere to put "
@@ -478,7 +494,7 @@ static int walk_step_read(ListenerActWalk *w, uint64_t nodes,
         w->next = shadow_root_next_in_shadow_including(w->ctx, u, w->doc);
         w->u = u;
         w->read++;
-        if (JS_IsObject(wrap)) found = event_target_listeners_each(w->ctx, wrap, act_walk_visit, w);
+        if (JS_IsObject(wrap)) found = event_target_listeners_each(w->ctx, target = wrap, act_walk_visit, w);
     }
     if (!found && w->next) {
         thread_work_charge(THREAD_WORK_DOM_WALK, w->read);
@@ -488,11 +504,18 @@ static int walk_step_read(ListenerActWalk *w, uint64_t nodes,
         w->nodes_done = true;
         win = document_window_of(w->doc);
         w->u = NULL;
-        if (JS_IsObject(win)) found = event_target_listeners_each(w->ctx, win, act_walk_visit, w);
+        if (JS_IsObject(win)) found = event_target_listeners_each(w->ctx, target = win, act_walk_visit, w);
     }
     thread_work_charge(THREAD_WORK_DOM_WALK, w->read);
-    DCHECK(found == (w->act != NULL), "a listener act walk stopped with no act, or found one and went on");
+    DCHECK(found == (w->act != NULL || w->compile_type != NULL),
+           "a listener act walk stopped with no act and no handler to compile, or found one and went on");
     w->done = true;
+    if (w->compile_type) {
+        *fn = JS_DupValue(w->ctx, target);
+        *act = w->compile_type;
+        w->compile_type = NULL;
+        return LISTENER_ACT_COMPILE;
+    }
     *fn = w->fn;
     *key = w->key;
     *act = w->act;
@@ -509,13 +532,14 @@ void listener_act_walk_free(ListenerActWalk *w)
     JS_FreeValue(w->ctx, w->fn);
     free(w->act);
     free(w->key);
+    free(w->compile_type);
     free(w);
 }
 
 static char *act_next_read(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key),
                            void *arg, JSValue *fn, char **key)
 {
-    ListenerActWalk *w = listener_act_walk_new(ctx);
+    ListenerActWalk *w = listener_act_walk_new(ctx, /*compiles*/ false);
     char *act = NULL;
 
     DCHECK(skip != NULL && fn != NULL && key != NULL,

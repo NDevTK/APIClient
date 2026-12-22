@@ -92130,19 +92130,13 @@ int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out)
 /* The source text of the function the nearest page frame runs (js_page_frame's), when that function was compiled
    under the script name `script_name`: JSFunctionBytecode.source, which the parser keeps for every function.
    Answers NULL at host time and for a body of any other script. Borrowed; valid while that frame stands. */
-const char *JS_RunningPageSource(JSContext *ctx, const char *script_name, size_t *len)
+static const char *js_body_source(JSContext *ctx, const JSFunctionBytecode *b, const char *script_name, size_t *len)
 {
-    JSStackFrame *sf;
-    JSFunctionBytecode *b;
     const char *name;
     bool same;
 
-    DCHECK(script_name != NULL && len != NULL, "a page frame's source was asked for no script name or with "
-                                               "nowhere to put its length");
-    sf = js_page_frame(ctx->rt);
-    if (sf == NULL)
-        return NULL;
-    b = JS_GetFunctionBytecode(sf->cur_func);
+    DCHECK(script_name != NULL && len != NULL, "a function's source was asked for no script name or with nowhere to "
+                                               "put its length");
     if (b->source == NULL || b->filename == JS_ATOM_NULL)
         return NULL;
     name = JS_AtomToCString(ctx, b->filename);
@@ -92153,6 +92147,19 @@ const char *JS_RunningPageSource(JSContext *ctx, const char *script_name, size_t
         return NULL;
     *len = (size_t)b->source_len;
     return b->source;
+}
+
+const char *JS_RunningPageSource(JSContext *ctx, const char *script_name, size_t *len)
+{
+    JSStackFrame *sf = js_page_frame(ctx->rt);
+
+    return sf ? js_body_source(ctx, JS_GetFunctionBytecode(sf->cur_func), script_name, len) : NULL;
+}
+
+const char *JS_FunctionSource(JSContext *ctx, JSValueConst fn, const char *script_name, size_t *len)
+{
+    DCHECK(JS_FunctionHasBody(fn), "the source of a function was asked of a value with no bytecode body");
+    return js_body_source(ctx, JS_VALUE_GET_OBJ(fn)->u.func.function_bytecode, script_name, len);
 }
 
 /* A suspended activation's site, JS_RunningSiteHash's walk over the chain the preempt stashed: innermost first

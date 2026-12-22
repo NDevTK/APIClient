@@ -2575,6 +2575,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/unkaddr.h"
 #include "fixture/unkopen.h"
 #include "fixture/clonehandler.h"
+#include "fixture/inlineact.h"
 #include "fixture/linkfollow.h"
 #include "fixture/popbutton.h"
 #include "fixture/eventwhich.h"
@@ -3296,6 +3297,7 @@ TF_DOCS[] = {
     { "unkaddr", HTML_UNKADDR },
     { "unkopen", HTML_UNKOPEN },
     { "clonehandler", HTML_CLONEHANDLER },
+    { "inlineact", HTML_INLINEACT },
     { "linkfollow", HTML_LINKFOLLOW },
     { "linkunk", HTML_LINKUNK },
     { "popbutton", HTML_POPBUTTON },

@@ -16,7 +16,7 @@
    `input`, `keyup` or `change` listener `fn` is, `drop` for a person dropping a file on the target, `message`
    for a postMessage to the Window; `target` is a locator a page script can resolve (`#id` for a unique
    identifier, otherwise a tag path from the document element, or `document` / `window`); `handler` is the
-   listener's own `name` where it is a non-empty identifier, for a reader. Asked in the running flow's world, so
+   listener's own `name` where it is a non-empty identifier, or the text of an inline handler, for a reader. Asked in the running flow's world, so
    it reads the registrations that world holds. malloc'd. */
 char *listener_act_of(JSContext *ctx, JSValueConst fn);
 
@@ -36,9 +36,13 @@ char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn,
    across a rest, offering the host its turn by the nodes and listener entries it read. A step answers -1 when nodes are left to read, otherwise 1 with the act, its listener and key
    handed over as listener_act_next hands them, or 0 with none; the walk is then done and steps no more. The
    walk holds a reference to each listener it met and a pointer to the next node, so its caller steps it again
-   before the flow runs anything else (solver/engine.c's flow_step), and every stint reads one tree. */
+   before the flow runs anything else (solver/engine.c's flow_step), and every stint reads one tree.
+   A walk that `compiles` also stops at an inline handler nothing has compiled, of a type an act causes, and answers
+   LISTENER_ACT_COMPILE with the handler's target in `*fn` (a new reference), its type in `*act` (malloc'd) and no key:
+   the caller compiles it (event_target_handler_compile_flow), and a later walk finds the function. */
 typedef struct ListenerActWalk ListenerActWalk;
-ListenerActWalk *listener_act_walk_new(JSContext *ctx);
+#define LISTENER_ACT_COMPILE 2
+ListenerActWalk *listener_act_walk_new(JSContext *ctx, bool compiles);
 int listener_act_walk_step(ListenerActWalk *w, uint64_t nodes,
                            bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key), void *arg,
                            JSValue *fn, char **key, char **act);

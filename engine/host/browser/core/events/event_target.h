@@ -501,6 +501,20 @@ char *event_target_listener_type_of(JSContext *ctx, JSValueConst target, JSValue
 bool event_target_listeners_each(JSContext *ctx, JSValueConst target,
                                  bool (*visit)(void *arg, const char *type, JSValueConst cb), void *arg);
 
+/* An inline handler (HTML §8.1.8.1) is source text until something asks for its value, which compiles it. The first
+   answers whether `cb`, as event_target_listeners_each hands it, is such a handler that a compile may give a function.
+   The second builds the call that compiles the handler of `target` for `type`, a flow's next frame that runs no page
+   code. A handler that does not parse is left as it was, for the event that reaches it to report.
+   The third is the source text of `fn`, a function with a body, where a handler's compile made it; NULL for any other,
+   malloc'd.
+   Named residual. Not covered: the compile puts the handler's form owner and document of that moment in its scope,
+   where a browser takes those of the first event. Next diff builds: the compile on the arm that performs the act.
+   Absence shows as: a button moved to another form before its first click, whose `onclick="fetch(name)"` reads the
+   first form's name. */
+bool event_target_handler_uncompiled(JSContext *ctx, JSValueConst cb);
+JSValue *event_target_handler_compile_flow(JSContext *ctx, JSValueConst target, const char *type);
+char *event_target_handler_text(JSContext *ctx, JSValueConst fn);
+
 /* DOM §2.7 Interface EventTarget's "ERASE ALL EVENT LISTENERS AND HANDLERS, given an EventTarget eventTarget" —
    both maps, in one call, because §8.1.8.1's handler lives in both of them. HTML §8.4.1 "Opening the input
    stream" steps 9 and 10 are the caller: every shadow-including inclusive descendant of the document, and then

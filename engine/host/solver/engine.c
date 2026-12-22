@@ -7651,6 +7651,7 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
        parent's HTML §6.10.1 Close requests task and must take that task's completion; an arm forked after a
        close request was asked stands in that answer until page code runs. */
     sib->close_req = parent->close_req;
+    DCHECK(!parent->handler_compile, "the compile of an inline handler for an act forked, and it asks no question");
     sib->close_req_asked = parent->close_req_asked;
     /* And its page epoch, which the bodies its parent's takes marked are read against (flow.h's `page_epoch`). */
     sib->page_epoch = parent->page_epoch;
@@ -10103,7 +10104,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
         const uint64_t unit = rest_unit_items(REST_UNIT_DOM_NODES);
         int found = 0;
 
-        if (f->act_walk == NULL) f->act_walk = listener_act_walk_new(ctx);
+        if (f->act_walk == NULL) f->act_walk = listener_act_walk_new(ctx, /*compiles*/ true);
         while (f->act_walk) {
             found = listener_act_walk_step(f->act_walk, unit, listener_act_asked, &skip, &fn, &dispatched, &act);
             if (found >= 0 || JS_FlowCompileOffer()) break;
@@ -10112,6 +10113,13 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
         /* A walk that found an act is spent; one that found none stays, done, as this boundary's answer for
            this document (engine_acts_offer). */
         if (found > 0) { listener_act_walk_free(f->act_walk); f->act_walk = NULL; }
+        if (found == LISTENER_ACT_COMPILE) {
+            flow_install_base(f, ctx, event_target_handler_compile_flow(ctx, fn, act));
+            f->handler_compile = 1;
+            JS_FreeValue(ctx, fn);
+            free(act);
+            return STEP_UNIT_HANDLER_COMPILE;
+        }
     }
     if (!act) return STEP_UNIT_NONE;
     DCHECK((dispatched != NULL) == (strstr(act, "\"kind\":\"click\"") != NULL),
@@ -15623,9 +15631,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
             g_step_unit = started_here ? STEP_UNIT_START_PROGRAM : STEP_UNIT_RESUME_PROGRAM;
             /* Page code is about to run, so the close request's latch no longer describes the manager (see
                engine_close_request_fork). The request's own task releases it by its completion instead. */
-            if (!f->close_req) f->close_req_asked = 0;
-            flow_acts_asked_release(f);   /* and every act's question, for the same reason (flow.h's acts_asked) */
-            f->page_epoch++;              /* and every body a take marked (flow.h's `page_epoch`) */
+            if (!f->close_req && !f->handler_compile) f->close_req_asked = 0;
+            if (!f->handler_compile) {
+                flow_acts_asked_release(f);   /* and every act's question, for the same reason (flow.h's acts_asked) */
+                f->page_epoch++;              /* and every body a take marked (flow.h's `page_epoch`) */
+            }
             int r = JS_FlowResume(ctx, (JSValue *)flow_frame(f), &cv);
             engine_take_suspension(ctx);
             /* HTML §6.10.1 Close requests' step 9, taken where a task's completion value is in hand: "Alternative
@@ -15712,6 +15722,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
                       "and close actions cannot throw and DOM's inner invoke catches a listener's throw, so a step "
                       "in core/html/close_request.c or close_watcher.c threw; the value is the last entry of "
                       "`pageErrors`");
+            }
+            else if (JS_IsException(cv) && f->handler_compile) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                DFAIL("the compile of an inline handler for an act completed abruptly, and it runs no page code: a "
+                      "handler that does not parse is refused by HTML §8.1.8.1 step 3.7's probe");
             }
             /* A driven orphan that threw is the exploration surface, not a page error. The page never called this
                function; this engine did, with unknown input for every argument and the receiver, so
@@ -15877,6 +15892,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
            above; in release that DFAIL is compiled out, the build where a standing flag has nothing to say so. Its
            value was already read by the completion arm above. */
         f->close_req = 0;
+        f->handler_compile = 0;
         /* §8.1.4.4 step 8.3.1 takes the slot step 8's program vacated, and the cursor does not move: the report is
            the rest of this row's run a classic script, so the row is advanced once, at the report's completion.
            Everything the `if (!flow_frame(f))` block above would do, step 8.3.2's microtask checkpoint first, is skipped
