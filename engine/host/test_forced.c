@@ -790,10 +790,12 @@ static JSValue js_svg_resource_state(JSContext *ctx, JSValueConst this_val, int 
    (core/paint/painted_frame.h), rasterized as the composite does (document_paint_raster, so an iframe shows its
    child navigable's active document now) at the viewport's device ratio, as "rrggbb" hex; null where no rendering
    opportunity has painted the document, it has no rendered region, or the point lies outside it. A fixture's
-   own surface. */
+   own surface. The last raster answers for its frame until another is asked of, since a frame is immutable
+   (document_paint_serial), unless it shows a child navigable. */
 static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    static RasterSurface out;
+    static uint64_t held;
     const DocumentPaintFrame *frame = painted_frame_last(ctx);
-    RasterSurface out;
     DocumentPaintCount count;
     double x, y, dpr = viewport_device_pixel_ratio(ctx);
     uint8_t px[4];
@@ -804,18 +806,19 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     if (argc < 2 || JS_ToFloat64(ctx, &x, argv[0]) < 0 || JS_ToFloat64(ctx, &y, argv[1]) < 0)
         return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
     if (frame == NULL) return JS_NULL;
-    if (!document_paint_raster(frame, &out, &count)) {
+    if (held != document_paint_serial(frame)) {
+        const DisplayList *dl = document_paint_list(frame);
+
         raster_surface_free(&out);
-        return JS_NULL;
+        document_paint_raster(frame, &out, &count);
+        held = document_paint_serial(frame);
+        for (size_t i = 0; i < dl->n; i++)
+            if (dl->v[i].kind == DISPLAY_MARK_SURFACE) held = 0;
     }
     dx = (int)floor(x * dpr);
     dy = (int)floor(y * dpr);
-    if (dx < 0 || dy < 0 || dx >= out.width || dy >= out.height) {
-        raster_surface_free(&out);
-        return JS_NULL;
-    }
+    if (dx < 0 || dy < 0 || dx >= out.width || dy >= out.height) return JS_NULL;
     raster_surface_get(&out, dx, dy, px);
-    raster_surface_free(&out);
     snprintf(hex, sizeof hex, "%02x%02x%02x", px[0], px[1], px[2]);
     return JS_NewString(ctx, hex);
 }
