@@ -130,10 +130,7 @@ static JSValue key_event(JSContext *ctx, KeyState *s, const char *type, uint32_t
     JS_SetPropertyStr(realm, init, "code", JS_DupValue(realm, step_arg(&s->hdr, ARG_CODE)));
     JS_SetPropertyStr(realm, init, "location", JS_NewUint32(realm, key_arg_u32(ctx, s, ARG_LOCATION)));
     JS_SetPropertyStr(realm, init, "repeat", JS_NewBool(realm, JS_ToBool(ctx, step_arg(&s->hdr, ARG_REPEAT))));
-    JS_SetPropertyStr(realm, init, "shiftKey", JS_NewBool(realm, modifiers & ENGINE_KEY_SHIFT));
-    JS_SetPropertyStr(realm, init, "ctrlKey", JS_NewBool(realm, modifiers & ENGINE_KEY_CONTROL));
-    JS_SetPropertyStr(realm, init, "altKey", JS_NewBool(realm, modifiers & ENGINE_KEY_ALT));
-    JS_SetPropertyStr(realm, init, "metaKey", JS_NewBool(realm, modifiers & ENGINE_KEY_META));
+    ui_event_init_held(realm, init, modifiers);
     ev = keyboard_event_new_trusted(realm, type, init);
     JS_FreeValue(realm, init);
     CHECK(!JS_IsException(ev), "keyboard event manager: OOM building a key event");

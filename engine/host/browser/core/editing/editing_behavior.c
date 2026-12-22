@@ -32,6 +32,8 @@ EditorCommand editing_behavior_command(const char *key, uint32_t modifiers)
     };
     char letter[2] = { 0, 0 };
 
+    /* A lock and AltGraph are no part of a key binding, as Blink's EditingBehavior masks them. */
+    modifiers &= C | S | ENGINE_KEY_ALT | ENGINE_KEY_META;
     /* Blink matches the key code, which Caps Lock leaves as it is. */
     if (key[0] != '\0' && key[1] == '\0') {
         letter[0] = (char)tolower((unsigned char)key[0]);

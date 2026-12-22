@@ -46,8 +46,9 @@ use apiclient_engine::abi::{
 };
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits, engine_text};
 use apiclient_engine::protocol::{
-    Grade, PERSON_KEY_ALT, PERSON_KEY_CONTROL, PERSON_KEY_META, PERSON_KEY_SHIFT, PaintLayer,
-    PersonKey, PersonWheel, Picture, PointerKind,
+    Grade, PERSON_KEY_ALT, PERSON_KEY_ALT_GRAPH, PERSON_KEY_CAPS_LOCK, PERSON_KEY_CONTROL,
+    PERSON_KEY_META, PERSON_KEY_NUM_LOCK, PERSON_KEY_SHIFT, PaintLayer, PersonKey, PersonWheel,
+    Picture, PointerKind,
 };
 use apiclient_net::{Header, NetProcess};
 use apiclient_sandbox::pump::{Next, Pump};
@@ -7245,6 +7246,9 @@ pub fn modifier_bits(m: &Modifiers) -> u32 {
         (m.control, PERSON_KEY_CONTROL),
         (m.alt, PERSON_KEY_ALT),
         (m.meta, PERSON_KEY_META),
+        (m.alt_graph, PERSON_KEY_ALT_GRAPH),
+        (m.caps_lock, PERSON_KEY_CAPS_LOCK),
+        (m.num_lock, PERSON_KEY_NUM_LOCK),
     ]
     .iter()
     .filter(|(held, _)| *held)
