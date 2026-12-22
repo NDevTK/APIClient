@@ -1189,6 +1189,64 @@ mod tests {
         assert_eq!(l.count(Section::Requests), (3, 3));
     }
 
+    /// A batch states several operations at one address, so it stands in the row of each, named by it, and still in one where
+    /// another has gone.
+    #[test]
+    fn a_batch_stands_in_the_row_of_each_operation() {
+        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let Row::Api(a) = api(1, "/gql") else {
+            unreachable!()
+        };
+        let row = |member: &str, value: &str| GroupRow {
+            key: GroupKey {
+                operation: Some(Operation {
+                    member: member.to_owned(),
+                    value: value.to_owned(),
+                }),
+                ..endpoint_of(&a)
+            },
+            kind: RequestKind::Call,
+            records: vec![(a.partition.clone(), a.identity)],
+            grades: [1, 0, 0],
+            security: 0,
+            params: vec![],
+            observed: vec![],
+            split: vec![],
+        };
+        let (cart, user) = (
+            row("operationName", "GetCart"),
+            row("sha256Hash", "0123456789abcdef"),
+        );
+        feed.upsert(Row::Api(a.clone()));
+        feed.upsert(Row::Group(Box::new(cart.clone())));
+        feed.upsert(Row::Group(Box::new(user)));
+        l.fold(&feed);
+        let shown = l.view(room(9), &feed, &[]);
+        assert_eq!(
+            mains(&shown)[1..],
+            ["/gql GetCart", "/gql query 01234567\u{2026}"]
+        );
+        l.act(PanelIntent::Row(1), &shown).unwrap();
+        feed.remove(&RowKey::Group(cart.key));
+        l.fold(&feed);
+        let shown = l.view(room(9), &feed, &[]);
+        let d = shown.detail.as_ref().expect("the request is still shown");
+        assert_eq!(d.title, "GET /gql query 01234567\u{2026}");
+        // What changes in the record reaches the row that is left.
+        let mut again = a;
+        again.driven = true;
+        feed.upsert(Row::Api(again));
+        l.fold(&feed);
+        l.act(PanelIntent::List, &shown).unwrap();
+        let shown = l.view(room(9), &feed, &[]);
+        assert_eq!(mains(&shown)[1..], ["/gql query 01234567\u{2026}"]);
+        assert!(
+            shown.rows[1]
+                .sub
+                .starts_with("in code this visit did not run")
+        );
+    }
+
     /// A part of an address taken for a value by its looks says so and is split with a click, which asks the zone and goes
     /// back to the list; a part that was split is put together the same way, and one the page's code computed offers
     /// neither. An operation is named beside the address it shares.
