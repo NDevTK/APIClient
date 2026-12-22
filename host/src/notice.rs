@@ -385,6 +385,9 @@ pub enum Effect {
     },
     /// `world.gone`: a world of this instance every peer may release.
     WorldGone(String),
+    /// `clipboard.write`: the text a copy or a cut of the person's puts on their clipboard, which the zone writes for
+    /// such an act alone (clipboard_access.rs).
+    ClipboardWrite(String),
     /// `person.act`: an act of the person this instance's world states it performed, which the zone relays to the
     /// instance re-executing that world only as one it handed (attest_person_act).
     PersonAct(PersonActNotice),
@@ -1246,6 +1249,21 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
         } else {
             Effect::UnloadChecked { canceled }
         });
+    }
+    if verb == "clipboard.write" {
+        // The text is the person's, so a refusal does not state it.
+        let record = f.get(1).filter(|_| f.len() == 2);
+        let text = record
+            .and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok())
+            .and_then(|v| Some(v.get("text")?.as_str()?.to_owned()));
+        return text.map(Effect::ClipboardWrite).ok_or_else(|| {
+            EngineFailure("a clipboard.write notice is not one record of a text".to_owned())
+        });
+    }
+    // A text control of a script-less document changed under the person's keys, which only the window's own surfaces
+    // are told apart by (chrome.rs); a page's changes nothing of the zone's.
+    if verb == "field.value" {
+        return Ok(Effect::None);
     }
     if verb == "unload.done" {
         if f.len() != 1 {
