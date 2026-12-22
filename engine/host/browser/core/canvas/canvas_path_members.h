@@ -28,10 +28,8 @@
  * default path on its state record. So the includer resolves its own path — including the brand check, which
  * is a `TypeError` over a page-supplied receiver rather than an assert — and hands the ARRAY over.
  *
- * `roundRect` IS NOT IN THIS LIST AND ITS ABSENCE IS DELIBERATE. §4.12.5.1.6 declares TEN members and this is
- * nine of them; the tenth is a named residual at each includer's install, because its `radii` position is a
- * three-armed union no position in this platform declares yet. Placing it here would be a member whose
- * argument nothing converts. */
+ * `roundRect`, the tenth member, is not in this list: its radii convert through a cursor that parks, so each includer
+ * declares it as a step machine over core/canvas/canvas_radii.h and canvas_path_round_rect. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CANVAS_CANVAS_PATH_MEMBERS_H
 #define ENGINE_HOST_BROWSER_CORE_CANVAS_CANVAS_PATH_MEMBERS_H
 

@@ -543,20 +543,15 @@ int canvas_path_member(JSContext *ctx, JSValueConst path, int magic, int argc, J
     return 0;
 }
 
-int canvas_path_member_mapped(JSContext *ctx, JSValueConst path, int magic, int argc, JSValueConst *argv,
-                              const double m[6])
+/* A member's steps read the last point and the subpath's start, so under a matrix they run on a path of their own whose
+   header is `path`'s in the arguments' space (cp_user_begin, a fresh path), and the operations they add are mapped back
+   (cp_user_end, which releases it). */
+static JSValue cp_user_begin(JSContext *ctx, JSValueConst path, const double inverse[6])
 {
-    double inverse[6], x, y;
-    RasterPath mapped;
-    JSValue user;
-    int r;
+    JSValue user = canvas_path_new(ctx);
+    double x, y;
 
-    if (affine_is_identity(m)) return canvas_path_member(ctx, path, magic, argc, argv);
-    if (!affine_invert(inverse, m)) return 0;
-    /* The member's steps read the last point and the subpath's start, so they run on a path of their own whose header is
-       `path`'s in the arguments' space, and the operations they add are mapped back. */
-    user = canvas_path_new(ctx);
-    if (JS_IsException(user)) return -1;
+    if (JS_IsException(user)) return user;
     affine_map(inverse, canvas_path_header(ctx, path, CANVAS_PATH_CUR_X), canvas_path_header(ctx, path, CANVAS_PATH_CUR_Y),
                &x, &y);
     cp_set_cur(ctx, user, x, y);
@@ -565,13 +560,128 @@ int canvas_path_member_mapped(JSContext *ctx, JSValueConst path, int magic, int 
     cp_set(ctx, user, CANVAS_PATH_START_X, x);
     cp_set(ctx, user, CANVAS_PATH_START_Y, y);
     cp_set(ctx, user, CANVAS_PATH_NSUB, canvas_path_header(ctx, path, CANVAS_PATH_NSUB));
-    r = canvas_path_member(ctx, user, magic, argc, argv);
-    if (r == 0) {
-        raster_path_init(&mapped);
-        canvas_path_to_raster(ctx, user, m, &mapped);
-        canvas_path_append_raster(ctx, path, &mapped);
-        raster_path_free(&mapped);
-    }
+    return user;
+}
+
+static void cp_user_end(JSContext *ctx, JSValueConst path, JSValue user, const double m[6])
+{
+    RasterPath mapped;
+
+    raster_path_init(&mapped);
+    canvas_path_to_raster(ctx, user, m, &mapped);
+    canvas_path_append_raster(ctx, path, &mapped);
+    raster_path_free(&mapped);
     JS_FreeValue(ctx, user);
-    return r;
+}
+
+void canvas_path_add_mapped(JSContext *ctx, JSValueConst dst, JSValueConst src, const double m[6])
+{
+    RasterPath mapped;
+    double x, y;
+
+    if (canvas_path_is_empty(ctx, src)) return;
+    raster_path_init(&mapped);
+    canvas_path_to_raster(ctx, src, m, &mapped);
+    canvas_path_append_raster(ctx, dst, &mapped);
+    x = mapped.cur_x;
+    y = mapped.cur_y;
+    raster_path_free(&mapped);
+    cp_open_subpath(ctx, dst, x, y);
+}
+
+/* The corners in the order the outline meets them from (x, y), each with its two radii, `r` indexed upper left, upper
+   right, lower right, lower left of the rectangle whose first corner is (x, y). A negative side runs its axis backwards,
+   which is the flip the standard states. */
+static void cp_rounded_outline(JSContext *ctx, JSValueConst path, const double a[4], double r[4][2])
+{
+    /* The corner's place in units of the sides, and the angle its quarter starts at, in quarter turns. */
+    static const int CORNER[4][3] = { { 1, 0, 3 }, { 1, 1, 0 }, { 0, 1, 1 }, { 0, 0, 2 } };
+    double dx = a[2] < 0 ? -1 : 1, dy = a[3] < 0 ? -1 : 1, p[2];
+    int k;
+
+    cp_open_subpath(ctx, path, a[0] + dx * r[0][0], a[1]);
+    for (k = 0; k < 4; k++) {
+        const double *q = r[(k + 1) % 4];
+        double cx = a[0] + CORNER[k][0] * a[2], cy = a[1] + CORNER[k][1] * a[3], from, to;
+
+        if (q[0] == 0 || q[1] == 0) {
+            p[0] = cx;
+            p[1] = cy;
+            cp_push(ctx, path, CANVAS_PATH_OP_LINE, p, 2);
+            cp_set_cur(ctx, path, cx, cy);
+            continue;
+        }
+        cx += (CORNER[k][0] ? -dx : dx) * q[0];
+        cy += (CORNER[k][1] ? -dy : dy) * q[1];
+        from = CORNER[k][2] * (M_PI / 2);
+        to = from + M_PI / 2;
+        if (dy < 0) { from = -from; to = -to; }
+        if (dx < 0) { from = M_PI - from; to = M_PI - to; }
+        canvas_path_ellipse(ctx, path, cx, cy, q[0], q[1], 0, from, to, dx * dy < 0);
+    }
+    cp_push(ctx, path, CANVAS_PATH_OP_CLOSE, NULL, 0);
+}
+
+int canvas_path_round_rect(JSContext *ctx, JSValueConst path, const double rect[4], const CanvasRadii *radii,
+                           const double m[6])
+{
+    /* Which of a list's radii each corner takes, by the list's length, upper left first and clockwise. */
+    static const uint8_t PICK[4][4] = { { 0, 0, 0, 0 }, { 0, 1, 0, 1 }, { 0, 1, 2, 1 }, { 0, 1, 2, 3 } };
+    double inverse[6], r[4][2], scale = 1, side, sum;
+    JSValue user;
+    uint32_t i;
+    int k;
+
+    if (radii->n < 1 || radii->n > 4) {
+        JS_ThrowRangeError(ctx, "%u radii provided. Between one and four radii are necessary.", radii->n);
+        return -1;
+    }
+    if (!affine_invert(inverse, m) || !cp_finite2(rect[0], rect[1]) || !cp_finite2(rect[2], rect[3])) return 0;
+    for (i = 0; i < radii->n; i++) {
+        if (!cp_finite2(radii->r[i][0], radii->r[i][1])) return 0;
+        if (radii->r[i][0] < 0 || radii->r[i][1] < 0) {
+            JS_ThrowRangeError(ctx, "a radius of roundRect is negative");
+            return -1;
+        }
+    }
+    user = cp_user_begin(ctx, path, inverse);
+    if (JS_IsException(user)) return -1;
+    if (rect[2] == 0 || rect[3] == 0) {
+        canvas_path_rect(ctx, user, rect[0], rect[1], rect[2], rect[3]);
+        cp_user_end(ctx, path, user, m);
+        return 0;
+    }
+    for (k = 0; k < 4; k++) memcpy(r[k], radii->r[PICK[radii->n - 1][k]], sizeof r[k]);
+    /* css-backgrounds-3 §4.5 "Corner Overlap": side k joins corners k and k + 1, along x where k is even. */
+    for (k = 0; k < 4; k++) {
+        side = fabs(rect[2 + k % 2]);
+        sum = r[k][k % 2] + r[(k + 1) % 4][k % 2];
+        if (sum > side) scale = fmin(scale, side / sum);
+    }
+    for (k = 0; k < 4; k++) {
+        r[k][0] *= scale;
+        r[k][1] *= scale;
+    }
+    cp_rounded_outline(ctx, user, rect, r);
+    cp_open_subpath(ctx, user, rect[0], rect[1]);
+    cp_user_end(ctx, path, user, m);
+    return 0;
+}
+
+int canvas_path_member_mapped(JSContext *ctx, JSValueConst path, int magic, int argc, JSValueConst *argv,
+                              const double m[6])
+{
+    double inverse[6];
+    JSValue user;
+
+    if (affine_is_identity(m)) return canvas_path_member(ctx, path, magic, argc, argv);
+    if (!affine_invert(inverse, m)) return 0;
+    user = cp_user_begin(ctx, path, inverse);
+    if (JS_IsException(user)) return -1;
+    if (canvas_path_member(ctx, user, magic, argc, argv) < 0) {
+        JS_FreeValue(ctx, user);
+        return -1;
+    }
+    cp_user_end(ctx, path, user, m);
+    return 0;
 }

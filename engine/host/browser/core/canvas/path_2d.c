@@ -1,5 +1,6 @@
 /* HTML §4.12.5.1.7 "Path2D objects", and §4.12.5.1.6 "Building paths"'s mixin members placed on its
    prototype. See path_2d.h for why this is buildable with no rendering context. */
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -10,8 +11,10 @@
 #include "core/agent_state.h"
 #include "core/canvas/canvas_path.h"
 #include "core/canvas/canvas_path_members.h"
+#include "core/canvas/canvas_radii.h"
 #include "core/canvas/path_2d.h"
 #include "core/canvas/svg_path_data.h"
+#include "core/geometry/dom_matrix.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "solver/cow.h"
@@ -31,8 +34,9 @@ static int g_id_ctor = -1;
    THE THREE TABLES THAT STOOD HERE ARE DELETED RATHER THAN KEPT BESIDE IT: an enum, a name table and an argc
    table copied per includer are three facts free to disagree about an arity, and CLAUDE.md
    §A-superseded-system-is-DELETED-in-the-same-diff forbids the copy surviving the thing that replaced it.
-   `roundRect` is absent from the mixin's list too — see the residual at the install below. */
+   `roundRect` is outside the mixin's list, as a step machine of this file. */
 static int g_id_m[CANVAS_PATH_M_COUNT];
+static int g_id_add_path = -1, g_id_round_rect = -1;
 
 /* The record is written once, by its mint, and never again, so it answers const and nothing captures it.
    The path array's own element writes are captured by the heap's delta, at JS_SetPropertyInternal2's head. */
@@ -182,12 +186,65 @@ static JSValue js_p2d_member(JSContext *ctx, JSValueConst this_val, int argc, JS
     return canvas_path_member(ctx, path, magic, argc, argv) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
+/* §4.12.5.1.7's addPath(path, transform): a matrix with an element that is no finite number adds nothing (step 3). */
+static JSValue js_p2d_add_path(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
+{
+    JSValue dst = p2d_path_of(ctx, this_val);
+    double m[6];
+    int i;
+
+    (void)magic;
+    if (JS_IsException(dst)) return dst;
+    if (dom_matrix_init_2d(ctx, argc > 1 ? argv[1] : JS_UNDEFINED, m) < 0) return JS_EXCEPTION;
+    for (i = 0; i < 6; i++)
+        if (!isfinite(m[i])) return JS_UNDEFINED;
+    canvas_path_add_mapped(ctx, dst, path_2d_path(argv[0]), m);
+    return JS_UNDEFINED;
+}
+
+static void p2d_round_rect_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    canvas_radii_visit(ctx, st, v);
+}
+
+#define P2D_ROUND_RECT_STAGES(X) X(P2D_ROUND_RECT, "HTML §4.12.5.1.6 roundRect() — its radii converted, then its steps")
+enum { IDL_STEP_STAGE_BASE(P2D_ROUND_RECT_STAGES) P2D_ROUND_RECT_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const P2D_ROUND_RECT_STEPS[] = { P2D_ROUND_RECT_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+static int js_p2d_round_rect(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValueConst *argv, JSValue cb_result,
+                             JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    static const double IDENTITY[6] = { 1, 0, 0, 1, 0, 0 };
+    CanvasRadiiWork *w = state;
+    JSValue path;
+    double a[4];
+    int r = canvas_radii_run(ctx, hdr, w, argc > 4 ? argv[4] : JS_UNDEFINED, &cb_result, out_cb, out_argc), i;
+
+    if (r > 0) return r;
+    if (r < 0) return JS_STEP_ABRUPT;
+    path = p2d_path_of(ctx, hdr->this_val);
+    if (JS_IsException(path)) return JS_STEP_ABRUPT;
+    for (i = 0; i < 4; i++)
+        if (!idl_number_of(ctx, IDL_UNRESTRICTED_DOUBLE, argv[i], &a[i])) a[i] = NAN;
+    if (canvas_path_round_rect(ctx, path, a, &w->radii, IDENTITY) < 0) return JS_STEP_ABRUPT;
+    *presult = JS_UNDEFINED;
+    return JS_STEP_DONE;
+}
+
+static const IdlStepDecl P2D_ROUND_RECT_DECL = {
+    js_p2d_round_rect, sizeof(CanvasRadiiWork), p2d_round_rect_visit, NULL, "HTML §4.12.5.1.6 Path2D's roundRect()",
+    P2D_ROUND_RECT_STEPS
+};
+
 /* ---- the declaration and the per-realm install ------------------------------------------------------------ */
 
 void path_2d_init(JSContext *ctx)
 {
     JSClassDef def = { "Path2D", p2d_finalizer, p2d_gc_mark };
     static const IdlArgType CTOR[1] = { IDL_STRING_UNLESS_IFACE };
+    static const IdlArgType ADD_PATH[2] = { IDL_INTERFACE, IDL_DICT };
+    static const IdlArgType ROUND_RECT[5] = { IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE,
+                                              IDL_UNRESTRICTED_DOUBLE, IDL_ANY };
     int i;
 
     DCHECK(g_class == 0, "path_2d_init ran twice — §4.12.5.1.7's class is declared once per AGENT");
@@ -213,6 +270,14 @@ void path_2d_init(JSContext *ctx)
         if (opt >= 0) idl_optional_from(opt);
     }
 
+    g_id_add_path = idl_method_id_dict(ctx, ADD_PATH, 2, DOM_MATRIX_INIT_DECL.members, DOM_MATRIX_INIT_DECL.n,
+                                       js_p2d_add_path, 0);
+    idl_iface_brand(g_class);
+    idl_optional_from(1);
+    g_id_round_rect = idl_method_id_step(ctx, ROUND_RECT, 5, NULL, 0, &P2D_ROUND_RECT_DECL, 0);
+    idl_this_iface(path_2d_is, "Path2D");
+    idl_optional_from(4);
+
     agent_state_class("path_2d", &g_class, "§4.12.5.1.7's Path2D class, and the declaration latch");
     agent_state_id("path_2d", &g_id_ctor, "§4.12.5.1.7's constructor declaration");
     realm_declare_intrinsic(path_2d_install_realm);
@@ -220,41 +285,7 @@ void path_2d_init(JSContext *ctx)
 
 /* Web IDL §3.7.3's interface prototype object for §4.12.5.1.7 Path2D objects, its §3.7.1 interface object, and
    §3.8's property reference for the one name — for ONE realm.
- *
- * NAMED RESIDUAL — `addPath`. WHAT IS NOT COVERED: §4.12.5.1.7's `undefined addPath(Path2D path, optional
- * DOMMatrix2DInit transform = {})` is not placed on this prototype, so a page that calls it gets Web IDL's
- * TypeError for an absent member. WHAT THE NEXT DIFF BUILDS: Geometry Interfaces §6.1's "validate and fixup
- * (2D)" over a DOMMatrix2DInit declaration — whose `a`/`m11` pairs throw a TypeError when both are present and
- * not SameValueZero, and default to the identity otherwise — then Geometry Interfaces §6.3's "create a DOMMatrix
- * from a 2D dictionary" yielding the six elements addPath step 3 tests for infinity and NaN, and a `const double *m`
- * parameter on canvas_path_add_all which maps a MOVE/LINE/QUAD/CUBIC's coordinates directly and decomposes an
- * ARC, an affine image of an ellipse being another ellipse whose centre, two radii, rotation, parameter offset
- * and sweep direction all move. HOW ITS ABSENCE WOULD SHOW: a document that composes one path out of several
- * — the shape every drawing surface takes when it batches — reaches the member and its flow ends there,
- * having already built every path it was going to combine.
- *
- * NAMED RESIDUAL — `roundRect`. WHAT IS NOT COVERED: §4.12.5.1.6's `roundRect` is not placed, for the same
- * TypeError. WHAT THE NEXT DIFF BUILDS: an IdlArgType for its `optional (unrestricted double or DOMPointInit
- * or sequence<(unrestricted double or DOMPointInit)>) radii = 0` — a three-armed union no position in this
- * platform declares yet, which is a row in core/idl_args.h and a conversion beside it rather than a test in
- * this body, since §3.2.25's sequence clause reads @@iterator and can therefore park — and then the section's
- * own steps: the list-size RangeError, the per-radius normalization, the four-corner assignment for a list of
- * one, two, three or four, and the scale-to-prevent-overlap that CSS 'border-radius' shares. HOW ITS ABSENCE
- * WOULD SHOW: a page that rounds a rectangle ON A PATH rather than on a context reaches the member and its
- * flow ends there.
- * THIS CLAUSE ENDED `all on a rendering context and all feature-detected`, AND THE SECOND HALF IS REFUTED
- * RATHER THAN CORRECTED, because the reasoning it supports still holds and a reader re-deriving it from the
- * guards would re-state the absolute. The receiver half stands: every `roundRect` call in the mirrored corpus
- * is on a rendering context and none is on a `Path2D`, which is why this member is a residual here and
- * `addPath` is the one to build first. The `all` does not: measured over that mirror, `.roundRect` carries
- * THIRTEEN guard-shaped reads against SIXTEEN calls, and several calls sit in expressions with no presence
- * test of the member anywhere in them — so an absolute over a population is a promise about every site nobody
- * opened (CLAUDE.md §AN-OVER-CLAIM-IS-REFUTABLE), and one grep ends it. THE DERIVATION, because that corpus
- * is untracked by design and its figures move: count `.roundRect` in the mirror's `.js` files and read the
- * character that FOLLOWS each hit — `(` is a call and `?`, `??` or `&&` is a guard's read — with an invented
- * member name beside it as the control. Three of the reads are neither: they are a POLYFILL, installing its
- * own implementation under `CanvasRenderingContext2D.prototype.roundRect ?? (m.roundRect = P)`, whose body
- * builds the shape out of `this.moveTo`, `this.lineTo`, `this.ellipse` and `this.closePath`. */
+ */
 void path_2d_install_realm(JSContext *ctx)
 {
     JSValue proto, prev, ctor, global;
@@ -292,6 +323,8 @@ void path_2d_install_realm(JSContext *ctx)
     idl_install_method(ctx, proto, "rect",             g_id_m[CANVAS_PATH_M_RECT]);
     idl_install_method(ctx, proto, "arc",              g_id_m[CANVAS_PATH_M_ARC]);
     idl_install_method(ctx, proto, "ellipse",          g_id_m[CANVAS_PATH_M_ELLIPSE]);
+    idl_install_method(ctx, proto, "roundRect",        g_id_round_rect);
+    idl_install_method(ctx, proto, "addPath",          g_id_add_path);
 #if APICLIENT_DEV
     /* Every name the mixin declares, placed. A loop and therefore a `#if` block: a DCHECK's condition must be
        side-effect-free and these reads allocate — and the cursor is declared INSIDE it, because a declaration
@@ -331,6 +364,6 @@ void path_2d_free(void)
        path_2d_init consults it to decide whether it has anything to do — leaving it set would make a second
        agent's Path2D a class registered in a runtime that no longer exists. See core/agent_state.h. */
     g_class = 0;
-    g_id_ctor = -1;
+    g_id_ctor = g_id_add_path = g_id_round_rect = -1;
     for (i = 0; i < CANVAS_PATH_M_COUNT; i++) g_id_m[i] = -1;
 }

@@ -4,9 +4,8 @@
    A painting member records an operation on the canvas's bitmap (core/canvas/canvas_op.h) and getImageData paints what is
    recorded (core/html/html_canvas_element.h's canvas_bitmap_paint_step).
 
-   Named residual. Not covered: §4.12.5.1.18's `filter` and §4.12.5.1.6's roundRect. Next diff builds: roundRect's radii as a
-   declared type, whose conversion iterates and so can park, and the filter functions of core/css/css_filter.h over an
-   operation's layer. Absence shows as: `ctx.roundRect` and `ctx.filter` being undefined, which pages test for. */
+   Named residual. Not covered: §4.12.5.1.18's `filter`. Next diff builds: the filter functions of core/css/css_filter.h over
+   an operation's layer. Absence shows as: `ctx.filter` being undefined, which pages test for. */
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -25,6 +24,7 @@
 #include "core/canvas/canvas_path.h"
 #include "core/canvas/canvas_path_members.h"
 #include "core/canvas/canvas_pattern.h"
+#include "core/canvas/canvas_radii.h"
 #include "core/canvas/canvas_rendering_context_2d.h"
 #include "core/canvas/canvas_state.h"
 #include "core/canvas/canvas_text.h"
@@ -104,6 +104,7 @@ static const char *const NAMES[M_COUNT] = { CTX2D_ATTRIBUTES(CTX2D_NAME) CTX2D_M
 static JSClassID g_class;
 static int g_id[M_COUNT];
 static int g_id_path[CANVAS_PATH_M_COUNT];   /* the CanvasPath members, by core/canvas/canvas_path_members.h's magic */
+static int g_id_round_rect = -1;
 static JSValue g_state_key = JS_UNDEFINED;
 static JSAtom  g_atom_state = JS_ATOM_NULL;
 
@@ -853,6 +854,43 @@ static JSValue js_ctx2d_path_member(JSContext *ctx, JSValueConst this_val, int a
     JS_FreeValue(ctx, st);
     return r < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
+
+static void round_rect_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    canvas_radii_visit(ctx, st, v);
+}
+
+#define ROUND_RECT_STAGES(X) X(ROUND_RECT, "HTML §4.12.5.1.6 roundRect() — its radii converted, then its steps")
+enum { IDL_STEP_STAGE_BASE(ROUND_RECT_STAGES) ROUND_RECT_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const ROUND_RECT_STEPS[] = { ROUND_RECT_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+static int js_ctx2d_round_rect(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValueConst *argv,
+                               JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    CanvasRadiiWork *w = state;
+    JSValue st, path, d;
+    double a[4];
+    int r = canvas_radii_run(ctx, hdr, w, argc > 4 ? argv[4] : JS_UNDEFINED, &cb_result, out_cb, out_argc), i;
+
+    if (r > 0) return r;
+    if (r < 0) return JS_STEP_ABRUPT;
+    st = ctx2d_state_of(ctx, hdr->this_val, "roundRect");
+    if (JS_IsException(st)) return JS_STEP_ABRUPT;
+    for (i = 0; i < 4; i++) a[i] = ctx2d_number(ctx, argv[i]);
+    path = ctx2d_path(ctx, st);
+    d = ctx2d_drawing(ctx, st);
+    r = canvas_path_round_rect(ctx, path, a, &w->radii, canvas_state_of(d)->m);
+    JS_FreeValue(ctx, d);
+    JS_FreeValue(ctx, path);
+    JS_FreeValue(ctx, st);
+    *presult = JS_UNDEFINED;
+    return r < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
+}
+
+static const IdlStepDecl ROUND_RECT_DECL = {
+    js_ctx2d_round_rect, sizeof(CanvasRadiiWork), round_rect_visit, NULL,
+    "HTML §4.12.5.1.6 CanvasRenderingContext2D's roundRect()", ROUND_RECT_STEPS
+};
 
 /* ---- painting -------------------------------------------------------------------------------------------------- */
 
@@ -1611,6 +1649,8 @@ void canvas_rendering_context_2d_init(JSContext *ctx)
     static const IdlArgType DASH[1] = { IDL_SEQUENCE_UNRESTRICTED_DOUBLE };
     static const IdlArgType PATH_OR_RULE[2] = { IDL_STRING_UNLESS_IFACE, IDL_DOMSTRING };
     static const IdlArgType PATH[1] = { IDL_INTERFACE };
+    static const IdlArgType ROUND_RECT_ARGS[5] = { IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE,
+                                                   IDL_UNRESTRICTED_DOUBLE, IDL_ANY };
     /* The third position is the first overload's rule or the second's y, and a Number's string reads back as it. */
     static const IdlArgType POINT[4] = { IDL_UNRESTRICTED_DOUBLE_UNLESS_IFACE, IDL_UNRESTRICTED_DOUBLE, IDL_DOMSTRING,
                                          IDL_DOMSTRING };
@@ -1724,6 +1764,8 @@ void canvas_rendering_context_2d_init(JSContext *ctx)
         opt = canvas_path_member_optional_from(k);
         if (opt >= 0) idl_optional_from(opt);
     }
+    g_id_round_rect = idl_method_id_step(ctx, ROUND_RECT_ARGS, 5, NULL, 0, &ROUND_RECT_DECL, 0);
+    idl_optional_from(4);
 
     g_state_key = JS_NewPrivateSymbol(ctx, "canvasRenderingContext2DState");
     CHECK(!JS_IsException(g_state_key), "§4.12.5.1: the 2D context state slot key allocation failed");
@@ -1830,6 +1872,7 @@ void canvas_rendering_context_2d_install_realm(JSContext *ctx)
     idl_install_method(ctx, proto, "rect", g_id_path[CANVAS_PATH_M_RECT]);
     idl_install_method(ctx, proto, "arc", g_id_path[CANVAS_PATH_M_ARC]);
     idl_install_method(ctx, proto, "ellipse", g_id_path[CANVAS_PATH_M_ELLIPSE]);
+    idl_install_method(ctx, proto, "roundRect", g_id_round_rect);
     _Static_assert(CANVAS_PATH_M_COUNT == 9, "the CanvasPath mixin's members and this includer's installs differ");
 
     global = JS_GetGlobalObject(ctx);
@@ -1856,4 +1899,5 @@ void canvas_rendering_context_2d_free(JSRuntime *rt)
     g_class = 0;
     for (i = 0; i < M_COUNT; i++) g_id[i] = -1;
     for (i = 0; i < CANVAS_PATH_M_COUNT; i++) g_id_path[i] = -1;
+    g_id_round_rect = -1;
 }

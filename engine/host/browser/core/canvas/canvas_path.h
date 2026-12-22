@@ -92,18 +92,9 @@ int canvas_path_op_width(CanvasPathOp op);
    allocation failure, which the caller propagates. */
 JSValue canvas_path_new(JSContext *ctx);
 
-/* §4.12.5.1.6's operations. Each takes the path array the including interface holds.
-   THIS SENTENCE AND THIS FILE'S OPENING BOTH SAID `ten`, WHICH IS THE ONE ERROR A READER CATCHES WITH NO TREE
-   AND NO FETCH, because both halves are in the sentence: §4.12.5.1.6 declares TEN members and the list below
-   is NINE of them. `roundRect` is the tenth and is a named residual at each includer's install — so the count
-   was a claim about the SECTION standing where a claim about this COMPONENT belonged, and it is the LIST that
-   is kept rather than a corrected number, which is what stops the next member landing beside a stale digit.
-   THE RETURN IS 0 OR -1 WITH AN EXCEPTION PENDING, never a JSValue, because every one of them is `undefined`
-   in the IDL and the only thing a caller can do with the answer is propagate it. The three that can throw are
-   the three the standard says throw: arcTo and ellipse raise an "IndexSizeError" DOMException for a negative
-   radius. The rest return 0 always — an infinite or NaN argument is a silent return in every one of these
-   algorithms ("If either of the arguments are infinite or NaN, then return"), which is a DEFINED outcome and
-   not an error. */
+/* §4.12.5.1.6's operations, each over the path array the including interface holds. Each answers 0, or -1 with an
+   exception pending: arcTo and ellipse throw an "IndexSizeError" DOMException for a negative radius and roundRect a
+   RangeError, and an argument that is infinite or NaN is a silent return. */
 int canvas_path_move_to(JSContext *ctx, JSValueConst path, double x, double y);
 int canvas_path_close_path(JSContext *ctx, JSValueConst path);
 int canvas_path_line_to(JSContext *ctx, JSValueConst path, double x, double y);
@@ -114,24 +105,26 @@ int canvas_path_bezier_curve_to(JSContext *ctx, JSValueConst path, double cp1x, 
 int canvas_path_arc_to(JSContext *ctx, JSValueConst path, double x1, double y1, double x2, double y2,
                        double radius);
 int canvas_path_rect(JSContext *ctx, JSValueConst path, double x, double y, double w, double h);
+/* roundRect's list of radii as converted: `n` as the page gave it, and the first four as x and y. */
+typedef struct {
+    uint32_t n;
+    double   r[4][2];
+} CanvasRadii;
+/* HTML §4.12.5.1.6's roundRect() over x, y, w and h, on a path in the space `m` maps the arguments to. In Chrome 159's
+   order: a list that is not of one to four radii is a RangeError before anything else, a matrix with no inverse or a
+   coordinate that is no finite number adds nothing, and then each radius is judged in turn. */
+int canvas_path_round_rect(JSContext *ctx, JSValueConst path, const double rect[4], const CanvasRadii *radii,
+                           const double m[6]);
 int canvas_path_arc(JSContext *ctx, JSValueConst path, double x, double y, double radius,
                     double start_angle, double end_angle, bool counterclockwise);
 int canvas_path_ellipse(JSContext *ctx, JSValueConst path, double x, double y, double radius_x,
                         double radius_y, double rotation, double start_angle, double end_angle,
                         bool counterclockwise);
 
-/* §4.12.5.1.7's "add all subpaths of path to output" — the operation the `Path2D(path)` constructor's Path2D
-   arm is written in terms of, and the half of `addPath` that does not transform.
-   IT TAKES NO MATRIX, WHICH IS THE ADD-PATH RESIDUAL'S SHAPE RATHER THAN A MISSING ARGUMENT. §4.12.5.1.7
-   addPath step 5 is "Transform all the coordinates and lines in c by the transform matrix matrix", and an
-   ARC is transformed by its PARAMETERS and not by its points — an affine map of an ellipse is another
-   ellipse whose centre, two radii and rotation all move, which is a decomposition and not a coordinate map.
-   A `const double *m` parameter here with NULL at its only two call sites would be untested code wearing a
-   finished argument (CLAUDE.md §A-FIELD-A-CONSUMER-DEFAULTS); the diff that builds addPath adds the
-   parameter together with the caller that passes it.
-   THE DESTINATION'S HEADER TAKES THE SOURCE'S, because with no transform the appended stream ends exactly
-   where the source's does: its last point is the destination's last point, and its subpath count adds. */
+/* §4.12.5.1.7's "add all the subpaths of" `src` to `dst`, whose last point and subpath start are then `src`'s, and
+   addPath()'s of `src` mapped by `m`, whose last point then stands alone in a subpath of its own. */
 int canvas_path_add_all(JSContext *ctx, JSValueConst dst, JSValueConst src);
+void canvas_path_add_mapped(JSContext *ctx, JSValueConst dst, JSValueConst src, const double m[6]);
 
 /* Whether the path has no subpaths — §4.12.5.1.7 addPath step 1's "If the Path2D object path has no subpaths,
    then return", and the derived `need new subpath` flag. */
