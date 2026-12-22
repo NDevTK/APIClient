@@ -84,6 +84,17 @@ static void ct_value(JSContext *ctx, lxb_dom_element_t *el, CtBytes *out)
     JS_FreeValue(ctx, v);
 }
 
+lxb_char_t *control_shown_value(lxb_dom_element_t *el, size_t *len)
+{
+    JSContext *ctx = document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
+    CtBytes b = { NULL, 0, 0 };
+
+    if (ctx != NULL) ct_value(ctx, el, &b);
+    ct_add(&b, "", 1);
+    *len = b.n - 1;
+    return b.s;
+}
+
 /* `-webkit-text-security: disc` over the password: a U+2022 for each code point. */
 static void ct_obscure(CtBytes *b)
 {

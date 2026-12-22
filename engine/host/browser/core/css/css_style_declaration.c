@@ -3725,6 +3725,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     static const char *const BUTTONS[] = { "button", "submit", "reset", NULL };
     static const char *const BARE[] = { "hidden", "image", "file", NULL };
     static const char *const TICK[] = { "checkbox", "radio", NULL };
+    static const char *const FIELDS[] = { "date", "datetime-local", "month", "time", "week", NULL };
     static const char *const PLAIN_DISABLED[] = { "checkbox", "file", "hidden", "image", "radio", "range", NULL };
     static const char *const FIELD_BORDER = "light-dark(#767676, #858585)";
     lxb_dom_node_t *node = lxb_dom_interface_node(el);
@@ -3852,6 +3853,8 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     if (input && cssd_attr_is_ascii_ci(v, vlen, "file")) {
         cssd_form_set(f, "color", "inherit", false);
         cssd_form_set(f, "text-align", "start", true);
+        cssd_form_set(f, "white-space", "pre", false);
+        cssd_form_set(f, "text-overflow", "ellipsis", false);
     }
     if (input && cssd_type_in(v, vlen, TICK)) {
         cssd_form_padding(f, "initial", "initial");
@@ -3866,6 +3869,11 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
         cssd_form_margin(f, "2px", "2px", "2px", "2px");
         cssd_form_set(f, "color", "light-dark(#101010, #ffffff)", false);
     }
+    if (input && cssd_type_in(v, vlen, FIELDS)) {
+        cssd_form_set(f, "font-family", "monospace", false);
+        cssd_form_padding(f, "0", "0");
+        cssd_form_set(f, "padding-inline-start", "1px", false);
+    }
     if (button && disabled) {
         cssd_form_set(f, "background-color", "light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3))", false);
         cssd_form_border(f, NULL, NULL, "light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3))");
@@ -3877,6 +3885,8 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     }
     if (input && cssd_attr_is_ascii_ci(v, vlen, "color")) {
         cssd_form_set(f, "box-sizing", "border-box", false);
+        cssd_form_set(f, "inline-size", "50px", false);
+        cssd_form_set(f, "block-size", "27px", false);
         cssd_form_border(f, "1px", "solid", "ButtonBorder");
         cssd_form_padding(f, "1px", "2px");
         cssd_form_set(f, "background-color", "ButtonFace", false);

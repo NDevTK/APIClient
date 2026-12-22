@@ -2514,6 +2514,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/frameviewport.h"
 #include "fixture/svgres.h"
 #include "fixture/menulist.h"
+#include "fixture/inputparts.h"
 #include "fixture/gridfill.h"
 #include "fixture/gridtext.h"
 #include "fixture/flextext.h"
@@ -3286,6 +3287,7 @@ TF_DOCS[] = {
     { "frameviewport", HTML_FRAMEVIEWPORT },
     { "svgres", HTML_SVGRES },
     { "menulist", HTML_MENULIST },
+    { "inputparts", HTML_INPUTPARTS },
     { "gridfill", HTML_GRIDFILL },
     { "gridtext", HTML_GRIDTEXT },
     { "flextext", HTML_FLEXTEXT },

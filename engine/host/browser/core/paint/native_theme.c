@@ -39,7 +39,8 @@ void native_theme_part_size(NativeThemePart part, CssPx *width, CssPx *height)
 
 /* ui/color/color_provider_utils.cc's CompleteDefaultWebNativeRendererColorIdsDefinition, 0xAARRGGBB, light then dark:
    the resting colour of each id and its disabled one. */
-typedef enum { NT_BORDER, NT_ACCENT, NT_CHECKBOX_BACKGROUND, NT_BUTTON_BORDER, NT_BUTTON_FILL, NT_LIGHTEN_LAYER } NtColor;
+typedef enum { NT_BORDER, NT_ACCENT, NT_CHECKBOX_BACKGROUND, NT_BUTTON_BORDER, NT_BUTTON_FILL, NT_LIGHTEN_LAYER,
+               NT_SLIDER_BORDER, NT_SLIDER_FILL, NT_SLIDER } NtColor;
 static const uint32_t NT_COLORS[][2][2] = {
     [NT_BORDER]              = { { 0xff767676, 0xff858585 }, { 0x4d767676, 0xff626262 } },
     [NT_ACCENT]              = { { 0xff0075ff, 0xff99c8ff }, { 0x4d767676, 0xff757575 } },
@@ -47,6 +48,9 @@ static const uint32_t NT_COLORS[][2][2] = {
     [NT_BUTTON_BORDER]       = { { 0xff767676, 0xff6b6b6b }, { 0x4d767676, 0xff363636 } },
     [NT_BUTTON_FILL]         = { { 0xffefefef, 0xff6b6b6b }, { 0x4defefef, 0xff363636 } },
     [NT_LIGHTEN_LAYER]       = { { 0x33a9a9a9, 0xff3b3b3b }, { 0x33a9a9a9, 0xff3b3b3b } },
+    [NT_SLIDER_BORDER]       = { { 0x80767676, 0xff858585 }, { 0x4d767676, 0xff626262 } },
+    [NT_SLIDER_FILL]         = { { 0xffefefef, 0xff3b3b3b }, { 0x4defefef, 0xff363636 } },
+    [NT_SLIDER]              = { { 0xff0075ff, 0xff99c8ff }, { 0xffcbcbcb, 0xff757575 } },
 };
 
 static CssColor nt_color(NtColor id, const NativeThemeState *s)
@@ -224,6 +228,29 @@ void native_theme_paint_text_field(DisplayList *out, const CssPx rect[4], const 
     if (s->disabled) nt_rounded_mark(out, rect, r, 2, 0, nt_color(NT_LIGHTEN_LAYER, s));
     nt_rounded_mark(out, rect, r, 2, 0, nt_color(NT_CHECKBOX_BACKGROUND, s));
     nt_rounded_mark(out, rect, r, 2, 1, nt_color(NT_BORDER, s));
+}
+
+void native_theme_paint_slider(DisplayList *out, const CssPx rect[4], double position, bool rtl, const NativeThemeState *s)
+{
+    /* kSliderTrackHeight (8) and kSliderThumbWidth (16). */
+    NtRect box = nt_snapped(rect), track = box, thumb = box, value;
+    double w = box.x1 - box.x0, x;
+
+    DCHECK(position >= 0 && position <= 1, "a slider's thumb stands outside its track");
+    if (w <= 0 || box.y1 <= box.y0) return;
+    track.y0 = box.y0 + floor((box.y1 - box.y0 - 8) / 2);
+    track.y1 = track.y0 + 8;
+    x = (w - 16) * (rtl ? 1 - position : position);
+    thumb.x0 = box.x0 + x;
+    thumb.x1 = thumb.x0 + 16;
+    thumb.y0 = track.y0 - 4;
+    thumb.y1 = thumb.y0 + 16;
+    value = track;
+    if (rtl) value.x0 = thumb.x0; else value.x1 = thumb.x1;   /* its far end is under the thumb */
+    nt_rounded_mark(out, rect, track, 4, 0, nt_color(NT_SLIDER_FILL, s));
+    nt_rounded_mark(out, rect, value, 4, 0, nt_color(NT_SLIDER, s));
+    nt_rounded_mark(out, rect, nt_inset(track, 0.5), 4, 1, nt_color(NT_SLIDER_BORDER, s));
+    nt_rounded_mark(out, rect, thumb, 8, 0, nt_color(NT_SLIDER, s));
 }
 
 void native_theme_paint_menu_list_arrow(DisplayList *out, const CssPx rect[4], double border_left, double border_right,

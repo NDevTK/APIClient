@@ -1,7 +1,7 @@
 /* The web theme's control parts: Chromium's ui::NativeThemeBase (native_theme_base.cc at 159.0.8154.112), which
  * Blink's WebThemeEngine answers through on Linux, where NativeThemeAura overrides only the scrollbar parts.
  * Named residual. Not covered: the hovered and pressed colours, a customized accent (`accent-color`), the inner spin
- * button, the slider, the progress bar and the scrollbar parts. Next diff builds: the state from :hover and :active and
+ * button, a vertical slider, the progress bar and the scrollbar parts. Next diff builds: the state from :hover and :active and
  * those parts' painters. Absence shows as: a button under the pointer keeping its resting colour. */
 #ifndef ENGINE_HOST_BROWSER_CORE_PAINT_NATIVE_THEME_H
 #define ENGINE_HOST_BROWSER_CORE_PAINT_NATIVE_THEME_H
@@ -34,6 +34,10 @@ void native_theme_paint_checkbox(DisplayList *out, const CssPx rect[4], const Na
 void native_theme_paint_radio(DisplayList *out, const CssPx rect[4], const NativeThemeState *s);
 void native_theme_paint_button(DisplayList *out, const CssPx rect[4], const NativeThemeState *s);
 void native_theme_paint_text_field(DisplayList *out, const CssPx rect[4], const NativeThemeState *s);
+/* PaintSliderTrack and PaintSliderThumb over the control's border box: the horizontal track in its middle, filled from its
+   start to the thumb, whose centre is `position` of its way (0 at the start, 1 at the end); `rtl` puts the start at the
+   right. */
+void native_theme_paint_slider(DisplayList *out, const CssPx rect[4], double position, bool rtl, const NativeThemeState *s);
 /* PaintMenuList's arrow in `color`, at the end of a drop-down box with borders of `border_left` and `border_right`; `rtl`
    puts it at the left. */
 void native_theme_paint_menu_list_arrow(DisplayList *out, const CssPx rect[4], double border_left, double border_right,

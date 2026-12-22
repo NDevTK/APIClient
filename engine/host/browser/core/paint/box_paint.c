@@ -47,6 +47,7 @@
 #include "core/layout/flex_line.h"
 #include "core/layout/flex_position.h"
 #include "core/layout/control_text.h"
+#include "core/layout/input_part_size.h"
 #include "core/layout/layout_text_control.h"
 #include "core/layout/layout_theme.h"
 #include "core/layout/flow_position.h"
@@ -894,6 +895,12 @@ static bool bp_box_decoration(BpState *st, lxb_dom_element_t *el)
     case LAYOUT_THEME_APPEARANCE_TEXT_AREA: case LAYOUT_THEME_APPEARANCE_SEARCH_FIELD:
     case LAYOUT_THEME_APPEARANCE_MENULIST:
         break;
+    /* The slider is the control's content, over whatever box an author gives it. A vertical one is not painted
+       (core/paint/native_theme.h). */
+    case LAYOUT_THEME_APPEARANCE_SLIDER_HORIZONTAL:
+        if (!bp_background_color(st, el) || !bp_border(st, el)) return false;
+        if (!css_computed_keyword_is(el, "writing-mode", CSS_KEYWORD_HORIZONTAL_TB)) return true;
+        break;
     case LAYOUT_THEME_APPEARANCE_MENULIST_BUTTON:
         if (!bp_background_color(st, el) || !bp_border(st, el)) return false;
         break;
@@ -912,6 +919,10 @@ static bool bp_box_decoration(BpState *st, lxb_dom_element_t *el)
     case LAYOUT_THEME_APPEARANCE_RADIO:
         s.checked = html_form_input_checkedness(el);
         native_theme_paint_radio(st->out, rect, &s);
+        return true;
+    case LAYOUT_THEME_APPEARANCE_SLIDER_HORIZONTAL:
+        native_theme_paint_slider(st->out, rect, input_part_slider_position(el),
+                                  css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL), &s);
         return true;
     case LAYOUT_THEME_APPEARANCE_MENULIST: case LAYOUT_THEME_APPEARANCE_MENULIST_BUTTON:
         if (appearance == LAYOUT_THEME_APPEARANCE_MENULIST) native_theme_paint_text_field(st->out, rect, &s);
@@ -2246,6 +2257,33 @@ static bool bp_caret(BpState *st, lxb_dom_element_t *el)
     return true;
 }
 
+/* A colour well's swatch, the control's value in a 1px #777777 border, inside its wrapper's 4px and 2px of padding (Chrome
+   for Testing 159.0.8154.112), as marks over its content box. */
+static bool bp_color_swatch(BpState *st, lxb_dom_element_t *el)
+{
+    CssPx x, y, w = css_px_sub(used_value_content_px(el, false), css_px(4.0));
+    CssPx h = css_px_sub(used_value_content_px(el, true), css_px(8.0));
+    uint32_t rgb = input_part_color(el);
+    DisplayMark m;
+    int i;
+
+    if (w.px <= 0 || h.px <= 0) return true;
+    bp_content_box_origin(el, &x, &y);
+    for (i = 0; i < 2; i++) {
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_FILL_RECT;
+        m.color = css_color_make(CSS_COLOR_SPACE_SRGB, (rgb >> 16) / 255.0, (rgb >> 8 & 0xff) / 255.0,
+                                 (rgb & 0xff) / 255.0, 1, 0, true);
+        if (i == 0) m.color = css_color_make(CSS_COLOR_SPACE_SRGB, 0x77 / 255.0, 0x77 / 255.0, 0x77 / 255.0, 1, 0, true);
+        m.rect[0] = display_px(css_px_add(x, css_px(2.0 + i)));
+        m.rect[1] = display_px(css_px_add(y, css_px(4.0 + i)));
+        m.rect[2] = display_px(css_px_max(css_px_sub(w, css_px(2.0 * i)), css_px(0.0)));
+        m.rect[3] = display_px(css_px_max(css_px_sub(h, css_px(2.0 * i)), css_px(0.0)));
+        display_list_append(st->out, &m);
+    }
+    return true;
+}
+
 /* CSS 2.1 §E.2's step 7.2 for any box. A control that shows a text clips it, as its inner editor's `overflow` does: to the
    content box, or in a textarea, which is a scroll container, to the padding box. */
 static bool bp_content(BpState *st, lxb_dom_element_t *el)
@@ -2257,6 +2295,7 @@ static bool bp_content(BpState *st, lxb_dom_element_t *el)
     DisplayMark area;
     bool ok;
 
+    if (html_form_input_state(lxb_dom_interface_node(el)) == INPUT_STATE_COLOR) return bp_color_swatch(st, el);
     if (kind == CONTROL_TEXT_NONE) return bp_line_boxes(st, el);
     memset(&area, 0, sizeof area);
     memset(&edge, 0, sizeof edge);

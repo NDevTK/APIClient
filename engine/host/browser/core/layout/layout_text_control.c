@@ -21,6 +21,7 @@
 #include "core/html/integer_microsyntax.h"
 #include "core/html/number_microsyntax.h"
 #include "core/layout/box_subject.h"
+#include "core/layout/input_part_size.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/layout_text_control.h"
 #include "core/layout/layout_theme.h"
@@ -294,10 +295,9 @@ bool layout_text_control_default_size(lxb_dom_element_t *el, CssPx *inline_size,
     case INPUT_STATE_BUTTON:
         return false;
     default:
-        DFAILF("%s: Chrome 155 sizes this input state by its own part (the slider, the file button and label, "
-               "the date and time fields, the colour well). Build it",
-               box_subject(el, nbuf, sizeof nbuf));
-        return false;
+        DCHECKF(input_part_state(state), "%s: an input is in a state with no default size", box_subject(el, nbuf, sizeof nbuf));
+        input_part_default_size(el, state, inline_size, block_size);
+        return true;
     }
 }
 
@@ -352,6 +352,12 @@ bool layout_text_control_baseline(lxb_dom_element_t *el, CssPx *from_content_top
            which getComputedStyle reports. Next diff builds LayoutTheme::AdjustStyle's resets at the computed
            value. Absence shows as a checkbox an author gave a border or padding laid out larger than 13x13. */
         *from_content_top = css_px_sub(used_value_border_edge_px(el, true), used_value_leading_edge_px(el, true));
+        return true;
+    }
+    if (input_part_state(state)) {
+        *from_content_top = input_part_baseline(el, state, used_value_content_px(el, true),
+                                                css_px_sub(used_value_border_edge_px(el, true),
+                                                           used_value_leading_edge_px(el, true)));
         return true;
     }
     /* `-internal-align-content-block: center` centres the inner editor in the content box, as a button's

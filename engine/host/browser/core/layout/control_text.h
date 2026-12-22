@@ -34,6 +34,8 @@ void control_text_record_release(ControlTextRecord *r);
    `placeholder` where the value is empty, or the label of the select's selected option. Borrowed for the life of the
    current layout job, which sees no DOM write. An unknown value shows its example. */
 const lxb_char_t *control_text(lxb_dom_element_t *el, size_t *len);
+/* `input` `el`'s current value as its `*len` UTF-8 bytes, an unknown one's example, owned (lexbor_free). */
+lxb_char_t *control_shown_value(lxb_dom_element_t *el, size_t *len);
 /* Whether that text is the placeholder, which Chrome's sheet paints #757575. */
 bool control_text_is_placeholder(lxb_dom_element_t *el);
 
