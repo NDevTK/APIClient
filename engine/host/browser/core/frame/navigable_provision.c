@@ -74,7 +74,10 @@ static int commit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **ou
        params, which sets the entry's document to "a document for inline content that doesn't have a DOM" (an
        error page). Next diff builds that error Document in this agent for a refused provision. Its absence shows
        as a navigable whose cross-origin navigation the zone refused still answering as its old Document. */
-    if (JS_IsNull(answer)) return JS_STEP_DONE;
+    if (JS_IsNull(answer)) {
+        window_proxy_navigation_ended(proxy, commit_u32(ctx, s, COMMIT_NAVIGATION));
+        return JS_STEP_DONE;
+    }
     {
         JSValue seatedv = JS_GetPropertyStr(ctx, answer, "seated");
         const char *seated = JS_ToCString(ctx, seatedv);
@@ -112,6 +115,7 @@ static int commit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **ou
         flow_abort_document_load(flow_running(), window_proxy_doc(proxy));
         window_proxy_navigate_to_peer(ctx, proxy, incoming, url, origin);
         viewport_peer_child_committed(ctx, proxy);
+        window_proxy_navigation_ended(proxy, commit_u32(ctx, s, COMMIT_NAVIGATION));
         JS_FreeCString(ctx, url);
     }
     return JS_STEP_DONE;

@@ -265,6 +265,9 @@ typedef struct {
        makes with it. Per flow, through proxy_of, so two arms that each began a navigation keep their own. */
     uint32_t ongoing_navigation;
     uint32_t navigation_ids;
+    /* HTML §7.3.1 Navigables' "is delaying load events" of a child navigable, as the navigation that set it: from
+       its beginning until its document is made or it ends without one, 0 otherwise. Per flow, through proxy_of. */
+    uint32_t delaying_navigation;
     /* The queued plan-to-navigate task of the form submission scheduled into this navigable, 0 for none
        (window_proxy_planned_form_navigation). Per flow, through proxy_of. */
     uint64_t planned_form_navigation;
@@ -1190,7 +1193,26 @@ uint32_t window_proxy_set_ongoing_navigation(JSValueConst proxy)
     DCHECK(world_doc_hosted(p->doc), "a navigation was begun on a navigable whose active document a peer holds");
     CHECK(p->navigation_ids < UINT32_MAX, "window proxy: a navigable ran out of navigation IDs");
     p->ongoing_navigation = ++p->navigation_ids;
+    /* §7.4.2.2: "If navigable's parent is non-null, then set navigable's is delaying load events to true". */
+    if (proxy_has_parent(p)) p->delaying_navigation = p->ongoing_navigation;
     return p->ongoing_navigation;
+}
+
+void window_proxy_navigation_ended(JSValueConst proxy, uint32_t navigation_id)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "a navigation ended on something that is not a WindowProxy");
+    DCHECK(navigation_id != 0, "a navigation ended with no navigation ID: its load job carries one");
+    if (p->delaying_navigation == navigation_id) proxy_for_write(proxy)->delaying_navigation = 0;
+}
+
+bool window_proxy_delaying_load_events(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "something that is not a WindowProxy was asked whether it is delaying load events");
+    return p->delaying_navigation != 0;
 }
 
 uint32_t window_proxy_ongoing_navigation(JSValueConst proxy)

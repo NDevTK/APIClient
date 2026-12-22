@@ -1014,6 +1014,12 @@ uint32_t window_proxy_set_ongoing_navigation(JSValueConst proxy);
    for none. Per flow. */
 uint32_t window_proxy_ongoing_navigation(JSValueConst proxy);
 
+/* The navigation `navigation_id` has made its document, or has ended with none (a network error, a response that
+   is no document). A child navigable then stops delaying its parent's `load` (HTML §7.3.1 Navigables' "is
+   delaying load events"), unless a later navigation of it has begun. Per flow. */
+void window_proxy_navigation_ended(JSValueConst proxy, uint32_t navigation_id);
+bool window_proxy_delaying_load_events(JSValueConst proxy);
+
 /* The form submission scheduled to navigate this navigable: the queued task of §4.10.22.3's plan to navigate, 0 for
    none. Chrome 155.0.8059.84 keys it on the target navigable where the standard keys it on the form (each form's
    planned navigation): a second submission into the same navigable in one task replaces the first, whichever form

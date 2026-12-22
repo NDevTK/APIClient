@@ -1223,6 +1223,7 @@ static int nav_load_fetch_unaddressed(JSContext *ctx, NavLoadState *s, JSValueCo
         DCHECK(JS_IsNull(step_arg(&s->hdr, 0)),
                "a document load to an unknown address was answered with a response — its request is declined "
                "before any host sees it, so the only answer is the network error");
+        window_proxy_navigation_ended(proxy, nav_load_navigation_id(ctx, s));
         return JS_STEP_DONE;
     }
     DCHECK(shape != NULL, "a document load's unknown address has no display shape to name its request by");
@@ -1417,6 +1418,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        so no Document is created and the navigable keeps the one it has. JS_NULL is that network error, and the
        trusted zone's refusal is delivered as one. Asked before any field of the response is read. */
     if (fetches && JS_IsNull(answer)) {
+        window_proxy_navigation_ended(proxy, nav_load_navigation_id(ctx, s));
         JS_FreeCString(ctx, addr);
         return JS_STEP_DONE;
     }
@@ -1822,6 +1824,9 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     /* `dest_url` borrows one of these two. */
     free(resp_url);
     JS_FreeCString(ctx, addr);
+    /* The document made above delays the `load` itself while it is parsed. A peer's is not made yet, and its
+       provision's delivery ends the navigation. */
+    if (in_agent) window_proxy_navigation_ended(proxy, nav_load_navigation_id(ctx, s));
     /* A flow parked at the next stage holds only the creation record: everything this frame owned is released.
        A load that swapped groups has no creation to finish. */
     if (s->parse.load == NULL)

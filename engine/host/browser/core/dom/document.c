@@ -2879,19 +2879,18 @@ void document_load_event_delay_lower(JSContext *ctx, JSValue token)
 }
 
 /* HTML §13.2.7 step 10 for one document: whether something delays its load event. That is what holds a token of
-   document_load_event_delay_raise, a child whose document is a peer's and has not reported its `load`, or a
-   descendant navigable whose document is not complete (HTML §4.8.5 "The iframe element"). A `fetch()` or an
-   `import()` delays nothing.
+   document_load_event_delay_raise, a child navigable that is delaying load events or whose document is a peer's
+   and has not reported its `load`, or a descendant navigable whose document is not complete (HTML §4.8.5 "The
+   iframe element"). A `fetch()` or an `import()` delays nothing.
 
-   navigable_tree_order lists navigables that have a document here. A child whose document is still being
-   fetched holds the flow blocked, so no lifecycle step is asked. */
+   A document that has loaded may hold a child that navigates again, so a descendant's children are asked too. */
 /* Named residual. Not covered: a child is ready for post-load tasks once step 11 has queued its task (step 13),
    and here only when that task has run. Next diff builds: step 13's flag on the load record, never reset, with
    an answer for the initial about:blank and for a document whose parser was aborted. Absence shows as: a task
    queued by a child's `load` listener that runs before its parent's `load`. */
-/* Whether a child of the document in `realm` holds a peer's document that has not reported its `load`. A
-   destroyed one is not waited for. */
-static bool document_peer_child_loading(JSContext *realm)
+/* Whether a child of the document in `realm` is delaying load events, or holds a peer's document that has not
+   reported its `load`. A destroyed one is not waited for. */
+static bool document_child_loading(JSContext *realm)
 {
     int i, n = iframe_child_navigable_count(realm);
     bool loading = false;
@@ -2899,7 +2898,9 @@ static bool document_peer_child_loading(JSContext *realm)
     for (i = 0; i < n && !loading; i++) {
         JSValue kid = iframe_child_navigable(realm, i);
 
-        loading = window_proxy_is_remote(kid) && !window_proxy_destroyed(kid) && !window_proxy_peer_loaded(kid);
+        loading = !window_proxy_destroyed(kid) &&
+                  (window_proxy_delaying_load_events(kid) ||
+                   (window_proxy_is_remote(kid) && !window_proxy_peer_loaded(kid)));
         JS_FreeValue(realm, kid);
     }
     return loading;
@@ -2911,7 +2912,7 @@ static bool document_load_event_delayed(JSContext *ctx, JSValueConst docs, uint3
 
     if (document_load_delays_add(window_proxy_realm(ctx, self), 0) > 0)   /* the tokens */
         return true;
-    if (document_peer_child_loading(window_proxy_realm(ctx, self))) return true;
+    if (document_child_loading(window_proxy_realm(ctx, self))) return true;
     for (j = 0; j < n; j++) {
         JSValue other = JS_GetPropertyUint32(ctx, docs, j);
         JSValue up;
@@ -2928,7 +2929,8 @@ static bool document_load_event_delayed(JSContext *ctx, JSValueConst docs, uint3
             up = next;
         }
         JS_FreeValue(ctx, up);
-        if (below && document_readiness(window_proxy_realm(ctx, other)) < 2) {
+        if (below && (document_readiness(window_proxy_realm(ctx, other)) < 2 ||
+                      document_child_loading(window_proxy_realm(ctx, other)))) {
             JS_FreeValue(ctx, other);
             return true;
         }
