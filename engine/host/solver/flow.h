@@ -90,6 +90,12 @@ typedef struct {
     int site_kind;                  /* the kind of that code site (FLOW_SITE_*, 0 keyless); no term reads it */
 } FlowWeightOperands;
 
+/* When a member was born, as the order's last word reads it: its path's work at its birth above, and the count of
+   births below, which makes it one member's. So of two members the order ranks level the one a shorter path reaches
+   goes first, whichever share ran its parent sooner: the count alone would file what a deep path mints in one quantum
+   ahead of every world a shallow one mints after it. */
+__extension__ typedef unsigned __int128 FlowBirth __attribute__((aligned(8)));
+
 /* A node of one of the order's leftist max-heaps (flow.c's flow_ix_* banner), embedded in the record it orders so
    the index allocates nothing. It carries a copy of the order's key (flow.c's FlowOrderKey: `key` the weight, then
    the partial sums `x` and `ikey`, then the turn, then the birth sequence `seq`), and every heap is ordered by it.
@@ -98,7 +104,7 @@ typedef struct FlowIxNode {
     struct FlowIxNode *l, *r, *up;
     double key, x, ikey, off;
     int64_t turn;
-    uint64_t seq;
+    FlowBirth seq;
     int s;
     unsigned char kind;
 } FlowIxNode;
@@ -121,7 +127,7 @@ typedef struct FlowIxTreap {
     double replay, surv;
     int rung;
     unsigned char exempt;
-    uint64_t seq, floor;
+    FlowBirth seq, floor;
     uint64_t prio;
     struct FlowIxNode *cls;
     long ncls, nnever;
@@ -219,9 +225,10 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
      route's end among the writes of one call path. */
-/* The two halves the thread is shared in (flow.c's flow_share_dispatch): the observed class, whose paths the page's
-   own run takes, and every other member. */
-typedef enum { FLOW_SHARE_OBSERVED, FLOW_SHARE_REST, FLOW_SHARES_N } FlowShare;
+/* What the thread is shared between (flow.c's flow_share_dispatch): the observed class, whose paths the page's own
+   run takes; the proof searches, the members that replay a path to a sink an attacker value reached with a payload in
+   its place; and every other world. */
+typedef enum { FLOW_SHARE_OBSERVED, FLOW_SHARE_PROOF, FLOW_SHARE_EXPLORED, FLOW_SHARES_N } FlowShare;
 
 #define FLOW_PATH_COUNTER_FIELD(type, name) type name;
 typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
@@ -2098,12 +2105,12 @@ typedef struct {
        `present` is 0 where no observed-class member stands. */
     struct {
         int present, cursor, host_owed, indexed, unit, cold, written;
-        uint64_t seq;
+        uint64_t seq;   /* its count of births (flow_birth_seq) */
         int64_t own_work, picks;
         StepUnit step_unit;
         FlowWeightOperands ops;
     } observed_oldest;
-    /* Lifetime, by share (FlowShare): the work each received, the part of it received while the other held a member
+    /* Lifetime, by share (FlowShare): the work each received, the part of it received while another held a member
        that could run, and the observed class's dispatches. */
     int64_t share_work[FLOW_SHARES_N], share_contended_work[FLOW_SHARES_N];
     int64_t observed_picks;

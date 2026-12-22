@@ -8488,10 +8488,12 @@ TfErrEdges g_tf_err_edges[] = {
     { "saBOOMsaCK",  0, 0, 0, 0 },
     /* HTML_HOSTARM's two throws, the example's world after its paint and the priced world at once;
        `host-example-first` reads their order. */
+    { "haBOOMhaOWN", 0, 0, 0, 0 },
     { "haBOOMhaOBS", 0, 0, 0, 0 },
     { "haBOOMhaLS",  0, 0, 0, 0 },
     /* HTML_FRESHRUN's two throws, the example's world after its run and the priced world at once;
        `observed-fresh-code` reads their order. */
+    { "frBOOMfrOWN", 0, 0, 0, 0 },
     { "frBOOMfrOBS", 0, 0, 0, 0 },
     { "frBOOMfrLS",  0, 0, 0, 0 },
     { "ssBOOMssEND", 0, 0, 0, 0 },

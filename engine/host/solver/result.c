@@ -799,9 +799,11 @@ int result_wfq_json(JsonBuf *b) {
     METRIC_SET(observed_env_members, w.observed_env_members);
     METRIC_SET(observed_picks, w.observed_picks);
     METRIC_SET(share_observed_work, w.share_work[FLOW_SHARE_OBSERVED]);
-    METRIC_SET(share_rest_work, w.share_work[FLOW_SHARE_REST]);
+    METRIC_SET(share_proof_work, w.share_work[FLOW_SHARE_PROOF]);
+    METRIC_SET(share_explored_work, w.share_work[FLOW_SHARE_EXPLORED]);
     METRIC_SET(share_observed_contended_work, w.share_contended_work[FLOW_SHARE_OBSERVED]);
-    METRIC_SET(share_rest_contended_work, w.share_contended_work[FLOW_SHARE_REST]);
+    METRIC_SET(share_proof_contended_work, w.share_contended_work[FLOW_SHARE_PROOF]);
+    METRIC_SET(share_explored_contended_work, w.share_contended_work[FLOW_SHARE_EXPLORED]);
     METRIC_SET(priced_first_picks, w.priced_first_picks);
     METRIC_SET(assumed_first_picks, w.assumed_first_picks);
     if (w.observed_oldest.present) {
