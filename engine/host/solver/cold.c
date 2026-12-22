@@ -987,7 +987,8 @@ static void park_rec_scalars(const Flow *f)
 static unsigned char *g_park_refires;
 static int g_park_refires_n;
 
-/* A re-fire a member's 'c' record names, once per document (cold.h's 'F'): `F<marker>,<hex recipe text>`. */
+/* A re-fire a member's 'c' record names, once per document (cold.h's 'F'): `F<marker>,<leaner>,<hex recipe text>`,
+   `leaner` 1 or 0 (solve_refire_leaner). */
 static void park_rec_refire(int refire)
 {
     const char *digest, *marker;
@@ -1007,7 +1008,7 @@ static void park_rec_refire(int refire)
     park_open_rec();
     park_str("F");
     park_str(marker);
-    park_str(",");
+    park_str(solve_refire_leaner(refire) ? ",1," : ",0,");
     park_hex(text);
     free(text);
     g_park_refires[refire - 1] = 1;
@@ -1283,13 +1284,14 @@ static void park_doc_agrees(void)
                g_parked_census.cuts + g_parked_census.program_rows + g_parked_census.sources +
                g_parked_census.gapsets + g_parked_census.decisions + g_parked_census.paid +
                g_parked_census.replies + g_parked_census.chains + g_parked_census.trails +
+               g_parked_census.trail_rows +
                g_parked_census.performed + g_parked_census.joins + g_parked_census.declines +
                g_parked_census.dom_blocks + g_parked_census.blobs + g_parked_census.refires + g_parked_census.acts;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
             "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
-            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld, D %ld, N %ld, "
+            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, V %ld, M %ld, J+Q %ld, D %ld, N %ld, "
             "B %ld, F %ld, L+A %ld. A record kind was written without counting itself, so every host "
             "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
             "is a census anybody can state",
@@ -1300,7 +1302,7 @@ static void park_doc_agrees(void)
             g_parked_census.registers, g_parked_census.scalars, g_parked_census.assumed,
             g_parked_census.program_bodies, g_parked_census.cuts, g_parked_census.program_rows,
             g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions, g_parked_census.paid,
-            g_parked_census.replies, g_parked_census.chains, g_parked_census.trails, g_parked_census.performed,
+            g_parked_census.replies, g_parked_census.chains, g_parked_census.trails, g_parked_census.trail_rows, g_parked_census.performed,
             g_parked_census.joins, g_parked_census.declines, g_parked_census.dom_blocks, g_parked_census.blobs,
             g_parked_census.refires, g_parked_census.acts);
 }
@@ -1315,7 +1317,7 @@ static const void **g_walk; static long g_walk_n, g_walk_cap;
    them and a segment costs its own slots, never its depth. */
 #define PARK_PATH_EMPTY 1469598103934665603ull
 PAGED_DEFINE(ParkPathHashes, uint64_t)
-static ParkPathHashes g_park_paths = { PAGED_INIT(uint64_t, calloc) };
+static ParkPathHashes g_park_paths = { PAGED_INIT(uint64_t, reclaim_calloc) };
 
 static uint64_t park_path_step(uint64_t h, signed char arm, uint32_t key, uint32_t root)
 {
@@ -1921,81 +1923,117 @@ static void park_cross_kind(ParkCrossKinds *k, const char *name)
    slot entry's index stands. The heap shows the baseline while they are written (cow_baseline_shown), so a shared
    object's body is the one every member's entries apply over. */
 enum { PARK_SLOT_ROOTS = 13 };
-typedef struct { const void **k; uint32_t *v; size_t cap, n; } ParkPtrMap;
+/* A map from a pointer or a serial to a name, in blocks of a page: a park names every shared thing its members stand on
+   at the session's memory limit, where a page can still be had (engine_park_move) and a table of twice the size cannot.
+   Its buckets grow one at a time by linear hashing, so no growth rebuilds it. An entry and a bucket name an entry by
+   its index + 1, 0 for none; a deleted entry waits in `spare`. */
+typedef struct { const void *k; uint32_t v, next; } ParkMapEntry;
+PAGED_DEFINE(ParkMapEntries, ParkMapEntry)
+PAGED_DEFINE(ParkMapBuckets, uint32_t)
+typedef struct { ParkMapEntries e; ParkMapBuckets b; uint32_t made, buckets, spare, n; } ParkPtrMap;
+static uint32_t *park_map_bucket(const ParkPtrMap *m, const void *k, uint32_t buckets)
+{
+    const uint32_t h = (uint32_t)(((uintptr_t)k * 0x9E3779B97F4A7C15ull) >> 32);
+    const uint32_t round = buckets > 1 ? 1u << (32 - __builtin_clz(buckets - 1)) : 1;
+
+    return ParkMapBuckets_at(&m->b, (h & (round - 1)) < buckets ? h & (round - 1) : h & (round / 2 - 1));
+}
 static uint32_t park_map_get(const ParkPtrMap *m, const void *k)
 {
-    if (!m->cap) return 0;
-    for (size_t h = ((uintptr_t)k * 0x9E3779B97F4A7C15ull >> 17) & (m->cap - 1); m->k[h];
-         h = (h + 1) & (m->cap - 1))
-        if (m->k[h] == k) return m->v[h];
+    if (!m->buckets) return 0;
+    for (uint32_t i = *park_map_bucket(m, k, m->buckets); i;) {
+        const ParkMapEntry *e = ParkMapEntries_at(&m->e, i - 1);
+
+        if (e->k == k) return e->v;
+        i = e->next;
+    }
     return 0;
 }
 static void park_map_put(ParkPtrMap *m, const void *k, uint32_t v)
 {
-    size_t h;
+    ParkMapEntry *e;
+    uint32_t *head, i;
 
     DCHECK(k != NULL && v != 0, "the cold tier's pointer map was handed a null key or a zero name");
-    if ((m->n + 1) * 2 > m->cap) {
-        ParkPtrMap g = { NULL, NULL, m->cap ? m->cap * 2 : 256, 0 };
+    DCHECK(park_map_get(m, k) == 0, "the cold tier named one pointer twice");
+    if (!m->e.p.elem) {
+        m->e = (ParkMapEntries){ PAGED_INIT(ParkMapEntry, reclaim_calloc) };
+        m->b = (ParkMapBuckets){ PAGED_INIT(uint32_t, reclaim_calloc) };
+    }
+    CHECK(m->made < UINT32_MAX / 2, "the cold tier's pointer map holds more names than its index spells");
+    /* Both growths before any change: a refused page is answered by moving a member's bytes, which may delete here. */
+    if (!ParkMapEntries_grow(&m->e, (size_t)m->made + 1) || !ParkMapBuckets_grow(&m->b, (size_t)m->buckets + 1)) {
         RamSizes rs = { 0 };
         RamLimit lim = { 0 };
 
-        g.k = calloc(g.cap, sizeof *g.k);
-        g.v = calloc(g.cap, sizeof *g.v);
-        if (!g.k || !g.v) {
-            ram_sizes_read(&rs);
-            ram_limit_read(&lim, c_alloc_footprint());
-        }
-        CHECKF(g.k && g.v,
-               "the cold tier could not grow a pointer map of %zu names from %zu to %zu slots (%zu bytes beside the "
-               "%zu it holds), with %ld of %d members written to the park; the memory maps %llu bytes against a "
-               "limit of %llu stated by %s",
-               m->n, m->cap, g.cap, g.cap * (sizeof *g.k + sizeof *g.v), m->cap * (sizeof *g.k + sizeof *g.v),
-               g_parked_census.flows + g_parked_census.cands, flow_count(), (unsigned long long)rs.mapped,
-               (unsigned long long)lim.bytes, ram_limit_source_json(lim.source));
-        for (size_t i = 0; i < m->cap; i++) if (m->k[i]) park_map_put(&g, m->k[i], m->v[i]);
-        free(m->k); free(m->v);
-        *m = g;
+        ram_sizes_read(&rs);
+        ram_limit_read(&lim, c_alloc_footprint());
+        CHECK_FAILF("the cold tier could not add a page to a pointer map of %u names, with %ld of %d members written to "
+                    "the park; the memory maps %llu bytes against a limit of %llu stated by %s",
+                    m->n, g_parked_census.flows + g_parked_census.cands, flow_count(), (unsigned long long)rs.mapped,
+                    (unsigned long long)lim.bytes, ram_limit_source_json(lim.source));
     }
-    for (h = ((uintptr_t)k * 0x9E3779B97F4A7C15ull >> 17) & (m->cap - 1); m->k[h]; h = (h + 1) & (m->cap - 1))
-        DCHECK(m->k[h] != k, "the cold tier named one pointer twice");
-    m->k[h] = k; m->v[h] = v; m->n++;
+    if (m->n >= m->buckets) {
+        /* One bucket more: the entries of the one it splits, each to where the grown map looks for it. */
+        const uint32_t round = m->buckets ? 1u << (31 - __builtin_clz(m->buckets)) : 0;
+        uint32_t *split;
+
+        split = ParkMapBuckets_at(&m->b, m->buckets - round);
+        i = *split;
+        *split = 0;
+        m->buckets++;
+        while (i) {
+            const uint32_t next = (e = ParkMapEntries_at(&m->e, i - 1))->next;
+
+            head = park_map_bucket(m, e->k, m->buckets);
+            e->next = *head;
+            *head = i;
+            i = next;
+        }
+    }
+    if ((i = m->spare) != 0) m->spare = ParkMapEntries_at(&m->e, i - 1)->next;
+    else i = ++m->made;
+    head = park_map_bucket(m, k, m->buckets);
+    *ParkMapEntries_at(&m->e, i - 1) = (ParkMapEntry){ k, v, *head };
+    *head = i;
+    m->n++;
 }
-/* Removes `k`, by backward shift, so no probe chain breaks; a key the map does not hold is left alone. */
+/* Removes `k`; a key the map does not hold is left alone. */
 static void park_map_del(ParkPtrMap *m, const void *k)
 {
-    size_t h, j;
+    if (!m->buckets) return;
+    for (uint32_t *at = park_map_bucket(m, k, m->buckets); *at;) {
+        const uint32_t i = *at;
+        ParkMapEntry *e = ParkMapEntries_at(&m->e, i - 1);
 
-    if (!m->cap) return;
-    for (h = ((uintptr_t)k * 0x9E3779B97F4A7C15ull >> 17) & (m->cap - 1); m->k[h] && m->k[h] != k;
-         h = (h + 1) & (m->cap - 1)) {}
-    if (!m->k[h]) return;
-    m->k[h] = NULL;
-    m->n--;
-    for (j = (h + 1) & (m->cap - 1); m->k[j]; j = (j + 1) & (m->cap - 1)) {
-        size_t home = ((uintptr_t)m->k[j] * 0x9E3779B97F4A7C15ull >> 17) & (m->cap - 1);
-
-        /* An entry stays when its home lies cyclically in (h, j]; otherwise it moves into the hole. */
-        if (h <= j ? (h < home && home <= j) : (h < home || home <= j)) continue;
-        m->k[h] = m->k[j];
-        m->v[h] = m->v[j];
-        m->k[j] = NULL;
-        h = j;
+        if (e->k != k) { at = &e->next; continue; }
+        *at = e->next;
+        *e = (ParkMapEntry){ NULL, 0, m->spare };
+        m->spare = i;
+        m->n--;
+        return;
     }
 }
-static void park_map_free(ParkPtrMap *m) { free(m->k); free(m->v); memset(m, 0, sizeof *m); }
+static void park_map_free(ParkPtrMap *m)
+{
+    ParkMapEntries_free(&m->e);
+    ParkMapBuckets_free(&m->b);
+    *m = (ParkPtrMap){ 0 };
+}
 #define PARK_SERIAL_KEY(serial) ((const void *)(uintptr_t)(serial))
 
 /* The born table of one end of the round trip: the objects by ordinal (one counted reference each) and, at the
    writer, by pointer, and the closed cells the same way in their own ordinals. `limit` and `cell_limit` hide
    ordinals above them from the names, so a record's own objects and cells are not names while its bytes are
    written again. */
+PAGED_DEFINE(ParkBornObjs, JSValue)
+PAGED_DEFINE(ParkBornCells, void *)
 typedef struct {
-    JSValue *objs;
-    uint32_t n, cap, limit;
+    ParkBornObjs objs;
+    uint32_t n, limit;
     ParkPtrMap map;
-    void **cells;
-    uint32_t n_cells, cap_cells, cell_limit;
+    ParkBornCells cells;
+    uint32_t n_cells, cell_limit;
     ParkPtrMap cell_map;
 } ParkBorn;
 static ParkBorn g_park_born;
@@ -2021,19 +2059,16 @@ static JSValue park_born_value(uint32_t name, void *opaque)
     ParkBorn *b = opaque;
 
     PARK_BORN_CHECK(b);
-    return name >= 1 && name <= b->limit ? JS_DupValue(pending_ctx(), b->objs[name - 1]) : JS_UNDEFINED;
+    return name >= 1 && name <= b->limit ? JS_DupValue(pending_ctx(), *ParkBornObjs_at(&b->objs, name - 1)) : JS_UNDEFINED;
 }
 static void park_born_built(JSValueConst obj, void *opaque)
 {
     ParkBorn *b = opaque;
 
     PARK_BORN_CHECK(b);
-    if (b->n == b->cap) {
-        b->cap = b->cap ? b->cap * 2 : 64;
-        b->objs = realloc(b->objs, sizeof *b->objs * b->cap);
-        CHECK(b->objs != NULL, "the cold tier could not grow its born-object table");
-    }
-    b->objs[b->n++] = JS_DupValue(pending_ctx(), obj);
+    if (!b->objs.p.elem) b->objs = (ParkBornObjs){ PAGED_INIT(JSValue, reclaim_calloc) };
+    CHECK(ParkBornObjs_grow(&b->objs, (size_t)b->n + 1), "the cold tier could not grow its born-object table");
+    *ParkBornObjs_at(&b->objs, b->n++) = JS_DupValue(pending_ctx(), obj);
     park_map_put(&b->map, JS_VALUE_GET_PTR(obj), b->n);
     b->limit = b->n;
 }
@@ -2052,30 +2087,27 @@ static void *park_born_cell(uint32_t name, void *opaque)
 
     PARK_BORN_CHECK(b);
     if (name < 1 || name > b->cell_limit) return NULL;
-    JS_VarRefRef(b->cells[name - 1]);
-    return b->cells[name - 1];
+    JS_VarRefRef(*ParkBornCells_at(&b->cells, name - 1));
+    return *ParkBornCells_at(&b->cells, name - 1);
 }
 static void park_born_cell_built(void *cell, void *opaque)
 {
     ParkBorn *b = opaque;
 
     PARK_BORN_CHECK(b);
-    if (b->n_cells == b->cap_cells) {
-        b->cap_cells = b->cap_cells ? b->cap_cells * 2 : 16;
-        b->cells = realloc(b->cells, sizeof *b->cells * b->cap_cells);
-        CHECK(b->cells != NULL, "the cold tier could not grow its born-cell table");
-    }
+    if (!b->cells.p.elem) b->cells = (ParkBornCells){ PAGED_INIT(void *, reclaim_calloc) };
+    CHECK(ParkBornCells_grow(&b->cells, (size_t)b->n_cells + 1), "the cold tier could not grow its born-cell table");
     JS_VarRefRef(cell);
-    b->cells[b->n_cells++] = cell;
+    *ParkBornCells_at(&b->cells, b->n_cells++) = cell;
     park_map_put(&b->cell_map, cell, b->n_cells);
     b->cell_limit = b->n_cells;
 }
 static void park_born_free(ParkBorn *b)
 {
-    for (uint32_t i = 0; i < b->n; i++) JS_FreeValue(pending_ctx(), b->objs[i]);
-    for (uint32_t i = 0; i < b->n_cells; i++) JS_VarRefUnref(pending_ctx(), b->cells[i]);
-    free(b->objs);
-    free(b->cells);
+    for (uint32_t i = 0; i < b->n; i++) JS_FreeValue(pending_ctx(), *ParkBornObjs_at(&b->objs, i));
+    for (uint32_t i = 0; i < b->n_cells; i++) JS_VarRefUnref(pending_ctx(), *ParkBornCells_at(&b->cells, i));
+    ParkBornObjs_free(&b->objs);
+    ParkBornCells_free(&b->cells);
     park_map_free(&b->map);
     park_map_free(&b->cell_map);
     memset(b, 0, sizeof *b);
@@ -2534,7 +2566,9 @@ static uint8_t *park_slot_bytes(const ParkVals *pv, uint32_t floor, const char *
 /* What a segment and its chain below it could not write: the gap kinds, owned, of every unwritten segment from
    it down (index + 1 in g_park_chain_gaps; 0 for a chain written whole). */
 static ParkPtrMap g_park_chain_fail;
-static ParkCrossKinds *g_park_chain_gaps;
+PAGED_DEFINE(ParkChainGaps, ParkCrossKinds)
+#define PARK_CHAIN_GAPS_EMPTY { PAGED_INIT(ParkCrossKinds, reclaim_calloc) }
+static ParkChainGaps g_park_chain_gaps = PARK_CHAIN_GAPS_EMPTY;
 static uint32_t g_park_chain_gaps_n;
 /* See cold.h. A freed segment can be named by no later record, and its address can be a new segment's. */
 void cold_heap_seg_freed(const void *seg)
@@ -2547,6 +2581,19 @@ static void park_kinds_merge(ParkCrossKinds *into, const ParkCrossKinds *from)
 {
     for (int i = 0; i < from->n; i++) park_cross_kind(into, from->kinds[i]);
     if (from->more) into->more = 1;
+}
+/* The unwritten segment `s` named in `fail` with what it (`own`) and the chain below it (`below`, its index + 1 here, 0
+   for one written whole) could not write. */
+static void park_chain_gap(ParkPtrMap *fail, const void *s, const ParkCrossKinds *own, uint32_t below)
+{
+    ParkCrossKinds *k;
+
+    CHECK(ParkChainGaps_grow(&g_park_chain_gaps, (size_t)g_park_chain_gaps_n + 1),
+          "the cold tier could not note an unwritten segment's gaps");
+    k = ParkChainGaps_at(&g_park_chain_gaps, g_park_chain_gaps_n);
+    park_kinds_merge(k, own);
+    if (below) park_kinds_merge(k, ParkChainGaps_at(&g_park_chain_gaps, below - 1));
+    park_map_put(fail, s, ++g_park_chain_gaps_n);
 }
 static void park_kinds_free(ParkCrossKinds *k)
 {
@@ -2608,22 +2655,15 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
             park_map_put(&g_park_heap_segs, s, PARK_SEG_UNWRITABLE);
         }
         if (own.n || own.more || bfail) {
-            ParkCrossKinds *grown = realloc(g_park_chain_gaps, sizeof *grown * (g_park_chain_gaps_n + 1));
-
-            CHECK(grown != NULL, "the cold tier could not grow its heap chain gap table");
-            g_park_chain_gaps = grown;
-            g_park_chain_gaps[g_park_chain_gaps_n] = (ParkCrossKinds){ .n = 0 };
             if (!b) park_cross_kind(&own, "heap slot segment");
-            park_kinds_merge(&g_park_chain_gaps[g_park_chain_gaps_n], &own);
-            if (bfail) park_kinds_merge(&g_park_chain_gaps[g_park_chain_gaps_n], &g_park_chain_gaps[bfail - 1]);
-            park_map_put(&g_park_chain_fail, s, ++g_park_chain_gaps_n);
+            park_chain_gap(&g_park_chain_fail, s, &own, bfail);
         }
         park_kinds_free(&own);
     }
     free(walk);
     id = park_map_get(&g_park_heap_segs, seg);
     fail = park_map_get(&g_park_chain_fail, seg);
-    if (fail) park_kinds_merge(k, &g_park_chain_gaps[fail - 1]);
+    if (fail) park_kinds_merge(k, ParkChainGaps_at(&g_park_chain_gaps, fail - 1));
     return id == PARK_SEG_UNWRITABLE ? 0 : id;
 }
 
@@ -2755,21 +2795,14 @@ static uint32_t park_dom_chain(const void *seg, ParkCrossKinds *k)
 
         park_map_put(&g_park_dom_segs, s, id >= 0 ? (uint32_t)id + 1 : PARK_SEG_UNWRITABLE);
         if (own.n || own.more || bfail || id < 0) {
-            ParkCrossKinds *grown = realloc(g_park_chain_gaps, sizeof *grown * (g_park_chain_gaps_n + 1));
-
-            CHECK(grown != NULL, "the cold tier could not grow its DOM chain gap table");
-            g_park_chain_gaps = grown;
-            g_park_chain_gaps[g_park_chain_gaps_n] = (ParkCrossKinds){ .n = 0 };
             if (id < 0 && bid != PARK_SEG_UNWRITABLE) park_cross_kind(&own, "dom segment");
-            park_kinds_merge(&g_park_chain_gaps[g_park_chain_gaps_n], &own);
-            if (bfail) park_kinds_merge(&g_park_chain_gaps[g_park_chain_gaps_n], &g_park_chain_gaps[bfail - 1]);
-            park_map_put(&g_park_dom_fail, s, ++g_park_chain_gaps_n);
+            park_chain_gap(&g_park_dom_fail, s, &own, bfail);
         }
         park_kinds_free(&own);
     }
     free(walk);
     fail = seg ? park_map_get(&g_park_dom_fail, seg) : 0;
-    if (fail) park_kinds_merge(k, &g_park_chain_gaps[fail - 1]);
+    if (fail) park_kinds_merge(k, ParkChainGaps_at(&g_park_chain_gaps, fail - 1));
     return seg ? park_map_get(&g_park_dom_segs, seg) : 0;
 }
 
@@ -3253,9 +3286,7 @@ static void park_register_replies(const Flow *f, ParkCrossKinds *k)
 {
     uint64_t hi = 0, lo = g_park_reply_hi;
 
-    for (const ReplyTrailRow *r = f->trail; r; r = reply_trail_up(r))
-        if (reply_trail_id(r) > hi) hi = reply_trail_id(r);
-
+    if (f->trail) hi = reply_trail_id(f->trail);   /* ids do not fall along a trail */
     for (int i = 0, n = JS_IsUndefined(f->pending) ? 0 : pending_count(f->pending); i < n; i++) {
         JSValue e = pending_entry(f->pending, i);
         uint64_t id = (uint64_t)pending_get_int(e, PEND_REPLY_ID);
@@ -3319,18 +3350,22 @@ static void park_rec_paid(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
     free(kind); free(key); free(len); free(amount);
 }
 
-/* The member's reply trail (flow.h's `trail` and `trail_seen`), one 'T' record after its 'P', rendered into `out`:
-   `T<mark>,<n>`, then each row oldest first as `,<slot>,<id>,<reply clock>,<due>`. An id is this session's, carried
-   by the 'R' record before it; the mark is the newest record an 'R' record wrote at or below the trail's, and every
-   record a member's register names is at or below the highest one asked (park_register_replies), so the resumed
-   trail has passed exactly the parks it holds rows for. A row whose record no 'R' record wrote is a gap. */
-typedef struct {
-    uint64_t mark; int n; const int64_t *slot; const uint64_t *id; const int64_t *work, *due;
-} ParkTrail;
-static void park_trail_render(ParkPut put, void *arg, const ParkTrail *t)
+/* The members' reply trails (flow.h's `trail` and `trail_seen`). Members share their trails' rows, so a row is
+   written once per document: a 'V' record, `V<base>,<n>`, then its rows oldest first as
+   `,<slot>,<id>,<reply clock>,<due>`, which take the next document ordinals from 1 and stand over the row `base` (0 for
+   none). Then the member's 'T' record, after its 'P': `T<mark>,<row>`, the ordinal of its newest row, 0 for none. An
+   id is this session's, carried by the 'R' record before it; the mark is the newest record an 'R' record wrote at or
+   below the trail's, and every record a member's register names is at or below the highest one asked
+   (park_register_replies), so the resumed trail has passed exactly the parks it holds rows for. A trail over a row
+   whose record no 'R' record wrote is a gap. */
+static ParkPtrMap g_park_trail_rows;   /* each row met, by its serial: its ordinal, or PARK_TRAIL_GAP */
+static uint32_t g_park_trail_row_n;
+#define PARK_TRAIL_GAP UINT32_MAX
+typedef struct { uint32_t base; int n; const int64_t *slot; const uint64_t *id; const int64_t *work, *due; } ParkTrailRows;
+static void park_trail_rows_render(ParkPut put, void *arg, const ParkTrailRows *t)
 {
     char b[96];
-    int w = snprintf(b, sizeof b, "T%llu,%d", (unsigned long long)t->mark, t->n);
+    int w = snprintf(b, sizeof b, "V%u,%d", t->base, t->n);
 
     put(b, (size_t)w, arg);
     for (int i = 0; i < t->n; i++) {
@@ -3339,32 +3374,61 @@ static void park_trail_render(ParkPut put, void *arg, const ParkTrail *t)
         put(b, (size_t)w, arg);
     }
 }
+/* The ordinal of the trail `head`, its rows no earlier member's trail held written first; PARK_TRAIL_GAP where one
+   of its rows is a gap. */
+static uint32_t park_trail_rows(const ReplyTrailRow *head)
+{
+    const ReplyTrailRow *r;
+    const ReplyTrailRow **row;
+    int64_t *slot, *work, *due;
+    uint64_t *id;
+    uint32_t base = 0;
+    int n = 0, i, named;
+
+    for (r = head; r && !(base = park_map_get(&g_park_trail_rows, PARK_SERIAL_KEY(reply_trail_serial(r))));
+         r = reply_trail_up(r))
+        n++;
+    if (!n) return base;
+    row = calloc((size_t)n, sizeof *row);
+    slot = calloc((size_t)n, sizeof *slot);
+    work = calloc((size_t)n, sizeof *work);
+    due = calloc((size_t)n, sizeof *due);
+    id = calloc((size_t)n, sizeof *id);
+    CHECK(row && slot && work && due && id, "cold: OOM writing the rows of a reply trail");
+    for (i = n, r = head; i > 0; r = reply_trail_up(r)) row[--i] = r;
+    for (named = 0; base != PARK_TRAIL_GAP && named < n; named++) {
+        id[named] = reply_trail_id(row[named]);
+        if (park_map_get(&g_park_replies, PARK_SERIAL_KEY(id[named])) != 1) break;
+        slot[named] = reply_trail_slot(row[named]);
+        work[named] = reply_trail_clock(row[named]);
+        due[named] = reply_trail_due(row[named]);
+    }
+    if (named) {
+        park_open_rec();
+        park_trail_rows_render(park_put_doc, NULL, &(ParkTrailRows){ base, named, slot, id, work, due });
+        g_parked_census.trail_rows++;
+    }
+    for (i = 0; i < n; i++) {
+        base = i < named ? ++g_park_trail_row_n : PARK_TRAIL_GAP;
+        park_map_put(&g_park_trail_rows, PARK_SERIAL_KEY(reply_trail_serial(row[i])), base);
+    }
+    free(row); free(slot); free(work); free(due); free(id);
+    return base;
+}
+static void park_trail_render(ParkPut put, void *arg, uint64_t mark, uint32_t row)
+{
+    char b[48];
+
+    put(b, (size_t)snprintf(b, sizeof b, "T%llu,%u", (unsigned long long)mark, row), arg);
+}
 static void park_rec_trail(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
 {
-    int n = 0, i;
-    int64_t *slot, *work, *due;
-    uint64_t *id, mark = f->trail_seen < g_park_reply_hi ? f->trail_seen : g_park_reply_hi;
-    bool named = true;
+    uint64_t mark = f->trail_seen < g_park_reply_hi ? f->trail_seen : g_park_reply_hi;
+    const uint32_t row = park_trail_rows(f->trail);
 
-    for (const ReplyTrailRow *r = f->trail; r; r = reply_trail_up(r)) n++;
-    slot = calloc((size_t)n + 1, sizeof *slot);
-    work = calloc((size_t)n + 1, sizeof *work);
-    due = calloc((size_t)n + 1, sizeof *due);
-    id = calloc((size_t)n + 1, sizeof *id);
-    CHECK(slot && work && due && id, "cold: OOM writing a member's reply trail");
-    i = n;
-    for (const ReplyTrailRow *r = f->trail; r; r = reply_trail_up(r)) {
-        i--;
-        slot[i] = reply_trail_slot(r);
-        id[i] = reply_trail_id(r);
-        work[i] = reply_trail_clock(r);
-        due[i] = reply_trail_due(r);
-        if (park_map_get(&g_park_replies, PARK_SERIAL_KEY(id[i])) != 1) named = false;
-    }
     while (mark && park_map_get(&g_park_replies, PARK_SERIAL_KEY(mark)) != 1) mark--;
-    if (named) park_trail_render(park_put_buf, out, &(ParkTrail){ mark, n, slot, id, work, due });
+    if (row != PARK_TRAIL_GAP) park_trail_render(park_put_buf, out, mark, row);
     else park_cross_kind(k, "record reply trail record unwritten");
-    free(slot); free(work); free(due); free(id);
 }
 
 /* The member's gap set as its census found it, the record before its flow record: `i-` for a member that never
@@ -3473,7 +3537,7 @@ long cold_park_born_count(bool (*is)(JSValueConst v))
 {
     long n = 0;
 
-    for (uint32_t i = 0; i < g_park_born.n; i++) n += is(g_park_born.objs[i]);
+    for (uint32_t i = 0; i < g_park_born.n; i++) n += is(*ParkBornObjs_at(&g_park_born.objs, i));
     return n;
 }
 
@@ -3550,7 +3614,7 @@ static void park_parts_free(ParkParts *p)
 typedef struct {
     ParkBorn born;
     ParkPtrMap heap_segs, chain_fail, replies, bodies, cuts;
-    ParkCrossKinds *chain_gaps;
+    ParkChainGaps chain_gaps;
     uint32_t chain_gaps_n, body_n, cut_n, scripts_n;
     long heap_seg_n;
     uint64_t reply_hi;
@@ -3560,17 +3624,18 @@ typedef struct {
     uint32_t dom_born;
     ParkPtrMap blobs;
     uint32_t blob_n;
+    ParkPtrMap trail_rows;
+    uint32_t trail_row_n;
 } ParkNames;
 static ParkPtrMap park_map_copy(const ParkPtrMap *m)
 {
-    ParkPtrMap c = *m;
+    ParkPtrMap c = { 0 };
 
-    if (!m->cap) return c;
-    c.k = malloc(sizeof *c.k * m->cap);
-    c.v = malloc(sizeof *c.v * m->cap);
-    CHECK(c.k && c.v, "cold: OOM copying a park document's names");
-    memcpy(c.k, m->k, sizeof *c.k * m->cap);
-    memcpy(c.v, m->v, sizeof *c.v * m->cap);
+    for (uint32_t i = 0; i < m->made; i++) {
+        const ParkMapEntry *e = ParkMapEntries_at(&m->e, i);
+
+        if (e->k) park_map_put(&c, e->k, e->v);
+    }
     return c;
 }
 static void park_names_aside(ParkNames *s)
@@ -3580,16 +3645,20 @@ static void park_names_aside(ParkNames *s)
     *s = (ParkNames){ g_park_born, g_park_heap_segs, g_park_chain_fail, g_park_replies, g_park_bodies, g_park_cuts,
                       g_park_chain_gaps, g_park_chain_gaps_n, g_park_body_n, g_park_cut_n, g_park_scripts_n,
                       g_park_heap_seg_n, g_park_reply_hi, g_parked_census, g_park_dom_segs, g_park_dom_fail,
-                      g_park_dom_block_n, dom_seal_born_count(), g_park_blobs, g_park_blob_n };
-    g_park_born.objs = s->born.cap ? malloc(sizeof *g_park_born.objs * s->born.cap) : NULL;
-    CHECK(!s->born.cap || g_park_born.objs, "cold: OOM copying a park document's born objects");
-    for (uint32_t i = 0; i < s->born.n; i++) g_park_born.objs[i] = JS_DupValue(ctx, s->born.objs[i]);
+                      g_park_dom_block_n, dom_seal_born_count(), g_park_blobs, g_park_blob_n, g_park_trail_rows,
+                      g_park_trail_row_n };
+    g_park_born.objs = (ParkBornObjs){ PAGED_INIT(JSValue, reclaim_calloc) };
+    CHECK(ParkBornObjs_grow(&g_park_born.objs, s->born.n), "cold: OOM copying a park document's born objects");
+    for (uint32_t i = 0; i < s->born.n; i++)
+        *ParkBornObjs_at(&g_park_born.objs, i) = JS_DupValue(ctx, *ParkBornObjs_at(&s->born.objs, i));
     g_park_born.map = park_map_copy(&s->born.map);
-    g_park_born.cells = s->born.cap_cells ? malloc(sizeof *g_park_born.cells * s->born.cap_cells) : NULL;
-    CHECK(!s->born.cap_cells || g_park_born.cells, "cold: OOM copying a park document's born cells");
+    g_park_born.cells = (ParkBornCells){ PAGED_INIT(void *, reclaim_calloc) };
+    CHECK(ParkBornCells_grow(&g_park_born.cells, s->born.n_cells), "cold: OOM copying a park document's born cells");
     for (uint32_t i = 0; i < s->born.n_cells; i++) {
-        JS_VarRefRef(s->born.cells[i]);
-        g_park_born.cells[i] = s->born.cells[i];
+        void *cell = *ParkBornCells_at(&s->born.cells, i);
+
+        JS_VarRefRef(cell);
+        *ParkBornCells_at(&g_park_born.cells, i) = cell;
     }
     g_park_born.cell_map = park_map_copy(&s->born.cell_map);
     g_park_heap_segs = park_map_copy(&s->heap_segs);
@@ -3600,9 +3669,17 @@ static void park_names_aside(ParkNames *s)
     g_park_bodies = park_map_copy(&s->bodies);
     g_park_cuts = park_map_copy(&s->cuts);
     g_park_blobs = park_map_copy(&s->blobs);
-    g_park_chain_gaps = s->chain_gaps_n ? calloc(s->chain_gaps_n, sizeof *g_park_chain_gaps) : NULL;
-    CHECK(!s->chain_gaps_n || g_park_chain_gaps, "cold: OOM copying a park document's chain gaps");
-    for (uint32_t i = 0; i < s->chain_gaps_n; i++) park_kinds_merge(&g_park_chain_gaps[i], &s->chain_gaps[i]);
+    g_park_trail_rows = park_map_copy(&s->trail_rows);
+    g_park_chain_gaps = (ParkChainGaps)PARK_CHAIN_GAPS_EMPTY;
+    CHECK(ParkChainGaps_grow(&g_park_chain_gaps, s->chain_gaps_n), "cold: OOM copying a park document's chain gaps");
+    for (uint32_t i = 0; i < s->chain_gaps_n; i++)
+        park_kinds_merge(ParkChainGaps_at(&g_park_chain_gaps, i), ParkChainGaps_at(&s->chain_gaps, i));
+}
+static void park_chain_gaps_free(void)
+{
+    for (uint32_t i = 0; i < g_park_chain_gaps_n; i++) park_kinds_free(ParkChainGaps_at(&g_park_chain_gaps, i));
+    ParkChainGaps_free(&g_park_chain_gaps);
+    g_park_chain_gaps_n = 0;
 }
 static void park_names_back(ParkNames *s)
 {
@@ -3615,8 +3692,8 @@ static void park_names_back(ParkNames *s)
     park_map_free(&g_park_bodies);
     park_map_free(&g_park_cuts);
     park_map_free(&g_park_blobs);
-    for (uint32_t i = 0; i < g_park_chain_gaps_n; i++) park_kinds_free(&g_park_chain_gaps[i]);
-    free(g_park_chain_gaps);
+    park_map_free(&g_park_trail_rows);
+    park_chain_gaps_free();
     g_park_born = s->born;
     g_park_heap_segs = s->heap_segs;
     g_park_dom_segs = s->dom_segs;
@@ -3628,6 +3705,8 @@ static void park_names_back(ParkNames *s)
     g_park_bodies = s->bodies;
     g_park_cuts = s->cuts;
     g_park_blobs = s->blobs;
+    g_park_trail_rows = s->trail_rows;
+    g_park_trail_row_n = s->trail_row_n;
     for (uint32_t i = s->blob_n; i < g_park_blob_n; i++)
         DCHECK(g_park_blob[i].key == 0 && g_park_blob[i].resident == NULL,
                "a blob the dry walk named kept its bytes, which only a written blob does");
@@ -4703,10 +4782,8 @@ typedef struct ColdRestore {
     int nested_n;
     int paid_n, *paid_kind;
     uint64_t *paid_key, *paid_len, *paid_amount;
-    bool trail;
-    int trail_n;
-    int64_t *trail_slot, *trail_work, *trail_due;
-    uint64_t *trail_id, trail_seen;
+    ReplyTrailRow *trail;   /* its 'T' record's trail, a reference of its own */
+    uint64_t trail_seen;
     bool sources;
     int src_nr, src_nc, src_nd, src_nl, src_nh, hold_on, hold_end;
     char **src_read, **src_due;
@@ -4748,7 +4825,7 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     park_strs_free(m->row_url, m->rows.n);
     free(m->nested);
     free(m->paid_kind); free(m->paid_key); free(m->paid_len); free(m->paid_amount);
-    free(m->trail_slot); free(m->trail_work); free(m->trail_due); free(m->trail_id);
+    reply_trail_release(m->trail);
     park_strs_free(m->src_read, m->src_nr); park_strs_free(m->src_due, m->src_nd);
     for (int i = 0; i < m->src_nl + m->src_nh; i++) { free(m->src_log[i].rec); free(m->src_log[i].org); }
     free(m->src_log);
@@ -5769,47 +5846,81 @@ static void park_paid_read(const char *p, const char *end, const ParkRowsIn *in,
     m->paid_n = n; m->paid_kind = kind; m->paid_key = key; m->paid_len = len; m->paid_amount = amount;
 }
 
-/* A 'T' record (park_rec_trail): read with CHECK and rendered again; under the same build each id and the mark are
-   resolved to the record an 'R' record before it rebuilt (park_reply_id). */
-static void park_trail_read(const char *p, const char *end, const ParkReplies *pr, ParkMember *m, ColdResumed *c)
+/* The trail rows the document's 'V' records state, by ordinal, a reference each; NULL under another build, whose
+   records' ids no 'R' record rebuilt. */
+typedef struct { ReplyTrailRow **row; uint32_t n, cap; } ParkTrailsIn;
+static void park_trails_in_free(ParkTrailsIn *in)
+{
+    while (in->n) reply_trail_release(in->row[--in->n]);
+    free(in->row);
+}
+
+/* A 'V' record (park_trail_rows): read with CHECK and rendered again; under the same build each id is resolved to the
+   record an 'R' record before it rebuilt (park_reply_id) and each row stands again over the one it stood over. */
+static void park_trail_rows_read(const char *p, const char *end, const ParkReplies *pr, ParkTrailsIn *in, ColdResumed *c)
 {
     const char *q = p + 1;
-    uint64_t mark = (uint64_t)park_field_i64(&q, end, 0, INT64_MAX);
-    int n = (int)park_next_i64(&q, end, 0, end - p);
-    int64_t *slot = calloc((size_t)n + 1, sizeof *slot), *work = calloc((size_t)n + 1, sizeof *work);
-    int64_t *due = calloc((size_t)n + 1, sizeof *due);
-    uint64_t *id = calloc((size_t)n + 1, sizeof *id);
+    const uint32_t base = (uint32_t)park_field_i64(&q, end, 0, in->n);
+    const int n = (int)park_next_i64(&q, end, 1, end - p);
+    int64_t *slot = calloc((size_t)n, sizeof *slot), *work = calloc((size_t)n, sizeof *work);
+    int64_t *due = calloc((size_t)n, sizeof *due);
+    uint64_t *id = calloc((size_t)n, sizeof *id);
+    ReplyTrailRow *under = base ? in->row[base - 1] : NULL;
     ParkBuf w = { 0 };
 
-    CHECK(slot && work && due && id, "cold: OOM reading a member's reply trail");
+    CHECK(slot && work && due && id, "cold: OOM reading the rows of a reply trail");
     for (int i = 0; i < n; i++) {
-        slot[i] = park_next_i64(&q, end, 0, INT64_MAX);
+        slot[i] = park_next_i64(&q, end, 1, INT64_MAX);
         id[i] = (uint64_t)park_next_i64(&q, end, 1, INT64_MAX);
         work[i] = park_next_i64(&q, end, 0, INT64_MAX);
         due[i] = park_next_i64(&q, end, 0, INT64_MAX);
     }
-    CHECK(q == end, "cold: a 'T' record holds more than its count states");
-    park_trail_render(park_put_buf, &w, &(ParkTrail){ mark, n, slot, id, work, due });
-    {
-        long same = 0, differ = 0;
-
-        park_render_compare(&w, p, end, &same, &differ);
-        c->trails_identical += same;
-        c->trails_differ += differ;
-        if (differ) m->unread++;
+    CHECK(q == end, "cold: a 'V' record holds more than its count states");
+    park_trail_rows_render(park_put_buf, &w, &(ParkTrailRows){ base, n, slot, id, work, due });
+    park_render_compare(&w, p, end, &c->trails_identical, &c->trails_differ);
+    c->trail_rows++;
+    free(w.b);
+    if (in->cap - in->n < (uint32_t)n) {
+        in->cap = in->cap * 2 > in->n + (uint32_t)n ? in->cap * 2 : in->n + (uint32_t)n;
+        in->row = realloc(in->row, in->cap * sizeof *in->row);
+        CHECK(in->row != NULL, "cold: OOM keeping a document's trail rows");
     }
+    for (int i = 0; i < n; i++) {
+        if (c->same_build) {
+            const uint64_t here = park_reply_id(pr, id[i]);
+
+            CHECK(here != 0, "cold: a 'V' record names a reply record no 'R' record before it wrote");
+            under = reply_trail_push(reply_trail_share(under), slot[i], here, work[i], due[i]);
+        }
+        in->row[in->n++] = under;
+    }
+    free(slot); free(work); free(due); free(id);
+}
+
+/* A 'T' record (park_rec_trail): read with CHECK and rendered again; under the same build its mark is resolved as a
+   row's id is, and the member holds the trail of the row it names. */
+static void park_trail_read(const char *p, const char *end, const ParkReplies *pr, const ParkTrailsIn *in,
+                            ParkMember *m, ColdResumed *c)
+{
+    const char *q = p + 1;
+    uint64_t mark = (uint64_t)park_field_i64(&q, end, 0, INT64_MAX);
+    uint32_t row = (uint32_t)park_next_i64(&q, end, 0, in->n);
+    long same = 0, differ = 0;
+    ParkBuf w = { 0 };
+
+    CHECK(q == end, "cold: a 'T' record holds more than its mark and its row");
+    DCHECK(m->trail == NULL && m->trail_seen == 0, "a member's second 'T' record was read");
+    park_trail_render(park_put_buf, &w, mark, row);
+    park_render_compare(&w, p, end, &same, &differ);
+    c->trails_identical += same;
+    c->trails_differ += differ;
+    if (differ) m->unread++;
     c->trails++;
     free(w.b);
-    if (c->same_build) {
-        m->trail_seen = mark ? park_reply_id(pr, mark) : 0;
-        CHECK(!mark || m->trail_seen, "cold: a 'T' record's mark names a reply record no 'R' record before it wrote");
-        for (int i = 0; i < n; i++) {
-            id[i] = park_reply_id(pr, id[i]);
-            CHECK(id[i] != 0, "cold: a 'T' record names a reply record no 'R' record before it wrote");
-        }
-    }
-    m->trail = true;
-    m->trail_n = n; m->trail_slot = slot; m->trail_id = id; m->trail_work = work; m->trail_due = due;
+    if (!c->same_build) return;
+    m->trail_seen = mark ? park_reply_id(pr, mark) : 0;
+    CHECK(!mark || m->trail_seen, "cold: a 'T' record's mark names a reply record no 'R' record before it wrote");
+    if (row) m->trail = reply_trail_share(in->row[row - 1]);
 }
 
 /* An 'R' record (park_rec_reply): read with CHECK; under the same build its reply is read against this session's
@@ -6224,14 +6335,14 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
     if (owed) flow_set_host_owed(f);
 }
 
-/* The reply trail `m`'s 'T' record read (park_trail_read), pushed onto its flow `f`, which holds none: the record of
+/* The reply trail `m`'s 'T' record read (park_trail_read), given to its flow `f`, which holds none: the record of
    the replies its path took, which its replay's parks are answered from (engine.c's reply_trail_recorded). */
-static void park_trail_install(Flow *f, const ParkMember *m)
+static void park_trail_install(Flow *f, ParkMember *m)
 {
     DCHECK(f == m->f && f->trail == NULL && f->trail_seen == 0,
            "a resumed member's flow already holds a reply trail, or the trail is another member's");
-    for (int k = 0; k < m->trail_n; k++)
-        f->trail = reply_trail_push(f->trail, m->trail_slot[k], m->trail_id[k], m->trail_work[k], m->trail_due[k]);
+    f->trail = m->trail;
+    m->trail = NULL;
     f->trail_seen = m->trail_seen;
 }
 
@@ -6403,10 +6514,12 @@ static void park_refire_read(const char *p, const char *end, ParkRefires *in, Co
     e = &in->r[in->n++];
     memcpy(e->marker, q, SOLVE_WITNESS_MARKER_DIGITS);
     e->marker[SOLVE_WITNESS_MARKER_DIGITS] = 0;
-    text = park_unhex(comma + 1, end);
-    len = (size_t)(end - comma - 1) / 2;
+    CHECK(end - comma > 3 && (comma[1] == '0' || comma[1] == '1') && comma[2] == ',',
+          "cold: an 'F' record does not say whether it leaves an act out");
+    text = park_unhex(comma + 3, end);
+    len = (size_t)(end - comma - 3) / 2;
     recipe_digest_hex(text, len, e->digest);
-    e->refire = solve_refire_resumed(text, len, e->marker, &why);
+    e->refire = solve_refire_resumed(text, len, e->marker, comma[1] == '1', &why);
     free(text);
     c->refires++;
     if (!e->refire) c->refires_refused++;
@@ -6448,6 +6561,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     /* The program bodies the 'y' records rebuilt and the cuts the 'z' records read, by document ordinal. */
     ParkRowsIn rows_in = { 0 };
     ParkReplies replies = { 0 };
+    ParkTrailsIn trails = { 0 };
     /* The member whose records are being read, from its flow record to the next member's, and the parks the
        restored registers have renamed into this session's reply records. */
     ParkMember m = { .reg = JS_UNDEFINED, .fn = JS_UNDEFINED, .claim_fn = JS_UNDEFINED, .jobs = JS_UNDEFINED,
@@ -6916,7 +7030,9 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             park_paid_read(p, end, &rows_in, &m, c);
         } else if (kind == 'T') {
             DCHECK(last_flow != NULL, "a park document holds a member's reply trail before any flow record");
-            park_trail_read(p, end, &replies, &m, c);
+            park_trail_read(p, end, &replies, &trails, &m, c);
+        } else if (kind == 'V') {
+            park_trail_rows_read(p, end, &replies, &trails, c);
         } else if (kind == 't') {
             DCHECK(last_flow != NULL, "a park document holds a member's sources before any flow record");
             park_sources_read(p, end, &rows_in, &m, c);
@@ -7373,6 +7489,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                   "UNMADE ROUTED DELIVERIES ('m'), HEAP SLOTS ('b', 'h', 'p'), DOM BLOCKS ('N'), "
                   "PROGRAM BODIES AND ROWS ('y', 'Y', 'K', 'l', 'H') "
                   "SOURCE CUTS AND SOURCES ('z', 't'), DECISION STATES ('x'), PAID PARSES ('P'), REPLY RECORDS ('R'), "
+                  "REPLY TRAILS ('V', 'T'), "
                   "RE-FIRES ('F') and "
                   "GAP SETS ('i'), WORLD CHAINS ('W') and "
                   "nothing else. A 'd' record "
@@ -7384,6 +7501,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     }
     park_member_end(ctx, &m, &replies, &renamed, c);   /* the last member, before the tables it names go */
     park_dom_in_free(&dom_in);
+    park_trails_in_free(&trails);
     free(refires.r);
     free(acts_in.list);
     dom_seal_born_truncate(dom_born_at);   /* a kept member's nodes need no name past its own records */
@@ -7489,11 +7607,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                     c->worlds + c->orphans + c->commits + c->delivers + c->counters + c->born + c->heapsegs +
                     c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed +
                     c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets + c->decisions +
-                    c->paid + c->replies + c->chains + c->trails + c->performed + c->joins + c->declines +
+                    c->paid + c->replies + c->chains + c->trails + c->trail_rows + c->performed + c->joins + c->declines +
                     c->dom_blocks + c->blobs + c->refires + c->acts,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
-            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld, "
+            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, V %ld, M %ld, J+Q %ld, "
             "D %ld, N %ld, B %ld, F %ld, L+A %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
@@ -7502,11 +7620,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
                 c->pin_blobs + c->registers + c->scalars + c->assumed + c->program_bodies + c->cuts +
                 c->program_rows + c->sources + c->gapsets + c->decisions + c->paid + c->replies + c->chains +
-                c->trails + c->performed + c->joins + c->declines + c->dom_blocks + c->blobs + c->refires + c->acts,
+                c->trails + c->trail_rows + c->performed + c->joins + c->declines + c->dom_blocks + c->blobs + c->refires + c->acts,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
             c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed, c->program_bodies, c->cuts,
-            c->program_rows, c->sources, c->gapsets, c->decisions, c->paid, c->replies, c->chains, c->trails,
+            c->program_rows, c->sources, c->gapsets, c->decisions, c->paid, c->replies, c->chains, c->trails, c->trail_rows,
             c->performed, c->joins, c->declines, c->dom_blocks, c->blobs, c->refires, c->acts);
     DCHECK(c->dom_blocks == c->dom_blocks_identical + c->dom_blocks_differ + c->dom_blocks_skipped,
            "an 'N' record was counted with no outcome");
@@ -7514,7 +7632,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
            "an 'R' record was counted with no outcome");
     DCHECK(c->decisions == c->decisions_identical + c->decisions_differ, "an 'x' record was counted with no outcome");
     DCHECK(c->paid == c->paid_identical + c->paid_differ, "a 'P' record was counted with no outcome");
-    DCHECK(c->trails == c->trails_identical + c->trails_differ, "a 'T' record was counted with no outcome");
+    DCHECK(c->trails + c->trail_rows == c->trails_identical + c->trails_differ,
+           "a 'T' or 'V' record was counted with no outcome");
     DCHECK(c->gapsets == flows && c->gapsets == c->gapsets_identical + c->gapsets_differ,
            "the rebuild landed a member without its gap set, or counted an 'i' record with no outcome — the park "
            "writes one right before every member's flow record");
@@ -7664,6 +7783,8 @@ void cold_free(void)
     free(g_park_blob_page); g_park_blob_page = NULL; g_park_blob_page_cap = 0;
     park_given_free();
     g_park_reply_hi = 0;
+    park_map_free(&g_park_trail_rows);
+    g_park_trail_row_n = 0;
     g_park_body_n = g_park_cut_n = 0;
     park_map_free(&g_park_heap_segs);
     g_park_heap_seg_n = 0;
@@ -7676,8 +7797,7 @@ void cold_free(void)
     park_map_free(&g_park_pin_segs);
     g_park_pin_seg_n = 0;
     park_map_free(&g_park_chain_fail);
-    for (uint32_t i = 0; i < g_park_chain_gaps_n; i++) park_kinds_free(&g_park_chain_gaps[i]);
-    free(g_park_chain_gaps); g_park_chain_gaps = NULL; g_park_chain_gaps_n = 0;
+    park_chain_gaps_free();
     memset(&g_parked_census, 0, sizeof g_parked_census);   /* the census is OF the document; it dies with it */
     /* …AND SO IS THE ASK CENSUS BESIDE IT: the preview walks THIS document's frontier, so how often a host
        asked about it is a fact about the document and not about the process. The result document is
