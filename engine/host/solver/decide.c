@@ -110,7 +110,8 @@ typedef struct { char *key; long n, err; } ForkRow;
 static ForkRow g_fork_keys[DECIDE_FORK_KEYS];
 /* The displays of the values the page's own run (flow_observed) forked over with no example, so neither arm is forced
    and both stay its own: admitted as the predicates are, and published by decide_observed_splits_json. */
-#define DECIDE_SPLIT_SHAPE_MAX 160   /* bytes of a display a row keeps */
+#define DECIDE_SPLIT_SHAPE_MAX 240   /* bytes of a display a row keeps */
+#define DECIDE_SPLIT_GAP " ... "     /* what a row writes for the bytes it leaves out */
 static ForkRow g_split_shapes[DECIDE_FORK_KEYS];
 static struct { char *key; long n; } *g_fork_mech;   /* grows: bounded by this tree, never by a document */
 static int  g_fork_mech_n, g_fork_mech_cap;
@@ -1924,19 +1925,22 @@ static unsigned dec_subject_over(JSValueConst v) {
     return over;
 }
 
-/* Files the display of `subject`, cut at a character boundary, as a value the running flow's own run split over. */
+/* Files the display of `subject` as a value the running flow's own run split over: its source is at the start and the
+   operation that lost the example at the end, so a long one keeps both, cut at character boundaries. */
 static void decide_note_observed_split(JSValueConst subject)
 {
     const char *shape = concolic_shape_c(subject);
-    char cut[DECIDE_SPLIT_SHAPE_MAX + 1];
-    size_t n = shape ? strlen(shape) : 0;
+    char cut[DECIDE_SPLIT_SHAPE_MAX + sizeof DECIDE_SPLIT_GAP];
+    size_t n = shape ? strlen(shape) : 0, head = n, tail = n;
 
     if (n > DECIDE_SPLIT_SHAPE_MAX) {
-        n = DECIDE_SPLIT_SHAPE_MAX;
-        while (n && ((unsigned char)shape[n] & 0xC0) == 0x80) n--;
+        head = DECIDE_SPLIT_SHAPE_MAX / 3;
+        tail = n - (DECIDE_SPLIT_SHAPE_MAX - head);
+        while (head && ((unsigned char)shape[head] & 0xC0) == 0x80) head--;
+        while (tail < n && ((unsigned char)shape[tail] & 0xC0) == 0x80) tail++;
     }
-    if (n) memcpy(cut, shape, n);
-    cut[n] = '\0';
+    snprintf(cut, sizeof cut, "%.*s%s%s", (int)head, shape ? shape : "", tail < n ? DECIDE_SPLIT_GAP : "",
+             tail < n ? shape + tail : "");
     ss_admit(g_split_shapes, DECIDE_FORK_KEYS, cut);
 }
 
