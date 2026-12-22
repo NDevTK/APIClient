@@ -9448,7 +9448,9 @@ void flow_wfq_census(WfqCensus *out) {
                 DCHECK(f->family->branch == f->family,
                        "a family root is not its own branch bucket — flow_new points a root's `branch` at itself and "
                        "nothing moves it");
-                branch_take(out, f->family);
+                /* A route's root whose last member left folded its bucket's work into the retired term then; a member
+                   that joined it since stands in a bucket of its own (flow_acct_edge). */
+                if (!f->family->bucket_folded) branch_take(out, f->family);
             }
             if (fam > out->svc_fam_max) out->svc_fam_max = fam;
             /* And its floor, which says whether the term orders or offsets (flow.h): the pair states how much of the
