@@ -3149,7 +3149,7 @@ JSValue html_form_control_value(JSContext *ctx, JSValueConst wrap)
 JSValue html_form_shown_value(JSContext *ctx, lxb_dom_element_t *el)
 {
     if (html_form_is_textarea(lxb_dom_interface_node(el))) return textarea_api_value(ctx, el);
-    return input_value_current(ctx, el);
+    return input_value_shown(ctx, el);
 }
 
 bool html_form_input_checkedness(lxb_dom_element_t *el)
