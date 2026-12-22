@@ -14636,6 +14636,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
 
         if (r >= 0) return r;
     }
+    source_cut_hold_settle(f);
     /* The rest point between two steps, where the scheduler names the agent this step runs. */
     FlowNextUnit nu = flow_next_unit(ctx, f);
     if (nu.arm == NEXT_AGENT) {
