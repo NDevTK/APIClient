@@ -12355,7 +12355,10 @@ static JSValue concolic_exotic_get_prototype(JSContext *ctx, JSValueConst obj) {
             link = JS_GetPrototype(ctx, ex);
         JS_FreeValue(ctx, ex);
         CHECK(!JS_IsException(link), "concolic: an example's prototype could not be read");
+        /* The first world to ask makes it for every one that reads the value, so it is no path's birth. */
+        JS_FlowRealizeBegin();
         c->proto = concolic_new_derived(ctx, "[[GetPrototypeOf]]", &obj, 1, link);
+        JS_FlowRealizeEnd();
     }
     /* concolic_new_derived answers JS_UNINITIALIZED only when no operand is unknown, and the receiver reached
        this entry through this class's own exotic table; said here because JS_GetPrototype's own check would
