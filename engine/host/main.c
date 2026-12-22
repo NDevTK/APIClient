@@ -884,6 +884,7 @@ static void qjs_init_install(QjsPendingDocument *p)
         document_state_x_frame_options(g_ctx, np->x_frame_options, np->n_x_frame_options);
         /* The person's world states its top-level traversable's document, which the oracle's Chrome half observes,
            before any timeline builds its tree (solver/observed_world.h). */
+        if (g_observed_world) rendering_shows_frames();
         if (g_observed_world && window_proxy_is_top_level(root_proxy)) observed_world_begin(lxb_dom_interface_document(g_dom));
         {
             /* HTML §7.5's parser, created over the Document that now has its realm, encoding and navigable: its
@@ -2126,6 +2127,8 @@ static const uint8_t *paint_document(JSContext *docctx)
        that has left the frontier had its world's death announced (solver/world.h's world_flow_gone), and
        flow_release runs after flow_finish's `flow_set_running(NULL)`, so this fires only if one of the stamp's
        three writers came apart. */
+    DCHECK(rendering_frames_shown(), "a picture was asked of an instance that paints none: it was begun neither as the "
+                                     "person's world nor under qjs_request_paint_every_world");
     f = flow_running();
     DCHECK(f == NULL || flow_is_member(f),
            "the running-flow stamp names a flow the frontier no longer holds — the image about to be rendered "
@@ -2994,6 +2997,7 @@ QJS_EXPORT void qjs_request_paint_every_world(void)
                     "seeded — the mode would stand and the walk that covers the members already standing has "
                     "none to walk, so the boot flow itself, which is the only member holding a document, would "
                     "be the one world such a run never photographed");
+    rendering_shows_frames();
     engine_request_paint_every_world();
 }
 
