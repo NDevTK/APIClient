@@ -9,4 +9,7 @@ echo "$ci_max" | sudo tee "$ci_cg/memory.max" > /dev/null
 echo 0 | sudo tee "$ci_cg/memory.swap.max" > /dev/null
 echo $$ | sudo tee "$ci_cg/cgroup.procs" > /dev/null
 [ "$(cat /proc/self/cgroup)" = "0::/ci-engines" ] || { echo "the step is not in $ci_cg: $(cat /proc/self/cgroup)" >&2; exit 1; }
+# Each process also has a quarter of it for itself (RLIMIT_DATA, which the engine reads too): the steps run three or four
+# engines at a time, and without this one that grows takes the memory its neighbours then fail for.
+ulimit -S -d $((ci_max / 4 / 1024))
 echo "memory limit of this step: $((ci_max / 1024 / 1024)) MiB"
