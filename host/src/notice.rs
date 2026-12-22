@@ -13,6 +13,7 @@
 //! navigable's document of another agent cluster) shares their grammar and is asked by rendezvous instead
 //! (core/frame/navigable_provision.h), so it is read here (`provision_record`) and answered by the session.
 
+use apiclient_window::clipboard::Selection;
 use apiclient_zone::document_name::name_parent;
 use apiclient_zone::egress_policy::{
     DocRecord, Driven, Marks, Pinned, Reach, Stated, marks_contract,
@@ -385,9 +386,9 @@ pub enum Effect {
     },
     /// `world.gone`: a world of this instance every peer may release.
     WorldGone(String),
-    /// `clipboard.write`: the text a copy or a cut of the person's puts on their clipboard, which the zone writes for
-    /// such an act alone (clipboard_access.rs).
-    ClipboardWrite(String),
+    /// `clipboard.write` or `selection.write`: the text a copy or a cut of the person's puts on their clipboard, or what
+    /// they selected and X11's PRIMARY holds, which the zone writes for such an act alone (clipboard_access.rs).
+    ClipboardWrite(Selection, String),
     /// `person.act`: an act of the person this instance's world states it performed, which the zone relays to the
     /// instance re-executing that world only as one it handed (attest_person_act).
     PersonAct(PersonActNotice),
@@ -978,6 +979,21 @@ pub fn attest_person_act(
     .join("\t"))
 }
 
+/// What the request `op` reads where it is a paste's `clipboard.read [{"selection":"primary"}]`; None for another
+/// request.
+pub fn clipboard_read(op: &str) -> Result<Option<Selection>, EngineFailure> {
+    Ok(match op.split_once('\t') {
+        None if op == "clipboard.read" => Some(Selection::Clipboard),
+        Some(("clipboard.read", r#"{"selection":"primary"}"#)) => Some(Selection::Primary),
+        Some(("clipboard.read", _)) => {
+            return Err(EngineFailure(format!(
+                "a clipboard.read request names no selection: {op:?}"
+            )));
+        }
+        _ => None,
+    })
+}
+
 /// One notice line of instance `at`, judged, and what it asks of the session; an Err is a notice outside the
 /// engine's grammar.
 pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, EngineFailure> {
@@ -1250,19 +1266,28 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             Effect::UnloadChecked { canceled }
         });
     }
-    if verb == "clipboard.write" {
+    if verb == "clipboard.write" || verb == "selection.write" {
+        let on = match verb {
+            "clipboard.write" => Selection::Clipboard,
+            _ => Selection::Primary,
+        };
         // The text is the person's, so a refusal does not state it.
         let record = f.get(1).filter(|_| f.len() == 2);
         let text = record
             .and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok())
             .and_then(|v| Some(v.get("text")?.as_str()?.to_owned()));
-        return text.map(Effect::ClipboardWrite).ok_or_else(|| {
-            EngineFailure("a clipboard.write notice is not one record of a text".to_owned())
-        });
+        return text
+            .map(|t| Effect::ClipboardWrite(on, t))
+            .ok_or_else(|| EngineFailure(format!("a {verb} notice is not one record of a text")));
     }
     // A text control of a script-less document changed under the person's keys, which only the window's own surfaces
     // are told apart by (chrome.rs); a page's changes nothing of the zone's.
     if verb == "field.value" {
+        return Ok(Effect::None);
+    }
+    // Named residual. Not covered: the menu a right click opens. Next diff builds: the menu the window draws from this
+    // record's place, link and commands. Absence shows as: a right click a page leaves alone opening nothing.
+    if verb == "contextmenu" {
         return Ok(Effect::None);
     }
     if verb == "unload.done" {

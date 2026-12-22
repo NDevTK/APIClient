@@ -53,7 +53,8 @@ use apiclient_engine::protocol::{
 use apiclient_net::{Header, NetProcess};
 use apiclient_sandbox::pump::{Next, Pump};
 use apiclient_view::identity::Identity;
-use apiclient_window::{Key, Modifiers, clipboard};
+use apiclient_window::clipboard::{self, Selection};
+use apiclient_window::{Key, Modifiers};
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::document_name::name_parent;
 use apiclient_zone::egress_policy::{
@@ -632,8 +633,8 @@ struct Instance {
     /// The person's acts the zone handed it that it has not yet stated performed: the zone's record a `person.act`
     /// notice is attested against (attest_person_act).
     handed: VecDeque<HandedAct>,
-    /// What the act its world performs may still do with the person's clipboard, once. None between acts.
-    clipboard: Option<Access>,
+    /// What the act its world performs may still do with the person's clipboard. Nothing between acts.
+    clipboard: Access,
 }
 
 /// An instance whose page's timers and frames keep real time (qjs_pace_clock): real time follows its clock from one
@@ -2596,7 +2597,7 @@ impl Session {
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
             painted: BTreeMap::new(),
             handed: VecDeque::new(),
-            clipboard: None,
+            clipboard: Access::default(),
         });
         self.reg.seat(id, seated);
         if let Some(old) = left
@@ -4378,16 +4379,16 @@ impl Session {
         solving.ok_or(name)
     }
 
-    /// The person's clipboard read for the paste instance `i`'s world performs, asked as rendezvous `req`; its text is
+    /// The person's clipboard, or `primary`, read for the paste instance `i`'s world performs, asked as rendezvous `req`; its text is
     /// written into `i` alone. Any other ask, a solving instance's re-execution of the paste among them, is refused at
     /// once with nothing read: that paste enters nothing there. Answers whether it was answered now.
-    fn clipboard_read(&mut self, i: usize, req: u32) -> Result<bool, EngineFailure> {
+    fn clipboard_read(&mut self, i: usize, req: u32, on: Selection) -> Result<bool, EngineFailure> {
         let me = &mut self.instances[i];
         let at = me.id;
-        if me.clipboard != Some(Access::Read) {
+        if me.clipboard.read != Some(on) {
             eprintln!(
                 "[host] @CLIPBOARDREFUSED {}",
-                serde_json::json!({"instance": at.0, "of": "read", "person": me.observed})
+                serde_json::json!({"instance": at.0, "of": "read", "on": format!("{on:?}"), "person": me.observed})
             );
             let refused = Owed::HostDecline {
                 req,
@@ -4396,10 +4397,10 @@ impl Session {
             refused.write(&mut me.process)?;
             return Ok(true);
         }
-        me.clipboard = None;
+        me.clipboard.read = None;
         self.owed_reqs.insert((at, req));
         let (to, waker) = (self.clipboard_reads.0.clone(), self.pump.waker());
-        clipboard::read_text(clipboard::Selection::Clipboard, move |text| {
+        clipboard::read_text(on, move |text| {
             // A session that ended takes nothing.
             if to.send((at, req, text)).is_ok() {
                 waker.wake();
@@ -4427,15 +4428,14 @@ impl Session {
         }
     }
 
-    /// Instance `i`'s world copied `text`: put on the person's clipboard where a copy or a cut of theirs is the act it
+    /// Instance `i`'s world copied or selected `text`: put on `on` where such an act of the person's is the one it
     /// performs, else refused.
-    fn clipboard_write(&mut self, i: usize, text: &str) {
+    fn clipboard_write(&mut self, i: usize, on: Selection, text: &str) {
         let me = &mut self.instances[i];
-        let done = if me.clipboard == Some(Access::Write) {
-            me.clipboard = None;
-            clipboard::write_text(clipboard::Selection::Clipboard, text)
+        let done = if me.clipboard.take_write(on) {
+            clipboard::write_text(on, text)
         } else {
-            Err("no copy of the person's writes their clipboard".to_owned())
+            Err("no act of the person's writes it".to_owned())
         };
         let (verb, why) = match done {
             Ok(()) => ("@CLIPBOARDWRITTEN", None),
@@ -4443,7 +4443,7 @@ impl Session {
         };
         eprintln!(
             "[host] {verb} {}",
-            serde_json::json!({"instance": me.id.0, "of": "write", "person": me.observed,
+            serde_json::json!({"instance": me.id.0, "of": "write", "on": format!("{on:?}"), "person": me.observed,
                                "bytes": text.len(), "why": why})
         );
     }
@@ -4983,8 +4983,8 @@ impl Session {
             if self.owed_reqs.contains(&(at, asked.req)) {
                 continue;
             }
-            if asked.op == "clipboard.read" {
-                answered |= self.clipboard_read(i, asked.req)?;
+            if let Some(on) = notice::clipboard_read(asked.op)? {
+                answered |= self.clipboard_read(i, asked.req, on)?;
                 continue;
             }
             if asked.op == "unload.prompt" {
@@ -5050,7 +5050,7 @@ impl Session {
         if step == ENGINE_STEP_STALLED && !answered && me.inbox.is_empty() {
             me.state = State::Stalled;
             // Its world performs no act any more.
-            me.clipboard = None;
+            me.clipboard = Access::default();
             if let Some(pace) = &mut me.pace
                 && let Some(ms) = me.process.qjs_paced_wait()?
             {
@@ -5221,8 +5221,8 @@ impl Session {
             Effect::UnloadChecked { canceled } => self.unload_checked(i, canceled),
             Effect::NavigationRestart => self.restart_navigation(i),
             Effect::ProofRan => self.proof_ran(i),
-            Effect::ClipboardWrite(text) => {
-                self.clipboard_write(i, &text);
+            Effect::ClipboardWrite(on, text) => {
+                self.clipboard_write(i, on, &text);
                 Ok(())
             }
             Effect::QuitChecked { canceled } => self.quit_checked(i, canceled),
@@ -6833,7 +6833,7 @@ impl Session {
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
             painted: BTreeMap::new(),
             handed: VecDeque::new(),
-            clipboard: None,
+            clipboard: Access::default(),
         });
         self.release_held_acts(d.group, &name);
         Ok(())
