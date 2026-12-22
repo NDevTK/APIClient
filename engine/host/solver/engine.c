@@ -109,6 +109,7 @@
 #include "solver/novelty.h"     /* the identity set novelty_free gives back beside the @H surface */
 #include "solver/metrics.h"     /* the agent's metrics block, released with the agent */
 #include "solver/source_cut.h"  /* the snapshots a first read of an attacker source leaves */
+#include "solver/cow_audit.h"   /* a fixture run's check of each turn's writes to shared state */
 #include "check.h"
 #include "solver/pick_ledger.h"   /* the observer of every dispatch and its tenure */
 #include "solver/lineage.h"      /* the requests a tagged member's lineage parks */
@@ -17003,6 +17004,18 @@ long engine_sched_events(void) {
     return decide_fork_total() + flow_created_count() + g_jobs_run + g_switches;
 }
 
+static void engine_show_baseline(JSContext *ctx);
+/* The end of an audited turn (solver/cow_audit.h), with the flow's own writes off and its history too. */
+static void engine_turn_audited(JSContext *ctx) {
+#if APICLIENT_DEV
+    if (!cow_audit_on()) return;
+    engine_show_baseline(ctx);
+    cow_audit_close(ctx);
+#else
+    (void)ctx;
+#endif
+}
+
 static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot its solver state, restore baseline */
     /* The person's one timeline leaving the thread with its deltas applied, so the last switch-out or finish reads
        its last moment (solver/observed_world.h); a solving instance stated no document and reads nothing. */
@@ -17025,6 +17038,7 @@ static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot it
     f->dom = dom_buf_take(&f->dom_n, &f->dom_cap);  /* detach this flow's DOM head so the global is empty for the next flow */
     f->dom_base = dom_base_take();                  /* ...and its shared base chain (NULL until a DOM fork) */
     flow_set_running(NULL);
+    engine_turn_audited(ctx);
 }
 
 /* The heap and the document moved to the baseline. A switch-out leaves the flow's shared base chain applied
@@ -17054,6 +17068,12 @@ static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply
     if (flow_cold(f) && f->restore) cold_restore_install(ctx, f);
     else if (flow_cold(f) && f->sold) engine_sale_restore(ctx, f);
     else if (flow_cold(f)) { engine_show_baseline(ctx); engine_sale_rebuild(ctx, f); }
+#if APICLIENT_DEV
+    if (cow_audit_on()) {
+        engine_show_baseline(ctx);
+        cow_audit_open(ctx, f->delta ? cow_delta_fork_gen(f->delta) : 0, f->serial);
+    }
+#endif
     JS_PutParkedFlows(JS_GetRuntime(ctx), f->parked);
     f->parked = NULL;
     /* Nothing the interpreter has counted so far is this flow's: the retired-opcode count moves the event loop's
@@ -17168,6 +17188,7 @@ static void flow_finish(JSContext *ctx, Flow *f) {   /* f completed: tear down i
     f->dom = dom_buf_take(&f->dom_n, &f->dom_cap);
     f->dom_base = dom_base_take();
     flow_set_running(NULL);
+    engine_turn_audited(ctx);
     flow_release(ctx, f);
 }
 
