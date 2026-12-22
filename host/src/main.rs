@@ -712,6 +712,10 @@ struct Window {
 
 const USAGE: &str = "usage: apiclient-host (--engine <qjs.cwasm | qjs.wasm --store <object store>> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
 
+/// What the window says until the person closes it where the engine's file is no engine this host runs.
+const NO_ENGINE: &str = "The browser cannot start: its engine file (qjs.cwasm) is missing or damaged.\n\
+Download the package again, or restore the file if a virus scanner took it away.";
+
 /// `window`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where
 /// it has it already.
 fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(), EngineFailure> {
@@ -789,9 +793,20 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
                     );
                 }
             };
-            let e = shipped_engine::read(&path, || arg("--store"), compiling)
-                .unwrap_or_else(|why| panic!("{why}"));
-            (EngineBinary::Wasm(e.compiled), e.digest)
+            match shipped_engine::read(&path, || arg("--store"), compiling) {
+                Ok(e) => (EngineBinary::Wasm(e.compiled), e.digest),
+                Err(why) => {
+                    // Another start need not wait for this one, which does nothing any more.
+                    drop(singleton);
+                    if let Some(w) = &window {
+                        (w.starting)(NO_ENGINE);
+                        while !apiclient_sandbox::platform::stop_requested() {
+                            pump.next_wake();
+                        }
+                    }
+                    return Err(EngineFailure(why));
+                }
+            }
         }
         (None, Some(program)) => native_engine(&program),
         _ => panic!("{USAGE}"),

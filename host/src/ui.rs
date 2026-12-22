@@ -659,7 +659,10 @@ impl Shell for Ui {
         // The toolbar is an engine's picture, so nothing but the window itself can say why there is none yet.
         if self.chrome.is_none() {
             let px = (self.scale * 2.0).round().max(1.0) as u32;
-            bitmap_font::draw(target, width, 12 * px, 12 * px, px, SAID, self.said);
+            for (k, line) in self.said.lines().enumerate() {
+                let y = (12 + k as u32 * (bitmap_font::ROWS + 6)) * px;
+                bitmap_font::draw(target, width, 12 * px, y, px, SAID, line);
+            }
         }
         if let Some(s) = &mut self.confirming {
             s.paint(target, width, height, band, self.scale);
