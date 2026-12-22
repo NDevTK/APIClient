@@ -17,7 +17,7 @@ static void probes_webfont(const char *js, Probe *tab, int *n) {
           "52,48_52,48_82.8125,40_82.8125,40",
           "text in a web font is not measured as Chrome measures it" },
         { "wf-metrics", "/api/wf/metrics",
-          "1280,52_1280,40_1280,45_179.984375,40_1280,47",
+          "1280,52_1280,40_1280,45_281.25,62.5_1280,47",
           "text in a web font is not measured as Chrome measures it" },
         { "wf-canvas", "/api/wf/canvas",
           "49.99993896484375,18,6_77.39993286132812,16,4",

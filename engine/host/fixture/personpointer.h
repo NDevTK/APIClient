@@ -1,18 +1,20 @@
 /* The person-pointer document: overlapping boxes, a disabled button and a label, whose listeners write down every pointer and
-   mouse event with the elements that match `:hover` and `:active`. The exploring session is told it re-executes the
-   person's presented world (solver/act_replay.h), and the person's moves, presses and releases are relayed to it as that
-   world stated them. The questions are the events of each act, their order, targets and attributes: a move between boxes,
+   mouse event with the elements that match `:hover` and `:active`. It runs in the person's own world, which does not fork, and
+   the person's moves, presses and releases are handed to it as the zone hands them (engine_person_pointer), so the hit test
+   finds each one's target. The questions are the events of each act, their order, targets and attributes: a move between boxes,
    a drag, a captured drag (Shift), a press whose pointerdown is canceled (Alt), a double click, the secondary button,
    two buttons at once, a disabled button and a label. Values as Chrome 159.0.8154.112 gives them for the same input.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_PERSONPOINTER_H
 #define ENGINE_HOST_FIXTURE_PERSONPOINTER_H
+#include "solver/engine.h"
 #ifndef TF_CANVAS_INK
 #error "a fixture document is included before TF_CANVAS_INK, the page ink every document ends with"
 #endif
 
-/* In the parse's order after html, head and body: #a is `parse#4`, #b, #c, #q, #l, #i and #z `parse#10`. */
+/* The timers keep the page's world running until the acts, handed once its `load` listener has asked for /api/pp-loaded, are
+   taken. */
 static const char HTML_PERSONPOINTER[] =
     "<!doctype html><html><body style='margin:0;user-select:none'><div id=a  style='position:absolute;box"
     "-sizing:border-box;left:0px;top:0px;width:200px;height:200px'><div id=b  style='position:absolute;bo"
@@ -35,49 +37,45 @@ static const char HTML_PERSONPOINTER[] =
     ");if(t==='mousemove'&&e.target.id==='z')for(var k in ppL)fetch('/api/pp/'+k+'?v='+ppL[k].join('_'));"
     "if(t==='mouseleave'&&e.target.localName==='html')fetch('/api/pp-leave?v='+ppN(e.relatedTarget)+'.'+p"
     "pH(':hover'));},true)});"
-    "</script>"
+    "addEventListener('load',function(){fetch('/api/pp-loaded')});"
+    "var ppK=0;(function ppTick(){if(++ppK<400)setTimeout(ppTick,0)})()</script>"
     TF_CANVAS_INK
     "</body></html>";
 
-/* The person's acts as the person's world states them (`person.act`'s fields), after the document completed, due on no
-   reply. Each has its own clientX, by which the document tells their events apart. */
-#define TF_PERSONPOINTER_ACT(kind, target, x, y, mx, my, button, buttons, modifiers, clicks, act) \
-    kind "\t\t" target "\t{\"clientX\":" x ",\"clientY\":" y ",\"screenX\":" x ",\"screenY\":" y ",\"movementX\":" mx \
-    ",\"movementY\":" my ",\"button\":" button ",\"buttons\":" buttons ",\"modifiers\":" modifiers ",\"clicks\":" clicks \
-    ",\"act\":" act "}\tnone\tcomplete"
-static const char *const TF_PERSONPOINTER_ACTS[] = {
-    TF_PERSONPOINTER_ACT("move", "parse#1", "600", "600", "0", "0", "0", "0", "0", "0", "1"),
-    TF_PERSONPOINTER_ACT("move", "parse#5", "50", "50", "-550", "-550", "0", "0", "0", "0", "2"),
-    TF_PERSONPOINTER_ACT("move", "parse#5", "55", "52", "5", "2", "0", "0", "0", "0", "3"),
-    TF_PERSONPOINTER_ACT("move", "parse#4", "150", "150", "95", "98", "0", "0", "0", "0", "4"),
-    TF_PERSONPOINTER_ACT("move", "parse#6", "350", "50", "200", "-100", "0", "0", "0", "0", "5"),
-    TF_PERSONPOINTER_ACT("press", "parse#6", "351", "50", "0", "0", "0", "1", "0", "1", "6"),
-    TF_PERSONPOINTER_ACT("move", "parse#4", "151", "151", "-200", "101", "0", "1", "0", "0", "7"),
-    TF_PERSONPOINTER_ACT("release", "parse#4", "152", "151", "0", "0", "0", "0", "0", "1", "8"),
-    TF_PERSONPOINTER_ACT("move", "parse#6", "352", "50", "200", "-101", "0", "0", "0", "0", "9"),
-    TF_PERSONPOINTER_ACT("press", "parse#6", "353", "50", "0", "0", "0", "1", "1", "1", "10"),
-    TF_PERSONPOINTER_ACT("move", "parse#6", "153", "153", "-200", "103", "0", "1", "1", "0", "11"),
-    TF_PERSONPOINTER_ACT("release", "parse#6", "154", "153", "0", "0", "0", "0", "0", "1", "12"),
-    TF_PERSONPOINTER_ACT("move", "parse#6", "354", "50", "200", "-103", "0", "0", "0", "0", "13"),
-    TF_PERSONPOINTER_ACT("press", "parse#6", "355", "50", "0", "0", "0", "1", "4", "1", "14"),
-    TF_PERSONPOINTER_ACT("move", "parse#6", "356", "50", "1", "0", "0", "1", "0", "0", "15"),
-    TF_PERSONPOINTER_ACT("release", "parse#6", "357", "50", "0", "0", "0", "0", "0", "1", "16"),
-    TF_PERSONPOINTER_ACT("press", "parse#6", "358", "50", "0", "0", "0", "1", "0", "2", "17"),
-    TF_PERSONPOINTER_ACT("release", "parse#6", "359", "50", "0", "0", "0", "0", "0", "2", "18"),
-    TF_PERSONPOINTER_ACT("press", "parse#6", "360", "50", "0", "0", "2", "2", "0", "1", "19"),
-    TF_PERSONPOINTER_ACT("release", "parse#6", "361", "50", "0", "0", "2", "0", "0", "1", "20"),
-    TF_PERSONPOINTER_ACT("press", "parse#6", "362", "50", "0", "0", "0", "1", "0", "1", "21"),
-    TF_PERSONPOINTER_ACT("press", "parse#6", "363", "50", "0", "0", "2", "3", "0", "1", "22"),
-    TF_PERSONPOINTER_ACT("release", "parse#6", "364", "50", "0", "0", "2", "1", "0", "1", "23"),
-    TF_PERSONPOINTER_ACT("release", "parse#6", "365", "50", "0", "0", "0", "0", "0", "1", "24"),
-    TF_PERSONPOINTER_ACT("move", "parse#7", "330", "130", "-35", "80", "0", "0", "0", "0", "25"),
-    TF_PERSONPOINTER_ACT("press", "parse#7", "331", "130", "0", "0", "0", "1", "0", "1", "26"),
-    TF_PERSONPOINTER_ACT("release", "parse#7", "332", "130", "0", "0", "0", "0", "0", "1", "27"),
-    TF_PERSONPOINTER_ACT("move", "parse#8", "310", "205", "-22", "75", "0", "0", "0", "0", "28"),
-    TF_PERSONPOINTER_ACT("press", "parse#8", "311", "205", "0", "0", "0", "1", "0", "1", "29"),
-    TF_PERSONPOINTER_ACT("release", "parse#8", "312", "205", "0", "0", "0", "0", "0", "1", "30"),
-    TF_PERSONPOINTER_ACT("move", "parse#10", "510", "310", "198", "105", "0", "0", "0", "0", "31"),
-    TF_PERSONPOINTER_ACT("pointer-leave", "document", "1290", "310", "0", "0", "0", "0", "0", "0", "32"),
+/* The person's acts, in order. Each has its own client_x, by which the document tells their events apart. */
+static const EnginePointer PERSONPOINTER_ACTS[] = {
+    { ENGINE_POINTER_MOVE, 600, 600, 600, 600, 0, 0, 0, 0, 0, 0, 1 },
+    { ENGINE_POINTER_MOVE, 50, 50, 50, 50, -550, -550, 0, 0, 0, 0, 2 },
+    { ENGINE_POINTER_MOVE, 55, 52, 55, 52, 5, 2, 0, 0, 0, 0, 3 },
+    { ENGINE_POINTER_MOVE, 150, 150, 150, 150, 95, 98, 0, 0, 0, 0, 4 },
+    { ENGINE_POINTER_MOVE, 350, 50, 350, 50, 200, -100, 0, 0, 0, 0, 5 },
+    { ENGINE_POINTER_PRESS, 351, 50, 351, 50, 0, 0, 0, 1, 0, 1, 6 },
+    { ENGINE_POINTER_MOVE, 151, 151, 151, 151, -200, 101, 0, 1, 0, 0, 7 },
+    { ENGINE_POINTER_RELEASE, 152, 151, 152, 151, 0, 0, 0, 0, 0, 1, 8 },
+    { ENGINE_POINTER_MOVE, 352, 50, 352, 50, 200, -101, 0, 0, 0, 0, 9 },
+    { ENGINE_POINTER_PRESS, 353, 50, 353, 50, 0, 0, 0, 1, 1, 1, 10 },
+    { ENGINE_POINTER_MOVE, 153, 153, 153, 153, -200, 103, 0, 1, 1, 0, 11 },
+    { ENGINE_POINTER_RELEASE, 154, 153, 154, 153, 0, 0, 0, 0, 0, 1, 12 },
+    { ENGINE_POINTER_MOVE, 354, 50, 354, 50, 200, -103, 0, 0, 0, 0, 13 },
+    { ENGINE_POINTER_PRESS, 355, 50, 355, 50, 0, 0, 0, 1, 4, 1, 14 },
+    { ENGINE_POINTER_MOVE, 356, 50, 356, 50, 1, 0, 0, 1, 0, 0, 15 },
+    { ENGINE_POINTER_RELEASE, 357, 50, 357, 50, 0, 0, 0, 0, 0, 1, 16 },
+    { ENGINE_POINTER_PRESS, 358, 50, 358, 50, 0, 0, 0, 1, 0, 2, 17 },
+    { ENGINE_POINTER_RELEASE, 359, 50, 359, 50, 0, 0, 0, 0, 0, 2, 18 },
+    { ENGINE_POINTER_PRESS, 360, 50, 360, 50, 0, 0, 2, 2, 0, 1, 19 },
+    { ENGINE_POINTER_RELEASE, 361, 50, 361, 50, 0, 0, 2, 0, 0, 1, 20 },
+    { ENGINE_POINTER_PRESS, 362, 50, 362, 50, 0, 0, 0, 1, 0, 1, 21 },
+    { ENGINE_POINTER_PRESS, 363, 50, 363, 50, 0, 0, 2, 3, 0, 1, 22 },
+    { ENGINE_POINTER_RELEASE, 364, 50, 364, 50, 0, 0, 2, 1, 0, 1, 23 },
+    { ENGINE_POINTER_RELEASE, 365, 50, 365, 50, 0, 0, 0, 0, 0, 1, 24 },
+    { ENGINE_POINTER_MOVE, 330, 130, 330, 130, -35, 80, 0, 0, 0, 0, 25 },
+    { ENGINE_POINTER_PRESS, 331, 130, 331, 130, 0, 0, 0, 1, 0, 1, 26 },
+    { ENGINE_POINTER_RELEASE, 332, 130, 332, 130, 0, 0, 0, 0, 0, 1, 27 },
+    { ENGINE_POINTER_MOVE, 310, 205, 310, 205, -22, 75, 0, 0, 0, 0, 28 },
+    { ENGINE_POINTER_PRESS, 311, 205, 311, 205, 0, 0, 0, 1, 0, 1, 29 },
+    { ENGINE_POINTER_RELEASE, 312, 205, 312, 205, 0, 0, 0, 0, 0, 1, 30 },
+    { ENGINE_POINTER_MOVE, 510, 310, 510, 310, 198, 105, 0, 0, 0, 0, 31 },
+    { ENGINE_POINTER_LEAVE, 1290, 310, 1290, 310, 0, 0, 0, 0, 0, 0, 32 },
 };
 
 #endif

@@ -1,33 +1,21 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
+#include "core/dom/document.h"
 #include "solver/engine.h"
 #include "fixture/personpointer.h"
 
-/* Whether the person's acts were relayed to the exploring session of the `personpointer` document. */
-static int g_pp_relayed;
+static int g_pp_handed;
 
-/* The document's host acts, at each consultation of its exploring session: the person's world states its acts at once
-   and ends, so no timeline waits on the person after them. */
-static void personpointer_consult(JSContext *ctx) {
-    (void)ctx;
-    if (!tf_exploring() || g_pp_relayed) return;
-    for (size_t i = 0; i < COUNTOF(TF_PERSONPOINTER_ACTS); i++) {
-        const char *why = engine_person_act_relayed(TF_PERSONPOINTER_ACTS[i]);
-
-        DCHECKF(why == NULL, "the fixture's relayed act was refused: %s", why ? why : "");
-    }
-    engine_person_world_ended();
-    g_pp_relayed = 1;
-}
-
-/* Its exploring session re-executes a person's presented world. */
-static void personpointer_begin(void) {
-    if (tf_exploring()) engine_replays_person();
+/* Hands the page's world the person's acts once its document has loaded. */
+static void personpointer_act(JSContext *ctx) {
+    if (g_pp_handed || !tf_seen_line("https://x.test/api/pp-loaded", PENDING_PINNED_NO, NULL)) return;
+    for (size_t i = 0; i < COUNTOF(PERSONPOINTER_ACTS); i++) engine_person_pointer(document_doc(ctx), &PERSONPOINTER_ACTS[i]);
+    g_pp_handed = 1;
 }
 
 /* The rows of the `personpointer` document (fixture/personpointer.h), one an act, each event its type, target, related
    target, button and buttons, detail, movement, pressure, isPrimary, and the innermost `:hover` and `:active` elements.
-   An undriven record is one the person's act made, where the tool's listener acts read driven. The leave's row is Blink's
+   The leave's row is Blink's
    algorithm (EventHandler::HandleMouseLeaveEvent), which no DevTools input performs. */
 static void probes_personpointer(const char *js, Probe *tab, int *n) {
     static const struct { const char *row, *url, *want, *why; } R[] = {
@@ -129,7 +117,7 @@ static void probes_personpointer(const char *js, Probe *tab, int *n) {
     for (i = 0; i < COUNTOF(R); i++) {
         const char *w = NULL; int t = 1;
 
-        fold_row(&t, &w, g_pp_relayed, "the person's acts were never relayed to the exploring session");
+        fold_row(&t, &w, g_pp_handed, "NOT REACHED: the document never loaded, so the person's acts were never handed");
         fold_row(&t, &w, param_value_only_undriven(js, R[i].url, "v", R[i].want), R[i].why);
         rows[i] = (Probe){ R[i].row, t, i + 1 < COUNTOF(R) ? "/api/pp/" : R[i].url, SESS_EXPLORE, w };
     }
@@ -137,4 +125,4 @@ static void probes_personpointer(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_personpointer);
-TF_HOST(personpointer, .docs = TF_HOST_DOCS("personpointer"), .begin = personpointer_begin, .consult = personpointer_consult);
+TF_HOST(personpointer, .docs = TF_HOST_DOCS("personpointer"), .person_world = true, .act = personpointer_act);

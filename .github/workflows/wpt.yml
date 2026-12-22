@@ -13,10 +13,15 @@ on:
       areas:
         description: "Areas, separated by spaces; empty for every one"
         default: ""
+      lane:
+        description: "Who asked (engine/lanepush.mjs --lane)"
+        default: main
 
 concurrency:
   group: wpt-${{ github.event_name == 'schedule' && github.ref || github.run_id }}
   cancel-in-progress: false
+
+run-name: "wpt ${{ inputs.lane || 'daily' }} ${{ inputs.ref || github.sha }}"
 
 permissions:
   contents: read
@@ -78,10 +83,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: engine/.work/obj
-          key: native-obj-host-${{ github.sha }}-${{ github.run_id }}
+          key: obj-dev-host-main-${{ github.run_id }}
           restore-keys: |
-            native-obj-host-
-            native-obj-
+            obj-dev-host-main-
+            obj-dev-host-
       - name: Build
         shell: bash
         run: |

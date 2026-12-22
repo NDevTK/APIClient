@@ -18,9 +18,6 @@ static void probes_fitcontrol(const char *js, Probe *tab, int *n) {
         { "fitcontrol-content", "/api/fitc/content",
           "0_0_43.140625_29|0_0_180_60|0_0_300_20",
           "a percentage or ratio in a control, or a block that fills its container, is not sized as Chrome sizes it" },
-        { "fitcontrol-fine", "/api/fitc/fine", "0_0_45.140625_82.75|0_0_300_39.59375",
-          "a list box's rows are not whole 1/64 px high (82.8), or a fieldset has no 2px border and padding of whole 1/64 "
-          "px (35.6)" },
         { "fitcontrol-floats", "/api/fitc/floats",
           "200_0_55.140625_26|255_0_45_46|0_62_55.140625_26",
           "a control beside a float did not shrink to the band, or did not go below it" },

@@ -6,9 +6,11 @@
  * It moves that branch and no other: `main` and the session branch are engine/publish.mjs's. A lane rewrites its own
  * history, so where <rev> does not descend from the branch's tip the branch gets a commit that has <rev>'s tree and
  * both as parents. The branch only moves forward, nothing is forced, and <rev> itself is what the runners test.
- * Results are ci/<rev>/{fixtures,wpt}.md on ci-results, and engine/getbuild.mjs fetches what --build names. With no list
- * it only pushes. */
+ * `--docs all --replay changed` is the run before a range lands. Results are ci/<rev>/{fixtures,wpt}.md on
+ * ci-results, and engine/getbuild.mjs fetches what --build names. With no list it only pushes.
+ * It starts a run when fewer than five are active in the repository and none is this lane's, and waits until then. */
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const die = (...m) => { console.error("[lanepush] " + m.join("\n[lanepush] ")); process.exit(2); };
 const git = (...a) => execFileSync("git", a, { encoding: "utf8" }).trim();
@@ -47,9 +49,46 @@ if (send !== old) {
 }
 console.log(`[lanepush] ${branch} holds ${sha}`);
 
+/* At most LIMIT runs at once in the repository, the daily ones apart: the owner's rule. Every lane is on this machine, so
+   the count and the start stand under one lock, and a run is counted once GitHub lists it. A lane has one run at a time;
+   the coordinator, which lands what the others wait for, has the rest. */
+const LIMIT = 5, LANE_LIMIT = opt.lane === "coord" ? LIMIT : 1;
+const LOCK = "/tmp/apiclient-actions.lock";
+const pause = (s) => spawnSync("sleep", [String(s)]);
+const active = () => {
+  const r = spawnSync("gh", ["api", "repos/{owner}/{repo}/actions/runs?per_page=100"], { encoding: "utf8" });
+  if (r.status !== 0) return null;
+  return JSON.parse(r.stdout).workflow_runs.filter((w) => w.status !== "completed" && w.event !== "schedule" &&
+                                                          w.event !== "dynamic").map((w) => w.display_title);
+};
+const locked = (f) => {
+  for (;;) {
+    try { mkdirSync(LOCK); break; } catch (e) { if (e.code !== "EEXIST") throw e; }
+    const holder = existsSync(`${LOCK}/pid`) ? Number(readFileSync(`${LOCK}/pid`, "utf8")) : 0;
+    if (holder && !existsSync(`/proc/${holder}`)) rmSync(LOCK, { recursive: true, force: true });
+    else pause(2);
+  }
+  writeFileSync(`${LOCK}/pid`, String(process.pid));
+  try { return f(); } finally { rmSync(LOCK, { recursive: true, force: true }); }
+};
 const run = (workflow, inputs) => {
+  let said = false;
+  while (!locked(() => {
+    const now = active();
+    if (now === null) return false;
+    if (now.length < LIMIT && now.filter((t) => t.split(" ")[1] === opt.lane).length < LANE_LIMIT) {
+      start(workflow, inputs);
+      for (let i = 0; i < 20; i++) { pause(2); const a = active(); if (a && a.length > now.length) break; }
+      return true;
+    }
+    if (!said) console.log(`[lanepush] waiting to start ${workflow}: ${now.length} of ${LIMIT} runs are active:\n  ${now.join("\n  ")}`);
+    said = true;
+    return false;
+  })) pause(20);
+};
+const start = (workflow, inputs) => {
   const r = spawnSync("gh", ["api", "-X", "POST", `repos/{owner}/{repo}/actions/workflows/${workflow}/dispatches`, "-f", "ref=main",
-                             ...Object.entries({ ref: sha, ...inputs }).flatMap(([k, v]) => ["-f", `inputs[${k}]=${v}`])],
+                             ...Object.entries({ ref: sha, lane: opt.lane, ...inputs }).flatMap(([k, v]) => ["-f", `inputs[${k}]=${v}`])],
                       { stdio: "inherit" });
   if (r.status !== 0) die(`${workflow} was not started`);
   console.log(`[lanepush] ${workflow} started for ${sha.slice(0, 9)}: ${JSON.stringify(inputs)}`);

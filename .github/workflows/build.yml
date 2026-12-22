@@ -12,8 +12,11 @@ on:
       programs:
         description: "native, dev-host and release-host, separated by spaces"
         default: "native"
+      lane:
+        description: "Whose compiled objects to start from (engine/lanepush.mjs --lane)"
+        default: main
 
-run-name: "build ${{ inputs.ref }} ${{ inputs.programs }}"
+run-name: "build ${{ inputs.lane }} ${{ inputs.ref }} ${{ inputs.programs }}"
 
 concurrency:
   group: build-${{ inputs.ref }}-${{ inputs.programs }}
@@ -71,13 +74,21 @@ jobs:
           engine/.work/emsdk/emsdk install "$v" && engine/.work/emsdk/emsdk activate "$v"
       - uses: actions/cache@v4
         with:
-          path: |
-            engine/.work/obj
-            engine/.work/cargo-host-*
-          key: build-${{ matrix.program }}-${{ github.run_id }}
+          path: engine/.work/obj
+          key: obj-${{ matrix.program }}-${{ inputs.lane }}-${{ github.run_id }}
           restore-keys: |
-            build-${{ matrix.program }}-
-            native-obj-
+            obj-${{ matrix.program }}-${{ inputs.lane }}-
+            obj-${{ matrix.program }}-main-
+            obj-${{ matrix.program }}-
+      - uses: actions/cache@v4
+        if: matrix.program != 'native'
+        with:
+          path: engine/.work/cargo-host-*
+          key: cargo-${{ matrix.program }}-${{ inputs.lane }}-${{ github.run_id }}
+          restore-keys: |
+            cargo-${{ matrix.program }}-${{ inputs.lane }}-
+            cargo-${{ matrix.program }}-main-
+            cargo-${{ matrix.program }}-
       - name: Build
         shell: bash
         run: |

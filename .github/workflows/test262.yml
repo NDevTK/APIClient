@@ -1,12 +1,12 @@
 # test262 at the commit the submodule pins: the whole corpus on the JavaScript engine under forced time travel
 # (engine/test262.mjs), in SHARDS parts, and intl402 in a document's realm (engine/test262_browser.mjs), whose Intl the browser half
-# installs. The tables are ci/<sha>/test262.md and test262-intl.md on the ci-results branch.
+# installs. The tables are ci/<sha>/test262.md and test262-intl.md on the ci-results branch. The daily run ends at once where
+# a tested revision has the JavaScript engine main has.
 name: test262
 
 on:
-  push:
-    branches: ["claude/hard-problems-workarounds-m5ey5o"]
-    paths: ["engine/qjs/**", "engine/test262.mjs", ".github/workflows/test262.yml", "testing/ci/test262_table.sh"]
+  schedule:
+    - cron: "41 3 * * *"
   workflow_dispatch:
     inputs:
       ref:
@@ -24,7 +24,31 @@ env:
   SHARDS: 9
 
 jobs:
+  new:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.ask.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: ask
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          if [ "$EVENT" = schedule ]; then
+            while read -r sha; do
+              if git diff --quiet "$sha" HEAD -- engine/qjs engine/test262.mjs 2>/dev/null; then run=false; echo "tested at $sha"; break; fi
+            done < <(git ls-tree -r --name-only origin/ci-results ci | sed -n 's,^ci/\([0-9a-f]*\)/test262\.md$,\1,p')
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
   corpus:
+    needs: new
+    if: needs.new.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -62,8 +86,8 @@ jobs:
           retention-days: 7
 
   table:
-    needs: corpus
-    if: always()
+    needs: [new, corpus]
+    if: always() && needs.new.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -88,6 +112,8 @@ jobs:
           exit $rc
 
   intl:
+    needs: new
+    if: needs.new.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -113,8 +139,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: engine/.work/obj
-          key: native-obj-262-${{ github.sha }}-${{ github.run_id }}
-          restore-keys: native-obj-
+          key: obj-native-main-262-${{ github.run_id }}
+          restore-keys: |
+            obj-native-main-
+            obj-native-
       - name: Build
         shell: bash
         run: |
