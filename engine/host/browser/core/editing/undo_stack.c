@@ -5,6 +5,7 @@
 
 #include "check.h"
 #include "core/dom/node.h"
+#include "core/dom/selection_change.h"
 #include "core/editing/undo_stack.h"
 #include "core/idl_slots.h"
 
@@ -268,17 +269,24 @@ static bool us_holds(JSContext *ctx, JSValueConst control, uint32_t at, JSValueC
     return holds;
 }
 
-bool undo_stack_apply(JSContext *ctx, lxb_dom_node_t *n, bool redo, bool mutable)
+/* Where a caret at `p` is once [`at`, `at` + `len`) was replaced, as DOM §4.10's replace data moves a live range's point. */
+static uint32_t us_moved(uint32_t p, uint32_t at, uint32_t len, uint32_t added)
+{
+    return p <= at ? p : p <= at + len ? at : p - len + added;
+}
+
+bool undo_stack_apply(JSContext *ctx, lxb_dom_node_t *n, bool redo, bool mutable, bool *focuses)
 {
     JSValue stack = us_stack(n, redo ? REDO_SLOT : UNDO_SLOT), step = us_top(ctx, stack), control, edits, sel;
-    TextControlCaret c = { 0, 0, false, false, NAN };
-    uint32_t count, i, len;
+    TextControlCaret c = { 0, 0, false, false, NAN }, was;
+    uint32_t count, i, len, added = 0;
     bool changed = false, holds = mutable;
 
     DCHECK(!JS_IsUndefined(step), "a step was applied from an empty stack; undo_stack_target answers whether there is one");
     control = JS_GetPropertyStr(ctx, step, "control");
     edits = JS_GetPropertyStr(ctx, step, "edits");
     count = us_len(ctx, edits);
+    text_control_selection_caret(ctx, control, &was);
     for (i = 0; i < count && holds; i++) {
         JSValue edit = JS_GetPropertyUint32(ctx, edits, redo ? i : count - 1 - i);
         JSValue there = JS_GetPropertyStr(ctx, edit, redo ? "removed" : "inserted");
@@ -290,6 +298,9 @@ bool undo_stack_apply(JSContext *ctx, lxb_dom_node_t *n, bool redo, bool mutable
         if (holds) {
             text_control_selection_user_replace(ctx, control, at, at + len, then);
             changed = true;
+            (void)us_holds(ctx, control, at, then, &added);
+            was.start = us_moved(was.start, at, len, added);
+            was.end = us_moved(was.end, at, len, added);
         }
         JS_FreeValue(ctx, v);
         JS_FreeValue(ctx, then);
@@ -303,6 +314,7 @@ bool undo_stack_apply(JSContext *ctx, lxb_dom_node_t *n, bool redo, bool mutable
         c.backward = us_u32(ctx, sel, 2) != 0;
         JS_FreeValue(ctx, sel);
     }
+    *focuses = !selection_change_in_control(node_of(control)) || was.start != c.start || was.end != c.end;
     (void)text_control_selection_person_select(ctx, control, &c);
     us_set(ctx, step, "open", JS_NewInt32(ctx, TYPING_OVER));
     JS_SetPropertyStr(ctx, stack, "length", JS_NewUint32(ctx, us_len(ctx, stack) - 1));
