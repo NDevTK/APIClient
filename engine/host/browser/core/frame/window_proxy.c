@@ -1063,13 +1063,11 @@ void window_proxy_navigate(JSContext *ctx, JSValueConst proxy, JSContext *realm,
            "standing outside one has no timeline to ask about, so neither the document it is leaving nor the "
            "rows queued for it belong to anybody");
     DCHECK(p->doc == doc ||
-           flow_programs_unstarted_for_document(flow_running(), p->doc) == 0,
-           "a navigable was navigated while this timeline still held UNSTARTED PROGRAM ROWS for the document "
-           "it is navigating away from — a row names its document by HANDLE and the write below moves the one "
-           "answer that handle has, so every one of those rows is about to become uncompilable AND to be "
-           "carrying a borrowed element pointer into a tree this navigable no longer presents. HTML §7.5.11 "
-           "aborts a navigated-away Document's fetches, so these rows are what §7.5.10 step 5's removal takes "
-           "off the queue without running; they are not work to preserve");
+           (flow_programs_unstarted_for_document(flow_running(), p->doc) == 0 &&
+            flow_fetches_for_document(flow_running(), p->doc) == 0),
+           "a navigable was navigated while this timeline still held an unstarted program row or a fetch of the "
+           "document it is leaving — both name it by a handle that resolves to nothing after the write below. "
+           "HTML §7.5.11 step 2 discards them, and the caller runs it before this");
     p->realm  = realm;
     wp_set(ctx, proxy, p, &p->window, JS_GetGlobalObject(realm));
     /* The incoming Document has a Window of its own, built at its load with its own §6.4.1 values, so whatever

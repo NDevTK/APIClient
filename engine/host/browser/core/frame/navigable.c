@@ -694,6 +694,10 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
        presents the Document before its parse begins, which is what makes the document's name resolve to this
        realm (solver/engine.c's doc_realm) for every program the parse prepares. */
     if (navigates) {
+        /* HTML §7.5.10 Destroying documents step 2 for the outgoing Document: it ran on until this response, so it may
+           have begun fetches since §7.4.2.2 step 24.3's abort, and its name resolves to no realm after this. */
+        if (window_proxy_doc(nav_proxy) != doc)
+            flow_abort_document_load(flow_running(), window_proxy_doc(nav_proxy));
         window_proxy_navigate(ctx, nav_proxy, cctx, doc, url, top_level_url, top_level_origin, origin,
                               opener_policy);
         /* …whose step 7.5.3 initializes a top-level Document's navigation API entries now that the navigable
