@@ -53,7 +53,7 @@ use apiclient_engine::protocol::{
 use apiclient_net::{Header, NetProcess};
 use apiclient_sandbox::pump::{Next, Pump};
 use apiclient_view::identity::Identity;
-use apiclient_window::{Key, Modifiers};
+use apiclient_window::{Key, Modifiers, clipboard};
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::document_name::name_parent;
 use apiclient_zone::egress_policy::{
@@ -65,6 +65,7 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 use crate::bad_message::{self, World, received_bad_message};
 use crate::chrome::{ChromeInput, Found};
 use crate::chrome_document::{ChromeState, Intent};
+use crate::clipboard_access::{self, Access};
 use crate::confirmation::{Answer, Ask, Confirmation};
 use crate::egress_list::{EgressList, Group};
 use crate::environment;
@@ -650,9 +651,11 @@ struct Instance {
     pace: Option<Pace>,
     /// The serial of the last frame the zone took of each document it holds (qjs_paint_serial), "" its root's.
     painted: BTreeMap<String, u64>,
-    /// The person's acts the zone handed it that it has not yet stated performed, where a solving instance
-    /// re-executes its world: the zone's record a `person.act` notice is attested against (attest_person_act).
+    /// The person's acts the zone handed it that it has not yet stated performed: the zone's record a `person.act`
+    /// notice is attested against (attest_person_act).
     handed: VecDeque<HandedAct>,
+    /// What the act its world performs may still do with the person's clipboard, once. None between acts.
+    clipboard: Option<Access>,
 }
 
 /// An instance whose page's timers and frames keep real time (qjs_pace_clock): real time follows its clock from one
@@ -1565,6 +1568,9 @@ impl PageView {
     }
 }
 
+/// A text read for the paste that instance asked for as that rendezvous; None where the clipboard holds none.
+type ClipboardText = (InstanceId, u32, Option<String>);
+
 pub struct Session {
     /// The window showing the person's world; None for a headless run.
     view: Option<PageView>,
@@ -1588,6 +1594,8 @@ pub struct Session {
     /// This process's hold on the profile until release_profile, and the starts it was handed while the person
     /// decides whether to close the browser.
     singleton: Option<ProcessSingleton>,
+    /// Where the clipboard's thread hands each text read, with the paste's instance and rendezvous.
+    clipboard_reads: (Sender<ClipboardText>, Receiver<ClipboardText>),
     starts: Vec<SecondStart>,
     /// The documents a record was seen in, each once: the zone's own records, which a person's send speaks as.
     speakers: Vec<Speaker>,
@@ -2068,6 +2076,7 @@ impl Session {
             park_lock_owed: None,
             waiting_trunks: Vec::new(),
             singleton: None,
+            clipboard_reads: std::sync::mpsc::channel(),
             starts: Vec::new(),
             speakers: Vec::new(),
             refused_seen: 0,
@@ -2599,6 +2608,7 @@ impl Session {
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
             painted: BTreeMap::new(),
             handed: VecDeque::new(),
+            clipboard: None,
         });
         self.reg.seat(id, seated);
         if let Some(old) = left
@@ -2748,6 +2758,7 @@ impl Session {
         loop {
             self.take_close_requests();
             self.take_second_starts();
+            self.take_clipboard_reads();
             self.take_park_lock()?;
             let quit_due = self.quit_due();
             if self.stopping() {
@@ -4326,13 +4337,13 @@ impl Session {
                 "a solving instance stated a person's act, which only the person's world performs: {n:?}"
             )));
         }
-        let Some(key) = self.replay_of(i) else {
+        if self.view.is_none() {
             return Ok(());
-        };
+        }
         let at = self.instances[i].id;
         let reg = &self.reg;
         // A document name is unique within its browsing context group only: every person's root is the seed.
-        let group = self.replays[&key].person;
+        let group = reg.group(at).expect("a seated instance is in a group");
         let record = attest_person_act(
             &mut self.instances[i].handed,
             pay::PERSON_ROOT_NAME,
@@ -4340,6 +4351,10 @@ impl Session {
             &n,
         )
         .map_err(EngineFailure)?;
+        self.instances[i].clipboard = clipboard_access::of_act(&record);
+        let Some(key) = self.replay_of(i) else {
+            return Ok(());
+        };
         let doc = format!("{}{}", pay::PERSON_ROOT_NAME, n.doc);
         match self.counterpart(i, key, &doc) {
             Ok(to) => self.deliver_person_act(to, record),
@@ -4384,8 +4399,77 @@ impl Session {
         solving.ok_or(name)
     }
 
-    /// The zone's record of the person's act it handed instance `i` (attest_person_act): kept only while a solving
-    /// group re-executes `i`'s world, since no other statement of it is relayed.
+    /// The person's clipboard read for the paste instance `i`'s world performs, asked as rendezvous `req`; its text is
+    /// written into `i` alone. Any other ask, a solving instance's re-execution of the paste among them, is refused at
+    /// once with nothing read: that paste enters nothing there. Answers whether it was answered now.
+    fn clipboard_read(&mut self, i: usize, req: u32) -> Result<bool, EngineFailure> {
+        let me = &mut self.instances[i];
+        let at = me.id;
+        if me.clipboard != Some(Access::Read) {
+            eprintln!(
+                "[host] @CLIPBOARDREFUSED {}",
+                serde_json::json!({"instance": at.0, "of": "read", "person": me.observed})
+            );
+            let refused = Owed::HostDecline {
+                req,
+                reason: "no paste of the person's asks for their clipboard".to_owned(),
+            };
+            refused.write(&mut me.process)?;
+            return Ok(true);
+        }
+        me.clipboard = None;
+        self.owed_reqs.insert((at, req));
+        let (to, waker) = (self.clipboard_reads.0.clone(), self.pump.waker());
+        clipboard::read_text(clipboard::Selection::Clipboard, move |text| {
+            // A session that ended takes nothing.
+            if to.send((at, req, text)).is_ok() {
+                waker.wake();
+            }
+        });
+        Ok(false)
+    }
+
+    /// Each clipboard text read since the last turn, handed to the paste that asked for it, or that there was none.
+    fn take_clipboard_reads(&mut self) {
+        while let Ok((at, req, text)) = self.clipboard_reads.1.try_recv() {
+            eprintln!(
+                "[host] @CLIPBOARDREAD {}",
+                serde_json::json!({"instance": at.0, "bytes": text.as_ref().map(String::len)})
+            );
+            let answer = match text {
+                Some(t) => serde_json::json!({"text": t}),
+                None => serde_json::Value::Null,
+            };
+            let owed = Owed::HostAnswer {
+                req,
+                answer: answer.to_string(),
+            };
+            self.owe(at, owed, Clears::Req(req));
+        }
+    }
+
+    /// Instance `i`'s world copied `text`: put on the person's clipboard where a copy or a cut of theirs is the act it
+    /// performs, else refused.
+    fn clipboard_write(&mut self, i: usize, text: &str) {
+        let me = &mut self.instances[i];
+        let done = if me.clipboard == Some(Access::Write) {
+            me.clipboard = None;
+            clipboard::write_text(clipboard::Selection::Clipboard, text)
+        } else {
+            Err("no copy of the person's writes their clipboard".to_owned())
+        };
+        let (verb, why) = match done {
+            Ok(()) => ("@CLIPBOARDWRITTEN", None),
+            Err(why) => ("@CLIPBOARDREFUSED", Some(why)),
+        };
+        eprintln!(
+            "[host] {verb} {}",
+            serde_json::json!({"instance": me.id.0, "of": "write", "person": me.observed,
+                               "bytes": text.len(), "why": why})
+        );
+    }
+
+    /// The zone's record of the person's act it handed instance `i` (attest_person_act), which a window's person does.
     fn handed_person(
         &mut self,
         i: usize,
@@ -4405,7 +4489,7 @@ impl Session {
         detail: serde_json::Value,
         act: u32,
     ) {
-        if self.replay_of(i).is_some() {
+        if self.view.is_some() && self.instances[i].observed {
             self.instances[i].handed.push_back(HandedAct {
                 kind,
                 doc,
@@ -4913,6 +4997,10 @@ impl Session {
             if self.owed_reqs.contains(&(at, asked.req)) {
                 continue;
             }
+            if asked.op == "clipboard.read" {
+                answered |= self.clipboard_read(i, asked.req)?;
+                continue;
+            }
             if asked.op == "unload.prompt" {
                 answered |= self.unload_prompt(i, asked.req)?;
                 continue;
@@ -4975,6 +5063,8 @@ impl Session {
         let me = &mut self.instances[i];
         if step == ENGINE_STEP_STALLED && !answered && me.inbox.is_empty() {
             me.state = State::Stalled;
+            // Its world performs no act any more.
+            me.clipboard = None;
             if let Some(pace) = &mut me.pace
                 && let Some(ms) = me.process.qjs_paced_wait()?
             {
@@ -5147,6 +5237,10 @@ impl Session {
             Effect::UnloadChecked { canceled } => self.unload_checked(i, canceled),
             Effect::NavigationRestart => self.restart_navigation(i),
             Effect::ProofRan => self.proof_ran(i),
+            Effect::ClipboardWrite(text) => {
+                self.clipboard_write(i, &text);
+                Ok(())
+            }
             Effect::QuitChecked { canceled } => self.quit_checked(i, canceled),
             Effect::UnloadDone => self.unload_done(i),
             Effect::PersonAct(n) => self.relay_person_act(i, n),
@@ -6820,6 +6914,7 @@ impl Session {
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
             painted: BTreeMap::new(),
             handed: VecDeque::new(),
+            clipboard: None,
         });
         self.release_held_acts(d.group, &name);
         Ok(())
