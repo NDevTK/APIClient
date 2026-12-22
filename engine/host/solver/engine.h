@@ -1583,6 +1583,11 @@ typedef struct {
 } EngineLadderTaskCensus;
 void engine_ladder_task_census(EngineLadderTaskCensus *out);
 
+/* The switches by what became of the member the thread left: it ended, it waits, or it could run on and a member that
+   ranks above it took the thread, apart where it had forked since it was dispatched. Lifetime. */
+typedef struct { long ended, waiting, unseated, unseated_forked; } EngineSwitchCensus;
+EngineSwitchCensus engine_switch_census(void);
+
 /* The frontier's own numbers as one reading, filled in one call so no caller assembles them from two instants;
  * solver/result.c renders it onto the result document, so every host sees it, not only run_scheduler's line.
  * Rows are lifetime counts of this instance unless stated. Deliberately absent: the orphan drive count
