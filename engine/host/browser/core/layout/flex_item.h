@@ -89,13 +89,23 @@ const char *flex_margin_opposite(const char *side);
 /* Is `side` (one of the four physical margins) on the box's left or top edge, where physical offsets start? */
 bool flex_margin_is_low(const char *side);
 
-/* §4's classification of one child node, exhaustive over a flex container's child list. It answers rather
+/* A flex or grid container's children: core/layout/box_tree.h's sequence, each member named by a node. A text sequence an
+   element has in place of children (a generated box's `content`, an input button's label) is named by that element,
+   which is the container itself or one css-display-3 §2.5 replaces by its contents. NULL is the end; every `child` is
+   such a name. */
+lxb_dom_node_t *flex_container_first_child(lxb_dom_element_t *container);
+lxb_dom_node_t *flex_container_next_child(lxb_dom_element_t *container, lxb_dom_node_t *child);
+lxb_dom_node_t *flex_container_prev_child(lxb_dom_element_t *container, lxb_dom_node_t *child);
+/* Does `child` name text: a Text node or such a sequence? */
+bool flex_container_child_is_text(lxb_dom_element_t *container, lxb_dom_node_t *child);
+
+/* §4's classification of one child, exhaustive over a flex container's child list. It answers rather
    than refuses: what a caller does with the fact is its own section's concern. */
 typedef enum {
     FLEX_ITEM_CHILD_NONE = 0,  /* generates no box, or §4.1 "Absolutely-Positioned Flex Children" takes it out
                                   of flow, or §4's white-space rule leaves the text sequence unrendered */
     FLEX_ITEM_CHILD_ELEMENT,   /* this element child IS one flex item */
-    FLEX_ITEM_CHILD_TEXT       /* this text node is inside a child text sequence that §4 wraps in one anonymous
+    FLEX_ITEM_CHILD_TEXT       /* this text is inside a child text sequence that §4 wraps in one anonymous
                                   block container flex item; `flex_item_text_sequence_end` delimits it */
 } FlexItemChildKind;
 

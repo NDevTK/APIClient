@@ -155,6 +155,47 @@ bool flex_container_is_multi_line(lxb_dom_element_t *el)
     }
 }
 
+/* The member of `container`'s box-tree sequence `n` names (flex_item.h). The sequence never yields the container or
+   an element of `display: contents` as a node, so either names the text sequence that is its content. */
+static BoxTreeChild fi_member(lxb_dom_element_t *container, lxb_dom_node_t *n)
+{
+    BoxTreeChild m = box_tree_child_of_node(n);
+
+    DCHECK(container != NULL && n != NULL, "a flex or grid container's child was named with no container or no node");
+    if (n == lxb_dom_interface_node(container) ||
+        (n->type == LXB_DOM_NODE_TYPE_ELEMENT &&
+         css_computed_display_is(lxb_dom_interface_element(n), CSS_KEYWORD_CONTENTS)))
+        m.kind = BOX_TREE_TEXT;
+    return m;
+}
+
+/* css-display-3 §2.3 "Generating Marker Boxes: the list-item keyword" pairs `list-item` with `flow` or `flow-root`
+   only, so a flex or grid container has no marker, and §2.7 blockifies its children, so it has no table part. */
+static lxb_dom_node_t *fi_name(BoxTreeChild m)
+{
+    return box_tree_child_is_text(m) ? m.node : box_tree_child_node(m);
+}
+
+lxb_dom_node_t *flex_container_first_child(lxb_dom_element_t *container)
+{
+    return fi_name(box_tree_first_child(container));
+}
+
+lxb_dom_node_t *flex_container_next_child(lxb_dom_element_t *container, lxb_dom_node_t *child)
+{
+    return fi_name(box_tree_next_sibling(container, fi_member(container, child)));
+}
+
+lxb_dom_node_t *flex_container_prev_child(lxb_dom_element_t *container, lxb_dom_node_t *child)
+{
+    return fi_name(box_tree_prev_sibling(container, fi_member(container, child)));
+}
+
+bool flex_container_child_is_text(lxb_dom_element_t *container, lxb_dom_node_t *child)
+{
+    return child->type == LXB_DOM_NODE_TYPE_TEXT || box_tree_child_is_text(fi_member(container, child));
+}
+
 /* Nodes invisible to contiguity: css-display-3 §1 "Introduction"'s "for the purposes of CSS, all of these
    additional types of nodes are ignored, as if they didn't exist", and §2.5 "Box Generation: the none and
    contents keywords"' `none` ("anonymous box generation rules will ignore the elided elements entirely, as if
@@ -183,23 +224,15 @@ static bool fi_invisible_to_a_text_sequence(lxb_dom_node_t *n)
 static void fi_text_sequence(lxb_dom_element_t *container, lxb_dom_node_t *n,
                              lxb_dom_node_t **first, lxb_dom_node_t **last)
 {
-    BoxTreeChild m;
+    lxb_dom_node_t *c;
 
-    /* A flex container is never a list item (css-display-3 §2.3 "Generating Marker Boxes: the list-item
-       keyword" pairs `list-item` with `flow` or `flow-root`), so every member is a node. */
     *first = *last = n;
-    for (m = box_tree_prev_sibling(container, box_tree_child_of_node(n)); box_tree_child_exists(m);
-         m = box_tree_prev_sibling(container, m)) {
-        lxb_dom_node_t *c = box_tree_child_node(m);
-
-        if (c->type == LXB_DOM_NODE_TYPE_TEXT) { *first = c; continue; }
+    for (c = flex_container_prev_child(container, n); c != NULL; c = flex_container_prev_child(container, c)) {
+        if (flex_container_child_is_text(container, c)) { *first = c; continue; }
         if (!fi_invisible_to_a_text_sequence(c)) break;
     }
-    for (m = box_tree_next_sibling(container, box_tree_child_of_node(n)); box_tree_child_exists(m);
-         m = box_tree_next_sibling(container, m)) {
-        lxb_dom_node_t *c = box_tree_child_node(m);
-
-        if (c->type == LXB_DOM_NODE_TYPE_TEXT) { *last = c; continue; }
+    for (c = flex_container_next_child(container, n); c != NULL; c = flex_container_next_child(container, c)) {
+        if (flex_container_child_is_text(container, c)) { *last = c; continue; }
         if (!fi_invisible_to_a_text_sequence(c)) break;
     }
 }
@@ -215,11 +248,13 @@ static bool fi_sequence_is_all_white_space(lxb_dom_element_t *container, lxb_dom
     lxb_dom_node_t *c = first;
 
     for (;;) {
-        if (c->type == LXB_DOM_NODE_TYPE_TEXT && !block_flow_text_is_all_document_white_space(c)) return false;
+        if (flex_container_child_is_text(container, c) &&
+            !block_flow_member_is_all_document_white_space(fi_member(container, c)))
+            return false;
         if (c == last) return true;
         /* Stepped through the same box-tree sequence the ends came from; `->next` would stop at the end of a
            `contents` element's children. */
-        c = box_tree_child_node(box_tree_next_sibling(container, box_tree_child_of_node(c)));
+        c = flex_container_next_child(container, c);
         DCHECK(c != NULL,
                "css-flexbox-1 §4's text sequence ran off the end of the box-tree child sequence before "
                "reaching the last node the same walk had just found, so the two ends came from different "
@@ -230,56 +265,25 @@ static bool fi_sequence_is_all_white_space(lxb_dom_element_t *container, lxb_dom
 FlexItemChildKind flex_item_child_kind(lxb_dom_element_t *container, lxb_dom_node_t *child)
 {
     lxb_dom_node_t *first, *last;
-    char nbuf[160];
 
     DCHECK(container != NULL && child != NULL,
            "css-flexbox-1 §4's flex-item classification was asked about a child with no node, or with no flex "
            "container for it to be a child OF — the container is not decoration here, since §4's rule is "
            "stated over ITS child list and §4.1 reads the child's own out-of-flow status against it");
-    DCHECK(box_tree_parent(box_tree_child_of_node(child)) == container,
-           "css-flexbox-1 §4's flex-item classification was asked about a node that is not a CHILD of the flex "
-           "container it was asked with. §4's sentence is \"Each in-flow child of a flex container becomes a "
-           "flex item\" and its text-sequence rule is over sibling nodes of that same list, so a node from "
-           "elsewhere in the tree would be classified against a formatting context it is not in. "
-           "THIS EQUALITY USED TO READ `child->parent == container` AND IS REWRITTEN RATHER THAN DELETED, "
-           "which is what css-display-3 §2.5 \"Box Generation: the none and contents keywords\" does to it "
-           "rather than retiring it: \"the element must be treated as if it had been replaced in the element "
-           "tree by its contents\" makes a box-tree child of a flex container need not be a DOM child of it, "
-           "so the DOM equality was the right precondition read through the wrong relation. A CALLER THAT "
-           "COMPOSED `n->parent` FOR THE ARGUMENT IS EXACTLY WHAT THIS NOW CATCHES — a `contents` element "
-           "generates no box and cannot be the container any flex item is classified against");
+    DCHECK(box_tree_parent(fi_member(container, child)) == container,
+           "css-flexbox-1 §4's flex-item classification was asked about a node that names no child of the container "
+           "in core/layout/box_tree.h's sequence; `n->parent` is not that relation under css-display-3 §2.5's splice");
+    if (flex_container_child_is_text(container, child)) {
+        fi_text_sequence(container, child, &first, &last);
+        return fi_sequence_is_all_white_space(container, first, last) ? FLEX_ITEM_CHILD_NONE
+                                                                     : FLEX_ITEM_CHILD_TEXT;
+    }
     switch (child->type) {
     case LXB_DOM_NODE_TYPE_ELEMENT: {
         lxb_dom_element_t *el = lxb_dom_interface_element(child);
         CssDisplay d = css_computed_display(el);
 
         if (css_display_spells(d, CSS_KEYWORD_NONE)) return FLEX_ITEM_CHILD_NONE;
-        if (css_display_spells(d, CSS_KEYWORD_CONTENTS)) {
-            DFAILF("%s: css-display-3 §2.5 \"Box Generation: the none and contents keywords\" gives this child "
-                   "`display: contents`: \"The element itself does not generate any boxes, but its children "
-                   "and pseudo-elements still generate boxes and text sequences as normal.\" So this element "
-                   "is not a flex item and its CHILDREN are — css-flexbox-1 §4's \"Each in-flow child of a "
-                   "flex container becomes a flex item\" is stated over the child list §2.5's splice produces, "
-                   "\"the element must be treated as if it had been replaced in the element tree by its "
-                   "contents\", and core/layout/box_tree.h is that splice as a child sequence. "
-                   "THIS FILE'S OWN WALKS ARE ROUTED TO IT, WHICH IS WHY REACHING THIS LINE NOW MEANS A "
-                   "CALLER OUTSIDE THEM: this classification's own box-parent precondition, §4's text "
-                   "sequence in BOTH directions, that sequence's white-space test and its end are all taken "
-                   "over that sequence, which never yields a `contents` element — and so are the four walks "
-                   "that step this classification (core/layout/flex_line.c, "
-                   "core/layout/flex_intrinsic_size.c's two, core/layout/flex_cross_size.c). A caller that "
-                   "still composes a child list with `->first_child` and `->next`, or a run bound with "
-                   "`->prev`, is what gets here. "
-                   "THE COUPLING THAT MADE THE ROUTING ONE LANDING RATHER THAN SEVERAL IS RECORDED BECAUSE A "
-                   "READER CONVERTING A REMAINING WALK MEETS IT AGAIN: §4's text sequence is a MAXIMAL run "
-                   "and the classification is asked about ONE member, so a walk converted without the "
-                   "sequence's own two steps would delimit a run with `->prev`/`->next` and answer §4's "
-                   "\"if the entire text sequences contains only document white space characters\" over a "
-                   "DIFFERENT run from the one it then measures — two anonymous flex items where §4 makes "
-                   "one, which is a plausible item list and not a crash",
-                   box_subject(el, nbuf, sizeof nbuf));
-            return FLEX_ITEM_CHILD_NONE;
-        }
         /* §4.1 "Absolutely-Positioned Flex Children": "As it is out-of-flow, an absolutely-positioned child of
            a flex container does not participate in flex layout." A float is not asked about: §4's example
            marks a `float: left` child a flex item ("floating is ignored"). */
@@ -287,10 +291,6 @@ FlexItemChildKind flex_item_child_kind(lxb_dom_element_t *container, lxb_dom_nod
             return FLEX_ITEM_CHILD_NONE;
         return FLEX_ITEM_CHILD_ELEMENT;
     }
-    case LXB_DOM_NODE_TYPE_TEXT:
-        fi_text_sequence(container, child, &first, &last);
-        return fi_sequence_is_all_white_space(container, first, last) ? FLEX_ITEM_CHILD_NONE
-                                                                     : FLEX_ITEM_CHILD_TEXT;
     case LXB_DOM_NODE_TYPE_COMMENT:
     case LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION:
     case LXB_DOM_NODE_TYPE_DOCUMENT_TYPE:
@@ -319,14 +319,14 @@ lxb_dom_node_t *flex_item_text_sequence_end(lxb_dom_element_t *container, lxb_do
        jump; one after it is left for the caller to classify as `FLEX_ITEM_CHILD_NONE`. It is a sequence
        position, because callers advance their walk to it and pass it as core/layout/block_flow.h's
        `BlockFlowRun` `end`; `b->next` is NULL at the end of a `contents` element's children. */
-    return box_tree_child_node(box_tree_next_sibling(container, box_tree_child_of_node(b)));
+    return flex_container_next_child(container, b);
 }
 
 BlockFlowRun flex_item_text_sequence_run(lxb_dom_element_t *container, lxb_dom_node_t *first)
 {
     BlockFlowRun run;
 
-    run.after = box_tree_child_node(box_tree_prev_sibling(container, box_tree_child_of_node(first)));
+    run.after = flex_container_prev_child(container, first);
     run.end = flex_item_text_sequence_end(container, first);
     return run;
 }

@@ -170,9 +170,10 @@ void navigate_event_fire_push_replace_reload_begin(JSContext *ctx, NavigateEvent
             window_proxy_origin(document_window_proxy(document_realm_of(node_of(source_element)))),
             window_proxy_origin(document_window_proxy(ctx))))
         source_element = JS_NULL;
-    DCHECK(user_involvement != USER_NAVIGATION_INVOLVEMENT_BROWSER_UI,
-           "§7.2.6.10.4 was given userInvolvement \"browser UI\", which inner step 8 answers through "
-           "history-action activation; build that activation with the browser UI act that produces this value");
+    /* HTML §7.4.2.2 navigate fires no navigate event for the browser UI's navigation to another document, nor
+       §7.4.3 reload for its reload; its fragment navigations fire one. */
+    DCHECK(user_involvement != USER_NAVIGATION_INVOLVEMENT_BROWSER_UI || is_same_document,
+           "a navigate event was fired for the browser UI's navigation to another document, which fires none");
     w->navigation_type = navigation_type;
     w->same_document = is_same_document;
     w->user_involvement = (uint8_t)user_involvement;

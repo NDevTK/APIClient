@@ -65,6 +65,8 @@ pub enum Payload {
 pub struct RequestText {
     pub method: String,
     pub address: String,
+    /// The address with every part the page does not fix by its name, an example or not.
+    pub template: String,
     /// The mark of each address part a param is, with its name.
     pub address_values: Vec<(String, String, Mark)>,
     pub headers: Vec<(String, String)>,
@@ -469,13 +471,14 @@ impl RequestText {
     }
 
     fn compose_address(&mut self, a: &ApiRow) {
-        let mut out = String::new();
+        let (mut out, mut template) = (String::new(), String::new());
         // The last part of the path the page's own bytes name.
         let mut part = "address";
         for s in &a.address_spans {
             let (attacker, spelling) = match &s.root {
                 Root::Literal => {
                     out.push_str(&s.text);
+                    template.push_str(&s.text);
                     let named = |p: &&str| p.contains(char::is_alphanumeric);
                     part = s.text.rsplit('/').find(named).unwrap_or(part);
                     continue;
@@ -495,6 +498,7 @@ impl RequestText {
                 Some(p) => self.param(p, &wanted, spelling, attacker),
                 None => (format!("<{wanted}>"), Mark::Unknown),
             };
+            let _ = write!(template, "<{wanted}>");
             self.address_values.push((wanted, text.clone(), mark));
             out.push_str(&text);
         }
@@ -503,10 +507,16 @@ impl RequestText {
             let (text, mark) =
                 self.param(p, &p.name, &format!("the query param {}", p.name), false);
             let _ = write!(out, "{sep}{}={text}", p.name);
+            let _ = if p.value_class == "unknown" {
+                write!(template, "{sep}{0}=<{0}>", p.name)
+            } else {
+                write!(template, "{sep}{}={text}", p.name)
+            };
             self.address_values.push((p.name.clone(), text, mark));
             sep = '&';
         }
         // A record states a path the page wrote without an origin as it was written.
+        self.template = template;
         self.address = if out.starts_with('/') && !out.starts_with("//") {
             format!("{}{out}", a.partition)
         } else {
@@ -518,6 +528,7 @@ impl RequestText {
         let mut r = RequestText {
             method: a.method.clone(),
             address: String::new(),
+            template: String::new(),
             address_values: Vec::new(),
             headers: a.headers.clone(),
             body: None,

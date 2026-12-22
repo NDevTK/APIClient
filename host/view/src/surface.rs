@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::assumptions::Assumptions;
 use crate::body::Composed;
+use crate::endpoint::{GroupKey, ObservedRow};
 use crate::identity::Identity;
 
 /// How the engine came to know a value (solver/engine.h's engine_provenance_token).
@@ -534,40 +535,9 @@ pub struct EntryRow {
     pub paths: Vec<EntryPath>,
 }
 
-/// How the zone answered one exchange of the person's world.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum PassiveOutcome {
-    /// A response, from the network or the HTTP cache.
-    Answered { status: u16, from_cache: bool },
-    /// Fetch's network error, with why.
-    NetworkError(String),
-    /// The egress decision's refusal token.
-    Declined(String),
-}
-
-/// One exchange of the person's world (Passive discovery), as the zone's egress recorded it: shown beside the
-/// solver's rows, never merged into them.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct PassiveRow {
-    /// The zone's order of the exchange, which keys the row.
-    pub seq: u64,
-    /// The zone's number of the fetch it is an exchange of, which its redirects' hops and its preflight share.
-    pub fetch: u64,
-    /// `preflight` or `actual`.
-    pub leg: String,
-    pub method: String,
-    pub url: String,
-    pub destination: String,
-    /// The requesting document's URL and origin; None for a navigation the person typed.
-    pub requester: Option<(String, String)>,
-    pub outcome: PassiveOutcome,
-    /// The API rows the store's solver_match heuristic names for it, by partition and identity.
-    pub solver_match: Vec<(String, Identity)>,
-}
-
 /// A request solving worlds asked that the zone's egress decision refused (Egress), once per identity (its act
 /// and the refusing signal value): recorded with what the zone computed about it and not sent, shown in its own
-/// panel and never merged into the passive rows, which are the observed world's own traffic.
+/// panel and never merged into the observed rows, which are the person's page's own traffic.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RefusedRow {
     /// The zone's order of its first refusal, which keys the row.
@@ -679,7 +649,7 @@ pub struct ParkedRow {
 }
 
 /// What a row is, which keys it in the feed.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum RowKey {
     /// A gap, by its partition and construct.
     Gap(String, Construct),
@@ -687,8 +657,8 @@ pub enum RowKey {
     Parked(String, Search),
     /// A record, by its partition and emission identity.
     Record(String, Identity),
-    /// An exchange of the person's world, by the zone's order.
-    Passive(u64),
+    /// What the person's page sent to an endpoint, by the endpoint.
+    Observed(GroupKey),
     /// A refused request, by the zone's order.
     Refused(u64),
 }
@@ -701,7 +671,7 @@ pub enum Row {
     Api(Box<ApiRow>),
     Finding(Box<FindingRow>),
     Entry(Box<EntryRow>),
-    Passive(Box<PassiveRow>),
+    Observed(Box<ObservedRow>),
     Refused(Box<RefusedRow>),
 }
 
@@ -713,7 +683,7 @@ impl Row {
             Row::Api(a) => RowKey::Record(a.partition.clone(), a.identity),
             Row::Finding(f) => RowKey::Record(f.partition.clone(), f.identity),
             Row::Entry(e) => RowKey::Record(e.partition.clone(), e.identity),
-            Row::Passive(p) => RowKey::Passive(p.seq),
+            Row::Observed(o) => RowKey::Observed(o.key.clone()),
             Row::Refused(r) => RowKey::Refused(r.seq),
         }
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Commits the result files of the directory $2 to the ci-results branch as ci/$1/<name>.md, so a reader fetches that
+# Commits the result files of the directory $2 (*.md, *.tsv) to the ci-results branch under ci/$1/, so a reader fetches that
 # branch instead of a run's logs. GITHUB_TOKEN writes the repository's contents.
 set -eu
 dir="ci/$1" results="$(cd "$2" && pwd)"
@@ -14,7 +14,7 @@ publish() (
     git checkout -q --orphan ci-results
   fi
   mkdir -p "$dir"
-  cp "$results"/*.md "$dir/"
+  find "$results" -maxdepth 1 \( -name '*.md' -o -name '*.tsv' \) -exec cp {} "$dir/" \;
   git add "$dir"
   git diff --cached --quiet && return 0
   git -c user.name=host-matrix -c user.email=host-matrix@users.noreply.github.com \

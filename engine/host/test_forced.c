@@ -2442,6 +2442,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/personrelay.h"
 #include "fixture/refireact.h"
 #include "fixture/persontraverse.h"
+#include "fixture/personfragment.h"
 #include "fixture/refireopen.h"
 #include "fixture/personresize.h"
 #include "fixture/pacedclock.h"
@@ -2538,6 +2539,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/controlstyled.h"
 #include "fixture/inputparts.h"
 #include "fixture/gridfill.h"
+#include "fixture/gentext.h"
 #include "fixture/gridtext.h"
 #include "fixture/flextext.h"
 #include "fixture/pointerevents.h"
@@ -3226,6 +3228,7 @@ TF_DOCS[] = {
     { "personrelay", HTML_PERSONRELAY },
     { "refireact", HTML_REFIREACT },
     { "persontraverse", HTML_PERSONTRAVERSE },
+    { "personfragment", HTML_PERSONFRAGMENT },
     { "refireopen", HTML_REFIREOPEN },
     { "personresize", HTML_PERSONRESIZE },
     { "pacedclock", HTML_PACEDCLOCK },
@@ -3326,6 +3329,7 @@ TF_DOCS[] = {
     { "controlstyled", HTML_CONTROLSTYLED },
     { "inputparts", HTML_INPUTPARTS },
     { "gridfill", HTML_GRIDFILL },
+    { "gentext", HTML_GENTEXT },
     { "gridtext", HTML_GRIDTEXT },
     { "flextext", HTML_FLEXTEXT },
     { "pointerevents", HTML_POINTEREVENTS },

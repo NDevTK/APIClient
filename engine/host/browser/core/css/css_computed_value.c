@@ -4747,7 +4747,8 @@ static bool resolved_display_generates_a_box(lxb_dom_element_t *el)
 
     if (pe != NULL)
         return (pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE || pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER) &&
-               generated_content_box(pe->originating, pe->id) == el;
+               generated_content_box(pe->originating, pe->id) == el &&
+               css_computed_display(el).kind != CSS_DISPLAY_BOX;
     return css_computed_display(el).kind != CSS_DISPLAY_BOX;
 }
 

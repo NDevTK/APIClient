@@ -68,8 +68,8 @@ use crate::confirmation::{Answer, Ask, Confirmation};
 use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
-    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, PassiveOutcome, Paused, Preview,
-    Response, UNASKED_REDIRECT, ZoneFetch, header_block, isomorphic, origin_of_url, site_of_origin,
+    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, Paused, Preview, Response,
+    UNASKED_REDIRECT, ZoneFetch, header_block, isomorphic, origin_of_url, site_of_origin,
     site_of_url,
 };
 use crate::gap_list::GapList;
@@ -82,13 +82,13 @@ use crate::notice::{
 };
 use crate::operations::{self, Handed};
 use crate::panel_document::Panel;
-use crate::panel_document::{PanelIntent, PanelState, Tab};
+use crate::panel_document::{PanelIntent, PanelState, Section, Tab};
 use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
-use crate::parked_list::ParkedList;
 use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
 use crate::person_send::{Speaker, stripped};
 use crate::record_detail::ProofRun;
+use crate::record_list::RecordList;
 use crate::registry::{
     AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, requests_oac,
     serialized_origin,
@@ -96,14 +96,13 @@ use crate::registry::{
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
 use crate::result_delta;
 use crate::send_form::{Reply, Sent};
-use crate::surface_list::SurfaceList;
 use crate::text_edit::TextEdit;
+use crate::text_filter::TextFilter;
 use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
-use apiclient_view::surface::{
-    Feed, PassiveOutcome as ViewOutcome, PassiveRow, RefusedRow, RefusedWitness,
-};
+use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part, RequestKind};
+use apiclient_view::surface::{Feed, RefusedRow, RefusedWitness};
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
 use apiclient_zone::record_store::{RecordStore, Reporter};
@@ -814,10 +813,14 @@ struct PanelView {
     link: PanelLink,
     open: bool,
     tab: Tab,
-    list: SurfaceList,
+    findings: RecordList,
+    api: RecordList,
     egress: EgressList,
     gaps: GapList,
-    parked: ParkedList,
+    /// What the person types to filter every tab.
+    filter: TextFilter,
+    /// Whether a solving run is still going, as the last turn saw it.
+    solving: bool,
     /// The asks made so far, and the one shown.
     asks: u64,
     asked: Option<GrantAsk>,
@@ -861,7 +864,7 @@ struct PendingSend {
 impl PanelView {
     /// The Send form's request composed as its document would speak it.
     fn ask_send(&mut self, zone: &mut ZoneFetch, speakers: &[Speaker]) {
-        if let Some(form) = self.list.form_mut() {
+        if let Some(form) = self.api.form_mut() {
             let composed = form.request(speakers);
             self.send(zone, composed.map(|(r, s)| Leaving::First(Box::new(r), s)));
         }
@@ -881,7 +884,7 @@ impl PanelView {
     /// `request` sent, or shown to the person on the window's own surface first: where it spends their session or may change
     /// something, and where a server chose its target.
     fn send(&mut self, zone: &mut ZoneFetch, request: Result<Leaving, String>) {
-        let Some(form) = self.list.form_mut() else {
+        let Some(form) = self.api.form_mut() else {
             return;
         };
         self.sent += 1;
@@ -945,13 +948,13 @@ impl PanelView {
             self.sends.push(send);
             Sent::Out(n)
         } else {
-            if let Some(form) = self.list.form_mut() {
+            if let Some(form) = self.api.form_mut() {
                 form.sent = send.before;
             }
             self.send(zone, Ok(send.request));
             return true;
         };
-        if let Some(form) = self.list.form_mut() {
+        if let Some(form) = self.api.form_mut() {
             form.sent = sent;
         }
         true
@@ -1026,19 +1029,63 @@ impl PanelView {
         if self.open {
             let slots = self.link.slots;
             let mut state = match self.tab {
-                Tab::Surface => self.list.view(slots, feed, speakers),
-                Tab::Egress => self.egress.view(slots, &|o, s, v| zone.grant(o, s, v)),
+                Tab::Findings => self.findings.view(slots, feed, speakers),
+                Tab::Api => self.api.view(slots, feed, speakers),
+                Tab::NotSent => self.egress.view(slots, &|o, s, v| zone.grant(o, s, v)),
                 Tab::Gaps => self.gaps.view(slots),
-                Tab::Parked => self.parked.view(slots),
             };
-            state.refused = self.egress.count();
-            state.gaps = self.gaps.count();
-            state.parked = self.parked.count();
+            let (requests, ways_in) = (
+                self.api.count(Section::Requests),
+                self.api.count(Section::EntryPoints),
+            );
+            state.counts = [
+                self.findings.count(Section::Proven),
+                (requests.0 + ways_in.0, requests.1 + ways_in.1),
+                self.egress.count(),
+                self.gaps.count(),
+            ];
+            state.unproven = self.findings.count(Section::Unproven).0;
+            state.filter = self.filter.text().to_owned();
+            let halves = |e: &TextEdit| {
+                let (before, after) = e.halves();
+                (before.to_owned(), after.to_owned())
+            };
+            state.typing = self.filter.editing.as_ref().map(halves);
+            state.solving = self.solving;
             // The panel thread ends only when the zone drops its end.
             let _ = self
                 .link
                 .to
                 .send(ChromeInput::State(Panel { slots, state }));
+        }
+    }
+
+    /// Every tab's list passed through the filter as it stands.
+    fn refilter(&mut self) {
+        let words = self.filter.words();
+        self.findings.filter(&words);
+        self.api.filter(&words);
+        self.egress.filter(&words);
+        self.gaps.filter(&words);
+    }
+
+    /// The person went on to something else: what they typed in the filter or a field stands.
+    fn leave_field(&mut self) {
+        self.filter.leave();
+        self.api.leave_field();
+    }
+
+    /// Whether the filter or a field of the panel takes the person's keys.
+    fn typing(&self) -> bool {
+        self.filter.editing.is_some() || (self.tab == Tab::Api && self.api.typing())
+    }
+
+    fn key(&mut self, k: &Key) {
+        if self.filter.editing.is_some() {
+            self.filter.key(k);
+            self.refilter();
+        } else {
+            self.api.key(k);
         }
     }
 
@@ -1051,15 +1098,31 @@ impl PanelView {
             _ if seen.tab != self.tab => Err("the panel showed another tab".to_owned()),
             PanelIntent::Tab(t) if t == self.tab => Err("the panel showed that tab".to_owned()),
             PanelIntent::Tab(t) => {
+                self.leave_field();
                 self.tab = t;
                 Ok(())
             }
-            _ => match self.tab {
-                Tab::Surface => self.list.act(intent, seen, slots),
-                Tab::Egress => self.egress.act(intent, seen, slots),
-                Tab::Gaps => self.gaps.act(intent, seen, slots),
-                Tab::Parked => self.parked.act(intent, seen, slots),
-            },
+            PanelIntent::Filter | PanelIntent::FilterClear if seen.detail.is_some() => {
+                Err("the panel showed a detail, which is not filtered".to_owned())
+            }
+            PanelIntent::Filter => {
+                self.filter.edit();
+                Ok(())
+            }
+            PanelIntent::FilterClear => {
+                self.filter.clear();
+                self.refilter();
+                Ok(())
+            }
+            _ => {
+                self.filter.leave();
+                match self.tab {
+                    Tab::Findings => self.findings.act(intent, seen, slots),
+                    Tab::Api => self.api.act(intent, seen, slots),
+                    Tab::NotSent => self.egress.act(intent, seen, slots),
+                    Tab::Gaps => self.gaps.act(intent, seen, slots),
+                }
+            }
         }
     }
 }
@@ -1095,7 +1158,7 @@ impl PageView {
             Some(p) if p.id == id => p.seated = true,
             held => {
                 *held = None;
-                self.panel.list.proof_is(ProofRun::NoPage);
+                self.panel.findings.proof_is(ProofRun::NoPage);
             }
         }
         self.shown.title = url.to_owned();
@@ -1109,7 +1172,7 @@ impl PageView {
     /// reloads or navigates (Chromium's sad tab); the address, an edit and the root stand, so the session keeps
     /// presenting it.
     fn crashed(&mut self) {
-        self.panel.list.proof_is(ProofRun::NoPage);
+        self.panel.findings.proof_is(ProofRun::NoPage);
         self.history.document_gone();
         self.owed.clear();
         self.shown.loading = false;
@@ -1182,8 +1245,6 @@ pub struct Session {
     parks: Option<ParkStore>,
     /// The documents a record was seen in, each once: the zone's own records, which a person's send speaks as.
     speakers: Vec<Speaker>,
-    /// How many of the zone's passive records (ZoneFetch::passive_since) the store holds.
-    passive_seen: usize,
     /// The zone's revision of its refused requests (ZoneFetch::refused_since) the store holds.
     refused_seen: u64,
     /// The order solving instances are stepped in, one step at a time.
@@ -1627,7 +1688,6 @@ impl Session {
             store,
             parks: None,
             speakers: Vec::new(),
-            passive_seen: 0,
             refused_seen: 0,
             level1: Level1::default(),
             held: Held::default(),
@@ -1838,11 +1898,13 @@ impl Session {
             panel: PanelView {
                 link: panel,
                 open: false,
-                tab: Tab::Surface,
-                list: SurfaceList::default(),
+                tab: Tab::Findings,
+                findings: RecordList::new(Tab::Findings),
+                api: RecordList::new(Tab::Api),
+                filter: TextFilter::default(),
+                solving: true,
                 egress: EgressList::default(),
                 gaps: GapList::default(),
-                parked: ParkedList::default(),
                 asks: 0,
                 asked: None,
                 asked_send: None,
@@ -2461,7 +2523,7 @@ impl Session {
             match act {
                 // Routed as the person saw the page: over the pictures composed when the click arrived.
                 PersonAct::Click { client, screen } => {
-                    v.panel.list.leave_field();
+                    v.panel.leave_field();
                     let (doc, client) = match (&root, &v.last) {
                         (Some(root), Some(last)) => {
                             let (doc, at) = click_target(root, last, &v.surfaces, v.ratio, client);
@@ -2538,9 +2600,9 @@ impl Session {
                     }
                 }
                 // So does a field of the solver panel's Send form.
-                PersonAct::Key(ref k) if v.panel.open && v.panel.list.typing() => {
+                PersonAct::Key(ref k) if v.panel.open && v.panel.typing() => {
                     if k.pressed {
-                        v.panel.list.key(k);
+                        v.panel.key(k);
                         v.panel.show(self.store.feed(), &self.zone, &self.speakers);
                     }
                 }
@@ -2575,17 +2637,17 @@ impl Session {
                 ),
             }
         }
-        v.panel.list.open_form(&self.store);
-        if v.panel.list.take_send() {
+        v.panel.api.open_form(&self.store);
+        if v.panel.api.take_send() {
             v.panel.ask_send(&mut self.zone, &self.speakers);
             v.panel.show(feed, &self.zone, &self.speakers);
         }
-        if v.panel.list.take_follow() {
+        if v.panel.api.take_follow() {
             v.panel.ask_next(&mut self.zone);
             v.panel.show(feed, &self.zone, &self.speakers);
         }
-        let opened = v.panel.list.take_opened(feed);
-        if v.panel.list.copied(feed) {
+        let opened = v.panel.findings.take_opened(feed);
+        if v.panel.findings.copied(feed) | v.panel.api.copied(feed) {
             v.panel.show(feed, &self.zone, &self.speakers);
         }
         if let Some(g) = v.panel.egress.take_asked() {
@@ -2606,10 +2668,17 @@ impl Session {
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
         let refused = v.panel.egress.fold(feed);
         let gaps = v.panel.gaps.fold(feed);
-        let parked = v.panel.parked.fold(feed);
-        if v.panel.list.fold(feed) || refused || gaps || parked {
-            let (records, findings) = v.panel.list.counts();
-            let counts = (records, findings, v.panel.gaps.count());
+        let findings = v.panel.findings.fold(feed);
+        let api = v.panel.api.fold(feed);
+        // One that rests until something new reaches it has run what it could.
+        let mut solvers = self.instances.iter().filter(|x| !x.observed).peekable();
+        let solving = solvers.peek().is_none() || solvers.any(|x| x.state == State::Running);
+        let turned = std::mem::replace(&mut v.panel.solving, solving) != solving;
+        if api || refused || gaps || findings || turned {
+            let findings = v.panel.findings.count(Section::Proven).0;
+            let requests = v.panel.api.count(Section::Requests).0;
+            let records = requests + v.panel.api.count(Section::EntryPoints).0 + findings;
+            let counts = (records, findings, v.panel.gaps.count().0);
             if counts != (v.shown.records, v.shown.findings, v.shown.gaps) {
                 (v.shown.records, v.shown.findings, v.shown.gaps) = counts;
                 v.show_state();
@@ -2841,6 +2910,7 @@ impl Session {
         if let Some(at) = root.filter(|r| !self.instances[self.index_of(*r)].state.ended()) {
             let v = self.view.as_mut().expect("tested above");
             v.shown.editing = None;
+            v.shown.address.clone_from(&address);
             v.show_state();
             v.entered = Some(address.clone());
             self.deliver(at, Delivery::PersonFragment(address));
@@ -2865,6 +2935,10 @@ impl Session {
         if let Some(k) = handed.iter().rposition(|h| h.kind == "fragment") {
             handed.remove(k);
         }
+        eprintln!(
+            "[host] @NAVIGATIONRESTART {}",
+            serde_json::json!({"instance": at.0, "url": address})
+        );
         let v = self.view.as_mut().expect("tested above");
         let id = v.history.navigate(&address);
         self.navigate_person(&address, CacheMode::Default, id);
@@ -2880,7 +2954,7 @@ impl Session {
                 "a proof.ran from an instance the zone handed no proof".to_owned(),
             ));
         };
-        v.panel.list.proof_is(ProofRun::Ran);
+        v.panel.findings.proof_is(ProofRun::Ran);
         v.panel.show(self.store.feed(), &self.zone, &self.speakers);
         Ok(())
     }
@@ -3353,7 +3427,7 @@ impl Session {
                     Then::PersonSend(n) => {
                         if let Some(v) = &mut self.view {
                             // A form the person closed or changed meanwhile asks for no reply.
-                            if let Some(form) = v.panel.list.form_mut()
+                            if let Some(form) = v.panel.api.form_mut()
                                 && form.sent == Sent::Out(n)
                             {
                                 form.sent = sent_outcome(&outcome);
@@ -3503,7 +3577,7 @@ impl Session {
         if let Some(id) = navigation {
             v.committed(id, address);
             v.proof = None;
-            v.panel.list.proof_is(ProofRun::NoPage);
+            v.panel.findings.proof_is(ProofRun::NoPage);
         }
         let record = DocumentRecord {
             name: pay::PERSON_ROOT_NAME.to_owned(),
@@ -3994,7 +4068,7 @@ impl Session {
             if v.shown.loading && loaded {
                 v.shown.loading = false;
                 if v.proof.as_ref().is_some_and(|p| p.seated) {
-                    v.panel.list.proof_is(ProofRun::NotRun);
+                    v.panel.findings.proof_is(ProofRun::NotRun);
                     v.panel.show(self.store.feed(), &self.zone, &self.speakers);
                 }
                 v.show_state();
@@ -4041,7 +4115,7 @@ impl Session {
     /// answer skipped. A stalled step that nothing answered at once rests the instance until a delivery wakes it.
     fn after_step(&mut self, i: usize, step: i32) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
-        fold_passive(&mut self.store, &self.zone, &mut self.passive_seen);
+        fold_passive(&mut self.store, &mut self.zone);
         fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
         // The profile's size when this step was paid, before what it filed is absorbed: Level 1's discount clock.
         let paid_at = self.store.profile_size();
@@ -5951,7 +6025,7 @@ impl Session {
     /// acceptance of a result document by the census row sets the engine declares (engine/census_rows.mjs reads them), so a document is printed as the
     /// engine wrote it. Next diff: the row sets generated into the host and asserted here. Its absence shows as
     /// a census row the engine stopped writing read by testing/census as a zero.
-    pub fn finish(self) -> Result<(), EngineFailure> {
+    pub fn finish(mut self) -> Result<(), EngineFailure> {
         // Named residual. Not covered: an index from a parked foreign world to the residue holding it, kept past
         // the session. Next diff builds it beside the park document's store. Its absence shows as these lines
         // being the only record of a residue's foreign worlds.
@@ -5965,8 +6039,7 @@ impl Session {
         let mut store = self.store;
         let mut gone = self.gone;
         let (parks, budget) = (self.parks, self.limits.tier.budget());
-        let mut seen = self.passive_seen;
-        fold_passive(&mut store, &self.zone, &mut seen);
+        fold_passive(&mut store, &mut self.zone);
         let mut seen = self.refused_seen;
         fold_refused(&mut store, &self.zone, &mut seen);
         for (k, mut x) in self.instances.into_iter().enumerate() {
@@ -6215,32 +6288,41 @@ fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
     *seen = zone.refused_revision();
 }
 
-/// The person's world's exchanges the zone recorded since `*seen` (fetch.rs's PassiveSend) added to `store`'s
-/// Passive rows, beside the solver's rows and never absorbed into them.
-fn fold_passive(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut usize) {
-    for s in zone.passive_since(*seen) {
-        store.passive(PassiveRow {
-            seq: *seen as u64,
-            fetch: s.fetch.number(),
-            leg: s.leg.to_owned(),
-            method: s.method.clone(),
-            url: s.url.clone(),
-            destination: s.destination.clone(),
-            requester: s
-                .requester
-                .as_ref()
-                .map(|d| (d.url.clone(), serialized_origin(&d.origin))),
-            outcome: match &s.outcome {
-                PassiveOutcome::Answered { status, from } => ViewOutcome::Answered {
-                    status: *status,
-                    from_cache: *from == "http-cache",
+/// The person's world's exchanges the zone recorded since the last fold, added to `store`'s observed rows beside the
+/// solver's rows, each request of a shape its endpoint had not seen as one `[host] @OBSERVED <json>` line.
+fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch) {
+    for x in zone.take_passive() {
+        let Some(row) = store.observed(x) else {
+            continue;
+        };
+        let r = row
+            .requests
+            .last()
+            .expect("a new shape is the last request");
+        let template: Vec<&str> = row
+            .key
+            .template
+            .iter()
+            .map(|Part::Literal(s)| s.as_str())
+            .collect();
+        let status = match &r.outcome {
+            ObservedOutcome::Answered { status, .. } => Some(status),
+            ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
+        };
+        eprintln!(
+            "[host] @OBSERVED {}",
+            serde_json::json!({
+                "kind": match r.kind {
+                    RequestKind::Call => "call",
+                    RequestKind::Page => "page",
+                    RequestKind::Asset => "asset",
                 },
-                PassiveOutcome::NetworkError(why) => ViewOutcome::NetworkError(why.clone()),
-                PassiveOutcome::Declined(token) => ViewOutcome::Declined(token.clone()),
-            },
-            solver_match: Vec::new(),
-        });
-        *seen += 1;
+                "method": row.key.method, "origin": row.key.origin, "template": template,
+                "request": row.requests.len(), "status": status, "redirected": r.redirected,
+                "params": r.params.iter().map(|p| &p.name).collect::<Vec<_>>(),
+                "body": r.body.is_some(),
+            })
+        );
     }
 }
 

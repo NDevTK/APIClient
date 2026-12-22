@@ -711,9 +711,9 @@ void flex_position_anonymous_box(lxb_dom_element_t *container, const lxb_dom_nod
 
     DCHECK(x != NULL && y != NULL && w != NULL && h != NULL,
            "an anonymous flex item's box was asked with nowhere to put it");
-    DCHECKF(container != NULL && first != NULL && first->type == LXB_DOM_NODE_TYPE_TEXT &&
-                flex_item_display_is_flex_container(css_computed_display(container)),
-            "%s: an anonymous flex item's box was asked of a node that is not a text node of a flex container",
+    DCHECKF(container != NULL && first != NULL && flex_item_display_is_flex_container(css_computed_display(container)) &&
+                flex_container_child_is_text(container, (lxb_dom_node_t *)first),
+            "%s: an anonymous flex item's box was asked of a node that names no text of a flex container",
             box_subject_node((lxb_dom_node_t *)first, nbuf, sizeof nbuf));
     *x = *y = *w = *h = css_px(0.0);
     p = fp_placed(container, first, &i);

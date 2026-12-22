@@ -2153,14 +2153,13 @@ static bool bp_is_grid_container(lxb_dom_element_t *el)
    grid_anonymous_item.h gives each. */
 static bool bp_anon_grid_line_boxes_ask(lxb_dom_element_t *el)
 {
-    BoxTreeChild c;
-    lxb_dom_node_t *item;
+    lxb_dom_node_t *c, *item;
     CssPx x, y, w, h;
 
     if (!box_tree_children_style_ask(el)) return false;
-    c = box_tree_first_child(el);
+    c = flex_container_first_child(el);
     while ((item = grid_item_next(el, &c)) != NULL)
-        if (grid_item_element(item) == NULL &&
+        if (grid_item_element(el, item) == NULL &&
             (!grid_anonymous_item_box_ask(el, item, &x, &y, &w, &h) ||
              !line_box_glyphs_ask(el, flex_item_text_sequence_run(el, item), line_box_available_width_stated(w))))
             return false;
@@ -2169,16 +2168,15 @@ static bool bp_anon_grid_line_boxes_ask(lxb_dom_element_t *el)
 
 static bool bp_anon_grid_line_boxes(BpState *st, lxb_dom_element_t *el)
 {
-    BoxTreeChild c;
-    lxb_dom_node_t *item;
+    lxb_dom_node_t *c, *item;
     CssPx x0, y0, x, y, w, h;
     bool ok = true, any = false;
 
     LAYOUT_READ(bp_anon_grid_line_boxes_ask(el));
-    c = box_tree_first_child(el);
+    c = flex_container_first_child(el);
     bp_scrolled_content_origin(el, &x0, &y0);
     while (ok && (item = grid_item_next(el, &c)) != NULL) {
-        if (grid_item_element(item) != NULL) continue;
+        if (grid_item_element(el, item) != NULL) continue;
         any = true;
         LAYOUT_READ(grid_anonymous_item_box_ask(el, item, &x, &y, &w, &h));
         ok = bp_context_step_7_2_1(st, el, flex_item_text_sequence_run(el, item), line_box_available_width_stated(w),

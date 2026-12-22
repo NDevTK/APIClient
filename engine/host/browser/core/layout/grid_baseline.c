@@ -5,6 +5,7 @@
 #include "core/layout/box_baseline.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
+#include "core/layout/flex_item.h"
 #include "core/layout/grid_anonymous_item.h"
 #include "core/layout/grid_baseline.h"
 #include "core/layout/grid_placement.h"
@@ -29,7 +30,7 @@ static void gb_require_no_baseline_alignment(lxb_dom_element_t *container, lxb_d
 bool grid_container_first_baseline_run(lxb_dom_element_t *container, bool *has, CssPx *out)
 {
     GridPlacement p;
-    BoxTreeChild c;
+    lxb_dom_node_t *c;
     lxb_dom_node_t *first = NULL, *item;
     lxb_dom_element_t *el;
     size_t k = 0, row = 0, col = 0;
@@ -50,7 +51,7 @@ bool grid_container_first_baseline_run(lxb_dom_element_t *container, bool *has, 
     grid_track_placement(container, &p);
     /* The first (block-start-most) non-empty row, and its first item in grid order: the traversal of the grid's
        cells, which with one item per cell is the smallest column. */
-    c = box_tree_first_child(container);
+    c = flex_container_first_child(container);
     while ((item = grid_item_next(container, &c)) != NULL) {
         DCHECK(k < p.n, "a grid container's baseline walk met more items than its placement placed");
         if (first == NULL || p.cells[k].row < row || (p.cells[k].row == row && p.cells[k].col < col)) {
@@ -60,13 +61,13 @@ bool grid_container_first_baseline_run(lxb_dom_element_t *container, bool *has, 
         }
         k++;
     }
-    c = box_tree_first_child(container);
+    c = flex_container_first_child(container);
     for (k = 0; (item = grid_item_next(container, &c)) != NULL; k++)
-        if (p.cells[k].row == row) gb_require_no_baseline_alignment(container, grid_item_element(item));
+        if (p.cells[k].row == row) gb_require_no_baseline_alignment(container, grid_item_element(container, item));
     grid_placement_free(&p);
     *has = first != NULL;
     if (first == NULL) return true;
-    el = grid_item_element(first);
+    el = grid_item_element(container, first);
     if (el == NULL) {
         if (!grid_anonymous_item_box_ask(container, first, &x, &y, &w, &h) ||
             !grid_anonymous_item_first_baseline_ask(container, first, &inner))

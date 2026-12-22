@@ -21,15 +21,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use apiclient_view::assumptions::AssumptionLog;
+use apiclient_view::endpoint::{GroupKey, ObservedRow};
 use apiclient_view::identity::{Identity, Line};
 use apiclient_view::surface::{
-    ApiRow, Construct, Feed, GapRow, ParkedRow, ParkedSearch, PassiveRow, RefusedRow, Row, RowKey,
-    Search, Witness,
+    ApiRow, Construct, Feed, GapRow, ParkedRow, ParkedSearch, RefusedRow, Row, RowKey, Search,
+    Witness,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::document_name::{document_of_world, name_parent};
+use crate::observed::{self, Endpoint, Exchange};
 use crate::{api_row, entry_row, finding_row, parked_row};
 
 /// A reporter of this store, numbered from 1; 0 files what an earlier session restored.
@@ -356,23 +358,12 @@ pub struct RecordStore {
     /// a claim, under the partition.
     proven: BTreeSet<(String, Search)>,
     claimed: BTreeMap<(String, Search), Identity>,
-    /// solver_match's two sides by its key: the API rows it joins, and the passive rows.
-    api_by_request: HashMap<(String, String), BTreeSet<(String, Identity)>>,
-    passive_by_request: HashMap<(String, String), Vec<u64>>,
+    /// The endpoints the person's page sent requests to.
+    observed: HashMap<GroupKey, Endpoint>,
     /// The documents each API record was seen in, by the numbers its reporters' accounts held (`Reporter::speak`).
     seen_in: HashMap<RowKey, Vec<usize>>,
     /// Which instance's statement each API row is.
     api_stated_by: HashMap<RowKey, ReporterId>,
-}
-
-/// solver_match, the join that shows a passive row beside the API rows naming the same request: an API row whose
-/// address is concrete, keyed by its method and its address byte for byte, as the person's world's send is keyed
-/// by its method and URL. It is a heuristic: no spec computes which record a send of the person's world is, and
-/// no real-site measurement has scored this join, so it stands as a placeholder that only places rows side by
-/// side and merges nothing. A concolic address joins nothing, since matching its holes against bytes would be a
-/// recognizer of how the page spelled the address.
-fn solver_match_key(row: &ApiRow) -> Option<(String, String)> {
-    (row.address_class == "concrete").then(|| (row.method.clone(), row.address.clone()))
 }
 
 /// A spelling as a set text's first line carries it: non-empty, with no whitespace or control character.
@@ -399,8 +390,7 @@ impl RecordStore {
             finding_kept: BTreeMap::new(),
             proven: BTreeSet::new(),
             claimed: BTreeMap::new(),
-            api_by_request: HashMap::new(),
-            passive_by_request: HashMap::new(),
+            observed: HashMap::new(),
             seen_in: HashMap::new(),
             api_stated_by: HashMap::new(),
         }
@@ -613,7 +603,7 @@ impl RecordStore {
                 return Err("an asset statement carries other members".to_owned());
             }
             r.rows.remove(&identity);
-            self.place(&key, None);
+            self.feed.remove(&key);
             self.seen_in.remove(&key);
             self.api_stated_by.remove(&key);
             return Ok(());
@@ -624,7 +614,7 @@ impl RecordStore {
         }
         r.rows.insert(identity, row.clone());
         self.api_stated_by.insert(key.clone(), r.id);
-        self.place(&key, Some(row));
+        self.feed.upsert(Row::Api(Box::new(row)));
         Ok(())
     }
 
@@ -662,7 +652,7 @@ impl RecordStore {
             });
         } else {
             let row = row.clone();
-            self.place(&key, Some(row));
+            self.feed.upsert(Row::Api(Box::new(row)));
         }
         if let Some(s) = seen {
             let seen = self.seen_in.entry(key).or_default();
@@ -671,39 +661,6 @@ impl RecordStore {
             }
         }
         Ok(())
-    }
-
-    /// The API row of `key` replaced, or gone, with the passive rows it is shown beside.
-    fn place(&mut self, key: &RowKey, row: Option<ApiRow>) {
-        let RowKey::Record(partition, identity) = key else {
-            unreachable!("an API row is keyed as a record");
-        };
-        let before = match self.feed.get(key) {
-            Some(Row::Api(a)) => solver_match_key(a),
-            _ => None,
-        };
-        let after = row.as_ref().and_then(solver_match_key);
-        match row {
-            Some(row) => self.feed.upsert(Row::Api(Box::new(row))),
-            None => self.feed.remove(key),
-        }
-        if before != after {
-            let member = (partition.clone(), *identity);
-            if let Some(k) = &before
-                && let Some(set) = self.api_by_request.get_mut(k)
-            {
-                set.remove(&member);
-            }
-            if let Some(k) = &after {
-                self.api_by_request
-                    .entry(k.clone())
-                    .or_default()
-                    .insert(member);
-            }
-            for k in before.iter().chain(after.iter()) {
-                self.rematch(k);
-            }
-        }
     }
 
     /// A finding row folded into the Findings rows of `r`'s partition, upserted by its identity.
@@ -768,39 +725,17 @@ impl RecordStore {
         Ok(())
     }
 
-    /// The passive rows of solver_match key `k` upserted with the API rows it names now.
-    fn rematch(&mut self, k: &(String, String)) {
-        let matched: Vec<(String, Identity)> = self
-            .api_by_request
-            .get(k)
-            .map_or(Vec::new(), |s| s.iter().cloned().collect());
-        for seq in self.passive_by_request.get(k).cloned().unwrap_or_default() {
-            let Some(Row::Passive(p)) = self.feed.get(&RowKey::Passive(seq)) else {
-                panic!(
-                    "the passive index names row {seq}, which the feed does not hold as a passive row"
-                );
-            };
-            let mut p = p.clone();
-            p.solver_match = matched.clone();
-            self.feed.upsert(Row::Passive(p));
-        }
-    }
-
-    /// An exchange of the person's world (fetch.rs's PassiveSend, which the zone recorded), added beside the
-    /// solver's rows with the API rows solver_match names for it. `row.solver_match` is the store's to fill.
-    pub fn passive(&mut self, mut row: PassiveRow) {
-        assert!(
-            self.feed.get(&RowKey::Passive(row.seq)).is_none(),
-            "passive row {} was recorded twice; the zone numbers each exchange once",
-            row.seq
-        );
-        let k = (row.method.clone(), row.url.clone());
-        row.solver_match = self
-            .api_by_request
-            .get(&k)
-            .map_or(Vec::new(), |s| s.iter().cloned().collect());
-        self.passive_by_request.entry(k).or_default().push(row.seq);
-        self.feed.upsert(Row::Passive(Box::new(row)));
+    /// An exchange of the person's world, which the zone recorded, added to its endpoint's row; the row where the exchange
+    /// is the first of its shape there.
+    pub fn observed(&mut self, x: Exchange) -> Option<&ObservedRow> {
+        let key = observed::key_of(&x);
+        let e = self
+            .observed
+            .entry(key.clone())
+            .or_insert_with(|| Endpoint::new(key));
+        let new = e.add(x);
+        self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
+        new.then_some(&e.row)
     }
 
     /// A request the zone's egress decision refused (fetch.rs's RefusedRequest), recorded beside the solver's
@@ -1108,8 +1043,8 @@ fn load(path: &Path, stem: &str, partition: &str, seq: &mut u64) -> Partition {
 mod tests {
     use super::*;
     use apiclient_view::surface::{
-        Assumed, Bound, Change, EntryRow, EntryValue, InputClass, Over, PassiveOutcome, Performer,
-        Proof, Provenance, RecordClass, Root, SourceInput, UrlAuthority,
+        Assumed, Bound, Change, EntryRow, EntryValue, InputClass, Over, Performer, Proof,
+        Provenance, RecordClass, Root, SourceInput, UrlAuthority,
     };
 
     const A: &str = "endpoint 3f3cd10f7581604d87d28e192080bc3b";
@@ -1857,7 +1792,7 @@ mod tests {
         );
     }
 
-    /// A concrete row at `url`, which solver_match joins.
+    /// A concrete row at `url`.
     fn concrete_line(id: &str, url: &str) -> String {
         let mut v: Value = serde_json::from_str(&api_line(id, false)).expect("a row");
         v["url"] = Value::from(url);
@@ -1865,30 +1800,6 @@ mod tests {
         v["addressClass"] = Value::from("concrete");
         v["addressRoot"] = Value::Null;
         v.to_string()
-    }
-
-    fn passive_row(seq: u64, url: &str) -> PassiveRow {
-        PassiveRow {
-            seq,
-            fetch: seq,
-            leg: "actual".to_owned(),
-            method: "GET".to_owned(),
-            url: url.to_owned(),
-            destination: String::new(),
-            requester: None,
-            outcome: PassiveOutcome::Answered {
-                status: 200,
-                from_cache: false,
-            },
-            solver_match: Vec::new(),
-        }
-    }
-
-    fn matched(s: &RecordStore, seq: u64) -> Vec<(String, Identity)> {
-        match s.feed().get(&RowKey::Passive(seq)) {
-            Some(Row::Passive(p)) => p.solver_match.clone(),
-            other => panic!("{other:?}"),
-        }
     }
 
     /// A line that names a fact, a set, a record or a witness its instance has not stated is refused and changes
@@ -2003,31 +1914,27 @@ mod tests {
         assert_eq!(worlds(&s).len(), 3, "the row outlives its instance");
     }
 
-    /// A passive row is joined to the concrete API rows of its method and URL whichever arrives first, a concolic
-    /// row joins nothing, and a row stated an asset leaves the join.
+    /// The page's requests stand beside the solver's records: neither row changes the other, and a poll adds none.
     #[test]
-    fn solver_match_joins_concrete_rows() {
-        let dir = Scratch::new("passive");
+    fn an_exchange_is_beside_the_records() {
+        let dir = Scratch::new("observed");
         let mut s = dir.open();
         let mut r = s.reporter("https://a.test");
-        let page = |l: String| format!("{RECORD_SPELLING}\n{l}\n");
-        let (u, v) = ("https://a.test/api/me", "https://a.test/api/other");
-        s.passive(passive_row(0, u));
-        assert!(matched(&s, 0).is_empty());
-        assert!(s.records(&mut r, &page(concrete_line(A, u))).is_empty());
-        assert!(s.records(&mut r, &page(api_line(B, false))).is_empty());
-        let a = (
-            "https://a.test".to_owned(),
-            Identity::parse(A).expect("an identity"),
+        let u = "https://a.test/api/me";
+        let line = concrete_line(A, u);
+        assert!(
+            s.records(&mut r, &format!("{RECORD_SPELLING}\n{line}\n"))
+                .is_empty()
         );
-        assert_eq!(matched(&s, 0), vec![a.clone()]);
-        s.passive(passive_row(1, u));
-        s.passive(passive_row(2, v));
-        assert_eq!(matched(&s, 1), vec![a]);
-        assert!(matched(&s, 2).is_empty());
-        let asset = serde_json::json!({"identity": A, "asset": true}).to_string();
-        assert!(s.records(&mut r, &page(asset)).is_empty());
-        assert!(matched(&s, 0).is_empty() && matched(&s, 1).is_empty());
+        let x = || observed::tests::exchange("GET", u, "", "application/json");
+        assert!(s.observed(x()).is_some());
+        assert!(s.observed(x()).is_none());
+        assert_eq!(s.feed().rows().count(), 2);
+        let key = RowKey::Observed(observed::key_of(&x()));
+        let Some(Row::Observed(o)) = s.feed().get(&key) else {
+            panic!("an endpoint the page sent a request to has a row")
+        };
+        assert_eq!((o.exchanges, o.requests.len()), (2, 1));
     }
 
     /// The documents a record was seen in are the zone's, of its reporter's instance: a row that names another origin,

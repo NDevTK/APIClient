@@ -59,7 +59,13 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   [ -n "$local_ref" ] || continue
   SAW=$((SAW + 1))
   [ "$local_sha" != "$Z" ] || refuse "this is a DELETE of $remote_ref, which nothing here publishes"
-  [ "$remote_sha" != "$Z" ] || refuse "$remote_ref does not exist on $REMOTE_NAME -- this publishes to refs that are already there"
+  # A lane's own branch (engine/lanepush.mjs) is the one ref a push may create; its range is counted from main.
+  if [ "$remote_sha" = "$Z" ]; then
+    case "$remote_ref" in
+      refs/heads/claude/lane-?*) remote_sha=$(git rev-parse "refs/remotes/$REMOTE_NAME/main") ;;
+      *) refuse "$remote_ref does not exist on $REMOTE_NAME -- this publishes to refs that are already there" ;;
+    esac
+  fi
   [ "$local_sha" = "$CLAIM_SHA" ] || refuse "the verdict names $CLAIM_SHA and this push sends $local_sha to $remote_ref"
   N=$(git rev-list --count "$remote_sha..$local_sha")
   [ "$N" = "$CLAIM_N" ] || refuse "$REMOTE_NAME/$remote_ref stands at $remote_sha, so this push moves $N commit(s), not the $CLAIM_N the verdict states"

@@ -3215,11 +3215,10 @@ static bool lb_anonymous_cell_context(lxb_dom_element_t *part, lxb_dom_node_t *c
 static bool lb_text_sequence_holds(lxb_dom_element_t *container, lxb_dom_node_t *first, const lxb_dom_node_t *text)
 {
     lxb_dom_node_t *end = flex_item_text_sequence_end(container, first);
-    BoxTreeChild c;
+    lxb_dom_node_t *c;
 
-    for (c = box_tree_child_of_node(first); box_tree_child_exists(c) && box_tree_child_node(c) != end;
-         c = box_tree_next_sibling(container, c))
-        if (box_tree_child_is_node(c, text)) return true;
+    for (c = first; c != end; c = flex_container_next_child(container, c))
+        if (c == text) return true;
     return false;
 }
 
@@ -3238,17 +3237,16 @@ static void lb_anonymous_item_box(lxb_dom_element_t *container, lxb_dom_node_t *
 
 static bool lb_anonymous_grid_item_context(lxb_dom_element_t *container, lxb_dom_node_t *text, LbContext *ctx)
 {
-    BoxTreeChild c;
-    lxb_dom_node_t *item;
+    lxb_dom_node_t *c, *item;
     CssPx x, y, w, h;
 
     if (!box_tree_children_style_ask(container)) return false;
     ctx->style = container;
     ctx->box = NULL;
     ctx->n = 0;
-    c = box_tree_first_child(container);
+    c = flex_container_first_child(container);
     while ((item = grid_item_next(container, &c)) != NULL) {
-        if (grid_item_element(item) != NULL || !lb_text_sequence_holds(container, item, text)) continue;
+        if (grid_item_element(container, item) != NULL || !lb_text_sequence_holds(container, item, text)) continue;
         if (!grid_anonymous_item_box_ask(container, item, &x, &y, &w, &h)) return false;
         lb_anonymous_item_box(container, item, x, y, w, ctx);
         break;
