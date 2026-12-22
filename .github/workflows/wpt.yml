@@ -15,7 +15,7 @@ on:
         default: ""
 
 concurrency:
-  group: wpt-${{ inputs.ref || github.ref }}-${{ inputs.areas }}
+  group: wpt-${{ github.event_name == 'schedule' && github.ref || github.run_id }}
   cancel-in-progress: false
 
 permissions:
