@@ -20,7 +20,9 @@ mod bitmap_font;
 mod chrome;
 mod chrome_document;
 mod clipboard_access;
+mod conditions;
 mod confirmation;
+mod context_menu;
 mod egress_list;
 mod environment;
 mod error_page;
@@ -28,6 +30,7 @@ mod fetch;
 mod gap_list;
 mod grant_store;
 mod level1;
+mod menu_surface;
 mod navigation_controller;
 mod notice;
 mod operations;
@@ -474,22 +477,31 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
     open_window(script, |waker| {
         let (closer, stopper, raiser) = (waker.clone(), waker.clone(), waker.clone());
         let held = held.take().expect("the loop makes its shell once");
-        let frames = |to: std::sync::mpsc::Sender<apiclient_compositor::Frame>,
-                      waker: apiclient_window::Waker| {
-            move |p: apiclient_engine::protocol::Picture| {
-                assert!(
-                    p.layers.is_empty(),
-                    "the chrome's picture embeds a surface no zone composes"
-                );
-                let f = apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
-                    .expect("a picture the protocol admitted is a frame");
-                if to.send(f).is_ok() {
+        let frame = |p: apiclient_engine::protocol::Picture| {
+            assert!(
+                p.layers.is_empty(),
+                "the chrome's picture embeds a surface no zone composes"
+            );
+            apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
+                .expect("a picture the protocol admitted is a frame")
+        };
+        // The toolbar's pictures, each with the menu it holds the words of.
+        let show_chrome = {
+            let waker = waker.clone();
+            move |p, state: &chrome_document::ChromeState| {
+                if chrome_to_ui.send((frame(p), state.menu.clone())).is_ok() {
                     waker.wake();
                 }
             }
         };
-        let show_chrome = frames(chrome_to_ui, waker.clone());
-        let show_panel = frames(panel_to_ui, waker.clone());
+        let show_panel = {
+            let waker = waker.clone();
+            move |p: apiclient_engine::protocol::Picture| {
+                if panel_to_ui.send(frame(p)).is_ok() {
+                    waker.wake();
+                }
+            }
+        };
         // Whether the zone docks the solver panel, which the window composites and routes clicks by.
         let layout = {
             let waker = waker.clone();
@@ -698,11 +710,15 @@ pub fn refused(r: &Refused) -> ! {
     std::process::exit(1);
 }
 
+/// Shows a picture of the toolbar, drawn for that state.
+type ShowChrome =
+    Box<dyn FnMut(apiclient_engine::protocol::Picture, &chrome_document::ChromeState) + Send>;
+
 /// The zone's end of the host's window.
 struct Window {
     /// The window's sinks for pictures of the person's world (None while it has none) and of the chrome.
     show: Box<dyn FnMut(Option<apiclient_engine::protocol::Picture>)>,
-    show_chrome: Box<dyn FnMut(apiclient_engine::protocol::Picture) + Send>,
+    show_chrome: ShowChrome,
     /// Closes the window, which the session asks once as it begins to stop.
     close: Box<dyn FnOnce()>,
     /// Brings it to the person's front.
@@ -894,10 +910,18 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
         chrome_thread = Some((to_chrome.clone(), thread));
         let (to_panel, panel_inputs) = w.panel;
         let (panel_to_zone, panel_intents) = std::sync::mpsc::channel();
-        let show_panel = w.show_panel;
+        let mut show_panel = w.show_panel;
         let thread = std::thread::Builder::new()
             .name("panel".to_owned())
-            .spawn(move || chrome::run(panel, panel_inputs, panel_to_zone, panel_waker, show_panel))
+            .spawn(move || {
+                chrome::run(
+                    panel,
+                    panel_inputs,
+                    panel_to_zone,
+                    panel_waker,
+                    move |p, _| show_panel(p),
+                )
+            })
             .expect("the OS refused the panel's thread");
         panel_thread = Some((to_panel.clone(), thread));
         session.show_pages(

@@ -16,9 +16,10 @@ use apiclient_view::surface::{
     SenderPin, UrlAuthority, Verification,
 };
 
+use crate::conditions;
 use crate::plain_words;
 use crate::poc_steps::{self, Actor};
-use crate::record_row::counted;
+use crate::record_row::{self, counted};
 use crate::request_text::{Input, Mark, RequestText, unnamed_part};
 use crate::send_form::LineAct;
 
@@ -355,7 +356,13 @@ fn limits(d: &Domain) -> Vec<String> {
     if let Some(p) = &d.pattern {
         v.push(format!("matches the pattern {p}"));
     }
-    v.extend(d.excludes.iter().map(|x| format!("is not {x}")));
+    v.extend(d.excludes.iter().map(|x| {
+        if x.is_empty() {
+            "not empty".to_owned()
+        } else {
+            format!("is not {x}")
+        }
+    }));
     v.extend(
         d.loosely_equals
             .iter()
@@ -382,6 +389,12 @@ fn input_value(l: &mut Lines, i: &Input) {
         (false, None) => Tone::Unknown,
         (false, Some(_)) => Tone::Plain,
     };
+    // `text computed from …`, and not `text from computed from …`.
+    let kind = if i.from.starts_with("computed") {
+        kind.trim_end_matches("from ")
+    } else {
+        kind
+    };
     l.toned(&i.name, &format!("{kind}{}", i.from), tone);
     if i.attacker {
         l.toned("", "an attacker can choose it", tone);
@@ -401,8 +414,16 @@ fn input_value(l: &mut Lines, i: &Input) {
 fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) {
     l.heading(title);
     l.toned(&r.method, &r.address, Tone::Plain);
-    for (name, value) in &r.headers {
-        l.toned("", &format!("{name}: {value}"), Tone::Plain);
+    for (name, value, mark) in &r.headers {
+        let (label, tone) = match mark {
+            Mark::Unknown => (mark.word(), Tone::Unknown),
+            m if *m == r.known() => ("", Tone::Plain),
+            m => (m.word(), Tone::Plain),
+        };
+        l.toned(label, &format!("{name}: {value}"), tone);
+    }
+    for from in &r.nameless {
+        l.field("", &format!("and a header whose name is {from}"));
     }
     let marked = |l: &mut Lines, mark: Option<Mark>, text: &str| {
         let tone = if mark == Some(Mark::Unknown) {
@@ -515,6 +536,13 @@ fn observed(l: &mut Lines, row: &ObservedRow) {
             &RequestText::observed(&row.key.method, o),
             encoding(o.body.as_ref()),
         );
+        if o.beside > 0 {
+            let others = counted(o.beside as u64, "other request");
+            l.field(
+                "batch",
+                &format!("the page sent it together with {others}; here it is alone"),
+            );
+        }
         earlier_values(l, o);
         answer(l, &o.outcome);
         l.heading("Sent by this page");
@@ -576,31 +604,32 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         .find(|w| w.acts.is_some())
         .or_else(|| sightings.next());
     let checks = shown.map_or_else(Vec::new, |w| w.assumed.assumed());
-    let (said, inner): (Vec<_>, Vec<_>) = checks
-        .iter()
-        .partition(|x| plain_words::a_person_can_use(x));
-    for x in said {
-        l.field("needs", &plain_words::assumed(x, &a.partition));
+    let own = checks.iter().map(|x| conditions::of(x, &a.partition));
+    let (needs, inside) = conditions::said(own.collect());
+    for x in &needs {
+        l.field("needs", x);
     }
-    if !inner.is_empty() {
-        l.field(
-            "and",
-            &format!(
-                "{} inside the code it runs, listed in the engine record",
-                counted(inner.len() as u64, "choice")
-            ),
-        );
-    }
-    let sets = a.assumes.iter().flatten();
-    for (k, set) in sets.filter(|s| !s.is_empty()).enumerate() {
-        for (i, x) in set.priced().iter().enumerate() {
-            let label = match (i, k) {
-                (0, 0) => "needs",
-                (0, _) => "or needs",
+    // Each set of states is one way there; a way a new visitor has is no need.
+    let mut or = false;
+    for set in a.assumes.iter().flatten() {
+        let states = set.priced();
+        let states = states.iter().map(|x| conditions::of_state(x, &a.partition));
+        let (mut ways, _) = conditions::said(states.collect());
+        ways.retain(|w| !needs.contains(w));
+        for (i, x) in ways.iter().enumerate() {
+            let label = match (i, or) {
+                (0, false) => "needs",
+                (0, true) => "or needs",
                 _ => "and",
             };
-            l.field(label, &plain_words::assumption(x, &a.partition));
+            l.field(label, x);
         }
+        or |= !ways.is_empty();
+    }
+    if inside > 0 {
+        let n = counted(inside as u64, "choice");
+        let what = format!("{n} inside the code it runs, listed in the engine record");
+        l.field("and", &what);
     }
     if a.attacker.is_some() {
         for i in a.input_class.iter().flatten() {
@@ -621,6 +650,13 @@ fn api(l: &mut Lines, a: &ApiRow) {
         &RequestText::new(a),
         encoding(a.body.as_ref()),
     );
+    if a.operations_by_example {
+        l.heading("Operation");
+        let of = a.operations.iter().map(record_row::operation);
+        let of: Vec<String> = of.collect();
+        l.field("named", &format!("{}, by the example body", of.join(", ")));
+        l.field("", "the page's code decides it as it runs");
+    }
     reach(l, a);
     engine_record(l, a);
 }
@@ -844,7 +880,7 @@ pub fn title(row: &Row) -> String {
         Row::Api(a) => {
             let r = RequestText::new(a);
             let own = r.template.strip_prefix(&a.partition);
-            format!("{} {}", a.method, own.unwrap_or(&r.template))
+            format!("{} {}", r.method, own.unwrap_or(&r.template))
         }
         Row::Entry(e) => format!("{} {}", e.act, entry_sentence(e)),
         Row::Finding(f) => finding_title(f),
@@ -1270,6 +1306,8 @@ pub fn tests_row() -> ApiRow {
         address: "/api/users/{id}/{t}{u}?v=1".to_owned(),
         resolved: None,
         operations: vec![],
+        operations_by_example: false,
+        sent_here: Default::default(),
         address_spans: vec![
             span("/api/users/", Root::Literal),
             span("{id}", Root::Attacker("location.search:id".to_owned())),
