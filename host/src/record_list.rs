@@ -79,42 +79,18 @@ pub enum Paged {
     Detail(usize),
 }
 
-/// The pager `intent` on the panel that showed `seen` in `slots` slots, over a list of `len` rows now: the
-/// view it showed moved by a page, refused where the shown state disabled that pager.
-pub fn page(
-    intent: PanelIntent,
-    seen: &PanelState,
-    slots: usize,
-    len: usize,
-) -> Result<Paged, String> {
-    let up = match intent {
-        PanelIntent::PageUp => true,
-        PanelIntent::PageDown => false,
-        i => unreachable!("{i:?} is no pager"),
+/// The view of the panel that showed `seen` in `slots` slots moved by `by` rows or lines, at most to the one that ends
+/// with the last; None where it stands there already.
+pub fn moved(seen: &PanelState, slots: usize, by: isize) -> Option<Paged> {
+    let (first, total, n) = match &seen.detail {
+        Some(d) => (d.first, d.total, panel_document::lines(slots)),
+        None => (seen.first, seen.total, slots),
     };
-    let (first, shown, total, n) = match &seen.detail {
-        Some(d) => (
-            d.first,
-            d.lines.len(),
-            d.total,
-            panel_document::lines(slots),
-        ),
-        None => (seen.first, seen.rows.len(), seen.total, slots),
-    };
-    if up && first == 0 {
-        return Err("the view showed its first row".to_owned());
-    }
-    if !up && first + shown >= total {
-        return Err("the view showed its last row".to_owned());
-    }
-    let moved = if up {
-        first - first.min(n)
-    } else {
-        first + shown
-    };
-    Ok(match seen.detail {
-        Some(_) => Paged::Detail(moved),
-        None => Paged::List(moved.min(len.saturating_sub(1))),
+    let last = total.saturating_sub(n).max(first);
+    let to = first.saturating_add_signed(by).min(last);
+    (to != first).then_some(match seen.detail {
+        Some(_) => Paged::Detail(to),
+        None => Paged::List(to),
     })
 }
 
@@ -834,14 +810,17 @@ impl RecordList {
         true
     }
 
-    /// The person's `intent` on the panel that showed `seen` in `slots` slots, validated against it: an intent
+    /// The view moved to start where `to` says.
+    pub fn show_from(&mut self, to: Paged) {
+        match to {
+            Paged::List(first) => self.first = first.min(self.total().saturating_sub(1)),
+            Paged::Detail(first) => self.detail_first = first,
+        }
+    }
+
+    /// The person's `intent` on the panel that showed `seen`, validated against it: an intent
     /// the shown state does not offer (a slot it left empty, a pager it disabled) is refused.
-    pub fn act(
-        &mut self,
-        intent: PanelIntent,
-        seen: &PanelState,
-        slots: usize,
-    ) -> Result<(), String> {
+    pub fn act(&mut self, intent: PanelIntent, seen: &PanelState) -> Result<(), String> {
         let list_shown = seen.detail.is_none();
         self.said.clear();
         match intent {
@@ -930,18 +909,14 @@ impl RecordList {
                     }
                 }
             }
-            PanelIntent::PageUp | PanelIntent::PageDown => {
-                match page(intent, seen, slots, self.total())? {
-                    Paged::List(first) => self.first = first,
-                    Paged::Detail(first) => self.detail_first = first,
-                }
-            }
             PanelIntent::Close
             | PanelIntent::Tab(_)
             | PanelIntent::Filter
-            | PanelIntent::FilterClear => {
+            | PanelIntent::FilterClear
+            | PanelIntent::PageUp
+            | PanelIntent::PageDown => {
                 unreachable!(
-                    "the panel's close, tabs and filter are the session's PanelView's to answer"
+                    "the panel's close, tabs, filter and pagers are the session's PanelView's to answer"
                 )
             }
         }
@@ -1086,7 +1061,7 @@ mod tests {
         assert!(!l.fold(&feed), "an unchanged feed is no change");
         let shown = l.view(9, &feed, &[]);
         assert_eq!(mains(&shown)[1..], ["/a", "/b", "/c"]);
-        l.act(PanelIntent::Sort, &shown, 9).unwrap();
+        l.act(PanelIntent::Sort, &shown).unwrap();
         feed.upsert(api(1, "/z"));
         feed.remove(&api(2, "/a").key());
         l.fold(&feed);
@@ -1118,7 +1093,7 @@ mod tests {
         assert_eq!(l.view(9, &feed, &[]).total, 0);
         l.filter(&Words::default());
         let shown = l.view(9, &feed, &[]);
-        l.act(PanelIntent::Row(0), &shown, 9).unwrap();
+        l.act(PanelIntent::Row(0), &shown).unwrap();
         assert_eq!(l.view(9, &feed, &[]).total, 1);
         l.filter(&Words::of("users"));
         assert_eq!(
@@ -1194,7 +1169,7 @@ mod tests {
             "sent by this page \u{B7} 3 times \u{B7} answered 200"
         );
         assert_eq!(l.count(Section::Requests), (2, 2));
-        l.act(PanelIntent::Row(2), &shown, 9).unwrap();
+        l.act(PanelIntent::Row(2), &shown).unwrap();
         let d = l.view(99, &feed, &[]).detail.expect("the detail is shown");
         assert_eq!(
             (d.title.as_str(), d.send),
@@ -1268,20 +1243,20 @@ mod tests {
         }
         l.fold(&feed);
         let shown = l.view(2, &feed, &[]);
-        assert!(l.act(PanelIntent::PageUp, &shown, 2).is_err());
+        assert!(moved(&shown, 2, -2).is_none());
         assert!(
-            l.act(PanelIntent::Row(2), &shown, 2).is_err(),
+            l.act(PanelIntent::Row(2), &shown).is_err(),
             "slot 2 showed nothing"
         );
-        assert!(l.act(PanelIntent::List, &shown, 2).is_err());
-        assert!(l.act(PanelIntent::Send, &shown, 2).is_err());
-        l.act(PanelIntent::PageDown, &shown, 2).unwrap();
+        assert!(l.act(PanelIntent::List, &shown).is_err());
+        assert!(l.act(PanelIntent::Send, &shown).is_err());
+        l.show_from(moved(&shown, 2, 9).expect("rows stand below"));
         let shown = l.view(2, &feed, &[]);
         assert_eq!(
             (mains(&shown), shown.first, shown.total),
             (vec!["/b", "/c"], 2, 4)
         );
-        assert!(l.act(PanelIntent::PageDown, &shown, 2).is_err());
+        assert!(moved(&shown, 2, 2).is_none());
     }
 
     /// A slot opens its record's detail in place of the list; the engine's record opens below it, the detail pages,
@@ -1292,7 +1267,7 @@ mod tests {
         feed.upsert(api(1, "/s"));
         l.fold(&feed);
         let shown = l.view(2, &feed, &[]);
-        l.act(PanelIntent::Row(1), &shown, 2).unwrap();
+        l.act(PanelIntent::Row(1), &shown).unwrap();
         let shown = l.view(2, &feed, &[]);
         let d = shown.detail.clone().expect("the detail is shown");
         assert_eq!((d.title.as_str(), d.first, d.gone), ("GET /s", 0, false));
@@ -1303,19 +1278,19 @@ mod tests {
                 .label
                 .contains("Engine record")
         );
-        l.act(PanelIntent::Line(last), &whole, 40).unwrap();
+        l.act(PanelIntent::Line(last), &whole).unwrap();
         let shown = l.view(2, &feed, &[]);
         let d = shown.detail.clone().expect("the detail is shown");
         assert!(d.total > d.lines.len(), "the small area pages the detail");
-        assert!(l.act(PanelIntent::Sort, &shown, 2).is_err());
-        assert!(l.act(PanelIntent::PageUp, &shown, 2).is_err());
-        l.act(PanelIntent::PageDown, &shown, 2).unwrap();
-        assert_eq!(l.view(2, &feed, &[]).detail.unwrap().first, d.lines.len());
+        assert!(l.act(PanelIntent::Sort, &shown).is_err());
+        assert!(moved(&shown, 2, -1).is_none());
+        l.show_from(moved(&shown, 2, 1).expect("lines stand below"));
+        assert_eq!(l.view(2, &feed, &[]).detail.unwrap().first, 1);
         feed.remove(&api(1, "/s").key());
         l.fold(&feed);
         let shown = l.view(2, &feed, &[]);
         assert!(shown.detail.as_ref().unwrap().gone);
-        l.act(PanelIntent::List, &shown, 2).unwrap();
+        l.act(PanelIntent::List, &shown).unwrap();
         assert_eq!(l.view(2, &feed, &[]).detail, None);
     }
 
