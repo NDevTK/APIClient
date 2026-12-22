@@ -298,9 +298,15 @@ static void ct_style_hold(JSContext *ctx, JSValueConst wrap, const char *style)
     JSValue v = JS_UNDEFINED;
 
     CHECK(k != JS_ATOM_NULL, "the before-change style key could not be reached");
-    if (style != NULL)
-        JS_DefinePropertyValue(ctx, (JSValue)wrap, k, JS_NewString(ctx, style), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
-    else if (JS_GetOwnSlot(ctx, &v, wrap, k) > 0)
+    if (style != NULL) {
+        /* The runtime's one string of that text: elements of one style, and every world's record of an element, hold
+           the same one. */
+        JSAtom text = JS_NewAtom(ctx, style);
+
+        CHECK(text != JS_ATOM_NULL, "CSS Transitions: OOM holding a before-change style");
+        JS_DefinePropertyValue(ctx, (JSValue)wrap, k, JS_AtomToString(ctx, text), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+        JS_FreeAtom(ctx, text);
+    } else if (JS_GetOwnSlot(ctx, &v, wrap, k) > 0)
         JS_DeleteProperty(ctx, wrap, k, 0);
     JS_FreeValue(ctx, v);
     JS_FreeAtom(ctx, k);

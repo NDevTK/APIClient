@@ -257,7 +257,8 @@ void css_animations_frame_events(JSContext *ctx, JSValueConst animation)
 
 /* ---- the element's list --------------------------------------------------------------------------------- */
 
-static JSValue ca_list_get(JSContext *ctx, JSValueConst wrap)
+/* The list `wrap` holds, OWNED, or undefined. Makes no object. */
+static JSValue ca_list_held(JSContext *ctx, JSValueConst wrap)
 {
     JSAtom k = JS_ValueToAtom(ctx, g_key);
     JSValue l = JS_UNDEFINED;
@@ -265,11 +266,18 @@ static JSValue ca_list_get(JSContext *ctx, JSValueConst wrap)
     CHECK(k != JS_ATOM_NULL, "the CSS animations key could not be reached");
     if (JS_GetOwnSlot(ctx, &l, wrap, k) <= 0) l = JS_UNDEFINED;
     JS_FreeAtom(ctx, k);
-    if (!JS_IsArray(l)) {
-        JS_FreeValue(ctx, l);
-        l = JS_NewArrayInternal(ctx);   /* the engine's own list: no %Array.prototype% under it */
-    }
-    return l;
+    if (JS_IsArray(l)) return l;
+    JS_FreeValue(ctx, l);
+    return JS_UNDEFINED;
+}
+
+/* The same list, or a new empty one where `wrap` holds none. */
+static JSValue ca_list_get(JSContext *ctx, JSValueConst wrap)
+{
+    JSValue l = ca_list_held(ctx, wrap);
+
+    /* The engine's own list: no %Array.prototype% under it. */
+    return JS_IsUndefined(l) ? JS_NewArrayInternal(ctx) : l;
 }
 
 static void ca_list_set(JSContext *ctx, JSValueConst wrap, JSValue list)
@@ -299,8 +307,10 @@ bool css_animations_any(lxb_dom_element_t *el)
 
     if (!JS_IsObject(wrap)) return false;
     ctx = ca_realm(el);
-    l = ca_list_get(ctx, wrap);
-    any = ca_len(ctx, l) > 0;
+    /* The wrapper is whichever flow's first read the node, so a list born here would be charged to the paths that find
+       one and not to the others. */
+    l = ca_list_held(ctx, wrap);
+    any = JS_IsArray(l) && ca_len(ctx, l) > 0;
     JS_FreeValue(ctx, l);
     return any;
 }
@@ -337,6 +347,13 @@ static bool ca_name_is(JSContext *ctx, JSValueConst animation, const char *name)
     return is;
 }
 
+/* Whether `names` lists an animation other than `none`. */
+static bool ca_names_any(const CaList *names)
+{
+    for (int i = 0; i < names->n; i++) if (strcmp(names->v[i], "none") != 0) return true;
+    return false;
+}
+
 static const char *const LONGHAND_ORDER[] = {
     "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
     "animation-direction", "animation-fill-mode", "animation-play-state",
@@ -346,7 +363,7 @@ void css_animations_update(lxb_dom_element_t *el)
 {
     JSContext *ctx = ca_realm(el);
     lxb_dom_node_t *node = lxb_dom_interface_node(el);
-    JSValue wrap = node_wrap(ctx, node), existing = ca_list_get(ctx, wrap), fresh, out, proto, tl;
+    JSValue wrap, existing, fresh, out, proto, tl;
     CaList names = { NULL, 0 }, lists[7];
     struct CssAuthorSheets *sheets;
     int i, j, nl = (int)(sizeof LONGHAND_ORDER / sizeof LONGHAND_ORDER[0]);
@@ -354,6 +371,13 @@ void css_animations_update(lxb_dom_element_t *el)
 
     DCHECK(g_rt != NULL, "an element's CSS animations were updated before CSSAnimation was declared");
     if (!ca_display_none(el)) ca_longhand(el, "animation-name", &names);
+    /* Most elements name none and hold none, and an update of them writes nothing. */
+    if (!ca_names_any(&names) && !css_animations_any(el)) {
+        ca_list_free(&names);
+        return;
+    }
+    wrap = node_wrap(ctx, node);
+    existing = ca_list_get(ctx, wrap);
     for (j = 0; j < nl; j++) {
         lists[j].v = NULL;
         lists[j].n = 0;
