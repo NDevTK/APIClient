@@ -197,8 +197,7 @@ typedef enum {
    while a painter still owes it marks. §3.5 leaves the rest undefined ("The size or contents of the marker box
    may affect the height of the principal block box and/or the height of its first line box … this
    interaction is also not defined"). An `inside` marker is §3.5's "inline element at the start of the list
-   item’s contents", whose contents (§3.2's marker string) this engine does not generate: classifying one
-   aborts naming what to build. `child` is a member of `parent`'s core/layout/box_tree.h sequence. */
+   item’s contents", a member like a ::before box. `child` is a member of `parent`'s core/layout/box_tree.h sequence. */
 BlockFlowChildKind block_flow_child_kind(lxb_dom_element_t *parent, BoxTreeChild child);
 
 /* ---- CSS 2.2 §9.5 "Floats"' population, asked by a box that is not the float -------------------------------

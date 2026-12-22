@@ -1980,12 +1980,18 @@ STATIC_ACTIVATION static bool g_collecting_sheets = false;
 /* The UA origin's pseudo-element rules: HTML §15.3.4 Phrasing content's `q::before { content: open-quote; }` and
    `q::after { content: close-quote; }`, which Chrome 155.0.8059.84's html.css also declares, and html.css's
    `optgroup::-internal-optgroup-label`, whose box is the ::before record (core/layout/generated_content.c). Each row is an HTML
-   element's local name, the pseudo-element and one longhand declaration. */
+   element's local name, the pseudo-element and one longhand declaration; a row of LXB_TAG__UNDEF is every element's, and
+   styles nothing by itself. */
 static const struct {
     lxb_tag_id_t tag;
     lxb_css_selector_pseudo_element_id_t id;
     const char *prop, *value;
 } UA_PSEUDO[] = {
+    /* css-lists-3 §3.1.1 Properties Applying to ::marker, whose `white-space: pre` Chrome 159 gives an outside marker alone. Its `font-variant-numeric: tabular-nums` is of no property
+       core/css/css_property_id.h computes. */
+    { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "unicode-bidi", "isolate" },
+    { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "white-space", "pre" },
+    { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "text-transform", "none" },
     { LXB_TAG_Q, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "content", "open-quote" },
     { LXB_TAG_Q, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER, "content", "close-quote" },
     { LXB_TAG_OPTGROUP, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "content", "\"\"" },
@@ -2001,7 +2007,8 @@ static bool cssd_ua_pseudo_row_matches(size_t i, const lxb_dom_element_t *origin
 {
     const lxb_dom_node_t *n = lxb_dom_interface_node(origin);
 
-    return UA_PSEUDO[i].id == id && n->ns == LXB_NS_HTML && n->local_name == UA_PSEUDO[i].tag;
+    return UA_PSEUDO[i].id == id &&
+           (UA_PSEUDO[i].tag == LXB_TAG__UNDEF || (n->ns == LXB_NS_HTML && n->local_name == UA_PSEUDO[i].tag));
 }
 
 /* Records on `m` each pseudo-element a UA_PSEUDO row styles on `origin`. */
@@ -2010,7 +2017,7 @@ static void cssd_ua_pseudo_styled(CssMatchResult *m, const lxb_dom_element_t *or
     size_t i;
 
     for (i = 0; i < sizeof UA_PSEUDO / sizeof UA_PSEUDO[0]; i++)
-        if (cssd_ua_pseudo_row_matches(i, origin, UA_PSEUDO[i].id))
+        if (UA_PSEUDO[i].tag != LXB_TAG__UNDEF && cssd_ua_pseudo_row_matches(i, origin, UA_PSEUDO[i].id))
             css_match_result_pseudo_styled_add(m, UA_PSEUDO[i].id);
 }
 
@@ -2023,7 +2030,9 @@ static void cssd_ua_pseudo_collect(lxb_dom_element_t *el, CssCascadedStyle *s, u
 
     DCHECK(pe != NULL, "the UA origin's pseudo-element rules were collected for an element of a document");
     for (i = 0; i < sizeof UA_PSEUDO / sizeof UA_PSEUDO[0]; i++)
-        if (cssd_ua_pseudo_row_matches(i, pe->originating, pe->id))
+        if (cssd_ua_pseudo_row_matches(i, pe->originating, pe->id) &&
+            (pe->id != LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER || strcmp(UA_PSEUDO[i].prop, "white-space") != 0 ||
+             css_marker_is_outside(pe->originating)))
             css_cascaded_style_add_held(s, UA_PSEUDO[i].prop, CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                         UA_PSEUDO[i].value);
 }
@@ -2961,18 +2970,8 @@ unsigned cssom_parse_rules(const char *text, size_t len, CssomRuleFn cb, void *u
  * HTML §15.3.6 selects the headings with `:heading` rather than by name; the six elements that pseudo-class matches
  * in an HTML document are the six named here, and there is no seventh element for a row to be missing.
  *
- * WHAT A TYPE-SELECTOR TABLE CANNOT EXPRESS IS NAMED RATHER THAN APPROXIMATED, and each one is a rule whose
- * SELECTOR is not a tag: HTML §15.5.5's `details > summary:first-of-type { display: list-item }` gives the FIRST
- * summary of a details a marker, which the row below reads as plain `block` — the two are both block-level
- * block containers and differ in the marker box alone, so the deviation is in the marker and not in the box
- * type, and closing it is a row of UA_RULE once a marker inside the box is laid out.
- *   `:heading(n)`'S FONT SIZES AND BLOCK MARGINS USED TO BE ON THAT LIST AND ARE NOT AN ABSENCE ANY MORE —
- *   `cssd_ua_heading_font_size` and `cssd_ua_heading_margin_block`
- *   below answer them, because the level that pseudo-class selects on is HTML §4.3.11.1 "Heading levels & offsets"'s
- *   algorithm over the element alone rather than a selector anything has to match. The clause is rewritten and
- *   not deleted so that a reader who re-derives a-pseudo-class-needs-a-matcher from the `summary` case above
- *   does not conclude the same of a level: the two are different in kind, and which one a rule is decides
- *   whether it is buildable here.
+ * A rule whose selector is no single type is a row of UA_RULE, and HTML §15.3.6's `:heading(n)` rules are
+ * cssd_ua_heading_font_size's and cssd_ua_heading_margin_block's, functions of HTML §4.3.11.1's heading level.
  *   THE MARGINS OF HTML §15.3.3 Flow content AND HTML §15.3.6 Sections and headings ARE HERE NOW — the first
  *   as longhand rows of the table, the second as `cssd_ua_heading_margin_block` beside the font sizes — AND
  *   THE RESIDUAL THAT NAMED THEM IS RETIRED WITH ITS REASONING REWRITTEN RATHER THAN DROPPED, TWICE OVER,
@@ -4069,17 +4068,27 @@ static void cssd_ua_overlay(lxb_dom_element_t *el, const lxb_char_t *tag, size_t
 #define UA_RULE_DECLS 3
 static const struct {
     const char *selector, *subjects;
+    bool quirks;   /* in quirks mode alone */
     struct { const char *prop, *value; } decl[UA_RULE_DECLS];
 } UA_RULE[] = {
     /* HTML §15.3.7 Lists */
-    { ":is(dir, dl, menu, ol, ul) :is(dir, dl, menu, ol, ul)", "dir dl menu ol ul",
+    { ":is(dir, dl, menu, ol, ul) :is(dir, dl, menu, ol, ul)", "dir dl menu ol ul", false,
       { { "margin-block-start", "0" }, { "margin-block-end", "0" } } },
-    { ":is(dir, menu, ol, ul) :is(dir, menu, ul)", "dir menu ul", { { "list-style-type", "circle" } } },
-    { ":is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul)", "dir menu ul",
+    { ":is(dir, menu, ol, ul) :is(dir, menu, ul)", "dir menu ul", false, { { "list-style-type", "circle" } } },
+    { ":is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul)", "dir menu ul", false,
       { { "list-style-type", "square" } } },
     /* HTML §15.3.8 Tables, whose `vertical-align: middle` is css-inline-3 §4.2's three longhands. */
-    { "table > tr", "tr",
+    { "table > tr", "tr", false,
       { { "baseline-source", "auto" }, { "alignment-baseline", "middle" }, { "baseline-shift", "0px" } } },
+    { "li", "li", true, { { "list-style-position", "inside" } } },
+    { "li :is(dir, menu, ol, ul)", "dir menu ol ul", true, { { "list-style-position", "outside" } } },
+    { ":is(dir, menu, ol, ul) :is(dir, menu, ol, ul, li)", "dir menu ol ul li", true,
+      { { "list-style-position", "unset" } } },
+    /* HTML §15.5.5 The details and summary elements */
+    { "details > summary:first-of-type", "summary", false,
+      { { "display", "list-item" }, { "counter-increment", "list-item 0" }, { "list-style-position", "inside" } } },
+    { "details > summary:first-of-type", "summary", false, { { "list-style-type", "disclosure-closed" } } },
+    { "details[open] > summary:first-of-type", "summary", false, { { "list-style-type", "disclosure-open" } } },
 };
 
 /* The rules' compiled selectors, by row; the agent's, read only. */
@@ -4116,10 +4125,13 @@ static bool cssd_ua_name_in(const char *names, const lxb_char_t *tag, size_t n)
 static uint32_t cssd_ua_rules_collect(lxb_dom_element_t *el, const lxb_char_t *tag, size_t n, CssCascadedStyle *s,
                                       uint32_t seq, uint32_t k)
 {
+    const lxb_dom_document_t *doc = lxb_dom_interface_node(el)->owner_document;
+
     for (size_t i = 0; i < sizeof UA_RULE / sizeof UA_RULE[0]; i++) {
         lxb_css_selector_specificity_t spec = 0;
 
-        if (!cssd_ua_name_in(UA_RULE[i].subjects, tag, n) ||
+        if ((UA_RULE[i].quirks && doc->compat_mode != LXB_DOM_DOCUMENT_CMODE_QUIRKS) ||
+            !cssd_ua_name_in(UA_RULE[i].subjects, tag, n) ||
             !selector_match_node(lxb_dom_interface_node(el), NULL, g_ua_rule[i]->list, &spec, NULL))
             continue;
         DCHECK(spec > 0, "a UA rule matched at specificity 0, where a type row's declaration of the property ties it");
@@ -4711,8 +4723,8 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
        155.0.8059.84 enforces by dropping every other declaration (measured: `::marker { z-index: 7 }` reads
        back `auto`). Next diff: that per-pseudo-element filter on the author declarations above. Its absence
        shows as such a declaration changing a computed value Chrome leaves inherited or initial.
-       Named residual. Not covered: the UA origin's pseudo-element rules other than UA_PSEUDO's (css-lists-3
-       §3.1.1's ::marker declarations, ::backdrop and ::placeholder). Next diff: their rows in UA_PSEUDO. Its
+       Named residual. Not covered: the UA origin's pseudo-element rules other than UA_PSEUDO's (::backdrop and
+       ::placeholder). Next diff: their rows in UA_PSEUDO. Its
        absence shows as a pseudo-element's UA-declared property answering its inherited or initial value. */
     if (pseudo_element_from(el) != NULL) {
         cssd_ua_pseudo_collect(el, s, ++seq);
