@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <math.h>      /* INFINITY: the `nmax` of a treap subtree holding no never-dispatched member */
 #include <string.h>    /* memset */
+#include "solver/reclaim_only.h"   /* last: no allocator but the refusal edge's below */
 
 /* The registry: member `i` is FLOW_AT(i), held in a Paged array of pointers (solver/paged.h), so admitting a member
    asks the allocator for at most a page at every frontier size, never one block the frontier's size, which at the
@@ -1347,7 +1348,7 @@ FlowAgentCompile *flow_agent_compile_of(FlowAgent *a)
         JSValue url_v = JS_GetPropertyUint32(a->realm, a->program, 0);
         JSValue src_v = JS_GetPropertyUint32(a->realm, a->program, 1);
 
-        c = calloc(1, sizeof *c);
+        c = reclaim_calloc(1, sizeof *c);
         CHECK(c != NULL, "flow: OOM allocating an agent's program compile");
         c->url = JS_ToCString(a->realm, url_v);
         c->src = JS_ToCStringLen(a->realm, &c->n, src_v);
@@ -1640,6 +1641,14 @@ void  flow_set_running(Flow *f) {
 }
 Flow *flow_running(void) { return g_running; }
 
+/* realloc of a buffer `f` holds (NULL for a fresh one). It asks the refusal edge only where no sale can take `f`: the
+   running flow, and the sibling its fork is assembling. Another member's buffer is freed when that member is sold, so
+   a retry after a sale could grow a released block. */
+static void *flow_realloc(const Flow *f, void *p, size_t size)
+{
+    return f == g_running || f->assembling ? reclaim_realloc(p, size) : reclaim_never_realloc(p, size);
+}
+
 WorldId flow_running_world(void) { return g_running ? g_running->world : WORLD_NONE; }
 
 /* The history epoch: raised at each rebuild from the baseline, so every creation before a rebuild carries an epoch
@@ -1696,9 +1705,12 @@ uint32_t flow_creation_handle(FlowCreation c)
     if ((g_creations.worlds + 1) * 2 > g_creations.newest_cap) {
         uint32_t *old = g_creations.newest, old_cap = g_creations.newest_cap;
 
-        g_creations.newest_cap = old_cap ? old_cap * 2 : 1024;
-        g_creations.newest = calloc(g_creations.newest_cap, sizeof *g_creations.newest);
-        CHECK(g_creations.newest != NULL, "flow: OOM growing the interned creations' world map");
+        const uint32_t cap = old_cap ? old_cap * 2 : 1024;
+        uint32_t *map = reclaim_calloc(cap, sizeof *map);
+
+        CHECK(map != NULL, "flow: OOM growing the interned creations' world map");
+        g_creations.newest_cap = cap;
+        g_creations.newest = map;
         for (uint32_t k = 0; k < old_cap; k++)
             if (old[k]) *creation_newest_of(g_creations.at[old[k] - 1].world) = old[k];
         free(old);
@@ -1712,11 +1724,13 @@ uint32_t flow_creation_handle(FlowCreation c)
     CHECK(g_creations.n < JS_TIMELINE_UNPLACED - 1, "flow: the interned creations outgrew a 32-bit stamp");
     if (g_creations.n == g_creations.cap) {
         uint32_t cap = g_creations.cap ? g_creations.cap * 2 : 1024;
-        FlowCreation *at = realloc(g_creations.at, (size_t)cap * sizeof *at);
-        uint32_t *prev = at ? realloc(g_creations.prev, (size_t)cap * sizeof *prev) : NULL;
+        FlowCreation *at = reclaim_realloc(g_creations.at, (size_t)cap * sizeof *at);
+        uint32_t *prev;
 
-        CHECK(at != NULL && prev != NULL, "flow: OOM growing the interned creations");
-        g_creations.at = at;
+        CHECK(at != NULL, "flow: OOM growing the interned creations");
+        g_creations.at = at;   /* before the next ask: a sale reads handles through it */
+        prev = reclaim_realloc(g_creations.prev, (size_t)cap * sizeof *prev);
+        CHECK(prev != NULL, "flow: OOM growing the interned creations");
         g_creations.prev = prev;
         g_creations.cap = cap;
     }
@@ -1745,11 +1759,12 @@ uint32_t flow_continued_handles(const Flow *f, const uint32_t **out)
         for (uint32_t h = g_creations.newest_cap ? *creation_newest_of(w) : 0;
              h && g_creations.at[h - 1].epoch >= f->history_floor; h = g_creations.prev[h - 1]) {
             if (k == g_creations.chain_cap) {
-                uint32_t cap = k ? k * 2 : 64, *g = realloc(g_creations.chain, (size_t)cap * sizeof *g);
+                uint32_t cap = k ? k * 2 : 64, *g = reclaim_realloc(g_creations.chain, (size_t)cap * sizeof *g);
 
                 CHECK(g != NULL, "flow: OOM growing a timeline's continued handles");
                 g_creations.chain = g;
                 g_creations.chain_cap = cap;
+                (void)world_chain(f->world, &serials);   /* a sale the ask made writes chains into the same buffer */
             }
             DCHECK(flow_continues(f, g_creations.at[h - 1]),
                    "a handle the walk of a member's chain lists is one the member does not continue");
@@ -2106,18 +2121,18 @@ void flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, uint32_t doc, int
     DCHECK(doc != 0, "a drive was added to a chain with no document — the member names its body's document");
     DCHECK(!again || flow_orphan_chain_holds(f, hash, doc),
            "a drive was added to a chain as a listener's later event, and no earlier member calls its body");
-    grown = realloc(f->orphan_chain, (size_t)(f->orphan_chain_n + 1) * sizeof *grown);
+    grown = flow_realloc(f, f->orphan_chain, (size_t)(f->orphan_chain_n + 1) * sizeof *grown);
     CHECK(grown, "engine: OOM extending a flow's chain of drives");
     f->orphan_chain = grown;
-    docs = realloc(f->orphan_chain_doc, (size_t)(f->orphan_chain_n + 1) * sizeof *docs);
+    docs = flow_realloc(f, f->orphan_chain_doc, (size_t)(f->orphan_chain_n + 1) * sizeof *docs);
     CHECK(docs, "engine: OOM extending a flow's chain of drives");
     f->orphan_chain_doc = docs;
     f->orphan_chain_doc[f->orphan_chain_n] = doc;
-    agains = realloc(f->orphan_again, (size_t)(f->orphan_chain_n + 1) * sizeof *agains);
+    agains = flow_realloc(f, f->orphan_again, (size_t)(f->orphan_chain_n + 1) * sizeof *agains);
     CHECK(agains, "engine: OOM extending a flow's chain of drives");
     f->orphan_again = agains;
     f->orphan_again[f->orphan_chain_n] = again != 0;
-    acts = realloc(f->orphan_acts, (size_t)(f->orphan_chain_n + 1) * sizeof *acts);
+    acts = flow_realloc(f, f->orphan_acts, (size_t)(f->orphan_chain_n + 1) * sizeof *acts);
     CHECK(acts, "engine: OOM extending a flow's chain of drives");
     f->orphan_acts = acts;
     f->orphan_acts[f->orphan_chain_n] = act;
@@ -2146,13 +2161,13 @@ static void user_act_append(Flow *f, char *act, int at, int attacker)
 
     DCHECK(act != NULL && at >= 0 && (f->user_acts_n == 0 || f->user_act_at[f->user_acts_n - 1] <= at),
            "a scroll act was recorded with no envelope step, or before one already recorded");
-    acts = realloc(f->user_acts, (size_t)(f->user_acts_n + 1) * sizeof *acts);
+    acts = flow_realloc(f, f->user_acts, (size_t)(f->user_acts_n + 1) * sizeof *acts);
     CHECK(acts, "engine: OOM recording a scroll act");
     f->user_acts = acts;
-    ats = realloc(f->user_act_at, (size_t)(f->user_acts_n + 1) * sizeof *ats);
+    ats = flow_realloc(f, f->user_act_at, (size_t)(f->user_acts_n + 1) * sizeof *ats);
     CHECK(ats, "engine: OOM recording a scroll act");
     f->user_act_at = ats;
-    who = realloc(f->user_act_attacker, (size_t)(f->user_acts_n + 1));
+    who = flow_realloc(f, f->user_act_attacker, (size_t)(f->user_acts_n + 1));
     CHECK(who, "engine: OOM recording whose act it was");
     f->user_act_attacker = who;
     f->user_acts[f->user_acts_n] = act;
@@ -2162,14 +2177,14 @@ static void user_act_append(Flow *f, char *act, int at, int attacker)
 
 /* One (source, value) pair appended to the parallel lists `*srcs`/`*vals` of `*n` entries, both copied: a
    candidate's deliveries and its gates are each one such list. */
-static void pair_add(char ***srcs, char ***vals, int *n, const char *src, const char *val)
+static void pair_add(const Flow *f, char ***srcs, char ***vals, int *n, const char *src, const char *val)
 {
     char **s, **v;
 
-    s = realloc(*srcs, (size_t)(*n + 1) * sizeof *s);
+    s = flow_realloc(f, *srcs, (size_t)(*n + 1) * sizeof *s);
     CHECK(s, "flow: OOM growing a candidate's deliveries");
     *srcs = s;
-    v = realloc(*vals, (size_t)(*n + 1) * sizeof *v);
+    v = flow_realloc(f, *vals, (size_t)(*n + 1) * sizeof *v);
     CHECK(v, "flow: OOM growing a candidate's deliveries");
     *vals = v;
     s[*n] = reclaim_strdup(src);
@@ -2203,7 +2218,7 @@ void flow_delivery_add(Flow *f, const char *src, const char *val)
 {
     DCHECK(src && *src && val && *val && !flow_delivery_of(f, src),
            "a delivery was added with no source or value, or at a source the candidate already delivers at");
-    pair_add(&f->cand_dsrc, &f->cand_dval, &f->cand_dn, src, val);
+    pair_add(f, &f->cand_dsrc, &f->cand_dval, &f->cand_dn, src, val);
 }
 
 const char *flow_delivery_of(const Flow *f, const char *src)
@@ -2223,7 +2238,7 @@ void flow_gate_add(Flow *f, const char *src, const char *val)
 {
     DCHECK(src && *src && val && !pair_of(f->cand_gsrc, f->cand_gval, f->cand_gn, src),
            "a gate was added with no source or value, or at a source the candidate already gates");
-    pair_add(&f->cand_gsrc, &f->cand_gval, &f->cand_gn, src, val);
+    pair_add(f, &f->cand_gsrc, &f->cand_gval, &f->cand_gn, src, val);
 }
 
 void flow_gates_copy(Flow *dst, const Flow *src)
@@ -2287,7 +2302,7 @@ void flow_cosource_add(Flow *f, const char *src)
     DCHECK(src && *src, "a co-source was added with no source");
     for (int i = 0; i < f->cand_con; i++)
         DCHECK(strcmp(f->cand_co[i], src), "a co-source was added that the candidate already reads");
-    grown = realloc(f->cand_co, (size_t)(f->cand_con + 1) * sizeof *grown);
+    grown = flow_realloc(f, f->cand_co, (size_t)(f->cand_con + 1) * sizeof *grown);
     CHECK(grown, "flow: OOM growing a candidate's co-sources");
     f->cand_co = grown;
     f->cand_co[f->cand_con] = reclaim_strdup(src);
@@ -2312,7 +2327,7 @@ void flow_parse_add(Flow *f, char *base, char *input, char *out)
     char **grown;
 
     DCHECK(base && input && out, "a candidate's URL parse was kept with a part missing");
-    grown = realloc(f->cand_parse, (size_t)(f->cand_parse_n + 1) * 3 * sizeof *grown);
+    grown = flow_realloc(f, f->cand_parse, (size_t)(f->cand_parse_n + 1) * 3 * sizeof *grown);
     CHECK(grown, "flow: OOM keeping a candidate's URL parse");
     f->cand_parse = grown;
     grown[3 * f->cand_parse_n] = base;
@@ -2369,7 +2384,7 @@ void flow_user_act_push(Flow *f, char *act, int at) {
 void flow_recipe_act_push(Flow *f, const char *by, const char *kind, uint32_t doc, const char *target,
                           const char *detail, const char *readiness)
 {
-    FlowAct *grown = realloc(f->recipe_acts, (size_t)(f->recipe_acts_n + 1) * sizeof *grown), *a;
+    FlowAct *grown = flow_realloc(f, f->recipe_acts, (size_t)(f->recipe_acts_n + 1) * sizeof *grown), *a;
     uint64_t last = 0;
     int replies = 0;
 
@@ -2400,10 +2415,10 @@ void flow_recipe_act_entail(Flow *f, const char *key, int arm)
     DCHECK(f->recipe_acts_n > 0 && key != NULL && (arm == 0 || arm == 1),
            "a truth was stated of a path's newest act where the path holds no act, of no question, or of no arm");
     a = &f->recipe_acts[f->recipe_acts_n - 1];
-    keys = realloc(a->entail_key, (size_t)(a->entail_n + 1) * sizeof *keys);
+    keys = flow_realloc(f, a->entail_key, (size_t)(a->entail_n + 1) * sizeof *keys);
     CHECK(keys != NULL, "flow: OOM stating what an act entails");
     a->entail_key = keys;
-    arms = realloc(a->entail_arm, (size_t)(a->entail_n + 1));
+    arms = flow_realloc(f, a->entail_arm, (size_t)(a->entail_n + 1));
     CHECK(arms != NULL, "flow: OOM stating what an act entails");
     a->entail_arm = arms;
     a->entail_key[a->entail_n] = reclaim_strdup(key);
@@ -2445,7 +2460,7 @@ void flow_act_asked_push(Flow *f, char *key)
     char **asked;
 
     DCHECK(key != NULL && !flow_act_asked(f, key), "an act question was recorded about no act, or twice");
-    asked = realloc(f->acts_asked, (size_t)(f->acts_asked_n + 1) * sizeof *asked);
+    asked = flow_realloc(f, f->acts_asked, (size_t)(f->acts_asked_n + 1) * sizeof *asked);
     CHECK(asked, "engine: OOM recording an act question");
     f->acts_asked = asked;
     f->acts_asked[f->acts_asked_n++] = key;
@@ -3114,21 +3129,21 @@ const char *flow_priced_name(const char *name) {
     for (int i = 0; i < g_priced_names_n; i++) if (!strcmp(g_priced_names[i], name)) return g_priced_names[i];
     if (g_priced_names_n == g_priced_names_cap) {
         int nc = g_priced_names_cap ? g_priced_names_cap * 2 : 16;
-        char **g = realloc(g_priced_names, (size_t)nc * sizeof *g);
+        char **g = reclaim_realloc(g_priced_names, (size_t)nc * sizeof *g);
         CHECK(g, "flow: OOM interning a priced decision's name");
         g_priced_names = g; g_priced_names_cap = nc;
     }
-    c = strdup(name);
+    c = reclaim_strdup(name);
     CHECK(c, "flow: OOM interning a priced decision's name");
     g_priced_names[g_priced_names_n++] = c;
     return c;
 }
 
 /* Appends `name` to a name array of length `n` (`*names`), whose count field the caller moves. */
-static void flow_name_push(const char ***names, int n, const char *name) {
+static void flow_name_push(const Flow *f, const char ***names, int n, const char *name) {
     const char **g;
     DCHECK(name != NULL, "a priced decision arrived with no name — every producer states its subject");
-    g = realloc(*names, (size_t)(n + 1) * sizeof *g);
+    g = flow_realloc(f, *names, (size_t)(n + 1) * sizeof *g);
     CHECK(g, "flow: OOM recording a priced decision's name");
     *names = g;
     (*names)[n] = name;
@@ -3137,22 +3152,22 @@ static void flow_name_push(const char ***names, int n, const char *name) {
 /* Appends `slot` and its interned `name` to one of a flow's priced slot lists (`*v`, `*names`, `*n`), which stay
    ascending because a flow's decisions are consumed in cursor order and a fork's sibling arm is the slot past
    every one its parent holds. */
-static void flow_slot_push(int **v, const char ***names, int *n, int slot, const char *name) {
+static void flow_slot_push(const Flow *f, int **v, const char ***names, int *n, int slot, const char *name) {
     int *g;
     DCHECK(slot >= 0 && (*n == 0 || (*v)[*n - 1] < slot),
            "a priced decision slot arrived below one the flow already holds — slots are taken in cursor order");
-    g = realloc(*v, (size_t)(*n + 1) * sizeof *g);
+    g = flow_realloc(f, *v, (size_t)(*n + 1) * sizeof *g);
     CHECK(g, "flow: OOM recording a priced decision slot");
     *v = g;
-    flow_name_push(names, *n, name);
+    flow_name_push(f, names, *n, name);
     (*v)[(*n)++] = slot;
 }
 
 static void flow_assumed_slot_push(Flow *f, int slot, const char *name) {
-    flow_slot_push(&f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, slot, name);
+    flow_slot_push(f, &f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, slot, name);
 }
 static void flow_env_slot_push(Flow *f, int slot, const char *name) {
-    flow_slot_push(&f->env_slots, &f->env_slot_names, &f->env_slots_n, slot, name);
+    flow_slot_push(f, &f->env_slots, &f->env_slot_names, &f->env_slots_n, slot, name);
 }
 
 int flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const char *name, void *ud), void *ud) {
@@ -3177,11 +3192,11 @@ static void priced_set_visit(FlowPricedKind kind, const char *name, void *ud) {
     PricedSet *a = ud;
     const char *tok = flow_priced_token(kind);
     size_t kl = strlen(tok), nl = strlen(name);
-    char **g = realloc(a->e, (size_t)(a->n + 1) * sizeof *g);
+    char **g = reclaim_realloc(a->e, (size_t)(a->n + 1) * sizeof *g);
 
     CHECK(g, "flow: OOM collecting a path's assumptions");
     a->e = g;
-    a->e[a->n] = malloc(kl + 1 + nl + 1);
+    a->e[a->n] = reclaim_malloc(kl + 1 + nl + 1);
     CHECK(a->e[a->n], "flow: OOM collecting a path's assumptions");
     memcpy(a->e[a->n], tok, kl);
     a->e[a->n][kl] = '\x1f';
@@ -3240,7 +3255,7 @@ void flow_priced_restore(Flow *f, int ns, const int *sl, const char *const *sn, 
    (flow_priced_take_route); a held slot names what its first record named. A slot below `route_end` the route did
    not price may arrive under the last held one, since the payload can change whose value a replayed arm decides.
    Answers whether the list grew. */
-static int flow_slot_note(int **v, const char ***names, int *n, int slot, const char *name, int route_end) {
+static int flow_slot_note(const Flow *f, int **v, const char ***names, int *n, int slot, const char *name, int route_end) {
     const char *in = flow_priced_name(name);
     int k;
     for (k = *n; k > 0 && (*v)[k - 1] > slot; k--) {}
@@ -3254,13 +3269,13 @@ static int flow_slot_note(int **v, const char ***names, int *n, int slot, const 
             "replayed slot %d arrived below the flow's last priced slot %d without being among them, past the "
             "%d its route held — slots are replayed in cursor order, so only a held slot is met again there",
             slot, (*v)[*n - 1], route_end);
-    if (k == *n) { flow_slot_push(v, names, n, slot, in); return 1; }
+    if (k == *n) { flow_slot_push(f, v, names, n, slot, in); return 1; }
     {
-        int *g = realloc(*v, (size_t)(*n + 1) * sizeof *g);
+        int *g = flow_realloc(f, *v, (size_t)(*n + 1) * sizeof *g);
         const char **gn;
         CHECK(g, "flow: OOM recording a priced decision slot");
         *v = g;
-        gn = realloc(*names, (size_t)(*n + 1) * sizeof *gn);
+        gn = flow_realloc(f, *names, (size_t)(*n + 1) * sizeof *gn);
         CHECK(gn, "flow: OOM recording a priced decision's name");
         *names = gn;
         memmove(*v + k + 1, *v + k, (size_t)(*n - k) * sizeof **v);
@@ -3285,7 +3300,7 @@ static int flow_slot_truncate(int **v, const char ***names, int *n, int c) {
 void flow_note_assumed_slot(int slot, const char *name) {
     Flow *f = g_running;
     DCHECK(f != NULL, "an assumed decision slot was recorded with no flow running");
-    if (flow_slot_note(&f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, slot, name,
+    if (flow_slot_note(f, &f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, slot, name,
                        f->route_slots_end))
         flow_priced_moved(f);
 }
@@ -3293,7 +3308,7 @@ void flow_note_assumed_slot(int slot, const char *name) {
 void flow_note_env_slot(int slot, const char *name) {
     Flow *f = g_running;
     DCHECK(f != NULL, "an env decision slot was recorded with no flow running");
-    if (flow_slot_note(&f->env_slots, &f->env_slot_names, &f->env_slots_n, slot, name, f->route_slots_end))
+    if (flow_slot_note(f, &f->env_slots, &f->env_slot_names, &f->env_slots_n, slot, name, f->route_slots_end))
         flow_priced_moved(f);
 }
 
@@ -3322,23 +3337,23 @@ struct FlowPricedRoute {
     int *el; const char **en; int ne;
 };
 
-static void flow_priced_copy(int **dv, const char ***dn, const int *v, const char *const *n, int k) {
+static void flow_priced_copy(const Flow *f, int **dv, const char ***dn, const int *v, const char *const *n, int k) {
     *dv = NULL; *dn = NULL;
     if (!k) return;
-    *dv = malloc((size_t)k * sizeof **dv);
-    *dn = malloc((size_t)k * sizeof **dn);
+    *dv = flow_realloc(f, NULL, (size_t)k * sizeof **dv);
+    *dn = flow_realloc(f, NULL, (size_t)k * sizeof **dn);
     CHECK(*dv && *dn, "flow: OOM freezing a route's priced decisions");
     memcpy(*dv, v, (size_t)k * sizeof **dv);
     memcpy(*dn, n, (size_t)k * sizeof **dn);
 }
 
 FlowPricedRoute *flow_priced_freeze(const Flow *f) {
-    FlowPricedRoute *r = calloc(1, sizeof *r);
+    FlowPricedRoute *r = reclaim_calloc(1, sizeof *r);
     CHECK(r, "flow: OOM freezing a route's priced decisions");
     DCHECK(flow_assumed(f) >= 0 && flow_against_env(f) >= 0, "a route was frozen off a flow whose priced lists disagree");
-    flow_priced_copy(&r->sl, &r->sn, f->assumed_slots, f->assumed_slot_names, f->assumed_slots_n);
+    flow_priced_copy(f, &r->sl, &r->sn, f->assumed_slots, f->assumed_slot_names, f->assumed_slots_n);
     r->ns = f->assumed_slots_n;
-    flow_priced_copy(&r->el, &r->en, f->env_slots, f->env_slot_names, f->env_slots_n);
+    flow_priced_copy(f, &r->el, &r->en, f->env_slots, f->env_slot_names, f->env_slots_n);
     r->ne = f->env_slots_n;
     return r;
 }
@@ -3354,7 +3369,7 @@ int flow_priced_route_env(const FlowPricedRoute *r) { return r->ne; }
 
 /* Takes the slots of `v`/`n` (`k` of them, ascending) into one of `f`'s slot lists, which holds a subset of them: an
    arm of a snapshot on the route's history holds what the route held at that instant. */
-static void flow_priced_take_slots(int **fv, const char ***fn, int *fk, const int *v, const char *const *n, int k) {
+static void flow_priced_take_slots(const Flow *f, int **fv, const char ***fn, int *fk, const int *v, const char *const *n, int k) {
     int j = 0;
     int *g = NULL;
     const char **gn = NULL;
@@ -3366,8 +3381,8 @@ static void flow_priced_take_slots(int **fv, const char ***fn, int *fk, const in
                 "path, which a flow standing at its own sink did not", (*fv)[i]);
     }
     if (k) {
-        g = malloc((size_t)k * sizeof *g);
-        gn = malloc((size_t)k * sizeof *gn);
+        g = flow_realloc(f, NULL, (size_t)k * sizeof *g);
+        gn = flow_realloc(f, NULL, (size_t)k * sizeof *gn);
         CHECK(g && gn, "flow: OOM taking a route's priced decisions");
         memcpy(g, v, (size_t)k * sizeof *g);
         memcpy(gn, n, (size_t)k * sizeof *gn);
@@ -3378,8 +3393,8 @@ static void flow_priced_take_slots(int **fv, const char ***fn, int *fk, const in
 
 void flow_priced_take_route(Flow *f, const FlowPricedRoute *r) {
     DCHECK(r != NULL && f->cand_payload != NULL, "a route's priced decisions were given to no candidate");
-    flow_priced_take_slots(&f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, r->sl, r->sn, r->ns);
-    flow_priced_take_slots(&f->env_slots, &f->env_slot_names, &f->env_slots_n, r->el, r->en, r->ne);
+    flow_priced_take_slots(f, &f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, r->sl, r->sn, r->ns);
+    flow_priced_take_slots(f, &f->env_slots, &f->env_slot_names, &f->env_slots_n, r->el, r->en, r->ne);
     {
         int end = 0;
         if (r->ns && r->sl[r->ns - 1] + 1 > end) end = r->sl[r->ns - 1] + 1;
@@ -3946,7 +3961,7 @@ static void flow_rest_unlink(Flow *f) {
    object's address, which stays the record's while it is filed, since the register and the write each hold a
    reference on it. Plain calloc: a refusal through the reclaim edge would sell a flow inside the index's update. */
 typedef struct FlowHold { const void *rec; Flow *f; struct FlowHold *next, **pprev; } FlowHold;
-BUCKETS_DEFINE(FlowHoldBuckets, FlowHold, calloc)
+BUCKETS_DEFINE(FlowHoldBuckets, FlowHold, reclaim_never_calloc)
 static FlowHoldBuckets g_holds;
 
 static size_t hold_slot(const void *rec, size_t cap) {
@@ -3988,7 +4003,7 @@ static void flow_holds_index(Flow *f) {
     DCHECK(f->cold && f->owed && f->holds == NULL && f->holds_n == 0,
            "a member was filed in the record index that is not a host-owed written stub, or was filed twice");
     if (nr + (int64_t)nn == 0) return;
-    f->holds = malloc(sizeof *f->holds * ((size_t)nr + nn));
+    f->holds = reclaim_never_malloc(sizeof *f->holds * ((size_t)nr + nn));
     CHECK(f->holds != NULL, "flow: OOM filing a written stub in the record index");
     for (int i = 0; i < nr; i++, k++) {
         JSValue e = pending_entry(f->pending, i);
@@ -4031,6 +4046,8 @@ void flow_sold_free(JSContext *ctx, FlowSold *s) {
     DCHECK(s->dom_made == NULL, "a written stub's record was freed still owning the creations its DOM bytes name");
     for (int i = 0; i < s->n_cells; i++) JS_VarRefUnref(ctx, s->cells[i]);
     free(s->cells);
+    for (int i = 0; i < s->n_orders; i++) JS_ObjLayoutUnhold(JS_GetRuntime(ctx), s->orders[i]);
+    free(s->orders);
     if (s->g) pending_bytes_unname(s->g);
     /* A spilled graph's held references are given back from the disk tier's copy, read before it is dropped. */
     if (s->g) JS_FlowGraphFreeHeldOut(ctx, s->g, s->spill_key ? flow_sold_held_read : NULL, s);
@@ -4663,7 +4680,7 @@ typedef struct FlowRowsCols {
    could release that member, and with it the table being copied. */
 static void flow_rows_cols(const Flow *f, int cap, int n, FlowRowsCols *c) {
     const int edge = f == flow_running();
-    void *(*al)(size_t) = edge ? reclaim_malloc : malloc;
+    void *(*al)(size_t) = edge ? reclaim_malloc : reclaim_never_malloc;
 
     DCHECK(cap > 0 && n >= 0 && n <= cap && n <= f->dyn_n, "a program table was copied to a capacity below its rows");
     c->dyn = al((size_t)cap * sizeof *c->dyn);
@@ -4714,8 +4731,8 @@ void flow_rows_own(Flow *f) {
     for (int k = 0; k < n; k++) {
         char *u = f->dyn_url[k], *t = f->dyn_token[k];
 
-        c.url[k] = u ? (f == flow_running() ? reclaim_strdup(u) : strdup(u)) : NULL;
-        c.token[k] = t ? (f == flow_running() ? reclaim_strdup(t) : strdup(t)) : NULL;
+        c.url[k] = u ? (f == flow_running() ? reclaim_strdup(u) : reclaim_never_strdup(u)) : NULL;
+        c.token[k] = t ? (f == flow_running() ? reclaim_strdup(t) : reclaim_never_strdup(t)) : NULL;
         CHECK((!u || c.url[k]) && (!t || c.token[k]), "flow: OOM copying a program row's address or token");
         dyn_body_ref(c.dyn[k]);
     }
@@ -4855,7 +4872,7 @@ static void flow_rows_release(Flow *f) {
 
 /* The standing members by address, chained through `member_next`: what flow_is_member asks. Plain calloc, as the
    record index's: a refusal through the reclaim edge would sell a flow inside the table's update. */
-BUCKETS_DEFINE(FlowMemberBuckets, Flow, calloc)
+BUCKETS_DEFINE(FlowMemberBuckets, Flow, reclaim_never_calloc)
 static FlowMemberBuckets g_members;
 
 static size_t member_slot(const Flow *f, size_t cap) {
@@ -7959,7 +7976,7 @@ void flow_wake_owed_holding(const PendRecs *recs) {
     }
 #endif
     {
-        Paged hit = PAGED_INIT(Flow *, calloc);
+        Paged hit = PAGED_INIT(Flow *, reclaim_never_calloc);
         int nh = 0;
 
         for (int k = 0; k < recs->n && g_holds.cap; k++) {

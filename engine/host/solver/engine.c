@@ -18092,9 +18092,10 @@ static void engine_owners_walk(EngineOwners *w) {
         if (s->spill_key) w->spilled++;
         else w->sold += (long)(JS_FlowGraphBytes(s->g, &b) + s->head_n + (size_t)s->track_n + s->dom_len);
         w->held += (long)(sizeof *s + JS_FlowGraphHeldBytes(s->g) + sizeof *s->cells * (size_t)s->n_cells +
+                          sizeof *s->orders * (size_t)s->n_orders +
                           c_alloc_block(s->dom_made));
         w->own[FLOOR_OWN_STUBS] += (long)(c_alloc_block(s) + c_alloc_block(s->head) + c_alloc_block(s->track) +
-                                          c_alloc_block(s->cells) + c_alloc_block(s->dom) +
+                                          c_alloc_block(s->cells) + c_alloc_block(s->orders) + c_alloc_block(s->dom) +
                                           c_alloc_block(s->dom_made));
         JS_FlowGraphBlocksAdd(s->g, c_alloc_block, &gb);
         cow_chain_split_stub(f->delta, &w->stub);
@@ -18440,14 +18441,14 @@ static void sale_tally_json(JsonBuf *b, const char *key, const SaleTally *t, int
 }
 /* The values a written member's bytes hold, each a reference the list owns: its function, its register, its
    drive's claim, its agent's jobs, its held closures (SALE_WRITE_FIXED), then its delta head's values in the order
-   cow_delta_head_write hands them; and the head's closure cells, likewise; the DOM head's and its `dom_segs`
+   cow_delta_head_write hands them; and the head's closure cells, likewise, and the key lists its key orders stand on; the DOM head's and its `dom_segs`
    private segments' entries (`dom_entries`), which hold no value; and its activations, borrowed, which the
    graph writes as roots beside the values.
    Gathered inside the sale's funded block, so a refused growth is the sale's refusal (`refused`, answered by
    sale_write_gaps): the reference handed over is given back and nothing more is kept. */
 enum { SALE_WRITE_FIXED = 5 };
 typedef struct {
-    JSValue *v; int n, cap; void **c; int nc, capc; void **a; int na, capa; int dom_entries, dom_segs; int refused;
+    JSValue *v; int n, cap; void **c; int nc, capc; void **a; int na, capa; void **o; int no, capo; int dom_entries, dom_segs; int refused;
 } SaleVals;
 /* Grows one of the list's arrays to hold one more of `size` bytes each; 0, marking the list refused, if refused. */
 static int sale_vals_grow(SaleVals *l, void **arr, int n, int *cap, int first, size_t size) {
@@ -18479,12 +18480,22 @@ static void sale_act_take(void *act, void *arg) {
     if (!sale_vals_grow(l, (void **)&l->a, l->na, &l->capa, 4, sizeof *l->a)) return;
     l->a[l->na++] = act;
 }
+static void sale_order_take(void *run, void *arg) {
+    SaleVals *l = arg;
+    if (!sale_vals_grow(l, (void **)&l->o, l->no, &l->capo, 4, sizeof *l->o)) {
+        JS_ObjLayoutUnhold(JS_GetRuntime(g_sess_ctx), run);
+        return;
+    }
+    l->o[l->no++] = run;
+}
 static void sale_vals_free(SaleVals *l) {
     for (int i = 0; i < l->n; i++) JS_FreeValue(g_sess_ctx, l->v[i]);
     free(l->v);
     free(l->a);
     for (int i = 0; i < l->nc; i++) JS_VarRefUnref(g_sess_ctx, l->c[i]);
     free(l->c);
+    for (int i = 0; i < l->no; i++) JS_ObjLayoutUnhold(JS_GetRuntime(g_sess_ctx), l->o[i]);
+    free(l->o);
 }
 
 /* Why a member's bytes could not carry it back though every part has a writer, or NULL. Asked before the sale's
@@ -18550,7 +18561,7 @@ static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head
     if (f->delta) cow_delta_head_gaps((const CowDelta *)f->delta, sale_head_gap, &hg);
     if (hg.n == 0 && f->delta)
         *head_n = cow_delta_head_write(g_sess_ctx, (const CowDelta *)f->delta, sale_val_take, sale_cell_take,
-                                       sale_act_take, vals, head);
+                                       sale_act_take, sale_order_take, vals, head);
     vals->dom_entries = f->dom_n;
     vals->dom_segs = dom_cow_chain_private(f->dom_base);
     {
@@ -18627,6 +18638,10 @@ static FlowSold *sale_write(Flow *f, SaleVals *vals, uint8_t *head, size_t head_
     s->n_cells = vals->nc;
     vals->c = NULL;
     vals->nc = vals->capc = 0;
+    s->orders = vals->o;   /* and the key lists */
+    s->n_orders = vals->no;
+    vals->o = NULL;
+    vals->no = vals->capo = 0;
     s->n_acts = vals->na;
     s->framed = frames[0] != NULL;
     s->parked = parked[0] != NULL;
@@ -18667,8 +18682,9 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     f->agents[0].jobs = vals[3];
     f->orphan_held = vals[4];
     used = cow_delta_head_read(ctx, (CowDelta *)f->delta, s->head, s->head_n, vals + SALE_WRITE_FIXED,
-                               s->n_vals - SALE_WRITE_FIXED, s->cells, s->n_cells, acts, s->n_acts);
-    s->n_cells = 0;   /* the head's entries took the cells' and the activations' references */
+                               s->n_vals - SALE_WRITE_FIXED, s->cells, s->n_cells, acts, s->n_acts,
+                               s->orders, s->n_orders);
+    s->n_cells = s->n_orders = 0;   /* the head's entries took the cells', the activations' and the lists' references */
     CHECK(used == s->n_vals - SALE_WRITE_FIXED, "engine: a sold member's head took another number of values than "
                                                 "its write handed");
     /* The DOM head and segments its bytes hold, rebuilt over the chain it kept; the head is attached at the
@@ -20422,6 +20438,7 @@ static int engine_sched_slice(void) {
             }
             /* What this step retired, its tail included: the aging charge and the overrun test's operand. */
             const int64_t step_work = g_service_work - step_work0;
+            if (r != FLOW_STEP_DONE && flow_running() == cur) cow_unapply_fund((CowDelta *)cur->delta);
             g_in_step--;
             static_guard_step(g_in_step > 0);
             DCHECKF(g_in_step > 0 || JS_FlowActivationBusy() == NULL,
