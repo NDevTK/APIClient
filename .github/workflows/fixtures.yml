@@ -86,7 +86,9 @@ jobs:
             list "$REPLAY" > "$d/replay"
           fi
           echo "$(wc -l < "$d/docs") documents, $(wc -l < "$d/replay") replayed"
-          echo "shards=$(node -p "JSON.stringify([...Array($SHARDS).keys()])")" >> "$GITHUB_OUTPUT"
+          # A runner takes four documents at a time (fixture_shard.sh), so a few documents start no more than they fill.
+          n=$(( ($(cat "$d/docs" "$d/replay" | wc -l) + 3) / 4 )); [ "$n" -le "$SHARDS" ] || n=$SHARDS; [ "$n" -gt 0 ]
+          echo "shards=$(node -p "JSON.stringify([...Array($n).keys()])")" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
@@ -126,7 +128,7 @@ jobs:
           sudo sysctl -q kernel.core_pattern=core
           chmod +x engine/host/out/qjs-native-none
           . .ci/testing/ci/memory_cgroup.sh
-          ROOT="$PWD" bash .ci/testing/ci/fixture_shard.sh engine/host/out/qjs-native-none ${{ matrix.shard }} "$SHARDS" \
+          ROOT="$PWD" bash .ci/testing/ci/fixture_shard.sh engine/host/out/qjs-native-none ${{ matrix.shard }} ${{ strategy.job-total }} \
             "$RUNNER_TEMP/rows/${{ matrix.shard }}.tsv" engine/host/out/docs engine/host/out/replay
       - uses: actions/upload-artifact@v4
         if: always()
