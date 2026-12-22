@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use super::instance::{compile_bytes, engine};
+use super::instance::{compile_bytes, compiler};
 
 const TREE_PREFIX: &str = "wasmtime-module-";
 const MODULE_FILE: &str = "module.cwasm";
@@ -32,6 +32,11 @@ impl Hasher for ShaHasher {
     }
 }
 
+/// The lower-case hexadecimal SHA-256 of `bytes`.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -41,7 +46,7 @@ fn tree_name(wasm: &[u8]) -> String {
     let mut h = ShaHasher(Sha256::new());
     h.write(b"apiclient wasmtime module\0");
     h.write(&Sha256::digest(wasm));
-    engine().precompile_compatibility_hash().hash(&mut h);
+    compiler().precompile_compatibility_hash().hash(&mut h);
     format!("{TREE_PREFIX}{}", &hex(&h.0.finalize())[..32])
 }
 
@@ -123,18 +128,17 @@ fn publish(store: &Path, name: &str, pins: &Path, owner: &str, module: &[u8]) {
     }
 }
 
-/// The compiled module for the artifact at `wasm_path`: read from the store `store` when it holds it, else
-/// compiled and published there. The pin is released once the bytes are in memory.
-pub fn compiled(wasm_path: &str, store: &Path) -> Vec<u8> {
-    let wasm = std::fs::read(wasm_path)
-        .unwrap_or_else(|e| panic!("the engine module {wasm_path} could not be read: {e}"));
-    let name = tree_name(&wasm);
+/// The compiled module for the artifact `wasm`: read from the store `store` when it holds it, else compiled, which
+/// `compiling` is told first, and published there. The pin is released once the bytes are in memory.
+pub fn compiled(wasm: &[u8], store: &Path, compiling: impl FnOnce()) -> Vec<u8> {
+    let name = tree_name(wasm);
     let owner = owner();
     let pins: PathBuf = store.join(format!(".pins-{owner}"));
     let module = match read_hit(store, &name, &pins) {
         Some(m) => m,
         None => {
-            let m = compile_bytes(&wasm);
+            compiling();
+            let m = compile_bytes(wasm);
             std::fs::remove_dir_all(&pins)
                 .unwrap_or_else(|e| panic!("{} cannot be removed: {e}", pins.display()));
             publish(store, &name, &pins, &owner, &m);
