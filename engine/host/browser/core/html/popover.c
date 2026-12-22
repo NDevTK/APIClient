@@ -37,6 +37,7 @@
 #include "core/events/event_target.h"
 #include "core/html/autofocus.h"
 #include "core/html/close_watcher.h"
+#include "core/dom/element.h"
 #include "core/html/enumerated_attribute.h"
 #include "core/html/focus.h"
 #include "core/html/custom_elements.h"
@@ -45,6 +46,7 @@
 #include "core/html/popover.h"
 #include "core/html/toggle_event.h"
 #include "core/html/toggle_event_task.h"
+#include "core/layout/layout_job.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 
@@ -1087,19 +1089,8 @@ static int js_popover_hide_step(JSContext *ctx, void *st, JSValue cb_result, JSV
                      shadow_root_is_shadow_including_inclusive_ancestor(node_of(element), node_of(anchor));
             JS_FreeValue(ctx, anchor);
             restore = focus_previous_element && inside;
-            if (restore) {
-                if (!html_element_is(s->prev_focused))
-                    DFAIL("HTML §6.12 The popover attribute's hide a popover step 20.2 runs HTML §6.6.4 "
-                          "Processing model's FOCUSING STEPS for the element's PREVIOUSLY FOCUSED ELEMENT, and "
-                          "this one is not an element. Show popover step 17 binds that value to \"document's "
-                          "focused area of the document's DOM anchor\", and §6.6.2 Data model makes the "
-                          "viewport's anchor the DOCUMENT — while §6.6.4 declares the focusing steps over \"an "
-                          "object new focus target that is either a focusable area, or an element that is not "
-                          "a focusable area, or a navigable\", which a Document is none of. BUILD §6.6.4 step "
-                          "1's \"if new focus target is not a focusable area, then set new focus target to the "
-                          "result of getting the focusable area for new focus target\" as a door on "
-                          "core/html/focus.c beside focus_element_run, and route this call through it");
-            }
+            DCHECK(!restore || element_is(s->prev_focused),
+                   "a popover's previously focused element is no element, and show popover step 24 stores none");
         }
         if (!restore) {
             JS_FreeValue(ctx, s->prev_focused);
@@ -1262,14 +1253,16 @@ static void popover_show_tail(JSContext *ctx, PopoverState *s)
     JSContext *docctx = popover_document_realm(s->el);
 
     html_dialog_set_previously_focused_element(ctx, s->el, JS_NULL);                              /* step 16 */
-    /* Read here, before step 23 moves the focus. The anchor is the Document when the viewport is focused. */
+    /* Read here, before step 23 moves the focus. */
     DCHECK(docctx != NULL,
            "HTML §6.12 The popover attribute's show popover step 17 reads the document's FOCUSED AREA OF THE "
            "DOCUMENT and this element's node document is no realm's active document — step 3's check popover "
            "validity refuses a document that is not fully active and step 10 re-runs it after the "
            "`beforetoggle` listeners, so reaching here means a third way exists for a document to stop being "
            "active mid-show and the realm must be bound at step 1 beside `document`");
-    s->originally_focused = focus_focused_area_dom_anchor(docctx);                                /* step 17 */
+    /* Step 17. The anchor of a focused viewport is the Document. Chrome 159.0.8154.112 restores no focus then: hidden
+       with its input focused, the popover leaves the focus there until the next rendering. */
+    s->originally_focused = focus_focused_element(docctx);
     top_layer_add(ctx, s->el);                                                                    /* step 18 */
     /* Step 19. `ancestor` is bound only inside step 15. */
     if (s->effective_type == POPOVER_STATE_HINT && !JS_IsNull(s->ancestor) &&
@@ -1327,23 +1320,17 @@ static int popover_focusing_steps(JSContext *ctx, PopoverState *s, JSStepHdr *hd
         if (dom_attr_get_ns(lxb_dom_interface_element(n), NULL, "autofocus") != NULL) {
             s->control = JS_DupValue(ctx, s->el);
         } else {
-            /* Step 4, the autofocus delegate: null when no descendant has the `autofocus` attribute. The rest
-               of the search is not built. */
-            lxb_dom_node_t *d = node_next_in(n, n);
+            /* Step 4, on a layout job of its own, whose cascade record each candidate's box test reads. */
+            LayoutJob *job = layout_job_new();
 
-            while (d) {
-                if (d->type == LXB_DOM_NODE_TYPE_ELEMENT &&
-                    dom_attr_get_ns(lxb_dom_interface_element(d), NULL, "autofocus") != NULL)
-                    DFAIL("HTML §6.12 The popover attribute's popover focusing steps step 4 asks for the "
-                          "AUTOFOCUS DELEGATE (HTML §6.6.4 Processing model) of a popover that has a "
-                          "descendant carrying the `autofocus` content attribute, and core/html/focus.c "
-                          "exports no such door: its delegate_search runs §6.6.4's autofocus pass and its "
-                          "plain descendant pass together at each level, while the autofocus delegate is the "
-                          "autofocus pass of the OUTERMOST level alone. Export it from focus.c — the level's "
-                          "two passes are already separate there — and call it here");
-                d = node_next_in(d, n);
+            layout_job_enter(job);
+            s->control = focus_autofocus_delegate(ctx, s->el);
+            layout_job_leave(job);
+            layout_job_free(job);
+            if (JS_IsNull(s->control)) {                                                       /* step 5 */
+                s->control = JS_UNDEFINED;
+                return 0;
             }
-            return 0;                                                                          /* step 5 */
         }
     }
     DCHECK(!JS_IsUndefined(s->control), "§6.12's popover focusing steps reached step 6 with no control — "

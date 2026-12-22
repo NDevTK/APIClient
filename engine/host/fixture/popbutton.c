@@ -11,6 +11,7 @@ static void probes_popbutton(const char *js, Probe *tab, int *n) {
         { "popbutton-idl", "pbSay('idl')", "/api/pb/idl", "pbPtoggleshow-popover_[]pbQ_pbP_false" },
         { "popbutton-shadow", "pbSay('shadow')", "/api/pb/shadow", "truetrue" },
         { "popbutton-gone", "pbSay('gone')", "/api/pb/gone", "1_Po-_Pc-_0_Po-_false_0" },
+        { "popbutton-focus", "pbSay('focus')", "/api/pb/focus", "pbTa_pbTa_false" },
     };
     static char said[COUNTOF(R)][1200];
 

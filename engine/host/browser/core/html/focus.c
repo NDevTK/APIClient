@@ -447,10 +447,12 @@ static void focusable_area_here(JSContext *ctx, int kind, JSValueConst v, int *p
    the plain pass. A host that delegates its focus pushes a level, and a level that runs out goes back to the
    one below it.
 
+   `autofocus_only` is the autofocus delegate, which ends where the outermost level's autofocus pass does.
    The focus trigger is not a parameter: it only drops an autofocus area that is not click focusable, and every
    focusable area is (mouse_event_manager.c). Descendants, not shadow-including ones, so a delegation stops at a
    host that does not delegate. */
-static void delegate_search(JSContext *ctx, lxb_dom_node_t *root, bool is_dialog, int *pk, JSValue *pv)
+static void delegate_search(JSContext *ctx, lxb_dom_node_t *root, bool is_dialog, bool autofocus_only, int *pk,
+                            JSValue *pv)
 {
     DelegateFrame *stack;
     size_t depth = 1, cap = 8;
@@ -471,7 +473,7 @@ static void delegate_search(JSContext *ctx, lxb_dom_node_t *root, bool is_dialog
 
         f->cur = node_next_in(f->cur, f->root);
         if (!f->cur) {
-            if (f->pass == 0) { f->pass = 1; f->cur = f->root; continue; }
+            if (f->pass == 0 && !(autofocus_only && depth == 1)) { f->pass = 1; f->cur = f->root; continue; }
             depth--;
             continue;
         }
@@ -525,7 +527,25 @@ static void get_focusable_area(JSContext *ctx, int kind, JSValueConst v, int *pk
 
     focusable_area_here(ctx, kind, v, pk, pv, &descend);
     if (*pk == FA_NONE && descend)
-        delegate_search(ctx, descend, el_is(node_of(v), "dialog"), pk, pv);
+        delegate_search(ctx, descend, el_is(node_of(v), "dialog"), false, pk, pv);
+}
+
+/* A search's answer as the element its callers focus, owned, or JS_NULL for none. Takes `found`. */
+static JSValue delegate_element(JSContext *ctx, int kind, JSValue found)
+{
+    if (kind == FA_NONE) {
+        JS_FreeValue(ctx, found);
+        return JS_NULL;                                                                        /* step 7 */
+    }
+    if (kind != FA_ELEMENT)
+        DFAIL("HTML §6.6.4 Processing model's FOCUS DELEGATE answered with a focusable area that is not an "
+              "element — §6.6.2 Data model's viewport, a Document, or a navigable's active document, each of "
+              "which its get-the-focusable-area branches can return. Its caller is HTML §4.11.4 The dialog "
+              "element's dialog focusing steps step 4, whose step 6 runs the focusing steps for `control`, and "
+              "focus_element_run takes an ELEMENT. BUILD the kind-carrying entry beside focus_element_run — "
+              "the one machine already holds a §6.6.2 kind on its own state — and hand this answer to it "
+              "whole, rather than narrowing the delegate to elements here");
+    return found;
 }
 
 /* The focus delegate; see focus.h. */
@@ -549,20 +569,20 @@ JSValue focus_delegate(JSContext *ctx, JSValueConst focus_target)
     /* Steps 2 and 3. */
     where_to_look = sr ? sr : n;
     /* Steps 4 to 6. The condition is over the focus target, not over its shadow root. */
-    delegate_search(ctx, where_to_look, el_is(n, "dialog"), &kind, &found);
-    if (kind == FA_NONE) {
-        JS_FreeValue(ctx, found);
-        return JS_NULL;                                                                        /* step 7 */
-    }
-    if (kind != FA_ELEMENT)
-        DFAIL("HTML §6.6.4 Processing model's FOCUS DELEGATE answered with a focusable area that is not an "
-              "element — §6.6.2 Data model's viewport, a Document, or a navigable's active document, each of "
-              "which its get-the-focusable-area branches can return. Its caller is HTML §4.11.4 The dialog "
-              "element's dialog focusing steps step 4, whose step 6 runs the focusing steps for `control`, and "
-              "focus_element_run takes an ELEMENT. BUILD the kind-carrying entry beside focus_element_run — "
-              "the one machine already holds a §6.6.2 kind on its own state — and hand this answer to it "
-              "whole, rather than narrowing the delegate to elements here");
-    return found;
+    delegate_search(ctx, where_to_look, el_is(n, "dialog"), false, &kind, &found);
+    return delegate_element(ctx, kind, found);
+}
+
+JSValue focus_autofocus_delegate(JSContext *ctx, JSValueConst focus_target)
+{
+    lxb_dom_node_t *n = node_of(focus_target);
+    JSValue found;
+    int kind;
+
+    DCHECK(n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT && css_cascade_record_is_held(),
+           "HTML §6.6.4's autofocus delegate was asked of no element, or with no layout job entered");
+    delegate_search(ctx, n, el_is(n, "dialog"), true, &kind, &found);
+    return delegate_element(ctx, kind, found);
 }
 
 /* ---- the focus chain ---- */

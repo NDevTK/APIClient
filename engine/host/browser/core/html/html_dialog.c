@@ -901,19 +901,8 @@ int html_dialog_close_run(JSContext *ctx, DialogCloseRun **slot, JSValueConst su
                 r->prev = JS_UNDEFINED;
                 return dialog_close_tail(ctx, r);
             }
-            if (!html_element_is(r->prev))
-                DFAIL("HTML §4.11.4 The dialog element's close the dialog step 12.3 runs HTML §6.6.4 "
-                      "Processing model's FOCUSING STEPS for the dialog's PREVIOUSLY FOCUSED ELEMENT, and this "
-                      "one is not an element. That field is bound to \"the focused element\" by §4.11.4's own "
-                      "show()/showModal() and to \"document's focused area of the document's DOM anchor\" by "
-                      "§6.12 The popover attribute's show popover step 17, and §6.6.2 Data model makes the "
-                      "viewport's anchor the DOCUMENT — while §6.6.4 declares the focusing steps over \"an "
-                      "object new focus target that is either a focusable area, or an element that is not a "
-                      "focusable area, or a navigable\", which a Document is none of. BUILD §6.6.4 step 1's "
-                      "\"if new focus target is not a focusable area, then set new focus target to the result "
-                      "of getting the focusable area for new focus target\" as a door on core/html/focus.c "
-                      "beside focus_element_run, and route this call and §6.12's hide a popover step 20.2 — "
-                      "which carries the same crash for the same missing door — through it");
+            DCHECK(element_is(r->prev), "a dialog's previously focused element is no element, and show(), "
+                                        "showModal() and show popover store the focused element or null");
         }
         r->phase = DCR_FOCUS;
     }

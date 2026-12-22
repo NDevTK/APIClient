@@ -73,6 +73,8 @@ bool focus_focusable_area_exists(JSContext *docctx, JSValueConst el);
 
 /* The focus delegate of an element, owned, or JS_NULL. Runs no page code. */
 JSValue focus_delegate(JSContext *ctx, JSValueConst focus_target);
+/* The autofocus delegate of an element (HTML §6.6.4 "Processing model"), under the same terms. */
+JSValue focus_autofocus_delegate(JSContext *ctx, JSValueConst focus_target);
 
 /* The focusing steps for an element, a request as focus_viewport_run is. `docctx` is the realm of the element's
    own Document (asserted), which can be a child of the caller's. */

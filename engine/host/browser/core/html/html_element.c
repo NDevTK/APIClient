@@ -143,7 +143,7 @@ static const ElReflect R_HTML[] = {
     { "accessKey", "accesskey", REFLECT_STRING },
     { "enterKeyHint", "enterkeyhint", REFLECT_ENUM, .en = &ENTERKEYHINT_ATTR },
     { "inputMode", "inputmode", REFLECT_ENUM, .en = &INPUTMODE_ATTR },
-    { "popover", "popover", REFLECT_ENUM, .en = &POPOVER_ATTRIBUTE },
+    { "popover", "popover", REFLECT_ENUM_NULLABLE, .en = &POPOVER_ATTRIBUTE },
     { "hidden", "hidden", REFLECT_BOOL }, { "inert", "inert", REFLECT_BOOL },
     /* clamped to 0 to 8 */
     { "headingOffset", "headingoffset", REFLECT_ULONG, 0, false, 0, 8, true },

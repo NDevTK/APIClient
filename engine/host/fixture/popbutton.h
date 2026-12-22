@@ -62,6 +62,11 @@ static const char HTML_POPBUTTON[] =
     "var pbPop = pbGet('pbP'); pbPop.showPopover(); pbPop.popover = 'manual'; pbLog.push(pbOpen('pbP')); pbPop.showPopover();"
     "pbPop.remove(); pbLog.push(pbPop.matches(':popover-open')); document.body.append(pbPop); pbLog.push(pbOpen('pbP'));"
     "pbSay('gone');"
+    /* The autofocus delegate, and no focus to give back where the viewport had it. */
+    "var pbF = document.createElement('div'); pbF.popover = ''; document.body.append(pbF);"
+    "pbF.innerHTML = '<div tabindex=-1><input disabled autofocus><textarea id=pbTa autofocus></textarea></div>';"
+    "pbF.showPopover(); pbLog.push(document.activeElement.id); pbF.hidePopover(); pbLog.push(document.activeElement.id);"
+    "pbF.popover = null; pbLog.push(pbF.hasAttribute('popover')); pbF.remove(); pbSay('focus');"
     /* Each world's own popover state and top layer: `pbQ` is open under every world, and `pbP` above it in one. */
     "pbPop.popover = 'auto'; if (location.hash.length > 3) pbPop.showPopover();"
     "setTimeout(function () {"
