@@ -11,14 +11,16 @@ use std::sync::mpsc::{Receiver, Sender};
 
 use apiclient_engine::abi::{ENGINE_STEP_STALLED, ENGINE_STEP_YIELD};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
-use apiclient_engine::protocol::{Grade, Picture};
+use apiclient_engine::protocol::{Grade, PersonWheel, Picture};
 use apiclient_sandbox::Role;
 use apiclient_sandbox::pump::{Pump, Waker};
 
 use crate::bad_message::{self, World, received_bad_message};
 use apiclient_window::Modifiers;
 
-use crate::session::{Begin, EngineBinary, refuse_unless, seat_document, top_level_facts};
+use crate::session::{
+    Begin, EngineBinary, modifier_bits, refuse_unless, seat_document, top_level_facts,
+};
 
 /// The chrome document's address: the host's own, under `invalid.`, which no resolver answers (RFC 6761 §6.4
 /// Domain Name Reservation Considerations for "invalid."). A special scheme's, so its origin is a tuple (URL §4.7
@@ -70,6 +72,13 @@ pub enum ChromeInput<S> {
         client: (f64, f64),
         screen: (f64, f64),
         /// The modifier keys held at the release, which the zone reads beside the intent.
+        modifiers: Modifiers,
+    },
+    /// The person turned the wheel over the surface by `delta` CSS pixels.
+    Wheel {
+        client: (f64, f64),
+        screen: (f64, f64),
+        delta: (f64, f64),
         modifiers: Modifiers,
     },
     /// The person resized the window: the surface's next display reading, one `viewport-size k` and one
@@ -126,6 +135,19 @@ pub fn run<S: Shown>(
                 c.e.environment.push_str(&reading);
                 c.resize(&reading)
             }
+            // A wheel over a surface that shows nothing yet, or whose instance has gone, scrolls nothing.
+            ChromeInput::Wheel { .. } if c.process.is_none() => continue,
+            ChromeInput::Wheel {
+                client,
+                screen,
+                delta,
+                modifiers,
+            } => c.wheel(PersonWheel {
+                client,
+                screen,
+                delta,
+                modifiers: modifier_bits(&modifiers),
+            }),
             ChromeInput::Click { .. } if c.latest.is_none() => continue,
             ChromeInput::Click { .. } if c.process.is_none() => c.draw(),
             ChromeInput::Click {
@@ -203,6 +225,18 @@ impl<S: Shown, F: FnMut(Picture)> Chrome<S, F> {
             return Ok(());
         };
         p.qjs_person_resize(reading.as_bytes())?;
+        rest(p)?;
+        (self.show)(picture(p)?);
+        Ok(())
+    }
+
+    /// The person's wheel, whose scroll the picture shows.
+    fn wheel(&mut self, wheel: PersonWheel) -> Result<(), EngineFailure> {
+        let p = self
+            .process
+            .as_mut()
+            .expect("a wheel is handed to a seated instance");
+        p.qjs_person_wheel(DOCUMENT, wheel)?;
         rest(p)?;
         (self.show)(picture(p)?);
         Ok(())

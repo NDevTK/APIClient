@@ -103,6 +103,10 @@ bool element_scrolling_measure_element_ask(ElementScrollingMeasure *m, lxb_dom_e
    caller's resting drive: false ("not yet") when the styles its overflow directions read were not yet answered
    (scrolling_area_viewport_ending_edge_ask), and the open is repeated. */
 bool element_scrolling_measure_viewport_ask(ElementScrollingMeasure *m, JSContext *dctx);
+/* The same two opens as a rest unit of their own, for a step machine that walks boxes: `el` a scroll container, or
+   NULL for the viewport of `doc`, an active document. False when the box's own layout or styles rested, and the open
+   is repeated by the next activation. The caller has entered its job and opened no drive. */
+bool element_scrolling_measure_open(ElementScrollingMeasure *m, lxb_dom_element_t *el, lxb_dom_node_t *doc);
 /* One rest unit of the walk; false once both axes are measured. */
 bool element_scrolling_measure_next(ElementScrollingMeasure *m);
 /* §6's "the element has no overflow", negated: the scrolling area exceeds the padding box on either axis. The

@@ -347,6 +347,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_paced_reached(ms);
             Event::Unit
         }
+        Call::PersonWheel { doc, wheel } => {
+            inst.qjs_person_wheel(&doc, &wheel);
+            Event::Unit
+        }
         Call::PersonTraverse(delta) => {
             inst.qjs_person_traverse(delta);
             Event::Unit

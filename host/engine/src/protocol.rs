@@ -212,6 +212,11 @@ pub enum Call {
     PacedWait,
     /// qjs_paced_reached: real time has reached that moment of the instance's clock, in milliseconds.
     PacedReached(f64),
+    /// qjs_person_wheel: the person turned a mouse wheel over that document; after Begin.
+    PersonWheel {
+        doc: Vec<u8>,
+        wheel: PersonWheel,
+    },
     /// qjs_person_traverse: the person's back or forward button, a traversal of the presented traversable by a
     /// non-zero delta to an entry of its active document; after Begin.
     PersonTraverse(i32),
@@ -252,6 +257,17 @@ pub struct PersonKey {
     pub key_code: u32,
     pub modifiers: u32,
     pub repeat: bool,
+}
+
+/// A wheel the person turned, as engine/host/solver/engine.h's EngineWheel states it: its client point in its
+/// document's viewport, the same point on the screen, its delta in CSS pixels, positive rightwards and downwards, and
+/// the PERSON_KEY_* modifier bits held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PersonWheel {
+    pub client: (f64, f64),
+    pub screen: (f64, f64),
+    pub delta: (f64, f64),
+    pub modifiers: u32,
 }
 
 /// PersonKey's modifier bits (engine/host/solver/engine.h's ENGINE_KEY_* values).
@@ -328,6 +344,7 @@ impl Call {
             | Call::PersonEnded
             | Call::SetPopupsAllowed
             | Call::PersonClick { .. }
+            | Call::PersonWheel { .. }
             | Call::PersonTraverse(_)
             | Call::PersonKey(_)
             | Call::PersonLeave { .. }
@@ -577,6 +594,7 @@ const PERSON_QUIT: u8 = 61;
 const PACE_CLOCK: u8 = 62;
 const PACED_WAIT: u8 = 63;
 const PACED_REACHED: u8 = 64;
+const PERSON_WHEEL: u8 = 65;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -832,6 +850,16 @@ impl Call {
                 for v in [client_x, client_y, screen_x, screen_y] {
                     w.u64(v.to_bits());
                 }
+                w.frame()
+            }
+            Call::PersonWheel { doc, wheel } => {
+                let mut w = Writer::new(PERSON_WHEEL);
+                w.bytes(doc);
+                for (a, b) in [wheel.client, wheel.screen, wheel.delta] {
+                    w.u64(a.to_bits());
+                    w.u64(b.to_bits());
+                }
+                w.u64(u64::from(wheel.modifiers));
                 w.frame()
             }
             Call::PersonTraverse(delta) => {
@@ -1112,6 +1140,25 @@ impl Call {
                 screen_x: f64::from_bits(r.u64()?),
                 screen_y: f64::from_bits(r.u64()?),
             },
+            PERSON_WHEEL => {
+                let doc = r.bytes()?;
+                let mut pair = || -> Result<(f64, f64), Malformed> {
+                    Ok((f64::from_bits(r.u64()?), f64::from_bits(r.u64()?)))
+                };
+                let (client, screen, delta) = (pair()?, pair()?, pair()?);
+                let modifiers = r.u64()?;
+                Call::PersonWheel {
+                    doc,
+                    wheel: PersonWheel {
+                        client,
+                        screen,
+                        delta,
+                        modifiers: u32::try_from(modifiers).map_err(|_| {
+                            Malformed(format!("a person's wheel's modifiers of {modifiers}"))
+                        })?,
+                    },
+                }
+            }
             PERSON_LEAVE => match r.u64()? {
                 0 => Call::PersonLeave { closed: false },
                 1 => Call::PersonLeave { closed: true },
@@ -1618,6 +1665,15 @@ mod tests {
                 client_y: 30.0,
                 screen_x: 12.5,
                 screen_y: 92.0,
+            },
+            Call::PersonWheel {
+                doc: b"d1".to_vec(),
+                wheel: PersonWheel {
+                    client: (12.5, 30.0),
+                    screen: (12.5, 92.0),
+                    delta: (0.0, -120.0),
+                    modifiers: PERSON_KEY_SHIFT,
+                },
             },
             Call::ApplyViewState(b"tab-title\t#text\tExample Domain\n".to_vec()),
             Call::PersonTraverse(-1),

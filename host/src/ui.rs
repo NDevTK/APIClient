@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use apiclient_compositor::{Frame, Layer, compose, split};
 use apiclient_sandbox::pump::Waker;
-use apiclient_window::{Button, Display, Input, Key, Rect, Shell};
+use apiclient_window::{Button, Display, Input, Key, Modifiers, Rect, Shell};
 
 use crate::chrome::ChromeInput;
 use crate::chrome_document::ChromeState;
@@ -35,6 +35,13 @@ pub enum PersonAct {
     Click {
         client: (f64, f64),
         screen: (f64, f64),
+    },
+    /// The wheel turned by `delta` CSS pixels, with the modifiers held.
+    Wheel {
+        client: (f64, f64),
+        screen: (f64, f64),
+        delta: (f64, f64),
+        modifiers: Modifiers,
     },
     /// A key pressed or released: the omnibox's while it is edited, else the page's focused element's.
     Key(Key),
@@ -302,7 +309,7 @@ impl Ui {
             },
             Input::Key(k) if k.pressed && k.key == "Escape" => Some(s.escape()),
             Input::Key(k) if k.pressed && k.key == "Enter" => s.enter(),
-            Input::PointerButton { .. } | Input::Key(_) => None,
+            Input::PointerButton { .. } | Input::Wheel { .. } | Input::Key(_) => None,
         };
         if let Some(a) = answer {
             self.confirming = None;
@@ -341,7 +348,7 @@ impl Ui {
 impl Shell for Ui {
     /// A primary press and release over the page's area is a click at the release's point, the press and the
     /// release being one act (core/input/mouse_event_manager.c's residual: press and release as two tasks); over
-    /// the chrome's band it is the chrome's. Keys go to the session, which owns the omnibox's edit and hands the
+    /// the chrome's band it is the chrome's. A wheel goes to the page or the panel under the pointer. Keys go to the session, which owns the omnibox's edit and hands the
     /// rest to the page.
     fn input(&mut self, input: Input) {
         if self.confirming.is_some() {
@@ -401,6 +408,29 @@ impl Shell for Ui {
                     client,
                     screen: (inner.x + client.0, inner.y + band + client.1),
                 });
+            }
+            Input::Wheel { delta, modifiers } => {
+                let (Some(at), Some(inner)) = (self.pointer, self.inner) else {
+                    return;
+                };
+                let band = f64::from(CHROME_HEIGHT);
+                if let Some(client) = self.panel_point(at) {
+                    let left = self.page_width(&inner);
+                    // A panel thread that has ended takes nothing.
+                    let _ = self.panel_link.acts.send(ChromeInput::Wheel {
+                        client,
+                        screen: (inner.x + left + client.0, inner.y + band + client.1),
+                        delta,
+                        modifiers,
+                    });
+                } else if let Some(client) = self.page_point(at) {
+                    self.act(PersonAct::Wheel {
+                        client,
+                        screen: (inner.x + client.0, inner.y + band + client.1),
+                        delta,
+                        modifiers,
+                    });
+                }
             }
             Input::Key(k) => self.act(PersonAct::Key(k)),
             Input::PointerButton { .. } => {}

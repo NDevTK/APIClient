@@ -17,7 +17,9 @@ use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
 
 use super::abi::{InitFacts, RequestIdentity};
 use super::engine_process::switch_of;
-use super::protocol::{AnswerType, Call, Event, IDENTITY, PersonKey, Picture, frames_from_engine};
+use super::protocol::{
+    AnswerType, Call, Event, IDENTITY, PersonKey, PersonWheel, Picture, frames_from_engine,
+};
 use super::spill_store::{DiskTier, SpillStore};
 
 /// What bounds one instance: a test input below what the zone computes, so pressure can be observed on a
@@ -915,6 +917,14 @@ impl EngineProcess {
     /// Real time has reached moment `ms` of the instance's clock; between steps.
     pub fn qjs_paced_reached(&mut self, ms: f64) -> Result<(), EngineFailure> {
         self.unit_call(Call::PacedReached(ms))
+    }
+
+    /// The person turned a mouse wheel over the instance's document named `doc`; between steps, after `qjs_begin`.
+    pub fn qjs_person_wheel(&mut self, doc: &str, wheel: PersonWheel) -> Result<(), EngineFailure> {
+        self.unit_call(Call::PersonWheel {
+            doc: doc.as_bytes().to_vec(),
+            wheel,
+        })
     }
 
     /// The person's back or forward button, a traversal of the presented traversable by `delta` (never 0) to an

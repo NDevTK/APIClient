@@ -112,6 +112,28 @@ bool scroll_container_is(lxb_dom_element_t *el)
     return sc_axis_value_is_scrollable(el, false) || sc_axis_value_is_scrollable(el, true);
 }
 
+bool scroll_container_user_scrolls(lxb_dom_element_t *el, bool vertical)
+{
+    const char *property = vertical ? "overflow-y" : "overflow-x";
+
+    DCHECK(scroll_container_is(el), "a box that is no scroll container was asked whether the person scrolls it");
+    return css_computed_keyword_is(el, property, CSS_KEYWORD_AUTO) ||
+           css_computed_keyword_is(el, property, CSS_KEYWORD_SCROLL);
+}
+
+bool scroll_container_viewport_user_scrolls(lxb_dom_node_t *doc, bool vertical)
+{
+    const char *property = vertical ? "overflow-y" : "overflow-x";
+    lxb_dom_node_t *root = document_document_element_of(doc), *body = document_body_of(doc);
+    lxb_dom_element_t *from;
+
+    if (root == NULL || !element_view_has_box(root)) return true;
+    from = lxb_dom_interface_element(body && scroll_container_propagates_overflow_to_viewport(
+                                                 lxb_dom_interface_element(body)) ? body : root);
+    return !css_computed_keyword_is(from, property, CSS_KEYWORD_HIDDEN) &&
+           !css_computed_keyword_is(from, property, CSS_KEYWORD_CLIP);
+}
+
 /* CSSOM View's content clip on one axis; see scroll_container.h. Same preconditions as above, differing at
    `clip`. */
 bool scroll_container_content_clip_axis_is(lxb_dom_element_t *el, bool vertical)

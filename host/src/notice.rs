@@ -914,7 +914,7 @@ pub fn attest_person_act(
         ));
     };
     let word = match n.kind.as_str() {
-        "click" => None,
+        "click" | "wheel" => None,
         "key" => Some("document"),
         _ => Some("window"),
     };

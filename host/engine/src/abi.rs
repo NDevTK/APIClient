@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use wasmtime::{Func, Instance, Store, Val};
 
 use super::instance::{EngineInstance, guest_address, spell, to_guest_i64};
-use super::protocol::{Grade, PaintLayer, PersonKey, Picture};
+use super::protocol::{Grade, PaintLayer, PersonKey, PersonWheel, Picture};
 
 /// Every export the host calls, with its type.
 pub const EXPORTS: &[(&str, &str)] = &[
@@ -88,6 +88,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_paced_reached", "(f64)"),
     ("qjs_set_popups_allowed", "()"),
     ("qjs_person_click", "(i64,f64,f64,f64,f64)"),
+    ("qjs_person_wheel", "(i64,f64,f64,f64,f64,f64,f64,i32)"),
     ("qjs_person_traverse", "(i32)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_person_resize", "i64(i64)"),
@@ -685,6 +686,24 @@ impl EngineInstance {
             Val::F64(screen_y.to_bits()),
         ];
         self.call("qjs_person_click", &a, &mut []);
+        self.release_args(&[name]);
+    }
+
+    /// qjs_person_wheel: the person turned a mouse wheel over the document named `doc`.
+    pub fn qjs_person_wheel(&mut self, doc: &[u8], w: &PersonWheel) {
+        let name = self.str_arg(doc);
+        let f = |v: f64| Val::F64(v.to_bits());
+        let a = [
+            name,
+            f(w.client.0),
+            f(w.client.1),
+            f(w.screen.0),
+            f(w.screen.1),
+            f(w.delta.0),
+            f(w.delta.1),
+            Val::I32(w.modifiers as i32),
+        ];
+        self.call("qjs_person_wheel", &a, &mut []);
         self.release_args(&[name]);
     }
 

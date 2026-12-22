@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as LogicalKey, KeyCode, KeyLocation, NamedKey, PhysicalKey};
 use winit::monitor::MonitorHandle;
@@ -117,6 +117,12 @@ pub enum Input {
     PointerButton {
         button: Button,
         pressed: bool,
+        modifiers: Modifiers,
+    },
+    /// The person turned the wheel, or moved two fingers over a touchpad, by `delta` CSS pixels as WheelEvent's
+    /// deltas state it: positive rightwards and downwards.
+    Wheel {
+        delta: (f64, f64),
         modifiers: Modifiers,
     },
     Key(Key),
@@ -306,6 +312,16 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                     modifiers: self.modifiers,
                 }
             }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let delta = wheel_delta(delta, o.window.scale_factor());
+                if delta == (0.0, 0.0) {
+                    return;
+                }
+                Input::Wheel {
+                    delta,
+                    modifiers: self.modifiers,
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => Input::Key(key_of(&event, self.modifiers)),
             _ => return,
         };
@@ -314,6 +330,24 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
             o.window.request_redraw();
         }
     }
+}
+
+/// The CSS pixels one notch of a wheel turns by. Chrome 159.0.8154.112 on Linux: 120, whatever the page.
+/// Named residual. Not covered: Windows and macOS, whose notch is the person's setting (SPI_GETWHEELSCROLLLINES, and
+/// AppKit's line height). Next diff reads both per OS in the platform layer. Absence shows as a page scrolling by
+/// another distance a notch than Chrome beside it.
+const WHEEL_NOTCH: f64 = 120.0;
+
+/// winit's wheel movement, positive towards the content's start, as WheelEvent's deltas.
+fn wheel_delta(delta: MouseScrollDelta, scale: f64) -> (f64, f64) {
+    let (x, y) = match delta {
+        MouseScrollDelta::LineDelta(x, y) => {
+            (f64::from(x) * WHEEL_NOTCH, f64::from(y) * WHEEL_NOTCH)
+        }
+        MouseScrollDelta::PixelDelta(p) => (p.x / scale, p.y / scale),
+    };
+    // 0.0 - x, so a still axis is 0 and never -0.
+    (0.0 - x, 0.0 - y)
 }
 
 /// The person's key as UI Events states it.

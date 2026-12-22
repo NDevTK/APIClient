@@ -57,6 +57,9 @@ QJS_EXPORT void qjs_set_presented(void);
    found it); between steps (main.c). */
 QJS_EXPORT void qjs_person_click(const char *doc, double client_x, double client_y, double screen_x,
                                  double screen_y);
+/* The person turned a mouse wheel over that document (main.c). */
+QJS_EXPORT void qjs_person_wheel(const char *doc, double client_x, double client_y, double screen_x,
+                                 double screen_y, double delta_x, double delta_y, int modifiers);
 QJS_EXPORT void qjs_person_traverse(int delta);
 /* The person pressed or released a key in the presenting window (main.c). */
 QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, const char *text, int location,

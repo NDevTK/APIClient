@@ -37,6 +37,7 @@
 #include "core/events/mouse_event.h"
 #include "core/events/pointer_event.h"
 #include "core/input/mouse_event_manager.h"
+#include "core/input/mouse_wheel_event_manager.h"
 #include "core/events/wheel_event.h"
 #include "core/events/drag_event.h"
 #include "core/events/keyboard_event.h"
@@ -950,8 +951,9 @@ static void event_declare_subclasses(JSContext *ctx)
     keyboard_event_init(ctx);
     focus_event_init(ctx);
     input_event_init(ctx);   /* `InputEvent : UIEvent` */
-    /* These two mint the events of a person's input, so they follow the interfaces. */
+    /* These three mint the events of a person's input, so they follow the interfaces. */
     mouse_event_manager_init(ctx);
+    mouse_wheel_event_manager_init(ctx);
     keyboard_event_manager_init(ctx);
 }
 
@@ -959,6 +961,7 @@ static void event_declare_subclasses(JSContext *ctx)
 static void event_free_subclasses(JSRuntime *rt)
 {
     keyboard_event_manager_free();
+    mouse_wheel_event_manager_free();
     mouse_event_manager_free();
     input_event_free(rt);
     focus_event_free(rt);

@@ -681,6 +681,41 @@ bool event_target_has_listener_for(JSContext *ctx, JSValueConst target, const ch
     return any;
 }
 
+static bool target_has_blocking_listener(JSContext *ctx, JSValueConst target, const char *type)
+{
+    JSValue map = listener_map(ctx, event_target_receiver(ctx, target), 0);
+    JSValue arr = JS_IsObject(map) ? JS_GetPropertyStr(ctx, map, type) : JS_UNDEFINED;
+    uint32_t k, len = JS_IsArray(arr) ? arr_len(ctx, arr) : 0;
+    bool any = false;
+
+    for (k = 0; k < len && !any; k++) {
+        JSValue rec = JS_GetPropertyUint32(ctx, arr, k);
+
+        any = !rec_flag(ctx, rec, "removed") && !rec_flag(ctx, rec, "passive");
+        JS_FreeValue(ctx, rec);
+    }
+    JS_FreeValue(ctx, arr);
+    JS_FreeValue(ctx, map);
+    return any;
+}
+
+static JSValue dispatch_get_parent(JSContext *ctx, JSValueConst target, JSValueConst ev);
+
+bool event_target_path_blocks(JSContext *ctx, JSValueConst target, JSValueConst ev, const char *type)
+{
+    JSValue at = JS_DupValue(ctx, target);
+    bool blocks = false;
+
+    while (JS_IsObject(at) && !(blocks = target_has_blocking_listener(ctx, at, type))) {
+        JSValue parent = dispatch_get_parent(ctx, at, ev);
+
+        JS_FreeValue(ctx, at);
+        at = parent;
+    }
+    JS_FreeValue(ctx, at);
+    return blocks;
+}
+
 static JSValue handler_map(JSContext *ctx, JSValueConst target, int create);
 
 static JSValue uncompiled_body(JSContext *ctx, JSValueConst h);
@@ -2344,7 +2379,9 @@ static bool handler_is_set(JSContext *ctx, JSValueConst target, JSValueConst typ
     return set;
 }
 
-/* DOM §2.9 invoke step 11's table: the legacy event type of `type`, or NULL. */
+/* DOM §2.9 invoke step 11's table: the legacy event type of `type`, or NULL. `mousewheel` is not in the table:
+   Chrome 159.0.8154.112 fires it at a target of a trusted `wheel` that has no `wheel` listener, as the step does for
+   its four. */
 static const char *legacy_event_type(JSContext *ctx, JSValueConst type)
 {
     static const struct { const char *type, *legacy; } LEGACY[] = {
@@ -2352,6 +2389,7 @@ static const char *legacy_event_type(JSContext *ctx, JSValueConst type)
         { "animationiteration", "webkitAnimationIteration" },
         { "animationstart", "webkitAnimationStart" },
         { "transitionend", "webkitTransitionEnd" },
+        { "wheel", "mousewheel" },
     };
     const char *t = event_type_cstr(ctx, type), *legacy = NULL;
     size_t i;

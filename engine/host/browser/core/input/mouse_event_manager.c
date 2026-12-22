@@ -34,14 +34,13 @@
 #include "core/html/focus.h"
 #include "core/html/popover_light_dismiss.h"
 #include "core/html/user_activation.h"
+#include "core/input/input_hit_test.h"
 #include "core/input/mouse_event_manager.h"
 #include "core/input/mouse_pointer.h"
 #include "core/frame/viewport.h"
-#include "core/layout/hit_test.h"
 #include "core/layout/layout_job.h"
 #include "solver/act_record.h"
 #include "solver/flow.h"
-#include "solver/rest_unit.h"
 
 #define CLICK_STAGES(X) \
     X(CLICK_HIT,         "the person's click's hit test at its point (CSSOM View §5's \"a box in the viewport " \
@@ -80,9 +79,8 @@ typedef struct {
     JSValue     captured;       /* the element that held the capture as mouseup ended, or null (owned) */
     PointerCaptureRun capture;
     double      client_x, client_y, screen_x, screen_y;   /* the point every event carries, in CSS pixels */
-    LayoutJob  *job;            /* the hit test's, owned through layout_job_step_ops; NULL outside CLICK_HIT */
     PopoverHideUntilRun *dismiss;   /* the light dismiss in flight; NULL outside CLICK_DISMISS */
-    HitTest     hit;            /* the hit test's walk; its nodes are the running flow's, shared by address */
+    InputHitTest hit;           /* CLICK_HIT's */
 } ClickState;
 
 static int g_click_stepid = -1, g_person_click_stepid = -1;
@@ -114,7 +112,7 @@ static void click_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->captured);
     pointer_capture_run_visit(ctx, &s->capture, v);
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
-    v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
+    input_hit_test_visit(ctx, &s->hit, v);
     popover_hide_popovers_until_visit(ctx, &s->dismiss, v);
 }
 
@@ -219,57 +217,6 @@ static int click_fire(JSContext *ctx, ClickState *s, JSValueConst target, JSValu
     return 0;
 }
 
-/* CLICK_HIT: the hit test at the click's point, under a resting drive as core/dom/document_view.c's
-   elementFromPoint asks it; 0 once the target and view are known, else the step code to return. The target is
-   the frontmost box's element, else the root element (CSSOM View §5 elementFromPoint steps 2 and 3); a document
-   with no root element is clicked at nothing, and the click ends (JS_STEP_DONE with `*none` set).
-   Named residual. Not covered: a hit on an iframe whose child document this agent holds targets the iframe
-   element, where Blink hands the event to the child frame at the point in its viewport (a child another instance
-   holds is routed by the zone's hit test). Next diff builds: the hit test descending into a same-agent child's
-   document at its content box's offset. Absence shows as: a click inside a same-origin frame firing on the
-   embedder's iframe element. */
-static int click_hit(JSContext *ctx, ClickState *s, bool *none)
-{
-    LayoutJobDrive d;
-    lxb_dom_node_t *root = document_root_node(ctx);
-    lxb_dom_element_t *hit;
-    bool done;
-    int rc;
-
-    *none = false;
-    if (s->job == NULL) {
-        if (root == NULL) {
-            *none = true;
-            return JS_STEP_DONE;
-        }
-        s->job = layout_job_new();
-        hit_test_begin(&s->hit, root, s->client_x, s->client_y);
-    }
-    rc = layout_job_fork(ctx, &s->hdr, s->job);
-    if (rc) return rc;
-    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
-    layout_job_enter(s->job);
-    done = layout_job_drive_begin_resting(&d) && hit_test_ask(&s->hit, &d);
-    layout_job_drive_end(&d);
-    layout_job_leave(s->job);
-    rest_unit_end();
-    if (layout_job_declined(s->job)) {
-        rc = layout_job_fork(ctx, &s->hdr, s->job);
-        return rc ? rc : JS_STEP_YIELD;
-    }
-    if (!done) {
-        layout_job_rested(s->job);
-        return JS_STEP_YIELD;
-    }
-    hit = hit_test_target(&s->hit);
-    layout_job_free(s->job);
-    s->job = NULL;
-    s->target = node_wrap(ctx, hit ? lxb_dom_interface_node(hit) : root);
-    CHECK(!JS_IsException(s->target), "mouse event manager: OOM wrapping the person's click target");
-    s->view = JS_DupValue(ctx, document_window_of(lxb_dom_interface_node(node_of(s->target)->owner_document)));
-    return 0;
-}
-
 static const JSTrampStepDef person_click_def;
 
 static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
@@ -278,7 +225,6 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
     JSValueConst target;
     lxb_dom_node_t *clicked;
     JSValue in = cb_result;
-    bool none;
     int r;
     int k;
 
@@ -288,7 +234,6 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
         s->started = true;
         s->ev = JS_UNDEFINED;
         s->to = s->captured = JS_NULL;
-        s->job = NULL;
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         if (s->hdr.def == &person_click_def) {
             /* The person's click: the point the zone hands, which a window presenting the instance places inside
@@ -323,11 +268,12 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
         return JS_STEP_DONE;
     }
     if (s->hdr.stage == CLICK_HIT) {
-        r = click_hit(ctx, s, &none);
-        if (r || none) {
+        r = input_hit_test_run(ctx, &s->hdr, &s->hit, s->client_x, s->client_y, &s->target);
+        if (r || JS_IsNull(s->target)) {
             JS_FreeValue(ctx, in);
-            return r;
+            return r ? r : JS_STEP_DONE;   /* a document with no root element is clicked at nothing */
         }
+        s->view = JS_DupValue(ctx, document_window_of(lxb_dom_interface_node(node_of(s->target)->owner_document)));
         {
             /* The person's act as its path records it: at the element the hit test found, its point the example
                a replay may click at. */

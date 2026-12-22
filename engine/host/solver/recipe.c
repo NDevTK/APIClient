@@ -193,6 +193,7 @@ static int word_in(const char *word, const char *list) {
    engine's by the act's own order. */
 static const struct { const char *kind, *fields; } ACT_DETAIL[] = {
     { "click", "clientX:n clientY:n screenX:n screenY:n" },
+    { "wheel", "clientX:n clientY:n screenX:n screenY:n deltaX:n deltaY:n modifiers:u" },
     { "key", "pressed:b repeat:b key:s code:s text:s location:u keyCode:u modifiers:u" },
     { "traverse", "delta:z" },
     { "navigate", "" },

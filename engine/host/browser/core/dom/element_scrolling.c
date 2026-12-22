@@ -501,22 +501,26 @@ static bool es_target_rects_ask(lxb_dom_element_t *target)
     return ready;
 }
 
-/* Open a scrolling box (`el` NULL for the viewport) and begin its first area walk. An element's own layout is
-   asked first under a resting drive; while it is "not yet" the open is held in `opening` and repeated by the
-   next call. */
-static void es_into_view_open(ElementScrollingIntoView *w, lxb_dom_element_t *el, JSContext *dctx)
+bool element_scrolling_measure_open(ElementScrollingMeasure *m, lxb_dom_element_t *el, lxb_dom_node_t *doc)
 {
-    if (el != NULL && !es_box_layout_ask(el)) {
-        w->opening = el;
-        return;
-    }
-    w->opening = NULL;
-    if (el != NULL) es_box_open_element(el, dctx, &w->m.box);
-    else            es_box_open_viewport(w->doc, dctx, &w->m.box);
-    w->m.doc = w->doc;
-    w->m.axis = ES_X;
-    w->box_open = true;
-    es_area_begin(&w->m);
+    JSContext *dctx = document_active_realm_of(doc);
+
+    DCHECK(dctx != NULL, "a scrolling box was opened in a document that is no navigable's active document");
+    if (el != NULL ? !es_box_layout_ask(el) : !es_viewport_styles_ask(doc)) return false;
+    if (el != NULL) es_box_open_element(el, dctx, &m->box);
+    else            es_box_open_viewport(doc, dctx, &m->box);
+    m->doc = doc;
+    m->axis = ES_X;
+    es_area_begin(m);
+    return true;
+}
+
+/* Open a scrolling box (`el` NULL for the viewport) and begin its first area walk. While an element's own layout is
+   "not yet" the open is held in `opening` and repeated by the next call; the viewport's is repeated by its phase. */
+static void es_into_view_open(ElementScrollingIntoView *w, lxb_dom_element_t *el)
+{
+    w->box_open = element_scrolling_measure_open(&w->m, el, w->doc);
+    w->opening = w->box_open ? NULL : el;
 }
 
 /* One rest unit of the open box's area walks, or, once both are complete, the visit, whose step 2.2 reads the
@@ -537,7 +541,7 @@ bool element_scrolling_into_view_next(ElementScrollingIntoView *w, const char *b
     if (w->box_open) return es_into_view_measure(w, behavior);
     dctx = document_active_realm_of(w->doc);
     if (w->opening != NULL) {
-        es_into_view_open(w, w->opening, dctx);
+        es_into_view_open(w, w->opening);
         return true;
     }
     DCHECK(dctx != NULL,
@@ -551,7 +555,7 @@ bool element_scrolling_into_view_next(ElementScrollingIntoView *w, const char *b
            before it tests. */
         for (w->walk = css_parent_element(w->walk); w->walk != NULL; w->walk = css_parent_element(w->walk)) {
             if (!scroll_container_is(w->walk)) continue;
-            es_into_view_open(w, w->walk, dctx);
+            es_into_view_open(w, w->walk);
             return true;
         }
         w->phase = ES_INTO_VIEW_VIEWPORT;
@@ -560,9 +564,8 @@ bool element_scrolling_into_view_next(ElementScrollingIntoView *w, const char *b
         /* The viewport is the outermost scrolling box of every document and always one: §2 gives it its own
            column of the scrolling-area table, so it has no scroll-container question to pass. Its overflow
            directions read the root's and the body's styles, asked first. */
-        if (!es_viewport_styles_ask(w->doc)) return true;
-        w->phase = ES_INTO_VIEW_CONTAINER;
-        es_into_view_open(w, NULL, dctx);
+        es_into_view_open(w, NULL);
+        if (w->box_open) w->phase = ES_INTO_VIEW_CONTAINER;
         return true;
     }
     DCHECK(w->phase == ES_INTO_VIEW_CONTAINER, "§6.1's ancestor walk resumed in a phase it does not have");
@@ -602,7 +605,7 @@ bool element_scrolling_into_view_next(ElementScrollingIntoView *w, const char *b
         w->walk = ce;
         w->doc = lxb_dom_interface_node(lxb_dom_interface_node(ce)->owner_document);
         w->phase = ES_INTO_VIEW_ANCESTORS;
-        if (scroll_container_is(ce)) es_into_view_open(w, ce, document_active_realm_of(w->doc));
+        if (scroll_container_is(ce)) es_into_view_open(w, ce);
     }
     return true;
 }

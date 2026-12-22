@@ -5,8 +5,10 @@
  * lands on the newly focused control. A canceled keydown or keypress cancels the default action, a canceled
  * beforeinput the edit. Every event is trusted, bubbles, cancels (input excepted) and composes, as Chrome 155
  * dispatched them for keys sent through XTEST under X11 (the lane's chrome155-realkeys readings).
- * Named residual. Not covered: the default actions of the keys that move the cursor or the selection (arrows,
- * Home, End, their Shift forms), of Enter on a button or in a form (activation, implicit submission), of Space on
+ * Where the target is no form control, the arrows, Page Up, Page Down, Home, End and Space scroll from it
+ * (core/input/scroll_manager.h), as Blink's DefaultArrowEventHandler and DefaultSpaceEventHandler do.
+ * Named residual. Not covered: the default actions of the keys that move the cursor or the selection in a text control
+ * (arrows, Home, End, their Shift forms), a scroll from the node last clicked where nothing has the focus, of Enter on a button or in a form (activation, implicit submission), of Space on
  * a button, of Escape (a close request: core/html/close_request.h's residual), of editing hosts (contenteditable),
  * word deletions, and a text control's maxlength. Next diff builds the cursor and selection moves of a text
  * control with selectionchange. Absence shows as: text typed after an arrow key landing where the cursor was
@@ -32,6 +34,7 @@
 #include "core/html/text_control_selection.h"
 #include "core/html/user_activation.h"
 #include "core/input/keyboard_event_manager.h"
+#include "core/input/scroll_manager.h"
 #include "core/layout/layout_job.h"
 
 #define KEY_STAGES(X) \
@@ -40,6 +43,7 @@
     X(KEY_BEFOREINPUT, "UI Events §3.4.3.1 beforeinput, then the text control's edit") \
     X(KEY_INPUT,       "UI Events §3.4.3.2 input") \
     X(KEY_TAB,         "HTML §6.6.5 Sequential focus navigation (run the focusing steps for candidate)") \
+    X(KEY_SCROLL,      "UI Events §3.5.6.1 keydown and §8.3.1.1 keypress, the default action of a key that scrolls") \
     X(KEY_UP,          "UI Events §3.5.6.2 keyup")
 enum { KEY_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const KEY_STEPS[] = { KEY_STAGES(JS_STEP_STAGE_LABEL) NULL };
@@ -60,6 +64,7 @@ typedef struct {
     EventFireCb cb;             /* the request buffer, wide enough for a fire and for the focusing steps */
     JSValue     target;         /* the stage's event target (owned) */
     JSValue     focus;          /* KEY_TAB's candidate (owned) */
+    ScrollManagerRun scroll;    /* KEY_SCROLL's */
 } KeyState;
 
 /* The key's members are the call's arguments: pressed, key, code, text, location, keyCode, modifiers, repeat. */
@@ -76,6 +81,7 @@ static void key_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->target);
     v->val(ctx, &s->focus);
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
+    scroll_manager_visit(ctx, &s->scroll, v);
 }
 
 static uint32_t key_arg_u32(JSContext *ctx, KeyState *s, int i)
@@ -210,7 +216,38 @@ static uint32_t key_text_code_point(JSContext *ctx, KeyState *s)
     return cp;
 }
 
-/* What keydown's default action is when the press entered no text: an edit, Tab's navigation, or nothing. */
+/* Begins the scroll the key makes where its target scrolls by keys, and answers whether it makes one. Space is asked
+   at its keypress and the others at their keydown. Chrome 159.0.8154.112: an arrow scrolls 40 pixels, Page Up, Page
+   Down and Space (Shift reversing it) a page, Home and End to an end. */
+static bool key_scroll_begin(JSContext *ctx, KeyState *s)
+{
+    static const struct { const char *key; ScrollGranularity by; double dx, dy; } SCROLLS[] = {
+        { "ArrowUp", SCROLL_BY_LINE, 0, -1 },   { "ArrowDown", SCROLL_BY_LINE, 0, 1 },
+        { "ArrowLeft", SCROLL_BY_LINE, -1, 0 }, { "ArrowRight", SCROLL_BY_LINE, 1, 0 },
+        { "PageUp", SCROLL_BY_PAGE, 0, -1 },    { "PageDown", SCROLL_BY_PAGE, 0, 1 },
+        { "Home", SCROLL_BY_DOCUMENT, 0, -1 },  { "End", SCROLL_BY_DOCUMENT, 0, 1 },
+        { " ", SCROLL_BY_PAGE, 0, 1 },
+    };
+    uint32_t modifiers = key_arg_u32(ctx, s, ARG_MODIFIERS);
+    lxb_dom_node_t *n = node_of(s->target);
+    size_t i;
+
+    if (modifiers & (ENGINE_KEY_CONTROL | ENGINE_KEY_ALT | ENGINE_KEY_META)) return false;
+    /* A form control takes these keys itself: a text control moves its cursor, a select its choice, and Space
+       activates a button. */
+    if (html_form_is_submittable(key_realm(s->target), s->target)) return false;
+    for (i = 0; i < sizeof SCROLLS / sizeof SCROLLS[0]; i++) {
+        bool space = SCROLLS[i].key[0] == ' ', shift = modifiers & ENGINE_KEY_SHIFT;
+
+        if (!key_is(ctx, s, SCROLLS[i].key) || (shift && !space)) continue;
+        scroll_manager_begin(&s->scroll, lxb_dom_interface_element(n), SCROLLS[i].by, SCROLLS[i].dx,
+                             shift ? -SCROLLS[i].dy : SCROLLS[i].dy);
+        return true;
+    }
+    return false;
+}
+
+/* What keydown's default action is when the press entered no text: an edit, Tab's navigation, a scroll, or nothing. */
 static int key_down_default(JSContext *ctx, KeyState *s)
 {
     uint32_t modifiers = key_arg_u32(ctx, s, ARG_MODIFIERS);
@@ -219,6 +256,7 @@ static int key_down_default(JSContext *ctx, KeyState *s)
     if (plain && key_is(ctx, s, "Backspace")) { s->edit = EDIT_DELETE_BACKWARD; return KEY_BEFOREINPUT; }
     if (plain && key_is(ctx, s, "Delete")) { s->edit = EDIT_DELETE_FORWARD; return KEY_BEFOREINPUT; }
     if (plain && key_is(ctx, s, "Tab")) return KEY_TAB;
+    if (key_scroll_begin(ctx, s)) return KEY_SCROLL;
     return -1;
 }
 
@@ -288,7 +326,9 @@ static int key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_c
         if ((r = key_fire(ctx, s, &in, out_cb, out_argc))) return r;
         if (!s->not_canceled) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
         s->edit = key_is(ctx, s, "Enter") ? EDIT_LINE_BREAK : EDIT_INSERT_TEXT;
-        STEP_GOTO(s->hdr.stage, KEY_BEFOREINPUT, &s->fphase, NULL);
+        next = document_fully_active(ctx) && key_is(ctx, s, " ") && key_target(ctx, s) && key_scroll_begin(ctx, s)
+                   ? KEY_SCROLL : KEY_BEFOREINPUT;
+        STEP_GOTO(s->hdr.stage, next, &s->fphase, NULL);
         if (!document_fully_active(ctx)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
     }
     if (s->hdr.stage == KEY_BEFOREINPUT) {
@@ -319,6 +359,11 @@ static int key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_c
         if ((r = key_fire(ctx, s, &in, out_cb, out_argc))) return r;
         JS_FreeValue(ctx, in);
         return JS_STEP_DONE;
+    }
+    if (s->hdr.stage == KEY_SCROLL) {
+        JS_FreeValue(ctx, in);
+        r = scroll_manager_run(ctx, &s->hdr, &s->scroll);
+        return r ? r : JS_STEP_DONE;
     }
     if (s->hdr.stage == KEY_TAB) {
         if (s->fphase == 0) {

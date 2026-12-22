@@ -47,7 +47,7 @@ use apiclient_engine::abi::{
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits, engine_text};
 use apiclient_engine::protocol::{
     Grade, PERSON_KEY_ALT, PERSON_KEY_CONTROL, PERSON_KEY_META, PERSON_KEY_SHIFT, PaintLayer,
-    PersonKey, Picture,
+    PersonKey, PersonWheel, Picture,
 };
 use apiclient_net::{Header, NetProcess};
 use apiclient_sandbox::pump::{Next, Pump};
@@ -2261,6 +2261,46 @@ impl Session {
                     };
                     v.owed.push_back((doc, PersonAct::Click { client, screen }));
                 }
+                // Routed as a click is. One that waits behind another over the same document adds to it, as
+                // Chromium's MouseWheelEventQueue coalesces the wheels a busy renderer has not taken.
+                PersonAct::Wheel {
+                    client,
+                    screen,
+                    delta,
+                    modifiers,
+                } => {
+                    let (doc, client) = match (&root, &v.last) {
+                        (Some(root), Some(last)) => {
+                            let (doc, at) = click_target(root, last, &v.surfaces, v.ratio, client);
+                            (Some(doc), at)
+                        }
+                        _ => (None, client),
+                    };
+                    if let Some((
+                        waiting,
+                        PersonAct::Wheel {
+                            delta: sum,
+                            modifiers: held,
+                            ..
+                        },
+                    )) = v.owed.back_mut()
+                        && *waiting == doc
+                        && *held == modifiers
+                        && (sum.0 + delta.0, sum.1 + delta.1) != (0.0, 0.0)
+                    {
+                        *sum = (sum.0 + delta.0, sum.1 + delta.1);
+                        continue;
+                    }
+                    v.owed.push_back((
+                        doc,
+                        PersonAct::Wheel {
+                            client,
+                            screen,
+                            delta,
+                            modifiers,
+                        },
+                    ));
+                }
                 // A reading joins the environment every later instance adopts, so the person's next instance
                 // shows it from the start; the root is handed it in its place among the person's acts.
                 PersonAct::Resize { call, ref reading } => {
@@ -2400,6 +2440,27 @@ impl Session {
                         let v = s.view.as_mut().expect("tested above");
                         v.presses.entry(doc.clone()).or_default().events +=
                             ACTIVATION_EVENTS_PER_PRESS;
+                    }
+                    PersonAct::Wheel {
+                        client,
+                        screen,
+                        delta,
+                        modifiers,
+                    } => {
+                        let modifiers = modifier_bits(&modifiers);
+                        s.instances[i].process.qjs_person_wheel(
+                            &doc,
+                            PersonWheel {
+                                client,
+                                screen,
+                                delta,
+                                modifiers,
+                            },
+                        )?;
+                        let detail = serde_json::json!({"clientX": client.0, "clientY": client.1,
+                            "screenX": screen.0, "screenY": screen.1, "deltaX": delta.0, "deltaY": delta.1,
+                            "modifiers": modifiers});
+                        s.handed_person(i, "wheel", Some(doc.clone()), detail);
                     }
                     PersonAct::Resize { call, reading } => {
                         let v = s.view.as_mut().expect("tested above");
@@ -5841,9 +5902,21 @@ fn absorb(store: &mut RecordStore, x: &mut Instance) -> Result<(), EngineFailure
     Ok(())
 }
 
+/// The modifiers held as the engine's ABI states them.
+pub fn modifier_bits(m: &Modifiers) -> u32 {
+    [
+        (m.shift, PERSON_KEY_SHIFT),
+        (m.control, PERSON_KEY_CONTROL),
+        (m.alt, PERSON_KEY_ALT),
+        (m.meta, PERSON_KEY_META),
+    ]
+    .iter()
+    .filter(|(held, _)| *held)
+    .fold(0, |bits, (_, bit)| bits | bit)
+}
+
 /// The person's key as the engine's ABI states it.
 fn person_key(k: &Key) -> PersonKey {
-    let m = &k.modifiers;
     PersonKey {
         pressed: k.pressed,
         key: k.key.as_bytes().to_vec(),
@@ -5851,15 +5924,7 @@ fn person_key(k: &Key) -> PersonKey {
         text: k.text.as_bytes().to_vec(),
         location: k.location,
         key_code: k.key_code,
-        modifiers: [
-            (m.shift, PERSON_KEY_SHIFT),
-            (m.control, PERSON_KEY_CONTROL),
-            (m.alt, PERSON_KEY_ALT),
-            (m.meta, PERSON_KEY_META),
-        ]
-        .iter()
-        .filter(|(held, _)| *held)
-        .fold(0, |bits, (_, bit)| bits | bit),
+        modifiers: modifier_bits(&k.modifiers),
         repeat: k.repeat,
     }
 }

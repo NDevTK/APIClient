@@ -2429,6 +2429,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/refireopen.h"
 #include "fixture/personresize.h"
 #include "fixture/pacedclock.h"
+#include "fixture/personwheel.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
 #include "fixture/opdue.h"
@@ -3183,6 +3184,7 @@ TF_DOCS[] = {
     { "refireopen", HTML_REFIREOPEN },
     { "personresize", HTML_PERSONRESIZE },
     { "pacedclock", HTML_PACEDCLOCK },
+    { "personwheel", HTML_PERSONWHEEL },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
     { "opdue", HTML_OPDUE },

@@ -24,6 +24,12 @@
    container. */
 bool scroll_container_is(lxb_dom_element_t *el);
 
+/* Whether a person's input scrolls scroll container `el`, or the viewport of `doc`, on one axis: css-overflow-3 §3.1's
+ * `hidden` ("the UA must not provide any scrolling user interface") stops the person and not a script, and the
+ * viewport's `visible` is `auto` (§3.1.4). Blink's PaintLayerScrollableArea::UserInputScrollable. */
+bool scroll_container_user_scrolls(lxb_dom_element_t *el, bool vertical);
+bool scroll_container_viewport_user_scrolls(lxb_dom_node_t *doc, bool vertical);
+
 /* Whether `el` has a content clip: CSSOM View's "computed style has overflow properties that cause its content
  * to be clipped to the element's padding edge", which Intersection Observer §2.2 uses for an explicit element
  * root's intersection rectangle and §3.2.7 for whether a container clips the walk's rectangle.

@@ -48,7 +48,7 @@ enum {
     K_SET_POPUPS_ALLOWED = 44, K_ADOPT_ENVIRONMENT, K_PERSON_CLICK, K_APPLY_VIEW_STATE, K_PERSON_HIT_INTENT,
     K_PARK_BLOB, K_PARK_BLOB_PUT, K_PERSON_TRAVERSE, K_PERSON_RESIZE, K_PAINT_DOCUMENT, K_PERSON_KEY,
     K_PERSON_LEAVE, K_SET_REPLAYS_PERSON, K_PERSON_ACT, K_PERSON_ENDED, K_PERSON_NAVIGATE, K_PERSON_DISPLAY,
-    K_PERSON_QUIT, K_PACE_CLOCK, K_PACED_WAIT, K_PACED_REACHED,
+    K_PERSON_QUIT, K_PACE_CLOCK, K_PACED_WAIT, K_PACED_REACHED, K_PERSON_WHEEL,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -694,6 +694,22 @@ int engine_process_main(void)
                 memcpy(&p[i], &bits, sizeof bits);
             }
             qjs_person_click(doc, p[0], p[1], p[2], p[3]);
+            answer_unit();
+            break;
+        }
+        case K_PERSON_WHEEL: {
+            char *doc = take_str(&c, "the person's wheel's document");
+            double p[6];
+            uint64_t modifiers;
+
+            for (int i = 0; i < 6; i++) {
+                uint64_t bits = take_u64(&c, "the person's wheel's point or delta");
+
+                memcpy(&p[i], &bits, sizeof bits);
+            }
+            modifiers = take_u64(&c, "the person's wheel's modifiers");
+            CHECKF(modifiers <= 15, "the zone handed a wheel modifiers %llu", (unsigned long long)modifiers);
+            qjs_person_wheel(doc, p[0], p[1], p[2], p[3], p[4], p[5], (int)modifiers);
             answer_unit();
             break;
         }

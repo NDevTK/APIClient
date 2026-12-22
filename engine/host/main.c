@@ -1386,6 +1386,23 @@ QJS_EXPORT void qjs_person_click(const char *doc, double client_x, double client
     engine_person_click(world_doc_intern(doc), client_x, client_y, screen_x, screen_y);
 }
 
+/* The person turned a mouse wheel by (`delta_x`, `delta_y`) CSS pixels over document `doc`, at qjs_person_click's point
+   and routed as it is, with the ENGINE_KEY_* `modifiers` held: queued for that document's next task boundary
+   (engine_person_wheel). Host time, between steps, after qjs_begin. */
+QJS_EXPORT void qjs_person_wheel(const char *doc, double client_x, double client_y, double screen_x,
+                                 double screen_y, double delta_x, double delta_y, int modifiers)
+{
+    EngineWheel w = { client_x, client_y, screen_x, screen_y, delta_x, delta_y, (uint32_t)modifiers };
+
+    DCHECK_TAKES_ARRIVALS();
+    DCHECK(g_begun && g_observed_world, "the person's wheel was handed to an instance that does not run the "
+                                        "person's world, or before its frontier was seeded");
+    CHECK(doc != NULL && doc[0] != '\0', "the person's wheel was handed with no document name");
+    DCHECKF(isfinite(delta_x) && isfinite(delta_y) && (delta_x != 0.0 || delta_y != 0.0) && modifiers >= 0 &&
+                modifiers <= 15, "the zone's wheel turns by (%g, %g) with modifiers %d", delta_x, delta_y, modifiers);
+    engine_person_wheel(world_doc_intern(doc), &w);
+}
+
 /* The person's back or forward button, a traversal of the presented traversable by `delta` (never 0) to an entry
    of its active document, as the zone's session history found it: queued for its next task boundary
    (engine_person_traverse). Host time, between steps, after qjs_begin. */

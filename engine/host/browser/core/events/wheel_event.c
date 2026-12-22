@@ -2,14 +2,14 @@
    property writes a flow's delta captures. DOM §4.5's createEvent names no WheelEvent, so create_event.c has no
    row for it. */
 
-/* Named residual. Not covered: Chromium's `wheelDelta`, `wheelDeltaX` and `wheelDeltaY`, and the last two as
-   members of WheelEventInit. Chrome 159 gives them the deltas of the init, and turns a `wheelDeltaY` given
-   alone into a `deltaY` of the opposite sign. Next diff builds: the three attributes here and the two
-   dictionary members. Absence shows as: a page that scrolls or zooms by `e.wheelDelta` computes NaN. */
+/* `wheelDelta`, `wheelDeltaX` and `wheelDeltaY` are Chromium's (third_party/blink/renderer/core/events/wheel_event.idl),
+   each a `long`. Chrome 159.0.8154.112 gives a wheel's own event 120 for a notch, of the sign opposite to its delta,
+   and an event a page constructs its deltas truncated, of their own sign; `wheelDelta` is `wheelDeltaY` unless that
+   is 0. */
 
-/* Named residual. Not covered: §12.3's `wheel` event, which nothing dispatches. Next diff builds: the wheel in
-   core/input, sent by the host's scroll before it moves the page, and moving it only where no listener
-   canceled. Absence shows as: a map or a carousel that listens to `wheel` never hears one. */
+/* Named residual. Not covered: `wheelDeltaX` and `wheelDeltaY` as members of WheelEventInit, of which Chrome 159
+   turns a `wheelDeltaY` given with no `deltaY` into a `deltaY` of the opposite sign. Next diff builds: the two
+   dictionary members. Absence shows as: a page that constructs a wheel event by `wheelDeltaY` reads 0. */
 #include "check.h"
 #include "quickjs.h"
 #include "core/agent_state.h"
@@ -33,8 +33,11 @@ enum {
     WE_DELTA_Z,
     WE_DELTA_MODE,
     WE_MOMENTUM,
+    WE_WHEEL_DELTA_X,
+    WE_WHEEL_DELTA_Y,
+    WE_WHEEL_DELTA,   /* no slot: computed from the two above */
 };
-static const char *const WE_SLOT[] = { "deltaX", "deltaY", "deltaZ", "deltaMode", "momentum" };
+static const char *const WE_SLOT[] = { "deltaX", "deltaY", "deltaZ", "deltaMode", "momentum", "wheelDeltaX", "wheelDeltaY" };
 
 static JSValue wheel_event_proto(JSContext *ctx)
 {
@@ -62,10 +65,22 @@ static JSValue we_slots(JSContext *ctx, JSValueConst ev)
     return slots;
 }
 
+/* A constructed event's legacy delta: `init`'s `name` as an int32, and an unknown as itself. Owned. */
+static JSValue we_truncated(JSContext *ctx, JSValueConst init, const char *name)
+{
+    JSValue v = ui_event_dict_num(ctx, init, name, JS_NewInt32(ctx, 0));
+    int32_t n = 0;
+
+    if (!JS_IsNumber(v)) return v;
+    JS_ToInt32(ctx, &n, v);
+    JS_FreeValue(ctx, v);
+    return JS_NewInt32(ctx, n);
+}
+
 /* Places the five members on an event whose MouseEvent half is built. `init` is the converted dictionary. A
    number that is an unknown is stored as itself (ui_event_dict_num); `momentum` has already forked in the
-   conversion. Returns -1 with the exception live. */
-static int we_init_slots(JSContext *ctx, JSValueConst ev, JSValueConst init)
+   conversion. A trusted event's legacy deltas are the ones its record states. Returns -1 with the exception live. */
+static int we_init_slots(JSContext *ctx, JSValueConst ev, JSValueConst init, bool trusted)
 {
     JSValue slots;
     JSAtom k;
@@ -90,9 +105,31 @@ static int we_init_slots(JSContext *ctx, JSValueConst ev, JSValueConst init)
     JS_SetPropertyStr(ctx, slots, WE_SLOT[WE_DELTA_MODE],
                       ui_event_dict_num(ctx, init, "deltaMode", JS_NewUint32(ctx, 0)));
     JS_SetPropertyStr(ctx, slots, WE_SLOT[WE_MOMENTUM], JS_NewBool(ctx, idl_dict_bool(ctx, init, "momentum")));
+    if (trusted) {
+        JS_SetPropertyStr(ctx, slots, WE_SLOT[WE_WHEEL_DELTA_X], JS_GetPropertyStr(ctx, init, "wheelDeltaX"));
+        JS_SetPropertyStr(ctx, slots, WE_SLOT[WE_WHEEL_DELTA_Y], JS_GetPropertyStr(ctx, init, "wheelDeltaY"));
+    } else {
+        JS_SetPropertyStr(ctx, slots, WE_SLOT[WE_WHEEL_DELTA_X], we_truncated(ctx, init, "deltaX"));
+        JS_SetPropertyStr(ctx, slots, WE_SLOT[WE_WHEEL_DELTA_Y], we_truncated(ctx, init, "deltaY"));
+    }
     JS_SetProperty(ctx, (JSValue)ev, k, slots);
     JS_FreeAtom(ctx, k);
     return 0;
+}
+
+JSValue wheel_event_new_trusted(JSContext *ctx, JSValueConst init)
+{
+    JSValue type = JS_NewString(ctx, "wheel"), ev;
+
+    if (JS_IsException(type))
+        return type;
+    ev = mouse_event_new_derived(ctx, wheel_event_proto(ctx), type, init, /*trusted*/ true);
+    JS_FreeValue(ctx, type);
+    if (!JS_IsException(ev) && we_init_slots(ctx, ev, init, /*trusted*/ true) < 0) {
+        JS_FreeValue(ctx, ev);
+        return JS_EXCEPTION;
+    }
+    return ev;
 }
 
 /* Web IDL §3.7.6's check of the receiver, a TypeError since it is page input. The prototype itself has no slots. */
@@ -100,11 +137,19 @@ static JSValue js_we_get(JSContext *ctx, JSValueConst this_val, int magic)
 {
     JSValue slots = we_slots(ctx, this_val), v;
 
-    DCHECK(magic >= 0 && magic < (int)(sizeof(WE_SLOT) / sizeof(WE_SLOT[0])),
+    DCHECK(magic >= 0 && (magic == WE_WHEEL_DELTA || magic < (int)(sizeof(WE_SLOT) / sizeof(WE_SLOT[0]))),
            "a WheelEvent attribute was declared with a magic the slot table does not name");
     if (!JS_IsObject(slots)) {
         JS_FreeValue(ctx, slots);
         return JS_ThrowTypeError(ctx, "a WheelEvent attribute was read on something that is not one");
+    }
+    if (magic == WE_WHEEL_DELTA) {
+        int32_t y = 0;
+
+        v = JS_GetPropertyStr(ctx, slots, WE_SLOT[WE_WHEEL_DELTA_Y]);
+        if (JS_IsNumber(v)) JS_ToInt32(ctx, &y, v);
+        magic = JS_IsNumber(v) && y == 0 ? WE_WHEEL_DELTA_X : WE_WHEEL_DELTA_Y;
+        JS_FreeValue(ctx, v);
     }
     v = JS_GetPropertyStr(ctx, slots, WE_SLOT[magic]);
     JS_FreeValue(ctx, slots);
@@ -143,7 +188,7 @@ static JSValue js_we_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
                                  /*trusted*/ false);
     if (JS_IsException(ev))
         return ev;
-    if (we_init_slots(ctx, ev, argc > 1 ? argv[1] : JS_UNDEFINED) < 0) {
+    if (we_init_slots(ctx, ev, argc > 1 ? argv[1] : JS_UNDEFINED, /*trusted*/ false) < 0) {
         JS_FreeValue(ctx, ev);
         return JS_EXCEPTION;
     }
@@ -155,6 +200,9 @@ static const JSCFunctionListEntry js_we_proto[] = {
     JS_CGETSET_MAGIC_DEF("deltaY", js_we_get, NULL, WE_DELTA_Y),
     JS_CGETSET_MAGIC_DEF("deltaZ", js_we_get, NULL, WE_DELTA_Z),
     JS_CGETSET_MAGIC_DEF("deltaMode", js_we_get, NULL, WE_DELTA_MODE),
+    JS_CGETSET_MAGIC_DEF("wheelDeltaX", js_we_get, NULL, WE_WHEEL_DELTA_X),
+    JS_CGETSET_MAGIC_DEF("wheelDeltaY", js_we_get, NULL, WE_WHEEL_DELTA_Y),
+    JS_CGETSET_MAGIC_DEF("wheelDelta", js_we_get, NULL, WE_WHEEL_DELTA),
     JS_CGETSET_MAGIC_DEF("momentum", js_we_get, NULL, WE_MOMENTUM),
 };
 

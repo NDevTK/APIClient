@@ -435,6 +435,15 @@ typedef struct {
 /* The person's key `k`, copied and queued for the document's next task boundary, where its timeline runs
    core/input/keyboard_event_manager.h's key. Host time, between steps; only for a presented instance (asserted). */
 void engine_person_key(const EngineKey *k);
+/* A mouse wheel the person turned over a document: the click's point, the delta in CSS pixels as WheelEvent states it
+   (positive rightwards and downwards) and the ENGINE_KEY_* modifiers held. */
+typedef struct {
+    double   client_x, client_y, screen_x, screen_y, delta_x, delta_y;
+    uint32_t modifiers;
+} EngineWheel;
+/* The person's wheel `w` over document `doc`, queued and routed as engine_person_click's click is, for
+   core/input/mouse_wheel_event_manager.h's wheel. Host time, between steps; only in the person's world (asserted). */
+void engine_person_wheel(uint32_t doc, const EngineWheel *w);
 /* The person left the presented top-level traversable by navigating it to a document another instance holds, or
    closed the window (`closed`), which quits the user agent. Queued for the next task boundary, where the timeline
    unloads the document left (HTML §7.4.6.1's deactivate a document for a cross-document navigation) or closes
