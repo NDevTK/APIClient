@@ -1,5 +1,5 @@
 /* The iteration records kept whole across a world's switch (JS_IterStateSave): an Iterator Helper's, Iterator.concat's,
-   Iterator.zip's and a RegExp String Iterator's. Each is one flat allocation whose address outlives every switch, since
+   Iterator.zip's and a RegExp String Iterator's, and a proxy's, whose handler Proxy.revocable's function revokes. Each is one flat allocation whose address outlives every switch, since
    a drive in progress names it, so a switch copies the bytes in place and moves only the references they hold. */
 
 typedef void JSIterRecVisit(void *opaque, JSValue *v);
@@ -35,6 +35,12 @@ static size_t js_iter_rec_walk(JSClassID cls, void *rec, JSIterRecVisit *fn, voi
         JSRegExpStringIteratorData *it = rec;
 
         REC_SLOT(it->iterating_regexp); REC_SLOT(it->iterated_string);
+        return sizeof *it;
+    }
+    case JS_CLASS_PROXY: {
+        JSProxyData *it = rec;
+
+        REC_SLOT(it->target); REC_SLOT(it->handler);
         return sizeof *it;
     }
     default:
