@@ -15,6 +15,7 @@
 #include "core/editing/clipboard_commands.h"
 #include "core/editing/editing_behavior.h"
 #include "core/editing/page_selection.h"
+#include "core/editing/primary_selection.h"
 #include "core/editing/rich_editor.h"
 #include "core/events/event_target.h"
 #include "core/layout/layout_job.h"
@@ -33,6 +34,7 @@ typedef struct {
     ClipboardCommandRun clipboard;
     PageSelectionRun page;   /* a command over the document's selection */
     RichEditorRun rich;      /* one over an editing host's content */
+    PrimarySelectionRun primary;
     bool        refused;    /* a beforeinput was canceled, or a listener left nothing to edit */
 } EditorRun;
 
@@ -44,6 +46,8 @@ void editor_run_visit(JSContext *ctx, EditorRun *r, JSStepVisit *v);
    whose events every element takes, or a history command there is a step for. A control that is not mutable takes the moves
    and the selection, and an edit of it does nothing. */
 bool editor_takes(JSContext *ctx, JSValueConst el, EditorCommand c);
+/* Whether an edit at `el` changes something: a control that is mutable, or an editing host the selection is in. */
+bool editor_edits(JSContext *ctx, JSValueConst el);
 /* Begins `c` at `el`, which takes it; `text` (borrowed) is what EDITOR_INSERT_TEXT inserts. */
 void editor_begin(JSContext *ctx, EditorRun *r, JSValueConst el, EditorCommand c, JSValueConst text);
 /* Runs it: a step code to return, or 0 once it is over. `in` is a re-entry's completion, consumed on every entry. */

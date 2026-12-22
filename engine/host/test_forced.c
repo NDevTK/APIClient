@@ -1794,12 +1794,22 @@ static JSValue js_sell_in_step(JSContext *ctx, JSValueConst this_val, int argc, 
 
 /* The engine's one-way notices, drained whole, before the bill and the payment that follow them, the order
    a zone reads each line in as it arrives; fixture_provide drains here first for that order. */
-/* The person's clipboard, as a zone holds it: the record of the last `clipboard.write`, NULL before one. */
-static char *g_tf_clipboard;
+/* The person's clipboard and PRIMARY, as a zone holds them: the record of the last `clipboard.write`, and of the last
+   `selection.write`, NULL before one. */
+static char *g_tf_clipboard, *g_tf_primary;
+
+static void tf_keep(char **slot, const char *notice, size_t len, const char *name)
+{
+    size_t n = strlen(name);
+
+    if (len <= n || memcmp(notice, name, n) != 0) return;
+    free(*slot);
+    *slot = strndup(notice + n, len - n);
+    CHECK(*slot != NULL, "the fixture could not keep a clipboard");
+}
 
 void tf_notices_drain(void)
 {
-    static const char WRITE[] = "clipboard.write\t";
     const char *nz;
 
     /* NOTICES ARE ONE-WAY. `navigable.create` announces a document the engine named itself, so there is nothing
@@ -1813,11 +1823,8 @@ void tf_notices_drain(void)
         const char *end = strchr(nz, '\n');
         size_t len = end ? (size_t)(end - nz) : strlen(nz);
 
-        if (len > sizeof WRITE - 1 && !memcmp(nz, WRITE, sizeof WRITE - 1)) {
-            free(g_tf_clipboard);
-            g_tf_clipboard = strndup(nz + sizeof WRITE - 1, len - (sizeof WRITE - 1));
-            CHECK(g_tf_clipboard != NULL, "the fixture could not keep the clipboard");
-        }
+        tf_keep(&g_tf_clipboard, nz, len, "clipboard.write\t");
+        tf_keep(&g_tf_primary, nz, len, "selection.write\t");
         if (len > sizeof(ROUTE_SEED_NOTICE) &&
             !memcmp(nz, ROUTE_SEED_NOTICE "\t", sizeof(ROUTE_SEED_NOTICE))) {
             const char *addr = nz + sizeof(ROUTE_SEED_NOTICE);
@@ -2477,6 +2484,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/undokeys.h"
 #include "fixture/pageselect.h"
 #include "fixture/richkeys.h"
+#include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
 #include "fixture/personact.h"
@@ -3283,6 +3291,7 @@ TF_DOCS[] = {
     { "undokeys", HTML_UNDOKEYS },
     { "pageselect", HTML_PAGESELECT },
     { "richkeys", HTML_RICHKEYS },
+    { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
     { "personact", HTML_PERSONACT },
@@ -8182,9 +8191,10 @@ static int hostreq_answer_all(JSContext *ctx)
                 v = (mlen == 6 && !memcmp(last, "closed", 6)) ? JS_FALSE
                   : (mlen == 6 && !memcmp(last, "length", 6)) ? JS_NewInt32(ctx, 0)
                                                               : JS_NULL;
-            } else if (!strncmp(tab + 1, "clipboard.read\n", 15)) {
-                v = g_tf_clipboard == NULL ? JS_NULL
-                                           : JS_ParseJSON(ctx, g_tf_clipboard, strlen(g_tf_clipboard), "<clipboard>");
+            } else if (!strncmp(tab + 1, "clipboard.read", 14)) {
+                const char *held = tab[15] == '\t' ? g_tf_primary : g_tf_clipboard;
+
+                v = held == NULL ? JS_NULL : JS_ParseJSON(ctx, held, strlen(held), "<clipboard>");
                 CHECK(!JS_IsException(v), "the engine's clipboard.write is no JSON");
             } else if (!strncmp(tab + 1, "navigable.navigate\t", 19) || !strncmp(tab + 1, "navigable.swap\t", 15)) {
                 /* A provision record (core/frame/navigable_notice.h): this fixture seats every one, answering

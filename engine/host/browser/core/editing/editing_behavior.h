@@ -35,6 +35,7 @@
     X(CUT, "Cut") \
     X(PASTE, "Paste") \
     X(PASTE_AND_MATCH_STYLE, "PasteAndMatchStyle") \
+    X(PASTE_GLOBAL_SELECTION, "PasteGlobalSelection") \
     X(UNDO, "Undo") \
     X(REDO, "Redo")
 
