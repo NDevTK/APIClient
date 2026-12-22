@@ -382,8 +382,7 @@ impl SendView {
         ))
     }
 
-    /// The typed text becomes its field's value; a field that held none and was left empty still holds none. A changed
-    /// request is no longer the one the last reply answers.
+    /// The typed text becomes its field's value; a field that held none and was left empty still holds none.
     pub fn commit(&mut self) {
         let Some((k, e)) = self.editing.take() else {
             return;
@@ -391,6 +390,14 @@ impl SendView {
         let held = &mut self.form.fields[k].value;
         if held.as_deref().unwrap_or_default() != e.text {
             *held = Some(e.text);
+            self.changed();
+        }
+    }
+
+    /// The request is another one now: why the last was not sent no longer holds, and a reply stands until the next send
+    /// has its own.
+    fn changed(&mut self) {
+        if matches!(self.sent, Sent::No(_)) {
             self.sent = Sent::No(String::new());
         }
     }
@@ -458,7 +465,7 @@ impl SendView {
             }
             LineAct::Cookies => self.cookies = !self.cookies,
         }
-        self.sent = Sent::No(String::new());
+        self.changed();
     }
 
     /// The form's lines, its documents by their indices in `speakers`.
@@ -552,7 +559,7 @@ impl SendView {
             }
             Sent::Out(_) => l.heading("Sent, waiting for the reply"),
             Sent::Failed(why) => {
-                l.heading("No reply");
+                l.heading("The last send got no reply");
                 l.field("", why);
             }
             Sent::Redirected {
@@ -584,7 +591,7 @@ impl SendView {
 }
 
 fn reply_head(l: &mut Lines, r: &Reply) {
-    l.heading(&format!("Reply {}", r.status));
+    l.heading(&format!("The last send's reply, {}", r.status));
     l.field("from", &r.url);
     for (n, v) in &r.headers {
         l.field(n, v);

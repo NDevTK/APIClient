@@ -46,7 +46,16 @@ pub struct DetailLine {
     pub value: String,
     pub tone: Tone,
     /// What a click on it does.
-    pub act: Option<LineAct>,
+    pub act: Option<Act>,
+}
+
+/// What a click on a detail's line does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// An act on the Send form.
+    Form(LineAct),
+    /// The engine's own record of what is shown, folded or opened.
+    EngineRecord,
 }
 
 /// What a line's colour says beside its words.
@@ -153,6 +162,17 @@ impl Lines {
         });
     }
 
+    /// The heading of the engine's own record, for a person who follows what is shown into the engine: everything below it
+    /// is folded until they open it (`lines`).
+    fn engine_record(&mut self) {
+        debug_assert!(
+            self.0.iter().all(|l| l.act.is_none()),
+            "a detail states two engine records"
+        );
+        self.heading("Engine record");
+        self.0.last_mut().expect("the heading just pushed").act = Some(Act::EngineRecord);
+    }
+
     /// `label` and `value`, each escaped and wrapped in its own column, side by side: the field takes the lines
     /// of the taller cell, and the other continues with empty lines.
     pub fn field(&mut self, label: &str, value: &str) {
@@ -184,7 +204,7 @@ impl Lines {
                 label,
                 value,
                 tone,
-                act,
+                act: act.map(Act::Form),
             });
         }
     }
@@ -457,7 +477,7 @@ fn api(l: &mut Lines, a: &ApiRow) {
 
 /// The record as the engine states it, for a person who follows it into the engine.
 fn engine_record(l: &mut Lines, a: &ApiRow) {
-    l.heading("Engine record");
+    l.engine_record();
     l.field("class", class_name(a.class));
     l.field("address", &a.address);
     l.field("origin", &a.partition);
@@ -651,55 +671,79 @@ fn entry(l: &mut Lines, e: &EntryRow) {
     }
 }
 
+/// A finding's title.
+pub fn finding_title(f: &FindingRow) -> String {
+    if f.request.is_some() {
+        "A request to a site the attacker picks".to_owned()
+    } else {
+        format!("The attacker's script runs, by {}", f.sink)
+    }
+}
+
+/// What a finding is, as one sentence.
+fn finding_sentence(f: &FindingRow) -> String {
+    let from = plain_words::source(&f.source, &f.partition);
+    let mut chars = from.chars();
+    let from = chars
+        .next()
+        .map_or(String::new(), |c| c.to_uppercase().chain(chars).collect());
+    if f.request.is_some() {
+        format!("{from} decides which site a request goes to")
+    } else {
+        format!("{from} runs as script")
+    }
+}
+
+/// A finding as a person proves and repeats it: what it is, the address that proves it, who does what, and the way
+/// from the attacker's input to the sink. The engine's own record of it is last.
 fn finding(l: &mut Lines, f: &FindingRow) {
-    l.heading("Finding");
-    l.field("class", class_name(f.class));
-    l.field("sink", &f.sink);
-    l.field("source", &f.source);
-    l.field("payload", &f.poc);
-    l.field("fires on", &f.fires_on);
+    l.heading("Proven");
+    l.toned("", &finding_sentence(f), Tone::Attacker);
     l.field(
-        "verification",
-        if f.server_claim {
-            "fired in this page; it holds only if the server sends this page at the PoC's path"
-        } else {
-            "fire-verified"
-        },
+        "how",
+        "the solver delivered this payload, and it ran in this browser",
     );
+    if f.server_claim {
+        l.field(
+            "only if",
+            "the server sends this page at the address the proof opens",
+        );
+    }
+    l.toned("payload", &f.poc, Tone::Plain);
+    l.heading("Steps");
+    steps(l, f.acts.as_deref(), Some(&f.attack));
+    l.heading("From the attacker to the sink");
+    let words = |s: &str| plain_words::source(s, &f.partition);
+    l.toned("input", &words(&f.source), Tone::Attacker);
+    l.field("sink", &f.sink);
+    l.field("  runs on", &f.fires_on);
+    for i in &f.input_class {
+        let needs = plain_words::input(i.class);
+        l.field("  must be", &format!("{}: {needs}", words(&i.source)));
+    }
+    if f.assumes.is_empty() {
+        l.field("needs", "nothing this visit did not have");
+    }
+    for (k, x) in f.assumes.iter().enumerate() {
+        let label = if k == 0 { "needs" } else { "and" };
+        l.field(label, &plain_words::assumption(x, &f.partition));
+    }
+    if let Some(r) = &f.request {
+        left_request(l, r);
+    }
+    l.opt("only where", &f.delivery.precondition);
+    transform(l, &f.delivery);
+    l.engine_record();
+    l.field("class", class_name(f.class));
+    l.field("source", &f.source);
     l.field("origin", &f.partition);
     l.field("identity", &f.identity.to_string());
     l.field("search", &format!("{} document re-runs", f.searched));
     if let Some(n) = f.delivery_probed {
         l.field("delivery probe", &format!("reached the sink in {n} runs"));
     }
-    if let Some(r) = &f.request {
-        left_request(l, r);
-    }
-    delivery(l, &f.delivery);
     l.opt("pinned sources", &f.pinned_sources);
-    l.heading("Assumed state");
-    let v: Vec<String> = f
-        .assumes
-        .iter()
-        .map(|x| format!("{} {}", x.kind, x.name))
-        .collect();
-    l.field(
-        "fired path",
-        &if v.is_empty() {
-            "nothing: observed state".to_owned()
-        } else {
-            v.join(", ")
-        },
-    );
-    l.heading("Minimal input class");
-    if f.input_class.is_empty() {
-        l.field("sources", "none: the fire needs no attacker input");
-    }
-    for i in &f.input_class {
-        l.field(&i.source, plain_words::input(i.class));
-    }
-    l.heading("Steps");
-    steps(l, f.acts.as_deref(), Some(&f.attack));
+    delivery(l, &f.delivery);
     recipe(l, &f.recipe_digest, &f.recipe);
 }
 
@@ -718,17 +762,38 @@ fn byte_set(s: &str) -> String {
         .join(" ")
 }
 
+/// The bytes the browser encodes in the source, and those a run saw reach the sink.
+fn transform(l: &mut Lines, d: &FindingDelivery) {
+    // The browser's encoding of the source and what a run saw reach the sink are two facts: a page that decodes the
+    // source hands the sink the characters the browser had encoded.
+    l.opt(
+        "browser encodes",
+        &d.source_encodes.as_deref().map(byte_set),
+    );
+    l.opt(
+        "sink receives",
+        &d.source_delivers.as_deref().map(|s| {
+            let decoded = d
+                .source_encodes
+                .as_deref()
+                .is_some_and(|e| s.chars().any(|c| e.contains(c)));
+            let by = if decoded {
+                ", which the page decodes"
+            } else {
+                ""
+            };
+            format!("{}{by}", byte_set(s))
+        }),
+    );
+}
+
 /// The source's declared delivery a finding or a parked search states, under its heading.
 pub fn delivery(l: &mut Lines, d: &FindingDelivery) {
     l.heading("Delivery");
     l.opt("kind", &d.kind);
     l.opt("prefix", &d.prefix);
     l.opt("key", &d.key);
-    l.opt("source encodes", &d.source_encodes.as_deref().map(byte_set));
-    l.opt(
-        "source delivers",
-        &d.source_delivers.as_deref().map(byte_set),
-    );
+    transform(l, d);
     if let Some(r) = &d.message_routes {
         l.field("message routes", &r.join(", "));
     }
@@ -756,9 +821,27 @@ pub const COPY_FORMS: [(CopyForm, &str); 4] = [
     (CopyForm::Http, "HTTP"),
 ];
 
+/// The address of an attack (solver/attack.h) whose one step is to open it, under no name and from no page of the
+/// attacker's.
+pub fn opened_address(attack: &str) -> Option<String> {
+    let steps: serde_json::Value = serde_json::from_str(attack).ok()?;
+    let [step] = steps.as_array()?.as_slice() else {
+        return None;
+    };
+    let bare = step.get("name").is_none() && step.get("referrer").is_none();
+    (step.get("step")?.as_str()? == "open" && bare)
+        .then(|| step.get("address")?.as_str().map(str::to_owned))
+        .flatten()
+}
+
 /// `row`'s request in `form`, or None where it has none in it.
 pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
-    let Row::Api(a) = row else { return None };
+    let a = match row {
+        Row::Api(a) => a,
+        // The address the attacker's one act opens; a proof with other acts is no address.
+        Row::Finding(f) if form == CopyForm::Address => return opened_address(&f.attack),
+        _ => return None,
+    };
     let r = RequestText::new(a);
     match form {
         CopyForm::Address => Some(r.address),
@@ -768,8 +851,9 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
     }
 }
 
-/// `row`'s detail lines; a row that is no record (a gap, a parked search, a passive exchange) has none.
-pub fn lines(row: &Row) -> Vec<DetailLine> {
+/// `row`'s detail lines, those of the engine's own record where it is `opened`; a row that is no record (a gap, a parked
+/// search, a passive exchange) has none.
+pub fn lines(row: &Row, opened: bool) -> Vec<DetailLine> {
     let mut l = Lines::default();
     match row {
         Row::Api(a) => api(&mut l, a),
@@ -777,7 +861,17 @@ pub fn lines(row: &Row) -> Vec<DetailLine> {
         Row::Finding(f) => finding(&mut l, f),
         Row::Gap(_) | Row::Parked(_) | Row::Passive(_) | Row::Refused(_) => {}
     }
-    l.0
+    let mut l = l.0;
+    if let Some(k) = l.iter().position(|x| x.act == Some(Act::EngineRecord)) {
+        l[k].label = if opened {
+            "\u{25be} Engine record, for debugging".to_owned()
+        } else {
+            let n = l.len() - k - 1;
+            l.truncate(k + 1);
+            format!("\u{25b8} Engine record, for debugging: {n} lines")
+        };
+    }
+    l
 }
 
 /// An API row of `https://a.test` whose address each kind of source supplies a part of.
@@ -946,8 +1040,8 @@ mod tests {
         assert_eq!(
             sets,
             [
-                ("source encodes", "space \" < > `"),
-                ("source delivers", "no byte")
+                ("browser encodes", "space \" < > `"),
+                ("sink receives", "no byte")
             ]
         );
     }
@@ -1026,6 +1120,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A proof is an address to open where opening it is all the attacker does.
+    #[test]
+    fn an_opened_address() {
+        let open = r##"{"step":"open","address":"https://v.test/#x"}"##;
+        assert_eq!(
+            opened_address(&format!("[{open}]")).as_deref(),
+            Some("https://v.test/#x")
+        );
+        for other in [
+            format!("[{open},{open}]"),
+            r#"[{"step":"open","address":"https://v.test/","name":"n"}]"#.to_owned(),
+            r#"[{"step":"post","address":"https://v.test/"}]"#.to_owned(),
+            "[]".to_owned(),
+            "torn".to_owned(),
+        ] {
+            assert_eq!(opened_address(&other), None, "{other}");
+        }
+    }
+
+    /// The characters a browser encodes and those the sink receives are told apart where the page decodes them.
+    #[test]
+    fn a_source_the_page_decodes() {
+        let received = |encodes: &str, delivers: &str| {
+            let mut l = Lines::default();
+            let d = FindingDelivery {
+                source_encodes: Some(encodes.to_owned()),
+                source_delivers: Some(delivers.to_owned()),
+                ..FindingDelivery::default()
+            };
+            delivery(&mut l, &d);
+            l.0.last().expect("a line").value.clone()
+        };
+        assert_eq!(received("<>", "<"), "<, which the page decodes");
+        assert_eq!(received("<>", "'"), "'");
     }
 
     /// A PoC's steps are numbered with who performs each, and texts outside their grammar stand as written.

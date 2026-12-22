@@ -836,6 +836,8 @@ impl Leaving {
 struct PendingSend {
     request: Leaving,
     shown: Preview,
+    /// What the form showed when it was asked.
+    before: Sent,
     /// Its number, which the reply answers the form by.
     n: u64,
 }
@@ -868,10 +870,15 @@ impl PanelView {
         };
         self.sent += 1;
         self.stopped = None;
-        let n = self.sent;
+        let (n, before) = (self.sent, form.sent.clone());
         let composed = request.and_then(|request| {
             let shown = request.preview(zone)?;
-            Ok(PendingSend { request, shown, n })
+            Ok(PendingSend {
+                request,
+                shown,
+                before,
+                n,
+            })
         });
         let send = match composed {
             Ok(s) => s,
@@ -905,7 +912,14 @@ impl PanelView {
             return false;
         };
         let sent = if !a.confirmed {
-            Sent::No("you cancelled it".to_owned())
+            match send.request {
+                Leaving::First(..) => Sent::No("you cancelled it".to_owned()),
+                // The redirect stands, to be followed after all.
+                Leaving::Next(p) => {
+                    self.stopped = Some(p);
+                    send.before
+                }
+            }
         } else if send
             .request
             .preview(zone)
@@ -915,6 +929,9 @@ impl PanelView {
             self.sends.push(send);
             Sent::Out(n)
         } else {
+            if let Some(form) = self.list.form_mut() {
+                form.sent = send.before;
+            }
             self.send(zone, Ok(send.request));
             return true;
         };
@@ -2533,6 +2550,7 @@ impl Session {
             v.panel.ask_next(&mut self.zone);
             v.panel.show(feed, &self.zone, &self.speakers);
         }
+        let typed = typed.or_else(|| v.panel.list.take_opened(feed));
         if v.panel.list.copied(feed) {
             v.panel.show(feed, &self.zone, &self.speakers);
         }

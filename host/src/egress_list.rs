@@ -207,6 +207,7 @@ impl EgressList {
                 copies: Vec::new(),
                 send: None,
                 form: false,
+                open: false,
                 said: String::new(),
             }
         });
@@ -276,8 +277,8 @@ impl EgressList {
             PanelIntent::Row(_) | PanelIntent::List => {
                 return Err("the panel showed the other view".to_owned());
             }
-            PanelIntent::Copy(_) | PanelIntent::Send | PanelIntent::Line(_) => {
-                return Err("a refusal's detail offers no copy and no send".to_owned());
+            PanelIntent::Copy(_) | PanelIntent::Open | PanelIntent::Send | PanelIntent::Line(_) => {
+                return Err("a refusal's detail offers no copy, no send and no proof".to_owned());
             }
             PanelIntent::Class(_)
             | PanelIntent::Fact(_)

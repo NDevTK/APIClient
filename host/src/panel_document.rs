@@ -204,6 +204,8 @@ pub struct Detail {
     pub send: Option<&'static str>,
     /// Whether the detail shows the Send form, which goes back to the request.
     pub form: bool,
+    /// Whether its proof is an address the person's page can be taken to.
+    pub open: bool,
     /// What the last copy did, or empty.
     pub said: String,
 }
@@ -254,6 +256,8 @@ pub enum PanelIntent {
     List,
     /// The grant a refusal group's detail offers, which the zone confirms on its own surface.
     Grant,
+    /// The person's page navigated to the address that proves the shown finding, as if they had typed it.
+    Open,
     /// The shown record's request put on the clipboard.
     Copy(CopyForm),
     /// The Send form opened, or its request sent.
@@ -388,7 +392,8 @@ pub fn document(slots: usize) -> String {
         ));
     }
     rows.push_str(
-        "<div id=\"copies-said\"></div><div id=\"send\" class=\"chip off\" data-intent=\"send\"></div></div>",
+        "<div id=\"open\" class=\"chip off\" data-intent=\"open\">Open it in the page</div>\
+         <div id=\"copies-said\"></div><div id=\"send\" class=\"chip off\" data-intent=\"send\"></div></div>",
     );
     for k in 0..lines(slots) {
         rows.push_str(&format!(
@@ -628,6 +633,9 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         };
         r.push((format!("copy-{k}"), "class", class.to_owned()));
     }
+    let open = state.detail.as_ref().is_some_and(|d| d.open);
+    let class = if open { "chip" } else { "chip off" };
+    r.push(("open".to_owned(), "class", class.to_owned()));
     let said = state.detail.as_ref().map_or("", |d| d.said.as_str());
     r.push(("copies-said".to_owned(), "#text", field(said)));
     for k in 0..n {
@@ -772,6 +780,7 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
         "tab-gaps" => PanelIntent::Tab(Tab::Gaps),
         "tab-parked" => PanelIntent::Tab(Tab::Parked),
         "list" => PanelIntent::List,
+        "open" => PanelIntent::Open,
         "grant" => PanelIntent::Grant,
         "send" => PanelIntent::Send,
         "where" => PanelIntent::Where,
@@ -877,7 +886,7 @@ mod tests {
             .collect();
         assert_eq!(
             words.len(),
-            4 + 1 + 4 + 5 + 2 + 6 + 3 + 1 + 1 + 1 + COPY_FORMS.len() + 1 + lines(3) + 2
+            4 + 1 + 4 + 5 + 2 + 6 + 3 + 1 + 1 + 1 + COPY_FORMS.len() + 1 + 1 + lines(3) + 2
         );
         for w in &words {
             assert!(intent(w.as_bytes()).is_some(), "{w}");

@@ -24,7 +24,7 @@ use crate::panel_document::{
     Sort, Tab, facet_words,
 };
 use crate::person_send::Speaker;
-use crate::record_detail::{self, COPY_FORMS, CopyForm, Lines};
+use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, Lines};
 use crate::send_form::{SendForm, SendView};
 
 type Key = (String, Identity);
@@ -147,6 +147,10 @@ pub struct SurfaceList {
     form: Option<SendView>,
     send: bool,
     opening: bool,
+    /// Whether the person has the engine's own record of a detail opened.
+    engine_record: bool,
+    /// Whether the person asked for the shown finding's address to be opened.
+    open: bool,
 }
 
 impl Default for SurfaceList {
@@ -174,6 +178,8 @@ impl Default for SurfaceList {
             form: None,
             send: false,
             opening: false,
+            engine_record: false,
+            open: false,
         }
     }
 }
@@ -675,7 +681,9 @@ impl SurfaceList {
             .expect("a detail is shown of the selected record");
         let row = feed.get(&RowKey::Record(p.clone(), *i));
         let lines = match &self.form {
-            None => row.map(record_detail::lines).unwrap_or_default(),
+            None => row
+                .map(|r| record_detail::lines(r, self.engine_record))
+                .unwrap_or_default(),
             Some(form) => {
                 let mut l = Lines::default();
                 form.lines(&mut l, speakers);
@@ -687,6 +695,10 @@ impl SurfaceList {
             || i.to_string(),
             |r| format!("{} {}", r.view.method, r.view.address),
         );
+        let title = match row {
+            Some(Row::Finding(f)) => record_detail::finding_title(f),
+            _ => title,
+        };
         let first = self.detail_first.min(lines.len().saturating_sub(1));
         Some(Detail {
             title,
@@ -711,6 +723,7 @@ impl SurfaceList {
                         .collect()
                 })
                 .unwrap_or_default(),
+            open: matches!(row, Some(Row::Finding(f)) if record_detail::opened_address(&f.attack).is_some()),
             said: self.said.clone(),
         })
     }
@@ -767,6 +780,18 @@ impl SurfaceList {
                 .iter()
                 .map(|(f, vs)| (*f, vs.iter().cloned().collect()))
                 .collect(),
+        }
+    }
+
+    /// The address the person asked to open, of the shown finding as it stands in `feed`.
+    pub fn take_opened(&mut self, feed: &Feed) -> Option<String> {
+        let (p, i) = self
+            .selected
+            .as_ref()
+            .filter(|_| std::mem::take(&mut self.open))?;
+        match feed.get(&RowKey::Record(p.clone(), *i))? {
+            Row::Finding(f) => record_detail::opened_address(&f.attack),
+            _ => None,
         }
     }
 
@@ -862,6 +887,12 @@ impl SurfaceList {
                 }
                 self.copy = Some(form);
             }
+            PanelIntent::Open => {
+                if !seen.detail.as_ref().is_some_and(|d| d.open) {
+                    return Err("the panel offered no address to open".to_owned());
+                }
+                self.open = true;
+            }
             PanelIntent::Row(k) if seen.picker => {
                 let Some(RowRef::Facet(f, v)) = seen.rows.get(k).map(|r| &r.key) else {
                     return Err(format!("slot {k} showed no value"));
@@ -914,10 +945,11 @@ impl SurfaceList {
             PanelIntent::Line(k) => {
                 let line = seen.detail.as_ref().and_then(|d| d.lines.get(k));
                 let act = line.and_then(|l| l.act);
-                let (Some(act), Some(form)) = (act, &mut self.form) else {
-                    return Err(format!("the line in slot {k} does nothing"));
-                };
-                form.act(act);
+                match (act, &mut self.form) {
+                    (Some(Act::Form(a)), Some(form)) => form.act(a),
+                    (Some(Act::EngineRecord), None) => self.engine_record = !self.engine_record,
+                    _ => return Err(format!("the line in slot {k} does nothing")),
+                }
             }
             PanelIntent::Where => {
                 self.picker = true;
@@ -1202,8 +1234,8 @@ mod tests {
         assert_eq!(addresses(&l.view(10, &feed, &[])), ["/a"]);
     }
 
-    /// A slot opens its record's detail in place of the list; the detail pages, refuses the list's intents, says
-    /// when its record has gone, and goes back to the list with the record still selected.
+    /// A slot opens its record's detail in place of the list; the engine's record opens below it, the detail pages,
+    /// refuses the list's intents, says when its record has gone, and goes back to the list with the record still selected.
     #[test]
     fn a_records_detail() {
         let (mut feed, mut l) = (Feed::default(), SurfaceList::default());
@@ -1214,6 +1246,12 @@ mod tests {
         let shown = l.view(1, &feed, &[]);
         let d = shown.detail.clone().expect("the detail is shown");
         assert_eq!((d.title.as_str(), d.first, d.gone), ("GET /s", 0, false));
+        assert_eq!(d.total, d.lines.len(), "the engine's record is folded");
+        let last = d.lines.len() - 1;
+        assert!(d.lines[last].label.contains("Engine record"));
+        l.act(PanelIntent::Line(last), &shown, 1).unwrap();
+        let shown = l.view(1, &feed, &[]);
+        let d = shown.detail.clone().expect("the detail is shown");
         assert!(d.total > d.lines.len(), "one slot's area pages the detail");
         let whole = l.view(40, &feed, &[]).detail.unwrap();
         assert!(

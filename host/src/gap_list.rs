@@ -150,6 +150,7 @@ impl GapList {
                 copies: Vec::new(),
                 send: None,
                 form: false,
+                open: false,
                 said: String::new(),
             }
         });
@@ -200,6 +201,7 @@ impl GapList {
             }
             PanelIntent::Grant
             | PanelIntent::Copy(_)
+            | PanelIntent::Open
             | PanelIntent::Send
             | PanelIntent::Line(_) => {
                 return Err("a gap's detail offers no such act".to_owned());
