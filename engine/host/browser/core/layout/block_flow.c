@@ -20,6 +20,7 @@
 #include "core/layout/containment.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/button_layout.h"
+#include "core/layout/control_text.h"
 #include "core/layout/flex_container_baseline.h"
 #include "core/layout/flex_cross_size.h"
 #include "core/layout/flex_intrinsic_size.h"
@@ -619,6 +620,7 @@ static bool bf_chars_generate_box(lxb_dom_element_t *style, const lxb_char_t *d,
     /* A run that is not entirely white space has content §9.2.2.1's sentence says nothing about collapsing
        away, so it generates a box whatever `white-space` says. */
     if (!bf_chars_all_document_white_space(d, len)) return true;
+    if (control_text_kind(style) != CONTROL_TEXT_NONE) return len != 0;   /* preserved (white_space_rules) */
     ws = bf_computed(style, "white-space");
     collapses = strcmp(ws, "normal") == 0 || strcmp(ws, "nowrap") == 0;
     /* `pre-line` collapses spaces and tabs and preserves segment breaks (css-text-3 §4.1.3 "Segment Break

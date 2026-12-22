@@ -2757,6 +2757,40 @@ bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvai
     return line_box_atomics_ask(style, run, avail) && line_box_extents_ask(style, run, avail);
 }
 
+bool line_box_sequence_caret(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t at, CssPx *x,
+                             CssPx *baseline)
+{
+    const LbLineFacts *facts;
+    size_t i, j, item = 0, line = 0, seen = 0;
+    bool any = false;
+    CssPx right;
+    LbFill *f;
+
+    LAYOUT_READ(line_box_glyphs_ask(style, run, avail));
+    f = lb_layout(style, run, avail);
+    facts = lb_fill_facts(f, style);
+    for (i = 0; i < f->n && seen <= at; i++) {
+        for (j = f->lines[i].from; j < f->lines[i].to && seen <= at; j++) {
+            bool broken = text_run_measure_item_is_forced_break(&f->m, j);
+
+            if (!broken && !text_run_measure_item_is_text(&f->m, j)) continue;
+            any = true;
+            line = i;
+            item = seen++ < at ? j + 1 : j;
+            /* After a forced break the caret is at the start of the line it opened. */
+            if (broken && item == j + 1 && i + 1 < f->n) {
+                line = i + 1;
+                item = f->lines[line].from;
+            }
+        }
+    }
+    if (!any) return false;
+    lb_visual_extent(&f->m, f->lines[line], item, item, x, &right);
+    *x = css_px_add(lb_fill_align(f, style, line), *x);
+    *baseline = css_px_add(facts[line].top, facts[line].e.above);
+    return true;
+}
+
 size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, LineBoxGlyph **out)
 {
     LbFill *f;

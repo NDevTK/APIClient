@@ -93,6 +93,9 @@ void text_control_selection_type_changed(JSContext *ctx, lxb_dom_element_t *el, 
    runs its step 5 ("...and the element has a text entry cursor position"), and that is this question. */
 bool text_control_selection_applies(const lxb_dom_node_t *n);
 
+/* The stored selection of `el`, a text control, in UTF-16 code units of its relevant value. */
+void text_control_selection_offsets(JSContext *ctx, lxb_dom_element_t *el, uint32_t *start, uint32_t *end);
+
 /* The range a person's edit of `wrap`'s text replaces, in code units of its relevant value: a selection that is
    not collapsed; else the empty range at the cursor for an insertion, and the code point before (after) the
    cursor for TCS_EDIT_DELETE_BACKWARD (TCS_EDIT_DELETE_FORWARD), a surrogate pair being one, or the empty range

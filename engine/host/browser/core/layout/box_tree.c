@@ -18,6 +18,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/button_label.h"
+#include "core/layout/control_text.h"
 #include "core/layout/flow_placement.h"   /* where a stopped children style ask holds its place */
 #include "core/layout/generated_content.h"
 #include "core/layout/layout_job.h"       /* the resting drive and its allowance */
@@ -70,25 +71,30 @@ static lxb_dom_node_t *bt_generated(lxb_dom_element_t *e, lxb_css_selector_pseud
 }
 
 /* Whether `e`'s content is a text sequence rather than its flat-tree children: an input button's label (HTML
-   §15.5.12: "its contents are expected to be the text of the element's value attribute"), an option's `label`
-   attribute (core/layout/list_box.h) or a generated box's `content` text. A generated box with no text has no member, as an empty string lays out nothing. */
+   §15.5.12: "its contents are expected to be the text of the element's value attribute"), a text control's or a
+   drop-down box's text (core/layout/control_text.h), an option's `label` attribute (core/layout/list_box.h) or a
+   generated box's `content` text. A generated box with no text has no member, as an empty string lays out nothing. */
 static bool bt_has_text(lxb_dom_element_t *e)
 {
     size_t len = 0;
 
     if (button_label_generated(e) || list_box_option_shows_label(e)) return true;
+    if (control_text_kind(e) != CONTROL_TEXT_NONE) {
+        control_text(e, &len);
+        return len != 0;
+    }
     if (pseudo_element_from(e) == NULL) return false;
     generated_content_text(e, &len);
     return len != 0;
 }
 
-/* The first or last flat-tree child of `e`'s content, or NULL for a drop-down box, whose options are its closed
-   picker's. */
+/* The first or last flat-tree child of `e`'s content, or NULL for a control that shows a text in place of its children: a
+   textarea's are its default value and a drop-down box's its closed picker's. */
 static lxb_dom_node_t *bt_content_end(lxb_dom_element_t *e, bool first)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(e);
 
-    if (list_box_is_drop_down(e)) return NULL;
+    if (control_text_kind(e) != CONTROL_TEXT_NONE) return NULL;
     return first ? flat_tree_first_child(n) : flat_tree_last_child(n);
 }
 
@@ -711,6 +717,7 @@ const lxb_char_t *box_tree_text(lxb_dom_element_t *e, size_t *len)
 {
     DCHECK(e != NULL && len != NULL && bt_has_text(e), "a text sequence was asked of an element with none");
     if (pseudo_element_from(e) != NULL) return generated_content_text(e, len);
+    if (control_text_kind(e) != CONTROL_TEXT_NONE) return control_text(e, len);
     return button_label_generated(e) ? button_label_text(e, len) : list_box_option_label(e, len);
 }
 

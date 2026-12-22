@@ -209,6 +209,12 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvaila
    asking again continues, and the read then finds both answered. */
 bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail);
 
+/* Where a caret stands before the character `at` (counted in code points, the forced breaks included) of the text sequence
+   that is the whole content of `style`: `*x` and `*baseline` from its content box origin, as a LineBoxGlyph's. Past the last
+   character it stands after it. False where the content places no character. Read after `line_box_glyphs_ask`. */
+bool line_box_sequence_caret(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t at, CssPx *x,
+                             CssPx *baseline);
+
 /* One box fragment of an inline box: CSSOM View §6 "Extensions to the Element Interface"'s getClientRects()
  * step 3's "one for each box fragment", one per line box it spans. The four numbers are the fragment's border
  * area ("describing its border area") as offsets from the content box origin of the establishing block

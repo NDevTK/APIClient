@@ -1,12 +1,15 @@
 /* The web theme's control parts: Chromium's ui::NativeThemeBase (native_theme_base.cc at 159.0.8154.112), which
  * Blink's WebThemeEngine answers through on Linux, where NativeThemeAura overrides only the scrollbar parts.
- * Named residual. Not covered: painting a part (NativeThemeBase::PaintCheckbox, PaintRadio, the scrollbar parts).
- * Next diff builds the theme painter over these parts. Absence shows as a checkbox or radio laid out at its size
- * and painting nothing. */
+ * Named residual. Not covered: the hovered and pressed colours, a customized accent (`accent-color`), the inner spin
+ * button, the slider, the progress bar and the scrollbar parts. Next diff builds: the state from :hover and :active and
+ * those parts' painters. Absence shows as: a button under the pointer keeping its resting colour. */
 #ifndef ENGINE_HOST_BROWSER_CORE_PAINT_NATIVE_THEME_H
 #define ENGINE_HOST_BROWSER_CORE_PAINT_NATIVE_THEME_H
 
+#include <stdbool.h>
+
 #include "core/css/css_length.h"
+#include "core/paint/display_list.h"
 
 typedef enum {
     NATIVE_THEME_PART_CHECKBOX = 0,
@@ -17,5 +20,23 @@ typedef enum {
 
 /* NativeThemeBase::GetPartSize: `part`'s default physical size in CSS pixels at an effective zoom of 1. */
 void native_theme_part_size(NativeThemePart part, CssPx *width, CssPx *height);
+
+/* What a control's painting reads of it: its state, its used colour scheme and, for a check, what it shows. */
+typedef struct {
+    bool disabled, dark;
+    bool checked, indeterminate;
+} NativeThemeState;
+
+/* NativeThemeBase's PaintCheckbox, PaintRadio, PaintButton and PaintTextField over the border box `rect` (x, y, width,
+   height in client coordinates), whose edges are snapped to whole pixels as ThemePainter::SnapRectForPaint has them. A
+   text field is a text area, a search field and a drop-down box's box too. */
+void native_theme_paint_checkbox(DisplayList *out, const CssPx rect[4], const NativeThemeState *s);
+void native_theme_paint_radio(DisplayList *out, const CssPx rect[4], const NativeThemeState *s);
+void native_theme_paint_button(DisplayList *out, const CssPx rect[4], const NativeThemeState *s);
+void native_theme_paint_text_field(DisplayList *out, const CssPx rect[4], const NativeThemeState *s);
+/* PaintMenuList's arrow in `color`, at the end of a drop-down box with borders of `border_left` and `border_right`; `rtl`
+   puts it at the left. */
+void native_theme_paint_menu_list_arrow(DisplayList *out, const CssPx rect[4], double border_left, double border_right,
+                                        bool rtl, const CssColor *color);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_PAINT_NATIVE_THEME_H */

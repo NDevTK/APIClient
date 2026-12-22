@@ -14,6 +14,7 @@
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_style.h"
 #include "core/css/css_color.h"
+#include "core/css/css_color_scheme.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_image.h"
 #include "core/css/css_length.h"
@@ -31,6 +32,8 @@
 #include "core/html/html_canvas_element.h" /* canvas_bitmap_get — HTML §15.4.1's "the contents of such
                                               elements are the element's bitmap, if any" */
 #include "core/graphics/composite_operator.h"
+#include "core/html/html_form.h"
+#include "core/html/input_checkedness.h"
 #include "core/html/html_iframe.h"    /* iframe_navigable — HTML §4.8.5's content navigable */
 #include "core/html/html_image.h"    /* html_image_bitmap — CSS 2.1 §E.2's "the replaced content", for
                                         an `img` */
@@ -43,6 +46,9 @@
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
 #include "core/layout/flex_position.h"
+#include "core/layout/control_text.h"
+#include "core/layout/layout_text_control.h"
+#include "core/layout/layout_theme.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/grid_anonymous_item.h"
 #include "core/layout/grid_placement.h"
@@ -61,6 +67,7 @@
 #include "core/paint/display_list.h"
 #include "core/paint/svg_paint.h"
 #include "core/paint/paint_order.h"
+#include "core/paint/native_theme.h"
 #include "core/layout/layout_job.h"   /* the resting drive the next offer's asks are made under */
 #include "core/timing/thread_work.h"
 #include "solver/metrics.h"
@@ -858,6 +865,71 @@ static bool bp_border(BpState *st, lxb_dom_element_t *el)
     return bp_border_at(st, el, rect);
 }
 
+static NativeThemeState bp_theme_state(BpState *st, lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    NativeThemeState s = { 0 };
+    bool kind = false;
+
+    s.disabled = html_element_actually_disabled(st->ctx, n, &kind);
+    s.dark = css_element_color_scheme(el) == CSS_COLOR_SCHEME_DARK;
+    return s;
+}
+
+/* A box's background and border, items 1 to 3 of its step's list, or in their place the native theme's part for a form
+   control whose appearance an author has not styled away, as Blink's BoxPainterBase asks ThemePainter first. A list box and
+   the appearances the theme does not paint yet take the CSS arm. */
+static bool bp_box_decoration(BpState *st, lxb_dom_element_t *el)
+{
+    LayoutThemeAppearance appearance = layout_theme_effective_appearance(el);
+    NativeThemeState s;
+    CssPx rect[4], border[4];
+    CssColor color;
+    bool rtl;
+
+    switch (appearance) {
+    case LAYOUT_THEME_APPEARANCE_CHECKBOX: case LAYOUT_THEME_APPEARANCE_RADIO:
+    case LAYOUT_THEME_APPEARANCE_PUSH_BUTTON: case LAYOUT_THEME_APPEARANCE_SQUARE_BUTTON:
+    case LAYOUT_THEME_APPEARANCE_BUTTON: case LAYOUT_THEME_APPEARANCE_TEXT_FIELD:
+    case LAYOUT_THEME_APPEARANCE_TEXT_AREA: case LAYOUT_THEME_APPEARANCE_SEARCH_FIELD:
+    case LAYOUT_THEME_APPEARANCE_MENULIST:
+        break;
+    case LAYOUT_THEME_APPEARANCE_MENULIST_BUTTON:
+        if (!bp_background_color(st, el) || !bp_border(st, el)) return false;
+        break;
+    default:
+        return bp_background_color(st, el) && bp_border(st, el);
+    }
+    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    s = bp_theme_state(st, el);
+    if (rect[2].px < 1 || rect[3].px < 1) bp_decline(st, BOX_PAINT_DECLINE_NO_BORDER_AREA);
+    switch (appearance) {
+    case LAYOUT_THEME_APPEARANCE_CHECKBOX:
+        s.checked = html_form_input_checkedness(el);
+        s.indeterminate = input_indeterminateness(el);
+        native_theme_paint_checkbox(st->out, rect, &s);
+        return true;
+    case LAYOUT_THEME_APPEARANCE_RADIO:
+        s.checked = html_form_input_checkedness(el);
+        native_theme_paint_radio(st->out, rect, &s);
+        return true;
+    case LAYOUT_THEME_APPEARANCE_MENULIST: case LAYOUT_THEME_APPEARANCE_MENULIST_BUTTON:
+        if (appearance == LAYOUT_THEME_APPEARANCE_MENULIST) native_theme_paint_text_field(st->out, rect, &s);
+        if (!css_used_color(el, "color", &color)) return false;
+        used_value_border_widths_px(el, border);
+        rtl = css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL);
+        native_theme_paint_menu_list_arrow(st->out, rect, border[3].px, border[1].px, rtl, &color);
+        return true;
+    case LAYOUT_THEME_APPEARANCE_TEXT_FIELD: case LAYOUT_THEME_APPEARANCE_TEXT_AREA:
+    case LAYOUT_THEME_APPEARANCE_SEARCH_FIELD:
+        native_theme_paint_text_field(st->out, rect, &s);
+        return true;
+    default:
+        native_theme_paint_button(st->out, rect, &s);
+        return true;
+    }
+}
+
 /* CSS 2 §8.1 "Box dimensions"' CONTENT BOX ORIGIN of `el`, in CLIENT COORDINATES — the border box corner
    `element_view_bounding_box_px` answers, moved inward by the leading BORDER and the leading PADDING on each
    axis and by nothing else. §8.1 nests the four boxes in that order, so this is the section read forward
@@ -1203,7 +1275,9 @@ static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx o
        rather than one it crashes on; a FALSE is this engine having no used colour for the property at all, and
        its own crash at the site says which absence that is. It is the same read `bp_border` makes for each of
        CSS 2.1 §8.5's four, one property over. */
-    if (!css_used_color(g->style, "color", &mark.color)) return false;
+    if (control_text_is_placeholder(g->style))
+        mark.color = css_color_make(CSS_COLOR_SPACE_SRGB, 0x75 / 255.0, 0x75 / 255.0, 0x75 / 255.0, 1, 0, true);
+    else if (!css_used_color(g->style, "color", &mark.color)) return false;
     display_list_append(st->out, &mark);
     return true;
 }
@@ -1639,7 +1713,7 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
             /* ITEMS 1-3, which CSS 2.1 §E.2 states for every box in the line box: an inline box's over each of
                its fragments, an atomic box's over its one border box. */
             if (kind == PAINT_INLINE_NON_ATOMIC && !bp_inline_box_marks(st, box)) return false;
-            if (kind == PAINT_INLINE_ATOMIC && !(bp_background_color(st, box) && bp_border(st, box))) return false;
+            if (kind == PAINT_INLINE_ATOMIC && !bp_box_decoration(st, box)) return false;
             /* ITEM 4's SECOND LIST: a non-replaced atomic box is painted as its own pseudo-context, whose text is
                its own formatting context's, so the walk does not descend into it with this run's cursor. */
             if (kind == PAINT_INLINE_ATOMIC && !replaced_element_of(box).replaced) {
@@ -2140,6 +2214,62 @@ static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
     return ok;
 }
 
+/* The caret of a text control being edited: a line one pixel wide at its insertion point, the font's ascent and descent
+   tall, in the text's colour (css-ui-4 §5.2.1 "Coloring the insertion caret: the caret-color property", `auto`). */
+static bool bp_caret(BpState *st, lxb_dom_element_t *el)
+{
+    CssPx x, y, dx, dy, a = css_font_ascent_px(el);
+    BlockFlowRun whole = { 0 };
+    DisplayMark m;
+    size_t at;
+
+    if (!control_text_caret(st->ctx, el, &at)) return true;
+    bp_scrolled_content_origin(el, &x, &y);
+    if (block_flow_establishes_inline_context_served(el, "core/paint/box_paint.c's box_paint_ready") &&
+        line_box_sequence_caret(el, whole, line_box_available_width_derived(), at, &dx, &dy)) {
+        x = css_px_add(x, dx);
+        y = css_px_add(y, dy);
+    } else if (layout_text_control_baseline(el, &dy)) {
+        bp_content_box_origin(el, &x, &y);
+        y = css_px_add(y, dy);
+    } else {
+        y = css_px_add(y, a);   /* an empty textarea's first line */
+    }
+    memset(&m, 0, sizeof m);
+    m.kind = DISPLAY_MARK_FILL_RECT;
+    if (!css_used_color(el, "color", &m.color)) return false;
+    m.rect[0] = display_px(x);
+    m.rect[1] = display_px(css_px_sub(y, a));
+    m.rect[2] = display_px(css_px(1));
+    m.rect[3] = display_px(css_px_add(a, css_font_descent_px(el)));
+    display_list_append(st->out, &m);
+    return true;
+}
+
+/* CSS 2.1 §E.2's step 7.2 for any box. A control that shows a text clips it, as its inner editor's `overflow` does: to the
+   content box, or in a textarea, which is a scroll container, to the padding box. */
+static bool bp_content(BpState *st, lxb_dom_element_t *el)
+{
+    ControlTextKind kind = control_text_kind(el);
+    const DisplayClip prior = display_list_clip(st->out);
+    DisplayRRect edge;
+    CssPx rect[4];
+    DisplayMark area;
+    bool ok;
+
+    if (kind == CONTROL_TEXT_NONE) return bp_line_boxes(st, el);
+    memset(&area, 0, sizeof area);
+    memset(&edge, 0, sizeof edge);
+    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    for (int k = 0; k < 4; k++) area.rect[k] = display_px(rect[k]);
+    bp_clip_to_area(el, rect, kind == CONTROL_TEXT_AREA ? 1 : 2, &area);
+    memcpy(edge.rect, area.rect, sizeof edge.rect);
+    display_list_narrow_clip(st->out, &edge);
+    ok = bp_line_boxes(st, el) && bp_caret(st, el);
+    display_list_restore_clip(st->out, prior);
+    return ok;
+}
+
 /* WHAT ONE OFFER CAME TO, RECORDED AT THE OFFER'S OWN TAIL AND NOWHERE ELSE. Every arm of `bp_visit` routes
  * its answer through here, which is what makes core/paint/box_paint.h's four-way partition sum to the offer
  * count rather than being a remainder somebody computed.
@@ -2237,7 +2367,7 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
             bp_decline(st, BOX_PAINT_DECLINE_ROOT_BACKGROUND);
             return bp_offer_done(st, step, before, bp_border(st, el));
         }
-        return bp_offer_done(st, step, before, bp_background_color(st, el) && bp_border(st, el));
+        return bp_offer_done(st, step, before, bp_box_decoration(st, el));
     /* CSS 2.1 §E.2's step 2 TABLE arm item 1, which carries the clause on the item itself — "table
        backgrounds (color then image) unless it is the root element". That arm's borders are its item 7 and are
        `PAINT_STEP_TABLE_BORDERS` below, offered separately with five background levels between them. */
@@ -2250,7 +2380,7 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
     /* CSS 2.1 §E.2's STEP 4, BOTH ARMS. Neither carries the root clause and neither needs one: step 4 walks a
        context's DESCENDANTS and the root element is nothing's descendant. */
     case PAINT_STEP_DESCENDANT_BOX:
-        return bp_offer_done(st, step, before, bp_background_color(st, el) && bp_border(st, el));
+        return bp_offer_done(st, step, before, bp_box_decoration(st, el));
     case PAINT_STEP_DESCENDANT_TABLE_BACKGROUND:
     /* CSS 2.1 §17.5.1 "Table layers and transparency"' SIXTH LAYER — the cells. A cell's background is its own
        box's, which is what makes it the one internal level this mark can place; the four between it and the
@@ -2296,7 +2426,7 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
        enumeration over the boxes in each of those line boxes. See `bp_line_boxes` for the two shapes of one
        formatting context and `bp_step_7_2_1` for the enumeration and for why it is performed here. */
     case PAINT_STEP_LINE_BOXES:
-        return bp_offer_done(st, step, before, bp_line_boxes(st, el));
+        return bp_offer_done(st, step, before, bp_content(st, el));
     /* css-color-4 §3.3 "Transparency: the opacity property": the context's marks go into an offscreen image the
        rasterizer composites at the computed opacity, which paint_order offered the group for being below 1. */
     case PAINT_STEP_GROUP_BEGIN:

@@ -4,6 +4,7 @@
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
+#include "core/layout/control_text.h"
 #include "core/layout/white_space.h"
 
 /* §3's value on `el`, as those three answers. `normal` collapses and wraps; `nowrap` "collapses white space;
@@ -15,9 +16,14 @@
    every preserved white space character". */
 WhiteSpaceRules white_space_rules(lxb_dom_element_t *el)
 {
-    char *ws = css_computed_value(el, "white-space");
+    char *ws;
     WhiteSpaceRules w = { TEXT_RUN_SPACE_COLLAPSIBLE, false, true };
     bool known = true;
+
+    /* The one text of a field or a drop-down box is its inner element's, which Chrome's sheet makes `white-space: pre`. */
+    if (control_text_kind(el) == CONTROL_TEXT_FIELD || control_text_kind(el) == CONTROL_TEXT_MENU_LIST)
+        return (WhiteSpaceRules){ TEXT_RUN_SPACE_PRESERVED, true, false };
+    ws = css_computed_value(el, "white-space");
 
     if (strcmp(ws, "nowrap") == 0) w.wraps = false;
     else if (strcmp(ws, "pre-line") == 0) w.preserve_breaks = true;

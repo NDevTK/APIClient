@@ -138,6 +138,7 @@ struct LayoutJob {
     FlowPlacementRecord placement;   /* core/layout/flow_placement.h's three facts, for this job */
     CssCascadeRecord    cascade;     /* core/css/css_cascade_pass.h's cascaded values, for this job */
     CountersAttachmentRecord counters; /* core/layout/counters_attachment_context.h's walks, for this job */
+    ControlTextRecord   control_texts; /* core/layout/control_text.h's texts, for this job; a shed keeps them */
     LineBoxRecord       line_boxes;  /* core/layout/line_box.h's fills, for this job */
     IntrinsicSizeRecord intrinsic;   /* core/layout/intrinsic_size.h's measurements, for this job */
     IntrinsicSizeRecord shared;      /* the run answers no grid row context decided, which every context serves */
@@ -353,6 +354,7 @@ static void lj_release(LayoutJob *job)
     flow_placement_record_release(&job->placement);
     css_cascade_record_release(&job->cascade);
     counters_attachment_record_release(&job->counters);
+    control_text_record_release(&job->control_texts);
     line_box_record_release(&job->line_boxes);
     intrinsic_size_record_release(&job->intrinsic);
     intrinsic_size_record_release(&job->shared);
@@ -617,6 +619,11 @@ CssCascadeRecord *layout_job_cascade(void)
 CountersAttachmentRecord *layout_job_counters(void)
 {
     return g_entered != NULL ? &g_entered->counters : NULL;
+}
+
+ControlTextRecord *layout_job_control_texts(void)
+{
+    return g_entered != NULL ? &g_entered->control_texts : NULL;
 }
 
 LineBoxRecord *layout_job_line_boxes(void)

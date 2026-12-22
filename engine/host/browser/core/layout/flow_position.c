@@ -17,6 +17,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/button_layout.h"
+#include "core/layout/control_text.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_position.h"
@@ -747,11 +748,12 @@ bool flow_padding_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
 
 bool flow_content_inset_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
-    CssPx offset;
+    CssPx offset, text;
 
     DCHECK(el != NULL && out != NULL, "an in-flow content inset was asked for with no element or no out");
-    if (!button_layout_content_offset_ask(el, vertical, &offset)) return false;
-    *out = css_px_add(used_value_leading_edge_px(el, vertical), offset);
+    if (!button_layout_content_offset_ask(el, vertical, &offset) || !control_text_offset_ask(el, vertical, &text))
+        return false;
+    *out = css_px_add(used_value_leading_edge_px(el, vertical), css_px_add(offset, text));
     return true;
 }
 

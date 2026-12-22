@@ -212,6 +212,12 @@ static uint32_t tcs_slot_offset(JSContext *ctx, lxb_dom_element_t *el, const cha
     return v;
 }
 
+void text_control_selection_offsets(JSContext *ctx, lxb_dom_element_t *el, uint32_t *start, uint32_t *end)
+{
+    *start = tcs_slot_offset(ctx, el, TCS_START);
+    *end = tcs_slot_offset(ctx, el, TCS_END);
+}
+
 /* The stored direction, OWNED. JS_UNDEFINED when nothing has set one, which IS "none" — see the slot
    comment at the top of this file. It is a JSValue rather than a token because an UNKNOWN direction stays
    unknown: `el.selectionDirection = location.hash` narrows to one of three tokens and the engine does not know

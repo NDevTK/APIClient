@@ -39,6 +39,9 @@ HtmlInputValueMode input_value_mode(HtmlInputState st);
    "InvalidStateError". A CONCOLIC survives both: the value slot and the attribute's concolic value hold the value
    itself, so `input.value = location.hash` reaches §4.10.22.4's entry list as the source it came from. */
 JSValue input_value_get(JSContext *ctx, JSValueConst wrap);
+/* An `input` in the value mode's current value, by element: its own where its dirty value flag is set, else its `value`
+   attribute sanitized. Owned. */
+JSValue input_value_current(JSContext *ctx, lxb_dom_element_t *el);
 JSValue input_value_set(JSContext *ctx, JSValueConst wrap, JSValueConst val);
 
 /* SET THE ELEMENT'S VALUE, AND WITH IT THE DIRTY VALUE FLAG, AND NOTHING ELSE — §4.10.20's `setRangeText()`,

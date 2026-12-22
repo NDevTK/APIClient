@@ -68,6 +68,7 @@
 #include "check.h"
 #include "core/css/css_length.h"
 #include "core/css/css_cascade_pass.h"
+#include "core/layout/control_text.h"
 #include "core/layout/counters_attachment_context.h"
 #include "core/dom/selector_match.h"
 #include "core/layout/flow_placement.h"
@@ -236,6 +237,8 @@ CssCascadeRecord *layout_job_cascade(void);
 void layout_job_after_change(LayoutJob *job);
 /* The held job's counters walks (core/layout/counters_attachment_context.h), or NULL where no job is entered. */
 CountersAttachmentRecord *layout_job_counters(void);
+/* The texts the held job's form controls show (core/layout/control_text.h), or NULL where no job is entered. */
+ControlTextRecord *layout_job_control_texts(void);
 /* The same for CSS 2.2 §9.4.2's line box record (core/layout/line_box.h). */
 LineBoxRecord *layout_job_line_boxes(void);
 /* The same for css-sizing-3 §5.1's intrinsic size record (core/layout/intrinsic_size.h). */

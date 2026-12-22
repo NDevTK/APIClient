@@ -315,9 +315,6 @@ bool layout_text_control_baseline_ask(lxb_dom_element_t *el)
     return used_value_content_ask(el, true, &content);
 }
 
-/* Named residual: the inner editor's value is not laid out as text, so a field paints no value. Next diff builds
-   its line from the field's value, `white-space: pre` and clipped, at the geometry
-   `layout_text_control_baseline` states. Absence shows as every text field painted empty. */
 bool layout_text_control_baseline(lxb_dom_element_t *el, CssPx *from_content_top)
 {
     CssPx inline_size, line, content, offset, a, d, lead, half;

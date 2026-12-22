@@ -455,32 +455,30 @@ static HtmlInputState iv_state_of(JSValueConst wrap, lxb_dom_element_t **pel)
     return st;
 }
 
+JSValue input_value_current(JSContext *ctx, lxb_dom_element_t *el)
+{
+    HtmlInputState st = html_form_input_state(lxb_dom_interface_node(el));
+    JSValue own;
+
+    DCHECK(input_value_mode(st) == INPUT_VALUE_MODE_VALUE, "a current value was asked of an input in another mode");
+    /* The stored value stands as it is: every operation that gives the element one sanitizes it at the assignment
+       (§4.10.5.4's setter step 4), and a type change sanitizes it again under the new state (§4.10.5, its step 6). */
+    own = iv_dirty(el);
+    if (!JS_IsUninitialized(own)) return own;
+    return iv_sanitize(ctx, el, st, iv_content_attr(ctx, el, ""), NULL);
+}
+
 JSValue input_value_get(JSContext *ctx, JSValueConst wrap)
 {
     lxb_dom_element_t *el;
     HtmlInputState st = iv_state_of(wrap, &el);
-    JSValue own;
 
     DCHECK(st != INPUT_STATE_NONE, "§4.10.5.4's `value` getter ran on something that is not an `input` — the "
                                    "member is HTMLInputElement's and its brand check is the caller's");
     if (!el) return JS_NewStringLen(ctx, "", 0);
     switch (input_value_mode(st)) {
     case INPUT_VALUE_MODE_VALUE:
-        /* "On getting, return the CURRENT VALUE of the element" — and the DIRTY VALUE FLAG is what decides
-           which of the two candidates that is. */
-        own = iv_dirty(el);
-        /* THE STORED VALUE IS RETURNED AS IT STANDS, with no algorithm run over it. Every operation that gives
-           the element a value of its own sanitizes AT THE ASSIGNMENT under the state it is assigned in
-           (§4.10.5.4's setter step 4), and §4.10.5's type change steps re-sanitize it under the new state at
-           the change (their step 6) — so the slot always already holds the composition of every algorithm that
-           has run, and sanitizing again here could only re-run the current state's algorithm over its own
-           output. This used to be a lazy re-sanitize keyed off a recorded state, which was the composition
-           performed at READ time because moment 3 had no site; the hook is that site. */
-        if (!JS_IsUninitialized(own)) return own;
-        /* The flag is false, so §4.10.5.1's `value` CONTENT ATTRIBUTE steps decide the element's value: it IS
-           that attribute (or the empty string), sanitized — which is what those steps store at every change to
-           it, and therefore what the element's value is at every moment between them. */
-        return iv_sanitize(ctx, el, st, iv_content_attr(ctx, el, ""), NULL);
+        return input_value_current(ctx, el);
     case INPUT_VALUE_MODE_DEFAULT:
         return iv_content_attr(ctx, el, "");
     case INPUT_VALUE_MODE_DEFAULT_ON:

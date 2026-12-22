@@ -3395,8 +3395,11 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        bold; }`, read by core/fonts/font_matching.h's face selection. */
     { "b", "font-weight", "bolder" },   { "strong", "font-weight", "bolder" },
     { "th", "font-weight", "bold" },
-    /* HTML §15.4.1 "Embedded content"'s `video { object-fit: contain; }`. Its `iframe { border: 2px inset; }`
-       is not here: the rasterizer draws no `inset` side (the `hr` rows above say where). */
+    /* HTML §15.4.1 "Embedded content"'s `iframe { border: 2px inset; }` and `video { object-fit: contain; }`. */
+    { "iframe", "border-top-width", "2px" },    { "iframe", "border-right-width", "2px" },
+    { "iframe", "border-bottom-width", "2px" }, { "iframe", "border-left-width", "2px" },
+    { "iframe", "border-top-style", "inset" },    { "iframe", "border-right-style", "inset" },
+    { "iframe", "border-bottom-style", "inset" }, { "iframe", "border-left-style", "inset" },
     { "video", "object-fit", "contain" },
     /* Chrome 155's html.css, where HTML's rendering section states neither: `textarea { resize:
        -internal-textarea-auto }`, which Blink computes to `both` (Resize::ApplyValue), and `input, textarea,

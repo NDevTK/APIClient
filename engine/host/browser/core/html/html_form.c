@@ -570,18 +570,14 @@ static JSValue textarea_raw_value(JSContext *ctx, lxb_dom_element_t *el)
     return r;
 }
 
-JSValue html_form_textarea_api_value(JSContext *ctx, JSValueConst wrap)
+/* §4.10.11's API value of `el`, a textarea. Owned. */
+static JSValue textarea_api_value(JSContext *ctx, lxb_dom_element_t *el)
 {
-    lxb_dom_element_t *el = form_elem_of(wrap);
     const char *s;
     size_t len = 0, nn = 0;
     JSValue raw, api;
     char *norm;
 
-    DCHECK(html_form_is_textarea(node_of(wrap)),
-           "§4.10.11's API value was asked of an element that is not a `textarea` — the algorithm is that "
-           "section's and the raw value it reads belongs to no other control");
-    if (!el) return JS_NewStringLen(ctx, "", 0);
     raw = textarea_raw_value(ctx, el);
     /* AN UNKNOWN RAW VALUE IS ITS OWN API VALUE, for the reason input_value.c's `iv_sanitize` states about the
        value sanitization algorithm: the transform is a rewrite OF BYTES and an attacker source has none to
@@ -603,6 +599,16 @@ JSValue html_form_textarea_api_value(JSContext *ctx, JSValueConst wrap)
     api = JS_NewStringLen(ctx, norm, nn);
     free(norm);
     return api;
+}
+
+JSValue html_form_textarea_api_value(JSContext *ctx, JSValueConst wrap)
+{
+    lxb_dom_element_t *el = form_elem_of(wrap);
+
+    DCHECK(html_form_is_textarea(node_of(wrap)),
+           "§4.10.11's API value was asked of an element that is not a `textarea` — the algorithm is that "
+           "section's and the raw value it reads belongs to no other control");
+    return el ? textarea_api_value(ctx, el) : JS_NewStringLen(ctx, "", 0);
 }
 
 /* §4.10.11's `value` setter is NOT the wrapping transformation: "The element's value is defined to be the
@@ -3142,6 +3148,17 @@ JSValue html_form_control_value(JSContext *ctx, JSValueConst wrap)
     return js_ctrl_get_value(ctx, wrap,
                              tag_is(n, "textarea") ? CTRL_TEXTAREA : tag_is(n, "option") ? CTRL_OPTION
                                                                                          : CTRL_ATTRIBUTE);
+}
+
+JSValue html_form_shown_value(JSContext *ctx, lxb_dom_element_t *el)
+{
+    if (html_form_is_textarea(lxb_dom_interface_node(el))) return textarea_api_value(ctx, el);
+    return input_value_current(ctx, el);
+}
+
+bool html_form_input_checkedness(lxb_dom_element_t *el)
+{
+    return input_checkedness(el);
 }
 
 bool html_form_control_checked(JSContext *ctx, JSValueConst wrap)

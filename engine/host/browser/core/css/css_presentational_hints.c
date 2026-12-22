@@ -16,6 +16,7 @@
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/frame/window_proxy.h"
+#include "core/html/integer_microsyntax.h"
 #include "core/html/enumerated_attribute.h"   /* the ASCII match HTML §15.3.8's rules are stated over */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 #include <lexbor/css/syntax/tokenizer.h>
@@ -50,34 +51,15 @@ static void hint_declaration(const char *property, const char *value, CssHintSin
     }
 }
 
-/* HTML §2.3.4.2 "Non-negative integers"' RULES FOR PARSING NON-NEGATIVE INTEGERS, which §15.2's "maps to the
-   pixel length property" is stated over: the rules for parsing integers, and then an error for a negative
-   result. THE QUOTED WORDS BELOW ARE §2.3.4.1 "Signed integers"' AND NOT §15.2's, which is where this comment
-   used to point them — §2.3.4.2's own algorithm is four steps that delegate ("Let value be the result of
-   parsing input using the rules for parsing integers"), so every sentence describing the scan is one section
-   up. The integer rules skip leading ASCII whitespace, accept one optional sign, require an ASCII DIGIT next,
-   and then §2.3.4.1's "Collect a sequence of code points that are ASCII digits from input given position, and
-   interpret the resulting sequence as a base-ten integer" — so TRAILING CONTENT IS NOT AN ERROR and
-   `marginwidth="10px"` is ten.
-   WHAT COMES BACK IS THE DIGIT RUN, not a number, and that is deliberate: §2.3.4.1's base-ten interpretation
-   has no upper bound, so accumulating into a C integer would need a range check, and a
-   range check that rejects is a CAP on what a page may write. The digits ARE the value — the property this maps
-   to is a `<length>`, and the caller writes them straight into one. Leading zeros are dropped so the specified
-   value serializes canonically; `*plen` is at least 1 on success. */
-static bool html_parse_non_negative_integer(const lxb_char_t *s, size_t n, const lxb_char_t **pd, size_t *plen)
+/* HTML §2.3.4.2 "Non-negative integers"' rules, which §15.2's "maps to the pixel length property" is stated over, as the
+   digit run: the property is a `<length>`, so the digits are written into it whatever their magnitude. */
+static bool hint_integer_digits(const lxb_char_t *s, size_t n, const lxb_char_t **pd, size_t *plen)
 {
-    size_t i = 0, start;
+    HtmlInteger v;
 
-    while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\f' || s[i] == '\r')) i++;
-    if (i == n) return false;
-    if (s[i] == '-') return false;   /* §2.3.4.2: "If value is less than zero, return an error." */
-    if (s[i] == '+') i++;
-    if (i == n || s[i] < '0' || s[i] > '9') return false;
-    start = i;
-    while (i < n && s[i] >= '0' && s[i] <= '9') i++;
-    while (start + 1 < i && s[start] == '0') start++;
-    *pd = s + start;
-    *plen = i - start;
+    if (!html_parse_non_negative_integer((const char *)s, n, &v)) return false;
+    *pd = (const lxb_char_t *)v.digits;
+    *plen = v.digits_len;
     return true;
 }
 
@@ -272,7 +254,7 @@ char *css_frame_owner_margins_serialize(lxb_dom_element_t *container)
         const lxb_char_t *v = lxb_dom_element_get_attribute(container, (const lxb_char_t *)PAGE_MARGIN[i].own,
                                                             strlen(PAGE_MARGIN[i].own), &vlen);
 
-        if (v && !html_parse_non_negative_integer(v, vlen, &digits[i], &dlen[i])) digits[i] = NULL;
+        if (v && !hint_integer_digits(v, vlen, &digits[i], &dlen[i])) digits[i] = NULL;
     }
     for (i = 0; i < 2; i++) total += digits[i] ? dlen[i] : 1;
     out = malloc(total + 2);
@@ -553,7 +535,7 @@ static void hint_page_margins(lxb_dom_element_t *el, CssHintSink sink, void *ud)
             /* "The FIRST attribute that exists maps to the pixel length property", so the search stops at the
                one that is PRESENT whether or not it parses, and an unparseable one falls to the default rather
                than on to the next source. */
-            if (html_parse_non_negative_integer(v, vlen, &digits, &dlen)) {
+            if (hint_integer_digits(v, vlen, &digits, &dlen)) {
                 hint_pixel_length(PAGE_MARGIN[i].properties, digits, dlen, sink, ud);
                 found = true;
             }
@@ -748,6 +730,19 @@ void css_presentational_hints_collect(lxb_dom_element_t *el, CssHintSink sink, v
     if (node->ns != LXB_NS_HTML) return;
     tag = lxb_dom_element_local_name(el, &taglen);
     if (tag == NULL) return;
+    /* HTML §15.4.3 "Attributes for embedded content and images": an iframe's `frameborder` that is zero or no integer "when
+       parsed using the rules for parsing integers" sets its four border widths to zero. */
+    if (taglen == 6 && memcmp(tag, "iframe", 6) == 0) {
+        static const char *const WIDTHS[] = { "border-top-width", "border-right-width", "border-bottom-width",
+                                              "border-left-width" };
+        size_t vlen = 0;
+        const lxb_char_t *v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"frameborder", 11, &vlen);
+        HtmlInteger n = { 0 };
+
+        if (lxb_dom_element_has_attribute(el, (const lxb_char_t *)"frameborder", 11) &&
+            (!html_parse_integer(v != NULL ? (const char *)v : "", vlen, &n) || (!n.overflow && n.value == 0)))
+            for (i = 0; i < 4; i++) sink(ud, WIDTHS[i], "0");
+    }
     /* HTML §15.4.3's MAPPING OF THE TWO ATTRIBUTES HTML §4.8.17 "Dimension attributes" DEFINES. The CSS
        property and the content attribute share a spelling, so `name` is read for both — a coincidence of this
        one row rather than a rule, and a row whose two names differed would have to carry them separately. */

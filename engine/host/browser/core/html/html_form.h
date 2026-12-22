@@ -379,6 +379,11 @@ bool html_form_is_telephone_input(const lxb_dom_node_t *n);
    an unsanitized one made all three wrong together (`<input type=url value=" http://x ">` reported a
    typeMismatch no browser reports). */
 JSValue html_form_control_value(JSContext *ctx, JSValueConst wrap);
+/* The value a text field or a textarea shows, by element for a layout read, which has no wrapper to hand: an `input`'s
+   current value, a `textarea`'s API value. Owned. */
+JSValue html_form_shown_value(JSContext *ctx, lxb_dom_element_t *el);
+/* The checkedness of an `input`, by element. */
+bool html_form_input_checkedness(lxb_dom_element_t *el);
 bool    html_form_control_checked(JSContext *ctx, JSValueConst wrap);
 
 /* Is this an HTMLFormElement — the narrowing predicate a class-id brand cannot express (§16.5a's gap: every
