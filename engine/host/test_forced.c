@@ -2417,6 +2417,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
 #include "fixture/keyroom.h"
+#include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
 #include "fixture/rafcancel.h"
@@ -3221,8 +3222,9 @@ TF_DOCS[] = {
     { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
+    { "onepresence", HTML_ONEPRESENCE },
     { "keyroom", HTML_KEYROOM, .room_mib = 32 },
-    { "keyroomtight", HTML_KEYROOM, .room_mib = 16 },
+    { "keyroomtight", HTML_KEYROOMTIGHT, .room_mib = 16 },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
     { "rafcancel", HTML_RAFCANCEL },

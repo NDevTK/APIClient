@@ -12,21 +12,24 @@
 #error "a fixture document is included before TF_CANVAS_INK, the page ink every document ends with"
 #endif
 
-static const char HTML_KEYROOM[] =
-    "<!doctype html><html><body>"
-    "<script>"
-    "var krBig = {};"
-    "for (var i = 0; i < 14000; i++) krBig['m' + i] = 1;"
-    "(async function () {"
-    "  var q = new URLSearchParams(location.search), arms = 0;"
-    "  for (var i = 0; i < 11; i++) {"
-    "    if (q.get('k' + i) === 'a') { krBig['x' + i] = 1; arms++; } else krBig['y' + i] = 2;"
-    "    await 0;"
-    "  }"
-    "  fetch('/api/keyroom?a=' + arms + '&n=' + Object.keys(krBig).length);"
-    "})();"
-    "</script>"
-    TF_CANVAS_INK
-    "</body></html>";
+#define KEYROOM_PAGE(url)                                                                                 \
+    "<!doctype html><html><body>"                                                                         \
+    "<script>"                                                                                            \
+    "var krBig = {};"                                                                                     \
+    "for (var i = 0; i < 14000; i++) krBig['m' + i] = 1;"                                                 \
+    "(async function () {"                                                                                \
+    "  var q = new URLSearchParams(location.search), arms = 0;"                                           \
+    "  for (var i = 0; i < 11; i++) {"                                                                    \
+    "    if (q.get('k' + i) === 'a') { krBig['x' + i] = 1; arms++; } else krBig['y' + i] = 2;"            \
+    "    await 0;"                                                                                        \
+    "  }"                                                                                                 \
+    "  fetch('" url "?a=' + arms + '&n=' + Object.keys(krBig).length);"                                   \
+    "})();"                                                                                               \
+    "</script>"                                                                                           \
+    TF_CANVAS_INK                                                                                         \
+    "</body></html>"
+
+static const char HTML_KEYROOM[] = KEYROOM_PAGE("/api/keyroom/wide");
+static const char HTML_KEYROOMTIGHT[] = KEYROOM_PAGE("/api/keyroom/tight");
 
 #endif
