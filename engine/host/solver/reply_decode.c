@@ -56,6 +56,21 @@ static bool is_asset(const MimeType *m)
            mime_type_is_font(m)  || mime_type_is_zip_based(m) || mime_type_is_archive(m);
 }
 
+/* Whether a resource of this type is a static file: an asset, or a script, a style sheet or a WebAssembly module, whose
+   bodies the readers below and the program delivery still take. */
+static bool is_static_file(const MimeType *m)
+{
+    char *essence;
+    bool file;
+
+    if (is_asset(m) || mime_type_is_javascript(m)) return true;
+    essence = mime_type_essence(m);
+    CHECK(essence, "reply_decode: OOM reading a reply's computed essence");
+    file = !strcmp(essence, "text/css") || !strcmp(essence, "application/wasm");
+    free(essence);
+    return file;
+}
+
 /* DID THE SERVER REFUSE THIS REQUEST — and the question is asked of the STATUS alone, because that is the one
  * thing this file can ask that is a fact about the exchange rather than a guess about the bytes.
  *
@@ -406,13 +421,8 @@ void reply_decode_learn(JSContext *ctx, const char *method, const char *url, JSV
     }
     free(ct);
 
-    /* AND THE SURFACE THE RULE IS ABOUT IS TOLD. The `return` alone is what stood here, and it is only half of
-       "Static assets are NEVER endpoints … but still drive the code path": declining to LEARN FROM a body says
-       nothing about the @H record the request already minted, so a document of nine `<img>` elements published
-       nine endpoints that were files. The verdict goes to the surface that holds the record before this
-       returns, keyed on the pair the request was owed under. */
+    if (is_static_file(&computed)) endpoint_mark_asset(method, url);
     if (is_asset(&computed)) {
-        endpoint_mark_asset(method, url);
         mime_type_free(&computed);
         JS_FreeValue(ctx, bodyv);
         return;

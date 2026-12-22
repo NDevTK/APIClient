@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::body::Composed;
-use crate::endpoint::{GroupKey, ObservedRow};
+use crate::endpoint::{GroupKey, ObservedRow, RequestKind};
 use crate::identity::Identity;
 
 /// How the engine came to know a value (solver/engine.h's engine_provenance_token).
@@ -333,6 +333,7 @@ pub struct ApiRow {
     pub partition: String,
     pub identity: Identity,
     pub class: RecordClass,
+    pub kind: RequestKind,
     pub method: String,
     /// The path shape: a concrete address's bytes, or a concolic one's shape with `{hole}` segments.
     pub address: String,
