@@ -35,6 +35,11 @@ pub fn lines(slots: usize) -> usize {
     ((slots as u32 * ROW + FILTER).saturating_sub(DETAIL_HEAD + COPY) / LINE).max(1) as usize
 }
 
+/// The height of what the panel's view moves by: a detail's line, or a row.
+pub fn step(detail: bool) -> u32 {
+    if detail { LINE } else { ROW }
+}
+
 /// Which list the panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -733,7 +738,7 @@ mod tests {
         }
     }
 
-    /// Every record names an ID the document holds, and a page-chosen address is a record's text whatever it
+    /// Every record names an ID one element of the document has, and a page-chosen address is a record's text whatever it
     /// spells; a field's separators cannot enter it.
     #[test]
     fn records_name_the_documents_ids() {
@@ -742,7 +747,7 @@ mod tests {
         let r = records(&PanelState::of(Tab::Api, vec![hostile]), 2);
         for line in r.lines() {
             let id = line.split('\t').next().unwrap();
-            assert!(d.contains(&format!("id=\"{id}\"")), "{id}");
+            assert_eq!(d.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
         }
         assert!(r.contains("r0-address\t#text\t<img src=x onerror=alert(1)> x y\n"));
         assert!(r.contains("r0\tclass\trow attacker\n") && r.contains("r1\tclass\trow off\n"));
