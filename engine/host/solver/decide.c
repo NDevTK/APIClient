@@ -2084,12 +2084,15 @@ static void dec_keyless_gap(JSContext *ctx, JSValueConst subject) {
    solver_outcome's DCHECK). */
 /* Whether the running candidate asks of a reply its recorded path never had: its delivered bytes completed the address
    of a request that path had refused, so the page reads an answer there and asks what no slot of the record from the
-   cursor on answers. The record still stands, since what it asks next is asked when the run comes to it. */
+   cursor on answers. The record still stands, since what it asks next is asked when the run comes to it.
+   Named residual. Not covered: a reply both worlds have, asked about only on an arm the delivery took against the
+   record; it is read as such a reply, so the contradiction is met at the next question over anything else. Next diff
+   builds: the replies of the requests whose address the delivery completed, noted on the flow as they are answered,
+   asked here. Absence shows as: a candidate retired as contradicted some questions after the arm it left at. */
 static int dec_reply_unrecorded(JSValueConst subject, uint32_t asked) {
     uint32_t recorded, roots;
 
-    if (!flow_running() || !flow_running()->cand_payload || !concolic_root_c(subject) ||
-        !concolic_source_precondition(concolic_root_c(subject)))
+    if (!flow_running() || !flow_running()->cand_payload || !concolic_root_reply_any(concolic_root_c(subject)))
         return 0;
     for (int at = g_c; at < dec_total(); at++) {
         (void)dec_at(at, &recorded, &roots);

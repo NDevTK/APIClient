@@ -1042,6 +1042,8 @@ int         concolic_member_delivered(const char *p, size_t n);
 /* Does any member of `root` name a precondition row whose value the observed world does not hold, so that an arm
    over it may take state as present the victim lacks? 0 for NULL. */
 int         concolic_root_assumable_any(const char *root);
+/* Does any member of `root` name a reply's bytes (concolic_declare_observed_precondition)? 0 for NULL. */
+int         concolic_root_reply_any(const char *root);
 /* Does any member of `root` name a source declared with a browser delivery? 0 for NULL. The quantifier a record
    asks to learn whether an attacker source roots it at all, so two declaring members answer 1 rather than
    crashing as concolic_source_delivery does, which must name one member's envelope. */
