@@ -948,6 +948,7 @@ mod tests {
             }],
             headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
             body: Some(body),
+            beside: 0,
             credentialed: false,
             cookies: Vec::new(),
             outcome: Outcome::Declined("x".to_owned()),
