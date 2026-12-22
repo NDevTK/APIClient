@@ -413,23 +413,11 @@ static void mq_env(JSContext *ctx, MqEnv *e)
        `getComputedStyle` and through `1lh`. */
     e->line_height = font_metrics_normal_line_height_px(ctx, font_matching_first_available(&e->faces),
                                                         css_px(e->font_size)).px;
-    /* THE ENVIRONMENT'S OWN INVARIANT, ASSERTED WHERE IT IS BORN. Every viewport-percentage and container
-       length below is a FRACTION of one of these two extents, so a NaN or a non-positive one does not fail
-       loudly there — it produces a plausible number that rides on as a concolic's EXAMPLE, which is strictly
-       worse than a crash because a fabricated example is what the forced-execution search then composes its
-       next candidate out of. core/frame/viewport.h answers a MODELLED rectangle — a picked size for the
-       top-level traversable, and a child navigable's own for an iframe — and states which spec rule fixes
-       each; both are positive by construction, and that header is where they are cited rather than here,
-       because a citation repeated is a citation that can go stale in two places. So a violation is this
-       engine's own geometry having lost an operand, not a fact about a page. */
-    DCHECK(e->width > 0.0 && e->width == e->width && e->width * 0.0 == 0.0,
-           "the modelled viewport reported a WIDTH that is not a finite positive number of CSS pixels. Every "
-           "css-values-4 §6.1.2 viewport-percentage length is a fraction of it, so a zero, a negative, a NaN "
-           "or an infinity here becomes a `100vw` this engine reports as a real measurement");
-    DCHECK(e->height > 0.0 && e->height == e->height && e->height * 0.0 == 0.0,
-           "the modelled viewport reported a HEIGHT that is not a finite positive number of CSS pixels. Every "
-           "css-values-4 §6.1.2 viewport-percentage length is a fraction of it, so a zero, a negative, a NaN "
-           "or an infinity here becomes a `100vh` this engine reports as a real measurement");
+    /* A child navigable's viewport is its container's content box, which can have no width or no height and has
+       neither while the container has no box (core/frame/viewport.h). */
+    DCHECK(e->width >= 0.0 && e->width * 0.0 == 0.0 && e->height >= 0.0 && e->height * 0.0 == 0.0,
+           "a viewport's width or height is negative or no finite number of CSS pixels, and every css-values-4 "
+           "§6.1.2 viewport-percentage length is a fraction of it");
     /* Media Queries 5 §6.1 (Color Depth: the color feature) is the bits per colour component of the output
        device, whose depth the display states. */
     e->color_bits = display_screen_depth() / 3;
@@ -1476,9 +1464,9 @@ static double resolution_dppx(const MqValue *v, bool *ok)
     return dppx;
 }
 
-/* The feature's own value, and the comparison operand, both as one comparable number — which is what makes
-   `aspect-ratio` work: a ratio compares by CROSS MULTIPLICATION, so both sides are divided once here rather
-   than compared as fractions at four call sites. */
+/* The feature's own value and the comparison operand as one comparable number each. A ratio is compared by cross
+   multiplication, since a viewport can have no height: Chrome 159.0.8154.112 matches every ratio, and none strictly,
+   against one with no width and no height, and reads css-values-4 §5.7's `0/0` as `1/0`. */
 static bool feature_numbers(const MfDef *d, const MqEnv *e, const MqValue *v, double *pactual, double *pwanted)
 {
     bool ok = true;
@@ -1495,9 +1483,14 @@ static bool feature_numbers(const MfDef *d, const MqEnv *e, const MqValue *v, do
         *pwanted = length_px(v, e, &ok);
         return ok;
     case MFK_RATIO:
-        *pactual = !strcmp(d->name, "aspect-ratio") ? e->width / e->height : e->dev_width / e->dev_height;
-        *pwanted = v->kind == MV_RATIO ? (v->b == 0 ? INFINITY : v->a / v->b) : v->a;
+    {
+        const bool viewport = !strcmp(d->name, "aspect-ratio");
+        const double den = v->kind == MV_RATIO ? v->b : 1, num = den == 0 && v->a == 0 ? 1 : v->a;
+
+        *pactual = (viewport ? e->width : e->dev_width) * den;
+        *pwanted = (viewport ? e->height : e->dev_height) * num;
         return true;
+    }
     case MFK_RESOLUTION:
         *pactual = e->dppx;
         *pwanted = resolution_dppx(v, &ok);
@@ -1550,6 +1543,7 @@ static int eval_feature(const MqFeature *f, const MqEnv *e)
     if (f->boolean) {
         MqValue zero = { MV_NUMBER, 0, 1, "", "" };
 
+        if (d->kind == MFK_RATIO) return MQ_TRUE;   /* Chrome's answer, whatever the extents */
         if (!feature_numbers(d, e, &zero, &actual, &wanted)) return MQ_FALSE;
         return actual != 0 ? MQ_TRUE : MQ_FALSE;   /* §2.4.2: true unless the value is zero */
     }
@@ -1852,19 +1846,19 @@ static bool set_reads_viewport(const MediaQuerySet *set)
     return false;
 }
 
-/* The answer's source key, `{media#<doc>}<query>`. A query that reads the viewport's size also names the display
-   reading the client window shows (viewport_display_call), which the person's resize moves, as viewport.c's
-   display facts do: one identity names one answer on a path. */
+/* The answer's source key, `{media#<doc>}<query>`. A query that reads the viewport's size also names the
+   current measurement of it (viewport_reading_spell), which the person's resize and a frame's layout move, as
+   viewport.c's display facts do: one identity names one answer on a path. */
 static void mq_source(JSContext *ctx, const MediaQuerySet *set, char **shape, char **src)
 {
     JSValueConst self = document_window_proxy(ctx);
-    char *text = media_query_serialize(set);
+    char *text = media_query_serialize(set), reading[VIEWPORT_READING_MAX];
 
     DCHECK(window_proxy_is(self), "a media query was reported in a realm whose document has no WindowProxy");
     CHECK(text != NULL, "media queries: OOM keying a media query's answer on its own serialization");
     *shape = composef("{media:%s}", text);
-    *src = set_reads_viewport(set) ? composef("{media#%u@%u}%s", (unsigned)window_proxy_doc(self),
-                                              (unsigned)viewport_display_call(ctx), text)
+    viewport_reading_spell(ctx, reading);
+    *src = set_reads_viewport(set) ? composef("{media#%u@%s}%s", (unsigned)window_proxy_doc(self), reading, text)
                                    : composef("{media#%u}%s", (unsigned)window_proxy_doc(self), text);
     /* ALWAYS FATAL AND NOT DEV-ONLY: a mint whose `src` is absent is a value with no identity, so every
        branch over it is observed and dropped and the frontier loses the arms it would have carried —

@@ -268,6 +268,18 @@ static const struct { const char *member; bool presented, display; } VIEWPORT_FA
    count), which its embedder's layout moves. */
 #define VIEWPORT_SRC_MAX 128
 
+void viewport_reading_spell(JSContext *ctx, char out[VIEWPORT_READING_MAX])
+{
+    JSValueConst self = document_window_proxy(ctx);
+    double box[2];
+
+    if (window_proxy_is_top_level(self))
+        snprintf(out, VIEWPORT_READING_MAX, "%u", (unsigned)viewport_display_call(ctx));
+    else
+        snprintf(out, VIEWPORT_READING_MAX, "%u.%u", (unsigned)viewport_display_call(ctx),
+                 (unsigned)window_proxy_container_box(self, box));
+}
+
 static void viewport_src_key(JSContext *ctx, const char *member, bool display, char *out, size_t n)
 {
     JSValueConst self = document_window_proxy(ctx);
@@ -276,16 +288,12 @@ static void viewport_src_key(JSContext *ctx, const char *member, bool display, c
            "a viewport-derived member was read in a realm whose document has no WindowProxy — a viewport "
            "belongs to a navigable, and every Document this agent holds is one's active document");
     DCHECK(strlen(member) + 45 < n, "a CSSOM VIEW member name longer than any in the IDL");
-    if (display && !window_proxy_is_top_level(self)) {
-        double box[2];
-        uint32_t container = window_proxy_container_box(self, box);
+    if (display) {
+        char reading[VIEWPORT_READING_MAX];
 
-        snprintf(out, n, "{viewport#%u@%u.%u}%s", (unsigned)window_proxy_doc(self),
-                 (unsigned)viewport_display_call(ctx), (unsigned)container, member);
-    } else if (display)
-        snprintf(out, n, "{viewport#%u@%u}%s", (unsigned)window_proxy_doc(self), (unsigned)viewport_display_call(ctx),
-                 member);
-    else
+        viewport_reading_spell(ctx, reading);
+        snprintf(out, n, "{viewport#%u@%s}%s", (unsigned)window_proxy_doc(self), reading, member);
+    } else
         snprintf(out, n, "{viewport#%u}%s", (unsigned)window_proxy_doc(self), member);
 }
 

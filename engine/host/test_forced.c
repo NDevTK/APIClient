@@ -2596,6 +2596,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/preloaded.h"
 #include "fixture/histframe.h"
 #include "fixture/selfnest.h"
+#include "fixture/zeroview.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -3339,6 +3340,7 @@ TF_DOCS[] = {
     { "histframe", HTML_HISTFRAME },
     { "histsandbox", HTML_HISTSANDBOX },
     { "selfnest", HTML_SELFNEST },
+    { "zeroview", HTML_ZEROVIEW },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },

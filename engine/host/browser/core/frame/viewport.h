@@ -109,6 +109,10 @@ bool viewport_exists(JSContext *ctx);
    what keeps these members testable against what CSSOM VIEW says a viewport of this size reports. */
 /* `types` is the member's declared type as concolic_new takes it (core/idl_lang_types.h). */
 JSValue viewport_env_value(JSContext *ctx, const char *member, unsigned types, JSValue computed);
+/* Which measurement of this realm's viewport is current, for a source key that names a function of its size: the
+   display reading the client window shows and, for a child navigable, its container's box (window_proxy_container_box). */
+#define VIEWPORT_READING_MAX 24
+void viewport_reading_spell(JSContext *ctx, char out[VIEWPORT_READING_MAX]);
 
 /* THIS REALM's viewport, in CSS pixels — the MODELLED ANSWER, which is the example the member above carries.
    Answered for the realm passed, never for a remembered one. */
