@@ -41,7 +41,7 @@ static const char HTML_OWNSPLIT[] =
     /* Reads, a write and a call this page guards, which throw where nothing injected the state they name. */
     "var ost = 0; [function () { return document.cookie.split('; ')[99].length; },"
     "  function () { return window.__osState.user; }, function () { window.__osState.user = 1; },"
-    "  function () { return window.__osBoot(); }, function () { return document.cookie.split('; ')[99][0]; }"
+    "  function () { return window.__osBoot(); }, function () { return __osGlobal; }, function () { return document.cookie.split('; ')[99][0]; }"
     "].forEach(function (f) { try { f(); } catch (e) { ost++; } });"
     "fetch('/api/osend?caught=' + ost);"
     "</script>"
