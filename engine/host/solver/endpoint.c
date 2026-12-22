@@ -2387,9 +2387,10 @@ static void verify_alias_visit(void *ud, const char *alias) { endpoint_verify_al
 /* A witness verification's own observation, made at its request (endpoint_record's suppressed arm). The run
    assumed nothing of its own: no assumed decision, and no pin on an arm no example confirmed (an arm the
    observed state holds is no assumption; the delivery itself marks the path pinned, so the path bit is not the
-   question). A witness it then reaches is raised to verified when the run reached its method and path, and, for
-   a marked piece, when that piece of this request is rooted in the delivered root: another request of the run
-   rooted in the same delivery is not the witnessed one. The key is kept for one filed later. */
+   question). A request made before the candidate was delivered is the page's own, whatever its address. A witness
+   the run then reaches is raised to verified when the run reached its method and path, and, for a marked piece,
+   when that piece of this request is rooted in the delivered root: another request of the run rooted in the same
+   delivery is not the witnessed one. The key is kept for one filed later. */
 static void endpoint_verify_observe(JSContext *ctx, const char *key, const char *method, JSValueConst url,
                                     const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body) {
     char *vm, *vp, *vc, *path;
@@ -2397,6 +2398,7 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
     Witness own;
     int clean, raised = 0;
 
+    if (!concolic_candidate_delivered()) return;
     witness_verify_key_split(key, &vm, &vp, &vc);
     if (strcmp(vm, method)) { free(vm); free(vp); free(vc); return; }
     path = address_scan(ctx, url, &kvb, NULL, NULL);
