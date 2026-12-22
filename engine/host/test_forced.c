@@ -2416,6 +2416,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowrange.h"
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
+#include "fixture/keyroom.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
 #include "fixture/rafcancel.h"
@@ -2851,9 +2852,10 @@ static int fixture_provide(JSContext *ctx) {
    pressure act that sheds every resting layout job at each slice (engine_force_layout_shed), unless the run is
    its no-pressure twin (`--pressure-act none`). `cookie`, when set, is a second Set-Cookie field of the root
    document's own response, received beside every document's `rootc` before any script runs. `fragment`, when set,
-   is the fragment of the address the document is opened at, so it is the attacker's and carries an example. */
+   is the fragment of the address the document is opened at, so it is the attacker's and carries an example.
+   `room_mib`, when set, is what the run may add to the address space the process holds before it (native only). */
 static const struct { const char *name; const char *src; OpenerPolicyValue coop; unsigned share; const char *frame;
-                      const char *xfo; int shed; const char *cookie; const char *fragment; }
+                      const char *xfo; int shed; const char *cookie; const char *fragment; unsigned room_mib; }
 TF_DOCS[] = {
     { "css", HTML_CSS },
     { "timers", HTML_TIMERS },
@@ -3219,6 +3221,8 @@ TF_DOCS[] = {
     { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
+    { "keyroom", HTML_KEYROOM, .room_mib = 32 },
+    { "keyroomtight", HTML_KEYROOMTIGHT, .room_mib = 16 },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
     { "rafcancel", HTML_RAFCANCEL },
@@ -3903,6 +3907,22 @@ static int tf_doc_shed(const char *name) {
     for (i = 0; name && i < COUNTOF(TF_DOCS); i++)
         if (!strcmp(TF_DOCS[i].name, name)) return TF_DOCS[i].shed;
     return 0;
+}
+
+/* Lowers the host's ceiling to the address space mapped now and the room document `name`'s row states. */
+static void tf_doc_room_arm(const char *name) {
+#if !(defined(__EMSCRIPTEN__) || defined(__SANITIZE_ADDRESS__) || \
+      (defined(__has_feature) && __has_feature(address_sanitizer)))
+    RamSizes at;
+
+    for (size_t i = 0; name && i < COUNTOF(TF_DOCS); i++) {
+        if (strcmp(TF_DOCS[i].name, name) || TF_DOCS[i].room_mib == 0) continue;
+        ram_sizes_read(&at);
+        ram_limit_host_ceiling(at.mapped + ((uint64_t)TF_DOCS[i].room_mib << 20));
+    }
+#else
+    (void)name;
+#endif
 }
 
 /* Document `name`'s second root Set-Cookie field, or NULL for none. */
@@ -21370,6 +21390,7 @@ int main(int argc, char **argv) {
         if (tf_ram_share_arg(argc, argv) != 0) engine_set_ram_share(tf_ram_share_arg(argc, argv));
         else if (tf_doc_share(doc_name) != 0) engine_set_ram_share(tf_doc_share(doc_name));
         if (tf_doc_shed(doc_name) && !g_tf_pressure_none) engine_force_layout_shed();
+        tf_doc_room_arm(doc_name);
         if (tf_doc_frame(doc_name) == NULL)
             root_proxy = navigable_root(ctx, world_local_doc(), NULL, tf_doc_coop(doc_name), "u",
                                         serialized_policy_container_none(), &root_embedder, 0);

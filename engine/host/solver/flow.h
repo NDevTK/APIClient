@@ -288,6 +288,8 @@ typedef struct FlowSold {
     int parked;   /* the flow held a ring of parked bases, the graph's one ring (Flow::parked) */
     void **cells;   /* the head's closure cells (JSVarRef), one counted reference each */
     int n_cells;
+    void **orders;  /* the key lists the head's key orders stand on (JS_ObjLayoutHold), one reference each */
+    int n_orders;
     int n_acts;     /* the graph's activation roots, the head's activation swaps in the order it names them */
     uint8_t *dom;   /* the DOM delta's bytes while they are resident, NULL on the disk tier */
     size_t dom_len;
