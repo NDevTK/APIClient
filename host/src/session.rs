@@ -120,11 +120,12 @@ const PEER_RECORD_LATENCY_WORK: u64 = 5_000_000;
 /// A placeholder: no measurement chose it.
 const PICK_LAG: u64 = 3;
 
-/// How long the person's navigation waits on the left document's check if unloading is canceled before its fetch
-/// begins, as Chrome 155.0.8059.84 does (render_frame_host_impl.cc's kUnloadTimeout, 500 ms, after which
-/// BeforeUnloadTimeout proceeds as if the page answered "continue"), measured: the request left 0.49 s after a
-/// 2 s `beforeunload` listener began, and as a 0.3 s one ended. Host time, which no scheduler currency reads.
-const UNLOAD_CHECK_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long the person waits on a page that is asked to unload, as Chrome does (render_frame_host_impl.cc's
+/// kUnloadTimeout, 500 ms): on a check if unloading is canceled, before a navigation's fetch or a close of the browser
+/// goes on as if the page answered "continue", and on a closed page's unloading. Measured in Chrome 155.0.8059.84: the
+/// request left 0.49 s after a 2 s `beforeunload` listener began, and as a 0.3 s one ended. Host time, which no
+/// scheduler currency reads.
+const UNLOAD_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// HTML §7.1.5's flags this file reads, as notice.rs's SANDBOX_FLAGS orders them.
 const SANDBOXED_AUXILIARY_NAVIGATION: u16 = 1 << 1;
@@ -179,13 +180,17 @@ enum Rest {
 /// The person's request to close the browser (the window's close, SIGINT, SIGHUP), as Chromium 155's quit takes it
 /// (chrome/browser/lifetime/browser_close_manager.cc's TryToCloseBrowsers): each instance of the person's world checks
 /// if unloading is canceled for its top-level traversables in turn, their unload prompts waiting for the person, and
-/// only once every check continued are the traversables closed and the session stopped; a canceled check withdraws
-/// the request (CancelBrowserClose) and the browser runs on.
+/// only once every check continued, or ran out of UNLOAD_TIMEOUT, are the traversables closed and the session stopped;
+/// a canceled check withdraws the request (CancelBrowserClose) and the browser runs on.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Quit {
     Idle,
-    /// The instances whose check is still to run, in order, the first one handed its `quit` and not yet answered.
-    Checking(VecDeque<InstanceId>),
+    Checking {
+        /// The instances whose check is still to run, in order, the first one handed its `quit` and not yet answered.
+        asked: VecDeque<InstanceId>,
+        /// When the first one's check times out; None while the person reads a prompt it showed.
+        until: Option<Instant>,
+    },
     /// Every check continued: the person's world closes (person_closed) and the session stops.
     Committed,
 }
@@ -601,8 +606,11 @@ struct Instance {
     /// The person navigated away from its document (person_left), or closed the window (person_closed): it is
     /// handed no act after that.
     left: bool,
-    /// Where the person's close stands in it (person_closed).
+    /// Where the person's close stands in it (person_closed), and when it no longer waits for the page's unloading.
     close: Close,
+    close_until: Option<Instant>,
+    /// The quits handed to it whose `quit.checked` it has not stated.
+    quits_owed: u32,
     /// The person's instance whose document this one's navigation replaced, while that document's unload runs:
     /// HTML §7.4.6.1 apply the history step runs afterPotentialUnloads, after which this document's scripts may run,
     /// once the unload ended (`unload.done`), so this instance takes no step until then. Only for a same-site
@@ -802,7 +810,7 @@ struct Replay {
 
 /// The person's navigation of the presented traversable from the browser UI while HTML §7.4.2.2 navigate's
 /// in-parallel check if unloading is canceled (§7.4.2.4) runs in the instance presenting the document it leaves:
-/// the fetch begins on the instance's answer or once UNLOAD_CHECK_TIMEOUT passed, and the navigation's document is
+/// the fetch begins on the instance's answer or once UNLOAD_TIMEOUT passed, and the navigation's document is
 /// seated only once the check answered, as Chrome commits only once the `beforeunload` listeners returned.
 struct UnloadCheck {
     at: InstanceId,
@@ -2071,18 +2079,20 @@ impl Session {
             "[host] @QUITASKED {}",
             serde_json::json!({"instances": asked.iter().map(|a| a.0).collect::<Vec<_>>()})
         );
-        self.quit = Quit::Checking(asked);
+        self.quit = Quit::Checking { asked, until: None };
         self.quit_next();
     }
 
     /// The quit's next instance handed its check, or, with none left, the quit committed.
     fn quit_next(&mut self) {
-        let Quit::Checking(asked) = &self.quit else {
+        let Quit::Checking { asked, until } = &mut self.quit else {
             unreachable!("quit_next runs only while a quit is checked");
         };
+        *until = Some(Instant::now() + UNLOAD_TIMEOUT);
         match asked.front() {
             Some(&at) => {
                 let i = self.index_of(at);
+                self.instances[i].quits_owed += 1;
                 self.handed_person(i, "quit", None, serde_json::json!({}));
                 self.deliver(at, Delivery::PersonQuit);
             }
@@ -2094,19 +2104,22 @@ impl Session {
     }
 
     /// Instance `i` stated its checks for the person's quit ended (`quit.checked`): a canceled one withdraws the quit,
-    /// and one that continued hands the next instance its check. One for no quit the zone asked of it is `i`'s
-    /// failure.
+    /// and one that continued hands the next instance its check. One that answers a check that timed out changes
+    /// nothing, and one for no quit the zone asked of it is `i`'s failure.
     fn quit_checked(&mut self, i: usize, canceled: bool) -> Result<(), EngineFailure> {
-        let at = self.instances[i].id;
-        let Quit::Checking(asked) = &mut self.quit else {
-            return Err(EngineFailure(
-                "a quit.checked for no quit the zone asked".to_owned(),
-            ));
-        };
+        let me = &mut self.instances[i];
         refuse_unless(
-            asked.front() == Some(&at),
-            "a quit.checked from an instance the quit is not asking".to_owned(),
+            me.quits_owed > 0,
+            "a quit.checked for no quit the zone asked".to_owned(),
         )?;
+        me.quits_owed -= 1;
+        let (at, late) = (me.id, me.quits_owed > 0);
+        let Quit::Checking { asked, .. } = &mut self.quit else {
+            return Ok(());
+        };
+        if late || asked.front() != Some(&at) {
+            return Ok(());
+        }
         asked.pop_front();
         if canceled {
             eprintln!(
@@ -2120,9 +2133,42 @@ impl Session {
         Ok(())
     }
 
+    /// Each check of the quit whose time ran out goes on as one that continued, and when the next one does.
+    fn quit_due(&mut self) -> Option<Instant> {
+        while let Quit::Checking { asked, until } = &mut self.quit {
+            let at = (*until)?;
+            if at > Instant::now() {
+                return Some(at);
+            }
+            let late = asked
+                .pop_front()
+                .expect("a quit asks the first one it holds");
+            eprintln!(
+                "[host] @UNLOADTIMEOUT {}",
+                serde_json::json!({"instance": late.0, "of": "quit"})
+            );
+            self.quit_next();
+        }
+        None
+    }
+
+    /// Instance `at` showed the person a prompt of its check, or they answered one: the quit waits while one stands,
+    /// and times the check afresh after, as Chrome's beforeunload_timeout_ is stopped and restarted.
+    fn quit_prompt(&mut self, at: InstanceId) {
+        let shown = self
+            .view
+            .as_ref()
+            .is_some_and(|v| v.prompts.iter().any(|p| p.at == at));
+        if let Quit::Checking { asked, until } = &mut self.quit
+            && asked.front() == Some(&at)
+        {
+            *until = (!shown).then(|| Instant::now() + UNLOAD_TIMEOUT);
+        }
+    }
+
     /// Instance `at` ended: a quit asking it, or yet to, asks the rest.
     fn quit_instance_ended(&mut self, at: InstanceId) {
-        let Quit::Checking(asked) = &mut self.quit else {
+        let Quit::Checking { asked, .. } = &mut self.quit else {
             return;
         };
         let first = asked.front() == Some(&at);
@@ -2425,6 +2471,8 @@ impl Session {
             site,
             left: false,
             close: Close::NotHanded,
+            close_until: None,
+            quits_owed: 0,
             after_unload: None,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
@@ -2525,6 +2573,7 @@ impl Session {
                 .retain(|d| !matches!(d, Delivery::PersonNavigate));
             self.instances[i].left = true;
             self.instances[i].close = Close::Running;
+            self.instances[i].close_until = Some(Instant::now() + UNLOAD_TIMEOUT);
             if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_person_leave(true)) {
                 self.fail_instance(i, f);
                 continue;
@@ -2535,7 +2584,8 @@ impl Session {
 
     /// While the person's close is owed or runs, the person's world is not written down: a traversable's
     /// destruction reaches the person's other instances (its child navigables' documents), which a park would
-    /// stop taking it, so they park once each has rested with nothing delivered since its close.
+    /// stop taking it, so they park once each has rested with nothing delivered since its close. A page that unloads
+    /// for longer than UNLOAD_TIMEOUT is waited on no more, as Chrome's ClosePageTimeout closes it.
     fn person_closing(&self) -> bool {
         self.quit == Quit::Committed
             && !apiclient_sandbox::platform::session_ending()
@@ -2545,10 +2595,20 @@ impl Session {
                     && !x.state.ended()
                     && match x.close {
                         Close::NotHanded => !x.left,
-                        Close::Running => true,
+                        Close::Running => x.close_until.is_some_and(|t| t > Instant::now()),
                         Close::Rested => false,
                     }
             })
+    }
+
+    /// When the next page still unloading is waited on no more.
+    fn close_due(&self) -> Option<Instant> {
+        self.instances
+            .iter()
+            .filter(|x| x.close == Close::Running && !x.parking)
+            .filter_map(|x| x.close_until)
+            .filter(|&t| t > Instant::now())
+            .min()
     }
 
     /// Steps every running instance and serves the zone's fetches until no instance runs and no fetch is owed
@@ -2567,6 +2627,7 @@ impl Session {
         let mut held: BTreeMap<u64, (usize, Option<i32>)> = BTreeMap::new();
         loop {
             self.take_close_requests();
+            let quit_due = self.quit_due();
             if self.stopping() {
                 // The person's stop: the window closes, the presented traversable is closed behind it, and a
                 // resting instance is stepped so it writes its frontier down.
@@ -2697,6 +2758,8 @@ impl Session {
                 .chain(paced_due)
                 .chain(move_due)
                 .chain(early_due)
+                .chain(quit_due)
+                .chain(self.close_due())
                 .min();
             let next = self.pump.next_any(due).unwrap_or_else(|| {
                 assert!(
@@ -3445,7 +3508,7 @@ impl Session {
         c.asked = Some(Instant::now());
         let waker = self.pump.waker();
         std::thread::spawn(move || {
-            std::thread::sleep(UNLOAD_CHECK_TIMEOUT);
+            std::thread::sleep(UNLOAD_TIMEOUT);
             waker.wake();
         });
         self.handed_person(i, "navigate", None, serde_json::json!({}));
@@ -3531,6 +3594,7 @@ impl Session {
         if v.prompts.len() == 1 {
             v.show_prompt();
         }
+        self.quit_prompt(at);
         Ok(false)
     }
 
@@ -3609,6 +3673,7 @@ impl Session {
             "[host] @UNLOADPROMPT {}",
             serde_json::json!({"instance": p.at.0, "confirmed": confirmed})
         );
+        self.quit_prompt(p.at);
         let i = self.index_of(p.at);
         self.handed_person(
             i,
@@ -3647,7 +3712,7 @@ impl Session {
         let Some(c) = self.view.as_mut().and_then(|v| v.check.as_mut()) else {
             return Ok(());
         };
-        let timed_out = !c.prompted && c.asked.is_some_and(|t| t.elapsed() >= UNLOAD_CHECK_TIMEOUT);
+        let timed_out = !c.prompted && c.asked.is_some_and(|t| t.elapsed() >= UNLOAD_TIMEOUT);
         if !c.begun && (c.answered || timed_out) {
             c.begun = true;
             let (address, cache_mode, id) = (c.address.clone(), c.cache_mode, c.id);
@@ -6471,6 +6536,8 @@ impl Session {
             site,
             left: false,
             close: Close::NotHanded,
+            close_until: None,
+            quits_owed: 0,
             after_unload: None,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
