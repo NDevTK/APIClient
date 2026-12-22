@@ -28,6 +28,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::document_name::{document_of_world, name_parent};
+use crate::groups::{Groups, Moved};
 use crate::observed::{self, Endpoint, Exchange};
 use crate::{api_row, entry_row, finding_row, parked_row};
 
@@ -350,6 +351,8 @@ pub struct RecordStore {
     /// a claim, under the partition.
     proven: BTreeSet<(String, Search)>,
     claimed: BTreeMap<(String, Search), Identity>,
+    /// The API records by endpoint.
+    groups: Groups,
     /// The endpoints the person's page sent requests to.
     observed: HashMap<GroupKey, Endpoint>,
     /// The documents each API record was seen in, by the numbers its reporters' accounts held (`Reporter::speak`).
@@ -380,6 +383,7 @@ impl RecordStore {
             finding_kept: BTreeMap::new(),
             proven: BTreeSet::new(),
             claimed: BTreeMap::new(),
+            groups: Groups::default(),
             observed: HashMap::new(),
             seen_in: HashMap::new(),
         }
@@ -583,6 +587,8 @@ impl RecordStore {
                 seen.push(s);
             }
         }
+        let moved = self.groups.put(&row);
+        self.regroup(moved);
         self.feed.upsert(Row::Api(Box::new(row)));
         Ok(())
     }
@@ -656,10 +662,28 @@ impl RecordStore {
         let e = self
             .observed
             .entry(key.clone())
-            .or_insert_with(|| Endpoint::new(key));
+            .or_insert_with(|| Endpoint::new(key.clone()));
         let new = e.add(x, document);
         self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
-        new.then_some(&e.row)
+        let moved = self.groups.observe(&key);
+        self.regroup(moved);
+        new.then(|| &self.observed[&key].row)
+    }
+
+    /// The rows `moved` names stated again.
+    fn regroup(&mut self, moved: Moved) {
+        for (key, group) in moved.observed {
+            let e = self.observed.get_mut(&key);
+            let e = e.expect("an address the page sent a request to");
+            e.row.group = group;
+            self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
+        }
+        for (key, group) in moved.groups {
+            match group {
+                Some(g) => self.feed.upsert(Row::Group(Box::new(g))),
+                None => self.feed.remove(&RowKey::Group(key)),
+            }
+        }
     }
 
     /// A request the zone's egress decision refused (fetch.rs's RefusedRequest), recorded beside the solver's
@@ -973,7 +997,7 @@ fn load(path: &Path, stem: &str, partition: &str, seq: &mut u64) -> Partition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::endpoint::RequestKind;
+    use apiclient_view::endpoint::{RequestKind, template_text};
     use apiclient_view::surface::{
         Assumed, Bound, Change, EntryRow, EntryValue, InputClass, Over, Performer, Proof,
         Provenance, RecordClass, Root, SourceInput, UrlAuthority,
@@ -1574,7 +1598,7 @@ mod tests {
         }
         serde_json::json!({
             "identity": id, "kind": "call", "method": "GET", "url": "https://a.test/u/{location.hash}",
-            "addressSpans": [{"text": "https://a.test/u/"},
+            "resolved": "https://a.test/u/", "addressSpans": [{"text": "https://a.test/u/"},
                              {"text": "{location.hash}", "root": "location.hash", "attackerSource": true}],
             "provenance": "derived", "driven": false, "door": "fetch", "mintedAt": "post-program",
             "addressClass": "unknown", "witnessClass": "may-rest-on", "witness": [null, w],
@@ -1604,7 +1628,7 @@ mod tests {
             s.records(&r, &page(&[api_line(A, false, "candidate")]))
                 .is_empty()
         );
-        let row = match s.feed().rows().next() {
+        let row = match s.feed().rows().find(|x| matches!(x, Row::Api(_))) {
             Some(Row::Api(a)) => a.clone(),
             other => panic!("{other:?}"),
         };
@@ -1687,12 +1711,11 @@ mod tests {
         );
         let changes = s.feed().changes_since(rev);
         assert!(
-            matches!(&changes[..], [Change::Upsert(Row::Api(a))] if a.class == RecordClass::SecurityApi
+            matches!(&changes[..], [Change::Upsert(Row::Group(g)), Change::Upsert(Row::Api(a))] if g.security == 1 && a.class == RecordClass::SecurityApi
                 && matches!(a.witnesses[1].as_ref().and_then(|w| w.proof.as_ref()), Some(Proof::Refused(_)))),
             "{changes:?}"
         );
-        let mut asset: Value =
-            serde_json::from_str(&api_line(A, true, "verified")).expect("a row");
+        let mut asset: Value = serde_json::from_str(&api_line(A, true, "verified")).expect("a row");
         asset["kind"] = Value::from("asset");
         let bad = api_line(B, false, "nearly");
         let got = s.records(&r, &page(&[asset.to_string(), bad]));
@@ -1703,13 +1726,14 @@ mod tests {
             .rows()
             .map(|x| match x {
                 Row::Api(a) => a.kind,
+                Row::Group(g) => g.kind,
                 other => panic!("{other:?}"),
             })
             .collect();
         assert_eq!(
             kinds,
-            [RequestKind::Asset],
-            "the record is the asset its reply showed it to be, and the refused row never came"
+            [RequestKind::Asset, RequestKind::Asset],
+            "the record and its endpoint are the asset its reply showed it to be, and the refused row never came"
         );
         assert_eq!(s.records(&r, "novelty/2\n").len(), 1);
         assert_eq!(s.records(&r, &format!("{RECORD_SPELLING}\n{{}}")).len(), 1);
@@ -1719,6 +1743,7 @@ mod tests {
     fn concrete_line(id: &str, url: &str) -> String {
         let mut v: Value = serde_json::from_str(&api_line(id, false, "candidate")).expect("a row");
         v["url"] = Value::from(url);
+        v["resolved"] = Value::from(url);
         v["addressSpans"] = serde_json::json!([{ "text": url }]);
         v["addressClass"] = Value::from("concrete");
         v["addressRoot"] = Value::Null;
@@ -1740,13 +1765,109 @@ mod tests {
         let x = || observed::tests::exchange("GET", u, "", "application/json");
         assert!(s.observed(x(), Some(4)).is_some());
         assert!(s.observed(x(), Some(2)).is_none());
-        assert_eq!(s.feed().rows().count(), 2);
+        let of = |f: fn(&Row) -> bool| s.feed().rows().filter(|r| f(r)).count();
+        assert_eq!(of(|r| matches!(r, Row::Api(_))), 1);
+        assert_eq!(of(|r| matches!(r, Row::Observed(_))), 1);
         let key = RowKey::Observed(observed::key_of(&x()));
         let Some(Row::Observed(o)) = s.feed().get(&key) else {
             panic!("an endpoint the page sent a request to has a row")
         };
         assert_eq!((o.exchanges, o.requests.len()), (2, 1));
         assert_eq!(s.sent_by(&o.key, 0), [4, 2]);
+    }
+
+    /// A record of `https://a.test` whose address is `parts`, each the page's bytes or an unknown spelled `{…}`.
+    fn shaped_line(id: &str, parts: &[&str]) -> String {
+        let mut v: Value = serde_json::from_str(&api_line(id, false, "candidate")).expect("a row");
+        let spans = parts.iter().map(|p| {
+            if p.starts_with('{') {
+                serde_json::json!({"text": p, "root": "state", "attackerSource": false})
+            } else {
+                serde_json::json!({ "text": p })
+            }
+        });
+        v["url"] = Value::from(parts.concat());
+        v["addressSpans"] = spans.collect();
+        v["resolved"] = Value::from(format!("https://a.test{}", parts[0]));
+        v.to_string()
+    }
+
+    /// The endpoint of the records that takes what the page sent to `url`, with every observed address its row names.
+    fn taken(s: &RecordStore, url: &str) -> Option<(String, Vec<String>)> {
+        let own = observed::key_of(&observed::tests::exchange("GET", url, "", ""));
+        let Some(Row::Observed(o)) = s.feed().get(&RowKey::Observed(own)) else {
+            panic!("the page sent a request to {url}")
+        };
+        let key = o.group.clone()?;
+        let Some(Row::Group(g)) = s.feed().get(&RowKey::Group(key)) else {
+            panic!("a group that takes an address has a row")
+        };
+        let of = |k: &GroupKey| template_text(&k.template);
+        Some((of(&g.key), g.observed.iter().map(of).collect()))
+    }
+
+    /// What the page sent and the endpoint the solver learned meet by the template that takes the address, whichever came
+    /// first; of two that take it, the one with more of the page's bytes; and each keeps its own row.
+    #[test]
+    fn a_page_s_address_belongs_to_the_closest_template() {
+        let dir = Scratch::new("join");
+        let mut s = dir.open();
+        let r = s.reporter("https://a.test");
+        let sent = |s: &mut RecordStore, u: &str| {
+            s.observed(observed::tests::exchange("GET", u, "", ""), None);
+        };
+        let page = |l: String| format!("{RECORD_SPELLING}\n{l}\n");
+        let (order, shoe, fresh) = (
+            "https://a.test/orders/42",
+            "https://a.test/products/blue-shoe",
+            "https://a.test/products/new",
+        );
+        sent(&mut s, order);
+        sent(&mut s, shoe);
+        assert_eq!((taken(&s, order), taken(&s, shoe)), (None, None));
+
+        let orders = shaped_line(A, &["/orders/", "{user.id}"]);
+        assert!(s.records(&r, &page(orders)).is_empty());
+        let label = "/orders/{id}".to_owned();
+        assert_eq!(
+            taken(&s, order),
+            Some((label, vec!["/orders/{orders id}".to_owned()])),
+            "a decimal segment is the unknown the page's code computes, under its name"
+        );
+        let slugs = shaped_line(B, &["/products/", "{p.slug}"]);
+        assert!(s.records(&r, &page(slugs)).is_empty());
+        sent(&mut s, fresh);
+        let own = |t: &[&str]| t.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+        let both = Some((
+            "/products/{slug}".to_owned(),
+            own(&["/products/blue-shoe", "/products/new"]),
+        ));
+        assert_eq!((taken(&s, shoe), taken(&s, fresh)), (both.clone(), both));
+
+        // A closer template takes the address the page's code also writes out, and gives it back as it goes.
+        let literal = concrete_line(A, fresh);
+        assert!(s.records(&r, &page(literal)).is_empty());
+        assert_eq!(
+            taken(&s, fresh),
+            Some(("/products/new".to_owned(), own(&["/products/new"])))
+        );
+        assert_eq!(
+            taken(&s, shoe),
+            Some(("/products/{slug}".to_owned(), own(&["/products/blue-shoe"])))
+        );
+        assert_eq!(
+            taken(&s, order),
+            None,
+            "the orders record is another address now"
+        );
+        assert!(
+            s.records(&r, &page(concrete_line(A, "https://a.test/other")))
+                .is_empty()
+        );
+        assert_eq!(
+            taken(&s, fresh).map(|t| t.0),
+            Some("/products/{slug}".to_owned())
+        );
     }
 
     /// The documents a record was seen in are the zone's, of its reporter's instance: a row that names another origin,

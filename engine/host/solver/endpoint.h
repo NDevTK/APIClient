@@ -311,6 +311,8 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
    computes a request no session sent), `observed` a real load of the document, and `forced` an address that exists
    only because a gate was forced. `addressClass` cannot be re-derived from braces in `url`, since a page's own bytes
    may hold them: the run determined `concrete` and `source-determined`. */
+/* `resolved`: the URL the address's first span reads as against the document base, the path that follows it left out;
+   null where the address begins with a hole, or that span is no URL. */
 /* `attackerRooted`: false, or `{address?, headers?, body?, victimAct}`, which marks the record
    security-relevant: each piece an attacker source rooted on a path an attacker reaches (every act on it one the
    attacker performs or a victim performs on the page) names its first such sighting's root (`headers` as an

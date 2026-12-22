@@ -101,7 +101,7 @@ use crate::text_filter::TextFilter;
 use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
-use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
+use apiclient_view::endpoint::{Outcome as ObservedOutcome, template_text};
 use apiclient_view::surface::{Feed, RefusedRow, RefusedWitness};
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
@@ -6311,12 +6311,6 @@ fn fold_passive(
             .requests
             .last()
             .expect("a new shape is the last request");
-        let template: Vec<&str> = row
-            .key
-            .template
-            .iter()
-            .map(|Part::Literal(s)| s.as_str())
-            .collect();
         let status = match &r.outcome {
             ObservedOutcome::Answered { status, .. } => Some(status),
             ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
@@ -6325,7 +6319,8 @@ fn fold_passive(
             "[host] @OBSERVED {}",
             serde_json::json!({
                 "kind": r.kind.token(),
-                "method": row.key.method, "origin": row.key.origin, "template": template,
+                "method": row.key.method, "origin": row.key.origin,
+                "path": template_text(&row.key.template),
                 "request": row.requests.len(), "status": status, "redirected": r.redirected,
                 "params": r.params.iter().map(|p| &p.name).collect::<Vec<_>>(),
                 "body": r.body.is_some(),
