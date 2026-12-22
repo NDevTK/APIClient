@@ -7,6 +7,7 @@
 //! bar (`omnibox`).
 
 pub mod api_row;
+pub mod body_row;
 pub mod chrome_request;
 pub mod cors;
 pub mod cors_preflight;

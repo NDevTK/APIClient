@@ -515,6 +515,9 @@ const char *param_values_in(const EmittedRec *r, const char *pname) {
     if (!p || p >= end) {
         snprintf(pat, sizeof pat, "\"name\":\"%s\"", pname);
         p = strstr(e, pat);
+        /* a member of the record's body (solver/body_node.h), which holds no param of that name */
+        while (p && (!strncmp(p + strlen(pat), ",\"type\":", 8) || !strncmp(p + strlen(pat), ",\"nameSpans\":", 13)))
+            p = strstr(p + 1, pat);
         DCHECK(!p || p >= end,
                "endpoint_json_array writes a param object this reader cannot parse: the `\"name\"` is there and "
                "the `,\"location\":` that must follow it is not, so every probe term over this param's values "
@@ -584,6 +587,14 @@ int page_verdict(const char *js, const char *url, const char *name) {
         }
     }
     return ok;
+}
+
+int body_field_is(const char *js, const char *url, const char *name, const char *text) {
+    char member[160], known[160];
+
+    snprintf(member, sizeof member, "{\"name\":\"%s\",\"type\":\"string\",\"spans\":[{\"text\":\"%s\"}]", name, text);
+    snprintf(known, sizeof known, "{\"name\":\"%s\",\"type\":\"number\",\"spans\":[{\"text\":\"%s\"}]", name, text);
+    return emitted_record_has(js, url, member) || emitted_record_has(js, url, known);
 }
 
 int param_value_is(const char *js, const char *url, const char *pname, const char *val) {

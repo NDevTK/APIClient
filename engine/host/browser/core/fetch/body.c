@@ -77,15 +77,14 @@ static int g_body_iface_n;
 
 /* …AND WHAT ONE SPAN OWNS, for the same reason: the element visit and the finalizer's loop walk this one list.
    Each is `char *` and none carries a length, which is why the visit reads one off the string. */
-#define BODY_SPAN_OWNED(STR) STR(shape) STR(example) STR(root) STR(ident)
+#define BODY_SPAN_OWNED(STR) STR(shape) STR(root) STR(ident)
 
 /* ONE SPAN'S OWN TWO STRINGS, declared to whichever consumer `v->array` is driving.
    THE LENGTH IS READ OFF THE STRING ITSELF, because `v->buf` copies a block of a STATED size and a span's
    strings carry no length field. It is read before the operation runs, so the clone's walk reads the
    ORIGINAL's length and every later walk reads the copy's — one number either way, since a block this walk
    copies is copied whole.
-   `example` IS LEGITIMATELY NULL — body.h states that an unknown carrying no example still records a span —
-   and 0 is the size a null slot is declared with: the clone returns early on it, the teardown frees nothing,
+   `root` and `ident` may be NULL, and 0 is the size a null slot is declared with: the clone returns early on it, the teardown frees nothing,
    and the fingerprint reads a null pointer beside a zero. `shape` is never NULL and is declared the same way
    rather than through an unguarded strlen, because the two differ in a fact body.h asserts and not in how
    they are owned. */
@@ -185,39 +184,12 @@ void body_state_visit(JSContext *ctx, BodyState *b, JSStepVisit *v)
 #undef A
 }
 
-/* THE UNKNOWN'S OWN EXAMPLE AS TEXT, OR NOTHING. The three primitive kinds are named POSITIVELY rather than
-   objects being excluded, and that is not a style choice: JS_ToCString THROWS for a Symbol, so a rule written
-   as "not an object" would have converted one — and an example that cannot be spelled is a legitimate state
-   here (§10.4.5.18 records a span for an unknown carrying no example at all), so there is nothing to gain by
-   reaching further. Runs no page code: a primitive conversion invokes nothing. */
-static char *body_span_example_text(JSContext *ctx, JSValueConst unknown)
-{
-    JSValue ex = concolic_example(ctx, unknown);
-    char *r = NULL;
-
-    if (JS_IsNumber(ex) || JS_IsString(ex) || JS_IsBool(ex)) {
-        const char *s = JS_ToCString(ctx, ex);
-
-        CHECK(s != NULL, "body: OOM rendering the example of an unknown byte of a request body");
-        /* js_strdup, because a span is declared to a step machine's `visit` (body_state_visit) and the clone
-           and the teardown that declaration drives are js_malloc and js_free — a libc `strdup` here would be
-           handed to the wrong allocator by the fork's own copy of the record. */
-        r = js_strdup(ctx, s);
-        CHECK(r != NULL, "body: OOM copying the example of an unknown byte of a request body");
-        JS_FreeCString(ctx, s);
-    }
-    JS_FreeValue(ctx, ex);
-    return r;
-}
-
 /* Which bytes of the body the page did not determine, read off the buffer source's span record at the one
    moment the host still holds the page's object: one row per unknown run (JS_BufferSourceUnknowns, the
    recency and witness rules the element read applies), so a codec image is one row over its range, and an
    ArrayBuffer or DataView body is covered as a view is. An unknown-index write covers the whole buffer and so
    reads as one row over the body. Adjacent rows spelling one shape are one row: a page writing a field byte
-   by byte derives every byte from one operand through one operation. A row keeps its example only for a
-   single byte, because a run's example is bytes and a param value is a JSON string that truncates at a NUL
-   and must be UTF-8 — see solver/endpoint.c's body_params. */
+   by byte derives every byte from one operand through one operation. */
 static void body_spans_capture(JSContext *ctx, BodyState *b, JSValueConst src)
 {
     JSUnknownPiece *u = NULL;
@@ -227,6 +199,7 @@ static void body_spans_capture(JSContext *ctx, BodyState *b, JSValueConst src)
         JSValue el = concolic_buffer_run(ctx, &u[i], (const uint8_t *)b->bytes);
         const char *shape = concolic_shape_c(el);
         size_t off = u[i].offset, len = u[i].length;
+        const bool known = concolic_example_present(el);
 
         /* ALWAYS FATAL for body_state_content's own reason one screen up: a live concolic is minted with its
            shape, and a fallback here would put the two characters an unnameable hole prints as onto the @H
@@ -234,10 +207,8 @@ static void body_spans_capture(JSContext *ctx, BodyState *b, JSValueConst src)
         CHECK(shape != NULL, "an unknown byte of a request body reached the surface with no display shape — "
                              "the shape is the whole of what the span says about where those bytes came from");
         if (b->nspan > 0 && b->span[b->nspan - 1].off + b->span[b->nspan - 1].len == off &&
-            !strcmp(b->span[b->nspan - 1].shape, shape)) {
+            b->span[b->nspan - 1].known == known && !strcmp(b->span[b->nspan - 1].shape, shape)) {
             b->span[b->nspan - 1].len += len;
-            js_free(ctx, b->span[b->nspan - 1].example);
-            b->span[b->nspan - 1].example = NULL;
             js_free(ctx, b->span[b->nspan - 1].ident);   /* a run of several values is no one value */
             b->span[b->nspan - 1].ident = NULL;
         } else {
@@ -267,7 +238,7 @@ static void body_spans_capture(JSContext *ctx, BodyState *b, JSValueConst src)
             s->len = len;
             s->shape = js_strdup(ctx, shape);
             CHECK(s->shape != NULL, "body: OOM copying the provenance of an unknown byte of a request body");
-            s->example = len == 1 ? body_span_example_text(ctx, el) : NULL;
+            s->known = known;
             {
                 const char *root = concolic_root_c(el);
 
@@ -516,11 +487,9 @@ int body_state_copy(JSContext *ctx, BodyState *dst, const BodyState *src)
             s = &dst->span[dst->nspan++];
             s->off = src->span[i].off;
             s->len = src->span[i].len;
+            s->known = src->span[i].known;
             s->shape = reclaim_strdup(src->span[i].shape);
             CHECK(s->shape != NULL, "body: OOM copying the provenance of an unknown byte of a body");
-            s->example = src->span[i].example ? reclaim_strdup(src->span[i].example) : NULL;
-            CHECK(!src->span[i].example || s->example != NULL,
-                  "body: OOM copying the example of an unknown byte of a body");
             s->root = src->span[i].root ? reclaim_strdup(src->span[i].root) : NULL;
             CHECK(!src->span[i].root || s->root != NULL, "body: OOM copying the root of an unknown byte of a body");
             s->ident = src->span[i].ident ? reclaim_strdup(src->span[i].ident) : NULL;

@@ -6,10 +6,11 @@
 //! request that left with its egress signals, its delivery and its steps. Values are the engine's statements, so
 //! a JSON text that does not parse is shown as its text, never asserted.
 
+use apiclient_view::body::{Composed, NodeValue, Span};
 use apiclient_view::surface::{
-    AddressRoot, ApiRow, Assumed, BodyClaim, EntryRow, EntryValue, FindingDelivery, FindingRow,
-    InputClass, LeftRequest, Over, Performer, Proof, Provenance, RecordClass, Root, Row,
-    UrlAuthority, Verification,
+    AddressRoot, ApiRow, Assumed, BodyContent, Domain, EntryRow, EntryValue, FindingDelivery,
+    FindingRow, InputClass, LeftRequest, Over, Performer, Proof, Provenance, RecordClass, Root,
+    Row, UrlAuthority, Verification,
 };
 
 use crate::panel_document;
@@ -281,6 +282,85 @@ fn recipe(l: &mut Lines, digest: &str, hex: &str) {
     );
 }
 
+/// What `d` claims of the value above it.
+fn domain(l: &mut Lines, d: &Domain) {
+    if !d.excludes.is_empty() {
+        l.field("excludes", &d.excludes.join(", "));
+    }
+    for (label, b) in [("minimum", &d.minimum), ("maximum", &d.maximum)] {
+        if let Some(b) = b {
+            let incl = if b.inclusive {
+                "inclusive"
+            } else {
+                "exclusive"
+            };
+            l.field(label, &format!("{} {incl}", b.value));
+        }
+    }
+    for pr in &d.predicates {
+        let holds = if pr.holds { "holds" } else { "fails" };
+        l.field(
+            "predicate",
+            &format!("{}({}) {holds}", pr.method, pr.arguments.join(", ")),
+        );
+    }
+    for e in &d.loosely_equals {
+        l.field("== ", &format!("{} ({})", e.value, e.kind));
+    }
+    l.opt("input type", &d.input_type);
+    l.opt("pattern", &d.pattern);
+    for (label, n) in [("min length", d.min_length), ("max length", d.max_length)] {
+        l.opt(label, &n.map(|n| n.to_string()));
+    }
+    if d.required {
+        l.field("required", "yes");
+    }
+    for (value, text) in &d.options {
+        l.field("option", &format!("{value} ({text})"));
+    }
+}
+
+/// A value's text in order, an unknown with no example as its spelling.
+fn spelled(spans: &[Span]) -> String {
+    spans
+        .iter()
+        .filter_map(|s| {
+            s.text
+                .as_deref()
+                .or(s.unknown.as_ref().map(|u| u.shape.as_str()))
+        })
+        .collect()
+}
+
+/// A body's nodes in order, each value under its name and what is known of it below.
+fn composed(l: &mut Lines, b: &Composed) {
+    for n in &b.nodes {
+        let indent = "  ".repeat(n.depth.min(4));
+        let name = n.name.as_ref().map_or("", |n| n.text.as_str());
+        let label = format!("{indent}{name}");
+        match &n.value {
+            NodeValue::Object(k) => l.field(&label, &format!("object of {k}")),
+            NodeValue::Array(k) => l.field(&label, &format!("array of {k}")),
+            NodeValue::Fields(k) => l.field(&label, &format!("{k} fields")),
+            NodeValue::Leaf(leaf) => {
+                l.field(&label, &spelled(&leaf.spans));
+                domain(l, &leaf.domain);
+                for o in &leaf.others {
+                    l.field("also seen", o);
+                }
+            }
+            NodeValue::Bytes(spans) => {
+                for s in spans {
+                    let bytes = s.base64.as_deref().unwrap_or("not known");
+                    let from = s.unknown.as_ref().map_or("", |u| u.shape.as_str());
+                    l.field(&format!("{} bytes", s.length), &format!("{bytes} {from}"));
+                    domain(l, &s.domain);
+                }
+            }
+        }
+    }
+}
+
 fn api(l: &mut Lines, a: &ApiRow) {
     l.heading("Request");
     l.field("class", class_name(a.class));
@@ -399,29 +479,7 @@ fn api(l: &mut Lines, a: &ApiRow) {
                 &format!("{} ({})", e.text, provenance(e.provenance)),
             );
         }
-        if !p.excludes.is_empty() {
-            l.field("excludes", &p.excludes.join(", "));
-        }
-        for (label, b) in [("minimum", &p.minimum), ("maximum", &p.maximum)] {
-            if let Some(b) = b {
-                let incl = if b.inclusive {
-                    "inclusive"
-                } else {
-                    "exclusive"
-                };
-                l.field(label, &format!("{} {incl}", b.value));
-            }
-        }
-        for pr in &p.predicates {
-            let holds = if pr.holds { "holds" } else { "fails" };
-            l.field(
-                "predicate",
-                &format!("{}({}) {holds}", pr.method, pr.arguments.join(", ")),
-            );
-        }
-        for e in &p.loosely_equals {
-            l.field("== ", &format!("{} ({})", e.value, e.kind));
-        }
+        domain(l, &p.domain);
     }
     if !a.headers.is_empty() {
         l.heading("Headers");
@@ -432,10 +490,9 @@ fn api(l: &mut Lines, a: &ApiRow) {
     if let Some(b) = &a.body {
         l.heading("Body");
         l.opt("type", &b.mime);
-        match &b.claim {
-            BodyClaim::Sent(s) => l.field("sent (base64)", s),
-            BodyClaim::Shape(s) => l.field("shape", s),
-            BodyClaim::Example(s) => l.field("example (base64)", s),
+        match &b.content {
+            BodyContent::Sent(s) => l.field("sent (base64)", s),
+            BodyContent::Composed(c) => composed(l, c),
         }
     }
     for (k, w) in a.witnesses.iter().enumerate() {

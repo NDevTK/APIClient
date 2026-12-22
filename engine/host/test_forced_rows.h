@@ -363,6 +363,8 @@ int emitted_record_has_both(const char *js, const char *url, const char *a, cons
 const char *emitted_record_method_at(const char *js, const char *u, size_t *len);
 int emitted_record_method(const char *js, const char *url, const char *method);
 const char *param_values_in(const EmittedRec *r, const char *pname);
+/* Whether a record of `url` states a body with a member or field `name` whose value is the known text `text`. */
+int body_field_is(const char *js, const char *url, const char *name, const char *text);
 int param_value_count(const char *js, const char *url, const char *pname);
 int param_value_is(const char *js, const char *url, const char *pname, const char *val);
 int param_value_count_of(const char *js, const char *url, const char *pname, const char *val);

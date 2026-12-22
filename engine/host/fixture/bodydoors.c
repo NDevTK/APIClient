@@ -9,9 +9,9 @@ static void probes_bodydoors(const char *js, Probe *tab, int *n) {
     const char *why = NULL; int tt = 1;
 
     fold_row(&tt, &why, rr_has(js, "/api/bd/fetch", FETCH), "a fetch's body is not in its record");
-    fold_row(&tt, &why, param_value_is(js, "https://x.test/api/bd/xhr", "k", "v"), "an XMLHttpRequest's body is not in its record");
+    fold_row(&tt, &why, body_field_is(js, "https://x.test/api/bd/xhr", "k", "v"), "an XMLHttpRequest's body is not in its record");
     fold_row(&tt, &why, rr_has(js, "/api/bd/beacon", FETCH), "a beacon's body is not in its record");
-    fold_row(&tt, &why, param_value_is(js, "https://x.test/api/bd/form-url", "k", "v"), "a urlencoded form's body is not in its record");
+    fold_row(&tt, &why, body_field_is(js, "https://x.test/api/bd/form-url", "k", "v"), "a urlencoded form's body is not in its record");
     fold_row(&tt, &why, rr_has(js, "https://x.test/api/bd/form-multi", MULTI), "a multipart form's body is not in its record");
     fold_row(&tt, &why, rr_has(js, "https://x.test/api/bd/form-text", TEXT), "a text/plain form's body is not in its record");
     const Probe rows[] = { { "bodydoors", tt, "/api/bd/", SESS_EXPLORE, why } };

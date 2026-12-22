@@ -1529,7 +1529,7 @@ FetchBodyClass fetch_body_class_of(const BodyState *b, bool grounded)
                       "holds an unknown for the park to ground");
     span = body_state_spans(b, &nspan);
     for (int i = 0; i < nspan; i++)
-        if (span[i].example == NULL) return FETCH_BODY_UNKNOWN;
+        if (!span[i].known) return FETCH_BODY_UNKNOWN;
     return nspan > 0 ? FETCH_BODY_EXAMPLE : FETCH_BODY_CONCRETE;
 }
 /* The bytes and class of a request record's field that §5.4 can leave unknown (the method, the referrer, the
@@ -2173,8 +2173,7 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
                 eh[i].root = hl.e[i].root;
             }
         }
-        /* An unknown body contributes its display shape, whose fields the surface parses: `{"id":"{state}.id"}`
-           names `id`. */
+        /* An unknown body is stated as itself, and the surface reads the structure it was composed from. */
         if (body_kind == BODY_BYTES || body_kind == BODY_SHAPE) {
             body_ct = header_list_get(&hl, "content-type");
             if (!body_ct && !JS_IsUndefined(s->body_mime)) ext_mime = JS_ToCString(ctx, s->body_mime);
@@ -2197,8 +2196,8 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
                 for (k = 0; k < nespan; k++) {
                     espan[k].off = bs[k].off;
                     espan[k].len = bs[k].len;
+                    espan[k].known = bs[k].known;
                     espan[k].shape = bs[k].shape;
-                    espan[k].example = bs[k].example;
                     espan[k].root = bs[k].root;
                     espan[k].ident = bs[k].ident;
                 }
@@ -2209,8 +2208,7 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
                with unknown parts is no payload, since the bytes of a part without an example are ones that
                nobody wrote. A shape has no parts, which the surface asserts. */
             eb.kind = body_kind == BODY_SHAPE ? EPB_SHAPE : (nespan > 0 ? EPB_EXAMPLE : EPB_SENT);
-            /* the unknown that a shape spells */
-            eb.root = body_kind == BODY_SHAPE ? concolic_root_c(s->body.unknown) : NULL;
+            eb.text = s->body.unknown;
             ebp = &eb;
         }
         /* Counts the offer and not the record, which the surface may suppress. */

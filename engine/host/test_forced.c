@@ -2582,6 +2582,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/propkeyunk.h"
 #include "fixture/fdunkname.h"
 #include "fixture/bodydoors.h"
+#include "fixture/bodyread.h"
 #include "fixture/fdvalue.h"
 #include "fixture/intrname.h"
 #include "fixture/mruid.h"
@@ -3358,6 +3359,7 @@ TF_DOCS[] = {
     { "propkeyunk", HTML_PROPKEYUNK },
     { "fdunkname", HTML_FDUNKNAME },
     { "bodydoors", HTML_BODYDOORS },
+    { "bodyread", HTML_BODYREAD },
     { "fdvalue", HTML_FDVALUE },
     { "intrname", HTML_INTRNAME },
     { "mruid", HTML_MRUID },

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::body::Composed;
 use crate::identity::Identity;
 
 /// How the engine came to know a value (solver/engine.h's engine_provenance_token).
@@ -198,36 +199,47 @@ pub struct LooseEq {
     pub kind: String,
 }
 
-/// One param of a request (endpoint.h's param keys). A domain list that is empty states that no claim of its
-/// kind held on every observed path.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Param {
-    pub name: String,
-    /// `path`, `query` or `body`.
-    pub location: String,
-    /// `unknown` or `concrete`.
-    pub value_class: String,
-    pub examples: Vec<Example>,
+/// What the page's own checks proved of a value on every observed path, and what the form control it was entered in asks
+/// of it (HTML §4.10.5.3 Common input element attributes). An empty or absent member states no claim of its kind.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Domain {
     pub excludes: Vec<String>,
     pub minimum: Option<Bound>,
     pub maximum: Option<Bound>,
     pub predicates: Vec<Predicate>,
     pub loosely_equals: Vec<LooseEq>,
+    pub input_type: Option<String>,
+    pub pattern: Option<String>,
+    pub min_length: Option<u64>,
+    pub max_length: Option<u64>,
+    pub required: bool,
+    /// A select's options, each its value and its label.
+    pub options: Vec<(String, String)>,
 }
 
-/// What a request's body is known as: bytes it sends (base64), the display shape of a body an unknown source
-/// composes, or an example of a body whose unknown ranges are named params (base64).
+/// One param of a request's address (endpoint.h's param keys).
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum BodyClaim {
+pub struct Param {
+    pub name: String,
+    /// `path` or `query`.
+    pub location: String,
+    /// `unknown` or `concrete`.
+    pub value_class: String,
+    pub examples: Vec<Example>,
+    pub domain: Domain,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum BodyContent {
+    /// The bytes the request sends, in base64, in a format the engine reads no structure of.
     Sent(String),
-    Shape(String),
-    Example(String),
+    Composed(Composed),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Body {
     pub mime: Option<String>,
-    pub claim: BodyClaim,
+    pub content: BodyContent,
 }
 
 /// What firing a witness established (solver/witness_verify.h).

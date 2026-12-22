@@ -23,42 +23,15 @@ static void probes_fetchreply(const char *js, Probe *tab, int *n) {
              "the record EXISTS and its templated segment is not registered on it as a PATH param named "
              "`state.id` — path_scan re-spelled the address without minting the hole, or minted it at some "
              "other location or under some other name");
-    /* THE BODY'S FIELDS, from the bytes the page composed, with the literals the code computed.
-       FOLDED, WITH THE SAME FIRST-CLAUSE RULE THE SORT ROWS CARRY, applied to the one row in this document
-       whose statement runs JSON.stringify. That is what makes it worth folding rather than a sweep: this
-       fixture contains EXACTLY ONE `JSON.stringify` call, it is this statement's `body:`, so this is the only
-       row a reader can plausibly mistake for a statement about that builtin — and it was read as one. A
-       cross-revision report quoted body-param 1/0/1 across three runs while a JSON.stringify change was under
-       suspicion. The flip was the SCHEDULE: the argument here is a wholly concrete object literal, so the walk
-       meets no unknown, and a change confined to how the walk takes an UNKNOWN cannot reach it.
-       THE CLAUSES ARE THE ORIGINAL CONJUNCTION REORDERED, NOT STRENGTHENED — a fold is a conjunction, so the
-       truth value is byte-identical and nothing here is softened. Ordered structural-first, they separate: no
-       body param at all (the POST never ran, OR the serialization yielded nothing readable — the one clause
-       whose second reading should ever send anyone at that machine) from a schema that is present and missing
-       a field (the walk ran and dropped a member). Two different next steps that used to be one 0.
-       THE FIRST CLAUSE STILL DOES NOT ASSERT THE RECORD'S ADDRESS AND THE ONES BELOW IT NOW DO, which is not
-       an inconsistency — it is the split. The `"location":"body"` clause is the one whose second reading sends
-       somebody at a machine ("the POST never ran, or the serialization yielded nothing"), so it must stay
-       answerable by a body param on ANY record: scoping it would fold that reading into the address and the
-       row would lose it. Every clause AFTER it is a claim about one member of ONE schema, and asked unscoped
-       those were satisfied by any `title` and any `firstPost` anywhere in the document — the join defect, not
-       a localisation choice. The coupling that used to be the reason for leaving them bare is real and is now
-       stated where it can be acted on: the scoped clauses NAME `path-param` in their own message, so a red
-       body row caused by a re-spelled address says so instead of being unfalsifiable to avoid saying it. */
+    /* The JSON body's members, with the literals the code computed. */
     const char *body_param_why = NULL;
     int body_param = 1;
-    fold_row(&body_param, &body_param_why, !!strstr(js, "\"location\":\"body\""),
-             "no body param on the surface AT ALL — either the POST statement never ran or its "
-             "`body:` JSON.stringify produced nothing a schema could be read out of; `path-param` is the row "
-             "that separates those, since it asserts the same statement's record and nothing about the body");
+    fold_row(&body_param, &body_param_why, emitted_record_has(js, "/v1/users/{state.id}/posts", "\"body\":{\"encoding\":\"json\""),
+             "the POST's record states no JSON body; `path-param` says whether there is a record");
     fold_row(&body_param, &body_param_why,
-             param_value_is(js, "/v1/users/{state.id}/posts", "title", "firstPost"),
-             "the body schema is there and this statement's own record does not carry `title` = `firstPost` — "
-             "the walk dropped the member, or it lost the computed literal. IT CAN ALSO MEAN THE ADDRESS "
-             "MOVED: this clause is scoped to `/v1/users/{state.id}/posts`, so a re-spelled path reddens it "
-             "here as well, and `path-param` is the row that says which of the two it is");
-    fold_row(&body_param, &body_param_why, !!strstr(js, "\"name\":\"count\""),
-             "the body schema is there and `count` is missing — one member was dropped from the walk");
+             body_field_is(js, "/v1/users/{state.id}/posts", "title", "firstPost") &&
+             body_field_is(js, "/v1/users/{state.id}/posts", "count", "3"),
+             "the body's record lacks a member, or the literal the code computed for it");
     /* THE ALIGNED EXAMPLE: the shape's hole and the concolic's concrete URL line up segment for segment, so the
        path param carries `visible` — the value the document actually has. The query param on the same record is
        what proves all three locations coexist rather than one overwriting the others. */
@@ -234,66 +207,16 @@ static void probes_fetchreply(const char *js, Probe *tab, int *n) {
              "the bytes");
     fold_value_only(&body_bytes, &body_bytes_why, js, "/api/bodybytes", "kind", "truetrue",
                     "§6.4.1/§6.4.2 the two results are not an ArrayBuffer and a Uint8Array");
-    /* THE SPAN REACHED THE @H SURFACE AS A NAMED FIELD -- the whole point of recording which BYTES of a body
-       came from an unknown, and the thing that turns "replay these bytes verbatim" into a field a reviewer can
-       vary. §10.4.5.18's store records the range; endpoint.c names it `body[<off>:<end>]` at location
-       "body"; this asks whether that survived to the record.
-       THE RUNGS ARE ENTAILED, WHICH IS WHAT MAKES THE LOWEST 0 THE LOCALISATION: the third implies the second
-       by construction (a param named `body[1:2]` at location "body" IS a param at location "body"), and the
-       second implies the first. A ladder whose rung does not imply its predecessor has a false contract and
-       the finding is the ladder.
-       ASKED INSIDE THIS RECORD'S OWN SPAN and never of the whole document, for the reason the path-param row
-       one screen down gives: `"location":"body"` asked of the document is answered by ANY param of ANY
-       record, including two different params of two different records, which is the join this is written to
-       refuse. The emitter writes the two fields ADJACENT, so one needle is the join. */
+    /* The Uint8Array [65, screen.width, 66, 67] as a body: one unknown byte between known ones, holding ToUint8 of the
+       screen width's example, 1920. */
     const char *body_span_why = NULL;
- int body_span = 1;
-    fold_row(&body_span, &body_span_why, !!strstr(js, "\"/api/bodyspan\""),
-             "NOT REACHED: there is no /api/bodyspan record at all, so the typed-array-body statement never "
-             "ran and the clauses below are not being reported on. That is the SCHEDULE");
-    fold_row(&body_span, &body_span_why, emitted_record_has(js, "/api/bodyspan", "\"location\":\"body\""),
-             "the record carries no param at location \"body\" -- the body's bytes reached this surface with "
-             "no field named off them, so a reviewer is handed an opaque blob and §10.4.5.18's span record "
-             "bought nothing");
+    int body_span = 1;
+    fold_row(&body_span, &body_span_why, !!strstr(js, "\"/api/bodyspan\""), "NOT REACHED: there is no /api/bodyspan record");
     fold_row(&body_span, &body_span_why,
-             emitted_record_has(js, "/api/bodyspan", "\"name\":\"body[1:2]\",\"location\":\"body\""),
-             "a body param is named but not `body[1:2]` -- the unknown was written at ELEMENT 1 of a "
-             "Uint8Array with concrete neighbours either side, so the range is one byte at offset 1 and a "
-             "different one is the store's offset arithmetic disagreeing with the element that was written");
-    /* AND WHAT CURRENTLY STANDS AT THAT RANGE, WHICH IS A SEPARATE ROW BECAUSE THE TWO ARE NOT ENTAILED. The
-       ladder above asks whether the unknown byte RANGE reached the record as an addressable param; this asks
-       whether the bytes it addresses reached it too, and neither implies the other: a store that names the
-       ranges and drops the bytes hands a reviewer an address with nothing at it, and one that publishes the
-       bytes under a range nobody named hands them an opaque blob. Folded into one ladder they would put a 1
-       above a 0 the first time either half broke alone, which is the false contract the entailment note above
-       exists to refuse — so the same document answers two rows rather than one row with four rungs.
-       THE VALUE IS PREDICTED IN FULL AND THAT IS THE CLAIM. `u8` is [65, screen.width, 66, 67];
-       §10.4.5.18 TypedArraySetElement ( obj, index, value ) stores the unknown's OWN EXAMPLE through the real
-       coercion (core/frame/screen.c's SCREEN_WIDTH is 1920 and ToUint8 of 1920 is 128), so the data block
-       holds 0x41 0x80 0x42 0x43 and its base64 is `QYBCQw==`. A rung that asked only for the KEY would pass
-       over a store that published four zero bytes — which is exactly the value known only to satisfy a gate
-       that §@H forbids, and the one wrong answer this capability is able to give. The middle rung is kept
-       under it anyway so that a MISSING key and a WRONG value are two different localisations rather than one.
-       NOTHING HERE ASKS THAT THESE BYTES ARE NOT PUBLISHED AS `bodyBase64`, and that is a deliberate absence:
-       solver/endpoint.c asserts the three keys are exclusive at its own emit, and a probe row restating an
-       invariant a DCHECK already holds is the second copy §AN-AUDITOR-DERIVES-THE-RULE forbids — it would
-       read 1 in every build where the abort is compiled in and say nothing the abort has not already said. */
-    const char *body_ex_why = NULL;
- int body_ex = 1;
-    fold_row(&body_ex, &body_ex_why, !!strstr(js, "\"/api/bodyspan\""),
-             "NOT REACHED: there is no /api/bodyspan record at all, so the typed-array-body statement never "
-             "ran and the clauses below are not being reported on. That is the SCHEDULE");
-    fold_row(&body_ex, &body_ex_why, emitted_record_has(js, "/api/bodyspan", "\"bodyExampleBase64\":\""),
-             "the record names the body's unknown byte range and carries no example bytes -- so a reviewer "
-             "is handed an ADDRESS with nothing at it and can change WHICH value the range carries without "
-             "seeing what it currently carries, which is the half the span params cannot state");
-    fold_row(&body_ex, &body_ex_why,
-             emitted_record_has(js, "/api/bodyspan", "\"bodyExampleBase64\":\"QYBCQw==\""),
-             "the example bytes are present and are not `QYBCQw==` -- the statement writes [65, screen.width, "
-             "66, 67] into a Uint8Array and screen.width's example is 1920, so the block is 0x41 0x80 0x42 "
-             "0x43. All-zero bytes here (`AAAAAA==`) are the store having INVENTED a byte for the unknown "
-             "rather than writing its example, and any other value is the example or the concrete "
-             "neighbours disagreeing with what the statement wrote");
+             emitted_record_has(js, "/api/bodyspan", "\"encoding\":\"bytes\",\"nodes\":[{\"type\":\"bytes\",\"spans\":[{\"length\":1,"
+                                                     "\"base64\":\"QQ==\"},{\"length\":1,\"base64\":\"gA==\",\"root\":") &&
+             emitted_record_has(js, "/api/bodyspan", "},{\"length\":2,\"base64\":\"QkM=\"}]"),
+             "the body's record does not state the byte the unknown was written into apart from its neighbours");
     /* THE LATCH TIME-TRAVELS: two arms forked BEFORE either read one shared reply, and BOTH read it. If the
        body-used flag did not ride the COW delta, the second arm's read would throw and only one tag would be
        here — which is exactly what it did, as a `body stream already read` page error. */
@@ -605,7 +528,6 @@ static void probes_fetchreply(const char *js, Probe *tab, int *n) {
         { "clone-body", clone_body, "/api/clonebody", SESS_EXPLORE, clone_body_why },
         { "body-bytes", body_bytes, "/api/bodybytes", SESS_EXPLORE, body_bytes_why },
         { "body-span", body_span, "/api/bodyspan", SESS_EXPLORE, body_span_why },
-        { "body-example", body_ex, "/api/bodyspan", SESS_EXPLORE, body_ex_why },
         { "body-iso", body_iso, "/api/bodyiso", SESS_EXPLORE, body_iso_why },
         { "verb-key", verb_key, "/api/echo", SESS_EXPLORE },
         { "hdrs", hdrs, "/api/hdrs?", SESS_EXPLORE, hdrs_why },

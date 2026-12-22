@@ -520,7 +520,7 @@ static JSValue usp_half_serialized(JSContext *ctx, JSValueConst half)
         JS_FreeCString(ctx, b);
     }
     JS_FreeValue(ctx, of);
-    return concolic_is(half) ? concolic_new_derived(ctx, "urlencode", &half, 1, r) : r;
+    return concolic_is(half) ? concolic_new_derived_kept(ctx, "urlencode", &half, 1, r) : r;
 }
 
 /* §5.2's serialization of a known list whose names are known and some of whose values are not: the page's bytes and

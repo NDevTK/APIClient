@@ -1518,7 +1518,7 @@ mod tests {
         assert_eq!(row.credentials, vec![Some("include".to_owned()), None]);
         assert_eq!(row.params[0].examples[0].provenance, Provenance::Derived);
         assert_eq!(
-            row.params[0].minimum,
+            row.params[0].domain.minimum,
             Some(Bound {
                 value: "5".to_owned(),
                 inclusive: false

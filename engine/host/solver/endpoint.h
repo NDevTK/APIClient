@@ -33,52 +33,30 @@ void    endpoint_verify_alias(const char *key, const char *of);
    whose shape `value` is (solver/concolic.h's concolic_root_c), NULL where the value is bytes. */
 typedef struct { const char *name, *value, *root; } EndpointHeader;
 
-/* The request body the page composed. `mime` is the content type the request sends (the header list's, else
-   the one Fetch §5.4 "Request class" step 37.4 extracts) and decides how the bytes are read: a JSON MIME type
-   (MIME Sniffing §4.6 "MIME type groups") or `text/plain` as a JSON object of name -> value, and
-   `application/x-www-form-urlencoded` by the query grammar. A body none of whose fields were named is kept
-   under the key its `kind` selects; nothing decodes bytes into fields by protocol, because the page's own
-   serializer already ran with the real names and values. A body composed as a string names its fields
-   anyway: concatenation carries each operand's display form into the shape, so `'{"id":"' + id + '"}'`
-   arrives as `{"id":"{state}.id"}`. Bytes, type, kind and spans are one fact, hence one struct. Borrowed
-   for the call. */
-
-/* Whose bytes `EndpointBody.bytes` are, which decides whether they may be replayed. It has no safe default:
-   its zero is EPB_UNSTATED and endpoint_record refuses it, so forgetting is not an exemption. Every producer
-   already knows which arm its body took from core/fetch/body.h. Each kind is emitted under its own key so a
-   consumer never composes the claim:
-     EPB_SENT    -> `bodyBase64`: the bytes the request sends (encoded with the engine's own base64 codec).
-     EPB_SHAPE   -> `bodyShape`: the engine's display spelling of an unknown body (body.h's BODY_SHAPE). Its
-                    characters look like a payload; publishing them as sent bytes would hand a reviewer a
-                    request nobody made.
-     EPB_EXAMPLE -> `bodyExampleBase64`: an example of the payload, which is the page's bytes where it computed
-                    them, an unknown's example inside an EndpointBodySpan, and an unwritten byte inside a span
-                    with no example (ECMAScript §10.4.5.18 TypedArraySetElement skips that write). Never
-                    replayable. A body with spans must be this kind, which endpoint_record asserts. */
+/* Whose bytes `EndpointBody.bytes` are. Its zero is EPB_UNSTATED and endpoint_record refuses it, so forgetting is not an
+   exemption; every producer knows which arm its body took from core/fetch/body.h. */
 typedef enum {
-    EPB_UNSTATED = 0,   /* nobody said; endpoint_record refuses it */
-    EPB_SENT,           /* bytes the page composed — what the request will actually send, replayable */
-    EPB_SHAPE,          /* the engine's display spelling of an unknown body; never bytes the page sent */
-    EPB_EXAMPLE         /* an example of the body, with the spans that say where it is unknown; never replayable */
+    EPB_UNSTATED = 0,
+    EPB_SENT,           /* what the request sends */
+    EPB_SHAPE,          /* the display spelling of an unknown body, which `text` is */
+    EPB_EXAMPLE         /* what the request sends outside its spans, which say where it is unknown */
 } EndpointBodyKind;
 
-/* A byte range of the body the page did not determine, and where it came from: ECMAScript §10.4.5.18
-   TypedArraySetElement ( obj, index, value )'s record of an unknown written into a typed array, projected
-   onto this surface without the solver learning what a BodyState is. It lets a reviewer edit a byte-built
-   payload rather than replay it, with no protocol decoder. `shape` is never NULL; `example` is NULL when the
-   unknown had none, which states that nobody knows those bytes and is never a hole for a default. Spans are
-   sorted and disjoint (asserted), and each becomes a body param named `body[off:end]`. Borrowed for the
-   call. */
-/* `root` is the span's unknown's delivery root, NULL for none; `ident` its identity, which its domain rows are read
-   under, NULL for none. */
-typedef struct { size_t off, len; const char *shape, *example, *root, *ident; } EndpointBodySpan;
+/* A byte range of the body the page did not determine (ECMAScript §10.4.5.18 TypedArraySetElement's record of an unknown
+   written into a buffer): `known` where the bytes there are the unknown's example and not ones nobody wrote, `root` its
+   delivery root and `ident` its identity, whose domain the record states, each NULL for none, and `shape` its display
+   spelling, never NULL. Sorted and disjoint. */
+typedef struct { size_t off, len; bool known; const char *shape, *root, *ident; } EndpointBodySpan;
 
-/* `root` is the delivery root of an EPB_SHAPE body's unknown, NULL for every other kind. `node` is the body as the
-   structure the page composed it from (solver/body_node.h) in `encoding`, borrowed, NULL where the producer states
-   none. Every one is made by endpoint_body, which sets every field, and a producer then writes the ones it has more to
-   say about; `made` is what the record's entry knows one by. */
+/* The request body the page composed. `mime` is the content type the request sends (the header list's, else the one
+   Fetch §5.4 "Request class" step 37.4 extracts) and decides how the text is read: a JSON MIME type (MIME Sniffing §4.6
+   "MIME type groups"), `application/x-www-form-urlencoded`, or `text/plain`, which is read as JSON where it is one.
+   `text` is the unknown an EPB_SHAPE body is, JS_UNDEFINED for every other kind; `node` the body as the structure the
+   producer composed it from (solver/body_node.h) in `encoding`, NULL where it is left to be read off the text. Borrowed
+   for the call. Every one is made by endpoint_body, which sets every field, and a producer then writes the ones it has
+   more to say about; `made` is what the record's entry knows one by. */
 typedef struct { const char *mime, *bytes; size_t len; EndpointBodyKind kind;
-                 const EndpointBodySpan *span; int nspan; const char *root;
+                 const EndpointBodySpan *span; int nspan; JSValueConst text;
                  BodyNode *node; BodyEncoding encoding; uint32_t made; } EndpointBody;
 EndpointBody endpoint_body(const char *mime, const char *bytes, size_t len, EndpointBodyKind kind);
 
@@ -298,8 +276,8 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
 /* The @H surface as a malloc'd JSON array (caller frees), one object per record not marked an asset; it is an
    array and not a document because result.h composes the document. Record keys:
      `identity` (solver/novelty.h's spelling of the record's identity); `method`; `url` (the path shape);
-       `addressSpans` (`url` as spans, a hole's with its root); `body` (solver/body_node.h); `bodyMime` with one of `bodyBase64`, `bodyShape` or
-       `bodyExampleBase64` (see EndpointBodyKind); `provenance` (`observed`|`derived`|`forced`); `driven`
+       `addressSpans` (`url` as spans, a hole's with its root); a request body as `body` (solver/body_node.h), or as
+       `bodyBase64`, the bytes it sends, where no structure was read, with its type as `bodyMime`; `provenance` (`observed`|`derived`|`forced`); `driven`
        (a boolean: the sighting was minted inside a drive of a function the page never called); `door`;
        `mintedAt` (`pre-program`|`post-program`); `addressClass`; `witnessClass`; `witness`
        (below); `addressRoot` (null for a `concrete` address, false when the value has no root, else the

@@ -81,9 +81,9 @@ static void probes_uspiter(const char *js, Probe *tab, int *n) {
     fold_row(&uw_tt, &uw_why, !!strstr(js, "\"/api/uspa-body\""),
              "NOT REACHED: there is no /api/uspa-body record, so the list given the fragment was never sent as a "
              "body");
-    fold_row(&uw_tt, &uw_why, emitted_record_has(js, "/api/uspa-body", "{location.hash}.urlencode()"),
-             "Fetch §5.2's URLSearchParams arm: a list holding an unknown half was extracted as known bytes, so "
-             "the body is the half's display shape and not the unknown the list's serialization derives");
+    fold_row(&uw_tt, &uw_why, emitted_record_has(js, "/api/uspa-body", "{\"type\":\"fields\",\"members\":1},{\"name\":\"h\",\"type\":\"string\",\"spans\":[{") &&
+                              emitted_record_has(js, "/api/uspa-body", "location.hash"),
+             "Fetch §5.2's URLSearchParams arm: a list holding an unknown half is not recorded as its entries");
     /* A fetch() of a URL object whose record is unknown: the address is the unknown the URL serializes to. */
     const char *ur_why = NULL; int ur_tt = 1;
     fold_row(&ur_tt, &ur_why, param_value_is(js, "/api/uspa-done", "n", "1"),

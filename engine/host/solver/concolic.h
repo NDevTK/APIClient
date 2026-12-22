@@ -1360,6 +1360,9 @@ JSValue     concolic_new_derived_kept(JSContext *ctx, const char *op, const JSVa
 /* The operands `v` was derived from where concolic_new_derived_kept minted it by `op`, in `*out` (borrowed,
    `v`'s), answering their count; 0 for any other value. Side-effect-free. */
 int         concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out);
+/* Whether `v` is a §13.15.3 string concatenation, with its two sides in `side` (borrowed, `v`'s): a concolic, or
+   undefined for the one side that is the page's own bytes, which `*lit` names. */
+int         concolic_concat_sides(JSValueConst v, JSValueConst side[2], const char **lit);
 /* A run of a value's units after the page's own bytes at its start: `read` (borrowed) a whole read of a declared
    address component, or of its getter, whose value begins with `prefix` (`/` the path, `?` the query, `#` the
    fragment) or, for the last two, is empty; `led` is 0 for a path without its first `/`. With `read` undefined, the

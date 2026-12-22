@@ -61,11 +61,8 @@
    the payload are the value which entered at the page's own query string is an OBSERVATION of that run —
    which is why it answers for an encoding this engine has never heard of, and why a wire decoder keyed on a
    MIME pattern is the recognizer §Architecture bans rather than a second way of getting the same answer.
-   `example` IS ABSENT RATHER THAN ZERO WHERE THE UNKNOWN CARRIES NONE. §10.4.5.18's arm skips the block write
-   entirely for an unknown with no example, because a byte in a buffer is indistinguishable from a byte the
-   page computed and inventing one is §@H's value known only to satisfy a gate. The absence rides here for the
-   same reason: a consumer must be able to tell a byte whose value the run computed from a byte nobody knows
-   the value of, and those two are one default apart.
+   `known` says whether the block's bytes there are the unknown's example: §10.4.5.18 writes none for an unknown
+   that has none, and a consumer must be able to tell such a byte from one the run computed.
    `shape` IS NEVER NULL — a live concolic always has one (solver/concolic.c mints it with the value) — so the
    pair states §@H's two facts together: PROVENANCE here, and the DOMAIN at whatever reads it, looked up under
    `ident`, the identity of the one unknown the row is (NULL for a row coalesced over several). */
@@ -73,7 +70,7 @@ typedef struct {
     size_t off;        /* byte offset into the body's bytes */
     size_t len;        /* bytes covered — the element's width */
     char  *shape;      /* the unknown's display shape; never NULL */
-    char  *example;    /* the unknown's own example as text, or NULL where it has none */
+    bool   known;      /* the bytes are the unknown's example; false where nobody wrote them */
     char  *root;       /* the unknown's delivery root (solver/concolic.h's concolic_root_c), or NULL for none */
     char  *ident;      /* the unknown's identity (concolic_ident_c), or NULL for none or a coalesced row */
 } BodySpan;

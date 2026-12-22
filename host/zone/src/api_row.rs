@@ -5,14 +5,17 @@
 
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
-    AddressRoot, ApiRow, Assumed, Assumption, AttackerRoots, Body, BodyClaim, Bound, Delivery,
-    Example, InputClass, LooseEq, Needs, Over, Param, Predicate, Proof, Provenance, RecordClass,
-    Root, Segment, SourceInput, UrlAuthority, Verification, Witness,
+    AddressRoot, ApiRow, Assumed, Assumption, AttackerRoots, Body, BodyContent, Bound, Delivery,
+    Domain, Example, InputClass, LooseEq, Needs, Over, Param, Predicate, Proof, Provenance,
+    RecordClass, Root, Segment, SourceInput, UrlAuthority, Verification, Witness,
 };
 use serde_json::{Map, Value};
 
+use crate::body_row;
 use crate::egress_url::EgressUrl;
-use crate::row_json::{Read, array, bool_of, flag, member, object, str_of, text, texts, texts_if};
+use crate::row_json::{
+    Read, array, bool_of, count, flag, member, object, str_of, text, text_if, texts, texts_if,
+};
 
 /// The URL-authority signal of `address` of class `class`: egress_url's marker where the address is concrete
 /// and parses, unknown otherwise, since a miss is not a fact in the deny direction.
@@ -160,8 +163,12 @@ fn bound(o: &Map<String, Value>, inclusive: &str, exclusive: &str) -> Read<Optio
     }
 }
 
-fn param(v: &Value, provenance: Provenance) -> Read<Param> {
-    let o = object(v, "params")?;
+/// The claims `o` states of a value (solver/body_node.h's `domain`, whose keys a param's own object holds).
+pub fn domain(o: &Map<String, Value>) -> Read<Domain> {
+    let list = |key: &str| -> Read<&[Value]> {
+        o.get(key)
+            .map_or(Ok(&[]), |v| Ok(array(v, key)?.as_slice()))
+    };
     let (minimum, maximum) = match o.get("bounds") {
         None => (None, None),
         Some(b) => {
@@ -172,9 +179,12 @@ fn param(v: &Value, provenance: Provenance) -> Read<Param> {
             )
         }
     };
-    let predicates = match o.get("predicates") {
-        None => Vec::new(),
-        Some(p) => array(p, "predicates")?
+    let length = |key: &str| o.contains_key(key).then(|| count(o, key)).transpose();
+    Ok(Domain {
+        excludes: texts_if(o, "excludes")?,
+        minimum,
+        maximum,
+        predicates: list("predicates")?
             .iter()
             .map(|p| {
                 let p = object(p, "predicates")?;
@@ -185,10 +195,7 @@ fn param(v: &Value, provenance: Provenance) -> Read<Param> {
                 })
             })
             .collect::<Read<_>>()?,
-    };
-    let loosely_equals = match o.get("looselyEquals") {
-        None => Vec::new(),
-        Some(l) => array(l, "looselyEquals")?
+        loosely_equals: list("looselyEquals")?
             .iter()
             .map(|l| {
                 let l = object(l, "looselyEquals")?;
@@ -198,7 +205,23 @@ fn param(v: &Value, provenance: Provenance) -> Read<Param> {
                 })
             })
             .collect::<Read<_>>()?,
-    };
+        input_type: text_if(o, "inputType")?,
+        pattern: text_if(o, "pattern")?,
+        min_length: length("minLength")?,
+        max_length: length("maxLength")?,
+        required: o.contains_key("required") && bool_of(o, "required")?,
+        options: list("options")?
+            .iter()
+            .map(|x| {
+                let x = object(x, "options")?;
+                Ok((str_of(x, "value")?, str_of(x, "label")?))
+            })
+            .collect::<Read<_>>()?,
+    })
+}
+
+fn param(v: &Value, provenance: Provenance) -> Read<Param> {
+    let o = object(v, "params")?;
     Ok(Param {
         name: str_of(o, "name")?,
         location: str_of(o, "location")?,
@@ -207,35 +230,20 @@ fn param(v: &Value, provenance: Provenance) -> Read<Param> {
             .into_iter()
             .map(|text| Example { text, provenance })
             .collect(),
-        excludes: texts_if(o, "excludes")?,
-        minimum,
-        maximum,
-        predicates,
-        loosely_equals,
+        domain: domain(o)?,
     })
 }
 
 fn body(o: &Map<String, Value>) -> Read<Option<Body>> {
-    let claims = [
-        ("bodyBase64", BodyClaim::Sent as fn(String) -> BodyClaim),
-        ("bodyShape", BodyClaim::Shape),
-        ("bodyExampleBase64", BodyClaim::Example),
-    ];
-    let mut found = None;
-    for (key, make) in claims {
-        if let Some(v) = o.get(key) {
-            if found.is_some() {
-                return Err("more than one body claim".to_owned());
-            }
-            found = Some(make(text(v, key)?));
-        }
-    }
-    let mime = o.get("bodyMime").map(|m| text(m, "bodyMime")).transpose()?;
-    match found {
-        Some(claim) => Ok(Some(Body { mime, claim })),
-        None if mime.is_some() => Err("`bodyMime` with no body".to_owned()),
-        None => Ok(None),
-    }
+    let mime = text_if(o, "bodyMime")?;
+    let content = match (o.get("body"), text_if(o, "bodyBase64")?) {
+        (Some(b), None) => BodyContent::Composed(body_row::read(b)?),
+        (None, Some(sent)) => BodyContent::Sent(sent),
+        (Some(_), Some(_)) => return Err("a body states a structure and unread bytes".to_owned()),
+        (None, None) if mime.is_some() => return Err("`bodyMime` with no body".to_owned()),
+        (None, None) => return Ok(None),
+    };
+    Ok(Some(Body { mime, content }))
 }
 
 /// An assumed decision's `over`, refused when empty, out of concolic.h's order, repeated or unknown.

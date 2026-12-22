@@ -1703,13 +1703,14 @@ static int sj_op_push(JSContext *ctx, JSJsonStr *s, JSValue x)
     return 0;
 }
 
-/* The output written since the last segment, as a String, outside an open unknown's frame; the empty String
-   inside one, whose output its unknown stands for. */
+/* The output written since the last segment, as a String, outside an open unknown's frame; undefined inside one, whose
+   output its unknown stands for. */
 static JSValue sj_segment(JSContext *ctx, JSJsonStr *s)
 {
     int from = s->tmpl_at, to = s->b.len;
 
-    if (s->span_sp != 0 || from == to) return js_empty_string(ctx->rt);
+    if (s->span_sp != 0) return JS_UNDEFINED;
+    if (from == to) return js_empty_string(ctx->rt);
     DCHECK(from < to, "a JSON.stringify template segment starts past the output written");
     s->tmpl_at = to;
     return s->b.is_wide_char ? js_new_string16_len(ctx, str16(s->b.str) + from, to - from)

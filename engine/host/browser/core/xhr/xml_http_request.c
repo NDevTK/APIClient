@@ -92,8 +92,8 @@ typedef struct {
        `request_body_is_shape` says and `request_body_class` (core/fetch/fetch.h's FetchBodyClass) grades, so
        a host is told what the bytes are and never sends a shape. */
     JSValue request_body;
-    /* the delivery root of the unknown a shape body (`request_body_is_shape`) spells, a JS string, else JS_NULL */
-    JSValue request_body_root;
+    /* the unknown a shape body (`request_body_is_shape`) spells, else JS_UNDEFINED */
+    JSValue request_body_unknown;
     uint8_t  request_body_class;
     uint8_t  request_body_is_shape;
     JSValue override_mime;     /* override MIME type — a JS string, or JS_NULL */
@@ -166,7 +166,7 @@ static int g_run_stepid = -1;      /* the fetch/response lifecycle machine, mint
    walk the same offsets. */
 #define XO(f) (uint16_t)offsetof(XhrData, f)
 static const uint16_t XHR_VALS[] = {
-    XO(upload), XO(method), XO(url), XO(url_src), XO(author_headers), XO(request_body), XO(request_body_root),
+    XO(upload), XO(method), XO(url), XO(url_src), XO(author_headers), XO(request_body), XO(request_body_unknown),
     XO(override_mime),
     XO(response_headers), XO(status_text), XO(sent_at), XO(response_url), XO(received), XO(response_object), XO(timeout),
 };
@@ -614,7 +614,7 @@ static void xhr_reset_request(JSContext *ctx, JSValueConst self, XhrData *d)
     d->send_invoked = 0;
     xhr_set(ctx, self, d, &d->author_headers, JS_NewArray(ctx));
     xhr_set(ctx, self, d, &d->request_body, JS_NULL);
-    xhr_set(ctx, self, d, &d->request_body_root, JS_NULL);
+    xhr_set(ctx, self, d, &d->request_body_unknown, JS_UNDEFINED);
     d->request_body_is_shape = 0;   /* the arm goes with the body it describes */
     d->request_body_class = FETCH_BODY_NONE;
     d->request_prov = -1;           /* the grade goes with the request it is about */
@@ -2146,9 +2146,7 @@ static void xhr_record_endpoint(JSContext *ctx, const XhrData *d)
             eb.mime = body_ct; eb.bytes = body; eb.len = body_len;
             /* Carried from the extraction, because a display shape and a body that spells one are the same bytes. */
             eb.kind = d->request_body_is_shape ? EPB_SHAPE : EPB_SENT;
-            /* The unknown's root the store site carried beside the arm, borrowed for the call. */
-            eb.root = d->request_body_is_shape && JS_IsString(d->request_body_root)
-                    ? JS_ToCString(ctx, d->request_body_root) : NULL;
+            eb.text = d->request_body_unknown;
             /* This producer does not know which of its bytes are unknown input.
 
                Named residual. Not covered: core/fetch/body.c's span record, which names the byte ranges of the
@@ -2167,7 +2165,6 @@ static void xhr_record_endpoint(JSContext *ctx, const XhrData *d)
     endpoint_record(ctx, method, xhr_request_address(d), eh, (int)n, ebp,
                     xhr_request_prov(d), xhr_request_driven(d), EPD_XHR, xhr_credentials_mode(d));
     body = NULL;
-    if (ebp && ebp->root) JS_FreeCString(ctx, ebp->root);
     free(body_ct);
     if (owned) {
         for (i = 0; i < n * 3; i++) if (owned[i]) JS_FreeCString(ctx, owned[i]);
@@ -2836,7 +2833,7 @@ static int js_xhr_send_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
         JS_FreeValue(ctx, in);
         in = JS_UNDEFINED;
         xhr_set(ctx, hdr->this_val, d, &d->request_body, JS_NULL);
-        xhr_set(ctx, hdr->this_val, d, &d->request_body_root, JS_NULL);
+        xhr_set(ctx, hdr->this_val, d, &d->request_body_unknown, JS_UNDEFINED);
         d->request_body_is_shape = 0;   /* the arm goes with the body it describes */
         d->request_body_class = FETCH_BODY_NONE;
         s->body_len = 0;
@@ -2861,11 +2858,7 @@ static int js_xhr_send_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
             xhr_set(ctx, hdr->this_val, d, &d->request_body,
                     JS_NewArrayBufferCopy(ctx, (const uint8_t *)(bbytes ? bbytes : ""), blen));
             CHECK(!JS_IsException(d->request_body), "XMLHttpRequest: OOM holding a request body's bytes");
-            {
-                const char *root = d->request_body_is_shape ? concolic_root_c(b.unknown) : NULL;
-
-                xhr_set(ctx, hdr->this_val, d, &d->request_body_root, root ? JS_NewString(ctx, root) : JS_NULL);
-            }
+            xhr_set(ctx, hdr->this_val, d, &d->request_body_unknown, JS_DupValue(ctx, b.unknown));
             s->body_len = (double)blen;
             body_state_free(JS_GetRuntime(ctx), &b);
             /* Step 4's Content-Type: the author's own wins, and only an absent one takes the extracted type. */
@@ -3099,8 +3092,9 @@ static int js_xhr_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     /* Initialization, not writes: the record is unreachable until JS_SetOpaque and its slots hold nothing to
        release, so these are assigned directly and not through xhr_set. */
     d->upload = upload;
-    d->method = d->url = d->url_src = d->request_body = d->request_body_root = d->override_mime =
+    d->method = d->url = d->url_src = d->request_body = d->override_mime =
         d->response_object = JS_NULL;
+    d->request_body_unknown = JS_UNDEFINED;
     d->author_headers = JS_NewArray(ctx);
     d->response_headers = JS_NewArray(ctx);
     d->status_text = JS_NewString(ctx, "");

@@ -10,6 +10,7 @@
 #include "solver/novelty.h"   /* what a mint or a header gain is worth: its identity against the product */
 #include "solver/pending.h"   /* …and PROV_*, the vocabulary those words spell */
 #include "solver/act_list.h"   /* the acts a sighting's flow performed */
+#include "solver/body_text.h"  /* a body read back from its text */
 #include "solver/attack.h"     /* a verification's attack, composed as a PoC's is */
 #include "solver/witness_verify.h"   /* the queue an eligible witness is verified through */
 #include "solver/witness_set.h"      /* a witness's entries, shared with the witnesses under it */
@@ -200,18 +201,11 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                     depended on, sorted by source, the weakest class any asked sighting's path needed of it (one
                     that did not depend on it needed `any`), over `inp_asked` asked sightings. */
                  struct EpInput *inp; int ninp, inp_asked;
-                 /* The body this engine had no field reader for (endpoint.h): set only where `body_params` named
-                    nothing, so never a second spelling of `params`' fields, and never overwritten, since a request
-                    body is one example. Exactly one of two fields is set: `body_b64` is bytes the request sends, a
-                    replay claim; `body_shape` is the display spelling of a body built from unknown external input,
-                    naming the source and not replayable. The key each is emitted under tells a consumer which.
-                    `body_example_b64` is a different claim about a different body: the bytes of a body whose
-                    unknown ranges are named on `params`, set beside named fields (the span params say where a
-                    reviewer edits, these bytes what stands there now). It makes no replay claim, since some bytes
-                    are an unknown's example, so it cannot share `body_b64`'s key. */
-                 char *body_mime, *body_b64, *body_shape, *body_example_b64;
+                 /* The first sighting's body: its type, and the bytes the request sends where no structure was read
+                    (`body_node` below), which are the page's own and never an unknown's spelling. */
+                 char *body_mime, *body_b64;
                  /* The body's structure and encoding (solver/body_node.h), one reference, with every sighting's
-                    texts merged into it; NULL while no sighting stated one. */
+                    texts merged into it; NULL while no sighting had one. */
                  BodyNode *body_node; BodyEncoding body_encoding;
                  Witness *wit; int nwit, witcap;
                  /* The record's identity against the product (solver/novelty.h), over exactly the fields
@@ -1824,300 +1818,134 @@ static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, 
     return json_buf_take(&p);
 }
 
-/* The value of one body field in the string vocabulary every other value on this surface speaks: the literal the
-   code computed, or its `{shape}` where it computed none. The value came out of JS_ParseJSON, so it holds no getter
-   and no page `toString`, and this conversion cannot run page code or throw. A field whose value is an object or
-   array is recorded by name with no value: a real field, but a nested document cannot be carried by a flat
-   name -> string record without inventing a naming convention for its members. */
-static char *body_field_text(JSContext *ctx, JSValueConst v) {
-    const char *s;
-    char *r;
+/* A body composed in a buffer as its bytes, each range an unknown was written into its own span: nothing decodes, since
+   the page's own serializer ran with the real names and values. */
+static BodyNode *body_bytes_node(const EndpointBody *body) {
+    BodyNode *leaf = body_node_bytes();
+    const uint8_t *bytes = (const uint8_t *)body->bytes;
+    size_t at = 0;
 
-    if (JS_IsObject(v)) return NULL;
-    s = JS_ToCString(ctx, v);
-    /* Every value JS_ParseJSON produces is a primitive or a plain object, and objects left above, so this
-       conversion runs no page code and fails only on allocation: a CHECK, since a compiled-out assert would hand
-       `strdup` a NULL in release. */
-    CHECK(s, "endpoint: OOM rendering a JSON request body's field value");
-    r = reclaim_strdup(s);
-    CHECK(r, "endpoint: OOM copying a JSON request body's field value");
-    JS_FreeCString(ctx, s);
-    return r;
-}
-
-/* The fields of a body the page's own serializer wrote, named off its spans: the RPC field keys and example values
-   of a real web app, with no decoder needed. Each span is a byte range the run observed an unknown land in, so this
-   walk infers nothing: it prints what the engine recorded while the page's code ran. Asked before the content type,
-   which is why it is a separate walk: Fetch §5.2 BodyInit unions give a BufferSource no type, so a protobuf payload
-   handed to `fetch` as a Uint8Array with no Content-Type arrives with `mime == NULL`, where the reader below returns
-   at its first line. The name is the byte range, because the range is what places the value back: a byte body is
-   substituted by splicing, so `body[17:23]` is this param's address as `region` is a query param's (end exclusive).
-   The value is the example where there is one and the provenance where there is not, kv_pairs' rule for a query
-   param, with the domain read beside both off the same flow by kv_add under the span's unknown's identity. A coalesced run
-   carries no example (core/fetch/body.c drops it when a run grows past one element, since a range's example is
-   bytes and a param value is a NUL-terminated UTF-8 string); its bytes ride the record's `body_example_b64`. */
-static int body_spans_params(KvBuf *out, const EndpointBody *body) {
-    int i, before = out->n;
-
-    if (!body || body->nspan <= 0) return 0;
-    DCHECK(body->span != NULL,
-           "a request body reached the @H surface counting unknown byte ranges it holds no array of — the "
-           "pair is one fact, and reading the count alone walks a pointer its producer never set");
-    for (i = 0; i < body->nspan; i++) {
+    for (int i = 0; i < body->nspan; i++) {
         const EndpointBodySpan *s = &body->span[i];
-        char name[64];
-        int nl;
-        const char *val;
 
-        DCHECK(s->shape != NULL,
-               "an unknown byte range of a request body reached the @H surface with no shape — the shape records "
-               "where the bytes came from, so a range with neither an example nor a source carries nothing a "
-               "reviewer can read");
-        DCHECK(i == 0 || body->span[i - 1].off + body->span[i - 1].len <= s->off,
-               "a request body's unknown byte ranges arrived out of order or overlapping — the capture walks the "
-               "page's view in index order, so two ranges claiming one byte are two records of one body merged");
-        nl = snprintf(name, sizeof name, "body[%zu:%zu]", s->off, s->off + s->len);
-        DCHECK(nl > 0 && nl < (int)sizeof name,
-               "a body span's name did not fit its buffer — the name is two decimal offsets into a body, so a "
-               "truncation here would give two different ranges one param name");
-        val = s->example ? s->example : s->shape;
-        kv_add(out, name, (size_t)nl, val, strlen(val), EP_BODY, 1, s->ident);
+        DCHECKF(at <= s->off && s->off + s->len <= body->len,
+                "a request body's unknown range %zu+%zu overlaps the one before it, which ends at %zu, or passes the "
+                "body's end %zu", s->off, s->len, at, body->len);
+        body_node_bytes_add(leaf, bytes + at, s->off - at, NULL, NULL, NULL);
+        body_node_bytes_add(leaf, s->known ? bytes + s->off : NULL, s->len, s->shape, s->root, s->ident);
+        at = s->off + s->len;
     }
-    return out->n - before;
+    body_node_bytes_add(leaf, bytes + at, body->len - at, NULL, NULL, NULL);
+    return leaf;
 }
 
-/* The request body, read back in its own format: the keys and values a call sends, half of which a POST carries in
-   its payload. The format is decided by the request's own content type, never by sniffing the bytes: a page that
-   sends JSON says so, and a body this engine has no reader for records no fields rather than a guess. Returns how
-   many fields it named, because the caller asks whether anything is left for the zone to read. */
-static int body_params(JSContext *ctx, KvBuf *out, const EndpointBody *body) {
+/* The structure `text` has under the content type `mime`, never one a pattern in its characters suggests. A
+   `text/plain` body is one whose type the page may not have chosen (Fetch §5.2 "BodyInit unions" gives a string that
+   type, so `fetch(u, {method: "POST", body: JSON.stringify(x)})` carries it), so it is JSON where it is an object or an
+   array written in it. NULL where the type has no reader here or the text is not one of its. */
+static BodyNode *body_text_node(JSContext *ctx, const char *mime, JSValueConst text, BodyEncoding *encoding) {
+    BodyNode *node = NULL;
     MimeType mt;
-    char *text;
-    int before = out->n;
 
-    /* The spans first and unconditionally (see body_spans_params). Its params are counted by this function's own
-       `before`, so a body whose only fields are span-named is still a body whose fields were read, which is what
-       the caller asks and what stops the raw-bytes store from making a replay claim over an example. */
-    body_spans_params(out, body);
-    if (!body || !body->bytes) return out->n - before;
-    /* §4.4 "parse a MIME type" is the one reader of a Content-Type in this engine, never a `strcasecmp` against a
-       literal (the C locale's answer where the standard's is ASCII's) and never a private essence split. A type that
-       will not parse is §4.4's failure and reads no fields. */
     mime_type_init(&mt);
-    if (!body->mime || !mime_type_parse(&mt, body->mime, strlen(body->mime))) {
-        mime_type_free(&mt);
-        return out->n - before;
-    }
+    if (mime && mime_type_parse(&mt, mime, strlen(mime)) && mt.type && mt.subtype) {
+        const bool plain = !strcmp(mt.type, "text") && !strcmp(mt.subtype, "plain");
 
-    text = reclaim_malloc(body->len + 1); CHECK(text, "endpoint: OOM request body");
-    memcpy(text, body->bytes, body->len); text[body->len] = 0;
-
-    /* `text/plain;charset=UTF-8` is an undeclared body, not one declared as text: Fetch §5.2 "BodyInit unions" gives
-       a USVString body that type, so `fetch(u, {method:"POST", body: JSON.stringify(x)})`, the commonest POST in a
-       bundle, carries a type the page never chose. Its bytes go through the real JSON parser and either are a
-       name -> value document or are not (a plain-text body fails to parse and records nothing). Not sniffing:
-       nothing branches on a pattern in the bytes; the real codec runs. A type the page did declare is still the
-       only thing consulted for it. */
-    /* Named residual. Not covered: a field read out of a body's text, JSON or form-encoded, holds no reference to
-       the unknown its bytes spell, so its domain rows are not read; a body span's are (body_spans_params). Next
-       diff builds: the surface handed the body's own value, its fields addressed by its hole references
-       (concolic_hole_ident) as the address's are. Absence shows as: a body field with valueClass unknown and no
-       domain keys on a path that filed one over the value it spells. */
-    if (mime_type_is_json(&mt) || (mt.type && mt.subtype && !strcmp(mt.type, "text") && !strcmp(mt.subtype, "plain"))) {
-        /* Named residual. Not covered: the page's request body is parsed to its end inside this call, which
-           runs while the sending flow runs. Next diff: the @H body read as a resting stage of the request's
-           record. Its absence shows as a step overrunning the slice at a request whose JSON body is more than a
-           quantum long. */
-        JSValue v = JS_ParseJSONRecord(ctx, text, body->len, "<@H request body>");
-        /* A page may send bytes that are not the JSON its header claims: the page's fact, not this engine's
-           invariant, so the exception is discharged here, and no field is recorded, the true statement about a
-           body whose fields could not be read. */
-        if (JS_IsException(v)) { JS_FreeValue(ctx, JS_GetException(ctx)); }
-        else if (JS_IsObject(v) && !JS_IsArray(v)) {
-            JSPropertyEnum *tab = NULL;
-            uint32_t n = 0, i;
-            /* A PLAIN OBJECT JS_ParseJSON BUILT, so this walk reaches no trap and no getter: the only way it
-               fails is allocation, which is what a CHECK is for. An `if (ok)` here would turn a body whose
-               fields could not be listed into a body with no fields. */
-            CHECK(JS_GetOwnPropertyNames(ctx, &tab, &n, v, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0,
-                  "endpoint: OOM listing a JSON request body's fields");
-            for (i = 0; i < n; i++) {
-                JSValue pv = JS_GetProperty(ctx, v, tab[i].atom);
-                const char *key = JS_AtomToCString(ctx, tab[i].atom);
-                char *val = body_field_text(ctx, pv);
-                CHECK(key, "endpoint: OOM naming a JSON request body's field");
-                if (key[0]) {
-                    size_t vn = val ? strlen(val) : 0;
-
-                    kv_add(out, key, strlen(key), val ? val : "", vn, EP_BODY,
-                           val && kv_has_hole(val, NULL, val, vn), NULL);
-                }
-                free(val);
-                JS_FreeCString(ctx, key);
-                JS_FreeValue(ctx, pv);
-            }
-            JS_FreePropertyEnum(ctx, tab, n);
+        if (mime_type_is_json(&mt) || plain) {
+            node = body_text_json(ctx, text);
+            *encoding = BODY_ENCODING_JSON;
+        } else if (!strcmp(mt.type, "application") && !strcmp(mt.subtype, "x-www-form-urlencoded")) {
+            node = body_text_form(ctx, text);
+            *encoding = BODY_ENCODING_FORM;
         }
-        JS_FreeValue(ctx, v);
-    } else if (mt.type && mt.subtype && !strcmp(mt.type, "application") &&
-               !strcmp(mt.subtype, "x-www-form-urlencoded")) {
-        /* No example list for a body: see the residual below. */
-        kv_pairs(out, text, NULL, NULL, EP_BODY, NULL, 0);
+        if (node && plain && !body_node_container(node)) {
+            body_node_free(node);
+            node = NULL;
+        }
     }
-    /* Named residual. Not covered: the value of a body field the page composed out of an unknown. Both arms above
-       read one byte sequence, the display form (a concatenation carries its operands' display forms into the
-       result), so a field whose value the interpreter computed is emitted as `{…}` while the same computation in
-       the query half is emitted as bytes. Next diff builds: the concrete rendering beside the display one on
-       `EndpointBody` (solver/endpoint.h states `mime`, `bytes`, `len` and `kind`, nothing concrete), so this
-       function walks the two as kv_pairs walks a query and body_field_text can be asked for the example's field;
-       its producers are outside this component, so the field and every fill land together, and a fill with no
-       example states none. The same field serves the string-composed body residual above body_b64_encode.
-       Absence shows as: an @H record whose query params carry concrete values and whose body fields carry
-       brace-spelled shapes, for one request whose two halves were built from the same computed values. */
-    free(text);
     mime_type_free(&mt);
-    return out->n - before;
+    return node;
 }
 
-/* The body the engine could not name, carried as bytes so the zone can: for a gRPC-Web or protobuf call the payload
- * is the whole of what a request sends. It forwards and nothing decodes: reconstructing field numbers from a byte
- * stream would infer an answer the run already had (the page's own serializer ran with the real names and values),
- * and a MIME pattern selecting a decoder would be a protocol-specific recognizer. What names a field is the shape,
- * and for a string-composed body it already does: a concatenation carries its operands' display forms, so a body
- * the page builds by joining text reaches body_params spelling its own holes. This is what is left for a body not
- * composed as a string.
- *
- * A body built in a typed array: ECMAScript §10.4.5.18 TypedArraySetElement ( obj, index, value ) stores unknown
- * external input with the data block holding an example and a span beside it carrying the fact, and
- * body_spans_params names the fields off the spans. A single unknown element carries its own example; a coalesced
- * run cannot (a range's example is bytes, and json_buf_str writes a NUL-terminated string it trusts to be UTF-8),
- * so the bytes ride their own key, `body_example_b64` (base64 by the engine's own codec, EPB_EXAMPLE at the mint,
- * `bodyExampleBase64` at the emit, read by lib/popup-form.js): the span params are the addresses and these the
- * content, and a consumer holding both can splice. The grade constraint holds the design up: a span is recorded
- * even where no byte was written (an unknown may carry no example, and writing `0` would invent a value only to
- * satisfy a gate), so a body carrying spans has no bytes the request can be said to send and is never published
- * as EPB_SENT, which body_store asserts. The codec is the engine's own, for core/file/file_reader.c's reason:
- * `btoa`'s codec is implemented here, and an encoding builtin is never re-implemented beside itself.
- *
- * Named residual. Not covered: the bytes of a body composed as a string out of unknown input. They reach this file
- * as the engine's display spelling (§5.2's string arm over a concolic), so EPB_SHAPE's text is all that is known,
- * and the concrete characters the concatenation contributed around the hole are never rendered. Next diff builds:
- * the example rendering on `EndpointBody` that body_params' residual asks for, one field answering both. Absence
- * shows as: a Send panel that names the source composing a payload and shows no bytes, for a request whose
- * address half carries concrete values computed the same way. */
-/* The codec, with no claim in it: the two fields make different claims about one kind of bytes, so the
-   precondition stays at each caller, where it names the field it defends, and the encoding is written once. NULL
-   for an empty body, which every caller reads as the absence it is. */
-static char *body_b64_encode(const char *bytes, size_t len) {
-    size_t cap, n;
-    char *b64;
+/* The body as a structure, a reference the caller frees: the producer's own, or the one its bytes or text show. NULL,
+   with no encoding, for no body and for bytes the request sends whose type has no reader here. */
+static BodyNode *body_structure(JSContext *ctx, const EndpointBody *body, BodyEncoding *encoding) {
+    BodyNode *node;
+    JSValue text;
 
-    if (!bytes || len == 0) return NULL;
-    cap = JS_Base64EncodedSize(len) + 1;
-    b64 = reclaim_malloc(cap);
-    CHECK(b64 != NULL, "endpoint: OOM base64-encoding a request body this engine has no field reader for");
-    n = JS_Base64Encode(b64, cap, (const uint8_t *)bytes, len);
-    CHECK(n > 0, "endpoint: the base64 buffer was sized wrong for a request body");
-    b64[n] = 0;
-    return b64;
+    *encoding = BODY_ENCODING_UNSTATED;
+    if (!body || (!body->node && body->len == 0 && body->kind != EPB_SHAPE)) return NULL;
+    if (body->node) {
+        *encoding = body->encoding;
+        return body_node_ref(body->node);
+    }
+    if (body->nspan > 0) {
+        *encoding = BODY_ENCODING_BYTES;
+        return body_bytes_node(body);
+    }
+    text = body->kind == EPB_SHAPE ? JS_DupValue(ctx, body->text) : JS_NewStringLen(ctx, body->bytes, body->len);
+    CHECK(!JS_IsException(text), "endpoint: OOM reading a request body's text");
+    node = body_text_node(ctx, body->mime, text, encoding);
+    if (!node) *encoding = BODY_ENCODING_UNSTATED;
+    if (!node && body->kind == EPB_SHAPE) {
+        node = body_node_text(ctx, text);
+        *encoding = BODY_ENCODING_TEXT;
+    }
+    JS_FreeValue(ctx, text);
+    return node;
 }
 
-/* The replay claim. */
-static char *body_bytes_b64(const EndpointBody *body) {
-    if (!body || !body->bytes || body->len == 0) return NULL;
-    /* A shape is not a payload: a body built from unknown external input carries the engine's display spelling of
-       that unknown, and base64 of it would publish a hole's characters under the record's claim that the request
-       sent these bytes, which a reviewer replays. Asserted here and decided at one place, body_store: a shape
-       reaching this function is that choice having gone wrong. */
-    DCHECK(body->kind == EPB_SENT,
-           "the base64 of a request body was asked for a body that is not bytes the request sends — this function "
-           "makes the record's replay claim, so it may run only over an EPB_SENT body; body_store routes a shape to "
-           "`body_shape`");
-    return body_b64_encode(body->bytes, body->len);
+/* The names a body adds to its record's identity: an object's members, a form's entries, and the ranges of a buffer that
+   unknowns were written into. Two bodies of one address that differ only below a member are one record. */
+static void body_names(KvBuf *out, const EndpointBody *body, const BodyNode *node) {
+    const char *name;
+
+    if (!node) return;
+    for (int i = 0; i < body->nspan; i++) {
+        char range[64];
+        const int n = snprintf(range, sizeof range, "body[%zu:%zu]", body->span[i].off,
+                               body->span[i].off + body->span[i].len);
+
+        kv_add(out, range, (size_t)n, "", 0, EP_BODY, 0, NULL);
+    }
+    for (int i = 0; (name = body_node_name(node, i)) != NULL; i++)
+        if (name[0]) kv_add(out, name, strlen(name), "", 0, EP_BODY, 0, NULL);
 }
 
-/* And the other claim over the same codec, which is why the assert is here and not in it: these bytes are what the
-   payload looks like, never what the request sends (inside a span stands an unknown's example or a byte nobody
-   wrote, outside every span a byte the page computed). Reaching this over an EPB_SENT body would understate a
-   replayable payload as an example, a lost finding rather than a fabricated one. */
-static char *body_example_b64(const EndpointBody *body) {
-    if (!body || !body->bytes || body->len == 0) return NULL;
-    DCHECK(body->kind == EPB_EXAMPLE,
-           "the example bytes of a request body were asked for a body that is not an example — this key is reached "
-           "only for a body carrying spans, and body_store routes every other body to the sent bytes or the shape");
-    return body_b64_encode(body->bytes, body->len);
-}
-
-/* Which of the three body facts this sighting carries, decided once, so body_bytes_b64 and body_example_b64 can each
-   assert its own precondition. `body_named` says body_params already put this body's fields on `params`; for such
-   a body the reviewer can vary the fields and the raw form is not carried beside them. The span arm is asked first
-   because that rule is false of exactly one population: a span param names a byte range, an address silent about
-   what stands there, so the bytes it addresses are the other half of one answer, and `body_named` is nonzero for
-   every spanned body (every span mints a param), so behind that flag a spanned body would record nothing. First
-   body wins and is never overwritten: a request body is one example of what this endpoint is sent, and a sighting
-   at a different grade is already a different record (provenance is part of `same_identity`), so a forced body
-   cannot mix into an observed one. */
 #define ENDPOINT_BODY_MADE 0x626f6479u
 
 EndpointBody endpoint_body(const char *mime, const char *bytes, size_t len, EndpointBodyKind kind) {
-    return (EndpointBody){ .mime = mime, .bytes = bytes, .len = len, .kind = kind, .made = ENDPOINT_BODY_MADE };
+    return (EndpointBody){ .mime = mime, .bytes = bytes, .len = len, .kind = kind, .text = JS_UNDEFINED,
+                           .made = ENDPOINT_BODY_MADE };
 }
 
-/* The sighting's body structure onto the record's: the first one is the record's, and a later one of the same encoding
-   adds what its leaves sent. Answers whether the record changed. */
-static int body_node_store(Endpoint *e, const EndpointBody *body) {
-    if (!body || !body->node) return 0;
-    if (e->body_node) return e->body_encoding == body->encoding && body_node_merge(e->body_node, body->node);
-    e->body_node = body_node_ref(body->node);
-    e->body_encoding = body->encoding;
-    return 1;
+static char *body_b64_encode(const char *bytes, size_t len) {
+    const size_t cap = JS_Base64EncodedSize(len) + 1;
+    char *b64 = reclaim_malloc(cap);
+
+    CHECK(b64 != NULL, "endpoint: OOM base64-encoding a request body this engine has no reader for");
+    b64[JS_Base64Encode(b64, cap, (const uint8_t *)bytes, len)] = 0;
+    return b64;
 }
 
-/* Answers whether it stored a body. */
-static int body_store(Endpoint *e, const EndpointBody *body, int body_named) {
-    if (!body || !body->bytes) return 0;
-    /* First body wins across all three fields, not per field, so a second sighting cannot record a different body
-       under a key the first left free; a record holding one sighting's spanned example and another's display shape
-       would present two bodies as one request's. */
-    if (e->body_b64 || e->body_shape || e->body_example_b64) return 0;
-    if (body->nspan > 0) {
-        /* The spanned body, asked before `body_named`: here named fields and raw bytes are not alternatives, since
-           `body[17:23]` is an address, and an address with nothing at it lets a reviewer change which value a range
-           carries without seeing what it carries now. A third field rather than a widening of either other:
-           `body_b64` promises these are the bytes the request sends, and a spanned body's are an unknown's example
-           or a byte nobody wrote; `body_shape` is a C string over bytes that may hold a NUL and may not be UTF-8. */
-        DCHECK(body_named,
-               "a request body carrying unknown byte ranges was stored with none of its ranges named — every span "
-               "mints a param, so the span walk was skipped and the example bytes would reach a reviewer with no "
-               "address to splice at");
-        e->body_example_b64 = body_example_b64(body);
-    } else if (body_named) {
-        return 0;
-    } else if (body->kind == EPB_SHAPE) {
-        /* The shape text itself, a statement about a source rather than a payload: `{cfg.payload}` names who
-           composes this body, more than an empty panel tells a reviewer and nothing a sniffer can produce.
-           Recording nothing for an unknown body would trade a fabrication for a silence: a record that says nothing
-           about a body reads as a request with no body. Carried under its own key so no consumer has to decide
-           which it holds. A MIME is attached only if there is one; §5.2's string arm gives an unknown body
-           `text/plain;charset=UTF-8`, which the page never chose, so it is reported as what it is, and the page's
-           own declared type, where set, is what a reviewer wants. */
-        e->body_shape = reclaim_malloc(body->len + 1);
-        CHECK(e->body_shape, "endpoint: OOM recording the display shape of an unknown request body");
-        memcpy(e->body_shape, body->bytes, body->len);
-        e->body_shape[body->len] = 0;
-    } else if (body->mime) {
-        /* Bytes, which mean something only beside the type that says how to read them (the pair `EndpointBody` is
-           one struct for); this arm makes the record's replay claim. The example arm does not share the test, and
-           the difference is what spans buy: a type names the fields of a payload nobody can otherwise address,
-           while a spanned body is addressed by its span params, and Fetch §5.2 BodyInit unions give a BufferSource
-           no Content-Type, so the protobuf payload this capability exists for arrives with `mime == NULL`. */
-        e->body_b64 = body_bytes_b64(body);
+/* The sighting's body onto the record: the first one is the record's, and a later one of the same structure adds what its
+   leaves sent. Answers whether the record changed. */
+static int body_store(Endpoint *e, const EndpointBody *body, BodyNode *node, BodyEncoding encoding) {
+    if (e->body_node) return node && e->body_encoding == encoding && body_node_merge(e->body_node, node);
+    if (e->body_b64 || !body || (!node && body->len == 0)) return 0;
+    DCHECK(node || body->kind == EPB_SENT, "a body the request does not send as it stands was read as no structure, so "
+                                           "its record would claim bytes nobody sends");
+    if (node) {
+        e->body_node = body_node_ref(node);
+        e->body_encoding = encoding;
+    } else {
+        e->body_b64 = body_b64_encode(body->bytes, body->len);
     }
-    if ((e->body_b64 || e->body_shape || e->body_example_b64) && body->mime) {
+    if (body->mime) {
         e->body_mime = reclaim_strdup(body->mime);
         CHECK(e->body_mime, "endpoint: OOM recording a request body's content type");
     }
-    return e->body_b64 || e->body_shape || e->body_example_b64;
+    return 1;
 }
 
 /* The domain's first observation: this endpoint's record takes the set the recording flow proved. */
@@ -2394,7 +2222,7 @@ static int verify_piece_rooted(const Witness *w, const char *addr_root, const En
         return 0;
     case WIT_VPIECE_BODY:
         if (!body) return 0;
-        if (root_names(body->root, w->vroot)) return 1;
+        if (root_names(concolic_is(body->text) ? concolic_root_c(body->text) : NULL, w->vroot)) return 1;
         for (int k = 0; k < body->nspan; k++)
             if (root_names(body->span[k].root, w->vroot)) return 1;
         return 0;
@@ -3061,8 +2889,8 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     /* The same rule over each piece the request carries: the address, each header and the body.
        An XMLHttpRequest body's byte spans are that component's own residual at its record site (its body slot
        holds a String, so no span reaches here). */
-    DCHECK(!body || !body->root || body->kind == EPB_SHAPE, "a body's root was stated for bytes that are not an "
-                                                            "unknown's display shape");
+    DCHECK(!body || !concolic_is(body->text) == (body->kind != EPB_SHAPE),
+           "a request body states an unknown and bytes that are not its spelling, or the spelling of one it does not hold");
     unsigned char *hdr_atk = reclaim_calloc((size_t)(nhdrs > 0 ? nhdrs : 1), 1);
     int atk_addr = aroot != NULL && reached && concolic_root_delivered_any(aroot);
     /* A body's pieces are its unknown (a shape body) and its spans; each distinct root an attacker source roots
@@ -3072,7 +2900,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
 
     CHECK(body_roots != NULL, "endpoint: OOM collecting a body's attacker-rooted pieces");
     for (int k = -1; body && k < body->nspan; k++) {
-        const char *r = k < 0 ? body->root : body->span[k].root;
+        const char *r = k >= 0 ? body->span[k].root : concolic_is(body->text) ? concolic_root_c(body->text) : NULL;
         int seen = 0;
 
         if (!r || !concolic_root_delivered_any(r)) continue;
@@ -3141,17 +2969,15 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
        re-spelled by the scan (see path_scan), and the re-spelled one becomes the endpoint's `url`, because the
        params are named in its grammar. The example is aligned against both halves of the address, so a hole in a
        query value (`fetch('/api/user?region=' + c.region)`) carries the bytes the code computed, as one in the path
-       does; the halves are split here because `?` is the address's own boundary and neither grammar contains it.
-       The body carries an example for exactly the values the run observed landing in it: a string-composed body
-       spells its holes and the JSON arm reads them, and a byte-by-byte body is named off its span record
-       (body_params' residual has what is still missing). */
+       does; the halves are split here because `?` is the address's own boundary and neither grammar contains it. */
     KvBuf kvb = { 0 };
     char *disp = NULL;
     EpSpans spans = { 0 };
     char *path = address_scan(ctx, url, &kvb, &disp, &spans);
-    /* Named fields first; the raw bytes only where there are none: a body this engine reads is better described by
-       its fields, and both would put one fact on the record twice. */
-    int body_named = body_params(ctx, &kvb, body);
+    BodyEncoding body_encoding;
+    BodyNode *body_node = body_structure(ctx, body, &body_encoding);
+
+    body_names(&kvb, body, body_node);
     NoveltyId nid = endpoint_identity(method, path, prov, driven, &kvb);
 
     for (int i = 0; i < g_eps_n; i++) {                 /* merge into an existing same-identity endpoint */
@@ -3181,10 +3007,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                nothing) is unbounded in the input, and a loop over opaque data could mint credit without limit. One
                point per merge that gained structure: an endpoint is one discovery however many headers arrive.
                Paid only where a gained header's identity is absent from the product (solver/novelty.h). */
-            /* First body wins and is never overwritten (body_store): a request body is one example, and a sighting
-               at a different grade is a different record. */
-            changed |= body_store(&g_eps[i], body, body_named);
-            changed |= body_node_store(&g_eps[i], body);
+            changed |= body_store(&g_eps[i], body, body_node, body_encoding);
             /* The record-level merge of the address class, the only field on the record with one (`door` and
                `pre_program` are properties of the mint; see the struct). A max over the ordered list, the union's
                sentence for a list longer than two, so the whose fact needed no field or merge rule of its own: a
@@ -3278,8 +3101,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
         e->params[e->np].has_hole = kvb.e[j].has_hole;
         e->np++;
     }
-    body_store(e, body, body_named);
-    body_node_store(e, body);
+    body_store(e, body, body_node, body_encoding);
     /* The count is dropped here: every header of a brand-new record is new, and the discovery credited is the
        endpoint, so a request's header count does not enter the ranking. A record new here whose identity the
        product already holds is paid nothing for itself, and its headers are then asked about as a merge's are:
@@ -3304,6 +3126,7 @@ done:
     spans_free(&spans);
     free(hdr_atk);
     free(body_roots);
+    body_node_free(body_node);
     free(mroots);
     witness_free(&wit);   /* empty: endpoint_witness_add took or freed it on every arm that reaches here */
     DCHECK(!sight.delivery && !sight.as.e, "a sighting's facts reached the end of its act unmerged");
@@ -3980,26 +3803,9 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
         DCHECK(e->path[at] == 0, "an address's spans stop short of its path — path_scan writes both from one walk");
     }
     json_buf_raw(b, "]");
-    /* And the body this engine could not name, as bytes plus the type that decides how to read them. A
-       consumer reads their presence as the positive statement "this request sends a body this engine has no
-       reader for", never as a hole to default past. */
-    if (e->body_b64 || e->body_shape || e->body_example_b64) {
-        DCHECK((!!e->body_b64 + !!e->body_shape + !!e->body_example_b64) == 1,
-               "one request body was recorded under more than one of the three body claims (sent bytes, an "
-               "unknown's display spelling, an example) — body_store sets exactly one, so this is two sightings "
-               "merged across the grade");
-        if (e->body_mime) { json_buf_raw(b, ","); json_buf_key(b, "bodyMime"); json_buf_str(b, e->body_mime); }
-        /* Three keys, so the consumer never guesses: `bodyBase64` is the replay claim, `bodyShape` a statement
-           about which source composes the body, and `bodyExampleBase64` what the payload looks like at the byte
-           ranges `params` names. The third carries its refusal in its spelling, so a consumer skimming for a
-           payload to replay cannot mistake it for `bodyBase64`, where a sibling flag would be the field a
-           reader defaults past. It is emitted beside the span params: they are the addresses, it the content. */
-        if (e->body_b64)   { json_buf_raw(b, ","); json_buf_key(b, "bodyBase64"); json_buf_str(b, e->body_b64); }
-        if (e->body_shape) { json_buf_raw(b, ","); json_buf_key(b, "bodyShape");  json_buf_str(b, e->body_shape); }
-        if (e->body_example_b64) {
-            json_buf_raw(b, ","); json_buf_key(b, "bodyExampleBase64"); json_buf_str(b, e->body_example_b64);
-        }
-    }
+    DCHECK(!e->body_node || !e->body_b64, "one request body was recorded as a structure and as bytes no reader took");
+    if (e->body_mime) { json_buf_raw(b, ","); json_buf_key(b, "bodyMime"); json_buf_str(b, e->body_mime); }
+    if (e->body_b64) { json_buf_raw(b, ","); json_buf_key(b, "bodyBase64"); json_buf_str(b, e->body_b64); }
     if (e->body_node) {
         json_buf_raw(b, ","); json_buf_key(b, "body");
         body_node_json(b, e->body_encoding, e->body_node);
@@ -4138,8 +3944,10 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
         json_buf_raw(b, "]");
     }
     json_buf_raw(b, ","); json_buf_key(b, "params"); json_buf_raw(b, "[");
-    for (int j = 0; j < e->np; j++) {
-        if (j) json_buf_raw(b, ",");
+    for (int j = 0, first = 1; j < e->np; j++) {
+        if (e->params[j].loc == EP_BODY) continue;   /* a name of the record's identity, whose value `body` states */
+        if (!first) json_buf_raw(b, ",");
+        first = 0;
         json_buf_raw(b, "{"); json_buf_key(b, "name"); json_buf_str(b, e->params[j].name);
         /* A CHECK, not a DCHECK, because the subscript is on the next line in every build: `ep_loc_name` is a
            three-element table, and an out-of-range read would hand `json_buf_str` a pointer assembled from
@@ -4338,8 +4146,7 @@ void endpoint_free(void) {
         /* The body fields freed where every other owned field is: a struct copied or freed field by field creates
            an obligation at every such site, which a field added to one and not the other silently breaks. */
         body_node_free(g_eps[i].body_node);
-        free(g_eps[i].body_mime); free(g_eps[i].body_b64); free(g_eps[i].body_shape);
-        free(g_eps[i].body_example_b64);
+        free(g_eps[i].body_mime); free(g_eps[i].body_b64);
         free(g_eps[i].addr_root);
         spans_free(&g_eps[i].spans);
         free(g_eps[i].atk_addr_root);

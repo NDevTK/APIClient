@@ -1,20 +1,23 @@
 /* A request body as the structure the page composed it from: the `body` member of an endpoint record
-   (solver/endpoint.h), `{"encoding":…,"value":NODE}`, where NODE is one of
-     {"type":"object","members":[{"name","value":NODE},…]}, in the order sent
-     {"type":"array","items":[NODE,…]}
-     {"type":"fields","fields":[{"name","value":NODE,"submitter":true?,"filename"?,"contentType"?},…]}, a form's
-       entries in the order encoded, a repeated name standing once per entry
-     a leaf {"type":"string"|"number"|"boolean"|"null"|"file"|"unknown","spans":[…],"domain"?,"others":[text,…]?}.
-   A leaf's spans are its text in order: the page's own bytes as {"text"}, and an unknown's as {"text"?,"root",
-   "attackerSource"}, whose text is its example and is absent where it has none. A name that is no one determined string
-   takes `nameSpans` beside `name`, its display spelling. `domain` states what the composing path proved of the leaf's
-   unknown (the keys `params` uses) and a form control's own constraints; `others` the texts other sightings sent.
-   One producer builds the tree, for a form's entry list or a JSON value; one record holds it. */
+   (solver/endpoint.h), `{"encoding":…,"nodes":[NODE,…]}`. The nodes stand in one list, a container before what it holds,
+   since the page decides how deep they nest. */
+/* A node's keys. `name`, on an object's member and a form's entry, with `nameSpans` where it is no one determined string.
+   `type`:
+     `object`, `array` and `fields` (a form's entries), with `members`, how many nodes it holds, in the order sent
+     `string`, `number`, `boolean`, `null`, `file` or `unknown`, a leaf with `spans`, its text in order; `exampleType`, the
+       type an unknown's example has where the path proved none; `domain`; and `others`, the texts other sightings sent
+     `bytes`, a body composed in a buffer, with `spans`.
+   A form's entry states `submitter`, `filename` and `contentType` where it has them. */
+/* A span is the page's own as {"text"}, or an unknown's as {"text"?,"root","attackerSource","shape"}, its text the
+   example, absent where there is none, and its shape its display spelling. A span of bytes has `length` and `base64` for
+   `text`, and its own `domain`. `domain` is what the composing path proved of the unknown (the keys `params` uses) and a
+   form control's own constraints. */
 #ifndef ENGINE_HOST_SOLVER_BODY_NODE_H
 #define ENGINE_HOST_SOLVER_BODY_NODE_H
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "quickjs.h"
 #include "core/json_buf.h"
@@ -35,8 +38,19 @@ void body_node_free(BodyNode *node);
 
 /* A leaf over the primitive `v`, or over an unknown. Reads the running flow's constraint for its domain. */
 BodyNode *body_node_leaf(JSContext *ctx, JSValueConst v);
+/* The same where the body writes `v` as text, whatever type it has: in a JSON string's quotes, or in a form. */
+BodyNode *body_node_text(JSContext *ctx, JSValueConst v);
 /* A leaf for a file, whose bytes the record does not hold. */
 BodyNode *body_node_file(void);
+/* A leaf of bytes, and its next `len` of them (NULL for ones nobody wrote): the page's own, or those of an unknown,
+   which `shape` spells, of `root` and with its domain read under `ident`, both NULL for none. */
+BodyNode *body_node_bytes(void);
+void body_node_bytes_add(BodyNode *leaf, const uint8_t *bytes, size_t len, const char *shape, const char *root,
+                         const char *ident);
+/* Whether `node` holds others. */
+bool body_node_container(const BodyNode *node);
+/* The name of an object's member or a form's entry `i`, or NULL past the last and for any other node. Borrowed. */
+const char *body_node_name(const BodyNode *node, int i);
 
 /* What a form control states about the value it holds (HTML §4.10.5.3 Common input element attributes), each absent where
    NULL, negative or false. Borrowed for the call. */

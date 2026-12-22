@@ -363,8 +363,8 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
                 for (k = 0; k < nespan; k++) {
                     espan[k].off = bs[k].off;
                     espan[k].len = bs[k].len;
+                    espan[k].known = bs[k].known;
                     espan[k].shape = bs[k].shape;
-                    espan[k].example = bs[k].example;
                     espan[k].root = bs[k].root;
                     espan[k].ident = bs[k].ident;
                 }
@@ -381,7 +381,7 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
            `params` already names). BODY_SHAPE still wins the test: a shape body has no data block for a span
            to name an offset into, so the two are disjoint and solver/endpoint.c asserts the pairing. */
         eb.kind = bkind == BODY_SHAPE ? EPB_SHAPE : (nespan > 0 ? EPB_EXAMPLE : EPB_SENT);
-        eb.root = bkind == BODY_SHAPE ? concolic_root_c(b.unknown) : NULL;
+        eb.text = b.unknown;
         ebp = &eb;
         if (mime) {                        /* step 6.3.3, run only "if contentType is not null" */
             hdrs[nhdrs].name = "Content-Type";

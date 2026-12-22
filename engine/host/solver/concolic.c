@@ -9657,6 +9657,28 @@ int concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out)
     return c->kept_n;
 }
 
+int concolic_concat_sides(JSValueConst v, JSValueConst side[2], const char **lit)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+
+    if (!c || !c->cat_val) return 0;
+    for (int i = 0; i < 2; i++) side[i] = c->cat_val >> i & 1 ? c->cat_op[i] : JS_UNDEFINED;
+    *lit = c->cat_lit;
+    return 1;
+}
+
+/* JSConcolicHooks' `derived`, and every derivation by a named operation: a serializer's result keeps what it was written
+   from, which a request body's structure is read off (solver/body_text.h). */
+static JSValue concolic_derived_hook(JSContext *ctx, const char *op, const JSValueConst *operands, int n,
+                                     JSValue example)
+{
+    static const char *const SERIALIZER[] = { "JSON.stringify", "URLSearchParams.toString", "encodeURIComponent" };
+
+    for (size_t i = 0; i < sizeof SERIALIZER / sizeof *SERIALIZER; i++)
+        if (!strcmp(op, SERIALIZER[i])) return concolic_new_derived_kept(ctx, op, operands, n, example);
+    return concolic_new_derived(ctx, op, operands, n, example);
+}
+
 /* Whether `v` is one whole read of a declared address component, with it in `*p`: a component's own read, its getter's,
    or URL §4.5's step 6 or 7 over it (concolic_new_component_serialized). Only a path's own read has no `prefix`. */
 static int component_part(JSValueConst v, ConcolicPart *p)
@@ -10149,7 +10171,7 @@ JSValue concolic_new_derived_list(JSContext *ctx, const char *op, JSValueConst l
     CHECK(ops != NULL, "concolic: OOM unpacking a derivation's operand list");
     for (i = 0; i < n; i++)
         ops[i] = JS_GetPropertyUint32(ctx, list, (uint32_t)i);
-    r = concolic_new_derived(ctx, op, (const JSValueConst *)ops, (int)n, example);
+    r = concolic_derived_hook(ctx, op, (const JSValueConst *)ops, (int)n, example);
     for (i = 0; i < n; i++)
         JS_FreeValue(ctx, ops[i]);
     js_free(ctx, ops);
@@ -10232,7 +10254,7 @@ JSValue concolic_builtin_hook(JSContext *ctx, JSValueConst v, const char *op, JS
     if (!concolic_is(v)) { JS_FreeValue(ctx, example); return JS_UNINITIALIZED; }
     /* One operand, through the one speller: a component calling concolic_new_derived with one operand and one
        calling this compose the same key. */
-    return concolic_new_derived(ctx, op, &v, 1, example);
+    return concolic_derived_hook(ctx, op, &v, 1, example);
 }
 
 /* JSConcolicHooks.predicate (quickjs.h states the contract): the value derived from the subject and the
@@ -14616,7 +14638,7 @@ static JSConcolicHooks g_hooks = {
     .match_program = concolic_match_program_hook,
     .example = concolic_example,
     .call = census_call,
-    .derived = concolic_new_derived,
+    .derived = concolic_derived_hook,
     .type_fix = concolic_type_fix_hook,
     .type_facet = concolic_type_facet_hook,
     .result_types = concolic_result_types_hook,
