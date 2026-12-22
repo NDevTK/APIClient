@@ -19,6 +19,9 @@ static void probes_recordkind(const char *js, Probe *tab, int *n) {
 
     for (size_t i = 0; i < COUNTOF(KIND); i++)
         fold_row(&ok, &why, emitted_record_has(js, KIND[i].url, KIND[i].kind), KIND[i].why);
+    /* The page's second child document, whose name is minted below the page's (world_mint_doc). */
+    fold_row(&ok, &why, emitted_record_has(js, "/rk/two", ".2-"),
+             "a request a page and its frame both made does not state the frame's document");
     fold_row(&ok, &why, strstr(js, "\"kind\":\"undetermined\"") != NULL,
              "a driven function's own argument as the whole address names an endpoint");
     const Probe rows[] = { { "record-kind", ok, "/rk/", SESS_EXPLORE, why } };
