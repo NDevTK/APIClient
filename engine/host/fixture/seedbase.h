@@ -4,8 +4,8 @@
    fork, so it stands in the base chain every exploring member shares. The sink is reached only by the orphan drive of
    `sbRender`, so its candidate cannot start at a snapshot (solve.c's cut_refusal, `drive-chain`) and re-runs the
    document from the baseline. A browser loading the candidate's address prepares the external script with the nonce
-   the markup gave it, so the candidate loads it and fires (`script-src-attr 'unsafe-inline'` admits the PoC's
-   handler); a seed whose park read the outgoing member's chain refuses it, and its inline script fetches /api/sbmiss.
+   the markup gave it, so the candidate loads it and fires (`script-src-attr 'unsafe-inline'` admits the payload's
+   handler), which is no finding, since only the engine calls `sbRender`; a seed whose park read the outgoing member's chain refuses it, and its inline script fetches /api/sbmiss.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_SEEDBASE_H
