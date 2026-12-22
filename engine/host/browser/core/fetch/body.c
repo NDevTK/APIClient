@@ -718,16 +718,17 @@ int body_extract(JSContext *ctx, BodyState *b, JSValueConst init, bool keepalive
         return r;
     }
 
-    {
+    if (blob_is(init)) {
         size_t blen = 0;
         const char *btype = NULL;
-        const char *bytes = blob_bytes_of(init, &blen, &btype);
-        if (bytes) {
-            /* §5.2: a Blob's type IS the Content-Type, and a Blob with no type contributes none — which is why
-               an empty type must give a NULL mime and not an empty header. */
-            if (btype && *btype) *out_mime = reclaim_strdup(btype);
-            return body_state_set(ctx, b, bytes, blen);
-        }
+        const char *bytes = blob_example_bytes(init, &blen, &btype);
+        JSValueConst unknown = blob_unknown_of(init);
+
+        /* §5.2: a Blob's type is the Content-Type, and a Blob with no type contributes none, so an empty type
+           gives a NULL mime and not an empty header. */
+        if (btype && *btype) *out_mime = reclaim_strdup(btype);
+        return JS_IsUndefined(unknown) ? body_state_set(ctx, b, bytes, blen)
+                                       : body_state_set_unknown(ctx, b, unknown);
     }
     if (form_data_is(init)) {
         char boundary[FORM_DATA_BOUNDARY_MAX];

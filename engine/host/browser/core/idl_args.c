@@ -2136,6 +2136,7 @@ static IdlArgType idl_seq_flat_elem(IdlArgType t)
     case IDL_SEQUENCE_DOUBLE:               return IDL_DOUBLE;
     case IDL_SEQUENCE_UNSIGNED_LONG:        return IDL_UNSIGNED_LONG;
     case IDL_SEQUENCE_UNRESTRICTED_DOUBLE:  return IDL_UNRESTRICTED_DOUBLE;
+    case IDL_SEQUENCE_BLOBPART:             return IDL_USVSTRING;   /* an unknown is no platform object */
     default:                                return IDL_ANY;
     }
 }
@@ -3011,13 +3012,23 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                 }
                 DCHECK(w->seq_phase == 2, "a dictionary member's sequence resumed at a phase it never "
                                           "parks in");
-                /* §3.2.7: ToNumber is the page's `valueOf`, so a request, and a non-finite value is a TypeError. */
+                /* An unknown element of an iterable the page built: ToString or ToNumber would answer from its
+                   example and lose the source. */
+                if (concolic_is(w->seq.value) && idl_seq_flat_elem(mt) != IDL_ANY) {
+                    char subj[128];
 
-                /* Named residual. Not covered: an unknown element of an iterable the page built, for the double
-                   here and the strings below. The coercion reads its example, and the member's completion
-                   becomes an unknown derived from it; with no example the member's algorithm does not run. Next
-                   diff builds: idl_seq_flat_element for it, as idl_seq_unknown asks. Absence shows as:
-                   `observer.observe(node, {attributeFilter: [cfg.name]})` observing nothing. */
+                    JS_FreeValue(ctx, in);
+                    in = JS_UNDEFINED;
+                    snprintf(subj, sizeof subj, "member `%s` of %s", dm->name, idl_dict_where(w));
+                    r = idl_seq_flat_element(ctx, hdr, w->seq.value, idl_seq_flat_elem(mt), walk->ask,
+                                             sizeof walk->ask, w->seq_n, subj, &str);
+                    if (r > 0) return r;
+                    if (r < 0) return -1;
+                    idl_list_put(ctx, w->seq_list, w->seq_n++, str);
+                    w->seq_phase = 1;
+                    continue;
+                }
+                /* §3.2.7: ToNumber is the page's `valueOf`, so a request, and a non-finite value is a TypeError. */
                 if (mt == IDL_SEQUENCE_DOUBLE) {
                     double d = 0.0;
 
@@ -4750,14 +4761,25 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     }
                     s->dw.lvl.seq_phase = 2;
                 }
-                /* §3.2.7: ToNumber is the page's `valueOf`, so a request, and a non-finite value is a TypeError. */
+                /* An unknown element of an iterable the page built: ToString or ToNumber would answer from its
+                   example and lose the source. */
+                if (concolic_is(s->dw.lvl.seq.value) && idl_seq_flat_elem(t) != IDL_ANY) {
+                    JSValue el = JS_UNDEFINED;
+                    char subj[96];
 
-                /* Named residual. Not covered: an unknown element of an iterable the page built, for the double
-                   here and for the unsigned long and the strings below. The coercion reads its example, and the
-                   member's completion becomes an unknown derived from it; with no example the member's
-                   algorithm does not run. Next diff builds: idl_seq_flat_element for it, as idl_seq_unknown
-                   asks. Absence shows as: `new WebSocket(url, [cfg.protocol])` opening no connection, and
-                   `db.transaction([cfg.store])` and `new Blob([cfg.text])` answering no platform object. */
+                    DCHECK(s->dw.lvl.seq_phase == 2, "the sequence conversion resumed at a phase it never parks in");
+                    JS_FreeValue(ctx, cb_result);
+                    cb_result = JS_UNDEFINED;
+                    snprintf(subj, sizeof subj, "argument %d of %s", s->i + 1, m->name);
+                    r = idl_seq_flat_element(ctx, &s->hdr, s->dw.lvl.seq.value, idl_seq_flat_elem(t), s->dw.ask,
+                                             sizeof s->dw.ask, s->dw.lvl.seq_n, subj, &el);
+                    if (r > 0) return r;
+                    if (r < 0) return JS_STEP_ABRUPT;
+                    idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, el);
+                    s->dw.lvl.seq_phase = 1;
+                    continue;
+                }
+                /* §3.2.7: ToNumber is the page's `valueOf`, so a request, and a non-finite value is a TypeError. */
                 if (t == IDL_SEQUENCE_DOUBLE) {
                     double d = 0.0;
 
@@ -4774,19 +4796,11 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     s->dw.lvl.seq_phase = 1;
                     continue;
                 }
-                /* §3.2.8: the same request with no refusal. An unknown element crosses as itself. */
+                /* §3.2.8: the same request with no refusal. */
                 if (t == IDL_SEQUENCE_UNRESTRICTED_DOUBLE) {
                     double d = 0.0;
 
                     DCHECK(s->dw.lvl.seq_phase == 2, "the sequence conversion resumed at a phase it never parks in");
-                    if (concolic_is(s->dw.lvl.seq.value)) {
-                        JS_FreeValue(ctx, cb_result);
-                        cb_result = JS_UNDEFINED;
-                        idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++,
-                                             JS_DupValue(ctx, s->dw.lvl.seq.value));
-                        s->dw.lvl.seq_phase = 1;
-                        continue;
-                    }
                     r = step_todouble_run(ctx, &s->hdr, s->dw.lvl.seq.value, cb_result, &d, out_cb, out_argc);
                     cb_result = JS_UNDEFINED;
                     if (r > 0) return r;

@@ -2716,11 +2716,8 @@ static void js_xhr_send_visit(JSContext *ctx, void *st, JSStepVisit *v)
    component's own. */
 static bool xhr_body_is_interface_arm(JSValueConst v)
 {
-    size_t n = 0;
-    const char *t = NULL;
-
     if (!JS_IsObject(v)) return false;
-    if (blob_bytes_of(v, &n, &t) != NULL) return true;                 /* Blob (and File, which is one) */
+    if (blob_is(v)) return true;                                       /* Blob (and File, which is one) */
     if (JS_IsArrayBuffer(v) || JS_GetTypedArrayType(v) >= 0 || JS_IsDataView(v)) return true;  /* BufferSource */
     if (form_data_is(v)) return true;
     if (usp_list_of(v) != NULL) return true;

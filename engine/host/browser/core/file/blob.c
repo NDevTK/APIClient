@@ -70,10 +70,10 @@ typedef struct {
        states the same rule for the same reason). */
     char   *src;
     char   *shape;
-    /* The unknown whose UTF-8 encoding the byte sequence is, when its bytes are unknown external input
-       (blob_new_unknown): `bytes` is then NULL and `len` 0, and every reader answers from this value instead.
-       JS_UNDEFINED for every Blob that holds its bytes. Owned and marked; fixed at creation, as §3 makes the
-       byte sequence immutable, so no write of it needs a capture. */
+    /* The unknown whose UTF-8 encoding the byte sequence is, when any of its bytes are unknown external input:
+       every reader answers from this value instead, and `bytes` are the example's (none where nothing holds
+       one). JS_UNDEFINED for every Blob whose bytes are known. Owned and marked; fixed at creation, as §3 makes
+       the byte sequence immutable, so no write of it needs a capture. */
     JSValue unknown;
 } BlobObj;
 
@@ -128,15 +128,28 @@ const char *blob_bytes_of_at(JSValueConst v, size_t *plen, const char **ptype, c
 {
     BlobObj *b = g_blob_class ? JS_GetOpaque(v, g_blob_class) : NULL;
     if (!b) return NULL;
-    if (!JS_IsUndefined(b->unknown)) {
-        DFAILF("%s:%d read the bytes of a Blob whose byte sequence is unknown external input (Fetch §5.3's "
-               "blob() over an unknown body) — give that consumer its answer for an unknown byte sequence, as "
-               "the Blob's own readers answer from blob_take's unknown", file, line);
-        return NULL;
-    }
+    if (!JS_IsUndefined(b->unknown) && plen != NULL)
+        DFAILF("%s:%d read the bytes of a Blob holding unknown input: give that consumer its answer for an "
+               "unknown byte sequence, from blob_unknown_of", file, line);
+    return blob_example_bytes(v, plen, ptype);
+}
+
+const char *blob_example_bytes(JSValueConst v, size_t *plen, const char **ptype)
+{
+    const BlobObj *b = JS_GetOpaque(v, g_blob_class);
+
+    DCHECK(b != NULL, "a Blob's example bytes were asked of a value that is not a Blob");
     if (plen)  *plen  = b->len;
     if (ptype) *ptype = b->type;
     return b->bytes ? b->bytes : "";
+}
+
+JSValueConst blob_unknown_of(JSValueConst v)
+{
+    const BlobObj *b = JS_GetOpaque(v, g_blob_class);
+
+    DCHECK(b != NULL, "a Blob's unknown was asked of a value that is not a Blob");
+    return b->unknown;
 }
 
 const char *blob_file_name_of(JSValueConst v)
@@ -269,6 +282,18 @@ JSValue file_new(JSContext *ctx, const char *bytes, size_t len, const char *type
     b->name[name_len] = 0;
     b->last_modified = last_modified;
     return obj;
+}
+
+JSValue file_new_from_blob(JSContext *ctx, JSValueConst v, const char *name, size_t name_len)
+{
+    const BlobObj *b = JS_GetOpaque(v, g_blob_class);
+    JSValue r;
+
+    DCHECK(b != NULL, "a File was built from a value that is not a Blob");
+    r = file_new(ctx, b->bytes ? b->bytes : "", b->len, b->type, strlen(b->type), name, name_len, b->last_modified);
+    if (!JS_IsException(r))
+        ((BlobObj *)JS_GetOpaque(r, g_blob_class))->unknown = JS_DupValue(ctx, b->unknown);
+    return r;
 }
 
 static JSValue blob_alloc(JSContext *ctx, JSValueConst proto, const char *bytes, size_t len,
@@ -812,6 +837,34 @@ static char *blob_native_endings(const char *s, size_t n, size_t *out_len)
     return out;
 }
 
+/* The text of a Blob being assembled, once a part is unknown: `*text` (JS_UNDEFINED until then) with `unknown`
+   appended, or with the `n` known bytes at `bytes` where `unknown` is JS_UNDEFINED. `before` and `nbefore` are
+   the bytes of the parts ahead of the first unknown one.
+
+   Named residual. Not covered: known bytes that are not UTF-8 beside an unknown part, which join the text as
+   U+FFFD; and `endings: "native"`, which is not applied to an unknown part. Next diff builds: the Blob's bytes as
+   runs, known and unknown, as a buffer source's are (JS_BufferSourceUnknowns). Absence shows as: `new
+   Blob([imageBytes, cfg.caption])` sending U+FFFD where the image's bytes were. */
+static void blob_text_append(JSContext *ctx, JSValue *text, const char *before, size_t nbefore,
+                             JSValueConst unknown, const char *bytes, size_t n)
+{
+    if (JS_IsUndefined(unknown)) {
+        if (!JS_IsUndefined(*text) && n > 0)
+            *text = concolic_string_concat(ctx, *text, JS_NewStringLen(ctx, bytes, n));
+        return;
+    }
+    if (JS_IsUndefined(*text)) {
+        /* a String alone is the text itself, and its ToString keeps its identity */
+        if (nbefore == 0 && concolic_operand_types(unknown) == CONCOLIC_TYF_STRING) {
+            *text = JS_DupValue(ctx, unknown);
+            return;
+        }
+        *text = JS_NewStringLen(ctx, before ? before : "", nbefore);
+    }
+    *text = concolic_string_concat(ctx, *text, JS_DupValue(ctx, unknown));
+    DCHECK(concolic_is(*text), "File API §3.1's parts holding an unknown assembled to a text that is not one");
+}
+
 static int js_blob_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                              JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
@@ -823,7 +876,7 @@ static int js_blob_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     JSValueConst parts = argc > 0 ? argv[0] : JS_UNDEFINED;
     JSValueConst options = argc > (is_file ? 2 : 1) ? argv[is_file ? 2 : 1] : JS_UNDEFINED;
     JSValueConst fname = is_file && argc > 1 ? argv[1] : JS_UNDEFINED;
-    JSValue type_v, endings_v;
+    JSValue type_v, endings_v, text = JS_UNDEFINED;
     const char *type = NULL, *endings = NULL;
     size_t type_len = 0;
     bool native;
@@ -874,9 +927,16 @@ static int js_blob_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         size_t plen = 0, off = 0;
         char *owned = NULL;
         const char *cstr = NULL;
-        JSValue view_buf = JS_UNDEFINED;
+        JSValue view_buf = JS_UNDEFINED, unknown = JS_UNDEFINED;
         char *grown;
 
+        if (concolic_is(part)) {
+            /* the USVString arm over an unknown: its example, where it holds one, is this part's bytes */
+            unknown = part;
+            part = concolic_example_string(ctx, unknown);
+            part = JS_IsString(part) ? JS_ToScalarValueString(ctx, part) : JS_NewString(ctx, "");
+            CHECK(!JS_IsException(part), "blob: OOM converting the example of an unknown part");
+        }
         if (JS_IsString(part)) {
             cstr = JS_ToCStringLen(ctx, &plen, part);
             if (!cstr) { JS_FreeValue(ctx, part); goto fail; }
@@ -889,7 +949,8 @@ static int js_blob_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
                 bytes = (const uint8_t *)cstr;
             }
         } else if (blob_is(part)) {
-            bytes = (const uint8_t *)blob_bytes_of(part, &plen, NULL);
+            bytes = (const uint8_t *)blob_example_bytes(part, &plen, NULL);
+            unknown = JS_DupValue(ctx, blob_unknown_of(part));
         } else if (JS_IsDetachedBufferSource(part)) {
             /* WEB IDL §3.2.26 Buffer source types' `get a copy of the bytes held by the buffer source` STEP 7:
                "If IsDetachedBuffer(jsArrayBuffer) is true, then return the empty byte sequence." File API
@@ -940,6 +1001,8 @@ static int js_blob_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
                    "JS_GetArrayBuffer disagree about one allocation, and the copy below trusts the first");
             bytes = base + off;
         }
+        blob_text_append(ctx, &text, buf, total, unknown, (const char *)bytes, plen);
+        JS_FreeValue(ctx, unknown);
         grown = lexbor_realloc(buf, total + plen + 1);
         CHECK(grown, "blob: OOM assembling a Blob's bytes");
         buf = grown;
@@ -976,6 +1039,9 @@ static int js_blob_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     } else {
         *presult = blob_new_len(ctx, buf ? buf : "", total, type ? type : "", type_len);
     }
+    if (!JS_IsException(*presult))
+        ((BlobObj *)JS_GetOpaque(*presult, g_blob_class))->unknown = JS_DupValue(ctx, text);
+    JS_FreeValue(ctx, text);
     free(buf);
     JS_FreeCString(ctx, type);
     JS_FreeCString(ctx, endings);
@@ -983,6 +1049,7 @@ static int js_blob_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     JS_FreeValue(ctx, endings_v);
     return JS_IsException(*presult) ? -1 : 0;
 fail:
+    JS_FreeValue(ctx, text);
     free(buf);
     JS_FreeCString(ctx, type);
     JS_FreeCString(ctx, endings);

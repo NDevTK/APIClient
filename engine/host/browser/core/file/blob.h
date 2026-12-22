@@ -30,6 +30,15 @@ JSValue blob_new_len(JSContext *ctx, const char *bytes, size_t len, const char *
    concolic), the value text() over the same bytes answers. Fetch §5.3 Body mixin's blob() over a body of
    unknown bytes. The Blob holds no bytes; its readers answer from the unknown (core/byte_reader.h). */
 JSValue blob_new_unknown(JSContext *ctx, JSValueConst unknown, const char *type);
+/* That unknown (borrowed), for a Blob built over one or from parts holding one (§3.1's constructor), or
+   JS_UNDEFINED where the Blob's bytes are known. */
+JSValueConst blob_unknown_of(JSValueConst v);
+/* The bytes of a Blob over the examples of its unknown parts, an unknown with no example contributing none: for a
+   reader that answers from blob_unknown_of and needs a length or a type besides. */
+const char *blob_example_bytes(JSValueConst v, size_t *plen, const char **ptype);
+/* A File of Blob `v`'s byte sequence, type and last modified time, named `name` (HTML §4.10.22.4 "Constructing
+   the entry list", create an entry step 2). */
+JSValue file_new_from_blob(JSContext *ctx, JSValueConst v, const char *name, size_t name_len);
 
 /* §4.1's File: a Blob wearing File.prototype and carrying a name. Fetch's multipart parser builds one for a
    part that names a filename, which is what a form's file control submits. */
@@ -37,9 +46,9 @@ JSValue file_new(JSContext *ctx, const char *bytes, size_t len, const char *type
                  const char *name, size_t name_len, int64_t last_modified);
 
 /* THE BLOB A VALUE IS, or NULL. The brand test Web IDL's unions perform — BlobPart's `Blob` arm, BodyInit's,
-   and FormData's `append` overload all ask exactly this. `*plen` and `*ptype` may be NULL. A Blob whose byte
-   sequence is unknown (blob_new_unknown) has no bytes to answer, and asking for them crashes naming the caller,
-   which owes that Blob an answer of its own. */
+   and FormData's `append` overload all ask exactly this. `*plen` and `*ptype` may be NULL. Asking a Blob whose
+   byte sequence is unknown (blob_unknown_of) for its length crashes naming the caller, which owes that Blob an
+   answer of its own; a release answers its example bytes. */
 const char *blob_bytes_of_at(JSValueConst v, size_t *plen, const char **ptype, const char *file, int line);
 #define blob_bytes_of(v, plen, ptype) blob_bytes_of_at((v), (plen), (ptype), __FILE__, __LINE__)
 bool        blob_is(JSValueConst v);

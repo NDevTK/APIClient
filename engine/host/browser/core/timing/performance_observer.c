@@ -687,6 +687,15 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
         for (i = 0; i < n; i++) {
             JSValue t = JS_GetPropertyUint32(ctx, entry_types, i);
 
+            /* Named residual. Not covered: the worlds of an unknown entry type, which is its example here and
+               is dropped with none. Next diff builds: step 6.2's test asked of the unknown per supported type.
+               Absence shows as: an observer whose entry types come from a reply observing one fixed set. */
+            if (concolic_is(t)) {
+                JSValue ex = concolic_example_string(ctx, t);
+
+                JS_FreeValue(ctx, t);
+                t = ex;
+            }
             if (po_type_supported(ctx, t)) po_push(ctx, kept, t);
             else JS_FreeValue(ctx, t);
         }

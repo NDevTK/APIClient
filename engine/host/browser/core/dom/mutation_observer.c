@@ -441,8 +441,20 @@ static bool mo_filter_rejects(JSContext *ctx, JSValueConst options, const char *
     n = mo_len(ctx, filter);
     for (i = 0; i < n && !found; i++) {
         JSValue v = JS_GetPropertyUint32(ctx, filter, i);
-        const char *s = JS_ToCString(ctx, v);
+        const char *s;
 
+        /* Named residual. Not covered: the worlds of an unknown name. It is compared by its example, and with
+           none it names every attribute. Next diff builds: `v == name` asked at the mutation, which needs
+           §4.3.2's queue to rest there. Absence shows as: no path on which an observer filtered by a name from
+           a reply stays silent for the attribute the page sets. */
+        if (concolic_is(v)) {
+            JSValue ex = concolic_example_string(ctx, v);
+
+            JS_FreeValue(ctx, v);
+            v = ex;
+            if (!JS_IsString(v)) { found = true; break; }
+        }
+        s = JS_ToCString(ctx, v);
         if (s && name && !strcmp(s, name)) found = true;
         if (s) JS_FreeCString(ctx, s);
         JS_FreeValue(ctx, v);

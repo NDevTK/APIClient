@@ -17,6 +17,19 @@ static const char HTML_IDLUNK[] =
     "}).then(function (k) { fetch('/api/iu-jwk?r=' + k.type); },"
     "        function (e) { fetch('/api/iu-jwk?r=' + e.name); });"
     "</script>"
+    /* §3.2.21 over an Array the page wrote with an unknown element: each element keeps its source, and the
+       member's own algorithm runs over the list. */
+    "<script>"
+    "fetch('/api/idlunk').then(function (r) { return r.json(); }).then(function (rec) {"
+    "  new WebSocket('wss://x.test/iu-ws', [rec.proto]);"
+    "  new Blob([rec.text]).text().then(function (t) { fetch('/api/iu-blob?t=' + t); });"
+    "  fetch('/api/iu-post', {method: 'POST', body: new Blob([JSON.stringify({t: rec.text})],"
+    "                                                        {type: 'application/json'})});"
+    "  new MutationObserver(function (l) { fetch('/api/iu-mo?n=' + l[0].attributeName); })"
+    "      .observe(document.body, {attributeFilter: [rec.attr]});"
+    "  document.body.lang = 'x'; document.body.title = 'y';"
+    "});"
+    "</script>"
     TF_CANVAS_INK
     "</body></html>";
 

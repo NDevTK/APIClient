@@ -386,7 +386,7 @@ static int js_fr_task_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
     JSValueConst blob = JS_StepClosureData(&s->hdr, FR_CD_BLOB);
     FileReaderData *d = fr_of_for_write(reader);
     size_t len = 0;
-    const char *bytes = blob_bytes_of(blob, &len, NULL);
+    const char *bytes = blob_example_bytes(blob, &len, NULL);
     int r;
 
     DCHECK(d != NULL, "a file reading task ran over something that is not a FileReader — the task is minted by "
@@ -466,11 +466,17 @@ static int js_fr_task_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         /* Step 10.5.1: "Set fr's state to done." BEFORE the packaging and before the event, which is what
            makes `readyState` read DONE inside the load handler and what lets that handler start a new read. */
         d->state = FR_DONE;
-        blob_bytes_of(blob, &len, &mime);
+        blob_example_bytes(blob, &len, &mime);
         lab = fr_label_of(ctx, label);
         /* Step 10.5.2: "Let result be the result of package data given bytes, type, blob's type, and
            encodingLabel." */
-        packaged = file_reader_package_data(ctx, bytes, len, type, mime, lab);
+        packaged = concolic_is(blob_unknown_of(blob)) && type == FILE_READ_TEXT
+                       ? JS_DupValue(ctx, blob_unknown_of(blob))
+                       : file_reader_package_data(ctx, bytes, len, type, mime, lab);
+        if (concolic_is(blob_unknown_of(blob)) && type != FILE_READ_TEXT)
+            DFAIL("File API §6.3 package data as a data URL, an ArrayBuffer or a binary string over a Blob "
+                  "holding unknown input answered its example's bytes as known: derive each result from "
+                  "blob_unknown_of, as the Blob's own arrayBuffer() does through core/byte_reader.h");
         if (lab) JS_FreeCString(ctx, lab);
         if (JS_IsException(packaged)) {
             /* Step 10.5.3: "If package data threw an exception error: Set fr's error to error. Fire a progress
@@ -588,7 +594,7 @@ static JSValue js_fr_read(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     /* NOT inside the DCHECK: `len` is what decides whether step 10.4.3's task is queued at all, and a
        condition with a side effect vanishes with the assert in a release build — which would leave every read
        there firing no `progress` event. */
-    bytes = blob_bytes_of(blob, &len, NULL);
+    bytes = blob_example_bytes(blob, &len, NULL);
     DCHECK(bytes != NULL,
            "a §6.2.3 read method reached its read operation with an argument that is not a Blob — the "
            "declaration brands it (Web IDL §3.2.15 Interface types), so this is the brand and this component's "

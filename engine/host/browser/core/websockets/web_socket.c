@@ -689,10 +689,8 @@ static double ws_data_bytes(JSContext *ctx, JSValueConst data)
         return (double)n;
     }
     if (blob_is(data)) {
-        const char *type = NULL;
-
-        (void)blob_bytes_of(data, &n, &type);
-        return (double)n;
+        (void)blob_example_bytes(data, &n, NULL);
+        return JS_IsUndefined(blob_unknown_of(data)) ? (double)n : 0;
     }
     if (JS_IsArrayBuffer(data)) {
         if (JS_GetArrayBuffer(ctx, &n, data) == NULL) return -1;

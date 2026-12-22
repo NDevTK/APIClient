@@ -130,9 +130,15 @@ static const char *fd_entry_bytes(JSContext *ctx, const FdEntry *e, size_t *plen
     const char *bytes;
     *pcstr = NULL;
     *pfile = NULL;
-    bytes = blob_bytes_of(e->value, plen, NULL);
-    if (bytes) {
+    if (blob_is(e->value)) {
+        JSValueConst unknown = blob_unknown_of(e->value);
+
         *pfile = blob_file_name_of(e->value);
+        if (JS_IsUndefined(unknown))
+            return blob_bytes_of(e->value, plen, NULL);
+        bytes = concolic_shape_c(unknown);   /* as an unknown entry below */
+        CHECK(bytes != NULL, "a File entry's unknown bytes reached the serializer with no display shape");
+        *plen = strlen(bytes);
         return bytes;
     }
     /* AN UNKNOWN ENTRY CONTRIBUTES ITS DISPLAY SHAPE, which is the same answer endpoint_record gives a concolic
@@ -713,16 +719,14 @@ static int g_fd_id[FD_MEMBER_N];
  * Blob and reads the entry back gets a File, which is what every form submission carries. */
 static JSValue fd_entry_value(JSContext *ctx, JSValueConst v, JSValueConst filename, bool have_filename)
 {
-    size_t blen = 0, nlen = 0;
-    const char *btype = NULL;
-    const char *bytes = blob_bytes_of(v, &blen, &btype);
+    size_t nlen = 0;
     const char *name;
     JSValue r;
 
     /* The USVString entry's unknown is kept as itself, since opacity survives coercion: a later `fd.get(name)`
        still forks, and the serializer asks for bytes at its own edge (html_form.c's fb_value gives a concolic
        entry its display shape at HTML §4.10.22.4). */
-    if (!bytes) {
+    if (!blob_is(v)) {
         DCHECK(concolic_is(v) || JS_IsString(v),
                "a FormData value reached the entry as neither a Blob, a String nor an unknown — the declaration's "
                "§3.6 split converts every other value to the USVString entry's String");
@@ -740,8 +744,7 @@ static JSValue fd_entry_value(JSContext *ctx, JSValueConst v, JSValueConst filen
         nlen = strlen(name);
         if (own) return JS_DupValue(ctx, v);
     }
-    r = file_new(ctx, bytes, blen, btype ? btype : "", btype ? strlen(btype) : 0, name, nlen,
-                 blob_last_modified_of(v));
+    r = file_new_from_blob(ctx, v, name, nlen);
     if (have_filename) JS_FreeCString(ctx, name);
     return r;
 }
