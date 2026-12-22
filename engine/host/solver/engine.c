@@ -20254,6 +20254,23 @@ static void excerpt(char *out, size_t cap, const char *src, size_t n)
 }
 #endif
 
+/* Why the thread left the member it was on (engine.h's EngineSwitchCensus), noted at each switch. */
+static EngineSwitchCensus g_switch_census;
+static int64_t g_switch_arrivals;   /* flow_arrivals at the last switch */
+#define SWITCH_TIE_SAMPLE 1024
+EngineSwitchCensus engine_switch_census(void) { return g_switch_census; }
+
+static void engine_switch_note(const Flow *cur, const Flow *incumbent, const Flow *best) {
+    const int64_t arrivals = flow_arrivals();
+
+    if (cur == NULL) g_switch_census.ended++;
+    else if (incumbent == NULL || flow_host_owed(cur)) g_switch_census.waiting++;
+    else if (arrivals != g_switch_arrivals) g_switch_census.unseated_forked++;
+    else g_switch_census.unseated++;
+    g_switch_arrivals = arrivals;
+    if (g_switches % SWITCH_TIE_SAMPLE == 0) flow_tie_sample_take(best);
+}
+
 static int engine_sched_slice(void) {
     JSContext *ctx = g_sess_ctx;
     Flow *cur = g_sess_cur;
@@ -20358,6 +20375,7 @@ static int engine_sched_slice(void) {
             /* The ledger's row for this dispatch, read before the switch moves anything, so its terms are the ones
                the pick compared. */
             if (pick_ledger_armed()) pick_ledger_pick(best, cur != NULL, g_step_work, g_flows_sold);
+            engine_switch_note(cur, incumbent, best);
             if (cur) flow_switch_out(ctx, cur);
             /* The switch-in allocates as it applies `best`'s delta (a slot a sibling deleted is re-created, a DOM
                node re-attached), and it holds no position in the frontier, only `best`: so the refusal edge is
