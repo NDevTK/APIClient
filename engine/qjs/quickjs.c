@@ -28517,13 +28517,33 @@ static int js_typeof_is_concolic(JSContext *ctx, JSValue *sp, JSAtom expected)
     return 1;
 }
 
-/* The property-read operators' §6.2.5.5 GetValue step 3.a over an unknown base, before their [[Get]]. */
-static inline void js_get_value_base(JSContext *ctx, JSValueConst base)
+/* §6.2.5.5 GetValue step 3.a's and §6.2.5.6 PutValue step 3.a's ToObject over an unknown base, asked by the property
+   operators before their [[Get]] or [[Set]]. Where this path's own value is undefined or null the operator throws, so
+   it is the fork over `base == null`, the page's own spelling of the test: the path's own arm throws the TypeError and
+   the sibling, which re-dispatches the opcode at `op_pc`, reads on. 1 with the TypeError thrown, 0 to go on. A base
+   whose own value is an object, or that has none, asks nothing.
+   Named residual. Not covered: the throw another value of such a base would reach. Next diff builds: the same fork over
+   every unknown base whose types admit undefined or null. Absence shows as: a `catch` behind `x.y` reached on no flow
+   while x's example is an object. */
+static no_inline int js_base_nullish_fork(JSContext *ctx, JSValueConst base, uint8_t *op_pc, JSValue *sp,
+                                          JSStackFrame *sf, void *tf_top, JSAsyncFunctionState *gen_state)
 {
-    if (unlikely(js_value_is_concolic(base))) {
-        g_concolic.get_value_base(ctx, base);
-    }
+    JSValue pair[2];
+    int arm, holds;
+
+    if (!g_concolic.base_nullish(ctx, base)) return 0;
+    pair[0] = js_dup(base);
+    pair[1] = JS_NULL;
+    g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_LOOSE);
+    arm = branch_arm_fork(ctx, pair[0], op_pc, sf, sp, tf_top, gen_state);
+    holds = arm >= 0 ? arm : JS_ToBool(ctx, pair[0]);
+    JS_FreeValue(ctx, pair[0]);
+    if (holds) JS_ThrowTypeError(ctx, "cannot read or write a property of undefined or null");
+    return holds;
 }
+#define JS_BASE_THROWS(base, op_len)                                                                              \
+    (unlikely(js_value_is_concolic(base)) &&                                                                      \
+     (sf->cur_pc = pc, js_base_nullish_fork(ctx, base, pc - (op_len), sp, sf, tf_top, gen_state)))
 
 /* OP_is_undefined_or_null, OP_is_undefined and OP_is_null over an unknown operand. Their tag test reads the
    solver's carrier, which is an Object, so `x?.y` over an unknown never short-circuited, and over one whose
@@ -29665,7 +29685,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 atom = JS_ATOM_length;
 
                 obj = sp[-1];
-                js_get_value_base(ctx, obj);
+                if (JS_BASE_THROWS(obj, 1)) JUMP(exception);
                 if (unlikely((ir.tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
                     /* `x.length` is the SAME [[Get]] as `x.f`, and this opcode had no route for it at all: a
                        Proxy anywhere on the chain reached js_proxy_get from JS_GetPropertyInternal with no flow
@@ -42795,7 +42815,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc += 4;
 
                 obj = sp[-1];
-                js_get_value_base(ctx, obj);
+                if (JS_BASE_THROWS(obj, 5)) JUMP(exception);
                 if (unlikely((ir.tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
                     sf->cur_pc = pc;
                     {   /* [[Get]] on a Proxy is the `get` trap, and the READ of that trap off the handler is
@@ -42900,7 +42920,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc += 4;
 
                 obj = sp[-1];
-                js_get_value_base(ctx, obj);
+                if (JS_BASE_THROWS(obj, 5)) JUMP(exception);
                 if (unlikely((ir.tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
                     /* `proxy.m()` reads the method through the get trap: the receiver STAYS on the stack, so
                        the value is PUSHED rather than replacing an operand — pop 0. */
@@ -43005,6 +43025,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc += 4;
 
                 obj = sp[-2];
+                if (JS_BASE_THROWS(obj, 5)) JUMP(exception);
                 if (unlikely(arr_len_write_needs_toprim(ctx, obj, atom, sp[-1]))) {
                     /* the target coerces V twice, which only the keyed entry can park across — so the whole
                        write becomes the request it already knows how to drive, rather than a second driver here. */
@@ -43337,7 +43358,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSValue val;
 
-                js_get_value_base(ctx, sp[-2]);
+                if (JS_BASE_THROWS(sp[-2], 1)) JUMP(exception);
 
                 /* fast path: regular/typed array element by int index */
                 if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2])) &&
@@ -43526,7 +43547,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSValue val;
 
-                js_get_value_base(ctx, sp[-2]);
+                if (JS_BASE_THROWS(sp[-2], 1)) JUMP(exception);
 
                 /* fast path: regular/typed array element by int index */
                 if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2])) &&
@@ -43716,6 +43737,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 uint32_t idx;
                 JSObject *p;
 
+                if (JS_BASE_THROWS(sp[-3], 1)) JUMP(exception);
                 val = sp[-1];
                 if (likely(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_INT)) {
                     idx = JS_VALUE_GET_INT(sp[-2]);
@@ -84319,7 +84341,7 @@ STEP_STATE_HDR_FIRST(JSConcolicCall);
    normal completion stated real, once a builtin whose throw no operand can reach declares so at its definition.
    How its absence shows: a `catch` after a call over an unknown is reached on no flow. */
 #define CCALL_STAGES(X) \
-    X(CCALL_ENTRY,   "7.3.13 Call over the examples (func's, thisValue's and each argument's)") \
+    X(CCALL_ENTRY,   "13.3.6.2 EvaluateCall step 5, then 7.3.13 Call over the examples (func's, thisValue's and each argument's)") \
     X(CCALL_RUN,     "7.3.13 step 3 (Return ? func.[[Call]](thisValue, argList)), run on the examples") \
     X(CCALL_OUTCOME, "the call's completion over the unknown: normal, or the throw the examples' run reached") \
     X(CCALL_FORWARD, "7.3.13 step 3, the builtin's own algorithm over the unknown receiver") \
@@ -84846,9 +84868,8 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
     int i, n = s->hdr.argc, arm, r;
 
     if (s->hdr.stage == CCALL_ENTRY) {
-        JSValue fex = g_concolic.example(ctx, s->hdr.func_obj);
-        bool runs = js_tag_is_object_cell(JS_VALUE_GET_TAG(fex))
-                    && JS_VALUE_GET_OBJ(fex)->class_id == JS_CLASS_C_FUNCTION;
+        JSValue fex;
+        bool runs;
 
         JS_FreeValue(ctx, cb_result);
         s->result = JS_UNDEFINED;
@@ -84859,6 +84880,20 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
         s->pm_capture = NULL;
         s->pm_cap = 0;
         s->pm_matching = 0;
+        /* §13.3.6.2 EvaluateCall step 5: where this path's own value for the callee is no function, its own arm throws
+           and the sibling calls on. */
+        fex = g_concolic.example(ctx, s->hdr.func_obj);
+        if (js_concolic_held(s->hdr.func_obj) && !JS_IsFunction(ctx, fex)) {
+            JS_FreeValue(ctx, fex);
+            r = step_fork_run(ctx, &s->hdr, s->hdr.func_obj, "EvaluateCall IsCallable(func)", 2, CCALL_THROW, &arm);
+            if (r) return r;
+            if (arm == CCALL_THROW) {
+                JS_ThrowTypeError(ctx, "not a function");
+                return -1;
+            }
+            fex = g_concolic.example(ctx, s->hdr.func_obj);
+        }
+        runs = js_tag_is_object_cell(JS_VALUE_GET_TAG(fex)) && JS_VALUE_GET_OBJ(fex)->class_id == JS_CLASS_C_FUNCTION;
         s->cb = js_malloc(ctx, sizeof(JSValue) * (size_t)(n + 2));
         if (unlikely(!s->cb)) { JS_FreeValue(ctx, fex); return -1; }
         s->ncb = n + 2;

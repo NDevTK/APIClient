@@ -1,7 +1,7 @@
 /* The values the page's own run reads and holds: it walks document.cookie the ways shipping parsers do, asks
    document.referrer and location.search, and calls one endpoint at the end. The jar's string, the empty referrer and
    the empty query are what a browser would read here, so every question about them has an answer the page's own run
-   takes, and it stays one world to its last call. One of test_forced.c's exploring documents (its TF_DOCS table); it
+   takes, and it stays one world to its last call, throwing where a browser throws. One of test_forced.c's exploring documents (its TF_DOCS table); it
    ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_OWNSPLIT_H
 #define ENGINE_HOST_FIXTURE_OWNSPLIT_H
@@ -35,7 +35,12 @@ static const char HTML_OWNSPLIT[] =
     "var osq = {}; location.search.replace('?', '').split('&').forEach(function (s) {"
     "  var [k, v] = s.split('='); k = decodeURIComponent(k.replace(/\\+/g, ' '));"
     "  if (k === 'osdebug' || k instanceof URL) ose++; if (!osq[k]) osq[k] = v; });"
-    "fetch('/api/osend');"
+    /* Reads, a write and a call this page guards, which throw where nothing injected the state they name. */
+    "var ost = 0; [function () { return document.cookie.split('; ')[99].length; },"
+    "  function () { return window.__osState.user; }, function () { window.__osState.user = 1; },"
+    "  function () { return window.__osBoot(); }, function () { return document.cookie.split('; ')[99][0]; }"
+    "].forEach(function (f) { try { f(); } catch (e) { ost++; } });"
+    "fetch('/api/osend?caught=' + ost);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

@@ -825,8 +825,7 @@ typedef struct Flow {
      *   - a request the trusted zone declined, whose failure arm runs the page's `catch` over an outcome nobody
      *     sent (solver/engine.c's flow_decline_fork);
      *   - a witness verification delivering the value a pin chose (solver/concolic.c's concolic_deliver);
-     *   - a read the session throws at and the flow reads past (absent.c's unbound identifier, concolic.c's
-     *     member read over an undefined or null example).
+     *   - a read the session throws at and the flow reads past (absent.c's unbound identifier).
      * flow_take_peer_marks copies another instance's flow's marks. A new producer is a line in this list, not a
      * second bit. Monotone, never a weight term, fork-carried (flow_fork_inherit asserts it); not cold-tier
      * state, since a resumed flow re-observes each contradiction as its replay re-reaches it. */
@@ -2568,13 +2567,15 @@ typedef struct { int forced, forced_by, pinned, peer_driven, peer_pinned, assume
 typedef enum {
     FLOW_FORCED_NONE, FLOW_FORCED_BRANCH_ATTACKER, FLOW_FORCED_BRANCH_HELD, FLOW_FORCED_BRANCH_ENV,
     FLOW_FORCED_BRANCH_ABSENT, FLOW_FORCED_BRANCH_SERVED, FLOW_FORCED_BRANCH_ROOTLESS, FLOW_FORCED_UNSENT_REPLY,
-    FLOW_FORCED_DECLINE, FLOW_FORCED_ABSENT_READ, FLOW_FORCED_DELIVERY, FLOW_FORCED_BASE_READ, FLOW_FORCED_PEER,
+    FLOW_FORCED_DECLINE, FLOW_FORCED_ABSENT_READ, FLOW_FORCED_DELIVERY, FLOW_FORCED_PEER,
     FLOW_FORCED_BY_N
 } FlowForcedBy;
 /* The running flow just took an arm its concrete example contradicts: `path_forced`'s one writer. Idempotent and
    monotone. Not a credit or a charge: a fork is rank-neutral, so it does not bump the frontier generation. `by` is
    the producer; the first one is kept as `forced_by`. */
 void  flow_mark_forced_arm(FlowForcedBy by);
+/* The producer's name, for a report. */
+const char *flow_forced_by_name(FlowForcedBy by);
 /* How another instance's flow stood when its act reached this timeline: on a forced arm, on a pin, as a drive. */
 typedef struct { int forced, pinned, driven; } FlowPeerMarks;
 /* `f` takes another instance's flow's marks: a new timeline of a document that flow's navigation produced
