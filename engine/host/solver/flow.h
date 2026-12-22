@@ -241,8 +241,10 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
    the 'o' records) and its page epoch. A Flow scalar a same-build restore installs and no other record writes is a line here;
    the bounds are the values the field takes, so a record outside them is refused. */
 /* What a drive row (Flow's `row`) still holds: the acts of the listeners its world holds, the uncalled bodies born
-   since its path last left a row, every uncalled body, and whether its next choice is a body where both stand. */
-enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_NEXT = 8, FLOW_ROW_ALL = 15 };
+   since its path last left a row, every uncalled body, whether its next choice is a body where both stand, and
+   whether the row is a flow with nothing else to run, which ends after its last choice. */
+enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_NEXT = 8, FLOW_ROW_ENDS = 16,
+       FLOW_ROW_ALL = 31 };
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
     X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, in_compile, 0, 1) \

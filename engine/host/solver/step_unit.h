@@ -243,6 +243,8 @@
     /* the same call held for its record and built below the owed rest,      */ \
     /* where nothing left to run reaches the recorded seed (engine.c)         */ \
     X(ORPHAN_RESUME_HELD, "resume-a-held-orphan-drive", BELOW)                    \
+    /* a flow with nothing left to run leaves its drives as a row            */ \
+    X(REST_DRIVE_ROW,     "leave-the-drives-of-a-rested-world", BELOW)           \
     /* an act on a listener's target, the person's or the attacker's, minting */ \
     /* its drive (solver/engine.c's engine_listener_act)                      */ \
     X(LISTENER_ACT,       "act-on-a-listener-target", ABOVE)                      \
