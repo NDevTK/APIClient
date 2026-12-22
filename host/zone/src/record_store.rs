@@ -18,11 +18,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use apiclient_view::assumptions::AssumptionLog;
 use apiclient_view::endpoint::{GroupKey, ObservedRow};
 use apiclient_view::identity::{Identity, Line};
 use apiclient_view::surface::{
-    Construct, Feed, GapRow, ParkedRow, ParkedSearch, RefusedRow, Row, RowKey, Search,
+    ApiRow, Construct, Feed, GapRow, ParkedRow, ParkedSearch, RefusedRow, Row, RowKey, Search, Witness,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -39,7 +41,7 @@ const RESTORED: ReporterId = 0;
 const MAGIC: &str = "apiclient-record-store/1";
 /// A take page's first line: solver/endpoint.h's ENDPOINT_TAKE_SPELLING for endpoint rows, solver/solve.h's
 /// SOLVE_TAKE_SPELLING for findings.
-const RECORD_SPELLING: &str = "endpoint-rows/1";
+const RECORD_SPELLING: &str = "endpoint-rows/2";
 const FINDING_SPELLING: &str = "finding-rows/1";
 const ENTRY_SPELLING: &str = "entry-rows/3";
 /// The change lines a partition file may hold beyond twice its identities before it is compacted.
@@ -283,6 +285,11 @@ pub struct Reporter {
     parked: HashMap<Search, ParkedSearch>,
     /// The documents its instance holds, by the session's numbers for the zone's records of them.
     speakers: Vec<(String, usize)>,
+    /// What its instance's paths assumed, by the instance's own numbers, which no other instance's mix with. A record
+    /// holds the log while it names a set of it, so the memory goes with the instance and its records.
+    log: AssumptionLog,
+    /// The API records its instance stated, each with the witnesses it stated of it.
+    rows: HashMap<Identity, ApiRow>,
 }
 
 impl Reporter {
@@ -354,6 +361,8 @@ pub struct RecordStore {
     observed: HashMap<GroupKey, Endpoint>,
     /// The documents each API record was seen in, by the numbers its reporters' accounts held (`Reporter::speak`).
     seen_in: HashMap<RowKey, Vec<usize>>,
+    /// Which instance's statement each API row is.
+    api_stated_by: HashMap<RowKey, ReporterId>,
 }
 
 /// A spelling as a set text's first line carries it: non-empty, with no whitespace or control character.
@@ -382,6 +391,7 @@ impl RecordStore {
             claimed: BTreeMap::new(),
             observed: HashMap::new(),
             seen_in: HashMap::new(),
+            api_stated_by: HashMap::new(),
         }
     }
 
@@ -418,6 +428,8 @@ impl RecordStore {
             gaps: HashMap::new(),
             parked: HashMap::new(),
             speakers: Vec::new(),
+            log: AssumptionLog::default(),
+            rows: HashMap::new(),
         }
     }
 
@@ -524,7 +536,7 @@ impl RecordStore {
     /// upserted by its identity, and a record stated an asset removed. A page with another first line is refused
     /// whole and a row of another shape alone. The rows describe this session's builds, so they are not kept in
     /// the profile.
-    pub fn records(&mut self, r: &Reporter, page: &str) -> Vec<Refusal> {
+    pub fn records(&mut self, r: &mut Reporter, page: &str) -> Vec<Refusal> {
         let refuse = |line: &str, reason: String| Refusal {
             line: line.chars().take(200).collect(),
             reason,
@@ -534,7 +546,7 @@ impl RecordStore {
                 .and_then(|b| b.strip_prefix('\n'))
                 .filter(|b| b.is_empty() || b.ends_with('\n'))
         };
-        let fold: fn(&mut Self, &Reporter, &str) -> Result<(), String>;
+        let fold: fn(&mut Self, &mut Reporter, &str) -> Result<(), String>;
         let body = if let Some(body) = page_of(RECORD_SPELLING) {
             fold = Self::record;
             body
@@ -564,47 +576,94 @@ impl RecordStore {
         refused
     }
 
-    fn record(&mut self, r: &Reporter, line: &str) -> Result<(), String> {
+    /// One line of an `endpoint-rows` page (solver/endpoint.h's ENDPOINT_TAKE_SPELLING): a fact or a set of what the
+    /// instance's paths assumed, a record's row, or one of its witnesses. Each line names only what the same instance
+    /// stated earlier, and one that does not is refused.
+    fn record(&mut self, r: &mut Reporter, line: &str) -> Result<(), String> {
         let v: Value = serde_json::from_str(line).map_err(|e| format!("not JSON: {e}"))?;
         let o = v.as_object().ok_or("a row that is not an object")?;
+        if o.contains_key("set") && o.contains_key("from") {
+            return api_row::set_line(o, &r.log);
+        }
+        if o.contains_key("fact") {
+            return api_row::fact_line(o, &r.log);
+        }
+        if o.contains_key("witness") {
+            return self.witness(r, o);
+        }
         let identity = o
             .get("identity")
             .and_then(Value::as_str)
             .and_then(Identity::parse)
             .ok_or("no `identity` novelty.h spells")?;
         let key = RowKey::Record(r.partition.clone(), identity);
-        let row = if o.get("asset") == Some(&Value::Bool(true)) {
+        if o.get("asset") == Some(&Value::Bool(true)) {
             if o.len() != 2 {
                 return Err("an asset statement carries other members".to_owned());
             }
-            None
-        } else {
-            Some(api_row::read(&r.partition, identity, o)?)
+            r.rows.remove(&identity);
+            self.feed.remove(&key);
+            self.seen_in.remove(&key);
+            self.api_stated_by.remove(&key);
+            return Ok(());
+        }
+        let mut row = api_row::read(&r.partition, identity, o, &r.log)?;
+        if let Some(was) = r.rows.get_mut(&identity) {
+            row.witnesses = std::mem::take(&mut was.witnesses);
+        }
+        r.rows.insert(identity, row.clone());
+        self.api_stated_by.insert(key.clone(), r.id);
+        self.feed.upsert(Row::Api(Box::new(row)));
+        Ok(())
+    }
+
+    /// A witness line: the next witness of a record `r` stated, or one it stated already, whose verification rose.
+    /// The record's row in the feed is the instance's that stated it last, so another instance's witness brings
+    /// that instance's row back.
+    fn witness(
+        &mut self,
+        r: &mut Reporter,
+        o: &serde_json::Map<String, Value>,
+    ) -> Result<(), String> {
+        let (of, at, w) = api_row::witness_line(o, &r.log)?;
+        let seen = r.seen_at(w.as_ref().map(|w| &w.world[..]));
+        let row = r
+            .rows
+            .get_mut(&of)
+            .ok_or_else(|| format!("a witness of {of}, which no earlier line states"))?;
+        if at > row.witnesses.len() {
+            return Err(format!(
+                "witness {at} of {of} was stated where witness {} is due",
+                row.witnesses.len()
+            ));
+        }
+        let put = |v: &mut Vec<Option<Arc<Witness>>>, w| match v.get_mut(at) {
+            Some(was) => *was = w,
+            None => v.push(w),
         };
-        match row {
-            Some(row) => {
-                let seen = self.seen_in.entry(key).or_default();
-                let worlds = row
-                    .witnesses
-                    .iter()
-                    .map(|w| w.as_ref().map(|w| &w.world[..]));
-                for s in worlds.filter_map(|w| r.seen_at(w)) {
-                    if !seen.contains(&s) {
-                        seen.push(s);
-                    }
+        put(&mut row.witnesses, w.clone());
+        let key = RowKey::Record(r.partition.clone(), of);
+        if self.api_stated_by.insert(key.clone(), r.id) == Some(r.id) {
+            self.feed.edit(&key, |row| {
+                if let Row::Api(a) = row {
+                    put(&mut a.witnesses, w);
                 }
-                self.feed.upsert(Row::Api(Box::new(row)));
-            }
-            None => {
-                self.feed.remove(&key);
-                self.seen_in.remove(&key);
+            });
+        } else {
+            let row = row.clone();
+            self.feed.upsert(Row::Api(Box::new(row)));
+        }
+        if let Some(s) = seen {
+            let seen = self.seen_in.entry(key).or_default();
+            if !seen.contains(&s) {
+                seen.push(s);
             }
         }
         Ok(())
     }
 
     /// A finding row folded into the Findings rows of `r`'s partition, upserted by its identity.
-    fn finding(&mut self, r: &Reporter, line: &str) -> Result<(), String> {
+    fn finding(&mut self, r: &mut Reporter, line: &str) -> Result<(), String> {
         let v: Value = serde_json::from_str(line).map_err(|e| format!("not JSON: {e}"))?;
         let o = v.as_object().ok_or("a row that is not an object")?;
         let identity = o
@@ -652,7 +711,7 @@ impl RecordStore {
     }
 
     /// An entry point row folded into the Entry points rows of `r`'s partition, upserted by its identity.
-    fn entry(&mut self, r: &Reporter, line: &str) -> Result<(), String> {
+    fn entry(&mut self, r: &mut Reporter, line: &str) -> Result<(), String> {
         let v: Value = serde_json::from_str(line).map_err(|e| format!("not JSON: {e}"))?;
         let o = v.as_object().ok_or("a row that is not an object")?;
         let identity = o
@@ -1302,7 +1361,7 @@ mod tests {
     fn entries_fill_the_entry_rows() {
         let dir = Scratch::new("entries");
         let mut s = dir.open();
-        let r = s.reporter("https://a.test");
+        let mut r = s.reporter("https://a.test");
         let (m, c) = (
             "entry 0123456789abcdef0123456789abcdef",
             "entry 00000000000000000000000000000001",
@@ -1332,7 +1391,7 @@ mod tests {
             "{ENTRY_SPELLING}\n{message}\n{click}\n{wrong}\n{bytes}\n{short}\n{bare}\n{}\n",
             serde_json::json!({"identity": A})
         );
-        let got = s.records(&r, &page);
+        let got = s.records(&mut r, &page);
         assert_eq!(got.len(), 5, "{got:?}");
         let rows: Vec<EntryRow> = s
             .feed()
@@ -1406,11 +1465,11 @@ mod tests {
         for order in [[1u8, 2], [2, 1]] {
             let dir = Scratch::new(&format!("claimed-{}", order[0]));
             let mut s = dir.open();
-            let r = s.reporter("https://a.test");
+            let mut r = s.reporter("https://a.test");
             for id in order {
-                s.finding(&r, &row(id, "innerHTML", id == 1)).unwrap();
+                s.finding(&mut r, &row(id, "innerHTML", id == 1)).unwrap();
             }
-            s.finding(&r, &row(3, "eval", true)).unwrap();
+            s.finding(&mut r, &row(3, "eval", true)).unwrap();
             let mut kept: Vec<(String, bool)> = s
                 .feed()
                 .rows()
@@ -1457,8 +1516,8 @@ mod tests {
         let dir = Scratch::new("least");
         let mut s = dir.open();
         for (i, (line, digest, searched)) in told.iter().enumerate() {
-            let r = s.reporter("https://a.test");
-            s.finding(&r, line).unwrap();
+            let mut r = s.reporter("https://a.test");
+            s.finding(&mut r, line).unwrap();
             let rows: Vec<_> = s.feed().rows().collect();
             let [Row::Finding(f)] = rows[..] else {
                 panic!("{rows:?}");
@@ -1496,8 +1555,8 @@ mod tests {
             let dir = Scratch::new(name);
             let mut s = dir.open();
             for line in &told {
-                let r = s.reporter("https://a.test");
-                s.finding(&r, line).unwrap();
+                let mut r = s.reporter("https://a.test");
+                s.finding(&mut r, line).unwrap();
             }
             let rows: Vec<_> = s.feed().rows().collect();
             let [Row::Finding(f)] = rows[..] else {
@@ -1525,7 +1584,7 @@ mod tests {
     fn findings_fill_the_findings_rows() {
         let dir = Scratch::new("findings");
         let mut s = dir.open();
-        let r = s.reporter("https://a.test");
+        let mut r = s.reporter("https://a.test");
         let f = "finding 0123456789abcdef0123456789abcdef";
         let row = |id: &str, sink: &str| {
             let mut v = serde_json::json!({"identity": id, "sink": sink, "source": "location.hash",
@@ -1545,7 +1604,7 @@ mod tests {
             row(f, "html"),
             row(A, "html")
         );
-        let got = s.records(&r, &page);
+        let got = s.records(&mut r, &page);
         assert_eq!(got.len(), 1, "{got:?}");
         let found = match s.feed().rows().next() {
             Some(Row::Finding(x)) => x.clone(),
@@ -1555,8 +1614,11 @@ mod tests {
         assert_eq!(found.delivery.prefix.as_deref(), Some("#"));
         assert_eq!(found.acts, None);
         assert!(
-            s.records(&r, &format!("{FINDING_SPELLING}\n{}\n", row(f, "request")))
-                .is_empty()
+            s.records(
+                &mut r,
+                &format!("{FINDING_SPELLING}\n{}\n", row(f, "request"))
+            )
+            .is_empty()
         );
         assert!(
             matches!(s.feed().rows().next(), Some(Row::Finding(x)) if x.class == RecordClass::RequestFinding)
@@ -1565,29 +1627,54 @@ mod tests {
     }
 
     /// A row as endpoint.c's endpoint_row_json writes one, attacker-rooted when `marked`.
-    fn api_line(id: &str, marked: bool, verification: &str) -> String {
+    /// What the paths of the test's instance assumed: set 2 is both facts.
+    fn assumption_lines() -> Vec<String> {
+        [
+            serde_json::json!({"fact": 1, "source": "location.hash", "value": "x", "kind": "string"}),
+            serde_json::json!({"fact": 2, "decision": "{orphan1.arg0}.on", "taken": true,
+                               "over": ["driven"]}),
+            serde_json::json!({"set": 1, "from": null, "fact": 1}),
+            serde_json::json!({"set": 2, "from": 1, "fact": 2}),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect()
+    }
+
+    /// Record `id`'s two witnesses: a sighting no flow stood at, and one of set 2 at `world`.
+    fn witness_lines(id: &str, verification: &str, world: &str) -> Vec<String> {
+        let mut w = serde_json::json!({"witness": 1, "of": id, "verification": verification, "world": world,
+                                       "work": 812, "acts": [], "set": 2});
+        if verification == "verified" {
+            w["proofRefused"] =
+                serde_json::json!("the run that verified it called a member no person's act calls");
+        }
+        vec![
+            serde_json::json!({"witness": 0, "of": id, "asked": false}).to_string(),
+            w.to_string(),
+        ]
+    }
+
+    fn record_page(lines: &[String]) -> String {
+        lines
+            .iter()
+            .fold(format!("{RECORD_SPELLING}\n"), |t, l| t + l + "\n")
+    }
+
+    fn api_line(id: &str, marked: bool) -> String {
         let attacker = if marked {
             serde_json::json!({"address": "location.hash", "victimAct": false})
         } else {
             serde_json::json!(false)
         };
-        let mut w = serde_json::json!({"verification": verification, "world": "1:0:3", "work": 812,
-                                       "acts": [], "assumed": [{"source": "location.hash", "value": "x",
-                                                                "kind": "string"},
-                                                               {"decision": "{orphan1.arg0}.on", "taken": true,
-                                                                "over": ["driven"]}]});
-        if verification == "verified" {
-            w["proofRefused"] =
-                serde_json::json!("the run that verified it called a member no person's act calls");
-        }
         serde_json::json!({
             "identity": id, "method": "GET", "url": "https://a.test/u/{location.hash}",
             "addressSpans": [{"text": "https://a.test/u/"},
                              {"text": "{location.hash}", "root": "location.hash", "attackerSource": true}],
             "provenance": "derived", "driven": false, "door": "fetch", "mintedAt": "post-program",
-            "addressClass": "unknown", "witnessClass": "may-rest-on", "witness": [null, w],
+            "addressClass": "unknown", "witnessClass": "may-rest-on",
             "addressRoot": "location.hash", "attackerRooted": attacker, "credentials": ["include", null],
-            "destinations": ["same-origin"], "attackerNeeds": false, "assumes": [[]],
+            "destinations": ["same-origin"], "attackerNeeds": false, "assumes": [null],
             "inputClass": [{"source": "location.hash", "class": "exact"}],
             "params": [{"name": "q", "location": "query", "valueClass": "unknown", "validValues": ["abc"],
                         "bounds": {"exclusiveMinimum": 5}}],
@@ -1602,16 +1689,12 @@ mod tests {
     fn records_fill_the_api_rows() {
         let dir = Scratch::new("records");
         let mut s = dir.open();
-        let r = s.reporter("https://a.test");
-        let page = |lines: &[String]| {
-            lines
-                .iter()
-                .fold(format!("{RECORD_SPELLING}\n"), |t, l| t + l + "\n")
-        };
-        assert!(
-            s.records(&r, &page(&[api_line(A, false, "candidate")]))
-                .is_empty()
-        );
+        let mut r = s.reporter("https://a.test");
+        let page = record_page;
+        let mut first = assumption_lines();
+        first.push(api_line(A, false));
+        first.extend(witness_lines(A, "candidate", "1:0:3"));
+        assert_eq!(s.records(&mut r, &page(&first)), []);
         let row = match s.feed().rows().next() {
             Some(Row::Api(a)) => a.clone(),
             other => panic!("{other:?}"),
@@ -1635,20 +1718,18 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![Root::Literal, Root::Attacker("location.hash".to_owned())]
         );
-        let mut torn: Value =
-            serde_json::from_str(&api_line(B, false, "candidate")).expect("a row");
+        let mut torn: Value = serde_json::from_str(&api_line(B, false)).expect("a row");
         torn["addressSpans"][0]["text"] = Value::from("https://b.test/u/");
         assert_eq!(
-            s.records(&r, &page(&[torn.to_string()])).len(),
+            s.records(&mut r, &page(&[torn.to_string()])).len(),
             1,
             "spans that do not spell the url"
         );
-        let mut unsorted: Value =
-            serde_json::from_str(&api_line(B, false, "candidate")).expect("a row");
+        let mut unsorted: Value = serde_json::from_str(&api_line(B, false)).expect("a row");
         unsorted["inputClass"] = serde_json::json!([{"source": "window.name", "class": "any"},
                                                     {"source": "location.hash", "class": "type"}]);
         assert_eq!(
-            s.records(&r, &page(&[unsorted.to_string()])).len(),
+            s.records(&mut r, &page(&[unsorted.to_string()])).len(),
             1,
             "input classes out of source order"
         );
@@ -1663,36 +1744,37 @@ mod tests {
         let w = row.witnesses[1].as_ref().expect("an asked witness");
         assert_eq!((w.world.as_str(), w.work), ("1:0:3", 812));
         assert_eq!(
-            w.assumed[1],
-            Assumed::Branch {
-                decision: "{orphan1.arg0}.on".to_owned(),
-                taken: true,
-                over: vec![Over::Driven]
-            }
+            w.assumed.assumed(),
+            [
+                Assumed::Pin {
+                    source: "location.hash".to_owned(),
+                    value: "x".to_owned(),
+                    kind: "string".to_owned()
+                },
+                Assumed::Branch {
+                    decision: "{orphan1.arg0}.on".to_owned(),
+                    taken: true,
+                    over: vec![Over::Driven]
+                }
+            ]
         );
         for over in [
             serde_json::json!([]),
             serde_json::json!(["driven", "state"]),
         ] {
-            let mut v: Value =
-                serde_json::from_str(&api_line(B, false, "candidate")).expect("a row");
-            v["witness"][1]["assumed"][1]["over"] = over;
+            let v = serde_json::json!({"fact": 3, "decision": "d", "taken": true, "over": over});
             assert_eq!(
-                s.records(&r, &page(&[v.to_string()])).len(),
+                s.records(&mut r, &page(&[v.to_string()])).len(),
                 1,
                 "a decision over no population, or over two out of order"
             );
         }
         let rev = s.feed().revision();
-        assert!(
-            s.records(&r, &page(&[api_line(A, false, "candidate")]))
-                .is_empty()
-        );
+        assert_eq!(s.records(&mut r, &page(&[api_line(A, false)])), []);
         assert_eq!(s.feed().revision(), rev, "an equal row is no change");
-        assert!(
-            s.records(&r, &page(&[api_line(A, true, "verified")]))
-                .is_empty()
-        );
+        let mut again = vec![api_line(A, true)];
+        again.extend(witness_lines(A, "verified", "1:0:3"));
+        assert_eq!(s.records(&mut r, &page(&again)), []);
         let changes = s.feed().changes_since(rev);
         assert!(
             matches!(&changes[..], [Change::Upsert(Row::Api(a))] if a.class == RecordClass::SecurityApi
@@ -1700,22 +1782,18 @@ mod tests {
             "{changes:?}"
         );
         let asset = serde_json::json!({"identity": A, "asset": true}).to_string();
-        let bad = api_line(B, false, "nearly");
-        let got = s.records(&r, &page(&[asset, bad]));
-        assert_eq!(got.len(), 1, "{got:?}");
-        assert!(got[0].reason.contains("verification"), "{got:?}");
+        assert_eq!(s.records(&mut r, &page(&[asset])), []);
+        assert_eq!(s.feed().rows().count(), 0, "the asset's row is gone");
+        assert_eq!(s.records(&mut r, "novelty/2\n").len(), 1);
         assert_eq!(
-            s.feed().rows().count(),
-            0,
-            "the asset's row is gone and the refused row never came"
+            s.records(&mut r, &format!("{RECORD_SPELLING}\n{{}}")).len(),
+            1
         );
-        assert_eq!(s.records(&r, "novelty/2\n").len(), 1);
-        assert_eq!(s.records(&r, &format!("{RECORD_SPELLING}\n{{}}")).len(), 1);
     }
 
     /// A concrete row at `url`.
     fn concrete_line(id: &str, url: &str) -> String {
-        let mut v: Value = serde_json::from_str(&api_line(id, false, "candidate")).expect("a row");
+        let mut v: Value = serde_json::from_str(&api_line(id, false)).expect("a row");
         v["url"] = Value::from(url);
         v["addressSpans"] = serde_json::json!([{ "text": url }]);
         v["addressClass"] = Value::from("concrete");
@@ -1723,16 +1801,128 @@ mod tests {
         v.to_string()
     }
 
+    /// A line that names a fact, a set, a record or a witness its instance has not stated is refused and changes
+    /// nothing, and another instance's numbers are not this one's.
+    #[test]
+    fn a_line_names_only_what_its_instance_stated() {
+        let dir = Scratch::new("assumption-lines");
+        let mut s = dir.open();
+        let (mut one, mut two) = (s.reporter("https://a.test"), s.reporter("https://a.test"));
+        assert_eq!(s.records(&mut one, &record_page(&assumption_lines())), []);
+        assert_eq!(s.records(&mut one, &record_page(&[api_line(A, false)])), []);
+        let revision = s.feed().revision();
+        let mut unstated: Value = serde_json::from_str(&api_line(A, true)).expect("a row");
+        unstated["assumes"] = serde_json::json!([3]);
+        let mut other_list = unstated.clone();
+        other_list["assumes"] = serde_json::json!([2]);
+        for (line, why) in [
+            (unstated, "set 3"),
+            (other_list, "not a set of the list"),
+            (
+                serde_json::json!({"set": 3, "from": 3, "fact": 1}),
+                "extends set 3",
+            ),
+            (
+                serde_json::json!({"set": 3, "from": 2, "fact": 9}),
+                "adds fact 9",
+            ),
+            (
+                serde_json::json!({"set": 2, "from": 1, "fact": 1}),
+                "where set 3 is due",
+            ),
+            (
+                serde_json::json!({"set": 3, "from": 0, "fact": 1}),
+                "number from 1",
+            ),
+            (
+                serde_json::json!({"fact": 9, "kind": "absent-read", "name": "k"}),
+                "where fact 3 is due",
+            ),
+            (
+                serde_json::json!({"witness": 0, "of": B, "asked": false}),
+                "no earlier line states",
+            ),
+            (
+                serde_json::json!({"witness": 1, "of": A, "asked": false}),
+                "witness 0 is due",
+            ),
+            (
+                serde_json::json!({"witness": 0, "of": A, "asked": true}),
+                "`asked`",
+            ),
+            (
+                serde_json::from_str(&witness_lines(A, "nearly", "1:0:3")[1]).expect("a witness"),
+                "verification",
+            ),
+        ] {
+            let got = s.records(&mut one, &record_page(&[line.to_string()]));
+            assert!(
+                matches!(&got[..], [r] if r.reason.contains(why)),
+                "{line}: {got:?}"
+            );
+        }
+        assert_eq!(s.feed().revision(), revision);
+        let mut theirs = vec![api_line(B, false)];
+        theirs.extend(witness_lines(B, "candidate", "2:0:1"));
+        let got = s.records(&mut two, &record_page(&theirs));
+        assert!(
+            matches!(&got[..], [r] if r.reason.contains("set 2")),
+            "{got:?}"
+        );
+    }
+
+    /// One record two instances state: the feed holds the row of the instance that stated it last, with that
+    /// instance's witnesses, and a witness that joins changes the row it stands on alone.
+    #[test]
+    fn a_record_of_two_instances_is_the_last_ones() {
+        let dir = Scratch::new("two-instances");
+        let mut s = dir.open();
+        let (mut one, mut two) = (s.reporter("https://a.test"), s.reporter("https://a.test"));
+        let worlds = |s: &RecordStore| match s.feed().rows().next() {
+            Some(Row::Api(a)) => a
+                .witnesses
+                .iter()
+                .map(|w| {
+                    w.as_ref()
+                        .map(|w| (w.world.clone(), w.assumed.assumed().len()))
+                })
+                .collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        let state = |s: &mut RecordStore, r: &mut Reporter, world| {
+            let mut lines = assumption_lines();
+            lines.push(api_line(A, false));
+            lines.extend(witness_lines(A, "candidate", world));
+            assert_eq!(s.records(r, &record_page(&lines)), []);
+        };
+        state(&mut s, &mut one, "1:0:3");
+        state(&mut s, &mut two, "2:0:5");
+        assert_eq!(worlds(&s), [None, Some(("2:0:5".to_owned(), 2))]);
+        let third = serde_json::json!({"witness": 2, "of": A, "verification": "candidate", "world": "1:0:4",
+                                       "work": 900, "acts": null, "set": 1});
+        assert_eq!(s.records(&mut one, &record_page(&[third.to_string()])), []);
+        assert_eq!(
+            worlds(&s),
+            [
+                None,
+                Some(("1:0:3".to_owned(), 2)),
+                Some(("1:0:4".to_owned(), 1))
+            ]
+        );
+        drop((one, two));
+        assert_eq!(worlds(&s).len(), 3, "the row outlives its instance");
+    }
+
     /// The page's requests stand beside the solver's records: neither row changes the other, and a poll adds none.
     #[test]
     fn an_exchange_is_beside_the_records() {
         let dir = Scratch::new("observed");
         let mut s = dir.open();
-        let r = s.reporter("https://a.test");
+        let mut r = s.reporter("https://a.test");
         let u = "https://a.test/api/me";
         let line = concrete_line(A, u);
         assert!(
-            s.records(&r, &format!("{RECORD_SPELLING}\n{line}\n"))
+            s.records(&mut r, &format!("{RECORD_SPELLING}\n{line}\n"))
                 .is_empty()
         );
         let x = || observed::tests::exchange("GET", u, "", "application/json");
@@ -1769,9 +1959,15 @@ mod tests {
         ] {
             lying[member] = serde_json::json!(claim);
         }
-        let page = |l: &str| format!("{RECORD_SPELLING}\n{l}\n");
+        let page = |row: &str, world: &str| {
+            let mut lines = vec![row.to_owned()];
+            lines.extend(witness_lines(A, "candidate", world));
+            record_page(&lines)
+        };
         let at = |p: &str| RowKey::Record(p.to_owned(), Identity::parse(A).expect("an identity"));
-        s.records(&other, &page(&lying.to_string()));
+        s.records(&mut other, &record_page(&assumption_lines()));
+        s.records(&mut mine, &record_page(&assumption_lines()));
+        s.records(&mut other, &page(&lying.to_string(), "1:0:3"));
         assert_eq!(s.seen_in(&at("https://a.test")), [0usize; 0]);
         assert_eq!(
             s.seen_in(&at("https://evil.test")),
@@ -1779,10 +1975,10 @@ mod tests {
             "the sighting no flow stood at, and not the one it says stood in document 1"
         );
         let honest = concrete_line(A, "https://a.test/api/me");
-        assert!(s.records(&mine, &page(&honest)).is_empty());
+        assert!(s.records(&mut mine, &page(&honest, "1:0:3")).is_empty());
         assert_eq!(s.seen_in(&at("https://a.test")), [3]);
-        let below = honest.replace("1:0:3", &format!("{frame}.2-0123456789abcdef:0:9"));
-        assert!(s.records(&mine, &page(&below)).is_empty());
+        let below = format!("{frame}.2-0123456789abcdef:0:9");
+        assert!(s.records(&mut mine, &page(&honest, &below)).is_empty());
         assert_eq!(s.seen_in(&at("https://a.test")), [3, 4]);
         assert_eq!(s.seen_in(&at("https://evil.test")), [7]);
     }
@@ -1894,7 +2090,7 @@ mod tests {
                                          "assumes": [], "attack": [], "recipeDigest": "ab", "recipe": "00",
                                          "inputClass": []});
         assert!(
-            s.records(&one, &format!("{FINDING_SPELLING}\n{finding}\n"))
+            s.records(&mut one, &format!("{FINDING_SPELLING}\n{finding}\n"))
                 .is_empty()
         );
         assert!(
