@@ -2549,21 +2549,16 @@ static int idl_conv_rec_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlC
     }
 }
 
-/* §3.2.11 ByteString's RANGE, defined below beside the public idl_is_bytestring it is the throwing form of.
-   Forward-declared rather than moved, because it is a CONVERSION detail of a type and belongs with its type's
-   other half, and the walk below is the only caller that stands before it. */
+/* §3.2.11 ByteString's range test and its throw, defined beside the public idl_is_bytestring. */
 static int idl_bytestring_check(JSContext *ctx, JSValueConst str);
 
-/* ---- WEB IDL §3.2.17 Dictionary types, AS THE ONE WALK BOTH ENTRIES DRIVE ---------------------------------
- *
- * See idl_args.h for what the two entries are and why there is one machine. What is below is the whole of the
- * conversion: the argument path calls it for an IDL_DICT position, and an algorithm calls it for a dictionary
- * it is holding. There is no argument-only copy left, which is the point — the seam between two copies is where
- * the bugs in this shape come from, and there is no seam. */
+/* ---- Web IDL §3.2.17 Dictionary types ----
 
-/* THE NAME A DIAGNOSTIC USES. An algorithm's dictionary has an IDL identifier; an argument's is an anonymous
-   member list (the declaration passes the bare array), so it answers with what the page can see instead. It is
-   never a hole a `%s` would print as "(null)". */
+   One walk, driven by the argument path for a dictionary position and by an algorithm for a dictionary it
+   holds. See idl_args.h. */
+
+/* What a diagnostic calls the dictionary: its identifier, or a phrase for a member's own argument, whose member
+   list is anonymous. */
 static int idl_bodyinit_arm(JSContext *ctx, JSValueConst v, IdlArgType *out);
 
 static const char *idl_dict_where(const IdlDictLevel *w)
@@ -2579,27 +2574,21 @@ int idl_dict_walk_start(JSContext *ctx, IdlDictWalk *w, JSValueConst src,
     DCHECK(!w->started, "a §3.2.17 dictionary conversion was started while one was already in flight on this "
                         "walk — a host converts one dictionary at a time and TAKES it before starting the "
                         "next, so this is a walk whose previous conversion was never collected");
-    /* §3.2.17 (ES-to-IDL list) STEP 1 IS THE CALLER'S, and it is asserted rather than performed because the two
-       entries throw it in two different places: the argument path at the position it is converting, an
-       algorithm wherever its own branch decided this value is a dictionary at all. Undefined and null are LEGAL
-       here — step 4.1.2 gives every member `undefined` and the loop defaults them. */
+    /* Step 1 is the caller's, which knows where the value came from. Undefined and null are allowed: step 4.1
+       reads nothing off them and every member takes its default. */
     DCHECK(JS_IsObject(src) || JS_IsUndefined(src) || JS_IsNull(src),
            "a §3.2.17 dictionary conversion was started over a value that is neither an Object, undefined nor "
            "null — that is step 1's TypeError and it belongs at the caller, which is the only place that knows "
            "what to say about where the value came from");
-    /* THE FRAMES ARE THE HOST'S AND THIS IS WHERE THE TWO NUMBERS MEET. `idl_members_depth` is what the
-       argument machine sizes its tail from; an algorithm has to size its own, and a dictionary that declares a
-       `sequence<(DOMString or D)>` member and was given no frames would otherwise fail at the DEPTH rather
-       than at the start, naming a drift instead of a host that never provided them. */
+    /* The frames are the host's. The argument machine sizes its own from idl_members_depth, and an algorithm
+       must do the same. */
     DCHECK(frames_cap >= idl_members_depth(members, n),
            "a §3.2.17 dictionary conversion was started with fewer nested-conversion frames than its declared "
            "type tree needs — the depth is idl_members_depth over the member list, and the host block that "
            "embeds this walk is what has to be sized for it");
     DCHECK(frames != NULL || frames_cap == 0, "a nested-conversion depth was declared with no frames behind it");
-    (void)frames; (void)frames_cap;   /* the frames are the RUN's, and both are read only by the asserts above */
-    /* LEVEL ZERO IS STARTED BY THE SAME FUNCTION EVERY PUSHED LEVEL IS. What a host states that a pushed level
-       cannot — the dictionary's identifier, and the declaration-wide §3.2.15 class and narrowing — is passed
-       here; everything else is one statement, so the bottom of the stack and the rest of it cannot drift. */
+    (void)frames; (void)frames_cap;   /* the frames are the run's; only the asserts above read them here */
+    /* Level zero is started as every pushed level is, with the class and narrowing the declaration states. */
     w->conv_sp = 0;
     if (idl_level_start(ctx, &w->lvl, src, members, n, atoms, name, iface, narrow) < 0)
         return -1;
@@ -2618,21 +2607,9 @@ static void idl_member_iface(const IdlDictMember *dm, const IdlDictLevel *w,
     *narrow = dm->iface ? dm->iface_narrow : w->narrow;
 }
 
-/* §3.2.15's "If V implements I", ON A DICTIONARY MEMBER — the ONE resolution, which is what makes the two
- * spellings of `I` (a class plus its narrowing, or the member's own realm-taking predicate) two spellings and
- * not two facts. It is idl_arg_implements one boundary over, in the same shape and for the same reason: the
- * spelling the member chose is asked first and the class pair answers otherwise, so no arm below decides for
- * itself which half of the declaration to read.
- *
- * THE PREDICATE IS THE WHOLE TEST WHERE ONE IS STATED, never a class comparison narrowed by it — the three
- * shapes idl_args.h names have no one class to compare against, and a member reaching for both would be asking
- * a question whose first half is already known to be the wrong one.
- *
- * THE ADDRESS IS IN THE MESSAGE, which is what lets this be a shared helper: a DCHECK stamps the line it is
- * WRITTEN at, so the assert below would name THIS function for every branding member in the engine. What a
- * reader has to be sent to is the DECLARATION, and a declaration is named by its dictionary and its member —
- * so both are printed, exactly as idl_seal_check_dict_members prints them, and the three arms that used to
- * carry their own copy of this check carry none. */
+/* §3.2.15 step 1's "V implements I" for a dictionary member. The member's own predicate is the whole test where
+   it states one; otherwise the class pair of idl_member_iface. The message names the dictionary and the member,
+   since an assert here reports this line for every branding member. */
 static bool idl_member_implements(JSContext *ctx, const IdlDictMember *dm, const IdlDictLevel *w,
                                   JSValueConst v)
 {
@@ -2652,23 +2629,16 @@ static bool idl_member_implements(JSContext *ctx, const IdlDictMember *dm, const
     return idl_is_iface(v, want) && (narrow == NULL || narrow(v));
 }
 
-/* WHAT THE TypeError §3.2.15 THROWS IS ABOUT — idl_arg_iface_subject's answer for a dictionary member, and the
-   same statement from the other side: a member that spelled `I` as a predicate named the IDL identifier with
-   it, and one that spelled it as a class has no identifier to give. That absence is the positive statement
-   "this member says which class, not which interface" rather than a field nobody wrote, so the phrase falls
-   back to the one the message carried before any member could name itself. */
+/* The subject of the TypeError: the identifier a member states with its predicate, or a phrase for one that
+   states a class. */
 static const char *idl_member_iface_subject(const IdlDictMember *dm)
 {
     return dm->iface_name ? dm->iface_name : "the declared interface";
 }
 
-/* DRIVE THE LEVEL ON TOP one re-entry's worth — WEB IDL §3.2.17 Dictionary types (ES-to-IDL list) step 4.1's
-   member loop, "For each dictionary member member declared on dictionary, in lexicographical order", and THE
-   ONLY COPY OF IT. Level zero and every pushed level run this same loop, which is what makes a nested
-   dictionary the same section again rather than a weaker restatement of it.
-   Returns >0 (the caller returns it — parked inside a member's [[Get]] or inside one member's own coercion),
-   0 when the level either PUSHED another (`*pushed`) or reached its own step 5, or -1 with a throw live.
-   `in` is the request answer and is CONSUMED. */
+/* Run the top level's member loop (§3.2.17 step 4.1), the same for level zero and every pushed one. Returns >0
+   (the caller returns it, parked in a member's [[Get]] or its conversion), 0 where the level pushed another
+   (`*pushed`) or read its last member, or -1 with a throw live. `in` is consumed. */
 static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlConvFrame *frames,
                          int frames_cap, JSValue in, bool *pushed, JSValue **out_cb, int *out_argc)
 {
@@ -2681,30 +2651,24 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
         IdlArgType mt = dm->type;
 
         if (w->mphase == 0) {
-            /* §3.2.17 (ES-to-IDL list) step 4.1.2: "If jsDict is either undefined or null, let
-               jsMemberValue be undefined" — so a non-object source READS NOTHING and every member
-               reaches step 4.1.5's default or step 4.1.6's refusal through this same loop. That is why
-               there is no second "default them all" pass: there was one, in the argument path, and a
-               conversion with both is two answers to one section. */
-            if (JS_IsObject(w->src)) {                                  /* step 4.1.3.1's `? Get` */
+            /* Undefined and null are read for nothing, so every member reaches step 4.1.5's default or step
+               4.1.6's refusal below. */
+            if (JS_IsObject(w->src)) {                                  /* step 4.1.3 */
                 r = step_getprop_run(ctx, hdr, w->src, w->atoms[w->mi], in, &w->mv,
                                      out_cb, out_argc);
                 in = JS_UNDEFINED;
-                if (r > 0) return r;  /* parked ON THIS MEMBER's read; the resume comes back to it */
+                if (r > 0) return r;  /* parked on this member's read */
                 if (r < 0) return -1;
             }
             w->mphase = 3;
         }
-        /* Web IDL §3.2.17 step 4.1.4, "If jsMemberValue is not undefined", for an unknown that may be
-           undefined: a fork, so both the present member and the absent one (its default, or step 4.1.6's
-           TypeError) run. Outcome 0 is present.
+        /* Step 4.1.4, "If jsMemberValue is not undefined", for an unknown that may be undefined: a fork,
+           outcome 0 present, so the absent member's default or TypeError runs too. An outcome fork and not the
+           branch seam, whose pin is a string and cannot spell `undefined`. `real` is stated where the unknown
+           holds an example.
 
-           It is an outcome fork and not the branch seam, whose pin is stored as a string and has no spelling of
-           `undefined`. `real` is stated only where the source has an object example, whose undefined member
-           means absent; otherwise the missing example says nothing.
-
-           It has a phase of its own (`mphase` 3) so that it is asked once per member: a later conversion that
-           parks re-enters this loop with its own answer in `in`. `in` is released first because the sibling's
+           It has a phase of its own (`mphase` 3), so it is asked once per member: a conversion that parks
+           re-enters this loop with its own answer in `in`. `in` is released first, because the sibling's
            snapshot is taken at the ask. */
         if (w->mphase == 3) {
             if (concolic_is(w->mv) && concolic_operand_types(w->mv) == CONCOLIC_TYF_UNDEFINED) {
@@ -2725,19 +2689,14 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                 }
                 JS_FreeValue(ctx, in);
                 in = JS_UNDEFINED;
-                /* THE ASK NAMES THE MEMBER AND NAMES ITSELF APART FROM THE BOOLEAN ONE, because
-                   JSStepHdr::fork_ask_key is a content hash of this string and this machine now makes TWO
-                   asks per member: a §3.2.3 boolean's answer consumed at this call site, or this one's
-                   consumed at that one, is a real arm recorded under the other operation's key and nothing
-                   else would catch it. The name is the DECLARATION's — the spec step, the member's
-                   identifier, its inheritance LEVEL and the dictionary — and never a cursor or a position in
-                   anything the page moves. ONLY THE TOP LEVEL CAN BE STANDING HERE (every level below it is
-                   parked at `mphase` 1 on the member that pushed it), so those name it uniquely. */
+                /* The ask names the step, the member, its level and the dictionary, since one machine makes
+                   several asks and an answer taken at another's site would be a real arm under the wrong key.
+                   Every level below the top is parked at `mphase` 1, so this names it uniquely. */
                 snprintf(walk->ask, sizeof walk->ask,
                          "Web IDL §3.2.17 step 4.1.4 presence of member `%s` (level %u) of %s",
                          dm->name, (unsigned)dm->level, idl_dict_where(w));
                 r = step_fork_run(ctx, hdr, w->mv, walk->ask, 2, real, &arm);
-                if (r) return r;   /* parked ON THIS MEMBER's presence question, or forked at it */
+                if (r) return r;   /* parked on this member's presence question, or forked at it */
                 DCHECK(arm == 0 || arm == 1,
                        "§3.2.17 step 4.1.4's presence question came back on a third arm — a member is present "
                        "or it is not, and the two 'otherwise' steps below (4.1.5's default, 4.1.6's "
@@ -2746,13 +2705,8 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                 concolic_type_facet_file(w->mv, arm == 1 ? CONCOLIC_TYF_UNDEFINED
                                                          : CONCOLIC_TYF_ALL & ~CONCOLIC_TYF_UNDEFINED);
                 if (arm == 1) {
-                    /* THE ABSENT ARM IS THE STATE THIS LOOP ALREADY PRODUCES FOR A MEMBER THAT REALLY IS
-                       ABSENT, and it is written as that state rather than as a second spelling of it: every
-                       step below — 4.1.6's throw for a required member, the absent-member rewrite, and the
-                       place that follows — already reads `undefined` as "no entry", and idl_dict_get answers
-                       a property holding undefined and a property that is not there identically. A skip that
-                       left the member off `w->out` would be a SECOND representation of absence, and two
-                       spellings of one state is what the readers below would then have to agree about. */
+                    /* The absent arm is written as the state a really absent member has, which every step below
+                       and idl_dict_get read. */
                     JS_FreeValue(ctx, w->mv);
                     w->mv = JS_UNDEFINED;
                 } else if (idl_type_is_string(mt) && !concolic_example_present(w->mv) &&
@@ -2768,12 +2722,8 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                 }
             }
             w->mphase = 1;
-            /* §3.2.17 step 4.1.6, WHICH IS WHY IT MOVED HERE FROM THE READ ABOVE. It is one of the two arms
-               the question above decides between, so asking it before that question was answered made a
-               required member's absent world unreachable the moment the source was unknown: `mv` was the
-               minted concolic, JS_IsUndefined was false, and the TypeError a `catch` is behind never ran.
-               `in` is released for the reason step 4.1.5's arm below states: a non-object source consumed
-               nothing on the way here, and this is the other edge that can be reached holding it. */
+            /* Step 4.1.6. It follows the presence question, which decides it for an unknown. `in` is still live
+               where the source is no Object, since nothing read it. */
             if (dm->required && JS_IsUndefined(w->mv)) {
                 JS_FreeValue(ctx, in);
                 JS_ThrowTypeError(ctx, "required member %s of %s is undefined",
@@ -2782,22 +2732,13 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             }
         }
         if (w->mphase == 2) goto place;
-        /* AN OVERLOAD SPLIT IS NOT A TYPE A MEMBER CAN HAVE. §3.6 resolves between two ENTRIES of an
-           effective overload set at an ARGUMENT INDEX; a dictionary member has no entries and no
-           index, so a member declared this way names a decision there is nothing to decide. Asserted
-           here because the member loop below would otherwise fall past every arm and place the page's
-           value unconverted, which is the silent shape rather than the loud one. */
+        /* A dictionary member has no overload entries to choose between. */
         DCHECK(mt != IDL_SEQUENCE_OBJECT_OR_DICT,
                "a dictionary member was declared as a §3.6 overload split — that type resolves between "
                "two overload ENTRIES at an argument position, and a member is inside one entry already; "
                "the member's own IDL names either the sequence or the dictionary, never both");
-        /* §3.2.17 (ES-to-IDL list) step 4.1.5's DEFAULT comes first, because it is the difference between a
-           member that does not exist and one that exists holding what the IDL wrote. It is already an IDL
-           value, so nothing converts it.
-           `in` IS RELEASED ON THE FAILURE EDGE because this is the ONE arm a live request answer can reach: a
-           non-object source reads nothing (step 4.1.2), so nothing consumed `in` on the way here, and every
-           other arm below is unreachable in that state — an absent member is rewritten to IDL_ANY before any of
-           them is asked. Every arm that CAN be reached with `in` live either consumes it or frees it here. */
+        /* Step 4.1.5's default is an IDL value, so nothing converts it. A source that is no Object leaves `in` live
+           here, and only here: the lines below turn an absent member into IDL_ANY before any other arm is asked. */
         if (JS_IsUndefined(w->mv) && dm->dflt != IDL_DEFAULT_NONE) {
             w->mv = idl_default_value(ctx, dm);
             if (JS_IsException(w->mv)) {
@@ -2807,12 +2748,9 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             }
             mt = IDL_ANY;
         }
-        /* An ABSENT member is not converted: `undefined` on a dictionary means the member is not
-           there, and running ToString over it would write the four characters `undefined` where the
-           spec puts nothing. IDL_BOOLEAN is the exception because ToBoolean(undefined) is false, which
-           IS the `= false` default a member declared that way carries — and IDL_BOOLEAN_NO_DEFAULT is
-           the member that declares no default, which is exactly why it is NOT exempt here: it stays
-           undefined so the body can tell absence from false (see idl_args.h). */
+        /* An absent member is not converted: ToString would write the characters `undefined`. IDL_BOOLEAN is
+           the exception, since ToBoolean(undefined) is the `= false` its declaration carries;
+           IDL_BOOLEAN_NO_DEFAULT stays undefined, so a body can tell absence from false. */
         if (JS_IsUndefined(w->mv) && mt != IDL_BOOLEAN)
             mt = IDL_ANY;
         /* §3.2.25 over `(E or I)`: the interface clause reads nothing and calls nothing, so the arm is decided
@@ -2820,13 +2758,9 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
            and IDL_ENUM is the string-type step, which forks over an unknown. */
         if (mt == IDL_ENUM_UNLESS_IFACE)
             mt = idl_member_implements(ctx, dm, w, w->mv) ? IDL_ANY : IDL_ENUM;
-        /* The boundary rule the arguments follow, read from idl_concolic_rule: unknown input crosses as itself
-           unless the type's conversion is a fork over it (§3.2.3 boolean, §3.2.18, the string-or-sequence
-           union), whose arm below asks it, so `if (cfg.on)` and a member taking `cfg.on` are one gate. A record
-           is not crossed either: its body reads the converted pair list, and §3.2.23's own reads over an
-           unknown ask its key set themselves (step_ownkeys_run's fork), exactly as at an argument position. A
-           crossed DOMString member carries its bytes to the body, and a crossed dictionary member is read with
-           ordinary gets. A member reaching here is present: step 4.1.4's question was asked above. */
+        /* Unknown input crosses as itself unless the type's conversion forks over it or derives from it
+           (idl_concolic_rule), as at an argument position. A record is not crossed either: its body reads the
+           pair list, and step_ownkeys_run asks an unknown's key set. */
         if (mt != IDL_ANY && concolic_is(w->mv) && idl_concolic_rule(mt) != IDL_CONCOLIC_FORKS &&
             idl_concolic_rule(mt) != IDL_CONCOLIC_DERIVES && !idl_type_pushes_record(mt))
             mt = IDL_ANY;
@@ -2866,12 +2800,7 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             w->mv = placed;
             mt = IDL_ANY;
         }
-        /* Past the two arms above, the forks this loop performs are §3.2.3's, §3.2.18's (alone and as a
-           sequence's elements), §3.2.21's Object tests over a sequence<object> and the string-or-sequence
-           union's, asserted where the uncrossing happens. Every other type that answers FORKS resolves at an argument position:
-           the other §3.2.25 unions and the §3.6 overload splits, whose entries are chosen at an argument index
-           a member does not have. A member declared one would fall past every arm below and be placed
-           unconverted. The assert asks idl_concolic_rule, so a row added there is covered the day it lands. */
+        /* Every other type that forks is resolved at an argument position and has no arm in this loop. */
         DCHECK(!concolic_is(w->mv) || idl_concolic_rule(mt) != IDL_CONCOLIC_FORKS ||
                mt == IDL_BOOLEAN || mt == IDL_BOOLEAN_NO_DEFAULT || mt == IDL_ENUM || idl_union_seq_decl(mt) ||
                mt == IDL_SEQUENCE_ENUM || mt == IDL_SEQUENCE_OBJECT,
@@ -2904,10 +2833,8 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             w->mv = v;
             mt = IDL_ANY;
         }
-        /* §3.2.25 over `(DOMString or sequence<DOMString>)` ON A DICTIONARY MEMBER — the same union the
-           argument path resolves, resolved here so the arm's @@iterator read parks on the MEMBER it is
-           on. It rewrites `mt` and the arms below convert what it chose; step 2's null is placed
-           directly, because the IDL null runs none of the page's code and is not a string arm. */
+        /* §3.2.25 over `(DOMString or sequence<DOMString>)`: the arm's @@iterator read parks on this member.
+           Step 2's null is placed directly, and the arms below convert what was chosen. */
         if (mt == IDL_DOMSTRING_OR_SEQUENCE || mt == IDL_DOMSTRING_OR_SEQUENCE_NULLABLE) {
             if (mt == IDL_DOMSTRING_OR_SEQUENCE_NULLABLE &&
                 (JS_IsNull(w->mv) || JS_IsUndefined(w->mv))) {
@@ -2917,13 +2844,11 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             } else {
                 r = idl_union_seq_arm(ctx, hdr, w, &w->uni_phase, w->mv, &in, &mt,
                                       IDL_SEQUENCE_DOMSTRING, IDL_DOMSTRING, out_cb, out_argc);
-                if (r > 0) return r;   /* parked ON THIS MEMBER's arm; the resume finds it chosen */
+                if (r > 0) return r;   /* parked on this member's arm */
                 if (r < 0) return -1;
             }
         }
-        /* §3.2.25 over `(double or sequence<double>)` ON A DICTIONARY MEMBER — Intersection Observer
-           §2.4's `threshold`. The same step 11.2 read, resolved here so the @@iterator access parks on
-           the MEMBER it is on rather than after every later member of the same dictionary was read. */
+        /* §3.2.25 over `(double or sequence<double>)`, the same step 11.2 read. */
         if (mt == IDL_DOUBLE_OR_SEQUENCE) {
             r = idl_union_seq_arm(ctx, hdr, w, &w->uni_phase, w->mv, &in, &mt,
                                   IDL_SEQUENCE_DOUBLE, IDL_DOUBLE, out_cb, out_argc);
@@ -2947,42 +2872,23 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             }
         }
         if (idl_type_pushes_level(mt)) {
-            /* §3.2.17 step 4.1.4.1 CONVERTS A MEMBER BY ITS OWN DECLARED TYPE — "Let idlMemberValue be the
-               result of converting jsMemberValue to an IDL value whose type is the type member is declared to
-               be of" — and three declared types name a conversion that IS this section again over a different
-               member list. Each PUSHES a level and returns to the driver, which runs the new top; that level's
-               own step 5 comes back here at `mphase` 2 with the converted value already in `mv`, so neither the
-               read nor the conversion re-runs.
-               THE PREDICATE IS THE ONE idl_members_depth COUNTED WITH, which is the whole of why the frame this
-               pushes is guaranteed to be there: a type pushed against a budget that did not count it is
-               idl_conv_push's CHECK, and the two lists that would have to agree do not exist.
-               `in` CANNOT BE LIVE HERE and is released rather than reasoned about: the only arm a live request
-               answer reaches is the one below step 4.1.2's no-object read, and that member's value is undefined,
-               which the absent-member rewrite above has already turned into IDL_ANY. */
+            /* Step 4.1.4.1 converts a member by its declared type, and these types name a dictionary. Each
+               pushes a level and returns to the driver, which comes back here at `mphase` 2 with the converted
+               value in `mv`. idl_members_depth counted the frames with the same predicate. `in` was consumed by
+               the member's read. */
             IdlConvFrame *f;
 
             DCHECK(dm->dict != NULL,
                    "a member whose declared type pushes a §3.2.17 level named no dictionary for it — the "
                    "declaration is what the pushed level reads its members from");
             if (mt == IDL_DICT_NULLABLE && JS_IsNull(w->mv)) {
-                /* §3.2.20 Nullable types — T? step 3: "Otherwise, if V is null or undefined, then return the
-                   IDL nullable type T? value null". The IDL null runs none of the page's code and is placed as
-                   itself — never a dictionary carrying every default, which is what §3.2.17's own step 1
-                   ("If jsDict is not an Object and jsDict is neither undefined nor null, then throw a
-                   TypeError") makes of a null the UN-nullable type is handed. Those are two different values
-                   and a page distinguishes them. (undefined never reaches here: for a dictionary member it IS
-                   absent, so step 4.1.5's default or step 4.1.6's TypeError answered it above.) */
+                /* §3.2.20 step 3: null is the IDL null, and not the dictionary of defaults §3.2.17 makes of it
+                   for a type that is not nullable. */
                 JS_FreeValue(ctx, in);
                 in = JS_UNDEFINED;
             } else if (mt == IDL_SEQUENCE_STRING_OR_DICT || mt == IDL_SEQUENCE_DICT) {
-                /* §3.2.21 Sequences — sequence<T> WHOSE ELEMENT TYPE NAMES A DICTIONARY, in the two shapes the
-                   platform writes: §3.2.25's `(DOMString or D)` and a bare `D`. ONE push, because the SEQUENCE
-                   half is identical — the same iterator, the same list, the same park at whatever element the
-                   cursor stands on — and the ELEMENT half is what differs, which is why the frame carries the
-                   element's declared type rather than a second frame kind.
-                   A value that is not an Object is a TypeError before anything is read, exactly as it is for
-                   every other sequence: the check is on the TYPE and not on iterability, so a string — which
-                   IS iterable — is refused here too. */
+                /* §3.2.21 for an element type that is a dictionary or `(DOMString or D)`, which the frame
+                   carries. What is not an Object is a TypeError, a string included, though it is iterable. */
                 if (!JS_IsObject(w->mv)) {
                     JS_FreeValue(ctx, in);
                     JS_ThrowTypeError(ctx, "member `%s` of %s is not a sequence", dm->name,
@@ -3000,11 +2906,8 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                 *pushed = true;
                 return 0;
             } else {
-                /* §3.2.17 STEP 1, AT A MEMBER: "If jsDict is not an Object and jsDict is neither undefined nor
-                   null, then throw a TypeError". undefined never reaches here, and a `D?` member's null was
-                   answered above — so what is left is an Object, which reads its members; a null under the
-                   UN-nullable type, which reads NOTHING and reaches every default and every `required` refusal
-                   through step 4.1.2 in the same loop; and everything else, which is that step's TypeError. */
+                /* §3.2.17 step 1: null reads nothing and takes every default; what is neither null nor an
+                   Object is a TypeError. */
                 if (!JS_IsObject(w->mv) && !JS_IsNull(w->mv)) {
                     JS_FreeValue(ctx, in);
                     JS_ThrowTypeError(ctx, "member `%s` of %s is neither an object nor null", dm->name,
@@ -3019,14 +2922,8 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             }
         }
         else if (idl_type_pushes_record(mt)) {
-            /* §3.2.23's *convert a JavaScript value to record* STEP 1 — "If O is not an Object, throw a
-               TypeError". It is the WHOLE of that algorithm's refusal: unlike §3.2.17 step 1 a record admits
-               neither null nor undefined, so `{accept: null}` throws where `{accept: {}}` is the empty map.
-               (undefined never reaches here — for a dictionary member it IS absent, and step 4.1.5's default
-               or step 4.1.6's TypeError answered it above.)
-               STEP 2's "Let result be a new empty instance of record<K, V>" is the pair list, built before the
-               cursor is planted so that a failure tears the frame down through the same `visit` that would
-               have named it. */
+            /* §3.2.23 step 1: what is not an Object is a TypeError, null included. The pair list is built
+               before the cursor starts, so a failure tears the frame down through its `visit`. */
             IdlConvFrame *f;
 
             if (!JS_IsObject(w->mv)) {
@@ -3061,12 +2958,8 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
         else if (mt == IDL_SEQUENCE_DOMSTRING || mt == IDL_SEQUENCE_INTERFACE ||
                  mt == IDL_SEQUENCE_OBJECT || mt == IDL_SEQUENCE_DOUBLE ||
                  mt == IDL_SEQUENCE_ENUM) {
-            /* §3.2.21 over a dictionary member. A value that is not an Object is a TypeError before
-               anything is read, exactly as it is in argument position — the check is on the TYPE and
-               not on iterability, so `{attributeFilter: "id"}` throws even though a string iterates.
-               The cursor is the machine's own (`seq`), which the argument-position conversion also
-               uses: the two cannot be in flight at once because arguments are converted strictly left
-               to right and one argument is being converted here. */
+            /* §3.2.21 over a dictionary member. What is not an Object is a TypeError, a string included. The
+               cursor is the one an argument-position sequence uses; one argument is converted at a time. */
             DCHECK(w->seq_phase == 0 || JS_IsObject(w->seq_list),
                    "a dictionary member's sequence resumed with no list under it");
             if (!JS_IsObject(w->mv)) {
@@ -3087,12 +2980,10 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                 if (w->seq_phase == 1) {
                     r = iter_cursor_run(ctx, hdr, &w->seq, w->mv, in, out_cb, out_argc);
                     in = JS_UNDEFINED;
-                    if (r > 0) return r;   /* parked ON THIS ELEMENT; the resume comes back to it */
+                    if (r > 0) return r;   /* parked on this element */
                     if (r < 0) return -1;
                     if (w->seq.done) break;
-                    /* §3.2.13's `object` over a dictionary member — HTML §9.4.4's `transfer`. An
-                       Object crosses as itself and anything else is a TypeError, which runs none of
-                       the page's code, so it is decided here rather than being a rest point. */
+                    /* §3.2.13: an Object crosses as itself, and anything else is a TypeError. */
                     if (mt == IDL_SEQUENCE_OBJECT) {
                         if (!JS_IsObject(w->seq.value)) {
                             JS_ThrowTypeError(ctx, "an element of member `%s` of %s is "
@@ -3103,24 +2994,9 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                                              JS_DupValue(ctx, w->seq.value));
                         continue;
                     }
-                    /* §3.2.15's ELEMENT CONVERSION: a platform object implementing the interface
-                       crosses as itself and anything else is a TypeError. It runs none of the page's
-                       code, so it is decided here rather than being a rest point of its own. */
+                    /* §3.2.15: a platform object implementing the interface crosses as itself, and anything
+                       else is a TypeError. */
                     if (mt == IDL_SEQUENCE_INTERFACE) {
-                        /* THROUGH idl_member_implements, WHICH IS THE ONE RESOLUTION OF §3.2.15's `I`, and
-                           this arm used to be a SECOND one: it read `w->iface`/`w->narrow` — the
-                           DECLARATION's class — by hand, so a member stating `I` as its own class or as its
-                           own PREDICATE (IdlDictMember::iface_is) had that statement silently ignored here
-                           while the scalar interface arm one type over honoured it. That is one question
-                           with two answers, and the answers differ: a predicate is the ONLY spelling
-                           available to an interface no class id names, which idl_args.h's own field comment
-                           enumerates three shapes of, and every Event subclass in this engine is a FOURTH —
-                           nothing WEARS their class (each exists for its per-realm prototype slot and every
-                           event is minted through JS_NewObjectProto), so `sequence<PointerEvent>` cannot be
-                           branded by a class at all and this arm could not express it.
-                           THE REFUSAL FOR A DECLARATION THAT NAMES NEITHER IS NOT LOST, it MOVES: the
-                           DCHECKF inside idl_member_implements states it, and states it for both spellings
-                           at once rather than for the class alone. */
                         if (!idl_member_implements(ctx, dm, w, w->seq.value)) {
                             JS_ThrowTypeError(ctx, "an element of member `%s` of %s does "
                                               "not implement %s", dm->name,
@@ -3135,9 +3011,13 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                 }
                 DCHECK(w->seq_phase == 2, "a dictionary member's sequence resumed at a phase it never "
                                           "parks in");
-                /* §3.2.7 `double`'s element conversion — ToNumber is the page's `valueOf`, so it is a
-                   request and its own rest point, and the RESTRICTED type refuses a non-finite result
-                   here rather than leaving it for the algorithm that reads the list. */
+                /* §3.2.7: ToNumber is the page's `valueOf`, so a request, and a non-finite value is a TypeError. */
+
+                /* Named residual. Not covered: an unknown element of an iterable the page built, for the double
+                   here and the strings below. The coercion reads its example, and the member's completion
+                   becomes an unknown derived from it; with no example the member's algorithm does not run. Next
+                   diff builds: idl_seq_flat_element for it, as idl_seq_unknown asks. Absence shows as:
+                   `observer.observe(node, {attributeFilter: [cfg.name]})` observing nothing. */
                 if (mt == IDL_SEQUENCE_DOUBLE) {
                     double d = 0.0;
 
@@ -3173,23 +3053,10 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                 in = JS_UNDEFINED;
                 if (r > 0) return r;
                 if (r < 0) return -1;
-                /* §3.2.18 Enumeration types' step 2 — "If S is not one of E's enumeration values, then throw a
-                   TypeError" — over the string step 1's ToString just produced, and it is the SAME
-                   idl_enum_check the argument-position element arm calls: what differs between the two is
-                   only WHERE this position's `E` was declared (a member's own `values` here, idl_arg_enum's
-                   per-position list there), never the test. It runs none of the page's code, so it is decided
-                   here rather than being a rest point; and it is decided BEFORE the cursor's next pull, which
-                   is §3.2.21.1 Creating a sequence from an iterable's own order — the element conversion is
-                   step 3.3 of the repeat loop, after step 3.1's IteratorStepValue and before the next
-                   iteration's — and is observable to a page whose iterator has side effects.
-                   IT IS ASKED POSITIVELY, for the reason the argument path's twin states: this ToString is the
-                   fall-through every sequence element type that is not OBJECT, INTERFACE or DOUBLE lands on,
-                   so a negative test would silently hand each row added later a check its element type never
-                   asked for. */
+                /* §3.2.18 step 2, decided before the cursor's next pull, which a page's iterator observes. */
                 if (mt == IDL_SEQUENCE_ENUM &&
                     idl_enum_check(ctx, str, dm->values, dm->name) < 0) {
-                    /* The string is this block's and has not been handed to the list — the -1 edge discharges
-                       what the WALK owns (its `visit` names `seq_list`) and knows nothing about a local. */
+                    /* The string is this block's: teardown frees only what `visit` names. */
                     JS_FreeValue(ctx, str);
                     return -1;
                 }
@@ -3205,15 +3072,10 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
         else if (mt == IDL_BOOLEAN || mt == IDL_BOOLEAN_NO_DEFAULT) {
             int res = 0;
 
-            /* A `boolean` member's conversion is ECMA-262 §7.1.2 ToBoolean. Over an unknown it forks, because an
-               unknown is an ordinary Object and ToBoolean would answer `true` in every world. It is the branch
-               seam, as for an argument, so `if (cfg.deep)` and `{deep: cfg.deep}` share one constraint. That
-               seam computes the arm a real session takes, so nothing is numbered.
-
-               The ask is named by the member's identifier, its inheritance level and its dictionary, because one
-               machine asks for many members and an answer must not be taken at another's site. Only the top
-               level can be here, since a level below it is parked on the member that pushed it. `in` is released
-               first, because the sibling's snapshot is taken at the ask; `w->mv` is the level's own slot. */
+            /* §3.2.3's conversion is ECMA-262 §7.1.2 ToBoolean. Over an unknown it forks, since an unknown is
+               an Object and ToBoolean would answer `true` in every world. It is the branch seam, so `if
+               (cfg.deep)` and `{deep: cfg.deep}` share one constraint. The ask is named as the presence
+               question is, and `in` released for the same reason. */
             DCHECK(idl_concolic_rule(mt) == IDL_CONCOLIC_FORKS,
                    "§3.2.17's boolean member asks §7.1.2 ToBoolean at the branch seam for unknown input while "
                    "idl_args.h no longer declares this boolean type as one that forks — the crossing above "
@@ -3225,7 +3087,7 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                      "Web IDL §3.2.3 boolean member `%s` (level %u) of %s",
                      dm->name, (unsigned)dm->level, idl_dict_where(w));
             r = step_tobool_run(ctx, hdr, w->mv, walk->ask, &res);
-            if (r) return r;   /* parked ON THIS MEMBER's own coercion, or forked at it */
+            if (r) return r;   /* parked on this member's coercion, or forked at it */
             DCHECK(res == 0 || res == 1,
                    "§3.2.3's conversion came back with something that is neither of the two truth values a "
                    "boolean has — the two worlds a flag names are all there are, and a third is a world "
@@ -3241,21 +3103,7 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             }
         }
         else if (mt == IDL_INTERFACE) {
-            /* §3.2.15 on a dictionary member, which is where StaticRangeInit's four live: the brand
-               test is the TYPE's, so the member does not cross as itself and the body performs no
-               check of its own.
-               WHICH CLASS IS THE MEMBER'S OWN WHEN IT STATES ONE. A declaration states one class
-               (idl_iface_brand) and that is all a dictionary needs while every interface-typed member
-               of it is the same interface; NavigateEventInit's four are four DIFFERENT interfaces, so
-               the member carries its own and the declaration's is not consulted. Neither stated is the
-               assert below and not a read past a missing class.
-               AND THE DECLARATION'S NARROWING COMES WITH THE CLASS, which this arm did not read and the
-               nullable arm below did — see idl_member_iface. A class says "a Node"; Intersection Observer
-               §2.3's `required Element target` says Element, and without the narrowing a Text node crossed
-               as an entry's target with nothing to say so.
-               AND THE CLASS IS ONLY ONE OF THE TWO SPELLINGS `I` HAS — see idl_member_implements, which is
-               where both are read and where the "no interface stated" abort now lives, so this arm names no
-               half of the declaration at all. */
+            /* §3.2.15 on a dictionary member. */
             if (!idl_member_implements(ctx, dm, w, w->mv)) {
                 JS_ThrowTypeError(ctx, "member `%s` of %s does not implement %s", dm->name,
                                   idl_dict_where(w), idl_member_iface_subject(dm));
@@ -3263,17 +3111,9 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             }
         }
         else if (mt == IDL_INTERFACE_NULLABLE) {
-            /* §3.2.15 Interface types UNDER §3.2.20 Nullable types' RULE, on a dictionary member. null and undefined are the
-               IDL null and nothing is branded; what survives takes the brand AND the declaration's
-               narrowing, which is what lets a member state a union of two interface types the way
-               Intersection Observer §2.4's `(Element or Document)? root` does: both arms are Nodes to
-               this engine's class system, so the class is the brand and the narrowing is the union.
-               (An undefined member never reaches here — the absent-member rewrite above turns it into
-               IDL_ANY before any conversion runs — so the null this branch sees is the page's own.)
-               IT HAD NO BRANCH AT ALL and therefore crossed unconverted, which is the silent kind of
-               gap: `{root: 5}` would have reached a body that then asked node_of for a node. */
+            /* §3.2.15 under §3.2.20: null is the IDL null. An undefined member became IDL_ANY above. */
             if (JS_IsNull(w->mv)) {
-                /* the IDL null; nothing to brand */
+                /* the IDL null */
             } else if (!idl_member_implements(ctx, dm, w, w->mv)) {
                 JS_ThrowTypeError(ctx, "member `%s` of %s does not implement %s", dm->name,
                                   idl_dict_where(w), idl_member_iface_subject(dm));
@@ -3281,29 +3121,23 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
             }
         }
         else if (idl_is_numeric(mt)) {
-            /* WHAT ToNumber PRODUCED, before the type's arithmetic — the NUMBER, because that is what
-               §3.2 works from and a saturating int64 has already lost the modulo and the half-to-even
-               rounding. It is a LOCAL and not state: step_todouble_run writes it only on the entry that
-               COMPLETES the coercion, so a park leaves nothing behind to carry across. It used to be an
-               array indexed by the argument cursor, which a variadic member with a numeric tail would
-               have run off the end of. */
+            /* What ToNumber produced, before the type's arithmetic. A local, since step_todouble_run writes it
+               only on the entry that completes the coercion. */
             double num;
 
             r = step_todouble_run(ctx, hdr, w->mv, in, &num, out_cb, out_argc);
             in = JS_UNDEFINED;
-            if (r > 0) return r;   /* parked ON THIS MEMBER's conversion; the read does not re-run */
+            if (r > 0) return r;   /* parked on this member's conversion; the read does not run again */
             if (r < 0) return -1;
             JS_FreeValue(ctx, w->mv);
             w->mv = idl_num_of(ctx, mt, num);
-            if (JS_IsException(w->mv)) {   /* §3.2.7's restricted double refused the value */
+            if (JS_IsException(w->mv)) {   /* the type refused the value */
                 w->mv = JS_UNDEFINED;
                 return -1;
             }
         }
         else if (mt == IDL_ENUM && concolic_is(w->mv)) {
-            /* Web IDL §3.2.18 "Enumeration types" for an unknown member: a fork over the enumeration's values,
-               since ToString has no String to produce for an unknown. The arm below converts a value this flow
-               determined. The ask is named, and `in` released, as for a boolean member above. */
+            /* §3.2.18 over an unknown: a fork over the enumeration's values (idl_enum_fork). */
             DCHECK(idl_concolic_rule(mt) == IDL_CONCOLIC_FORKS,
                    "§3.2.17's enumeration member asks §3.2.18's completions at the outcome seam for unknown "
                    "input while idl_args.h no longer declares IDL_ENUM as a type that forks — the crossing "
@@ -3321,7 +3155,7 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                 char subj[128];
 
                 r = idl_enum_fork(ctx, hdr, w->mv, walk->ask, dm->values, &chosen, &not_a_value);
-                if (r > 0) return r;   /* parked ON THIS MEMBER's own conversion, or forked at it */
+                if (r > 0) return r;   /* parked on this member's conversion, or forked at it */
                 if (r < 0) return -1;
                 if (not_a_value) {
                     snprintf(subj, sizeof subj, "member `%s` of %s", dm->name, idl_dict_where(w));
@@ -3356,9 +3190,8 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
                     return -1;
             }
         }
-        /* THE VALUE IS CONVERTED AND THE MEMBER IS OWED ONLY ITS PLACE — step 4.1.4.2's "Set idlDict[key] to
-           idlMemberValue". It is a phase of its own because a PUSHED level returns to exactly here: its step 5
-           writes `mv` and this byte, and neither the read nor the conversion may run again. */
+        /* Step 4.1.4.2 is a phase of its own, since a pushed level returns here with `mv` written: neither the
+           read nor the conversion runs again. */
         w->mphase = 2;
     place:
         /* An own define, as Web IDL places a member on an IDL value: no [[Set]] reaches a setter. */
@@ -3366,25 +3199,18 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
               "idl: a converted dictionary refused a member");
         w->mv = JS_UNDEFINED;
         w->mphase = 0;
-        /* THE UNION'S ARM IS PER MEMBER, and this is the one place a member finishes — the next
-           member's own §3.2.25 must ask its own value rather than inherit the answer this one got. */
+        /* The union's arm is per member. */
         w->uni_phase = IDL_UNI_ASK;
         w->mi++;
     }
     JS_FreeValue(ctx, in);
-    /* STEP 5: this level's whole dictionary is read. The level keeps `out` until its pop hands it to the member
-       that pushed it — or, for level zero, until the host TAKES it, so a host that parks between the last member
-       and its own next stage still owns exactly one reference to it. */
+    /* The level keeps `out` until its pop hands it to the member that pushed it, or, for level zero, until the
+       host takes it. */
     return 0;
 }
 
-/* WEB IDL §3.2.17 OVER A STACK OF LEVELS — the driver, and the whole of what it decides is WHICH level runs
-   next and what happens when one reaches its step 5.
- *
- * There are exactly two things on this stack: a LEVEL, which the one member loop runs, and a SEQUENCE FRAME
- * BETWEEN ELEMENTS, which is §3.2.21.1's repeat loop pulling the next element and resolving §3.2.25's arm for
- * it. A sequence frame that has entered an element's dictionary is a level like any other, which is why the
- * member loop needs no notion of what pushed it. */
+/* Drive the stack of levels. A sequence frame between elements runs §3.2.21.1's repeat loop, a record frame
+   runs §3.2.23, and everything else on the stack is a level for the member loop. */
 int idl_dict_walk_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlConvFrame *frames, int frames_cap,
                       JSValue in, JSValue **out_cb, int *out_argc)
 {
@@ -3404,13 +3230,11 @@ int idl_dict_walk_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlConvFra
         if (f && f->kind == IDL_FRAME_SEQUENCE && f->phase != IDL_CONV_MEMBERS) {
             r = idl_conv_seq_run(ctx, hdr, w, frames, in, out_cb, out_argc);
             in = JS_UNDEFINED;
-            if (r > 0) return r;   /* parked INSIDE the page's iterator, at whatever depth */
+            if (r > 0) return r;   /* parked in the page's iterator, at whatever depth */
             if (r < 0) return -1;
             continue;
         }
-        /* A RECORD FRAME IS NEVER THE MEMBER LOOP'S. §3.2.23 reads its keys off the PAGE'S object rather than
-           off a declared list, so there is no level in it to run and no `IDL_CONV_MEMBERS` state to leave —
-           which is why this arm needs no phase test where the sequence's does. */
+        /* §3.2.23 reads its keys off the page's object, so a record frame has no level for the member loop. */
         if (f && f->kind == IDL_FRAME_RECORD) {
             r = idl_conv_rec_run(ctx, hdr, w, frames, in, out_cb, out_argc);
             in = JS_UNDEFINED;
@@ -3420,25 +3244,21 @@ int idl_dict_walk_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlConvFra
         }
         r = idl_level_run(ctx, hdr, w, frames, frames_cap, in, &pushed, out_cb, out_argc);
         in = JS_UNDEFINED;
-        if (r > 0) return r;       /* parked ON A MEMBER's read or its own coercion, at whatever depth */
+        if (r > 0) return r;       /* parked on a member's read or conversion, at whatever depth */
         if (r < 0) return -1;
-        if (pushed) continue;      /* the new top runs next; this level resumes at its member's `mphase` 2 */
-        /* THE LEVEL ON TOP REACHED ITS OWN STEP 5, and where its dictionary goes is the ONE thing the two kinds
-           of frame differ in. */
+        if (pushed) continue;      /* the new top runs next */
+        /* The top level read its last member. Its frame's kind says where the dictionary goes. */
         if (w->conv_sp == 0) return 0;
         f = &frames[w->conv_sp - 1];
         if (f->kind == IDL_FRAME_SEQUENCE) {
-            /* §3.2.21.1 step 3.3's element conversion is done: the element joins the list and the cursor pulls
-               the next one. The level is CLEARED rather than left standing, because the next element STARTS one
-               on the same slot and planting a cursor over a loaded one drops what it holds. */
+            /* The element joins the list. The level is cleared, since the next element starts one in the same slot. */
             idl_list_put(ctx, f->list, f->n++, f->lvl.out);
             f->lvl.out = JS_UNDEFINED;
             idl_level_clear(ctx, &f->lvl);
             f->phase = IDL_CONV_PULL;
             continue;
         }
-        {   /* A DICTIONARY-VALUED MEMBER'S OWN §3.2.17 IS DONE — step 4.1.4.1's idlMemberValue, which the level
-               below places under step 4.1.4.2 without re-reading or re-converting anything. */
+        {   /* Step 4.1.4.1's value, which the level below places. */
             JSValue done = f->lvl.out;
             IdlDictLevel *p;
 
@@ -3487,20 +3307,12 @@ void idl_dict_walk_visit(JSContext *ctx, IdlDictWalk *w, IdlConvFrame *frames, i
         idl_conv_frame_visit(ctx, &frames[i], v);
 }
 
-/* EVERYTHING THE WALK SAYS ABOUT WHAT IS IN FLIGHT, and nothing it OWNS — so it is safe both beside a free
-   (idl_dict_walk_clear, which frees first) and beside a discharge that has not happened yet (the argument
-   machine's own result, whose owned values the driver releases through `visit` after it returns). Stated once
-   because a state with `started` cleared and a cursor left standing is a walk that would resume into the middle
-   of a dictionary nobody is converting. */
+/* Everything the walk says about what is in flight, and nothing it owns, so it is safe both after a free
+   (idl_dict_walk_clear) and before one (idl_args_result, whose values the driver releases through `visit`). */
 static void idl_dict_walk_reset_cursors(IdlDictWalk *w)
 {
-    /* NOT THE SEQUENCE CURSOR. That record holds REFERENCES (its iterator, `next`, the last result and the last
-       element), so re-planting it is a memset of live values, and whether that is sound depends on whether they
-       were already discharged — which differs between the two callers. idl_dict_walk_clear frees first and plants
-       after; the argument machine's result runs BEFORE tramp_step_state_free_1 discharges the declaration, so a
-       plant there zeroed a cursor abandoned mid-walk before the visit could free it. MEASURED on a real
-       application (gitpod): iter_cursor_init's own empty-slot assert fired at this line from idl_args_result on
-       the teardown path and killed the renderer. */
+    /* Not the sequence cursor: it holds references, and re-initializing it before they are released would leak
+       them. */
     w->lvl.seq_n = 0;
     w->lvl.seq_phase = 0;
     w->lvl.uni_phase = IDL_UNI_ASK;
@@ -3514,12 +3326,11 @@ void idl_dict_walk_clear(JSContext *ctx, IdlDictWalk *w, IdlConvFrame *frames, i
 {
     idl_dict_walk_visit(ctx, w, frames, frames_cap, JS_StepFreeVisitor());
     w->lvl.src = w->lvl.out = w->lvl.mv = w->lvl.seq_list = JS_UNDEFINED;
-    iter_cursor_init(&w->lvl.seq);   /* the visit above released it, so this plant is over a clear slot */
+    iter_cursor_init(&w->lvl.seq);   /* the visit above released it */
     idl_dict_walk_reset_cursors(w);
 }
 
-/* WHAT THIS MACHINE OWNS: the coerced arguments so far. A concolic branch inside one page `toString` forks the
-   flow at that depth, and the two arms must not share one argument vector. */
+/* What this machine owns. A fork copies the state's bytes and re-takes only what is named here. */
 static void js_idl_args_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     JSIdlArgsState *s = st;
@@ -3533,39 +3344,25 @@ static void js_idl_args_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->vstage);
     v->val(ctx, &s->ce_exc);
     v->val(ctx, &s->ctor_proto);
-    /* §3.2.17's WALK — its source, the dictionary it is building, the member in flight, the sequence cursor and
-       EVERY declared frame, named in ONE place that both entries share. The frames are handed in rather than
-       stored on the walk, so this is where the argument machine's tail layout meets it. */
+    /* The frames are handed in, since they are in this machine's tail. */
     idl_dict_walk_visit(ctx, &s->dw, idl_frames(m, st), m->conv_depth, v);
-    /* EVERY declared position — the vector's size is the member's `nargs`, so this loop and the tail the
-       declaration allocated are the same number read from the same place. */
+    /* one slot per declared position */
     for (i = 0; i < m->nargs; i++)
         v->val(ctx, &idl_args_vec(st)[i]);
-    /* A FORK CAN HAPPEN MID-DRAIN, and this is the buffer's clone contract. It used to assert the opposite —
-       "a fork is a concolic branch, which is bytecode; the drain runs none" — and that was true only while
-       every per-node effect was an enqueue. HTML §6.6.7's insertion steps are not: their step 5 asks §6.6.6's
-       allow focus steps, whose second clause is §6.4.1's transient activation, which is unknown external state
-       and therefore a FORK inside the walk. So the walk's buffer is visited like any other owned storage —
-       each arm gets its own cursor and its own per-node phase, and neither frees the other's. */
+    /* A fork can happen in the middle of the drain: HTML §6.6.7's insertion steps ask whether focus is allowed,
+       which reads unknown user activation. Each arm gets its own cursor. */
     if (s->tree) {
         DCHECK(g_tree != NULL, "an IDL member holds a tree-steps buffer with no DOM layer registered — the "
                                "buffer can only have come from that layer's own take");
         g_tree->visit(ctx, &s->tree, v);
     }
     custom_elements_queue_visit(ctx, &s->ce, v);
-    /* UNCONDITIONAL, because a step member's declaration is now REQUIRED (idl_method_id_step asserts it). The
-       guard used to be `m->step->visit != NULL`, and a false arm that visits nothing is how a body's owned
-       values would be invisible to the fork AND to the teardown at once — which is the same state the pool
-       refuses at the declaration rather than tolerating here. */
+    /* A step member always declares `visit` (idl_method_id_step). */
     if (m->step) m->step->visit(ctx, idl_body_state(m, st), v);
 }
 
-/* MAY THIS MEMBER'S MACHINE BE FORKED RIGHT NOW — asked by the fork, forwarded to the member's own answer.
-   It is installed on EVERY member's definition rather than only on the two that declare one, for the reason
-   every other edge here is: a per-member install is a line to forget on the member that first needs it, and
-   the forwarding already answers NULL for a member that declares nothing.
-   The machine this pool builds owns nothing a fork cannot copy — its argument vector, its cursors and its
-   queues are all declared — so the only possible answer is the member body's. */
+/* Whether this member's machine may be forked now. Everything this machine owns can be copied, so the answer is
+   the member body's. */
 static const char *js_idl_args_unforkable(const void *st)
 {
     const JSIdlArgsState *s = st;
@@ -3578,10 +3375,8 @@ static const char *js_idl_args_unforkable(const void *st)
     return m->step->unforkable(idl_body_state_const(m, st));
 }
 
-/* MAY THE PAGE'S CODE RUN WHILE THIS MEMBER STANDS WHERE IT IS — forwarded the same way. The epilogue's stages
-   are numbered after the body's own, so a member whose list is shorter than the body machine's (insertAdjacentHTML
-   declares no FRAG_CLEAR) would otherwise be asked about an epilogue stage under a body stage's number, and the
-   epilogue is where §4.13.6's reactions run the page's code. */
+/* Whether page code may run while the member stands where it is, asked of the body for its own stages only. The
+   epilogue's follow them, and §4.13.6's reactions run page code there. */
 static const char *js_idl_args_script_forbidden(const void *st)
 {
     const JSIdlArgsState *s = st;
@@ -3603,21 +3398,16 @@ static void idl_free_vec(JSContext *ctx, JSValue *vec, int n)
     js_free(ctx, vec);
 }
 
-/* A MEMBER THAT MUTATED THE TREE AND THEN THREW. Every mutating member in this engine validates BEFORE it
-   touches the tree — insertBefore's hierarchy check, replaceChild's NotFoundError, insertAdjacentHTML's
-   position — so this cannot happen today, and it is asserted rather than assumed because the two ways out of it
-   are both wrong. Dropping the records diverges from the spec, which ran the steps for whatever was already
-   inserted. Draining them here would have to hold the pending exception live across every yield of the walk.
-   The right answer is the third one: a member that needs to mutate and then throw splits into stages so the
-   drain happens between them, and this names that requirement at the moment it is first needed. */
+/* A member validates before it changes the tree, or changes it and throws in different stages. Dropping the
+   records would skip the steps the standard ran for what was inserted, and draining them would hold the
+   exception across the walk's rests. */
 #define IDL_TREE_THREW \
     "a member threw after mutating the tree — its insertion steps have nowhere to run: the spec ran them for " \
     "whatever was already inserted, and draining them here would hold the exception live across the walk. " \
     "Split the member so the mutation and the throw are different stages"
 
-/* Take whatever the mutation chokepoints recorded while the body ran. Called at EVERY boundary a body returns
-   through, so a record cannot outlive the member that caused it; a batch the member still holds unwalked
-   grows instead (idl_tree_held). */
+/* Take what the mutation chokepoints recorded while the body ran. Called at every boundary a body returns
+   through, so no record outlives its member; a batch the member holds open grows instead (idl_tree_held). */
 static void idl_tree_take(JSContext *ctx, JSIdlArgsState *s)
 {
     if (!g_tree) return;
@@ -3646,21 +3436,9 @@ static int idl_tree_drain_open(JSContext *ctx, JSIdlArgsState *s, JSValue in, JS
     return r;
 }
 
-/* THE DRAIN, one node per entry. It FORWARDS whatever the walk answers with — JS_STEP_YIELD when it has more
-   work, and JS_STEP_FORK the same way, because a per-node effect can ask a question whose answer is unknown
-   external state (HTML §6.6.7's insertion steps run §6.6.6's allow focus steps, whose second clause is §6.4.1's
-   transient activation). Both codes mean the same thing to this machine: return it, and the re-entry above
-   comes straight back here. 0 is the walk finished, and the buffer is released on that edge and nowhere else.
-   AND A REQUEST THAT PARKS ON THE PAGE'S CODE IS FORWARDED TOO, which is a correction and not a widening: the
-   reason that stood here for refusing one — "that code would run between two nodes' insertion steps, which is
-   not the order §4.2.3 states" — is TRUE of DOM §4.2.3 "Mutation algorithms"'s insertion steps and FALSE of
-   its POST-CONNECTION steps, whose whole purpose is the JavaScript the insertion steps may not run (insert
-   step 10's own note: "the post-connection steps can modify the tree's structure, making live traversal
-   unsafe"). Stated as one blanket refusal it was the standing instruction that HTML §4.12.1.1 "Processing
-   model" step 36's "immediately execute the script element el" could not be performed on this walk at all,
-   which is why it never was. WHICH PHASE MAY MAKE A REQUEST IS THE DOM LAYER'S INVARIANT and is asserted at
-   the walk that knows the phase; this file must not know what a Node is, so it forwards and asserts only that
-   the code is one the step contract defines. */
+/* The drain, one node per entry. It returns the walk's rest, its fork, and the page call a post-connection step
+   parks on (DOM §4.2.3 insert step 12); insertion steps may make no request, which the walk asserts, since it
+   knows the phase. Owns `in`. 0 is the walk finished, and the only edge that releases the buffer. */
 static int idl_tree_drain(JSContext *ctx, JSIdlArgsState *s, JSValue in, JSValue **out_cb, int *out_argc)
 {
     int r;
@@ -3668,12 +3446,8 @@ static int idl_tree_drain(JSContext *ctx, JSIdlArgsState *s, JSValue in, JSValue
     if (!s->tree) { JS_FreeValue(ctx, in); return 0; }
     r = g_tree->step(ctx, s->tree, &s->hdr, in, out_cb, out_argc);
     if (r) {
-        /* THREE CODES AND NOT THE WHOLE CONTRACT, because a set is a claim about what the walk is licensed to
-           do and admitting a code nothing produces is a licence granted in advance. JS_STEP_CALL is the one
-           addition and it is exactly what §4.2.3 insert step 12 requires; a throw is NOT among them, because
-           HTML §8.1.4.4 "Calling scripts"'s run a classic script REPORTS its exception rather than propagating
-           it, so a post-connection step that runs the page's code owns that completion and never hands it
-           back through here to abort the member that caused the mutation. */
+        /* A throw is not among them: a post-connection step that runs a script reports its exception (HTML
+           §8.1.4.4). */
         DCHECK(r == JS_STEP_YIELD || r == JS_STEP_FORK || r == JS_STEP_CALL,
                "§4.2.3's tree-steps walk answered with a step code this drain cannot forward — it may rest "
                "(JS_STEP_YIELD), fork (JS_STEP_FORK) or park on the page's own code (JS_STEP_CALL, which "
@@ -3686,18 +3460,8 @@ static int idl_tree_drain(JSContext *ctx, JSIdlArgsState *s, JSValue in, JSValue
     return 0;
 }
 
-/* HTML §4.13.6 STEPS 3-4 — the `[CEReactions]` EPILOGUE, and EVERY member ends through it. The queue this
-   member pushed at step 1 is popped and its reactions run before the member's value is returned, which is the
-   whole of the ordering the spec's wrapper exists to give: `document.body.appendChild(el)` runs el's
-   connectedCallback before the next statement, not at the next microtask.
-   The stage moves to the epilogue's own label, appended to this member's list at declaration — so a flow
-   parked on a lifecycle callback reports §4.13.6 step 4 and not whichever of the member's own steps it
-   happened to finish at. */
-/* THE SAME POP WITH NO INVOKE, for the throw path and for a flow dropped mid-member. §4.13.6 steps 4-5 run the
-   reactions and THEN rethrow, which would mean holding the pending exception live across every park of the
-   invoke — the same requirement IDL_TREE_THREW names and refuses for the tree steps, and the same answer: a
-   member that must both enqueue and throw splits its stages so the invoke happens between them. Every member
-   in this engine validates before it mutates, so the popped queue is empty, and custom_elements asserts it. */
+/* HTML §4.13.6's [CEReactions] processing, steps 4 to 6: every member ends here, so `body.appendChild(el)` runs
+   el's connectedCallback before the next statement. The stage becomes the epilogue's. */
 static int idl_ce_finish(JSContext *ctx, JSIdlArgsState *s, JSValue in, JSValue **out_cb, int *out_argc)
 {
     const IdlMember *m = idl_member(s->hdr.arg);
@@ -3705,12 +3469,11 @@ static int idl_ce_finish(JSContext *ctx, JSIdlArgsState *s, JSValue in, JSValue 
 
     if (!s->ce_after_body) s->ce_after_body = 1;
     r = custom_elements_reactions_invoke(ctx, &s->ce, in, out_cb, out_argc);
-    /* THE STAGE IS THE ARM THE DRAIN IS IN, set on every pass — a park inside a lifecycle callback, inside
-       §4.13.5's Construct and inside the `error` event are three different resume points and the stage says
-       which. Set unconditionally rather than once on entry, because the arm changes between reactions. */
+    /* A park in a lifecycle callback, in an upgrade's Construct and in the `error` event are three resume
+       points, and the arm changes between reactions, so the stage is set on every pass. */
     if (m->steps) s->hdr.stage = IDL_STEP_FIRST + m->nsteps + custom_elements_queue_arm(&s->ce);
     if (r) return r;
-    if (s->ce_threw) {          /* §4.13.6 step 5: rethrow, now that step 4's reactions have run */
+    if (s->ce_threw) {          /* step 5: rethrow */
         s->ce_threw = 0;
         JS_Throw(ctx, s->ce_exc);
         s->ce_exc = JS_UNDEFINED;
@@ -3731,19 +3494,12 @@ static int idl_setter_enum_ignored(JSContext *ctx, JSIdlArgsState *s, JSValue **
     return idl_ce_finish(ctx, s, JS_UNDEFINED, out_cb, out_argc);
 }
 
-/* THE SLOWEST SINGLE STEP of any IDL member this scheduler-step ran, because a step machine's whole contract
-   is that ONE step is short. The engine's seam assertion can say a flow went five seconds without offering a
-   suspend point; it cannot say what the flow was inside, and a call point is now offered before every call, so
-   a gap that survives is by elimination INSIDE one native call that never returned. Every declared Web API
-   member passes through this one function, so this is where such a call names itself — and if the answer comes
-   back small, the culprit is not an IDL member and that is information too.
-   Dev-only: two clock reads per member step is not a cost a release build should carry to answer a question
-   only a development assertion asks. */
+/* The slowest step any declared member ran, for the assertion that a flow went long without a suspend point: it
+   cannot say what the flow was inside, and this can. Dev-only, and never an input to scheduling. */
 #if APICLIENT_DEV
 STATIC_INSTRUMENT static int64_t     g_slow_ms;
 STATIC_INSTRUMENT static const char *g_slow_name;
-/* The MAX alone cannot tell one five-second call apart from a hundred thousand short ones, and those are
-   different bugs with different fixes. The count and the total say which. */
+/* Together these tell one long call from many short ones. */
 STATIC_INSTRUMENT static int64_t     g_step_total;
 STATIC_INSTRUMENT static long        g_step_count;
 static int64_t idl_now_ms(void) {
@@ -3772,14 +3528,9 @@ static int js_idl_args_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
 #if APICLIENT_DEV
     int64_t t0 = idl_now_ms();
 #endif
-    /* HTML §4.13.6 STEP 1, AND STEP 3 ON THE WAY OUT. The element queue this member enqueues its reactions onto
-       is CURRENT for exactly as long as the member's own steps are running, and this C call IS that: a member
-       parks by RETURNING, so nothing else in the program can run between these two lines. That is why there is
-       no stack array — §4.13.6's reactions stack models the nesting of `[CEReactions]` invocations, and with
-       the trampoline that nesting is one frame deep by construction. A DOM mutation reached from page code the
-       member called is inside ANOTHER declared member, which pushes its own queue here and invokes it at its
-       own boundary, which is what the spec's stack says too. A mutation reached from no member at all (the
-       parser) finds no current queue and takes the backup arm — also what the spec says. */
+    /* HTML §4.13.6 steps 1 and 3: this member's element queue is current while its own steps run, which is this
+       C call, since a member parks by returning. A mutation in page code the member called is inside another
+       declared member, which pushes its own queue; one from no member (the parser) takes the backup queue. */
     custom_elements_reactions_push(&s->ce);
     rr = js_idl_args_step_inner(ctx, st, cb_result, out_cb, out_argc);
     custom_elements_reactions_pop();
@@ -3831,31 +3582,28 @@ static int js_idl_args_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     return rr;
 }
 
-/* WEB IDL §3.2.11's `ByteString` RANGE, over the UTF-8 the engine hands out. A ByteString's code points are
-   0x00..0xFF and a value outside that is a TypeError — which is the whole of what makes the type different
-   from a DOMString, and what makes `new Response("", {statusText: "\u0100"})` throw. It is here rather than
-   in whichever component noticed it first because it is a TYPE's rule: Headers' fill needs the same answer for
-   a record key it converts outside this machine. */
+/* Web IDL §3.2.11 ByteString's range over UTF-8: whether every code point is at most U+00FF. Public for
+   Headers, which converts a record key outside this machine. */
 bool idl_is_bytestring(const char *utf8, size_t len)
 {
     const unsigned char *p = (const unsigned char *)utf8, *end = p + len;
     while (p < end) {
         unsigned c = *p++;
-        if (c < 0x80) continue;                       /* 0x00..0x7f: one byte, in range */
-        if ((c & 0xe0) == 0xc0) {                     /* two bytes: U+0080..U+07FF */
+        if (c < 0x80) continue;                       /* U+0000 to U+007F */
+        if ((c & 0xe0) == 0xc0) {                     /* two bytes: U+0080 to U+07FF */
             unsigned cp;
             if (p >= end) return false;
             cp = ((c & 0x1f) << 6) | (*p & 0x3f);
             p++;
-            if (cp > 0xff) return false;              /* U+0100 and up is not a byte */
+            if (cp > 0xff) return false;
             continue;
         }
-        return false;                                 /* three or more bytes: far past 0xff */
+        return false;                                 /* three bytes or more: past U+00FF */
     }
     return true;
 }
 
-/* The conversion itself: the string is already made, so this is the range test plus the throw. */
+/* The range test and its TypeError, over the string already made. */
 static int idl_bytestring_check(JSContext *ctx, JSValueConst str)
 {
     size_t len = 0;
@@ -3916,27 +3664,16 @@ static int idl_bodyinit_arm(JSContext *ctx, JSValueConst v, IdlArgType *out)
     return 0;
 }
 
-/* Web IDL §3.7 "Interfaces"' implementation-check an object: the security check, then the receiver's brand.
-   §3.7.7's operations and §3.7.6's attribute getters and setters spell out the same steps, and in all of them
-   both refusals come before the arity check and every argument conversion, so a page's `toString` never runs
-   for a wrong receiver.
+/* Web IDL §3.7.6 and §3.7.7's opening steps: the security check, then the receiver's brand. Both refusals come
+   before the arity check and every conversion, so a page's `toString` never runs for a wrong receiver.
 
-   Step 1's ToObject is not performed: a primitive receiver implements no interface either way, and its wrapper
-   runs no page code. In this file a §3.7.7 step 2 sub-number, or a §3.7.6 getter's step 1 sub-number, is the
-   try-list's.
+   In this file a sub-number of §3.7.7 step 2, or of a §3.7.6 getter's step 1, is the try-list's.
 
    Returns 0 when the member may proceed, or -1 with the "SecurityError" or the TypeError live. */
 static int idl_implementation_check(JSContext *ctx, const IdlMember *m, JSValueConst js_value)
 {
-    /* §3.7 STEP 2, whose `type` is §3.5 Security's third input — "method", "getter" or "setter" — stated at the
-     * member's MINT and not asked at the call: `idl_step_function` mints an operation, `idl_mint_accessor` an
-     * attribute's getter or setter, and `idl_step_constructor` something §3.7.7's create an operation function
-     * never runs at all, which is why §3.5 has no fourth value.
-     *
-     * IT IS ASKED HERE BECAUSE HERE IS WHERE EVERY DECLARED MEMBER CONVERGES, and that is the whole mechanism.
-     * HTML §7.2.1's own failure mode is SILENCE: a check written per member is a check the next member added
-     * does not have, and nothing says so. There is exactly one opening block every declared member passes
-     * through, so the member that forgets cannot exist, and the only thing a member states is WHAT IT IS. */
+    /* §3.7.7 step 2.1.2.2, with the type the member's mint stated. Asked here because every declared member
+       passes this point, so none can omit it. */
     if (m->sec_kind != IDL_SEC_NONE) {
         static const WindowProxySecurityType SEC[] = {
             WP_SEC_METHOD,   /* IDL_SEC_METHOD */
@@ -3948,26 +3685,19 @@ static int idl_implementation_check(JSContext *ctx, const IdlMember *m, JSValueC
                "values are declared beside IdlMember and every one of them is set at a mint");
         if (window_proxy_security_check(ctx, js_value, m->name, SEC[m->sec_kind - 1]) < 0) return -1;
     }
-    /* Step 3. The member states the interface it accepts as `this` (idl_this_iface), and that interface's
-       component owns the predicate.
+    /* Step 2.1.2.3, by the predicate the member states (idl_this_iface).
 
        Named residual. Not covered: a member that states none. Its body tests the receiver after the
-       conversions, and may answer `undefined` where §3.7 throws. Next diff builds: the next component's
+       conversions, and may answer `undefined` where the standard throws. Next diff builds: the next component's
        declarations call idl_this_iface and its bodies' own tests go in the same diff, as
        core/indexeddb/idb_object_store.c's did. Absence shows as: `Iface.prototype.member.call({}, {toString(){
-       window.ran = true; return "x"; }})` leaves `window.ran` true, where a browser throws first. */
+       window.ran = true; return "x"; }})` leaving `window.ran` true. */
     if (m->this_is) {
-        /* SECOND NAMED RESIDUAL — §3.7.7's step 2.1.2.1 (and §3.7.6's 1.1.2.1 and 4.5.1), "Let jsValue be the
-           this value, if it is not null or undefined, or realm's global object otherwise". WHAT IS NOT COVERED:
-           this engine does not substitute, so a null or undefined receiver is tested as itself. That is the
-           SAME ANSWER for every interface that is not the realm's global — `Iface.prototype.m.call(undefined)`
-           throws §3.7 step 3's TypeError either way, and step 2 returns either way because neither `undefined`
-           nor this realm's own Window is refused — which is why the code is narrower rather than wrong. WHAT
-           THE NEXT DIFF BUILDS: the substitution written onto the state's receiver, before this is called, so
-           the substituted object is also §3.7.7 step 2.1.2.4's `idlObject` — the receiver the member's own BODY
-           is handed — rather than a value only this predicate sees. HOW ITS ABSENCE SHOWS: the first [Global]
-           interface member declared with idl_this_iface makes `const f = window.<member>; f()` throw
-           "does not implement interface Window" where every browser runs it. */
+        /* Named residual. Not covered: step 2.1.2.1's substitution of the realm's global for a null or
+           undefined receiver. Every other interface's member throws either way. Next diff builds: the
+           substitution, written onto the state's receiver before this call, so the body gets it too. Absence
+           shows as: the first [Global] interface member declared with idl_this_iface throwing for `const f =
+           window.member; f()`. */
         if (!m->this_is(js_value)) {
             JS_ThrowTypeError(ctx,
                               "'%s' called on an object that does not implement interface %s",
@@ -4067,46 +3797,25 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
 
     DCHECK(s->hdr.arg >= 0 && s->hdr.arg < g_n, "an IDL member's step ran with no pool entry behind it");
     m = idl_member(s->hdr.arg);
-    /* EVERY MEMBER IS NAMED, and this is what makes that true rather than hoped. A name is set by the one mint
-       (idl_step_function / idl_step_constructor), so an unnamed member is one that was minted by a hand-written
-       JS_NewCFunction2 instead — which is invisible until some diagnostic needs to say what the engine was
-       inside and can only answer "(none)". Crashing here names the mint site to convert; a diagnostic that
-       shrugs does not. */
+    /* A name is set by idl_step_function and idl_step_constructor, so a member without one was minted by hand. */
     DCHECK(m->name != NULL, "an IDL member reached its step with no name — it was minted by a hand-written "
                             "JS_NewCFunction2 instead of idl_step_function/idl_step_constructor");
 
-    /* A RESUME INSIDE THE EPILOGUE goes straight back to it: the member's own steps are finished and its
-       arguments are converted, so neither the conversion loop nor the body may run again. */
+    /* A resume inside the epilogue: the conversions and the body are over. */
     if (s->ce_after_body) return idl_ce_finish(ctx, s, cb_result, out_cb, out_argc);
 
-    /* AN ABRUPT DELIVERY BELONGS TO WHICHEVER ALGORITHM DECLARED THAT IT CATCHES. The definition always
-       declares catches_abrupt, because §4.13.6's epilogue below catches for every member — so a request that
-       threw during an ARGUMENT CONVERSION, or inside a body that did NOT declare it, arrives here as
-       JS_EXCEPTION with the throw still live, and this hands it straight back. This is routing and not a
-       fallback: it picks which one implementation answers, and the shape it does not route (a conversion, which
-       Web IDL propagates) has no other answer to give. Re-entering the conversion loop with it would run the
-       page's getter a second time, which is the failure that turns a throwing `toString` into an infinite
-       re-ask. */
-    /* …AND THE §4.2.3 WALK IS ONE OF THE ALGORITHMS THAT DECLARED IT, WHICH IS WHY `s->tree` IS ASKED FIRST.
-       HTML §8.1.4.4 "Calling scripts"'s run a classic script step 8's third bullet REPORTS an abrupt completion
-       rather than rethrowing it — §4.12.1.1 "Processing model"'s "execute the script element" invokes it with
-       `rethrow errors` false — and that same algorithm's step 6 then restores this document's currentScript. So
-       an injected script's throw is the WALK's own value: re-raised here it would tear down the member that
-       performed the insertion, `body.appendChild(s)` would throw whatever the injected program threw (a
-       completion no browser produces), and §3.1.7's slot would keep the element for the rest of the session
-       because the bracket's other half never ran. The drain below owns `in` on both arms, which is the same
-       sentence this file already makes about the normal completion. */
+    /* An abrupt answer goes to the algorithm that asked. The definition always declares catches_abrupt, for the
+       epilogue, so a request that threw in a conversion, or in a body that does not declare it, comes here and
+       is returned: re-entering the conversion would run the page's getter again.
+
+       The tree walk is asked first. A script it runs reports its throw (HTML §8.1.4.4), and the walk still has
+       to restore the document's currentScript; returned from here, the throw would come out of the page's
+       `appendChild`. */
     if (JS_IsException(cb_result) && (!s->tree || idl_tree_held(s)) && !(m->step && m->step->catches_abrupt))
         return JS_STEP_ABRUPT;
 
-    /* THE DRAIN COMES FIRST ON EVERY RE-ENTRY, before the conversion loop or the body, because the steps the
-       previous step recorded must finish before anything else this member does.
-       AND THE COMPLETION GOES TO IT RATHER THAN INTO THE BIN. It was freed here, which was correct only while
-       the walk could ask nothing: a re-entry then carried an answer to a question this member had asked and
-       the walk had not, so there was nothing to deliver. Now that a post-connection step may park on the
-       page's own code (§4.2.3 insert step 12), the value arriving on a re-entry the WALK caused is that
-       program's completion, and freeing it would deliver JS_UNDEFINED to a machine standing on a request. The
-       drain owns `in` from here, on both arms. */
+    /* The steps already recorded finish before anything else this member does. The answer goes to the drain,
+       whose post-connection step may have asked for it. */
     if (s->tree && idl_tree_held(s)) {
         r = idl_tree_drain_open(ctx, s, cb_result, out_cb, out_argc);
         if (r) return r;
@@ -4119,35 +3828,11 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
     }
 
     if (s->hdr.stage == 0) {
-        /* THIS MEMBER WAS CALLED, RECORDED BEFORE ANY STEP OF §3.6 RUNS. It is the ASK half of the split
-           §AN-INVARIANT-OVER-A-GATED-OPERATION names, and it is raised HERE — above the two abrupt throws
-           below and above the conversions — because the two stages this machine owns are BOTH rest points, so
-           a call the page made can throw or PARK without the member's own algorithm beginning. A census taken
-           at the member body therefore reports such a call identically to a call the page never wrote, and the
-           two take opposite work.
-           IT IS UNCONDITIONAL AND KEYS ON NOTHING, which is the whole of why it may live in this file. This
-           machine hosts every declared member and cannot know which of them are doors worth counting; it hands
-           over the member's own STAGE TABLE and solver/endpoint.c decides, against the pointer its two host
-           edges declared themselves with. A test here for which member this is would be the second list
-           §AN-AUDITOR-DERIVES-THE-RULE forbids, in the file least able to keep it current.
-           NO ONE-TIME FLAG, AND THAT IS A PROPERTY OF THIS BLOCK RATHER THAN AN ASSUMPTION: its only exits are
-           the two abrupt returns below, a park inside the conversion loop leaves the stage at 1 so a re-entry
-           does not test true here, and a deep-fork copy re-enters at the stage it was copied holding. The
-           seeding immediately below already relies on exactly that, and its own comment is the argument. */
+        /* The member was called, recorded before any step can throw or park, so that a call whose algorithm
+           never began is told from a call the page never made. solver/endpoint.c decides which members it
+           counts, by the stage table. Stage 0 is entered once per call, so this needs no flag. */
         endpoint_edge_member_asked(m->step ? m->step->steps : NULL);
-        /* THE RECORD SAYS "NOT YET ANSWERED" UNTIL STEPS 3-4 ANSWER IT, and this line is what makes that
-           sentence true rather than merely intended. IDL_OVL_UNSEEDED was declared, described in its own
-           comment as the state an assert would catch, and WRITTEN NOWHERE — so the whole block arrives from
-           one js_mallocz and an unseeded `ovl_entry` read as 0, which IS IDL_OVL_SHORTER. The DCHECK in
-           idl_first_optional_of could not fail on it: it compared the seeded-shorter answer with the
-           never-seeded one and they are the same byte, which is §AN-ASSERT-WHOSE-TWO-SIDES-CANNOT-DISAGREE
-           with a zeroed allocation supplying the agreement.
-           IT IS NOT A HYPOTHETICAL GAP: the diff that added the field read step 15.3's optionality at step 5,
-           ABOVE the seeding, and what made that visible was a caller still passing an argument count — a
-           coincidence of vocabulary, not this assert. Had the vocabulary matched, step 5 would have counted
-           the SHORTER entry's requirements for every call, silently, including the ones steps 3-4 leave
-           standing on the longer one. So the window between here and the seeding is now a window the assert
-           can SEE, and a read added into it fires instead of answering. */
+        /* Steps 3 and 4 have not chosen an entry. The zeroed state would read as the shorter one. */
         s->ovl_entry = IDL_OVL_UNSEEDED;
         /* Every tree mutation happens in a declared member's body, which drains it before returning, so a
            record still here has no one to run its insertion steps. There are two causes, which
@@ -4165,19 +3850,18 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                "/ dom_cow_discard_baseline, which run none of DOM §4.2.3's steps for the same reason HTML "
                "§13.2.6 \"Tree construction\"'s own writes run none — a baseline write is part of the tree "
                "every flow starts from rather than a flow's mutation of it");
-        /* Web IDL §3.7's implementation-check, for every declared member and before the arity check, so
-           `setTimeout.call(crossOriginFrame)` with no arguments is a "SecurityError". It is inside the try that
+        /* Web IDL §3.7.7's checks of the receiver, before the arity check, so
+           `setTimeout.call(crossOriginFrame)` with no arguments is a "SecurityError". They are inside the try
            js_idl_args_step closes, so a promise-returning member rejects.
 
            Named residual. Not covered: a plain C getter on an interface prototype installed by
            idl_install_accessor, which has no pool entry and so gets neither the security check nor the brand.
-           Next diff builds: idl_install_accessor_this in its place, stating the interface at the install.
-           Absence shows as: `Object.getOwnPropertyDescriptor(proto, name).get.call(crossOriginWindowProxy)`
-           answers out of the reading realm where a browser throws "SecurityError". */
-        /* Web IDL §3.7.1 Interface object's construct steps, step 2: "If NewTarget is undefined, then throw a
-           TypeError." It precedes the overload resolution of steps 6-7, so no argument is converted first; the
-           receiver slot of a JS_CFUNC_step_ctor call is NewTarget. Overridden constructor steps
-           (idl_step_constructor_overridden) are not these steps and state their own. */
+           Next diff builds: idl_install_accessor_this in its place. Absence shows as:
+           `Object.getOwnPropertyDescriptor(proto, name).get.call(crossOriginWindowProxy)` answering out of the
+           reading realm where a browser throws "SecurityError". */
+        /* Web IDL §3.7.1's construct steps, step 2. It precedes the overload resolution, so no argument is
+           converted first. The receiver slot of a JS_CFUNC_step_ctor call is NewTarget. Overridden constructor
+           steps (idl_step_constructor_overridden) state their own. */
         if (m->constructs && JS_IsUndefined(s->hdr.this_val)) {
             JS_ThrowTypeError(ctx, "constructor %s requires 'new'", m->name ? m->name : "(unnamed member)");
             JS_FreeValue(ctx, cb_result);
@@ -4187,9 +3871,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             JS_FreeValue(ctx, cb_result);
             return JS_STEP_ABRUPT;
         }
-        /* A NON-VARIADIC member's arguments ARE its declared ones: a position the IDL does not list is not
-           part of the member, so there is nothing past `nargs` to convert, to store, or to hand the body. A
-           VARIADIC one takes every argument the page passed, however many that is. */
+        /* Arguments past a non-variadic member's declared ones are ignored (§3.6 step 3). */
         s->n = m->variadic ? s->hdr.argc
              : (s->hdr.argc < m->nargs ? s->hdr.argc : m->nargs);
         DCHECK(m->variadic || s->n <= m->nargs,
@@ -4201,19 +3883,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
            as the emptiness of S, because the shortest list in the overload set is the count the entry requires. */
         s->ovl_entry = idl_split_longer_survived(m, s->hdr.argc) ? IDL_OVL_LONGER : IDL_OVL_SHORTER;
         {
-            /* §3.6 STEP 5: a call with fewer arguments than the member has REQUIRED ones is a TypeError, and
-               it is thrown before any conversion runs. `new File()` built a File out of nothing; `new File([])`
-               built one with the name "undefined". The count is the same `first_optional` the declaration
-               already states, capped at what the IDL lists — a member that never declares an optional position
-               requires every argument it declared, which is what the IDL means by writing them. */
-            /* A VARIADIC ARGUMENT IS OPTIONAL — that is part of what the tail MEANS, so `el.remove()` and
-               `el.append()` require nothing even though the member declares the tail's type. Stated here
-               rather than per member: a variadic member that had to remember to say so is a member whose
-               forgetting turns into a TypeError the spec does not have. */
-            /* AND IT IS THE SURVIVING ENTRY'S COUNT, not the declaration's. §3.6 removes entries at steps 3-4
-               and only then, at step 5, counts what the remaining one requires — so a call that reached past a
-               length-differing split is measured against the LONGER entry, whose required positions run past
-               the split even where the declaration made position 0 optional for the shorter one. */
+            /* §3.6 step 5, before any conversion runs, with the surviving entry's own count. A variadic tail
+               requires nothing. */
             int declared = idl_declared_positions(m);
             int first_opt = idl_first_optional(m, s);
             int required = first_opt < declared ? first_opt : declared;
@@ -4224,27 +3895,16 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                 return JS_STEP_ABRUPT;
             }
         }
-        /* A DECLARED DICTIONARY POSITION IS CONVERTED EVEN WHEN THE PAGE STOPPED SHORT OF IT, because its
-           value is the IDL's `= {}` and not the page's — see idl_type_is_dictionary. Every position between
-           is optional (a required one was already a TypeError above) and takes §3.6's absent path, so it
-           reaches the body as the `undefined` it would have anyway; what changes is only that the dictionary
-           behind them exists. A VARIADIC member may not declare one at all, which the conversion asserts. */
-        /* Web IDL §3.6 step 16.1: every defaulted position past the passed arguments gets its default, so the
-           count extends over those as it does over a dictionary. */
+        /* The omitted positions that still get a value: a dictionary, whose `= {}` is converted from
+           `undefined` (idl_type_is_dictionary), and a declared default (§3.6 step 16.1). */
         if (!m->variadic) {
             for (r = s->n; r < m->nargs; r++)
                 if (idl_type_is_dictionary(m->types[r]))
                     s->n = r + 1;
         }
-        /* THE DEFAULT CLAUSE APPLIES TO A VARIADIC MEMBER TOO, and that is not symmetry for its own sake — a
-           variadic member's DECLARED positions are the ones BEFORE the tail, and §3.6 step 16.1 reads a
-           default for each of them exactly as it does for a member with no tail — it is 16.2, the "missing"
-           arm, that asks "if callable's argument at index i is not variadic" and so stops at the tail.
-           Console §1.4.2's
-           `timeLog(optional DOMString label = "default", any... data)` is one: `console.timeLog()` passes
-           nothing, so the count above is 0, and without this the body would be handed an EMPTY argument vector
-           for a member whose IDL guarantees a label at position 0. The dictionary clause stays where it is
-           because a variadic member may not declare one at all — the conversion asserts that a few lines on. */
+        /* The positions before a variadic tail take their defaults too: Console's `timeLog(optional DOMString
+           label = "default", any... data)`. A variadic member may not declare a dictionary, which the
+           conversion asserts. */
         for (r = s->n; r < idl_declared_positions(m); r++)
             if (m->arg_dflts && m->arg_dflts[r].kind != IDL_DEFAULT_NONE)
                 s->n = r + 1;
@@ -4253,10 +3913,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         s->vstage = JS_UNDEFINED;
         for (r = 0; r < m->nargs; r++)
             idl_args_vec(s)[r] = JS_UNDEFINED;
-        /* ONE BIT PER DECLARED POSITION, so a declaration wider than the word would silently drop the
-           positions past it — and dropping one reports a MISSING argument as a given `undefined`, which is
-           the exact confusion this field exists to end. Asserted rather than widened because the widening is
-           a one-character edit the day a member needs it, and a silent wrong answer is not. */
+        /* one bit per declared position */
         DCHECK(m->nargs <= (int)(sizeof(s->missing) * 8),
                "a member declares more argument positions than the §3.6 `missing` set has bits — every "
                "position past the last bit would read as GIVEN, so a call that omitted one would set the "
@@ -4265,9 +3922,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         s->i = 0;
         s->tree = NULL;
         s->tree_after_body = 0;
-        /* §4.13.6 STEP 1, and it is here rather than after the conversions because the conversions are the
-           page's code: a `toString` that appends an element must have its reaction run at THIS member's
-           boundary, not at whatever outer one happens to be on the stack. */
+        /* §4.13.6 step 1. The queue exists before the conversions, which are the page's code. */
         custom_elements_queue_init(&s->ce);
         s->ce_after_body = 0;
         s->ce_threw = 0;
@@ -4279,51 +3934,23 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
 
     while (s->i < s->n) {
         JSValueConst a = step_arg(&s->hdr, s->i);
-        /* ONE STORE PER ARGUMENT, at the bottom of the loop. Every branch below writes the converted value
-           into `slot` and falls through to `placed`, so the variadic append happens in exactly one place and
-           cannot be forgotten by whichever branch is added next. */
+        /* Each arm below writes `slot` and goes to `placed`, the one place a variadic argument is appended. */
         JSValue *slot = m->variadic ? &s->vstage : idl_arg_slot(m, s, s->i);
-        /* A POSITION THE IDL DOES NOT LIST IS NOT CONVERTED. Repeating the last declared type instead was a
-           catch-all with a real victim: addEventListener declares one DOMString, so the repeat converted its
-           CALLBACK to a string and every listener registered was the string "function () {…}". A variadic
-           member's tail is `any...` in every case here, which is exactly what not-listed already means. */
-        /* THE DECLARED POSITION THIS ARGUMENT TAKES ITS TYPE FROM, and then the type — derived ONCE, because
-           everything the declaration states PER POSITION is indexed by it and a second derivation is a second
-           answer. A variadic tail REPEATS the member's last declared type, so what the declaration says about
-           that position (its type, and for an IDL_TYPED_ARRAY the §3.2.26 step 1 `T` stated beside it) it says
-           for every argument past the tail as well. -1 is a position past a NON-variadic member's declared
-           arity: not part of the member at all, so nothing is converted and nothing is stated about it. */
+        /* The declared position this argument takes its statements from: its own, or the last one for a
+           variadic tail. -1 is past a non-variadic member's arity, where nothing is converted. */
         int ti = (s->i < m->nargs) ? s->i : (m->variadic ? m->nargs - 1 : -1);
         IdlArgType t = ti >= 0 ? m->types[ti] : IDL_ANY;
-        /* §3.6 STEPS 3-4, WHICH RUN BEFORE ANY VALUE IS LOOKED AT: argcount is min(maxarg, args) and every
-           entry of the effective overload set whose type list is not that long is REMOVED. The shape of that
-           this platform declares is a position where one of two overloads ENDS (idl_type_is_length_split) — so
-           a call reaching past that position has already deleted the shorter entry, and what is left is the
-           longer one's own type at that index and the longer one's own OPTIONALITY at every index.
-           BOTH HALVES ARE THE SAME FACT ABOUT THE CALL, which is why they are computed together and from
-           `argc` rather than from `s->i`: the removal happens once, before the loop starts, and every position
-           the loop then converts belongs to the entry that survived it. Written as a per-position test of one
-           type it could only ever rewrite the split position itself, and the positions AFTER the split went on
-           reading the shorter entry's optional index — see idl_overload_split_optional_from. */
+        /* Whether steps 3 and 4 left the longer entry, a fact about the call that every position reads. */
         bool longer_survived = idl_ovl_entry(s) == IDL_OVL_LONGER;
-        /* THE TYPE HALF IS ASKED ONLY WHERE THE TWO ENTRIES' TYPE LISTS DIFFER AT THE SPLIT, which is what the
-           union type at that position IS. The two facts were one test while the only splits in the platform
-           carried both — see idl_overload_length_split_at — and reading them as one would send a split
-           declared by ARITY into idl_split_longer_type with a plain type it has no other arm for. The
-           OPTIONALITY half below is unconditional, because step 15.3 reads it off the surviving entry however
-           that entry was chosen. */
+        /* The position's type changes only where the two entries' types differ at the split. A split stated by
+           arity (idl_overload_length_split_at) has a plain type there. */
         bool step4_only_longer = longer_survived && m->split_at >= 0 && s->i == m->split_at &&
                                  idl_type_is_length_split(m->types[m->split_at]);
         int  first_opt = idl_first_optional(m, s);
 
         if (step4_only_longer) t = idl_split_longer_type(t);
-        /* §3.6 STEP 15.2's "the type at index i in the type list of the REMAINING entry", AT A POSITION WHERE
-           THE TWO ENTRIES DISAGREE. The entry was settled before this position was reached — seeded from the
-           arity at stage 1, refined at `distinguishing` by the row that reads the value — so this collapses and
-           asks nothing. It happens HERE, above every test below, because a type that is still a pair is a type
-           no later guard can read correctly: the optional-undefined branch asks whether the position is a
-           dictionary, the pass-through asks the concolic rule, and both of those are questions about the
-           entry's own type rather than about the pair. */
+        /* §3.6 step 15.2 at a position where the entries disagree: the entry is settled, so the pair becomes
+           its type before any test below reads it. */
         if (idl_type_is_entry_typed(t)) {
             DCHECK(s->i > m->distinguishing,
                    "a position whose type is §3.6's surviving entry's was converted at or before the "
@@ -4341,41 +3968,23 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             }
         }
 
-        /* §3.6: an optional argument given `undefined` is ABSENT, so nothing is converted and the body sees
-           undefined — which is what lets it tell "no base" from the base "undefined". A VARIADIC TAIL is not
-           one of those positions (see idl_declared_positions): every value passed to a `T...` is converted.
-           OPTIONALITY IS THE SURVIVING ENTRY'S, NOT THE DECLARATION'S. §3.6 step 15.3 reads it "at index i in
-           the list of optionality values of the REMAINING entry", and the entry that made this position optional is
-           exactly the one step 4 just removed — so `postMessage(m, undefined, [p])` converts the string
-           "undefined" rather than treating the target origin as absent. */
-        /* An omitted dictionary position whose default is the dictionary itself falls through to the
-           conversion, which builds it from `undefined`. A union whose declared default is its other arm must
-           not: `importNode(node, optional (boolean or ImportNodeOptions) options = false)` is given the boolean
-           `false` by §3.6 step 16.1, where converting `undefined` would build an ImportNodeOptions that copies
-           the whole subtree. So this asks whether a default was declared, and not only what the type is. */
-        /* THE BOUNDS TEST COMES FIRST AND THAT ORDER IS LOAD-BEARING, not style: `arg_dflts` is allocated with
-           one entry per DECLARED position, so a variadic tail's `s->i` is past its end and the default test
-           below would read off the allocation. `&&` is what keeps the read inside it. */
+        /* §3.6 step 15.4: an optional argument given `undefined` takes its default or "missing", and nothing is
+           converted. A variadic tail is no such position (idl_declared_positions). Optionality is the surviving
+           entry's, so `postMessage(m, undefined, [p])` converts the string "undefined".
+
+           A dictionary position falls through to the conversion, which builds it from `undefined`, unless it
+           declares a default: `importNode(node, optional (boolean or ImportNodeOptions) options = false)` gets
+           the boolean. */
+        /* The bounds test is first because `arg_dflts` has one entry per declared position. */
         if (!step4_only_longer && s->i < idl_declared_positions(m) && s->i >= first_opt && JS_IsUndefined(a) &&
             (!idl_type_is_dictionary(t) ||
              (m->arg_dflts != NULL && m->arg_dflts[s->i].kind != IDL_DEFAULT_NONE))) {
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
-            /* §3.6 STEP 15.4, BOTH ARMS — the guard reached here is that one, "If optionality is 'optional'
-               and V is undefined". Its 15.4.1 gives an argument whose IDL writes `= …` THAT value, which is
-               already an IDL value and is therefore placed rather than coerced; its 15.4.2 appends "the
-               special value 'missing'" for a position with no declared default. Step 16.1 is the same
-               placement for a position the page never reached — see idl_args.h's idl_arg_default.
-               THIS IS THE ONE SITE THAT DECIDES "MISSING", so it is the one site that records it. The bit and
-               the placed `undefined` are written together because they are the same statement made twice: the
-               vector says what the body READS and the bit says which of §3.6's two kinds of entry that
-               reading IS. A body asks the bit through idl_arg_given, never the argument count — see
-               idl_args.h, and see the assertion at the body boundary that keeps the two agreeing. */
+            /* Step 15.4.1 places the default, an IDL value; step 15.4.2 appends "missing", which the vector
+               writes as `undefined` and `missing` records. This is the one site that decides it. Bodies ask
+               idl_arg_given. */
             {
-                /* WHICH OF THE TWO ARMS THIS IS, asked ONCE. The placement and the bit are both answers to it,
-                   and deriving the bit a second way — from the placed value being `undefined` — would agree
-                   today only because no IdlDictDefault produces one, which is a property of that enum and not
-                   of this rule. */
                 bool has_default = m->arg_dflts != NULL && m->arg_dflts[s->i].kind != IDL_DEFAULT_NONE;
 
                 *slot = has_default ? idl_default_of(ctx, m->arg_dflts[s->i].kind, m->arg_dflts[s->i].str)
@@ -4407,11 +4016,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             *slot = placed;
             goto placed;
         }
-        /* §3.2.20's NULLABLE RULE over the two interface-valued types: null AND undefined are the IDL null, and
-           what survives takes the un-nullable type's own conversion — which is why this collapses the TYPE
-           here rather than adding a null arm to each of those conversions below. It is resolved BEFORE the
-           unknown-external-input pass-through, so a concolic still reaches §3.2.15's brand test and is refused
-           there: a value that is not a platform object is a TypeError however it was declared. */
+        /* §3.2.20 over the interface types: null and undefined are the IDL null, and the rest take the inner
+           type's conversion. */
         if (t == IDL_INTERFACE_NULLABLE || t == IDL_SEQUENCE_INTERFACE_NULLABLE) {
             if (JS_IsNull(a) || JS_IsUndefined(a)) {
                 JS_FreeValue(ctx, cb_result);
@@ -4422,21 +4028,9 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             t = (t == IDL_INTERFACE_NULLABLE) ? IDL_INTERFACE : IDL_SEQUENCE_INTERFACE;
         }
 
-        /* UNKNOWN EXTERNAL INPUT CROSSES AS ITSELF, whatever the declared type says.
-           An IDL conversion is a BOUNDARY, not an ECMAScript operator: nothing observes its result except the
-           component behind it, and every one of those bodies owes an arm for the unknown that asks it for what it
-           needs (concolic_shape_c for the bytes a Text node carries, the attribute's concolic value for a value parked
-           in the DOM, a derivation over the operand for a result the page observes). A body without that arm
-           reaches js_force_tostring's assertion, which names the body's own file:line. Converting here would do the one thing that must never happen — hand ToString a
-           concolic, which the C boundary asserts against because opacity has to SURVIVE a coercion or the value
-           stops forking control flow and stops being solvable at a sink. This is the same answer JSON.stringify
-           gives an opaque field: yield the opaque itself, never a de-tainting placeholder.
-           WHICH TYPES THOSE ARE IS NOT SPELLED OUT HERE ANY MORE, and that is the whole of this hunk: the list
-           was written twice, as this condition's `t != …` chain and as the assert below, and the two disagreed
-           about three types for as long as both existed. idl_args.h states it ONCE and both read it — a
-           dictionary and an interface brand ask the value nothing this pass-through has to answer for (see
-           IDL_CONCOLIC_UNASKED), and a union whose ARM is a test of the value is neither crossed nor picked
-           but FORKED at its own resolution site (IDL_CONCOLIC_FORKS). */
+        /* Unknown external input crosses as itself where idl_concolic_rule says so, and the member's body asks
+           it for what it needs (its shape, its example, a derivation). A coercion here would read its example
+           and lose the source. */
         if (idl_concolic_rule(t) == IDL_CONCOLIC_CROSSES && concolic_is(a)) {
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
@@ -4461,25 +4055,10 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
 
-        /* Unions decided by a runtime test of the value (Web IDL §3.2.25). They are below the pass-through
-           because an unknown answers every such test from its representation: it is an Object with a [[Call]], so
-           `(DOMString or Function)` would always take the callback, and `setTimeout(location.hash, 1)` would lose
-           its string arm, a code-execution sink. An unknown crosses as itself and the member's body decides. */
-        /* BEFORE THE ARMS AND NOT AFTER THEM, because each `if` below OVERWRITES `t` with the arm it chose:
-           asked afterwards this would read IDL_ANY or IDL_DOMSTRING and pass for exactly the value it exists to
-           catch. It is not a tautology about the current order — it is that order's invariant, stated where a
-           later move of these blocks back above the pass-through, or a `goto` that reaches them around it,
-           makes it fire instead of silently answering a union arm for an unknown.
-           IT ASKS THE RULE AND NOT `!concolic_is(a)`, AND THE DIFFERENCE IS EVERY MEMBER THAT TAKES AN `any`.
-           Written as "no concolic reaches this line at all" it was a claim the pass-through above never made:
-           that condition deliberately leaves three types uncrossed, so the assert fired on the FIRST unknown
-           handed to an `any` position (Indexed Database §4.5 The IDBObjectStore interface declares
-           `IDBRequest put(any value, optional any key)`, so one `store.put(location.hash, 1)` reaches it) —
-           and it named a union arm that
-           value had not reached and could not reach, since every arm below is a type whose rule is CROSSES.
-           A false @WHY is the stale-DFAIL failure mode with an abort behind it: authoritative, reproducible,
-           and about a program that was working. IDL_CONCOLIC_FORKS is likewise not caught here, because its
-           arm is asked further down at the site that acts on it, where the value it forks over still exists. */
+        /* Unions decided by a test of the value (Web IDL §3.2.25). They follow the crossing because an unknown
+           would answer every such test as the Object with a [[Call]] it is represented by, and
+           `setTimeout(location.hash, 1)` would lose its string arm, a code-execution sink. */
+        /* Asked before the arms, each of which overwrites `t`. */
         DCHECK(!concolic_is(a) || idl_concolic_rule(t) != IDL_CONCOLIC_CROSSES,
                "unknown external input reached a §3.2.25 union arm that is decided by a runtime type test — the "
                "pass-through above is what stops that, so a concolic here means the arm is about to be chosen "
@@ -4493,10 +4072,6 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    "a member declared an interface-or-string union with no interface to brand against — the "
                    "interface is half of what that type states, and it is stated by idl_iface_brand for one a "
                    "class names exactly or by idl_arg_iface for one it does not");
-            /* THE ARM IS §3.2.15's OWN TEST, so it is the SAME resolution the throwing arms below make and not
-               a bare class comparison: a declaration that narrowed its interface past a class (`(HTMLElement
-               or DOMString)`) would otherwise take the object arm for every Node and the narrowing would be a
-               statement two arms of one file disagreed about. */
             t = idl_arg_implements(ctx, m, ti, a) ? IDL_ANY : IDL_DOMSTRING;
         }
         /* §3.6 step 12 at the arity where both entries of an `(I or USVString)` split stand: step 12.4 keeps the
@@ -4513,13 +4088,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             s->ovl_entry = idl_arg_implements(ctx, m, ti, a) ? IDL_OVL_LONGER : IDL_OVL_SHORTER;
             t = s->ovl_entry == IDL_OVL_LONGER ? IDL_INTERFACE : IDL_USVSTRING;
         }
-        /* §3.2.25 over `(double or T)` — the row above's interface clause with the OTHER arm, so it is the
-           same §3.2.15 resolution and for the same reason. Everything the union does NOT name is what makes
-           the rest of §3.2.25 skippable here: no dictionary, no sequence, no record, no callback and no string
-           type, so a value that is not a platform object implementing T falls past every Object clause to
-           "If types includes a numeric type, then return the result of converting V to that numeric type" —
-           which is the restricted `double` the numeric arm below converts, ToNumber included, so `equals({})`
-           is §3.2.7's TypeError for a NaN rather than an argument silently read as an object. */
+        /* §3.2.25 over `(double or T)`: a platform object implementing T crosses as itself, and every other
+           value takes the restricted double, so `equals({})` is a TypeError for its NaN. */
         if (t == IDL_DOUBLE_UNLESS_IFACE) {
             DCHECK(idl_arg_iface_stated(m, ti),
                    "a member declared an interface-or-double union with no interface to brand against — the "
@@ -4527,22 +4097,20 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    "class names exactly or by idl_arg_iface for one it does not");
             t = idl_arg_implements(ctx, m, ti, a) ? IDL_ANY : IDL_DOUBLE;
         }
-        /* §3.2.25 over `(object or DOMString)`, read in the union algorithm's own ORDER — which is the whole
-           of the difference between this and IDL_STRING_OR_DICT. The union names no nullable and no dictionary
-           type, so `null` never reaches an object arm: it falls past every Object clause to the string one and
-           becomes the four characters "null". Reading it as `an object is the object, everything else is a
-           string` agrees on every ordinary case and is the same sentence; it is written as one clause because
-           that is what §3.2.25 leaves once the arms are named. */
+        /* §3.2.25 over `(object or DOMString)`: an Object is the object, and everything else converts to a
+           string, null included. */
         if (t == IDL_STRING_UNLESS_OBJECT)
             t = JS_IsObject(a) ? IDL_ANY : IDL_DOMSTRING;
 
         /* Web IDL §3.2.25 over `(DOMString or D)`: null, undefined (step 4) and any Object (step 11.4) take the
-           dictionary, and everything else the string (step 15). An unknown forks, because step 11.4 walks the
-           dictionary's members and step 15 does not, so no one placed value is right for both. Outcome 0 is the
-           dictionary, and `real` is the arm the unknown's own example takes, unstated when it has none.
+           dictionary, and everything else the string (step 15). An unknown forks, outcome 0 the dictionary,
+           with `real` the arm its example takes. Asked only while no walk is in flight, since the ask releases
+           the answer a parked member read waits for; on a resume the test below gives outcome 0 again.
 
-           Asked only while no walk is in flight, since the ask releases the outstanding request's answer, which
-           a parked member read is waiting for. On a resume the test below gives outcome 0 again. */
+           Named residual. Not covered: an unknown whose example is an Object, as a structured record's is. The
+           assert below refuses it, and release takes it for the string arm's. Next diff builds: `real` 0 for an
+           Object example, here, in the overload split below and in idl_conv_seq_run. Absence shows as:
+           `document.createElement(name, JSON.parse(text))` over unknown text stopping a dev build. */
         if (t == IDL_STRING_OR_DICT) {
             DCHECK(m->dict_n > 0, "a `(DOMString or D)` argument was declared with no dictionary members — the "
                                   "dictionary is half of what that type states");
@@ -4559,24 +4127,16 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                        "a `(DOMString or D)` argument's unknown carries an OBJECT as its concrete example — an "
                        "example is the value this engine COMPUTED, so it is a primitive, and §3.2.25 over an "
                        "object one would name the dictionary arm from a value no run ever produced");
-                /* Step 4 and step 11 are one arm here: the example is what the page's value WAS on this
-                   flow's own reading, so null takes the dictionary exactly as a real null does. */
+                /* A null example takes the dictionary, as a null does. */
                 real = JS_IsUndefined(ex) ? JS_OUTCOME_REAL_UNSTATED : (JS_IsNull(ex) ? 0 : 1);
                 JS_FreeValue(ctx, ex);
-                /* `cb_result` is this machine's outstanding answer and step_fork_run takes no `in` to hand it
-                   to, so it is released HERE — the sibling's snapshot is taken at this return and nothing of
-                   the caller's may be live across it. */
+                /* Released here: the sibling's snapshot is taken at this return. */
                 JS_FreeValue(ctx, cb_result);
                 cb_result = JS_UNDEFINED;
                 r = step_fork_run(ctx, &s->hdr, a, "§3.2.25 (DOMString or dictionary) arm", 2, real, &arm);
                 if (r) return r;
                 if (arm != 0) {
-                    /* STEP 15'S ARM FOR AN UNKNOWN: §3.2.10 DOMString's conversion is one this boundary does
-                       not perform on unknown external input (idl_concolic_rule answers CROSSES for it), so
-                       the value is PLACED as itself and the body reads its bytes through the shape and the
-                       example, exactly as it does at a plain DOMString position. Rewriting `t` to
-                       IDL_DOMSTRING instead would hand ToString a concolic below, which the C boundary
-                       asserts against. */
+                    /* An unknown crosses §3.2.10's conversion, so it is placed as itself. */
                     JS_FreeValue(ctx, *slot);
                     *slot = JS_DupValue(ctx, a);
                     goto placed;
@@ -4586,21 +4146,13 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                 t = (JS_IsObject(a) || JS_IsNull(a) || JS_IsUndefined(a)) ? IDL_DICT : IDL_DOMSTRING;
             }
         }
-        /* §3.6 STEP 12 over the two entries step 4 left, and it reaches here only at the arity where BOTH
-           survive — the longer one was already taken above. The clause order is the same one the union arm
-           above follows and for the same reason: null and undefined name the entry declaring a dictionary at
-           this index, so does ANY Object, and every remaining value reaches the string clause. It is likewise
-           resolved AFTER the concolic pass-through, since unknown external input IS an object and asking the
-           overload first would read `targetOrigin` off an attacker's value. */
+        /* §3.6 step 12 at the arity where both entries stand: null, undefined and any Object take the
+           dictionary's entry (steps 12.3 and 12.11), and every other value the string's (step 12.15). */
         if (t == IDL_USVSTRING_OR_DICT) {
             DCHECK(m->dict_n > 0, "a member declared an overload splitting at a dictionary argument with no "
                                   "dictionary members — the dictionary is half of what that type states");
-            /* An unknown at the overload's distinguishing index is forked between the two entries, as the union
-               above is and for its reasons: Web IDL §3.6 step 12.11 would take the dictionary for any Object.
-               It is reached only where step 4 left both entries, since `step4_only_longer` rewrote this
-               position otherwise. Outcome 0 is the dictionary. `real` is step 12 run on the example: a null
-               takes the dictionary (step 12.3) and any other primitive the string (step 12.15). Asked only
-               while no walk is in flight. */
+            /* An unknown forks between the two entries, as the union above does and with its residual. Outcome
+               0 is the dictionary. Asked only while no walk is in flight. */
             if (concolic_is(a) && !s->dw.started) {
                 JSValue ex = concolic_example(ctx, a);
                 int arm = 0, real;
@@ -4617,24 +4169,15 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                        "ever produced");
                 real = JS_IsUndefined(ex) ? JS_OUTCOME_REAL_UNSTATED : (JS_IsNull(ex) ? 0 : 1);
                 JS_FreeValue(ctx, ex);
-                /* `cb_result` is this machine's outstanding answer and step_fork_run takes no `in` to hand it
-                   to, so it is released HERE — the sibling's snapshot is taken at this return and nothing of
-                   the caller's may be live across it. */
+                /* Released here: the sibling's snapshot is taken at this return. */
                 JS_FreeValue(ctx, cb_result);
                 cb_result = JS_UNDEFINED;
                 r = step_fork_run(ctx, &s->hdr, a, "§3.6 (USVString, dictionary) overload entry", 2, real,
                                   &arm);
                 if (r) return r;
                 if (arm != 0) {
-                    /* STEP 12.15'S ENTRY FOR AN UNKNOWN: §3.2.12 USVString's scalar value conversion is one
-                       this boundary does not perform on unknown external input (idl_concolic_rule answers
-                       CROSSES for it), so the value is PLACED as itself and the body reads its bytes through
-                       the shape and the example, exactly as it does at a plain USVString position. Rewriting
-                       `t` to IDL_USVSTRING instead would hand ToString a concolic below, which the C boundary
-                       asserts against. A CONCOLIC IN THE SLOT THEREFORE MEANS THIS ENTRY AND NOTHING ELSE:
-                       the dictionary entry builds an engine object, so a body reads the entry back off the
-                       converted value with `JS_IsString(v) || concolic_is(v)` rather than with `JS_IsString`
-                       alone, which a concolic fails by construction. */
+                    /* An unknown crosses §3.2.12's conversion, so it is placed as itself. A concolic in the
+                       slot is this entry: the other places the dictionary the walk built. */
                     JS_FreeValue(ctx, *slot);
                     *slot = JS_DupValue(ctx, a);
                     goto placed;
@@ -4644,13 +4187,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                 t = (JS_IsObject(a) || JS_IsNull(a) || JS_IsUndefined(a)) ? IDL_DICT : IDL_USVSTRING;
             }
         }
-        /* §3.6 AT THE ARITY WHERE ONLY THE DICTIONARY ENTRY IS LEFT, and there is no step 12 to run: the row
-           above needs one because BOTH its entries are still standing at arity 2, while this one's three
-           entries have lengths 0, 1 and 2 and steps 3-4 therefore leave exactly one at every arity (see
-           IDL_UNRESTRICTED_DOUBLE_OR_DICT). Reaching here means the longer entry was removed, so the surviving
-           entry declares a dictionary at this position and §3.2.17 converts whatever the page passed —
-           including `el.scrollTo(0)`, whose 0 is not undefined, null or an Object and is therefore a
-           TypeError from the type rather than an x coordinate. */
+        /* Steps 3 and 4 leave one entry at every arity here, so there is no step 12. The longer was removed,
+           and §3.2.17 converts whatever the page passed: `el.scrollTo(0)` is its step 1's TypeError. */
         if (t == IDL_UNRESTRICTED_DOUBLE_OR_DICT) {
             DCHECK(m->dict_n > 0, "a member declared a number-or-dictionary overload split with no dictionary "
                                   "members — the dictionary is half of what that type states");
@@ -4659,12 +4197,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    "rewrite at the top of this loop is what performs that choice, so the two have come apart");
             t = IDL_DICT;
         }
-        /* THE SAME ARITY-ONLY RESOLUTION FOR THE ROW WHOSE LONGER ENTRY DECLARES A USVString — Cookie Store
-           API §3.3's `set`, whose two entries have lengths 1 and 2 with every argument REQUIRED, so steps 3-4
-           leave exactly one at every arity and there is no step 12 to run. Reaching here means the longer entry
-           was removed, so the surviving entry declares a dictionary at this position and §3.2.17 converts
-           whatever the page passed — including `cookieStore.set("x")`, whose String is not Undefined, Null or
-           an Object and is therefore step 1's TypeError rather than a cookie name. */
+        /* The same for Cookie Store API §3.3's `set`: `cookieStore.set("x")` is §3.2.17 step 1's TypeError. */
         if (t == IDL_USVSTRING_OR_DICT_BY_ARITY) {
             DCHECK(m->dict_n > 0, "a member declared a string-or-dictionary overload split resolved by ARITY "
                                   "with no dictionary members — the dictionary is half of what that type "
@@ -4674,11 +4207,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    "rewrite at the top of this loop is what performs that choice, so the two have come apart");
             t = IDL_DICT;
         }
-        /* THE SAME ARITY-ONLY RESOLUTION FOR THE ROW WHOSE DICTIONARY IS ON THE **LONGER** ENTRY, so what is
-           left when the longer one is gone is the shorter entry's CALLBACK rather than a dictionary — see
-           IDL_CALLBACK_OR_DICT. Reaching here means step 4 removed the longer entry, and §3.2.19's conversion is
-           then a brand check: a callable crosses as itself and anything else is the TypeError Web Locks API
-           §3.2.1's caller sees as a rejected promise. */
+        /* The same where the dictionary is on the longer entry, so what is left is the shorter one's callback. */
         if (t == IDL_CALLBACK_OR_DICT) {
             DCHECK(m->dict_n > 0, "a member declared a callback-or-dictionary overload split with no dictionary "
                                   "members — the dictionary is the LONGER entry's half of what that type states");
@@ -4718,15 +4247,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
 
-        /* §3.2.25 over `(DOMString or sequence<DOMString>)`, whose arm is decided by a READ of the page's value
-           and is therefore the only union here that can park. Step 2 first — the nullable spelling makes null
-           and undefined the IDL null before anything is looked at — and then the arm, which for everything but
-           an Object with a callable @@iterator is step 15's string. THE NUMBER HERE WAS 16, WHICH IS "If types
-           includes a numeric type and bigint, then return the result of converting V to either that numeric
-           type or bigint" — a clause this union names no entry for. Its sibling copy in
-           this file (idl_union_seq_arm's own banner) had step 11.2 against "the flat clause below it" and was
-           right; two statements of one sentence are diffed against each other before either is diffed against
-           the spec. */
+        /* §3.2.25 over `(DOMString or sequence<DOMString>)`, whose arm is a read of the page's value and so a
+           rest point. Step 2's null first, for the nullable spelling. */
         if (t == IDL_DOMSTRING_OR_SEQUENCE || t == IDL_DOMSTRING_OR_SEQUENCE_NULLABLE) {
             if (t == IDL_DOMSTRING_OR_SEQUENCE_NULLABLE && (JS_IsNull(a) || JS_IsUndefined(a))) {
                 JS_FreeValue(ctx, cb_result);
@@ -4736,11 +4258,11 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             }
             r = idl_union_seq_arm(ctx, &s->hdr, &s->dw.lvl, &s->dw.lvl.uni_phase, a, &cb_result, &t,
                                   IDL_SEQUENCE_DOMSTRING, IDL_DOMSTRING, out_cb, out_argc);
-            if (r > 0) return r;   /* parked ON THE ARM's read; the resume finds the arm already chosen */
+            if (r > 0) return r;   /* parked on the arm's read */
             if (r < 0) return JS_STEP_ABRUPT;
         }
 
-        /* §3.2.25 over `(double or sequence<double>)` — the same step 11.2 read, the same park, two other arms. */
+        /* §3.2.25 over `(double or sequence<double>)`, the same step 11.2 read. */
         if (t == IDL_DOUBLE_OR_SEQUENCE) {
             r = idl_union_seq_arm(ctx, &s->hdr, &s->dw.lvl, &s->dw.lvl.uni_phase, a, &cb_result, &t,
                                   IDL_SEQUENCE_DOUBLE, IDL_DOUBLE, out_cb, out_argc);
@@ -4748,10 +4270,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             if (r < 0) return JS_STEP_ABRUPT;
         }
 
-        /* §3.2.25 over `(unsigned long or sequence<unsigned long>)` — the same step 11.2 read as the two unions
-           above, two other arms. The numeric arm is §3.2.6 "unsigned long" and NOT §3.2.7 `double`, which is the
-           whole reason this row exists rather than being spelled as the one above: §3.2.6 has no refusal in it,
-           so `set("di", Infinity)` is 0 where a restricted `double` throws. */
+        /* §3.2.25 over `(unsigned long or sequence<unsigned long>)`, the same step 11.2 read. Unlike a double,
+           §3.2.4.6 unsigned long refuses nothing: Infinity is 0. */
         if (t == IDL_UNSIGNED_LONG_OR_SEQUENCE) {
             r = idl_union_seq_arm(ctx, &s->hdr, &s->dw.lvl, &s->dw.lvl.uni_phase, a, &cb_result, &t,
                                   IDL_SEQUENCE_UNSIGNED_LONG, IDL_UNSIGNED_LONG, out_cb, out_argc);
@@ -4759,8 +4279,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             if (r < 0) return JS_STEP_ABRUPT;
         }
 
-        /* §3.2.25 over `(DOMString or sequence<unrestricted double>)`: the same step 11.2 read, the sequence
-           arm's elements §3.2.8 unrestricted double and the flat arm step 15's DOMString. */
+        /* §3.2.25 over `(DOMString or sequence<unrestricted double>)`, the same step 11.2 read. */
         if (t == IDL_DOMSTRING_OR_SEQUENCE_UNRESTRICTED_DOUBLE) {
             r = idl_union_seq_arm(ctx, &s->hdr, &s->dw.lvl, &s->dw.lvl.uni_phase, a, &cb_result, &t,
                                   IDL_SEQUENCE_UNRESTRICTED_DOUBLE, IDL_DOMSTRING, out_cb, out_argc);
@@ -4768,14 +4287,9 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             if (r < 0) return JS_STEP_ABRUPT;
         }
 
-        /* §3.6 STEP 12 OVER TWO ENTRIES STEP 4 REMOVED NEITHER OF — a `sequence<object>` against an
-           `optional StructuredSerializeOptions options = {}` at the same index, which is what
-           HTML §9.4.4 Message ports' `MessagePort.postMessage` declares. The row above can decide its split
-           on the ARGUMENT COUNT because one of its entries is longer; here both type lists are the same
-           length, so nothing is removed before the value is looked at and every outcome is one of step 12's
-           clauses. Resolved AFTER the concolic pass-through above for the reason every arm here is: unknown
-           external input IS an object, and asking it for @@iterator would read a property off an attacker's
-           value. */
+        /* §3.6 step 12 over two entries of one length, a `sequence<object>` and an optional dictionary, as HTML
+           §9.4.4 Message ports' postMessage declares. The value decides. It is the page's code only where the
+           value is an Object. */
         if (t == IDL_SEQUENCE_OBJECT_OR_DICT) {
             DCHECK(m->dict_n > 0, "a member declared a `sequence<object>`-or-dictionary overload split with no "
                                   "dictionary members — the dictionary is half of what that type states");
@@ -4784,14 +4298,11 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                Outcome 0 is the dictionary, 1 the `sequence<object>` and 2 the TypeError. `real` is stated at
                the ask, which is made only while no walk is in flight. */
             if (concolic_is(a) && s->dw.started) {
-                /* A walk in flight is outcome 0, and it and outcome 1's list are what park here, so the arm is
-                   re-derived rather than re-asked. The two forks above leave this to the tests that
-                   follow them, which answer IDL_DICT for a concolic; the tests below do NOT — a concolic falls
-                   past both of them into the arm resolver, which would read `%Symbol.iterator%` off the page's
-                   own unknown on every resume. */
+                /* A walk in flight is outcome 0, so the arm is re-derived and not asked again. The arm resolver
+                   below would read %Symbol.iterator% off the unknown. */
                 t = IDL_DICT;
             } else if (concolic_is(a) && s->dw.lvl.seq_phase != 0) {
-                /* Outcome 1's list is being built by idl_seq_unknown, parked inside it. */
+                /* outcome 1's list is being built */
                 t = IDL_SEQUENCE_OBJECT;
             } else if (concolic_is(a)) {
                 /* The outcomes the value's type facet admits: the dictionary for null, undefined or an Object,
@@ -4842,9 +4353,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     for (k = 0; k < n_out; k++)
                         if (outs[k] == real) break;
                     real = k < n_out ? k : JS_OUTCOME_REAL_UNSTATED;
-                    /* `cb_result` is this machine's outstanding answer and step_fork_run takes no `in` to hand
-                       it to, so it is released HERE — the sibling's snapshot is taken at this return and nothing
-                       of the caller's may be live across it. */
+                    /* Released here: the sibling's snapshot is taken at this return. */
                     JS_FreeValue(ctx, cb_result);
                     cb_result = JS_UNDEFINED;
                     r = step_fork_run(ctx, &s->hdr, a, OVL_OPS[admitted], n_out, real, &choice);
@@ -4853,9 +4362,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     concolic_type_facet_file(a, files[arm]);
                 }
                 if (arm == 2) {
-                    /* STEP 12.20 ITSELF, and it is the page's own TypeError rather than an assert: the
-                       standard reaches this for a real string too, so nothing about this engine's logic is
-                       wrong when a flow stands here. */
+                    /* step 12.20, the page's own TypeError */
                     JS_ThrowTypeError(ctx, "argument %d is neither a sequence nor a dictionary", s->i + 1);
                     return JS_STEP_ABRUPT;
                 }
@@ -4863,31 +4370,21 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    unknown, step 1's Object test then answered by the facet filed above. */
                 t = arm == 1 ? IDL_SEQUENCE_OBJECT : IDL_DICT;
             } else if (JS_IsNull(a) || JS_IsUndefined(a)) {
-                /* Step 12's FIRST clause ("V is undefined, and there is an entry whose list of optionality
-                   values has 'optional' at index i") and its SECOND ("V is null or undefined, and there is an
-                   entry that has … a dictionary type") both name the dictionary entry here, so the two land
-                   together. §3.2.17 then converts undefined/null to that dictionary's own defaults, which is
-                   why this is a type collapse and not a placed IDL null. */
+                /* Step 12.2, undefined at an optional position, and step 12.3, null or undefined beside a
+                   dictionary type. §3.2.17 then builds the dictionary of defaults. */
                 t = IDL_DICT;
             } else if (!JS_IsObject(a)) {
-                /* Step 12's FINAL "Otherwise: throw a TypeError". Neither entry has a string, numeric,
-                   boolean, bigint or `any` type at this position, so no clause between the dictionary one and
-                   the end of the chain names an entry and there is nothing left to select. This is the one
-                   place this type is observably NOT the row above, whose string arm swallows the same values:
-                   `port.postMessage(m, "x")` throws, and an implementation that reused the string union here
-                   would build a transfer list out of a value the standard refuses. */
+                /* Step 12.20: no string, numeric, boolean, bigint or `any` type at this position, so
+                   `port.postMessage(m, "x")` throws. */
                 JS_FreeValue(ctx, cb_result);
                 JS_ThrowTypeError(ctx, "argument %d is neither a sequence nor a dictionary", s->i + 1);
                 return JS_STEP_ABRUPT;
             } else {
-                /* Step 12's SEQUENCE clause against its callback-interface/dictionary/record/object clause,
-                   and the test between them is `? GetMethod(V, %Symbol.iterator%)` — the page's code, so this
-                   position PARKS here exactly as a `(T or sequence<T>)` union does. The phase byte is this
-                   member's own (ovl_phase) rather than the union's, because the dictionary arm's member reads
-                   run while this answer is still live and they reset the union's. */
+                /* Step 12.10 against step 12.11, by GetMethod(V, %Symbol.iterator%), the page's code. The phase
+                   byte is `ovl_phase`, since the dictionary's member reads reset the union's. */
                 r = idl_union_seq_arm(ctx, &s->hdr, &s->dw.lvl, &s->ovl_phase, a, &cb_result, &t,
                                       IDL_SEQUENCE_OBJECT, IDL_DICT, out_cb, out_argc);
-                if (r > 0) return r;   /* parked ON THE OVERLOAD's read; the resume finds it already chosen */
+                if (r > 0) return r;   /* parked on the overload's read */
                 if (r < 0) return JS_STEP_ABRUPT;
             }
         }
@@ -4903,8 +4400,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    "as one — the row states the position and idl_args_seal asserts the two agree, so this call "
                    "is running a member declared after the platform was sealed");
             if (!idl_split_longer_survived(m, s->hdr.argc)) {
-                /* BOTH ENTRIES STAND, so the value decides. A concolic is asked as a FORK and everything else
-                   is the chain above, run on the value itself. */
+                /* Both entries stand, so the value decides. */
                 if (concolic_is(a)) {
                     JSValue ex = concolic_example(ctx, a);
                     int arm = 0, real;
@@ -4914,12 +4410,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                            "not declare as one it forks — the SITE and the rule are the two halves of one "
                            "statement, and a type that loses its FORKS rule while this ask stands would fork "
                            "an entry the pass-through above had already crossed the value at");
-                    /* `real` is step 12 run on the operand's own EXAMPLE, which this engine can compute because
-                       an example is a value it COMPUTED by running the real operators on real operands. An
-                       example is a primitive and never a typed array, so the numeric fallback is what an
-                       example names and the ImageDataArray world is never the one a run already took — a fact
-                       about examples, and not a reason to drop the arm: both siblings run and neither is
-                       marked forced. */
+                    /* `real` is step 12 run on the unknown's example: a primitive is never a typed array, so it
+                       names the shorter entry. */
                     DCHECK(!JS_IsObject(ex),
                            "a §3.6 (unsigned long, ImageDataArray) split's unknown carries an OBJECT as its "
                            "concrete example — an example is the value this engine COMPUTED, so it is a "
@@ -4927,19 +4419,14 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                            "ever produced");
                     real = JS_IsUndefined(ex) ? JS_OUTCOME_REAL_UNSTATED : IDL_OVL_SHORTER;
                     JS_FreeValue(ctx, ex);
-                    /* `cb_result` is this machine's outstanding answer and step_fork_run takes no `in` to hand
-                       it to, so it is released HERE — the sibling's snapshot is taken at this return and
-                       nothing of the caller's may be live across it. */
+                    /* Released here: the sibling's snapshot is taken at this return. */
                     JS_FreeValue(ctx, cb_result);
                     cb_result = JS_UNDEFINED;
                     r = step_fork_run(ctx, &s->hdr, a, "§3.6 (unsigned long, ImageDataArray) overload entry",
                                       2, real, &arm);
                     if (r) return r;
-                    /* THE ARM IS RECORDED HERE AND CONVERTED BELOW, which is the one place this row states
-                       Web IDL §3.2.26 Buffer source types. The ImageDataArray world's cost — that §3.2.26 has
-                       no answer over an unknown — is owed identically by the ARITY path, where steps 3-4 leave
-                       the longer entry standing and step 12 never runs at all, so a copy of it here would be
-                       the second right answer to one question and would leave that path with none. */
+                    /* Recorded here and converted below, where the call's argument count can also have chosen
+                       this entry. */
                     s->ovl_entry = (arm == IDL_OVL_LONGER) ? IDL_OVL_LONGER : IDL_OVL_SHORTER;
                 } else {
                     int kind = JS_GetTypedArrayType(a);
@@ -4948,10 +4435,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                                  ? IDL_OVL_LONGER : IDL_OVL_SHORTER;
                 }
                 longer_survived = idl_ovl_entry(s) == IDL_OVL_LONGER;
-                /* §3.6 step 15.3's optionality is the SURVIVING entry's, and the entry has just changed — so
-                   the number read before this position is stale for every position behind it. It is re-read
-                   rather than recomputed at each use, because one derivation per position is what keeps the
-                   two from answering differently. */
+                /* Optionality is the surviving entry's (step 15.3), and the entry has just changed. */
                 first_opt = idl_first_optional(m, s);
             }
             /* The longer entry's type is `ImageDataArray`, a union of two typed arrays, converted here: its
@@ -4974,13 +4458,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                                            "external input", s->i + 1);
                     return JS_STEP_ABRUPT;
                 }
-                /* §3.2.25 "Union types"' typed-array clause over `ImageDataArray`'s two flattened members,
-                   and §3.2.26 step 2's [[TypedArrayName]] test for whichever it names — ONE test, because
-                   the union's clause and the member conversion's brand step ask the same question of the same
-                   slot. Anything else falls off the end of §3.2.25's chain, whose last step is a TypeError.
-                   THE STEP-12 PATH CANNOT FAIL THIS and the ARITY PATH CAN, which is why it is asked of both
-                   rather than of the one that needs it: a test written only where it fires is a test whose
-                   absence elsewhere is invisible. */
+                /* §3.2.25's typed-array clause over the two member types, and §3.2.26 step 2's name test for
+                   the one it names. Step 12 cannot fail it, and the argument count can. */
                 ida_kind = JS_GetTypedArrayType(a);
                 if (ida_kind != JS_TYPED_ARRAY_UINT8C && ida_kind != JS_TYPED_ARRAY_FLOAT16) {
                     JS_ThrowTypeError(ctx, "argument %d: Web IDL §3.2.25 \"Union types\" has no arm for this "
@@ -4988,8 +4467,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                                            "Uint8ClampedArray and Float16Array", s->i + 1);
                     return JS_STEP_ABRUPT;
                 }
-                /* §3.2.26 "Buffer source types"' steps 3 and 4, which are the POSITION's to state and which
-                   `ImageDataArray` declares neither of — idl_buffer_source_refuse quotes both in full. */
+                /* §3.2.26 steps 3 and 4: `ImageDataArray` carries neither extended attribute. */
                 if (idl_buffer_source_refuse(ctx, a, "ImageDataArray", false, false))
                     return JS_STEP_ABRUPT;
             }
@@ -4998,32 +4476,25 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
 
         if (t == IDL_DICT || t == IDL_DICT_OR_BOOL_FIRST || t == IDL_BOOL_OR_DICT ||
             t == IDL_BUFFERSOURCE_OR_DICT) {
-            /* WHICH ARM OF `(dictionary or boolean)` THIS FLOW IS ON — §3.2.25 step 11 against steps 12/18.
-               For a dictionary type there is no union and no arm: undefined, null and an Object all reach
-               §3.2.17, and anything else is that section's step 1 TypeError below. */
+            /* The arm of a `(dictionary or ...)` union this flow is on. A plain dictionary type has none. */
             bool bool_arm = false, buf_arm = false;
-            /* A DICTIONARY ARGUMENT IS BUILT BY THE WALK and placed in the vector slot when the walk is TAKEN,
-               rather than through `slot` and `placed:` — its members are written onto the object across many
-               re-entries, so there is nothing to append at the end. That is why a VARIADIC member may not
-               declare one at all: its body reads the converted arguments out of `conv`, which this store never
-               reaches, and the member would receive an undefined where its dictionary belongs. The old form of
-               this assert allowed one at a declared position and only refused it in the tail, which is the half
-               of the rule that leaves a hole. */
+            /* The walk places the dictionary in the vector when it is taken, and not through `slot` and
+               `placed`. A variadic member's body reads `conv`, which that store never reaches. */
             DCHECK(!m->variadic,
                    "a VARIADIC member declared a dictionary argument — a dictionary is built by the §3.2.17 "
                    "walk into the argument vector and a variadic member's body reads `conv`, so the two never "
                    "meet");
-            /* Web IDL §3.2.25 over a dictionary and a boolean: undefined and null take the dictionary (step 4),
-               as any Object does (step 11), and everything else the boolean. So `el.togglePopover()` leaves
-               `force` null and `el.scrollIntoView()` keeps "start".
+            /* Web IDL §3.2.25 over a dictionary and a boolean: undefined, null (step 4) and any Object (step
+               11) take the dictionary, and everything else the boolean. An unknown forks, outcome 0 the
+               dictionary: DOM §2.7's flatten more options leaves `passive` and `signal` null on the boolean
+               arm. Asked only on the entry that starts the walk, since the ask releases the answer a parked
+               member read waits for.
 
-               An unknown forks, because the arms differ in what the algorithm reads: DOM §2.7's flatten more
-               options leaves `passive` and `signal` null on the boolean arm. Outcome 0 is the dictionary. Asked
-               only on the entry that starts the walk, since the ask releases the answer a parked member read is
-               waiting for. */
+               Named residual. Not covered: the arm the unknown's example takes, here and in the fork below.
+               Next diff builds: `real` from it, as the `(DOMString or D)` fork states. Absence shows as:
+               `addEventListener(type, fn, cfg.passive)`, the example a boolean, keeping the dictionary arm
+               first and marking neither arm forced. */
             if (t != IDL_DICT && !s->dw.started) {
-                /* Step 4 first, then steps 11/12/18 — an Object is the dictionary and everything that is
-                   neither an Object nor step 4's two values is the boolean. */
                 bool_arm = !JS_IsObject(a) && !JS_IsUndefined(a) && !JS_IsNull(a);
                 if (concolic_is(a)) {
                     int arm = 0, rc;
@@ -5033,10 +4504,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                            "it forks — the SITE and the rule are the two halves of one statement, and a type "
                            "that loses its FORKS rule while this ask stands would fork an arm the pass-through "
                            "above had already crossed the value at");
-                    /* `cb_result` is this machine's outstanding answer and step_fork_run takes no `in` to hand
-                       it to, so it is released HERE, exactly as the boolean arm below releases it — the
-                       sibling's snapshot is taken at this return and nothing of the caller's may be live
-                       across it. */
+                    /* Released here: the sibling's snapshot is taken at this return. */
                     JS_FreeValue(ctx, cb_result);
                     cb_result = JS_UNDEFINED;
                     rc = step_fork_run(ctx, &s->hdr, a, "§3.2.25 (dictionary or boolean) arm", 2,
@@ -5046,18 +4514,10 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                 }
             }
             if (t == IDL_BUFFERSOURCE_OR_DICT) {
-                /* §3.2.25's BUFFER-SOURCE CLAUSES, WHICH ARE THREE AND NOT ONE — step 6 "If V is an Object, V
-                   has an [[ArrayBufferData]] internal slot, and IsSharedArrayBuffer(V) is false", step 8's
-                   [[DataView]] clause and step 9's [[TypedArrayName]] clause. §4.2's typedef flattens to
-                   ArrayBuffer, DataView and the twelve typed arrays, so those three clauses are the whole of
-                   the arm and this is the same brand test the bare IDL_BUFFERSOURCE row makes.
-                   A SHARED ArrayBuffer FALLS THROUGH TO THE DICTIONARY AND THAT IS §3.2.25's ANSWER, not a
-                   gap: step 7 is the shared clause and its two sub-steps name `SharedArrayBuffer` and
-                   `object`, NEITHER of which this union includes, so the clause places nothing and execution
-                   reaches step 11. It needs no test here because a SharedArrayBuffer is its own class in this
-                   engine, so JS_IsArrayBuffer is already false for one — the fall-through is by construction
-                   rather than by an `if` that could be deleted. A typed-array VIEW over a shared buffer is a
-                   different value and takes step 9's arm, where §3.2.26's own refusal answers it below. */
+                /* §3.2.25's buffer clauses for ArrayBuffer (step 6), DataView (step 8) and the typed arrays
+                   (step 9). A SharedArrayBuffer goes on to the dictionary, since step 7 names no type of this
+                   union, and JS_IsArrayBuffer is false for one. A view over a shared buffer takes step 9, and
+                   §3.2.26 refuses it below. */
                 buf_arm = JS_IsArrayBuffer(a) || JS_IsDataView(a) || JS_GetTypedArrayType(a) >= 0;
                 if (concolic_is(a)) {
                     int arm = 0, rc;
@@ -5065,36 +4525,29 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     DCHECK(idl_concolic_rule(t) == IDL_CONCOLIC_FORKS,
                            "this conversion forked §3.2.25's arm for a type idl_args.h does not declare as one "
                            "it forks — the SITE and the rule are the two halves of one statement");
-                    /* THREE WORLDS, and the third is the one a two-armed fork drops. This union names no
-                       string, numeric, boolean or bigint type, so §3.2.25's clause chain RUNS OUT for a real
-                       primitive that is not null or undefined and step 20 "Throw a TypeError" is a world the
-                       standard reaches — which unknown external input, wearing an ordinary Object, hides.
-                       `cb_result` is this machine's outstanding answer and step_fork_run takes no `in` to hand
-                       it to, so it is released here: the sibling's snapshot is taken at this return. */
+                    /* Three worlds: this union has no string, numeric, boolean or bigint type, so a primitive
+                       other than null and undefined reaches the TypeError of the last step. `cb_result` is
+                       released here, since the sibling's snapshot is taken at this return.
+
+                       Named residual. Not covered: a resume inside the dictionary's walk, which asks this again
+                       and takes a member's answer for the union's. Next diff builds: the ask only while no walk
+                       is in flight, as the boolean union's is. Absence shows as:
+                       `crypto.subtle.importKey("jwk", key, ...)` over an unknown `key` stopping a dev build at
+                       its first member. */
                     JS_FreeValue(ctx, cb_result);
                     cb_result = JS_UNDEFINED;
                     rc = step_fork_run(ctx, &s->hdr, a, "§3.2.25 (BufferSource or dictionary) arm", 3,
                                        JS_OUTCOME_REAL_UNSTATED, &arm);
                     if (rc) return rc;
                     if (arm == 2) {
-                        /* STEP 20 ITSELF, and it is the page's own TypeError rather than an assert: the
-                           standard reaches it for a real string too, so nothing about this engine's logic is
-                           wrong when a flow stands here. */
+                        /* the union's last step, the page's own TypeError */
                         JS_ThrowTypeError(ctx, "argument %d is neither a BufferSource nor a dictionary",
                                           s->i + 1);
                         return JS_STEP_ABRUPT;
                     }
                     if (arm == 1) {
-                        /* THE BUFFER-SOURCE WORLD, AND WHAT IT COSTS. §3.2.26 Buffer source types converts by
-                           reading the value's own bytes — "get a copy of the bytes held by the buffer source"
-                           reads [[ByteOffset]] and [[ByteLength]] off a real buffer — and an unknown has no
-                           bytes and no window, so there is nothing for the conversion to copy and no arm set
-                           the spec writes down. Placing the concolic instead would hand the body a value its
-                           every JS_GetBufferBytes fails by construction, which is the collapse this fork
-                           exists to prevent arriving one line later.
-                           THE OTHER TWO WORLDS DO NOT DEPEND ON IT, which is why the arm is asked rather than
-                           dropped: outcome 0 and outcome 2 are complete, and this crash names the one
-                           capability that is not. */
+                        /* §3.2.26 reads the bytes of a real buffer, and an unknown has none. Placing the
+                           concolic would hand the body a value every JS_GetBufferBytes fails on. */
                         DFAIL("§3.2.25 selected the BUFFER-SOURCE arm for UNKNOWN EXTERNAL INPUT and Web IDL "
                               "§3.2.26 Buffer source types has no answer over one: its conversion copies the "
                               "bytes a real buffer holds, and an unknown has none. Build §3.2.26 over unknown "
@@ -5106,14 +4559,11 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                                                "input");
                         return JS_STEP_ABRUPT;
                     }
-                    buf_arm = false;   /* outcome 0: §3.2.25 step 11's dictionary, which the walk below runs */
+                    buf_arm = false;   /* outcome 0: the dictionary, which the walk below reads */
                 }
             }
             if (buf_arm) {
-                /* §3.2.26's TWO REFUSALS, on the arm that took them — a shared VIEW and a resizable buffer,
-                   neither of which §4.2's typedef admits. It is the same call the bare IDL_BUFFERSOURCE row
-                   makes and for the same reason: the conversion keeps one out of every position that did not
-                   ask for one, rather than each body asserting after the fact that its window still fits. */
+                /* §3.2.26's two refusals: `BufferSource` admits neither a shared view nor a resizable buffer. */
                 if (idl_buffer_source_refuse(ctx, a, "BufferSource", false, false)) {
                     JS_FreeValue(ctx, cb_result);
                     return JS_STEP_ABRUPT;
@@ -5122,8 +4572,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                 cb_result = JS_UNDEFINED;
                 JS_FreeValue(ctx, *idl_arg_slot(m, s, s->i));
                 *idl_arg_slot(m, s, s->i) = JS_DupValue(ctx, a);
-                /* THE OVERLOAD ARM IS PER POSITION, stated here for the reason the dictionary tail below
-                   states it: this branch does not pass through `placed:`. */
+                /* The overload's arm is per position, and this branch does not pass through `placed`. */
                 s->ovl_phase = IDL_UNI_ASK;
                 s->i++;
                 continue;
@@ -5140,9 +4589,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                 cb_result = JS_UNDEFINED;
                 JS_FreeValue(ctx, *slot_b);
                 if (t == IDL_BOOL_OR_DICT) {
-                    /* §3.2.25's OTHER DESTINATION FOR THE SAME ARM — the boolean ITSELF, where the member's own
-                       algorithm reads it (CSSOM VIEW §6's `scrollIntoView` step 6) rather than a dictionary
-                       member the IDL never declared. */
+                    /* The boolean itself, for a member whose algorithm reads it (CSSOM View §6's
+                       scrollIntoView). */
                     *slot_b = flat;
                 } else {
                     DCHECK(m->dict_n > 0 && m->dict[0].type == IDL_BOOLEAN,
@@ -5158,23 +4606,14 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                 s->i++;
                 continue;
             }
-            /* §3.2.17 (ES-to-IDL list) STEP 1: a value that is NOT undefined, null or an Object is a TypeError
-               before any member is read — `new Blob([], 123)` throws, and reading `123.type` instead answered
-               undefined and built a Blob. It is performed HERE, at the position, because this is where what to
-               say about the value is known; the walk asserts it rather than repeating it. A UNION FORM REACHES
-               THIS LINE ONLY WITH §3.2.25 STEP 4's undefined or null, which this test lets through to the
-               walk exactly as a plain IDL_DICT position's does — every OTHER non-object took the boolean arm
-               above. (The sentence here said a union form never reaches this line at all, which was true only
-               while step 4 was unimplemented and the boolean arm swallowed those two values.) */
+            /* §3.2.17 step 1, performed here, where what to say about the value is known. The walk asserts it.
+               A union reaches this line with undefined, null or an Object. */
             if (!s->dw.started && !JS_IsObject(a) && !JS_IsUndefined(a) && !JS_IsNull(a)) {
                 JS_FreeValue(ctx, cb_result);
                 JS_ThrowTypeError(ctx, "the dictionary argument is neither an object, null nor undefined");
                 return JS_STEP_ABRUPT;
             }
-            /* AND THEN IT IS THE ONE WALK, DRIVEN EXACTLY AS AN ALGORITHM DRIVES IT. `optional D options = {}`
-               with undefined or null passed is not a special case here: §3.2.17 step 4.1.2 makes every member's
-               value undefined and the walk's own loop defaults them, which is why the second "default them all"
-               pass that used to stand here is gone rather than duplicated into the walk. */
+            /* Undefined and null are no special case: the walk reads nothing off them and places every default. */
             if (!s->dw.started &&
                 idl_dict_walk_start(ctx, &s->dw, a, m->dict, m->dict_n, m->dict_atoms, /*name*/ NULL,
                                     m->iface, m->iface_narrow, idl_frames(m, s), m->conv_depth) < 0) {
@@ -5184,32 +4623,22 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             r = idl_dict_walk_run(ctx, &s->hdr, &s->dw, idl_frames(m, s), m->conv_depth, cb_result,
                                   out_cb, out_argc);
             cb_result = JS_UNDEFINED;
-            if (r > 0) return r;    /* parked ON A MEMBER's read or its own coercion; the resume comes back */
+            if (r > 0) return r;    /* parked on a member's read or conversion */
             if (r < 0) return JS_STEP_ABRUPT;
             JS_FreeValue(ctx, *idl_arg_slot(m, s, s->i));
             *idl_arg_slot(m, s, s->i) = idl_dict_walk_take(ctx, &s->dw);
-            /* THE OVERLOAD ARM IS PER POSITION and this branch does not pass through `placed:`, so the reset
-               is stated here too — a dictionary reached AS the flat arm of §3.6 step 12 leaves the arm chosen,
-               and the next declared position must ask its own value rather than inherit this answer. */
+            /* The overload's arm is per position, and this branch does not pass through `placed`. */
             s->ovl_phase = IDL_UNI_ASK;
             s->i++;
             continue;
         }
 
-        /* §3.2.21's `sequence<T>`: the ES ITERATOR PROTOCOL, and a value that is not an Object is a TypeError
-           BEFORE anything is read — `new Blob("fail")` throws even though a string is iterable, because the
-           check is on the TYPE and not on iterability, and `new Blob(null)` throws for the same reason.
-           IT IS CONVERTED HERE AND NOT IN THE BODY, which is the whole point of it being a declared type: Web
-           IDL converts arguments LEFT TO RIGHT, so a sequence that throws mid-iteration must run before the
-           dictionary after it is read at all. Driven from the body it ran after every other argument, and
-           `new Blob(throwingIterable, {get type(){…}})` called the type getter the spec never reaches. */
-        /* IDL_SEQUENCE_DOMSTRING IS ONE OF THEM AT AN ARGUMENT POSITION, and it reaches this loop by two
-           roads: declared outright, and as the arm §3.2.25 resolved a `(DOMString or sequence<DOMString>)` to
-           — in which case the cursor was already planted on the method the union read and `seq_phase` is
-           already 1, so the setup below is skipped and nothing reads @@iterator twice. IDL_SEQUENCE_OBJECT has
-           a THIRD road for the same reason and with the same cursor already planted: §3.6 step 12's sequence
-           clause, whose step 14 says to create the sequence "from V and method" — the method that clause
-           already obtained, never a second read. */
+        /* §3.2.21's `sequence<T>`, by the iterator protocol. What is not an Object is a TypeError before
+           anything is read, a string included. Arguments convert left to right, so an iterator that throws does
+           so before the next argument's getters run.
+
+           A sequence arm chosen by a union or by an overload arrives with the cursor on the method already read
+           and `seq_phase` 1, so the setup below is skipped (§3.6 step 14). */
         if (t == IDL_SEQUENCE_BLOBPART || t == IDL_SEQUENCE_INTERFACE || t == IDL_SEQUENCE_OBJECT ||
             t == IDL_SEQUENCE_DOMSTRING || t == IDL_SEQUENCE_DOUBLE || t == IDL_SEQUENCE_ENUM ||
             t == IDL_SEQUENCE_UNSIGNED_LONG || t == IDL_SEQUENCE_UNRESTRICTED_DOUBLE) {
@@ -5244,12 +4673,10 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                 if (s->dw.lvl.seq_phase == 1) {
                     r = iter_cursor_run(ctx, &s->hdr, &s->dw.lvl.seq, a, cb_result, out_cb, out_argc);
                     cb_result = JS_UNDEFINED;
-                    if (r > 0) return r;   /* parked ON THIS ELEMENT; the resume comes back to it */
+                    if (r > 0) return r;   /* parked on this element */
                     if (r < 0) return JS_STEP_ABRUPT;
                     if (s->dw.lvl.seq.done) break;
-                    /* §3.2.13's `object`: an Object crosses as ITSELF and anything else is a TypeError. Like
-                       the brand test below it runs none of the page's code, so the cursor's next pull follows
-                       it in the same step. */
+                    /* §3.2.13: an Object crosses as itself, and anything else is a TypeError. */
                     if (t == IDL_SEQUENCE_OBJECT) {
                         if (!JS_IsObject(s->dw.lvl.seq.value)) {
                             JS_ThrowTypeError(ctx, "an element of argument %d is not an object", s->i + 1);
@@ -5258,8 +4685,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                         idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_DupValue(ctx, s->dw.lvl.seq.value));
                         continue;
                     }
-                    /* §3.2.15's ELEMENT CONVERSION — the brand test, which runs none of the page's code, so
-                       the cursor's next pull follows it in the same step. */
+                    /* §3.2.15's brand test, which runs no page code. */
                     if (t == IDL_SEQUENCE_INTERFACE) {
                         DCHECK(idl_arg_iface_stated(m, ti),
                                "an interface-sequence argument was declared with no interface to brand against "
@@ -5273,26 +4699,19 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                         idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_DupValue(ctx, s->dw.lvl.seq.value));
                         continue;
                     }
-                    /* `BlobPart` is `(BufferSource or Blob or USVString)`, and its rule is a BRAND test: a
-                       BufferSource and a Blob cross as themselves, everything else takes the USVString arm,
-                       whose ToString is the page's code. Stated once, here, like BodyInit's.
-                       IT IS THE BLOBPART TYPE'S AND NOT THE LOOP'S: a `sequence<DOMString>` holding a Blob has
-                       one element type and it is a string, so that element ToStrings to "[object Blob]" rather
-                       than crossing as an interface the declaration never named. */
+                    /* `BlobPart` is `(BufferSource or Blob or USVString)`: a Blob crosses as itself, a buffer
+                       source is converted (§3.2.26), and everything else is a USVString. A
+                       `sequence<DOMString>` holding a Blob has one element type, the string. */
                     if (t == IDL_SEQUENCE_BLOBPART && blob_is(s->dw.lvl.seq.value)) {
                         idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_DupValue(ctx, s->dw.lvl.seq.value));
                         continue;
                     }
-                    /* THE BUFFERSOURCE ARM IS SPLIT OUT FROM THE BLOB ARM BECAUSE §3.2.25 DOES NOT HAND BACK
-                       THE OBJECT HERE — its buffer clauses say "return the result of CONVERTING V to
-                       ArrayBuffer" and "…to that type", so §3.2.26 Buffer source types' own conversion runs
-                       on this element, refusals included. A Blob is not a buffer source and must not be asked
-                       either question. */
+                    /* §3.2.25's buffer clauses convert the value, so §3.2.26's refusals run on it. */
                     if (t == IDL_SEQUENCE_BLOBPART &&
                         (JS_IsArrayBuffer(s->dw.lvl.seq.value) || JS_GetTypedArrayType(s->dw.lvl.seq.value) >= 0 ||
                          JS_IsDataView(s->dw.lvl.seq.value))) {
                         if (idl_buffer_source_refuse(ctx, s->dw.lvl.seq.value, "BlobPart",
-                                                     /* §4.2 BufferSource carries neither §3.3 attribute */
+                                                     /* `BufferSource` carries neither extended attribute */
                                                      false, false))
                             return JS_STEP_ABRUPT;
                         idl_list_put(ctx, s->dw.lvl.seq_list, s->dw.lvl.seq_n++, JS_DupValue(ctx, s->dw.lvl.seq.value));
@@ -5300,11 +4719,14 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     }
                     s->dw.lvl.seq_phase = 2;
                 }
-                /* §3.2.7 `double` AS AN ELEMENT CONVERSION — ToNumber, which is the page's `valueOf`, so it
-                   is a request and its own rest point exactly as the ToString arm below is. The RESTRICTED
-                   type's refusal of a non-finite value belongs here and not to whichever algorithm reads the
-                   list: `sequence<double>` is what the IDL declares, and `[Infinity]` is a TypeError before
-                   any step of the caller runs. */
+                /* §3.2.7: ToNumber is the page's `valueOf`, so a request, and a non-finite value is a TypeError. */
+
+                /* Named residual. Not covered: an unknown element of an iterable the page built, for the double
+                   here and for the unsigned long and the strings below. The coercion reads its example, and the
+                   member's completion becomes an unknown derived from it; with no example the member's
+                   algorithm does not run. Next diff builds: idl_seq_flat_element for it, as idl_seq_unknown
+                   asks. Absence shows as: `new WebSocket(url, [cfg.protocol])` opening no connection, and
+                   `db.transaction([cfg.store])` and `new Blob([cfg.text])` answering no platform object. */
                 if (t == IDL_SEQUENCE_DOUBLE) {
                     double d = 0.0;
 
@@ -5321,14 +4743,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     s->dw.lvl.seq_phase = 1;
                     continue;
                 }
-                /* §3.2.6 `unsigned long` AS AN ELEMENT CONVERSION — the same ToNumber request the arm
-                   above makes, and then the OPPOSITE answer to a value outside the type: §3.2.6's steps are
-                   "If x is NaN, +0, −0, +∞, or −∞, then return +0" and "Set x to x modulo 2^32", so there is
-                   no refusal at all and `[Infinity, -1]` is « 0, 4294967295 ». Writing `isfinite` here — the
-                   line directly above, which is the natural thing to copy — would be a TypeError the standard
-                   does not have, on the one element shape a page is most likely to reach it with. */
-                /* §3.2.8 `unrestricted double` AS AN ELEMENT CONVERSION: the same ToNumber request with no
-                   refusal, and an unknown element crossing as itself, as it does at an argument position. */
+                /* §3.2.8: the same request with no refusal. An unknown element crosses as itself. */
                 if (t == IDL_SEQUENCE_UNRESTRICTED_DOUBLE) {
                     double d = 0.0;
 
@@ -5385,28 +4800,16 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     cb_result = JS_UNDEFINED;
                     if (r > 0) return r;
                     if (r < 0) return JS_STEP_ABRUPT;
-                    /* THE SCALAR VALUE CONVERSION BELONGS TO THE ELEMENT TYPE. `BlobPart`'s string arm is a
-                       USVString, so §3.2.12 replaces its lone surrogates; a `sequence<DOMString>`'s element is
-                       a DOMString and an enumeration's is §3.2.18's own ToString, and both keep them.
-                       IT IS ASKED POSITIVELY AND IT USED TO BE ASKED AS `t != IDL_SEQUENCE_DOMSTRING`, which
-                       is a NEGATIVE test over a set that grows: every sequence row added afterwards silently
-                       inherited a §3.2.12 conversion its element type never asked for, and the row that would
-                       have inherited it is the one directly below. A test naming the type that DOES want it
-                       cannot go wrong that way. */
+                    /* The scalar value conversion is the element type's: `BlobPart`'s string is a USVString,
+                       and a DOMString and an enumeration keep their lone surrogates. */
                     if (t == IDL_SEQUENCE_BLOBPART) {
-                        str = JS_ToScalarValueString(ctx, str);   /* §3.2.12: lone surrogates become U+FFFD */
+                        str = JS_ToScalarValueString(ctx, str);   /* §3.2.12 */
                         if (JS_IsException(str)) return JS_STEP_ABRUPT;
                     }
-                    /* §3.2.18's ELEMENT CONVERSION, STEP 2 — "If S is not one of E's enumeration values, then
-                       throw a TypeError", over the string step 1's ToString just produced. It runs none of the
-                       page's code, so it is decided here rather than being a rest point of its own; and it is
-                       decided BEFORE the cursor's next pull, which is §3.2.21.1's own order (the element
-                       conversion is step 3.3 of the repeat loop, after step 3.1's IteratorStepValue and before
-                       the next iteration's) and is observable to a page whose iterator has side effects. */
+                    /* §3.2.18 step 2, decided before the cursor's next pull, which a page's iterator observes. */
                     if (t == IDL_SEQUENCE_ENUM &&
                         idl_enum_check(ctx, str, idl_arg_enum_values(m, ti), "argument") < 0) {
-                        /* The string is this block's, not yet handed to the list — the abrupt return below
-                           discharges everything the STATE owns and knows nothing about a local. */
+                        /* The string is this block's: teardown frees only what `visit` names. */
                         JS_FreeValue(ctx, str);
                         return JS_STEP_ABRUPT;
                     }
@@ -5423,8 +4826,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
 
-        /* §3.2.15's INTERFACE type: the brand test, once, so no body performs it — and a value that is not one
-           is a TypeError BEFORE the algorithm's step 1, which is what `walker.currentNode = null` asserts. */
+        /* §3.2.15: the brand test, so no body performs it. */
         if (t == IDL_INTERFACE) {
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
@@ -5441,9 +4843,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
 
-        /* §3.2.16's NULLABLE CALLBACK INTERFACE: null and undefined are the IDL null, ANY object crosses as
-           itself (its operation is read off it by name, so it need not be callable), and a primitive is a
-           TypeError. */
+        /* §3.2.16 under §3.2.20: null and undefined are the IDL null, any Object crosses as itself, since its
+           operation is read off it by name, and a primitive is a TypeError. */
         if (t == IDL_CALLBACK_INTERFACE_NULLABLE) {
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
@@ -5460,8 +4861,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
 
-        /* §3.2.26 Buffer source types, over §4.2's `BufferSource`: the brand test, once, so no body performs
-           it. (The number was §3.2.25 here, which is `Union types` — see the row's own comment in the header.) */
+        /* §3.2.26 over `BufferSource`: the brand test and the two refusals. */
         if (t == IDL_BUFFERSOURCE) {
             if (!JS_IsArrayBuffer(a) && JS_GetTypedArrayType(a) < 0 && !JS_IsDataView(a)) {
                 JS_FreeValue(ctx, cb_result);
@@ -5478,12 +4878,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
 
-        /* §3.2.26 Buffer source types, over §4.1's `ArrayBufferView`: the SAME brand test WITHOUT the
-           ArrayBuffer arm, which is the whole of the difference between the two typedefs. §4.1 lists the
-           thirteen view types — the nine integer typed arrays, the three float ones and DataView — and every
-           one of them crosses here as itself; a member that accepts only some of them takes that refusal in
-           its own algorithm, where the standard puts it (Web Cryptography §10.1.1 step 1's TypeMismatchError),
-           and NOT here, because the two throws are different exceptions a page tells apart. */
+        /* §3.2.26 over `ArrayBufferView`: the same without the ArrayBuffer. A member that takes only some views
+           refuses the others in its own algorithm, as Web Cryptography §10.1.1 does with a TypeMismatchError. */
         if (t == IDL_ARRAYBUFFERVIEW) {
             if (JS_GetTypedArrayType(a) < 0 && !JS_IsDataView(a)) {
                 JS_FreeValue(ctx, cb_result);
@@ -5500,11 +4896,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
 
-        /* §3.2.26 Buffer source types over ONE of its twelve typed arrays — the arm the two above cannot
-           express, because its step 2 tests [[TypedArrayName]] "with a value equal to T's name" and T is what
-           the POSITION declares. Every step is here in the standard's own order: step 2's brand, then steps 3
-           and 4 through the same refusal the two rows above use, each conditioned on the §3.3 attribute this
-           position states rather than on this file's opinion of what the platform contains. */
+        /* §3.2.26 over the one typed array type the position declares (idl_typed_array): step 2's name test,
+           then steps 3 and 4 by the position's extended attributes. */
         if (t == IDL_TYPED_ARRAY) {
             const IdlTypedArrayDecl *d;
 
@@ -5514,11 +4907,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    "every such position states its T with idl_typed_array, so this member was declared after "
                    "the platform was sealed");
             d = &m->arg_views[ti];
-            /* STEP 2, AND IT IS THE WHOLE BRAND TEST. A DataView has no [[TypedArrayName]] at all and every
-               other typed array's is a different name, so one comparison answers for all thirteen view types
-               §4.1 lists and for the two buffers §4.2 adds — `enc.encodeInto("x", new Float64Array(1))` is a
-               TypeError from the TYPE, where "is it a typed array" admitted it and let the algorithm write
-               bytes into a view whose elements are eight of them. */
+            /* A DataView has no [[TypedArrayName]], and every other typed array's is another name. */
             if (JS_GetTypedArrayType(a) != d->kind) {
                 JS_FreeValue(ctx, cb_result);
                 JS_ThrowTypeError(ctx, "the argument is not a %s", idl_typed_array_name(d->kind));
@@ -5535,8 +4924,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
 
-        /* `BodyInit?`: null and undefined are the IDL null; a BufferSource crosses as itself; anything else
-           is the union's USVString arm. The brand test is the union's own rule, stated once. */
+        /* `BodyInit?`: null and undefined are the IDL null, and idl_bodyinit_arm decides the rest. */
         if (t == IDL_BODYINIT_NULLABLE) {
             if (JS_IsNull(a) || JS_IsUndefined(a)) {
                 JS_FreeValue(ctx, cb_result);
@@ -5564,11 +4952,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             }
         }
 
-        /* `(CSSOMString or BufferSource)`: a buffer source converts as one; EVERYTHING else — null and
-           undefined included, since this union names no nullable type and no Object arm a plain object can
-           take — falls to §3.2.25 step 15's string arm. The brand test and the §3.2.26 refusal behind it are
-           the union's own rule stated once; see the row's comment in the header for why an unknown takes the
-           string arm rather than forking. */
+        /* `(CSSOMString or BufferSource)`: a buffer source converts as one, and everything else, null and undefined
+           included, is §3.2.25 step 15's string. The row in idl_args.h says why an unknown takes the string. */
         if (t == IDL_STRING_OR_BUFFERSOURCE) {
             if (JS_IsArrayBuffer(a) || JS_GetTypedArrayType(a) >= 0 || JS_IsDataView(a)) {
                 if (idl_buffer_source_refuse(ctx, a, "BufferSource", false, false)) {
@@ -5593,8 +4978,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             t = (blob_file_name_of(a) != NULL || form_data_is(a)) ? IDL_ANY : IDL_USVSTRING;
         }
 
-        /* `DOMString?` and `USVString?`: null AND undefined become the IDL null before any ToString is
-           reached; what survives takes the un-nullable type's own conversion. */
+        /* `DOMString?` and `USVString?`: null and undefined are the IDL null, and the rest take the inner
+           type's conversion. */
         if (t == IDL_DOMSTRING_NULLABLE || t == IDL_USVSTRING_NULLABLE) {
             if (JS_IsNull(a) || JS_IsUndefined(a)) {
                 JS_FreeValue(ctx, cb_result);
@@ -5617,8 +5002,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             t = idl_numeric_nullable_inner(t);
         }
 
-        /* [LegacyNullToEmptyString]: null becomes "" rather than "null", and it is part of the TYPE — the
-           declaration says so, so no body has to remember it. */
+        /* [LegacyNullToEmptyString] is part of the type: null converts to "". */
         if (t == IDL_DOMSTRING && m->null_to_empty && JS_IsNull(a)) {
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
@@ -5628,7 +5012,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         if (t == IDL_ANY) {
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
-            *slot = JS_DupValue(ctx, a);   /* no conversion: it crosses as itself */
+            *slot = JS_DupValue(ctx, a);   /* it crosses as itself */
             goto placed;
         }
         if (t == IDL_BOOLEAN) {
@@ -5643,26 +5027,16 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                there is no test for an unknown here. */
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
-            /* THE SITE AND THE RULE ARE TWO HALVES OF ONE STATEMENT, and this is the half that can still be
-               checked — asked only on the unknown path it could never fire, because a boolean whose rule said
-               CROSSES would be swallowed by the pass-through hundreds of lines up and this branch would simply
-               go unvisited. Asked here it fires on the FIRST boolean conversion of any kind, which is what
-               makes a header edit that puts IDL_BOOLEAN back under `default:` a crash rather than a silent
-               return to pinning every unknown flag to `true`. */
+            /* The assert covers every boolean conversion, since a rule that crossed one would never let an
+               unknown reach this arm. */
             DCHECK(idl_concolic_rule(IDL_BOOLEAN) == IDL_CONCOLIC_FORKS,
                    "§3.2.3's conversion asks §7.1.2 ToBoolean at the branch seam for unknown input while "
                    "idl_args.h no longer declares IDL_BOOLEAN as a type that forks — the pass-through above "
                    "would then cross an unknown boolean as itself, this ask would never be reached, and every "
                    "`JS_ToBool` in every body that reads a boolean argument would answer `true` again with "
                    "nothing to say so");
-            /* §3.6 step 15.4.2's "missing" is placed rather than coerced, and it is placed BEFORE the coercion
-               because it is not a value: a required position handed `undefined` is what §3.2.3 converts (to
-               false, which is what every body's own `JS_ToBool` of the placed undefined already answers), and
-               an ABSENT one is what a body tells apart with idl_arg_given.
-               THE `argc` TEST THAT STOOD HERE WAS THE WRONG INSTRUMENT AND IS RETIRED. `argc` is how many
-               values the page passed, extended over the defaulted and dictionary positions behind them; §3.6
-               step 15.4.2 appends "missing" for a position the page reached and passed `undefined` at, so the
-               count answers "given" for exactly the call the standard says is not. */
+            /* Only a required position or a variadic tail holds `undefined` here, and every body reads it as
+               ToBoolean would: false. */
             if (JS_IsUndefined(a)) { *slot = JS_UNDEFINED; goto placed; }
             r = step_tobool_run(ctx, &s->hdr, a, "Web IDL §3.2.3 boolean", &res);
             if (r) return r;
@@ -5674,9 +5048,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
         if (t == IDL_OBJECT_NULLABLE) {
-            /* §3.2.16 `object`: "If Type(V) is not Object, then throw a TypeError." §3.2.20's nullable wrapper
-               puts null and undefined ahead of that as the IDL value null. Nothing is READ, so no page code
-               runs — which is why the refusal is the TYPE's and not a body's. */
+            /* §3.2.13 `object` under §3.2.20: null and undefined are the IDL null, and any other primitive is a
+               TypeError. */
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
             if (JS_IsUndefined(a) || JS_IsNull(a)) { *slot = JS_NULL; goto placed; }
@@ -5688,19 +5061,26 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             goto placed;
         }
         if (idl_is_numeric(t)) {
-            double num;   /* see the dictionary member's arm: a local, because a park writes nothing */
+            double num;   /* a local, since a park writes nothing to it */
 
             r = step_todouble_run(ctx, &s->hdr, a, cb_result, &num, out_cb, out_argc);
             cb_result = JS_UNDEFINED;
             if (r > 0) return r;
             if (r < 0) return JS_STEP_ABRUPT;
             *slot = idl_num_of(ctx, t, num);
-            if (JS_IsException(*slot)) {   /* §3.2.7's restricted double refused the value */
+            if (JS_IsException(*slot)) {   /* the type refused the value */
                 *slot = JS_UNDEFINED;
                 return JS_STEP_ABRUPT;
             }
             goto placed;
         }
+        /* §3.2.19: a callable crosses as itself.
+
+           Named residual. Not covered: `undefined` at a required position, which §3.2.19 refuses and this
+           places for the body. Next diff builds: this test without its exception, since an optional position
+           never brings `undefined` here. Absence shows as: `requestAnimationFrame(undefined)` and `new
+           MutationObserver(undefined)` stopping a dev build at the body's assert where a browser throws a
+           TypeError. */
         if (t == IDL_CALLBACK) {
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
@@ -5729,7 +5109,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             snprintf(s->dw.ask, sizeof s->dw.ask,
                      "Web IDL §3.2.18 enumeration argument %d of %s", s->i + 1, m->name);
             r = idl_enum_fork(ctx, &s->hdr, a, s->dw.ask, idl_arg_enum_values(m, ti), &chosen, &not_a_value);
-            if (r > 0) return r;   /* parked ON THIS ARGUMENT, or forked at it */
+            if (r > 0) return r;   /* parked on this argument, or forked at it */
             if (r < 0) return JS_STEP_ABRUPT;
             if (not_a_value && m->attribute_setter) return idl_setter_enum_ignored(ctx, s, out_cb, out_argc);
             if (not_a_value) {
@@ -5744,7 +5124,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                "an IDL argument was declared with a type this machine does not convert");
         r = step_tostring_run(ctx, &s->hdr, a, cb_result, slot, out_cb, out_argc);
         cb_result = JS_UNDEFINED;
-        if (r > 0) return r;          /* parked ON THIS ARGUMENT; the resume comes back to it */
+        if (r > 0) return r;          /* parked on this argument */
         if (r < 0) return JS_STEP_ABRUPT;
         if (t == IDL_BYTESTRING && idl_bytestring_check(ctx, *slot) < 0) return JS_STEP_ABRUPT;
         /* §3.2.18's enumeration at a position, over the string ToString produced, against the declaration's
@@ -5766,21 +5146,14 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             idl_list_put(ctx, s->conv, (uint32_t)s->i, s->vstage);
             s->vstage = JS_UNDEFINED;
         }
-        /* THE UNION'S ARM IS PER POSITION — the same reason the store above is per position. Two
-           `(DOMString or sequence<DOMString>)` arguments in one member each ask their own value. §3.6 step
-           12's overload arm is per position for the identical reason, and keeps its own byte because a
-           dictionary it resolved to would otherwise clear the union's out from under it. */
+        /* The arms are per position. The overload's keeps its own byte, since a dictionary it chose clears the
+           union's. */
         s->dw.lvl.uni_phase = IDL_UNI_ASK;
         s->ovl_phase = IDL_UNI_ASK;
         s->i++;
     }
 
-    /* THE PROLOGUE IS OVER, so the stage stops being this machine's and becomes the MEMBER'S. It is advanced
-       here — at the one place the conversion loop is known to have finished — rather than by the body, because
-       a body that had to remember to leave stage 1 behind is a body whose forgetting makes its first algorithm
-       step indistinguishable from a suspension inside the page's `toString`. Every member passes through this
-       line, including the ones whose bodies are plain C: the stage names where the machine is, and after this
-       line the machine is inside the member. */
+    /* Past the conversions the stage is the member's. It is advanced here, so no body has to leave stage 1 itself. */
     if (s->hdr.stage == 1) s->hdr.stage = IDL_STEP_CREATE;
     if (s->hdr.stage == IDL_STEP_CREATE) {
         if (m->constructs) {
@@ -5794,19 +5167,12 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         s->hdr.stage = IDL_STEP_FIRST;
     }
 
-    /* THE BODY RUNS HERE, NOT IN fini. Every declared argument is a real string now, so it has no user code
-       left to reach — the claim the declaration makes. It cannot run in fini because the shared teardown
-       releases hdr.this_val BEFORE calling it, so a body that reads the receiver there reads a freed value:
-       the listener registration silently found no receiver and registered nothing, with no throw to show for
-       it. A machine's fini may yield what it already computed; it may not compute. */
-    /* THE BODY TAKES A CONTIGUOUS VECTOR, so a variadic member's converted arguments are copied out of the
-       array into one. It lives only across the body call — the body cannot park, which is the whole reason
-       this vector needs no ownership contract of its own; the array keeps owning the values. */
+    /* The body runs here and not in `fini`, whose teardown has already released hdr.this_val. */
+    /* A variadic member's converted arguments are copied out of the Array into a vector that lives across the
+       body call only; a step body gets a new one at each entry. The Array keeps its own references. */
     if (m->variadic) {
         int k;
-        /* Every converted argument reached the array, which is the one thing the single `placed:` store exists
-           to guarantee — an arm that returns without going through it leaves a hole the body reads as
-           undefined, and that is exactly what a missed one did. */
+        /* Every converted argument went through `placed`; one that did not leaves a hole. */
         {
             JSValue lv = JS_GetPropertyStr(ctx, s->conv, "length");
             uint32_t have = 0;
@@ -5820,16 +5186,10 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         if (s->n && !argv_vec) { JS_FreeValue(ctx, cb_result); return JS_STEP_ABRUPT; }
         for (k = 0; k < s->n; k++) argv_vec[k] = JS_GetPropertyUint32(ctx, s->conv, (uint32_t)k);
     }
-    /* WHAT MAKES idl_arg_given SOUND, ASSERTED WHERE THE BODY IS ABOUT TO READ IT. That accessor answers
-       §3.6's "if X is given" off the VECTOR, because a plain body is handed nothing else — so it is right
-       exactly while `undefined` at an OPTIONAL position means the special value "missing" and nothing else.
-       The other direction is already assured at the placement site; this is the one that a new conversion can
-       break, by producing an IDL value that IS `undefined` for an argument the page actually gave. It is
-       scoped to the optional positions because those are the only ones §3.6 can append "missing" for: a
-       REQUIRED position is always given, and an `any` at one legitimately holds the `undefined` the page
-       passed, which is why idl_arg_given is a question about optional positions and says so.
-       IF THIS FIRES, THE FIX IS NOT TO WIDEN THE SCOPE — it is that the type at that position now needs a
-       representation for "missing" that is not `undefined`, and every body reading it needs to learn it. */
+    /* What makes idl_arg_given sound: a plain body reads only the vector, so at an optional position
+       `undefined` must mean "missing". A conversion that places an IDL value that is `undefined` for a given
+       argument needs another representation for "missing". A required position is always given, and an `any`
+       there may hold the page's `undefined`. */
     {
         const JSValueConst *vec = (JSValueConst *)(argv_vec ? argv_vec : idl_args_vec(s));
         int fo = idl_first_optional(m, s), k;
@@ -5843,9 +5203,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
     }
     if (!m->step) JS_FreeValue(ctx, cb_result);
     if (m->step) {
-        /* The member's own algorithm, as a machine. It is re-entered on every resume with `i == n`, so the
-           conversion loop above is skipped and the resume lands back inside the body — which is what makes the
-           body's stage the SECOND resume point of this machine, beside the argument cursor. */
+        /* The member's own algorithm, re-entered on every resume with every argument converted, so the loop
+           above is skipped. */
         r = m->step->body(ctx, &s->hdr, idl_body_state(m, s), s->n,
                           (JSValueConst *)(argv_vec ? argv_vec : idl_args_vec(s)),
                           cb_result, &s->result, out_cb, out_argc);
@@ -5857,9 +5216,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             s->ce_exc = JS_GetException(ctx);
             return idl_ce_finish(ctx, s, JS_UNDEFINED, out_cb, out_argc);
         }
-        /* A REQUEST carries operands in out_cb that only the driver's immediate read can honour, so the drain
-           cannot come first there. No step body both mutates the tree and asks the page for something — and if
-           one ever does, its steps would run AFTER that page code, which is the ordering §4.2.3 forbids. */
+        /* The operands of a request in `out_cb` must reach the driver at once, so the drain cannot run first;
+           and steps run after the page's code would be out of §4.2.3's order. */
         if (r > 0 && r != JS_STEP_YIELD) {
             DCHECK((!g_tree || !g_tree->recorded()) && (r == JS_STEP_FORK || !s->tree),
                    "a step body mutated the tree and then parked on the page's code — the insertion steps would "
@@ -5873,9 +5231,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         DCHECK(r != 0 || !idl_tree_held(s),
                "a member's body finished while standing where it forbids script — the batch it holds would be "
                "drained by no later step");
-        /* JS_UNDEFINED IS THE WHOLE OF WHAT A FIRST ENTRY HAS TO SAY: the walk has just been handed its buffer
-           and has made no request, so there is no completion owed to it. The re-entry above is the only site
-           that ever carries one. */
+        /* The walk has just been handed its buffer and has asked for nothing, so there is no answer for it. */
         if (s->tree) {
             int d = idl_tree_held(s) ? idl_tree_drain_open(ctx, s, JS_UNDEFINED, out_cb, out_argc)
                                      : idl_tree_drain(ctx, s, JS_UNDEFINED, out_cb, out_argc);
@@ -5899,26 +5255,14 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
     idl_create_place(ctx, s, m);
     idl_tree_take(ctx, s);
     s->tree_after_body = 1;
-    /* JS_UNDEFINED for the reason the step-body entry above states: a walk that has just been handed its
-       buffer is owed no completion. */
     if (s->tree) { int d = idl_tree_drain(ctx, s, JS_UNDEFINED, out_cb, out_argc); if (d) return d; }
     return idl_ce_finish(ctx, s, JS_UNDEFINED, out_cb, out_argc);
 }
 
-/* THE COMPLETION, AND THE TWO THINGS NO DECLARATION CAN CARRY — it neither restates the list nor discharges it.
- *
- * Every JSValue this machine owns — its result, its converted argument vector, its dictionary and sequence
- * cursors, its element-reaction queue, its nested conversion frames, and the member body's own state — is named
- * by js_idl_args_visit, because a deep fork has to take a second reference to each. So this function used to be
- * that same list written out a second time, in another order, forty lines long: exactly the pair this engine
- * forbids, where adding a field to a state creates an obligation in TWO places and nothing catches the one that
- * is missed. It had already been missed — querySelectorAll's collected-matches array was named by qs_visit and
- * freed by nothing, so every abandoned selector walk leaked its element wrappers, and the repair was to hand-add
- * the free to the second list, which left the next omission exactly as invisible.
- *
- * There is one list now. What remains here is only what a declaration cannot express: the POD cursors the
- * zeroed state reads as "nothing in flight", and the member's own `release`, whose contract is asserted below
- * rather than described. */
+/* The completion. Everything this machine owns is named by js_idl_args_visit, and the driver releases it
+   through that after this returns, the step state of a member and an abandoned walk or reaction queue included.
+   What remains here is what a visit cannot express: the cursors that say what is in flight, and the member's
+   own `release`. */
 static JSValue idl_args_result(JSContext *ctx, void *st, bool take_result)
 {
     JSIdlArgsState *s = st;
@@ -5927,8 +5271,7 @@ static JSValue idl_args_result(JSContext *ctx, void *st, bool take_result)
 
     DCHECK(s->hdr.arg >= 0 && s->hdr.arg < g_n, "an IDL member's teardown ran with no pool entry behind it");
     m = idl_member(s->hdr.arg);
-    /* HANDED OVER, so the declaration must not release it. Cleared BEFORE the discharge rather than after,
-       because the discharge is the only thing that reads the slot. */
+    /* Handed over, so the driver must not release it. */
     if (take_result) s->result = JS_UNDEFINED;
 
     /* The member's own release runs first, because its algorithm still reads the state, and it may free only
@@ -5956,19 +5299,8 @@ static JSValue idl_args_result(JSContext *ctx, void *st, bool take_result)
 #endif
     }
 
-    /* AND THE ONE LIST IS DISCHARGED BY THE DRIVER, after this returns — tramp_step_state_free_1 reads
-       js_idl_args_visit exactly as it reads every other machine's, so this function neither restates it nor
-       calls it. It covers the whole state: the converted argument vector, every declared conversion frame, the
-       sequence cursor and its collected elements, the drain buffer of an abandoned §4.2.3 walk, the
-       element-reaction queue of a flow dropped mid-member, and — through its last line — the member body's own
-       owned values. An abandoned queue's reactions die with the flow, which is what an abandoned flow means.
-       The cursors below are what no declaration can carry: a zeroed state means "nothing in flight", and these
-       are what say so. `ce_threw` is the epilogue's caught-completion flag, and the WALK's are its whole
-       in-flight statement — `started` above all, because a §3.2.17 conversion abandoned mid-member (a throw
-       from a `toString`, a flow dropped) leaves it set, and the walk's own start refuses to begin over one that
-       is. It is cleared here and not freed here: the values it names are the driver's to discharge, through the
-       one `visit` that named them — which is why the SEQUENCE CURSOR is left exactly as it stands: it is one of
-       those values, and the driver's free visitor writes JS_UNDEFINED into each slot it releases. */
+    /* The cursors a zeroed state reads as "nothing in flight". A conversion abandoned by a throw leaves the
+       walk started, and a walk refuses to start over one that is. */
     idl_dict_walk_reset_cursors(&s->dw);
     s->ce_threw = 0;
     return r;
