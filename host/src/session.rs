@@ -551,6 +551,10 @@ fn facts_view(v: &[Vec<u8>]) -> InitFacts<'_> {
 /// cadence, which orders nothing the scheduler runs. The step that ends a frontier is read at once.
 const PARTIAL_EVERY: Duration = Duration::from_millis(750);
 
+/// The share of its time an instance's surface reads may take, as one part in this many: a surface that costs more to
+/// read than the cadence allows is read less often, so what a run finds never slows what it runs.
+const PARTIAL_SHARE: u32 = 20;
+
 struct Instance {
     id: InstanceId,
     process: EngineProcess,
@@ -571,6 +575,8 @@ struct Instance {
     writing: bool,
     /// When its surface document was last read (surface_partial), and whether a step has run since.
     last_partial: Instant,
+    /// …and what that read took, composing, decoding and folding it.
+    partial_took: Duration,
     partial_owed: bool,
     inbox: Vec<Delivery>,
     /// Its account with the record store, in the partition of its stamp.
@@ -648,9 +654,10 @@ impl Instance {
         at + Duration::from_secs_f64((ms - base).max(0.0) / 1000.0)
     }
 
-    /// When its owed partial is read: PARTIAL_EVERY after its last one.
+    /// When its owed partial is read: PARTIAL_EVERY after its last one, or as long after as keeps the reads within
+    /// PARTIAL_SHARE.
     fn partial_at(&self) -> Instant {
-        self.last_partial + PARTIAL_EVERY
+        self.last_partial + PARTIAL_EVERY.max(self.partial_took * (PARTIAL_SHARE - 1))
     }
 
     /// Whether it rests until real time reaches its next timer or frame.
@@ -2098,6 +2105,7 @@ impl Session {
             parking: false,
             writing: false,
             last_partial: Instant::now(),
+            partial_took: Duration::ZERO,
             partial_owed: false,
             inbox: Vec::new(),
             site,
@@ -4266,6 +4274,7 @@ impl Session {
     /// zone's time per partial growing with the surface while its delta stays small.
     fn surface_partial(&mut self, i: usize) -> Result<(), EngineFailure> {
         let root = self.solving_root() == Some(i);
+        let began = Instant::now();
         let me = &mut self.instances[i];
         let doc = result_members(&me.process.qjs_surface_document()?)?;
         fold_gaps(&mut self.store, me, &doc)?;
@@ -4276,12 +4285,13 @@ impl Session {
             put_delta(&delta);
         }
         me.last_partial = Instant::now();
+        me.partial_took = me.last_partial - began;
         me.partial_owed = false;
         Ok(())
     }
 
     /// Reads the partial each instance at rest owes whose time has come, and answers when the next one falls due, at
-    /// which the loop's wait ends: an instance whose steps all ran within PARTIAL_EVERY of its last partial takes no
+    /// which the loop's wait ends: an instance whose steps all ran before its next partial fell due takes no
     /// later step to read them after. One whose step is out (`out`) or not yet folded in (`pick_of`) is read after
     /// that step, and one whose frontier is being written down after the step that ends it.
     fn pay_partials(
@@ -5998,6 +6008,7 @@ impl Session {
             parking: false,
             writing: false,
             last_partial: Instant::now(),
+            partial_took: Duration::ZERO,
             partial_owed: false,
             inbox: Vec::new(),
             site,
