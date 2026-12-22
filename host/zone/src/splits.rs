@@ -2,10 +2,6 @@
 //! grouped by a guess, and where the reader says it is wrong each value there is an endpoint of its own. A split is of an
 //! origin, a template and a segment, is the person's own setting, is kept in the profile and is undone the same way. The
 //! file holds one JSON line a change, the last one of a segment standing.
-//!
-//! Named residual. Not covered: what an engine pays, which still counts the values of a split segment as one endpoint.
-//! Next diff: the splits handed to every engine beside the identities it is handed. Absence shows as: a second value of a
-//! split segment earning nothing in the pick ledger.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
@@ -36,9 +32,14 @@ fn unknown(before: String, behind: String) -> Part {
     }
 }
 
+/// `k` before any split. A file's number reads as an unknown here too, so a split of a number at its place says of the
+/// file what it says of a call there.
 fn whole(k: &GroupKey) -> Whole {
     let parts = k.template.iter().map(|p| match p {
-        Part::Literal(s) if template::identifier_form(s) => unknown(String::new(), String::new()),
+        Part::Literal(s) => template::identifier(s, false).map_or_else(
+            || p.clone(),
+            |(_, behind)| unknown(String::new(), behind.to_owned()),
+        ),
         p => p.clone(),
     });
     (k.origin.clone(), parts.collect())
@@ -111,7 +112,7 @@ impl Splits {
     pub fn set(&mut self, key: &GroupKey, segment: usize, split: bool) -> bool {
         let guessed = match key.template.get(segment) {
             Some(Part::Param { basis, .. }) => *basis == Basis::Likely,
-            Some(Part::Literal(s)) => template::identifier_form(s),
+            Some(Part::Literal(s)) => template::identifier(s, false).is_some(),
             None => false,
         };
         if !guessed {
@@ -150,12 +151,19 @@ impl Splits {
         let at = self.of(key);
         let mut n = 0;
         for (k, p) in key.template.iter_mut().enumerate() {
-            let Part::Param { basis, .. } = p else {
+            let Part::Param {
+                basis,
+                before,
+                behind,
+                ..
+            } = p
+            else {
                 continue;
             };
             if *basis == Basis::Likely && at.contains(&k) {
-                let mut value = values.remove(n);
-                *p = Part::Literal(value.pop().expect("a likely segment holds its value"));
+                let value = values.remove(n).pop();
+                let value = value.expect("a likely segment holds its value");
+                *p = Part::Literal(format!("{before}{value}{behind}"));
             } else {
                 n += 1;
             }

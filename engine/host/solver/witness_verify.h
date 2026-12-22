@@ -78,6 +78,11 @@ int   witness_verify_seeds_owed(void);
 int   witness_verify_resumed(const char *key, const char *head, const char *gates_text, int composing);
 /* The key of the session's verification at index `i`, borrowed until witness_verify_free. Asserts `i` names one. */
 const char *witness_verify_key_at(int i);
+/* `key`'s request was observed: the session's runs of it have nothing left to show. The running one is measured
+   (Flow.cand_measured) and yields; each other retires at its next step, which asks witness_verify_over. */
+void  witness_verify_observed(const char *key);
+/* Whether `f` is a run whose verification was observed, by it or by another. A read, O(1). */
+bool  witness_verify_over(const struct Flow *f);
 /* Per-session teardown of the queue. */
 void  witness_verify_free(void);
 

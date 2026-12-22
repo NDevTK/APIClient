@@ -65,16 +65,30 @@ static JSValue tf_keep_record(const Flow *f, const char *url) {
     return JS_UNDEFINED;
 }
 
-static void tf_keep_take(void) {
-    for (int i = 0; flow_at(i) && !g_tf_keep.held; i++) {
+/* The member the act sells whose record is held, and that record, owned, in `*rec`: one switched out that made the
+   record since its last fork, so its bytes write it. NULL while there is none, and the act waits for one. */
+static Flow *tf_keep_find(JSValue *rec) {
+    for (int i = 0; flow_at(i); i++) {
         Flow *f = flow_at(i);
 
-        if (flow_cold(f) || flow_held(f) || f == flow_running()) continue;
-        g_tf_keep.rec = tf_keep_record(f, "/api/sl-keep-owed");
-        if (JS_IsUndefined(g_tf_keep.rec)) continue;
-        g_tf_keep.member = f;
-        g_tf_keep.held = 1;
+        if (flow_cold(f) || flow_held(f) || f == flow_running() || f->delta == NULL) continue;
+        *rec = tf_keep_record(f, "/api/sl-keep-owed");
+        if (JS_IsObject(*rec) && JS_ObjFlowGen(*rec) > cow_delta_fork_gen(f->delta)) return f;
+        JS_FreeValue(pending_ctx(), *rec);
     }
+    *rec = JS_UNDEFINED;
+    return NULL;
+}
+static bool tf_keep_ready(void) {
+    JSValue rec;
+    const bool ready = tf_keep_find(&rec) != NULL;
+
+    JS_FreeValue(pending_ctx(), rec);
+    return ready;
+}
+static void tf_keep_take(void) {
+    g_tf_keep.member = tf_keep_find(&g_tf_keep.rec);
+    g_tf_keep.held = g_tf_keep.member != NULL;
 }
 
 /* At each payment after the act: the hold ends once the held record is answered, or once its member stands
@@ -298,7 +312,7 @@ static const char *tf_sale_act(const char *urls) {
     urls = tf_sale_big_act(tf_sale_many_act(urls));
     if (g_tf_pressure_none) return urls;
     for (size_t i = 0; !g_tf_sale.listed && i < COUNTOF(OWED); i++)
-        if (strstr(urls, OWED[i].url))
+        if (strstr(urls, OWED[i].url) && (strcmp(OWED[i].url, "/api/sl-keep-owed") || tf_keep_ready()))
             urls = tf_sale_at(&g_tf_sale, OWED[i].url, OWED[i].how,
                               !strcmp(OWED[i].url, "/api/sl-keep-owed") ? tf_keep_take : NULL);
     return urls;
@@ -311,6 +325,14 @@ static void sale_act(JSContext *ctx) {
     (void)tf_sale_act(engine_pending_fetches());
     tf_keep_watch();
 }
+
+/* `salekeep`'s host owes its reply until the act has sold: the payment that first lists the request can find its
+   member the one switched in, which is not sold, and a reply served then leaves the act nothing to hold. `line` is
+   the request's address or its line of the bill. */
+static int sale_holds(const char *line) {
+    return !g_tf_pressure_none && !g_tf_sale.listed && strstr(line, "/api/sl-keep-owed") != NULL;
+}
+static int sale_hold(const TfAsk *a) { return sale_holds(a->abs); }
 
 static JSValue sale_reply(JSContext *ctx, const TfAsk *a) {
     return !strcmp(a->abs, TF_BODY_FLOOR_URL) ? tf_body_floor(ctx) : JS_UNINITIALIZED;
@@ -1458,4 +1480,4 @@ TF_HOST(sale, .docs = TF_HOST_DOCS(
     "salestore", "saletake", "saleawait", "saleindexof", "salepairs", "salepairsof", "salebody", "salewide",
     "saleunfunded", "saledom", "saletokens", "salemark", "salewproxy", "saleawaitrej", "salectl", "saledrive",
     "salestep"),
-        .act = sale_act, .reply = sale_reply);
+        .act = sale_act, .hold = sale_hold, .holds = sale_holds, .reply = sale_reply);

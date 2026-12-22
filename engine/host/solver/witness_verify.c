@@ -28,7 +28,7 @@ enum { VFY_WHOLE, VFY_HEAD, VFY_GATE };
 typedef struct {
     char *key; char *src; char *payload; char *head;
     char **gsrc, **gval, **ghead; int ng, gcap;
-    int seeded, composed;
+    int seeded, composed, observed;   /* `observed`: witness_verify_observed was told */
     DeliveryCompose *vc;
     char *observe, *dident;
     int alias;
@@ -246,6 +246,24 @@ void witness_verify_composed(Flow *f) {
             endpoint_verify_alias(g_vfy[self].key, g_vfy[g_vfy[self].alias].key);
         }
     }
+}
+
+void witness_verify_observed(const char *key) {
+    Verify *v = find(key);
+    Flow *f = flow_running();
+
+    DCHECK(v != NULL && f != NULL && f->fire.kind == FIRE_REQUEST && !strcmp(g_vfy[f->fire.vfy1 - 1].key, key),
+           "a verification was observed by a flow that is not one of its runs");
+    v->observed = 1;
+    if (f->cand_measured) return;
+    f->cand_measured = 1;
+    JS_RequestFlowYield();
+}
+
+bool witness_verify_over(const Flow *f) {
+    if (f->fire.kind != FIRE_REQUEST) return false;
+    DCHECK(f->fire.vfy1 >= 1 && f->fire.vfy1 <= g_vfy_n, "a verification's run names no entry of the session's queue");
+    return g_vfy[f->fire.vfy1 - 1].observed != 0;
 }
 
 int witness_verify_aliases_each(const char *key, void (*cb)(void *ud, const char *alias), void *ud) {

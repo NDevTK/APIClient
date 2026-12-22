@@ -6,7 +6,8 @@
  * The set is a function of the root's sheet objects, their rules and the realm's viewport (a conditional group
  * rule's condition and a sheet's media), and of nothing about the element being resolved. A layout job holds
  * one per root it resolves under (core/css/css_cascade_pass.h states why those inputs do not move while it
- * does). */
+ * does), and what it emits is kept for the next ask until one of them changes, as Blink's active style sheets are, for
+ * every flow that reads the same ones. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_AUTHOR_SHEETS_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_AUTHOR_SHEETS_H
 
@@ -45,6 +46,8 @@ CssAuthorSheets *css_author_sheets_open(lxb_dom_node_t *root);
 bool css_author_sheets_run(CssAuthorSheets *s, bool rests);
 bool css_author_sheets_sealed(const CssAuthorSheets *s);
 void css_author_sheets_free(CssAuthorSheets *s);
+/* Lets go of what is kept for later sets; at the agent's end, or under pressure, since an ask makes it again. */
+void css_author_sheets_drop_kept(void);
 
 const lxb_dom_node_t *css_author_sheets_root(const CssAuthorSheets *s);
 /* The sealed order every layer node of the set's views belongs to; a cascade over it reads indices only. */

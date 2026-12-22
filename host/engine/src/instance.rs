@@ -185,14 +185,28 @@ pub(crate) fn engine() -> Engine {
         .unwrap_or_else(|e| panic!("wasmtime refused its configuration: {e:?}"))
 }
 
-/// The zone's compile: the module `wasm` compiled under `runtime_config` and serialized, which only an engine
-/// process of this same binary deserializes. module_cache.rs keeps its output.
+/// The compiler of the engine module: `runtime_config` for every machine of this host's platform, never for the CPU it
+/// runs on, so one compiled module serves them all: on x86-64 one with SSE3, which every such CPU sold since 2005 has,
+/// and on AArch64 one with no extension. The engine process that loads the module checks its CPU against it
+/// (Module::deserialize).
+pub(crate) fn compiler() -> Engine {
+    let mut config = runtime_config();
+    config
+        .target(env!("APICLIENT_TARGET"))
+        .unwrap_or_else(|e| panic!("Cranelift does not compile for this host's platform: {e:?}"));
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: it states a CPU feature, which the process that loads the module checks its CPU has.
+    unsafe {
+        config.cranelift_flag_enable("has_sse3");
+    }
+    Engine::new(&config).unwrap_or_else(|e| panic!("wasmtime refused its configuration: {e:?}"))
+}
+
+/// The module `wasm` compiled by `compiler` and serialized, which only an engine process of this same binary
+/// deserializes. module_cache.rs keeps its output.
 pub(crate) fn compile_bytes(wasm: &[u8]) -> Vec<u8> {
-    let module = Module::new(&engine(), wasm).unwrap_or_else(|e| {
-        panic!("the shipped engine module did not compile under this host's runtime configuration: {e:?}")
-    });
-    module.serialize().unwrap_or_else(|e| {
-        panic!("wasmtime could not serialize the compiled engine module: {e:?}")
+    compiler().precompile_module(wasm).unwrap_or_else(|e| {
+        panic!("the engine module did not compile under this host's runtime configuration: {e:?}")
     })
 }
 

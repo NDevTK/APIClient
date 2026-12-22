@@ -27,7 +27,7 @@ static const char HTML_RULESET[] =
     "<h6></h6><div id=o><main><h5></h5></main></div><main><h5></h5></main><div class='c1 d'><p class=d></p></div><div class=e>"
     "<p class=c1></p></div><div class=f><p class=g></p></div><p class=g></p><div id=host class=z></div></div><script>"
     "function Z(e,p){return getComputedStyle(e,p).zIndex}var host=document.getElementById('host');"
-    "host.attachShadow({mode:'open'}).innerHTML='<style>.y .z{z-index:40}.z{z-index:41}:host(.z) p{z-index:42}div p.w{z-index:43}"
+    "host.attachShadow({mode:'open'}).innerHTML='<style>.y .z{z-index:40}.z{z-index:41}p{z-index:42}div p.w{z-index:43}"
     "</style><i class=z></i><div class=y><i class=z></i><p></p><p class=w></p></div>';"
     "document.querySelector('input').focus();"
     "fetch('/api/rset/keys?v='+[].map.call(document.querySelectorAll('html,#k *'),function(e){return Z(e)}).join('.')+'.'+"
