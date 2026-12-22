@@ -7240,6 +7240,14 @@ static JSValue tf_nest_leaf(JSContext *ctx, JSValueConst this_val, int argc, JSV
     return JS_UNDEFINED;
 }
 
+/* A child that ends on an abort by design writes no core. The limit is 1 and not 0: a core_pattern naming a program
+   ignores every limit but 1 (core(5)), and the dump of this address space then holds the parent's pipe open. */
+static void tf_child_no_core(void)
+{
+    struct rlimit one = { 1, 1 };
+    CHECK(setrlimit(RLIMIT_CORE, &one) == 0 || errno == EPERM, "a witness child could not turn its core dump off");
+}
+
 /* Run `src` in a child with `name` registered as `fn` on the global, its stderr captured into `out`. Answers
    the child's wait status. The child exits 0 when the program completed and the leaf witness ran, 3 when it
    completed without it, and is otherwise killed by whatever the engine raised. */
@@ -7256,11 +7264,10 @@ static int tf_nest_child(JSContext *ctx, const char *src, const char *name, JSCF
     pid = fork();
     CHECK(pid >= 0, "the nested-entry witness could not fork");
     if (pid == 0) {
-        struct rlimit no_core = { 0, 0 };
         JSValue global = JS_GetGlobalObject(ctx), res = JS_UNDEFINED, *flow;
         int r;
 
-        setrlimit(RLIMIT_CORE, &no_core);
+        tf_child_no_core();
         dup2(fds[1], 2);
         close(fds[0]);
         JS_SetPropertyStr(ctx, global, name, JS_NewCFunction(ctx, fn, name, 1));
@@ -7348,8 +7355,7 @@ static int tf_static_guard_child(int activation, char *out, size_t cap)
     pid = fork();
     CHECK(pid >= 0, "the static-guard witness could not fork");
     if (pid == 0) {
-        struct rlimit no_core = { 0, 0 };
-        setrlimit(RLIMIT_CORE, &no_core);
+        tf_child_no_core();
         dup2(fds[1], 2);
         close(fds[0]);
         volatile char *rec = (activation >= 2 && activation <= 5) || activation == 7 ? c_alloc_record(64) : NULL;
