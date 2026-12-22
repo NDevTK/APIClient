@@ -2814,6 +2814,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cellref.h"
 #include "fixture/ownrun.h"
 #include "fixture/looplen.h"
+#include "fixture/ownsplit.h"
 #if !APICLIENT_DEV
 #include "fixture/gapsite.h"   /* crosses DFAIL constructs, which abort a dev build */
 #endif
@@ -2938,6 +2939,7 @@ TF_DOCS[] = {
     { "dwspin", HTML_DWSPIN },
     { "ownrun", HTML_OWNRUN },
     { "looplen", HTML_LOOPLEN },
+    { "ownsplit", HTML_OWNSPLIT, .cookie = "ossrv=s1; Path=/p" },
     { "sheetblock", HTML_SHEETBLOCK },
     { "sheetfork", HTML_SHEETFORK },
     { "dwpause", HTML_DWPAUSE },
