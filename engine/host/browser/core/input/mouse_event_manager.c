@@ -7,11 +7,11 @@
  * pressed and the one released on. A button pressed or released while another is down is a `pointermove` (§10 "Chorded
  * button interactions"). HTML §6.4.2 notifies activation before pointerdown and mousedown.
  * A listener act's click (solver/engine.c) is a press and a release at a given element.
- * Named residual. Not covered: the drags a browser itself performs (a text selection, a native slider, a scroll bar,
- * drag and drop), the boundary events of a page that moves under a still pointer, `pointerrawupdate` and coalesced
- * events, and a listener act's move onto its target and coordinates (all 0). Next diff builds: the boundary events at
- * the rendering opportunity after a layout. Absence shows as: a menu opened under the pointer keeping its first item
- * unlit until the mouse moves. */
+ * Named residual. Not covered: the drags a browser itself performs beyond a text control's selection (a page's, a native
+ * slider, a scroll bar, drag and drop), the boundary events of a page that moves under a still pointer, `pointerrawupdate`
+ * and coalesced events, and a listener act's move onto its target and coordinates (all 0). Next diff builds: the boundary
+ * events at the rendering opportunity after a layout. Absence shows as: a menu opened under the pointer keeping its first
+ * item unlit until the mouse moves. */
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -26,6 +26,7 @@
 #include "core/dom/document.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
+#include "core/editing/selection_controller.h"
 #include "core/events/boundary_event_dispatcher.h"
 #include "core/events/event_target.h"
 #include "core/events/mouse_event.h"
@@ -55,6 +56,7 @@
                        "MOUSE EVENT is set)") \
     X(PTR_FOCUS,       "Pointer Events handle native mouse down (run HTML §6.6.4's focusing steps at a click " \
                        "focusable target, else at its document's viewport)") \
+    X(PTR_SELECT,      "the selection a press or a drag makes in a text control, after its events") \
     X(PTR_CONTEXTMENU, "UI Events contextmenu, for a press of the secondary button") \
     X(PTR_SETTLE,      "the hit test of a release that ends a pointer capture") \
     X(PTR_UNCAPTURE,   "Pointer Events implicit release of pointer capture (process pending pointer capture: fire " \
@@ -63,6 +65,7 @@
     X(PTR_CLICK,       "Pointer Events handle native mouse click (dispatch click or auxclick; DOM §2.9 runs the " \
                        "activation behaviour)") \
     X(PTR_DBLCLICK,    "UI Events dblclick, after the second click") \
+    X(PTR_SELECTED,    "the end of the selection, after the click") \
     X(PTR_OUT,         "Pointer Events boundary events after a pointer capture ended or an element was removed") \
     X(PTR_MOUSE_OUT,   "UI Events boundary events after a pointer capture ended or an element was removed")
 enum { PTR_STAGES(JS_STEP_STAGE_ENUM) };
@@ -92,6 +95,8 @@ typedef struct {
     BoundaryEventRun     over;
     PopoverHideUntilRun *dismiss; /* the light dismiss in flight; NULL outside PTR_DISMISS */
     InputHitTest  hit;            /* PTR_HIT's and PTR_SETTLE's */
+    SelectionControllerRun select; /* PTR_SELECT's */
+    bool          selecting;      /* it has begun */
 } PointerState;
 
 static int g_click_stepid = -1, g_pointer_stepid = -1;
@@ -124,6 +129,7 @@ static void ptr_visit(JSContext *ctx, void *st, JSStepVisit *v)
     boundary_event_run_visit(ctx, &s->over, v);
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
     input_hit_test_visit(ctx, &s->hit, v);
+    selection_controller_visit(ctx, &s->select, v);
     popover_hide_popovers_until_visit(ctx, &s->dismiss, v);
 }
 
@@ -269,6 +275,7 @@ static void ptr_start(JSContext *ctx, PointerState *s)
     s->started = true;
     s->ev = JS_UNDEFINED;
     s->to = s->captured = JS_NULL;
+    selection_controller_init(&s->select);
     STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
     if (s->hdr.def == &click_def) {
         s->listener = true;
@@ -314,6 +321,7 @@ static bool ptr_is_observable(JSContext *ctx, PointerState *s)
 
     if (boundary_event_due(ctx, MOUSE_POINTER_OVER, s->target) || boundary_event_due(ctx, MOUSE_POINTER_MOUSE_OVER, s->target) ||
         !ptr_slot_is(ctx, MOUSE_POINTER_HOVER, s->target) ||
+        selection_controller_selecting(ctx) ||
         (s->act.buttons == 0 && (mouse_pointer_pressed(ctx) || mouse_pointer_fact(ctx, MOUSE_POINTER_PREVENTED))))
         return true;
     pending = mouse_pointer_get(ctx, MOUSE_POINTER_PENDING);
@@ -406,6 +414,18 @@ static int ptr_hit(JSContext *ctx, PointerState *s)
     if (r) return r;
     JS_FreeValue(ctx, s->target);
     s->target = at;
+    return 0;
+}
+
+/* What the act does to a text control's selection. A listener act's click has no point in the control. */
+static int ptr_select(JSContext *ctx, PointerState *s)
+{
+    int r;
+
+    if (!s->selecting)
+        s->selecting = !s->listener && selection_controller_begin(ctx, &s->select, s->target, &s->act);
+    if (s->selecting && (r = selection_controller_run(ctx, &s->hdr, &s->select))) return r;
+    s->selecting = false;
     return 0;
 }
 
@@ -521,8 +541,9 @@ again:
             if ((r = ptr_fire(ctx, s, type, s->to, &in, out_cb, out_argc))) return r;
             s->focus = s->not_canceled;
         }
-        if (kind == ENGINE_POINTER_MOVE) return ptr_done(ctx, in);
-        if (kind == ENGINE_POINTER_RELEASE) {
+        if (kind == ENGINE_POINTER_MOVE) {
+            PTR_NEXT(PTR_SELECT);
+        } else if (kind == ENGINE_POINTER_RELEASE) {
             /* Chrome releases the capture after mouseup, where §8.5 is stated for pointerup. */
             JS_FreeValue(ctx, s->captured);
             s->captured = mouse_pointer_get(ctx, MOUSE_POINTER_PENDING);
@@ -572,6 +593,15 @@ again:
             if (r > 0) return r;
             DCHECK(r == 0, "HTML §6.6.4's focusing steps answered a click with neither a park nor a completion");
         }
+        PTR_NEXT(PTR_SELECT);
+    }
+    if (s->hdr.stage == PTR_SELECT) {
+        /* A canceled mousedown selects nothing. */
+        if ((kind != ENGINE_POINTER_PRESS || (s->focus && !s->chorded)) && (r = ptr_select(ctx, s))) {
+            JS_FreeValue(ctx, in);
+            return r;
+        }
+        if (kind == ENGINE_POINTER_MOVE) return ptr_done(ctx, in);
         PTR_NEXT(PTR_CONTEXTMENU);
     }
     if (s->hdr.stage == PTR_CONTEXTMENU) {
@@ -647,6 +677,13 @@ again:
         if (!JS_IsNull(s->target) && !node_is_connected(node_of(s->target))) {
             JS_FreeValue(ctx, s->target);
             s->target = mouse_pointer_get(ctx, MOUSE_POINTER_HOVER);
+        }
+        PTR_NEXT(PTR_SELECTED);
+    }
+    if (s->hdr.stage == PTR_SELECTED) {
+        if ((r = ptr_select(ctx, s))) {
+            JS_FreeValue(ctx, in);
+            return r;
         }
         PTR_NEXT(PTR_OUT);
     }
