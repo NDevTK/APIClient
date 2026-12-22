@@ -75,6 +75,7 @@
 #include "core/idl_lang_types.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/generated_content.h"
+#include "core/layout/layout_theme.h"
 #include "core/layout/used_value.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
@@ -2308,6 +2309,7 @@ static CssLineHeight cv_line_height(lxb_dom_element_t *el)
     bool ok;
 
     css_cv_modelled(el, "line-height");
+    if (layout_theme_resets_line_height(el)) return out;
     cascaded = css_cv_cascaded(el, "line-height");
     defaulting = css_defaulting_of("line-height", cascaded);
     /* css-values-5 "Resolving in Properties"' invalid-at-computed-value-time rule, as cv_length states it. */
