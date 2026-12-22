@@ -2341,6 +2341,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/innertext.h"
 #include "fixture/selectmembers.h"
 #include "fixture/tablemembers.h"
+#include "fixture/reflections.h"
 #include "fixture/scrollarea.h"
 #include "fixture/fontvariant.h"
 #include "fixture/multicol.h"
@@ -3068,6 +3069,7 @@ TF_DOCS[] = {
     { "innertext", HTML_INNERTEXT },
     { "selectmembers", HTML_SELECTMEMBERS },
     { "tablemembers", HTML_TABLEMEMBERS },
+    { "reflections", HTML_REFLECTIONS },
     { "scrollarea", HTML_SCROLLAREA },
     { "formchain", HTML_FORMCHAIN },
     { "flexwide", HTML_FLEXWIDE },

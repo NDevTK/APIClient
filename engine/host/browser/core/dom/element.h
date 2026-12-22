@@ -111,18 +111,8 @@ JSValue element_proto(JSContext *ctx);
    `<li value="-3">` is an ERROR to the unsigned rules and the unsigned getter then answers its
    minimum — 0 for a member with no range — where a browser answers -3. `<li value="-3">` is markup a page
    really writes, and a member audit reports the row as installed either way.
-   THE ARM THIS KIND DOES NOT HAVE IS THE ONE §2.6.2 GATES BY AN EXTENDED ATTRIBUTE. §2.6.1's `long` branch is
-   headed "optionally limited to only non-negative numbers and optionally with a default value defaultValue",
-   and the first of those is §2.6.2's `[ReflectNonNegative]`, which that section says "must only appear on
-   attributes with a type of long" and which no `[Reflect]` row can carry — the primary reflection extended
-   attributes "must not appear on anything other than an interface member attribute, and only one of these can
-   be used at a time". So the getter's "If the reflected IDL attribute is limited to only non-negative numbers,
-   then return −1" and the setter's "If the reflected IDL attribute is limited to only non-negative numbers
-   and the given value is negative, then throw an" IndexSizeError are both unreachable for every row this enum
-   can hold, and building either would be a branch no declaration can select. The day a
-   `[ReflectNonNegative]` member is built it is a KIND of its own for the reason REFLECT_STRING_NULLABLE and
-   REFLECT_ENUM_NULLABLE are: the pair (kind, declaration) is what the assert stands over, and a flag beside
-   this kind would be a fourth thing a row could get wrong silently.
+   A `long` limited to only non-negative numbers is a kind of its own (REFLECT_LONG_NON_NEGATIVE), because its getter's
+   last step and its setter's first differ.
    AND A DEFAULT IS DECLARED AND NEVER DERIVED FROM THE TYPE. §2.6.2 permits `[ReflectDefault]` here — it
    "must only be used on attributes with a type of double, long, or unsigned long" — so a `long` row's absent
    attribute answers 0 or answers the declared default, and only the IDL says which. `<ol>.start` is 1 and
@@ -160,7 +150,15 @@ JSValue element_proto(JSContext *ctx);
    defining the attribute owns, so `method` and `formmethod` share one keyword table and differ only in their
    defaults, and the six interfaces that reflect `referrerpolicy` share one definition rather than six copies. */
 enum { REFLECT_STRING = 0, REFLECT_BOOL, REFLECT_STRING_NULLABLE, REFLECT_URL, REFLECT_ULONG,
-       REFLECT_LONG, REFLECT_ENUM, REFLECT_ENUM_NULLABLE };
+       REFLECT_LONG, REFLECT_ENUM, REFLECT_ENUM_NULLABLE,
+       /* `[LegacyNullToEmptyString] DOMString`: null is the empty string, not "null". */
+       REFLECT_STRING_NULL_EMPTY,
+       /* `[ReflectNonNegative] long`: the getter answers −1 for no non-negative integer, and the setter throws an
+          IndexSizeError for a negative number. */
+       REFLECT_LONG_NON_NEGATIVE,
+       /* `[ReflectPositive] unsigned long` (no zero: the setter throws an IndexSizeError) and
+          `[ReflectPositiveWithFallback]` (the setter writes the default); each getter's minimum is 1. */
+       REFLECT_ULONG_POSITIVE, REFLECT_ULONG_POSITIVE_FALLBACK };
 /* The numeric fields are TRAILING so that every row declaring none of them is unchanged — an omitted brace
    initialiser zeroes them, and each is read only through the `has_` flag beside it. That flag is a POSITIVE
    statement that the IDL declares no default/range, never a hole a `?:` fills: §2.6.1's steps ask "if the

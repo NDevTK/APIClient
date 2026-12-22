@@ -124,6 +124,25 @@ static const EnumeratedAttribute DECODING_ATTR = {
     DECODING_KW, DECODING_AUTO, DECODING_AUTO, DECODING_AUTO
 };
 
+/* `fetchpriority` (§2.5.9 "Fetch priority attributes"). Both defaults are Auto. */
+enum { FETCH_PRIORITY_AUTO = 0, FETCH_PRIORITY_HIGH, FETCH_PRIORITY_LOW };
+static const EnumeratedKeyword FETCH_PRIORITY_KW[] = {
+    { "high", FETCH_PRIORITY_HIGH }, { "low", FETCH_PRIORITY_LOW }, { "auto", FETCH_PRIORITY_AUTO }, { NULL, 0 }
+};
+static const EnumeratedAttribute FETCH_PRIORITY_ATTR = {
+    FETCH_PRIORITY_KW, FETCH_PRIORITY_AUTO, FETCH_PRIORITY_AUTO, FETCH_PRIORITY_AUTO
+};
+
+/* `scope` on `<td>` and `<th>` (§4.9.10 "The th element"). The Auto state, both defaults', has no keyword. */
+enum { SCOPE_ROW = 0, SCOPE_COL, SCOPE_ROWGROUP, SCOPE_COLGROUP };
+static const EnumeratedKeyword SCOPE_KW[] = {
+    { "row", SCOPE_ROW }, { "col", SCOPE_COL }, { "rowgroup", SCOPE_ROWGROUP }, { "colgroup", SCOPE_COLGROUP },
+    { NULL, 0 }
+};
+static const EnumeratedAttribute SCOPE_ATTR = {
+    SCOPE_KW, ENUMERATED_NO_STATE, ENUMERATED_NO_STATE, ENUMERATED_NO_STATE
+};
+
 /* `kind` on `<track>` (§4.8.10). The missing value default is subtitles and the invalid value default metadata. */
 enum { TRACK_SUBTITLES = 0, TRACK_CAPTIONS, TRACK_DESCRIPTIONS, TRACK_CHAPTERS, TRACK_METADATA };
 static const EnumeratedKeyword TRACK_KIND_KW[] = {
@@ -156,11 +175,9 @@ static const ElReflect R_HTML_OR_SVG_OR_MATHML[] = {
 
 /* The reflections of each interface.
 
-   Named residual. Not covered: the reflections engine/idlgen.mjs lists as absent, for example
-   HTMLButtonElement's formEnctype, formNoValidate and formTarget, HTMLIFrameElement's width and height,
-   HTMLTextAreaElement's rows and maxLength, and `fetchPriority`. Next diff builds: their rows here, with the
-   kind and the range that each IDL declaration gives. Absence shows as: `iframe.width = "600"` leaving the
-   attribute unset and the frame 300 wide. */
+   Named residual. Not covered: `blocking` on `<link>`, `<script>` and `<style>` (a DOMTokenList), `<input>`'s `width` and `height`, whose getters answer the rendered or intrinsic size, and
+   `<marquee>`'s `loop`. Next diff builds: the token lists beside `relList`, and the last three as members with steps of
+   their own. Absence shows as: `link.blocking.add("render")` throwing a TypeError. */
 
 /* `href` is hyperlink.c's. */
 static const ElReflect R_ANCHOR[] = {
@@ -169,12 +186,19 @@ static const ElReflect R_ANCHOR[] = {
     { "ping", "ping", REFLECT_STRING },
     { "hreflang", "hreflang", REFLECT_STRING }, { "type", "type", REFLECT_STRING },
     { "referrerPolicy", "referrerpolicy", REFLECT_ENUM, .en = &REFERRER_POLICY_ATTRIBUTE },
+    /* §16.3.3's */
+    { "coords", "coords", REFLECT_STRING }, { "charset", "charset", REFLECT_STRING },
+    { "name", "name", REFLECT_STRING }, { "rev", "rev", REFLECT_STRING },
+    { "shape", "shape", REFLECT_STRING },
 };
 static const ElReflect R_AREA[] = {
     { "target", "target", REFLECT_STRING },
     { "rel", "rel", REFLECT_STRING }, { "alt", "alt", REFLECT_STRING },
     { "download", "download", REFLECT_STRING }, { "ping", "ping", REFLECT_STRING },
     { "referrerPolicy", "referrerpolicy", REFLECT_ENUM, .en = &REFERRER_POLICY_ATTRIBUTE },
+    { "coords", "coords", REFLECT_STRING }, { "shape", "shape", REFLECT_STRING },
+    /* §16.3.3's */
+    { "noHref", "nohref", REFLECT_BOOL },
 };
 static const ElReflect R_LINK[] = {
     { "href", "href", REFLECT_URL }, { "rel", "rel", REFLECT_STRING },
@@ -184,6 +208,12 @@ static const ElReflect R_LINK[] = {
     { "integrity", "integrity", REFLECT_STRING },
     { "referrerPolicy", "referrerpolicy", REFLECT_ENUM, .en = &REFERRER_POLICY_ATTRIBUTE },
     { "disabled", "disabled", REFLECT_BOOL },
+    { "hreflang", "hreflang", REFLECT_STRING }, { "imageSrcset", "imagesrcset", REFLECT_STRING },
+    { "imageSizes", "imagesizes", REFLECT_STRING },
+    { "fetchPriority", "fetchpriority", REFLECT_ENUM, .en = &FETCH_PRIORITY_ATTR },
+    /* §16.3.3's */
+    { "charset", "charset", REFLECT_STRING }, { "rev", "rev", REFLECT_STRING },
+    { "target", "target", REFLECT_STRING },
 };
 /* `async` is html_script.c's. */
 static const ElReflect R_SCRIPT[] = {
@@ -193,6 +223,10 @@ static const ElReflect R_SCRIPT[] = {
     { "referrerPolicy", "referrerpolicy", REFLECT_ENUM, .en = &REFERRER_POLICY_ATTRIBUTE },
     { "defer", "defer", REFLECT_BOOL },
     { "noModule", "nomodule", REFLECT_BOOL },
+    { "fetchPriority", "fetchpriority", REFLECT_ENUM, .en = &FETCH_PRIORITY_ATTR },
+    /* §16.3.3's */
+    { "charset", "charset", REFLECT_STRING }, { "event", "event", REFLECT_STRING },
+    { "htmlFor", "for", REFLECT_STRING },
 };
 static const ElReflect R_IMG[] = {
     { "src", "src", REFLECT_URL }, { "srcset", "srcset", REFLECT_STRING },
@@ -202,6 +236,12 @@ static const ElReflect R_IMG[] = {
     { "referrerPolicy", "referrerpolicy", REFLECT_ENUM, .en = &REFERRER_POLICY_ATTRIBUTE },
     { "loading", "loading", REFLECT_ENUM, .en = &LAZY_LOADING_ATTRIBUTE },
     { "decoding", "decoding", REFLECT_ENUM, .en = &DECODING_ATTR }, { "isMap", "ismap", REFLECT_BOOL },
+    { "fetchPriority", "fetchpriority", REFLECT_ENUM, .en = &FETCH_PRIORITY_ATTR },
+    /* §16.3.3's */
+    { "name", "name", REFLECT_STRING }, { "lowsrc", "lowsrc", REFLECT_URL },
+    { "align", "align", REFLECT_STRING }, { "hspace", "hspace", REFLECT_ULONG },
+    { "vspace", "vspace", REFLECT_ULONG }, { "longDesc", "longdesc", REFLECT_URL },
+    { "border", "border", REFLECT_STRING_NULL_EMPTY },
 };
 /* `srcdoc`'s own steps are those of a reflected string, with the trusted type check that js_el_reflect_set
    makes for every row. */
@@ -211,6 +251,12 @@ static const ElReflect R_IFRAME[] = {
     { "referrerPolicy", "referrerpolicy", REFLECT_ENUM, .en = &REFERRER_POLICY_ATTRIBUTE },
     { "loading", "loading", REFLECT_ENUM, .en = &LAZY_LOADING_ATTRIBUTE },
     { "allowFullscreen", "allowfullscreen", REFLECT_BOOL },
+    { "width", "width", REFLECT_STRING }, { "height", "height", REFLECT_STRING },
+    /* §16.3.3's */
+    { "align", "align", REFLECT_STRING }, { "scrolling", "scrolling", REFLECT_STRING },
+    { "frameBorder", "frameborder", REFLECT_STRING }, { "longDesc", "longdesc", REFLECT_URL },
+    { "marginHeight", "marginheight", REFLECT_STRING_NULL_EMPTY },
+    { "marginWidth", "marginwidth", REFLECT_STRING_NULL_EMPTY },
 };
 /* `action` and `formAction` are form_submission_attributes.c's. */
 static const ElReflect R_FORM[] = {
@@ -239,6 +285,11 @@ static const ElReflect R_INPUT[] = {
     { "disabled", "disabled", REFLECT_BOOL }, { "required", "required", REFLECT_BOOL },
     { "readOnly", "readonly", REFLECT_BOOL }, { "multiple", "multiple", REFLECT_BOOL },
     { "defaultChecked", "checked", REFLECT_BOOL }, { "formNoValidate", "formnovalidate", REFLECT_BOOL },
+    { "dirName", "dirname", REFLECT_STRING }, { "maxLength", "maxlength", REFLECT_LONG_NON_NEGATIVE },
+    { "minLength", "minlength", REFLECT_LONG_NON_NEGATIVE },
+    { "size", "size", REFLECT_ULONG_POSITIVE, 20, true },
+    /* §16.3.3's */
+    { "align", "align", REFLECT_STRING }, { "useMap", "usemap", REFLECT_STRING },
 };
 static const ElReflect R_BUTTON[] = {
     /* `type` is html_form.c's. */
@@ -247,12 +298,18 @@ static const ElReflect R_BUTTON[] = {
     { "formMethod", "formmethod", REFLECT_ENUM, .en = &HTML_FORM_FORMMETHOD_ATTRIBUTE },
     { "popoverTargetAction", "popovertargetaction", REFLECT_ENUM, .en = &POPOVER_TARGET_ACTION_ATTRIBUTE },
     { "disabled", "disabled", REFLECT_BOOL },
+    { "formEnctype", "formenctype", REFLECT_ENUM, .en = &HTML_FORM_FORMENCTYPE_ATTRIBUTE },
+    { "formTarget", "formtarget", REFLECT_STRING }, { "formNoValidate", "formnovalidate", REFLECT_BOOL },
 };
 static const ElReflect R_TEXTAREA[] = {
     { "name", "name", REFLECT_STRING }, { "placeholder", "placeholder", REFLECT_STRING },
     { "wrap", "wrap", REFLECT_STRING },
     { "disabled", "disabled", REFLECT_BOOL }, { "required", "required", REFLECT_BOOL },
     { "readOnly", "readonly", REFLECT_BOOL },
+    { "dirName", "dirname", REFLECT_STRING }, { "maxLength", "maxlength", REFLECT_LONG_NON_NEGATIVE },
+    { "minLength", "minlength", REFLECT_LONG_NON_NEGATIVE },
+    { "cols", "cols", REFLECT_ULONG_POSITIVE_FALLBACK, 20, true },
+    { "rows", "rows", REFLECT_ULONG_POSITIVE_FALLBACK, 2, true },
 };
 static const ElReflect R_SELECT[] = {
     { "name", "name", REFLECT_STRING }, { "size", "size", REFLECT_ULONG },
@@ -267,6 +324,8 @@ static const ElReflect R_LABEL[]  = { { "htmlFor", "for", REFLECT_STRING } };
 static const ElReflect R_META[]   = {
     { "name", "name", REFLECT_STRING }, { "content", "content", REFLECT_STRING },
     { "httpEquiv", "http-equiv", REFLECT_STRING }, { "media", "media", REFLECT_STRING },
+    /* §16.3.3's */
+    { "scheme", "scheme", REFLECT_STRING },
 };
 /* `href` is html_base_element.c's. */
 static const ElReflect R_BASE[]   = { { "target", "target", REFLECT_STRING } };
@@ -274,6 +333,7 @@ static const ElReflect R_SOURCE[] = {
     { "src", "src", REFLECT_URL }, { "type", "type", REFLECT_STRING },
     { "srcset", "srcset", REFLECT_STRING }, { "sizes", "sizes", REFLECT_STRING },
     { "media", "media", REFLECT_STRING },
+    { "width", "width", REFLECT_ULONG }, { "height", "height", REFLECT_ULONG },
 };
 static const ElReflect R_TRACK[]  = {
     { "src", "src", REFLECT_URL }, { "srclang", "srclang", REFLECT_STRING },
@@ -284,14 +344,32 @@ static const ElReflect R_TRACK[]  = {
 /* `<audio>` and `<video>` share the rest through HTMLMediaElement (media_element.c). */
 static const ElReflect R_VIDEO[]  = {
     { "poster", "poster", REFLECT_URL }, { "playsInline", "playsinline", REFLECT_BOOL },
+    { "width", "width", REFLECT_ULONG }, { "height", "height", REFLECT_ULONG },
 };
 static const ElReflect R_OBJECT[] = {
     { "data", "data", REFLECT_URL }, { "type", "type", REFLECT_STRING },
     { "name", "name", REFLECT_STRING },
+    { "width", "width", REFLECT_STRING }, { "height", "height", REFLECT_STRING },
+    /* §16.3.3's */
+    { "align", "align", REFLECT_STRING }, { "archive", "archive", REFLECT_STRING },
+    { "code", "code", REFLECT_STRING }, { "declare", "declare", REFLECT_BOOL },
+    { "hspace", "hspace", REFLECT_ULONG }, { "standby", "standby", REFLECT_STRING },
+    { "vspace", "vspace", REFLECT_ULONG }, { "codeBase", "codebase", REFLECT_URL },
+    { "codeType", "codetype", REFLECT_STRING }, { "useMap", "usemap", REFLECT_STRING },
+    { "border", "border", REFLECT_STRING_NULL_EMPTY },
 };
-static const ElReflect R_EMBED[]  = { { "src", "src", REFLECT_URL }, { "type", "type", REFLECT_STRING } };
+static const ElReflect R_EMBED[] = {
+    { "src", "src", REFLECT_URL }, { "type", "type", REFLECT_STRING },
+    { "width", "width", REFLECT_STRING }, { "height", "height", REFLECT_STRING },
+    /* §16.3.3's */
+    { "align", "align", REFLECT_STRING }, { "name", "name", REFLECT_STRING },
+};
 /* `disabled` is html_style_element.c's: it is the style sheet's flag and no content attribute. */
-static const ElReflect R_STYLE[]  = { { "media", "media", REFLECT_STRING } };
+static const ElReflect R_STYLE[] = {
+    { "media", "media", REFLECT_STRING },
+    /* §16.3.3's */
+    { "type", "type", REFLECT_STRING },
+};
 /* `htmlFor` is a token list here (html_element_install_protos), and a string on `<label>`. */
 static const ElReflect R_OUTPUT[] = { { "name", "name", REFLECT_STRING } };
 static const ElReflect R_FIELDSET[] = { { "name", "name", REFLECT_STRING }, { "disabled", "disabled", REFLECT_BOOL } };
@@ -312,14 +390,46 @@ static const ElReflect R_LI[]     = {
 };
 /* §16.3.3 "Other elements, attributes and APIs"'s one member. */
 static const ElReflect R_PRE[]    = { { "width", "width", REFLECT_LONG } };
-static const ElReflect R_TABLE[]  = { { "summary", "summary", REFLECT_STRING } };
+static const ElReflect R_TABLE[] = {
+    { "summary", "summary", REFLECT_STRING },
+    /* §16.3.3's */
+    { "align", "align", REFLECT_STRING }, { "border", "border", REFLECT_STRING },
+    { "frame", "frame", REFLECT_STRING }, { "rules", "rules", REFLECT_STRING },
+    { "width", "width", REFLECT_STRING }, { "bgColor", "bgcolor", REFLECT_STRING_NULL_EMPTY },
+    { "cellPadding", "cellpadding", REFLECT_STRING_NULL_EMPTY },
+    { "cellSpacing", "cellspacing", REFLECT_STRING_NULL_EMPTY },
+};
 /* `rowspan` may be 0, and both default to 1 for a value that does not parse. */
 static const ElReflect R_TD[]     = {
     { "headers", "headers", REFLECT_STRING }, { "abbr", "abbr", REFLECT_STRING },
     { "colSpan", "colspan", REFLECT_ULONG, 1, true, 1, 1000, true },
     { "rowSpan", "rowspan", REFLECT_ULONG, 1, true, 0, 65534, true },
+    { "scope", "scope", REFLECT_ENUM, .en = &SCOPE_ATTR },
+    /* §16.3.3's */
+    { "align", "align", REFLECT_STRING }, { "axis", "axis", REFLECT_STRING },
+    { "height", "height", REFLECT_STRING }, { "width", "width", REFLECT_STRING },
+    { "ch", "char", REFLECT_STRING }, { "chOff", "charoff", REFLECT_STRING },
+    { "noWrap", "nowrap", REFLECT_BOOL }, { "vAlign", "valign", REFLECT_STRING },
+    { "bgColor", "bgcolor", REFLECT_STRING_NULL_EMPTY },
 };
-static const ElReflect R_COL[]    = { { "span", "span", REFLECT_ULONG, 1, true, 1, 1000, true } };
+static const ElReflect R_TR[] = {
+    /* §16.3.3's */
+    { "align", "align", REFLECT_STRING }, { "ch", "char", REFLECT_STRING },
+    { "chOff", "charoff", REFLECT_STRING }, { "vAlign", "valign", REFLECT_STRING },
+    { "bgColor", "bgcolor", REFLECT_STRING_NULL_EMPTY },
+};
+static const ElReflect R_SECTION[] = {
+    /* §16.3.3's */
+    { "align", "align", REFLECT_STRING }, { "ch", "char", REFLECT_STRING },
+    { "chOff", "charoff", REFLECT_STRING }, { "vAlign", "valign", REFLECT_STRING },
+};
+static const ElReflect R_COL[] = {
+    { "span", "span", REFLECT_ULONG, 1, true, 1, 1000, true },
+    /* §16.3.3's */
+    { "align", "align", REFLECT_STRING }, { "ch", "char", REFLECT_STRING },
+    { "chOff", "charoff", REFLECT_STRING }, { "vAlign", "valign", REFLECT_STRING },
+    { "width", "width", REFLECT_STRING },
+};
 /* §4.12.5's defaults, with no range. */
 static const ElReflect R_CANVAS[] = {
     { "width",  "width",  REFLECT_ULONG, 300, true },
@@ -340,11 +450,7 @@ static const ElReflect R_TEMPLATE[] = {
     { "shadowRootCustomElementRegistry", "shadowrootcustomelementregistry", REFLECT_STRING },
 };
 static const ElReflect R_DATA[]   = { { "value", "value", REFLECT_STRING } };
-/* §16.3.3 "Other elements, attributes and APIs". None of these is limited to only known values.
-
-   Named residual. Not covered: HTMLFontElement, whose `color` has [LegacyNullToEmptyString], which a row cannot
-   say. Next diff builds: that conversion as a field of ElReflect, and the interface's three rows. Absence shows
-   as: `font.color = "red"` leaving the attribute unset. */
+/* §16.3.3 "Other elements, attributes and APIs". None of these is limited to only known values. */
 static const ElReflect R_DIV[]     = { { "align", "align", REFLECT_STRING } };
 static const ElReflect R_P[]       = { { "align", "align", REFLECT_STRING } };
 static const ElReflect R_H[]       = { { "align", "align", REFLECT_STRING } };
@@ -361,6 +467,36 @@ static const ElReflect R_DIR[]     = { { "compact", "compact", REFLECT_BOOL } };
 static const ElReflect R_MENU[]    = { { "compact", "compact", REFLECT_BOOL } };
 static const ElReflect R_UL[]      = {
     { "compact", "compact", REFLECT_BOOL }, { "type", "type", REFLECT_STRING },
+};
+static const ElReflect R_BODY[]    = {
+    { "text", "text", REFLECT_STRING_NULL_EMPTY }, { "link", "link", REFLECT_STRING_NULL_EMPTY },
+    { "vLink", "vlink", REFLECT_STRING_NULL_EMPTY }, { "aLink", "alink", REFLECT_STRING_NULL_EMPTY },
+    { "bgColor", "bgcolor", REFLECT_STRING_NULL_EMPTY }, { "background", "background", REFLECT_STRING },
+};
+static const ElReflect R_HTMLHTML[] = { { "version", "version", REFLECT_STRING } };
+static const ElReflect R_FONT[]    = {
+    { "color", "color", REFLECT_STRING_NULL_EMPTY }, { "face", "face", REFLECT_STRING },
+    { "size", "size", REFLECT_STRING },
+};
+static const ElReflect R_FRAME[]   = {
+    { "name", "name", REFLECT_STRING }, { "scrolling", "scrolling", REFLECT_STRING },
+    { "src", "src", REFLECT_URL }, { "frameBorder", "frameborder", REFLECT_STRING },
+    { "longDesc", "longdesc", REFLECT_URL }, { "noResize", "noresize", REFLECT_BOOL },
+    { "marginHeight", "marginheight", REFLECT_STRING_NULL_EMPTY },
+    { "marginWidth", "marginwidth", REFLECT_STRING_NULL_EMPTY },
+};
+static const ElReflect R_PARAM[]   = {
+    { "name", "name", REFLECT_STRING }, { "value", "value", REFLECT_STRING },
+    { "type", "type", REFLECT_STRING }, { "valueType", "valuetype", REFLECT_STRING },
+};
+/* `loop` is not here: HTML §16.3.1 "The marquee element" gives its getter and setter steps of their own. */
+static const ElReflect R_MARQUEE[] = {
+    { "behavior", "behavior", REFLECT_STRING }, { "bgColor", "bgcolor", REFLECT_STRING },
+    { "direction", "direction", REFLECT_STRING }, { "height", "height", REFLECT_STRING },
+    { "width", "width", REFLECT_STRING }, { "hspace", "hspace", REFLECT_ULONG },
+    { "vspace", "vspace", REFLECT_ULONG }, { "trueSpeed", "truespeed", REFLECT_BOOL },
+    { "scrollAmount", "scrollamount", REFLECT_ULONG, 6, true },
+    { "scrollDelay", "scrolldelay", REFLECT_ULONG, 85, true },
 };
 /* `<meter>` and `<progress>` have no row: html_meter.c and html_progress.c compute their numbers. */
 
@@ -409,6 +545,8 @@ static const struct { const char *iface; const ElReflect *refl; int nrefl; } IFA
     { "HTMLTableElement",      RL(R_TABLE) },
     { "HTMLTableCellElement",  RL(R_TD) },
     { "HTMLTableColElement",   RL(R_COL) },
+    { "HTMLTableRowElement",   RL(R_TR) },
+    { "HTMLTableSectionElement", RL(R_SECTION) },
     { "HTMLCanvasElement",     RL(R_CANVAS) },
     { "HTMLDialogElement",     RL(R_DIALOG) },
     { "HTMLDetailsElement",    RL(R_DETAILS) },
@@ -427,6 +565,12 @@ static const struct { const char *iface; const ElReflect *refl; int nrefl; } IFA
     { "HTMLDirectoryElement",  RL(R_DIR) },
     { "HTMLMenuElement",       RL(R_MENU) },
     { "HTMLUListElement",      RL(R_UL) },
+    { "HTMLBodyElement",       RL(R_BODY) },
+    { "HTMLHtmlElement",       RL(R_HTMLHTML) },
+    { "HTMLFontElement",       RL(R_FONT) },
+    { "HTMLFrameElement",      RL(R_FRAME) },
+    { "HTMLParamElement",      RL(R_PARAM) },
+    { "HTMLMarqueeElement",    RL(R_MARQUEE) },
 };
 #define IFACE_REFL_N ((int)(sizeof(IFACE_REFL) / sizeof(IFACE_REFL[0])))
 

@@ -76,7 +76,7 @@ static int g_ready;
 
 /* §4.8.3's members this build does not have, asserted absent per realm rather than left as a silence the
    auditor and the next reader each have to re-derive. */
-static const char *const IMG_ABSENT[] = { "decode", "fetchPriority", "controls" };
+static const char *const IMG_ABSENT[] = { "decode", "controls" };
 
 /* ---- the element, and its image requests ------------------------------------------------------------------ */
 
@@ -1974,8 +1974,8 @@ void html_image_install(JSContext *ctx, JSValueConst proto)
                          "§4.8.3's `decode()` resolves when the image has been decoded and rejects with an "
                          "`EncodingError` when it cannot be, so it needs the DECODER this agent does not have "
                          "— the same component `naturalWidth` and determine-the-dimensions' second branch "
-                         "crash for, and they must arrive together. `fetchPriority` and `controls` are "
-                         "§2.5.9's and §4.8.3's own attributes with no consumer in this build");
+                         "crash for, and they must arrive together. `controls` is "
+                         "§4.8.3's own attribute with no consumer in this build");
 }
 
 void html_image_install_global(JSContext *ctx, JSValueConst global, JSValueConst proto)

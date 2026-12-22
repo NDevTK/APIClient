@@ -1207,8 +1207,8 @@ static JSValue js_el_name_part(JSContext *ctx, JSValueConst this_val, int magic)
 /* HTML §2.6.1 "Reflecting content attributes in IDL attributes": every declared reflection of the agent. Each
    interface declares its own with element_declare_reflections and keeps their base index, and a member's magic
    is its index here. A reflection has two names, the property's and the content attribute's. */
-static ElReflect g_reflect[320];
-static int       g_reflect_set[320];   /* each entry's setter id */
+static ElReflect g_reflect[512];
+static int       g_reflect_set[512];   /* each entry's setter id */
 static int       g_reflect_n;
 
 /* §2.6.1's getter for a reflected USVString that is a URL, over a value that is present. Takes ownership of
@@ -1278,6 +1278,18 @@ long long element_reflect_ulong_value(const char *s, size_t len, long long dflt,
     return has_dflt ? dflt : minimum;
 }
 
+/* The three kinds of `unsigned long`. */
+static bool reflect_is_ulong(int kind)
+{
+    return kind == REFLECT_ULONG || kind == REFLECT_ULONG_POSITIVE || kind == REFLECT_ULONG_POSITIVE_FALLBACK;
+}
+
+/* The two kinds of `long`. */
+static bool reflect_is_long(int kind)
+{
+    return kind == REFLECT_LONG || kind == REFLECT_LONG_NON_NEGATIVE;
+}
+
 static JSValue el_reflect_ulong(JSContext *ctx, const ElReflect *r, JSValue raw)
 {
     JSValue concrete = concolic_is(raw) ? concolic_example(ctx, raw) : JS_DupValue(ctx, raw);
@@ -1285,7 +1297,7 @@ static JSValue el_reflect_ulong(JSContext *ctx, const ElReflect *r, JSValue raw)
     const char *s = NULL;
     size_t len = 0;
 
-    DCHECK(r->kind == REFLECT_ULONG, "el_reflect_ulong was handed a row of another kind");
+    DCHECK(reflect_is_ulong(r->kind), "el_reflect_ulong was handed a row of another kind");
     if (JS_IsString(concrete)) {
         s = JS_ToCStringLen(ctx, &len, concrete);
         if (!s) { JS_FreeValue(ctx, concrete); JS_FreeValue(ctx, raw); return JS_EXCEPTION; }
@@ -1293,6 +1305,9 @@ static JSValue el_reflect_ulong(JSContext *ctx, const ElReflect *r, JSValue raw)
     JS_FreeValue(ctx, concrete);
 
     answer = element_reflect_ulong_value(s, len, r->dflt, r->has_dflt, r->rmin, r->rmax, r->has_range);
+    /* "Let minimum be 1 if the reflected IDL attribute is limited to only positive numbers (with fallback or not)":
+       a zero is under it and takes the default, or 1. */
+    if (r->kind != REFLECT_ULONG && answer == 0) answer = r->has_dflt ? r->dflt : 1;
     if (s) JS_FreeCString(ctx, s);
 
     {
@@ -1317,6 +1332,16 @@ static long long el_reflect_long_value(const char *s, size_t len, long long dflt
     return has_dflt ? dflt : 0;
 }
 
+/* The same for a `long` limited to only non-negative numbers: the rules for parsing non-negative integers, or −1. */
+static long long el_reflect_non_negative_value(const char *s, size_t len)
+{
+    HtmlInteger n;
+
+    if (s != NULL && html_parse_non_negative_integer(s, len, &n) && !n.overflow && n.value <= 2147483647LL)
+        return n.value;
+    return -1;
+}
+
 static JSValue el_reflect_long(JSContext *ctx, const ElReflect *r, JSValue raw)
 {
     JSValue concrete = concolic_is(raw) ? concolic_example(ctx, raw) : JS_DupValue(ctx, raw);
@@ -1324,14 +1349,15 @@ static JSValue el_reflect_long(JSContext *ctx, const ElReflect *r, JSValue raw)
     const char *s = NULL;
     size_t len = 0;
 
-    DCHECK(r->kind == REFLECT_LONG, "el_reflect_long was handed a row of another kind");
+    DCHECK(reflect_is_long(r->kind), "el_reflect_long was handed a row of another kind");
     if (JS_IsString(concrete)) {
         s = JS_ToCStringLen(ctx, &len, concrete);
         if (!s) { JS_FreeValue(ctx, concrete); JS_FreeValue(ctx, raw); return JS_EXCEPTION; }
     }
     JS_FreeValue(ctx, concrete);
 
-    answer = el_reflect_long_value(s, len, r->dflt, r->has_dflt);
+    answer = r->kind == REFLECT_LONG ? el_reflect_long_value(s, len, r->dflt, r->has_dflt)
+                                     : el_reflect_non_negative_value(s, len);
     if (s) JS_FreeCString(ctx, s);
 
     {
@@ -1379,9 +1405,9 @@ static JSValue js_el_reflect_get(JSContext *ctx, JSValueConst this_val, int magi
     if (!el) return g_reflect[magic].kind == REFLECT_BOOL ? JS_FALSE
                   : g_reflect[magic].kind == REFLECT_STRING_NULLABLE ? JS_NULL
                   : g_reflect[magic].kind == REFLECT_ENUM_NULLABLE ? JS_NULL
-                  : g_reflect[magic].kind == REFLECT_ULONG
+                  : reflect_is_ulong(g_reflect[magic].kind)
                     ? el_reflect_ulong(ctx, &g_reflect[magic], JS_NULL)
-                  : g_reflect[magic].kind == REFLECT_LONG
+                  : reflect_is_long(g_reflect[magic].kind)
                     ? el_reflect_long(ctx, &g_reflect[magic], JS_NULL)
                   : JS_NewStringLen(ctx, "", 0);
     /* A boolean reflection is the attribute's presence. */
@@ -1396,9 +1422,9 @@ static JSValue js_el_reflect_get(JSContext *ctx, JSValueConst this_val, int magi
     r = js_el_get_attribute(ctx, this_val, 1, (JSValueConst *)&nv, 0);   /* the name is the engine's own */
     JS_FreeValue(ctx, nv);
     /* The integer kinds take an absent attribute too: their steps have no early return for one. */
-    if (g_reflect[magic].kind == REFLECT_ULONG)
+    if (reflect_is_ulong(g_reflect[magic].kind))
         return el_reflect_ulong(ctx, &g_reflect[magic], r);
-    if (g_reflect[magic].kind == REFLECT_LONG)
+    if (reflect_is_long(g_reflect[magic].kind))
         return el_reflect_long(ctx, &g_reflect[magic], r);
     if (!JS_IsNull(r))
         return g_reflect[magic].kind == REFLECT_URL ? element_reflect_url_get(ctx, el, r, g_reflect[magic].idl) : r;
@@ -1435,8 +1461,8 @@ static JSValue js_el_reflect_set(JSContext *ctx, JSValueConst this_val, JSValueC
 
        An unknown is converted through its example, and the string is derived from the unknown. The attribute is
        written in every world, so nothing forks. With no example the attribute holds the unknown itself. */
-    if (g_reflect[magic].kind == REFLECT_ULONG || g_reflect[magic].kind == REFLECT_LONG) {
-        bool is_ulong = g_reflect[magic].kind == REFLECT_ULONG;
+    if (reflect_is_ulong(g_reflect[magic].kind) || reflect_is_long(g_reflect[magic].kind)) {
+        bool is_ulong = reflect_is_ulong(g_reflect[magic].kind);
         double given;
         long long newValue;
 
@@ -1445,6 +1471,14 @@ static JSValue js_el_reflect_set(JSContext *ctx, JSValueConst this_val, JSValueC
             return JS_UNDEFINED;
         }
         newValue = (long long)given;
+        if ((g_reflect[magic].kind == REFLECT_LONG_NON_NEGATIVE && newValue < 0) ||
+            (g_reflect[magic].kind == REFLECT_ULONG_POSITIVE && newValue == 0))
+            return JS_ThrowDOMException(ctx, "IndexSizeError", "Failed to set the '%s' property: %s.",
+                                        g_reflect[magic].idl,
+                                        is_ulong ? "the value provided is 0, which is an invalid size"
+                                                 : "the value provided is negative");
+        if (g_reflect[magic].kind == REFLECT_ULONG_POSITIVE_FALLBACK && newValue == 0)
+            newValue = g_reflect[magic].has_dflt ? g_reflect[magic].dflt : 1;
         if (is_ulong && !(newValue >= 0 && newValue <= 2147483647LL))
             newValue = g_reflect[magic].has_dflt ? g_reflect[magic].dflt : 0;
         verified = JS_ToString(ctx, JS_NewInt64(ctx, newValue));
@@ -1629,6 +1663,10 @@ int element_declare_reflections(JSContext *ctx, const char *iface, const ElRefle
         case REFLECT_URL:             t = IDL_USVSTRING; break;
         case REFLECT_ULONG:           t = IDL_UNSIGNED_LONG; break;
         case REFLECT_LONG:            t = IDL_LONG; break;
+        case REFLECT_STRING_NULL_EMPTY: t = IDL_DOMSTRING; break;
+        case REFLECT_LONG_NON_NEGATIVE: t = IDL_LONG; break;
+        case REFLECT_ULONG_POSITIVE:
+        case REFLECT_ULONG_POSITIVE_FALLBACK: t = IDL_UNSIGNED_LONG; break;
         /* A DOMString whose getter has two more steps. */
         case REFLECT_ENUM:            t = IDL_DOMSTRING; break;
         case REFLECT_ENUM_NULLABLE:   t = IDL_DOMSTRING_NULLABLE; break;
@@ -1652,7 +1690,7 @@ int element_declare_reflections(JSContext *ctx, const char *iface, const ElRefle
                "a reflection declared [ReflectRange] on a kind whose getter has no clamp — §2.6.2 allows it "
                "only on `unsigned long`, and §2.6.1's other branches have no minimum or maximum to pull a "
                "value to");
-        DCHECK(r[i].kind == REFLECT_ULONG || r[i].kind == REFLECT_LONG || !r[i].has_dflt,
+        DCHECK(reflect_is_ulong(r[i].kind) || r[i].kind == REFLECT_LONG || !r[i].has_dflt,
                "a reflection declared [ReflectDefault] on a kind whose steps do not read it — §2.6.2 allows "
                "it only on double, long or unsigned long, and a default the getter never consults is "
                "indistinguishable from a member with no default at all");
@@ -1660,7 +1698,8 @@ int element_declare_reflections(JSContext *ctx, const char *iface, const ElRefle
         DCHECK(r[i].kind != REFLECT_LONG || !r[i].has_dflt ||
                (r[i].dflt >= -2147483648LL && r[i].dflt <= 2147483647LL),
                "a reflected `long` declared a [ReflectDefault] outside §3.2.4.5's long range");
-        g_reflect_set[g_reflect_n] = idl_setter_id(ctx, t, false, js_el_reflect_set, g_reflect_n);
+        g_reflect_set[g_reflect_n] = idl_setter_id(ctx, t, r[i].kind == REFLECT_STRING_NULL_EMPTY, js_el_reflect_set,
+                                                   g_reflect_n);
         g_reflect_n++;
     }
     return base;
