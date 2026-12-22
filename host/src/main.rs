@@ -19,6 +19,7 @@ mod bad_message;
 mod bitmap_font;
 mod chrome;
 mod chrome_document;
+mod conditions;
 mod confirmation;
 mod egress_list;
 mod environment;
