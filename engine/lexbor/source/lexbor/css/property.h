@@ -46,6 +46,18 @@ lxb_css_property_display_t;
 
 typedef lxb_css_value_integer_type_t lxb_css_property_order_t;
 
+/* css-multicol-2 §4 "The number and size of columns". `columns` holds the CSS-wide keyword of a whole value in
+   `width`, and no `column-wrap`, which it resets. */
+typedef lxb_css_value_length_type_t lxb_css_property_column_width_t;
+typedef lxb_css_value_integer_type_t lxb_css_property_column_count_t;
+typedef lxb_css_value_length_type_t lxb_css_property_column_height_t;
+typedef struct {
+    lxb_css_property_column_width_t  width;
+    lxb_css_property_column_count_t  count;
+    lxb_css_property_column_height_t height;
+}
+lxb_css_property_columns_t;
+
 typedef struct {
     lxb_css_visibility_type_t type;
 }
@@ -1464,6 +1476,58 @@ lxb_css_property_inset_inline_end_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_inset_inline_end_serialize(const void *style,
                                             lexbor_serialize_cb_f cb, void *ctx);
+
+/* Column-width, column-count, column-height and columns. */
+
+LXB_API void *
+lxb_css_property_column_width_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_column_width_destroy(lxb_css_memory_t *memory,
+                                       void *property, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_column_width_serialize(const void *property,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_column_count_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_column_count_destroy(lxb_css_memory_t *memory,
+                                       void *property, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_column_count_serialize(const void *property,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_column_height_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_column_height_destroy(lxb_css_memory_t *memory,
+                                       void *property, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_column_height_serialize(const void *property,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_columns_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_columns_destroy(lxb_css_memory_t *memory,
+                                       void *property, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_columns_serialize(const void *property,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_columns_longhand(lxb_css_memory_t *memory, const void *style, size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_columns_compose(lxb_css_memory_t *memory, const void *const *values, void **out);
 
 /* Text-justify. */
 

@@ -2675,6 +2675,192 @@ lxb_css_property_inset_inline_end_serialize(const void *style,
     return lxb_css_property_top_serialize(style, cb, ctx);
 }
 
+/* Column-width, column-count, column-height and columns: css-multicol-2 §4. */
+
+void *
+lxb_css_property_column_width_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_column_width_t));
+}
+
+void *
+lxb_css_property_column_width_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_column_width_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_type_sr(property, cb, ctx);
+}
+
+void *
+lxb_css_property_column_count_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_column_count_t));
+}
+
+void *
+lxb_css_property_column_count_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_column_count_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_integer_type_sr(property, cb, ctx);
+}
+
+void *
+lxb_css_property_column_height_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_column_height_t));
+}
+
+void *
+lxb_css_property_column_height_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property_column_height_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_length_type_sr(property, cb, ctx);
+}
+
+void *
+lxb_css_property_columns_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_columns_t));
+}
+
+void *
+lxb_css_property_columns_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+/* `[ <'column-width'> || <'column-count'> ] [ / <'column-height'> ]?`, each component that is `auto` omitted. */
+lxb_status_t
+lxb_css_property_columns_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+    static const lexbor_str_t str_height = lexbor_str(" / ");
+    const lxb_css_property_columns_t *columns = property;
+    bool width = columns->width.type != LXB_CSS_VALUE_AUTO;
+    lxb_status_t status;
+
+    if (width || columns->count.type == LXB_CSS_VALUE_AUTO) {
+        status = lxb_css_value_length_type_sr(&columns->width, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    if (columns->count.type != LXB_CSS_VALUE_AUTO && columns->count.type != LXB_CSS_VALUE__UNDEF) {
+        if (width) {
+            lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+        }
+
+        status = lxb_css_value_integer_type_sr(&columns->count, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    if (columns->height.type != LXB_CSS_VALUE_AUTO && columns->height.type != LXB_CSS_VALUE__UNDEF) {
+        lexbor_serialize_write(cb, str_height.data, str_height.length, ctx, status);
+
+        return lxb_css_value_length_type_sr(&columns->height, cb, ctx);
+    }
+
+    return LXB_STATUS_OK;
+}
+
+LXB_API void *
+lxb_css_property_columns_longhand(lxb_css_memory_t *memory, const void *style, size_t index)
+{
+    const lxb_css_property_columns_t *columns = style;
+    bool wide = lxb_css_property_value_is_wide(columns->width.type)
+                && columns->count.type == LXB_CSS_VALUE__UNDEF;
+    lxb_css_property_column_width_t *width;
+    lxb_css_property_column_count_t *count;
+    lxb_css_property__keyword_t *wrap;
+
+    DCHECK(index < 4, "the columns shorthand was asked for a fifth longhand");
+
+    switch (index) {
+        case 1:
+            count = lxb_css_property_column_count_create(memory);
+            if (count != NULL) {
+                *count = columns->count;
+                if (wide) {
+                    count->type = columns->width.type;
+                }
+            }
+            return count;
+
+        case 3:
+            wrap = lxb_css_property__keyword_create(memory);
+            if (wrap != NULL) {
+                wrap->type = wide ? columns->width.type : LXB_CSS_VALUE_AUTO;
+            }
+            return wrap;
+
+        default:
+            width = lxb_css_property_column_width_create(memory);
+            if (width != NULL) {
+                *width = index == 0 || wide ? columns->width : columns->height;
+            }
+            return width;
+    }
+}
+
+/* Chrome 159.0.8154.112 writes `columns` whatever `column-wrap` holds beside it, and an `initial` longhand beside
+   others that are no CSS-wide keyword (`columns: 2; column-width: initial` reads back `initial 2`), as it does for
+   `gap`; any other CSS-wide keyword composes only when every longhand holds it. */
+LXB_API lxb_status_t
+lxb_css_property_columns_compose(lxb_css_memory_t *memory, const void *const *values, void **out)
+{
+    const lxb_css_property_column_width_t *width = values[0];
+    const lxb_css_property_column_count_t *count = values[1];
+    const lxb_css_property_column_height_t *height = values[2];
+    const lxb_css_property__keyword_t *wrap = values[3];
+    const lxb_css_value_type_t types[4] = { width->type, count->type, height->type, wrap->type };
+    lxb_css_property_columns_t *columns;
+    bool same = true, wide = false;
+    size_t i;
+
+    *out = NULL;
+
+    for (i = 0; i < 4; i++) {
+        same = same && types[i] == types[0];
+        wide = wide || (types[i] != LXB_CSS_VALUE_INITIAL && lxb_css_property_value_is_wide(types[i]));
+    }
+
+    if (wide && !same) {
+        return LXB_STATUS_OK;
+    }
+
+    columns = lxb_css_property_columns_create(memory);
+    if (columns == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    columns->width = *width;
+    if (!same || !lxb_css_property_value_is_wide(types[0])) {
+        columns->count = *count;
+        columns->height = *height;
+    }
+
+    *out = columns;
+
+    return LXB_STATUS_OK;
+}
+
 /* Text-justify. */
 
 LXB_API void *

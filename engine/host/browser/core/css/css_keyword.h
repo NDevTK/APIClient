@@ -176,7 +176,9 @@
     X(CAPITALIZE,         "capitalize") \
     X(UPPERCASE,          "uppercase") \
     X(LOWERCASE,          "lowercase") \
-    X(MATH_AUTO,          "math-auto")
+    X(MATH_AUTO,          "math-auto") \
+    X(ALL,                "all") \
+    X(BALANCE,            "balance")
 
 /* INVALID is zero so a zeroed value that is not a keyword holds no keyword. */
 typedef enum {
@@ -206,6 +208,10 @@ typedef enum {
     CSS_KEYWORDS_BASELINE_SHIFT,
     CSS_KEYWORDS_FLEX_BASIS,
     CSS_KEYWORDS_GAP,
+    CSS_KEYWORDS_COLUMN_SIZE,
+    CSS_KEYWORDS_COLUMN_WRAP,
+    CSS_KEYWORDS_COLUMN_SPAN,
+    CSS_KEYWORDS_COLUMN_FILL,
     CSS_KEYWORDS_TEXT_SPACING,
     CSS_KEYWORDS_TEXT_TRANSFORM,
     CSS_KEYWORDS_POSITION,

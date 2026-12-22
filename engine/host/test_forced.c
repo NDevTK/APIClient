@@ -2341,6 +2341,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/innertext.h"
 #include "fixture/scrollarea.h"
 #include "fixture/fontvariant.h"
+#include "fixture/multicol.h"
 #include "fixture/texttransform.h"
 #include "fixture/formchain.h"
 #include "fixture/flexwide.h"
@@ -3394,6 +3395,7 @@ TF_DOCS[] = {
     { "counters", HTML_COUNTERS },
     { "quotes", HTML_QUOTES },
     { "fontvariant", HTML_FONTVARIANT },
+    { "multicol", HTML_MULTICOL },
     { "texttransform", HTML_TEXTTRANSFORM },
     { "globalcall", HTML_GLOBALCALL },
     { "dynfuncsink", HTML_DYNFUNCSINK },

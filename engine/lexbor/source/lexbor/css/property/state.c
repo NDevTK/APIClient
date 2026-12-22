@@ -7316,6 +7316,174 @@ lxb_css_property_state_column_gap(lxb_css_parser_t *parser,
     return lxb_css_property_state_gap_longhand(parser, token, declar->u.column_gap);
 }
 
+/* One component of css-multicol-2 §4's `columns`, consumed into `width` or `count`: `<length [0,∞]> | auto` or
+   `<integer [1,∞]> | auto`, either one NULL where the grammar does not take it. Answers which was set, `*is_auto`
+   for the keyword, which sets neither. */
+typedef enum { LXB_CSS_COLUMNS_PART_NONE = 0, LXB_CSS_COLUMNS_PART_AUTO, LXB_CSS_COLUMNS_PART_WIDTH, LXB_CSS_COLUMNS_PART_COUNT }
+lxb_css_columns_part_t;
+
+static lxb_css_columns_part_t
+lxb_css_property_state_columns_part(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                                    lxb_css_value_length_type_t *width, lxb_css_value_integer_type_t *count)
+{
+    lxb_css_math_node_t *root;
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        if (lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                  lxb_css_syntax_token_ident(token)->length) != LXB_CSS_VALUE_AUTO)
+        {
+            return LXB_CSS_COLUMNS_PART_NONE;
+        }
+        lxb_css_syntax_parser_consume(parser);
+        return LXB_CSS_COLUMNS_PART_AUTO;
+    }
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION) {
+        if (lxb_css_math_function_by_name(lxb_css_syntax_token_function(token)->data,
+                                          lxb_css_syntax_token_function(token)->length)
+            == LXB_CSS_MATH_FUNCTION__UNDEF)
+        {
+            return LXB_CSS_COLUMNS_PART_NONE;
+        }
+        root = lxb_css_math_parse(parser, token, LXB_CSS_MATH_PRODUCTION_LENGTH);
+        if (root == NULL || lxb_css_math_type_is_failure(&root->type)) {
+            return LXB_CSS_COLUMNS_PART_NONE;
+        }
+        if (width != NULL && lxb_css_math_type_matches(&root->type, LXB_CSS_MATH_PRODUCTION_LENGTH)) {
+            width->type = LXB_CSS_VALUE__MATH;
+            width->math = root;
+            return LXB_CSS_COLUMNS_PART_WIDTH;
+        }
+        if (count != NULL && lxb_css_math_type_matches(&root->type, LXB_CSS_MATH_PRODUCTION_INTEGER)) {
+            count->type = LXB_CSS_VALUE__MATH;
+            count->math = root;
+            return LXB_CSS_COLUMNS_PART_COUNT;
+        }
+        return LXB_CSS_COLUMNS_PART_NONE;
+    }
+
+    /* `0` is a <length> and no <integer [1,∞]>. */
+    if (width != NULL && lxb_css_property_state_length(parser, token, &width->length)) {
+        width->type = LXB_CSS_VALUE__LENGTH;
+        return width->length.num < 0 ? LXB_CSS_COLUMNS_PART_NONE : LXB_CSS_COLUMNS_PART_WIDTH;
+    }
+
+    if (count != NULL && lxb_css_property_state_integer(parser, token, &count->integer)) {
+        count->type = LXB_CSS_VALUE__INTEGER;
+        return count->integer.num < 1 ? LXB_CSS_COLUMNS_PART_NONE : LXB_CSS_COLUMNS_PART_COUNT;
+    }
+
+    return LXB_CSS_COLUMNS_PART_NONE;
+}
+
+/* A longhand's value: a CSS-wide keyword or one component. */
+static bool
+lxb_css_property_state_columns_longhand(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                                        lxb_css_value_length_type_t *width, lxb_css_value_integer_type_t *count,
+                                        lxb_css_value_type_t *type)
+{
+    lxb_css_value_type_t wide = lxb_css_property_state_css_wide(token);
+
+    if (wide != LXB_CSS_VALUE__UNDEF) {
+        *type = wide;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    switch (lxb_css_property_state_columns_part(parser, token, width, count)) {
+        case LXB_CSS_COLUMNS_PART_NONE:
+            return lxb_css_parser_failed(parser);
+        case LXB_CSS_COLUMNS_PART_AUTO:
+            *type = LXB_CSS_VALUE_AUTO;
+            return lxb_css_parser_success(parser);
+        default:
+            return lxb_css_parser_success(parser);
+    }
+}
+
+bool
+lxb_css_property_state_column_width(lxb_css_parser_t *parser,
+                                    const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_columns_longhand(parser, token, declar->u.column_width, NULL,
+                                                   &declar->u.column_width->type);
+}
+
+bool
+lxb_css_property_state_column_count(lxb_css_parser_t *parser,
+                                    const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_columns_longhand(parser, token, NULL, declar->u.column_count,
+                                                   &declar->u.column_count->type);
+}
+
+bool
+lxb_css_property_state_column_height(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_columns_longhand(parser, token, declar->u.column_height, NULL,
+                                                   &declar->u.column_height->type);
+}
+
+/* css-multicol-2 §4.5 "The column-width, column-count, and column-height Shorthand: The columns Property":
+   `[ <'column-width'> || <'column-count'> ] [ / <'column-height'> ]?`. */
+bool
+lxb_css_property_state_columns(lxb_css_parser_t *parser,
+                               const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_columns_t *columns = declar->u.columns;
+    lxb_css_value_type_t wide = lxb_css_property_state_css_wide(token);
+    unsigned parts = 0;
+
+    if (wide != LXB_CSS_VALUE__UNDEF) {
+        columns->width.type = wide;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    columns->width.type = columns->count.type = columns->height.type = LXB_CSS_VALUE_AUTO;
+    while (token->type != LXB_CSS_SYNTAX_TOKEN__END && token->type != LXB_CSS_SYNTAX_TOKEN_DELIM) {
+        if (parts++ == 2
+            || lxb_css_property_state_columns_part(parser, token,
+                                                   columns->width.type == LXB_CSS_VALUE_AUTO ? &columns->width : NULL,
+                                                   columns->count.type == LXB_CSS_VALUE_AUTO ? &columns->count : NULL)
+               == LXB_CSS_COLUMNS_PART_NONE)
+        {
+            return lxb_css_parser_failed(parser);
+        }
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+
+    if (parts == 0) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_DELIM) {
+        if (lxb_css_syntax_token_delim(token)->character != '/') {
+            return lxb_css_parser_failed(parser);
+        }
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+        if (lxb_css_property_state_columns_part(parser, token, &columns->height, NULL) == LXB_CSS_COLUMNS_PART_NONE) {
+            return lxb_css_parser_failed(parser);
+        }
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+
+    return token->type == LXB_CSS_SYNTAX_TOKEN__END ? lxb_css_parser_success(parser)
+                                                    : lxb_css_parser_failed(parser);
+}
+
 /* css-text-4 §8.1 "Word Spacing: the word-spacing property" and §8.2 "Tracking: the letter-spacing property":
    `normal | <length-percentage>`, negative values included. */
 static bool

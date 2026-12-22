@@ -125,6 +125,19 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        <length-percentage [0,∞]> | <line-width>`, whose <line-width> keywords Chrome 155 refuses. */
     case CSS_KEYWORDS_GAP:
         return k == CSS_KEYWORD_NORMAL;
+    /* css-multicol-2 §4.1 "The Inline Size of Columns: the column-width property" and §4.2 "The Block Size of Columns:
+       the column-height property": `auto | <length [0,∞]>`. */
+    case CSS_KEYWORDS_COLUMN_SIZE:
+        return k == CSS_KEYWORD_AUTO;
+    /* css-multicol-2 §4.4 "The overflow direction: the column-wrap property" */
+    case CSS_KEYWORDS_COLUMN_WRAP:
+        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_WRAP || k == CSS_KEYWORD_NOWRAP;
+    /* css-multicol-2 §7.1 "column-span" and §8.1 "Column Balancing: the column-fill property". Chrome 159.0.8154.112
+       refuses the first's `auto` and `<integer>`, and the second's `balance-all`. */
+    case CSS_KEYWORDS_COLUMN_SPAN:
+        return k == CSS_KEYWORD_NONE || k == CSS_KEYWORD_ALL;
+    case CSS_KEYWORDS_COLUMN_FILL:
+        return k == CSS_KEYWORD_BALANCE || k == CSS_KEYWORD_AUTO;
     /* css-text-4 §8.1 "Word Spacing: the word-spacing property" and §8.2 "Tracking: the letter-spacing property":
        `normal | <length-percentage>`. */
     case CSS_KEYWORDS_TEXT_SPACING:

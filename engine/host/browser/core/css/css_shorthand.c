@@ -2176,8 +2176,9 @@ char *css_shorthand_serialize_value_in(const char *shorthand, const char *const 
     }
     w = css_sh_wide_value(values, row->n, &wide);
     /* Chrome 155 writes `gap` over an `initial` longhand beside a value (`row-gap: initial; column-gap: 1px`
-       reads back `gap: initial 1px`), so lexbor's `gap` composer, which states that rule, decides the mixture. */
-    if (w < 0 && strcmp(row->name, "gap") == 0) return css_sh_lexbor_value(row, values, form);
+       reads back `gap: initial 1px`), and Chrome 159 `columns`, so lexbor's composer, which states that rule for the
+       two, decides the mixture. */
+    if (w < 0 && (strcmp(row->name, "gap") == 0 || strcmp(row->name, "columns") == 0)) return css_sh_lexbor_value(row, values, form);
     /* Chrome 155 admits `initial` beside other values into `outline` (AllowInitialInShorthand), and no other
        CSS-wide keyword. */
     if (w < 0 && row->kind == CSS_SH_OUTLINE && css_sh_wide_only_initial(values, row->n))
@@ -3026,6 +3027,7 @@ bool css_shorthand_complete_for(const char *longhand)
         /* css-gaps-1 §2.2's `gap`, a registry row, is the only shorthand over these two (§2.4's `grid-gap` is a
            name of it). */
         "row-gap", "column-gap",
+        "column-width", "column-count", "column-height", "column-wrap", "column-span", "column-fill",
         /* css-fonts-4 §2.8.5's `font-synthesis`, a registry row, is the only shorthand over these three; Chrome 155's
            `font` does not reset them. */
         "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps",

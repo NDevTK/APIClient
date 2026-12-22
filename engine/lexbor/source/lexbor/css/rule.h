@@ -217,6 +217,10 @@ struct lxb_css_rule_declaration {
         lxb_css_property_place_self_t            *place_self;
         lxb_css_property_place_items_t           *place_items;
         lxb_css_property_row_gap_t               *row_gap;
+        lxb_css_property_column_width_t          *column_width;
+        lxb_css_property_column_count_t          *column_count;
+        lxb_css_property_column_height_t         *column_height;
+        lxb_css_property_columns_t               *columns;
         lxb_css_property_column_gap_t            *column_gap;
         lxb_css_property_gap_t                   *gap;
         lxb_css_property_font_synthesis_t        *font_synthesis;

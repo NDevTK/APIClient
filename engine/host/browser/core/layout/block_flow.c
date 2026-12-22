@@ -224,6 +224,20 @@ bool block_flow_float_is_right(lxb_dom_element_t *f)
     return !used_value_containing_block_is_rtl(f);
 }
 
+/* css-multicol-2 §3 "The multi-column model": "An element whose column-width, column-count, or column-height
+   property is not auto establishes a multi-column container", for §4.1's "block containers except table wrapper
+   boxes".
+   Named residual. Not covered: the column boxes, so a multicol container's content is laid out in one column of the
+   container's whole width. Next diff builds: §4.6's used column count and width, and §3's fragmentation of the
+   container's content over column boxes, balanced by §8.1. Absence shows as: a container under `column-count: 2`
+   about twice as tall as Chrome's, with one line box where Chrome has two beside each other. */
+static bool bf_is_multicol_container(lxb_dom_element_t *el, CssDisplay d)
+{
+    return block_flow_display_is_block_container(d) &&
+           (!css_computed_length_is(el, "column-width", CSS_KEYWORD_AUTO) || !bf_computed_is(el, "column-count", "auto") ||
+            !css_computed_length_is(el, "column-height", CSS_KEYWORD_AUTO));
+}
+
 static bool bf_establishes_block_formatting_context(lxb_dom_element_t *el)
 {
     CssDisplay d;
@@ -253,7 +267,7 @@ static bool bf_establishes_block_formatting_context(lxb_dom_element_t *el)
              block boxes" and a table wrapper is a block box that is not a block container, which is the one
              shape that list does not reach. */
           table_wrapper_generates(d);
-    if (bfc) return true;
+    if (bfc || bf_is_multicol_container(el, d)) return true;
     if (css_computed_keyword_is(el, "overflow-x", CSS_KEYWORD_VISIBLE) &&
         css_computed_keyword_is(el, "overflow-y", CSS_KEYWORD_VISIBLE))
         return false;

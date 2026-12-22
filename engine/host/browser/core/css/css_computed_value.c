@@ -3018,6 +3018,30 @@ bool css_computed_transform_style_is_preserve_3d(lxb_dom_element_t *el)
     return preserve;
 }
 
+/* css-multicol-2 §4.3 "The Number of Columns: the column-count property": `Computed value: specified value`, a math
+   function resolved to the nearest integer (css-values-4 §10.9) and clamped to the row's `[1,∞]`. CONSUMES `spec`. */
+static char *css_cv_column_count(lxb_dom_element_t *el, char *spec)
+{
+    CssCvFontCtx slot;
+    CssFontMetrics font;
+    double v;
+    char *out;
+
+    if (strchr(spec, '(') == NULL) return spec;
+    font = css_cv_font_metrics(&slot, el, "column-count");
+    if (!css_length_math_number(css_cv_realm(el), &font, spec, &v)) {
+        DFAILF("`column-count: %s` was parsed as an integer math function and resolves to no number", spec);
+        return spec;
+    }
+    v = floor(v + 0.5);
+    if (!(v >= 1.0)) v = 1.0;
+    if (v > (double)INT_MAX) v = (double)INT_MAX;
+    free(spec);
+    CHECK((out = malloc(16)) != NULL, "out of memory for a computed column-count");
+    snprintf(out, 16, "%d", (int)v);
+    return out;
+}
+
 /* css-color-4 §3.3 "Transparency: the opacity property": `<opacity-value> = <number> | <percentage>`, with
    "Percentages: map to the range [0,1]" and `Computed value: specified number, clamped to the range [0,1]`.
    A value that fails the grammar here is a substituted `var()` (lexbor validated every other declaration), which
@@ -4184,6 +4208,8 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        computed value is the specified one (lexbor's row serializes each string quoted). */
     case CSS_PROPERTY_QUOTES:
         return spec;
+    case CSS_PROPERTY_COLUMN_COUNT:
+        return css_cv_column_count(el, spec);
     case CSS_PROPERTY_FONT_VARIANT_LIGATURES:
     case CSS_PROPERTY_FONT_VARIANT_NUMERIC:
     case CSS_PROPERTY_FONT_VARIANT_EAST_ASIAN:

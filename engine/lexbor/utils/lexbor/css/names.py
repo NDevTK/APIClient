@@ -381,6 +381,13 @@ styles = {
     # 155 refuses it in all four names. §2.4 "Legacy Gap Properties" makes each grid-* name a legacy name alias
     # (css-cascade-5 §3.1 "Property Aliasing"): "name_aliases" are further names of the row's one property.
     "row-gap": {"values": ["normal", "_length", "_percentage", "_math"], "name_aliases": ["grid-row-gap"], "initial": "&(lxb_css_property_row_gap_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "column-width": {"values": ["auto", "_length", "_math"], "initial": "&(lxb_css_property_column_width_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "column-count": {"values": ["auto", "_integer", "_math"], "initial": "&(lxb_css_property_column_count_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "column-height": {"values": ["auto", "_length", "_math"], "initial": "&(lxb_css_property_column_height_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "column-wrap": {"values": ["auto", "wrap", "nowrap"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "columns": {"values": ["auto"], "longhands": ["column-width", "column-count", "column-height", "column-wrap"], "initial": "&(lxb_css_property_columns_t) {.width = {.type = LXB_CSS_VALUE_AUTO}, .count = {.type = LXB_CSS_VALUE_AUTO}, .height = {.type = LXB_CSS_VALUE_AUTO}}"},
+    "column-span": {"values": ["none", "all"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
+    "column-fill": {"values": ["balance", "auto"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_BALANCE}"},
     "column-gap": {"values": ["normal", "_length", "_percentage", "_math"], "name_aliases": ["grid-column-gap"], "initial": "&(lxb_css_property_column_gap_t) {.type = LXB_CSS_VALUE_NORMAL}"},
     "gap": {"values": [], "longhands": ["row-gap", "column-gap"], "name_aliases": ["grid-gap"], "initial": "&(lxb_css_property_gap_t) {.row = {.type = LXB_CSS_VALUE_NORMAL}, .column = {.type = LXB_CSS_VALUE_NORMAL}}"},
 

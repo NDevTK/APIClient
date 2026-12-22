@@ -334,6 +334,18 @@ LXB_API bool
 lxb_css_property_state_place_items(lxb_css_parser_t *parser,
                                    const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool
+lxb_css_property_state_column_width(lxb_css_parser_t *parser,
+                                       const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
+lxb_css_property_state_column_count(lxb_css_parser_t *parser,
+                                       const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
+lxb_css_property_state_column_height(lxb_css_parser_t *parser,
+                                       const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
+lxb_css_property_state_columns(lxb_css_parser_t *parser,
+                                       const lxb_css_syntax_token_t *token, void *ctx);
+LXB_API bool
 lxb_css_property_state_row_gap(lxb_css_parser_t *parser,
                                const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool

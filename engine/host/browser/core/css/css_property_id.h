@@ -89,6 +89,8 @@ typedef enum {
     X(FLEX_BASIS,          "flex-basis",          LXB_CSS_PROPERTY_FLEX_BASIS,     LENGTH, NON_NEGATIVE, FLEX_BASIS) \
     X(ROW_GAP,             "row-gap",             LXB_CSS_PROPERTY_ROW_GAP,        LENGTH, NON_NEGATIVE, GAP)     \
     X(COLUMN_GAP,          "column-gap",          LXB_CSS_PROPERTY_COLUMN_GAP,     LENGTH, NON_NEGATIVE, GAP)     \
+    X(COLUMN_WIDTH,        "column-width",        LXB_CSS_PROPERTY_COLUMN_WIDTH,   LENGTH, NON_NEGATIVE, COLUMN_SIZE) \
+    X(COLUMN_HEIGHT,       "column-height",       LXB_CSS_PROPERTY_COLUMN_HEIGHT,  LENGTH, NON_NEGATIVE, COLUMN_SIZE) \
     X(LETTER_SPACING,      "letter-spacing",      LXB_CSS_PROPERTY_LETTER_SPACING, LENGTH, ALL, TEXT_SPACING)     \
     X(WORD_SPACING,        "word-spacing",        LXB_CSS_PROPERTY_WORD_SPACING,   LENGTH, ALL, TEXT_SPACING)     \
     X(LINE_HEIGHT,         "line-height",         LXB_CSS_PROPERTY_LINE_HEIGHT,    LINE_HEIGHT, NON_NEGATIVE, NONE) \
@@ -123,6 +125,9 @@ typedef enum {
     X(FONT_VARIANT_CAPS,   "font-variant-caps",   LXB_CSS_PROPERTY_FONT_VARIANT_CAPS, KEYWORD, ALL, FONT_VARIANT_CAPS) \
     X(FONT_VARIANT_POSITION, "font-variant-position", LXB_CSS_PROPERTY_FONT_VARIANT_POSITION, KEYWORD, ALL, FONT_VARIANT_POSITION) \
     X(FONT_VARIANT_EMOJI,  "font-variant-emoji",  LXB_CSS_PROPERTY_FONT_VARIANT_EMOJI, KEYWORD, ALL, FONT_VARIANT_EMOJI) \
+    X(COLUMN_WRAP,         "column-wrap",         LXB_CSS_PROPERTY_COLUMN_WRAP,    KEYWORD, ALL, COLUMN_WRAP)     \
+    X(COLUMN_SPAN,         "column-span",         LXB_CSS_PROPERTY_COLUMN_SPAN,    KEYWORD, ALL, COLUMN_SPAN)     \
+    X(COLUMN_FILL,         "column-fill",         LXB_CSS_PROPERTY_COLUMN_FILL,    KEYWORD, ALL, COLUMN_FILL)     \
     X(TEXT_TRANSFORM,      "text-transform",      LXB_CSS_PROPERTY_TEXT_TRANSFORM, KEYWORD, ALL, TEXT_TRANSFORM)  \
     X(OVERFLOW_X,          "overflow-x",          LXB_CSS_PROPERTY_OVERFLOW_X,     KEYWORD, ALL, OVERFLOW)        \
     X(OVERFLOW_Y,          "overflow-y",          LXB_CSS_PROPERTY_OVERFLOW_Y,     KEYWORD, ALL, OVERFLOW)        \
@@ -229,6 +234,7 @@ typedef enum {
     X(COUNTER_RESET,       "counter-reset",       LXB_CSS_PROPERTY_COUNTER_RESET,  TEXT, ALL, UNTYPED)            \
     X(COUNTER_INCREMENT,   "counter-increment",   LXB_CSS_PROPERTY_COUNTER_INCREMENT, TEXT, ALL, UNTYPED)         \
     X(COUNTER_SET,         "counter-set",         LXB_CSS_PROPERTY_COUNTER_SET,    TEXT, ALL, UNTYPED)            \
+    X(COLUMN_COUNT,        "column-count",        LXB_CSS_PROPERTY_COLUMN_COUNT,   TEXT, ALL, UNTYPED)            \
     X(QUOTES,              "quotes",              LXB_CSS_PROPERTY_QUOTES,         TEXT, ALL, UNTYPED)            \
     X(FONT_VARIANT_LIGATURES, "font-variant-ligatures", LXB_CSS_PROPERTY_FONT_VARIANT_LIGATURES, TEXT, ALL, UNTYPED) \
     X(FONT_VARIANT_NUMERIC, "font-variant-numeric", LXB_CSS_PROPERTY_FONT_VARIANT_NUMERIC, TEXT, ALL, UNTYPED) \
