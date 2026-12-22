@@ -799,6 +799,8 @@ mod tests {
             address: address.to_owned(),
             resolved: None,
             operations: vec![],
+            operations_by_example: false,
+            sent_here: Default::default(),
             address_spans: vec![Segment {
                 text: address.to_owned(),
                 provenance: Provenance::Observed,

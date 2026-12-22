@@ -25,13 +25,13 @@ use apiclient_view::endpoint::GroupKey;
 use apiclient_view::identity::{Identity, Line};
 use apiclient_view::surface::{
     ApiRow, Construct, Feed, GapRow, ParkedRow, ParkedSearch, RefusedRow, Row, RowKey, Search,
-    Witness,
+    SentHere, Witness,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::document_name::name_parent;
-use crate::groups::{Groups, Moved};
+use crate::groups::{self, Groups, Moved};
 use crate::observed::{self, Endpoint, Exchange, Kept};
 use crate::splits::{self, Splits};
 use crate::{api_row, entry_row, finding_row, parked_row};
@@ -786,12 +786,58 @@ impl RecordStore {
             self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
             let moved = self.groups.observe(&key, &self.splits);
             self.regroup(moved);
+            self.tell_records(&key);
         }
         new
     }
 
+    /// What the page itself sent to the addresses of `key`'s template, by whatever method and for whatever operation: each
+    /// header by the value it was last sent with there.
+    fn sent_here(&self, key: &GroupKey) -> SentHere {
+        let mut here = SentHere::default();
+        let mut methods = BTreeSet::new();
+        let mut alike: Vec<&Endpoint> = self
+            .observed
+            .values()
+            .filter(|e| e.row.key.origin == key.origin && splits::alike(&e.row.key, key))
+            .collect();
+        alike.sort_by(|a, b| a.row.key.cmp(&b.row.key));
+        for e in alike {
+            methods.insert(&e.row.key.method);
+            for (name, value) in e.row.requests.iter().flat_map(|r| &r.headers) {
+                let same = |(n, _): &&mut (String, String)| n.eq_ignore_ascii_case(name);
+                match here.headers.iter_mut().find(same) {
+                    Some((_, v)) => v.clone_from(value),
+                    None => here.headers.push((name.clone(), value.clone())),
+                }
+            }
+        }
+        let mut methods = methods.into_iter();
+        here.method = methods.next().filter(|_| methods.next().is_none()).cloned();
+        here
+    }
+
+    /// The records of `key`'s template told what the page sent there.
+    fn tell_records(&mut self, key: &GroupKey) {
+        let here = self.sent_here(key);
+        for (partition, identity) in self.groups.alike(key) {
+            let at = RowKey::Record(partition, identity);
+            let Some(Row::Api(a)) = self.feed.get(&at) else {
+                panic!("a group holds a record the feed does not")
+            };
+            if a.sent_here != here {
+                self.feed.edit(&at, |row| {
+                    if let Row::Api(a) = row {
+                        a.sent_here = here.clone();
+                    }
+                });
+            }
+        }
+    }
+
     /// API record `a` as it stands now, in its endpoint's group and in the feed.
-    fn api_row(&mut self, a: ApiRow) {
+    fn api_row(&mut self, mut a: ApiRow) {
+        a.sent_here = self.sent_here(&groups::key_of(&a, &self.splits).0);
         let moved = self.groups.put(&a, &self.splits);
         self.regroup(moved);
         self.feed.upsert(Row::Api(Box::new(a)));
@@ -2217,6 +2263,50 @@ mod tests {
         v["resolved"] = Value::Null;
         assert!(s.records(&mut r, &record_page(&[v.to_string()])).is_empty());
         assert_eq!(groups(&s), [("{f.arg0}".to_owned(), 2)]);
+    }
+
+    /// A record is told what the page sent to its address, whichever came first and by whatever method, and an operation
+    /// that only its body's example states is marked as one.
+    #[test]
+    fn a_record_knows_what_the_page_sent_there() {
+        let dir = Scratch::new("sent-here");
+        let mut s = dir.open();
+        let mut r = s.reporter("https://a.test");
+        let u = "https://a.test/gql";
+        let mut v: Value = serde_json::from_str(&concrete_line(A, u)).expect("a row");
+        v["method"] = Value::from("{o(ob@1#1).method}.normalize a method()");
+        v["headers"] = serde_json::json!({"Client-ID": "{o(ob@1#1).id}", "Accept": "*/*"});
+        let text = r#"{"operationName":"Play","variables":{}}"#;
+        let span = serde_json::json!({"text": text, "root": "{b}", "attackerSource": false, "shape": "{b}"});
+        v["body"] = serde_json::json!({"encoding": "text", "mime": "text/plain",
+                                       "nodes": [{"type": "string", "spans": [span]}]});
+        let got = s.records(&mut r, &record_page(&[v.to_string()]));
+        assert!(got.is_empty(), "{got:?}");
+        let row = |s: &RecordStore| {
+            let at = RowKey::Record(
+                "https://a.test".to_owned(),
+                Identity::parse(A).expect("one"),
+            );
+            match s.feed().get(&at) {
+                Some(Row::Api(a)) => a.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let a = row(&s);
+        assert_eq!(a.operations[0].value, "Play");
+        assert!(a.operations_by_example && !a.method_known());
+        assert_eq!(a.sent_here, SentHere::default());
+        let mut x = observed::tests::exchange("POST", u, "", "application/json");
+        x.headers = vec![("Client-Id".to_owned(), "k1".to_owned())];
+        s.observed(x.clone(), None);
+        let here = SentHere {
+            method: Some("POST".to_owned()),
+            headers: x.headers.clone(),
+        };
+        assert_eq!(row(&s).sent_here, here);
+        x.method = "PUT".to_owned();
+        s.observed(x, None);
+        assert_eq!(row(&s).sent_here.method, None, "two methods are none alone");
     }
 
     /// A batch is of each operation it states, on both sides, and an operation the solver has no name for takes any.

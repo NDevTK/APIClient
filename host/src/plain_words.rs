@@ -124,6 +124,26 @@ fn percent_decoded(s: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
 }
 
+/// What a function of the page answered, `f(ob@1#1).a`, and which field of it, less the engine's names of what it was given.
+fn called(name: &str) -> Option<String> {
+    let (function, rest) = name.split_once('(')?;
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.');
+    if function.is_empty() || !function.chars().all(word) {
+        return None;
+    }
+    let field = rest.rsplit_once(')')?.1.trim_start_matches('.');
+    // `f(…).headers(…).Accept`: what is read of the first answer on the way to the last.
+    let through = rest.split(").").skip(1).filter_map(|p| p.split_once('('));
+    let mut path: Vec<&str> = through.map(|(m, _)| m).collect();
+    path.extend((!field.is_empty()).then_some(field));
+    let of = format!("what the page's function `{function}` answers");
+    Some(if path.is_empty() {
+        of
+    } else {
+        format!("{of}, field {}", path.join("."))
+    })
+}
+
 /// What the engine's name of a source is, a reply's address shown without `origin` where it is the record's own.
 fn base(name: &str, origin: &str) -> String {
     let url = percent_decoded(name);
@@ -154,7 +174,7 @@ fn base(name: &str, origin: &str) -> String {
         "message.data" | "event.data" => "a message another window sends",
         "Date.now" | "Date.now()" => "the current time",
         "Math.random" | "Math.random()" => "a random number",
-        _ => return format!("`{name}`"),
+        _ => return called(name).unwrap_or_else(|| format!("`{name}`")),
     }
     .to_owned()
 }
@@ -168,12 +188,33 @@ pub fn entrance(shape: &str, origin: &str) -> String {
     }
 }
 
+/// Where the first unknown a spelling holds begins, less the braces of the texts it quotes.
+fn unknown_at(shape: &str) -> Option<usize> {
+    let (mut quoted, mut escaped) = (false, false);
+    shape.char_indices().find_map(|(k, c)| {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '{' if !quoted => return Some(k),
+            _ => {}
+        }
+        None
+    })
+}
+
 /// The engine's spelling of an unknown in words: `{location.search}[role]` is a field of the page's query. A spelling of
 /// another form stands as it is.
 pub fn source(shape: &str, origin: &str) -> String {
-    let Some((before, rest)) = shape.split_once('{') else {
+    // Several sources, each by its name.
+    if shape.contains(" & ") && !shape.contains('"') {
+        let each = shape.split(" & ").map(|s| source(s, origin));
+        return each.collect::<Vec<_>>().join(", and ");
+    }
+    let Some(at) = unknown_at(shape) else {
         return base(shape, origin);
     };
+    let (before, rest) = (&shape[..at], &shape[at + 1..]);
     let Some((name, tail)) = rest.split_once('}') else {
         return shape.to_owned();
     };
@@ -195,6 +236,15 @@ pub fn source(shape: &str, origin: &str) -> String {
             .replace('[', ".")
             .replace(']', "");
         return format!("{from}, field {}", field.trim_start_matches('.'));
+    }
+    // An algorithm of the engine's own, which it names in words, and a read with another unknown in it say nothing here.
+    let engine = |t: &str| {
+        ["{", "\u{1f}", "orphan", "ob@", "ar@"]
+            .iter()
+            .any(|n| t.contains(n))
+    };
+    if engine(tail) || tail.split('(').next().is_some_and(|t| t.contains(' ')) {
+        return format!("computed from {from}");
     }
     format!("{from}, after {}", tail.trim_start_matches('.'))
 }
@@ -255,7 +305,23 @@ mod tests {
                 "computed from the text after # in the page's address",
             ),
             ("{state}.id", "`state`, field id"),
+            (
+                "{o(ob@1f#1).headers(ob@1f#2).Accept}",
+                "what the page's function `o` answers, field headers.Accept",
+            ),
+            (
+                "{o(ob@1f#1).method}.normalize a method()",
+                "computed from what the page's function `o` answers, field method",
+            ),
             ("{torn", "{torn"),
+            (
+                "JSON.stringify(\"{\", \"q\", {body(ob@1f#1).q})",
+                "computed from what the page's function `body` answers, field q",
+            ),
+            (
+                "body(ob@1f#1).q & location.pathname",
+                "what the page's function `body` answers, field q, and the path of the page's address",
+            ),
         ] {
             assert_eq!(source(shape, "http://a.test"), words, "{shape}");
         }
