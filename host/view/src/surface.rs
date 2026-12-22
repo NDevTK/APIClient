@@ -609,6 +609,19 @@ pub struct PolicyBlock {
     pub poc: String,
 }
 
+/// One sender a path to a sink pinned (solve.h's `principalPins` row): the declared principal it compared and the
+/// value it must equal.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SenderPin {
+    pub principal: String,
+    pub equals: String,
+    /// The type the page wrote `equals` as, and whether it compared with `==`.
+    pub kind: String,
+    pub loose: bool,
+    /// The identity compared, the principal itself or a derivation of it; None where the engine names none.
+    pub subject: Option<String>,
+}
+
 /// One instance's parked search (solve.h's parked shape): how far it got and the source's declared delivery.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ParkedSearch {
@@ -618,8 +631,9 @@ pub struct ParkedSearch {
     pub reached: u64,
     /// Why no breakout can be built from this source into the sink (`noBreakout`), where the engine says.
     pub no_breakout: Option<String>,
-    /// The senders a path pinned by an unforgeable check waits on, as JSON text (`senderDemand`).
-    pub sender_demand: Option<String>,
+    /// The senders the search waits on behind unforgeable checks (`senderDemand`): each inner list is one path's, whose
+    /// senders are needed together, and any one list is enough. Empty where no path pinned a sender.
+    pub sender_demand: Vec<Vec<SenderPin>>,
     /// The policies that refused a breakout on its own path; empty where none did.
     pub policy_blocks: Vec<PolicyBlock>,
     pub delivery: FindingDelivery,
