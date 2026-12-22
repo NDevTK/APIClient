@@ -1057,6 +1057,10 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/rk/pixel", "image/gif", "GIF89a" },
     { "https://x.test/rk/style", "text/css", "a{}" },
     { "https://x.test/rk/code", "text/javascript", "1" },
+    { "https://x.test/rk/rows?of=7&cb=rkTake", "text/javascript", "rkTake({n:5});" },
+    { "https://x.test/rk/more?cb=rkIn.go", "text/javascript", "/**/rkIn.go([1]);" },
+    { "https://x.test/rk/lib?onload=rkReady", "text/javascript", "(function(){ rkReady(1); })();" },
+    { "https://x.test/rk/plain?v=rkMissing", "text/javascript", "rkReady(2); fetch('/rk/ran');" },
     /* fixture/csphop.h's requests, each answered over one redirect. */
     { "https://x.test/rr/f", "application/json", "{}", .to = "https://other.test/rr/f" },
     { "https://x.test/rr/x", "application/json", "{}", .to = "https://other.test/rr/x" },

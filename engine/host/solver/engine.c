@@ -99,6 +99,7 @@
 #include "solver/pending_index.h" /* which records a reply answers, without walking the frontier to find out */
 #include "solver/reply_record.h"  /* the answered sends, and the trail of them a flow's path has taken */
 #include "solver/assumption_log.h"
+#include "solver/named_callback.h"
 #include "solver/endpoint.h"    /* the @H surface, and one of the three tables no leak walk in this runtime can see */
 #include "solver/entry_point.h"
 #include "solver/novelty.h"     /* the identity set novelty_free gives back beside the @H surface */
@@ -12051,6 +12052,24 @@ static const char *flow_dyn_url(const Flow *f) {
     return f->dyn_url[f->script_i];
 }
 
+/* The running row's own code called `fn` with a value: where the row's address names that function, its reply is data
+   (quickjs.h's JSProgramCallFn). A library that calls the function it was given does so from a function of its own and
+   stays a file. */
+static void engine_program_call(JSContext *ctx, JSValueConst fn, JSAtom script_name, void *opaque) {
+    const Flow *f = flow_running();
+    const char *url = f ? flow_dyn_url(f) : NULL, *name;
+    ThreadWorkAnalysis span;
+
+    (void)opaque;
+    if (url == NULL || strchr(url, '?') == NULL) return;
+    thread_work_analysis_begin(&span);
+    name = JS_AtomToCString(ctx, script_name);
+    CHECK(name != NULL, "engine: OOM reading a running script's name");
+    if (!strcmp(name, url) && named_callback_is(ctx, url, fn)) endpoint_mark_data("GET", url);
+    JS_FreeCString(ctx, name);
+    thread_work_analysis_end(&span);
+}
+
 /* The `script` element it is the program of: HTML §4.12.1.1's "execute the script element" switches on el, and its
    classic arm brackets the run with §3.1.7 `currentScript`. The run is a work item that may start and complete in
    different scheduler steps, so the element must be answerable at the completion, not held in a C local. NULL past
@@ -17053,6 +17072,7 @@ static void engine_session_close(void) {
        session in this process still compiles and builds closures, so a standing hook would walk a registry that
        has been given back. */
     JS_SetOrphanBornHook(JS_GetRuntime(g_sess_ctx), NULL, NULL);
+    JS_SetProgramCallHook(JS_GetRuntime(g_sess_ctx), NULL, NULL);
     JS_SetModuleEvaluatedFunc(JS_GetRuntime(g_sess_ctx), NULL);
     JS_SetCompileStintHook(NULL);
     dyn_body_marks_end();
@@ -19739,6 +19759,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        would be asked about an unrebuilt frontier and engine_orphan_route would close the latch on the compile's
        first closure, before any claim existed. */
     JS_SetOrphanBornHook(JS_GetRuntime(ctx), engine_orphan_born, NULL);
+    JS_SetProgramCallHook(JS_GetRuntime(ctx), engine_program_call, NULL);
     JS_SetModuleEvaluatedFunc(JS_GetRuntime(ctx), engine_module_evaluated);
     JS_SetCompileStintHook(engine_compile_stint);
     dyn_body_marks_begin();
