@@ -35,6 +35,9 @@ static const char HTML_OWNSPLIT[] =
     "var osq = {}; location.search.replace('?', '').split('&').forEach(function (s) {"
     "  var [k, v] = s.split('='); k = decodeURIComponent(k.replace(/\\+/g, ' '));"
     "  if (k === 'osdebug' || k instanceof URL) ose++; if (!osq[k]) osq[k] = v; });"
+    /* An enumeration of a record parsed out of the jar, whose chain is that of any parsed object. */
+    "var osj = JSON.parse('{\"s\":\"' + document.cookie.slice(0, 3) + '\"}');"
+    "for (var osk in osj) ose++;"
     /* Reads, a write and a call this page guards, which throw where nothing injected the state they name. */
     "var ost = 0; [function () { return document.cookie.split('; ')[99].length; },"
     "  function () { return window.__osState.user; }, function () { window.__osState.user = 1; },"

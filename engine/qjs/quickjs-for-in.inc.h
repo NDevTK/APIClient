@@ -281,6 +281,20 @@ static int for_in_finish(JSContext *ctx, JSForIn *s)
     return 0;
 }
 
+/* The completion of a chain-end ask (PROTO_CHAIN_*) the unknown link's example reaches, or JS_OUTCOME_REAL_UNSTATED
+   where it holds none: a link derived from a value with an example carries that example's own link, null at its end. */
+static int proto_chain_real(JSContext *ctx, JSValueConst link)
+{
+    JSValue ex;
+    int real;
+
+    if (!js_concolic_held(link)) return JS_OUTCOME_REAL_UNSTATED;
+    ex = js_concolic_operand(ctx, link);
+    real = JS_IsNull(ex) ? PROTO_CHAIN_ENDS : PROTO_CHAIN_MORE;
+    JS_FreeValue(ctx, ex);
+    return real;
+}
+
 static int js_for_in_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     JSForIn *s = st;
@@ -374,8 +388,8 @@ static int js_for_in_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
             }
             /* ASKED OF THE LINK THAT ARRIVED AND NOT OF THE STARTING OBJECT, which is the whole of why this
                sits here rather than at FI_LINK. `for (k in rec)` over an unknown RECORD is supported: its own
-               keys come from this class's own enumeration seam. Its PROTOTYPE is a derivation with no example
-               and is never null, so step 5.f's `If object is null` — this Repeat's ONLY stopping test — is a
+               keys come from this class's own enumeration seam. Its PROTOTYPE is a derivation, an Object at the
+               C level whatever its example, and is never null, so step 5.f's `If object is null` — this Repeat's ONLY stopping test — is a
                C test against a value that is an ordinary Object at the C level, and the walk would take the
                keep-walking arm at every link and never terminate.
                TWO COMPLETIONS, COUNTED FROM WHAT THE PAGE OBSERVES RATHER THAN FROM THE PROSE. What a
@@ -390,10 +404,7 @@ static int js_for_in_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
                and the reader who acts on one acts on it once. */
             if (js_value_is_concolic(s->cur)) {
                 JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
-                /* `real` UNSTATED: the derived link carries no example, so nothing this run observed says
-                   which completion a real session reaches. */
-                r = step_fork_run(ctx, &s->hdr, s->cur, FOR_IN_CHAIN_END_Q, 2,
-                                  JS_OUTCOME_REAL_UNSTATED, &arm);
+                r = step_fork_run(ctx, &s->hdr, s->cur, FOR_IN_CHAIN_END_Q, 2, proto_chain_real(ctx, s->cur), &arm);
                 if (r) return r;
                 if (arm == PROTO_CHAIN_ENDS)                           /* step 5.f */
                     return for_in_finish(ctx, s);
