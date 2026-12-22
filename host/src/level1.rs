@@ -1,17 +1,17 @@
-//! Level 1: which solving instance the zone steps next, ordered over a tree of sites, then documents, in one
-//! currency: a pull is one ENGINE_PULL_WORK quantum of engine work (solver/engine.h). Each node's index is an upper
-//! confidence bound on its novel value per pull (qjs_level1_account's `paid` over its `pulls`), a Poisson KL bound
-//! since the value is a count, taken over its pulls against its parent's. A node never served ranks first, so every
-//! new site gets its first quantum before any site deepens, and a site's stream of new documents spends only that
-//! site's share, since a site is chosen before its document. No flow weight crosses: an instance states only its
-//! two lifetime totals. The index's form and terms are heuristics under CLAUDE.md's disposition rule, adopted as
-//! CLAUDE.md's Level 1 policy states them; no real-site sweep has compared them yet.
+//! Level 1: which solving instance the zone steps next, or which route it loads, ordered over a tree of sites, then
+//! documents (by address), then a document's instances, in one currency: a pull is one ENGINE_PULL_WORK quantum of
+//! engine work (solver/engine.h). Each node's index is an upper confidence bound on its novel value per pull
+//! (qjs_level1_account's `paid`, discounted as Node says, over its `pulls`), taken over its pulls against its
+//! parent's. A node never served ranks first, so every new site gets its first quantum before any site deepens, and a
+//! site's stream of new documents spends only that site's share. No flow weight crosses: an instance states only its
+//! two lifetime totals. The evidence for the index's form and constants is stated at `index`.
 //!
-//! A node's value is discounted by the product's growth since it was paid (Node).
+//! A route a page declared is a row until it is picked: no request, no process. Its document is its address, so a
+//! repeat of an address stands under what the first load of it found and is no unserved document.
 //!
-//! Named residual. Not covered: a document finer than its instance (the documents an instance joins share its
-//! account). Next diff builds a node per document from the instance's per-document account. Its absence shows as
-//! a site's new document joined to a served instance never ranking as unserved.
+//! Named residual. Not covered: the documents an instance joins share its account. Next diff builds a node per
+//! document from the instance's per-document account. Its absence shows as a site's new document joined to a served
+//! instance never ranking as unserved.
 
 use std::collections::BTreeMap;
 
@@ -126,18 +126,49 @@ impl Node {
     }
 }
 
-/// The tree: each solving instance's node under its site.
+/// A document's instances.
+type Seated = BTreeMap<InstanceId, Node>;
+
+/// The tree: each solving instance's node under its document's address, under its site.
 #[derive(Default)]
 pub struct Level1 {
-    sites: BTreeMap<String, BTreeMap<InstanceId, Node>>,
+    sites: BTreeMap<String, BTreeMap<String, Seated>>,
+}
+
+/// What a pick names: a step of a seated instance, or the load of the declared route of this number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Step(InstanceId),
+    Load(u64),
+}
+
+/// One thing Level 1 may pick, with the site and the address of its document.
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub site: String,
+    pub address: String,
+    pub pick: Pick,
+}
+
+/// The discounted total of `nodes` while the profile holds `size` value identities.
+fn total<'a>(nodes: impl Iterator<Item = &'a Node>, size: u64) -> Account {
+    nodes.fold(Account::default(), |t, n| {
+        let a = n.discounted(size);
+        Account {
+            paid: t.paid + a.paid,
+            pulls: t.pulls + a.pulls,
+        }
+    })
 }
 
 impl Level1 {
-    /// Instance `id` of site `site` entered, never served.
-    pub fn seat(&mut self, site: &str, id: InstanceId) {
+    /// Instance `id`, seated for the document at `address` of site `site`, entered, never served.
+    pub fn seat(&mut self, site: &str, address: &str, id: InstanceId) {
         let prior = self
             .sites
             .entry(site.to_owned())
+            .or_default()
+            .entry(address.to_owned())
             .or_default()
             .insert(id, Node::default());
         debug_assert!(prior.is_none(), "an instance was seated in Level 1 twice");
@@ -155,7 +186,7 @@ impl Level1 {
         let node = self
             .sites
             .get_mut(site)
-            .and_then(|s| s.get_mut(&id))
+            .and_then(|s| s.values_mut().find_map(|d| d.get_mut(&id)))
             .expect("an account is stated by an instance Level 1 seated");
         let last = node.last;
         if a.paid < last.paid || a.pulls < last.pulls {
@@ -166,57 +197,130 @@ impl Level1 {
         Ok(())
     }
 
-    /// Of `candidates` (each an instance and its site), the one to step next while the profile holds `size` value
-    /// identities: the site of the highest index among those holding a candidate, then its candidate of the
-    /// highest index, each over its discounted value; a tie goes to the earlier site and instance, an order
-    /// rather than a weight.
-    pub fn pick(&self, candidates: &[(String, InstanceId)], size: u64) -> Option<InstanceId> {
-        let sum = |s: &BTreeMap<InstanceId, Node>| {
-            s.values().fold(Account::default(), |t, n| {
-                let a = n.discounted(size);
-                Account {
-                    paid: t.paid + a.paid,
-                    pulls: t.pulls + a.pulls,
-                }
-            })
+    /// Of `candidates`, the one to pick next while the profile holds `size` value identities: the site of the highest
+    /// index among those holding one, its document of the highest index, then that document's instance of the highest
+    /// index, or where none of its instances is a candidate its first route. Each index is over the node's discounted
+    /// value. A tie goes to the earlier site, and below it to the earlier candidate: an order rather than a weight.
+    pub fn pick(&self, candidates: &[Candidate], size: u64) -> Option<Pick> {
+        let site_total =
+            |s: &BTreeMap<String, Seated>| total(s.values().flat_map(Seated::values), size);
+        let root = self
+            .sites
+            .values()
+            .map(|s| site_total(s).pulls)
+            .sum::<f64>();
+        let unserved = BTreeMap::new();
+        let documents = |name: &str| self.sites.get(name).unwrap_or(&unserved);
+        // The first of the largest key.
+        let first_best = |keys: &[f64]| {
+            keys.iter()
+                .enumerate()
+                .fold(None, |b: Option<(usize, f64)>, (i, &x)| match b {
+                    Some((_, bx)) if bx >= x => b,
+                    _ => Some((i, x)),
+                })
         };
-        let root = self.sites.values().map(|s| sum(s).pulls).sum::<f64>();
-        let best = |it: &mut dyn Iterator<Item = (f64, InstanceId)>| {
-            it.fold(None, |b: Option<(f64, InstanceId)>, (x, id)| match b {
-                Some((bx, _)) if bx >= x => b,
-                _ => Some((x, id)),
+        let mut names: Vec<&str> = candidates.iter().map(|c| c.site.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        let keys: Vec<f64> = names
+            .iter()
+            .map(|n| {
+                let t = site_total(documents(n));
+                index(t.paid, t.pulls, root)
             })
+            .collect();
+        let site = names[first_best(&keys)?.0];
+        let site_pulls = site_total(documents(site)).pulls;
+        let of_site: Vec<&Candidate> = candidates.iter().filter(|c| c.site == site).collect();
+        let document = |a: &str| {
+            documents(site)
+                .get(a)
+                .map(|d| total(d.values(), size))
+                .unwrap_or_default()
         };
-        let mut site_best: Option<(f64, &str)> = None;
-        for (name, s) in &self.sites {
-            if !candidates.iter().any(|(c, _)| c == name) {
-                continue;
-            }
-            let t = sum(s);
-            let x = index(t.paid, t.pulls, root);
-            if site_best.is_none_or(|(bx, _)| x > bx) {
-                site_best = Some((x, name));
-            }
-        }
-        let (_, site) = site_best?;
-        let s = &self.sites[site];
-        let parent = sum(s).pulls;
-        best(
-            &mut candidates.iter().filter(|(c, _)| c == site).map(|(_, id)| {
-                let a = s
+        let keys: Vec<f64> = of_site
+            .iter()
+            .map(|c| {
+                let t = document(&c.address);
+                index(t.paid, t.pulls, site_pulls)
+            })
+            .collect();
+        let address = &of_site[first_best(&keys)?.0].address;
+        let of_document: Vec<&Candidate> = of_site
+            .into_iter()
+            .filter(|c| c.address == *address)
+            .collect();
+        let pulls = document(address).pulls;
+        let steps: Vec<InstanceId> = of_document
+            .iter()
+            .filter_map(|c| match c.pick {
+                Pick::Step(id) => Some(id),
+                Pick::Load(_) => None,
+            })
+            .collect();
+        let keys: Vec<f64> = steps
+            .iter()
+            .map(|id| {
+                let a = documents(site)[address]
                     .get(id)
-                    .expect("a candidate is an instance Level 1 seated")
+                    .expect("a candidate is an instance Level 1 seated for its document")
                     .discounted(size);
-                (index(a.paid, a.pulls, parent), *id)
-            }),
-        )
-        .map(|(_, id)| id)
+                index(a.paid, a.pulls, pulls)
+            })
+            .collect();
+        match first_best(&keys) {
+            Some((i, _)) => Some(Pick::Step(steps[i])),
+            None => of_document.first().map(|c| c.pick),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn candidate(site: &str, address: &str, pick: Pick) -> Candidate {
+        Candidate {
+            site: site.to_owned(),
+            address: address.to_owned(),
+            pick,
+        }
+    }
+
+    fn step(site: &str, address: &str, id: InstanceId) -> Candidate {
+        candidate(site, address, Pick::Step(id))
+    }
+
+    /// A route at an address no instance was seated for ranks as an unserved document; a repeat of a served address
+    /// ranks by what that document found, and yields to its instance while one can be stepped.
+    #[test]
+    fn a_route_ranks_by_its_address() {
+        let mut l = Level1::default();
+        let (s, home, other) = ("https://a.test", "https://a.test/", "https://a.test/b");
+        let (a, b) = (InstanceId(1), InstanceId(2));
+        let at = |paid, pulls| Account { paid, pulls };
+        l.seat(s, home, a);
+        l.account(s, a, at(5.0, 10.0), 0).expect("rising");
+        let route = |address, n| candidate(s, address, Pick::Load(n));
+        assert_eq!(
+            l.pick(&[step(s, home, a), route(other, 1), route(other, 2)], 0),
+            Some(Pick::Load(1)),
+            "a new document comes first, its earliest route first"
+        );
+        l.seat(s, other, b);
+        l.account(s, b, at(0.0, 10.0), 0).expect("rising");
+        assert_eq!(
+            l.pick(&[step(s, home, a), route(other, 2)], 0),
+            Some(Pick::Step(a)),
+            "a repeat stands under what its address found"
+        );
+        assert_eq!(
+            l.pick(&[route(home, 3), step(s, home, a)], 0),
+            Some(Pick::Step(a)),
+            "a document's instance is stepped before a repeat of it is loaded"
+        );
+    }
 
     #[test]
     fn the_index_bounds_the_rate() {
@@ -242,7 +346,7 @@ mod tests {
     fn a_new_site_comes_first() {
         let mut l = Level1::default();
         let (a1, a2, b1) = (InstanceId(1), InstanceId(2), InstanceId(3));
-        l.seat("https://a.test", a1);
+        l.seat("https://a.test", "https://a.test/1", a1);
         l.account(
             "https://a.test",
             a1,
@@ -253,16 +357,16 @@ mod tests {
             0,
         )
         .expect("a rising account");
-        l.seat("https://a.test", a2);
-        l.seat("https://b.test", b1);
+        l.seat("https://a.test", "https://a.test/2", a2);
+        l.seat("https://b.test", "https://b.test/", b1);
         let all = [
-            ("https://a.test".to_owned(), a1),
-            ("https://a.test".to_owned(), a2),
-            ("https://b.test".to_owned(), b1),
+            step("https://a.test", "https://a.test/1", a1),
+            step("https://a.test", "https://a.test/2", a2),
+            step("https://b.test", "https://b.test/", b1),
         ];
         assert_eq!(
             l.pick(&all, 0),
-            Some(b1),
+            Some(Pick::Step(b1)),
             "the never-served site ranks first"
         );
         l.account(
@@ -277,10 +381,10 @@ mod tests {
         .expect("a rising account");
         assert_eq!(
             l.pick(&all, 0),
-            Some(a2),
+            Some(Pick::Step(a2)),
             "the richer site, then its never-served document"
         );
-        assert_eq!(l.pick(&all[..1], 0), Some(a1));
+        assert_eq!(l.pick(&all[..1], 0), Some(Pick::Step(a1)));
         assert_eq!(l.pick(&[], 0), None);
         assert!(
             l.account(
@@ -303,27 +407,27 @@ mod tests {
         let mut l = Level1::default();
         let (a, b) = (InstanceId(1), InstanceId(2));
         let both = [
-            ("https://a.test".to_owned(), a),
-            ("https://b.test".to_owned(), b),
+            step("https://a.test", "https://a.test/", a),
+            step("https://b.test", "https://b.test/", b),
         ];
         let at = |paid, pulls| Account { paid, pulls };
-        l.seat("https://a.test", a);
-        l.seat("https://b.test", b);
+        l.seat("https://a.test", "https://a.test/", a);
+        l.seat("https://b.test", "https://b.test/", b);
         l.account("https://a.test", a, at(9.0, 10.0), 0)
             .expect("rising");
         l.account("https://b.test", b, at(4.0, 10.0), 0)
             .expect("rising");
-        assert_eq!(l.pick(&both, 0), Some(a), "the richer site");
+        assert_eq!(l.pick(&both, 0), Some(Pick::Step(a)), "the richer site");
         l.account("https://b.test", b, at(8.0, 20.0), 1000)
             .expect("rising");
         l.account("https://a.test", a, at(9.0, 20.0), 1000)
             .expect("rising");
         assert_eq!(
             l.pick(&both, 1000),
-            Some(b),
+            Some(Pick::Step(b)),
             "a found more in all (9 to 8), but its finds are absorbed and b's are recent"
         );
-        let n = l.sites["https://a.test"][&a].discounted(1000);
+        let n = l.sites["https://a.test"]["https://a.test/"][&a].discounted(1000);
         assert!((n.paid - 9.0 / 1001.0).abs() < 1e-12 && n.pulls == 20.0);
     }
 
