@@ -56169,12 +56169,9 @@ typedef struct JSParsePos {
     int last_line_num;
     int last_col_num;
     int line_num;
-    int col_num;
     bool got_lf;
     const uint8_t *ptr;
     const uint8_t *line_start;
-    const uint8_t *eol;
-    const uint8_t *mark;
 } JSParsePos;
 
 typedef struct JSParseState {
@@ -56186,8 +56183,8 @@ typedef struct JSParseState {
     const uint8_t *digest_at;
     int last_line_num;  /* line number of last token */
     int last_col_num;   /* column number of last token */
+    int last_val;       /* the last token's type, in a script or module */
     int line_num;       /* line number of current offset */
-    int col_num;        /* column number of current offset */
     const char *filename;
     JSToken token;
     bool got_lf; /* true if got line feed before the current token */
@@ -56197,8 +56194,6 @@ typedef struct JSParseState {
     const uint8_t *buf_end;
     const uint8_t *counted_ptr;   /* how far the source has been counted (js_parse_count_bytes) */
     const uint8_t *line_start; /* first character of the current line */
-    const uint8_t *eol;  // most recently seen end-of-line character
-    const uint8_t *mark; // first token character, invariant: eol < mark
 
     /* current function code */
     JSFunctionDef *cur_func;
@@ -56977,13 +56972,8 @@ int JS_PRINTF_FORMAT_ATTR(2, 3) js_parse_error(JSParseState *s, JS_PRINTF_FORMAT
     backtrace_flags = 0;
     if (s->cur_func && s->cur_func->backtrace_barrier)
         backtrace_flags = JS_BACKTRACE_FLAG_SINGLE_LEVEL;
-    /* s->col_num is not advanced during token scanning, so derive the column
-       as the 1-based offset of the token from the start of its line. */
-    int err_col_num = s->token.col_num;
-    if (s->token.ptr && s->token.ptr >= s->token.line_start)
-        err_col_num = (int)(s->token.ptr - s->token.line_start) + 1;
     build_backtrace(ctx, ctx->rt->current_exception, JS_UNDEFINED, s->filename,
-                    s->token.line_num, err_col_num, backtrace_flags, NULL);
+                    s->token.line_num, s->token.col_num, backtrace_flags, NULL);
     js_compile_stint_resume(stint);
     return -1;
 }
@@ -56991,6 +56981,15 @@ int JS_PRINTF_FORMAT_ATTR(2, 3) js_parse_error(JSParseState *s, JS_PRINTF_FORMAT
 #ifndef QJS_DISABLE_PARSER
 
 static __exception int next_token(JSParseState *s);
+
+/* A token begins at `p`. Its column counts from 1 at the first byte of the line that byte is on. */
+static void js_token_start(JSParseState *s, const uint8_t *p)
+{
+    s->token.line_num = s->line_num;
+    s->token.col_num = (int)(p - s->line_start) + 1;
+    s->token.ptr = p;
+    s->token.line_start = s->line_start;
+}
 
 static int js_parse_expect(JSParseState *s, int tok)
 {
@@ -57107,8 +57106,6 @@ static int js_parse_template_step(JSParseState *s, bool can_rest)
         if (c == '\n') {
             s->line_num++;
             s->line_start = p;
-            s->eol = &p[-1];
-            s->mark = p;
         } else if (c >= 0x80) {
             c = utf8_decode(p - 1, &p_next);
             if (p_next == p) {
@@ -57230,8 +57227,6 @@ static int js_parse_string_step(JSParseState *s, JSStringScan *ss, bool can_rest
                 if (sep != '`') {
                     s->line_num++;
                     s->line_start = p;
-                    s->eol = &p[-1];
-                    s->mark = p;
                 }
                 goto unit_done;
             default:
@@ -57740,14 +57735,9 @@ static __exception int next_token(JSParseState *s)
     s->got_lf = false;
     s->last_line_num = s->token.line_num;
     s->last_col_num = s->token.col_num;
+    s->last_val = s->token.val;
  redo:
-    s->token.line_num = s->line_num;
-    s->token.col_num = s->col_num;
-    s->token.ptr = p;
-    s->token.line_start = s->line_start;
-    /* The token's column is read off `mark` when the token ends, so `mark` starts at the token's first byte;
-       a scan that crosses a line break inside the token moves it itself. */
-    s->mark = p;
+    js_token_start(s, p);
     c = *p;
     switch(c) {
     case 0:
@@ -57779,8 +57769,6 @@ static __exception int next_token(JSParseState *s)
         p++;
     line_terminator:
         s->line_start = p;
-        s->eol = &p[-1];
-        s->mark = p;
         s->got_lf = true;
         s->line_num++;
         goto redo;
@@ -57788,7 +57776,7 @@ static __exception int next_token(JSParseState *s)
     case '\v':
     case ' ':
     case '\t':
-        s->mark = ++p;
+        ++p;
         goto redo;
     case '/':
         if (p[1] == '*') {
@@ -57806,9 +57794,8 @@ static __exception int next_token(JSParseState *s)
                 if (*p == '\n') {
                     s->line_num++;
                     s->got_lf = true; /* considered as LF for ASI */
-                    s->eol = p++;
+                    p++;
                     s->line_start = p;
-                    s->mark = p;
                 } else if (*p == '\r') {
                     s->got_lf = true; /* considered as LF for ASI */
                     p++;
@@ -57823,7 +57810,6 @@ static __exception int next_token(JSParseState *s)
                     p++;
                 }
             }
-            s->mark = p;
             goto redo;
         } else if (p[1] == '/') {
             /* line comment */
@@ -57845,7 +57831,6 @@ static __exception int next_token(JSParseState *s)
                     p++;
                 }
             }
-            s->mark = p;
             goto redo;
         } else if (p[1] == '=') {
             p += 2;
@@ -57886,7 +57871,6 @@ static __exception int next_token(JSParseState *s)
     case '_':
     case '$':
         /* identifier */
-        s->mark = p;
         p++;
         ident_has_escape = false;
     has_ident:
@@ -57963,7 +57947,6 @@ static __exception int next_token(JSParseState *s)
             if (JS_VALUE_IS_NAN(ret) ||
                 lre_js_is_ident_next(utf8_decode(p, &p1))) {
                 JS_FreeValue(s->ctx, ret);
-                s->col_num = max_int(1, s->mark - s->eol);
                 js_parse_error(s, "invalid number literal");
                 goto fail;
             }
@@ -58167,7 +58150,6 @@ static __exception int next_token(JSParseState *s)
                 goto line_terminator;
             default:
                 if (lre_is_space(c)) {
-                    s->mark = p;
                     goto redo;
                 } else if (lre_js_is_ident_first(c)) {
                     ident_has_escape = false;
@@ -58183,7 +58165,6 @@ static __exception int next_token(JSParseState *s)
         p++;
         break;
     }
-    s->token.col_num = max_int(1, s->mark - s->eol);
     s->buf_ptr = p;
 
     //    dump_token(s, &s->token);
@@ -58444,11 +58425,7 @@ static __exception int json_next_token(JSParseState *s)
     s->last_line_num = s->token.line_num;
     s->last_col_num = s->token.col_num;
  redo:
-    s->token.line_num = s->line_num;
-    s->token.col_num = s->col_num;
-    s->token.ptr = p;
-    s->token.line_start = s->line_start;
-    s->mark = p;   /* the token's own first byte, as next_token's */
+    js_token_start(s, p);
     c = *p;
     switch(c) {
     case 0:
@@ -58474,9 +58451,8 @@ static __exception int json_next_token(JSParseState *s)
         /* fall thru */
     case '\n':
         s->line_num++;
-        s->eol = p++;
+        p++;
         s->line_start = p;
-        s->mark = p;
         goto redo;
     case '\f':
     case '\v':
@@ -58485,7 +58461,6 @@ static __exception int json_next_token(JSParseState *s)
     case ' ':
     case '\t':
         p++;
-        s->mark = p;
         goto redo;
     case '/':
         /* JSON does not accept comments */
@@ -58554,7 +58529,6 @@ static __exception int json_next_token(JSParseState *s)
         p++;
         break;
     }
-    s->token.col_num = s->mark - s->eol;
     s->buf_ptr = p;
 
     //    dump_token(s, &s->token);
@@ -59680,11 +59654,8 @@ static int js_parse_get_pos(JSParseState *s, JSParsePos *sp)
     sp->last_line_num = s->last_line_num;
     sp->last_col_num = s->last_col_num;
     sp->line_num = s->token.line_num;
-    sp->col_num = s->token.col_num;
     sp->ptr = s->token.ptr;
     sp->line_start = s->token.line_start;
-    sp->eol = s->eol;
-    sp->mark = s->mark;
     sp->got_lf = s->got_lf;
     return r;
 }
@@ -59698,11 +59669,8 @@ static __exception int js_parse_seek_token(JSParseState *s, const JSParsePos *sp
     s->token.line_num = sp->last_line_num;
     s->token.col_num = sp->last_col_num;
     s->line_num = sp->line_num;
-    s->col_num = sp->col_num;
     s->buf_ptr = sp->ptr;
     s->line_start = sp->line_start;
-    s->eol = sp->eol;
-    s->mark = sp->mark;
     s->got_lf = sp->got_lf;
     return next_token(s);
 }
@@ -62064,9 +62032,7 @@ static __exception int js_parse_drive(JSParseState *s, int entry, int level,
  pfx_entry:
     f->call_type = FUNC_CALL_NORMAL;
     f->accept_lparen = (f->flags & PF_POSTFIX_CALL) != 0;
-    /* WHERE A CALL IS, for the stack trace that will name it: the start of the expression being called —
-       `geval` in `geval(source)`, `a` in `a.b()`, the `new` in `new Plonk()`. Taken here because this is where
-       that expression begins, and kept for the whole postfix chain so `f()()` attributes both calls to `f`. */
+    /* The `new` of a construct call, whose position it is; parse_func_call states a call's. */
     f->call_line_num = s->token.line_num;
     f->call_col_num = s->token.col_num;
     switch(s->token.val) {
@@ -62450,10 +62416,21 @@ static __exception int js_parse_drive(JSParseState *s, int entry, int level,
                 PD_RET_ERR(s, "template literal cannot appear in an optional chain");
             }
             f->call_type = FUNC_CALL_TEMPLATE;
+            f->call_line_num = s->token.line_num;
+            f->call_col_num = s->token.col_num;
             goto parse_func_call2;
         } else if (s->token.val == '(' && f->accept_lparen) {
             /* function call */
         parse_func_call:
+            /* A call's position is V8's (measured in Chrome 159.0.8154.112): the name just before its `(`, as `b` in
+               `a.b()`, and the `(` itself after anything else, a name that is a keyword included. */
+            if (f->call_type != FUNC_CALL_NEW) {
+                bool named = s->last_val == TOK_IDENT || s->last_val == TOK_SUPER ||
+                             (s->last_val >= TOK_IMPLEMENTS && s->last_val <= TOK_AWAIT);
+
+                f->call_line_num = named ? s->last_line_num : s->token.line_num;
+                f->call_col_num = named ? s->last_col_num : s->token.col_num;
+            }
             if (next_token(s))
                 PD_RET(-1);
 
@@ -73464,15 +73441,12 @@ static void js_parse_init(JSContext *ctx, JSParseState *s,
     s->ctx = ctx;
     s->filename = filename;
     s->line_num = line;
-    s->col_num = 1;
     s->buf_start = s->buf_ptr = (const uint8_t *)input;
     s->buf_end = s->buf_ptr + input_len;
     s->digest = 0xcbf29ce484222325ULL;
     s->digest_at = s->buf_start;
     s->counted_ptr = s->buf_ptr;
     s->line_start = s->buf_ptr;
-    s->mark = s->buf_ptr + min_int(1, input_len);
-    s->eol = s->buf_ptr;
     s->token.val = ' ';
     s->token.line_num = 1;
     s->token.col_num = 1;

@@ -2457,6 +2457,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/bigintunk.h"
 #include "fixture/dateparsecoerce.h"
 #include "fixture/capstackproxy.h"
+#include "fixture/callpos.h"
 #include "fixture/errorstack.h"
 #include "fixture/protoindex.h"
 #include "fixture/rxlegacy.h"
@@ -3228,6 +3229,7 @@ TF_DOCS[] = {
     { "dateparsecoerce", HTML_DATEPARSECOERCE },
     { "capstackproxy", HTML_CAPSTACKPROXY },
     { "errorstack", HTML_ERRORSTACK },
+    { "callpos", HTML_CALLPOS },
     { "protoindex", HTML_PROTOINDEX },
     { "rxlegacy", HTML_RXLEGACY },
     { "rxmodule", HTML_RXMODULE },
