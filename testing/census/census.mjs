@@ -261,6 +261,9 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   const gaps = result && Array.isArray(result._instanceGaps) ? result._instanceGaps : null;
   const fcs = result && Array.isArray(result.fetchCallSites) ? result.fetchCallSites : null;
   const byProv = {};
+  /* What the person's page itself sent, each shape of a request once (host/src/session.rs's fold_passive). A page that
+     loaded states its own document at least, so none at all is a run or a build that stated nothing, never no API. */
+  const observedRequests = records.filter((r) => r.name === '@OBSERVED').map((r) => r.body);
   if (fcs) for (const f of fcs) byProv[f.provenance] = (byProv[f.provenance] || 0) + 1;
   const summary = {
     id: seed.id, url: seed.url, control: !!seed.control, artifacts: art, revision: stampOf(art).head,
@@ -288,6 +291,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     instanceGaps: gaps,
     /* The person's world (the observed world the oracle compares): the first instance of it whose result states
        its top-level document's facts, null when none did; `observedResults` counts every instance's. */
+    pageApi: observedRequests.length ? pageApiOf(observedRequests) : null,
     observed: observedResults.find((o) => o.world !== null) || null, observedResults: observedResults.length,
     records: counts, sends, paid, declined, logs,
     stderrLoose: loose.slice(-40), stdoutOther: otherStdout,
@@ -306,6 +310,15 @@ function observedOf({ head, doc, unparsable }) {
   if (!doc) return { head, unparsable: unparsable ?? null, pageErrors: null, world: null, worldAbsent: true };
   return { head, pageErrors: Array.isArray(doc.pageErrors) ? doc.pageErrors.map((m) => String(m).slice(0, 400)) : null,
            world: doc.observedWorld ?? null, worldAbsent: !('observedWorld' in doc) };
+}
+
+/* The endpoints of the page's own API calls (an address a redirect chose is the server's), with how many addresses its
+   other requests went to. */
+function pageApiOf(requests) {
+  const at = (r) => `${r.method} ${r.origin}/${r.template.join('/')}`;
+  const kinds = (k) => new Set(requests.filter((r) => r.kind === k && !r.redirected).map(at));
+  const calls = kinds('call');
+  return { endpoints: calls.size, calls: [...calls], pages: kinds('page').size, assets: kinds('asset').size };
 }
 
 /* The run's terminal event. A stop the census asked for is the backstop whatever the host printed after it,
@@ -402,7 +415,7 @@ export function table(outDir) {
         .sort((a, b) => b.seeds.length - a.seeds.length || b.reached - a.reached || a.detail.localeCompare(b.detail)) } : g),
     perSeed: seeds.map((s) => ({ id: s.id, terminal: s.terminal.kind, crash: crashKey(s.terminal), wallS: s.wallS,
                                  seedStatus: s.seed ? s.seed.status : null, sends: s.sends.length,
-                                 declined: s.declined.length, surface: s.surface,
+                                 declined: s.declined.length, surface: s.surface, pageApi: s.pageApi ?? null,
                                  pageErrors: s.pageErrors ? s.pageErrors.length : null,
                                  gaps: s.instanceGaps ? s.instanceGaps.length : null,
                                  load1AtStart: s.load1AtStart })),
@@ -437,11 +450,11 @@ export function table(outDir) {
       for (const d of g.details) L.push(`| ${d.seeds.length} | ${d.reached} | ${d.detail.replace(/\|/g, '\\|')} | ${d.seeds.join(' ')} |`);
     }
   }
-  L.push('', '## Per seed', '', '| seed | terminal | wall s | seed status | sends | declined | fetch call sites | sinks | page errors | load1 |',
-         '|---|---|---|---|---|---|---|---|---|---|');
+  L.push('', '## Per seed', '', '| seed | terminal | wall s | seed status | sends | declined | page API endpoints | fetch call sites | sinks | page errors | load1 |',
+         '|---|---|---|---|---|---|---|---|---|---|---|');
   for (const p of doc.perSeed)
     L.push(`| ${p.id} | ${p.terminal} | ${p.wallS} | ${p.seedStatus ?? '-'} | ${p.sends} | ${p.declined} | ` +
-           `${p.surface ? p.surface.fetchCallSites : '-'} | ${p.surface ? p.surface.securitySinks : '-'} | ${p.pageErrors ?? '-'} | ${p.load1AtStart.toFixed(1)} |`);
+           `${p.pageApi ? p.pageApi.endpoints : '-'} | ${p.surface ? p.surface.fetchCallSites : '-'} | ${p.surface ? p.surface.securitySinks : '-'} | ${p.pageErrors ?? '-'} | ${p.load1AtStart.toFixed(1)} |`);
   writeFileSync(join(outDir, 'census.md'), L.join('\n') + '\n');
   return doc;
 }
@@ -478,7 +491,7 @@ if (cmd === 'build') {
     if (censusStop) break;
     const s = await runSeed(art, seed, outDir, backstopS, capMiB);
     console.log(`[census] ${s.id}: ${s.terminal.kind}${s.terminal.file ? ' ' + s.terminal.file + ': ' + s.terminal.message.slice(0, 160) : ''}` +
-                ` (${s.wallS}s, ${s.sends.length} sends, ${s.surface ? s.surface.fetchCallSites : '-'} call sites)`);
+                ` (${s.wallS}s, ${s.sends.length} sends, ${s.pageApi ? s.pageApi.endpoints : '-'} page API endpoints, ${s.surface ? s.surface.fetchCallSites : '-'} call sites)`);
     table(outDir);
   }
   if (chromeLoads > 0) {

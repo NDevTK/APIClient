@@ -1,0 +1,350 @@
+//! What the person's page sent, exchange by exchange as the zone's egress recorded it, gathered by endpoint
+//! (docs/spec/tool-output.md). An endpoint holds one request for each set of names the page sent it, so an exchange that
+//! repeats one changes a count and adds nothing.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use apiclient_view::body::{Composed, NodeValue};
+use apiclient_view::endpoint::{
+    GroupKey, ObservedRequest, ObservedRow, Outcome, Part, RequestKind,
+};
+use apiclient_view::surface::{Body, BodyContent, Domain, Example, Param, Provenance};
+use mime_sniff::MimeType;
+use url::Url;
+
+use crate::sent_body;
+
+/// How many earlier values of a param or a body leaf a request keeps beside its last one: what a reader is shown, a
+/// placeholder no measurement stands behind.
+const EARLIER_VALUES: usize = 8;
+
+/// One request of the person's world and its answer, in the zone's own bytes.
+#[derive(Clone, Debug)]
+pub struct Exchange {
+    pub method: String,
+    /// The URL as the zone's parser serialized it, with no fragment.
+    pub url: String,
+    pub destination: String,
+    pub redirected: bool,
+    pub requester: Option<(String, String)>,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+    pub credentialed: bool,
+    pub cookies: Vec<String>,
+    pub outcome: Outcome,
+}
+
+fn kind_of(x: &Exchange) -> RequestKind {
+    match x.destination.as_str() {
+        // A form's POST is composed by the page; a link's address and a form's GET name a document.
+        "document" | "embed" | "frame" | "iframe" | "object" if x.body.is_none() => {
+            RequestKind::Page
+        }
+        "document" | "embed" | "frame" | "iframe" | "object" => RequestKind::Call,
+        // Fetch §2.2.5 Requests: `fetch()`, XMLHttpRequest, sendBeacon() and EventSource have the empty destination.
+        "" | "websocket" => match &x.outcome {
+            Outcome::Answered { mime, .. }
+                if MimeType::parse(mime)
+                    .is_some_and(|m| mime_sniff::static_file_essence(&m.essence())) =>
+            {
+                RequestKind::Asset
+            }
+            _ => RequestKind::Call,
+        },
+        _ => RequestKind::Asset,
+    }
+}
+
+/// The query's params as the request spelled them, one for each `&` part.
+fn query(q: Option<&str>) -> Vec<Param> {
+    let parts = q.into_iter().flat_map(|q| q.split('&'));
+    parts
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (name, value) = p.split_once('=').unwrap_or((p, ""));
+            Param {
+                name: name.to_owned(),
+                location: "query".to_owned(),
+                value_class: "concrete".to_owned(),
+                examples: vec![example(value)],
+                domain: Domain::default(),
+            }
+        })
+        .collect()
+}
+
+fn example(text: &str) -> Example {
+    Example {
+        text: text.to_owned(),
+        provenance: Provenance::Observed,
+    }
+}
+
+/// Where a value stands in a request: a query param's name or a body leaf's, under the names that hold it.
+type Slot = (bool, Vec<String>);
+
+/// Each node of `c` with its place, the items of one array sharing one.
+fn places(c: &Composed) -> Vec<Slot> {
+    let mut path: Vec<String> = Vec::new();
+    c.nodes
+        .iter()
+        .map(|n| {
+            path.truncate(n.depth);
+            path.push(n.name.as_ref().map(|m| m.text.clone()).unwrap_or_default());
+            (true, path.clone())
+        })
+        .collect()
+}
+
+fn composed(b: &mut Option<Body>) -> Option<&mut Composed> {
+    match b.as_mut().map(|b| &mut b.content) {
+        Some(BodyContent::Composed(c)) => Some(c),
+        _ => None,
+    }
+}
+
+/// What makes two requests to one endpoint the same one: what they are for and the names they carry.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Shape {
+    destination: String,
+    redirected: bool,
+    credentialed: bool,
+    headers: BTreeSet<String>,
+    slots: BTreeSet<Slot>,
+}
+
+/// An endpoint of the person's world: its row, and for each of the row's requests its shape and the values it was sent
+/// with at each place, the last one last.
+#[derive(Debug)]
+pub struct Endpoint {
+    pub row: ObservedRow,
+    held: Vec<(Shape, BTreeMap<Slot, VecDeque<String>>)>,
+}
+
+/// `value` sent at `slot`: the values sent there before, the last one first, without it.
+fn sent(values: &mut BTreeMap<Slot, VecDeque<String>>, slot: Slot, value: &str) -> Vec<String> {
+    let v = values.entry(slot).or_default();
+    v.retain(|x| x != value);
+    if v.len() > EARLIER_VALUES {
+        v.pop_front();
+    }
+    let before = v.iter().rev().cloned().collect();
+    v.push_back(value.to_owned());
+    before
+}
+
+/// The endpoint `x` was sent to.
+pub fn key_of(x: &Exchange) -> GroupKey {
+    let url = Url::parse(&x.url).expect("an exchange's URL is one the zone's parser serialized");
+    let path = url.path();
+    let segments = path.strip_prefix('/').unwrap_or(path).split('/');
+    GroupKey {
+        origin: url.origin().ascii_serialization(),
+        method: x.method.clone(),
+        template: segments.map(|s| Part::Literal(s.to_owned())).collect(),
+    }
+}
+
+impl Endpoint {
+    pub fn new(key: GroupKey) -> Endpoint {
+        Endpoint {
+            row: ObservedRow {
+                key,
+                kind: RequestKind::Asset,
+                exchanges: 0,
+                requests: Vec::new(),
+            },
+            held: Vec::new(),
+        }
+    }
+
+    /// `x`, an exchange of this endpoint; whether no earlier one had its shape.
+    pub fn add(&mut self, x: Exchange) -> bool {
+        debug_assert_eq!(key_of(&x), self.row.key, "an exchange of another endpoint");
+        let kind = kind_of(&x);
+        let (address, q) = match x.url.split_once('?') {
+            Some((a, q)) => (a.to_owned(), Some(q)),
+            None => (x.url.clone(), None),
+        };
+        let mut params = query(q);
+        let mime = x
+            .headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case("content-type"));
+        let mut body = x
+            .body
+            .filter(|b| !b.is_empty())
+            .map(|b| sent_body::read(mime.map(|(_, v)| v.as_str()), &b));
+        let at = composed(&mut body).map(|c| places(c)).unwrap_or_default();
+        let named = |p: &Param| (false, vec![p.name.clone()]);
+        let shape = Shape {
+            destination: x.destination.clone(),
+            redirected: x.redirected,
+            credentialed: x.credentialed,
+            headers: x
+                .headers
+                .iter()
+                .map(|(n, _)| n.to_ascii_lowercase())
+                .collect(),
+            slots: params.iter().map(named).chain(at.iter().cloned()).collect(),
+        };
+        let known = self.held.iter().position(|(s, _)| *s == shape);
+        let k = known.unwrap_or_else(|| {
+            self.held.push((shape, BTreeMap::new()));
+            self.held.len() - 1
+        });
+        let values = &mut self.held[k].1;
+        for p in &mut params {
+            let before = sent(values, named(p), &p.examples[0].text);
+            p.examples.extend(before.iter().map(|v| example(v)));
+        }
+        if let Some(c) = composed(&mut body) {
+            for (n, slot) in c.nodes.iter_mut().zip(at) {
+                if let NodeValue::Leaf(leaf) = &mut n.value {
+                    let text = leaf.spans[0]
+                        .text
+                        .clone()
+                        .expect("a sent leaf states its text");
+                    leaf.others = sent(values, slot, &text);
+                }
+            }
+        }
+        let was = known.map_or(0, |k| self.row.requests[k].exchanges);
+        let request = ObservedRequest {
+            kind,
+            exchanges: was + 1,
+            destination: x.destination,
+            redirected: x.redirected,
+            requester: x.requester,
+            address,
+            params,
+            headers: x.headers,
+            body,
+            credentialed: x.credentialed,
+            cookies: x.cookies,
+            outcome: x.outcome,
+        };
+        match known {
+            Some(k) => self.row.requests[k] = request,
+            None => self.row.requests.push(request),
+        }
+        self.row.exchanges += 1;
+        self.row.kind = self
+            .row
+            .requests
+            .iter()
+            .map(|r| r.kind)
+            .min()
+            .expect("an endpoint holds the request just added");
+        known.is_none()
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use apiclient_view::body::Encoding;
+
+    pub fn exchange(method: &str, url: &str, destination: &str, mime: &str) -> Exchange {
+        Exchange {
+            method: method.to_owned(),
+            url: url.to_owned(),
+            destination: destination.to_owned(),
+            redirected: false,
+            requester: Some((
+                "https://www.a.test/".to_owned(),
+                "https://www.a.test".to_owned(),
+            )),
+            headers: Vec::new(),
+            body: None,
+            credentialed: false,
+            cookies: Vec::new(),
+            outcome: Outcome::Answered {
+                status: 200,
+                from_cache: false,
+                mime: mime.to_owned(),
+            },
+        }
+    }
+
+    fn gql(body: &str) -> Exchange {
+        Exchange {
+            headers: vec![(
+                "Content-Type".to_owned(),
+                "text/plain;charset=UTF-8".to_owned(),
+            )],
+            body: Some(body.as_bytes().to_vec()),
+            ..exchange("POST", "https://gql.a.test/gql", "", "application/json")
+        }
+    }
+
+    /// A poll adds no request: it moves the count, and its earlier values stand beside the last one's.
+    #[test]
+    fn a_poll_is_one_request() {
+        let mut e = Endpoint::new(key_of(&gql("[]")));
+        for k in 0..100 {
+            let new = e.add(gql(&format!(r#"[{{"at":{k}}},{{"at":{k}}}]"#)));
+            assert_eq!(new, k == 0);
+        }
+        assert!(e.add(gql(r#"[{"other":1}]"#)));
+        assert_eq!((e.row.exchanges, e.row.requests.len()), (101, 2));
+        let r = &e.row.requests[0];
+        assert_eq!((r.kind, r.exchanges), (RequestKind::Call, 100));
+        let Some(BodyContent::Composed(c)) = r.body.as_ref().map(|b| &b.content) else {
+            panic!("a JSON body")
+        };
+        assert_eq!(c.encoding, Encoding::Json);
+        let NodeValue::Leaf(leaf) = &c.nodes[2].value else {
+            panic!("{c:?}")
+        };
+        assert_eq!(leaf.spans[0].text.as_deref(), Some("99"));
+        assert_eq!(
+            leaf.others,
+            ["98", "97", "96", "95", "94", "93", "92", "91"]
+        );
+    }
+
+    #[test]
+    fn a_query_keeps_its_spelling() {
+        let at = |q: &str| exchange("GET", &format!("https://a.test/s/?{q}"), "", "text/html");
+        let mut e = Endpoint::new(key_of(&at("")));
+        e.add(at("q=a%20b&q=c&flag"));
+        assert!(!e.add(at("q=d&flag&q=c")));
+        let r = &e.row.requests[0];
+        assert_eq!(r.address, "https://a.test/s/");
+        let texts = |k: usize| -> Vec<&str> {
+            r.params[k]
+                .examples
+                .iter()
+                .map(|e| e.text.as_str())
+                .collect()
+        };
+        assert_eq!(r.params.len(), 3);
+        assert_eq!(texts(0), ["d", "c", "a%20b"]);
+        let template: Vec<&str> = e
+            .row
+            .key
+            .template
+            .iter()
+            .map(|Part::Literal(s)| s.as_str())
+            .collect();
+        assert_eq!(template, ["s", ""]);
+    }
+
+    /// What a request is follows from who loads it and what its reply is, never from its address.
+    #[test]
+    fn a_kind_is_a_fact_of_the_exchange() {
+        let k = |d: &str, mime: &str| kind_of(&exchange("GET", "https://a.test/api.js", d, mime));
+        assert_eq!(k("", "application/json"), RequestKind::Call);
+        assert_eq!(k("", ""), RequestKind::Call);
+        assert_eq!(k("", "text/javascript"), RequestKind::Asset);
+        assert_eq!(k("", "image/svg+xml"), RequestKind::Asset);
+        assert_eq!(k("script", "application/json"), RequestKind::Asset);
+        assert_eq!(k("iframe", "text/html"), RequestKind::Page);
+        let mut post = exchange("POST", "https://a.test/login", "document", "text/html");
+        post.body = Some(b"a=b".to_vec());
+        assert_eq!(kind_of(&post), RequestKind::Call);
+        post.outcome = Outcome::NetworkError("refused".to_owned());
+        assert_eq!(kind_of(&post), RequestKind::Call);
+    }
+}

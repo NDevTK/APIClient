@@ -4,7 +4,7 @@
 //! CORS-preflight fetch's judgement and cache in `cors_preflight`), and the
 //! engine's statement of what it is owed (`pending`, and `xhr_send` for an XMLHttpRequest's fetch); the
 //! merged surface of every document and session (`record_store`, whose API and Findings rows `api_row` and `finding_row` read over `row_json`); and what the person typed into the address
-//! bar (`omnibox`).
+//! bar (`omnibox`); and what the person's page sent, by endpoint (`observed`, over the bodies `sent_body` reads).
 
 pub mod api_row;
 pub mod body_row;
@@ -17,10 +17,12 @@ pub mod egress_url;
 pub mod entry_row;
 pub mod finding_row;
 pub mod followed_chromium;
+pub mod observed;
 pub mod omnibox;
 pub mod parked_row;
 pub mod pending;
 pub mod record_store;
 pub mod request_referrer;
 pub mod row_json;
+pub mod sent_body;
 pub mod xhr_send;
