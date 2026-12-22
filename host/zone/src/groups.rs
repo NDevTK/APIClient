@@ -137,18 +137,25 @@ fn address(a: &ApiRow) -> (String, Vec<Piece>) {
     (origin, pieces)
 }
 
+/// The endpoint `a`'s request goes to under the reader's `splits`, whatever its operation, and the values it holds at each
+/// of the template's params.
+pub fn key_of(a: &ApiRow, splits: &Splits) -> (GroupKey, Vec<Vec<String>>) {
+    let (origin, pieces) = address(a);
+    let (template, mut values) = template::of_pieces(&pieces);
+    let mut key = GroupKey {
+        origin,
+        method: a.method.clone(),
+        template,
+        operation: None,
+    };
+    splits.apply(&mut key, &mut values);
+    (key, values)
+}
+
 impl Groups {
     /// Record `a` as it stands now, under the reader's `splits`.
     pub fn put(&mut self, a: &ApiRow, splits: &Splits) -> Moved {
-        let (origin, pieces) = address(a);
-        let (template, mut values) = template::of_pieces(&pieces);
-        let mut key = GroupKey {
-            origin,
-            method: a.method.clone(),
-            template,
-            operation: None,
-        };
-        splits.apply(&mut key, &mut values);
+        let (key, values) = key_of(a, splits);
         let keys = if a.operations.is_empty() {
             vec![key]
         } else {

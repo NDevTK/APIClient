@@ -10,7 +10,7 @@
 
 use apiclient_view::body::{Encoding, Leaf, LeafKind, NodeValue, Span};
 use apiclient_view::endpoint::ObservedRequest;
-use apiclient_view::surface::{ApiRow, Body, BodyContent, Example, Param, Root, Segment};
+use apiclient_view::surface::{ApiRow, Body, BodyContent, Example, Header, Param, Root, Segment};
 
 use apiclient_window::Key;
 
@@ -18,12 +18,13 @@ use crate::fetch::{FetchRequest, site_of_origin};
 use crate::person_send::{self, Speaker, stripped};
 use crate::plain_words;
 use crate::record_detail::{Lines, Tone};
-use crate::request_text::{Payload, RequestText, hole_source};
+use crate::request_text::{Payload, RequestText, fits, hole_source};
 use crate::text_edit::TextEdit;
 
 /// Where a field's value stands in the record.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Place {
+    Method,
     /// A param of the address.
     Param(usize),
     Header(usize),
@@ -34,7 +35,7 @@ enum Place {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Field {
     place: Place,
-    /// `path`, `query`, `header` or `body`.
+    /// `method`, `path`, `query`, `header` or `body`.
     pub part: &'static str,
     pub name: String,
     /// None until a value is known or typed: a request holding one is not sent.
@@ -72,10 +73,15 @@ impl Request {
         }
     }
 
-    fn headers_mut(&mut self) -> &mut [(String, String)] {
+    fn set_header(&mut self, k: usize, value: String) {
         match self {
-            Request::Recorded(a) => &mut a.headers,
-            Request::Sent { request, .. } => &mut request.headers,
+            Request::Recorded(a) => {
+                a.headers[k].value = vec![Span {
+                    text: Some(value),
+                    unknown: None,
+                }];
+            }
+            Request::Sent { request, .. } => request.headers[k].1 = value,
         }
     }
 
@@ -109,6 +115,15 @@ pub struct Filled {
 
 const FIXED: &str = "written in the page's code";
 const SENT: &str = "the page sent it";
+
+/// `from`, where a value comes from, and that the page itself sent the one shown to this address.
+fn seen_here(from: String, sent: bool) -> String {
+    if sent {
+        format!("{SENT} to this address; here it is {from}")
+    } else {
+        from
+    }
+}
 
 /// Where the first unknown of `spans` comes from, and whether an attacker chooses it; `fixed` where none is unknown.
 fn origin_of(spans: &[Span], origin: &str, fixed: &str) -> (String, bool) {
@@ -221,6 +236,20 @@ impl SendForm {
     pub fn new(row: &ApiRow) -> Option<SendForm> {
         let origin = row.partition.as_str();
         let mut fields = Vec::new();
+        if !row.method_known() {
+            fields.push(Field {
+                place: Place::Method,
+                part: "method",
+                name: "method".to_owned(),
+                value: row.sent_here.method.clone(),
+                from: seen_here(
+                    plain_words::source(&row.method, origin),
+                    row.sent_here.method.is_some(),
+                ),
+                attacker: false,
+                others: Vec::new(),
+            });
+        }
         for (k, p) in row.params.iter().enumerate() {
             let span = row.address_spans.iter().find(|s| {
                 p.location == "path" && s.text.trim_matches(['{', '}']) == p.name.as_str()
@@ -253,19 +282,25 @@ impl SendForm {
                 others: examples.collect(),
             });
         }
-        for (k, (name, value)) in row.headers.iter().enumerate() {
-            // A header states its value or the engine's spelling of an unknown, which is no value to send.
-            let unknown = value.contains('{') && value.contains('}');
+        // The names a header can have; one the page's code makes up as it runs is in no request here.
+        let named = |h: &&Header| !h.name.contains(['{', '(']);
+        for (k, h) in row.headers.iter().enumerate().filter(|(_, h)| named(h)) {
+            let own = |(n, _): &&(String, String)| n.eq_ignore_ascii_case(&h.name);
+            let sent = row.sent_here.headers.iter().find(own).map(|(_, v)| v);
+            let value = known(&h.value);
+            let sent = sent.filter(|v| value.is_none() && fits(&h.value, v));
+            let (mut from, _) = origin_of(&h.value, origin, FIXED);
+            if let [first, _, ..] = &h.value[..]
+                && let (Some(t), None) = (&first.text, &first.unknown)
+            {
+                from = format!("begins with `{}`, then {from}", t.trim_end());
+            }
             fields.push(Field {
                 place: Place::Header(k),
                 part: "header",
-                name: name.clone(),
-                value: (!unknown).then(|| value.clone()),
-                from: if unknown {
-                    plain_words::source(value, origin)
-                } else {
-                    FIXED.to_owned()
-                },
+                name: h.name.clone(),
+                from: seen_here(from, sent.is_some()),
+                value: value.or_else(|| sent.cloned()),
                 attacker: false,
                 others: Vec::new(),
             });
@@ -328,12 +363,19 @@ impl SendForm {
         let mut request = self.request.clone();
         for f in &self.fields {
             let mut value = f.value.clone()?;
-            if self.request.form_submitted() && !matches!(f.place, Place::Header(_)) {
+            let text = !matches!(f.place, Place::Header(_) | Place::Method);
+            if self.request.form_submitted() && text {
                 value = form_newlines(&value);
             }
             match f.place {
                 Place::Param(k) => fill_param(&mut request, k, value),
-                Place::Header(k) => request.headers_mut()[k].1 = value,
+                Place::Method => {
+                    let Request::Recorded(a) = &mut request else {
+                        unreachable!("the page sent its request by a known method")
+                    };
+                    a.method = value.trim().to_uppercase();
+                }
+                Place::Header(k) => request.set_header(k, value),
                 Place::Body(k) => {
                     let Some(BodyContent::Composed(c)) = request.body_mut().map(|b| &mut b.content)
                     else {
@@ -361,7 +403,7 @@ impl SendForm {
         Some(Filled {
             method: r.method,
             address: r.address,
-            headers: r.headers,
+            headers: r.headers.into_iter().map(|(n, v, _)| (n, v)).collect(),
             body: r.body.map(|b| match b {
                 Payload::Text(t) => t.into_bytes(),
                 Payload::Bytes(b) => {
@@ -624,6 +666,7 @@ impl SendView {
             if f.part != part {
                 part = f.part;
                 l.heading(match part {
+                    "method" => "Method",
                     "path" => "In the path",
                     "query" => "In the query",
                     "header" => "Headers",
@@ -882,6 +925,38 @@ mod tests {
         assert_eq!(r.address, "https://a.test/api/users/7");
         assert!(r.body.expect("a body").starts_with(b"{\n  \"role\": 3"));
         assert_eq!(v.form.fields[0].others, ["42"]);
+    }
+
+    /// A method and a header no run saw a value of are fields, filled with what the page itself sends here where it does, and
+    /// what is typed is sent as it is, braces and all.
+    #[test]
+    fn an_unknown_method_and_header_are_fields() {
+        let mut a = record();
+        a.body = None;
+        a.method = "{o(ob@1f#1).method}.normalize a method()".to_owned();
+        let shape = "{o(ob@1f#1).id}".to_owned();
+        a.headers = vec![Header {
+            name: "X-Id".to_owned(),
+            value: vec![Span {
+                text: None,
+                unknown: Some(Unknown {
+                    root: Root::Other(shape.clone()),
+                    shape,
+                }),
+            }],
+        }];
+        let mut v = SendView::new(SendForm::new(&a).expect("a form"), vec![]);
+        assert_eq!(v.form.missing(), ["method", "X-Id"]);
+        typed(&mut v, 0, "patch");
+        typed(&mut v, 2, "{a} b");
+        let r = v.form.filled().expect("every field holds a value");
+        assert_eq!(r.method, "PATCH");
+        assert_eq!(r.headers, [("X-Id".to_owned(), "{a} b".to_owned())]);
+        a.sent_here.method = Some("POST".to_owned());
+        a.sent_here.headers = vec![("x-id".to_owned(), "k1".to_owned())];
+        let r = SendForm::new(&a).expect("a form").filled();
+        let r = r.expect("the page sent every value here");
+        assert_eq!((&r.method[..], &r.headers[0].1[..]), ("POST", "k1"));
     }
 
     /// A newline in a submitted form's field is a CR and an LF, in each of a form's encodings, and in a request the page's
