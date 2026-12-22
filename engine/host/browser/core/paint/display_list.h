@@ -346,6 +346,13 @@ typedef struct {
     size_t   n;
 } DisplayBitmap;
 
+/* How an image drawn at another size than its own is sampled, as measured from Chrome 159.0.8154.112. */
+typedef enum {
+    DISPLAY_IMAGE_FILTER_MIPMAP = 1,   /* linear, from the smallest halving of the image no smaller than the drawing */
+    DISPLAY_IMAGE_FILTER_LINEAR,       /* linear between the image's own pixels */
+    DISPLAY_IMAGE_FILTER_NEAREST       /* the image's pixel at the point */
+} DisplayImageFilter;
+
 /* What a `DISPLAY_MARK_IMAGE` says beside its rectangle: an INDEX into the list's own bitmap array, and the
    orientation the bitmap, which is in its encoded orientation, is drawn into the rectangle with.
  *
@@ -385,6 +392,7 @@ typedef struct {
 typedef struct {
     uint32_t bitmap;             /* an index into the list's own bitmap array — see the paragraph above */
     ImageOrientation orientation;   /* core/image/image_orientation.h's TransformFromDefault into `rect` */
+    DisplayImageFilter filter;
 } DisplayImage;
 
 /* One path, owned by the list: an SVG shape's equivalent path (SVG 2 §9.3 "Path data") in its user units and
