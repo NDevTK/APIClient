@@ -574,12 +574,20 @@ typedef struct JSIterState {
         } array_iter;
         struct JSMapIteratorData *map_iter;   /* JS_CLASS_MAP_ITERATOR and JS_CLASS_SET_ITERATOR: the record whole, with
                                                  references of its own (js_map_iter_save) */
+        void *rec;   /* the flat records of quickjs-iter-record.inc.h, whole, with references of their own, or a
+                        disposable stack's (js_disposable_stack_blob) */
     } u;
 } JSIterState;
 struct JSMapIteratorData;
 static struct JSMapIteratorData *js_map_iter_blob(JSContext *ctx, const JSObject *p);
 static void js_map_iter_put(JSContext *ctx, JSObject *p, const struct JSMapIteratorData *st);
 static void js_map_iter_drop(JSRuntime *rt, struct JSMapIteratorData *st);
+static void *js_iter_rec_blob(JSContext *ctx, const JSObject *p);
+static void js_iter_rec_put(JSContext *ctx, JSObject *p, const void *st);
+static void js_iter_rec_drop(JSRuntime *rt, JSClassID cls, void *st);
+static void *js_disposable_stack_blob(JSContext *ctx, const JSObject *p);
+static void js_disposable_stack_put(JSContext *ctx, JSObject *p, const void *blob);
+static void js_disposable_stack_drop(JSRuntime *rt, void *blob);
 
 void *JS_IterStateSave(JSContext *ctx, JSValueConst obj)
 {
@@ -619,6 +627,15 @@ void *JS_IterStateSave(JSContext *ctx, JSValueConst obj)
     case JS_CLASS_SET_ITERATOR:
         st->u.map_iter = js_map_iter_blob(ctx, p);
         if (!st->u.map_iter) { js_free(ctx, st); return NULL; }
+        break;
+    case JS_CLASS_ITERATOR_HELPER: case JS_CLASS_ITERATOR_CONCAT: case JS_CLASS_ITERATOR_ZIP:
+    case JS_CLASS_REGEXP_STRING_ITERATOR:
+        st->u.rec = js_iter_rec_blob(ctx, p);
+        if (!st->u.rec) { js_free(ctx, st); return NULL; }
+        break;
+    case JS_CLASS_DISPOSABLE_STACK: case JS_CLASS_ASYNC_DISPOSABLE_STACK:
+        st->u.rec = js_disposable_stack_blob(ctx, p);
+        if (!st->u.rec) { js_free(ctx, st); return NULL; }
         break;
     default:
         DFAIL("an iteration record reached the time-travel capture with no arm here — this class's opaque holds "
@@ -674,6 +691,13 @@ void JS_IterStateRestore(JSContext *ctx, JSValueConst obj, void *blob)
     case JS_CLASS_SET_ITERATOR:
         js_map_iter_put(ctx, p, st->u.map_iter);
         break;
+    case JS_CLASS_ITERATOR_HELPER: case JS_CLASS_ITERATOR_CONCAT: case JS_CLASS_ITERATOR_ZIP:
+    case JS_CLASS_REGEXP_STRING_ITERATOR:
+        js_iter_rec_put(ctx, p, st->u.rec);
+        break;
+    case JS_CLASS_DISPOSABLE_STACK: case JS_CLASS_ASYNC_DISPOSABLE_STACK:
+        js_disposable_stack_put(ctx, p, st->u.rec);
+        break;
     default:
         DFAIL("an iteration record's state is being restored for a class JS_IterStateSave has no arm for — the "
               "save accepted this class, so the two switches have drifted apart");
@@ -698,6 +722,13 @@ void JS_IterStateFree(JSRuntime *rt, void *blob)
     case JS_CLASS_MAP_ITERATOR:
     case JS_CLASS_SET_ITERATOR:
         js_map_iter_drop(rt, st->u.map_iter);
+        break;
+    case JS_CLASS_ITERATOR_HELPER: case JS_CLASS_ITERATOR_CONCAT: case JS_CLASS_ITERATOR_ZIP:
+    case JS_CLASS_REGEXP_STRING_ITERATOR:
+        js_iter_rec_drop(rt, st->class_id, st->u.rec);
+        break;
+    case JS_CLASS_DISPOSABLE_STACK: case JS_CLASS_ASYNC_DISPOSABLE_STACK:
+        js_disposable_stack_drop(rt, st->u.rec);
         break;
     default:
         DFAIL("an iteration record's state is being freed for a class JS_IterStateSave has no arm for — the "
