@@ -2964,6 +2964,7 @@ impl Session {
             }
         }
         v.panel.api.open_form(&self.store);
+        let split = v.panel.api.take_split();
         if v.panel.api.take_send() {
             v.panel.ask_send(&mut self.zone, &self.speakers);
             v.panel.show(feed, &self.zone, &self.speakers);
@@ -2991,6 +2992,11 @@ impl Session {
                 v.panel.show(feed, &self.zone, &self.speakers);
             }
         }
+        // The person's split of a guess regroups the store's rows, which the fold below brings to the list.
+        if let Some((endpoint, part, split)) = split {
+            self.store.split(&endpoint, part, split);
+        }
+        let feed = self.store.feed();
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
         let refused = v.panel.egress.fold(feed);
         let gaps = v.panel.gaps.fold(feed);
