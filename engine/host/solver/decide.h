@@ -289,6 +289,9 @@ int  decide_cursor(void);
    reader can tell the page's own arms from orphan drives over the same predicate. */
 #define DECIDE_FORK_ORPHAN_FIELD "13:driven orphan"
 int decide_fork_json(JsonBuf *b);
+/* The `_observedSplits` object: the display of each value with no example that the page's own run forked over, with
+   the forks its row can prove. Both arms of such a fork stay in the observed class, so these are what divides it. */
+int decide_observed_splits_json(JsonBuf *b);
 long  decide_fork_total(void);
 
 /* THE REPLAY LEDGER — WHAT A REPLAY DID WITH THE PATH IT WAS HANDED. §Time-travel-resume's claim is that a
