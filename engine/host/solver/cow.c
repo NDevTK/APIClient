@@ -1048,7 +1048,8 @@ static void *cow_state_save(JSContext *ctx, const CowEntry *e) {
         return blob;
     }
     case COW_STATE_HOST:
-    case COW_STATE_BODY: {
+    case COW_STATE_BODY:
+    case COW_STATE_CLOSURE: {
         void *blob = reclaim_malloc(e->a_len);
         CHECK(blob, "cow: OOM saving a component's own state — a lost latch leaks one flow's read into another");
         memcpy(blob, e->target, e->a_len);
@@ -1116,6 +1117,7 @@ static void cow_state_restore(JSContext *ctx, const CowEntry *e, void *blob) {
     case COW_STATE_MODULE: JS_ModuleEvalStateRestore(ctx, e->target, blob); break;
     case COW_STATE_HOST:
     case COW_STATE_BODY:
+    case COW_STATE_CLOSURE:
         /* A re-apply reads what the UNAPPLY recorded, so reaching here with nothing recorded means this flow
            was switched INTO without ever having been switched out of — the swap is not a pair. The async arm
            tolerates a NULL blob; this one must not, because a byte copy from NULL is a segfault whose cause is
@@ -1169,6 +1171,7 @@ static void cow_state_free(JSRuntime *rt, const CowEntry *e, void *blob) {
     switch (e->state_kind) {
     case COW_STATE_MODULE: JS_ModuleEvalStateFree(rt, blob); break;
     case COW_STATE_HOST:
+    case COW_STATE_CLOSURE:
     case COW_STATE_BODY: free(blob); break;   /* POD bytes: nothing in it holds a reference */
     case COW_STATE_BUFFER: JS_BufferStateFree(rt, blob); break;   /* it holds real storage and view references */
     case COW_STATE_OBJECT: JS_ObjStateFree(rt, blob); break;   /* it holds a proto and an internal-slot value */
@@ -1758,6 +1761,26 @@ void cow_capture_body_mark(JSContext *ctx, JSValueConst body, JSBodyMark *mark) 
     e->obj = JS_DupValue(ctx, body);
     cow_state_entry_set(d, e, COW_STATE_BODY, mark); e->target = mark; e->a_len = sizeof *mark;
     e->a_base = cow_state_save(ctx, e);   /* 0: the mark as this timeline found it */
+    cow_capture_end();
+}
+
+void cow_capture_closure_mark(JSContext *ctx, JSValueConst fn) {
+    COW_REFUSE_COMPILE_STINT("a closure's entered mark");
+    CowDelta *d = cow_state_ask(COW_STATE_CLOSURE);
+    uint8_t *mark = JS_ClosureEnteredMark(fn);
+    CowEntry *e;
+
+    if (!d) return;
+    DCHECK(*mark == 0, "a closure's mark was captured after it was raised — the entry would hold the raised one");
+    if (JS_ObjFlowGen(fn) > d->fork_gen) return;   /* flow-private */
+    if (cow_hash_find(d, cow_key_state(COW_STATE_CLOSURE, mark)) >= 0) return;
+    cow_capture_begin();
+    cow_room_for_one(d, "cow: OOM growing delta (closure mark)");
+    e = COW_E(d, d->n++);
+    cow_entry_init(e);
+    e->obj = JS_DupValue(ctx, fn);
+    cow_state_entry_set(d, e, COW_STATE_CLOSURE, mark); e->target = mark; e->a_len = sizeof *mark;
+    e->a_base = cow_state_save(ctx, e);
     cow_capture_end();
 }
 
@@ -3009,9 +3032,13 @@ void cow_delta_head_census(const CowDelta *d, void (*val)(JSValueConst v, void *
     }
 }
 
-/* The written head (cow.h). An entry's bytes: its kind ('P' slot, 'C' closure cell, 'H' component bytes or a body
-   mark, 'R' component record, 'A' a shared async object's settlement, 'G' an await continuation's activation
+/* The written head (cow.h). An entry's bytes: its kind ('P' slot, 'C' closure cell, 'H' component bytes, a body
+   mark or a closure mark, 'R' component record, 'A' a shared async object's settlement, 'G' an await continuation's activation
    swap), then its kind's fields; its values go to `take` in the order the reader takes them. */
+/* Whether a state kind's entry is `a_len` plain bytes at `target`. */
+static bool cow_state_is_bytes(int kind) {
+    return kind == COW_STATE_HOST || kind == COW_STATE_BODY || kind == COW_STATE_CLOSURE;
+}
 #define COW_GAP_NAME(id, name) "delta " name,
 static const char *const g_cow_state_gap[] = { COW_STATE_KINDS(COW_GAP_NAME) };
 #undef COW_GAP_NAME
@@ -3019,8 +3046,7 @@ static const char *cow_entry_unwritten(const CowEntry *e) {
     if (e->is_gendata) return e->is_gendata == 2 ? NULL : "delta coroutine";
     if (e->is_map) return "delta map";
     if (e->is_state)
-        return e->state_kind == COW_STATE_HOST || e->state_kind == COW_STATE_BODY ||
-               e->state_kind == COW_STATE_HOST_REC || e->state_kind == COW_STATE_ASYNC ||
+        return cow_state_is_bytes(e->state_kind) || e->state_kind == COW_STATE_HOST_REC || e->state_kind == COW_STATE_ASYNC ||
                e->state_kind == COW_STATE_LAYOUT
                    ? NULL : g_cow_state_gap[e->state_kind];
     return NULL;
@@ -3058,8 +3084,7 @@ static void cow_split_chunk(CowEntry *e, int n, void *arg) {
         long b = 0;
         CowRecClass *k;
 
-        if (!e[i].is_state || (e[i].state_kind != COW_STATE_HOST && e[i].state_kind != COW_STATE_BODY &&
-                               e[i].state_kind != COW_STATE_HOST_REC))
+        if (!e[i].is_state || (!cow_state_is_bytes(e[i].state_kind) && e[i].state_kind != COW_STATE_HOST_REC))
             continue;
         if (e[i].a_base) b += (long)malloc_usable_size(e[i].a_base);
         if (e[i].a_cur) b += (long)malloc_usable_size(e[i].a_cur);
@@ -3463,7 +3488,7 @@ int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_
             cow_read_take(&r, &e->rec, sizeof e->rec);
             cow_read_take(&r, &len, sizeof len);
             CHECK(kind == 'R' ? sk == COW_STATE_HOST_REC && e->rec != NULL && len == e->rec->size
-                              : (sk == COW_STATE_HOST || sk == COW_STATE_BODY) && e->rec == NULL,
+                              : cow_state_is_bytes(sk) && e->rec == NULL,
                   "cow: a sold member's state entry names a kind or a layout its bytes do not fit");
             e->is_state = 1;
             e->state_kind = sk;
@@ -3536,7 +3561,7 @@ void cow_install_time_travel_hooks(JSTimeTravelGenFork gen_fork, uint64_t (*time
         .layout_state = cow_capture_layout_state,
         .async_fork = cow_capture_async_fork, .gen_isolate = cow_capture_gen_isolate,
         .agen_isolate = cow_capture_agen_isolate,
-        .body_mark = cow_capture_body_mark };
+        .body_mark = cow_capture_body_mark, .closure_mark = cow_capture_closure_mark };
     DCHECK(gen_fork != NULL,
            "the time-travel hooks were installed with no generator-fork handler — a concolic branch inside a "
            "generator body would fork a sibling that shares the parent's execution state");
@@ -3583,7 +3608,8 @@ void cow_slot_each(const CowDelta *d, const void *seg, void (*visit)(const CowSl
    two bytes, and a shared async object's settlement is its owner and each half's engine blob, whose fields are
    plain bytes and values (JS_AsyncStateWrite); every other kind names a C record or a blob by address. */
 static bool cow_state_crosses(int kind) {
-    return kind == COW_STATE_BODY || kind == COW_STATE_ASYNC || kind == COW_STATE_LAYOUT;
+    return kind == COW_STATE_BODY || kind == COW_STATE_CLOSURE || kind == COW_STATE_ASYNC ||
+           kind == COW_STATE_LAYOUT;
 }
 bool cow_state_kind_is_host_rec(int kind) {
     DCHECKF(kind >= 0 && kind < COW_STATE_KIND_N, "a state kind %d outside COW_STATE_KINDS was asked", kind);
@@ -3721,6 +3747,14 @@ static void cow_state_chunk(CowEntry *e, int n, void *arg) {
                 if (!blob) continue;
                 if (e[i].state_kind == COW_STATE_LAYOUT) JS_ObjLayoutWrite(w->ctx, blob, &io);
                 else JS_AsyncStateWrite(blob, &io);
+            }
+            continue;
+        }
+        if (e[i].state_kind == COW_STATE_CLOSURE) {
+            for (int h = 0; h < 2; h++) {
+                const uint8_t *m = h ? e[i].a_cur : e[i].a_base;
+
+                w->put(JS_NewInt32(w->ctx, m ? *m : -1), w->arg);
             }
             continue;
         }
@@ -4022,6 +4056,23 @@ static bool cow_cross_entry(CowCrossIn *in, CowEntry *e, int *index, const char 
         return true;
     }
     CHECK(JS_IsObject(e->obj), "cow: a cross-session async or key-order entry's owner is not an object");
+    if (e->state_kind == COW_STATE_CLOSURE) {
+        CHECK(JS_FunctionHasBody(e->obj), "cow: a cross-session closure mark names no closure");
+        e->target = e->state_key = JS_ClosureEnteredMark(e->obj);
+        e->a_len = 1;
+        for (int h = 0; h < 2; h++) {
+            const int32_t m = cow_in_int(in);
+            uint8_t *blob;
+
+            CHECK(m >= -1 && m <= 1, "cow: a cross-session closure mark is neither absent, 0 nor 1");
+            if (m < 0) continue;
+            blob = reclaim_malloc(1);
+            CHECK(blob != NULL, "cow: OOM reading a closure mark's cross-session form");
+            *blob = (uint8_t)m;
+            *(h ? &e->a_cur : &e->a_base) = blob;
+        }
+        return true;
+    }
     e->state_key = JS_VALUE_GET_PTR(e->obj);
     for (int h = 0; h < 2; h++) {
         JSStateBlobIO io = { .get = cow_in_get, .next = cow_in_value, .arg = in };
