@@ -3,13 +3,14 @@
 #include "core/canvas/canvas_computed_style.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_keyword.h"
+#include "core/css/font_size_functions.h"
 #include "core/dom/element_view.h"
 #include "core/dom/node.h"
 #include "solver/rest_unit.h"
 
 CanvasComputedStyle canvas_initial_style(void)
 {
-    return (CanvasComputedStyle){ css_px(10.0), false };
+    return (CanvasComputedStyle){ css_px(10.0), false, false };
 }
 
 void canvas_style_ask_visit(JSContext *ctx, CanvasStyleAsk *ask, JSStepVisit *v)
@@ -41,6 +42,7 @@ int canvas_style_ask_step(JSContext *ctx, JSStepHdr *hdr, CanvasStyleAsk *ask, l
     matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(n);
     if (matched) {
         out->font_size = css_font_size_px(canvas);
+        out->font_size_absolute = out->font_size.px != css_default_font_size_px();
         out->rtl = css_computed_keyword_is(canvas, "direction", CSS_KEYWORD_RTL);
     }
     layout_job_drive_end(&d);

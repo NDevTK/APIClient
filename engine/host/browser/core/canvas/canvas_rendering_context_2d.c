@@ -31,6 +31,7 @@
 #include "core/canvas/path_2d.h"
 #include "core/canvas/text_metrics.h"
 #include "core/css/css_color.h"
+#include "core/css/css_font_shorthand.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/geometry/dom_matrix.h"
@@ -488,7 +489,20 @@ static JSValue js_ctx2d_get(JSContext *ctx, JSValueConst this_val, int magic)
     case M_LINE_WIDTH: out = JS_NewFloat64(ctx, s->line_width); break;
     case M_MITER_LIMIT: out = JS_NewFloat64(ctx, s->miter_limit); break;
     case M_DASH_OFFSET: out = JS_NewFloat64(ctx, s->dash_offset); break;
-    case M_FONT: out = JS_DupValue(ctx, s->font); break;
+    case M_FONT:
+        out = JS_DupValue(ctx, s->font);
+        if (strcmp(CTX2D_VARIANT_CAPS[s->caps], "small-caps") == 0) {
+            const char *font = JS_ToCString(ctx, out);
+            char *caps;
+
+            CHECK(font != NULL, "a context's font could not be read back");
+            caps = canvas_font_with_small_caps(font);
+            JS_FreeCString(ctx, font);
+            JS_FreeValue(ctx, out);
+            out = JS_NewString(ctx, caps);
+            free(caps);
+        }
+        break;
     case M_LANG: out = JS_DupValue(ctx, s->lang); break;
     case M_LETTER_SPACING: out = JS_DupValue(ctx, s->letter_spacing); break;
     case M_WORD_SPACING: out = JS_DupValue(ctx, s->word_spacing); break;
@@ -638,6 +652,16 @@ static int ctx2d_direction_step(JSContext *ctx, JSStepHdr *hdr, void *ask, JSVal
     return 0;
 }
 
+/* The index in `names` of a `font` value's longhand `name`, 0 (`normal`) for a system font, which has none. */
+static uint8_t ctx2d_font_keyword(const char *font, const char *name, const char *const *names)
+{
+    char *v = css_font_shorthand_is_system_font(font) ? NULL : css_font_shorthand_component(font, name);
+    int k = v != NULL ? ctx2d_index_of(names, v, strlen(v)) : 0;
+
+    free(v);
+    return (uint8_t)(k > 0 ? k : 0);
+}
+
 /* §4.12.5.1.5 "Text styles"' string attributes, `font` (canvas_font_specified), `letterSpacing`, `wordSpacing` and `lang`,
    and §4.12.5.1.20 "Filters"' `filter`. A value the attribute does not take is ignored. */
 static int js_ctx2d_set_text(JSContext *ctx, JSStepHdr *hdr, void *ask, int argc, JSValueConst *argv,
@@ -650,7 +674,7 @@ static int js_ctx2d_set_text(JSContext *ctx, JSStepHdr *hdr, void *ask, int argc
     lxb_dom_element_t *canvas;
     JSContext *realm;
     CanvasState *s;
-    const char *text, *filter, *used;
+    const char *text, *used;
     char *font = NULL;
     size_t len;
     uint32_t count = 0;
@@ -678,19 +702,19 @@ static int js_ctx2d_set_text(JSContext *ctx, JSStepHdr *hdr, void *ask, int argc
     }
     realm = document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(canvas)->owner_document));
     if (magic == M_FONT) {
-        font = canvas_font_specified(realm, style.font_size, text);
+        font = canvas_font_specified(realm, &style, text);
         taken = font != NULL;
     } else if (magic == M_LETTER_SPACING || magic == M_WORD_SPACING) {
         taken = isfinite(canvas_text_spacing(text, 10));
     }
     next = ctx2d_drawing_edit(ctx, st, &s);
-    /* The filter's lengths are against the font, so either's change resolves them again. */
-    if (taken && (magic == M_FILTER || (magic == M_FONT && s->effects_n))) {
-        filter = magic == M_FILTER ? text : JS_ToCString(ctx, s->filter_text);
-        used = magic == M_FONT ? font : JS_ToCString(ctx, s->font);
-        CHECK(filter != NULL && used != NULL, "a context's font or filter could not be read back");
-        taken = canvas_filter_effects(realm, filter, used, &effects, &count);
-        JS_FreeCString(ctx, magic == M_FONT ? filter : used);
+    /* The filter's lengths are against the font it is set under: Chrome 159 blurs by 10px after `filter = 'blur(1em)'` and
+       then a `font` of 40px. */
+    if (magic == M_FILTER) {
+        used = JS_ToCString(ctx, s->font);
+        CHECK(used != NULL, "a context's font could not be read back");
+        taken = canvas_filter_effects(realm, text, used, &effects, &count);
+        JS_FreeCString(ctx, used);
         if (taken) {
             free(s->effects);
             s->effects = effects;
@@ -702,6 +726,10 @@ static int js_ctx2d_set_text(JSContext *ctx, JSStepHdr *hdr, void *ask, int argc
                 : magic == M_LETTER_SPACING ? &s->letter_spacing : &s->word_spacing;
         JS_FreeValue(ctx, *field);
         *field = font != NULL ? JS_NewString(ctx, font) : JS_NewStringLen(ctx, text, len);
+        /* Blink's SetFont takes both from the value, and SetLang builds the font again without its stretch. */
+        if (magic == M_FONT) s->caps = ctx2d_font_keyword(text, "font-variant-caps", CTX2D_VARIANT_CAPS);
+        if (magic == M_FONT) s->stretch = ctx2d_font_keyword(text, "font-stretch", CTX2D_STRETCHES);
+        if (magic == M_LANG) s->stretch = 0;
     }
     ctx2d_assigned(ctx, st, next, s, magic, argv[0], taken);
     free(font);
@@ -1256,23 +1284,30 @@ static JSValue js_ctx2d_draw_path(JSContext *ctx, JSValueConst this_val, int arg
     return out;
 }
 
-/* Whether (x, y) is inside the closed edges under `rule`; a point on an edge is. */
-static bool ctx2d_edges_hold(const RasterEdges *e, RasterFillRule rule, double x, double y)
+static bool ctx2d_edges_wind(const RasterEdges *e, RasterFillRule rule, double x, double y)
 {
     long winding = 0;
     size_t i;
 
     for (i = 0; i < e->n; i++) {
         const RasterEdge *g = &e->v[i];
-        double dx = g->x1 - g->x0, dy = g->y1 - g->y0, cross = dx * (y - g->y0) - dy * (x - g->x0);
+        double cross = (g->x1 - g->x0) * (y - g->y0) - (g->y1 - g->y0) * (x - g->x0);
 
-        if (fabs(cross) <= 1e-9 * (fabs(dx) + fabs(dy)) && x >= fmin(g->x0, g->x1) - 1e-9 &&
-            x <= fmax(g->x0, g->x1) + 1e-9 && y >= fmin(g->y0, g->y1) - 1e-9 && y <= fmax(g->y0, g->y1) + 1e-9)
-            return true;
         if (g->y0 <= y && g->y1 > y && cross > 0) winding++;
         else if (g->y1 <= y && g->y0 > y && cross < 0) winding--;
     }
     return rule == RASTER_FILL_EVENODD ? winding & 1 : winding != 0;
+}
+
+/* Whether (x, y) is inside the closed edges under `rule` or on the edge of their inside: "points on the path itself must be
+   considered to be inside the path", which Chrome 159 holds of a path with an area and not of a rectangle with a zero
+   side, so the point is asked with the four corners of a square about it far smaller than a pixel. */
+static bool ctx2d_edges_hold(const RasterEdges *e, RasterFillRule rule, double x, double y)
+{
+    const double d = 1e-7 * (1 + fabs(x) + fabs(y));
+
+    return ctx2d_edges_wind(e, rule, x, y) || ctx2d_edges_wind(e, rule, x - d, y - d) || ctx2d_edges_wind(e, rule, x + d, y - d) ||
+           ctx2d_edges_wind(e, rule, x - d, y + d) || ctx2d_edges_wind(e, rule, x + d, y + d);
 }
 
 /* §4.12.5.1.13's isPointInPath() and isPointInStroke(), over a point "treated as coordinates in the canvas coordinate space

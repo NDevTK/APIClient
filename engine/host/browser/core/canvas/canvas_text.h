@@ -16,14 +16,17 @@
 
 #include "quickjs.h"
 #include "core/canvas/canvas_state.h"
-#include "core/css/css_length.h"
+#include "core/canvas/canvas_computed_style.h"
 #include "core/graphics/filter_effect.h"
 #include "core/graphics/raster_path.h"
 
-/* The string `ctx.font` answers after `value` is assigned to it on a canvas whose computed 'font-size' is `em`, malloc'd,
-   or NULL for a value the setter ignores: one outside CSS's `font` grammar, or a CSS-wide keyword. */
-char *canvas_font_specified(JSContext *realm, CssPx em, const char *value);
-/* Whether that string depends on `em`: the size is not an absolute length. */
+/* The string `ctx.font` answers after `value` is assigned to it on a canvas of the computed `style`,
+   malloc'd, or NULL for a value the setter ignores: one outside CSS's `font` grammar, or a CSS-wide keyword. Its
+   'font-variant-caps' and 'font-stretch' are the context's own attributes and are not in it. */
+char *canvas_font_specified(JSContext *realm, const CanvasComputedStyle *style, const char *value);
+/* `font`, such a string, with the `small-caps` a `fontVariantCaps` of that value adds to what the getter answers. Malloc'd. */
+char *canvas_font_with_small_caps(const char *font);
+/* Whether that string depends on the style: the size is not an absolute length. */
 bool canvas_font_reads_style(const char *value);
 
 /* The pixels a `letterSpacing` or `wordSpacing` string is at a font size of `size`: a number and a length unit, or

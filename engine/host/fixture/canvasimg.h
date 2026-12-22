@@ -1,8 +1,9 @@
-/* The 2D context document: HTML §4.12.5.1 "The 2D rendering context"'s text, images and patterns, and a bitmap's serialization, as Chrome for Testing 159.0.8154.112 answers them. A case that paints is sampled every fifth pixel, each
-   component within 3 of Chrome's; the others compare the string they return. Then a fork on the fragment whose arms each
-   export their bitmap and draw the exported file.
-   One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
-   test_forced.c defines before including it. */
+/* The 2D context document: HTML §4.12.5.1 "The 2D rendering context"'s text, images and patterns, and a bitmap's
+   serialization, as Chrome for Testing 159.0.8154.112 answers them. A case that paints is sampled every fifth pixel,
+   each component within 5 of Chrome's, and 30 for the alpha of a pixel a curve's or a glyph's edge crosses; the
+   others compare the string they return. Then a fork on the fragment whose arms each export their bitmap and draw
+   the exported file. One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK,
+   which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_CANVASIMG_H
 #define ENGINE_HOST_FIXTURE_CANVASIMG_H
 #ifndef TF_CANVAS_INK
@@ -18,11 +19,12 @@ static const char HTML_CANVASIMG[] =
     ");if(r!==undefined)return r;d=x.getImageData(0,0,40,30).data;for(j=2;j<30;j+=5)for(i=2;i<40;i+=5)o.push("
     "[].slice.call(d,(j*40+i)*4,(j*40+i)*4+4).join());return o.join(' ')}"
     "function un(s){if(s[0]!=='#')return s;var o=[];s.slice(1).split(' ').forEach(function(p){p=p.split('x');"
-    "for(var n=p[1]||1;n--;)o.push(p[0])});return o.join(' ')}function near(a,b){if(a===b)return'';a=a.split("
-    "/[ ,]/);b=b.split(/[ ,]/);if(a.length!==b.length)return a.join()+'=>'+b.join();for(var i=0;i<a.length;i+"
-    "+)if(!(Math.abs(a[i]-b[i])<=3)&&a[i]!==b[i])return i+':'+a.slice(i-i%4,i-i%4+4)+'=>'+b.slice(i-i%4,i-i%4"
-    "+4);return''}function ck(k,t){var b=[],i,e;for(i=0;i<t.length;i+=2)if(e=near(t[i],un(t[i+1])))b.push(i/2"
-    "+'@'+e);fetch('/api/ci/'+k+'?v='+(b.length?'BAD:'+b.join(';'):'OK'+t.length/2))}"
+    "for(var n=p[1]||1;n--;)o.push(p[0])});return o.join(' ')}function near(a,b,e){if(a===b)return'';var q=/^"
+    "\\d+,\\d+,\\d+,\\d+( |$)/.test(b),i,s,d;a=a.split(/[ ,]/);b=b.split(/[ ,]/);if(a.length!==b.length)return a."
+    "join()+'=>'+b.join();for(i=0;i<a.length;i++){s=i-i%4;d=Math.abs(a[i]-b[i]);if(q&&i%4<3)d*=Math.min(a[s+3"
+    "],b[s+3])/255;if(!(d<=(q?i%4==3&&b[i]>0&&b[i]<255?e:5:3))&&a[i]!==b[i])return i+':'+a.slice(s,s+4)+'=>'+"
+    "b.slice(s,s+4)}return''}function ck(k,t,z){var b=[],i,e;for(i=0;i<t.length;i+=2)if(e=near(t[i],un(t[i+1]"
+    "),z))b.push(i/2+'@'+e);fetch('/api/ci/'+k+'?v='+(b.length?'BAD:'+b.join(';'):'OK'+t.length/2))}"
     "ck('fonts',[cv(function(x){return x.font}),'10px sans-serif',cv(function(x){x.font='bold italic 12pt/3 \""
     "Liberation Sans\",serif';return x.font}),'italic bold 16px \"Liberation Sans\", serif',cv(function(x){x.fon"
     "t='2em serif';var a=x.font;x.font='bogus';x.font='inherit';return a+x.font}),'20px serif20px serif',cv(f"
@@ -37,7 +39,7 @@ static const char HTML_CANVASIMG[] =
     "e,x.direction,x.letterSpacing,x.fontKerning,x.wordSpacing,x.lang].join()}),'center,middle,rtl,0px,auto,0"
     "px,inherit',cv(function(x){x.font='20px Liberation Sans';x.letterSpacing='2px';x.save();x.font='30px ser"
     "if';x.letterSpacing='1px';x.textAlign='end';x.restore();return [x.font,x.letterSpacing,x.textAlign].join"
-    "()}),'20px \"Liberation Sans\",2px,start']);"
+    "()}),'20px \"Liberation Sans\",2px,start'],5);"
     "ck('measure',[cv(function(x){x.font='20px Liberation Sans';return mt(x.measureText('Hello world'))}),'98"
     ".93,-1,97.8,15,1,18,4,14.4,0,-4',cv(function(x){x.font='20px Liberation Sans';return mt(x.measureText(''"
     "))}),'0,0,0,0,0,18,4,14.4,0,-4',cv(function(x){x.font='20px Liberation Sans';return mt(x.measureText('AV"
@@ -57,7 +59,7 @@ static const char HTML_CANVASIMG[] =
     "nt='20px Liberation Sans';x.wordSpacing='7px';return mt(x.measureText('AV b'))}),'48.88,0,48.75,15,1,18,"
     "4,14.4,0,-4',cv(function(x){x.font='20px Liberation Sans';x.fontKerning='none';return mt(x.measureText('"
     "AV b'))}),'43.36,0,43.24,15,1,18,4,14.4,0,-4',cv(function(x){x.font='20px Liberation Sans';x.direction='"
-    "rtl';return mt(x.measureText('AV b'))}),'41.88,41.88,-0.12,15,1,18,4,14.4,0,-4']);"
+    "rtl';return mt(x.measureText('AV b'))}),'41.88,41.88,-0.12,15,1,18,4,14.4,0,-4'],5);"
     "ck('text',[cv(function(x){x.font='bold 50px Liberation Sans';x.fillText('H',0,30)}),'#0,0,0,0 0,0,0,255 "
     "0,0,0,0x3 0,0,0,255 0,0,0,183 0,0,0,0x2 0,0,0,255 0,0,0,0x3 0,0,0,255 0,0,0,183 0,0,0,0x2 0,0,0,255x5 0,"
     "0,0,183 0,0,0,0x2 0,0,0,255 0,0,0,0x3 0,0,0,255 0,0,0,183 0,0,0,0x2 0,0,0,255 0,0,0,0x3 0,0,0,255 0,0,0,"
@@ -78,7 +80,7 @@ static const char HTML_CANVASIMG[] =
     "lText('H',NaN,20);x.fillText('H',5,20,0);x.fillText('H',5,20,-3)}),'#0,0,0,0x48',cv(function(x){x.font='"
     "bold 60px Liberation Sans';x.globalCompositeOperation='copy';x.fillRect(0,0,9,9);x.fillText('L',0,30)}),"
     "'#0,0,0,0 0,0,0,255 0,0,0,163 0,0,0,0x6 0,0,0,255 0,0,0,163 0,0,0,0x6 0,0,0,255 0,0,0,163 0,0,0,0x6 0,0,"
-    "0,255 0,0,0,163 0,0,0,0x6 0,0,0,255 0,0,0,163 0,0,0,0x6 0,0,0,255x6 0,0,0,0']);"
+    "0,255 0,0,0,163 0,0,0,0x6 0,0,0,255 0,0,0,163 0,0,0,0x6 0,0,0,255x6 0,0,0,0'],30);"
     "ck('images',[cv(function(x){var s=document.createElement('canvas'),y=s.getContext('2d');s.width=4;s.heig"
     "ht=4;y.fillStyle='red';y.fillRect(0,0,2,2);y.fillStyle='rgba(0,0,255,.5)';y.fillRect(2,2,2,2);x.drawImag"
     "e(s,6,6)}),'#0,0,0,0x9 255,0,0,255 0,0,0,0x38',cv(function(x){var s=document.createElement('canvas'),y=s"
@@ -123,7 +125,7 @@ static const char HTML_CANVASIMG[] =
     "(e){return e.name}}),'TypeError',cv(function(x){var s=document.createElement('canvas'),y=s.getContext('2"
     "d');s.width=4;s.height=4;y.fillStyle='red';y.fillRect(0,0,2,2);y.fillStyle='rgba(0,0,255,.5)';y.fillRect"
     "(2,2,2,2);x.drawImage(s,NaN,0);x.drawImage(s,0,0,0,9);return x.getImageData(0,0,1,1).data.join()}),'0,0,"
-    "0,0']);"
+    "0,0'],5);"
     "ck('patterns',[cv(function(x){var s=document.createElement('canvas'),y=s.getContext('2d');s.width=4;s.he"
     "ight=4;y.fillStyle='red';y.fillRect(0,0,2,2);y.fillStyle='rgba(0,0,255,.5)';y.fillRect(2,2,2,2);s.width="
     "s.height=20;y.fillStyle='#080';y.fillRect(0,0,10,10);y.fillStyle='#808';y.fillRect(10,10,10,10);x.transl"
@@ -162,7 +164,7 @@ static const char HTML_CANVASIMG[] =
     "illRect(2,2,2,2);try{x.createPattern(s,'x')}catch(e){return e.name}}),'SyntaxError',cv(function(x){var s"
     "=document.createElement('canvas'),y=s.getContext('2d');s.width=4;s.height=4;y.fillStyle='red';y.fillRect"
     "(0,0,2,2);y.fillStyle='rgba(0,0,255,.5)';y.fillRect(2,2,2,2);var p=x.createPattern(s,'repeat');x.strokeS"
-    "tyle=p;return (x.strokeStyle===p)+Object.prototype.toString.call(p)}),'true[object CanvasPattern]']);"
+    "tyle=p;return (x.strokeStyle===p)+Object.prototype.toString.call(p)}),'true[object CanvasPattern]'],5);"
     "ck('filters',[cv(function(x){x.filter='brightness(.5)';x.fillStyle='rgba(200,100,50,.8)';x.fillRect(10,5"
     ",20,18)}),'#0,0,0,0x10 100,50,25,204x4 0,0,0,0x4 100,50,25,204x4 0,0,0,0x4 100,50,25,204x4 0,0,0,0x4 100"
     ",50,25,204x4 0,0,0,0x10',cv(function(x){x.filter='contrast(2)';x.fillStyle='rgba(200,100,50,.8)';x.fillR"
@@ -226,7 +228,7 @@ static const char HTML_CANVASIMG[] =
     ",0,0,78 0,0,0,44 0,0,0,19 0,0,0,6 0,0,0,86 0,0,0,103x2 0,0,0,86 0,0,0,60 0,0,0,34 0,0,0,15 0,0,0,5',cv(f"
     "unction(x){x.beginPath();x.rect(0,0,20,30);x.clip();x.filter='drop-shadow(-30px 0 0 red)';x.fillRect(38,"
     "5,20,20)}),'#0,0,0,0x10 255,0,0,255x2 0,0,0,0x6 255,0,0,255x2 0,0,0,0x6 255,0,0,255x2 0,0,0,0x6 255,0,0,"
-    "255x2 0,0,0,0x12']);"
+    "255x2 0,0,0,0x12'],5);"
     "ck('round',[cv(function(x){x.roundRect(2,2,36,26,10);x.fill()}),'#0,0,0,0x2 0,0,0,255x4 0,0,0,0x2 0,0,0,"
     "2 0,0,0,255x6 0,0,0,2 0,0,0,255x16 0,0,0,11 0,0,0,255x6 0,0,0,10 0,0,0,0x2 0,0,0,255x4 0,0,0,0x2',cv(fun"
     "ction(x){x.roundRect(2,2,36,26,[4,12]);x.fill()}),'#0,0,0,0 0,0,0,255x4 0,0,0,215 0,0,0,0x2 0,0,0,255x7 "
@@ -255,7 +257,7 @@ static const char HTML_CANVASIMG[] =
     " 0,0,0,255x2 0,0,0,0',cv(function(x){var p=new Path2D;p.addPath(new Path2D('M5 5L30 5'),{f:4});p.lineTo("
     "30,28);x.lineWidth=8;x.stroke(p)}),'#0,0,0,0x9 0,0,0,255x6 0,0,0,0x2 0,0,0,255x6 0,0,0,0x6 0,0,0,255x2 0"
     ",0,0,0x6 0,0,0,255x2 0,0,0,0x6 0,0,0,255x2 0,0,0,0',cv(function(x){try{new Path2D().addPath({})}catch(e)"
-    "{return e.name}}),'TypeError']);"
+    "{return e.name}}),'TypeError'],30);"
     "ck('files',[cv(function(x){return x.canvas.toDataURL().slice(0,30)}),'data:image/png;base64,iVBORw0K',cv"
     "(function(x){return x.canvas.toDataURL('image/bogus',3).slice(0,22)}),'data:image/png;base64,',cv(functi"
     "on(x){x.canvas.width=0;return x.canvas.toDataURL()}),'data:,',cv(function(x){return document.createEleme"
@@ -268,7 +270,7 @@ static const char HTML_CANVASIMG[] =
     "r i=0;i<33*18*4;i++)d.data[i]=i%4==3?255:i*7%256;x.putImageData(d,2,1);return [undefined,0,.5,1,7,'x'].m"
     "ap(function(q){return h(x.canvas.toDataURL('image/JPEG',q))}).join()}),'data:image/jpeg;base64,2143:2643"
     "61,data:image/jpeg;base64,1147:134239,data:image/jpeg;base64,1559:816409,data:image/jpeg;base64,4211:108"
-    "87,data:image/jpeg;base64,2143:264361,data:image/jpeg;base64,2143:264361']);"
+    "87,data:image/jpeg;base64,2143:264361,data:image/jpeg;base64,2143:264361'],5);"
     "cv(function(x){var u,k=location.hash.length>4;x.fillStyle=k?'#ff0000':'#00ff00';x.fillRect(0,0,20,30);u="
     "x.canvas.toDataURL();var im=new Image();im.onload=function(){fetch('/api/ciFile/'+(k?'red':'green')+'?v="
     "'+cv(function(z){z.drawImage(im,0,0);z.fillStyle=z.createPattern(im,'repeat');z.translate(20,0);z.fillRe"

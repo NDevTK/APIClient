@@ -144,12 +144,11 @@ static JSValue js_p2d_ctor(JSContext *ctx, JSValueConst new_target, int argc, JS
         return out;
     }
 
-    /* Steps 4 to 7 — parse the SVG path data, then add its subpaths and open a subpath at its last point. */
+    /* Steps 4 to 6 — parse the SVG path data, then add its subpaths. */
     {
         size_t len;
         const char *d = canvas_example_text(ctx, argv[0], &len);
         JSValue svg;
-        double lx, ly;
 
         if (!d && !JS_HasException(ctx)) return out;   /* an unknown with no example adds no subpath */
         if (!d) { JS_FreeValue(ctx, out); return JS_EXCEPTION; }
@@ -159,16 +158,10 @@ static JSValue js_p2d_ctor(JSContext *ctx, JSValueConst new_target, int argc, JS
         svg_path_data_parse(ctx, svg, d);                               /* step 4 */
         JS_FreeCString(ctx, d);
 
-        /* Steps 5 to 7 run only where there IS a last point. SVG 2 §9.3.9 allows an empty path data string and its
-           own error handling can leave a parse with no segment at all, and "Let (x, y) be the last point in
-           svgPath" names nothing in that case — so an empty parse adds nothing and opens nothing, which is
-           also the only reading under which step 7 does not invent a point. */
-        if (!canvas_path_is_empty(ctx, svg)) {
-            lx = canvas_path_header(ctx, svg, CANVAS_PATH_CUR_X);       /* step 5 */
-            ly = canvas_path_header(ctx, svg, CANVAS_PATH_CUR_Y);
-            canvas_path_add_all(ctx, dst, svg);                         /* step 6 */
-            canvas_path_move_to(ctx, dst, lx, ly);                      /* step 7 */
-        }
+        /* Step 6. Step 7 would then open a subpath at the last point; Chrome 159.0.8154.112 opens none, so a lineTo after
+           `new Path2D("M5 5L30 5")` goes on from (30, 5) in the same subpath, joined to it (measured by the pixel at the
+           join's corner). */
+        canvas_path_add_all(ctx, dst, svg);
         JS_FreeValue(ctx, svg);
     }
     return out;                                                         /* step 8 */

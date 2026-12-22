@@ -14,6 +14,7 @@
 
 typedef struct {
     CssPx font_size;
+    bool  font_size_absolute;   /* Blink's FontDescription::IsAbsoluteSize: the size is from an absolute length */
     bool  rtl;
 } CanvasComputedStyle;
 
@@ -23,7 +24,10 @@ typedef struct {
     LayoutJob       *job;    /* owned, declared through layout_job_step_ops */
 } CanvasStyleAsk;
 
-/* §4.12.5.1.5's values for a canvas with no computed ones: 10px, left to right. */
+/* §4.12.5.1.5's values for a canvas with no computed ones: 10px, left to right.
+   Named residual. Not covered: which declaration a connected canvas's font size is from, so a size that is not the
+   `medium` keyword's counts as absolute. Next diff builds: the flag beside the computed 'font-size'. Absence shows as:
+   `ctx.font = '2em monospace'` on a canvas under `font-size: larger` a sixteenth part too large. */
 CanvasComputedStyle canvas_initial_style(void);
 
 void canvas_style_ask_visit(JSContext *ctx, CanvasStyleAsk *ask, JSStepVisit *v);

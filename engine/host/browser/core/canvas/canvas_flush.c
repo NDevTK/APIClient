@@ -19,6 +19,10 @@
 /* What a step paints before it rests, in pixels. */
 #define FLUSH_BAND_PIXELS 4096
 
+/* How far a chord may lie from its curve: at the default tenth of a pixel, a rounded corner's pixels are up to 19 of 255
+   from their coverage. */
+#define FLUSH_TOLERANCE_PX 0.02
+
 typedef enum { FLUSH_CLIP, FLUSH_SHAPE, FLUSH_SHADOW_ALPHA, FLUSH_BLUR_ROWS, FLUSH_BLUR_COLUMNS, FLUSH_SHADOW, FLUSH_MARK,
                FLUSH_LAYER, FLUSH_EFFECT, FLUSH_EFFECT_ROWS, FLUSH_EFFECT_COLUMNS, FLUSH_EFFECT_UNDER, FLUSH_COMPOSITE,
                FLUSH_NEXT } FlushStage;
@@ -132,9 +136,9 @@ static void flush_edges(const CanvasOp *o, RasterEdges *out)
         RasterStroke stroke = { s->line_width, (RasterLineCap)s->cap, (RasterLineJoin)s->join, fmax(s->miter_limit, 1),
                                 s->dash, s->dash_n, s->dash_offset };
 
-        raster_path_stroke(&p, o->m, &stroke, RASTER_FLATTEN_TOLERANCE_PX, out);
+        raster_path_stroke(&p, o->m, &stroke, FLUSH_TOLERANCE_PX, out);
     } else {
-        raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, out);
+        raster_path_flatten(&p, FLUSH_TOLERANCE_PX, out);
     }
 }
 

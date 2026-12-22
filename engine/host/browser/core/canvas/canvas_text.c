@@ -40,12 +40,16 @@ typedef struct {
     JSContext *realm;
     CssPx      em;
     double     size;      /* a filter's: the context's own font size */
+    bool       relative;  /* the size was read of `em` */
+    bool       monospace; /* the family list is `monospace` alone */
 } CanvasFontBase;
 
 static CssPx cf_metric(void *ctx, CssFontMetric which)
 {
-    const CanvasFontBase *b = ctx;
+    CanvasFontBase *b = ctx;
     CssPx em = b->em;
+
+    b->relative |= which != CSS_FONT_METRIC_REM;
 
     switch (which) {
     case CSS_FONT_METRIC_REM: return css_default_font_size(b->realm);
@@ -65,11 +69,13 @@ static double cf_size(CanvasFontBase *b, const char *value)
 
     if (!css_length_parse(b->realm, &metrics, value, CSS_KEYWORDS_FONT_SIZE, &len)) return -1;
     if (len.kind == CSS_LENGTH_ABSOLUTE) return len.px.px;
+    b->relative |= len.kind != CSS_LENGTH_KEYWORD || len.keyword == CSS_KEYWORD_LARGER ||
+                   len.keyword == CSS_KEYWORD_SMALLER || len.keyword == CSS_KEYWORD_MATH;
     if (len.kind != CSS_LENGTH_KEYWORD) return css_length_resolve_pct(len, b->em).px;
     if (len.keyword == CSS_KEYWORD_LARGER || len.keyword == CSS_KEYWORD_SMALLER)
         return css_relative_size_px(b->em, len.keyword == CSS_KEYWORD_LARGER).px;
     if (len.keyword == CSS_KEYWORD_MATH) return b->em.px;
-    return css_font_size_for_keyword(b->realm, len.keyword, false, false).px;
+    return css_font_size_for_keyword(b->realm, len.keyword, b->monospace, false).px;
 }
 
 /* A computed weight: `bolder` and `lighter` are against the canvas's own, normal. */
@@ -144,13 +150,13 @@ bool canvas_font_reads_style(const char *value)
     return reads;
 }
 
-char *canvas_font_specified(JSContext *realm, CssPx em, const char *value)
+char *canvas_font_specified(JSContext *realm, const CanvasComputedStyle *style, const char *value)
 {
-    static const char *const LONGHAND[5] = { "font-style", "font-weight", "font-variant-caps", "font-size", "font-family" };
-    CanvasFontBase base = { realm, em, 0 };
+    static const char *const LONGHAND[4] = { "font-style", "font-weight", "font-size", "font-family" };
+    CanvasFontBase base = { realm, style->font_size, 0, false, false };
     CssFontFamilyList families = { 0 };
     CfText t = { 0 };
-    char *c[5], number[64];
+    char *c[4], number[64];
     double size = -1, weight;
     int i;
 
@@ -158,8 +164,15 @@ char *canvas_font_specified(JSContext *realm, CssPx em, const char *value)
         cf_add(&t, "16px Arial", 10);   /* every system font of Chrome 159 on Linux with no desktop settings */
         return t.s;
     }
-    for (i = 0; i < 5; i++) c[i] = css_font_shorthand_component(value, LONGHAND[i]);
-    if (c[0] && c[1] && c[2] && c[3] && c[4] && css_font_family_list(c[4], &families)) size = cf_size(&base, c[3]);
+    for (i = 0; i < 4; i++) c[i] = css_font_shorthand_component(value, LONGHAND[i]);
+    if (c[0] && c[1] && c[2] && c[3] && css_font_family_list(c[3], &families)) {
+        base.monospace = families.n == 1 && families.v[0].generic != NULL && strcmp(families.v[0].generic, "monospace") == 0;
+        size = cf_size(&base, c[2]);
+    }
+    /* FontBuilder::CheckForGenericFamilyChange: a size relative to one that is no absolute length, under `monospace` alone,
+       is scaled as the default size of fixed-pitch text is to the default size. */
+    if (base.relative && base.monospace && !style->font_size_absolute)
+        size = size * css_default_fixed_font_size_px() / css_default_font_size_px();
     if (size >= 0 && isfinite(size)) {
         weight = cf_weight(c[1]);
         if (strcmp(c[0], "italic") == 0 || strcmp(c[0], "oblique") == 0) cf_add(&t, "italic ", 7);
@@ -169,13 +182,25 @@ char *canvas_font_specified(JSContext *realm, CssPx em, const char *value)
             i = snprintf(number, sizeof number, "%d ", (int)weight);
             cf_add(&t, number, (size_t)i);
         }
-        if (strcmp(c[2], "small-caps") == 0) cf_add(&t, "small-caps ", 11);
         i = snprintf(number, sizeof number, "%.6gpx ", size);
         cf_add(&t, number, (size_t)i);
         cf_add_families(&t, &families);
     }
     css_font_family_list_free(&families);
-    for (i = 0; i < 5; i++) free(c[i]);
+    for (i = 0; i < 4; i++) free(c[i]);
+    return t.s;
+}
+
+char *canvas_font_with_small_caps(const char *font)
+{
+    const char *px = strstr(font, "px "), *at = px;   /* the size is the string's only length, ahead of its families */
+    CfText t = { 0 };
+
+    DCHECK(px != NULL, "a context's font string has no size");
+    while (at > font && at[-1] != ' ') at--;
+    cf_add(&t, font, (size_t)(at - font));
+    cf_add(&t, "small-caps ", 11);
+    cf_add(&t, at, strlen(at));
     return t.s;
 }
 
@@ -196,7 +221,7 @@ static CssPx cf_filter_metric(void *ctx, CssFontMetric which)
 
 bool canvas_filter_effects(JSContext *realm, const char *value, const char *font, FilterEffect **out, uint32_t *n)
 {
-    CanvasFontBase base = { realm, css_px(10.0), 10 };
+    CanvasFontBase base = { realm, css_px(10.0), 10, false, false };
     CssFontMetrics metrics = { cf_filter_metric, &base, NULL };
     char *specified = css_filter_specified(value), *size;
 

@@ -116,6 +116,8 @@ JSValue canvas_state_edit(JSContext *ctx, JSValueConst state, CanvasState **out)
     CHECK(s != NULL, "a drawing state could not be allocated");
     *s = *from;
     for (i = 0; i < CS_N_VALUES; i++) JS_DupValue(ctx, *(const JSValue *)((const char *)s + CS_VALUES[i]));
+    s->dash = NULL;
+    s->effects = NULL;
     if (from->dash_n) {
         s->dash = malloc(sizeof(double) * from->dash_n);
         CHECK(s->dash != NULL, "a dash list could not be allocated");
