@@ -3073,7 +3073,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
 
     body_names(&kvb, body, body_node);
     NoveltyId nid = endpoint_identity(method, path, prov, driven, &kvb);
-    EpSite site = sighting_mechanism(door, body != NULL) == EPM_CODE ? site_now(ctx) : (EpSite){ 0, 0, 0, 0 };
+    EpSite site = sighting_mechanism(door, body != NULL) != EPM_LOAD ? site_now(ctx) : (EpSite){ 0, 0, 0, 0 };
 
     for (int i = 0; i < g_eps_n; i++) {                 /* merge into an existing same-identity endpoint */
         if (same_identity(&g_eps[i], method, path, prov, driven, &kvb)) {
