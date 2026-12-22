@@ -10336,6 +10336,9 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
     mine = f->orphan_want && f->orphan_chain[f->orphan_claim_at] == hash &&
            f->orphan_chain_doc[f->orphan_claim_at] == doc;
     recorded = decide_arrival_recorded(LISTENER_ACT_WHY, orphan_member_key(hash, doc));
+    /* A drive whose record holds no slot of its act (a seated search's, a path off its record) takes the act at its
+       first ask, so the slot it records stands where a replay of it asks the act again. */
+    if (recorded < 0 && mine && !decide_arrival_held(LISTENER_ACT_WHY, orphan_member_key(hash, doc))) recorded = 1;
     if (recorded == 1 && !mine) decide_leave_path();
     if (recorded >= 0) {
         StepUnit unit = STEP_UNIT_LISTENER_ACT;
@@ -17187,7 +17190,7 @@ static void engine_park_close(JSContext *ctx)
     /* No queued job dies with the session: a member may rest holding jobs its timeline has not reached, which the
        replay its recipe drives causes again (cold.h). */
     for (int i = 0; i < flow_count(); i++)
-        DCHECKF(flow_jobs_held(flow_at(i)) == 0 || flow_at(i)->paged,
+        DCHECKF(flow_jobs_held(flow_at(i)) == 0 || flow_at(i)->paged || flow_at(i)->park_left,
                 "the park closed while member %d of %d, resting at `%s`, holds %d queued job(s) and has no recipe — "
                 "its queue would die with the session unwritten",
                 i, flow_count(), step_unit_name(flow_at(i)->step_unit), flow_jobs_held(flow_at(i)));
