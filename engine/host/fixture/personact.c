@@ -49,8 +49,10 @@ static void probes_personact(const char *js, Probe *tab, int *n) {
     for (size_t i = 0; i < COUNTOF(ACTS); i++)
         fold_row(&st_tt, &st_why, g_pa_stated[i],
                  "an act the person's world performed was not stated at the button under the number the zone gave it");
-    fold_row(&ck_tt, &ck_why, param_unforced_is(js, "/api/pa-click", "v", "50_40_1"),
-             "the press and the release on the button made no click there");
+    fold_row(&ck_tt, &ck_why, param_unforced_is(js, "/api/pa-click", "v", "50_40_1_f-_fv_f-_fv"),
+             "the press and the release on the button made no click there, or a focus move is not indicated as in Chrome");
+    fold_row(&ck_tt, &ck_why, param_unforced_is(js, "/api/pa-loaded", "v", "fv--"),
+             "a script's focus before any press is not indicated");
     const Probe rows[] = {
         { "pa-acts-numbered", st_tt, "paB", SESS_EXPLORE, st_why },
         { "pa-click", ck_tt, "/api/pa-click", SESS_EXPLORE, ck_why },
