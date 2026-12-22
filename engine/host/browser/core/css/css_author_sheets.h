@@ -19,15 +19,16 @@
 
 #include "core/css/css_layer_order.h"
 #include "core/css/css_rule.h"
+#include "core/css/css_style_sheet.h"
 
 /* One applying sheet: `si` is its position in the root's sheet list, and `view` its emission (owned by the
    set; `view.text` is never NULL, since a sheet that emits no rule contributes only layer declarations), `len`
-   its length and `digest` its FNV-1a 64, the key a flow's paid parse is recorded under. */
+   its length and `digest` the name of its bytes, a flow's paid parse being recorded under its short form. */
 typedef struct {
     uint32_t            si;
     CssRuleCascadeSheet view;
     size_t              len;
-    uint64_t            digest;
+    CssSheetContent     digest;
     /* CSS Cascade 6 §3.5.4's root for the sheet's `@scope` rules with no `<scope-start>`, or NULL for none */
     const lxb_dom_node_t *implicit_scope_root;
     /* CSSOM §6.1's location, which a relative URL of the sheet resolves against (css-values-4 §4.5.4 "URL Processing

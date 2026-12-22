@@ -109,13 +109,34 @@ JSValue css_style_sheet_location(JSContext *ctx, JSValueConst sheet);
 bool css_style_sheet_disabled(JSValueConst sheet);
 void css_style_sheet_set_disabled(JSValueConst sheet, bool disabled);
 
+/* The SHA-256 of a sequence of bytes, whole, so that a page cannot write two with one name; all zero is no name. */
+typedef struct { uint8_t sha256[32]; } CssSheetContent;
+#define CSS_SHEET_CONTENT_NONE ((CssSheetContent){ { 0 } })
+static inline bool css_sheet_content_same(const CssSheetContent *a, const CssSheetContent *b)
+{
+    return memcmp(a->sha256, b->sha256, sizeof a->sha256) == 0;
+}
+static inline bool css_sheet_content_named(const CssSheetContent *c)
+{
+    return !css_sheet_content_same(c, &CSS_SHEET_CONTENT_NONE);
+}
+/* Its first 64 bits, for what is not decided by it alone: a hash bucket, a payment's key. */
+static inline uint64_t css_sheet_content_short(const CssSheetContent *c)
+{
+    uint64_t v;
+
+    memcpy(&v, c->sha256, sizeof v);
+    return v;
+}
+
 /* What the sheet's CSS rules are, by how they came to be: equal for two sheets, of any two flows, that were built from one
-   text and had the same rules inserted and deleted since, so what is derived from the rules can be shared; 0 where that is not
+   text and had the same rules inserted and deleted since, so what is derived from the rules can be shared; none where that is not
    known, after any other write to a rule. `digest` names the content `op` on `text` at `index` makes of the content `before`,
-   which is 0 for a build; it is never 0. */
-uint64_t css_style_sheet_content(JSValueConst sheet);
-void     css_style_sheet_content_set(JSValueConst sheet, uint64_t content);
-uint64_t css_style_sheet_content_digest(uint64_t before, const char *op, uint32_t index, const char *text, size_t len);
+   which is CSS_SHEET_CONTENT_NONE for a build. */
+CssSheetContent css_style_sheet_content(JSValueConst sheet);
+void            css_style_sheet_content_set(JSValueConst sheet, CssSheetContent content);
+CssSheetContent css_style_sheet_content_digest(CssSheetContent before, const char *op, uint32_t index, const char *text,
+                                               size_t len);
 
 /* DOES §6.1's MEDIA MATCH THE ENVIRONMENT — the question HTML §4.2.4.1 "Processing the media attribute" makes
    a MUST of, asked of the SHEET because the sheet is what the answer decides the fate of: "if the link is an

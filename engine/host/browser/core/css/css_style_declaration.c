@@ -1787,15 +1787,14 @@ typedef struct CssdSheetParse {
     bool                  parsed;   /* the run ended: `sst` holds the rules and `rules` indexes them, or it failed */
     struct CssdSheetParse *next;    /* its bucket's, or NULL */
     uint64_t              asked;    /* g_sheet_parse_asks at its last ask */
-    const char           *served;   /* the emission last found to be `text`, compared as an address alone */
-    uint64_t              served_digest;
+    CssSheetContent       digest;   /* the emission's name, which `text` was compared under */
 } CssdSheetParse;
 
 /* The parses by their text, whichever document's, root's or flow's sheet emitted it: chained under its digest's low bits, and
-   compared by its bytes. The one asked longest ago goes when there are more than twice the sheets of the set being matched, so a
+   compared by the whole of it, a SHA-256. The one asked longest ago goes when there are more than twice the sheets of the set being matched, so a
    set's own sheets are all held while it is.
    A registry whose members are the same in every world: an entry is the parse of its own copied text, every read
-   compares that key, and a flow is charged its paid units (flow_running_paid), never what the table happens to
+   compares that text's digest, and a flow is charged its paid units (flow_running_paid), never what the table happens to
    hold, so another flow's asks turn a hit into a re-parse at the same charge. cssparsetwin's
    css-parse-twin-equal row fails when the charge leaks across arms. */
 #define CSSD_PARSE_BUCKETS 256
@@ -1827,7 +1826,7 @@ static void cssd_sheet_parse_drop(CssdSheetParse *e)
     e->rules = NULL;
     e->decls = NULL;
     e->set = NULL;
-    e->served = NULL;
+    e->digest = CSS_SHEET_CONTENT_NONE;
     e->nrules = 0;
     e->unit_bytes = NULL;
     e->units = e->units_cap = 0;
@@ -1928,18 +1927,6 @@ static void cssd_sheet_unit_run(CssdSheetParse *e)
     }
 }
 
-/* Whether `e` is of the emission `text`: by its bytes the first time, and then by its address, length and digest, which an
-   emission made anew where that one was freed does not share. */
-static bool cssd_sheet_parse_is(CssdSheetParse *e, const char *text, size_t len, uint64_t digest)
-{
-    if (e->text == NULL || e->len != len) return false;
-    if (e->served == text && e->served_digest == digest) return true;
-    if (memcmp(e->text, text, len) != 0) return false;
-    e->served = text;
-    e->served_digest = digest;
-    return true;
-}
-
 /* THE PARSE OF `text` (`len` bytes, `digest` its emission's), held in the table or, inside a residency span
    when it does not hold these bytes parsed, in `scratch`, the caller's private entry, which it drops after
    the sheet: a residency span reads the table and writes nothing into it, so the parses a later build finds are
@@ -1951,11 +1938,12 @@ static bool cssd_sheet_parse_is(CssdSheetParse *e, const char *text, size_t len,
    diff: that reader answers "not yet" under a resting drive and the parse rests between steps. Its absence
    shows as a single sheet's parse charging several rest units of bytes inside one REST_UNIT_LAYOUT_WORK
    bracket. */
-static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text, size_t len, uint64_t digest,
+static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text, size_t len, const CssSheetContent *digest,
                                                bool rests, bool *parked, CssdSheetParse *scratch)
 {
     bool residency = thread_work_residency_open();
-    CssdSheetParse **bucket = &g_sheet_parse[digest % CSSD_PARSE_BUCKETS], *e;
+    const uint64_t paid_key = css_sheet_content_short(digest);
+    CssdSheetParse **bucket = &g_sheet_parse[paid_key % CSSD_PARSE_BUCKETS], *e;
     uint32_t paid, at;
     bool same;
 
@@ -1964,7 +1952,7 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text
            "empty emission before it gets here, because a sheet that declares only `@layer` names emits no "
            "text and has nothing to match against");
     *parked = false;
-    for (e = *bucket; e != NULL && !cssd_sheet_parse_is(e, text, len, digest); e = e->next) {}
+    for (e = *bucket; e != NULL && !css_sheet_content_same(&e->digest, digest); e = e->next) {}
     same = e != NULL;
     if (residency && !(same && e->parsed)) {
         DCHECK(!rests && scratch != NULL && scratch->text == NULL,
@@ -1989,6 +1977,7 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text
         memcpy(e->text, text, len);
         e->text[len] = '\0';
         e->len = len;
+        e->digest = *digest;
         e->mem = lxb_css_memory_create();
         CHECK(e->mem != NULL && lxb_css_memory_init(e->mem, 128) == LXB_STATUS_OK,
               "cssom: the per-sheet parse arena could not be allocated");
@@ -2002,7 +1991,7 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text
            "the emission is freed at the end of each sheet iteration, so every later comparison would read "
            "freed memory. Copy the bytes at the store");
     /* With no flow running nobody pays, and a charge is discarded: what the slot holds is served. */
-    paid = flow_running() != NULL ? (uint32_t)flow_running_paid(FLOW_PAID_SHEET_UNITS, digest, len) : e->units;
+    paid = flow_running() != NULL ? (uint32_t)flow_running_paid(FLOW_PAID_SHEET_UNITS, paid_key, len) : e->units;
     DCHECKF(!e->parsed || paid <= e->units, "the running flow paid %u units of a sheet parse that ended in %u",
             paid, e->units);
     /* The units the path paid that the slot no longer holds: another flow's build replaced it in between. */
@@ -2017,7 +2006,7 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text
                "a residency span asked for a sheet parse the running flow's path never paid for whole, so the "
                "re-derivation did work its no-pressure twin charged elsewhere");
         if (rests && !layout_job_parse_take()) {
-            flow_running_pay(FLOW_PAID_SHEET_UNITS, digest, len, at);
+            flow_running_pay(FLOW_PAID_SHEET_UNITS, paid_key, len, at);
             *parked = true;
             return NULL;
         }
@@ -2028,7 +2017,7 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text
             cssd_sheet_unit_run(e);
         }
     }
-    if (!residency && at != paid) flow_running_pay(FLOW_PAID_SHEET_UNITS, digest, len, at);
+    if (!residency && at != paid) flow_running_pay(FLOW_PAID_SHEET_UNITS, paid_key, len, at);
     return e;
 }
 
@@ -2232,7 +2221,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
            position's emission has changed since the last build (the parse table above). The table's arena owns
            the stylesheet, and nothing kept here points into it: every value taken from a matched rule is
            copied, and a parked build keeps only indices. */
-        p = cssd_sheet_parsed(css_author_sheets_count(sheets), view->text, sheet->len, sheet->digest, rests, &parked, &scratch);
+        p = cssd_sheet_parsed(css_author_sheets_count(sheets), view->text, sheet->len, &sheet->digest, rests, &parked, &scratch);
         if (parked) goto out;
         if (p->rules != NULL) {
             /* The round trip: each emitted rule parses back as exactly one rule at the same index, because the index names
