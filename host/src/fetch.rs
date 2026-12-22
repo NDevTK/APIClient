@@ -1032,7 +1032,22 @@ impl ZoneFetch {
         if !matches!(first.scheme(), "http" | "https") {
             return Err(format!("nothing is sent to a {}: address", first.scheme()));
         }
-        let mut f = Fetch::new(r, Some(top_level), first);
+        self.previewed(Fetch::new(r, Some(top_level), first))
+    }
+
+    /// What `resume` would send for the person's send that stopped at the redirect `p`, as `preview` says it.
+    pub fn preview_next(&mut self, p: &Paused) -> Result<Preview, String> {
+        assert!(
+            p.f.r.asker == Asker::PersonSend,
+            "a request nobody is shown was previewed"
+        );
+        if !p.resumable {
+            return Err(format!("no browser follows a redirect to {}", p.target));
+        }
+        self.previewed(p.f.clone())
+    }
+
+    fn previewed(&mut self, mut f: Fetch) -> Result<Preview, String> {
         let (hop, preflight) = self.hop_facts(&mut f).map_err(|s| match s {
             Stop::Declined(t) => t,
             Stop::NetworkError { why, .. } => why,
@@ -2359,6 +2374,44 @@ pub(crate) mod tests {
                 grants: String::new(),
             },
         }
+    }
+
+    /// The request after a redirect of the person's send is shown as it leaves: without the credentials its first target
+    /// was given, and with the cookies the store answers the new one.
+    #[test]
+    fn a_redirect_of_a_send_is_shown_before_it_is_followed() {
+        let mut z = zone_fetch();
+        let at = Url::parse("https://b.test/x").expect("a URL");
+        let from = Source::Http {
+            same_site: true,
+            top_level_navigation: true,
+        };
+        let cookie = b"b=1; SameSite=None; Secure";
+        let _ = z.jar.receive(jar_uri(&at), cookie, from, now());
+        let mut p = paused_at("https://b.test/x");
+        let seen = "https://a.test/";
+        let mut r = crate::pay::seed_request(seen, CacheMode::Default);
+        r.asker = Asker::PersonSend;
+        r.destination = String::new();
+        r.credentials = "include".to_owned();
+        r.mode = Mode::Cors;
+        r.client = Some(DocumentRecord {
+            name: "d1".to_owned(),
+            url: seen.to_owned(),
+            origin: origin_of_url(&Url::parse(seen).expect("a URL")),
+            record: p.f.doc,
+        });
+        p.f = Fetch::new(
+            r,
+            Some("https://a.test".to_owned()),
+            p.f.url_list[0].clone(),
+        );
+        p.f.url_list.push(at.clone());
+        let shown = z.preview_next(&p).expect("it would leave");
+        assert_eq!((shown.method(), shown.url()), ("GET", "https://b.test/x"));
+        assert_eq!(shown.cookies, ["b"]);
+        p.resumable = false;
+        assert!(z.preview_next(&p).is_err());
     }
 
     /// A redirect to an origin the person has not widened: the page's own act goes on to it, and a forced arm that shares

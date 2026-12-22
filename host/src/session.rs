@@ -67,8 +67,8 @@ use crate::confirmation::{Answer, Ask, Confirmation};
 use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
-    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, PassiveOutcome, Preview,
-    UNASKED_REDIRECT, ZoneFetch, header_block, isomorphic, origin_of_url, site_of_origin,
+    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, PassiveOutcome, Paused, Preview,
+    Response, UNASKED_REDIRECT, ZoneFetch, header_block, isomorphic, origin_of_url, site_of_origin,
     site_of_url,
 };
 use crate::gap_list::GapList;
@@ -86,7 +86,7 @@ use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::parked_list::ParkedList;
 use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
-use crate::person_send::Speaker;
+use crate::person_send::{Speaker, stripped};
 use crate::registry::{
     AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, name_parent,
     requests_oac, serialized_origin,
@@ -345,21 +345,26 @@ fn sent_lines(p: &Preview) -> Vec<String> {
 }
 
 /// How a send's fetch ended, as the form shows it.
-fn sent_outcome(o: Outcome) -> Sent {
+fn sent_outcome(o: &Outcome) -> Sent {
+    let reply = |r: &Response| Reply {
+        status: r.status,
+        url: r.url_list.last().cloned().unwrap_or_default(),
+        headers: r
+            .headers
+            .iter()
+            .map(|h| (isomorphic(&h.name), isomorphic(&h.value)))
+            .collect(),
+        body: r.body.clone(),
+    };
     match o {
-        Outcome::Declined(why) => Sent::Failed(why),
-        Outcome::NetworkError { why, .. } => Sent::Failed(why),
-        Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
-        Outcome::Response(r) => Sent::Replied(Reply {
-            status: r.status,
-            url: r.url_list.last().cloned().unwrap_or_default(),
-            headers: r
-                .headers
-                .iter()
-                .map(|h| (isomorphic(&h.name), isomorphic(&h.value)))
-                .collect(),
-            body: r.body,
-        }),
+        Outcome::Declined(why) => Sent::Failed(why.clone()),
+        Outcome::NetworkError { why, .. } => Sent::Failed(why.clone()),
+        Outcome::Redirect(p) => Sent::Redirected {
+            reply: reply(&p.response),
+            target: p.target.clone(),
+            followed: p.resumable,
+        },
+        Outcome::Response(r) => Sent::Replied(reply(r)),
     }
 }
 
@@ -805,38 +810,68 @@ struct PanelView {
     sends: Vec<PendingSend>,
     /// How many were made, which numbers them.
     sent: u64,
+    /// The redirect the form's send stopped at, which the person can follow.
+    stopped: Option<Box<Paused>>,
 }
 
-/// A send from the panel's form as the zone composed it: its request, the partition it goes in, and what the person was
-/// shown of it.
+/// The one request a send is.
+enum Leaving {
+    /// The form's, in the partition of a top-level site.
+    First(Box<FetchRequest>, String),
+    /// The target of the redirect the last one stopped at.
+    Next(Box<Paused>),
+}
+
+impl Leaving {
+    fn preview(&self, zone: &mut ZoneFetch) -> Result<Preview, String> {
+        match self {
+            Leaving::First(r, site) => zone.preview((**r).clone(), site.clone()),
+            Leaving::Next(p) => zone.preview_next(p),
+        }
+    }
+}
+
+/// A send from the panel's form as the zone composed it, with what the person was shown of it.
 struct PendingSend {
-    request: FetchRequest,
-    top_level_site: String,
+    request: Leaving,
     shown: Preview,
     /// Its number, which the reply answers the form by.
     n: u64,
 }
 
 impl PanelView {
-    /// The Send form's request composed as its document would speak it: sent, or shown to the person on the window's own
-    /// surface first where it spends their session or may change something.
+    /// The Send form's request composed as its document would speak it.
     fn ask_send(&mut self, zone: &mut ZoneFetch, speakers: &[Speaker]) {
+        if let Some(form) = self.list.form_mut() {
+            let composed = form.request(speakers);
+            self.send(zone, composed.map(|(r, s)| Leaving::First(Box::new(r), s)));
+        }
+    }
+
+    /// The request the redirect the last send stopped at asks for.
+    fn ask_next(&mut self, zone: &mut ZoneFetch) {
+        let stopped = self.stopped.take();
+        self.send(
+            zone,
+            stopped
+                .map(Leaving::Next)
+                .ok_or_else(|| "the redirect is no longer held".to_owned()),
+        );
+    }
+
+    /// `request` sent, or shown to the person on the window's own surface first: where it spends their session or may change
+    /// something, and where a server chose its target.
+    fn send(&mut self, zone: &mut ZoneFetch, request: Result<Leaving, String>) {
         let Some(form) = self.list.form_mut() else {
             return;
         };
         self.sent += 1;
+        self.stopped = None;
         let n = self.sent;
-        let composed = form
-            .request(speakers)
-            .and_then(|(request, top_level_site)| {
-                let shown = zone.preview(request.clone(), top_level_site.clone())?;
-                Ok(PendingSend {
-                    request,
-                    top_level_site,
-                    shown,
-                    n,
-                })
-            });
+        let composed = request.and_then(|request| {
+            let shown = request.preview(zone)?;
+            Ok(PendingSend { request, shown, n })
+        });
         let send = match composed {
             Ok(s) => s,
             Err(why) => {
@@ -844,7 +879,7 @@ impl PanelView {
                 return;
             }
         };
-        if !send.shown.confirmed_first() {
+        if matches!(send.request, Leaving::First(..)) && !send.shown.confirmed_first() {
             form.sent = Sent::Out(n);
             self.sends.push(send);
             return;
@@ -864,21 +899,22 @@ impl PanelView {
 
     /// The person's answer `a` to a send they were asked about, or false where it answers another ask. What leaves is what
     /// was shown: one the zone would compose otherwise by now is asked about again.
-    fn answered_send(&mut self, zone: &mut ZoneFetch, speakers: &[Speaker], a: Answer) -> bool {
+    fn answered_send(&mut self, zone: &mut ZoneFetch, a: Answer) -> bool {
         let Some((_, send)) = self.asked_send.take_if(|(ask, _)| *ask == a.ask) else {
             return false;
         };
         let sent = if !a.confirmed {
             Sent::No("you cancelled it".to_owned())
-        } else if zone
-            .preview(send.request.clone(), send.top_level_site.clone())
+        } else if send
+            .request
+            .preview(zone)
             .is_ok_and(|now| now == send.shown)
         {
             let n = send.n;
             self.sends.push(send);
             Sent::Out(n)
         } else {
-            self.ask_send(zone, speakers);
+            self.send(zone, Ok(send.request));
             return true;
         };
         if let Some(form) = self.list.form_mut() {
@@ -1759,6 +1795,7 @@ impl Session {
                 asked: None,
                 asked_send: None,
                 sent: 0,
+                stopped: None,
                 sends: Vec::new(),
             },
             last: None,
@@ -2491,6 +2528,10 @@ impl Session {
             v.panel.ask_send(&mut self.zone, &self.speakers);
             v.panel.show(feed, &self.zone, &self.speakers);
         }
+        if v.panel.list.take_follow() {
+            v.panel.ask_next(&mut self.zone);
+            v.panel.show(feed, &self.zone, &self.speakers);
+        }
         if v.panel.list.copied(feed) {
             v.panel.show(feed, &self.zone, &self.speakers);
         }
@@ -2502,7 +2543,7 @@ impl Session {
         for a in answers {
             if v.prompts.front().is_some_and(|p| p.ask == a.ask) {
                 prompted.push(a.confirmed);
-            } else if v.panel.answered_send(&mut self.zone, &self.speakers, a) {
+            } else if v.panel.answered_send(&mut self.zone, a) {
                 v.panel.show(feed, &self.zone, &self.speakers);
             } else if v.panel.answered(&mut self.zone, a) {
                 self.claims.retain(|_, refused| !*refused);
@@ -2522,11 +2563,14 @@ impl Session {
             }
             v.panel.show(feed, &self.zone, &self.speakers);
         }
-        for mut send in std::mem::take(&mut v.panel.sends) {
-            send.request.not_before = Instant::now();
-            let id = self
-                .zone
-                .begin(&mut self.net, send.request, Some(send.top_level_site));
+        for send in std::mem::take(&mut v.panel.sends) {
+            let id = match send.request {
+                Leaving::First(mut r, site) => {
+                    r.not_before = Instant::now();
+                    self.zone.begin(&mut self.net, *r, Some(site))
+                }
+                Leaving::Next(p) => self.zone.resume(&mut self.net, *p),
+            };
             self.waiting.insert(id, Then::PersonSend(send.n));
         }
         for confirmed in prompted {
@@ -3193,7 +3237,10 @@ impl Session {
                             if let Some(form) = v.panel.list.form_mut()
                                 && form.sent == Sent::Out(n)
                             {
-                                form.sent = sent_outcome(outcome);
+                                form.sent = sent_outcome(&outcome);
+                                if let Outcome::Redirect(p) = outcome {
+                                    v.panel.stopped = Some(p);
+                                }
                             }
                             v.panel.show(self.store.feed(), &self.zone, &self.speakers);
                         }
@@ -6064,6 +6111,19 @@ fn speak(speakers: &mut Vec<Speaker>, reg: &Registry, x: &mut Instance) {
     let of = |d: &Seated| Speaker {
         record: d.record.clone(),
         top_level_site: d.top_level_site.clone(),
+        place: match &d.navigable {
+            Navigable::TopLevel(None) => "the page".to_owned(),
+            Navigable::TopLevel(Some(_)) => "a window a page opened".to_owned(),
+            Navigable::Child { container, .. } => {
+                let holder = reg.holder(container);
+                let named = |d: &&Seated| d.record.name == *container;
+                holder
+                    .and_then(|i| reg.documents(i).find(named))
+                    .map_or("a frame of a page".to_owned(), |c| {
+                        format!("a frame in {}", stripped(&c.record.url))
+                    })
+            }
+        },
     };
     let now = reg.documents(x.id).map(of).map(|s| {
         speakers.iter().position(|k| k.same(&s)).unwrap_or_else(|| {

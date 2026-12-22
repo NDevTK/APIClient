@@ -13,8 +13,8 @@ use apiclient_view::surface::{ApiRow, BodyContent, Example, Param, Root, Segment
 
 use apiclient_window::Key;
 
-use crate::fetch::FetchRequest;
-use crate::person_send::{self, Speaker};
+use crate::fetch::{FetchRequest, site_of_origin};
+use crate::person_send::{self, Speaker, stripped};
 use crate::plain_words;
 use crate::record_detail::{Lines, Tone};
 use crate::request_text::{Payload, RequestText};
@@ -300,10 +300,12 @@ pub enum LineAct {
     Use(usize, usize),
     /// Field `0`, which holds nothing yet, given the empty text.
     Empty(usize),
-    /// The next document the request can speak as.
-    Speaker,
+    /// The request spoken by the document at `0` of the ones it can speak as.
+    Speaker(usize),
     /// The cookies sent, or not.
     Cookies,
+    /// The redirect the send stopped at followed.
+    Follow,
 }
 
 /// A send's reply, as the zone read it.
@@ -325,6 +327,12 @@ pub enum Sent {
     /// It left, by the number the session gave it.
     Out(u64),
     Replied(Reply),
+    /// It was answered with a redirect to `target`, which a browser would have `followed`.
+    Redirected {
+        reply: Reply,
+        target: String,
+        followed: bool,
+    },
     /// It ended with no reply.
     Failed(String),
 }
@@ -340,6 +348,8 @@ pub struct SendView {
     /// The field being typed into.
     pub editing: Option<(usize, TextEdit)>,
     pub sent: Sent,
+    /// Whether the person asked to follow the redirect it stopped at.
+    pub follow: bool,
 }
 
 impl SendView {
@@ -351,6 +361,7 @@ impl SendView {
             cookies: false,
             editing: None,
             sent: Sent::No(String::new()),
+            follow: false,
         }
     }
 
@@ -440,37 +451,39 @@ impl SendView {
                 self.commit();
                 self.form.fields[k].value.get_or_insert_default();
             }
-            LineAct::Speaker => self.speaker = (self.speaker + 1) % self.speakers.len().max(1),
+            LineAct::Speaker(k) => self.speaker = k,
+            LineAct::Follow => {
+                self.follow = true;
+                return;
+            }
             LineAct::Cookies => self.cookies = !self.cookies,
         }
         self.sent = Sent::No(String::new());
     }
 
-    /// The form's lines, speaking as the document at `document` under the top-level site `site`.
-    pub fn lines(&self, l: &mut Lines, speaker: Option<(&str, &str)>) {
+    /// The form's lines, its documents by their indices in `speakers`.
+    pub fn lines(&self, l: &mut Lines, speakers: &[Speaker]) {
         l.heading("Send this request");
-        match speaker {
-            None => l.field("speaks as", "no document of this record is known"),
-            Some((document, site)) => {
-                let more = self.speakers.len();
-                l.acting(
-                    "speaks as",
-                    document,
-                    Tone::Plain,
-                    (more > 1).then_some(LineAct::Speaker),
-                );
-                let place = if more > 1 {
-                    format!("{site}, {} of {more}: click for the next", self.speaker + 1)
-                } else {
-                    site.to_owned()
-                };
-                l.acting(
-                    "  under",
-                    &place,
-                    Tone::Plain,
-                    (more > 1).then_some(LineAct::Speaker),
-                );
+        if self.speakers.is_empty() {
+            l.field("speaks as", "no document of this record is known");
+        }
+        for (k, &s) in self.speakers.iter().enumerate() {
+            let s = &speakers[s];
+            let url = stripped(&s.record.url);
+            let (label, tone, act) = if k == self.speaker {
+                ("speaks as", Tone::Plain, None)
+            } else {
+                ("or as", Tone::Link, Some(LineAct::Speaker(k)))
+            };
+            l.acting(label, url, tone, act);
+            let mut place = s.place.clone();
+            if s.top_level_site != site_of_origin(&s.record.origin) {
+                place += &format!(", under {}", s.top_level_site);
             }
+            if !url.starts_with("http") {
+                place += ", which sends no Referer";
+            }
+            l.field("", &place);
         }
         let cookies = if self.cookies {
             "sent, as this document would send them"
@@ -542,16 +555,39 @@ impl SendView {
                 l.heading("No reply");
                 l.field("", why);
             }
-            Sent::Replied(r) => {
-                l.heading(&format!("Reply {}", r.status));
-                l.field("from", &r.url);
-                for (n, v) in &r.headers {
-                    l.field(n, v);
+            Sent::Redirected {
+                reply,
+                target,
+                followed,
+            } => {
+                reply_head(l, reply);
+                l.heading("It redirects");
+                l.field("to", target);
+                if *followed {
+                    l.acting(
+                        "",
+                        "Follow it: another request, shown to you first",
+                        Tone::Link,
+                        Some(LineAct::Follow),
+                    );
+                } else {
+                    l.field("", "an address no browser follows a redirect to");
                 }
+            }
+            Sent::Replied(r) => {
+                reply_head(l, r);
                 l.heading(&format!("Reply body, {} bytes", r.body.len()));
                 body_lines(l, &r.body);
             }
         }
+    }
+}
+
+fn reply_head(l: &mut Lines, r: &Reply) {
+    l.heading(&format!("Reply {}", r.status));
+    l.field("from", &r.url);
+    for (n, v) in &r.headers {
+        l.field(n, v);
     }
 }
 

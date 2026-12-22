@@ -677,12 +677,8 @@ impl SurfaceList {
         let lines = match &self.form {
             None => row.map(record_detail::lines).unwrap_or_default(),
             Some(form) => {
-                let s = form.speakers.get(form.speaker).map(|s| &speakers[*s]);
                 let mut l = Lines::default();
-                form.lines(
-                    &mut l,
-                    s.map(|s| (s.record.url.as_str(), s.top_level_site.as_str())),
-                );
+                form.lines(&mut l, speakers);
                 l.0
             }
         };
@@ -799,6 +795,13 @@ impl SurfaceList {
     /// Whether the person asked to send the form's request since this was last asked.
     pub fn take_send(&mut self) -> bool {
         std::mem::take(&mut self.send)
+    }
+
+    /// Whether the person asked to follow the redirect the form's send stopped at, since this was last asked.
+    pub fn take_follow(&mut self) -> bool {
+        self.form
+            .as_mut()
+            .is_some_and(|f| std::mem::take(&mut f.follow))
     }
 
     /// The Send form of the shown record, as it stands in `store`, opened where the person asked for it.

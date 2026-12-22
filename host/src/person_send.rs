@@ -19,14 +19,20 @@ use crate::send_form::Filled;
 pub struct Speaker {
     pub record: DocumentRecord,
     pub top_level_site: String,
+    /// Which navigable's it is, in the reader's words.
+    pub place: String,
+}
+
+/// `url` without its fragment, which no request states (Referrer Policy §8.4 Strip url for use as a referrer).
+pub fn stripped(url: &str) -> &str {
+    url.split('#').next().unwrap_or_default()
 }
 
 impl Speaker {
-    /// Whether two documents make one request the same: a referrer holds no fragment (Referrer Policy §8.4 Strip url for
-    /// use as a referrer).
+    /// Whether two documents make one request the same and read the same.
     pub fn same(&self, other: &Speaker) -> bool {
-        let sent = |u: &str| u.split('#').next().unwrap_or_default().to_owned();
-        sent(&self.record.url) == sent(&other.record.url)
+        stripped(&self.record.url) == stripped(&other.record.url)
+            && self.place == other.place
             && self.record.origin == other.record.origin
             && self.top_level_site == other.top_level_site
     }
@@ -92,7 +98,8 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         not_before: Instant::now(),
         client: Some(s.record.clone()),
         asker: Asker::PersonSend,
-        asks_redirects: false,
+        // A redirect's target is another request, which the person has not been shown.
+        asks_redirects: true,
     })
 }
 
@@ -115,6 +122,7 @@ mod tests {
                 },
             },
             top_level_site: site.to_owned(),
+            place: "the page".to_owned(),
         }
     }
 
@@ -153,6 +161,7 @@ mod tests {
         assert_eq!(r.credentials, "omit");
         assert_eq!(r.referrer, "https://app.test/a");
         assert_eq!(r.asker, Asker::PersonSend);
+        assert!(r.asks_redirects, "one send is one request");
         assert_eq!(
             r.client.expect("a document").origin,
             crate::fetch::origin_of_url(&url::Url::parse("https://app.test/").expect("a URL"))
