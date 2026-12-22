@@ -98,6 +98,13 @@ static int32_t md_button_of(JSContext *ctx, JSValueConst init)
     return md_button_fold(ui_event_dict_u32(ctx, init, "button"));
 }
 
+/* Writes `button` on the slot record of `ev`, and the `which` that follows from it. */
+static void md_set_button(JSContext *ctx, JSValueConst ev, JSValueConst slots, int32_t button)
+{
+    JS_SetPropertyStr(ctx, (JSValue)slots, "button", JS_NewInt32(ctx, button));
+    ui_event_set_which(ctx, ev, JS_NewUint32(ctx, (uint32_t)button + 1));
+}
+
 /* An argument the declaration has converted. An absent one is the IDL's default of 0. An unknown one is what
    the page passed, and JS_ToInt32 refuses it.
 
@@ -164,7 +171,7 @@ static int md_init_slots(JSContext *ctx, JSValueConst ev, JSValueConst init)
     JS_SetPropertyStr(ctx, slots, "movementY",
                       ui_event_dict_num(ctx, init, "movementY", JS_NewFloat64(ctx, 0.0)));
     /* Read as a number, since the fold computes with it. */
-    JS_SetPropertyStr(ctx, slots, "button", JS_NewInt32(ctx, md_button_of(ctx, init)));
+    md_set_button(ctx, ev, slots, md_button_of(ctx, init));
     JS_SetPropertyStr(ctx, slots, "buttons",
                       ui_event_dict_num(ctx, init, "buttons", JS_NewUint32(ctx, 0)));
     JS_SetProperty(ctx, (JSValue)ev, k, slots);
@@ -488,16 +495,13 @@ static JSValue js_md_init_mouse_event(JSContext *ctx, JSValueConst this_val, int
     JS_SetPropertyStr(ctx, slots, "screenY", JS_NewInt32(ctx, md_arg_i32(ctx, argc, argv, 6)));
     JS_SetPropertyStr(ctx, slots, "clientX", JS_NewInt32(ctx, md_arg_i32(ctx, argc, argv, 7)));
     JS_SetPropertyStr(ctx, slots, "clientY", JS_NewInt32(ctx, md_arg_i32(ctx, argc, argv, 8)));
-    JS_SetPropertyStr(ctx, slots, "button",
-                      JS_NewInt32(ctx, md_button_fold(md_arg_u32(ctx, argc, argv, 13))));
+    md_set_button(ctx, this_val, slots, md_button_fold(md_arg_u32(ctx, argc, argv, 13)));
+    JS_SetPropertyStr(ctx, slots, "buttons", JS_NewUint32(ctx, 0));   /* as Chrome 159.0.8154.112 */
     JS_FreeValue(ctx, slots);
     for (i = 0; i < sizeof(MD_INIT_MOUSE_MODIFIERS) / sizeof(MD_INIT_MOUSE_MODIFIERS[0]); i++)
         ui_event_set_modifier_state(ctx, this_val, MD_MODIFIER[MD_INIT_MOUSE_MODIFIERS[i].modifier],
                                     md_arg_bool(ctx, argc, argv, MD_INIT_MOUSE_MODIFIERS[i].arg));
-    /* The members no argument names (buttons, layerX, layerY, movementX, movementY) keep their values.
-
-       Named residual. Not covered: `buttons`, which Chrome 159 sets to 0. Next diff builds: that write here.
-       Absence shows as: an event constructed with `buttons: 2` still answering 2 after initMouseEvent. */
+    /* The members no argument names (layerX, layerY, movementX, movementY) keep their values. */
     event_set_related_target(ctx, this_val, related);
     JS_FreeValue(ctx, related);
     return JS_UNDEFINED;

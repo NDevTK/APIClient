@@ -113,7 +113,6 @@ static JSValue key_event(JSContext *ctx, KeyState *s, const char *type, uint32_t
     JS_SetPropertyStr(realm, init, "composed", JS_TRUE);
     JS_SetPropertyStr(realm, init, "view", JS_DupValue(realm, document_window_of(node_of(s->target))));
     JS_SetPropertyStr(realm, init, "detail", JS_NewInt32(realm, 0));
-    JS_SetPropertyStr(realm, init, "which", JS_NewUint32(realm, key_code));
     JS_SetPropertyStr(realm, init, "keyCode", JS_NewUint32(realm, key_code));
     JS_SetPropertyStr(realm, init, "charCode", JS_NewUint32(realm, char_code));
     JS_SetPropertyStr(realm, init, "key", JS_DupValue(realm, step_arg(&s->hdr, ARG_KEY)));

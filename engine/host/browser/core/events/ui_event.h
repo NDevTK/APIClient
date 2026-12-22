@@ -42,6 +42,9 @@ bool ui_event_reinit(JSContext *ctx, JSValueConst ev, JSValueConst type, bool bu
 /* `detail`, for the initializers with a detailArg. initKeyboardEvent has none and leaves the value alone (UI
    Events §6.1.2). */
 void ui_event_set_detail(JSContext *ctx, JSValueConst ev, int32_t detail);
+/* UI Events §7.1.1's `which`, whose value the interface below UIEvent gives: a MouseEvent's button plus one and a
+   KeyboardEvent's keyCode, as Chrome 159.0.8154.112 does, and 0 on every other UIEvent. `which` is consumed. */
+void ui_event_set_which(JSContext *ctx, JSValueConst ev, JSValue which);
 
 /* Sets or clears one modifier: a legacy initializer states each of its four either way. */
 void ui_event_set_modifier_state(JSContext *ctx, JSValueConst ev, const char *name, bool on);
@@ -57,14 +60,14 @@ JSValue ui_event_get_modifier_state(JSContext *ctx, JSValueConst ev, JSValueCons
 /* The two shared levels of the dictionaries, spliced into each derived list in Web IDL §3.2.17's read order: a
    member's level is its depth of inheritance, and an inheriting dictionary puts its own at level 3.
    sourceCapabilities is branded by the class each declaration names with idl_iface_brand, `view` by the
-   predicate on its row, since a Window is a realm's global or a WindowProxy. */
+   predicate on its row, since a Window is a realm's global or a WindowProxy. UI Events §7.1.2's
+   `which` is no member: Chrome 159.0.8154.112's UIEventInit has none and never reads it. */
 #define UI_EVENT_INIT_MEMBERS                                                                             \
     { "bubbles", IDL_BOOLEAN }, { "cancelable", IDL_BOOLEAN }, { "composed", IDL_BOOLEAN },                \
     { "detail", IDL_LONG, false, NULL, 1 },                                                               \
     { "sourceCapabilities", IDL_INTERFACE_NULLABLE, false, NULL, 1, NULL, IDL_DEFAULT_NULL },             \
     { "view", IDL_INTERFACE_NULLABLE, false, NULL, 1, NULL, IDL_DEFAULT_NULL,                             \
-      .iface_is = window_proxy_is_window, .iface_name = "Window" },                                        \
-    { "which", IDL_UNSIGNED_LONG, false, NULL, 1 }
+      .iface_is = window_proxy_is_window, .iface_name = "Window" }
 /* UI Events §3.5.3 Event Modifier Initializers */
 #define EVENT_MODIFIER_INIT_MEMBERS                                                                   \
     { "altKey", IDL_BOOLEAN, false, NULL, 2 }, { "ctrlKey", IDL_BOOLEAN, false, NULL, 2 },            \

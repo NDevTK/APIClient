@@ -18,12 +18,6 @@
    getModifierState cannot differ. The slots are a record under a private Symbol, which is the brand and which
    the heap delta holds. */
 
-/* Named residual. Not covered: Chrome 159's `which`. There it is `button` + 1 of a MouseEvent and `keyCode` of
-   a KeyboardEvent, as UI Events §7.1.1 describes it, 0 of any other event, and no dictionary member sets it.
-   Here it is the dictionary's member, so it is 0 on a person's click. Next diff builds: that read in js_ue_get,
-   without the `which` row of UI_EVENT_INIT_MEMBERS. Absence shows as: jQuery UI, which starts a drag only where
-   `which` is 1, ignoring a mousedown. */
-
 /* Named residual. Not covered: a sourceCapabilities for the events of a device. Chrome 159 gives a person's
    mousedown, mouseup and click an InputDeviceCapabilities whose firesTouchEvents is false; here it is null.
    Next diff builds: that object in the init dictionaries of core/input. Absence shows as:
@@ -270,8 +264,7 @@ static int ui_init_slots(JSContext *ctx, JSValueConst ev, JSValueConst init)
     JS_SetPropertyStr(ctx, slots, "view", view);
     JS_SetPropertyStr(ctx, slots, "detail",
                       ui_event_dict_num(ctx, init, "detail", JS_NewInt32(ctx, 0)));
-    JS_SetPropertyStr(ctx, slots, "which",
-                      ui_event_dict_num(ctx, init, "which", JS_NewUint32(ctx, 0)));
+    JS_SetPropertyStr(ctx, slots, "which", JS_NewUint32(ctx, 0));
     JS_SetPropertyStr(ctx, slots, "sourceCapabilities", source);
     JS_SetPropertyStr(ctx, slots, "modifiers", mods);
     JS_SetProperty(ctx, (JSValue)ev, k, slots);
@@ -420,6 +413,16 @@ void ui_event_set_detail(JSContext *ctx, JSValueConst ev, int32_t detail)
 
     DCHECK(JS_IsObject(slots), "a UIEvent's `detail` was written on something with no UIEvent slots");
     JS_SetPropertyStr(ctx, slots, "detail", JS_NewInt32(ctx, detail));
+    JS_FreeValue(ctx, slots);
+}
+
+void ui_event_set_which(JSContext *ctx, JSValueConst ev, JSValue which)
+{
+    JSValue slots = ue_slots(ctx, ev);
+
+    DCHECK(JS_IsObject(slots), "a UIEvent's `which` was written on something with no UIEvent slots");
+    DCHECK(JS_IsNumber(which) || concolic_is(which), "a UIEvent's `which` was given something other than a number");
+    JS_SetPropertyStr(ctx, slots, "which", which);
     JS_FreeValue(ctx, slots);
 }
 

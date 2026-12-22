@@ -93,7 +93,7 @@ static JSValue ke_dict_str(JSContext *ctx, JSValueConst init, const char *name)
 /* Writes the slots of an event whose Event and UIEvent halves are built. Returns 0, or -1 with the throw live. */
 static int ke_init_slots(JSContext *ctx, JSValueConst ev, JSValueConst init)
 {
-    JSValue slots, key_v, code_v;
+    JSValue slots, key_v, code_v, key_code;
     JSAtom k;
 
     DCHECK(g_ready, "a KeyboardEvent was minted before keyboard_event_init declared the interface — the slot "
@@ -122,8 +122,9 @@ static int ke_init_slots(JSContext *ctx, JSValueConst ev, JSValueConst init)
     JS_SetPropertyStr(ctx, slots, "isComposing", JS_NewBool(ctx, idl_dict_bool(ctx, init, "isComposing")));
     JS_SetPropertyStr(ctx, slots, "charCode",
                       ui_event_dict_num(ctx, init, "charCode", JS_NewUint32(ctx, 0)));
-    JS_SetPropertyStr(ctx, slots, "keyCode",
-                      ui_event_dict_num(ctx, init, "keyCode", JS_NewUint32(ctx, 0)));
+    key_code = ui_event_dict_num(ctx, init, "keyCode", JS_NewUint32(ctx, 0));
+    ui_event_set_which(ctx, ev, JS_DupValue(ctx, key_code));
+    JS_SetPropertyStr(ctx, slots, "keyCode", key_code);
     JS_SetProperty(ctx, (JSValue)ev, k, slots);
     JS_FreeAtom(ctx, k);
     return 0;
