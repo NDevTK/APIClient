@@ -10,8 +10,14 @@ static void probes_uasticky(const char *js, Probe *tab, int *n) {
     fold_row(&s_tt, &s_why, !param_value_is(js, "/api/uas-read", "sticky", "false"),
              "HTML §6.4.1: a /api/uas-read?sticky=false record: a world read has sticky activation false for a "
              "Window whose activation notification steps this engine performed");
+    const char *t_why = NULL; int t_tt = 1;
+    fold_row(&t_tt, &t_why, param_value_is(js, "/api/uas-now", "active", "true"),
+             "HTML §6.4.1: no /api/uas-now?active=true record: no world read transient activation inside its duration");
+    fold_row(&t_tt, &t_why, param_value_is(js, "/api/uas-now", "active", "false"),
+             "HTML §6.4.1: no /api/uas-now?active=false record: no world read transient activation after its duration");
     const Probe rows[] = {
         { "ua-sticky-after-notify", s_tt, "/api/uas-read", SESS_EXPLORE, s_why },
+        { "ua-transient-unknown-clock", t_tt, "/api/uas-now", SESS_EXPLORE, t_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
