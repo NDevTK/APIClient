@@ -1,5 +1,6 @@
 /* HTML §4.10.20 "APIs for the text control selections" — see text_control_selection.h for why the six members
    of two interfaces are one component and why the state is per flow. */
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -11,12 +12,16 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/dom/node.h"
+#include "core/dom/selection_change.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
+#include "core/html/focus.h"
 #include "core/html/html_form.h"
 #include "core/html/input_value.h"
+#include "core/html/text_control_change.h"
 #include "core/html/text_control_selection.h"
 #include "core/idl_args.h"
+#include "core/rendering/visual_update.h"
 #include "solver/concolic.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -29,6 +34,10 @@
 #define TCS_START "selectionStart"
 #define TCS_END   "selectionEnd"
 #define TCS_DIR   "selectionDirection"
+/* TextControlCaret's `upstream` (true) and `goal` (a Number), absent for false and NAN. */
+#define TCS_UPSTREAM "caretUpstream"
+#define TCS_GOAL     "caretGoal"
+#define TCS_SCROLL   "innerEditorScroll"
 
 /* §4.10.20's three directions. The standard's "The exact meaning of the selection direction depends on the
    platform" is about what a USER's arrow keys do with it, not about the value: the three tokens and the
@@ -59,10 +68,8 @@ enum { TCS_M_SELECT = 0, TCS_M_START, TCS_M_END, TCS_M_DIRECTION, TCS_M_SET_RANG
  * predicate would answer one of those two wrongly for eight states. */
 
 /* The states whose control holds text the person types, so "a text entry cursor position": every state the five offset
-   members apply to, and Email, where Chrome 159.0.8154.112 types at the cursor while `selectionStart` is null.
-   Named residual. Not covered: Number, whose control holds text its value sanitization may refuse (`1e`). Next diff builds:
-   the field's own text beside the value, which input_value_user_types then answers for. Absence shows as: a key pressed in a
-   number field changing nothing. */
+   members apply to, and Email and Number, where Chrome 159.0.8154.112 types at the cursor while `selectionStart` is
+   null. */
 static bool tcs_has_cursor(HtmlInputState st);
 
 /* §4.10.20's `selectionStart`, `selectionEnd`, `selectionDirection`, `setRangeText()` and `setSelectionRange()`
@@ -129,7 +136,7 @@ static bool tcs_has_selectable_text(HtmlInputState st)
 
 static bool tcs_has_cursor(HtmlInputState st)
 {
-    return st == INPUT_STATE_EMAIL || tcs_offsets_apply(st);
+    return st == INPUT_STATE_EMAIL || st == INPUT_STATE_NUMBER || tcs_offsets_apply(st);
 }
 
 bool text_control_selection_has_cursor(const lxb_dom_node_t *n)
@@ -177,7 +184,9 @@ static bool tcs_receiver(JSContext *ctx, JSValueConst wrap, int magic, const cha
    "replaced\nB" over the raw one. OWNED. */
 static JSValue tcs_relevant_value(JSContext *ctx, JSValueConst wrap, const TcsControl *c)
 {
-    return c->is_textarea ? html_form_textarea_api_value(ctx, wrap) : input_value_get(ctx, wrap);
+    if (c->is_textarea) return html_form_textarea_api_value(ctx, wrap);
+    /* A number field's cursor stands in the text it shows. */
+    return c->st == INPUT_STATE_NUMBER ? input_value_shown(ctx, c->el) : input_value_get(ctx, wrap);
 }
 
 /* THE LENGTH OF THE RELEVANT VALUE IN UTF-16 CODE UNITS, which is the unit §4.10.20 measures every offset in:
@@ -242,12 +251,51 @@ static JSValue tcs_slot_direction(lxb_dom_element_t *el)
     return JS_IsUninitialized(d) ? JS_UNDEFINED : d;
 }
 
+/* Removes a slot a person's caret holds, where it is held. */
+static void tcs_slot_drop(JSContext *ctx, lxb_dom_node_t *n, const char *slot)
+{
+    JSValue v = node_internal_slot(n, slot);
+
+    if (!JS_IsUninitialized(v)) node_internal_slot_clear(ctx, n, slot);
+    JS_FreeValue(ctx, v);
+}
+
+static void tcs_store_direction(JSContext *ctx, lxb_dom_node_t *n, const char *direction)
+{
+    JSValue d = JS_NewString(ctx, direction);
+
+    CHECK(!JS_IsException(d), "text control selection: a selection direction could not be allocated");
+    node_internal_slot_set(ctx, n, TCS_DIR, d);
+    JS_FreeValue(ctx, d);
+}
+
+/* Whether the stored direction `d` is `direction`; an unknown one is none. */
+static bool tcs_direction_is(JSContext *ctx, JSValueConst d, const char *direction)
+{
+    const char *s;
+    bool is;
+
+    if (!JS_IsString(d)) return false;
+    s = JS_ToCString(ctx, d);
+    CHECK(s != NULL, "text control selection: a selection direction could not be read");
+    is = strcmp(s, direction) == 0;
+    JS_FreeCString(ctx, s);
+    return is;
+}
+
+/* An offset written anew leaves nothing of where a person's caret stood on its line, and one that differs schedules
+   selectionchange (Selection API §6.2 selectionchange event). */
 static void tcs_store_offset(JSContext *ctx, lxb_dom_element_t *el, const char *slot, uint32_t v)
 {
     JSValue n = JS_NewUint32(ctx, v);
 
+    if (tcs_slot_offset(ctx, el, slot) != v) selection_change_schedule(ctx, lxb_dom_interface_node(el));
+
+    tcs_slot_drop(ctx, lxb_dom_interface_node(el), TCS_UPSTREAM);
+    tcs_slot_drop(ctx, lxb_dom_interface_node(el), TCS_GOAL);
     node_internal_slot_set(ctx, lxb_dom_interface_node(el), slot, n);
     JS_FreeValue(ctx, n);
+    visual_update_element_changed(el);
 }
 
 /* ---- §4.10.20's `select` event ---------------------------------------------------------------------------- */
@@ -448,7 +496,10 @@ static void tcs_set_selection_range(JSContext *ctx, JSValueConst wrap, const Tcs
     node_internal_slot_set(ctx, lxb_dom_interface_node(c->el), TCS_DIR, dir);
     JS_FreeValue(ctx, dir);
     JS_FreeValue(ctx, old_dir);
-    if (changed) tcs_queue_select_event(ctx, wrap);
+    if (changed) {
+        selection_change_schedule(ctx, lxb_dom_interface_node(c->el));
+        tcs_queue_select_event(ctx, wrap);
+    }
 }
 
 /* ---- the two operations the value setters owe this component ---------------------------------------------- */
@@ -591,8 +642,14 @@ static JSValue js_tcs_get(JSContext *ctx, JSValueConst this_val, int magic)
     if (m == TCS_M_DIRECTION) {
         JSValue d = tcs_slot_direction(c.el);
 
-        /* "Return this element's selection direction", whose initial value is "none". */
-        return JS_IsUndefined(d) ? JS_NewString(ctx, TCS_DIR_NONE) : d;
+        /* "Return this element's selection direction", whose initial value is "none". The selection of a focused control
+           has a direction in Chrome 159.0.8154.112 on Linux: "forward" where none was given. */
+        if (JS_IsUndefined(d) || tcs_direction_is(ctx, d, TCS_DIR_NONE)) {
+            JS_FreeValue(ctx, d);
+            d = JS_NewString(ctx, focus_element_has_the_focus(ctx, lxb_dom_interface_node(c.el)) ? TCS_DIR_FORWARD
+                                                                                                 : TCS_DIR_NONE);
+        }
+        return d;
     }
     DCHECK(m == TCS_M_START || m == TCS_M_END,
            "§4.10.20's shared offset getter was installed for a member that is not one of its three");
@@ -769,7 +826,7 @@ static JSValue tcs_splice(JSContext *ctx, JSValueConst value, uint32_t start, ui
 static void tcs_set_relevant_value(JSContext *ctx, JSValueConst wrap, const TcsControl *c, JSValueConst v)
 {
     if (c->is_textarea) html_form_textarea_set_raw_value(ctx, wrap, v);
-    else                input_value_set_relevant(ctx, wrap, v);
+    else                input_value_set_shown(ctx, wrap, v);
 }
 
 /* §4.10.20's `setRangeText(replacement [, start, end [, selectionMode ] ])`, in full. */
@@ -878,68 +935,131 @@ static JSValue js_tcs_set_range_text(JSContext *ctx, JSValueConst this_val, int 
 
 /* ---- a person's edit -------------------------------------------------------------------------------------- */
 
-void text_control_selection_edit_range(JSContext *ctx, JSValueConst wrap, TcsEdit edit, uint32_t *start,
-                                       uint32_t *end)
+JSValue text_control_selection_text(JSContext *ctx, JSValueConst wrap)
 {
     TcsControl c;
-    uint32_t s, e, len;
     JSValue v, text;
-    const uint16_t *u = NULL;
-    size_t units = 0;
 
     CHECK(tcs_control_of(wrap, &c), "a person's edit was asked of an element with no text entry cursor position");
-    s = tcs_slot_offset(ctx, c.el, TCS_START);
-    e = tcs_slot_offset(ctx, c.el, TCS_END);
-    len = tcs_relevant_length(ctx, wrap, &c);
-    DCHECK(s <= e && e <= len, "a text control's stored selection is outside its relevant value — every write of "
-                               "the value clamps it");
-    *start = s;
-    *end = e;
-    if (s != e || edit == TCS_EDIT_INSERT) return;
     v = tcs_relevant_value(ctx, wrap, &c);
     text = concolic_is(v) ? concolic_example(ctx, v) : JS_DupValue(ctx, v);
     JS_FreeValue(ctx, v);
-    if (JS_IsString(text)) {
-        u = JS_ToCStringLenUTF16(ctx, &units, text);
-        CHECK(u != NULL, "text control selection: a relevant value could not be read in code units");
+    if (!JS_IsString(text)) {
+        JS_FreeValue(ctx, text);
+        text = JS_NewString(ctx, "");
+        CHECK(!JS_IsException(text), "text control selection: the empty text could not be allocated");
     }
-    if (edit == TCS_EDIT_DELETE_BACKWARD && s > 0) {
-        *start = s - 1;
-        if (*start > 0 && u[*start] >= 0xDC00 && u[*start] <= 0xDFFF && u[*start - 1] >= 0xD800 &&
-            u[*start - 1] <= 0xDBFF)
-            (*start)--;
-    } else if (edit == TCS_EDIT_DELETE_FORWARD && e < units) {
-        *end = e + 1;
-        if (*end < units && u[e] >= 0xD800 && u[e] <= 0xDBFF && u[*end] >= 0xDC00 && u[*end] <= 0xDFFF)
-            (*end)++;
+    return text;
+}
+
+bool text_control_selection_upstream(JSContext *ctx, lxb_dom_element_t *el)
+{
+    JSValue v = node_internal_slot(lxb_dom_interface_node(el), TCS_UPSTREAM);
+
+    return JS_IsBool(v) && JS_ToBool(ctx, v);
+}
+
+double text_control_selection_inner_scroll(JSContext *ctx, lxb_dom_element_t *el)
+{
+    JSValue v = node_internal_slot(lxb_dom_interface_node(el), TCS_SCROLL);
+    double x = 0;
+
+    if (JS_IsNumber(v)) JS_ToFloat64(ctx, &x, v);
+    JS_FreeValue(ctx, v);
+    return x;
+}
+
+void text_control_selection_set_inner_scroll(JSContext *ctx, lxb_dom_element_t *el, double x)
+{
+    JSValue v;
+
+    if (text_control_selection_inner_scroll(ctx, el) == x) return;
+    v = JS_NewFloat64(ctx, x);
+    node_internal_slot_set(ctx, lxb_dom_interface_node(el), TCS_SCROLL, v);
+    JS_FreeValue(ctx, v);
+    visual_update_element_changed(el);
+}
+
+void text_control_selection_caret(JSContext *ctx, JSValueConst wrap, TextControlCaret *out)
+{
+    TcsControl c;
+    JSValue v, d;
+    uint32_t len;
+
+    CHECK(tcs_control_of(wrap, &c), "a person's caret was asked of an element with no text entry cursor position");
+    text_control_selection_offsets(ctx, c.el, &out->start, &out->end);
+    len = tcs_relevant_length(ctx, wrap, &c);
+    v = tcs_relevant_value(ctx, wrap, &c);
+    DCHECK(out->start <= out->end && (out->end <= len || concolic_is(v)),
+           "a text control's stored selection is outside its relevant value — every write of the value clamps it");
+    JS_FreeValue(ctx, v);
+    if (out->end > len) out->end = len;
+    if (out->start > out->end) out->start = out->end;
+    d = tcs_slot_direction(c.el);
+    out->backward = out->start != out->end && tcs_direction_is(ctx, d, TCS_DIR_BACKWARD);
+    JS_FreeValue(ctx, d);
+    out->upstream = text_control_selection_upstream(ctx, c.el);
+    d = node_internal_slot(lxb_dom_interface_node(c.el), TCS_GOAL);
+    out->goal = NAN;
+    if (JS_IsNumber(d)) JS_ToFloat64(ctx, &out->goal, d);
+    JS_FreeValue(ctx, d);
+}
+
+bool text_control_selection_person_select(JSContext *ctx, JSValueConst wrap, const TextControlCaret *c)
+{
+    TextControlCaret was;
+    lxb_dom_node_t *n = node_of(wrap);
+    bool changed;
+    JSValue v;
+
+    text_control_selection_caret(ctx, wrap, &was);
+    changed = was.start != c->start || was.end != c->end || was.backward != c->backward;
+    if (changed) {
+        tcs_store_offset(ctx, lxb_dom_interface_element(n), TCS_START, c->start);
+        tcs_store_offset(ctx, lxb_dom_interface_element(n), TCS_END, c->end);
+        selection_change_schedule(ctx, n);
     }
-    if (u) JS_FreeCStringUTF16(ctx, u);
-    JS_FreeValue(ctx, text);
+    tcs_store_direction(ctx, n, c->backward ? TCS_DIR_BACKWARD : TCS_DIR_FORWARD);
+    if (c->upstream) node_internal_slot_set(ctx, n, TCS_UPSTREAM, JS_TRUE);
+    else             tcs_slot_drop(ctx, n, TCS_UPSTREAM);
+    if (!isnan(c->goal)) {
+        v = JS_NewFloat64(ctx, c->goal);
+        node_internal_slot_set(ctx, n, TCS_GOAL, v);
+        JS_FreeValue(ctx, v);
+    } else {
+        tcs_slot_drop(ctx, n, TCS_GOAL);
+    }
+    visual_update_element_changed(lxb_dom_interface_element(n));
+    return changed;
+}
+
+void text_control_selection_person_selected(JSContext *ctx, JSValueConst wrap)
+{
+    TextControlCaret c;
+
+    text_control_selection_caret(ctx, wrap, &c);
+    if (c.start != c.end) tcs_queue_select_event(ctx, wrap);
 }
 
 void text_control_selection_user_replace(JSContext *ctx, JSValueConst wrap, uint32_t start, uint32_t end,
                                          JSValueConst text)
 {
     TcsControl c;
-    uint32_t new_len, at;
-    JSValue value, spliced, none;
+    uint32_t new_len;
+    JSValue value, spliced;
 
     CHECK(tcs_control_of(wrap, &c), "a person's edit was applied to an element with no text entry cursor position");
     DCHECK(JS_IsString(text), "a person's edit inserts a string");
+    text_control_change_begins(ctx, wrap);
     value = tcs_relevant_value(ctx, wrap, &c);
     spliced = tcs_splice(ctx, value, start, end, text, &new_len);
     JS_FreeValue(ctx, value);
     tcs_set_relevant_value(ctx, wrap, &c, spliced);
     JS_FreeValue(ctx, spliced);
-    /* A text spliced into an unknown value with no example measures as the empty one. */
-    at = tcs_relevant_length(ctx, wrap, &c);
-    if (at > start + new_len) at = start + new_len;
-    tcs_store_offset(ctx, c.el, TCS_START, at);
-    tcs_store_offset(ctx, c.el, TCS_END, at);
-    none = JS_NewString(ctx, TCS_DIR_NONE);
-    CHECK(!JS_IsException(none), "text control selection: the `none` direction could not be allocated");
-    node_internal_slot_set(ctx, lxb_dom_interface_node(c.el), TCS_DIR, none);
-    JS_FreeValue(ctx, none);
+    text_control_change_made(ctx, wrap);
+    tcs_store_offset(ctx, c.el, TCS_START, start + new_len);
+    tcs_store_offset(ctx, c.el, TCS_END, start + new_len);
+    tcs_store_direction(ctx, lxb_dom_interface_node(c.el), TCS_DIR_FORWARD);
 }
 
 /* ---- declaration and install ------------------------------------------------------------------------------ */

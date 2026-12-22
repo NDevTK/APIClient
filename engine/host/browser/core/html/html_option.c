@@ -17,6 +17,7 @@
 #include "core/html/html_form.h"
 #include "core/html/html_option.h"
 #include "core/html/html_select.h"
+#include "core/rendering/visual_update.h"
 #include "core/timing/thread_work.h"
 #include "solver/concolic.h"
 #include "solver/dom_cow.h"
@@ -97,6 +98,7 @@ void html_option_set_selectedness(JSContext *ctx, lxb_dom_element_t *opt, bool o
     b = JS_NewBool(ctx, on);
     node_internal_slot_set(ctx, lxb_dom_interface_node(opt), OPT_SELECTEDNESS, b);
     JS_FreeValue(ctx, b);
+    visual_update_element_changed(opt);
 }
 
 bool html_option_dirtiness(const lxb_dom_element_t *opt)

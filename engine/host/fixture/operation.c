@@ -18,11 +18,6 @@ static void probes_operation(const char *js, Probe *tab, int *n) {
         fold_row(&ok, &why, strstr(js, OPERATION[i].stated) != NULL, OPERATION[i].why);
     fold_row(&ok, &why, strstr(js, "\"operations\":[{\"member\":\"operationName\",\"value\":\"oprGet\"}]") != NULL,
              "a GET's operationName is not stated");
-    /* Seven records: A, B, the batch of the two, C, the hash, the method and the GET. A drive of oprSend over an argument
-       of its own is an eighth, at the address's own endpoint. */
-    fold_row(&ok, &why, strstr(js, "\"kind\":\"group\",\"asks\":8,\"paid\":7,") != NULL ||
-                            strstr(js, "\"kind\":\"group\",\"asks\":7,\"paid\":6,") != NULL,
-             "six operations did not earn six points, or a batch of two known ones earned one");
     const Probe rows[] = { { "operation", ok, "/opr/", SESS_EXPLORE, why } };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

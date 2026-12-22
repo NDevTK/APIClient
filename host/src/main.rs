@@ -19,6 +19,7 @@ mod bad_message;
 mod bitmap_font;
 mod chrome;
 mod chrome_document;
+mod clipboard_access;
 mod confirmation;
 mod egress_list;
 mod environment;
@@ -38,6 +39,8 @@ mod permissions_policy;
 mod person_send;
 mod plain_words;
 mod poc_steps;
+mod pointer;
+mod process_singleton;
 mod profile;
 mod record_detail;
 mod record_list;
@@ -75,6 +78,7 @@ use apiclient_zone::egress_policy::Role;
 use apiclient_zone::record_store::{RecordStore, Reporter};
 use fetch::DocumentRecord;
 use permissions_policy::{DeclaredPolicy, InheritedPolicy};
+use process_singleton::{Asked, ProcessSingleton, StoreLock};
 use registry::{Navigable, Seated, requests_oac};
 use session::{Begin, EngineBinary, Session, learn, seat_document};
 
@@ -341,10 +345,58 @@ fn main() {
     }
     apiclient_sandbox::platform::arm_stop_request();
     if std::env::args().any(|a| a == "--window") {
-        window_main();
+        // Asked before a window opens, so a start another host takes shows none of its own.
+        let held = match ask_for_profile(true) {
+            Asked::Finishing => None,
+            other => match taken(other) {
+                None => return,
+                held => held,
+            },
+        };
+        window_main(held);
     }
-    if let Err(f) = host_main(None) {
+    if let Err(f) = host_main(None, None) {
         engine_failed(&f);
+    }
+}
+
+/// The user data directory the command line names asked for, by a start with a window (`window`) or none.
+fn ask_for_profile(window: bool) -> Asked {
+    let args: Vec<String> = std::env::args().collect();
+    let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
+    let start = process_singleton::Start {
+        window,
+        seed: opt("--seed"),
+    };
+    process_singleton::ask(Path::new(&opt("--user-data-dir").expect(USAGE)), &start)
+}
+
+/// The hold `asked` came to; None for a start another host took, which then has nothing to do. A directory another
+/// host does not let go of ends this process: two would write one profile.
+fn taken(asked: Asked) -> Option<ProcessSingleton> {
+    match asked {
+        Asked::Held(p) => Some(p),
+        Asked::Handed => {
+            println!("Opening in existing browser session.");
+            None
+        }
+        Asked::Refused(why) => {
+            eprintln!("[host] the user data directory is in use: {why}");
+            std::process::exit(1);
+        }
+        Asked::Finishing => unreachable!("the caller waits for a finishing host"),
+    }
+}
+
+/// The user data directory, once the host finishing on it let go of it; None where another start took it first and
+/// this one's address, or the person closed the window meanwhile.
+fn profile_once_free(window: bool) -> Option<ProcessSingleton> {
+    loop {
+        match ask_for_profile(window) {
+            Asked::Finishing if apiclient_sandbox::platform::stop_requested() => return None,
+            Asked::Finishing => std::thread::sleep(process_singleton::RETRY_EVERY),
+            other => return taken(other),
+        }
     }
 }
 
@@ -363,10 +415,11 @@ fn engine_failed(f: &EngineFailure) -> ! {
 
 /// `--window`: the session shown in the host's window. The window's event loop keeps this thread, as macOS
 /// requires of its first thread; the session runs on the zone's thread, handing each frame of the person's
-/// world to the UI (ui.rs). The person's world lives while the window is open, so the session ends at the
-/// person's stop: closing the window, or the OS's stop request, after which the zone closes the window. The
-/// host ends when both have ended.
-fn window_main() -> ! {
+/// world to the UI (ui.rs). The person's world lives while the window is open, so the session begins to end at
+/// the person's stop: closing the window, or the OS's stop request. The session closes the window then and does the
+/// rest of its end with none, and the host ends when both have ended. `held` is this process's hold on the profile,
+/// None while the host of the last session is finishing: the window opens at once and the zone waits for it.
+fn window_main(held: Option<ProcessSingleton>) -> ! {
     // The width the person gave the panel is the window's to lay out from the start; the zone writes the next.
     let args: Vec<String> = std::env::args().collect();
     let profile = args.windows(2).find(|w| w[0] == "--user-data-dir");
@@ -374,6 +427,7 @@ fn window_main() -> ! {
         let kept = profile::Profile::open(Path::new(&w[1])).panel_width();
         panel_width::PanelWidth::at(&kept).read()
     });
+    let mut held = Some(held);
     let (to_ui, pages) = std::sync::mpsc::channel();
     let (chrome_to_ui, chromes) = std::sync::mpsc::channel();
     let (to_zone, environments) = std::sync::mpsc::channel::<ui::Environments>();
@@ -395,7 +449,8 @@ fn window_main() -> ! {
             title: "APIClient".to_owned(),
         },
         |waker| {
-            let closer = waker.clone();
+            let (closer, stopper, raiser) = (waker.clone(), waker.clone(), waker.clone());
+            let held = held.take().expect("the loop makes its shell once");
             let frames = |to: std::sync::mpsc::Sender<apiclient_compositor::Frame>,
                           waker: apiclient_window::Waker| {
                 move |p: apiclient_engine::protocol::Picture| {
@@ -456,8 +511,14 @@ fn window_main() -> ! {
                         let environment = environments
                             .recv()
                             .expect("the window opens before its loop ends");
-                        let ended = host_main(Some(Window {
+                        let window = Window {
                             show: Box::new(show),
+                            close: Box::new(move || {
+                                stopper.close();
+                            }),
+                            raise: Box::new(move || {
+                                raiser.raise();
+                            }),
                             show_chrome: Box::new(show_chrome),
                             chrome: (to_chrome, chrome_inputs),
                             show_panel: Box::new(show_panel),
@@ -468,9 +529,9 @@ fn window_main() -> ! {
                             environment,
                             acts,
                             waker: to_window,
-                        }));
-                        // The session has ended, whether the person closed the window or the OS asked the
-                        // host to stop; a window still open closes with it.
+                        };
+                        let ended = host_main(Some(window), held);
+                        // A session that failed never reached the stop that closes its window.
                         closer.close();
                         ended
                     })
@@ -612,6 +673,10 @@ struct Window {
     /// The window's sinks for pictures of the person's world (None while it has none) and of the chrome.
     show: Box<dyn FnMut(Option<apiclient_engine::protocol::Picture>)>,
     show_chrome: Box<dyn FnMut(apiclient_engine::protocol::Picture) + Send>,
+    /// Closes the window, which the session asks once as it begins to stop.
+    close: Box<dyn FnOnce()>,
+    /// Brings it to the person's front.
+    raise: Box<dyn Fn()>,
     /// The chrome thread's inputs: the zone's end, which hands it states, and the thread's.
     chrome: (
         std::sync::mpsc::Sender<chrome::ChromeInput<chrome_document::ChromeState>>,
@@ -634,15 +699,20 @@ struct Window {
     waker: std::sync::mpsc::Sender<apiclient_sandbox::pump::Waker>,
 }
 
-/// `window`: the zone's end of the host's window; None headless.
-fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
+const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
+
+/// `window`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where
+/// it has it already.
+fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(), EngineFailure> {
     let args: Vec<String> = std::env::args().collect();
-    const USAGE: &str = "usage: apiclient-host (--engine <qjs.wasm> --store <object store> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
     let opt = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let arg = |name: &str| opt(name).expect(USAGE);
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
     apiclient_sandbox::available().unwrap_or_else(|r| refused(&r));
     // What the host keeps across sessions is the profile's (profile.rs).
+    let Some(singleton) = held.or_else(|| profile_once_free(window.is_some())) else {
+        return Ok(());
+    };
     let profile = profile::Profile::open(Path::new(&arg("--user-data-dir")));
     let store = RecordStore::open(&profile.record_store());
     // The zone's one event loop over its sandboxed processes.
@@ -712,14 +782,23 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
     let waker = pump.waker();
     let chrome_waker = pump.waker();
     let panel_waker = pump.waker();
+    let park_waker = pump.waker();
     // The chrome and panel threads run the session's engine (chrome.rs).
     let chrome_engine = window.as_ref().map(|_| (engine.clone(), limits.clone()));
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
     // The chrome and panel threads and the zone's ends of their inputs, joined once the session has ended.
     let mut chrome_thread = None;
     let mut panel_thread = None;
-    // A solving root resumes from, and keeps its park in, the profile's park store.
-    session.keep_parks(park_store::ParkStore::open(&profile.park_store()));
+    session.stand_on(singleton);
+    // A solving root resumes from, and keeps its park in, the profile's park store, which the host of the last
+    // session may still be writing. A window's session starts meanwhile; one with none has nothing else to do.
+    let mut lock = StoreLock::take(&profile.park_store_lock(), park_waker);
+    if window.is_none()
+        && let Err(owed) = lock
+    {
+        lock = Ok(owed.recv().expect("the waiting thread hands the lock on"));
+    }
+    session.keep_parks(park_store::ParkStore::open(&profile.park_store()), lock);
     if let (Some(w), Some((engine, limits))) = (window, chrome_engine) {
         // The window's thread wakes this loop with each act; a window that has closed takes no waker.
         let _ = w.waker.send(waker);
@@ -761,7 +840,11 @@ fn host_main(window: Option<Window>) -> Result<(), EngineFailure> {
             .expect("the OS refused the panel's thread");
         panel_thread = Some((to_panel.clone(), thread));
         session.show_pages(
-            w.show,
+            session::WindowSinks {
+                show: w.show,
+                close: w.close,
+                raise: w.raise,
+            },
             session::PageDisplay {
                 environment: w.environment.page,
                 ratio: w.environment.ratio,

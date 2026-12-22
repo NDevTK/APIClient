@@ -32,6 +32,7 @@
 #include "core/idl_args.h"
 #include "core/idl_slots.h"
 #include "core/realm.h"
+#include "solver/engine.h"   /* ENGINE_KEY_* */
 
 static JSValue   g_key = JS_UNDEFINED;   /* the private Symbol of the slot record */
 /* Carries each realm's prototype; no object has this class. */
@@ -394,6 +395,24 @@ void ui_event_state_to_init(JSContext *ctx, JSValueConst ev, JSValueConst init)
     for (i = 0; i < UI_MODIFIER_N; i++)
         if (ui_event_modifier_state(ctx, ev, UI_MODIFIER[i].modifier))
             JS_SetPropertyStr(ctx, (JSValue)init, UI_MODIFIER[i].member, JS_TRUE);
+}
+
+void ui_event_init_held(JSContext *ctx, JSValueConst init, uint32_t held)
+{
+    static const struct { uint32_t bit; const char *member; } HELD[] = {
+        { ENGINE_KEY_SHIFT,     "shiftKey" },
+        { ENGINE_KEY_CONTROL,   "ctrlKey" },
+        { ENGINE_KEY_ALT,       "altKey" },
+        { ENGINE_KEY_META,      "metaKey" },
+        { ENGINE_KEY_ALT_GRAPH, "modifierAltGraph" },
+        { ENGINE_KEY_CAPS_LOCK, "modifierCapsLock" },
+        { ENGINE_KEY_NUM_LOCK,  "modifierNumLock" },
+    };
+    unsigned i;
+
+    DCHECKF((held & ~ENGINE_KEY_ALL) == 0, "a person's act holds modifiers 0x%x, past ENGINE_KEY_ALL", held);
+    for (i = 0; i < sizeof(HELD) / sizeof(HELD[0]); i++)
+        JS_SetPropertyStr(ctx, (JSValue)init, HELD[i].member, JS_NewBool(ctx, (held & HELD[i].bit) != 0));
 }
 
 void ui_event_set_detail(JSContext *ctx, JSValueConst ev, int32_t detail)

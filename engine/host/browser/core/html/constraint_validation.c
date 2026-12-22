@@ -12,9 +12,9 @@
  * date's `min` is a date and a number's is a numeral — core/html/input_number.c). Two of the ten are
  * computed FALSE for a built-in control and that is an answer rather than a gap: `tooLong` and `tooShort` are
  * conditioned by §4.10.19.3 and §4.10.19.4 on the value having been "last changed by a USER EDIT", and
- * `badInput` is stated by every input state as a fact about what "the user interface is representing" — this
- * engine has no user, so the conditions are false, not skipped. The one exception is the Color state, whose
- * bad-input clause is about the VALUE and not the interface: it is "parsing it returns failure", the same CSS
+ * `badInput` is stated by every input state as a fact about what "the user interface is representing". A person types
+ * into a number field, whose text may stand for no number (core/html/number_text.h); the date and time states have no
+ * typed text here, so theirs is false. The Color state's bad-input clause is about the VALUE and not the interface: it is "parsing it returns failure", the same CSS
  * Color 4 parse §4.10.5.1.14's value sanitization runs, and both ask core/css/css_color.c.
  *
  * AN UNKNOWN VALUE FORKS. A control whose value came from unknown external input (`input.value =
@@ -637,6 +637,7 @@ static uint32_t cv_states(JSContext *ctx, JSValueConst wrap, const CvValue *v, i
         return flags;
     }
 
+    if (st == INPUT_STATE_NUMBER && input_value_is_bad_input(ctx, el)) flags |= 1u << CV_BAD_INPUT;
     /* §4.10.5.3.4: required, its `value` IDL attribute applies and is in the mode VALUE, the element is
        mutable, and the value is the empty string. Every state left here is in mode value. */
     if (cv_has(el, "required") && cv_required_applies(st) && cv_is_mutable(ctx, wrap)) {

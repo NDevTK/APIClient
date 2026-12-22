@@ -90,6 +90,12 @@ typedef struct {
     int site_kind;                  /* the kind of that code site (FLOW_SITE_*, 0 keyless); no term reads it */
 } FlowWeightOperands;
 
+/* When a member was born, as the order's last word reads it: its path's work at its birth above, and the count of
+   births below, which makes it one member's. So of two members the order ranks level the one a shorter path reaches
+   goes first, whichever share ran its parent sooner: the count alone would file what a deep path mints in one quantum
+   ahead of every world a shallow one mints after it. */
+__extension__ typedef unsigned __int128 FlowBirth __attribute__((aligned(8)));
+
 /* A node of one of the order's leftist max-heaps (flow.c's flow_ix_* banner), embedded in the record it orders so
    the index allocates nothing. It carries a copy of the order's key (flow.c's FlowOrderKey: `key` the weight, then
    the partial sums `x` and `ikey`, then the turn, then the birth sequence `seq`), and every heap is ordered by it.
@@ -98,7 +104,7 @@ typedef struct FlowIxNode {
     struct FlowIxNode *l, *r, *up;
     double key, x, ikey, off;
     int64_t turn;
-    uint64_t seq;
+    FlowBirth seq;
     int s;
     unsigned char kind;
 } FlowIxNode;
@@ -121,7 +127,7 @@ typedef struct FlowIxTreap {
     double replay, surv;
     int rung;
     unsigned char exempt;
-    uint64_t seq, floor;
+    FlowBirth seq, floor;
     uint64_t prio;
     struct FlowIxNode *cls;
     long ncls, nnever;
@@ -219,9 +225,10 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
      route's end among the writes of one call path. */
-/* The two halves the thread is shared in (flow.c's flow_share_dispatch): the observed class, whose paths the page's
-   own run takes, and every other member. */
-typedef enum { FLOW_SHARE_OBSERVED, FLOW_SHARE_REST, FLOW_SHARES_N } FlowShare;
+/* What the thread is shared between (flow.c's flow_share_dispatch): the observed class, whose paths the page's own
+   run takes; the proof searches, the members that replay a path to a sink an attacker value reached with a payload in
+   its place; and every other world. */
+typedef enum { FLOW_SHARE_OBSERVED, FLOW_SHARE_PROOF, FLOW_SHARE_EXPLORED, FLOW_SHARES_N } FlowShare;
 
 #define FLOW_PATH_COUNTER_FIELD(type, name) type name;
 typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
@@ -242,8 +249,8 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
     X(int, cand_markup_exec, 0, 1) X(int, cand_escaped, 0, 1) \
     X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) \
     X(uint32_t, replies_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
-    X(uint64_t, agents[0].work, 0, INT64_MAX) X(int, route_reads_lo, 0, INT32_MAX) \
-    X(int, route_reads_hi, 0, INT32_MAX) X(int, route_slots_end, 0, INT32_MAX) \
+    X(uint64_t, agents[0].work, 0, INT64_MAX) \
+    X(int, route_slots_end, 0, INT32_MAX) \
     X(int, orphan_claim_at, 0, INT32_MAX) X(int, orphan_want, 0, 1) X(int, orphan_seated, 0, 1) \
     X(int, orphan_argc, 0, INT32_MAX) X(int, dispatch_due, 0, 1) X(int, call_pos, 0, INT32_MAX) \
     X(int64_t, orphan_seen, 0, INT64_MAX) X(int64_t, page_epoch, 0, INT64_MAX - 1)
@@ -836,8 +843,7 @@ typedef struct Flow {
      *   - a branch whose arm the concrete example contradicts (solver/decide.c);
      *   - a request the trusted zone declined, whose failure arm runs the page's `catch` over an outcome nobody
      *     sent (solver/engine.c's flow_decline_fork);
-     *   - a witness verification delivering the value a pin chose (solver/concolic.c's concolic_deliver);
-     *   - a read the session throws at and the flow reads past (absent.c's unbound identifier).
+     *   - a witness verification delivering the value a pin chose (solver/concolic.c's concolic_deliver).
      * flow_take_peer_marks copies another instance's flow's marks. A new producer is a line in this list, not a
      * second bit. Monotone, never a weight term, fork-carried (flow_fork_inherit asserts it); not cold-tier
      * state, since a resumed flow re-observes each contradiction as its replay re-reaches it. */
@@ -870,19 +876,12 @@ typedef struct Flow {
        by flow_take_peer_marks alone; monotone, fork-carried, not cold-tier state. */
     int   path_peer_driven;
     int   path_peer_pinned;
-    /* The assumed application state this path rests on (decide.c's dec_subject_assumed): reads of an absent
-       global or member the session throws at and this flow read past (`assumed_reads`), and the decision slots
-       whose arm took such a value as present against its example (`assumed_slots`, ascending slot indices,
-       malloc'd and owned). Their sum is flow_assumed, a weight term. Fork-carried; not cold-tier state, since a
-       resumed flow's replay re-reaches each read and slot. Each `*_names` array is its count's names, index for
-       index: the source a read took as present, the root a slot's subject names (flow_priced_name interns
-       both, so the arrays are owned and the strings are not). They are what a record states (flow_priced_each)
-       and no weight reads them. `assumed_read_at` is each read's decision cursor (decide_cursor) when it was
-       taken, index for index and ascending, so a replay that leaves its route at a slot drops the route's reads
-       taken past it. */
-    int   assumed_reads;
-    const char **assumed_read_names;
-    int  *assumed_read_at;
+    /* The assumed application state this path rests on (decide.c's dec_subject_assumed): the decision slots whose arm
+       took an absent global, member, stored key or cookie as present against its example (ascending slot indices,
+       malloc'd and owned). Their count is flow_assumed, a weight term. Fork-carried; not cold-tier state, since a
+       resumed flow's replay re-reaches each slot. Each `*_names` array is its count's names, index for index: the
+       root a slot's subject names (flow_priced_name interns it, so the arrays are owned and the strings are not).
+       They are what a record states (flow_priced_each) and no weight reads them. */
     int  *assumed_slots;
     const char **assumed_slot_names;
     int   assumed_slots_n;
@@ -893,11 +892,9 @@ typedef struct Flow {
     const char **env_slot_names;
     int   env_slots_n;
     /* A candidate born on a route (flow_priced_take_route) holds the route's priced decisions before its replay
-       re-meets them. `route_reads_lo` up to `route_reads_hi` index the route's reads not yet re-met, which
-       flow_note_assumed_read consumes in order rather than counting again; `route_slots_end` is one past the
-       highest slot the route held, 0 for none, below which a replayed slot may arrive under the flow's last held
-       slot. Fork-carried, and cold-tier scalars (FLOW_RECORD_SCALARS). */
-    int   route_reads_lo, route_reads_hi, route_slots_end;
+       re-meets them: one past the highest slot the route held, 0 for none, below which a replayed slot may arrive
+       under the flow's last held slot. Fork-carried, and a cold-tier scalar (FLOW_RECORD_SCALARS). */
+    int   route_slots_end;
     /* The document's load stage is not here: a flow reaches several Documents in its agent cluster and each has
        its own readiness, so it lives on each Document (document.c's readiness slot), isolated per flow by the
        COW delta. */
@@ -1518,10 +1515,10 @@ uint64_t flow_work_seq_next(void);
 /* The clock moved past `stamp`, one a member the cold tier restores carries from the session that issued it, so
    every stamp issued after it is younger than all of that member's. */
 void flow_work_seq_past(uint64_t stamp);
-/* A member the cold tier restores (cold.c's 'a' record) takes its priced reads with their cursors, assumed slots
-   and environment slots, ascending, holding none, and stands in the class of its priced count. */
-void flow_priced_restore(Flow *f, int nr, const char *const *rn, const int *ra, int ns, const int *sl,
-                         const char *const *sn, int ne, const int *el, const char *const *en);
+/* A member the cold tier restores (cold.c's 'a' record) takes its assumed slots and environment slots, ascending,
+   holding none, and stands in the class of its priced count. */
+void flow_priced_restore(Flow *f, int ns, const int *sl, const char *const *sn, int ne, const int *el,
+                         const char *const *en);
 /* Does this flow hold a task older than the row at its cursor? §8.1.7.3 step 2.1's choice, answered from the
    stamps. `row_seq` is the cursor row's `dyn_run` (its arrival as a runnable item, never its name); the caller
    passes it because only the caller has established that a row exists (`seq_compiles`). Answers 0 when no task
@@ -2096,12 +2093,12 @@ typedef struct {
        `present` is 0 where no observed-class member stands. */
     struct {
         int present, cursor, host_owed, indexed, unit, cold, written;
-        uint64_t seq;
+        uint64_t seq;   /* its count of births (flow_birth_seq) */
         int64_t own_work, picks;
         StepUnit step_unit;
         FlowWeightOperands ops;
     } observed_oldest;
-    /* Lifetime, by share (FlowShare): the work each received, the part of it received while the other held a member
+    /* Lifetime, by share (FlowShare): the work each received, the part of it received while another held a member
        that could run, and the observed class's dispatches. */
     int64_t share_work[FLOW_SHARES_N], share_contended_work[FLOW_SHARES_N];
     int64_t observed_picks;
@@ -2581,7 +2578,7 @@ typedef struct { int forced, forced_by, pinned, peer_driven, peer_pinned, assume
 typedef enum {
     FLOW_FORCED_NONE, FLOW_FORCED_BRANCH_ATTACKER, FLOW_FORCED_BRANCH_HELD, FLOW_FORCED_BRANCH_ENV,
     FLOW_FORCED_BRANCH_ABSENT, FLOW_FORCED_BRANCH_SERVED, FLOW_FORCED_BRANCH_ROOTLESS, FLOW_FORCED_UNSENT_REPLY,
-    FLOW_FORCED_DECLINE, FLOW_FORCED_ABSENT_READ, FLOW_FORCED_DELIVERY, FLOW_FORCED_PEER,
+    FLOW_FORCED_DECLINE, FLOW_FORCED_DELIVERY, FLOW_FORCED_PEER,
     FLOW_FORCED_BY_N
 } FlowForcedBy;
 /* The running flow just took an arm its concrete example contradicts: `path_forced`'s one writer. Idempotent and
@@ -2607,11 +2604,8 @@ static inline uint32_t flow_entry_next(Flow *f)
 }
 /* Both path marks of `f` at one instant: what a fork hands its sibling, read where it takes the blobs. */
 FlowPathMarks flow_path_marks(const Flow *f);
-/* How many assumptions `f`'s path rests on: its assumed reads plus its assumed slots. */
+/* How many assumptions `f`'s path rests on: its assumed slots. */
 int   flow_assumed(const Flow *f);
-/* The running flow read past an absent global or member the session throws at (absent.c); `name` is the
-   member's source, borrowed. */
-void  flow_note_assumed_read(const char *name);
 /* The running flow's decision slot `slot` took absent application state as present against its example
    (decide.c, at a replay). Idempotent per slot, since a fork's sibling holds its own arm's slot from the fork.
    `name` is the subject's root (concolic_root_c), borrowed; a slot met again names what its fork named. */
@@ -2619,17 +2613,17 @@ void  flow_note_assumed_slot(int slot, const char *name);
 /* The agent's one copy of a priced decision's name, which a flow's name arrays point at: interned so a fork
    copies pointers, and kept until flow_registry_free. `name` is borrowed and non-NULL. */
 const char *flow_priced_name(const char *name);
-/* What a priced decision of `f`'s path took: an absent name read past its throw, an arm taking absent state as
-   present, or an arm against an environment unknown's example. */
-typedef enum { FLOW_PRICED_READ = 0, FLOW_PRICED_ASSUMED_ARM, FLOW_PRICED_ENV_ARM } FlowPricedKind;
-/* The one spelling of a priced decision's kind a record states: `absent-read`, `absent-arm`, `environment-arm`. */
+/* What a priced decision of `f`'s path took: an arm taking absent state as present, or an arm against an environment
+   unknown's example. */
+typedef enum { FLOW_PRICED_ASSUMED_ARM = 0, FLOW_PRICED_ENV_ARM } FlowPricedKind;
+/* The one spelling of a priced decision's kind a record states: `absent-arm`, `environment-arm`. */
 const char *flow_priced_token(FlowPricedKind kind);
 /* `f`'s priced decisions as one assumption set: entries `token \x1f name` (flow_priced_token's spelling), sorted
    bytewise, each once, `*n` of them; malloc'd, the caller frees each entry and the array; NULL for none. */
 char **flow_priced_set(const Flow *f, int *n);
 /* The same decisions as a set of the assumption log (solver/assumption_log.h), in the order the path took them. */
 int    flow_priced_log(const Flow *f);
-/* Visits each of `f`'s priced decisions, reads first and then each slot list in slot order, with its kind and
+/* Visits each of `f`'s priced decisions, each slot list in slot order, with its kind and
    name (borrowed, agent-lifetime); answers how many, which equals flow_assumed(f) + flow_against_env(f). */
 int   flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const char *name, void *ud), void *ud);
 /* How many decisions `f`'s path took against an environment unknown's example: its env slots. */
@@ -2638,13 +2632,13 @@ int   flow_against_env(const Flow *f);
    idempotent per slot as flow_note_assumed_slot is, with its name in the same form. */
 void  flow_note_env_slot(int slot, const char *name);
 /* The running flow's decision vector now ends at slot `c` (decide.c's dec_leave_path): its assumed and env slots
-   at or above go, and so do the route's reads awaiting its replay that the route took past slot `c`. */
+   at or above go. */
 void  flow_priced_truncate(int c);
 /* The running flow's decision chain now ends at slot `c` (decide.c's dec_leave_path): a replay that left its
    recorded path below the member's birth shares only `c` slots with its parent, so its birth coordinate's
    decision count (Flow::born_dec) is lowered to `c`, and its reply count to the replies the replay has taken. */
 void  flow_born_cut(int c);
-/* An owned copy of a flow's priced decisions at one instant: its reads' names in order and its slot lists, names
+/* An owned copy of a flow's priced decisions at one instant: its slot lists, names
    interned (flow_priced_name). A search freezes its route's with the path (solve.c's cand_learn_path). */
 typedef struct FlowPricedRoute FlowPricedRoute;
 FlowPricedRoute *flow_priced_freeze(const Flow *f);
@@ -2654,7 +2648,7 @@ int   flow_priced_route_assumed(const FlowPricedRoute *r);
 int   flow_priced_route_env(const FlowPricedRoute *r);
 /* `f`, a candidate just born on route `r` (borrowed) from the baseline or as an arm of a snapshot on the route's
    history, takes the route's priced decisions it does not hold, so it ranks as a fork of the route's flow would.
-   Its replay re-meets them without counting them again (flow_note_assumed_read, flow_note_assumed_slot). */
+   Its replay re-meets them without counting them again (flow_note_assumed_slot). */
 void  flow_priced_take_route(Flow *f, const FlowPricedRoute *r);
 /* The running flow just determined a source's value on an arm no example confirmed: `path_pinned`'s one writer,
    idempotent and monotone. Called where decide.c's pin determined a value on an arm decide_note_forced_arm

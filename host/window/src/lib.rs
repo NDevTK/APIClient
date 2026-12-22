@@ -6,17 +6,19 @@
 //! zone's other threads reach it only through a `Waker`, which asks the shell to take what they handed it.
 
 pub mod clipboard;
+mod keys;
+#[cfg(target_os = "linux")]
+mod x11_key_code;
 
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
+use keys::Keys;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
-use winit::keyboard::{Key as LogicalKey, KeyCode, KeyLocation, NamedKey, PhysicalKey};
 use winit::monitor::MonitorHandle;
-use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorIcon, Window, WindowId};
 
 /// The window the host opens, maximised on the primary monitor.
@@ -99,13 +101,16 @@ pub enum Button {
     Forward,
 }
 
-/// The modifier keys held as an input arrived (UI Events §3.4 modifier keys `Shift`, `Control`, `Alt`, `Meta`).
+/// The modifier keys held and the locks on as an input arrived (UI Events §3.5.3 KeyboardEvent's modifier keys).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Modifiers {
     pub shift: bool,
     pub control: bool,
     pub alt: bool,
     pub meta: bool,
+    pub alt_graph: bool,
+    pub caps_lock: bool,
+    pub num_lock: bool,
 }
 
 /// The person's input to the window, in window pixels from its inner area's top left corner.
@@ -114,8 +119,11 @@ pub enum Input {
     PointerMoved {
         x: f64,
         y: f64,
+        modifiers: Modifiers,
     },
-    PointerLeft,
+    PointerLeft {
+        modifiers: Modifiers,
+    },
     PointerButton {
         button: Button,
         pressed: bool,
@@ -151,7 +159,7 @@ pub struct Key {
 
 /// The pointer's looks, named as CSS UI §5.1.1 Styling the Cursor: the cursor property names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pointer {
+pub enum Cursor {
     Default,
     /// `col-resize`.
     ColumnResize,
@@ -159,8 +167,8 @@ pub enum Pointer {
 
 /// What the zone's UI does with the window. Every method runs on the event loop's thread.
 pub trait Shell {
-    /// Input the person gave the window.
-    fn input(&mut self, input: Input);
+    /// Input the person gave the window. Answers whether to repaint.
+    fn input(&mut self, input: Input) -> bool;
     /// A `Waker` was woken: another thread handed the shell something. Answers whether to repaint.
     fn woken(&mut self) -> bool;
     /// The window opened on `display`, before any other call but `woken`.
@@ -170,7 +178,7 @@ pub trait Shell {
     /// The window's pixels, `width` by `height` `0x00RRGGBB` words, row-major.
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32);
     /// What the pointer looks like where it is.
-    fn pointer(&self) -> Pointer;
+    fn cursor(&self) -> Cursor;
     /// The person asked to close the window; it stays open, and the loop ends once `Waker::close` closes it.
     fn closed(&mut self);
 }
@@ -179,7 +187,9 @@ pub trait Shell {
 enum Wake {
     /// The shell has something to take (`Shell::woken`).
     Shell,
-    /// The zone ended: the window closes and the loop ends, as a browser closes its windows when it quits.
+    /// The window comes to the person's front.
+    Raise,
+    /// The zone began to end: the window closes and the loop ends, as a browser closes its windows when it quits.
     Close,
 }
 
@@ -191,6 +201,14 @@ impl Waker {
     /// False once the loop has ended, when nothing is woken.
     pub fn wake(&self) -> bool {
         self.0.send_event(Wake::Shell).is_ok()
+    }
+
+    /// Brings the window to the person's front, out of the taskbar where they put it there, as Chrome's
+    /// BrowserWindow::Activate does. Named residual. Not covered: Wayland, whose compositor raises a window only for
+    /// an activation token, which the process the person started holds. Next diff hands XDG_ACTIVATION_TOKEN over
+    /// with that process's start and activates the surface with it. Absence shows as the window staying behind.
+    pub fn raise(&self) -> bool {
+        self.0.send_event(Wake::Raise).is_ok()
     }
 
     /// Closes the window and ends its loop, whose `run` then returns; the shell's `closed` is not called, since
@@ -209,8 +227,7 @@ struct App<S: Shell> {
     spec: Spec,
     shell: S,
     open: Option<Open>,
-    /// The modifier keys the platform last stated held.
-    modifiers: Modifiers,
+    keys: Keys,
 }
 
 impl<S: Shell> ApplicationHandler<Wake> for App<S> {
@@ -248,6 +265,12 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                     && let Some(o) = &self.open
                 {
                     o.window.request_redraw();
+                }
+            }
+            Wake::Raise => {
+                if let Some(o) = &self.open {
+                    o.window.set_minimized(false);
+                    o.window.focus_window();
                 }
             }
             Wake::Close => {
@@ -297,16 +320,17 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
             WindowEvent::CursorMoved { position, .. } => Input::PointerMoved {
                 x: position.x,
                 y: position.y,
+                modifiers: self.keys.modifiers(),
             },
-            WindowEvent::CursorLeft { .. } => Input::PointerLeft,
+            WindowEvent::CursorLeft { .. } => Input::PointerLeft {
+                modifiers: self.keys.modifiers(),
+            },
+            WindowEvent::Focused(true) => {
+                self.keys.focused();
+                return;
+            }
             WindowEvent::ModifiersChanged(m) => {
-                let s = m.state();
-                self.modifiers = Modifiers {
-                    shift: s.shift_key(),
-                    control: s.control_key(),
-                    alt: s.alt_key(),
-                    meta: s.super_key(),
-                };
+                self.keys.held(m.state());
                 return;
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -321,7 +345,7 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                 Input::PointerButton {
                     button,
                     pressed: state == ElementState::Pressed,
-                    modifiers: self.modifiers,
+                    modifiers: self.keys.modifiers(),
                 }
             }
             // Named residual. Not covered: an X11 pointer that reports its wheel as buttons 4 to 7 and has no scroll
@@ -335,19 +359,21 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                 }
                 Input::Wheel {
                     delta,
-                    modifiers: self.modifiers,
+                    modifiers: self.keys.modifiers(),
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => Input::Key(key_of(&event, self.modifiers)),
+            WindowEvent::KeyboardInput { event, .. } => Input::Key(self.keys.key(&event)),
             _ => return,
         };
-        self.shell.input(input);
+        let repaint = self.shell.input(input);
         if let Some(o) = &self.open {
-            o.window.set_cursor(match self.shell.pointer() {
-                Pointer::Default => CursorIcon::Default,
-                Pointer::ColumnResize => CursorIcon::ColResize,
+            o.window.set_cursor(match self.shell.cursor() {
+                Cursor::Default => CursorIcon::Default,
+                Cursor::ColumnResize => CursorIcon::ColResize,
             });
-            o.window.request_redraw();
+            if repaint {
+                o.window.request_redraw();
+            }
         }
     }
 }
@@ -370,157 +396,6 @@ fn wheel_delta(delta: MouseScrollDelta, scale: f64) -> (f64, f64) {
     (0.0 - x, 0.0 - y)
 }
 
-/// The person's key as UI Events states it.
-fn key_of(event: &winit::event::KeyEvent, modifiers: Modifiers) -> Key {
-    let pressed = event.state == ElementState::Pressed;
-    // Chrome 155 under X11, keys through XTEST: keypress (so text) for printable keys and Enter, none for
-    // Backspace, Tab, Escape or Delete, nor for a press with Control held (ctrl+a).
-    let text = match &event.text {
-        Some(t) if pressed && !modifiers.control && !modifiers.meta => {
-            if t.as_str() == "\r" || !t.chars().any(char::is_control) {
-                t.to_string()
-            } else {
-                String::new()
-            }
-        }
-        _ => String::new(),
-    };
-    let code = match event.physical_key {
-        PhysicalKey::Code(c) => code_value(c),
-        PhysicalKey::Unidentified(_) => "Unidentified".to_owned(),
-    };
-    Key {
-        pressed,
-        key: key_value(&event.logical_key),
-        key_code: legacy_key_code(&event.key_without_modifiers(), &code),
-        code,
-        location: match event.location {
-            KeyLocation::Standard => 0,
-            KeyLocation::Left => 1,
-            KeyLocation::Right => 2,
-            KeyLocation::Numpad => 3,
-        },
-        repeat: event.repeat,
-        modifiers,
-        text,
-    }
-}
-
-/// UI Events KeyboardEvent key Values: winit names its keys after them, but for the two winit's NamedKey
-/// documentation lists (its Super is the specification's Meta, and Space is identified by its character), and
-/// its legacy Meta, which is the specification's legacy Super.
-fn key_value(k: &LogicalKey) -> String {
-    match k {
-        LogicalKey::Character(c) => c.to_string(),
-        LogicalKey::Named(NamedKey::Space) => " ".to_owned(),
-        LogicalKey::Named(NamedKey::Super) => "Meta".to_owned(),
-        LogicalKey::Named(NamedKey::Meta) => "Super".to_owned(),
-        LogicalKey::Named(n) => format!("{n:?}"),
-        LogicalKey::Dead(_) => "Dead".to_owned(),
-        LogicalKey::Unidentified(_) => "Unidentified".to_owned(),
-    }
-}
-
-/// UI Events KeyboardEvent code Values: winit's KeyCode documentation lists its exceptions, SuperLeft and
-/// SuperRight for MetaLeft and MetaRight; its legacy Meta is the specification's legacy Super.
-fn code_value(c: KeyCode) -> String {
-    match c {
-        KeyCode::SuperLeft => "MetaLeft".to_owned(),
-        KeyCode::SuperRight => "MetaRight".to_owned(),
-        KeyCode::Meta => "Super".to_owned(),
-        c => format!("{c:?}"),
-    }
-}
-
-/// UI Events §7.3.1 How to determine keyCode for keydown and keyup events, over `unmodified`, the key the press
-/// gives without modifiers, and the physical key's `code`. Its step 5 conversion table is §7.3.4 Optionally
-/// fixed virtual key codes, its step 6 §7.3.3 Fixed virtual key codes, and its step 7 the Windows virtual key
-/// code of the remaining keys, which Chromium reports on every platform. Chrome 155 measured: Shift 16, Control
-/// 17, Enter 13, Escape 27, ArrowLeft 37, Delete 46, End 35, Space 32, letters their upper case.
-fn legacy_key_code(unmodified: &LogicalKey, code: &str) -> u32 {
-    if let LogicalKey::Character(s) = unmodified {
-        let mut chars = s.chars();
-        if let (Some(c), None) = (chars.next(), chars.next()) {
-            // Steps 3 and 4.
-            if c.is_ascii_digit() || c.is_ascii_uppercase() {
-                return c as u32;
-            }
-            if c.is_ascii_lowercase() {
-                return c.to_ascii_uppercase() as u32;
-            }
-            // Step 5's §7.3.4 table, and Space from step 6's.
-            let fixed = match c {
-                ';' | ':' => 186,
-                '=' | '+' => 187,
-                ',' | '<' => 188,
-                '-' | '_' => 189,
-                '.' | '>' => 190,
-                '/' | '?' => 191,
-                '`' | '~' => 192,
-                '[' | '{' => 219,
-                '\\' | '|' => 220,
-                ']' | '}' => 221,
-                '\'' | '"' => 222,
-                ' ' => 32,
-                _ => 0,
-            };
-            if fixed != 0 {
-                return fixed;
-            }
-        }
-    }
-    if let LogicalKey::Named(n) = unmodified {
-        // Step 6's §7.3.3 table.
-        let fixed = match n {
-            NamedKey::Backspace => 8,
-            NamedKey::Tab => 9,
-            NamedKey::Enter => 13,
-            NamedKey::Shift => 16,
-            NamedKey::Control => 17,
-            NamedKey::Alt => 18,
-            NamedKey::CapsLock => 20,
-            NamedKey::Escape => 27,
-            NamedKey::Space => 32,
-            NamedKey::PageUp => 33,
-            NamedKey::PageDown => 34,
-            NamedKey::End => 35,
-            NamedKey::Home => 36,
-            NamedKey::ArrowLeft => 37,
-            NamedKey::ArrowUp => 38,
-            NamedKey::ArrowRight => 39,
-            NamedKey::ArrowDown => 40,
-            NamedKey::Delete => 46,
-            _ => 0,
-        };
-        if fixed != 0 {
-            return fixed;
-        }
-    }
-    // Step 7: the Windows virtual key codes (WinUser.h's VK_* values).
-    if let Some(n) = code.strip_prefix('F').and_then(|d| d.parse::<u32>().ok())
-        && (1..=24).contains(&n)
-    {
-        return 111 + n;
-    }
-    match code {
-        "Pause" => 19,
-        "PrintScreen" => 44,
-        "Insert" => 45,
-        "MetaLeft" => 91,
-        "MetaRight" => 92,
-        "ContextMenu" => 93,
-        "NumpadMultiply" => 106,
-        "NumpadAdd" => 107,
-        "NumpadSubtract" => 109,
-        "NumpadDecimal" => 110,
-        "NumpadDivide" => 111,
-        "NumLock" => 144,
-        "ScrollLock" => 145,
-        // Step 8.
-        _ => 0,
-    }
-}
-
 /// Opens the window `spec` names and runs its event loop on this thread until the person closes it. `make`
 /// is given the loop's `Waker` and answers the shell.
 pub fn run<S: Shell>(spec: Spec, make: impl FnOnce(Waker) -> S) {
@@ -532,7 +407,7 @@ pub fn run<S: Shell>(spec: Spec, make: impl FnOnce(Waker) -> S) {
         spec,
         shell,
         open: None,
-        modifiers: Modifiers::default(),
+        keys: Keys::new(),
     };
     el.run_app(&mut app)
         .unwrap_or_else(|e| panic!("the window's event loop failed: {e}"));

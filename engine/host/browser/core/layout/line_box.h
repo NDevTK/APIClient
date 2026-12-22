@@ -58,6 +58,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_length.h"
+#include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 #include "core/layout/block_flow.h"
 
@@ -196,7 +197,7 @@ bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineB
 typedef struct {
     uint16_t glyph;             /* the glyph id in `face`, shaped from css-text-3 §4.1.1 Phase I characters */
     lxb_dom_element_t *style;   /* the inline box it is in, whose `color` it has */
-    InstalledFont face;         /* the face it was shaped in and is drawn from (core/fonts/font_matching.h) */
+    FontId face;         /* the face it was shaped in and is drawn from (core/fonts/font_matching.h) */
     bool synthetic_bold;        /* drawn with Chrome's synthetic bold (core/fonts/font_matching.h) */
     CssPx font_size;            /* the size it is set at, its box's `font-size` but for a synthesized small capital */
     CssPx origin_x;             /* the pen position, from the content box's left edge (horizontal-tb, asserted) */
@@ -211,9 +212,23 @@ bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvai
 
 /* Where a caret stands before the character `at` (counted in code points, the forced breaks included) of the text sequence
    that is the whole content of `style`: `*x` and `*baseline` from its content box origin, as a LineBoxGlyph's. Past the last
-   character it stands after it. False where the content places no character. Read after `line_box_glyphs_ask`. */
-bool line_box_sequence_caret(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t at, CssPx *x,
-                             CssPx *baseline);
+   character it stands after it, and where a line wraps at `at` it is on the line before it for `upstream`. False where the
+   content places no character. Read after `line_box_glyphs_ask`. */
+bool line_box_sequence_caret(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t at,
+                             bool upstream, CssPx *x, CssPx *baseline);
+/* The line boxes of the same sequence: `[from, to)` its characters, the forced break that ends it left out and `broken` true,
+   and its box from `top` to `bottom`. `*out` is a job scratch (layout_job_scratch_free). Read after `line_box_glyphs_ask`. */
+typedef struct {
+    size_t from, to;
+    bool   broken;
+    CssPx  top, bottom;
+} LineBoxSequenceLine;
+size_t line_box_sequence_lines(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
+                               LineBoxSequenceLine **out);
+/* The place on line `line` of a caret nearest to `x`, from the content box's left edge: a character it stands before, or the
+   line's `to`. Between two places at one x it is the later, so it is never inside a cluster. */
+size_t line_box_sequence_at_x(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t line,
+                              CssPx x);
 
 /* One box fragment of an inline box: CSSOM View §6 "Extensions to the Element Interface"'s getClientRects()
  * step 3's "one for each box fragment", one per line box it spans. The four numbers are the fragment's border

@@ -258,11 +258,14 @@ METRIC(observed_oldest, "observedOldest", GAUGE, "member", AGENT, "solver/flow.c
    under a quantum and one step for each time one of them stopped being able to run. */
 METRIC(observed_picks, "observedPicksLife", LIFETIME, "dispatch", PROCESS, "solver/flow.c", INT)
 METRIC(share_observed_work, "shareObservedWorkLife", LIFETIME, "work", PROCESS, "solver/flow.c", INT)
-METRIC(share_rest_work, "shareRestWorkLife", LIFETIME, "work", PROCESS, "solver/flow.c", INT)
+METRIC(share_proof_work, "shareProofWorkLife", LIFETIME, "work", PROCESS, "solver/flow.c", INT)
+METRIC(share_explored_work, "shareExploredWorkLife", LIFETIME, "work", PROCESS, "solver/flow.c", INT)
 METRIC(share_observed_contended_work, "shareObservedContendedWorkLife", LIFETIME, "work", PROCESS, "solver/flow.c", INT)
-METRIC(share_rest_contended_work, "shareRestContendedWorkLife", LIFETIME, "work", PROCESS, "solver/flow.c", INT)
+METRIC(share_proof_contended_work, "shareProofContendedWorkLife", LIFETIME, "work", PROCESS, "solver/flow.c", INT)
+METRIC(share_explored_contended_work, "shareExploredContendedWorkLife", LIFETIME, "work", PROCESS, "solver/flow.c", INT)
 IDENTITY_LE(share_observed_contended_work, share_observed_work)
-IDENTITY_LE(share_rest_contended_work, share_rest_work)
+IDENTITY_LE(share_proof_contended_work, share_proof_work)
+IDENTITY_LE(share_explored_contended_work, share_explored_work)
 /* …and the members the thread first reached resting on a priced decision, and on an assumption: whether an assumed
    world ever ran, which `assumedMembers` (a gauge of the ones standing) cannot say. */
 METRIC(priced_first_picks, "pricedFirstPicks", LIFETIME, "member", PROCESS, "solver/flow.c", INT)
