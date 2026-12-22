@@ -37,7 +37,7 @@
 #include "core/encoding/encoding.h" /* the decoding of its bytes */
 #include "core/loader/module_map.h"   /* modulepreload fetches into the document's module map */
 #include "core/loader/script_fetch.h" /* an ok status */
-#include "solver/concolic.h"        /* a nonce can be unknown */
+#include "solver/concolic.h"
 #include "core/html/element_load_event.h"
 #include "core/html/html_parse.h"
 #include "core/html/script_blocking_style_sheet.h" /* HTML §4.2.7 */
@@ -466,16 +466,7 @@ static void link_fetch_request(JSContext *ctx, lxb_dom_element_t *el, JSValueCon
     /* Create a link request steps 6 and 7, and §4.6.8.12 steps 8 to 10. The nonce is the [[CryptographicNonce]]
        slot's and not the attribute's, which are different once the element is connected (§2.5.6 "Nonce
        attributes"). */
-    nonce_slot = nonce_attribute_current(ctx, el);
-    /* Named residual. Not covered: an unknown nonce, which CSP §6.7.2.3 compares with the policy's nonce
-       sources. Next diff builds: a fork into the matching and the other arm, each with its domain narrowed.
-       Absence shows as: the assert below for `link.nonce = <unknown>`. */
-    DCHECK(!concolic_is(nonce_slot),
-           "a `<link>` element's [[CryptographicNonce]] is an unknown external value, and CSP §6.7.2.3 "
-           "step 3.1 compares it against this policy's nonce-source expressions for identity — which an "
-           "unconstrained domain does not answer. Fork the request here into the matching and "
-           "non-matching arms and let each carry the narrowed domain, the way an opaque operand forks "
-           "every other predicate; a coerced example reports ONE arm's verdict as though it were both");
+    nonce_slot = nonce_attribute_metadata(ctx, el);
     nonce = JS_ToCString(ctx, nonce_slot);
     CHECK(nonce != NULL, "§4.2.4.3: OOM reading a link element's cryptographic nonce metadata");
     metadata = csp_request_metadata(nonce, strlen(nonce),

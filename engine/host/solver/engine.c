@@ -171,16 +171,7 @@ static ScriptCspMeta script_csp_meta(JSContext *ctx, lxb_dom_element_t *el)
            "§4.12.1.1's script metadata was composed for a node that is not an element — every park reaching this "
            "line holds an element of a live tree, so the pointer names freed or foreign memory");
     if (el) {
-        h.nonce_slot = nonce_attribute_current(ctx, el);
-        /* An unknown nonce is an undecided predicate: §2.5.6's slot holds a JS value so that
-           `s.nonce = location.hash.slice(1)` survives as a source, and CSP §6.7.2.3 step 3.1 asks whether it is
-           identical to a policy's base64-value, which an unconstrained domain answers neither way. The arm must
-           fork; a coerced example would report one world's verdict as both (core/html/html_link.c, same read). */
-        DCHECK(!concolic_is(h.nonce_slot),
-               "a `script` element's [[CryptographicNonce]] is an unknown external value, and CSP §6.7.2.3 step 3.1 "
-               "compares it for identity, which an unconstrained domain cannot answer. Fork the request here into "
-               "the matching and non-matching arms, each carrying the narrowed domain, as an opaque operand forks "
-               "every other predicate");
+        h.nonce_slot = nonce_attribute_metadata(ctx, el);
         /* The slot read can refuse, and a refusal is not OOM. engine/qjs/quickjs.c's string constructor bounds
            the length it is handed and throws a RangeError for an oversized one; that arrives here as an
            exception in the slot, and `JS_ToCString` of an exception is NULL, the same NULL an allocation failure

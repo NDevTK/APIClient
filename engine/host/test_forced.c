@@ -2567,6 +2567,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ifrunk.h"
 #include "fixture/locunk.h"
 #include "fixture/locentry.h"
+#include "fixture/nonceask.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -3290,6 +3291,7 @@ TF_DOCS[] = {
     { "ifrunk", HTML_IFRUNK },
     { "locunk", HTML_LOCUNK },
     { "locentry", HTML_LOCENTRY },
+    { "nonceask", HTML_NONCEASK },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },

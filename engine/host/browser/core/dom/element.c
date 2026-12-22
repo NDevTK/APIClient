@@ -27,6 +27,7 @@
 #include "core/dom/element.h"
 #include "core/dom/element_reference.h"
 #include "core/html/parse_url.h"
+#include "core/html/nonce_attribute.h"
 #include "core/dom/aria_mixin.h"
 #include "core/dom/element_scroll_position.h"
 #include "core/dom/name_intern.h"   /* stores an element's three names as given */
@@ -1696,7 +1697,7 @@ typedef struct {
 enum {
     TS_ENTRY_INSERT = 0,          /* the subtree of an insert */
     TS_ENTRY_CHILDREN_CHANGED,    /* one `script` */
-    TS_ENTRY_ATTRIBUTE_CHANGE     /* one `iframe` */
+    TS_ENTRY_ATTRIBUTE_CHANGE     /* one `iframe`, or an element whose nonce was written unknown */
 };
 
 /* Where the walk is within its node. A fork enters the walk again at the same node, so what the node has had
@@ -1743,6 +1744,7 @@ typedef struct {
     ScriptExec       exec;
     /* Process the iframe attributes, in progress for entry `i`. */
     IframeAttributeChangeWork attr;
+    NonceAskWork     nonce;   /* …and of an unknown nonce's question for it */
     TreeStepEntry    e[];
 } TreeStepBuf;
 
@@ -1922,10 +1924,9 @@ void element_post_connection_record(lxb_dom_node_t *n)
 
 void element_attribute_change_record(lxb_dom_node_t *n)
 {
-    DCHECK(n != NULL && iframe_element_is(n), "§4.8.5's attribute change steps recorded a node that is no iframe");
-    DCHECK(tree_steps_can_run(n),
-           "§4.8.5's attribute change steps recorded an `<iframe>` in a document with no realm — a content "
-           "navigable is created by the post-connection steps, which run only where there is one");
+    DCHECK(n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT, "attribute change steps recorded no element");
+    DCHECK(tree_steps_can_run(n), "attribute change steps that can suspend recorded an element in a document with no "
+                                  "realm, whose member's drain could not run them");
     if (g_ts_n == g_ts_cap) {
         int want = g_ts_cap ? g_ts_cap * 2 : 8;
         TreeStepEntry *a = lexbor_realloc(g_ts, sizeof(*a) * (size_t)want);
@@ -1974,6 +1975,7 @@ static void *element_tree_steps_take(JSContext *ctx)
     b->pcphase = TS_PC_STEPS;
     html_script_exec_init(&b->exec);
     iframe_attribute_change_start(&b->attr);
+    nonce_ask_start(&b->nonce);
     if (g_ts[0].kind == TS_ENTRY_ATTRIBUTE_CHANGE) b->phase = TS_PHASE_ATTRIBUTE_CHANGE;
     DCHECK(tree_steps_one_family(g_ts, g_ts_n, b->phase == TS_PHASE_ATTRIBUTE_CHANGE), TS_MIXED_FAMILIES);
     /* Filled by step 11. */
@@ -2126,8 +2128,8 @@ static int tree_steps_post_connection(JSContext *ctx, TreeStepBuf *b, JSStepHdr 
     return b->k < b->list_n ? JS_STEP_YIELD : 0;
 }
 
-/* HTML §4.8.5's attribute change steps for one entry: process the iframe attributes, in the realm of the
-   element's document. */
+/* The attribute change steps of one entry that can suspend, in the realm of the element's document: an iframe's (HTML
+   §4.8.5), or the question an unknown nonce asks (core/html/nonce_attribute.h). */
 static int tree_steps_attribute_change(TreeStepBuf *b, JSStepHdr *h, JSValue in, JSValue **out_cb, int *out_argc)
 {
     TreeStepEntry *e;
@@ -2140,7 +2142,12 @@ static int tree_steps_attribute_change(TreeStepBuf *b, JSStepHdr *h, JSValue in,
     dctx = document_realm_of(e->root);
     DCHECK(dctx != NULL, "§4.8.5's attribute change steps reached an `<iframe>` whose document lost its realm "
                          "between the write and the drain of the member that made it");
-    r = iframe_attribute_change_run(dctx, &b->attr, e->root, h, in, out_cb, out_argc);
+    if (iframe_element_is(e->root)) {
+        r = iframe_attribute_change_run(dctx, &b->attr, e->root, h, in, out_cb, out_argc);
+    } else {
+        DCHECK(JS_IsUndefined(in), "a nonce's question makes no request, and was handed an answer to one");
+        r = nonce_ask_run(dctx, &b->nonce, e->root, h);
+    }
     if (r) return r;
     thread_work_charge(THREAD_WORK_DOM_WALK, 1);
     return ++b->i < b->n ? JS_STEP_YIELD : 0;
@@ -2307,6 +2314,7 @@ static void tree_steps_block_elem(JSContext *ctx, void *elem, JSStepVisit *v)
     /* The program's and the navigate's values, of which each arm of a fork has its own. */
     html_script_exec_visit(ctx, &b->exec, v);
     iframe_attribute_change_visit(ctx, &b->attr, v);
+    nonce_ask_visit(ctx, &b->nonce, v);
 }
 
 /* The batch across a fork. `array` copies a block before what it points to and frees it after, which a pair of

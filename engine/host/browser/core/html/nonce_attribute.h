@@ -30,6 +30,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "quickjs.h"
+#include "quickjs-step.h"
 
 /* Once per AGENT — the `nonce` setter's step id. */
 void nonce_attribute_init(JSContext *ctx);
@@ -70,25 +71,24 @@ void nonce_attribute_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const c
    the same reason HTML §4.12.1.1's cloning steps beside it tolerate one. */
 void nonce_attribute_cloned(JSContext *ctx, lxb_dom_node_t *src, lxb_dom_node_t *copy);
 
-/* §2.5.6's [[CryptographicNonce]], READ BY A COMPONENT RATHER THAN BY THE MEMBER — "the current value of el's
- * [[CryptographicNonce]] internal slot", which is exactly what HTML §4.2.4.4 "Processing `Link` headers"'
- * create link options from element takes for its options' cryptographic nonce metadata, and which §4.2.4.3
- * "Fetching and processing a resource from a link element"'s create a link request then places on the request
- * itself. The two algorithms are one step apart and live in different sections, which reads like an editorial
- * accident and is the document's; a citation that puts them both under one number is wrong about a section a
- * reader can open.
- *
- * IT IS NOT THE `nonce` CONTENT ATTRIBUTE AND THAT IS THE WHOLE REASON IT EXISTS. The two stop agreeing the
- * moment §2.5.6's hiding step blanks the attribute or a page does `el.nonce = v`, and a request built from the
- * attribute would then carry bytes the element no longer has — under a `script-src 'nonce-…'` policy that is
- * the difference between a subresource CSP admits and one it refuses. A caller reaching for
- * lxb_dom_element_get_attribute here is reading the wrong half of §2.5.6.
- *
- * OWNED, and it may be a CONCOLIC rather than a string: the slot deliberately holds a JS value so that
- * `el.nonce = location.hash.slice(1)` survives as a source. A caller that needs BYTES therefore has to decide
- * what an unknown nonce means for its own algorithm before it coerces one. `el` may be any element; one that
- * does not include HTMLOrSVGOrMathMLElement has no slot and answers the empty string §2.5.6 gives an element
- * nothing has written. */
-JSValue nonce_attribute_current(JSContext *ctx, lxb_dom_element_t *el);
+/* The cryptographic nonce metadata HTML §4.12.1.1 and §4.2.4.3's create a link request put on a request: the slot's
+   value as a String (owned), which is the content attribute's only until the page writes one of the two. The empty
+   string for an element with no slot, and for an unknown nonce, which the write asked against every nonce-source of
+   the document's policies (NonceAskWork) and which is none of them. */
+JSValue nonce_attribute_metadata(JSContext *ctx, lxb_dom_element_t *el);
+
+/* CSP §6.7.2.3 "Does nonce match source list?" compares a request's nonce with each nonce-source for identity. For an
+   unknown one that is asked where the page writes it: a write on an element whose document's policies hold a
+   nonce-source records the element (core/dom/element.h's element_attribute_change_record), and the member that wrote
+   drives this before it returns, one fork per source. An arm that is one holds that string from then on. */
+typedef struct {
+    size_t  i;       /* the nonce-source asked about */
+    bool    asked;
+    JSValue pred;    /* its question, held across the fork (owned) */
+} NonceAskWork;
+void nonce_ask_start(NonceAskWork *w);
+void nonce_ask_visit(JSContext *ctx, NonceAskWork *w, JSStepVisit *v);
+/* JS_STEP_FORK for the caller to return, or 0 when every question is answered, with `w` back at its start. */
+int nonce_ask_run(JSContext *ctx, NonceAskWork *w, lxb_dom_node_t *n, JSStepHdr *h);
 
 #endif

@@ -16,6 +16,10 @@
 #include "core/dom/element.h"
 #include "core/idl_args.h"
 #include "core/html/nonce_attribute.h"
+#include "core/dom/document.h"
+#include "core/frame/csp_source_list.h"
+#include "core/frame/policy_container.h"
+#include "core/html/html_iframe.h"
 
 /* §2.5.6's INTERNAL SLOT, under the standard's own name, in the element's internal-slot record
    (node_internal_slot), whose names (`value`, `textContent`) a name in double square brackets cannot collide
@@ -118,6 +122,8 @@ static JSValue nonce_get_slot(JSContext *ctx, lxb_dom_element_t *el)
     return JS_NewStringLen(ctx, (const char *)v, vl);
 }
 
+static JSValue nonce_source_at(JSContext *ctx, const lxb_dom_node_t *n, size_t i);
+
 /* THE SLOT, WRITTEN — captured by the running flow's delta, so a nonce one arm of a fork assigned is that arm's
    alone and its sibling still reads the markup's. `v` is BORROWED; the record dups it. §2.5.6 has no step that
    clears the slot (its two writes are "the empty string" and "value"), so every caller passes a string or a
@@ -128,6 +134,20 @@ static void nonce_set_slot(JSContext *ctx, lxb_dom_element_t *el, JSValueConst v
            "§2.5.6's [[CryptographicNonce]] was written with a value that is neither a string nor a concolic — "
            "the section's only two writes are the empty string and the given value");
     node_internal_slot_set(ctx, lxb_dom_interface_node(el), NONCE_SLOT, v);
+}
+
+/* …by the page's own write, whose member drives the question an unknown one asks (NonceAskWork). An iframe's nonce
+   decides nothing: CSP reads the nonce of scripts, styles and links. */
+static void nonce_write_slot(JSContext *ctx, lxb_dom_element_t *el, JSValueConst v)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    JSValue first;
+
+    nonce_set_slot(ctx, el, v);
+    if (!concolic_is(v) || document_realm_of(n) == NULL || iframe_element_is(n)) return;
+    first = nonce_source_at(ctx, n, 0);
+    if (!JS_IsUndefined(first)) element_attribute_change_record(n);
+    JS_FreeValue(ctx, first);
 }
 
 /* WEB IDL §3.7.6's brand check, a THROW and not an assert: the member sits on HTMLElement.prototype and
@@ -165,19 +185,78 @@ static JSValue js_nonce_set(JSContext *ctx, JSValueConst this_val, JSValueConst 
 
     (void)magic;
     if (!el) return JS_EXCEPTION;
-    nonce_set_slot(ctx, el, val);
+    nonce_write_slot(ctx, el, val);
     return JS_UNDEFINED;
 }
 
-JSValue nonce_attribute_current(JSContext *ctx, lxb_dom_element_t *el)
+JSValue nonce_attribute_metadata(JSContext *ctx, lxb_dom_element_t *el)
 {
-    DCHECK(el != NULL, "§2.5.6's [[CryptographicNonce]] was read off no element — a slot is an element's, and "
-                       "a caller with no element has no nonce to ask about rather than an empty one");
-    /* An element outside the mixin has no slot to hold one, so it reads back as the same empty string §2.5.6
-       gives an element nothing has written. That is nonce_get_slot's own step 1 test and not a second one
-       here: the mixin decides whether a `nonce` content attribute is a nonce at all, so the question has to be
-       asked wherever the attribute is read, which is there. */
-    return nonce_get_slot(ctx, el);
+    JSValue v;
+
+    DCHECK(el != NULL, "§2.5.6's [[CryptographicNonce]] was read off no element");
+    v = nonce_get_slot(ctx, el);
+    if (!concolic_is(v)) return v;
+    JS_FreeValue(ctx, v);
+    return JS_NewString(ctx, "");
+}
+
+/* The `i`th nonce-source of `n`'s document's policies as a String (owned), or JS_UNDEFINED past the last. */
+static JSValue nonce_source_at(JSContext *ctx, const lxb_dom_node_t *n, size_t i)
+{
+    const PolicyContainer *policy = document_policy_of(n->owner_document);
+    const char *p;
+    size_t len;
+
+    if (policy == NULL || !csp_list_nonce_source(policy_container_csp_list(policy), i, &p, &len)) return JS_UNDEFINED;
+    return JS_NewStringLen(ctx, p, len);
+}
+
+void nonce_ask_start(NonceAskWork *w)
+{
+    w->i = 0;
+    w->asked = false;
+    w->pred = JS_UNDEFINED;
+}
+
+void nonce_ask_visit(JSContext *ctx, NonceAskWork *w, JSStepVisit *v)
+{
+    v->val(ctx, &w->pred);
+}
+
+#define NONCE_ASK_OP "CSP §6.7.2.3 step 3.1 (nonce is identical to expression's base64-value part)"
+
+int nonce_ask_run(JSContext *ctx, NonceAskWork *w, lxb_dom_node_t *n, JSStepHdr *h)
+{
+    lxb_dom_element_t *el = lxb_dom_interface_element(n);
+
+    for (;;) {
+        JSValue sp[2], source = nonce_source_at(ctx, n, w->i);
+        int same, r;
+
+        CHECK(!JS_IsException(source), "CSP §6.7.2.3: OOM spelling a nonce-source");
+        if (JS_IsUndefined(source)) break;
+        if (!w->asked) {
+            sp[0] = nonce_get_slot(ctx, el);
+            sp[1] = JS_DupValue(ctx, source);
+            concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT);   /* consumes both, answers in sp[0] */
+            w->pred = sp[0];
+            w->asked = true;
+        }
+        r = step_tobool_run(ctx, h, w->pred, NONCE_ASK_OP, &same);
+        if (r) {
+            JS_FreeValue(ctx, source);
+            return r;
+        }
+        JS_FreeValue(ctx, w->pred);
+        w->pred = JS_UNDEFINED;
+        w->asked = false;
+        if (same) nonce_set_slot(ctx, el, source);
+        JS_FreeValue(ctx, source);
+        if (same) break;
+        w->i++;
+    }
+    nonce_ask_start(w);
+    return 0;
 }
 
 void nonce_attribute_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local)
@@ -205,11 +284,11 @@ void nonce_attribute_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const c
         /* Step 3: "If value is null, then set element's [[CryptographicNonce]] to the empty string." */
         JSValue empty = JS_NewStringLen(ctx, "", 0);
         CHECK(!JS_IsException(empty), "§2.5.6's empty-string nonce could not be allocated");
-        nonce_set_slot(ctx, el, empty);
+        nonce_write_slot(ctx, el, empty);
         JS_FreeValue(ctx, empty);
     } else {
         /* Step 4: "Otherwise, set element's [[CryptographicNonce]] to value." */
-        nonce_set_slot(ctx, el, value);
+        nonce_write_slot(ctx, el, value);
     }
     JS_FreeValue(ctx, value);
 }

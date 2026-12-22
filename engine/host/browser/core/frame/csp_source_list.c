@@ -80,6 +80,15 @@ bool csp_source_is_nonce(CspToken expression)
     return csp_nonce_source_parse(expression, NULL, NULL);
 }
 
+bool csp_list_nonce_source(const CspList *list, size_t i, const char **p, size_t *n)
+{
+    for (size_t k = 0; k < list->n_policies; k++)
+        for (size_t d = 0; d < list->policies[k].n_directives; d++)
+            for (size_t v = 0; v < list->policies[k].directives[d].n_value; v++)
+                if (csp_nonce_source_parse(list->policies[k].directives[d].value[v], p, n) && i-- == 0) return true;
+    return false;
+}
+
 /* §2.3.1's hash-algorithm and the digest that §6.7.3.3 maps each to. */
 
 /* Named residual. Not covered: what Chrome 159 reads as a hash. It takes `'sha-256-…'` and `'ed25519-…'`,

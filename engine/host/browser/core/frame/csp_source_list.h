@@ -69,4 +69,8 @@ CspMatch csp_source_match_url(CspToken expression, const UrlRecord *url, const O
    would let §6.7.2.8 step 4 match `'self'` a second time. */
 bool csp_source_is_scheme_or_host_source(CspToken expression);
 
+/* The base64-value of the `i`th nonce-source of the whole list, over every policy and directive in delivery order, in
+   `*p` and `*n` (borrowed). False past the last. */
+bool csp_list_nonce_source(const CspList *list, size_t i, const char **p, size_t *n);
+
 #endif
