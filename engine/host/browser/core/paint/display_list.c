@@ -43,6 +43,7 @@ static bool dl_kind_is_defined(DisplayMarkKind kind)
     case DISPLAY_MARK_PATH:
     case DISPLAY_MARK_GRADIENT:
     case DISPLAY_MARK_IMAGE:
+    case DISPLAY_MARK_SHADOW:
     case DISPLAY_MARK_SURFACE:
         return true;
     }
@@ -68,6 +69,7 @@ static bool dl_colors_are_srgb(const DisplayMark *m)
        §11 "Converting Colors" on. */
     case DISPLAY_MARK_GLYPH:
     case DISPLAY_MARK_PATH:
+    case DISPLAY_MARK_SHADOW:
         return m->color.space == CSS_COLOR_SPACE_SRGB;
     case DISPLAY_MARK_BORDER:
         for (i = 0; i < 4; i++)
@@ -98,6 +100,7 @@ static bool dl_alphas_are_in_range(const DisplayMark *m)
     case DISPLAY_MARK_FILL_CANVAS:
     case DISPLAY_MARK_GLYPH:
     case DISPLAY_MARK_PATH:
+    case DISPLAY_MARK_SHADOW:
         return m->color.a >= 0.0 && m->color.a <= 1.0;
     case DISPLAY_MARK_BORDER:
         for (i = 0; i < 4; i++)
@@ -231,6 +234,7 @@ static bool dl_kind_has_rect(DisplayMarkKind kind)
     /* A path's rectangle is the clip of the SVG viewport it is drawn in, a gradient's its painting area. */
     case DISPLAY_MARK_PATH:
     case DISPLAY_MARK_GRADIENT:
+    case DISPLAY_MARK_SHADOW:
     /* A surface's rectangle is its container's content box, the child navigable's viewport. */
     case DISPLAY_MARK_SURFACE:
         return true;
@@ -601,6 +605,16 @@ bool display_mark_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env,
         r[2] = m->rect[0].px + m->rect[2].px;
         r[3] = m->rect[1].px + m->rect[3].px;
         return m->rect[2].px > 0.0 && m->rect[3].px > 0.0;
+    case DISPLAY_MARK_SHADOW: {
+        double out = m->shadow_inset ? 0.0 : DISPLAY_SHADOW_REACH * m->blur.px;
+
+        for (int k = 0; k < 4; k++) *env |= m->rect[k].env;
+        r[0] = m->rect[0].px - out;
+        r[1] = m->rect[1].px - out;
+        r[2] = m->rect[0].px + m->rect[2].px + out;
+        r[3] = m->rect[1].px + m->rect[3].px + out;
+        return m->rect[2].px > 0.0 && m->rect[3].px > 0.0;
+    }
     case DISPLAY_MARK_GLYPH:
         if (!(m->glyph.em.px > 0.0)) return false;
         *env = m->glyph.origin_x.env | m->glyph.origin_y.env | m->glyph.em.env;
@@ -673,6 +687,7 @@ static void dl_track_groups(DisplayList *dl, size_t at)
     case DISPLAY_MARK_PATH:
     case DISPLAY_MARK_GRADIENT:
     case DISPLAY_MARK_IMAGE:
+    case DISPLAY_MARK_SHADOW:
     case DISPLAY_MARK_SURFACE:
         break;
     }
@@ -687,7 +702,7 @@ static void dl_rrect_push(DisplayList *dl, const DisplayRRect *r)
     for (int k = 0; k < 4; k++)
         DCHECKF(isfinite(r->rect[k].px) && (k < 2 || r->rect[k].px >= 0.0) && r->radii[k][0].px >= 0.0 &&
                     r->radii[k][1].px >= 0.0,
-                "a rounded clip's coordinate %d is %g with radii %g and %g: a finite rectangle of non-negative extent "
+                "a rounded rectangle's coordinate %d is %g with radii %g and %g: a finite rectangle of non-negative extent "
                 "and radii", k, r->rect[k].px, r->radii[k][0].px, r->radii[k][1].px);
     if (dl->rrect_n == dl->rrect_cap) {
         size_t cap = dl->rrect_cap ? dl->rrect_cap * 2 : 4;
@@ -764,6 +779,13 @@ void display_list_narrow_clip(DisplayList *dl, const DisplayRRect *edge)
     dl->clip.rounded_n++;
 }
 
+uint32_t display_list_add_shadow_box(DisplayList *dl, const DisplayRRect *box)
+{
+    DCHECK(dl != NULL && box != NULL, "a shadow's box was laid with an operand missing");
+    dl_rrect_push(dl, box);
+    return (uint32_t)dl->rrect_n;
+}
+
 DisplayClip display_list_clip(const DisplayList *dl) { return dl->clip; }
 
 void display_list_restore_clip(DisplayList *dl, DisplayClip clip)
@@ -812,7 +834,8 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
            "than one an author wrote, and the border area it describes would extend OUTSIDE the box's border "
            "box");
     DCHECKF((mark->kind == DISPLAY_MARK_FILL_RECT || mark->kind == DISPLAY_MARK_BORDER ||
-             mark->kind == DISPLAY_MARK_GRADIENT || mark->kind == DISPLAY_MARK_SURFACE) ? dl_radii_fit(mark)
+             mark->kind == DISPLAY_MARK_GRADIENT || mark->kind == DISPLAY_MARK_SHADOW ||
+             mark->kind == DISPLAY_MARK_SURFACE) ? dl_radii_fit(mark)
                                                    : dl_radii_are_zero(mark),
             "a display mark of kind %d carries corner radii that are negative, non-finite or past §4.5's scaling "
             "for a %g x %g box, or radii on a kind that has no corners. used_value_border_radii_px derives them",
@@ -825,6 +848,11 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
             "a display mark of kind %d carries opacity %g: a group composites at an opacity in [0, 1), which "
             "css-color-4 §3.3 clamps to and an opacity of 1 forms no group, and no other kind has one",
             (int)mark->kind, mark->opacity);
+    DCHECKF((mark->kind == DISPLAY_MARK_SHADOW) == (mark->shadow_box != 0) && mark->shadow_box <= dl->rrect_n &&
+            isfinite(mark->blur.px) && mark->blur.px >= 0.0,
+            "a display mark of kind %d names shadow box %u of %zu with blur %g: a shadow, and no other kind, names one "
+            "display_list_add_shadow_box answered, and its blur radius is finite and not negative", (int)mark->kind,
+            mark->shadow_box, dl->rrect_n, mark->blur.px);
     DCHECK(!mark->clip.on, "a producer laid its own clip on a mark; display_list_set_clip is the one source of it");
     DCHECK(mark->kind != DISPLAY_MARK_BORDER || dl_border_styles_are_defined(mark),
            "a border mark carries a line style outside CSS 2.1 §8.5.3 \"Border style: 'border-top-style', "
@@ -979,6 +1007,14 @@ CssEnvSet display_list_env(const DisplayList *dl)
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env | gr->tile[k].env;
             for (k = 0; k < 8; k++) env |= dl->v[i].radii[k / 2][k % 2].env;
             env |= gr->step[0].env | gr->step[1].env;
+            break;
+        }
+        case DISPLAY_MARK_SHADOW: {
+            const DisplayRRect *box = &dl->rrect[dl->v[i].shadow_box - 1];
+
+            for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env | box->rect[k].env;
+            for (k = 0; k < 8; k++) env |= dl->v[i].radii[k / 2][k % 2].env | box->radii[k / 2][k % 2].env;
+            env |= dl->v[i].blur.env;
             break;
         }
         /* A path's geometry is placed by its viewport, whose box is `rect`. */
