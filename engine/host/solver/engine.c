@@ -10258,6 +10258,31 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, cons
     return asked;
 }
 
+/* Notes on `f` that the act calling the member `key` (orphan_member_key) was asked at this boundary and not taken, and
+   whether it was (a dev build's); released with the acts asked, when page code runs. A replay asks an act once at a
+   boundary, so a second answer a record holds there is one no replay reads. */
+static void act_passed_text(uint64_t key, char out[32]) { snprintf(out, 32, "passed %016llx", (unsigned long long)key); }
+static bool act_passed(const Flow *f, uint64_t key) {
+    char text[32];
+
+    act_passed_text(key, text);
+    return flow_act_asked(f, text);
+}
+static void act_pass_note(Flow *f, uint64_t key) {
+#if APICLIENT_DEV
+    char text[32], *own;
+
+    if (act_passed(f, key)) return;   /* another act of the same body */
+    act_passed_text(key, text);
+    own = reclaim_strdup(text);
+    CHECK(own != NULL, "engine: OOM noting an act not taken");
+    flow_act_asked_push(f, own);
+#else
+    (void)f;
+    (void)key;
+#endif
+}
+
 /* An act another party performs on a listener's target: the person's click, typing or drop, or the attacker's
  * post to the Window (core/events/listener_act.h), offered at every task boundary where it is due. It is due once
  * per world for each listener an act runs, and again after the world's page code runs, since what the listener
@@ -10335,6 +10360,9 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
     mine = f->orphan_want && f->orphan_chain[f->orphan_claim_at] == hash &&
            f->orphan_chain_doc[f->orphan_claim_at] == doc;
     recorded = decide_arrival_recorded(LISTENER_ACT_WHY, orphan_member_key(hash, doc));
+    /* A drive whose record holds no slot of its act (a seated search's, a path off its record) takes the act at its
+       first ask, so the slot it records stands where a replay of it asks the act again. */
+    if (recorded < 0 && mine && !decide_arrival_held(LISTENER_ACT_WHY, orphan_member_key(hash, doc))) recorded = 1;
     if (recorded == 1 && !mine) decide_leave_path();
     if (recorded >= 0) {
         StepUnit unit = STEP_UNIT_LISTENER_ACT;
@@ -10342,6 +10370,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
         if (recorded == 0) {
             (void)decide_fork_arrival(LISTENER_ACT_WHY, orphan_member_key(hash, doc), &dblob);
             DCHECK(dblob == NULL, "a recorded listener act minted a sibling on its replay");
+            act_pass_note(f, orphan_member_key(hash, doc));
         }
         if (!g_orphan_claims_closed) (void)engine_orphan_route(ctx, fn, JS_FunctionArgCount(fn));
         if (recorded == 1 && mine) {
@@ -10361,6 +10390,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
         return unit;
     }
     engine_drive_mint(ctx, f, fn, JS_FunctionArgCount(fn), hash, LISTENER_ACT_WHY, act);
+    act_pass_note(f, orphan_member_key(hash, doc));
     JS_FreeValue(ctx, fn);
     return STEP_UNIT_LISTENER_ACT;
 }
@@ -11250,6 +11280,9 @@ static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
     if (!g_sess_forking || !engine_drive_is_act(ctx, f)) return 0;
     k = f->orphan_claim_at;
     if (decide_arrival_held(LISTENER_ACT_WHY, orphan_member_key(f->orphan_chain[k], f->orphan_chain_doc[k]))) return 0;
+    DCHECK(!act_passed(f, orphan_member_key(f->orphan_chain[k], f->orphan_chain_doc[k])),
+           "a drive takes its act at a boundary where the act was asked and not taken — its record would hold two "
+           "answers of one ask, and the act rung takes the act of the drive that waits for it (engine_listener_act)");
     return engine_orphan_resume(ctx, f, 1);
 }
 
@@ -17206,7 +17239,7 @@ static void engine_park_close(JSContext *ctx)
     /* No queued job dies with the session: a member may rest holding jobs its timeline has not reached, which the
        replay its recipe drives causes again (cold.h). */
     for (int i = 0; i < flow_count(); i++)
-        DCHECKF(flow_jobs_held(flow_at(i)) == 0 || flow_at(i)->paged,
+        DCHECKF(flow_jobs_held(flow_at(i)) == 0 || flow_at(i)->paged || flow_at(i)->park_left,
                 "the park closed while member %d of %d, resting at `%s`, holds %d queued job(s) and has no recipe — "
                 "its queue would die with the session unwritten",
                 i, flow_count(), step_unit_name(flow_at(i)->step_unit), flow_jobs_held(flow_at(i)));

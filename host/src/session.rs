@@ -695,7 +695,8 @@ impl Instance {
     }
 
     /// The state its last step ended it in, by the count its last result document `doc` states of what a park wrote,
-    /// each park begun or written stated as `[host] @PARKED <json>`.
+    /// each park begun or written stated as `[host] @PARKED <json>`, `members` the ones
+    /// written and `left` the ones the store had no room for.
     fn end_park(
         &self,
         doc: &serde_json::Map<String, serde_json::Value>,
@@ -704,16 +705,17 @@ impl Instance {
             let n = doc.get(k).and_then(serde_json::Value::as_u64);
             n.ok_or_else(|| EngineFailure(format!("the result document states no count {k}")))
         };
-        let (records, bytes, flows) = (
+        let (records, bytes, left, members) = (
             count("_parkRecords")?,
             count("_parkBytes")?,
-            count("_flows")?,
+            count("_parkLeft")?,
+            count("_parkMembers")?,
         );
         if self.parking || records > 0 {
             eprintln!(
                 "[host] @PARKED {}",
-                serde_json::json!({"instance": self.id.0, "person": self.observed, "members": flows,
-                                   "records": records, "bytes": bytes})
+                serde_json::json!({"instance": self.id.0, "person": self.observed, "members": members,
+                                   "records": records, "bytes": bytes, "left": left})
             );
         }
         Ok(if records > 0 {
@@ -1576,6 +1578,9 @@ pub struct Session {
     /// session has taken (platform::close_requests).
     quit: Quit,
     closes_taken: u64,
+    /// No instance ran and nothing was owed to one while one rested on what only a peer or the person could bring, so
+    /// the session ended: every frontier is written down as at the person's stop.
+    rested: bool,
     instances: Vec<Instance>,
     /// The solving browsing context group re-executing each person's world that still runs, by that world's
     /// root instance: the person's acts its instances state are relayed to it (relay_person_act).
@@ -2045,6 +2050,7 @@ impl Session {
             held: Held::default(),
             quit: Quit::Idle,
             closes_taken: 0,
+            rested: false,
             instances: Vec::new(),
             replays: BTreeMap::new(),
             trunk_prompts: BTreeMap::new(),
@@ -2126,9 +2132,24 @@ impl Session {
         eprintln!("[host] @PROFILERELEASED {{}}");
     }
 
-    /// The person asked the host to stop, or in web-test mode the harness printed its verdict.
+    /// How many bytes of solving instance `i`'s park the store can keep beside the other solving instances', None for a
+    /// session that keeps none.
+    fn park_room(&self, i: usize) -> Option<u64> {
+        let sharing = self
+            .instances
+            .iter()
+            .filter(|x| !x.observed && x.state != State::Gone)
+            .count() as u64;
+        self.parks
+            .as_ref()
+            .map(|p| p.room(&self.instances[i].residue, self.limits.tier.budget()) / sharing.max(1))
+    }
+
+    /// The person asked the host to stop, the session came to rest (`rested`), or in web-test mode the harness printed
+    /// its verdict.
     fn stopping(&self) -> bool {
         apiclient_sandbox::platform::session_ending()
+            || self.rested
             || self.quit == Quit::Committed
             || self.web_test.as_ref().is_some_and(|(r, _)| r.done())
     }
@@ -2846,7 +2867,11 @@ impl Session {
                 "a solving step stayed held with no pick before it out"
             );
             if out.is_empty() && !self.owes() && !self.presenting() && paced_due.is_none() {
-                return Ok(());
+                if self.rested || self.instances.iter().all(|x| x.state.ended()) {
+                    return Ok(());
+                }
+                self.rested = true;
+                continue;
             }
             // With no process left (the network process too has ended), a window still takes the person's acts
             // and stop; a session no window shows has returned above.
@@ -4677,6 +4702,10 @@ impl Session {
         }
         let stopping = self.stopping();
         let closing = self.person_closing();
+        // The solving instances that stop together share what the store can keep, evenly.
+        let room = (stopping && !self.instances[i].parking && !self.instances[i].observed)
+            .then(|| self.park_room(i))
+            .flatten();
         let me = &mut self.instances[i];
         // Stepped for another reason, it states its wait again when it next rests.
         if let Some(pace) = &mut me.pace {
@@ -4688,6 +4717,9 @@ impl Session {
         // result is printed as at any end, then the park document (qjs_park_next), which finish keeps in the
         // profile's park store for the next run's qjs_begin.
         if !me.parking && stopping && !(me.observed && closing) {
+            if let Some(bytes) = room {
+                me.process.qjs_park_room(bytes)?;
+            }
             me.process.qjs_request_park()?;
             me.begin_park(Rest::Work);
         }
@@ -6716,7 +6748,8 @@ impl Session {
     /// @PEERRESULT <head> <json>` and `[host] @PEERPARK <head> <records>` (two documents are two finding sets,
     /// never merged), and each instance of the person's world's as `[host] @OBSERVEDRESULT <head> <json>`; each
     /// solving instance's last identities folded into the record store, with its partition's size after as
-    /// `[host] @SURFACE <json>`, and its park kept in the park store under its key; every instance torn down.
+    /// `[host] @SURFACE <json>`, and its park kept in the park store under its key; every instance torn down. What
+    /// was filed after the profile was let go of, which no file holds, is counted as `[host] @SURFACEUNWRITTEN <json>`.
     /// An instance gone during the session prints nothing, one failing here goes as it fails (bad_message.rs),
     /// and a session any instance left ends in a failure naming them. Named residual. Not covered: the zone's
     /// acceptance of a result document by the census row sets the engine declares (engine/census_rows.mjs reads them), so a document is printed as the
@@ -6799,6 +6832,14 @@ impl Session {
                 bad_message::gone(world, Some(id), &f);
                 gone.push(f);
             }
+        }
+        // Each solving step before the release was folded in there, and a park runs no page code, so a count here is
+        // something a step filed late.
+        if store.unwritten() > 0 {
+            eprintln!(
+                "[host] @SURFACEUNWRITTEN {}",
+                serde_json::json!({"changes": store.unwritten()})
+            );
         }
         // A session an instance left has no whole result: what it would have found is missing from the surface.
         match gone.first() {
