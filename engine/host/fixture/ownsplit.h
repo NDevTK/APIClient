@@ -34,7 +34,7 @@ static const char HTML_OWNSPLIT[] =
     "  if (osh && osh[1] === 'x.test') ose++; if (osu.href == null) ose++; } catch (e) {}"
     "var osq = {}; location.search.replace('?', '').split('&').forEach(function (s) {"
     "  var [k, v] = s.split('='); k = decodeURIComponent(k.replace(/\\+/g, ' '));"
-    "  if (k === 'osdebug') ose++; if (!osq[k]) osq[k] = v; });"
+    "  if (k === 'osdebug' || k instanceof URL) ose++; if (!osq[k]) osq[k] = v; });"
     "fetch('/api/osend');"
     "</script>"
     TF_CANVAS_INK
