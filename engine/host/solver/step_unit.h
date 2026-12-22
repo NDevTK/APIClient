@@ -443,6 +443,9 @@
     /* check there is and needs no tree: a number beside its own enumeration.  */ \
     X(AWAIT_FETCH_RECORD, "await-fetch-record", BELOW)                            \
     X(HOST_BLOCKED,       "host-blocked", ABOVE)                                  \
+    /* the next timer or frame is ahead of the clock of a paced instance, whose */ \
+    /* host has not said real time reached it (engine.h's engine_pace_clock)    */ \
+    X(AWAIT_PACE,         "await-real-time", ABOVE)                               \
     X(AWAIT_OWED_REPLY,   "await-owed-reply", BELOW)                              \
     /* THE SAME ARM AND THE SAME VERDICT AS THE ROW ABOVE, AND THE OPPOSITE   */ \
     /* FACT. flow_step reaches both through `pending_outstanding` — a refused */ \

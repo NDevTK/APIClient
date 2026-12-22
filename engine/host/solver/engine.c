@@ -5707,6 +5707,7 @@ void engine_pending_split(char *line, const char **method, const char **destinat
  * a stall the host is handed no record for, a livelock in release and main.c's "the scheduler asked this host to
  * PAY and named nothing owed" in dev. The dev walk asserts every outstanding entry is tellable. */
 int engine_host_owes(void) {
+    if (engine_paced_wait() > 0.0) return 1;   /* real time, which the host alone states */
     for (int i = 0; i < flow_count(); i++) {
         Flow *f = flow_at(i);
         if (!pending_host_outstanding(f->pending)) continue;
@@ -14356,6 +14357,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
        second. */
     g_step_unit = STEP_UNIT_NONE;
     g_step_clock_asks = 0;
+    f->paced_until = 0.0;
     /* The step is counted where the name is cleared: an entry has happened and no arm is named. The lifetime
        histogram is counted at the convergence point, so the identity between them can fail. A report only. */
     g_steps++;
@@ -14732,6 +14734,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
             if (nu.arm == NEXT_DEADLINE_RACE || timer_raced) {
                 EngineDeadlineRace raced = g_deadline_race_hook(ctx, timer_raced);
 
+                /* The deadline comes first and real time has not reached it: the arrival waits behind it. */
+                if (raced == ENGINE_RACE_PACED) {
+                    g_step_unit = STEP_UNIT_AWAIT_PACE;
+                    return FLOW_STEP_OWED;
+                }
                 if (raced != ENGINE_RACE_ARRIVAL_FIRST) {
                     DCHECK(raced == ENGINE_RACE_TIMER || (raced == ENGINE_RACE_RENDERING && !timer_raced),
                            "the deadline race answered a source the ladder has no unit for, or a source other than "
@@ -15069,6 +15076,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
                it. */
             else if (engine_land_due_now(f)) {
                 g_step_unit = STEP_UNIT_LAND_DUE_NOW; return 0; }
+            /* A paced instance waits for real time before its clock moves to the next timer or frame. */
+            else if (event_loop_paced_wait(ctx)) {
+                g_step_unit = STEP_UNIT_AWAIT_PACE; return FLOW_STEP_OWED; }
             /* §8.1.7.3's in-parallel half, the first clock-driven source because it can defer: it compares the next
                rendering opportunity with the earliest timer expiry and yields to an earlier timer. Without it there
                is no requestAnimationFrame, ResizeObserver or IntersectionObserver delivery, no
@@ -19622,6 +19632,51 @@ void engine_set_presented(void) {
     g_presented = 1;
 }
 
+/* Whether the host paces this instance's clock, and the moment real time has reached (engine.h's engine_pace_clock).
+   Facts the host states, not state of any flow. */
+static bool g_paced;
+static double g_paced_reached;
+
+void engine_pace_clock(void) {
+    DCHECK(g_sess_live == 0, "an instance's clock was paced after its frontier was seeded, whose timelines may have "
+                             "jumped to a deadline already");
+    g_paced = true;
+}
+
+bool engine_clock_paced(void) { return g_paced; }
+
+double engine_paced_wait(void) {
+    double first = 0.0;
+    int n = flow_count();
+
+    for (int i = 0; i < n; i++) {
+        const Flow *f = flow_at(i);
+
+        if (flow_host_owed(f) && f->paced_until > 0.0 && (first == 0.0 || f->paced_until < first))
+            first = f->paced_until;
+    }
+    return first;
+}
+
+void engine_paced_reached(double ms) {
+    int n = flow_count();
+
+    DCHECKF(g_paced && ms >= g_paced_reached, "the host said real time reached %g ms of an instance's clock, which it "
+            "does not pace or which it had said reached %g", ms, g_paced_reached);
+    g_paced_reached = ms;
+    for (int i = 0; i < n; i++) {
+        Flow *f = flow_at(i);
+
+        if (flow_host_owed(f) && f->paced_until > 0.0 && f->paced_until <= ms) flow_clear_host_owed(f);
+    }
+}
+
+bool engine_paced_holds(double ms) {
+    if (!g_paced || ms <= g_paced_reached) return false;
+    flow_running()->paced_until = ms;
+    return true;
+}
+
 /* Whether the scheduler could hand this frontier the thread now (engine.h). The pick is the scheduler's own, so the
    answer is "a member can convert a slice into work": flow_best would answer over members that have told the
    scheduler they cannot run, and a frontier whose every member is host-owed burns no CPU. */
@@ -20424,18 +20479,18 @@ static int engine_sched_slice(void) {
                  * never asked.
                  *
                  * The mark is a claim about the host, asserted where it is made: a marked flow leaves the pick
-                 * until a host event clears it, so it must rest on something, and there are three things it can
-                 * rest on. An entry the host can still answer (pending_host_outstanding; the joins select the
-                 * unanswered and not declined); a peer or the person that can still hand it something
-                 * (engine_held_open); a refusal this engine has recorded (pending_declined_outstanding), a flow
-                 * that can convert no slice into work and that the session's tail writes to the cold tier. A
-                 * register whose every entry has been answered satisfies none of them (`pend_owed` is false for an
-                 * answered entry): no host event can clear that mark, and the flow would leave the
-                 * run queue for good while `live`, `blocked` and `owed` still report it waiting. The
-                 * frontier-wide stall check below cannot see one such flow while its siblings keep the loop busy,
-                 * so this is asked per flow, when the mark is made. */
+                 * until a host event clears it, so it rests on one of four things: an entry the host can still
+                 * answer (pending_host_outstanding; the joins select the unanswered and not declined); a peer or
+                 * the person that can still hand it something (engine_held_open); a moment of a paced clock real
+                 * time has yet to reach (engine_paced_wait); a refusal this engine has recorded
+                 * (pending_declined_outstanding), a flow that can convert no slice into work and that the
+                 * session's tail writes to the cold tier. A register whose every entry has been answered satisfies
+                 * none of them: no host event can clear that mark, and the flow would leave the run queue for good
+                 * while `live`, `blocked` and `owed` still report it waiting. The frontier-wide stall check below
+                 * cannot see one such flow while its siblings keep the loop busy, so this is asked per flow, when
+                 * the mark is made. */
                 DCHECK(pending_host_outstanding(cur->pending) ||
-                       pending_declined_outstanding(cur->pending) || engine_held_open(),
+                       pending_declined_outstanding(cur->pending) || engine_held_open() || cur->paced_until > 0.0,
                        "a flow was marked host-owed while every entry on its register is answered — no host event "
                        "can clear the mark; find why the delivery arm above did not take the answered entry (a "
                        "refused entry is a different, legal state)");
@@ -20503,7 +20558,7 @@ static int engine_sched_slice(void) {
            a mark laid on a flow that could still progress, which the mark's own assert cannot see. */
         /* A stub carries no mark: it is out of the pick because it is cold, and the park below writes it. */
         DCHECK(pending_outstanding(flow_at(i)->pending) || engine_held_open() || flow_held(flow_at(i)) ||
-                   flow_cold(flow_at(i)),
+                   flow_cold(flow_at(i)) || flow_at(i)->paced_until > 0.0,
                "the frontier reported a stall while a member waits on nothing — every entry on its register is "
                "answered and delivered, so its mark was laid while it still had work");
         /* A peer's queued question or record is due at a point on the member's own clock, which its clock-move

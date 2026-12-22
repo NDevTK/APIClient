@@ -46,6 +46,10 @@
 /* This instance runs the person's own world, once and without forking, as a browser does; stated before
    qjs_init (main.c). A solving instance states nothing. */
 QJS_EXPORT void qjs_set_observed_world(void);
+/* Its page's timers and frames keep real time: the moment a stalled step waits for, and real time reaching it (main.c). */
+QJS_EXPORT void qjs_pace_clock(void);
+QJS_EXPORT const char *qjs_paced_wait(void);
+QJS_EXPORT void qjs_paced_reached(double ms);
 /* A window presents that world to the person, so its timeline lives while the window is open; stated after
    qjs_set_observed_world and qjs_adopt_environment, before qjs_init (main.c). */
 QJS_EXPORT void qjs_set_presented(void);

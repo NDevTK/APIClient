@@ -699,6 +699,10 @@ typedef struct Flow {
        answers would declare the frontier stalled while runnable siblings were never asked. Cleared only by an
        event on this member's own register or timeline (flow_clear_host_owed, flow_wake_owed_holding). */
     unsigned char owed;
+    /* The moment of this timeline's clock, in milliseconds, whose timer or frame it waits for while it is host-owed
+       in an instance whose clock is paced (engine.h's engine_pace_clock); 0 while it waits for no moment. Written at
+       the rest and read by the host after the step, so it is no path state. */
+    double paced_until;
 
     /* Does this member owe the host an image of its own world? Each flow is a distinct appearance of the
        document, and its pixels exist only while it is switched in with its deltas applied, so the host asks for

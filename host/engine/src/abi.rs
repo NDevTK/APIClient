@@ -83,6 +83,9 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_request_paint_every_world", "()"),
     ("qjs_set_observed_world", "()"),
     ("qjs_set_presented", "()"),
+    ("qjs_pace_clock", "()"),
+    ("qjs_paced_wait", "i64()"),
+    ("qjs_paced_reached", "(f64)"),
     ("qjs_set_popups_allowed", "()"),
     ("qjs_person_click", "(i64,f64,f64,f64,f64)"),
     ("qjs_person_traverse", "(i32)"),
@@ -639,6 +642,21 @@ impl EngineInstance {
 
     pub fn qjs_set_presented(&mut self) {
         self.call("qjs_set_presented", &[], &mut []);
+    }
+
+    /// qjs_pace_clock: the instance's timers and frames keep real time.
+    pub fn qjs_pace_clock(&mut self) {
+        self.call("qjs_pace_clock", &[], &mut []);
+    }
+
+    /// qjs_paced_wait: the moment a stalled step waits for real time to reach.
+    pub fn qjs_paced_wait(&mut self) -> Vec<u8> {
+        self.string_entry("qjs_paced_wait")
+    }
+
+    /// qjs_paced_reached: real time has reached moment `ms` of the instance's clock.
+    pub fn qjs_paced_reached(&mut self, ms: f64) {
+        self.call("qjs_paced_reached", &[Val::F64(ms.to_bits())], &mut []);
     }
 
     pub fn qjs_set_popups_allowed(&mut self) {

@@ -309,10 +309,14 @@ int event_loop_deadline_pending(JSContext *ctx);
    event_loop_deadline_before_arrival. `stamped` is 1 when the stamps queued the timer source's task ahead of the
    arrival: its deadline, which the clock has reached, is the one asked, where the reply was asked for before it,
    and it runs first where no race is possible. Returns 0 when the arrival is first or no deadline is held, else
-   1 + the EventLoopDeadline that ran.
+   1 + the EventLoopDeadline that ran, or -1 where the deadline is first and a paced instance must wait for it.
    Asked from a flow's step between tasks. A later deadline is never asked against an arrival an earlier one
    preceded, so two sources cannot answer one arrival inconsistently. */
 int event_loop_race_arrival(JSContext *ctx, int stamped);
+
+/* Whether the next deadline any clock-driven source holds is ahead of the clock by a wait the host paces
+   (solver/engine.h's engine_paced_holds), asked by the idle rung before any source is: the timeline then rests. */
+bool event_loop_paced_wait(JSContext *ctx);
 
 /* How often each half asked its predicate: lifetime counts of the ask, ahead of the answer. The idle half is
    asked only after a refusal, so it is at most the licence's refusals; the delivery half before a delivery. */

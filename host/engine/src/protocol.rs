@@ -206,6 +206,12 @@ pub enum Call {
         screen_x: f64,
         screen_y: f64,
     },
+    /// qjs_pace_clock: the instance's timers and frames keep real time; after SetObservedWorld, before Begin.
+    PaceClock,
+    /// qjs_paced_wait: the moment a stalled step waits for real time to reach, as text.
+    PacedWait,
+    /// qjs_paced_reached: real time has reached that moment of the instance's clock, in milliseconds.
+    PacedReached(f64),
     /// qjs_person_traverse: the person's back or forward button, a traversal of the presented traversable by a
     /// non-zero delta to an entry of its active document; after Begin.
     PersonTraverse(i32),
@@ -295,6 +301,7 @@ impl Call {
             | Call::PersonAct(_)
             | Call::PersonDisplay(_)
             | Call::PersonHitIntent
+            | Call::PacedWait
             | Call::ParkBlob(_) => AnswerType::Bytes,
             Call::SetReferenced(_)
             | Call::SetArrival(_)
@@ -315,6 +322,8 @@ impl Call {
             | Call::RequestPaintEveryWorld
             | Call::SetObservedWorld
             | Call::SetPresented
+            | Call::PaceClock
+            | Call::PacedReached(_)
             | Call::SetReplaysPerson
             | Call::PersonEnded
             | Call::SetPopupsAllowed
@@ -565,6 +574,9 @@ const PERSON_ENDED: u8 = 58;
 const PERSON_NAVIGATE: u8 = 59;
 const PERSON_DISPLAY: u8 = 60;
 const PERSON_QUIT: u8 = 61;
+const PACE_CLOCK: u8 = 62;
+const PACED_WAIT: u8 = 63;
+const PACED_REACHED: u8 = 64;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -801,6 +813,13 @@ impl Call {
             Call::SetPopupsAllowed => bare(SET_POPUPS_ALLOWED),
             Call::AdoptEnvironment(b) => one(ADOPT_ENVIRONMENT, b),
             Call::PersonResize(b) => one(PERSON_RESIZE, b),
+            Call::PaceClock => bare(PACE_CLOCK),
+            Call::PacedWait => bare(PACED_WAIT),
+            Call::PacedReached(ms) => {
+                let mut w = Writer::new(PACED_REACHED);
+                w.u64(ms.to_bits());
+                w.frame()
+            }
             Call::PersonClick {
                 doc,
                 client_x,
@@ -1083,6 +1102,9 @@ impl Call {
             SET_POPUPS_ALLOWED => Call::SetPopupsAllowed,
             ADOPT_ENVIRONMENT => Call::AdoptEnvironment(r.bytes()?),
             PERSON_RESIZE => Call::PersonResize(r.bytes()?),
+            PACE_CLOCK => Call::PaceClock,
+            PACED_WAIT => Call::PacedWait,
+            PACED_REACHED => Call::PacedReached(f64::from_bits(r.u64()?)),
             PERSON_CLICK => Call::PersonClick {
                 doc: r.bytes()?,
                 client_x: f64::from_bits(r.u64()?),
@@ -1599,6 +1621,9 @@ mod tests {
             },
             Call::ApplyViewState(b"tab-title\t#text\tExample Domain\n".to_vec()),
             Call::PersonTraverse(-1),
+            Call::PaceClock,
+            Call::PacedWait,
+            Call::PacedReached(16.5),
             Call::PersonTraverse(2),
             Call::PersonHitIntent,
             Call::ParkBlob(3),

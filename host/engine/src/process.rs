@@ -893,6 +893,30 @@ impl EngineProcess {
         })
     }
 
+    /// The instance's timers and frames keep real time (`qjs_paced_wait`); before `qjs_begin`.
+    pub fn qjs_pace_clock(&mut self) -> Result<(), EngineFailure> {
+        self.unit_call(Call::PaceClock)
+    }
+
+    /// The moment of its clock, in milliseconds, a stalled step of a paced instance waits for real time to reach;
+    /// None when it waits for none.
+    pub fn qjs_paced_wait(&mut self) -> Result<Option<f64>, EngineFailure> {
+        let text = self.bytes_call(Call::PacedWait)?;
+        match std::str::from_utf8(&text).map(str::parse::<f64>) {
+            Ok(Ok(0.0)) => Ok(None),
+            Ok(Ok(ms)) if ms.is_finite() && ms > 0.0 => Ok(Some(ms)),
+            _ => Err(EngineFailure(format!(
+                "qjs_paced_wait answered {:?}, no moment",
+                String::from_utf8_lossy(&text)
+            ))),
+        }
+    }
+
+    /// Real time has reached moment `ms` of the instance's clock; between steps.
+    pub fn qjs_paced_reached(&mut self, ms: f64) -> Result<(), EngineFailure> {
+        self.unit_call(Call::PacedReached(ms))
+    }
+
     /// The person's back or forward button, a traversal of the presented traversable by `delta` (never 0) to an
     /// entry of its active document; between steps, after `qjs_begin`.
     pub fn qjs_person_traverse(&mut self, delta: i32) -> Result<(), EngineFailure> {

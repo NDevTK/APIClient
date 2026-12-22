@@ -338,6 +338,15 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_person_click(&doc, client_x, client_y, screen_x, screen_y);
             Event::Unit
         }
+        Call::PaceClock => {
+            inst.qjs_pace_clock();
+            Event::Unit
+        }
+        Call::PacedWait => Event::Bytes(inst.qjs_paced_wait()),
+        Call::PacedReached(ms) => {
+            inst.qjs_paced_reached(ms);
+            Event::Unit
+        }
         Call::PersonTraverse(delta) => {
             inst.qjs_person_traverse(delta);
             Event::Unit

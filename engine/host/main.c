@@ -1328,6 +1328,32 @@ QJS_EXPORT void qjs_set_observed_world(void)
     g_observed_world = 1;
 }
 
+/* This instance's page reaches the network, so its timers and frames keep real time (solver/engine.h's
+   engine_pace_clock). Stated after qjs_set_observed_world and before qjs_begin. */
+QJS_EXPORT void qjs_pace_clock(void)
+{
+    DCHECK(g_observed_world && !g_begun, "an instance's clock was paced though it does not run the person's world, or "
+                                         "after its frontier was seeded");
+    engine_pace_clock();
+}
+
+/* The moment a stalled step's timeline waits for real time to reach, in milliseconds of its clock as `%.17g`; "0" when
+   none does. Valid until the next ask. */
+QJS_EXPORT const char *qjs_paced_wait(void)
+{
+    static char ms[32];
+
+    snprintf(ms, sizeof ms, "%.17g", engine_paced_wait());
+    return ms;
+}
+
+/* Real time has reached that moment. Between steps. */
+QJS_EXPORT void qjs_paced_reached(double ms)
+{
+    DCHECK_TAKES_ARRIVALS();
+    engine_paced_reached(ms);
+}
+
 /* A window presents the person's world to the person (solver/engine.h's engine_set_presented): its timeline lives
    while the window is open, waiting on the host for the person's next act when its task sources drain, and the
    window closing is the host's stop. Stated after qjs_set_observed_world and before qjs_begin, since it decides
@@ -1713,9 +1739,9 @@ QJS_EXPORT int qjs_step(void)
        qjs_set_referenced or by the engine when this document created a navigable another agent hosts, or the
        presentation, raised by qjs_set_presented). The fourth is a streamed body still open: the zone that
        streamed its head owes every later record (solver/reply_body.h), so a flow parked on its next piece is
-       owed without a line. An instance held open by neither, stalling with all of them empty, is the failure
-       named. */
-    DCHECK(r != ENGINE_STEP_STALLED || engine_held_open() || reply_body_open_count() > 0 ||
+       owed without a line. The fifth is the moment a paced clock waits for (qjs_paced_wait). An instance stalling
+       with all of them empty is the failure named. */
+    DCHECK(r != ENGINE_STEP_STALLED || engine_held_open() || reply_body_open_count() > 0 || engine_paced_wait() > 0.0 ||
            *engine_pending_fetches() != '\0' || *engine_host_requests() != '\0',
            "the scheduler asked this host to PAY and named nothing owed — a stall reaches the host as a bill "
            "over qjs_pending and qjs_host_requests, and with both empty there is no record to answer, so every "

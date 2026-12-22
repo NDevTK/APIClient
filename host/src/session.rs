@@ -533,15 +533,55 @@ struct Instance {
     /// Its worlds a peer may hold a segment of: each field of a world vector its posts, operations and answers
     /// carried that names one of its own documents, less those it announced gone (`world.gone`).
     crossed: BTreeSet<String>,
+    /// How its clock keeps real time; None for a solving instance, whose clock is work alone.
+    pace: Option<Pace>,
     /// The person's acts the zone handed it that it has not yet stated performed, where a solving instance
     /// re-executes its world: the zone's record a `person.act` notice is attested against (attest_person_act).
     handed: VecDeque<HandedAct>,
+}
+
+/// An instance whose page's timers and frames keep real time (qjs_pace_clock): real time follows its clock from one
+/// wait to the next, so a page kept busy past several deadlines runs them late and never makes up for them in a
+/// burst, as Chrome's timers do not.
+struct Pace {
+    /// An instant and the moment of the instance's clock, in milliseconds, it stands for.
+    from: (Instant, f64),
+    /// The moment the resting instance waits for, and when that is.
+    wait: Option<(Instant, f64)>,
+}
+
+impl Pace {
+    fn new(now: Instant) -> Pace {
+        Pace {
+            from: (now, 0.0),
+            wait: None,
+        }
+    }
+
+    /// The instance, asked at `now`, waits for moment `ms` of its clock. A moment real time already passed is due at
+    /// once and stands for `now`.
+    fn waits(&mut self, ms: f64, now: Instant) {
+        let ahead = Duration::from_secs_f64((ms - self.from.1).max(0.0) / 1000.0);
+        self.wait = Some(((self.from.0 + ahead).max(now), ms));
+    }
+
+    /// The moment to tell the instance, once its wait is over at `now`.
+    fn reached(&mut self, now: Instant) -> Option<f64> {
+        let wait = self.wait.take_if(|(at, _)| *at <= now)?;
+        self.from = wait;
+        Some(wait.1)
+    }
 }
 
 impl Instance {
     /// When its owed partial is read: PARTIAL_EVERY after its last one.
     fn partial_at(&self) -> Instant {
         self.last_partial + PARTIAL_EVERY
+    }
+
+    /// Whether it rests until real time reaches its next timer or frame.
+    fn waits_for_time(&self) -> bool {
+        self.state == State::Stalled && self.pace.as_ref().is_some_and(|p| p.wait.is_some())
     }
 }
 
@@ -1679,6 +1719,16 @@ impl Session {
         if observed {
             process.qjs_set_observed_world()?;
         }
+        // Every request the network sees for a page is asked by its person's world, windowed or headless: a
+        // re-execution is answered from that world's record or waits for it (ZoneFetch::start). So that world alone
+        // keeps real time. Web-test mode's world does not: its one server is the test's own.
+        // Named residual. Not covered: a request the tool composed or a forced path made, which leaves only where
+        // the person widened its origin, at the solving clock's speed. Next diff builds: the asker's moment on the
+        // pending line, and the zone holding the send until real time since the session began reaches it. Absence
+        // shows as: a widened origin's server counting a forced world's poll faster than its interval.
+        if observed && self.web_test.is_none() {
+            process.qjs_pace_clock()?;
+        }
         // Web-test mode's profile allows popups, as wptrunner's Chrome profile sets the `popups` content setting
         // (tools/wptrunner/wptrunner/browsers/chrome.py); the product's blocks them, as Chrome's default does.
         if self.web_test.is_some() {
@@ -1794,6 +1844,7 @@ impl Session {
             close: Close::NotHanded,
             after_unload: None,
             crossed: BTreeSet::new(),
+            pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
             handed: VecDeque::new(),
         });
         self.reg.seat(id, seated);
@@ -1929,6 +1980,7 @@ impl Session {
                 self.wake_stalled();
             }
             let partial_due = self.pay_partials(&out, &pick_of);
+            let paced_due = self.pay_waits();
             self.hand_person_acts(&out);
             self.unload_check_progress()?;
             // A navigation the person's act began may have ended at once, answered with no send (the HTTP cache):
@@ -2032,12 +2084,13 @@ impl Session {
                 !out.is_empty() || held.is_empty(),
                 "a solving step stayed held with no pick before it out"
             );
-            if out.is_empty() && !self.owes() && !self.presenting() {
+            if out.is_empty() && !self.owes() && !self.presenting() && paced_due.is_none() {
                 return Ok(());
             }
             // With no process left (the network process too has ended), a window still takes the person's acts
             // and stop; a session no window shows has returned above.
-            let next = self.pump.next_any(partial_due).unwrap_or_else(|| {
+            let due = partial_due.into_iter().chain(paced_due).min();
+            let next = self.pump.next_any(due).unwrap_or_else(|| {
                 assert!(
                     out.is_empty() && self.view.is_some(),
                     "a step or a send that is out is a peer the pump holds"
@@ -2054,7 +2107,7 @@ impl Session {
                     self.net.connected();
                     continue;
                 }
-                // An owed partial, which the loop's head pays.
+                // An owed partial, or a paced instance's wait, which the loop's head pays.
                 Next::Due => continue,
                 Next::Peer(peer, ev) => (peer, ev),
             };
@@ -2845,13 +2898,13 @@ impl Session {
             })
     }
 
-    /// Whether the person's world rests: none of its instances runs and nothing is owed to one, so it asks
+    /// Whether the person's world rests: none of its instances runs or waits for a timer and nothing is owed to one, so it asks
     /// nothing more until the person acts. A seed, provision or top-level load out may be the person's.
     fn person_rests(&self) -> bool {
         let observed = |at: &InstanceId| self.instances[self.index_of(*at)].observed;
         self.instances
             .iter()
-            .all(|x| !x.observed || x.state != State::Running)
+            .all(|x| !x.observed || (x.state != State::Running && !x.waits_for_time()))
             && !self.waiting.values().any(|t| match t {
                 Then::Seed { .. } | Then::Provision(_) | Then::TopLevel(_) => true,
                 Then::Route { .. } => false,
@@ -3474,6 +3527,10 @@ impl Session {
         let stopping = self.stopping();
         let closing = self.person_closing();
         let me = &mut self.instances[i];
+        // Stepped for another reason, it states its wait again when it next rests.
+        if let Some(pace) = &mut me.pace {
+            pace.wait = None;
+        }
         learn(&mut me.process, &self.store.owed(&mut me.reporter))?;
         // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
         // written down from the next step boundary until a step answers DONE (main.c's qjs_request_park), and the
@@ -3684,6 +3741,11 @@ impl Session {
         let me = &mut self.instances[i];
         if step == ENGINE_STEP_STALLED && !answered && me.inbox.is_empty() {
             me.state = State::Stalled;
+            if let Some(pace) = &mut me.pace
+                && let Some(ms) = me.process.qjs_paced_wait()?
+            {
+                pace.waits(ms, Instant::now());
+            }
             if me.close == Close::Running {
                 me.close = Close::Rested;
             }
@@ -3735,6 +3797,28 @@ impl Session {
             if at > Instant::now() {
                 next = Some(next.map_or(at, |n| n.min(at)));
             } else if let Err(f) = self.named(i, |s| s.surface_partial(i)) {
+                self.fail_instance(i, f);
+            }
+        }
+        next
+    }
+
+    /// Steps again each instance whose wait for its next timer or frame is over, and answers when the next one is.
+    fn pay_waits(&mut self) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        for i in 0..self.instances.len() {
+            let x = &mut self.instances[i];
+            if !x.waits_for_time() {
+                continue;
+            }
+            let pace = x.pace.as_mut().expect("tested above");
+            let Some(ms) = pace.reached(Instant::now()) else {
+                let (at, _) = pace.wait.expect("a wait that is not over stands");
+                next = Some(next.map_or(at, |n| n.min(at)));
+                continue;
+            };
+            x.state = State::Running;
+            if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_paced_reached(ms)) {
                 self.fail_instance(i, f);
             }
         }
@@ -5397,6 +5481,7 @@ impl Session {
             close: Close::NotHanded,
             after_unload: None,
             crossed: BTreeSet::new(),
+            pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
             handed: VecDeque::new(),
         });
         self.release_held_acts(d.group, &name);
@@ -5762,6 +5847,25 @@ fn person_key(k: &Key) -> PersonKey {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_page_kept_busy_makes_up_for_no_timer() {
+        let t = std::time::Instant::now();
+        let ms = |n: u64| t + std::time::Duration::from_millis(n);
+        let mut p = super::Pace::new(t);
+        p.waits(500.0, ms(20));
+        assert_eq!(p.reached(ms(499)), None);
+        assert_eq!(p.reached(ms(501)), Some(500.0));
+        // Woken late by 1 ms: the next deadline is still 500 ms after the last one.
+        p.waits(1000.0, ms(502));
+        assert_eq!(p.wait, Some((ms(1000), 1000.0)));
+        assert_eq!(p.reached(ms(1000)), Some(1000.0));
+        // Busy until 9 s: the timer due at 1.5 s runs at once, and the one after it 500 ms later, not at once too.
+        p.waits(1500.0, ms(9000));
+        assert_eq!(p.reached(ms(9000)), Some(1500.0));
+        p.waits(2000.0, ms(9010));
+        assert_eq!(p.wait, Some((ms(9500), 2000.0)));
+    }
+
     use super::*;
 
     #[test]

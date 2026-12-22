@@ -781,11 +781,60 @@ int event_loop_deadline_pending(JSContext *ctx)
     return 0;
 }
 
+/* The earliest deadline any source holds, in `*best` (owned by the caller, JS_UNDEFINED on entry) and `*best_name`: its
+   source, or -1. A later source wins only strictly before an earlier one, the order the idle ladder asks them in. */
+static int el_earliest_deadline(JSContext *ctx, JSValue *best, EventLoopDeadlineName *best_name)
+{
+    int src = -1, k;
+
+    for (k = 0; k < EVENT_LOOP_DEADLINE_N; k++) {
+        JSValue when = JS_UNDEFINED;
+        EventLoopDeadlineName name;
+
+        if (g_deadline_ops[k] != NULL && g_deadline_ops[k]->deadline(ctx, &when, &name) &&
+            (src < 0 || event_loop_before(ctx, when, *best))) {
+            JS_FreeValue(ctx, *best);
+            *best = when;
+            *best_name = name;
+            src = k;
+        } else {
+            JS_FreeValue(ctx, when);
+        }
+    }
+    return src;
+}
+
+/* Whether the host still holds the clock before `when`, which is ahead of it. An unknown moment waits for its example,
+   and one with none for nothing, since it names no moment real time could reach. */
+static bool el_paced_holds(JSContext *ctx, JSValueConst when)
+{
+    double ms;
+
+    return el_example_ms(ctx, when, &ms) && engine_paced_holds(ms);
+}
+
+bool event_loop_paced_wait(JSContext *ctx)
+{
+    JSValue best = JS_UNDEFINED, now;
+    EventLoopDeadlineName name;
+    bool holds = false;
+
+    if (!engine_clock_paced()) return false;
+    if (el_earliest_deadline(ctx, &best, &name) >= 0) {
+        now = event_loop_now(ctx);
+        holds = event_loop_before(ctx, now, best) && el_paced_holds(ctx, best);
+        JS_FreeValue(ctx, now);
+    }
+    JS_FreeValue(ctx, best);
+    return holds;
+}
+
 int event_loop_race_arrival(JSContext *ctx, int stamped)
 {
     JSValue best = JS_UNDEFINED, now;
-    EventLoopDeadlineName best_name, name;
-    int src = -1, k, first = 0, ran, ahead;
+    EventLoopDeadlineName best_name;
+    int src = -1, first = 0, ran, ahead;
+    bool holds;
 
     if (stamped) {
         /* The timer source's task is queued ahead of the arrival by the stamps: its deadline is the one asked. */
@@ -796,19 +845,7 @@ int event_loop_race_arrival(JSContext *ctx, int stamped)
         DCHECK(src >= 0, "the stamps queued a timer task ahead of the arrival and the timer source holds no "
                          "deadline — timer_due_stamp and timer_deadline walked to different maps");
     }
-    for (k = 0; !stamped && k < EVENT_LOOP_DEADLINE_N; k++) {
-        JSValue when = JS_UNDEFINED;
-
-        if (g_deadline_ops[k] != NULL && g_deadline_ops[k]->deadline(ctx, &when, &name) &&
-            (src < 0 || event_loop_before(ctx, when, best))) {
-            JS_FreeValue(ctx, best);
-            best = when;
-            best_name = name;
-            src = k;
-        } else {
-            JS_FreeValue(ctx, when);
-        }
-    }
+    if (!stamped) src = el_earliest_deadline(ctx, &best, &best_name);
     if (src < 0) return 0;
     now = event_loop_now(ctx);
     ahead = event_loop_before(ctx, now, best);
@@ -823,11 +860,13 @@ int event_loop_race_arrival(JSContext *ctx, int stamped)
           : event_loop_race_commutes(ctx, (EventLoopDeadline)src)
           ? event_loop_deadline_before_arrival_commuting(ctx, best, best_name.s)
           : event_loop_deadline_before_arrival(ctx, best, best_name.s);
+    holds = first && ahead && el_paced_holds(ctx, best);
     JS_FreeValue(ctx, now);
     JS_FreeValue(ctx, best);
     /* A candidate whose delivery contradicted its recorded path at that ask has no timeline from here: the
        source's step would ask again, and nothing more is asked of it (solver/decide.c's decide_arm). */
     if (!first || flow_running()->delivery_contradicted) return 0;
+    if (holds) return -1;
     ran = g_deadline_ops[src]->run(ctx);
     DCHECK(ran, "the source whose deadline the race put before the next arrival did not run its task — its "
                 "deadline answer and its idle step walked to different entries, or read the race differently");
@@ -844,7 +883,7 @@ static EngineDeadlineRace event_loop_race_arrival_hook(JSContext *ctx, int stamp
     };
     int ran = event_loop_race_arrival(ctx, stamped);
 
-    return ran == 0 ? ENGINE_RACE_ARRIVAL_FIRST : unit[ran - 1];
+    return ran < 0 ? ENGINE_RACE_PACED : ran == 0 ? ENGINE_RACE_ARRIVAL_FIRST : unit[ran - 1];
 }
 
 void event_loop_advance_census(long *asked, long *declined)

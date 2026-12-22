@@ -217,7 +217,7 @@ int engine_below_coordinate(const struct Flow *f);
    event_loop_deadline_pending and event_loop_race_arrival). `pending` is a read: some clock-driven source may
    hold a deadline. `race` answers which task the arrival about to be delivered follows; `stamped` is 1 where the
    timer source's task arrived ahead of it by the stamps. */
-typedef enum { ENGINE_RACE_ARRIVAL_FIRST, ENGINE_RACE_RENDERING, ENGINE_RACE_TIMER } EngineDeadlineRace;
+typedef enum { ENGINE_RACE_ARRIVAL_FIRST, ENGINE_RACE_RENDERING, ENGINE_RACE_TIMER, ENGINE_RACE_PACED } EngineDeadlineRace;
 void engine_set_deadline_race_hooks(int (*pending)(JSContext *ctx),
                                     EngineDeadlineRace (*race)(JSContext *ctx, int stamped));
 /* How many timers stand in the maps of active timers (core/timing/timer.h's timer_active_count), registered by
@@ -372,7 +372,8 @@ void engine_pick_fresh(long out[5][2]);
    host work charged by its input in one span with no rest point. Dev-build only; it truncates and drops nothing. */
 #define ENGINE_SEAMLESS_STEP_WORK (ENGINE_QUANTUM_WORK * 400)
 /* Whether the host owes anything: non-zero if any frontier member waits on something only the host can supply,
-   the union of engine_pending_fetches and engine_host_requests read from the same registers. It is the
+   the union of engine_pending_fetches and engine_host_requests read from the same registers, or a moment of a paced
+   clock the host has yet to say real time reached (engine_paced_wait). It is the
    scheduler's last question before calling a frontier exhausted (STALLED rather than DONE), so a host does not
    report it; a host may still ask (the fixture's park hook does). */
 int engine_host_owes(void);
@@ -463,6 +464,21 @@ int  engine_held_open(void);
 void        engine_replays_person(void);
 const char *engine_person_act_relayed(const char *record);
 void        engine_person_world_ended(void);
+/* This instance's timelines keep real time: none reaches a timer's or a frame's moment ahead of its clock before the
+   host says real time has (engine_paced_reached), so its page asks for nothing sooner than a browser's would. HTML
+   §8.7 Timers and §8.1.7.3 state a wait there, which an instance not paced replaces by a jump: a solving world's
+   clock is work alone, since what it asks is answered from a record or not sent. A timeline that must wait is
+   host-owed, and the order of its tasks is the jump's: only when each runs differs. The host states it before the
+   frontier is seeded, reads engine_paced_wait after a step that stalled, and alone reads a real clock. */
+void engine_pace_clock(void);
+bool engine_clock_paced(void);
+/* The earliest moment, in milliseconds of the timeline's clock, a resting timeline waits for; 0 when none does. */
+double engine_paced_wait(void);
+/* Real time has reached moment `ms`: every timeline waiting for one no later goes on. Never lowered. */
+void engine_paced_reached(double ms);
+/* Whether the running timeline must wait before its clock moves to moment `ms`, which it then rests for. Asked by
+   core/timing/event_loop.c of a deadline ahead of the clock. */
+bool engine_paced_holds(double ms);
 /* Whether a window presents this instance's top-level traversable (engine_set_presented). */
 int  engine_presented(void);
 struct SourceCutLog;
