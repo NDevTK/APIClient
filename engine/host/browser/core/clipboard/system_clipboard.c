@@ -1,6 +1,7 @@
 /* The zone's operations: the notices `clipboard.write {"text":…}` and, for PRIMARY, `selection.write {"text":…}`, and the
-   request `clipboard.read`, with {"selection":"primary"} for that one, answered by {"text":…} or null. The zone answers a paste of the person's alone, once, and keeps the answer in the act's record, which a
-   world that performs the act again is answered from. */
+   request `clipboard.read`, with {"selection":"primary"} for that one, answered by {"text":…} or null. The zone answers a
+   paste of the person's alone, once: a solving world that performs the act again is refused, so its paste enters
+   nothing. */
 #include <stdlib.h>
 
 #include "check.h"
