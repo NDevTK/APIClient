@@ -36,10 +36,19 @@ static JSValue nt_end(JSContext *ctx, const PerfEntry *e)
 static const PerfEntryClass NT_CLASS = { "PerformanceNavigationTiming", &NT_REC, nt_end, &resource_timing_class };
 
 static JSClassID g_nav_proto, g_timing_class, g_navigation_class, g_confidence_class;
-static JSClassID g_entry_slot = JS_INVALID_CLASS_ID;        /* this realm's navigation timing entry */
+static JSClassID g_entry_slot = JS_INVALID_CLASS_ID;        /* this realm's record holding `entry`, §5's entry */
 static JSClassID g_timing_slot = JS_INVALID_CLASS_ID;       /* §8.3's `timing` */
 static JSClassID g_navigation_slot = JS_INVALID_CLASS_ID;   /* §8.3's `navigation` */
 static int g_id_json = -1, g_id_timing_json = -1, g_id_navigation_json = -1, g_id_confidence_json = -1;
+
+/* This realm's navigation timing entry (owned), undefined until navigation_timing_create. */
+static JSValue nt_entry(JSContext *realm)
+{
+    JSValue rec = realm_value_get(realm, g_entry_slot), e = JS_GetPropertyStr(realm, rec, "entry");
+
+    JS_FreeValue(realm, rec);
+    return e;
+}
 
 static bool nt_is(JSValueConst v)         { return performance_entry_is_a(v, &NT_CLASS); }
 static bool timing_is(JSValueConst v)     { return g_timing_class && JS_GetClassID(v) == g_timing_class; }
@@ -159,7 +168,7 @@ static JSValue pt_value(JSContext *ctx, int i)
     if (PT[i].item >= 0) {
         rel = document_load_timing_get(ctx, (DocumentLoadTimingItem)PT[i].item);
     } else if (PT[i].field >= 0) {
-        JSValue e = realm_value_get(ctx, g_entry_slot);
+        JSValue e = nt_entry(ctx);
 
         DCHECK(JS_IsObject(e), "a document's performance.timing was read before its navigation timing entry was made");
         rel = resource_timing_get(ctx, e, PT[i].field);
@@ -249,7 +258,7 @@ void navigation_timing_create(JSContext *realm, const char *url, const HeaderLis
 {
     PerfResource *r = lexbor_calloc(1, sizeof *r);
     JSValue proto = JS_GetClassProto(realm, g_nav_proto), name = JS_NewString(realm, url), reply = JS_NULL;
-    JSValue at = realm_time_origin(realm), entry = realm_value_get(realm, g_entry_slot);
+    JSValue at = realm_time_origin(realm), entry = nt_entry(realm), rec;
 
     CHECK(r != NULL && !JS_IsException(name), "a document's navigation timing entry could not be allocated");
     DCHECK(!JS_IsNull(proto), "a navigation timing entry was created in a realm that has no such interface");
@@ -264,14 +273,17 @@ void navigation_timing_create(JSContext *realm, const char *url, const HeaderLis
                                   JS_NewString(realm, "navigation"), name, 0);
     CHECK(!JS_IsException(entry), "a document's navigation timing entry could not be allocated");
     JS_FreeValue(realm, proto);
-    realm_value_set(realm, g_entry_slot, JS_DupValue(realm, entry));
+    rec = realm_value_get(realm, g_entry_slot);
+    CHECK(JS_SetPropertyStr(realm, rec, "entry", JS_DupValue(realm, entry)) >= 0,
+          "a document's navigation timing entry could not be recorded");
+    JS_FreeValue(realm, rec);
     performance_observer_add_entry(realm, entry);
     JS_FreeValue(realm, entry);
 }
 
 void navigation_timing_queue(JSContext *realm)
 {
-    JSValue entry = realm_value_get(realm, g_entry_slot);
+    JSValue entry = nt_entry(realm);
 
     DCHECK(JS_IsObject(entry), "a document finished loading without a navigation timing entry");
     performance_observer_notify_entry(realm, entry);
@@ -344,7 +356,7 @@ static void navigation_timing_install(JSContext *ctx)
     ctor = idl_interface_object(ctx, "PerformanceNavigation", proto);
     idl_install_members(ctx, ctor, PN_CONSTANTS);
     idl_define_global_property_reference(ctx, global, "PerformanceNavigation", ctor);
-    realm_value_set(ctx, g_entry_slot, JS_UNDEFINED);   /* until navigation_timing_create */
+    realm_value_set(ctx, g_entry_slot, JS_NewObjectProto(ctx, JS_NULL));
     realm_value_set(ctx, g_navigation_slot, JS_NewObjectProtoClass(ctx, proto, g_navigation_class));
     JS_FreeValue(ctx, proto);
     JS_FreeValue(ctx, global);
