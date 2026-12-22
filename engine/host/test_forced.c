@@ -2325,6 +2325,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/opensel.h"
 #include "fixture/tplowner.h"
 #include "fixture/fdfork.h"
+#include "fixture/resumeshapes.h"
 #include "fixture/shadowattachrest.h"
 #include "fixture/htmlbytesrest.h"
 #include "fixture/compilestrrest.h"
@@ -3183,6 +3184,7 @@ TF_DOCS[] = {
     { "opensel", HTML_OPENSEL },
     { "tplowner", HTML_TPLOWNER },
     { "fdfork", HTML_FDFORK },
+    { "resumeshapes", HTML_RESUMESHAPES },
     { "shadowattachrest", HTML_SHADOWATTACHREST },
     { "htmlbytesrest", HTML_HTMLBYTESREST },
     { "compilestrrest", HTML_COMPILESTRREST },
@@ -22166,6 +22168,21 @@ int main(int argc, char **argv) {
         }
     }
 
+    /* What the zone was shown of a named document's requests, each distinct address with the marks it is judged by
+       once: engine/replaygate.mjs holds a resumed session's to the uninterrupted one's. */
+    if (doc_name)
+        for (int i = 0; i < g_tf_seen_n; i++) {
+            JsonBuf b = JSON_BUF_AT_REST;
+            char *line;
+
+            json_buf_raw(&b, "{\"url\":");
+            json_buf_str(&b, g_tf_seen[i].url);
+            json_buf_raw(&b, "}");
+            line = json_buf_take(&b);
+            CHECK(line != NULL, "the fixture could not write an address the zone was shown");
+            printf("@SHOWN %s %s %s %s\n", g_tf_seen[i].prov, g_tf_seen[i].pinned, g_tf_seen[i].driven, line);
+            free(line);
+        }
     /* The lineages this session tagged (solver/lineage.h): the members at the park moment, or a resume's restored
        members, each as its identity and the requests its lineage parked after the tag. */
     /* The zone's in-flight request: lines shown, held at the session's end, answered after the moment, sent. */
@@ -22208,7 +22225,7 @@ int main(int argc, char **argv) {
        statement is that the residue was read, the members a pick rebuilt or restored were handed their parked
        counters, every one whose series reached the parked move count agreed with it, and the moment came. Those
        are the moment's counts; the park after it moves no series. */
-    long rs_armed = 0, rs_met = 0, rs_left = 0;
+    long rs_armed = 0, rs_met = 0, rs_left = 0, rs_rest = 0;
     int h_ok;
     /* A residue whose every member stands owed a request the zone refused (or held) is rebuilt and never picked: the
        pick passes host-owed members, so the session stalls at its first step and parks them again. Its stand series
@@ -22218,6 +22235,13 @@ int main(int argc, char **argv) {
        moment: each armed member met its series, so it answers as the moment would have. */
 
     if (resumed_doc) flow_resume_stand(&rs_armed, &rs_met, &rs_left);
+    /* A member read back whole stands at its coordinate from the start; one that waits there for a request the zone
+       refused is never picked, and its series is not asked. */
+    for (int i = 0; resumed_doc && flow_at(i); i++) {
+        const Flow *f = flow_at(i);
+
+        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_host_owed(f);
+    }
     if (resumed_doc && g_resumed_doc_moment) {
         DCHECKF(rs_met == g_resumed_doc_stand.met && rs_left == g_resumed_doc_stand.left &&
                     rs_armed >= g_resumed_doc_stand.armed,
@@ -22232,15 +22256,15 @@ int main(int argc, char **argv) {
     h_ok = lifecycle ? 1
          : g_park_at_events ? engine_frontier_paged()
          : resumed_doc ? rs_unrunnable || (!g_cr.refused && rs_armed > 0 && rs_left == 0 &&
-                                           (g_resumed_doc_moment || rs_met == rs_armed))
+                                           (g_resumed_doc_moment || rs_met + rs_rest == rs_armed))
          : probes_report(js, true, unanswered, sizeof unanswered, unasked, sizeof unasked);
     if (lifecycle || resumed_doc || g_park_at_events) unasked[0] = 0;
     if (g_park_at_events && !h_ok)
         snprintf(unanswered, sizeof unanswered, "park-at-events (the document drained at %ld events, before %ld)",
                  engine_sched_events(), g_park_at_events);
     if (resumed_doc && !h_ok)
-        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, moment %d)",
-                 g_cr.refused, rs_armed, rs_met, rs_left, g_resumed_doc_moment);
+        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, at rest %ld, moment %d)",
+                 g_cr.refused, rs_armed, rs_met, rs_left, rs_rest, g_resumed_doc_moment);
 
     /* The PASS sentence names what this invocation measured: a cold session runs none of the @H/@S rows. */
     /* Three outcomes. NOT ASKED: every row this host could put was answered and the named rows could not be put
