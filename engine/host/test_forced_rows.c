@@ -1,5 +1,6 @@
 #include "solver/engine.h"
 /* The probe rows' shared half (test_forced_rows.h). */
+#include <ctype.h>
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
 #include "solver/entry_point.h"
@@ -1396,9 +1397,31 @@ long tf_step_unit_runs(const char *js, const char *unit) {
 
 
 
+/* Whether the `n` bytes at `b` contain `root` as they stand or percent-decoded once. */
+static int spelled_holds(const char *b, size_t n, const char *root) {
+    char *d = malloc(n + 1);
+    size_t k = 0;
+    int hit;
+
+    CHECK(d != NULL, "out of memory decoding an @S record's source");
+    for (size_t i = 0; i < n; i++) {
+        char hex[3] = "";
+
+        if (b[i] == '%' && i + 2 < n && isxdigit((unsigned char)b[i + 1]) && isxdigit((unsigned char)b[i + 2])) {
+            memcpy(hex, b + i + 1, 2);
+            i += 2;
+        }
+        d[k++] = hex[0] ? (char)strtol(hex, NULL, 16) : b[i];
+    }
+    hit = memmem(b, n, root, strlen(root)) != NULL || memmem(d, k, root, strlen(root)) != NULL;
+    free(d);
+    return hit;
+}
+
 /* The source identity of the first @S record at `sink` whose source contains `root`, copied as the result
    document spells it (JSON-escaped) into `out`, or 0 when no such record exists. A derived source's identity
-   is composed by solver/concolic.c, so a row names its root and reads the composition off the run. */
+   is composed by solver/concolic.c, so a row names its root and reads the composition off the run; an attacker
+   server's names its address percent-encoded, so the root is looked for decoded too. */
 int s_rooted_source(const char *js, const char *sink, const char *root, char *out, size_t cap) {
     const char *e = NULL, *q, *key;
 
@@ -1409,7 +1432,7 @@ int s_rooted_source(const char *js, const char *sink, const char *root, char *ou
         for (q = b; *q && *q != '"'; q++)
             if (*q == '\\' && q[1]) q++;
         CHECK(*q == '"', "an @S record's source string is not terminated");
-        if (memmem(b, (size_t)(q - b), root, strlen(root))) {
+        if (spelled_holds(b, (size_t)(q - b), root)) {
             CHECK((size_t)(q - b) < cap, "an @S record rooted where the row asks has a source longer than the row's "
                                         "buffer — skipping it would read as NOT REACHED; size the buffer");
             memcpy(out, b, (size_t)(q - b));
