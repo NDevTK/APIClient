@@ -114,7 +114,8 @@ pub struct GroupKey {
 /// What a request is, by who composes it and what answers it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum RequestKind {
-    /// The page's own code or its form composed it, and its reply is no static file by its bytes.
+    /// The page's own code or its form composed it, and its reply is no static file by its bytes; or its reply is a script
+    /// that handed data to a function its query names.
     Call,
     /// A document's address: a navigation that sends no body.
     Page,
