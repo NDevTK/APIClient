@@ -19212,19 +19212,19 @@ static JSValue js_enum_key_value(JSContext *ctx, JSValueConst obj, JSAtom atom)
 {
     JSValue name = JS_AtomToValue(ctx, atom);
     if (JS_IsString(name)) {
-        /* The own slot `obj` holds there, filled by a write through an unknown: its key is that unknown in every
-           world, a String by §7.1.21 ToPropertyKey. */
-        JSValue k = js_unknown_key_slot_key(ctx, obj, atom);
+        JSValue k = g_concolic.key_value(ctx, name);
+        /* …or the own slot `obj` holds there, filled by a write through an environment unknown: its key is that
+           unknown in every world, a String by §7.1.21 ToPropertyKey. */
+        if (JS_IsUninitialized(k)) {
+            JSValue sk = js_unknown_key_slot_key(ctx, obj, atom);
 
-        if (!JS_IsUninitialized(k) && !JS_IsException(k)) {
-            JSValue sk = k;
-
-            k = g_concolic.to_str(ctx, sk);
-            JS_FreeValue(ctx, sk);
+            if (JS_IsException(sk)) { JS_FreeValue(ctx, name); return sk; }
+            if (!JS_IsUninitialized(sk)) {
+                k = g_concolic.to_str(ctx, sk);
+                JS_FreeValue(ctx, sk);
+                if (JS_IsException(k)) { JS_FreeValue(ctx, name); return k; }
+            }
         }
-        if (JS_IsException(k)) { JS_FreeValue(ctx, name); return k; }
-        /* …or a name minted for an unknown whose write left no record, which carries no example. */
-        if (JS_IsUninitialized(k)) k = g_concolic.key_value(ctx, name);
         if (!JS_IsUninitialized(k)) {
             JS_FreeValue(ctx, name);
             name = k;
@@ -25701,8 +25701,7 @@ typedef struct JSArrayIterNext {
     JSValue obj;      /* the source, held across both reads (owned) */
     JSValue el;       /* the element, held across its read (owned) */
     JSValue result;   /* DONE (owned) */
-    JSValue len_v;    /* the length where it is unknown (owned), JS_UNINITIALIZED where `len` is it */
-    JSValue pred;     /* `index < len_v` (owned), held across its fork */
+    JSValue pred;     /* a typed array's `index < len` over its unknown length (owned), held across its fork */
     int64_t len, idx;
     int kind;
 } JSArrayIterNext;
@@ -28134,10 +28133,10 @@ static JSValueConst js_unknown_key_slot_holder(JSContext *ctx, JSValueConst obj,
     return obj;
 }
 
-/* A write through the unknown `key` records on the slot's holder, under a private name the page cannot list,
-   `name -> [owner, value, key]`, `owner` being key_owner's name or, where the key's own name is the slot's, that
-   name: in every world where the key is no other member the write filled the key's own slot, so a read through the
-   same key answers `val` and the slot's key is `key` itself, with the example this path holds for it. The record is ordinary heap state, so the per-flow delta captures it as
+/* A write through the unknown `key` whose key_name is its example's (key_owner answers a String) records on the
+   slot's holder, under a private name the page cannot list, `name -> [owner, value, key]`: in every world where
+   the key is no other member the write filled the key's own slot, so a read through the same key answers `val`
+   and the slot's key is `key` itself. The record is ordinary heap state, so the per-flow delta captures it as
    any slot. -1 on an exception. */
 static int js_unknown_key_slot_note(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val)
 {
@@ -28153,12 +28152,11 @@ static int js_unknown_key_slot_note(JSContext *ctx, JSValueConst obj, JSValueCon
         is_typed_array(JS_VALUE_GET_OBJ(obj)->class_id))
         return 0;
     owner = g_concolic.key_owner(ctx, key);
+    if (JS_IsUninitialized(owner)) return 0;
     if (JS_IsException(owner)) return -1;
+    DCHECK(JS_IsString(owner), "key_owner answered a slot owner that is not a String");
     name = JS_ValueToAtom(ctx, key);
     if (name == JS_ATOM_NULL) { JS_FreeValue(ctx, owner); return -1; }
-    if (JS_IsUninitialized(owner)) owner = JS_AtomToString(ctx, name);
-    if (JS_IsException(owner)) { JS_FreeAtom(ctx, name); return -1; }
-    DCHECK(JS_IsString(owner), "key_owner answered a slot owner that is not a String");
     obj = js_unknown_key_slot_holder(ctx, obj, name);
     p = JS_VALUE_GET_OBJ(obj);
     prs = find_own_property(&pr, p, JS_ATOM_Private_unknown_key_slots);
@@ -28273,8 +28271,8 @@ static int js_key_partition_keys(JSContext *ctx, JSValueConst base, JSValueConst
                 JSValue name = JS_AtomToString(ctx, a), minted;
 
                 if (JS_IsException(name)) { js_free_prop_enum(ctx, tab, len); ret = -1; goto done; }
-                minted = js_unknown_key_slot_key(ctx, js_object_value(p), a);
-                if (JS_IsUninitialized(minted)) minted = g_concolic.key_value(ctx, name);
+                minted = g_concolic.key_value(ctx, name);
+                if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, js_object_value(p), a);
                 if (JS_IsException(minted)) {
                     JS_FreeValue(ctx, name); js_free_prop_enum(ctx, tab, len); ret = -1; goto done;
                 }
@@ -28327,8 +28325,8 @@ static JSValue js_key_partition_ask(JSContext *ctx, JSValueConst skey, JSAtom a,
     pair[0] = js_dup(skey);
     pair[1] = JS_AtomToString(ctx, a);
     if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); return JS_EXCEPTION; }
-    minted = js_unknown_key_slot_key(ctx, js_object_value(holder), a);
-    if (JS_IsUninitialized(minted)) minted = g_concolic.key_value(ctx, pair[1]);
+    minted = g_concolic.key_value(ctx, pair[1]);
+    if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, js_object_value(holder), a);
     if (JS_IsException(minted)) { JS_FreeValue(ctx, pair[1]); JS_FreeValue(ctx, pair[0]); return JS_EXCEPTION; }
     if (!JS_IsUninitialized(minted)) {
         JS_FreeValue(ctx, pair[1]);
@@ -28549,33 +28547,13 @@ static int js_typeof_is_concolic(JSContext *ctx, JSValue *sp, JSAtom expected)
     return 1;
 }
 
-/* §6.2.5.5 GetValue step 3.a's and §6.2.5.6 PutValue step 3.a's ToObject over an unknown base, asked by the property
-   operators before their [[Get]] or [[Set]]. Where this path's own value is undefined or null the operator throws, so
-   it is the fork over `base == null`, the page's own spelling of the test: the path's own arm throws the TypeError and
-   the sibling, which re-dispatches the opcode at `op_pc`, reads on. 1 with the TypeError thrown, 0 to go on. A base
-   whose own value is an object, or that has none, asks nothing.
-   Named residual. Not covered: the throw another value of such a base would reach. Next diff builds: the same fork over
-   every unknown base whose types admit undefined or null. Absence shows as: a `catch` behind `x.y` reached on no flow
-   while x's example is an object. */
-static no_inline int js_base_nullish_fork(JSContext *ctx, JSValueConst base, uint8_t *op_pc, JSValue *sp,
-                                          JSStackFrame *sf, void *tf_top, JSAsyncFunctionState *gen_state)
+/* The property-read operators' §6.2.5.5 GetValue step 3.a over an unknown base, before their [[Get]]. */
+static inline void js_get_value_base(JSContext *ctx, JSValueConst base)
 {
-    JSValue pair[2];
-    int arm, holds;
-
-    if (!g_concolic.base_nullish(ctx, base)) return 0;
-    pair[0] = js_dup(base);
-    pair[1] = JS_NULL;
-    g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_LOOSE);
-    arm = branch_arm_fork(ctx, pair[0], op_pc, sf, sp, tf_top, gen_state);
-    holds = arm >= 0 ? arm : JS_ToBool(ctx, pair[0]);
-    JS_FreeValue(ctx, pair[0]);
-    if (holds) JS_ThrowTypeError(ctx, "cannot read or write a property of undefined or null");
-    return holds;
+    if (unlikely(js_value_is_concolic(base))) {
+        g_concolic.get_value_base(ctx, base);
+    }
 }
-#define JS_BASE_THROWS(base, op_len)                                                                              \
-    (unlikely(js_value_is_concolic(base)) &&                                                                      \
-     (sf->cur_pc = pc, js_base_nullish_fork(ctx, base, pc - (op_len), sp, sf, tf_top, gen_state)))
 
 /* OP_is_undefined_or_null, OP_is_undefined and OP_is_null over an unknown operand. Their tag test reads the
    solver's carrier, which is an Object, so `x?.y` over an unknown never short-circuited, and over one whose
@@ -29718,7 +29696,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 atom = JS_ATOM_length;
 
                 obj = sp[-1];
-                if (JS_BASE_THROWS(obj, 1)) JUMP(exception);
+                js_get_value_base(ctx, obj);
                 if (unlikely((ir.tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
                     /* `x.length` is the SAME [[Get]] as `x.f`, and this opcode had no route for it at all: a
                        Proxy anywhere on the chain reached js_proxy_get from JS_GetPropertyInternal with no flow
@@ -42848,7 +42826,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc += 4;
 
                 obj = sp[-1];
-                if (JS_BASE_THROWS(obj, 5)) JUMP(exception);
+                js_get_value_base(ctx, obj);
                 if (unlikely((ir.tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
                     sf->cur_pc = pc;
                     {   /* [[Get]] on a Proxy is the `get` trap, and the READ of that trap off the handler is
@@ -42953,7 +42931,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc += 4;
 
                 obj = sp[-1];
-                if (JS_BASE_THROWS(obj, 5)) JUMP(exception);
+                js_get_value_base(ctx, obj);
                 if (unlikely((ir.tramp_px = tramp_proto_keyed_read(ctx, obj, atom)) != NULL)) {
                     /* `proxy.m()` reads the method through the get trap: the receiver STAYS on the stack, so
                        the value is PUSHED rather than replacing an operand — pop 0. */
@@ -43058,7 +43036,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 pc += 4;
 
                 obj = sp[-2];
-                if (JS_BASE_THROWS(obj, 5)) JUMP(exception);
                 if (unlikely(arr_len_write_needs_toprim(ctx, obj, atom, sp[-1]))) {
                     /* the target coerces V twice, which only the keyed entry can park across — so the whole
                        write becomes the request it already knows how to drive, rather than a second driver here. */
@@ -43391,7 +43368,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSValue val;
 
-                if (JS_BASE_THROWS(sp[-2], 1)) JUMP(exception);
+                js_get_value_base(ctx, sp[-2]);
 
                 /* fast path: regular/typed array element by int index */
                 if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2])) &&
@@ -43580,7 +43557,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSValue val;
 
-                if (JS_BASE_THROWS(sp[-2], 1)) JUMP(exception);
+                js_get_value_base(ctx, sp[-2]);
 
                 /* fast path: regular/typed array element by int index */
                 if (likely(js_tag_is_object_cell(JS_VALUE_GET_TAG(sp[-2])) &&
@@ -43770,7 +43747,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 uint32_t idx;
                 JSObject *p;
 
-                if (JS_BASE_THROWS(sp[-3], 1)) JUMP(exception);
                 val = sp[-1];
                 if (likely(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_INT)) {
                     idx = JS_VALUE_GET_INT(sp[-2]);
@@ -84379,7 +84355,7 @@ STEP_STATE_HDR_FIRST(JSConcolicCall);
    normal completion stated real, once a builtin whose throw no operand can reach declares so at its definition.
    How its absence shows: a `catch` after a call over an unknown is reached on no flow. */
 #define CCALL_STAGES(X) \
-    X(CCALL_ENTRY,   "13.3.6.2 EvaluateCall step 5, then 7.3.13 Call over the examples (func's, thisValue's and each argument's)") \
+    X(CCALL_ENTRY,   "7.3.13 Call over the examples (func's, thisValue's and each argument's)") \
     X(CCALL_RUN,     "7.3.13 step 3 (Return ? func.[[Call]](thisValue, argList)), run on the examples") \
     X(CCALL_OUTCOME, "the call's completion over the unknown: normal, or the throw the examples' run reached") \
     X(CCALL_FORWARD, "7.3.13 step 3, the builtin's own algorithm over the unknown receiver") \
@@ -84394,17 +84370,10 @@ enum { CCALL_NORMAL, CCALL_THROW };   /* the outcome fork's completions; the nor
    length forks, so the builtin's own step machine runs on every element a world has. ArraySpeciesCreate (slice,
    concat) takes IsArray false for an unknown (js_is_array tests the class) and creates an Array, which is what
    the constructor of a parsed reply's array, %Array%, creates too; concat's own IsArray is asked. */
-static bool js_concolic_call_forwards(JSContext *ctx, JSValueConst fex)
+static bool js_concolic_call_forwards(JSValueConst fex)
 {
     JSObject *fp = JS_VALUE_GET_OBJ(fex);
-    JSCFunctionType iter = { .generic_magic = js_create_array_iterator };
 
-    /* §23.1.3.5 entries, §23.1.3.19 keys and §23.1.3.38 values keep the receiver, and %ArrayIteratorPrototype%.next
-       reads it as the methods above do. */
-    if (JS_IsCFunction(ctx, fex, iter.generic, JS_ITERATOR_KIND_VALUE) ||
-        JS_IsCFunction(ctx, fex, iter.generic, JS_ITERATOR_KIND_KEY) ||
-        JS_IsCFunction(ctx, fex, iter.generic, JS_ITERATOR_KIND_KEY_AND_VALUE))
-        return true;
     if (fp->u.cfunc.cproto != JS_CFUNC_step) return false;
     return tramp_step_def_of(fex)->forwards_unknown_receiver != 0;
 }
@@ -84906,8 +84875,9 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
     int i, n = s->hdr.argc, arm, r;
 
     if (s->hdr.stage == CCALL_ENTRY) {
-        JSValue fex;
-        bool runs;
+        JSValue fex = g_concolic.example(ctx, s->hdr.func_obj);
+        bool runs = js_tag_is_object_cell(JS_VALUE_GET_TAG(fex))
+                    && JS_VALUE_GET_OBJ(fex)->class_id == JS_CLASS_C_FUNCTION;
 
         JS_FreeValue(ctx, cb_result);
         s->result = JS_UNDEFINED;
@@ -84918,20 +84888,6 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
         s->pm_capture = NULL;
         s->pm_cap = 0;
         s->pm_matching = 0;
-        /* §13.3.6.2 EvaluateCall step 5: where this path's own value for the callee is no function, its own arm throws
-           and the sibling calls on. */
-        fex = g_concolic.example(ctx, s->hdr.func_obj);
-        if (js_concolic_held(s->hdr.func_obj) && !JS_IsFunction(ctx, fex)) {
-            JS_FreeValue(ctx, fex);
-            r = step_fork_run(ctx, &s->hdr, s->hdr.func_obj, "EvaluateCall IsCallable(func)", 2, CCALL_THROW, &arm);
-            if (r) return r;
-            if (arm == CCALL_THROW) {
-                JS_ThrowTypeError(ctx, "not a function");
-                return -1;
-            }
-            fex = g_concolic.example(ctx, s->hdr.func_obj);
-        }
-        runs = js_tag_is_object_cell(JS_VALUE_GET_TAG(fex)) && JS_VALUE_GET_OBJ(fex)->class_id == JS_CLASS_C_FUNCTION;
         s->cb = js_malloc(ctx, sizeof(JSValue) * (size_t)(n + 2));
         if (unlikely(!s->cb)) { JS_FreeValue(ctx, fex); return -1; }
         s->ncb = n + 2;
@@ -84951,7 +84907,7 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
             }
         }
         /* An array callback method over an unknown receiver is the builtin's own call, receiver and all. */
-        if (runs && js_value_is_concolic(s->hdr.this_val) && js_concolic_call_forwards(ctx, fex)) {
+        if (runs && js_value_is_concolic(s->hdr.this_val) && js_concolic_call_forwards(fex)) {
             s->cb[0] = js_dup(s->hdr.this_val);
             for (i = 0; i < n; i++) s->cb[2 + i] = js_dup(s->hdr.argv[i]);
             s->hdr.stage = CCALL_FORWARD;
@@ -87760,7 +87716,6 @@ static int js_array_iter_next_step(JSContext *ctx, void *st, JSValue cb_result, 
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
         /* FIRST, before anything that can throw: the teardown frees exactly what the state holds. */
         s->obj = JS_UNDEFINED; s->el = JS_UNDEFINED; s->result = JS_UNDEFINED; s->pred = JS_UNINITIALIZED;
-        s->len_v = JS_UNINITIALIZED;
         s->len = 0; s->idx = 0; s->kind = JS_ITERATOR_KIND_VALUE;
         it = array_iter_reach(ctx, s->hdr.this_val, JS_CLASS_ARRAY_ITERATOR);
         if (!it) return -1;
@@ -87775,19 +87730,11 @@ static int js_array_iter_next_step(JSContext *ctx, void *st, JSValue cb_result, 
             if (is_typed_array(p->class_id)) {
                 if (typed_array_is_oob(p)) { JS_ThrowTypeErrorArrayBufferOOB(ctx); return -1; }
                 s->len = p->u.array.count;
-                s->len_v = js_dup(p->u.typed_array->length_unknown);
                 s->hdr.stage = AIN_INDEX;
             } else {
                 s->hdr.stage = AIN_LENGTH;
             }
         }
-    }
-    if (s->hdr.stage == AIN_LENGTH && s->hdr.len_phase == LEN_PH_GOT && js_value_is_concolic(cb_result)) {
-        /* An unknown length is asked against the one index this call is at, as the page's own `i < a.length` is. */
-        s->hdr.len_phase = LEN_PH_START;
-        s->len_v = cb_result;
-        cb_result = JS_UNDEFINED;
-        s->hdr.stage = AIN_INDEX;
     }
     if (s->hdr.stage == AIN_LENGTH) {
         /* LengthOfArrayLike: `? ToLength(? Get(O, "length"))`. js_get_length32 used ToUint32 instead, so a
@@ -87798,22 +87745,23 @@ static int js_array_iter_next_step(JSContext *ctx, void *st, JSValue cb_result, 
         s->hdr.stage = AIN_INDEX;
     }
     if (s->hdr.stage == AIN_INDEX) {
+        JSObject *ap = JS_VALUE_GET_OBJ(s->obj);
         int done;
 
         it = array_iter_reach(ctx, s->hdr.this_val, JS_CLASS_ARRAY_ITERATOR);
         DCHECK(it != NULL, "the array iterator lost its data across its own length read");
         s->idx = it->idx;
         done = s->idx >= s->len;
-        if (!JS_IsUninitialized(s->len_v)) {
-            /* step 1.b.iii over an unknown length: `index >= len` is a fork per iteration, and the continuing arm
-               reads past the example where the length is longer */
+        if (is_typed_array(ap->class_id) && !JS_IsUninitialized(ap->u.typed_array->length_unknown)) {
+            /* step 1.b.iii over a typed array whose length is an unknown: `index >= len` is a fork per
+               iteration, and the continuing arm reads past the example where the length is longer */
             int more;
 
             if (JS_IsUninitialized(s->pred)) {
                 JSValue sp[2];
 
                 sp[0] = js_int64(s->idx);
-                sp[1] = js_dup(s->len_v);
+                sp[1] = js_dup(ap->u.typed_array->length_unknown);
                 g_concolic.rel(ctx, sp + 2, OP_lt);
                 s->pred = sp[0];
             }
@@ -87863,7 +87811,6 @@ static void js_array_iter_next_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->result);
     v->val(ctx, &s->el);
     v->val(ctx, &s->obj);
-    v->val(ctx, &s->len_v);
     v->val(ctx, &s->pred);
 }
 

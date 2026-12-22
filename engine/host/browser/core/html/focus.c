@@ -21,6 +21,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/agent_state.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/dom/document.h"

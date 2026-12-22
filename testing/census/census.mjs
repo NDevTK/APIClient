@@ -165,11 +165,7 @@ async function waitForRoom(needMiB, id) {
 
 /* One seed's engine run, started once the cgroup's room exceeds the cap plus 500 MiB, under a soft
    `prlimit --data` of the cap. At the wall backstop the zone is asked to stop (SIGTERM, its own park-and-print
-   path) and GRACE_S later its process group is killed; each is its own terminal event, never DONE. The backstop
-   counts from the seed's document (`@SEED`): the host's first run of an engine compiles its module, tens of seconds of
-   CPU before any engine runs, so a clock from the spawn would measure the compiler (`seedS` states what came before).
-   A host that states no seed within SEED_S is stopped by that. */
-const SEED_S = 600;
+   path) and GRACE_S later its process group is killed; each is its own terminal event, never DONE. */
 async function runSeed(art, seed, outDir, backstopS, capMiB) {
   const { room, waitedS } = await waitForRoom(capMiB + 500, seed.id);
   /* The host's profile, fresh for each seed, so no seed's run starts from another's product. */
@@ -178,7 +174,6 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
                 '--engine', join(art, 'qjs.wasm'), '--store', STORE, '--user-data-dir', userData,
                 '--net-process', join(art, 'apiclient-net-process'), ...trustAnchorArgs(), '--seed', seed.url];
   const t0 = Date.now();
-  let seedS = null;
   const child = spawn('nice', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let lastResult = null, partials = 0, deltaBytes = 0, parkBytes = 0, otherStdout = 0;
   const fold = resultFold();
@@ -223,7 +218,6 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     counts[r.name] = (counts[r.name] || 0) + 1;
     records.push(r);
     const b = r.body || {};
-    if (r.name === '@SEED' && seedS === null) seedS = (Date.now() - t0) / 1000;
     if (r.name === '@SEND') {
       const dest = (b.headers || []).find((h) => /^sec-fetch-dest:/i.test(h));
       sends.push({ order: sends.length, atMs: Date.now() - t0, method: b.method, url: b.url, hop: b.hop,
@@ -238,12 +232,12 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     else if (r.name === '@WHY' && !why) why = b;
     else if (r.name === '@E' && !err) err = b;
   });
-  let stopAskedS = null, killedS = null, stoppedByCensus = false;   /* seconds since the spawn */
+  let stopAskedS = null, killedS = null, stoppedByCensus = false;
   const timer = setInterval(() => {
     const s = (Date.now() - t0) / 1000;
     /* The stop request goes to the zone alone (nice and prlimit exec it, so it holds the child's pid): the
        engine process must keep running for the zone to park it and print the result. */
-    if (stopAskedS === null && (s >= (seedS === null ? SEED_S : seedS + backstopS) || censusStop)) {
+    if (stopAskedS === null && (s >= backstopS || censusStop)) {
       stopAskedS = Math.round(s); stoppedByCensus = censusStop;
       try { process.kill(child.pid, 'SIGTERM'); } catch { /* ended */ }
     }
@@ -280,7 +274,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   }
   const summary = {
     id: seed.id, url: seed.url, control: !!seed.control, artifacts: art, revision: stampOf(art).head,
-    regime: stampOf(art).assertRegime, started: new Date(t0).toISOString(), wallS, seedS, backstopS, capMiB,
+    regime: stampOf(art).assertRegime, started: new Date(t0).toISOString(), wallS, backstopS, capMiB,
     roomAtStartMiB: room, waitedForRoomS: waitedS, load1AtStart: os.loadavg()[0],
     exit: { code, signal }, stop: { askedS: stopAskedS, killedS, byCensus: stoppedByCensus }, terminal,
     seed: (records.find((r) => r.name === '@SEED') || {}).body || null,

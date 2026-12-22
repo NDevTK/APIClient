@@ -1106,8 +1106,6 @@ const DROP = new Map([
                    and `securitySinks`. A schedule that read an absent name a different number of times and
                    still learned the same surface passes, and one that learned less fails on the surface. */
                 "_absent",
-                /* …and the forks of the page's own run, counted as `_forkAt`'s are. */
-                "_observedSplits", "_observedLeft",
                 /* THE PLACEMENT CENSUS, FOURTEEN COUNTS IN ONE NESTED OBJECT, AND IT LEAVES WHOLE BECAUSE NOT
                    ONE OF ITS ROWS IS A GEOMETRY. That is the question to ask of it — a document's LAYOUT
                    ought to agree under every schedule even where the AMOUNT OF LAYOUT WORK does not, so a

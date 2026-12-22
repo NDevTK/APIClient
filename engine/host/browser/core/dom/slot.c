@@ -50,6 +50,7 @@
 #include "core/events/event_target.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "core/rendering/visual_update.h"
 #include "core/timing/thread_work.h"
 
 static int g_ready;
@@ -364,8 +365,10 @@ static void assign_slottables(JSContext *ctx, lxb_dom_node_t *slot)
     same = n == m;
     for (i = 0; same && i < n; i++)
         same = list_node(ctx, found, i) == list_node(ctx, current, i);
-    if (!same)                                                                      /* step 2 */
+    if (!same) {                                                                    /* step 2 */
         signal_a_slot_change(ctx, slot);
+        visual_update_element_changed(lxb_dom_interface_element(slot));
+    }
     /* Step 3: "Set slot's assigned nodes to slottables." The Array is REPLACED element-wise rather than
        swapped, so the object identity a parked flow's delta names stays the one it named.
        THE SLOTTABLE THAT LEFT IS UNASSIGNED FIRST, and the standard's own text does not say so: step 4 only

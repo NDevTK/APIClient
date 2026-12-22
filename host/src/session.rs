@@ -73,7 +73,7 @@ use crate::fetch::{
     site_of_url,
 };
 use crate::gap_list::GapList;
-use crate::level1::{self, Level1, Pick};
+use crate::level1::{self, Level1};
 use crate::navigation_controller::{Applied, NavigationController, NavigationId, Traversal};
 use crate::notice::{
     self, Child, Create, Effect, HandedAct, Local, Open, PersonActNotice, Provision, RouteSeed,
@@ -403,9 +403,8 @@ enum Then {
     Provision(Box<Provisioning>),
     /// Seats a top-level traversable's document.
     TopLevel(Box<TopLevel>),
-    /// Seats a route's document (`load_route`) as a new solving root: its site, name, address and record.
+    /// Seats a route's document (`route_seed`) as a new solving root: its name, address and record.
     Route {
-        site: String,
         name: String,
         address: String,
         record: DocRecord,
@@ -565,28 +564,9 @@ fn facts_view(v: &[Vec<u8>]) -> InitFacts<'_> {
     }
 }
 
-/// A route a page declared, before Level 1 picks it: everything its load states, and nothing sent or seated.
-struct WaitingRoute {
-    /// The declaring instance and its document, for the line its load prints.
-    from: InstanceId,
-    issuer: String,
-    /// The site its document ranks under.
-    site: String,
-    address: String,
-    provenance: Reach,
-    driven: Driven,
-    pinned: Pinned,
-    record: DocRecord,
-    claim: Option<(String, Identity)>,
-}
-
 /// The cadence an instance's surface is read at while its frontier runs, since a real page's rarely drains: an output
 /// cadence, which orders nothing the scheduler runs. The step that ends a frontier is read at once.
 const PARTIAL_EVERY: Duration = Duration::from_millis(750);
-
-/// The share of its time an instance's surface reads may take, as one part in this many: a surface that costs more to
-/// read than the cadence allows is read less often, so what a run finds never slows what it runs.
-const PARTIAL_SHARE: u32 = 20;
 
 struct Instance {
     id: InstanceId,
@@ -610,8 +590,6 @@ struct Instance {
     writing: bool,
     /// When its surface document was last read (surface_partial), and whether a step has run since.
     last_partial: Instant,
-    /// …and what that read took, composing, decoding and folding it.
-    partial_took: Duration,
     partial_owed: bool,
     inbox: Vec<Delivery>,
     /// Its account with the record store, in the partition of its stamp.
@@ -689,10 +667,9 @@ impl Instance {
         at + Duration::from_secs_f64((ms - base).max(0.0) / 1000.0)
     }
 
-    /// When its owed partial is read: PARTIAL_EVERY after its last one, or as long after as keeps the reads within
-    /// PARTIAL_SHARE.
+    /// When its owed partial is read: PARTIAL_EVERY after its last one.
     fn partial_at(&self) -> Instant {
-        self.last_partial + PARTIAL_EVERY.max(self.partial_took * (PARTIAL_SHARE - 1))
+        self.last_partial + PARTIAL_EVERY
     }
 
     /// Its frontier begins to be written down, stated as `[host] @PARKING <json>` with what it rested on: `rest`, unless
@@ -1465,12 +1442,6 @@ pub struct Session {
     unmade: BTreeMap<String, String>,
     /// How many route documents of each address this session has named (`route_name`).
     routes: BTreeMap<String, u64>,
-    /// The declared routes Level 1 has not picked, in declaration order, each under its number.
-    waiting_routes: BTreeMap<u64, WaitingRoute>,
-    /// How many routes were declared this session.
-    routes_declared: u64,
-    /// The address each route's load ended at, where a redirect made it another: its document's.
-    route_landed: BTreeMap<String, String>,
     /// The findings' claims about a server that were put to the egress decision, by origin, each with whether it was
     /// refused. None is put to it twice, however its load ended, except a refused one after the person's next grant.
     claims: BTreeMap<(String, Identity), bool>,
@@ -1904,9 +1875,6 @@ impl Session {
             trunk_prompts: BTreeMap::new(),
             unmade: BTreeMap::new(),
             routes: BTreeMap::new(),
-            waiting_routes: BTreeMap::new(),
-            routes_declared: 0,
-            route_landed: BTreeMap::new(),
             claims: BTreeMap::new(),
             parked_worlds: Vec::new(),
             operations: operations::Table::default(),
@@ -2295,7 +2263,7 @@ impl Session {
         );
         let site = level1::site(&seated.record.origin);
         if !observed {
-            self.level1.seat(&site, &seated.record.url, id);
+            self.level1.seat(&site, id);
         }
         let same_site = left.is_some_and(|old| self.instances[self.index_of(old)].site == site);
         self.instances.push(Instance {
@@ -2312,7 +2280,6 @@ impl Session {
             rest: None,
             writing: false,
             last_partial: Instant::now(),
-            partial_took: Duration::ZERO,
             partial_owed: false,
             inbox: Vec::new(),
             site,
@@ -2487,28 +2454,16 @@ impl Session {
                 {
                     Some((i, _)) => Some(i),
                     None if picks <= absorbed + PICK_LAG => {
-                        let mut candidates: Vec<level1::Candidate> = self
+                        let candidates: Vec<(String, InstanceId)> = self
                             .instances
                             .iter()
                             .enumerate()
                             .filter(|(i, x)| !x.observed && ready(x, *i))
-                            .map(|(_, x)| level1::Candidate {
-                                site: x.site.clone(),
-                                address: x.url.clone(),
-                                pick: Pick::Step(x.id),
-                            })
+                            .map(|(_, x)| (x.site.clone(), x.id))
                             .collect();
-                        candidates.extend(self.route_candidates());
-                        match self.level1.pick(&candidates, self.store.profile_size()) {
-                            Some(Pick::Step(id)) => Some(self.index_of(id)),
-                            // A load holds no pick: its instance is one once it is seated.
-                            Some(Pick::Load(n)) => {
-                                self.load_route(n);
-                                self.settle()?;
-                                continue;
-                            }
-                            None => None,
-                        }
+                        self.level1
+                            .pick(&candidates, self.store.profile_size())
+                            .map(|id| self.index_of(id))
                     }
                     None => None,
                 };
@@ -3714,7 +3669,6 @@ impl Session {
                         }
                     }
                     Then::Route {
-                        site: _,
                         name,
                         address,
                         record,
@@ -4550,7 +4504,6 @@ impl Session {
         i: usize,
     ) -> Result<serde_json::Map<String, serde_json::Value>, EngineFailure> {
         let root = self.solving_root() == Some(i);
-        let began = Instant::now();
         let me = &mut self.instances[i];
         let doc = result_members(&me.process.qjs_surface_document()?)?;
         fold_gaps(&mut self.store, me, &doc)?;
@@ -4561,13 +4514,12 @@ impl Session {
             put_delta(&delta);
         }
         me.last_partial = Instant::now();
-        me.partial_took = me.last_partial - began;
         me.partial_owed = false;
         Ok(doc)
     }
 
     /// Reads the partial each instance at rest owes whose time has come, and answers when the next one falls due, at
-    /// which the loop's wait ends: an instance whose steps all ran before its next partial fell due takes no
+    /// which the loop's wait ends: an instance whose steps all ran within PARTIAL_EVERY of its last partial takes no
     /// later step to read them after. One whose step is out (`out`) or not yet folded in (`pick_of`) is read after
     /// that step, and one whose frontier is being written down after the step that ends it.
     fn pay_partials(
@@ -5197,8 +5149,7 @@ impl Session {
     /// it: the page changed its URL and loaded nothing, so the zone composes the request a person typing the
     /// address would send (`seed_request`) under the solving role and the tool as actor, and the egress decision
     /// records it and sends it only where the person widened the origin, or answers it from the person's
-    /// identical act. It is a row until Level 1 picks it (`load_route`): a page that declares routes for ever fills a
-    /// list. A page's repeat is not deduplicated: Level 1 ranks it by what its address newly produced. A finding's claim is
+    /// identical act. A page's repeat is not deduplicated: Level 1 ranks what it newly produces. A finding's claim is
     /// asked of its server once, whatever it answered: the answer re-runs the same searches, and one that claims again
     /// asks what this request answered.
     fn route_seed(&mut self, i: usize, r: RouteSeed) {
@@ -5215,6 +5166,7 @@ impl Session {
             );
             return;
         }
+        let name = self.route_name(&address);
         // The tool reached the document, so its record is driven: none of its acts re-executes the person's world.
         let record = join(
             r.issuer.record,
@@ -5224,67 +5176,7 @@ impl Session {
                 pinned: r.pinned == Pinned::Pinned,
             },
         );
-        self.routes_declared += 1;
-        self.waiting_routes.insert(
-            self.routes_declared,
-            WaitingRoute {
-                from: self.instances[i].id,
-                issuer: r.issuer.name,
-                site: level1::site(&origin_of_url(&r.address)),
-                address,
-                provenance: r.provenance,
-                driven: r.driven,
-                pinned: r.pinned,
-                record,
-                claim,
-            },
-        );
-    }
-
-    /// The waiting routes Level 1 may pick, as its candidates. One whose document is loading, or has an instance whose
-    /// frontier is not done, waits for it: that instance explores what a second load of the address would. One load of
-    /// a site is out at a time, since a document whose load is out is the site's unserved document being served.
-    fn route_candidates(&self) -> Vec<level1::Candidate> {
-        if self.stopping() {
-            return Vec::new();
-        }
-        let loading: Vec<&str> = self
-            .waiting
-            .values()
-            .filter_map(|t| match t {
-                Then::Route { site, .. } => Some(site.as_str()),
-                _ => None,
-            })
-            .collect();
-        self.waiting_routes
-            .iter()
-            .map(|(&n, r)| {
-                let document = self.route_landed.get(&r.address).unwrap_or(&r.address);
-                (n, r, document)
-            })
-            .filter(|(_, r, document)| {
-                !loading.contains(&r.site.as_str())
-                    && !self
-                        .instances
-                        .iter()
-                        .any(|x| !x.observed && !x.state.ended() && x.url == **document)
-            })
-            .map(|(n, r, document)| level1::Candidate {
-                site: r.site.clone(),
-                address: document.clone(),
-                pick: Pick::Load(n),
-            })
-            .collect()
-    }
-
-    /// The load of waiting route `n`, which Level 1 picked: its request put to the egress decision.
-    fn load_route(&mut self, n: u64) {
-        let r = self
-            .waiting_routes
-            .remove(&n)
-            .expect("a picked route is one still waiting");
-        let name = self.route_name(&r.address);
-        let mut request = pay::seed_request(&r.address, CacheMode::Default);
+        let mut request = pay::seed_request(&address, CacheMode::Default);
         request.provenance = r.provenance;
         request.driven = r.driven;
         request.pinned = r.pinned;
@@ -5292,17 +5184,16 @@ impl Session {
         let id = self.zone.begin(&mut self.net, request, None);
         eprintln!(
             "[host] @ROUTESEED {}",
-            serde_json::json!({"from": r.from.0, "issuer": r.issuer, "address": r.address,
+            serde_json::json!({"from": self.instances[i].id.0, "issuer": r.issuer.name, "address": address,
                                "document": name, "fetch": id.number()})
         );
         self.waiting.insert(
             id,
             Then::Route {
-                site: r.site,
                 name,
-                address: r.address,
-                record: r.record,
-                claim: r.claim,
+                address,
+                record,
+                claim,
             },
         );
     }
@@ -5333,9 +5224,6 @@ impl Session {
         match pay::loaded_document(address, name, record, outcome) {
             Ok(doc) => {
                 let r = doc.record.clone();
-                if r.url != address {
-                    self.route_landed.insert(address.to_owned(), r.url.clone());
-                }
                 self.seat_root(&doc, r, Role::Solving, false)
             }
             Err(why) => {
@@ -6326,7 +6214,7 @@ impl Session {
         self.reg.seat(id, d.seated);
         let site = level1::site(&origin);
         if !observed {
-            self.level1.seat(&site, &url, id);
+            self.level1.seat(&site, id);
         }
         let path_origin = self.instances[self.index_of(d.by)]
             .path_origin
@@ -6354,7 +6242,6 @@ impl Session {
             rest: None,
             writing: false,
             last_partial: Instant::now(),
-            partial_took: Duration::ZERO,
             partial_owed: false,
             inbox: Vec::new(),
             site,
