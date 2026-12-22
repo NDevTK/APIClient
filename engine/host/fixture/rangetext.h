@@ -2,9 +2,10 @@
    over Text nodes, CodeMirror's measuring shape (astexplorer's). `#d1` holds "abcd" as one Text node and `#d2`
    the same characters in a span (one shaping run each, so the same kerning), so a range over all of `#d1`'s text
    answers the rectangle of `#all`'s content area: the advance wide, the font's ascent and descent tall. A range
-   over [1, 3) starts where [0, 1) ends and ends where [2, 3) does, and its bounding box is its one rectangle. A
-   collapsed range at 2 is a zero-width caret where [2, 3) starts. `#d3`'s text wraps onto two lines, so a range
-   over all of it answers two rectangles.
+   over [1, 3) starts inside the 1/64 px that [0, 1) ends in, since Chrome 159 spans each part of a text over whole
+   1/64 px rounded outwards (568 and 569 of them here, `ml` -2 hundredths), and ends where [2, 3) does; its bounding
+   box is its one rectangle. A collapsed range at 2 is a zero-width caret where [2, 3) starts. `#d3`'s text wraps
+   onto two lines, so a range over all of it answers two rectangles.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_RANGETEXT_H

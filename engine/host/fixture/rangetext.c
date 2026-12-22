@@ -13,11 +13,11 @@ static void probes_rangetext(const char *js, Probe *tab, int *n) {
              "CSSOM View §9: a range over a whole Text node does not answer one rectangle equal to the content "
              "area of a span around the same characters");
     fold_row(&rt_tt, &rt_why, param_value_is(js, "/api/rangetext", "mn", "1") &&
-                              param_value_is(js, "/api/rangetext", "ml", "0") &&
+                              param_value_is(js, "/api/rangetext", "ml", "-2") &&
                               param_value_is(js, "/api/rangetext", "mr", "0") &&
                               param_value_is(js, "/api/rangetext", "bw", "0"),
-             "CSSOM View §9: a range over code units [1, 3) is not one rectangle from where [0, 1) ends to where "
-             "[2, 3) ends, or its bounding box is not that rectangle");
+             "CSSOM View §9: a range over code units [1, 3) is not one rectangle from the 1/64 px that [0, 1) ends in "
+             "to where [2, 3) ends, or its bounding box is not that rectangle");
     fold_row(&rt_tt, &rt_why, param_value_is(js, "/api/rangetext", "cn", "1") &&
                               param_value_is(js, "/api/rangetext", "cw", "0") &&
                               param_value_is(js, "/api/rangetext", "cx", "0") &&
