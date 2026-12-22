@@ -41,8 +41,6 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_RENDERING_RENDERING_H
 #define ENGINE_HOST_BROWSER_CORE_RENDERING_RENDERING_H
 
-#include <stdbool.h>
-
 #include "quickjs.h"
 
 /* THE AGENT'S HALF — the machine, and the per-realm slot its driver lives in. */
@@ -54,14 +52,6 @@ void rendering_install_driver(JSContext *ctx);
    the agent's: §8.1.7.3's step id, the per-realm slot ID, and the in-parallel hook this component claimed on
    the ONE frontier. Each realm's DRIVER goes with its context. */
 void rendering_free(JSRuntime *rt);
-
-/* This agent's frames are read, by a window, a host that asks for its pictures or a fixture, so §8.1.7.3 step 22 paints
-   each document. An agent that solves shows nobody a page: its step 22 writes only what script can read of it, the
-   sizes of the document's child navigables, and it publishes no frame (core/paint/painted_frame.h). A role, stated
-   before the agent's first update the rendering and never taken back, so a path's work and its order of events are a
-   function of the path in both. */
-void rendering_shows_frames(void);
-bool rendering_frames_shown(void);
 
 /* THE IN-PARALLEL LOOP'S ONE STEP, asked by whoever drives the event loop and only when it has nothing else
    to run — the same moment, and for the same reason, that the timer source is asked (timer.h). Two task

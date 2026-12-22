@@ -308,23 +308,19 @@ void viewport_window_resized(JSContext *ctx, uint32_t call);
    person's resize moves names it in its source key. */
 uint32_t viewport_display_call(JSContext *ctx);
 
-/* HTML §15.3.2's size of a child navigable, which its embedder's layout writes. The embedder's half: at update the
-   rendering step 22 for `docctx`'s document, its document-tree child navigable `nav` is given its container's content
-   box; one whose active document a peer holds is stated the new size as the routed record VIEWPORT_RESIZE_ROUTED_OP. A
-   container that is not being rendered leaves the size as it is, zero before the first (Chrome 159.0.8154.112: a frame
-   under `display: none` reads `innerWidth` 0, and one hidden later keeps its size, as one under `visibility: hidden` has
-   its own). Asked under a resting drive on the entered layout job: false where it must be asked again. The child's
+/* HTML §15.3.2's size of a child navigable, which its embedder's layout writes. The embedder's half: after update the
+   rendering step 22 published `frame` for `docctx`'s document, each of its document-tree child navigables is given
+   its container's content box from the surface mark `frame` laid for it, or zero where it laid none; one whose
+   active document a peer holds is stated the new size as the routed record VIEWPORT_RESIZE_ROUTED_OP. The child's
    half: that record's arrival at the child's document `rctx`, `tail` being its fields after its marks
    (`<container's document>\t<width>,<height>`). The child's viewport answers from what was written, and its next
    resize steps compare it.
    Named residual. Not covered: a child navigable whose container is in a shadow tree is not sized, as the walk is
    §7.2.2.2's document-tree child navigables. Next diff walks the shadow-including descendants' containers. Its
-   absence shows as a frame in a shadow root reporting `innerWidth` 0.
-   Named residual. Not covered: Chrome lays the embedder out when a same-instance child's viewport is read, so
-   `frame.contentWindow.innerWidth` is right before the next frame. Next diff has that read ask this function. Its absence
-   shows as a frame just appended reporting `innerWidth` 0 until a rendering opportunity. */
+   absence shows as a frame in a shadow root reporting `innerWidth` 0. */
 #define VIEWPORT_RESIZE_ROUTED_OP "windowproxy.resize"
-bool viewport_size_child(JSContext *docctx, JSValueConst nav);
+struct DocumentPaintFrame;
+void viewport_size_children(JSContext *docctx, const struct DocumentPaintFrame *frame);
 /* The child navigable `nav`'s active document has just moved to a peer (window_proxy_navigate_to_peer): the peer is
    stated the box the embedder last laid out for it, which no later paint states while the box is unchanged. */
 void viewport_peer_child_committed(JSContext *ctx, JSValueConst nav);
