@@ -309,6 +309,10 @@ int solve_candidate_short_of_write(const struct Flow *f);
    Aborts rather than answering for a candidate whose search this session does not hold, or for a search that
    never learned its root — this is the last moment either fact exists in this process. */
 const char *solve_candidate_root(const struct Flow *f);
+/* The minimal input classes the running search's route holds over each attacker source, as text
+   solve_resume_candidate reads back (owned), or NULL where no exploring flow has read them. They come from the
+   constraints of the flow that detected the sink, which a resumed candidate does not carry. */
+char       *solve_candidate_inputs(const struct Flow *f);
 
 /* A PARKED @S CANDIDATE IS COMING BACK — the cold tier's one call, and it does the whole of what a resumed
    candidate needs this file to know. It answers the sink table's OWN pointer for `sink_name`, which is what
@@ -350,7 +354,7 @@ const char *solve_candidate_root(const struct Flow *f);
    narrowed. See cold.c's 'c' arm, which is the one caller. */
 struct FlowCandWrite;   /* the write the record names (solver/flow.h); its `search` is written where it is accepted */
 const char *solve_resume_candidate(const char *src, const char *root, const char *sink_name,
-                                   const char *payload, struct FlowCandWrite *w);
+                                   const char *payload, struct FlowCandWrite *w, const char *inputs);
 
 /* EVERY DETECTED SINK as a JSON ARRAY (caller frees). Two entry shapes, because a sink is in one of two states
    and they must never be confused:

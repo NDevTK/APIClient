@@ -748,6 +748,14 @@ static void park_rec_cand(const Flow *f, long id)
     park_hex(root);
     park_str(",");
     park_chain(concolic_source_chain(root, f->cand_gsrc, f->cand_gn));
+    {
+        char *in = solve_candidate_inputs(f);
+
+        if (in) park_hex(in);
+        else park_str("-");
+        park_str(",");
+        free(in);
+    }
     /* The world's further deliveries (flow_deliveries_text), `-` for none: inputs the candidate runs under, so
        a record without them would resume a verification as the unsolved fire it verifies. */
     {
@@ -7102,7 +7110,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             Flow *fl;
             bool restores;
             const char *sb, *xb, *rb;
-            char *root;
+            char *root, *inputs;
             char sname[32];
             size_t sl;
             bool refire_refused = false;
@@ -7155,6 +7163,15 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             root = park_unhex(rb, q);
             q = park_comma(q);
             q = park_chain_declare(q, end);
+            {
+                const char *ib;
+
+                for (ib = q; q < end && *q != ','; q++)
+                    ;
+                CHECK(q < end, "cold: a parked @S candidate has no payload after its route's input classes");
+                inputs = q - ib == 1 && *ib == '-' ? NULL : park_unhex(ib, q);
+                q = park_comma(q);
+            }
             {
                 const char *db;
 
@@ -7271,11 +7288,12 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             {
                 const char *sink = refire_refused ? NULL
                                                   : solve_resume_candidate(fl->cand_src, root, sname, fl->cand_payload,
-                                                                           &fl->cand_write);
+                                                                           &fl->cand_write, inputs);
 
                 if (sink) fire_target_sink_set(&fl->fire, sink);
             }
             free(root);
+            free(inputs);
             if (fl->fire.kind == FIRE_NONE) {
                 /* WITHDRAWN — this build's carrier rules have moved past the session that wrote this record,
                    and the bytes are refused rather than replayed. THE FLOW SURVIVES AND ONLY THE SUBSTITUTION
