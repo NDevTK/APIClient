@@ -286,8 +286,7 @@ static void ptr_start(JSContext *ctx, PointerState *s)
             .screen_x = ptr_arg(ctx, s, ARG_SCREEN_X), .screen_y = ptr_arg(ctx, s, ARG_SCREEN_Y),
             .movement_x = ptr_arg(ctx, s, ARG_MOVEMENT_X), .movement_y = ptr_arg(ctx, s, ARG_MOVEMENT_Y),
             .button = (int32_t)ptr_arg(ctx, s, ARG_BUTTON), .buttons = (uint32_t)ptr_arg(ctx, s, ARG_BUTTONS),
-            .modifiers = (uint32_t)ptr_arg(ctx, s, ARG_MODIFIERS), .clicks = (int32_t)ptr_arg(ctx, s, ARG_CLICKS),
-            .act = (uint32_t)ptr_arg(ctx, s, ARG_ACT) };
+            .modifiers = (uint32_t)ptr_arg(ctx, s, ARG_MODIFIERS), .clicks = (int32_t)ptr_arg(ctx, s, ARG_CLICKS) };
     }
 }
 
