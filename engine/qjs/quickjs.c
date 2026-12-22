@@ -91867,6 +91867,14 @@ static uint32_t orphan_path_row(JSRuntime *rt, JSOrphanPathTakes *t, JSAtom scri
     return t->n++;
 }
 
+/* The path's takes of `script`, borrowed until the next row is added. */
+static uint32_t *orphan_path_count(JSRuntime *rt, JSOrphanPathTakes *t, JSAtom script)
+{
+    const uint32_t k = orphan_path_row(rt, t, script);
+
+    return &t->row[k].takes;
+}
+
 /* The running path's takes: the table's rows of the baseline and of every timeline it continues, by script. */
 static void orphan_path_takes(JSRuntime *rt, JSOrphanPathTakes *t)
 {
@@ -91885,7 +91893,7 @@ static void orphan_path_takes(JSRuntime *rt, JSOrphanPathTakes *t)
 
         if (s->timeline != 0 && !(sorted && bsearch(&s->timeline, sorted, chain_n, sizeof *sorted, orphan_handle_cmp)))
             continue;
-        t->row[orphan_path_row(rt, t, s->script)].takes += s->takes;
+        *orphan_path_count(rt, t, s->script) += s->takes;
     }
     js_free_rt(rt, sorted);
 }
@@ -92405,7 +92413,7 @@ static bool orphan_further_next(JSRuntime *rt, JSOrphanWalk *w, struct JSOrphanF
         if (*orphan_told(rt, w, m->key)) continue;
         g->q[0] = *orphan_told(rt, w, g->name);
         g->q[1] = !b->spells_net_entry;
-        g->q[2] = w->takes.row[orphan_path_row(rt, &w->takes, b->filename)].takes;
+        g->q[2] = *orphan_path_count(rt, &w->takes, b->filename);
         return true;
     }
     return false;
@@ -92497,7 +92505,7 @@ static int orphan_walk_take_further(JSContext *ctx, JSOrphanWalk *w, uint64_t *r
         ++*orphan_told(rt, w, g->name);
         visit(ctx, js_object_value(m->node->p), -1, b->arg_count, opaque);
         orphan_script_take_record(rt, js_timeline_handle(), b->filename);
-        w->takes.row[orphan_path_row(rt, &w->takes, b->filename)].takes++;
+        ++*orphan_path_count(rt, &w->takes, b->filename);
         return 1;
     }
     return 0;
