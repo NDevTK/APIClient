@@ -1920,7 +1920,11 @@ mod tests {
         let dir = Scratch::new("two-instances");
         let mut s = dir.open();
         let (mut one, mut two) = (s.reporter("https://a.test"), s.reporter("https://a.test"));
-        let worlds = |s: &RecordStore| match s.feed().rows().next() {
+        let record = RowKey::Record(
+            "https://a.test".to_owned(),
+            Identity::parse(A).expect("one"),
+        );
+        let worlds = |s: &RecordStore| match s.feed().get(&record) {
             Some(Row::Api(a)) => a
                 .witnesses
                 .iter()
