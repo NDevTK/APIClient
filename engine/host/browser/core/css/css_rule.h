@@ -455,7 +455,7 @@ typedef struct CssRuleCascadeWalk CssRuleCascadeWalk;
 typedef enum { CSS_RULE_CASCADE_PARKED, CSS_RULE_CASCADE_CLOSED, CSS_RULE_CASCADE_FAILED } CssRuleCascadeStep;
 CssRuleCascadeWalk *css_rule_cascade_walk_open(JSContext *ctx, JSValueConst list, CssLayerOrder *order);
 CssRuleCascadeStep css_rule_cascade_walk_run(JSContext *ctx, CssRuleCascadeWalk *w, bool rests,
-                                             struct MediaQueryMemo *memo, CssRuleCascadeSheet *out);
+                                             struct MediaQueryMemo *memo, uint32_t *emits, CssRuleCascadeSheet *out);
 void css_rule_cascade_walk_free(JSContext *ctx, CssRuleCascadeWalk *w);
 
 

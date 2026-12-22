@@ -218,11 +218,13 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, tree_writes) X(uint32_t, sink_writes) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
    0 for a member resting nowhere.
+   sheet_writes: the writes to a style sheet, a rule or a tree's list of sheets (flow_running_sheets_written), which the
+     payment for an author sheet set is stamped with.
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
      route's end among the writes of one call path. */
@@ -368,6 +370,9 @@ typedef struct Flow {
     /* The path's counters (FlowPathCounters): its coordinate, its framed work and next rest, and its stand
        series. Never a weight term. */
     FlowPathCounters pc;
+    /* Which state of the style sheets the path stands in (flow_running_sheets): 0 for the baseline's, and a number no other
+       write gave from its last write on. An arm inherits its parent's; a member the cold tier restores takes a new one. */
+    uint64_t sheets_state;
     /* A member the cold tier rebuilt: the counters its parked path had reached (cold.c's 'k' record), which its
        replay re-derives, and whether the replay's stand series has passed through the parked one
        (flow_stand_at). `resume_armed` is 0 for every other member. */
@@ -2419,6 +2424,14 @@ uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
    nothing and the read answers NULL and 0, since no step's record spans host time. */
 void  flow_running_cascade_written(void);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
+/* The same of the style sheets: a write raises `sheet_writes` and `cascade_inputs`, and gives the path a new state. */
+void  flow_running_sheets_written(void);
+/* Which state of the style sheets the running flow reads, a name for sharing what is derived from them: two asks of one name
+   read the same sheets, rules and lists, whichever flows make them. `*writes` is the path's own count, the same in every
+   run of the path. With no flow running it answers false, as nothing tells the states of host time apart. */
+bool  flow_running_sheets(uint64_t *state, uint64_t *writes);
+/* `f` stands in a state of its own from here on (a member restored from the cold tier, whose sheets are built anew). */
+void  flow_sheets_state_own(Flow *f);
 /* The same of the tree's shape, its path counter `tree_writes`. */
 void  flow_running_tree_written(void);
 const Flow *flow_running_tree_writes(uint64_t *gen);
