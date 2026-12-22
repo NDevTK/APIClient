@@ -1530,6 +1530,9 @@ pub struct Session {
     /// session has taken (platform::close_requests).
     quit: Quit,
     closes_taken: u64,
+    /// No instance ran and nothing was owed to one while one rested on what only a peer or the person could bring, so
+    /// the session ended: every frontier is written down as at the person's stop.
+    rested: bool,
     instances: Vec<Instance>,
     /// The solving browsing context group re-executing each person's world that still runs, by that world's
     /// root instance: the person's acts its instances state are relayed to it (relay_person_act).
@@ -1994,6 +1997,7 @@ impl Session {
             held: Held::default(),
             quit: Quit::Idle,
             closes_taken: 0,
+            rested: false,
             instances: Vec::new(),
             replays: BTreeMap::new(),
             trunk_prompts: BTreeMap::new(),
@@ -2028,9 +2032,11 @@ impl Session {
         self.web_test = Some((web_test::Report::default(), None));
     }
 
-    /// The person asked the host to stop, or in web-test mode the harness printed its verdict.
+    /// The person asked the host to stop, the session came to rest (`rested`), or in web-test mode the harness printed
+    /// its verdict.
     fn stopping(&self) -> bool {
         apiclient_sandbox::platform::session_ending()
+            || self.rested
             || self.quit == Quit::Committed
             || self.web_test.as_ref().is_some_and(|(r, _)| r.done())
     }
@@ -2663,7 +2669,11 @@ impl Session {
                 "a solving step stayed held with no pick before it out"
             );
             if out.is_empty() && !self.owes() && !self.presenting() && paced_due.is_none() {
-                return Ok(());
+                if self.rested || self.instances.iter().all(|x| x.state.ended()) {
+                    return Ok(());
+                }
+                self.rested = true;
+                continue;
             }
             // With no process left (the network process too has ended), a window still takes the person's acts
             // and stop; a session no window shows has returned above.
