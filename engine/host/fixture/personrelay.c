@@ -12,9 +12,13 @@ static void personrelay_consult(JSContext *ctx) {
     /* The person's world states its click at once and ends: the exploring session performs the click where its due
        point holds, and no timeline waits on the person after it. */
     if (!g_pr_relayed) {
-        const char *why = engine_person_act_relayed(TF_PERSONRELAY_ACT);
+        static const char *const acts[] = { TF_PERSONRELAY_ACTS };
 
-        DCHECKF(why == NULL, "the fixture's relayed click was refused: %s", why ? why : "");
+        for (size_t i = 0; i < COUNTOF(acts); i++) {
+            const char *why = engine_person_act_relayed(acts[i]);
+
+            DCHECKF(why == NULL, "the fixture's relayed act %zu was refused: %s", i, why ? why : "");
+        }
         engine_person_world_ended();
         g_pr_relayed = 1;
     }

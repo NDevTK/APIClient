@@ -5,6 +5,7 @@
    defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_FOCUSRING_H
 #define ENGINE_HOST_FIXTURE_FOCUSRING_H
+#include "fixture/person_click.h"
 #ifndef TF_CANVAS_INK
 #error "a fixture document is included before TF_CANVAS_INK, the page ink every document ends with"
 #endif
@@ -23,7 +24,6 @@ static const char HTML_FOCUSRING[] =
 
 /* The person's click on the button as the person's world states it (`person.act`'s fields): after the document
    completed, due on no reply. */
-#define TF_FOCUSRING_ACT \
-    "click\t\tparse#4\t{\"clientX\":12,\"clientY\":14,\"screenX\":12,\"screenY\":14}\tnone\tcomplete"
+#define TF_FOCUSRING_CLICK TF_PERSON_CLICK("parse#4", "12", "14", "12", "14", "1", "2")
 
 #endif
