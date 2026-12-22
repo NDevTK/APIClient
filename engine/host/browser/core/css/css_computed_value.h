@@ -309,7 +309,9 @@ CssDisplay css_hypothetical_static_display(lxb_dom_element_t *el);
 
 /* css-display-3 §2's COMPUTED `display` on `el`: §7's defaulting, then §2.5's Appendix B rule, §2.8's root rule
    and §2.7's blockification over the pair. A declaration outside §2's grammar is invalid at computed-value
-   time. */
+   time. It is the `display` `el`'s box is generated with, so an input that is no checkbox or radio button,
+   a select and a textarea never answer `flex` or `grid`: Chrome 159.0.8154.112 lays each out as under `flow-root` or
+   `inline-block` whatever getComputedStyle says, where a button element is the container its `display` names. */
 CssDisplay css_computed_display(lxb_dom_element_t *el);
 
 /* Is it the value the one keyword `k` spells (core/css/css_display.h's `css_display_spells`)? */
