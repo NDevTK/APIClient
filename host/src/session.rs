@@ -3461,6 +3461,10 @@ impl Session {
                     }
                 }
             }
+            // The window's own page is under the pointer by the name its instance was seated with, and the act goes to
+            // the document that page's navigable shows once it is performed, which a link followed inside the
+            // instance has replaced; a child frame's is the document its embedder's picture names.
+            let over = (root.as_ref() != Some(&doc)).then(|| doc.clone());
             let handed = self.named(i, |s| {
                 match act {
                     PersonAct::Pointer(p) => {
@@ -3486,7 +3490,7 @@ impl Session {
                             "screenX": act.screen.0, "screenY": act.screen.1, "movementX": act.movement.0,
                             "movementY": act.movement.1, "button": act.button, "buttons": act.buttons,
                             "modifiers": act.modifiers, "clicks": act.clicks, "act": number});
-                        s.handed_act(i, kind, Some(doc.clone()), detail, number);
+                        s.handed_act(i, kind, over, detail, number);
                     }
                     PersonAct::Wheel {
                         client,
@@ -3507,7 +3511,7 @@ impl Session {
                         let detail = serde_json::json!({"clientX": client.0, "clientY": client.1,
                             "screenX": screen.0, "screenY": screen.1, "deltaX": delta.0, "deltaY": delta.1,
                             "modifiers": modifiers});
-                        s.handed_person(i, "wheel", Some(doc.clone()), detail);
+                        s.handed_person(i, "wheel", over, detail);
                     }
                     PersonAct::Resize { call, reading } => {
                         let v = s.view.as_mut().expect("tested above");
