@@ -17,4 +17,8 @@ void performance_observer_entry_list_free(JSRuntime *rt);
    already replaced its buffer, so the list stays as it was. Minted in the realm whose page reads it. */
 JSValue performance_observer_entry_list_new(JSContext *ctx, JSValueConst entries);
 
+/* §5.5 Filter buffer by name and type, over the Array `buffer`: a new Array, sorted by startTime. `name` and
+   `type` are JS_NULL for the standard's null. */
+JSValue performance_filter_buffer(JSContext *ctx, JSValueConst buffer, JSValueConst name, JSValueConst type);
+
 #endif

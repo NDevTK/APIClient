@@ -8,7 +8,6 @@
 #include "core/agent.h"
 #include "core/agent_state.h"
 #include "core/timing/event_loop.h"
-#include "core/timing/performance_observer.h"   /* clause 3: Resource Timing stamps an arrival */
 #include "solver/concolic.h"   /* a moment can be unknown external input, and its ordering is a predicate */
 #include "solver/decide.h"     /* …asked as a restartable branch, and read back by this file's invariants */
 #include "solver/engine.h"     /* the delivery arm's deadline race is asked by the scheduler through its hooks */
@@ -300,7 +299,12 @@ static void el_base_on_unit(JSContext *ctx, JSValueConst base, int64_t u)
    (engine.c's engine_arm_rereaches) reads the base less the units it stands below it. */
 JSValue event_loop_now(JSContext *ctx)
 {
-    int64_t r = engine_loop_clock(), at = (int64_t)el_num_get(ctx, g_atom_at),
+    return event_loop_moment_at(ctx, engine_loop_clock());
+}
+
+JSValue event_loop_moment_at(JSContext *ctx, int64_t r)
+{
+    int64_t at = (int64_t)el_num_get(ctx, g_atom_at),
             origin = (int64_t)el_num_get(ctx, g_atom_origin);
     JSValue base = el_get(ctx, g_atom_now), elapsed, sum;
 
@@ -648,12 +652,15 @@ static JSValue el_next_arrival_example(JSContext *ctx, char *what, size_t cap, u
    the deadline. Next diff builds: the same placement for a peer arrival, at its sender's clock where that is
    later. Absence shows as: a frame or timer raced against a peer arrival running after it on the arm that put
    the arrival first. */
-static void el_arrival_first(uint32_t entry)
+static void el_arrival_first(JSContext *ctx, EventLoopDeadline which, uint32_t entry)
 {
+    DCHECK(!event_loop_race_commutes(ctx, which),
+           "a race whose two orders were taken as one outcome bounded an arrival — the bound moves the point the "
+           "reply's resource timing entry ends at, so the orders are two outcomes and the race owes its fork");
     pending_arrival_by(flow_running()->pending, entry, engine_loop_clock() + 1);
 }
 
-int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *name)
+int event_loop_deadline_first(JSContext *ctx, EventLoopDeadline which, JSValueConst when, const char *name)
 {
     char what[EL_ARRIVAL_WHAT_MAX];
     uint32_t ahead;
@@ -665,7 +672,7 @@ int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *nam
     example = el_next_arrival_example(ctx, what, sizeof what, &ahead);
     first = el_deadline_before_arrival_of(ctx, when, name, what, example);
     if (first) el_num_set(ctx, g_atom_licence, 1);
-    else if (ahead != 0) el_arrival_first(ahead);
+    else if (ahead != 0) el_arrival_first(ctx, which, ahead);
     return first;
 }
 
@@ -751,12 +758,7 @@ int event_loop_race_commutes(JSContext *ctx, EventLoopDeadline which)
 {
     DCHECK(which < EVENT_LOOP_DEADLINE_N && g_deadline_ops[which] != NULL,
            "a race was asked whether it commutes for a source the event loop does not hold");
-    if (g_deadline_ops[which]->runs_page_code(ctx) || engine_arrivals_run_page_code(ctx)) return 0;
-    DCHECK(!performance_observer_entry_type_declared("resource"),
-           "a deadline race was taken as commuting while Resource Timing is built — a PerformanceResourceTiming "
-           "entry stamps an arrival's moment where the page reads it, so clause 3 (no page-visible record stamps "
-           "the arrival) needs the race to ask whether such an entry is observed");
-    return 1;
+    return !g_deadline_ops[which]->runs_page_code(ctx) && !engine_arrivals_run_page_code(ctx);
 }
 
 void event_loop_deadline_source_set(EventLoopDeadline which, const EventLoopDeadlineOps *ops)

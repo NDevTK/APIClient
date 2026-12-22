@@ -284,7 +284,8 @@ enum { EH_GLOBAL = 1, EH_WINDOW = 2, EH_DOCUMENT = 4, EH_SIGNAL = 8, EH_PORT = 1
        EH_WEB_SOCKET = 16777216,
        /* HTML §9.2.2 "The EventSource interface"'s three: `onopen`, `onmessage`, `onerror`. Its own bit because
           the interface includes no handler mixin. */
-       EH_EVENT_SOURCE = 33554432 };
+       EH_EVENT_SOURCE = 33554432,
+       EH_PERFORMANCE = 67108864   /* Resource Timing §3.5's onresourcetimingbufferfull */ };
 /* HTML §6.5 Activation behavior of elements' click() — whose step 4, "Fire a synthetic pointer event named
    click at this element, with the not trusted flag set", IS DOM §2.9 dispatch, so it is the same machine under
    a second entry rather than a second implementation of it. The method's other four steps ride that entry:

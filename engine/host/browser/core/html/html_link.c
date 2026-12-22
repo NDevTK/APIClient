@@ -638,6 +638,7 @@ static void link_fetch_request(JSContext *ctx, lxb_dom_element_t *el, JSValueCon
         /* The zone reads from this whether the reply will run as code: a script-like destination has to be
            answered with JavaScript or from the same origin. */
         req.destination = destination;
+        req.initiator_type = "link";
         req.headers = NULL;
         req.body = NULL;
         req.body_len = 0;

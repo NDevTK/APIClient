@@ -119,6 +119,9 @@ JSValue hr_time_coarsen(JSContext *ctx, JSValueConst unsafe_moment);
    DOCUMENT's realm and never the realm the algorithm happens to be driven from. OWNED. */
 JSValue hr_time_relative(JSContext *ctx, JSValueConst unsafe_moment);
 
+/* §4's duration from moment `from` to moment `to`, both consumed: a subtraction, derived where one is unknown. */
+JSValue hr_time_duration(JSContext *ctx, JSValue from, JSValue to);   /* OWNED */
+
 /* §4's CURRENT HIGH RESOLUTION TIME given a global object — the relative high resolution time of the unsafe
    shared current time, which in this engine is the event loop's virtual clock (core/timing/event_loop.h).
    WHAT IT RESOLVES TO: §4's grid, 0.1 ms for an ordinary environment and 0.005 ms for a cross-origin isolated

@@ -224,16 +224,20 @@ JSValue event_loop_now(JSContext *ctx);
  * source's frame, a deadline of the same kind, asks the same predicate (core/rendering/rendering.c). */
 int event_loop_may_advance(void);
 
+/* The event loop's clock-driven task sources, in the order the idle ladder asks them: HTML §8.1.7.3 Processing
+   model's in-parallel half (the rendering task source) and HTML §8.7 Timers (the timer task source). */
+typedef enum { EVENT_LOOP_DEADLINE_RENDERING, EVENT_LOOP_DEADLINE_TIMER, EVENT_LOOP_DEADLINE_N } EventLoopDeadline;
+
 /* A deadline's name in the race against an arrival: the question it stands for, which a re-execution asks again
    whatever the moment (a timer by the task insertion order it was armed at, a frame by how many rendering
    opportunities the timeline has taken). Both counts are the path's own acts, the same on a replay of it. */
 #define EVENT_LOOP_DEADLINE_NAME_MAX 160
 typedef struct { char s[EVENT_LOOP_DEADLINE_NAME_MAX]; } EventLoopDeadlineName;
 
-/* Does the deadline `when` (named `name`), ahead of the clock, come before the answers still to arrive on this
-   flow? 1 when none can (event_loop_may_advance); otherwise the predicate `when` < their arrival, asked through
-   event_loop_before (a restartable fork, so only between a flow's tasks), and a 1 licenses the one forward move to
-   `when` that follows. The arrival is the earlier of the register's next (pending_next_arrival, one unknown per
+/* Does the deadline `when` (named `name`) of the source `which`, ahead of the clock, come before the answers still
+   to arrive on this flow? 1 when none can (event_loop_may_advance); otherwise the predicate `when` < their arrival,
+   asked through event_loop_before (a restartable fork, so only between a flow's tasks), and a 1 licenses the one
+   forward move to `when` that follows. The arrival is the earlier of the register's next (pending_next_arrival, one unknown per
    entry, named by its PEND_ENTRY ordinal) and a peer's record or operation due past the reply clock
    (engine_peer_arrival_ahead, named by its take's key), so a race whose arrival left is asked again of the next;
    the earliest timer is always the one asked, so a later deadline never races an arrival an earlier one preceded.
@@ -243,7 +247,7 @@ typedef struct { char s[EVENT_LOOP_DEADLINE_NAME_MAX]; } EventLoopDeadlineName;
    builds: an arrival order asked between answered replies, held until the deadline race's measured family size
    decides it, since it is the same principle at factorial cost. Absence shows as: a page whose behaviour depends
    on which of two requests answers first explored in one order only. */
-int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *name);
+int event_loop_deadline_first(JSContext *ctx, EventLoopDeadline which, JSValueConst when, const char *name);
 /* The same order where the caller has shown that both orders are one outcome (the frame and every arrival still
    to come run no page code): no predicate is asked and no arm forked. A decision the path already holds over the
    pair answers it; otherwise the examples decide it as a concrete run takes it, the deadline where either has
@@ -257,10 +261,6 @@ int event_loop_deadline_first_commuting(JSContext *ctx, JSValueConst when, const
 int event_loop_deadline_before_arrival(JSContext *ctx, JSValueConst when, const char *name);
 /* The same order where it commutes (event_loop_race_commutes), asked as event_loop_deadline_first_commuting is. */
 int event_loop_deadline_before_arrival_commuting(JSContext *ctx, JSValueConst when, const char *name);
-
-/* The event loop's clock-driven task sources, in the order the idle ladder asks them: HTML §8.1.7.3 Processing
-   model's in-parallel half (the rendering task source) and HTML §8.7 Timers (the timer task source). */
-typedef enum { EVENT_LOOP_DEADLINE_RENDERING, EVENT_LOOP_DEADLINE_TIMER, EVENT_LOOP_DEADLINE_N } EventLoopDeadline;
 
 /* What a clock-driven source answers the loop. `pending` is a read: 1 when the source may hold a deadline for
    the running flow; it asks nothing a fork would decide. `deadline` answers 1 and the source's next deadline
@@ -276,8 +276,8 @@ typedef struct {
 
 /* Are the two orders of source `which`'s deadline and the arrivals still to come one outcome? They are when page
    code runs on neither side: (1) no arrival's delivery runs it (engine_arrivals_run_page_code), (2) the source's
-   task runs and queues none (its `runs_page_code`), and (3) no page-visible record stamps an arrival's moment (no
-   Resource Timing producer, asserted). A reaction attached later sees both settled either way, and the task's own
+   task runs and queues none (its `runs_page_code`), and (3) no page-visible record stamps the clock at a
+   delivery: a resource timing entry ends at its reply's due point, the same in both orders. A reaction attached later sees both settled either way, and the task's own
    effects are those of its moment, which the order does not move. A race that commutes places no fork.
    Clause 2 holds beside clause 1 because a delivery running no page code still settles a promise the page may
    hold, and a task's code reads its state: ECMAScript §27.5.5.4.1 PerformPromiseThen queues a reaction job at
@@ -286,6 +286,15 @@ typedef struct {
    delivery settles (a reaction added, an abort), a flow rebuilt by re-execution (seed_from_baseline,
    flow_add_on_route) on a frozen decision vector answering the race's key the other way. */
 int event_loop_race_commutes(JSContext *ctx, EventLoopDeadline which);
+
+/* The moment of this clock at reply-clock unit `r` of the running flow, as event_loop_now is the moment at its
+   current one. Owned.
+
+   Named residual. Not covered: a page that compares a resource timing entry's times with the clock, or whose
+   PerformanceObserver hears of an entry, in the order a commuting race answered. Next diff builds: the lazy commute
+   event_loop_race_commutes describes, observed at the entry's read. Absence shows as: `performance.now() >
+   entry.responseEnd` in a timer's callback answering one way in every timeline. */
+JSValue event_loop_moment_at(JSContext *ctx, int64_t r);
 
 /* A source claims its slot at its init with a static record and gives it back with NULL at its release. */
 void event_loop_deadline_source_set(EventLoopDeadline which, const EventLoopDeadlineOps *ops);

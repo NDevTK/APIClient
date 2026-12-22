@@ -281,6 +281,7 @@ static JSValue ii_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValue
         req.method = "GET";
         req.url = abs;
         req.destination = "image";
+        req.initiator_type = "input";
         req.credentials = FETCH_CREDENTIALS_INCLUDE;
         req.mode = FETCH_MODE_NO_CORS;
         req.referrer = "client";

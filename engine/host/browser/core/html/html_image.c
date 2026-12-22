@@ -1203,6 +1203,7 @@ static void img_fetch_the_image(JSContext *ctx, JSValueConst elv, char *abs, int
         req.method = "GET";
         req.url = abs;
         req.destination = "image";
+        req.initiator_type = "img";
         /* …AND §4.8.4.3.5's INITIATOR ON THE RECORD, so the park's own step 6 asks the identical question of
            the identical request rather than re-reading the element. */
         req.initiator = initiator;

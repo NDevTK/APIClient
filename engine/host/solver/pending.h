@@ -416,6 +416,10 @@ int pending_driven_compose(int kind, int path_driven);
     X(CREDENTIALS,"credentials",PEND_SHARE, JS_NULL)                                   \
     /* Fetch §2.2.5's keepalive, written by `pending_park_request` with the credentials mode */      \
     X(KEEPALIVE,  "keepalive", PEND_SHARE,  JS_FALSE)                                  \
+    /* Fetch §2.2.5's initiator type, JS_NULL for a fetch that is not reported to Resource Timing */ \
+    X(INITIATOR_TYPE, "initiatorType", PEND_SHARE, JS_NULL)                            \
+    /* the URL that entry is named by, a String or an unknown; JS_NULL where the type is        */ \
+    X(REQUESTED_URL, "requestedUrl", PEND_SHARE, JS_NULL)                              \
     /* NO MODE STATED (Fetch §2.2.5's request mode), written by `pending_park_request` BEFORE the   \
        address, because the mode is the third half of the identity the outstanding set is keyed on */ \
     X(MODE,       "mode",      PEND_SHARE,  JS_NULL)                                   \
@@ -489,6 +493,9 @@ int pending_driven_compose(int kind, int path_driven);
     /* a network answer's due point on its flow's reply clock (engine.h's engine_reply_due); 0 once it has \
        landed on the path, or for an answer made inside the park                         */ \
     X(DUE,        "due",       PEND_SHARE,  JS_NewInt64(pend_ctx(), 0))                \
+    /* the due point an answer landed at on its flow's reply clock (pending_land_due), its own or its arrival bound's; \
+       until then, and for an answer made inside the park, the reply clock at the ask     */ \
+    X(LANDED,     "landed",    PEND_SHARE,  JS_NewInt64(pend_ctx(), 0))                \
     /* the event loop's moment at the ask of an answer given a due point (engine_reply_owe), which its \
        arrival cannot precede; JS_UNDEFINED for every other entry                        */ \
     X(ASKED_AT,   "askedAt",   PEND_SHARE,  JS_UNDEFINED)                              \

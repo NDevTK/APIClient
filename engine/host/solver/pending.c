@@ -648,6 +648,7 @@ void pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
         }
         e = pending_unshare(reg, at);
         pending_set_int(e, PEND_DUE, 0);
+        pending_set_int(e, PEND_LANDED, best);
         if (have_at) pending_set_int(e, PEND_WORK_SEQ, (int64_t)next());
         JS_FreeValue(pend_ctx(), e);
     }

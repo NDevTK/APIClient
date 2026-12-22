@@ -48,6 +48,8 @@
 #include "core/url/url.h"
 #include "core/url/url_search_params.h"
 #include "core/xhr/progress_event.h"
+#include "core/timing/event_loop.h"
+#include "core/timing/resource_timing.h"
 #include "core/xhr/xml_http_request.h"
 #include "core/timing/timer.h"
 #include "solver/c_alloc.h"
@@ -97,6 +99,7 @@ typedef struct {
     JSValue override_mime;     /* override MIME type — a JS string, or JS_NULL */
     JSValue response_headers;  /* the response's header list — an Array of [name, value] */
     JSValue status_text;       /* the response's status message — a JS string */
+    JSValue sent_at;           /* the moment a synchronous send() fetched at, for its resource timing entry; else undefined */
     JSValue response_url;      /* the response's URL — a JS string */
     JSValue received;          /* §3's received bytes, undecoded: §3.6.6 "get a text response" decodes them with
                                   the final encoding. */
@@ -165,7 +168,7 @@ static int g_run_stepid = -1;      /* the fetch/response lifecycle machine, mint
 static const uint16_t XHR_VALS[] = {
     XO(upload), XO(method), XO(url), XO(url_src), XO(author_headers), XO(request_body), XO(request_body_root),
     XO(override_mime),
-    XO(response_headers), XO(status_text), XO(response_url), XO(received), XO(response_object), XO(timeout),
+    XO(response_headers), XO(status_text), XO(sent_at), XO(response_url), XO(received), XO(response_object), XO(timeout),
 };
 static const CowRecord XHR_REC = { sizeof(XhrData), XHR_VALS, (int)(sizeof(XHR_VALS) / sizeof(XHR_VALS[0])) };
 
@@ -2348,6 +2351,8 @@ static int js_xhr_run_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
                 d->controller = d->url_address == FETCH_ADDRESS_UNKNOWN
                     ? engine_host_request_unaddressed_async(ctx, op, d->url_src, resume)
                     : engine_host_request_async(ctx, op, resume);
+                engine_host_request_timing(ctx, d->controller, "xmlhttprequest",
+                                           d->url_address == FETCH_ADDRESS_UNKNOWN ? d->url_src : d->url);
                 JS_FreeValue(ctx, resume);
                 free(op);
                 s->req = 0;
@@ -2364,6 +2369,7 @@ static int js_xhr_run_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
             s->req = d->url_address == FETCH_ADDRESS_UNKNOWN
                          ? engine_host_request_unaddressed(ctx, op, d->url_src)
                          : engine_host_request(ctx, op);
+            xhr_set(ctx, self, d, &d->sent_at, event_loop_now(ctx));
             free(op);
             s->hdr.stage = XR_WAIT;
             return JS_STEP_YIELD;
@@ -2402,6 +2408,16 @@ wait:
         if (s->req) {
             if (!engine_host_answered(s->req, &answer))
                 return JS_STEP_YIELD;
+            {
+                /* The flow was blocked on the answer, so no deadline ran beside it and the clock is its arrival. */
+                JSValue now = event_loop_now(ctx);
+
+                resource_timing_mark(ctx, &(ResourceTimingReport){
+                    d->url_address == FETCH_ADDRESS_UNKNOWN ? d->url_src : d->url, "xmlhttprequest", d->sent_at, now,
+                    JS_IsObject(answer) ? answer : JS_NULL, false });
+                JS_FreeValue(ctx, now);
+                xhr_set(ctx, self, d, &d->sent_at, JS_UNDEFINED);
+            }
             xhr_take_reply(ctx, self, d, answer);
             {
                 /* §3.5.6's fetch is answered by the trusted zone out of the network, not by a peer running a
@@ -3083,6 +3099,7 @@ static int js_xhr_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     d->author_headers = JS_NewArray(ctx);
     d->response_headers = JS_NewArray(ctx);
     d->status_text = JS_NewString(ctx, "");
+    d->sent_at = JS_UNDEFINED;
     d->response_url = JS_NewString(ctx, "");
     d->received = JS_NewArrayBufferCopy(ctx, (const uint8_t *)"", 0);
     d->timeout = JS_NewInt32(ctx, 0);   /* §3: "timeout — an unsigned integer, initially 0" */

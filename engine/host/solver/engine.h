@@ -784,6 +784,9 @@ uint32_t engine_host_request(JSContext *ctx, const char *op);
    flow's own, forked per arm as every rendezvous is; the flow cannot finish while it is owed. Returns the
    machine name, which the caller keeps as its fetch controller for engine_host_withdraw. */
 uint32_t engine_host_request_async(JSContext *ctx, const char *op, JSValueConst deliver);
+/* States what Fetch's report timing names the send `req` by, just asked in parallel: its initiator type, and its URL,
+   a String or an unknown (borrowed). Its reply's delivery makes the resource timing entry. */
+void engine_host_request_timing(JSContext *ctx, uint32_t req, const char *initiator, JSValueConst url);
 /* Fetch §2 Infrastructure's abort or terminate of the controller `req` names, from the page's own code on the
    flow that holds it (XHR §3.5.7 "The abort() method" step 1, §3.5.1 "The open() method" step 10): the
    running flow's async rendezvous whose machine name is `req` leaves its register. The send was handed to the

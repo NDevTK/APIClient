@@ -1546,7 +1546,7 @@ static int rendering_frame_before_arrival(JSContext *ctx, JSValueConst next, con
 {
     return event_loop_race_commutes(ctx, EVENT_LOOP_DEADLINE_RENDERING)
          ? event_loop_deadline_first_commuting(ctx, next, name)
-         : event_loop_deadline_first(ctx, next, name);
+         : event_loop_deadline_first(ctx, EVENT_LOOP_DEADLINE_RENDERING, next, name);
 }
 
 int rendering_run_opportunity(JSContext *ctx, bool due_only)

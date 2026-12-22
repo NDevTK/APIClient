@@ -1125,6 +1125,7 @@ static const IdlStepDecl AEL_DECL = { ael_step, sizeof(AelState), ael_visit, NUL
     X("onprogress", "progress", EH_GLOBAL | EH_XHR | EH_FILE_READER)                                                              \
     X("onratechange", "ratechange", EH_GLOBAL)                                                                   \
     X("onreset", "reset", EH_GLOBAL)                                                                             \
+    X("onresourcetimingbufferfull", "resourcetimingbufferfull", EH_PERFORMANCE)                                  \
     X("onresize", "resize", EH_GLOBAL | EH_WINDOW_REFLECTING | EH_VISUAL_VIEWPORT)                               \
     X("onscroll", "scroll", EH_GLOBAL | EH_WINDOW_REFLECTING | EH_VISUAL_VIEWPORT)                               \
     X("onscrollend", "scrollend", EH_GLOBAL | EH_VISUAL_VIEWPORT)                                                \

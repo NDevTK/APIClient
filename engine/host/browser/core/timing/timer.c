@@ -929,7 +929,7 @@ int timer_run_due(JSContext *ctx)
         } else if (!event_loop_before(docctx, now, whenv)) {
             /* Due exactly now. */
             event_loop_advance_to(docctx, whenv, whenv);
-        } else if (!event_loop_deadline_first(docctx, whenv, name.s)) {
+        } else if (!event_loop_deadline_first(docctx, EVENT_LOOP_DEADLINE_TIMER, whenv, name.s)) {
             /* Still ahead, and in this timeline an owed reply arrives first. The timer stays in its map, and
                the flow waits for the host. */
             JS_FreeValue(docctx, now);
