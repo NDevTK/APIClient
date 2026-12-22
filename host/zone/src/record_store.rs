@@ -279,9 +279,16 @@ pub struct Reporter {
     gaps: HashMap<Construct, (u32, u64)>,
     /// Its instance's parked searches as it last stated them.
     parked: HashMap<Search, ParkedSearch>,
+    /// The documents its instance holds, by the session's numbers for the zone's records of them.
+    speakers: Vec<usize>,
 }
 
 impl Reporter {
+    /// The documents the instance holds now are `speakers`, which the records it states next were seen in.
+    pub fn speak(&mut self, speakers: Vec<usize>) {
+        self.speakers = speakers;
+    }
+
     pub fn partition(&self) -> &str {
         &self.partition
     }
@@ -326,6 +333,8 @@ pub struct RecordStore {
     /// solver_match's two sides by its key: the API rows it joins, and the passive rows.
     api_by_request: HashMap<(String, String), BTreeSet<(String, Identity)>>,
     passive_by_request: HashMap<(String, String), Vec<u64>>,
+    /// The documents each API record was seen in, by the numbers its reporters' accounts held (`Reporter::speak`).
+    seen_in: HashMap<RowKey, Vec<usize>>,
 }
 
 /// solver_match, the join that shows a passive row beside the API rows naming the same request: an API row whose
@@ -363,6 +372,7 @@ impl RecordStore {
             claimed: BTreeMap::new(),
             api_by_request: HashMap::new(),
             passive_by_request: HashMap::new(),
+            seen_in: HashMap::new(),
         }
     }
 
@@ -398,6 +408,7 @@ impl RecordStore {
             counted: HashMap::new(),
             gaps: HashMap::new(),
             parked: HashMap::new(),
+            speakers: Vec::new(),
         }
     }
 
@@ -567,8 +578,19 @@ impl RecordStore {
         };
         let after = row.as_ref().and_then(solver_match_key);
         match row {
-            Some(row) => self.feed.upsert(Row::Api(Box::new(row))),
-            None => self.feed.remove(&key),
+            Some(row) => {
+                self.feed.upsert(Row::Api(Box::new(row)));
+                let seen = self.seen_in.entry(key).or_default();
+                for s in &r.speakers {
+                    if !seen.contains(s) {
+                        seen.push(*s);
+                    }
+                }
+            }
+            None => {
+                self.feed.remove(&key);
+                self.seen_in.remove(&key);
+            }
         }
         if before != after {
             let member = (r.partition.clone(), identity);
@@ -691,6 +713,12 @@ impl RecordStore {
             );
         }
         self.feed.upsert(Row::Refused(Box::new(row)));
+    }
+
+    /// The documents the API record `key` was seen in, oldest first: what the zone holds of the instances that stated it,
+    /// and nothing their rows say.
+    pub fn seen_in(&self, key: &RowKey) -> &[usize] {
+        self.seen_in.get(key).map_or(&[], Vec::as_slice)
     }
 
     /// The solver panel's rows and their changes.
@@ -1671,6 +1699,41 @@ mod tests {
         let asset = serde_json::json!({"identity": A, "asset": true}).to_string();
         assert!(s.records(&r, &page(asset)).is_empty());
         assert!(matched(&s, 0).is_empty() && matched(&s, 1).is_empty());
+    }
+
+    /// The documents a record was seen in are the ones the zone stated of its reporter: a row that names another
+    /// document, origin, partition or cookie changes none of them, and another partition's reporter of the same
+    /// identity adds none.
+    #[test]
+    fn a_record_was_seen_where_the_zone_says() {
+        let dir = Scratch::new("seen-in");
+        let mut s = dir.open();
+        let mut mine = s.reporter("https://a.test");
+        let mut other = s.reporter("https://evil.test");
+        mine.speak(vec![3]);
+        other.speak(vec![7]);
+        let mut lying: Value =
+            serde_json::from_str(&concrete_line(A, "https://a.test/api/me")).expect("a row");
+        for (member, claim) in [
+            ("document", "d1"),
+            ("origin", "https://a.test"),
+            ("partition", "https://a.test"),
+            ("topLevelSite", "https://a.test"),
+            ("cookie", "session=1"),
+        ] {
+            lying[member] = serde_json::json!(claim);
+        }
+        let page = |l: &str| format!("{RECORD_SPELLING}\n{l}\n");
+        let at = |p: &str| RowKey::Record(p.to_owned(), Identity::parse(A).expect("an identity"));
+        s.records(&other, &page(&lying.to_string()));
+        assert_eq!(s.seen_in(&at("https://a.test")), [0usize; 0]);
+        assert_eq!(s.seen_in(&at("https://evil.test")), [7]);
+        let honest = concrete_line(A, "https://a.test/api/me");
+        assert!(s.records(&mine, &page(&honest)).is_empty());
+        mine.speak(vec![3, 4]);
+        assert!(s.records(&mine, &page(&honest)).is_empty());
+        assert_eq!(s.seen_in(&at("https://a.test")), [3, 4]);
+        assert_eq!(s.seen_in(&at("https://evil.test")), [7]);
     }
 
     /// A gap row sums its reporters' latest counts; a re-stated count changes nothing; a falling count and a

@@ -339,6 +339,12 @@ impl Jar {
         out
     }
 
+    /// The names of the cookies `cookie_string` answers, in its order, an empty one a cookie with no name.
+    pub fn cookie_names(&mut self, uri: Uri<'_>, retrieval: Retrieval, now: i64) -> Vec<Vec<u8>> {
+        let list = self.retrieve(uri, retrieval, now);
+        list.iter().map(|c| c.name.clone()).collect()
+    }
+
     /// What a document at `uri` may see of the store: each cookie §5.8.2's non-HTTP retrieval answers, as a
     /// set-cookie-string (§4.1.1 Syntax) that stores that same cookie when §5.7 receives it from `uri`, so an
     /// engine instance's own store is filled with the document-visible view and never an HttpOnly cookie.
