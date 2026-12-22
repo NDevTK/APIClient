@@ -4098,6 +4098,24 @@ bool window_proxy_receiver_is_own_realm(JSContext *ctx, JSValueConst js_value)
            JS_VALUE_GET_PTR(nav) == JS_VALUE_GET_PTR(document_window_proxy(ctx));
 }
 
+JSContext *window_proxy_receiver_realm(JSContext *ctx, JSValueConst js_value)
+{
+    const ProxyData *p;
+    JSValue g;
+    bool own;
+
+    DCHECK(window_proxy_implements_window(js_value), "the realm of a receiver that is no Window was asked for");
+    if (window_proxy_is(js_value)) {
+        p = proxy_of(js_value);
+        if (p->destroyed || !world_doc_hosted(p->doc)) return NULL;
+        return p->realm ? p->realm : proxy_realm(ctx, js_value, p);
+    }
+    g = JS_GetGlobalObject(ctx);
+    own = JS_VALUE_GET_PTR(g) == JS_VALUE_GET_PTR(js_value);
+    JS_FreeValue(ctx, g);
+    return own ? ctx : realm_of_global(ctx, js_value);
+}
+
 /* Web IDL §3.7.6 "Attributes"' `jsValue`, resolved to the navigable the member is about. §3.7.6's
  * create-an-attribute-getter: "Let jsValue be the this value, if it is not null or undefined, or realm's global
  * object otherwise", then "Let R be the result of running the getter steps of attribute with idlObject as this".

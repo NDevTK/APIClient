@@ -66,6 +66,7 @@ static JSClassID g_top_level_url_slot;
 static JSClassID g_global_names_slot;
 /* High Resolution Time §4's time origin, as the realm's creator stated it. */
 static JSClassID g_time_origin_slot;
+static JSClassID g_held_values_slot;
 /* The flow that built the realm, as [doc, session, serial, epoch] of its FlowCreation, or zeros outside every
    flow. The realm exists only in that flow and its descendants, but the runtime holds it for all, since a delta
    does not capture it. */
@@ -525,6 +526,8 @@ void realm_install_intrinsics(JSContext *ctx, JSAgentRecord *agent, const char *
         g_owner_secure_slot = realm_value_declare(ctx, "HTML §8.1.3.5 the worker owner's secure-context answer");
     if (g_time_origin_slot == JS_INVALID_CLASS_ID)
         g_time_origin_slot = realm_value_declare(ctx, "HR-TIME §4 the environment's time origin");
+    if (g_held_values_slot == JS_INVALID_CLASS_ID)
+        g_held_values_slot = realm_value_declare(ctx, "Web IDL §3.7.6 the values this global's attributes hold");
     if (g_building_world_slot == JS_INVALID_CLASS_ID)
         g_building_world_slot = realm_value_declare(ctx, "the timeline (WorldId) that built the realm");
     {
@@ -537,6 +540,12 @@ void realm_install_intrinsics(JSContext *ctx, JSAgentRecord *agent, const char *
         JS_DefinePropertyValueUint32(ctx, rec, 2, JS_NewUint32(ctx, c.world.serial), JS_PROP_C_W_E);
         JS_DefinePropertyValueUint32(ctx, rec, 3, JS_NewUint32(ctx, c.epoch), JS_PROP_C_W_E);
         realm_value_set(ctx, g_building_world_slot, rec);
+    }
+    {
+        JSValue held = JS_NewObjectProto(ctx, JS_NULL);
+
+        CHECK(!JS_IsException(held), "realm: the record of its attributes' held values could not be allocated");
+        realm_value_set(ctx, g_held_values_slot, held);
     }
     if (JS_IsUndefined(time_origin)) {
         /* The environment is created by this build, so the agent's clock answers. */
@@ -616,6 +625,24 @@ bool realm_global_is_worker(JSContext *ctx)
 bool realm_global_is_worklet(JSContext *ctx)
 {
     return idl_global_names_are_worklet(realm_global_names(ctx));
+}
+
+void realm_hold_value(JSContext *ctx, const char *name, JSValueConst value)
+{
+    JSValue held = realm_value_get(ctx, g_held_values_slot);
+
+    CHECK(JS_DefinePropertyValueStr(ctx, held, name, JS_DupValue(ctx, value), JS_PROP_C_W_E) >= 0,
+          "realm: an attribute's held value could not be recorded");
+    JS_FreeValue(ctx, held);
+}
+
+JSValue realm_held_value(JSContext *ctx, const char *name)
+{
+    JSValue held = realm_value_get(ctx, g_held_values_slot), v = JS_GetPropertyStr(ctx, held, name);
+
+    JS_FreeValue(ctx, held);
+    DCHECKF(!JS_IsUndefined(v), "a Window's realm holds no value for `%s`, whose attribute its install mints", name);
+    return v;
 }
 
 JSContext *realm_of_global(JSContext *ctx, JSValueConst global)
@@ -733,6 +760,7 @@ void realm_intrinsics_free(void)
     g_global_names_slot = JS_INVALID_CLASS_ID;
     g_owner_secure_slot = JS_INVALID_CLASS_ID;
     g_time_origin_slot = JS_INVALID_CLASS_ID;
+    g_held_values_slot = JS_INVALID_CLASS_ID;
     g_building_world_slot = JS_INVALID_CLASS_ID;
 #if APICLIENT_DEV
     /* Records of realms that no teardown hook released. */

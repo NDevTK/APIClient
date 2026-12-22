@@ -16,6 +16,15 @@ static void probes_idlconv(const char *js, Probe *tab, int *n) {
           "initEvent%2CpreventDefault%2CstopImmediatePropagation%2CstopPropagation",
           "Web IDL §3.4.10: isTrusted is not each event's own accessor, or Event.prototype's members are not "
           "Chrome 159's" },
+        { "idlconv-msgev", "/api/ic-msgev",
+          "1%7CTypeError%7CTypeError%7CTypeError%7CTypeError%7C1%7C%5Bnull%2C%22%22%2C%22%22%2Cnull%2C1%5D",
+          "HTML §9.1: MessageEvent's `ports` or `source` did not convert by its type" },
+        { "idlconv-legacy", "/api/ic-legacy", "true%2Ctrue%2Cfalse%2Cy",
+          "DOM §2.2: returnValue, cancelBubble or initEvent did not do what Chrome 159's does" },
+        { "idlconv-window", "/api/ic-window", "111111111TypeErrortrue",
+          "Web IDL §3.7.6: a Window attribute's getter did not answer about its receiver" },
+        { "idlconv-pagex", "/api/ic-pagex", "5",
+          "CSSOM View §10: pageX read through another realm's getter is not the event's own" },
     };
 
     for (int i = 0; i < (int)COUNTOF(R); i++) {

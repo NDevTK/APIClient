@@ -7,6 +7,10 @@ static void probes_idlunk(const char *js, Probe *tab, int *n) {
     FORK_ROW(js, &jwk_tt, &jwk_why, "/api/iu-jwk", "r",
              "importKey's (BufferSource or JsonWebKey) over a member of a reply: a dictionary whose key importKey "
              "refuses, and a primitive the union refuses", "DataError", "TypeError");
+    const char *ret_why = NULL; int ret_tt = 1;
+
+    FORK_ROW(js, &ret_tt, &ret_why, "/api/iu-ret", "d",
+             "event.returnValue set to an unknown: a falsy one cancels and a truthy one does not", "false", "true");
     static const struct { const char *row, *at, *grade, *needle, *why; } R[] = {
         { "idlunk-ws", "wss://x.test/iu-ws", NULL, NULL,
           "new WebSocket(url, [rec.proto]) recorded no handshake" },
@@ -29,6 +33,7 @@ static void probes_idlunk(const char *js, Probe *tab, int *n) {
     }
     const Probe rows[] = {
         { "idlunk-jwk", jwk_tt, "/api/iu-jwk", SESS_EXPLORE, jwk_why },
+        { "idlunk-ret", ret_tt, "/api/iu-ret", SESS_EXPLORE, ret_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

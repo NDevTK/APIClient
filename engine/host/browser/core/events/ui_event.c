@@ -182,7 +182,6 @@ JSContext *ui_event_view_realm(JSContext *ctx, JSValueConst ev)
 {
     JSValue slots = ue_slots(ctx, ev), view;
     JSContext *realm;
-    bool own_global;
 
     DCHECK(JS_IsObject(slots),
            "a UIEvent's `view` was asked for as a realm on something with no UIEvent slots — the interface that "
@@ -205,20 +204,10 @@ JSContext *ui_event_view_realm(JSContext *ctx, JSValueConst ev)
                "those two produces");
         return realm;
     }
-    /* Named residual. Not covered: a realm's own global read through another realm's prototype, which the
-       assert below refuses and a release build answers from the reader's realm. Next diff builds:
-       realm_of_global (core/realm.h) here. Absence shows as: a frame's `pageX` getter called on the parent's
-       click stopping a dev build. */
-    own_global = window_proxy_is_window(ctx, view);
+    /* A Window itself: its own realm, which is not this one where the member is another realm's. */
+    realm = realm_of_global(ctx, view);
     JS_FreeValue(ctx, view);
-    DCHECK(own_global,
-           "a UIEvent's `view` is a Window that is neither a WindowProxy nor THIS realm's global, and a bare "
-           "global carries no route back to the realm it belongs to. It reaches here when a `view` set in one "
-           "realm is read through another realm's prototype. THE MISSING PRIMITIVE IS A Window -> JSContext MAP "
-           "FOR A REALM'S OWN GLOBAL — a WindowProxy already has one (window_proxy_realm) because it names a "
-           "navigable, and a global does not. Answering with the RUNNING realm would report the reader's "
-           "viewport as the event's Window's, which is the one-fact-answered-from-one-place defect itself");
-    return ctx;
+    return realm;
 }
 
 /* The active modifiers' names as the keys of a record with no prototype, so a name the page asks for is never

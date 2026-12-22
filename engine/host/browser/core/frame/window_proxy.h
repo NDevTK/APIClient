@@ -661,6 +661,11 @@ void window_proxy_install_window_getters(JSContext *ctx, JSValueConst global);
    Side-effect-free. */
 bool window_proxy_receiver_is_own_realm(JSContext *ctx, JSValueConst js_value);
 
+/* The realm of the Window a member's receiver is, which Web IDL §3.7.6's getter steps answer about: a WindowProxy's
+   active document's, or a Window's own. NULL for a proxy whose navigable was destroyed or is another instance's.
+   Borrowed. */
+JSContext *window_proxy_receiver_realm(JSContext *ctx, JSValueConst js_value);
+
 /* §7.2.2.1's `closed` — a fact about the NAVIGABLE, so the Window's getter and the proxy's read the same answer.
    It is the spec's OR: true if the browsing context is null (the destruction ran) or is closing is true.
    Per-flow: captured into the running flow's delta, so a sibling arm that never closed it still sees it open. */

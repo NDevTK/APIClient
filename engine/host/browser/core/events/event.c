@@ -722,9 +722,7 @@ static JSValue js_event_composed_path(JSContext *ctx, JSValueConst this_val, int
    initializer (initMessageEvent) runs this and then its own steps. False where the dispatch flag is set, and
    the caller stops too.
 
-   Named residual. Not covered: its step 3, which sets isTrusted to false. Next diff builds: that write, beside
-   the flags below. Absence shows as: `event.initEvent("x")` on a click a person made, after its dispatch,
-   leaving `event.isTrusted` true. */
+   Its step 4 sets the target to null; Chrome 159 leaves the last dispatch's target, and so does this. */
 bool event_reinit(JSContext *ctx, JSValueConst ev, JSValueConst type, bool bubbles, bool cancelable)
 {
     JSValue slots = event_slots(ctx, ev);
@@ -735,11 +733,11 @@ bool event_reinit(JSContext *ctx, JSValueConst ev, JSValueConst type, bool bubbl
                       JS_IsUndefined(type) ? JS_NewString(ctx, "undefined") : JS_DupValue(ctx, type));
     JS_SetPropertyStr(ctx, slots, "bubbles", JS_NewBool(ctx, bubbles));
     JS_SetPropertyStr(ctx, slots, "cancelable", JS_NewBool(ctx, cancelable));
-    /* its steps 2 and 4: the flags and the target */
+    /* its steps 2 and 3 */
     JS_SetPropertyStr(ctx, slots, "canceled", JS_FALSE);
     JS_SetPropertyStr(ctx, slots, "stopPropagation", JS_FALSE);
     JS_SetPropertyStr(ctx, slots, "stopImmediate", JS_FALSE);
-    JS_SetPropertyStr(ctx, slots, "target", JS_NULL);
+    JS_SetPropertyStr(ctx, slots, "isTrusted", JS_FALSE);
     /* Its step 1. An event createEvent built becomes dispatchable here. */
     JS_SetPropertyStr(ctx, slots, "initialized", JS_TRUE);
     JS_FreeValue(ctx, slots);
@@ -827,13 +825,9 @@ void event_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_event_class);
     JS_NewClass(JS_GetRuntime(ctx), g_event_class, &d);
     g_is_trusted_slot = realm_value_declare(ctx, "DOM §2.2 this realm's isTrusted getter");
-    /* The two attributes with setters.
-
-       Named residual. Not covered: their type, `boolean`, over an unknown. IDL_ANY crosses it, and the setters'
-       ToBoolean answers true for the Object it is represented by. Next diff builds: IDL_BOOLEAN here, as
-       initEvent has. Absence shows as: `event.returnValue = cfg.allow` never canceling, in any world. */
-    g_cancel_bubble_setid = idl_setter_id(ctx, IDL_ANY, false, js_event_set_cancel_bubble, 0);
-    g_return_value_setid  = idl_setter_id(ctx, IDL_ANY, false, js_event_set_return_value, 0);
+    /* The two attributes with setters. */
+    g_cancel_bubble_setid = idl_setter_id(ctx, IDL_BOOLEAN, false, js_event_set_cancel_bubble, 0);
+    g_return_value_setid  = idl_setter_id(ctx, IDL_BOOLEAN, false, js_event_set_return_value, 0);
     g_init_event_id = idl_method_id(ctx, INIT_ARGS, 3, js_event_init_event, 0);
     idl_optional_from(1);
     g_ctor_stepid = idl_method_id_dict(ctx, EVENT_CTOR_ARGS, 2, EVENT_INIT,

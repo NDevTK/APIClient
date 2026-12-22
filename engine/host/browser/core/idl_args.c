@@ -7214,14 +7214,16 @@ static int idl_global_attr_declare(IdlGetter getter, int magic, const char *name
 
 /* The wrapper: step 1.1.2's opening steps, then the member's getter with the resolved receiver.
 
-   Named residual. Not covered: a getter that ignores its receiver and answers from the realm it was installed
-   in, which is wrong only for a receiver from another navigable. It cannot be refused here, because the members
-   that read the receiver's navigable are right for one. Next diff builds: those getters read it, as `closed`
-   does through window_proxy_this_navigable. Absence shows as: `Object.getOwnPropertyDescriptor(window,
-   "location").get.call(frames[0])` returns this document's Location and not the child's. */
+   The getter runs in the receiver's realm, so one that answers from its realm answers for the receiver.
+
+   Named residual. Not covered: a receiver whose navigable was destroyed, whose Window this engine no longer reaches
+   from its proxy; the getter runs in its own realm. Next diff builds: the record of a destroyed navigable's last
+   Window. Absence shows as: `Object.getOwnPropertyDescriptor(window, "history").get.call(w)` answering this
+   document's History after `w`'s frame was removed, where Chrome 159 answers the frame's. */
 static JSValue idl_global_attribute_get(JSContext *ctx, JSValueConst this_val, int magic)
 {
     const IdlGlobalAttr *a;
+    JSContext *realm;
     JSValue js, r;
 
     DCHECK(magic >= 0 && magic < g_gattr_n,
@@ -7230,7 +7232,8 @@ static JSValue idl_global_attribute_get(JSContext *ctx, JSValueConst this_val, i
     a = &g_gattr[magic];
     js = idl_attribute_this(ctx, this_val, a->name, WP_SEC_GETTER, NULL, NULL);
     if (JS_IsException(js)) return JS_EXCEPTION;
-    r = a->getter(ctx, js, a->magic);   /* step 1.1.3 */
+    realm = window_proxy_receiver_realm(ctx, js);
+    r = a->getter(realm ? realm : ctx, js, a->magic);   /* step 1.1.3 */
     JS_FreeValue(ctx, js);
     return r;
 }
@@ -7482,32 +7485,37 @@ static JSValue idl_replaceable_set(JSContext *ctx, JSValueConst this_val, int ar
 }
 
 /* The getter of an attribute whose value the realm holds, such as its Document. data[0] is the value, which
-   makes it per realm, and data[1] the identifier. The receiver is resolved for its brand, though the answer
-   does not depend on it.
+   makes it per realm, and data[1] the identifier. A receiver of another realm is answered from that realm's
+   record of the same value (realm_held_value).
 
-   Named residual. Not covered: a receiver from another navigable, which the assert below refuses and release
-   answers with this realm's value. Next diff builds: getter steps for these members that read the receiver's
-   navigable, as `closed` does. Absence shows as: `Object.getOwnPropertyDescriptor(window,
-   "document").get.call(frames[0])` stopping a dev build where a browser answers the frame's document. */
+   Named residual. Not covered: a receiver whose navigable was destroyed, as at idl_global_attribute_get. */
 static JSValue idl_held_value_get(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                   int magic, JSValue *data)
 {
     const char *name;
-    JSValue js;
+    JSContext *realm;
+    JSValue js, v;
 
     (void)argc; (void)argv; (void)magic;
     name = JS_ToCString(ctx, data[1]);
     if (!name) return JS_EXCEPTION;
     js = idl_attribute_this(ctx, this_val, name, WP_SEC_GETTER, NULL, NULL);   /* steps 1.1.2.1 to 1.1.2.3 */
+    if (JS_IsException(js)) {
+        JS_FreeCString(ctx, name);
+        return JS_EXCEPTION;
+    }
+    realm = window_proxy_receiver_realm(ctx, js);
+    if (realm == ctx) {
+        v = JS_DupValue(ctx, data[0]);
+    } else if (realm != NULL) {
+        v = realm_held_value(realm, name);
+    } else {
+        DFAIL("a Window attribute was read on a navigable that was destroyed: build the record of its last Window");
+        v = JS_NULL;
+    }
     JS_FreeCString(ctx, name);
-    if (JS_IsException(js)) return JS_EXCEPTION;
-    DCHECK(window_proxy_receiver_is_own_realm(ctx, js),
-           "a held-value Window attribute was read with a receiver belonging to ANOTHER navigable — the value "
-           "on this getter is THIS realm's, so answering it is this realm's answer to a question about a "
-           "window that is not it. §3.7.6 runs the getter steps with idlObject as this; give this member "
-           "getter STEPS that read the receiver's realm rather than a value fixed at install time");
     JS_FreeValue(ctx, js);
-    return JS_DupValue(ctx, data[0]);
+    return v;
 }
 
 /* Asserts that an attribute minted here is on the realm's global, which says its interface is the realm's own.
@@ -7676,6 +7684,7 @@ static JSValue idl_held_value_getter(JSContext *ctx, const char *name, JSValue v
     /* the identifier, and not the function's composed name */
     d[1] = JS_NewString(ctx, name);
     CHECK(!JS_IsException(d[1]), "a held-value attribute's name could not be allocated");
+    realm_hold_value(ctx, name, value);
     g = JS_NewCFunctionData2(ctx, idl_held_value_get,
                              idl_accessor_name(nb, sizeof nb, name, IDL_ACCESSOR_GET), 0, 0, 2,
                              (JSValueConst *)d);

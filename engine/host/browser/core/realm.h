@@ -86,6 +86,10 @@ JSContext *realm_next_environment(JSContext *ctx, JSContext *prev);
  * that needs them does not have to hold a realm and a mask at once. */
 bool realm_global_is_worker(JSContext *ctx);
 bool realm_global_is_worklet(JSContext *ctx);
+/* The value the attribute `name` of this realm's global holds, for a read of it through another realm's getter (Web
+   IDL §3.7.6): recorded by the install, borrowed; read owned. */
+void realm_hold_value(JSContext *ctx, const char *name, JSValueConst value);
+JSValue realm_held_value(JSContext *ctx, const char *name);
 /* The realm whose global object is `global`, which must be one: Web IDL §3.1's associated realm of a global, as
    HTML's "relevant realm" reads it for a Window. Borrowed. */
 JSContext *realm_of_global(JSContext *ctx, JSValueConst global);

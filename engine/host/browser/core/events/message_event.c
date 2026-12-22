@@ -20,12 +20,6 @@
    unless the sender asked for it. Next diff builds: that slot, and postMessage's includeUserActivation. Absence
    shows as: `e.userActivation` answering undefined. */
 
-/* Named residual. Not covered: `source` and `ports` converted by their types. Both are declared `any` and
-   converted in the bodies, so `ports` is read by its length and not by its iterator: a Set of ports gives none,
-   an array-like object gives its ports where Chrome 159 throws, null is taken, and a getter or a Proxy of the
-   page runs inside a C loop whose bound the page chooses. Next diff builds: IDL_SEQUENCE_INTERFACE for `ports`
-   and IDL_INTERFACE_NULLABLE with a predicate for `source`, in the dictionary and in initMessageEvent. Absence
-   shows as: `new MessageEvent("m", {ports: new Set([port])}).ports.length` answering 0. */
 #include <stdio.h>
 #include <string.h>
 
@@ -75,52 +69,37 @@ bool message_event_is(JSContext *ctx, JSValueConst v)
     return ok;
 }
 
-/* ---- the two members converted here ---------------------------------------------------------------------- */
+/* ---- the two members of interface type --------------------------------------------------------------------- */
 
-/* MessageEventSource?. Returns 1, or 0 with a TypeError live. No ServiceWorker object exists here to match the
-   union's third arm. */
-static int message_source_ok(JSContext *ctx, JSValueConst v)
+/* MessageEventSource, a union of WindowProxy, MessagePort and ServiceWorker, as the types' brand. No ServiceWorker
+   object exists here to match the third arm. */
+static bool message_source_is(JSContext *ctx, JSValueConst v)
 {
-    if (JS_IsNull(v) || JS_IsUndefined(v))
-        return 1;
-    if (message_port_is(v) || window_proxy_is_window(ctx, v))
-        return 1;
-    JS_ThrowTypeError(ctx, "a MessageEvent's `source` must be a WindowProxy, a MessagePort or a ServiceWorker");
-    return 0;
+    return message_port_is(v) || window_proxy_is_window(ctx, v);
 }
 
-/* The FrozenArray of `ports` (Web IDL §3.2.27), from the Array of message_event_ports_of or from what the page
-   passed. Owned, or JS_EXCEPTION. */
-static JSValue ports_from_sequence(JSContext *ctx, JSValueConst v)
+static bool message_port_brand(JSContext *ctx, JSValueConst v)
+{
+    (void)ctx;
+    return message_port_is(v);
+}
+
+/* The FrozenArray of `ports` (Web IDL §3.2.27) over `list`, an Array of the engine's own: the converted sequence,
+   message_event_ports_of's, or undefined for none. An unknown sequence stays itself. Owned, or JS_EXCEPTION. */
+static JSValue ports_frozen(JSContext *ctx, JSValueConst list)
 {
     JSValue arr;
     int64_t n = 0;
-    uint32_t i;
 
-    if (JS_IsUndefined(v) || JS_IsNull(v)) {
-        n = 0;
-    } else {
-        JSValue len;
-        if (!JS_IsObject(v))
-            return JS_ThrowTypeError(ctx, "a MessageEvent's `ports` must be a sequence");
-        len = JS_GetPropertyStr(ctx, v, "length");
-        if (JS_IsException(len))
-            return len;
-        if (JS_ToInt64(ctx, &n, len) < 0) { JS_FreeValue(ctx, len); return JS_EXCEPTION; }
-        JS_FreeValue(ctx, len);
-    }
+    if (concolic_is(list)) return JS_DupValue(ctx, list);
     arr = JS_NewArray(ctx);
-    if (JS_IsException(arr))
-        return arr;
-    /* Each element is a MessagePort, or the conversion throws. */
-    for (i = 0; i < (uint32_t)n; i++) {
-        JSValue e = JS_GetPropertyUint32(ctx, v, i);
-        if (JS_IsException(e)) { JS_FreeValue(ctx, arr); return JS_EXCEPTION; }
-        if (!message_port_is(e)) {
-            JS_FreeValue(ctx, e);
-            JS_FreeValue(ctx, arr);
-            return JS_ThrowTypeError(ctx, "a MessageEvent's `ports` must contain MessagePorts");
-        }
+    if (JS_IsException(arr)) return arr;
+    DCHECK(JS_IsUndefined(list) || JS_IsArray(list), "a MessageEvent's ports are not the engine's own list");
+    if (JS_IsArray(list) && JS_GetLength(ctx, list, &n) < 0) { JS_FreeValue(ctx, arr); return JS_EXCEPTION; }
+    for (uint32_t i = 0; i < (uint32_t)n; i++) {
+        JSValue e = JS_GetPropertyUint32(ctx, list, i);
+
+        DCHECK(message_port_is(e), "a MessageEvent's converted ports hold a value that is not a MessagePort");
         JS_DefinePropertyValueUint32(ctx, arr, i, e, JS_PROP_C_W_E);
     }
     if (idl_freeze_array(ctx, arr) < 0) { JS_FreeValue(ctx, arr); return JS_EXCEPTION; }
@@ -207,7 +186,7 @@ JSValue message_event_new(JSContext *ctx, const char *type, JSValueConst data, J
     ev = event_new_derived(ctx, message_event_proto(ctx), t, false, false, false, /*trusted*/ true);
     JS_FreeValue(ctx, t);
     if (JS_IsException(ev)) return ev;
-    ports = ports_from_sequence(ctx, ports_in);
+    ports = ports_frozen(ctx, ports_in);
     if (JS_IsException(ports)) { JS_FreeValue(ctx, ev); return JS_EXCEPTION; }
     if (me_init_slots(ctx, ev, data, origin, last_event_id, source, ports) < 0) {
         JS_FreeValue(ctx, ev);
@@ -241,9 +220,7 @@ static JSValue js_me_get(JSContext *ctx, JSValueConst this_val, int magic)
     return v;
 }
 
-/* Named residual. Not covered: `undefined` passed for data, origin or lastEventId, which stays in the slot where
-   the IDL's default belongs. Next diff builds: idl_arg_default for those three (Web IDL §3.6 step 15.4.1).
-   Absence shows as: `e.origin` answering undefined after `e.initMessageEvent("m", false, false, 1, undefined)`. */
+/* The declaration has converted every argument and placed the IDL's defaults, `ports` aside. */
 static JSValue js_me_init(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     JSValue slots, ports;
@@ -251,23 +228,20 @@ static JSValue js_me_init(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     (void)magic;
     if (!message_event_is(ctx, this_val))
         return JS_ThrowTypeError(ctx, "not a MessageEvent");
-    if (argc > 6 && !message_source_ok(ctx, argv[6]))
-        return JS_EXCEPTION;
-    ports = ports_from_sequence(ctx, argc > 7 ? argv[7] : JS_UNDEFINED);
+    DCHECK(argc >= 7, "initMessageEvent's body ran without the defaults its declaration places");
+    ports = ports_frozen(ctx, argc > 7 ? argv[7] : JS_UNDEFINED);
     if (JS_IsException(ports))
         return JS_EXCEPTION;
-    if (!event_reinit(ctx, this_val, argc > 0 ? argv[0] : JS_UNDEFINED,
-                      argc > 1 && JS_ToBool(ctx, argv[1]), argc > 2 && JS_ToBool(ctx, argv[2]))) {
+    if (!event_reinit(ctx, this_val, argv[0], JS_ToBool(ctx, argv[1]), JS_ToBool(ctx, argv[2]))) {
         JS_FreeValue(ctx, ports);
         return JS_UNDEFINED;   /* an event being dispatched is left alone */
     }
     slots = me_slots(ctx, this_val);
     if (idl_slots_put(ctx, slots, "ports", ports) < 0 ||
-        idl_slots_put(ctx, slots, "data", argc > 3 ? JS_DupValue(ctx, argv[3]) : JS_NULL) < 0 ||
-        idl_slots_put(ctx, slots, "origin", argc > 4 ? JS_DupValue(ctx, argv[4]) : JS_NewString(ctx, "")) < 0 ||
-        idl_slots_put(ctx, slots, "lastEventId", argc > 5 ? JS_DupValue(ctx, argv[5]) : JS_NewString(ctx, "")) < 0 ||
-        idl_slots_put(ctx, slots, "source",
-                      argc > 6 && !JS_IsUndefined(argv[6]) ? JS_DupValue(ctx, argv[6]) : JS_NULL) < 0) {
+        idl_slots_put(ctx, slots, "data", JS_DupValue(ctx, argv[3])) < 0 ||
+        idl_slots_put(ctx, slots, "origin", JS_DupValue(ctx, argv[4])) < 0 ||
+        idl_slots_put(ctx, slots, "lastEventId", JS_DupValue(ctx, argv[5])) < 0 ||
+        idl_slots_put(ctx, slots, "source", JS_DupValue(ctx, argv[6])) < 0) {
         JS_FreeValue(ctx, slots);
         return JS_EXCEPTION;
     }
@@ -281,63 +255,49 @@ static JSValue js_me_init(JSContext *ctx, JSValueConst this_val, int argc, JSVal
 static const IdlArgType ME_CTOR_ARGS[2] = { IDL_DOMSTRING, IDL_DICT };
 static const IdlDictMember ME_INIT[] = {
     { "bubbles", IDL_BOOLEAN }, { "cancelable", IDL_BOOLEAN }, { "composed", IDL_BOOLEAN },
-    { "data", IDL_ANY, false, NULL, 1 }, { "lastEventId", IDL_DOMSTRING, false, NULL, 1 },
-    { "origin", IDL_USVSTRING, false, NULL, 1 },
-    { "ports", IDL_ANY, false, NULL, 1 }, { "source", IDL_ANY, false, NULL, 1 },
+    { "data", IDL_ANY, false, NULL, 1, NULL, IDL_DEFAULT_NULL },
+    { "lastEventId", IDL_DOMSTRING, false, NULL, 1, NULL, IDL_DEFAULT_STRING, "" },
+    { "origin", IDL_USVSTRING, false, NULL, 1, NULL, IDL_DEFAULT_STRING, "" },
+    { "ports", IDL_SEQUENCE_INTERFACE, false, NULL, 1, .iface_is = message_port_brand, .iface_name = "MessagePort" },
+    { "source", IDL_INTERFACE_NULLABLE, false, NULL, 1, NULL, IDL_DEFAULT_NULL,
+      .iface_is = message_source_is, .iface_name = "MessageEventSource" },
 };
 
 static JSValue js_me_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     JSValueConst init = argc > 1 ? argv[1] : JS_UNDEFINED;
-    JSValue ev, ports, data, origin, last_id, source;
+    JSValue ev, ports, frozen;
 
     (void)magic;
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "MessageEvent constructor requires a type");
-
-    /* Without a dictionary every member is absent. With one, the declaration has converted it, so these reads
-       run no page code. */
-    if (JS_IsObject(init)) {
-        data    = JS_GetPropertyStr(ctx, init, "data");
-        origin  = JS_GetPropertyStr(ctx, init, "origin");
-        last_id = JS_GetPropertyStr(ctx, init, "lastEventId");
-        source  = JS_GetPropertyStr(ctx, init, "source");
-        ports   = JS_GetPropertyStr(ctx, init, "ports");
-    } else {
-        data = origin = last_id = source = ports = JS_UNDEFINED;
+    DCHECK(JS_IsObject(init), "a MessageEvent was constructed without its converted eventInitDict");
+    ports = idl_dict_get(ctx, init, "ports");
+    frozen = ports_frozen(ctx, ports);
+    JS_FreeValue(ctx, ports);
+    if (JS_IsException(frozen)) return frozen;
+    /* An event the page constructs is untrusted. */
+    ev = event_new_derived(ctx, message_event_proto(ctx), argv[0], idl_dict_bool(ctx, init, "bubbles"),
+                           idl_dict_bool(ctx, init, "cancelable"), idl_dict_bool(ctx, init, "composed"),
+                           /*trusted*/ false);
+    if (JS_IsException(ev)) {
+        JS_FreeValue(ctx, frozen);
+        return ev;
     }
-    if (!message_source_ok(ctx, source)) {
-        ev = JS_EXCEPTION;
-    } else {
-        JSValue frozen = ports_from_sequence(ctx, ports);
-        if (JS_IsException(frozen)) {
-            ev = JS_EXCEPTION;
-        } else {
-            /* An event the page constructs is untrusted. */
-            ev = event_new_derived(ctx, message_event_proto(ctx), argv[0],
-                                   idl_dict_bool(ctx, init, "bubbles"),
-                                   idl_dict_bool(ctx, init, "cancelable"),
-                                   idl_dict_bool(ctx, init, "composed"), /*trusted*/ false);
-            if (JS_IsException(ev)) {
-                JS_FreeValue(ctx, frozen);
-            } else {
-                JSValue d = JS_IsUndefined(data) ? JS_NULL : data;          /* the IDL's `= null` */
-                JSValue o = JS_IsUndefined(origin) ? JS_NewString(ctx, "") : JS_DupValue(ctx, origin);
-                JSValue l = JS_IsUndefined(last_id) ? JS_NewString(ctx, "") : JS_DupValue(ctx, last_id);
-                if (me_init_slots(ctx, ev, d, o, l, source, frozen) < 0) {
-                    JS_FreeValue(ctx, ev);
-                    ev = JS_EXCEPTION;
-                }
-                JS_FreeValue(ctx, o);
-                JS_FreeValue(ctx, l);
-            }
+    {
+        JSValue data = idl_dict_get(ctx, init, "data"), origin = idl_dict_get(ctx, init, "origin");
+        JSValue last_id = idl_dict_get(ctx, init, "lastEventId"), source = idl_dict_get(ctx, init, "source");
+        int r = me_init_slots(ctx, ev, data, origin, last_id, source, frozen);
+
+        JS_FreeValue(ctx, data);
+        JS_FreeValue(ctx, origin);
+        JS_FreeValue(ctx, last_id);
+        JS_FreeValue(ctx, source);
+        if (r < 0) {
+            JS_FreeValue(ctx, ev);
+            return JS_EXCEPTION;
         }
     }
-    JS_FreeValue(ctx, data);
-    JS_FreeValue(ctx, origin);
-    JS_FreeValue(ctx, last_id);
-    JS_FreeValue(ctx, source);
-    JS_FreeValue(ctx, ports);
     return ev;
 }
 
@@ -356,7 +316,7 @@ void message_event_init(JSContext *ctx)
     JSClassDef d = { "MessageEvent" };
     static const IdlArgType INIT_ARGS[8] = {
         IDL_DOMSTRING, IDL_BOOLEAN, IDL_BOOLEAN, IDL_ANY,
-        IDL_USVSTRING, IDL_DOMSTRING, IDL_ANY, IDL_ANY,
+        IDL_USVSTRING, IDL_DOMSTRING, IDL_INTERFACE_NULLABLE, IDL_SEQUENCE_INTERFACE,
     };
 
     DCHECK(!g_ready, "message_event_init ran twice — the interface is declared once per AGENT");
@@ -366,6 +326,14 @@ void message_event_init(JSContext *ctx)
     JS_NewClass(JS_GetRuntime(ctx), g_me_class, &d);
     g_init_me_id = idl_method_id(ctx, INIT_ARGS, 8, js_me_init, 0);
     idl_optional_from(1);
+    idl_arg_default(1, IDL_DEFAULT_FALSE, NULL);
+    idl_arg_default(2, IDL_DEFAULT_FALSE, NULL);
+    idl_arg_default(3, IDL_DEFAULT_NULL, NULL);
+    idl_arg_default(4, IDL_DEFAULT_STRING, "");
+    idl_arg_default(5, IDL_DEFAULT_STRING, "");
+    idl_arg_default(6, IDL_DEFAULT_NULL, NULL);
+    idl_arg_iface(6, message_source_is, "MessageEventSource");
+    idl_arg_iface(7, message_port_brand, "MessagePort");
     g_ctor_stepid = idl_method_id_dict(ctx, ME_CTOR_ARGS, 2, ME_INIT,
                                        (int)(sizeof(ME_INIT) / sizeof(ME_INIT[0])), js_me_ctor, 0);
     idl_optional_from(1);   /* eventInitDict is optional */

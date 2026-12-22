@@ -33,6 +33,13 @@ static const char HTML_IDLUNK[] =
     "  document.body.lang = 'x'; document.body.title = 'y';"
     "});"
     "</script>"
+    /* §3.2.3 at DOM §2.2's returnValue setter: both truth values of an unknown string. */
+    "<script>"
+    "fetch('/api/idlunk').then(function (r) { return r.json(); }).then(function (rec) {"
+    "  var e = new Event('x', {cancelable: true}); e.returnValue = rec.text;"
+    "  fetch('/api/iu-ret?d=' + e.defaultPrevented);"
+    "});"
+    "</script>"
     TF_CANVAS_INK
     "</body></html>";
 
