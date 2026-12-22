@@ -761,6 +761,8 @@ typedef struct {
     long performed;   /* 'M': each operation its path took (flow.h's `op_log`), after its 'm' records */
     long joins;       /* 'J' and 'Q': each join its path took, then each it is owed (flow.h's `join_log`), after 'M' */
     long declines;    /* 'D': each refusal its path took (flow.h's `decl_slot`), after its 'J' and 'Q' records */
+    long acts;        /* 'L': each of the person's acts a member's path re-executes, once per document; 'A': where the
+                         path of the member before it took them (act_replay.h's act_replay_took), after its 'D' */
     long replies;     /* 'R': the reply records registers name (park_rec_reply), once per document */
     long refires;     /* 'F': each re-fire a member names (park_rec_refire), once per document */
     /* 'N': the DOM delta in the cross-session form (cold.c's park_dom_member) — blocks (frozen segments, once
@@ -1107,6 +1109,8 @@ typedef struct {
     long joins;
     /* The 'D' records: under the same build each appended to the refusals of the flow before it, else skipped. */
     long declines, declines_skipped;
+    /* The 'L' and 'A' records, each act of a resumed list and each member's path over one. */
+    long acts;
     /* The 'R' records: under the same build, each added to this session's store and its reply written again
        identical to the record's bytes or not; skipped under another. `register_replies` counts the parks of the
        'e' records read that name one, each resolved to the record an 'R' rebuilt. */
