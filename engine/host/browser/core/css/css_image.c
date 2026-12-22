@@ -12,6 +12,7 @@
 #include "check.h"
 #include "core/css/css_gradient.h"
 #include "core/css/css_image.h"
+#include "core/css/css_image_set.h"
 #include "core/css/css_value_parse.h"
 
 /* A CSS keyword comparison over a span. CSS Syntax §4 makes an ident and a function name ASCII
@@ -86,15 +87,18 @@ CssImageKind css_image_kind(const char *text, size_t len)
         css_gradient_syntax_free(&g);
         return CSS_IMAGE_GRADIENT;
     }
-    if (img_word_is(name, name_len, "image") || img_word_is(name, name_len, "image-set") ||
-        img_word_is(name, name_len, "cross-fade") || img_word_is(name, name_len, "element"))
-        DFAIL("a component value names one of css-images-4 §2 \"2D Image Values: the <image> type\"'s FOUR "
-              "extra arms — `<image()>`, `<image-set()>`, `<cross-fade()>` or `<element()>` — which "
-              "css-images-3 §2's `<image> = <url> | <gradient>` does not have. Each is a real production with "
-              "its own section in css-images-4, and each is a value a page can legitimately write, so "
-              "refusing it here DROPS a valid declaration rather than reporting a gap. BUILD the arm the "
-              "crash names; `image-set()` is the one a real page reaches first, since it is how a bundle "
-              "ships a 2x asset");
+    if (img_word_is(name, name_len, "image-set") || img_word_is(name, name_len, "-webkit-image-set")) {
+        CssImageSet set;
+        bool ok = css_image_set_parse(text, len, &set);
+
+        if (ok) css_image_set_free(&set);
+        return ok ? CSS_IMAGE_SET : CSS_IMAGE_NOT_AN_IMAGE;
+    }
+    if (img_word_is(name, name_len, "image") || img_word_is(name, name_len, "cross-fade") ||
+        img_word_is(name, name_len, "element"))
+        DFAIL("a component value names one of css-images-4 §2 \"2D Image Values: the <image> type\"'s `<image()>`, "
+              "`<cross-fade()>` or `<element()>`, which a page can validly write and refusing it here drops. Build "
+              "the arm the value names");
     return CSS_IMAGE_NOT_AN_IMAGE;
 }
 

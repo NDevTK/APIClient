@@ -709,11 +709,12 @@ static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_el
     layers = bp_list_item(images, 0, probe, sizeof probe);
     free(images);
     for (i = layers; i-- > 0;) {
-        char *item = bp_layer_value(src, "background-image", i), *url = NULL, *origin, *clip, *size, *repeat,
+        char *computed = bp_layer_value(src, "background-image", i), *item, *url = NULL, *origin, *clip, *size, *repeat,
              *position, *attach, *placed, axes[2][16];
         const char *pos[2];
         double area[4], tile[4], step[2], ins[4] = { 0, 0, 0, 0 }, nat[2] = { 0, 0 };
-        CssImageKind kind = strcmp(item, "none") ? css_image_kind(item, strlen(item)) : CSS_IMAGE_NOT_AN_IMAGE;
+        CssImageKind kind;
+        double dppx = 1.0;
         ImageOrientation orientation = IMAGE_ORIENTATION_TOP_LEFT;
         JSValue img = JS_UNDEFINED;
         uint32_t nw = 0, nh = 0, dw = 0, dh = 0;
@@ -722,7 +723,10 @@ static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_el
         int area_kind = 0, clip_kind = 0, k;
         bool paints;
 
-        if (kind == CSS_IMAGE_URL && realm != NULL && (url = css_image_url(item, strlen(item))) != NULL)
+        item = realm != NULL ? style_image_used(realm, computed, &dppx) : NULL;
+        kind = item != NULL ? css_image_kind(item, strlen(item)) : CSS_IMAGE_NOT_AN_IMAGE;
+        free(computed);
+        if (kind == CSS_IMAGE_URL && (url = css_image_url(item, strlen(item))) != NULL)
             img = style_image_bitmap(realm, url);
         if (kind == CSS_IMAGE_NOT_AN_IMAGE || (kind == CSS_IMAGE_URL && !JS_IsObject(img))) {
             free(url);
@@ -734,8 +738,8 @@ static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_el
             orientation = bitmap_image_drawn_orientation(st->ctx, img,
                                                          !css_computed_keyword_is(src, "image-orientation", CSS_KEYWORD_NONE));
             image_orientation_drawn_size(orientation, nw, nh, &dw, &dh);
-            nat[0] = dw;
-            nat[1] = dh;
+            nat[0] = dw / dppx;
+            nat[1] = dh / dppx;
         }
         origin = bp_layer_value(src, "background-origin", i);
         clip = bp_layer_value(src, "background-clip", i);

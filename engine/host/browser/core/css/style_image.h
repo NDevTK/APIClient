@@ -9,9 +9,8 @@
  * whose `content` is declared; not for `display: none`, its descendants, or a declaration that lost the cascade. One url is asked once
  * for the document's life.
  *
- * Named residual. Not covered: `image-set()`, and the urls of mask-image, border-image-source, list-style-image, cursor and
- * content, which Chrome fetches at the same event. Next: the option an image-set selects, then each of those
- * properties as its paint is built. Absence shows as: no request for a list bullet's image. */
+ * Named residual. Not covered: the urls of mask-image, border-image-source, list-style-image, cursor and content, which
+ * Chrome fetches at the same event. Next: each of those properties as its paint is built. Absence shows as: no request for a list bullet's image. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_STYLE_IMAGE_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_STYLE_IMAGE_H
 
@@ -23,6 +22,10 @@
 void style_image_init(JSContext *ctx);
 void style_image_install(JSContext *ctx);
 void style_image_free(JSRuntime *rt);
+
+/* The image a layer's computed value `item` draws in `ctx`'s document: itself, at 1 image pixel a CSS pixel, or the option an
+   image-set() selects at the viewport's device pixel ratio, at `*dppx`. OWNED; NULL where it draws none. */
+char *style_image_used(JSContext *ctx, const char *item, double *dppx);
 
 /* Starts the fetch of each image the style of `el` and of its ::before and ::after names and the document has not asked for.
    Nothing where `el` is not rendered. The style change event's walk calls it with the styles of `el`'s flat-tree ancestors
