@@ -3315,9 +3315,13 @@ JSValue html_form_select_option_list(JSContext *ctx, lxb_dom_node_t *select)
 }
 
 /* HTML §4.10.7 "The select element"'s display size: the `size` attribute by the rules for parsing non-negative integers, or
-   where it has none, 4 with `multiple` and 1 without. The standard makes `size=0` a display size of 0; Chrome 159 reads it
-   as no size (HTMLSelectElement::ParseAttribute), so its list box has four rows and its drop-down selects its first
-   option. */
+   where it has none, 4 with `multiple` and 1 without. The standard makes `size=0` a display size of 0, and §15.5.16 "The
+   select element" gives a list box four rows only where there is no valid value; Chrome 159.0.8154.112 reads it as no size
+   (HTMLSelectElement::ParseAttribute; measured by the listbox document's boxes), so its list box has four rows and its
+   drop-down selects its first option.
+   Named residual. Not covered: a `size` written from an unknown is its example's, with no fork over the others. Next diff
+   builds: the attribute's unknown read here and its integer's partition (1, more than 1, none) forked. Absence shows as: a
+   select whose size the address gives laid out only as a drop-down box. */
 long html_form_select_display_size(lxb_dom_element_t *sel)
 {
     size_t len = 0;
