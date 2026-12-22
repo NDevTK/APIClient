@@ -4115,8 +4115,8 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     /* §7.2.2.1 step 3: an empty or omitted URL leaves urlRecord null, and step 16.1 then does not navigate, so
        `open("", "_self")` changes nothing. */
     url_is_null = !unaddressed && (url == NULL || *url == '\0');
-    /* The arrival (see above). */
-    if (argc > 0 && !url_is_null && hdr->stage == OPEN_CHOOSE && solve_url_sink(ctx, argv[0])) {
+    /* The arrival (see above). An unknown whose example is empty is not empty in every world. */
+    if (argc > 0 && (!url_is_null || concolic_is(argv[0])) && hdr->stage == OPEN_CHOOSE && solve_url_sink(ctx, argv[0])) {
         JS_FreeValue(ctx, url_v);
         if (url) JS_FreeCString(ctx, url);
         if (target) JS_FreeCString(ctx, target);
