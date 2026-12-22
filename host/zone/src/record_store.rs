@@ -32,7 +32,8 @@ use sha2::{Digest, Sha256};
 
 use crate::document_name::{document_of_world, name_parent};
 use crate::groups::{Groups, Moved};
-use crate::observed::{self, Endpoint, Exchange};
+use crate::observed::{self, Endpoint, Exchange, Kept};
+use crate::splits::{self, Splits};
 use crate::{api_row, entry_row, finding_row, parked_row};
 
 /// A reporter of this store, numbered from 1; 0 files what an earlier session restored.
@@ -50,6 +51,8 @@ const ENTRY_SPELLING: &str = "entry-rows/3";
 const SLACK_LINES: u64 = 64;
 /// The index file's name in the store's directory, and its first line.
 const INDEX_FILE: &str = "profile.index";
+/// The reader's splits, in the same directory (splits.rs).
+const SPLITS_FILE: &str = "profile.splits";
 const INDEX_MAGIC: &str = "apiclient-record-index/1";
 
 /// One identity's place in its set.
@@ -359,6 +362,8 @@ pub struct RecordStore {
     /// a claim, under the partition.
     proven: BTreeSet<(String, Search)>,
     claimed: BTreeMap<(String, Search), Identity>,
+    /// The guesses of an endpoint's unknowns the reader split.
+    splits: Splits,
     /// The API records by endpoint.
     groups: Groups,
     /// The endpoints the person's page sent requests to.
@@ -393,6 +398,7 @@ impl RecordStore {
             finding_kept: BTreeMap::new(),
             proven: BTreeSet::new(),
             claimed: BTreeMap::new(),
+            splits: Splits::load(&dir.join(SPLITS_FILE)),
             groups: Groups::default(),
             observed: HashMap::new(),
             seen_in: HashMap::new(),
@@ -722,18 +728,29 @@ impl RecordStore {
     /// the session's number for the zone's record of the document that sent it; the endpoints where it is the first of its
     /// shape.
     pub fn observed(&mut self, x: Exchange, document: Option<usize>) -> Vec<GroupKey> {
-        let (body, keys) = observed::read(&x);
+        let sent = Kept {
+            exchange: x,
+            documents: document.into_iter().collect(),
+            times: 1,
+        };
+        self.sent(&sent, |_| true)
+    }
+
+    /// `sent` added to each endpoint it was sent to that `to` takes; those where it is the first of its shape.
+    fn sent(&mut self, sent: &Kept, to: impl Fn(&GroupKey) -> bool) -> Vec<GroupKey> {
+        let (body, keys) = observed::read(&sent.exchange, &self.splits);
         let mut new = Vec::new();
-        for key in keys {
+        for key in keys.into_iter().filter(to) {
+            let split = self.splits.of(&key);
             let e = self
                 .observed
                 .entry(key.clone())
-                .or_insert_with(|| Endpoint::new(key.clone()));
-            if e.add(x.clone(), body.clone(), document) {
+                .or_insert_with(|| Endpoint::new(key.clone(), split));
+            if e.add(sent, body.clone()) {
                 new.push(key.clone());
             }
             self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
-            let moved = self.groups.observe(&key);
+            let moved = self.groups.observe(&key, &self.splits);
             self.regroup(moved);
         }
         new
@@ -741,9 +758,44 @@ impl RecordStore {
 
     /// API record `a` as it stands now, in its endpoint's group and in the feed.
     fn api_row(&mut self, a: ApiRow) {
-        let moved = self.groups.put(&a);
+        let moved = self.groups.put(&a, &self.splits);
         self.regroup(moved);
         self.feed.upsert(Row::Api(Box::new(a)));
+    }
+
+    /// Segment `segment` of endpoint `key`, which a guess groups, split into its values for this and every later session,
+    /// or its split undone; whether that changed anything. The records and what the page sent stand under their new
+    /// endpoints at once, and the ones they left are gone from the feed.
+    pub fn split(&mut self, key: &GroupKey, segment: usize, split: bool) -> bool {
+        if !self.splits.set(key, segment, split) {
+            return false;
+        }
+        for (partition, identity) in self.groups.alike(key) {
+            let Some(Row::Api(a)) = self.feed.get(&RowKey::Record(partition, identity)) else {
+                panic!("a group holds a record the feed does not")
+            };
+            let moved = self.groups.put(a, &self.splits);
+            self.regroup(moved);
+        }
+        let sent = self.observed.keys().filter(|k| splits::alike(k, key));
+        let sent: Vec<GroupKey> = sent.cloned().collect();
+        let gone: Vec<Endpoint> = sent
+            .iter()
+            .filter_map(|k| self.observed.remove(k))
+            .collect();
+        for k in &sent {
+            let moved = self.groups.forget(k, &self.splits);
+            self.regroup(moved);
+            self.feed.remove(&RowKey::Observed(k.clone()));
+        }
+        for (k, e) in sent.iter().zip(gone) {
+            for kept in e.into_kept() {
+                self.sent(&kept, |to| {
+                    (&to.method, &to.operation) == (&k.method, &k.operation)
+                });
+            }
+        }
+        true
     }
 
     /// The rows `moved` names stated again.
@@ -2130,6 +2182,82 @@ mod tests {
         assert_eq!(groups.count(), 3);
         assert!(s.records(&mut r, &line(B, &["C"])).is_empty());
         assert_eq!(taken(&s, &new[1]), Some("any".to_owned()));
+    }
+
+    /// A split divides an endpoint's records and what the page sent there, with every count and document, for a later
+    /// session too, and its undoing puts them together again.
+    #[test]
+    fn a_split_divides_a_guess_and_is_undone() {
+        let dir = Scratch::new("split");
+        let mut s = dir.open();
+        let mut r = s.reporter("https://a.test");
+        let page = |l: String| format!("{RECORD_SPELLING}\n{l}\n");
+        let url = |id: u32| format!("https://a.test/y/{id}/wins");
+        assert!(
+            s.records(&mut r, &page(concrete_line(A, &url(2024))))
+                .is_empty()
+        );
+        assert!(
+            s.records(&mut r, &page(concrete_line(B, &url(2025))))
+                .is_empty()
+        );
+        let x = |id: u32| observed::tests::exchange("GET", &url(id), "", "application/json");
+        for (id, document) in [(2024, 1), (2025, 2), (2024, 3)] {
+            s.observed(x(id), Some(document));
+        }
+        let stands = |s: &RecordStore| {
+            let mut v: Vec<(String, usize, u64, Vec<usize>)> = Vec::new();
+            for row in s.feed().rows() {
+                if let Row::Group(g) = row {
+                    let [own] = g.observed.as_slice() else {
+                        panic!("{g:?}")
+                    };
+                    let Some(Row::Observed(o)) = s.feed().get(&RowKey::Observed(own.clone()))
+                    else {
+                        panic!("an endpoint's row names a row")
+                    };
+                    assert_eq!(g.split, o.split);
+                    let text = format!("{}{:?}", template_text(&g.key.template), g.split);
+                    v.push((
+                        text,
+                        g.records.len(),
+                        o.exchanges,
+                        s.sent_by(own, 0).to_vec(),
+                    ));
+                }
+            }
+            v.sort();
+            v
+        };
+        let whole = stands(&s);
+        assert_eq!(
+            whole,
+            [("/y/{y id}/wins[]".to_owned(), 2, 3, vec![1, 2, 3])]
+        );
+        let key = observed::tests::key_of(&x(2024));
+        assert!(!s.split(&key, 0, true), "a segment no guess groups");
+        assert!(s.split(&key, 1, true));
+        let divided = [
+            ("/y/2024/wins[1]".to_owned(), 1, 2, vec![1, 3]),
+            ("/y/2025/wins[1]".to_owned(), 1, 1, vec![2]),
+        ];
+        assert_eq!(stands(&s), divided);
+        let mut later = dir.open();
+        assert_eq!(later.observed(x(2024), None).len(), 1);
+        assert_eq!(later.observed(x(2025), None).len(), 1, "the split is kept");
+        drop(later);
+        assert!(s.split(&key, 1, false));
+        let mut again = stands(&s);
+        again[0].3.sort_unstable();
+        assert_eq!(again, whole);
+        assert!(!s.split(&key, 1, false));
+        let mut last = dir.open();
+        last.observed(x(2024), None);
+        assert_eq!(
+            last.observed(x(2025), None).len(),
+            0,
+            "and so is its undoing"
+        );
     }
 
     /// The documents a record was seen in are the zone's, of its reporter's instance: a row that names another origin,

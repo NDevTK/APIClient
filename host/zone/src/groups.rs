@@ -10,6 +10,7 @@ use apiclient_view::identity::Identity;
 use apiclient_view::surface::{ApiRow, Provenance, RecordClass, Root};
 use url::Url;
 
+use crate::splits::{self, Splits};
 use crate::template::{self, Piece};
 
 /// How many of a param's values a group's row shows, a placeholder no measurement stands behind.
@@ -134,16 +135,17 @@ fn address(a: &ApiRow) -> (String, Vec<Piece>) {
 }
 
 impl Groups {
-    /// Record `a` as it stands now.
-    pub fn put(&mut self, a: &ApiRow) -> Moved {
+    /// Record `a` as it stands now, under the reader's `splits`.
+    pub fn put(&mut self, a: &ApiRow, splits: &Splits) -> Moved {
         let (origin, pieces) = address(a);
-        let (template, values) = template::of_pieces(&pieces);
-        let key = GroupKey {
+        let (template, mut values) = template::of_pieces(&pieces);
+        let mut key = GroupKey {
             origin,
             method: a.method.clone(),
             template,
             operation: None,
         };
+        splits.apply(&mut key, &mut values);
         let keys = if a.operations.is_empty() {
             vec![key]
         } else {
@@ -182,11 +184,28 @@ impl Groups {
             g.records.insert(member.clone(), held);
             touched.insert(key);
         }
-        self.moved(touched, observed)
+        self.moved(touched, observed, splits)
+    }
+
+    /// The records of every endpoint of `key`'s template, whatever its method, operation and splits.
+    pub fn alike(&self, key: &GroupKey) -> BTreeSet<Member> {
+        let alike = self.groups.iter().filter(|(k, _)| splits::alike(k, key));
+        alike.flat_map(|(_, g)| g.records.keys().cloned()).collect()
+    }
+
+    /// `address` is no endpoint the page sent a request to any more, its requests standing under others.
+    pub fn forget(&mut self, address: &GroupKey, splits: &Splits) -> Moved {
+        let mut touched = BTreeSet::new();
+        let mut observed = Vec::new();
+        self.join(address, None, &mut touched, &mut observed);
+        if let Some(all) = self.addresses.get_mut(&shape(address)) {
+            all.remove(address);
+        }
+        self.moved(touched, Vec::new(), splits)
     }
 
     /// `address`, an endpoint the person's page sent a request to.
-    pub fn observe(&mut self, address: &GroupKey) -> Moved {
+    pub fn observe(&mut self, address: &GroupKey, splits: &Splits) -> Moved {
         let new = self
             .addresses
             .entry(shape(address))
@@ -197,16 +216,17 @@ impl Groups {
         if new {
             self.join(address, self.closest(address), &mut touched, &mut observed);
         }
-        self.moved(touched, observed)
+        self.moved(touched, observed, splits)
     }
 
     fn moved(
         &self,
         touched: BTreeSet<GroupKey>,
         observed: Vec<(GroupKey, Option<GroupKey>)>,
+        splits: &Splits,
     ) -> Moved {
         let groups = touched.into_iter().map(|k| {
-            let row = self.groups.get(&k).map(row);
+            let row = self.groups.get(&k).map(|g| row(g, splits.of(&k)));
             (k, row)
         });
         Moved {
@@ -307,7 +327,7 @@ impl Groups {
     }
 }
 
-fn row(g: &Group) -> GroupRow {
+fn row(g: &Group, split: Vec<usize>) -> GroupRow {
     let records = &g.records;
     let grade = |p: Provenance| records.values().filter(|h| h.provenance == p).count();
     let params = g.label.template.iter().filter_map(|p| match p {
@@ -339,5 +359,6 @@ fn row(g: &Group) -> GroupRow {
         security: records.values().filter(|h| h.security).count(),
         params: params.collect(),
         observed: g.observed.iter().cloned().collect(),
+        split,
     }
 }

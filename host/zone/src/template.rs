@@ -9,7 +9,7 @@ const LONG_HEX: usize = 16;
 
 /// Whether `s` has an identifier's form: a UUID (RFC 9562 §4 UUID Format), a decimal number, or a long hexadecimal
 /// string. These three are the user's judgment (22 December 2026), and no other look of a segment decides a group.
-fn identifier_form(s: &str) -> bool {
+pub fn identifier_form(s: &str) -> bool {
     let hex = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_hexdigit());
     let uuid = || {
         let groups: Vec<&str> = s.split('-').collect();
@@ -186,15 +186,19 @@ pub fn closer(a: &[Part], b: &[Part]) -> Ordering {
         .then_with(|| literal(a).cmp(&literal(b)))
 }
 
-/// The template of the path `path`, after its first `/`, whose every byte is known.
-pub fn of(path: &str) -> Vec<Part> {
-    of_pieces(&[Piece::Text(path.to_owned())]).0
+/// The template of the path `path`, after its first `/`, whose every byte is known, and the values of its unknowns.
+pub fn of(path: &str) -> (Vec<Part>, Vec<Vec<String>>) {
+    of_pieces(&[Piece::Text(path.to_owned())])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use apiclient_view::endpoint::template_text;
+
+    fn of(path: &str) -> Vec<Part> {
+        super::of(path).0
+    }
 
     #[test]
     fn an_identifier_is_a_likely_param() {
