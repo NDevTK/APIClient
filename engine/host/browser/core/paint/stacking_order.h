@@ -243,11 +243,11 @@ StackingLayer stacking_layer_of(lxb_dom_element_t *el);
    then the code rather than this paragraph. */
 int stacking_order_compare(lxb_dom_element_t *a, lxb_dom_element_t *b);
 
-/* NAMED RESIDUAL — WHAT IS NOT COVERED: css-masking-1's `mask-image` and `mask-border-source`, whose
-   non-`none` values form a stacking context the way opacity does, and css-position-4 §3.1 "Top Layer Styling"'s
-   top layer, whose element's parent stacking context is the root and whose order is the top layer's.
-   WHAT THE NEXT DIFF BUILDS: the computed value of `mask-image` with the `mask` shorthand that sets it, read
-   beside opacity's and by css_transform.c's css_tr_groups. HOW ITS ABSENCE WOULD SHOW: a positioned descendant of a
-   masked box is ordered against the outer context's members, so a hit test lands on a box that paints beneath it. */
+/* Named residual. Not covered: css-masking-1's `mask-image` and `mask-border-source`, whose non-`none` values form a
+   stacking context the way opacity does, and css-position-4 §3.1 "Top Layer Styling"'s top layer, whose element's
+   parent stacking context is the root and whose order is the top layer's. Next diff builds: the computed value of
+   `mask-image` with the `mask` shorthand that sets it, read beside opacity's and by css_transform.c's css_tr_groups.
+   Absence shows as: a positioned descendant of a masked box is ordered against the outer context's members, so a hit
+   test lands on a box that paints beneath it. */
 
 #endif
