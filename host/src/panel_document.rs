@@ -1,4 +1,4 @@
-//! The solver panel's document: the Surface list beside the page, a script-free HTML document the panel's chrome
+//! The solver panel's document: what the solver found, beside the page, a script-free HTML document the panel's chrome
 //! process seats once (chrome.rs), and the view-state records the zone hands it for each state it keeps. As the
 //! toolbar's, the document is a constant for its number of row slots: every page-derived string (an address, a
 //! method, an origin, a source's name) becomes one element's Text node through the DOM's own textContent setter,
@@ -7,8 +7,7 @@
 //! replaces the list in the same area, in fixed-height lines (record_detail.rs) the zone pages through. Each
 //! element the person can act on carries `data-intent`.
 
-use apiclient_view::identity::Identity;
-use apiclient_view::surface::{Construct, RecordClass, Search};
+use apiclient_view::surface::{Construct, RowKey};
 
 use crate::chrome::Shown;
 use crate::record_detail::{self, COPY_FORMS, CopyForm, DetailLine, Tone};
@@ -16,11 +15,11 @@ use crate::record_detail::{self, COPY_FORMS, CopyForm, DetailLine, Tone};
 /// The panel's width in CSS pixels, docked at the right of the page's area.
 pub const WIDTH: u32 = 440;
 
-/// The heights the document's style gives its fixed parts and one row slot, in CSS pixels: the chip rows are the
-/// classes, the facts, the value filters and the sorts.
-const CHIPS: u32 = 26 + 26 + 26 + 24;
-const HEAD: u32 = 28 + CHIPS + 26;
-const ROW: u32 = 34;
+/// The heights the document's style gives its fixed parts and one row slot, in CSS pixels: the head, the filter and the foot.
+const FILTER: u32 = 28;
+const HEAD: u32 = 28 + FILTER + 26;
+/// `.row`'s height, top padding and bottom border.
+const ROW: u32 = 33 + 1 + 1;
 /// A detail's head, its row of copy buttons and one of its lines.
 const DETAIL_HEAD: u32 = 24;
 const COPY: u32 = 26;
@@ -31,158 +30,99 @@ pub fn slots(height: u32) -> usize {
     (height.saturating_sub(HEAD) / ROW).max(1) as usize
 }
 
-/// How many detail lines the area of `slots` row slots and the chips it hides holds; at least one.
+/// How many detail lines the area of `slots` row slots and the filter it hides holds; at least one.
 pub fn lines(slots: usize) -> usize {
-    ((slots as u32 * ROW + CHIPS).saturating_sub(DETAIL_HEAD + COPY) / LINE).max(1) as usize
+    ((slots as u32 * ROW + FILTER).saturating_sub(DETAIL_HEAD + COPY) / LINE).max(1) as usize
 }
 
-/// The four record classes in CLAUDE.md's order, which groups the list, with the words the document names them by.
-pub const CLASSES: [(RecordClass, &str, &str); 4] = [
-    (RecordClass::PlainApi, "plain", "Plain API"),
-    (RecordClass::SecurityApi, "security", "Security API"),
-    (RecordClass::RequestFinding, "request", "Request findings"),
-    (RecordClass::SinkFinding, "sink", "Sink findings"),
-];
-
-/// A computed fact the list filters by: a row is shown only when every fact turned on holds of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Fact {
-    /// A witness was fire-verified (a finding always is).
-    Verified,
-    /// A producer stated the credentials mode `include`.
-    Credentialed,
-    /// The sighting was minted in a drive of a function the page never called.
-    Orphan,
-    /// The path needs a victim's act.
-    VictimAct,
-    /// A sighting's path rested on an assumption about absent state.
-    Assumes,
+/// Which list the panel shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    /// What was proven, and what an attacker's input reached without a proof.
+    Findings,
+    /// The requests the page's code composes, and the ways another party hands it input.
+    Api,
+    /// The requests the egress decision held back.
+    NotSent,
+    /// The engine code runs crossed that is not built, which what they computed after it rests on.
+    Gaps,
 }
 
-pub const FACTS: [(Fact, &str, &str); 5] = [
-    (Fact::Verified, "verified", "verified"),
-    (Fact::Credentialed, "credentialed", "credentialed"),
-    (Fact::Orphan, "orphan", "orphan drive"),
-    (Fact::VictimAct, "victim", "victim act"),
-    (Fact::Assumes, "assumes", "assumes state"),
+/// Each tab with the word its elements carry and its name.
+pub const TABS: [(Tab, &str, &str); 4] = [
+    (Tab::Findings, "findings", "Findings"),
+    (Tab::Api, "api", "API"),
+    (Tab::NotSent, "held", "Not sent"),
+    (Tab::Gaps, "gaps", "Gaps"),
 ];
 
-/// A computed fact whose values the list filters by: a record is shown only when, for every facet the person
-/// chose values of, it holds one of them.
+/// A part of a tab's list, under a heading of its own that folds it, in the order the tab lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Facet {
-    /// An attacker source the record depends on or whose bytes it carries, as the engine spells it.
-    Source,
-    /// A finding's sink.
-    Sink,
-    Method,
-    /// A request's Fetch §2.2.5 Requests destination, as the egress policy's destination signal.
-    Destination,
-    /// Fetch §4.1 Main fetch's same-origin test of an API record's address (endpoint.h's `destinations`).
-    SameOrigin,
-    /// A producer's Fetch credentials mode.
-    Credentials,
-    /// The authority marker the address carries (the URL-authority egress signal).
-    Authority,
-    /// The attacker's route to the page's window (`opener`, `frame` or `none`).
-    Route,
-    /// The kind of an act on the record's path.
-    Act,
-    /// The strongest minimal input class the record needs of its attacker sources.
-    Input,
+pub enum Section {
+    Proven,
+    Unproven,
+    Requests,
+    EntryPoints,
 }
 
-/// Each facet with the tag its values show and the words the document names it by.
-pub const FACETS: [(Facet, &str, &str); 10] = [
-    (Facet::Source, "SRC", "attacker source"),
-    (Facet::Sink, "SINK", "sink"),
-    (Facet::Method, "METH", "method"),
-    (Facet::Destination, "DEST", "destination"),
-    (Facet::SameOrigin, "SAME", "same-origin test"),
-    (Facet::Credentials, "CRED", "credentials"),
-    (Facet::Authority, "AUTH", "URL authority"),
-    (Facet::Route, "ROUTE", "attacker route"),
-    (Facet::Act, "ACT", "act"),
-    (Facet::Input, "INPUT", "input class"),
-];
-
-/// The tag and the label of facet `f`.
-pub fn facet_words(f: Facet) -> (&'static str, &'static str) {
-    FACETS
-        .iter()
-        .find(|(k, _, _)| *k == f)
-        .map(|(_, t, l)| (*t, *l))
-        .expect("FACETS lists every facet")
+/// A section's name and what it holds.
+pub fn section_words(s: Section) -> (&'static str, &'static str) {
+    match s {
+        Section::Proven => ("Proven", "the solver ran each of these in this browser"),
+        Section::Unproven => (
+            "Reached, not proven",
+            "input gets there and no payload has run yet, which does not mean it is safe",
+        ),
+        Section::Requests => ("Requests", "what the page's code asks its servers"),
+        Section::EntryPoints => (
+            "Ways in",
+            "events the page listens for that someone else can cause",
+        ),
+    }
 }
 
-/// A column the list sorts by within each class.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// What the API list sorts by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
+    Address,
     /// The order the product learned the rows in.
     Learned,
-    Address,
-    Method,
-    Origin,
-    /// The strongest of the minimal input classes the record needs of its attacker sources.
-    Input,
-    Verification,
 }
 
-pub const SORTS: [(Sort, &str, &str); 6] = [
-    (Sort::Learned, "learned", "learned"),
-    (Sort::Address, "address", "address"),
-    (Sort::Method, "method", "method"),
-    (Sort::Origin, "origin", "origin"),
-    (Sort::Input, "input", "input class"),
-    (Sort::Verification, "verification", "verification"),
-];
-
-/// What a row slot shows: a record of the store, the refused requests at one origin that one signal value
-/// refused, a DFAIL construct runs crossed, a sink search at an origin that has fired no breakout, or a facet's
-/// value the list can be filtered by.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// What a row slot shows: a row of the store, the refused requests at one origin that one signal value refused, a DFAIL
+/// construct runs crossed, or a section's heading.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowRef {
-    Record(String, Identity),
+    Row(RowKey),
     Refusal {
         origin: String,
         signal: String,
         value: String,
     },
     Gap(Construct),
-    Parked(String, Search),
-    Facet(Facet, String),
+    Section(Section),
 }
 
-/// Which list the panel shows.
+/// What a row's colour says beside its words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tab {
-    /// The solver's records in CLAUDE.md's four classes.
-    Surface,
-    /// The requests the egress decision refused, recorded and not sent.
-    Egress,
-    /// The DFAIL constructs runs crossed, which the surface computed past.
-    Gaps,
-    /// The sinks an attacker source reached whose searches have fired no breakout.
-    Parked,
+pub enum RowTone {
+    Plain,
+    Heading,
+    Proven,
+    /// An attacker chooses part of it.
+    Attacker,
 }
 
 /// One row as a slot shows it, and what it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowView {
     pub key: RowRef,
-    /// The tag's text and its class's word.
-    pub tag: &'static str,
-    pub tag_class: &'static str,
-    /// The origin the row is at.
-    pub origin: String,
-    /// The request's method, or what stands in its column for an entry point (its act) or a finding (`sink`).
-    pub method: String,
-    /// The request's address, an entry point's event at its target, or a finding's sink.
-    pub address: String,
-    /// The computed facts, as one line.
-    pub facts: String,
-    /// Whether the row is a value the person chose to filter by.
-    pub chosen: bool,
+    /// The request's method or an event's act, in a column of its own; empty leaves the column to `main`.
+    pub lead: String,
+    pub main: String,
+    /// The line under it.
+    pub sub: String,
+    pub tone: RowTone,
 }
 
 /// A record's detail as the panel shows it in place of the list.
@@ -210,36 +150,54 @@ pub struct Detail {
     pub said: String,
 }
 
-/// What the panel shows: the Surface list's controls, the rows in its slots and where they stand in the list,
-/// or a selected record's detail.
+/// How many rows a tab holds, and how many of them the filter passes.
+pub type Count = (usize, usize);
+
+/// What the panel shows: a tab's rows in its slots and where they stand in its list, or a selected row's detail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PanelState {
     pub tab: Tab,
-    /// How many requests the egress decision refused, which the Egress tab counts.
-    pub refused: usize,
-    /// How many DFAIL constructs runs crossed, which the Gaps tab counts on every tab.
-    pub gaps: usize,
-    /// How many sink searches stand parked, which the Unsolved tab counts on every tab.
-    pub parked: usize,
-    /// Per class in CLAUDE.md's order: whether it is shown, and how many records of it the store holds.
-    pub classes: [(bool, usize); 4],
-    /// Per fact in FACTS' order: whether the filter requires it.
-    pub facts: [bool; 5],
-    pub sort: Sort,
-    pub descending: bool,
+    /// Per tab in TABS' order.
+    pub counts: [Count; 4],
+    /// How many searches stand under the findings unproven.
+    pub unproven: usize,
+    /// The filter's text, and the text around the caret while the person types it.
+    pub filter: String,
+    pub typing: Option<(String, String)>,
+    /// What the list sorts by, where the tab offers it.
+    pub sort: Option<Sort>,
     /// The rows in the slots, from the first; never more than the document's slots.
     pub rows: Vec<RowView>,
-    /// The slot of the selected record, where it is in view.
+    /// The slot of the selected row, where it is in view.
     pub selected: Option<usize>,
-    /// The list's position of the first slot's row, and how many rows the filters pass.
+    /// The list's position of the first slot's row, and how many rows it shows.
     pub first: usize,
     pub total: usize,
-    /// The selected record's detail, shown in place of the list; None while the list is shown.
+    /// The selected row's detail, shown in place of the list; None while the list is shown.
     pub detail: Option<Detail>,
-    /// Whether the rows are the facets' values to filter by, in place of the records.
-    pub picker: bool,
-    /// The values the person chose per facet, which filter the list.
-    pub chosen: Vec<(Facet, Vec<String>)>,
+    /// Whether a solving run is still going.
+    pub solving: bool,
+}
+
+impl PanelState {
+    /// `tab`'s list with `rows` in its slots, the whole of it; what the panel shows on every tab is the session's to
+    /// state.
+    pub fn of(tab: Tab, rows: Vec<RowView>) -> PanelState {
+        PanelState {
+            tab,
+            counts: [(0, 0); 4],
+            unproven: 0,
+            filter: String::new(),
+            typing: None,
+            sort: None,
+            selected: None,
+            first: 0,
+            total: rows.len(),
+            rows,
+            detail: None,
+            solving: false,
+        }
+    }
 }
 
 /// What an element of the panel asks of the zone, as its `data-intent` names it.
@@ -247,10 +205,12 @@ pub struct PanelState {
 pub enum PanelIntent {
     Close,
     Tab(Tab),
-    Class(RecordClass),
-    Fact(Fact),
-    Sort(Sort),
-    /// The record in a slot, by the slot's number: its detail opened.
+    /// The text filter typed into, or emptied.
+    Filter,
+    FilterClear,
+    /// The list sorted by the other of its two orders.
+    Sort,
+    /// The row in a slot, by the slot's number: its detail opened, or a section folded or unfolded.
     Row(usize),
     /// Back from a detail to the list.
     List,
@@ -264,10 +224,6 @@ pub enum PanelIntent {
     Send,
     /// The act of a detail's line, by its slot.
     Line(usize),
-    /// The facets' values shown in place of the records, to choose filters from.
-    Where,
-    /// Every chosen value filter dropped.
-    WhereClear,
     PageUp,
     PageDown,
 }
@@ -280,29 +236,28 @@ border-bottom: 1px solid #dadce0; }\
 #close { width: 24px; height: 24px; line-height: 24px; text-align: center; font-size: 16px; color: #5f6368; }\
 .tab { margin-right: 12px; color: #5f6368; }\
 .tab.on { color: #202124; font-weight: bold; }\
-.tab.debt { color: #d93025; }\
+.tab.debt { color: #b3261e; }\
 #tabs { flex-grow: 1; display: flex; }\
-.tag.refused { color: #b06000; }\
-.tag.gap { color: #d93025; }\
-.tag.parked { color: #b06000; }\
+.tab.found { color: #b3261e; }\
 .chips { height: 26px; display: flex; align-items: center; padding: 0 6px; }\
 .chip { height: 20px; line-height: 20px; margin-right: 4px; padding: 0 7px; border-radius: 10px; \
 font-size: 11px; white-space: nowrap; color: #5f6368; border: 1px solid #dadce0; }\
 .chip.go { color: #ffffff; background: #1a73e8; border-color: #1a73e8; }\
 .chip.on { color: #041e49; background: #d3e3fd; border-color: #d3e3fd; }\
-.chip.off, #picker-head.off { display: none; }\
-#where-text { flex-grow: 1; overflow: hidden; white-space: nowrap; font-size: 11px; color: #041e49; \
-margin-right: 4px; }\
-#sorts { height: 24px; border-bottom: 1px solid #dadce0; }\
-#sort-label { margin-right: 4px; font-size: 11px; color: #5f6368; }\
-.sort { margin-right: 8px; font-size: 11px; color: #5f6368; white-space: nowrap; }\
-.sort.on { color: #1a73e8; font-weight: bold; }\
+.chip.off { display: none; }\
+#filter { height: 28px; display: flex; align-items: center; padding: 0 6px; }\
+#filter.off { display: none; }\
+#filter-box { flex-grow: 1; height: 20px; line-height: 20px; overflow: hidden; white-space: pre; padding: 0 8px; \
+margin-right: 4px; font-size: 12px; color: #202124; background: #f1f3f4; border: 1px solid #f1f3f4; \
+border-radius: 4px; }\
+#filter-box.empty { color: #5f6368; }\
+#filter-box.editing { background: #ffffff; border-color: #1a73e8; }\
 #empty { padding: 12px 10px; color: #5f6368; }\
 #empty.off { display: none; }\
-#detail-head, #picker-head { height: 24px; display: flex; align-items: center; padding: 0 8px; \
+#detail-head { height: 24px; display: flex; align-items: center; padding: 0 8px; \
 border-bottom: 1px solid #dadce0; }\
-#to-list, #picker-back { flex-shrink: 0; margin-right: 10px; color: #1a73e8; }\
-#detail-title, #picker-title { flex-grow: 1; overflow: hidden; white-space: nowrap; font-weight: bold; }\
+#to-list { flex-shrink: 0; margin-right: 10px; color: #1a73e8; }\
+#detail-title { flex-grow: 1; overflow: hidden; white-space: nowrap; font-weight: bold; }\
 #grant { flex-shrink: 0; margin-left: 8px; padding: 0 8px; height: 18px; line-height: 18px; color: #ffffff; \
 background: #1a73e8; border-radius: 4px; }\
 #grant.off { display: none; }\
@@ -323,62 +278,42 @@ background: #1a73e8; border-radius: 4px; }\
 .row.selected { background: #e8f0fe; }\
 .row.off { display: none; }\
 .line { height: 16px; line-height: 16px; display: flex; white-space: nowrap; }\
-.tag { width: 34px; flex-shrink: 0; font-size: 10px; font-weight: bold; }\
-.tag.plain { color: #5f6368; }\
-.tag.security { color: #b06000; }\
-.tag.request { color: #8430ce; }\
-.tag.sink { color: #d93025; }\
-.tag.facet { color: #1a73e8; }\
-.method { width: 58px; flex-shrink: 0; color: #3c4043; overflow: hidden; }\
+.method { width: 54px; margin-right: 6px; flex-shrink: 0; color: #3c4043; font-weight: bold; font-size: 11px; \
+overflow: hidden; }\
+.method.off { display: none; }\
 .address { flex-grow: 1; overflow: hidden; }\
 .sub { color: #5f6368; font-size: 11px; }\
-.origin { flex-shrink: 0; margin-left: 34px; margin-right: 8px; }\
 .facts { flex-grow: 1; overflow: hidden; }\
-#foot { height: 25px; display: flex; align-items: center; padding: 0 8px; border-top: 1px solid #dadce0; \
+.row.heading { background: #f8f9fa; }\
+.row.heading .address { font-weight: bold; }\
+.row.proven .address { color: #b3261e; }\
+.row.attacker .address { color: #8a4b00; }\
+#foot { position: fixed; bottom: 0; left: 1px; right: 0; height: 25px; display: flex; align-items: center; padding: 0 8px; border-top: 1px solid #dadce0; \
 background: #f1f3f4; }\
 #range { flex-grow: 1; color: #5f6368; }\
+#run { margin-right: 8px; color: #5f6368; }\
 .pager { width: 24px; height: 22px; line-height: 22px; text-align: center; color: #3c4043; }\
 .pager.off { color: #bdc1c6; }";
 
-/// The panel's document with `slots` row slots, whose elements the records of `records` name by ID. The list
-/// is as tall as the slots, and the Egress, Gaps and Unsolved lists and a detail, which take the chips' place
-/// too, as tall as both, so the foot stands at the panel's bottom whatever is shown.
+/// The panel's document with `slots` row slots, whose elements the records of `records` name by ID. The list is as tall as
+/// the slots, and a detail, which takes the filter's place too, as tall as both; the foot stands at the panel's bottom whatever is
+/// shown.
 pub fn document(slots: usize) -> String {
-    let chips = |id: &str, chips: &mut dyn Iterator<Item = (&str, &str, &str)>| {
-        let mut s = format!("<div id=\"{id}\" class=\"chips\">");
-        for (prefix, word, label) in chips {
-            s.push_str(&format!(
-                "<div id=\"{prefix}-{word}\" class=\"chip\" data-intent=\"{prefix}-{word}\">{label}</div>"
-            ));
-        }
-        s + "</div>"
-    };
-    let classes = chips(
-        "classes",
-        &mut CLASSES.iter().map(|(_, w, l)| ("class", *w, *l)),
-    );
-    let facts = chips("facts", &mut FACTS.iter().map(|(_, w, l)| ("fact", *w, *l)));
-    let filters = "<div id=\"where\" class=\"chips\"><div id=\"where-open\" class=\"chip\" \
-                   data-intent=\"where\">filter by value&#x2026;</div><div id=\"where-text\"></div><div \
-                   id=\"where-clear\" class=\"chip off\" data-intent=\"where-clear\">clear</div></div>";
-    let mut sorts =
-        String::from("<div id=\"sorts\" class=\"chips\"><div id=\"sort-label\">sort</div>");
-    for (_, word, label) in SORTS {
-        sorts.push_str(&format!(
-            "<div id=\"sort-{word}\" class=\"sort\" data-intent=\"sort-{word}\">{label}</div>"
+    let mut tabs = String::new();
+    for (_, word, name) in TABS {
+        tabs.push_str(&format!(
+            "<div id=\"tab-{word}\" class=\"tab\" data-intent=\"tab-{word}\">{name}</div>"
         ));
     }
-    sorts.push_str("</div>");
-    let mut rows = String::from(
-        "<div id=\"picker-head\" class=\"off\"><div id=\"picker-back\" data-intent=\"list\">&#x2190; \
-         Surface</div><div id=\"picker-title\">Filter by a computed fact</div></div><div id=\"list\">",
-    );
+    let filter = "<div id=\"filter\"><div id=\"filter-box\" data-intent=\"filter\"></div><div id=\"filter-clear\" \
+                  class=\"chip off\" data-intent=\"filter-clear\">clear</div><div id=\"sort\" class=\"chip off\" \
+                  data-intent=\"sort\"></div></div>";
+    let mut rows = String::from("<div id=\"list\">");
     for k in 0..slots {
         rows.push_str(&format!(
             "<div id=\"r{k}\" class=\"row off\" data-intent=\"row-{k}\"><div class=\"line\">\
-             <div id=\"r{k}-tag\" class=\"tag\"></div><div id=\"r{k}-method\" class=\"method\"></div>\
-             <div id=\"r{k}-address\" class=\"address\"></div></div><div class=\"line sub\">\
-             <div id=\"r{k}-origin\" class=\"origin\"></div><div id=\"r{k}-facts\" class=\"facts\"></div></div></div>"
+             <div id=\"r{k}-method\" class=\"method\"></div><div id=\"r{k}-address\" class=\"address\"></div></div>\
+             <div class=\"line sub\"><div id=\"r{k}-facts\" class=\"facts\"></div></div></div>"
         ));
     }
     rows.push_str(
@@ -405,22 +340,18 @@ pub fn document(slots: usize) -> String {
     let list = slots as u32 * ROW;
     // A label is wrapped in the label column record_detail.rs counts, so the column is as wide as it says.
     let sizes = format!(
-        "#list {{ height: {list}px; overflow: hidden; }}#list.tall, #detail {{ height: {}px; overflow: hidden; }}\
-         #list.picked {{ height: {}px; overflow: hidden; }}.dk {{ width: {}px; margin-right: {}px; }}",
-        list + CHIPS,
-        list + CHIPS - DETAIL_HEAD,
+        "#list {{ height: {list}px; overflow: hidden; }}#detail {{ height: {}px; overflow: hidden; }}\
+         .dk {{ width: {}px; margin-right: {}px; }}",
+        list + FILTER,
         record_detail::LABEL_WIDTH,
         record_detail::LABEL_GAP
     );
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Solver</title><style>{STYLE}{sizes}</style></head>\
-         <body><div id=\"head\"><div id=\"tabs\"><div id=\"tab-surface\" \
-         class=\"tab on\" data-intent=\"tab-surface\">Surface</div><div id=\"tab-egress\" class=\"tab\" \
-         data-intent=\"tab-egress\">Egress</div><div id=\"tab-gaps\" class=\"tab\" \
-         data-intent=\"tab-gaps\">Gaps</div><div id=\"tab-parked\" class=\"tab\" \
-         data-intent=\"tab-parked\">Unsolved</div></div><div id=\"close\" data-intent=\"close\">&#xD7;</div>\
-         </div>{classes}{facts}{filters}{sorts}<div id=\"empty\" class=\"off\"></div>{rows}<div id=\"foot\">\
-         <div id=\"range\"></div><div id=\"page-up\" class=\"pager off\" data-intent=\"page-up\">&#x25B2;</div>\
+         <body><div id=\"head\"><div id=\"tabs\">{tabs}</div><div id=\"close\" data-intent=\"close\">&#xD7;</div>\
+         </div>{filter}<div id=\"empty\" class=\"off\"></div>{rows}<div id=\"foot\">\
+         <div id=\"range\"></div><div id=\"run\"></div><div id=\"page-up\" class=\"pager off\" \
+         data-intent=\"page-up\">&#x25B2;</div>\
          <div id=\"page-down\" class=\"pager off\" data-intent=\"page-down\">&#x25BC;</div></div></body></html>"
     )
 }
@@ -437,24 +368,6 @@ fn field(s: &str) -> String {
         .collect()
 }
 
-pub fn class_word(c: RecordClass) -> &'static str {
-    CLASSES
-        .iter()
-        .find(|(k, _, _)| *k == c)
-        .map(|(_, w, _)| *w)
-        .expect("CLASSES lists every record class")
-}
-
-/// The tag a row's class shows.
-pub fn tag(c: RecordClass) -> &'static str {
-    match c {
-        RecordClass::PlainApi => "API",
-        RecordClass::SecurityApi => "SEC",
-        RecordClass::RequestFinding => "REQ",
-        RecordClass::SinkFinding => "SINK",
-    }
-}
-
 /// The view-state records that make a panel document of `slots` slots show `state`.
 pub fn records(state: &PanelState, slots: usize) -> String {
     assert!(
@@ -462,103 +375,68 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         "the zone shows {} rows in {slots} slots",
         state.rows.len()
     );
-    let on = |b: bool, base: &str| {
-        if b {
-            format!("{base} on")
-        } else {
-            base.to_owned()
-        }
-    };
     let mut r: Vec<(String, &str, String)> = Vec::new();
-    let surface = state.tab == Tab::Surface;
-    r.push(("tab-surface".to_owned(), "class", on(surface, "tab")));
-    r.push((
-        "tab-egress".to_owned(),
-        "class",
-        on(state.tab == Tab::Egress, "tab"),
-    ));
-    r.push((
-        "tab-egress".to_owned(),
-        "#text",
-        format!("Egress {}", state.refused),
-    ));
-    // The crossed constructs stand in red on every tab: the surface beside them rests on unbuilt code.
-    let debt = if state.gaps > 0 { "tab debt" } else { "tab" };
-    r.push((
-        "tab-gaps".to_owned(),
-        "class",
-        on(state.tab == Tab::Gaps, debt),
-    ));
-    r.push((
-        "tab-gaps".to_owned(),
-        "#text",
-        format!("Gaps {}", state.gaps),
-    ));
-    r.push((
-        "tab-parked".to_owned(),
-        "class",
-        on(state.tab == Tab::Parked, "tab"),
-    ));
-    r.push((
-        "tab-parked".to_owned(),
-        "#text",
-        format!("Unsolved {}", state.parked),
-    ));
-    let list = state.detail.is_none();
-    assert!(
-        !state.picker || (list && surface),
-        "the zone shows the value picker on {:?} with a detail open: {}",
-        state.tab,
-        !list
-    );
-    // The chips filter the Surface list.
-    let chips = list && surface && !state.picker;
-    for id in ["classes", "facts", "where", "sorts"] {
+    for (k, (tab, word, name)) in TABS.iter().enumerate() {
+        let (held, passed) = state.counts[k];
+        let mut class = "tab".to_owned();
+        // What was proven, and unbuilt code everything beside it rests on, stand in red on every tab.
+        if held > 0 && *tab == Tab::Findings {
+            class += " found";
+        }
+        if held > 0 && *tab == Tab::Gaps {
+            class += " debt";
+        }
+        if *tab == state.tab {
+            class += " on";
+        }
+        let count = if state.filter.is_empty() {
+            held.to_string()
+        } else {
+            format!("{passed}/{held}")
+        };
+        let open = if *tab == Tab::Findings && state.unproven > 0 {
+            format!(", {} open", state.unproven)
+        } else {
+            String::new()
+        };
+        r.push((format!("tab-{word}"), "class", class));
         r.push((
-            id.to_owned(),
-            "class",
-            if chips { "chips" } else { "chips off" }.to_owned(),
+            format!("tab-{word}"),
+            "#text",
+            format!("{name} {count}{open}"),
         ));
     }
-    let chosen: Vec<String> = state
-        .chosen
-        .iter()
-        .map(|(f, vs)| format!("{} = {}", facet_words(*f).1, vs.join(" or ")))
-        .collect();
-    r.push((
-        "where-text".to_owned(),
-        "#text",
-        field(&chosen.join(" \u{B7} ")),
-    ));
-    r.push((
-        "where-clear".to_owned(),
-        "class",
-        if chosen.is_empty() {
-            "chip off"
-        } else {
-            "chip"
-        }
-        .to_owned(),
-    ));
-    r.push((
-        "picker-head".to_owned(),
-        "class",
-        if state.picker { "" } else { "off" }.to_owned(),
-    ));
-    // The Egress, Gaps and Unsolved lists take the chips' place too, so the foot stays at the bottom; the picker
-    // takes it less its head.
-    let list_class = match (list, surface, state.picker) {
-        (false, _, _) => "off",
-        (true, true, true) => "picked",
-        (true, true, false) => "",
-        (true, false, _) => "tall",
+    let list = state.detail.is_none();
+    let off = |shown: bool| if shown { "" } else { "off" }.to_owned();
+    r.push(("filter".to_owned(), "class", off(list)));
+    let (class, text) = match &state.typing {
+        Some((before, after)) => (
+            "editing",
+            format!("{}\u{2502}{}", field(before), field(after)),
+        ),
+        None if state.filter.is_empty() => (
+            "empty",
+            "Filter: an address, a field, a value, a source".to_owned(),
+        ),
+        None => ("", field(&state.filter)),
     };
-    r.push(("list".to_owned(), "class", list_class.to_owned()));
+    r.push(("filter-box".to_owned(), "class", class.to_owned()));
+    r.push(("filter-box".to_owned(), "#text", text));
+    let chip = |shown: bool| if shown { "chip" } else { "chip off" }.to_owned();
     r.push((
-        "detail".to_owned(),
+        "filter-clear".to_owned(),
         "class",
-        if list { "off" } else { "" }.to_owned(),
+        chip(!state.filter.is_empty()),
     ));
+    r.push(("sort".to_owned(), "class", chip(state.sort.is_some())));
+    let sort = match state.sort {
+        None => "",
+        Some(Sort::Address) => "by address",
+        Some(Sort::Learned) => "as found",
+    };
+    r.push(("sort".to_owned(), "#text", sort.to_owned()));
+    r.push(("list".to_owned(), "class", off(list)));
+    r.push(("detail".to_owned(), "class", off(!list)));
     let n = lines(slots);
     let detail_lines = state.detail.as_ref().map_or(&[][..], |d| &d.lines[..]);
     assert!(
@@ -573,12 +451,10 @@ pub fn records(state: &PanelState, slots: usize) -> String {
     };
     r.push(("detail-title".to_owned(), "#text", title));
     // A detail goes back to the list of the tab it was opened on.
-    let back = match state.tab {
-        Tab::Surface => "Surface",
-        Tab::Egress => "Egress",
-        Tab::Gaps => "Gaps",
-        Tab::Parked => "Unsolved",
-    };
+    let (_, _, back) = TABS
+        .iter()
+        .find(|(t, _, _)| *t == state.tab)
+        .expect("TABS lists every tab");
     let back = match &state.detail {
         Some(d) if d.form => "Request",
         _ => back,
@@ -659,94 +535,66 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         r.push((format!("d{k}-k"), "#text", key));
         r.push((format!("d{k}-v"), "#text", value));
     }
-    for (k, (_, word, label)) in CLASSES.iter().enumerate() {
-        let (shown, n) = state.classes[k];
-        r.push((format!("class-{word}"), "class", on(shown, "chip")));
-        r.push((format!("class-{word}"), "#text", format!("{label} {n}")));
-    }
-    for (k, (_, word, _)) in FACTS.iter().enumerate() {
-        r.push((format!("fact-{word}"), "class", on(state.facts[k], "chip")));
-    }
-    for (sort, word, label) in SORTS {
-        let active = sort == state.sort;
-        r.push((format!("sort-{word}"), "class", on(active, "sort")));
-        let arrow = match (active, state.descending) {
-            (false, _) => "",
-            (true, false) => " \u{2191}",
-            (true, true) => " \u{2193}",
-        };
-        r.push((format!("sort-{word}"), "#text", format!("{label}{arrow}")));
-    }
-    let records: usize = state.classes.iter().map(|(_, n)| n).sum();
-    let empty = match (state.tab, state.total, records) {
-        (Tab::Egress, 0, _) => {
-            "No request has been refused. A request the egress decision refuses is listed here, \
-                                not sent."
+    let empty = match (state.tab, state.solving) {
+        _ if state.total > 0 || !list => String::new(),
+        _ if !state.filter.is_empty() => {
+            format!("Nothing here holds \u{201c}{}\u{201d}.", field(&state.filter))
         }
-        (Tab::Gaps, 0, _) => {
-            "No run has reported crossing an engine gap. A DFAIL site a release run crosses is listed here, \
-             since what the run computed past it rests on unbuilt code."
+        (Tab::Findings, true) => "Nothing proven yet. The solver is still looking.".to_owned(),
+        (Tab::Findings, false) => {
+            "The solver has run everything it could reach and proved nothing. That does not make the page safe."
+                .to_owned()
         }
-        (Tab::Parked, 0, _) => {
-            "No sink search stands unsolved. A sink an attacker source reached is listed here until a \
-             breakout fires, since an unsolved search is not a verdict that the sink is safe."
+        (Tab::Api, true) => "No request found yet. The solver is still looking.".to_owned(),
+        (Tab::Api, false) => {
+            "The solver has run everything it could reach and found no request.".to_owned()
         }
-        (Tab::Surface, 0, _) if state.picker => "No record states a value to filter by yet.",
-        (Tab::Surface, 0, 0) => {
-            "No records yet. Solving fills this list as the product learns them."
+        (Tab::NotSent, _) => {
+            "No request has been held back. One the solver would send where you have not allowed it is listed here."
+                .to_owned()
         }
-        (Tab::Surface, 0, _) => "No record passes the filters.",
-        _ => "",
+        (Tab::Gaps, _) => {
+            "No run has met a part of the browser this engine has not built. One that does is listed here, since \
+             what it computed after that rests on it."
+                .to_owned()
+        }
     };
     r.push((
         "empty".into(),
         "class",
         if empty.is_empty() { "off" } else { "" }.to_owned(),
     ));
-    r.push(("empty".into(), "#text", empty.to_owned()));
+    r.push(("empty".into(), "#text", empty));
     for k in 0..slots {
         let row = state.rows.get(k);
-        let class = match (row, state.selected == Some(k)) {
-            (None, _) => "row off",
-            (Some(v), selected) if selected || v.chosen => "row selected",
-            (Some(_), _) => "row",
+        let mut class = match row.map(|v| v.tone) {
+            None => "row off",
+            Some(RowTone::Plain) => "row",
+            Some(RowTone::Heading) => "row heading",
+            Some(RowTone::Proven) => "row proven",
+            Some(RowTone::Attacker) => "row attacker",
+        }
+        .to_owned();
+        if state.selected == Some(k) {
+            class += " selected";
+        }
+        r.push((format!("r{k}"), "class", class));
+        let text = |f: fn(&RowView) -> &str| row.map_or(String::new(), |v| field(f(v)));
+        let lead = text(|v| &v.lead);
+        let column = if lead.is_empty() {
+            "method off"
+        } else {
+            "method"
         };
-        r.push((format!("r{k}"), "class", class.to_owned()));
-        let (tag_class, tag_text, method, address, origin, facts) = match row {
-            None => (
-                "tag".to_owned(),
-                "",
-                String::new(),
-                String::new(),
-                String::new(),
-                String::new(),
-            ),
-            Some(v) => (
-                format!("tag {}", v.tag_class),
-                v.tag,
-                field(&v.method),
-                field(&v.address),
-                field(&v.origin),
-                field(&v.facts),
-            ),
-        };
-        r.push((format!("r{k}-tag"), "class", tag_class));
-        r.push((format!("r{k}-tag"), "#text", tag_text.to_owned()));
-        r.push((format!("r{k}-method"), "#text", method));
-        r.push((format!("r{k}-address"), "#text", address));
-        r.push((format!("r{k}-origin"), "#text", origin));
-        r.push((format!("r{k}-facts"), "#text", facts));
+        r.push((format!("r{k}-method"), "class", column.to_owned()));
+        r.push((format!("r{k}-method"), "#text", lead));
+        r.push((format!("r{k}-address"), "#text", text(|v| &v.main)));
+        r.push((format!("r{k}-facts"), "#text", text(|v| &v.sub)));
     }
     // The pager pages the view shown: the detail's lines, or the list's rows.
-    let (first, shown, total, unit) = match (&state.detail, state.tab) {
-        (Some(d), _) => (d.first, d.lines.len(), d.total, "lines"),
-        (None, Tab::Surface) if state.picker => {
-            (state.first, state.rows.len(), state.total, "values")
-        }
-        (None, Tab::Surface) => (state.first, state.rows.len(), state.total, "records"),
-        (None, Tab::Egress) => (state.first, state.rows.len(), state.total, "groups"),
-        (None, Tab::Gaps) => (state.first, state.rows.len(), state.total, "constructs"),
-        (None, Tab::Parked) => (state.first, state.rows.len(), state.total, "searches"),
+    let (first, shown, total, unit) = match &state.detail {
+        Some(d) => (d.first, d.lines.len(), d.total, "lines"),
+        None => (state.first, state.rows.len(), state.total, "rows"),
     };
     let range = if total == 0 {
         String::new()
@@ -754,6 +602,12 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         format!("{unit} {}\u{2013}{} of {total}", first + 1, first + shown)
     };
     r.push(("range".into(), "#text", range));
+    let run = if state.solving {
+        "solver running"
+    } else {
+        "solver done"
+    };
+    r.push(("run".into(), "#text", run.to_owned()));
     let pager = |on: bool| if on { "pager" } else { "pager off" }.to_owned();
     r.push(("page-up".into(), "class", pager(first > 0)));
     r.push(("page-down".into(), "class", pager(first + shown < total)));
@@ -775,25 +629,18 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
     let named = |prefix: &str| v.strip_prefix(prefix);
     Some(match v {
         "close" => PanelIntent::Close,
-        "tab-surface" => PanelIntent::Tab(Tab::Surface),
-        "tab-egress" => PanelIntent::Tab(Tab::Egress),
-        "tab-gaps" => PanelIntent::Tab(Tab::Gaps),
-        "tab-parked" => PanelIntent::Tab(Tab::Parked),
+        "filter" => PanelIntent::Filter,
+        "filter-clear" => PanelIntent::FilterClear,
+        "sort" => PanelIntent::Sort,
         "list" => PanelIntent::List,
         "open" => PanelIntent::Open,
         "grant" => PanelIntent::Grant,
         "send" => PanelIntent::Send,
-        "where" => PanelIntent::Where,
-        "where-clear" => PanelIntent::WhereClear,
         "page-up" => PanelIntent::PageUp,
         "page-down" => PanelIntent::PageDown,
         _ => {
-            if let Some(w) = named("class-") {
-                PanelIntent::Class(CLASSES.iter().find(|(_, x, _)| *x == w)?.0)
-            } else if let Some(w) = named("fact-") {
-                PanelIntent::Fact(FACTS.iter().find(|(_, x, _)| *x == w)?.0)
-            } else if let Some(w) = named("sort-") {
-                PanelIntent::Sort(SORTS.iter().find(|(_, x, _)| *x == w)?.0)
+            if let Some(w) = named("tab-") {
+                PanelIntent::Tab(TABS.iter().find(|(_, x, _)| *x == w)?.0)
             } else if let Some(n) = named("line-") {
                 PanelIntent::Line(slot_number(n)?)
             } else if let Some(n) = named("copy-") {
@@ -833,44 +680,14 @@ impl Shown for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::identity::Kind;
 
-    fn row(address: &str) -> RowView {
+    fn row(main: &str, tone: RowTone) -> RowView {
         RowView {
-            key: RowRef::Record(
-                "https://a.test".to_owned(),
-                Identity {
-                    kind: Kind::Endpoint,
-                    digest: 1,
-                },
-            ),
-            tag: "SEC",
-            tag_class: "security",
-            origin: "https://a.test".to_owned(),
-            method: "GET".to_owned(),
-            address: address.to_owned(),
-            facts: "observed".to_owned(),
-            chosen: false,
-        }
-    }
-
-    fn state(rows: Vec<RowView>) -> PanelState {
-        PanelState {
-            tab: Tab::Surface,
-            refused: 0,
-            gaps: 0,
-            parked: 0,
-            classes: [(true, 0), (true, rows.len()), (true, 0), (true, 0)],
-            facts: [false; 5],
-            sort: Sort::Learned,
-            descending: false,
-            total: rows.len(),
-            rows,
-            selected: None,
-            first: 0,
-            detail: None,
-            picker: false,
-            chosen: vec![],
+            key: RowRef::Section(Section::Requests),
+            lead: "GET".to_owned(),
+            main: main.to_owned(),
+            sub: "sent on this visit".to_owned(),
+            tone,
         }
     }
 
@@ -884,26 +701,23 @@ mod tests {
             .skip(1)
             .map(|s| s.split('"').next().unwrap())
             .collect();
+        // The tabs, the close, the filter's three, the rows, a detail's own (back, grant, open, send, its copies and
+        // lines) and the pager's two.
         assert_eq!(
             words.len(),
-            4 + 1 + 4 + 5 + 2 + 6 + 3 + 1 + 1 + 1 + COPY_FORMS.len() + 1 + 1 + lines(3) + 2
+            TABS.len() + 1 + 3 + 3 + 4 + COPY_FORMS.len() + lines(3) + 2
         );
         for w in &words {
             assert!(intent(w.as_bytes()).is_some(), "{w}");
         }
         assert_eq!(intent(b"row-2"), Some(PanelIntent::Row(2)));
-        assert_eq!(
-            intent(b"class-sink"),
-            Some(PanelIntent::Class(RecordClass::SinkFinding))
-        );
-        assert_eq!(intent(b"sort-input"), Some(PanelIntent::Sort(Sort::Input)));
-        assert_eq!(intent(b"tab-parked"), Some(PanelIntent::Tab(Tab::Parked)));
+        assert_eq!(intent(b"tab-held"), Some(PanelIntent::Tab(Tab::NotSent)));
         for refused in [
             &b"row-02"[..],
             b"row-",
             b"copy-4",
             b"row-+1",
-            b"class-x",
+            b"tab-x",
             b"x",
         ] {
             assert_eq!(intent(refused), None);
@@ -915,77 +729,39 @@ mod tests {
     #[test]
     fn records_name_the_documents_ids() {
         let d = document(2);
-        let r = records(&state(vec![row("<img src=x onerror=alert(1)>\tx\ny")]), 2);
+        let hostile = row("<img src=x onerror=alert(1)>\tx\ny", RowTone::Attacker);
+        let r = records(&PanelState::of(Tab::Api, vec![hostile]), 2);
         for line in r.lines() {
             let id = line.split('\t').next().unwrap();
             assert!(d.contains(&format!("id=\"{id}\"")), "{id}");
         }
         assert!(r.contains("r0-address\t#text\t<img src=x onerror=alert(1)> x y\n"));
-        assert!(r.contains("r0\tclass\trow\n") && r.contains("r1\tclass\trow off\n"));
-        assert!(r.contains("range\t#text\trecords 1\u{2013}1 of 1\n"));
+        assert!(r.contains("r0\tclass\trow attacker\n") && r.contains("r1\tclass\trow off\n"));
+        assert!(r.contains("range\t#text\trows 1\u{2013}1 of 1\n"));
         assert!(r.contains("page-down\tclass\tpager off\n"));
     }
 
-    /// An empty store says so, and a list the filters empty says that instead; an empty Unsolved list says an
-    /// unsolved search is no verdict, and its count stands in the head on every tab.
+    /// An empty list says whether the solver is still looking, never that the page is safe, and one the filter empties
+    /// says that; what is not proven is counted beside what is on every tab.
     #[test]
-    fn the_empty_list() {
-        let mut s = state(vec![]);
-        assert!(records(&s, 1).contains("empty\t#text\tNo records yet."));
-        s.classes[0] = (false, 4);
-        assert!(records(&s, 1).contains("empty\t#text\tNo record passes the filters.\n"));
-        s.parked = 2;
-        assert!(records(&s, 1).contains("tab-parked\t#text\tUnsolved 2\n"));
-        s.tab = Tab::Parked;
-        s.parked = 0;
-        let r = records(&s, 1);
-        assert!(r.contains("empty\t#text\tNo sink search stands unsolved."));
-        assert!(r.contains("to-list\t#text\t\u{2190} Unsolved\n"));
-        assert!(r.contains("tab-parked\tclass\ttab on\n") && r.contains("list\tclass\ttall\n"));
-    }
-
-    /// The value picker takes the chips' place less its head, a chosen value's row is marked, and the chosen
-    /// filters read as one line of the facets' labels and the page's values, which a field's separators cannot
-    /// enter.
-    #[test]
-    fn the_value_picker() {
-        let mut s = state(vec![RowView {
-            key: RowRef::Facet(Facet::Source, "location.hash".to_owned()),
-            tag: "SRC",
-            tag_class: "facet",
-            origin: "attacker source".to_owned(),
-            method: String::new(),
-            address: "location.hash".to_owned(),
-            facts: "2 records".to_owned(),
-            chosen: true,
-        }]);
-        s.chosen = vec![
-            (
-                Facet::Source,
-                vec!["location.hash".to_owned(), "a\tb".to_owned()],
-            ),
-            (Facet::Method, vec!["POST".to_owned()]),
-        ];
-        let listed = records(&s, 2);
-        assert!(listed.contains(
-            "where-text\t#text\tattacker source = location.hash or a b \u{B7} method = POST\n"
-        ));
+    fn an_empty_list() {
+        let mut s = PanelState::of(Tab::Findings, vec![]);
+        s.solving = true;
         assert!(
-            listed.contains("where-clear\tclass\tchip\n")
-                && listed.contains("picker-head\tclass\toff\n")
+            records(&s, 1)
+                .contains("empty\t#text\tNothing proven yet. The solver is still looking.\n")
         );
-        s.picker = true;
-        let picked = records(&s, 2);
-        for line in [
-            "where\tclass\tchips off\n",
-            "picker-head\tclass\t\n",
-            "list\tclass\tpicked\n",
-            "r0\tclass\trow selected\n",
-            "range\t#text\tvalues 1\u{2013}1 of 1\n",
-        ] {
-            assert!(picked.contains(line), "{line}");
-        }
-        assert!(document(2).contains("#list.picked { height: "));
+        s.solving = false;
+        s.unproven = 2;
+        let r = records(&s, 1);
+        assert!(r.contains("That does not make the page safe.\n"));
+        assert!(r.contains("tab-findings\t#text\tFindings 0, 2 open\n"));
+        s.filter = "a\tb".to_owned();
+        s.counts[1] = (3, 1);
+        let r = records(&s, 1);
+        assert!(r.contains("empty\t#text\tNothing here holds \u{201c}a b\u{201d}.\n"));
+        assert!(r.contains("tab-api\t#text\tAPI 1/3\n"));
+        assert!(r.contains("filter-clear\tclass\tchip\n"));
     }
 
     #[test]

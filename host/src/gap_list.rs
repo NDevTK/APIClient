@@ -10,9 +10,12 @@ use std::collections::{BTreeMap, HashMap};
 
 use apiclient_view::surface::{Change, Construct, Feed, GapRow, Row, RowKey};
 
-use crate::panel_document::{self, Detail, PanelIntent, PanelState, RowRef, RowView, Tab};
+use crate::panel_document::{
+    self, Count, Detail, PanelIntent, PanelState, RowRef, RowTone, RowView, Tab,
+};
 use crate::record_detail::{DetailLine, Lines};
-use crate::surface_list::{Paged, page};
+use crate::record_list::{Paged, counted, page};
+use crate::text_filter::Words;
 
 /// One construct: the order the zone first learned it in, and its row in each partition that crossed it.
 #[derive(Debug)]
@@ -29,10 +32,44 @@ pub struct GapList {
     constructs: HashMap<Construct, Crossed>,
     /// The constructs in the order the zone first learned them.
     order: BTreeMap<u64, Construct>,
+    words: Words,
     first: usize,
     /// The construct whose detail is shown, and its first line in view.
     detail: Option<Construct>,
     detail_first: usize,
+}
+
+/// A construct's message for a reader: one a site composes at run time is known by its format, whose conversions
+/// (C23 §7.23.6.1 The fprintf function) stand for text the gap's identity leaves out. The space flag is
+/// not read, since a message no run composes may hold a percent sign before a space.
+fn said(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let conversion = &rest[at + 1..];
+        if let Some(after) = conversion.strip_prefix('%') {
+            out.push('%');
+            rest = after;
+            continue;
+        }
+        let modifiers = conversion.trim_start_matches(|c: char| "-+#0123456789.*hljzt".contains(c));
+        match modifiers
+            .chars()
+            .next()
+            .filter(|c| "diouxXfFeEgGaAcsp".contains(*c))
+        {
+            Some(c) => {
+                out.push('\u{2026}');
+                rest = &modifiers[c.len_utf8()..];
+            }
+            None => {
+                out.push('%');
+                rest = conversion;
+            }
+        }
+    }
+    out + rest
 }
 
 impl GapList {
@@ -76,15 +113,28 @@ impl GapList {
             }
         }
         self.seen = feed.revision();
-        if self.first >= self.order.len() {
-            self.first = self.order.len().saturating_sub(1);
-        }
+        self.first = self.first.min(self.count().1.saturating_sub(1));
         any
     }
 
-    /// How many distinct constructs runs crossed.
-    pub fn count(&self) -> usize {
-        self.order.len()
+    pub fn filter(&mut self, words: &Words) {
+        if self.words != *words {
+            self.words = words.clone();
+            self.first = 0;
+        }
+    }
+
+    /// How many distinct constructs runs crossed, and how many of them the filter passes.
+    pub fn count(&self) -> Count {
+        (self.order.len(), self.passing().count())
+    }
+
+    /// The constructs the filter passes, in order.
+    fn passing(&self) -> impl Iterator<Item = &Construct> {
+        self.order.values().filter(|c| {
+            let text = format!("{}\n{}", c.site_file, c.message).to_lowercase();
+            self.words.pass(&text)
+        })
     }
 
     fn detail_lines(&self, c: &Construct) -> Vec<DetailLine> {
@@ -117,21 +167,22 @@ impl GapList {
         };
         RowView {
             key: RowRef::Gap(c.clone()),
-            tag: "GAP",
-            tag_class: "gap",
-            origin: format!("{}:{}", c.site_file, first.site_line),
-            method: "DFAIL".to_owned(),
-            address: c.message.clone(),
-            facts: format!("crossed {crossings} times in {at}"),
-            chosen: false,
+            lead: String::new(),
+            main: said(&c.message),
+            sub: format!(
+                "{}:{} \u{B7} crossed {} in {at}",
+                c.site_file,
+                first.site_line,
+                counted(crossings, "time")
+            ),
+            tone: RowTone::Plain,
         }
     }
 
     /// The panel's state with `slots` row slots.
     pub fn view(&self, slots: usize) -> PanelState {
         let rows: Vec<RowView> = self
-            .order
-            .values()
+            .passing()
             .skip(self.first)
             .take(slots)
             .map(|c| self.row(c))
@@ -141,7 +192,7 @@ impl GapList {
             let lines = self.detail_lines(c);
             let first = self.detail_first.min(lines.len().saturating_sub(1));
             Detail {
-                title: format!("{}: {}", c.site_file, c.message),
+                title: said(&c.message),
                 total: lines.len(),
                 lines: lines.into_iter().skip(first).take(n).collect(),
                 first,
@@ -155,21 +206,10 @@ impl GapList {
             }
         });
         PanelState {
-            tab: Tab::Gaps,
-            refused: 0,
-            gaps: self.count(),
-            parked: 0,
-            classes: [(true, 0); 4],
-            facts: [false; 5],
-            sort: panel_document::Sort::Learned,
-            descending: false,
-            rows,
-            selected: None,
             first: self.first,
-            total: self.order.len(),
+            total: self.count().1,
             detail,
-            picker: false,
-            chosen: vec![],
+            ..PanelState::of(Tab::Gaps, rows)
         }
     }
 
@@ -191,7 +231,7 @@ impl GapList {
             }
             PanelIntent::List if !list_shown => self.detail = None,
             PanelIntent::PageUp | PanelIntent::PageDown => {
-                match page(intent, seen, slots, self.order.len())? {
+                match page(intent, seen, slots, self.count().1)? {
                     Paged::List(first) => self.first = first,
                     Paged::Detail(first) => self.detail_first = first,
                 }
@@ -206,15 +246,14 @@ impl GapList {
             | PanelIntent::Line(_) => {
                 return Err("a gap's detail offers no such act".to_owned());
             }
-            PanelIntent::Class(_)
-            | PanelIntent::Fact(_)
-            | PanelIntent::Sort(_)
-            | PanelIntent::Where
-            | PanelIntent::WhereClear => {
-                return Err("the Gaps list shows no filters".to_owned());
-            }
-            PanelIntent::Close | PanelIntent::Tab(_) => {
-                unreachable!("the panel's close and tabs are the session's PanelView's to answer")
+            PanelIntent::Sort => return Err("the Gaps list has one order".to_owned()),
+            PanelIntent::Close
+            | PanelIntent::Tab(_)
+            | PanelIntent::Filter
+            | PanelIntent::FilterClear => {
+                unreachable!(
+                    "the panel's close, tabs and filter are the session's PanelView's to answer"
+                )
             }
         }
         Ok(())
@@ -237,6 +276,16 @@ mod tests {
         })
     }
 
+    /// A message a site composes at run time reads with its conversions left out, and a percent sign that is none stays.
+    #[test]
+    fn a_formats_conversions() {
+        assert_eq!(
+            said("no %s for `%.*s` (%-4zu), 5%% of 10%"),
+            "no \u{2026} for `\u{2026}` (\u{2026}), 5% of 10%"
+        );
+        assert_eq!(said("100% unbuilt"), "100% unbuilt");
+    }
+
     /// Constructs list in the order the zone first learned them, a construct crossed in two origins once with
     /// both; a restated count replaces its row, and a construct leaves with its last row.
     #[test]
@@ -248,25 +297,31 @@ mod tests {
         assert!(l.fold(&feed));
         assert!(!l.fold(&feed), "an unchanged feed is no change");
         let shown = l.view(5);
-        let rows: Vec<(&str, &str, &str)> = shown
+        let rows: Vec<(&str, &str)> = shown
             .rows
             .iter()
-            .map(|r| (r.address.as_str(), r.origin.as_str(), r.facts.as_str()))
+            .map(|r| (r.main.as_str(), r.sub.as_str()))
             .collect();
         assert_eq!(
             rows,
             [
-                ("unbuilt z", "z.c:7", "crossed 4 times in 2 origins"),
-                ("unbuilt a", "a.c:7", "crossed 2 times in https://a.test"),
+                ("unbuilt z", "z.c:7 \u{B7} crossed 4 times in 2 origins"),
+                (
+                    "unbuilt a",
+                    "a.c:7 \u{B7} crossed 2 times in https://a.test"
+                ),
             ]
         );
-        assert_eq!((l.count(), shown.gaps, shown.tab), (2, 2, Tab::Gaps));
+        assert_eq!((l.count(), shown.tab), ((2, 2), Tab::Gaps));
+        l.filter(&Words::of("A.C"));
+        assert_eq!((l.count(), l.view(5).total), ((2, 1), 1));
+        l.filter(&Words::default());
         feed.upsert(gap("https://a.test", "a.c", "unbuilt a", 5));
         feed.remove(&gap("https://b.test", "z.c", "unbuilt z", 1).key());
         feed.remove(&gap("https://a.test", "z.c", "unbuilt z", 3).key());
         l.fold(&feed);
-        let rows: Vec<String> = l.view(5).rows.into_iter().map(|r| r.facts).collect();
-        assert_eq!(rows, ["crossed 5 times in https://a.test"]);
+        let rows: Vec<String> = l.view(5).rows.into_iter().map(|r| r.sub).collect();
+        assert_eq!(rows, ["a.c:7 \u{B7} crossed 5 times in https://a.test"]);
     }
 
     /// A slot opens its construct's detail, which states every origin that crossed it; the list's filters are
@@ -278,17 +333,14 @@ mod tests {
         feed.upsert(gap("https://b.test", "a.c", "unbuilt a", 1));
         l.fold(&feed);
         let shown = l.view(3);
-        assert!(
-            l.act(PanelIntent::Sort(panel_document::Sort::Method), &shown, 3)
-                .is_err()
-        );
+        assert!(l.act(PanelIntent::Sort, &shown, 3).is_err());
         assert!(
             l.act(PanelIntent::Row(1), &shown, 3).is_err(),
             "slot 1 showed nothing"
         );
         l.act(PanelIntent::Row(0), &shown, 3).unwrap();
         let d = l.view(40).detail.expect("the detail is shown");
-        assert_eq!(d.title, "a.c: unbuilt a");
+        assert_eq!(d.title, "unbuilt a");
         let origins: Vec<&str> = d
             .lines
             .iter()

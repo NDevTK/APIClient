@@ -9,12 +9,14 @@
 use apiclient_view::body::{Encoding, LeafKind};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, BodyContent, Domain, EntryRow, EntryValue, FindingDelivery, FindingRow,
-    LeftRequest, Performer, Proof, Provenance, RecordClass, Root, Row, UrlAuthority, Verification,
+    LeftRequest, ParkedRow, Performer, Proof, Provenance, RecordClass, Root, Row, UrlAuthority,
+    Verification,
 };
 
 use crate::panel_document;
 use crate::plain_words;
 use crate::poc_steps::{self, Actor};
+use crate::record_list::counted;
 use crate::request_text::{Input, Mark, RequestText};
 use crate::send_form::LineAct;
 
@@ -163,14 +165,29 @@ impl Lines {
     }
 
     /// The heading of the engine's own record, for a person who follows what is shown into the engine: everything below it
-    /// is folded until they open it (`lines`).
-    fn engine_record(&mut self) {
+    /// is folded until they open it (`folded`).
+    pub fn engine_record(&mut self) {
         debug_assert!(
             self.0.iter().all(|l| l.act.is_none()),
             "a detail states two engine records"
         );
         self.heading("Engine record");
         self.0.last_mut().expect("the heading just pushed").act = Some(Act::EngineRecord);
+    }
+
+    /// The lines, those below the engine's record where it is `opened`.
+    pub fn folded(self, opened: bool) -> Vec<DetailLine> {
+        let mut l = self.0;
+        if let Some(k) = l.iter().position(|x| x.act == Some(Act::EngineRecord)) {
+            l[k].label = if opened {
+                "\u{25be} Engine record, for debugging".to_owned()
+            } else {
+                let n = l.len() - k - 1;
+                l.truncate(k + 1);
+                format!("\u{25b8} Engine record, for debugging: {n} lines")
+            };
+        }
+        l
     }
 
     /// `label` and `value`, each escaped and wrapped in its own column, side by side: the field takes the lines
@@ -439,8 +456,20 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         .find(|w| w.acts.is_some())
         .or_else(|| sightings.next());
     let checks = shown.map_or(&[][..], |w| &w.assumed[..]);
-    for x in checks {
+    let (said, inner): (Vec<_>, Vec<_>) = checks
+        .iter()
+        .partition(|x| plain_words::a_person_can_use(x));
+    for x in said {
         l.field("needs", &plain_words::assumed(x, &a.partition));
+    }
+    if !inner.is_empty() {
+        l.field(
+            "and",
+            &format!(
+                "{} inside the code it runs, listed in the engine record",
+                counted(inner.len() as u64, "choice")
+            ),
+        );
     }
     let sets = a.assumes.iter().flatten();
     for (k, set) in sets.filter(|s| !s.is_empty()).enumerate() {
@@ -625,54 +654,87 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
     }
 }
 
+/// What an event someone else can cause is, as one sentence.
+pub fn entry_sentence(e: &EntryRow) -> String {
+    if e.act == e.event_type {
+        format!("on {}", e.target)
+    } else {
+        format!("{} on {}", e.event_type, e.target)
+    }
+}
+
 fn entry(l: &mut Lines, e: &EntryRow) {
-    l.heading("Entry point");
+    l.heading("What someone else can do");
+    l.toned(
+        &e.act,
+        &entry_sentence(e),
+        match e.by {
+            Performer::Attacker => Tone::Attacker,
+            Performer::Victim => Tone::Plain,
+        },
+    );
+    l.field(
+        "who",
+        match e.by {
+            Performer::Attacker => "another page can do it by itself",
+            Performer::Victim => "a person using the page, whom an attacker gets to do it",
+        },
+    );
+    for s in &e.sources {
+        let v = match &s.value {
+            EntryValue::Js(types) => types.join(" or "),
+            EntryValue::Bytes => "text".to_owned(),
+        };
+        let from = plain_words::source(&s.name, &e.partition);
+        l.field("hands it", &format!("{from}: {v}"));
+    }
+    // Each path that reached it: the acts that reached it as steps, and the class it held of each source.
+    let n = e.paths.len();
+    for (k, path) in e.paths.iter().enumerate() {
+        l.heading(&if n == 1 {
+            "Steps".to_owned()
+        } else {
+            format!("Steps, way {}", k + 1)
+        });
+        match &path.acts {
+            Some(acts) => steps(l, Some(acts), None),
+            None => l.field("steps", "a called member has no act a person performs"),
+        }
+        for (s, c) in e.sources.iter().zip(&path.classes) {
+            let from = plain_words::source(&s.name, &e.partition);
+            l.field("needs", &format!("{from}: {}", plain_words::input(*c)));
+        }
+        l.opt("not composed", &path.compose_refused);
+    }
+    l.engine_record();
     l.field("class", class_name(e.class));
-    l.field("act", &e.act);
-    l.field("event", &e.event_type);
-    l.field("target", &e.target);
     l.opt("handler", &e.handler);
     l.field("listener", &e.listener);
     l.field("origin", &e.origin);
     l.field("identity", &e.identity.to_string());
-    l.field(
-        "performed by",
-        match e.by {
-            Performer::Attacker => "the attacker's document",
-            Performer::Victim => "the victim, whom the attacker induces",
-        },
-    );
     l.opt("route", &e.route);
     l.opt("route refused", &e.route_refused);
-    if !e.sources.is_empty() {
-        l.heading("Sources the act hands it");
-    }
-    for s in &e.sources {
-        let v = match &s.value {
-            EntryValue::Js(types) => types.join(" | "),
-            EntryValue::Bytes => "bytes".to_owned(),
-        };
-        l.field(&s.name, &v);
-    }
-    // Each path that reached it: the class it held of each source, and the acts that reached it as steps.
-    for (k, path) in e.paths.iter().enumerate() {
-        l.heading(&format!("Path {}", k + 1));
-        if e.sources.is_empty() {
-            l.field("sources", "none: the act hands the listener no source");
+}
+
+/// `row`'s title.
+pub fn title(row: &Row) -> String {
+    match row {
+        Row::Api(a) => {
+            let r = RequestText::new(a);
+            let own = r.template.strip_prefix(&a.partition);
+            format!("{} {}", a.method, own.unwrap_or(&r.template))
         }
-        for (s, c) in e.sources.iter().zip(&path.classes) {
-            l.field(&s.name, plain_words::input(*c));
-        }
-        l.opt("not composed", &path.compose_refused);
-        match &path.acts {
-            Some(acts) => steps(l, Some(acts), None),
-            None => l.field("steps", "a called member has no act a person performs"),
+        Row::Entry(e) => format!("{} {}", e.act, entry_sentence(e)),
+        Row::Finding(f) => finding_title(f),
+        Row::Parked(p) => format!("Input reaches {}, not proven", p.search.sink),
+        Row::Gap(_) | Row::Passive(_) | Row::Refused(_) => {
+            unreachable!("a row with no detail was titled")
         }
     }
 }
 
 /// A finding's title.
-pub fn finding_title(f: &FindingRow) -> String {
+fn finding_title(f: &FindingRow) -> String {
     if f.request.is_some() {
         "A request to a site the attacker picks".to_owned()
     } else {
@@ -681,16 +743,65 @@ pub fn finding_title(f: &FindingRow) -> String {
 }
 
 /// What a finding is, as one sentence.
-fn finding_sentence(f: &FindingRow) -> String {
-    let from = plain_words::source(&f.source, &f.partition);
-    let mut chars = from.chars();
-    let from = chars
-        .next()
-        .map_or(String::new(), |c| c.to_uppercase().chain(chars).collect());
+pub fn finding_sentence(f: &FindingRow) -> String {
+    let from = plain_words::entrance(&f.source, &f.partition);
     if f.request.is_some() {
-        format!("{from} decides which site a request goes to")
+        format!("A request goes where the attacker says, from {from}")
     } else {
-        format!("{from} runs as script")
+        format!("The attacker's script runs, from {from}")
+    }
+}
+
+/// What a search that proved nothing is about, as one sentence.
+pub fn parked_sentence(p: &ParkedRow) -> String {
+    let from = plain_words::entrance(&p.search.source, &p.partition);
+    match p.class {
+        RecordClass::RequestFinding => format!("A request's address may come from {from}"),
+        _ => format!("{} takes text from {from}", p.search.sink),
+    }
+}
+
+/// A search that proved nothing as a person reads how far it got; the engine's own words are last.
+fn parked(l: &mut Lines, p: &ParkedRow) {
+    l.heading("Reached, not proven");
+    l.toned("", &parked_sentence(p), Tone::Attacker);
+    l.field(
+        "means",
+        "input an attacker chooses gets this far and no payload has run yet; that does not make it safe",
+    );
+    let n = p.searches.len();
+    for (k, s) in p.searches.iter().enumerate() {
+        l.heading(&if n == 1 {
+            "What was tried".to_owned()
+        } else {
+            format!("What run {} of {n} tried", k + 1)
+        });
+        l.field("payloads", &s.tried.to_string());
+        l.field(
+            "arrived",
+            &format!("{} got to {}", s.reached, p.search.sink),
+        );
+        l.opt("stopped by", &s.no_breakout);
+        l.opt("waits for", &s.sender_demand);
+        for b in &s.policy_blocks {
+            l.heading("Blocked by the page's policy");
+            l.field("directive", &b.directive);
+            l.field("policy", &b.policy);
+            l.field("payload", &b.poc);
+            l.field(
+                "means",
+                "the payload got there and this directive refused to run it",
+            );
+        }
+        l.opt("only where", &s.delivery.precondition);
+        transform(l, &s.delivery);
+    }
+    l.engine_record();
+    l.field("sink", &p.search.sink);
+    l.field("source", &p.search.source);
+    l.field("origin", &p.partition);
+    for s in &p.searches {
+        delivery(l, &s.delivery);
     }
 }
 
@@ -791,12 +902,11 @@ fn transform(l: &mut Lines, d: &FindingDelivery) {
 }
 
 /// The source's declared delivery a finding or a parked search states, under its heading.
-pub fn delivery(l: &mut Lines, d: &FindingDelivery) {
+fn delivery(l: &mut Lines, d: &FindingDelivery) {
     l.heading("Delivery");
     l.opt("kind", &d.kind);
     l.opt("prefix", &d.prefix);
     l.opt("key", &d.key);
-    transform(l, d);
     if let Some(r) = &d.message_routes {
         l.field("message routes", &r.join(", "));
     }
@@ -862,7 +972,7 @@ pub fn proof_run(run: ProofRun) -> (&'static str, Tone) {
         ProofRun::Opening => ("opening it", Tone::Plain),
         ProofRun::Ran => ("it ran in your page", Tone::Attacker),
         ProofRun::NotRun => (
-            "the page loaded and it has not run there; your page may be in another state than the one it was proven in",
+            "not on this visit. It ran on the solver's visit, so the proof stands; the page can answer another visit differently",
             Tone::Plain,
         ),
         ProofRun::NoPage => ("the page did not load", Tone::Plain),
@@ -887,27 +997,18 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
 }
 
 /// `row`'s detail lines, those of the engine's own record where it is `opened`, and what became of the proof the person
-/// opened of it; a row that is no record (a gap, a parked
-/// search, a passive exchange) has none.
+/// opened of it; a row that is no record (a gap, a passive
+/// exchange) has none.
 pub fn lines(row: &Row, opened: bool, run: Option<ProofRun>) -> Vec<DetailLine> {
     let mut l = Lines::default();
     match row {
         Row::Api(a) => api(&mut l, a),
         Row::Entry(e) => entry(&mut l, e),
         Row::Finding(f) => finding(&mut l, f, run),
-        Row::Gap(_) | Row::Parked(_) | Row::Passive(_) | Row::Refused(_) => {}
+        Row::Parked(p) => parked(&mut l, p),
+        Row::Gap(_) | Row::Passive(_) | Row::Refused(_) => {}
     }
-    let mut l = l.0;
-    if let Some(k) = l.iter().position(|x| x.act == Some(Act::EngineRecord)) {
-        l[k].label = if opened {
-            "\u{25be} Engine record, for debugging".to_owned()
-        } else {
-            let n = l.len() - k - 1;
-            l.truncate(k + 1);
-            format!("\u{25b8} Engine record, for debugging: {n} lines")
-        };
-    }
-    l
+    l.folded(opened)
 }
 
 /// An API row of `https://a.test` whose address each kind of source supplies a part of.
@@ -1080,7 +1181,7 @@ mod tests {
             source_delivers: Some(String::new()),
             ..FindingDelivery::default()
         };
-        delivery(&mut l, &d);
+        transform(&mut l, &d);
         let sets: Vec<(&str, &str)> =
             l.0.iter()
                 .filter(|x| !x.heading)
@@ -1200,7 +1301,7 @@ mod tests {
                 source_delivers: Some(delivers.to_owned()),
                 ..FindingDelivery::default()
             };
-            delivery(&mut l, &d);
+            transform(&mut l, &d);
             l.0.last().expect("a line").value.clone()
         };
         assert_eq!(received("<>", "<"), "<, which the page decodes");

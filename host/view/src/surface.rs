@@ -640,7 +640,7 @@ pub struct ParkedRow {
 }
 
 /// What a row is, which keys it in the feed.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum RowKey {
     /// A gap, by its partition and construct.
     Gap(String, Construct),

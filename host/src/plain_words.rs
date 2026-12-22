@@ -44,6 +44,16 @@ pub fn assumption(a: &Assumption, origin: &str) -> String {
     }
 }
 
+/// Whether `x` says something a person can act on: a check on the app's state or on an attacker's input, and not a choice
+/// inside a function called with made-up arguments, nor one among a platform operation's ways to end.
+pub fn a_person_can_use(x: &Assumed) -> bool {
+    match x {
+        Assumed::Pin { source, .. } => !source.contains("orphan"),
+        Assumed::Branch { over, .. } => over.iter().any(|o| *o != Over::Driven),
+        Assumed::Outcome { .. } => false,
+    }
+}
+
 /// One decision a sighting's path took over an input another party sets, in a record of `origin`.
 pub fn assumed(x: &Assumed, origin: &str) -> String {
     match x {
@@ -51,7 +61,7 @@ pub fn assumed(x: &Assumed, origin: &str) -> String {
             source: s,
             value,
             kind,
-        } => format!("{} is {value} ({kind})", source(s, origin)),
+        } => format!("{} is `{value}` ({kind})", source(s, origin)),
         Assumed::Branch {
             decision,
             taken,
@@ -69,6 +79,28 @@ pub fn assumed(x: &Assumed, origin: &str) -> String {
             completion,
             over: o,
         } => format!("{decision} ends in way {completion}: {}", over(o)),
+    }
+}
+
+/// Why the egress decision sent no request that `signal` read `value` (zone/src/egress_policy.rs's registry).
+pub fn refusal(signal: &str, value: &str) -> String {
+    match (signal, value) {
+        ("method", m) => format!("a {m} may change something there"),
+        ("provenance" | "doc-reach", "forced") => {
+            "this visit's own page would not send it".to_owned()
+        }
+        ("actor", "drive") => "the solver ran the code that sends it, not the page".to_owned(),
+        ("actor", _) => "the solver composed it, not the page".to_owned(),
+        ("cookies", "yes") => "it would spend your session".to_owned(),
+        ("header-authority", _) => "a header may carry a key".to_owned(),
+        ("url-authority", "present") => "its address carries a key".to_owned(),
+        ("url-authority", _) => "its address may carry a key".to_owned(),
+        ("lineage", _) => "it may be built from a reply only you can read".to_owned(),
+        ("witness", _) => "it rests on a value the solver chose".to_owned(),
+        ("bytes", "unknown") => "a part of it has no known value".to_owned(),
+        ("bytes", _) => "it holds an example value".to_owned(),
+        ("reaches", _) => "it goes to someone else's server".to_owned(),
+        _ => format!("{signal} is {value}"),
     }
 }
 
@@ -125,6 +157,15 @@ fn base(name: &str, origin: &str) -> String {
         _ => return format!("`{name}`"),
     }
     .to_owned()
+}
+
+/// Where a source's text enters, without what the page did to it since.
+pub fn entrance(shape: &str, origin: &str) -> String {
+    let words = source(shape, origin);
+    match words.split_once(", after ") {
+        Some((from, _)) => from.to_owned(),
+        None => words,
+    }
 }
 
 /// The engine's spelling of an unknown in words: `{location.search}[role]` is a field of the page's query. A spelling of
