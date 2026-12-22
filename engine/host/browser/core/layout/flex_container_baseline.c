@@ -53,13 +53,12 @@ static bool fcb_member_baseline_ask(lxb_dom_element_t *container, const FlexLine
    box_tree_children_style_ask(container). */
 static lxb_dom_element_t *fcb_column_startmost(lxb_dom_element_t *container)
 {
-    BoxTreeChild c;
+    lxb_dom_node_t *node;
     lxb_dom_element_t *best = NULL;
     long best_order = 0;
     char buf[160];
 
-    for (c = box_tree_first_child(container); box_tree_child_exists(c); c = box_tree_next_sibling(container, c)) {
-        lxb_dom_node_t *node = box_tree_child_node(c);
+    for (node = flex_container_first_child(container); node != NULL; node = flex_container_next_child(container, node)) {
         FlexItemChildKind kind = flex_item_child_kind(container, node);
         long order;
 

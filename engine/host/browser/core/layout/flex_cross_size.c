@@ -496,7 +496,7 @@ static CssPx fx_content_based(lxb_dom_element_t *container)
 static bool fx_content_based_operands_ask(lxb_dom_element_t *container)
 {
     FlexLineMember *m;
-    BoxTreeChild c;
+    lxb_dom_node_t *node;
     size_t n, i;
     bool done;
     CssPx h;
@@ -504,12 +504,11 @@ static bool fx_content_based_operands_ask(lxb_dom_element_t *container)
     if (!box_tree_children_style_ask(container)) return false;
     done = used_value_content_ask(container, false, &h);
     /* §9.2's flex base sizes, which step 7's lines and main sizes are built from. */
-    for (c = box_tree_first_child(container); done && box_tree_child_exists(c);
-         c = box_tree_next_sibling(container, c)) {
-        lxb_dom_node_t *node = box_tree_child_node(c);
+    for (node = flex_container_first_child(container); done && node != NULL;
+         node = flex_container_next_child(container, node)) {
         lxb_dom_element_t *el;
 
-        if (node->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
+        if (node->type != LXB_DOM_NODE_TYPE_ELEMENT || flex_container_child_is_text(container, node)) continue;
         el = lxb_dom_interface_element(node);
         /* §4.1 "Absolutely-Positioned Flex Children": such a child does not participate in flex layout. */
         if (css_computed_keyword_is(el, "position", CSS_KEYWORD_ABSOLUTE) ||

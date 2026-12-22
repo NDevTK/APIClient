@@ -610,11 +610,15 @@ lxb_dom_node_t *box_tree_child_node_at(BoxTreeChild c, const char *file, int lin
                "reached a walk that reads it as a source-document node. BUILD that walk's arm for it: "
                "core/layout/table_box.h's TableRef names the table, and table_ref_of_member makes one",
                file, line, bt_subject(c, nbuf, sizeof nbuf));
-    DCHECKF(!box_tree_child_is_generated(c),
-            "%s:%d met %s: a generated member of core/layout/box_tree.h's sequence (css-lists-3 §3.1's ::marker "
-            "or a text sequence) reached a walk that reads it as a source-document node. BUILD that walk's "
-            "arm for it (core/layout/block_flow.h's `block_flow_child_kind` classifies both)",
-            file, line, bt_subject(c, nbuf, sizeof nbuf));
+    else if (box_tree_child_is_generated(c)) {
+        DFAILF("%s:%d met %s: a generated member of core/layout/box_tree.h's sequence (css-lists-3 §3.1's ::marker "
+               "or a text sequence) reached a walk that reads it as a source-document node. BUILD that walk's "
+               "arm for it (core/layout/block_flow.h's `block_flow_child_kind` classifies both)",
+               file, line, bt_subject(c, nbuf, sizeof nbuf));
+        /* The release arm ends the walk: the originating node is no member of this sequence, and a step from it
+           climbs out of the box. */
+        return NULL;
+    }
     (void) file;
     (void) line;
     (void) nbuf;

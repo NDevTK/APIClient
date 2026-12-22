@@ -2536,6 +2536,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/controlstyled.h"
 #include "fixture/inputparts.h"
 #include "fixture/gridfill.h"
+#include "fixture/gentext.h"
 #include "fixture/gridtext.h"
 #include "fixture/flextext.h"
 #include "fixture/pointerevents.h"
@@ -3322,6 +3323,7 @@ TF_DOCS[] = {
     { "controlstyled", HTML_CONTROLSTYLED },
     { "inputparts", HTML_INPUTPARTS },
     { "gridfill", HTML_GRIDFILL },
+    { "gentext", HTML_GENTEXT },
     { "gridtext", HTML_GRIDTEXT },
     { "flextext", HTML_FLEXTEXT },
     { "pointerevents", HTML_POINTEREVENTS },
