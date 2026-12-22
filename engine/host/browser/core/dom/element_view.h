@@ -304,6 +304,9 @@ void element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx
    Intersection Observer §2.2 names the padding area. A table's is Chrome 155's (element_view.c).
    Precondition, asserted: `el` generates a box that is not an inline box. */
 void element_view_overflow_clip_rect_px(lxb_dom_element_t *el, CssPx out[4]);
+/* The same read, for a caller whose `asker` asked `el`'s client rectangles first in this job, as
+   element_view_bounding_box_served_px is of the bounding box. */
+void element_view_overflow_clip_rect_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker);
 
 /* The smallest rectangle enclosing all `n` > 0 rectangles of `r` (each x, y, width, height), into `out` in the
    same order. Each rectangle's edges are Geometry Interfaces §3's derived ones, the minimum and maximum of its

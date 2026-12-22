@@ -2216,6 +2216,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/csstokenrest.h"
 #include "fixture/cssui.h"
 #include "fixture/cssclip.h"
+#include "fixture/overflowclip.h"
 #include "fixture/objectfit.h"
 #include "fixture/touchaction.h"
 #include "fixture/resizerender.h"
@@ -2959,6 +2960,7 @@ TF_DOCS[] = {
     { "csstokenrest", HTML_CSSTOKENREST },
     { "cssui", HTML_CSSUI },
     { "cssclip", HTML_CSSCLIP },
+    { "overflowclip", HTML_OVERFLOWCLIP },
     { "objectfit", HTML_OBJECTFIT },
     { "touchaction", HTML_TOUCHACTION },
     { "resizerender", HTML_RESIZERENDER },

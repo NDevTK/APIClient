@@ -1,4 +1,4 @@
-/* core/paint/clip_chain.c — the CSS clips over a box. See clip_chain.h. */
+/* core/paint/clip_chain.c — the clips over a box. See clip_chain.h. */
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +8,8 @@
 #include "core/dom/element_view.h"
 #include "core/dom/flat_tree.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/scroll_container.h"
+#include "core/layout/used_value.h"
 #include "core/paint/clip_chain.h"
 
 static bool cc_out_of_flow(lxb_dom_element_t *el)
@@ -39,36 +41,79 @@ static lxb_dom_element_t *cc_next(lxb_dom_element_t *el)
     return p != NULL && p->type == LXB_DOM_NODE_TYPE_ELEMENT ? lxb_dom_interface_element(p) : NULL;
 }
 
-bool clip_chain_ask(lxb_dom_element_t *el, struct LayoutJobDrive *d)
+/* The next element of `el`'s containing block chain (css-overflow-3 §2.3 "Scrolling Overflow"), NULL at the initial
+   containing block and at the viewport. */
+static lxb_dom_element_t *cc_containing_block(lxb_dom_element_t *el)
 {
+    lxb_dom_element_t *anc = NULL;
+
+    if (!cc_out_of_flow(el)) return used_value_containing_block_link(el).element;
+    switch (used_value_abs_containing_block(el, &anc)) {
+    case USED_VALUE_ABS_CB_INITIAL:
+    case USED_VALUE_ABS_CB_VIEWPORT:
+        return NULL;
+    case USED_VALUE_ABS_CB_PADDING_EDGE:
+    case USED_VALUE_ABS_CB_INLINE:
+        break;
+    }
+    return anc;
+}
+
+/* The first element whose overflow clip `which` asks of `el`. */
+static lxb_dom_element_t *cc_first(lxb_dom_element_t *el, ClipChain which)
+{
+    if (which == CLIP_CHAIN_CSS || !element_view_has_box(lxb_dom_interface_node(el))) return NULL;
+    return which == CLIP_CHAIN_CONTENTS ? el : cc_containing_block(el);
+}
+
+/* `out` narrowed to `r` on one axis (`k` 0 for x, 1 for y). */
+static void cc_narrow(CssPx out[4], const CssPx r[4], int k)
+{
+    CssPx end = css_px_min(css_px_add(out[k], out[k + 2]), css_px_add(r[k], r[k + 2]));
+
+    out[k] = css_px_max(out[k], r[k]);
+    out[k + 2] = css_px_max(css_px_sub(end, out[k]), css_px(0.0));
+}
+
+bool clip_chain_ask(lxb_dom_element_t *el, ClipChain which, struct LayoutJobDrive *d)
+{
+    lxb_dom_element_t *c;
+
     DCHECK(el != NULL, "a clip chain was asked of no element");
-    for (; el != NULL; el = cc_next(el))
-        if (cc_clips(el) && !element_view_client_rects_ask(el, d)) return false;
+    for (c = cc_first(el, which); c != NULL; c = cc_containing_block(c))
+        if (scroll_container_content_clip_is(c) && !element_view_client_rects_ask(c, d)) return false;
+    for (c = el; c != NULL; c = cc_next(c))
+        if (cc_clips(c) && !element_view_client_rects_ask(c, d)) return false;
     return true;
 }
 
-bool clip_chain_region(lxb_dom_element_t *el, CssPx out[4], const char *asker)
+bool clip_chain_region(lxb_dom_element_t *el, ClipChain which, CssPx out[4], const char *asker)
 {
+    lxb_dom_element_t *c;
+    CssPx r[4];
     bool clipped = false;
 
     DCHECK(el != NULL && out != NULL && asker != NULL, "a clip chain's region was read with an operand missing");
-    for (; el != NULL; el = cc_next(el)) {
-        CssPx box[4], r[4], x1, y1;
+    out[0] = out[1] = css_px(-CLIP_CHAIN_UNBOUNDED);
+    out[2] = out[3] = css_px(2.0 * CLIP_CHAIN_UNBOUNDED);
+    for (c = cc_first(el, which); c != NULL; c = cc_containing_block(c)) {
+        bool x = scroll_container_content_clip_axis_is(c, false), y = scroll_container_content_clip_axis_is(c, true);
 
-        if (!cc_clips(el)) continue;
-        element_view_bounding_box_served_px(el, box, asker);
-        if (!css_computed_clip_region(el, box, r)) continue;
-        if (!clipped) {
-            memcpy(out, r, sizeof r);
-            clipped = true;
-            continue;
-        }
-        x1 = css_px_min(css_px_add(out[0], out[2]), css_px_add(r[0], r[2]));
-        y1 = css_px_min(css_px_add(out[1], out[3]), css_px_add(r[1], r[3]));
-        out[0] = css_px_max(out[0], r[0]);
-        out[1] = css_px_max(out[1], r[1]);
-        out[2] = css_px_max(css_px_sub(x1, out[0]), css_px(0.0));
-        out[3] = css_px_max(css_px_sub(y1, out[1]), css_px(0.0));
+        if (!x && !y) continue;
+        element_view_overflow_clip_rect_served_px(c, r, asker);
+        if (x) cc_narrow(out, r, 0);
+        if (y) cc_narrow(out, r, 1);
+        clipped = true;
+    }
+    for (c = el; c != NULL; c = cc_next(c)) {
+        CssPx box[4];
+
+        if (!cc_clips(c)) continue;
+        element_view_bounding_box_served_px(c, box, asker);
+        if (!css_computed_clip_region(c, box, r)) continue;
+        cc_narrow(out, r, 0);
+        cc_narrow(out, r, 1);
+        clipped = true;
     }
     return clipped;
 }

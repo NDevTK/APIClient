@@ -9,7 +9,8 @@
  *   - exclusion: css-ui-4 §6.2 (Exclusion from Hit-testing: the pointer-events property) asked of every box and
  *     never used to prune a subtree, and a box whose `visibility` is not `visible`, as Blink's
  *     LayoutObject::VisibleToHitTesting excludes it;
- *   - clipping: a point outside the CSS clips over a box (core/paint/clip_chain.h) misses it.
+ *   - clipping: a point outside the clips over a box, its ancestors' overflow clips among them
+ *     (core/paint/clip_chain.h), misses it.
  * The point is in client coordinates (CSS pixels from the viewport's origin). */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_HIT_TEST_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_HIT_TEST_H

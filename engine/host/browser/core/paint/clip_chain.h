@@ -1,12 +1,16 @@
-/* The CSS clips a box's paint and hit testing are subject to: css-masking-1 "Appendix A: The deprecated clip
- * property"'s clipping region of each absolutely positioned flat-tree ancestor of an element, the element itself
- * included, intersected. Blink's CssClip paint property node under a descriptive name: a clip applies to every
- * descendant, a `position: fixed` one whose containing block is the viewport too (Chrome for Testing
- * 155.0.8059.84 neither paints nor hits such a box outside its ancestor's clip; the reading is in the commit that
- * added this file), where an overflow clip is escaped by a box whose containing block is above it. The region is
- * in client coordinates, as core/dom/element_view.h answers a border box.
+/* The clips a box's painting and hit testing are subject to, intersected, as Blink's clip property nodes state them:
+ *   - css-masking-1 "Appendix A: The deprecated clip property"'s clipping region of each absolutely positioned
+ *     flat-tree ancestor, the element itself included. It applies to every descendant, a `position: fixed` one whose
+ *     containing block is the viewport too, as Chrome paints and hits such a box (fixture/cssclip.h).
+ *   - css-overflow-3 §3.1 "Managing Overflow: the overflow-x, overflow-y, and overflow properties"'s clip of each
+ *     box on the containing block chain, to its padding edge, on each axis it clips
+ *     (core/layout/scroll_container.h). A box whose containing block is above the clipping box escapes it.
+ * The region is in client coordinates, as core/dom/element_view.h answers a border box. Nothing is stored: a chain
+ * is derived per ask from the running flow's cascade and layout.
  *
- * Nothing is stored: a chain is derived per ask from the running flow's cascade and layout. */
+ * Named residual. Not covered: css-backgrounds-3 §4.3 "Corner Clipping"'s curve, to which `overflow` other than
+ * `visible` clips. Next diff builds: a clip with corner radii in the display list and the hit test. Its absence
+ * shows as square corners on an image inside a rounded box that hides its overflow. */
 #ifndef ENGINE_HOST_BROWSER_CORE_PAINT_CLIP_CHAIN_H
 #define ENGINE_HOST_BROWSER_CORE_PAINT_CLIP_CHAIN_H
 
@@ -18,13 +22,22 @@
 
 struct LayoutJobDrive;
 
-/* Asks the border box of every clipping box on `el`'s chain under the caller's resting drive `d` on its entered
+/* Which clips over an element are asked. */
+typedef enum {
+    CLIP_CHAIN_CSS,        /* the `clip` regions alone, which nothing below the element escapes: a stacking context's group */
+    CLIP_CHAIN_BOX,        /* and the overflow clips above the element: its own backgrounds, borders and outline */
+    CLIP_CHAIN_CONTENTS    /* and the element's own overflow clip: what is laid out inside it */
+} ClipChain;
+
+/* Asks the layout of every clipping box on `el`'s chain under the caller's resting drive `d` on its entered
    job: false ("not yet") when the activation must rest. */
-bool clip_chain_ask(lxb_dom_element_t *el, struct LayoutJobDrive *d);
+bool clip_chain_ask(lxb_dom_element_t *el, ClipChain which, struct LayoutJobDrive *d);
 
 /* After clip_chain_ask answered true in this activation: the intersection of the chain's clipping regions
    (x, y, width, height; an empty one has a zero extent) into `out`, read for `asker` (the caller's site, as
-   core/dom/element_view.h's served read names it). False where no box on the chain clips. */
-bool clip_chain_region(lxb_dom_element_t *el, CssPx out[4], const char *asker);
+   core/dom/element_view.h's served read names it). False where no box on the chain clips. An axis no box clips
+   spans CLIP_CHAIN_UNBOUNDED on each side. */
+#define CLIP_CHAIN_UNBOUNDED 33554431.0   /* LayoutUnit::Max, in whole CSS pixels */
+bool clip_chain_region(lxb_dom_element_t *el, ClipChain which, CssPx out[4], const char *asker);
 
 #endif

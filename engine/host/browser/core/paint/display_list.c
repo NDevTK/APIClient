@@ -566,11 +566,7 @@ size_t display_list_bitmap_count(const DisplayList *dl)
     return dl->img_n;
 }
 
-/* A mark's visual rect (Blink's DisplayItem::VisualRect): the CSS-pixel box x0, y0, x1, y1 its ink lies in, and
-   the facts its lengths came from. False for a mark that inks nothing measurable; `unbounded` for the canvas,
-   whose area is infinite (CSS 2.1 §2.3.1 "The canvas"). The rect kinds draw inside `rect`: a border inward from
-   its border box, a path clipped to it. A glyph is bounded by its outline's control points. */
-static bool dl_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env, bool *unbounded)
+bool display_mark_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env, bool *unbounded)
 {
     RasterPath p;
     bool any;
@@ -670,7 +666,7 @@ static void dl_track_groups(DisplayList *dl, size_t at)
     }
     if (dl->open_group == 0) return;
     g = &dl->v[dl->open_group - 1];
-    if (dl_visual_rect(m, r, &env, &unbounded)) dl_group_unite(g, r, env);
+    if (display_mark_visual_rect(m, r, &env, &unbounded)) dl_group_unite(g, r, env);
     if (unbounded) g->group_unbounded = 1;
 }
 

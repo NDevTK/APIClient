@@ -1497,6 +1497,32 @@ static bool bp_decorations(BpState *st, const BpRun *r, lxb_dom_element_t *el, s
  * `line_box_glyphs` does not emit) consumes nothing and costs nothing. */
 static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user);
 
+/* The clips over the marks `step` lays for its element (core/paint/clip_chain.h). A replaced element's object is cut to
+   its content box where it is laid. */
+static ClipChain bp_clip_chain(PaintStep step)
+{
+    if (step == PAINT_STEP_GROUP_BEGIN || step == PAINT_STEP_GROUP_END) return CLIP_CHAIN_CSS;
+    return step == PAINT_STEP_LINE_BOXES ? CLIP_CHAIN_CONTENTS : CLIP_CHAIN_BOX;
+}
+
+/* One offer painted under its clips. A nested offer, of an atomic inline-level box in the open offer's line boxes, is
+   under every clip of the open one, whose clip stands again after it. */
+static bool bp_offer(PaintStep step, lxb_dom_element_t *el, BpState *st)
+{
+    DisplayPx clip[4], prior[4];
+    bool prior_clipped = st->out->clipped, ok;
+    CssPx r[4];
+
+    memcpy(prior, st->out->clip, sizeof prior);
+    if (clip_chain_region(el, bp_clip_chain(step), r, BP_ASKER)) {
+        for (int k = 0; k < 4; k++) clip[k] = display_px(r[k]);
+        display_list_set_clip(st->out, clip);
+    }
+    ok = bp_visit(step, el, st);
+    display_list_set_clip(st->out, prior_clipped ? prior : NULL);
+    return ok;
+}
+
 /* CSS 2.1 §E.2 step 7.2.1 item 4's second list for `box`, a non-replaced atomic inline-level box: its
    pseudo-context's offers (core/paint/paint_order.h's paint_order_begin_atomic_inline), each served as an offer
    nested inside the line box offer being painted, at the box's place in tree order, as the replaced sub-offer is.
@@ -1509,7 +1535,7 @@ static bool bp_atomic_inline_context(BpState *st, lxb_dom_element_t *box)
     lxb_dom_element_t *el;
     bool ok = true;
 
-    while (ok && paint_order_next(c, &step, &el)) ok = bp_visit(step, el, st);
+    while (ok && paint_order_next(c, &step, &el)) ok = bp_offer(step, el, st);
     paint_order_free(c);
     st->why = outer_why;
     return ok;
@@ -2298,7 +2324,7 @@ static bool bp_atomic_inline_member_ask(lxb_dom_element_t *el, BoxTreeChild m, L
         bool ready = true;
 
         while (ready && paint_order_next(c, &step, &o))
-            ready = element_view_client_rects_ask(o, d) &&
+            ready = element_view_client_rects_ask(o, d) && clip_chain_ask(o, bp_clip_chain(step), d) &&
                     (step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(o) && bp_atomic_inlines_ask(o, d)));
         paint_order_free(c);
         if (!ready) return false;
@@ -2409,24 +2435,11 @@ bool box_paint_ready(BoxPaintWalk *w)
     ready = layout_job_drive_begin_resting(&d) &&
             ((w->step == PAINT_STEP_OUTLINES && !bp_outline_drawn(w->el)) ||
              element_view_client_rects_ask(w->el, &d)) &&
-            clip_chain_ask(w->el, &d) &&
+            clip_chain_ask(w->el, bp_clip_chain(w->step), &d) &&
             (w->step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(w->el) && bp_atomic_inlines_ask(w->el, &d)));
     layout_job_drive_end(&d);
     rest_unit_end();
     return ready;
-}
-
-/* The CSS clips over the offered element (core/paint/clip_chain.h), set as the list's clip for the offer's
-   marks. Every box an offer paints is under its element's chain: a nested offer is an atomic inline-level box in
-   its line boxes, an in-flow box whose chain passes through the offered element. */
-static void bp_clip_offer(BoxPaintWalk *w)
-{
-    CssPx r[4];
-    DisplayPx clip[4];
-
-    if (!clip_chain_region(w->el, r, BP_ASKER)) return;
-    for (int k = 0; k < 4; k++) clip[k] = display_px(r[k]);
-    display_list_set_clip(w->st.out, clip);
 }
 
 bool box_paint_step(BoxPaintWalk *w)
@@ -2445,9 +2458,7 @@ bool box_paint_step(BoxPaintWalk *w)
         return false;
     }
     w->held = false;
-    bp_clip_offer(w);
-    w->ok = bp_visit(w->step, w->el, &w->st);
-    display_list_set_clip(w->st.out, NULL);
+    w->ok = bp_offer(w->step, w->el, &w->st);
     return w->ok;
 }
 

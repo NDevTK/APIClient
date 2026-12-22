@@ -1494,7 +1494,7 @@ static void dlr_group_surface(const DisplayMark *m, double s, const RasterSurfac
     raster_surface_init_at(out, (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0));
 }
 
-/* A mark's CSS clip in device pixels, within `dst`, as x, y, width and height: each edge rounded to the nearest
+/* A mark's clip in device pixels, within `dst`, as x, y, width and height: each edge rounded to the nearest
    device pixel, so a clip whose left and right offsets are equal shows no pixel (css-masking-1 Appendix A: "care
    should be taken that no pixels remain visible when <left> and <right> have the same value"). */
 static void dlr_clip_window(const DisplayMark *m, double s, const RasterSurface *dst, int w[4])
@@ -1508,6 +1508,35 @@ static void dlr_clip_window(const DisplayMark *m, double s, const RasterSurface 
     w[1] = (int)y0;
     w[2] = x1 > x0 ? (int)(x1 - x0) : 0;
     w[3] = y1 > y0 ? (int)(y1 - y0) : 0;
+}
+
+/* Narrows the clip window `w` to the pixels mark `m` may ink, with a group's margin around its visual rect. False where
+   the window cuts nothing off the mark, which then draws unclipped. */
+static bool dlr_clip_ink(const DisplayMark *m, double s, const RasterSurface *dst, int w[4])
+{
+    double r[4], x0, y0, x1, y1;
+    CssEnvSet env;
+    bool unbounded;
+
+    if (!display_mark_visual_rect(m, r, &env, &unbounded)) {
+        DCHECK(!unbounded, "a clip was laid on the canvas's mark, which no box's clip cuts");
+        w[2] = w[3] = 0;
+        return true;
+    }
+    x0 = fmax(floor(r[0] * s) - DLR_GROUP_MARGIN_PX, (double)dst->x);
+    y0 = fmax(floor(r[1] * s) - DLR_GROUP_MARGIN_PX, (double)dst->y);
+    x1 = fmin(ceil(r[2] * s) + DLR_GROUP_MARGIN_PX, (double)dst->x + dst->width);
+    y1 = fmin(ceil(r[3] * s) + DLR_GROUP_MARGIN_PX, (double)dst->y + dst->height);
+    if (x0 >= w[0] && y0 >= w[1] && x1 <= (double)w[0] + w[2] && y1 <= (double)w[1] + w[3]) return false;
+    x0 = fmax(x0, w[0]);
+    y0 = fmax(y0, w[1]);
+    x1 = fmin(x1, (double)w[0] + w[2]);
+    y1 = fmin(y1, (double)w[1] + w[3]);
+    w[0] = x1 > x0 ? (int)x0 : w[0];
+    w[1] = y1 > y0 ? (int)y0 : w[1];
+    w[2] = x1 > x0 ? (int)(x1 - x0) : 0;
+    w[3] = y1 > y0 ? (int)(y1 - y0) : 0;
+    return true;
 }
 
 /* Copies the pixels of `from` that `to` covers onto `to`; `to` lies within `from`. */
@@ -1578,9 +1607,13 @@ static uint8_t *dlr_promoted_groups(const DisplayList *dl, const DisplaySurfaceS
 }
 
 /* A foreign surface's layer: where its picture lands and what clips it, in device pixels, naming the child
-   navigable's active document, which the zone composes. */
-static void dlr_foreign_surface(const DisplayMark *m, double s, const DisplaySurfaceSource *src,
-                                DisplayLayers *layers)
+   navigable's active document, which the zone composes. `window` is the area the mark's clip leaves
+   it, NULL where nothing cuts it.
+   Named residual. Not covered: a rounded content box cut by a clip, whose curves the layer states at the cut
+   rectangle's corners. Next diff builds: the layer's clip as two rectangles, the rounded one and the cut. Its
+   absence shows as a frame's corners rounded where a scroll box cuts it. */
+static void dlr_foreign_surface(const DisplayMark *m, double s, const RasterSurface *window,
+                                const DisplaySurfaceSource *src, DisplayLayers *layers)
 {
     DlrRRect b = dlr_mark_rrect(m, s);
     DisplayLayer l;
@@ -1595,6 +1628,13 @@ static void dlr_foreign_surface(const DisplayMark *m, double s, const DisplaySur
     l.clip[1] = b.y0;
     l.clip[2] = b.x1;
     l.clip[3] = b.y1;
+    if (window != NULL) {
+        l.clip[0] = fmax(l.clip[0], (double)window->x);
+        l.clip[1] = fmax(l.clip[1], (double)window->y);
+        l.clip[2] = fmin(l.clip[2], (double)window->x + window->width);
+        l.clip[3] = fmin(l.clip[3], (double)window->y + window->height);
+        if (!(l.clip[2] > l.clip[0] && l.clip[3] > l.clip[1])) return;
+    }
     memcpy(l.radii, b.r, sizeof l.radii);
     dlr_layer_push(layers, &l);
 }
@@ -1676,15 +1716,15 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
             int w[4];
 
             dlr_clip_window(m, s, dst, w);
+            clipped = dlr_clip_ink(m, s, dst, w);
             if (w[2] == 0 || w[3] == 0) {
                 count->marks++;
                 continue;
             }
-            if (w[0] != dst->x || w[1] != dst->y || w[2] != dst->width || w[3] != dst->height) {
+            if (clipped) {
                 raster_surface_init_at(&clip, w[0], w[1], w[2], w[3]);
                 dlr_copy_rows(dst, &clip, false);
                 dst = &clip;
-                clipped = true;
             }
         }
         switch (m->kind) {
@@ -1794,14 +1834,10 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
                its embedding, spliced into the embedder's. Absence shows as: the nested frame's area painting
                nothing. */
             if (surfaces != NULL && dlr_surface_foreign(surfaces, m)) {
-                if (clipped)
-                    DFAILF("foreign surface mark %zu lies under a CSS clip, and a layer carries no clip: build "
-                           "a DisplayLayer clip rectangle the host compositor applies to the child's layers",
-                           i);
                 if (layers != NULL) {
                     DCHECKF(depth == 0, "foreign surface mark %zu lies in an offscreen group", i);
                     dlr_cut(layers, base);
-                    dlr_foreign_surface(m, s, surfaces, layers);
+                    dlr_foreign_surface(m, s, clipped ? &clip : NULL, surfaces, layers);
                 }
             } else {
                 dlr_surface(m, s, surfaces, dst, count);

@@ -468,7 +468,7 @@ typedef struct {
        composited, not when painted: a navigation of the child replaces its document without the embedder
        painting again. */
     uint32_t          surface;
-    /* The CSS clip over the mark's box (core/paint/clip_chain.h), x, y, width and height, when `clipped`: the
+    /* The clip over the mark's box (core/paint/clip_chain.h), x, y, width and height, when `clipped`: the
        mark lays ink only inside it. Never on a group kind or the canvas kind. */
     DisplayPx         clip[4];
     uint8_t           clipped;
@@ -525,6 +525,12 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark);
    mark of a kind that lays a box's ink, the way Blink's paint controller gives each chunk its clip node. A
    producer's mark arrives unclipped. */
 void display_list_set_clip(DisplayList *dl, const DisplayPx clip[4]);
+
+/* A mark's visual rect (Blink's DisplayItem::VisualRect): the CSS-pixel box x0, y0, x1, y1 its ink lies in, whatever
+   its clip, and the facts its lengths came from. False for a mark that inks nothing measurable; `unbounded` for the
+   canvas, whose area is infinite (CSS 2.1 §2.3.1 "The canvas"). The rect kinds draw inside `rect`: a border inward
+   from its border box, a path clipped to it. A glyph is bounded by its outline's control points. */
+bool display_mark_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env, bool *unbounded);
 
 /* TAKES A COPY of `w` by `h` non-premultiplied RGBA8 pixels into the list and answers the INDEX a
    `DISPLAY_MARK_IMAGE` names them by. The copy is this component's whole ownership statement and the

@@ -36,13 +36,13 @@ static bool hit_test_contains(const HitTest *h, lxb_dom_element_t *el)
     return in;
 }
 
-/* Whether the point is inside the CSS clips over `el` (core/paint/clip_chain.h, asked in this activation), with
+/* Whether the point is inside the clips over `el`'s box (core/paint/clip_chain.h, asked in this activation), with
    hit_test_contains's edge rule: css-masking-1 §1.1 "Clipping": "there are no hits outside the clip region". */
 static bool hit_test_unclipped(const HitTest *h, lxb_dom_element_t *el)
 {
     CssPx r[4];
 
-    if (!clip_chain_region(el, r, "core/layout/hit_test.c's hit_test_ask")) return true;
+    if (!clip_chain_region(el, CLIP_CHAIN_BOX, r, "core/layout/hit_test.c's hit_test_ask")) return true;
     return h->x >= r[0].px && h->x < r[0].px + r[2].px && h->y >= r[1].px && h->y < r[1].px + r[3].px;
 }
 
@@ -72,7 +72,7 @@ bool hit_test_ask(HitTest *h, struct LayoutJobDrive *d)
         }
         el = lxb_dom_interface_element((lxb_dom_node_t *)n);
         if (element_view_has_box(n)) {
-            if (!element_view_client_rects_ask(el, d) || !clip_chain_ask(el, d)) return false;
+            if (!element_view_client_rects_ask(el, d) || !clip_chain_ask(el, CLIP_CHAIN_BOX, d)) return false;
             if (hit_test_contains(h, el) && hit_test_unclipped(h, el) && !css_computed_keyword_is(el, "pointer-events", CSS_KEYWORD_NONE) &&
                 css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE) &&
                 (h->front == NULL || stacking_order_compare(h->front, el) < 0))
