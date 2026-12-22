@@ -7924,6 +7924,7 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
        so the arms share the list. */
     DCHECK(JS_IsUndefined(sib->orphan_held), "an arm was born holding closures before its fork copied its parent's");
     sib->orphan_held = JS_DupValue(ctx, parent->orphan_held);
+    sib->orphan_list = JS_OrphanListDup(parent->orphan_list);
     /* A field added to the candidate identity is an obligation here: the fields are copied one by one so that a
        new one is visible, and this checks they arrived. */
     DCHECK(!!sib->cand_src == !!parent->cand_src && !!sib->cand_payload == !!parent->cand_payload &&
@@ -9870,6 +9871,84 @@ static JSFlowMark *engine_world_reach(JSContext *ctx, const Flow *f) {
     return m;
 }
 
+static int64_t g_slice_walk;   /* the open slice's walk work, defined beside `g_slice_work0` */
+
+/* Prices `read` entries of a search for code to drive on the open slice, whose turn it spends. Answers the price,
+   which the search's activation charges to the running flow's share (flow_share_search). */
+static int64_t engine_orphan_search_price(uint64_t read) {
+    const int64_t price = (int64_t)thread_work_price(THREAD_WORK_ORPHAN_WALK, read);
+
+    thread_work_charge(THREAD_WORK_ORPHAN_WALK, read);
+    g_slice_walk += price;
+    return price;
+}
+
+/* Brings `f`'s list of held closures up to its cells (flow.h's `orphan_list`): the cells born since the list was
+   last extended are read and laid over it. Once they are half as many as it holds, the whole is read again without
+   the bodies that ran since, so the reads are paid for by the births. Answers the cells read. */
+static uint64_t engine_orphan_list_extend(JSContext *ctx, Flow *f) {
+    JSRuntime *rt = JS_GetRuntime(ctx);
+    JSValue *fns = NULL;
+    JSValueConst at;
+    uint32_t n = 0, cap = 0;
+    const void *top = f->orphan_list ? JS_VALUE_GET_PTR(JS_OrphanListTop(f->orphan_list)) : NULL;
+
+    if (JS_IsUndefined(f->orphan_held) || JS_VALUE_GET_PTR(f->orphan_held) == top) return 0;
+    for (int whole = f->orphan_list == NULL;; whole = 1) {
+        if (whole) {
+            JS_OrphanListFree(rt, f->orphan_list);
+            f->orphan_list = NULL;
+            top = NULL;
+            engine_orphan_held_prune(ctx, f);
+        }
+        n = 0;
+        for (at = f->orphan_held; !JS_IsUndefined(at) && JS_VALUE_GET_PTR(at) != top;) {
+            JSValue fn = JS_GetPropertyUint32(ctx, at, 0), next = JS_GetPropertyUint32(ctx, at, 1);
+
+            if (n == cap) {
+                cap = cap ? cap * 2 : 64;
+                fns = realloc(fns, sizeof *fns * cap);
+                CHECK(fns != NULL, "engine: OOM reading a flow's held closures");
+            }
+            fns[n++] = fn;
+            JS_FreeValue(ctx, fn);
+            JS_FreeValue(ctx, next);
+            at = next;   /* borrowed, as `fn` is: the cell holding it still holds it */
+        }
+        DCHECK(top == NULL || !JS_IsUndefined(at),
+               "a flow's held cells do not continue the ones its list was read from — a rebuild of the cells drops "
+               "the list, and a fork copies both");
+        if (whole || 2 * (uint64_t)n < JS_OrphanListHeld(f->orphan_list)) break;
+    }
+    if (n) f->orphan_list = JS_OrphanListExtend(ctx, f->orphan_list, f->orphan_held, fns, n);
+    free(fns);
+    return n;
+}
+
+/* The next body of `f`'s list (quickjs.h's JS_OrphanTakerTake) into `t`, and whether there was one. */
+static bool engine_orphan_listed(JSContext *ctx, Flow *f, OrphanTake *t) {
+    JSRuntime *rt = JS_GetRuntime(ctx);
+    ThreadWorkAnalysis search;
+    ThreadWorkSpan span;
+    uint64_t read;
+    int took = 0;
+
+    thread_work_analysis_begin(&search);
+    thread_work_begin(&span);
+    read = engine_orphan_list_extend(ctx, f);
+    if (f->orphan_list) {
+        if (!JS_OrphanTakerReads(f->orphan_taker, f->orphan_list, f->page_epoch)) {
+            JS_OrphanTakerFree(rt, f->orphan_taker);
+            f->orphan_taker = JS_OrphanTakerNew(ctx, f->orphan_list, f->page_epoch);
+        }
+        took = JS_OrphanTakerTake(ctx, f->orphan_taker, &read, engine_orphan_record, t);
+    }
+    thread_work_end(&span, THREAD_WORK_ORPHAN_WALK, read);
+    flow_share_search(engine_orphan_search_price(read));
+    thread_work_analysis_end(&search);
+    return took != 0;
+}
+
 static int engine_orphan_seed(JSContext *ctx, Flow *f) {
     uint32_t gen = JS_OrphanGen(JS_GetRuntime(ctx));
 
@@ -9894,6 +9973,7 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
        so a nested declaration is driven with the cells its enclosing call computed. A body no path closed over
        is handed over through a reached enclosing closure that ran here, closed over by JS_OrphanNestClosure: the
        enclosing closure's own cells are shared, and its call's frame cells are unknowns (engine_orphan_cell).
+       The first closure of each body the path made stands on its list and needs no walk (engine_orphan_listed).
        Named residual. Not covered: a body no path closed over whose enclosing closure is not reached either (a
        function expression in a branch an IIFE did not take), and a descended method's home object. Next diff
        builds: the descent continued through dead enclosing levels. Absence shows as: `_orphanNestTakes` 0
@@ -9902,7 +9982,19 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
        the same generation (seeding a flow creates no function object), so recording it after a successful take
        would declare a heap of untaken orphans empty for the session. It records the generation the walk began at,
        so a closure built while the walk rested moves the next ask past it. */
-    engine_orphan_held_prune(ctx, f);
+    {
+        OrphanTake t = { JS_UNDEFINED, -1, 0, 0 };
+
+        if (engine_orphan_listed(ctx, f, &t)) return engine_orphan_seed_taken(ctx, f, t.fn, t.argc, t.n);
+    }
+    /* A kept walk's answer is its world's for as long as the flow has run nothing since. */
+    if (f->orphan_kept && f->orphan_kept_epoch == f->page_epoch && f->orphan_walk_coord == engine_clock_coord()) {
+        f->orphan_walk = f->orphan_kept;
+        f->orphan_kept = NULL;
+        return engine_orphan_take(ctx, f);
+    }
+    JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_kept);
+    f->orphan_kept = NULL;
     f->orphan_walk = JS_OrphanWalkNew(ctx, engine_world_reach(ctx, f), f->page_epoch,
                                        (uint32_t)engine_drives_called(f));
     f->orphan_walk_gen = gen;
@@ -9921,17 +10013,19 @@ static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != 
    The walk is the scheduler's search for code to drive, not the page's path, so each stint runs in an analysis
    span and retires nothing on the flow's clock, as a memo answer retires nothing: a member the cold tier rebuilt is
    handed its body by a route and never walks, and the two must reach its moves at the same path work. Its charge
-   offers the host its turn and spends the open slice (`g_slice_walk`), so the take rests at the quantum keeping
-   the reach it has marked so far, and ends when the reach does.
+   offers the host its turn, spends the open slice (`g_slice_walk`) and is drawn on the flow's share
+   (flow_share_search), so the take rests at the quantum keeping the reach it has marked so far. A walk that handed a
+   body over is kept (`orphan_kept`) and answers the flow's next asks until the flow runs, so one reach hands over
+   everything it found.
    A body is a candidate only through a closure the flow's own world reaches (engine_world_reach), not one another
    flow's reference keeps alive, so the candidate set is a function of the path. The reach holds what it marked
    across rests, so nothing of the flow runs between two stints: its world is the one the take began over, as it
    is when the take holds the thread to its end. */
-static int64_t g_slice_walk;   /* the open slice's walk work, defined beside `g_slice_work0` */
 static int engine_orphan_take(JSContext *ctx, Flow *f) {
     OrphanTake t = { JS_UNDEFINED, -1, 0, 0 };
     const uint64_t unit = rest_unit_items(REST_UNIT_ORPHAN_ENTRIES);
-    int took;
+    int64_t searched = 0;
+    int took, r;
 
     DCHECK(flow_running() == f && f->orphan_walk != NULL, "an orphan take's stint ran outside its flow");
     DCHECKF(engine_clock_coord() == f->orphan_walk_coord,
@@ -9947,19 +10041,22 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
         thread_work_begin(&span);
         took = JS_OrphanWalkStep(ctx, f->orphan_walk, unit, &read, engine_orphan_record, &t);
         thread_work_end(&span, THREAD_WORK_ORPHAN_WALK, read);
-        thread_work_charge(THREAD_WORK_ORPHAN_WALK, read);
-        g_slice_walk += (int64_t)thread_work_price(THREAD_WORK_ORPHAN_WALK, read);
+        searched += engine_orphan_search_price(read);
         thread_work_analysis_end(&search);
         DCHECKF(engine_clock_coord() == f->orphan_walk_coord,
                 "an orphan take's stint moved its flow's path coordinate from %lld to %lld — the stint runs in an "
                 "analysis span, which retires nothing on the flow's clock",
                 (long long)f->orphan_walk_coord, (long long)engine_clock_coord());
         if (took >= 0) break;
-        if (JS_FlowCompileOffer()) return ORPHAN_STEP_RESTED;
+        if (JS_FlowCompileOffer()) {
+            flow_share_search(searched);
+            return ORPHAN_STEP_RESTED;
+        }
     }
-    JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
-    f->orphan_walk = NULL;
+    flow_share_search(searched);
     if (!took) {
+        JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
+        f->orphan_walk = NULL;
         g_orphan_gen_seen = f->orphan_walk_gen; g_orphan_gen_world = f->world; g_orphan_gen_valid = 1;
         g_orphan_gen_epoch = f->page_epoch;
         g_orphan_asks_empty++;
@@ -9974,7 +10071,12 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
         JS_FreeValue(ctx, t.fn);
         t.fn = fn;
     }
-    return engine_orphan_seed_taken(ctx, f, t.fn, t.argc, t.n);
+    f->orphan_kept = f->orphan_walk;
+    f->orphan_walk = NULL;
+    f->orphan_kept_epoch = f->page_epoch;
+    r = engine_orphan_seed_taken(ctx, f, t.fn, t.argc, t.n);
+    f->orphan_walk_coord = engine_clock_coord();
+    return r;
 }
 
 /* Continues the orphan take `f` rests inside: the ask its seed rung made, answered as engine_orphan_take answers.
@@ -16583,8 +16685,8 @@ void engine_step_unit_runs(EngineStepUnitRuns *out)
             "the seed",
             g_orphan_asks, g_unframed_steps);
     /* And the ask's exits partition it (see the rows' declaration). engine_orphan_seed raises the total at its
-       entry past the forking gate and exactly one exit records each ask: the memo, an empty walk, a take, or a
-       walk that rests now or was freed unfinished (quickjs.h's JSOrphanWalkCost), so an ask outside the sum is an
+       entry past the forking gate and exactly one exit records each ask: the memo, an empty walk, a take, or an ask
+       whose walk rests now or was freed first (quickjs.h's JSOrphanWalkCost), so an ask outside the sum is an
        exit that records nothing: an early return between the ask and the take, a second caller reaching the walk,
        or a new memo arm. */
     {
