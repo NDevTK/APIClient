@@ -12,7 +12,8 @@
 #define UNDO_SLOT "undoStack"
 #define REDO_SLOT "redoStack"
 
-/* A step is a record: `control`; `edits`, a list of { at, removed, inserted } in the order they were made; `before` and
+/* A step over an editing host is { control, changes, before, after, open } (undo_stack_dom_edit). One over a control is a record:
+   `control`; `edits`, a list of { at, removed, inserted } in the order they were made; `before` and
    `after`, the selections around them as [start, end, backward]; and `open`, what the last command of a typing that still
    goes on was, 0 once it is over. */
 enum { TYPING_OVER = 0, TYPING_INSERTS, TYPING_DELETES_BACKWARD, TYPING_DELETES_FORWARD };
@@ -136,7 +137,7 @@ static JSValue us_selection(JSContext *ctx, uint32_t start, uint32_t end, bool b
 static int us_kind(EditorCommand c)
 {
     switch (c) {
-    case EDITOR_INSERT_TEXT: case EDITOR_INSERT_LINE_BREAK: return TYPING_INSERTS;
+    case EDITOR_INSERT_TEXT: case EDITOR_INSERT_LINE_BREAK: case EDITOR_INSERT_PARAGRAPH: return TYPING_INSERTS;
     case EDITOR_DELETE_BACKWARD: case EDITOR_DELETE_WORD_BACKWARD: case EDITOR_DELETE_TO_BEGINNING_OF_LINE:
         return TYPING_DELETES_BACKWARD;
     case EDITOR_DELETE_FORWARD: case EDITOR_DELETE_WORD_FORWARD: return TYPING_DELETES_FORWARD;
@@ -323,4 +324,103 @@ bool undo_stack_apply(JSContext *ctx, lxb_dom_node_t *n, bool redo, bool mutable
     JS_FreeValue(ctx, control);
     JS_FreeValue(ctx, stack);
     return changed;
+}
+
+/* ---- a step over an editing host ------------------------------------------------------------------------------- */
+
+static bool us_same_selection(JSContext *ctx, JSValueConst a, JSValueConst b)
+{
+    bool same = true;
+
+    for (uint32_t i = 0; i < 4 && same; i += 2) {
+        JSValue x = JS_GetPropertyUint32(ctx, a, i), y = JS_GetPropertyUint32(ctx, b, i);
+
+        same = node_of(x) == node_of(y) && us_u32(ctx, a, i + 1) == us_u32(ctx, b, i + 1);
+        JS_FreeValue(ctx, x);
+        JS_FreeValue(ctx, y);
+    }
+    return same;
+}
+
+void undo_stack_dom_edit(JSContext *ctx, JSValueConst host, EditorCommand command, JSValueConst changes, JSValueConst before,
+                         JSValueConst after)
+{
+    lxb_dom_node_t *n = node_of(host);
+    JSValue stack = us_stack(n, UNDO_SLOT), step = us_top(ctx, stack), was, list;
+    bool joins = false;
+
+    JS_FreeValue(ctx, stack);
+    us_stack_drop(ctx, n, REDO_SLOT);
+    if (!JS_IsUndefined(step) && us_step_is_of(ctx, step, n) && us_joins(command, us_typing(ctx, step))) {
+        was = JS_GetPropertyStr(ctx, step, "after");
+        joins = JS_IsObject(was) && us_same_selection(ctx, was, before);
+        JS_FreeValue(ctx, was);
+    }
+    if (!joins) {
+        JS_FreeValue(ctx, step);
+        step = idl_slots_new(ctx);
+        CHECK(!JS_IsException(step), "undo stack: OOM building a step");
+        us_set(ctx, step, "control", JS_DupValue(ctx, host));
+        us_set(ctx, step, "changes", dom_edit_list(ctx));
+        us_set(ctx, step, "before", JS_DupValue(ctx, before));
+        us_stack_push(ctx, n, UNDO_SLOT, JS_DupValue(ctx, step));
+    }
+    list = JS_GetPropertyStr(ctx, step, "changes");
+    dom_edit_append(ctx, list, changes);
+    JS_FreeValue(ctx, list);
+    us_set(ctx, step, "after", JS_DupValue(ctx, after));
+    us_set(ctx, step, "open", JS_NewInt32(ctx, us_kind(command)));
+    JS_FreeValue(ctx, step);
+}
+
+JSValue undo_stack_dom_changes(JSContext *ctx, lxb_dom_node_t *n, bool redo)
+{
+    JSValue stack = us_stack(n, redo ? REDO_SLOT : UNDO_SLOT), step = us_top(ctx, stack), list;
+
+    DCHECK(!JS_IsUndefined(step), "the changes of a step were asked of an empty stack; undo_stack_target answers whether there is one");
+    list = JS_GetPropertyStr(ctx, step, "changes");
+    DCHECK(JS_IsObject(list), "a text control's step was asked for changes to a tree");
+    JS_FreeValue(ctx, step);
+    JS_FreeValue(ctx, stack);
+    return list;
+}
+
+/* The place `list`, a selection, has at `i`, false for one that left the document. */
+static bool us_place(JSContext *ctx, JSValueConst list, uint32_t i, lxb_dom_node_t **node, uint32_t *offset)
+{
+    JSValue v = JS_GetPropertyUint32(ctx, list, i);
+
+    *node = node_of(v);
+    *offset = us_u32(ctx, list, i + 1);
+    JS_FreeValue(ctx, v);
+    return node_is_connected(*node) && *offset <= node_length(*node);
+}
+
+bool undo_stack_dom_applied(JSContext *ctx, lxb_dom_node_t *n, JSValueConst changes, bool redo, SelectionPoints *p)
+{
+    JSValue stack = us_stack(n, redo ? REDO_SLOT : UNDO_SLOT), step = us_top(ctx, stack), list, sel;
+    bool stands;
+
+    /* A script that ran as the changes were made may have changed the stack. */
+    if (JS_IsUndefined(step)) {
+        JS_FreeValue(ctx, stack);
+        return false;
+    }
+    list = JS_GetPropertyStr(ctx, step, "changes");
+    stands = JS_IsObject(list) && JS_VALUE_GET_PTR(list) == JS_VALUE_GET_PTR(changes);
+    JS_FreeValue(ctx, list);
+    if (!stands) {
+        JS_FreeValue(ctx, step);
+        JS_FreeValue(ctx, stack);
+        return false;
+    }
+    sel = JS_GetPropertyStr(ctx, step, redo ? "after" : "before");
+    stands = JS_IsObject(sel) && us_place(ctx, sel, 0, &p->start_node, &p->start) && us_place(ctx, sel, 2, &p->end_node, &p->end);
+    p->backward = stands && us_u32(ctx, sel, 4) != 0;
+    JS_FreeValue(ctx, sel);
+    us_set(ctx, step, "open", JS_NewInt32(ctx, TYPING_OVER));
+    JS_SetPropertyStr(ctx, stack, "length", JS_NewUint32(ctx, us_len(ctx, stack) - 1));
+    us_stack_push(ctx, n, redo ? UNDO_SLOT : REDO_SLOT, step);
+    JS_FreeValue(ctx, stack);
+    return stands;
 }

@@ -16,6 +16,7 @@
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/frame/window_proxy.h"
+#include "core/html/global_attributes.h"
 #include "core/html/integer_microsyntax.h"
 #include "core/html/enumerated_attribute.h"   /* the ASCII match HTML §15.3.8's rules are stated over */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -728,6 +729,11 @@ void css_presentational_hints_collect(lxb_dom_element_t *el, CssHintSink sink, v
         return;
     }
     if (node->ns != LXB_NS_HTML) return;
+    /* What Chrome 159.0.8154.112 gives an editing host, whose typed text has to stay in it and on its lines. */
+    if (html_element_is_editing_host(el)) {
+        sink(ud, "overflow-wrap", "break-word");
+        if (html_editing_host_is_plain(el)) hint_declaration("white-space", "pre-wrap", sink, ud);
+    }
     tag = lxb_dom_element_local_name(el, &taglen);
     if (tag == NULL) return;
     /* HTML §15.4.3 "Attributes for embedded content and images": an iframe's `frameborder` that is zero or no integer "when
