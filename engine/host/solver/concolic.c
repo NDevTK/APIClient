@@ -7089,6 +7089,8 @@ static void example_note_written(JSContext *ctx, JSValueConst ex, JSAtom atom)
     JS_FreeValue(ctx, rec);
 }
 
+static int record_example(JSContext *ctx, const Concolic *c, JSValue *out);
+
 /* The member's example, read off the parent's by §10.1.8.1 OrdinaryGet ( obj, propertyKey, receiver ): 1 with
    `*out` owned (`undefined` included) where one is held, 0 where none is. The walk decides where the member is:
    the parent's own slot, then each [[Prototype]], a primitive's being its realm's %Number.prototype% and kin
@@ -7121,6 +7123,15 @@ static int example_member(JSContext *ctx, JSValueConst parent_example, JSAtom at
     /* Where the walk stopped and what the presence bit will say are one fact: a held example is a data
        property's value or the chain's end, never an accessor, and the chain's end holds `undefined`. */
     held = !found || !(flags & JS_PROP_GETSET);
+    /* An example the real operation computed over a page's own list holds that list's elements, which may be unknown
+       themselves (`names.slice(0, n)` over a split): the member's bytes are then the element's. */
+    if (held && concolic_is(*out)) {
+        JSValue el = *out;
+
+        held = record_example(ctx, JS_GetConcolicRecord(el), out);
+        JS_FreeValue(ctx, el);
+        return held;
+    }
     DCHECK(held ? (found || JS_IsUndefined(*out)) : JS_IsUndefined(*out),
            "a member's example disagrees with where OrdinaryGet found the member — an accessor must hold no "
            "bytes and a member absent along the whole chain must hold `undefined`, or the presence bit the "
@@ -7406,7 +7417,6 @@ const char *concolic_source_identity(const char *src)
     }
     return g_members[m].name;
 }
-static int record_example(JSContext *ctx, const Concolic *c, JSValue *out);
 
 static uint32_t example_units(JSContext *ctx, JSValueConst ex);
 JSValue concolic_piece_slice(JSContext *ctx, JSValueConst s, uint32_t from, uint32_t to, JSValue example);
