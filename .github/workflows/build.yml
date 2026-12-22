@@ -16,7 +16,7 @@ on:
         description: "Whose compiled objects to start from (engine/lanepush.mjs --lane)"
         default: main
 
-run-name: "build ${{ inputs.ref }} ${{ inputs.programs }}"
+run-name: "build ${{ inputs.lane }} ${{ inputs.ref }} ${{ inputs.programs }}"
 
 concurrency:
   group: build-${{ inputs.ref }}-${{ inputs.programs }}

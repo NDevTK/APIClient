@@ -20,6 +20,8 @@ on:
         description: "Whose compiled objects to start from (engine/lanepush.mjs --lane)"
         default: main
 
+run-name: "fixtures ${{ inputs.lane || 'daily' }} ${{ inputs.ref || github.sha }}"
+
 permissions:
   contents: read
 

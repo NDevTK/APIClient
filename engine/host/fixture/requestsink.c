@@ -7,17 +7,21 @@ static int fcs_has(const char *js, const char *needle);
 static int rq_every_witness_has(const char *js, const char *prefix, const char *needle) {
     static const char W[] = "{\"verification\":";
     EmittedRec r[EMITTED_REC_MAX];
-    int n = emitted_records_prefixed(js, prefix, r, EMITTED_REC_MAX), i;
+    int n = emitted_records_prefixed(js, prefix, r, EMITTED_REC_MAX), i, all = 1;
 
-    for (i = 0; i < n; i++) {
-        const char *end = r[i].b + r[i].n, *w = memmem(r[i].b, r[i].n, W, sizeof W - 1);
-        while (w) {
+    for (i = 0; i < n && all; i++) {
+        size_t m;
+        char *b = rec_stated(js, &r[i], &m);
+        const char *end = b + m, *w = memmem(b, m, W, sizeof W - 1);
+
+        while (w && all) {
             const char *next = memmem(w + 1, (size_t)(end - w - 1), W, sizeof W - 1), *stop = next ? next : end;
-            if (!memmem(w, (size_t)(stop - w), needle, strlen(needle))) return 0;
+            all = memmem(w, (size_t)(stop - w), needle, strlen(needle)) != NULL;
             w = next;
         }
+        free(b);
     }
-    return 1;
+    return all;
 }
 
 /* Whether `needle` occurs inside the result document's endpoint array, the span between its key and the @S

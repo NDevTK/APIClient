@@ -13,10 +13,15 @@ on:
       areas:
         description: "Areas, separated by spaces; empty for every one"
         default: ""
+      lane:
+        description: "Who asked (engine/lanepush.mjs --lane)"
+        default: main
 
 concurrency:
   group: wpt-${{ github.event_name == 'schedule' && github.ref || github.run_id }}
   cancel-in-progress: false
+
+run-name: "wpt ${{ inputs.lane || 'daily' }} ${{ inputs.ref || github.sha }}"
 
 permissions:
   contents: read

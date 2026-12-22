@@ -92,10 +92,11 @@ typedef struct {
 } CandPayload;
 
 /* One sender identity a path reaching this sink pinned: the principal's `src` and the pin (concolic.h's
-   ConcolicPrincipalPin), both owned by the search. A list of these is a disjunction over paths when it is a
-   search's sender demand (Cand.snd) and a conjunction over one path when it is a verdict's evidence (Cand.pp). */
+   ConcolicPrincipalPin), both owned by the search. A list of these is one path's, which needs them all: a verdict's
+   evidence (Cand.pp), or one way to a sink a search waits on, whose ways (Cand.snd) are alternatives. */
 typedef struct { char *principal; ConcolicPrincipalPin pin; } SenderPin;
 typedef struct { SenderPin *row; int n; } SenderPins;
+typedef struct { SenderPins *set; int n; } SenderDemand;
 /* One policy's refusal of a search's breakout: the directive (static), the policy's text and the payload, owned. */
 typedef struct { const char *directive; char *policy, *poc; } PolicyBlock;
 
@@ -379,9 +380,10 @@ typedef struct {
     /* The pins under a PG_UNFORGEABLE verdict, taken at the same capture. Empty under every other verdict. */
     SenderPins pp;
     /* The senders this search waits on: the pins of every detection whose path pinned a principal, which
-       detect_sink records here instead of opening the search on that path. Each entry alone satisfies its own
-       path. Distinct from `pp`, which is about the one path every candidate replays. */
-    SenderPins snd;
+       detect_sink records here instead of opening the search on that path. Each set is one path's, needed together,
+       and no set contains another (sender_demand_learn). Distinct from `pp`, which is about the one path every
+       candidate replays. */
+    SenderDemand snd;
     /* The address link of a search whose base is the attacker's answer to a request (an `attacker-server`
        source): the request class's fire for that request (search_link) gave every candidate a gate holding
        the fire's address bytes, and the request it observed leaving, `serve_method` and `serve_url`, is the one
@@ -1687,28 +1689,6 @@ static int sender_pins_learn(SenderPins *sp) {
     return sp->n - before;
 }
 
-/* The NOVELTY_SENDER identity of search `e`'s sender row `i`: the search's (class, source) and every field
-   sender_pin_row's duplicate test compares, so one row of one search is one identity. */
-static NoveltyId sender_identity(const Cand *e, int i) {
-    const SenderPin *r = &e->snd.row[i];
-    char kind[16], loose[16];
-    const char *f[7];
-    snprintf(kind, sizeof kind, "%d", (int)r->pin.kind);
-    snprintf(loose, sizeof loose, "%d", (int)r->pin.loose);
-    f[0] = sink_name(e->sink); f[1] = e->src; f[2] = r->principal; f[3] = kind; f[4] = loose; f[5] = r->pin.tok;
-    /* A subject that is the empty string and an absent one are two rows to the duplicate test; the spelling
-       keeps them two by prefixing the present one. */
-    {
-        char *subj = r->pin.subject ? composef("s%s", r->pin.subject) : NULL;
-        NoveltyId id;
-        CHECK(!r->pin.subject || subj, "solve: OOM spelling a sender row's identity");
-        f[6] = subj ? subj : "n";
-        id = novelty_id(NOVELTY_SENDER, f, 7);
-        free(subj);
-        return id;
-    }
-}
-
 static void sender_pins_free(SenderPins *sp) {
     for (int i = 0; i < sp->n; i++) {
         free(sp->row[i].principal);
@@ -1716,6 +1696,94 @@ static void sender_pins_free(SenderPins *sp) {
     }
     free(sp->row);
     sp->row = NULL; sp->n = 0;
+}
+
+static void sender_demand_free(SenderDemand *d) {
+    for (int i = 0; i < d->n; i++) sender_pins_free(&d->set[i]);
+    free(d->set);
+    d->set = NULL; d->n = 0;
+}
+
+/* Pin `p` spelled as the one string a set is compared and named by. Owned. A subject that is the empty string and an
+   absent one are two pins, so the present one carries a prefix. */
+static char *sender_pin_spell(const SenderPin *p) {
+    char *out = composef("%zu:%s|%d|%d|%zu:%s|%s%s", strlen(p->principal), p->principal, (int)p->pin.kind,
+                         (int)p->pin.loose, strlen(p->pin.tok), p->pin.tok, p->pin.subject ? "s" : "n",
+                         p->pin.subject ? p->pin.subject : "");
+
+    CHECK(out, "solve: OOM spelling a sender a path pinned");
+    return out;
+}
+
+static int spelling_order(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* The spellings of `sp`'s pins, sorted; owned, with spellings_free. */
+static char **sender_set_spell(const SenderPins *sp) {
+    char **v = reclaim_malloc((size_t)sp->n * sizeof *v);
+
+    CHECK(v, "solve: OOM spelling the senders a path pinned");
+    for (int i = 0; i < sp->n; i++) v[i] = sender_pin_spell(&sp->row[i]);
+    qsort(v, (size_t)sp->n, sizeof *v, spelling_order);
+    return v;
+}
+
+static void spellings_free(char **v, int n) {
+    for (int i = 0; i < n; i++) free(v[i]);
+    free(v);
+}
+
+/* Whether every pin of `a` is one of `b`'s, both sorted. */
+static int sender_set_within(char **a, int na, char **b, int nb) {
+    int i = 0;
+
+    for (int k = 0; k < nb && i < na; k++) i += !strcmp(a[i], b[k]);
+    return i == na;
+}
+
+/* Take the running flow's pins as one more way to search `e`'s sink: every sender it pinned is needed together. A set
+   that contains another asks more for the same sink, so it is not kept beside it. Answers whether the set is new here,
+   with its NOVELTY_SENDER identity (the search's class and source, then its pins in order) in `*id`. */
+static int sender_demand_learn(Cand *e, NoveltyId *id) {
+    SenderDemand *d = &e->snd;
+    SenderPins got = { 0 }, *grown;
+    char **mine;
+    const char **f;
+    int kept = 0;
+
+    sender_pins_learn(&got);
+    DCHECK(got.n > 0, "a detection behind a pinned principal pinned no sender");
+    mine = sender_set_spell(&got);
+    for (int i = 0; i < d->n; i++) {
+        char **held = sender_set_spell(&d->set[i]);
+        const int covers = sender_set_within(held, d->set[i].n, mine, got.n),
+                  covered = !covers && sender_set_within(mine, got.n, held, d->set[i].n);
+
+        spellings_free(held, d->set[i].n);
+        if (covers) {
+            DCHECK(kept == i, "a held set of senders lies between two that contain each other");
+            spellings_free(mine, got.n);
+            sender_pins_free(&got);
+            return 0;
+        }
+        if (covered) sender_pins_free(&d->set[i]);
+        else d->set[kept++] = d->set[i];
+    }
+    d->n = kept;
+    grown = realloc(d->set, (size_t)(d->n + 1) * sizeof *grown);
+    CHECK(grown, "solve: OOM recording the senders a path reaching a sink demands");
+    d->set = grown;
+    d->set[d->n++] = got;
+    f = reclaim_malloc((size_t)(got.n + 2) * sizeof *f);
+    CHECK(f, "solve: OOM naming the senders a search waits on");
+    f[0] = sink_name(e->sink);
+    f[1] = e->src;
+    for (int i = 0; i < got.n; i++) f[i + 2] = mine[i];
+    *id = novelty_id(NOVELTY_SENDER, f, got.n + 2);
+    free(f);
+    spellings_free(mine, got.n);
+    return 1;
 }
 
 /* Decide what the path every candidate of this search replays demanded of an attacker's principal: the verdict
@@ -1962,7 +2030,7 @@ static void cand_learn_path(Cand *e) {
        path's search facets shape and the other bases it filed facets on, captured while the facets are this
        flow's and composed by the route's first candidate (`compose`). */
     if (e->root) {
-        ConcolicCompose *head = concolic_compose_head(e->root);
+        ConcolicCompose *head = concolic_compose_head(e->root, e->src);
         HeadsTaken h = { 0 };
 
         concolic_path_gates(e->root, gate_learn, e);
@@ -2507,17 +2575,14 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
    new sender demand is new output. One credit per detection that learned rows. The identity's senders are one list,
    on its first search, since nothing at the write is run for them. */
 static Cand *park_on_sender(const char *src, const char *root, int sink, SolveWriteSite at) {
-    int created = 0, had, novel = 0;
+    int created = 0;
+    NoveltyId id;
     Cand *e = search_any(src, sink);
 
     if (!e) e = sink_search(src, sink, at, 0, &created);
 
     cand_learn_root(e, root);
-    had = e->snd.n;
-    if (sender_pins_learn(&e->snd)) {
-        for (int i = had; i < e->snd.n; i++) novel |= novelty_note(NOVELTY_SENDER, sender_identity(e, i));
-        novelty_credit(NOVELTY_SENDER, novel);
-    }
+    if (sender_demand_learn(e, &id)) novelty_credit(NOVELTY_SENDER, novelty_note(NOVELTY_SENDER, id));
     DCHECK(e->snd.n > 0, "a detection behind a pinned principal recorded no sender for its search");
     return e;
 }
@@ -4934,6 +4999,16 @@ static void emit_sender_pins(JsonBuf *b, const SenderPins *sp) {
     json_buf_raw(b, "]");
 }
 
+/* The senders a parked search waits on, `[[pin,..],..]`: each inner list the pins one path needs together. */
+static void emit_sender_demand(JsonBuf *b, const SenderDemand *d) {
+    json_buf_raw(b, "[");
+    for (int i = 0; i < d->n; i++) {
+        if (i) json_buf_raw(b, ",");
+        emit_sender_pins(b, &d->set[i]);
+    }
+    json_buf_raw(b, "]");
+}
+
 /* The source's declared browser delivery, written the same way into both entry shapes: `sourceEncodes` is what a
    breakout had to survive and `sourceDelivers` what a run measured, while `delivery` and `deliveryPrefix` are
    what a reproduction must perform. Asked with the root, not the injection identity, because the registry
@@ -5197,7 +5272,7 @@ static void row_counts_clear(Cand *r) {
 #define ROW_CLEAR(name) r->name = 0;
     ROW_COUNTS(ROW_CLEAR)
 #undef ROW_CLEAR
-    r->snd = (SenderPins){ 0 };
+    r->snd = (SenderDemand){ 0 };
     r->refused_acts = NULL;
     r->composition_refused = NULL;
 }
@@ -5495,11 +5570,11 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
         /* `policyBlocks`: the policies whose checks refused a breakout of these searches on their own paths, so the
            sink is real and a page of the same code without that directive runs the payload. */
         emit_policy_blocks(b, i);
-        /* `senderDemand`: the senders this parked search waits on, one per pinned path that reached the sink.
+        /* `senderDemand`: the senders this parked search waits on, one list per pinned path that reached the sink.
            Parked entries only: a fired search has a PoC, and its own path's identity is `principalDemand`. */
         if (r.snd.n) {
             json_buf_raw(b, ","); json_buf_key(b, "senderDemand");
-            emit_sender_pins(b, &r.snd);
+            emit_sender_demand(b, &r.snd);
         }
         if (r.fired_no_act) {
             json_buf_raw(b, ","); json_buf_key(b, "firedUnderNoAct");
@@ -5572,7 +5647,7 @@ void solve_free(void) {
         for (int k = 0; k < g_pending[i].nco; k++) free(g_pending[i].co_src[k]);
         free(g_pending[i].co_src);
         sender_pins_free(&g_pending[i].pp);
-        sender_pins_free(&g_pending[i].snd);
+        sender_demand_free(&g_pending[i].snd);
         for (int k = 0; k < g_pending[i].nblock; k++) {
             free(g_pending[i].block[k].policy);
             free(g_pending[i].block[k].poc);
