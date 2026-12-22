@@ -685,8 +685,8 @@ static DeliveryCompose *park_compose_unhex(const char *p, const char *end)
      - `cand_verifying` is not state at all. solve_flow_begin sets it from `cand_src` on EVERY switch-in, so it
        is a restatement of "this flow has a candidate" that the scheduler re-derives before the flow runs an
        opcode. Carrying it would be carrying a duplicate of a field already here.
-     - `cand_eval_owned` is a verdict on a write of this run, and a rebuilt candidate replays from the baseline
-       and re-runs that write, so the replay states it again. A fire is never carried either: it is recorded
+     - What its own writes said (`cand_eval_owned` and the marks beside it) is the 'u' record's for a same-build
+       restore, and a rebuilt candidate re-runs those writes. A fire is never carried either: it is recorded
        where the marker runs, so a rebuilt flow records one only by observing it. */
 static void park_compose_hex(const DeliveryCompose *dc);
 
@@ -714,7 +714,7 @@ static void park_rec_cand(const Flow *f, long id)
        search. solve_candidate_root asserts that the search is there and knows its route; this asserts that
        what came back is a field the grammar can carry, so a record short of the whole identity cannot be
        written. */
-    root = solve_candidate_root(f->cand_src, fire_target_sink(&f->fire));
+    root = solve_candidate_root(f);
     DCHECK(root && *root,
            "an @S candidate was parked with no delivery ROOT — the source, the root, the payload and the sink "
            "class are ONE identity, and a record holding three of the four resumes a flow that fires and then "
@@ -786,6 +786,14 @@ static void park_rec_cand(const Flow *f, long id)
     park_str(",");
     park_compose_hex(f->compose);
     park_str(",");
+    /* The write its route ends at (flow.h's FlowCandWrite), `<frames>:<path>:<route>:<end>`. */
+    {
+        char at[96];
+
+        snprintf(at, sizeof at, "%d:%016llx:%d:%u,", f->cand_write.frames, (unsigned long long)f->cand_write.path,
+                 f->cand_write.route, (unsigned)f->cand_write.end);
+        park_str(at);
+    }
     /* The re-fire the candidate is a member of (Flow.cand_refire) by its recipe digest and marker, `-` for none:
        both are hex and decimal digits, so the field needs no hex of its own. */
     if (f->cand_refire) {
@@ -7116,6 +7124,17 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 q = park_comma(q);
             }
             {
+                int frames, route, got = 0;
+                unsigned long long path;
+                unsigned at_end;
+
+                CHECK(sscanf(q, "%d:%16llx:%d:%u%n", &frames, &path, &route, &at_end, &got) == 4 && q + got < end &&
+                          q[got] == ',' && frames >= 0 && route >= 0,
+                      "cold: a parked @S candidate states no write its route ends at after its composition");
+                fl->cand_write = (FlowCandWrite){ frames, (uint64_t)path, route, at_end, 0 };
+                q = park_comma(q + got);
+            }
+            {
                 const char *fb;
                 char digest[65], marker[SOLVE_WITNESS_MARKER_DIGITS + 1];
 
@@ -7156,7 +7175,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                record at this door, with the delivery table it asks of a freshly derived escape. */
             {
                 const char *sink = refire_refused ? NULL
-                                                  : solve_resume_candidate(fl->cand_src, root, sname, fl->cand_payload);
+                                                  : solve_resume_candidate(fl->cand_src, root, sname, fl->cand_payload,
+                                                                           &fl->cand_write);
 
                 if (sink) fire_target_sink_set(&fl->fire, sink);
             }
@@ -7187,6 +7207,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 free(fl->cand_head);    fl->cand_head = NULL;
                 delivery_compose_free(fl->compose); fl->compose = NULL;
                 fl->cand_refire = 0;
+                fl->cand_write = (FlowCandWrite){ 0 };
                 flow_observed_class_moved(fl);
                 c->cands_withdrawn++;
             } else {

@@ -208,18 +208,21 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, tree_writes) X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, tree_writes) X(uint32_t, sink_writes) \
+    X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
    0 for a member resting nowhere.
-   tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with. */
+   tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
+   sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
+     route's end among the writes of one call path. */
 #define FLOW_PATH_COUNTER_FIELD(type, name) type name;
 typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #undef FLOW_PATH_COUNTER_FIELD
 /* The scalars of a member's flow record that no other record carries, written whole by the cold tier (cold.c's 'u'
    record) as (type, field, least, greatest): its event loop's unit and step, its replies' and timers' readings,
-   its compile, report and close-request state, its host-owed and paint marks, the provenance of its path, its
-   visits and address parks, its first agent's work, its drive's claim, call and product count (its chain is
+   its compile, report and close-request state, its host-owed and paint marks, the provenance of its path, what a
+   candidate's own writes said, its visits and address parks, its first agent's work, its drive's claim, call and product count (its chain is
    the 'o' records) and its page epoch. A Flow scalar a same-build restore installs and no other record writes is a line here;
    the bounds are the values the field takes, so a record outside them is refused. */
 #define FLOW_RECORD_SCALARS(X) \
@@ -228,7 +231,8 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
     X(int, reporting, 0, FLOW_REPORTING_JAVASCRIPT_NAV) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, handler_compile, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
-    X(int, path_pinned, 0, 1) \
+    X(int, path_pinned, 0, 1) X(int, cand_eval_owned, 0, 1) X(int, cand_at_write, 0, 1) \
+    X(int, cand_markup_exec, 0, 1) X(int, cand_escaped, 0, 1) \
     X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) \
     X(uint32_t, replies_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
     X(uint64_t, agents[0].work, 0, INT64_MAX) X(int, route_reads_lo, 0, INT32_MAX) \
@@ -289,6 +293,12 @@ typedef enum {
                               answers at completion, under a re-ask's token or to nobody */
 } FlowOpState;
 
+/* The write a sink candidate's route ends at (solve.c's Cand): its search's write by the call path the page stood on
+   there (solve.h's SolveWriteSite), its search's ordinal among those of one source, class and call path, and `end`,
+   the path's sink writes before the write its route was frozen at. The candidate reads every write of its search's
+   call path up to that one. `search` is the search's index in this session plus one, 0 for no sink candidate. */
+typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search; } FlowCandWrite;
+
 typedef struct Flow {
     /* This flow's slot in the frontier's array, so locating a member is a load rather than a walk. It names a
        slot, never a rank: the array is in arrival order and the order is by weight, so no term of flow_weight
@@ -297,6 +307,7 @@ typedef struct Flow {
        registry's realloc moves the pointer array, not members. flow_pick_walk asserts the field against its index at
        every member of every scan; flow_is_member cannot use it, because it must answer for a dangling pointer. */
     int reg_i;
+    uint64_t serial;   /* this member's name in this session: the flows created before it, plus one */
     struct Flow *member_next;   /* the next member of its chain in the frontier's address table (flow_is_member) */
     /* This flow's world: its name in the one timeline it owns, valid in every document it touches
        (solver/world.h). `delta` is only this instance's segment of that world; a flow that scripts an iframe or
@@ -426,8 +437,9 @@ typedef struct Flow {
     char *cand_head;
     /* Per-flow because a candidate is preempted and resumed among other flows, so a global would record another
        flow's marker or leave the substitution live for the next one. They swap with the flow. */
-    /* Neither crosses the cold tier. solve_flow_begin re-derives `cand_verifying` from `cand_src` at every
-       switch-in, and a rebuilt candidate re-runs the write that sets `cand_eval_owned`. */
+    /* solve_flow_begin re-derives `cand_verifying` from `cand_src` at every switch-in. What the candidate's own
+       writes said (`cand_eval_owned`, `cand_at_write`, `cand_escaped`, `cand_markup_exec`) crosses with a same-build
+       snapshot (FLOW_RECORD_SCALARS), and a rebuilt candidate re-runs the writes. */
     /* Whether the last write this flow handed its marker to was an eval write candidate_write admitted, whose
        code the engine runs in place: js_x9's verdict for code no oracle queued (solve.c). Carried by a fork. */
     int cand_eval_owned;
@@ -441,11 +453,16 @@ typedef struct Flow {
        parses. */
     char **cand_parse;
     int cand_parse_n;
-    /* This candidate's code has stood at a write a detection of its own search stood at (solve.c's
-       cand_note_write), whatever its bytes there: past that point its recorded route has ended at its sink, so
-       decide.c's route-end test (solve_candidate_short_of_write) no longer applies. Carried by a fork; a
-       rebuilt candidate re-runs the write. */
+    /* The write its route ends at, fixed at its seed; crosses the cold tier in the 'c' record. */
+    FlowCandWrite cand_write;
+    /* This candidate's code has stood at a write of its search's call path (solve.c's cand_note_write), whatever
+       its bytes there: decide.c's route-end test (solve_candidate_short_of_write) no longer applies. Carried by a
+       fork; a rebuilt candidate re-runs the write. */
     int cand_at_write;
+    /* Its breakout stood in an executable position at a write its search owns (solve.c's candidate_wrote), so the
+       code that write queued is still to run and no later write retires it. Carried by a fork; a rebuilt candidate
+       re-runs the write. */
+    int cand_escaped;
     /* A write its own search's detection stood at handed this candidate's markup to a parse that makes an event
        handler holding its witness (solve.c's html_escape_rung): only then is a markup handler posting the witness
        this search's fire, since the same bytes reach every write the page derives from the root. Carried by a
