@@ -9,7 +9,8 @@
 //! composing the request. Its absence shows as a server refusing a signed request whose body the person changed.
 
 use apiclient_view::body::{Encoding, Leaf, LeafKind, NodeValue, Span};
-use apiclient_view::surface::{ApiRow, BodyContent, Example, Param, Root, Segment};
+use apiclient_view::endpoint::ObservedRequest;
+use apiclient_view::surface::{ApiRow, Body, BodyContent, Example, Param, Root, Segment};
 
 use apiclient_window::Key;
 
@@ -45,9 +46,54 @@ pub struct Field {
     pub others: Vec<String>,
 }
 
+/// The request a form was opened over: one the solver recorded, or one the person's page sent.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Request {
+    Recorded(Box<ApiRow>),
+    Sent {
+        method: String,
+        request: Box<ObservedRequest>,
+    },
+}
+
+impl Request {
+    /// The request written out, with its placeholders where a value is not known.
+    fn text(&self) -> RequestText {
+        match self {
+            Request::Recorded(a) => RequestText::new(a),
+            Request::Sent { method, request } => RequestText::observed(method, request),
+        }
+    }
+
+    fn body_mut(&mut self) -> Option<&mut Body> {
+        match self {
+            Request::Recorded(a) => a.body.as_mut(),
+            Request::Sent { request, .. } => request.body.as_mut(),
+        }
+    }
+
+    fn headers_mut(&mut self) -> &mut [(String, String)] {
+        match self {
+            Request::Recorded(a) => &mut a.headers,
+            Request::Sent { request, .. } => &mut request.headers,
+        }
+    }
+
+    /// Whether a form's submission composed it, whose fields are written with a form's newlines.
+    fn form_submitted(&self) -> bool {
+        match self {
+            Request::Recorded(a) => a.door == FORM_SUBMIT,
+            // A navigation with a body is one.
+            Request::Sent { request, .. } => {
+                !request.destination.is_empty() && request.body.is_some()
+            }
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SendForm {
-    row: ApiRow,
+    request: Request,
     pub fields: Vec<Field>,
 }
 
@@ -62,13 +108,14 @@ pub struct Filled {
 }
 
 const FIXED: &str = "written in the page's code";
+const SENT: &str = "the page sent it";
 
-/// Where the first unknown of `spans` comes from, and whether an attacker chooses it.
-fn origin_of(spans: &[Span], origin: &str) -> (String, bool) {
+/// Where the first unknown of `spans` comes from, and whether an attacker chooses it; `fixed` where none is unknown.
+fn origin_of(spans: &[Span], origin: &str, fixed: &str) -> (String, bool) {
     spans
         .iter()
         .find_map(|s| s.unknown.as_ref())
-        .map_or((FIXED.to_owned(), false), |u| {
+        .map_or((fixed.to_owned(), false), |u| {
             let attacker = matches!(u.root, Root::Attacker(_));
             (plain_words::source(&u.shape, origin), attacker)
         })
@@ -107,13 +154,71 @@ fn typed_kind(value: String) -> (LeafKind, String) {
     }
 }
 
+/// The fields of a body, each of its leaves one, a value no source chose from `fixed`; None where the bytes to send are
+/// not known.
+fn body_fields(body: Option<&Body>, origin: &str, fixed: &str) -> Option<Vec<Field>> {
+    if let Some(BodyContent::Sent(b)) = body.map(|b| &b.content) {
+        decoded(b)?;
+    }
+    let mut fields = Vec::new();
+    if let Some(BodyContent::Composed(c)) = body.map(|b| &b.content) {
+        // The name a leaf is shown under: its own, or that of the nearest member above it.
+        let mut path: Vec<(usize, String)> = Vec::new();
+        for (k, n) in c.nodes.iter().enumerate() {
+            while path.last().is_some_and(|(d, _)| *d >= n.depth) {
+                path.pop();
+            }
+            let own = n.name.as_ref().map(|m| m.text.clone());
+            let leaf = match &n.value {
+                NodeValue::Leaf(leaf) => leaf,
+                NodeValue::Bytes(spans)
+                    if spans
+                        .iter()
+                        .any(|s| s.base64.as_deref().and_then(decoded).is_none()) =>
+                {
+                    return None;
+                }
+                NodeValue::Bytes(_) => continue,
+                _ => {
+                    path.push((n.depth, own.unwrap_or_default()));
+                    continue;
+                }
+            };
+            if leaf.kind == LeafKind::File {
+                // Only a multipart body holds a file's bytes; the others hold its name.
+                if c.encoding == Encoding::Multipart {
+                    return None;
+                }
+                continue;
+            }
+            let above = path.iter().map(|(_, m)| m.as_str());
+            let name: Vec<&str> = above
+                .chain(own.as_deref())
+                .filter(|m| !m.is_empty())
+                .collect();
+            let (from, attacker) = origin_of(&leaf.spans, origin, fixed);
+            fields.push(Field {
+                place: Place::Body(k),
+                part: "body",
+                name: if name.is_empty() {
+                    "body".to_owned()
+                } else {
+                    name.join(".")
+                },
+                value: known(&leaf.spans),
+                from,
+                attacker,
+                others: leaf.others.clone(),
+            });
+        }
+    }
+    Some(fields)
+}
+
 impl SendForm {
     /// The form of `row`, or None where its request cannot be composed: a body that holds a file, whose bytes no record
     /// keeps, a buffer with a part nobody wrote, or bytes whose base64 the engine did not spell.
     pub fn new(row: &ApiRow) -> Option<SendForm> {
-        if let Some(BodyContent::Sent(b)) = row.body.as_ref().map(|b| &b.content) {
-            decoded(b)?;
-        }
         let origin = row.partition.as_str();
         let mut fields = Vec::new();
         for (k, p) in row.params.iter().enumerate() {
@@ -161,59 +266,46 @@ impl SendForm {
                 others: Vec::new(),
             });
         }
-        if let Some(BodyContent::Composed(c)) = row.body.as_ref().map(|b| &b.content) {
-            // The name a leaf is shown under: its own, or that of the nearest member above it.
-            let mut path: Vec<(usize, String)> = Vec::new();
-            for (k, n) in c.nodes.iter().enumerate() {
-                while path.last().is_some_and(|(d, _)| *d >= n.depth) {
-                    path.pop();
-                }
-                let own = n.name.as_ref().map(|m| m.text.clone());
-                let leaf = match &n.value {
-                    NodeValue::Leaf(leaf) => leaf,
-                    NodeValue::Bytes(spans)
-                        if spans
-                            .iter()
-                            .any(|s| s.base64.as_deref().and_then(decoded).is_none()) =>
-                    {
-                        return None;
-                    }
-                    NodeValue::Bytes(_) => continue,
-                    _ => {
-                        path.push((n.depth, own.unwrap_or_default()));
-                        continue;
-                    }
-                };
-                if leaf.kind == LeafKind::File {
-                    // Only a multipart body holds a file's bytes; the others hold its name.
-                    if c.encoding == Encoding::Multipart {
-                        return None;
-                    }
-                    continue;
-                }
-                let above = path.iter().map(|(_, m)| m.as_str());
-                let name: Vec<&str> = above
-                    .chain(own.as_deref())
-                    .filter(|m| !m.is_empty())
-                    .collect();
-                let (from, attacker) = origin_of(&leaf.spans, origin);
-                fields.push(Field {
-                    place: Place::Body(k),
-                    part: "body",
-                    name: if name.is_empty() {
-                        "body".to_owned()
-                    } else {
-                        name.join(".")
-                    },
-                    value: known(&leaf.spans),
-                    from,
-                    attacker,
-                    others: leaf.others.clone(),
-                });
-            }
-        }
+        fields.extend(body_fields(row.body.as_ref(), origin, FIXED)?);
         Some(SendForm {
-            row: row.clone(),
+            request: Request::Recorded(Box::new(row.clone())),
+            fields,
+        })
+    }
+
+    /// The form of a request the person's page sent by `method`, each field the value it last sent; None as for a record.
+    pub fn sent(method: &str, o: &ObservedRequest) -> Option<SendForm> {
+        let field = |place, part, name: &str, value: &str, others| Field {
+            place,
+            part,
+            name: name.to_owned(),
+            value: Some(value.to_owned()),
+            from: SENT.to_owned(),
+            attacker: false,
+            others,
+        };
+        let mut fields = Vec::new();
+        let query = o.params.iter().enumerate();
+        for (k, p) in query.filter(|(_, p)| p.location == "query") {
+            let mut sent = p.examples.iter().map(|e| e.text.clone());
+            let last = sent.next().expect("a sent param has its value");
+            fields.push(field(
+                Place::Param(k),
+                "query",
+                &p.name,
+                &last,
+                sent.collect(),
+            ));
+        }
+        for (k, (name, value)) in o.headers.iter().enumerate() {
+            fields.push(field(Place::Header(k), "header", name, value, Vec::new()));
+        }
+        fields.extend(body_fields(o.body.as_ref(), "", SENT)?);
+        Some(SendForm {
+            request: Request::Sent {
+                method: method.to_owned(),
+                request: Box::new(o.clone()),
+            },
             fields,
         })
     }
@@ -227,19 +319,19 @@ impl SendForm {
             .collect()
     }
 
-    /// The record with every field's value in its place.
-    fn edited(&self) -> Option<ApiRow> {
-        let mut row = self.row.clone();
+    /// The request with every field's value in its place.
+    fn edited(&self) -> Option<Request> {
+        let mut request = self.request.clone();
         for f in &self.fields {
             let mut value = f.value.clone()?;
-            if self.row.door == FORM_SUBMIT && !matches!(f.place, Place::Header(_)) {
+            if self.request.form_submitted() && !matches!(f.place, Place::Header(_)) {
                 value = form_newlines(&value);
             }
             match f.place {
-                Place::Param(k) => fill_param(&mut row, k, value),
-                Place::Header(k) => row.headers[k].1 = value,
+                Place::Param(k) => fill_param(&mut request, k, value),
+                Place::Header(k) => request.headers_mut()[k].1 = value,
                 Place::Body(k) => {
-                    let Some(BodyContent::Composed(c)) = row.body.as_mut().map(|b| &mut b.content)
+                    let Some(BodyContent::Composed(c)) = request.body_mut().map(|b| &mut b.content)
                     else {
                         unreachable!(
                             "a field of a body's node stands in a record with no structure"
@@ -252,12 +344,12 @@ impl SendForm {
                 }
             }
         }
-        Some(row)
+        Some(request)
     }
 
     /// The request the fields state, or None while one of them holds no value.
     pub fn filled(&self) -> Option<Filled> {
-        let r = RequestText::new(&self.edited()?);
+        let r = self.edited()?.text();
         debug_assert!(
             r.inputs.is_empty(),
             "a form with a value in every field still states a placeholder"
@@ -276,7 +368,14 @@ impl SendForm {
     }
 }
 
-fn fill_param(row: &mut ApiRow, k: usize, value: String) {
+fn fill_param(request: &mut Request, k: usize, value: String) {
+    let row = match request {
+        Request::Recorded(a) => a,
+        Request::Sent { request, .. } => {
+            request.params[k].examples[0].text = value;
+            return;
+        }
+    };
     let p: &mut Param = &mut row.params[k];
     if p.location == "path" {
         // The hole's span becomes the value's own bytes.
@@ -679,7 +778,8 @@ fn body_lines(l: &mut Lines, bytes: &[u8]) {
 mod tests {
     use super::*;
     use apiclient_view::body::{Composed, Name, Node, Unknown};
-    use apiclient_view::surface::Body;
+    use apiclient_view::endpoint::{Outcome, RequestKind};
+    use apiclient_view::surface::Provenance;
 
     /// `POST https://a.test/api/users/{id}` with the body `{"role": <unknown>, "page": 1}`.
     fn record() -> ApiRow {
@@ -812,6 +912,52 @@ mod tests {
         assert!(sent(&a, Encoding::Multipart, FORM_SUBMIT).contains("\r\n\r\nx\r\ny\r\n--"));
         assert_eq!(sent(&a, Encoding::Form, "fetch"), "role=x%0Ay&page=1");
         assert_eq!(sent(&a, Encoding::Text, "fetch"), "role=x\ny\r\npage=1\r\n");
+    }
+
+    /// A request the page sent starts filled with what it last sent, offers what it sent before, and is that request again
+    /// where nothing is changed.
+    #[test]
+    fn a_form_of_what_the_page_sent() {
+        let example = |t: &str| Example {
+            text: t.to_owned(),
+            provenance: Provenance::Observed,
+        };
+        let mut body = record().body.expect("a body");
+        let BodyContent::Composed(c) = &mut body.content else {
+            unreachable!("record() has a composed body");
+        };
+        c.nodes.remove(1);
+        c.nodes[0].value = NodeValue::Object(1);
+        let o = ObservedRequest {
+            kind: RequestKind::Call,
+            exchanges: 2,
+            destination: String::new(),
+            redirected: false,
+            requester: None,
+            address: "https://a.test/s".to_owned(),
+            params: vec![Param {
+                name: "q".to_owned(),
+                location: "query".to_owned(),
+                value_class: "concrete".to_owned(),
+                examples: vec![example("b%20c"), example("a")],
+                domain: Default::default(),
+            }],
+            headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
+            body: Some(body),
+            credentialed: false,
+            cookies: Vec::new(),
+            outcome: Outcome::Declined("x".to_owned()),
+        };
+        let mut v = SendView::new(SendForm::sent("POST", &o).expect("a form"), vec![]);
+        let r = v.form.filled().expect("every field holds a value");
+        assert_eq!(r.address, "https://a.test/s?q=b%20c");
+        assert_eq!(r.headers, o.headers);
+        assert_eq!(r.body.as_deref(), Some(&b"{\n  \"page\": 1\n}"[..]));
+        v.act(LineAct::Use(0, 0));
+        typed(&mut v, 2, "2");
+        let r = v.form.filled().expect("every field holds a value");
+        assert_eq!(r.address, "https://a.test/s?q=a");
+        assert_eq!(r.body.as_deref(), Some(&b"{\n  \"page\": 2\n}"[..]));
     }
 
     /// A reply's JSON is laid out with its tokens untouched, and any other text stands as it came.
