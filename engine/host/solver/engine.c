@@ -11408,18 +11408,16 @@ static StepUnit engine_listener_act_resume(JSContext *ctx, Flow *f) {
     return unit;
 }
 
-/* The acts another party performs, offered at a task boundary of the running flow: an act on a listener's target
- * (engine_listener_act), the person scrolling an observed target into view (engine_user_scroll), a potential close
- * request (HTML §6.10.1 Close requests, engine_close_request_fork), and the attacker opening the address again
- * (engine_open_again). Each is a recorded two-armed choice whose arm without the act keeps this flow's work, asked
- * at most once per boundary by its own latch. They are due at every task boundary, a queued task's included: HTML
- * §8.1.7.3 Processing model step 2.1 chooses the task queue in an implementation-defined way, so the user
- * interaction task an act queues, or a posted message, may run before a task already queued on another source.
- * They are not behind the orphan gate (engine_outstanding_runs_page_code), whose claim is a seed's, that nothing
- * called its body: an act claims nothing about other callers, and the boundary it is asked at is a function of the
- * path (replies land at their due points on the flow's own reply clock), so a replay asks it where the recording
- * did. Returns the step unit of the act asked, or STEP_UNIT_NONE when none was due. */
-static StepUnit engine_listener_acts(JSContext *ctx, Flow *f);
+/* The acts another party performs, offered at a task boundary of the running flow through its drive row
+ * (engine_drive_row_leave): an act on a listener's target (engine_listener_act), the person scrolling an observed
+ * target into view (engine_user_scroll), a potential close request (HTML §6.10.1 Close requests,
+ * engine_close_request_fork), and the attacker opening the address again (engine_open_again). Each is a recorded
+ * two-armed choice whose arm without the act keeps the row. A queued task's boundary offers them too: HTML §8.1.7.3
+ * Processing model step 2.1 chooses the task queue in an implementation-defined way, so the user interaction task an
+ * act queues, or a posted message, may run before a task already queued on another source. They are not behind the
+ * orphan gate (engine_outstanding_runs_page_code), whose claim is a seed's, that nothing called its body. The boundary
+ * a row is left at is a function of the path, so a replay leaves it where the recording did. */
+static StepUnit engine_row_act(JSContext *ctx, Flow *f);
 
 /* Leaves the drives the task boundary `f` stands at offers to a drive row (flow.h's `row`): the acts of the listeners
    its world holds, and its uncalled bodies likewise where no outstanding work can run page code (`gate`,
@@ -11438,7 +11436,8 @@ static bool engine_drive_row_leave(JSContext *ctx, Flow *f, int gate, bool rest)
 
     DCHECK(g_sess_forking && !f->row && flow_running() == f && flow_frame(f) == NULL,
            "a drive row was left by a row, or by a flow that is not at a task boundary of a forking session");
-    if (!bits) return false;
+    /* A re-fire's member performs what its recipe states (engine_replayed_act) and offers nothing. */
+    if (!bits || solve_refire_recipe(f)) return false;
     if (bits & FLOW_ROW_ACTS) f->row_acts_at = now;   /* before the fork, so both arms stand in the answer */
     if (bits & FLOW_ROW_FRESH) f->row_seeds_at = now;
     fresh = (bits & FLOW_ROW_FRESH) && engine_orphan_born_since(ctx, f, since);
@@ -11475,7 +11474,7 @@ static int engine_drive_row_step(JSContext *ctx, Flow *f, bool take_ended) {
 
     DCHECK(!take_ended || seeds == FLOW_ROW_PAST, "a drive row's search of the heap ended while it held fresh bodies");
     if (g_act_walk_resumed || ((f->row & FLOW_ROW_ACTS) && !take_ended && !(seeds && (f->row & FLOW_ROW_SEED_NEXT)))) {
-        const StepUnit unit = engine_listener_acts(ctx, f);
+        const StepUnit unit = engine_row_act(ctx, f);
 
         if (unit != STEP_UNIT_NONE) { g_step_unit = unit; return 0; }
         f->row &= ~FLOW_ROW_ACTS;
@@ -11526,9 +11525,10 @@ static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
     return engine_orphan_resume(ctx, f, next == 1 ? ORPHAN_CALL_AT_TAKE : ORPHAN_CALL_AT_RECORD);
 }
 
+/* What a task boundary holds for the running flow itself: the person's act, an act its recipe states, or the call of
+   the act's drive it is; and, for others, the drive row it leaves. Answers the step unit, STEP_UNIT_NONE for none. */
 static StepUnit engine_acts_offer(JSContext *ctx, Flow *f, int gate) {
-    StepUnit unit = STEP_UNIT_NONE;
-    JSContext *doc;
+    StepUnit unit;
     int step;
 
     /* Every act's own gate, asked before the realm: a non-forking session performs none, and its realm may have
@@ -11540,22 +11540,29 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f, int gate) {
     if ((unit = engine_replayed_act(ctx, f, false)) != STEP_UNIT_NONE) return unit;
     if ((step = engine_act_drive_resume(ctx, f)) != 0) return engine_orphan_unit(step);
     if (engine_drive_row_leave(ctx, f, gate, /*rest*/ false)) return STEP_UNIT_LEAVE_DRIVE_ROW;
-    if (!(doc = engine_act_realm(ctx))) return STEP_UNIT_NONE;
-    if (engine_user_scroll(doc, f)) return STEP_UNIT_USER_SCROLL;
-    if (engine_close_request_fork(doc, f)) return STEP_UNIT_CLOSE_REQUEST;
-    if (engine_open_again(doc, f)) return STEP_UNIT_OPEN_AGAIN;
     return STEP_UNIT_NONE;
 }
 
-/* The next act on a listener's target the drive row `f` holds (engine_listener_act), in every document of its world.
-   Answers its step unit, a walk's rest's or a handler compile's, STEP_UNIT_NONE when every act was asked. */
-static StepUnit engine_listener_acts(JSContext *ctx, Flow *f) {
+/* The next act the drive row `f` holds: a scroll, a close request or an open of the page, then one on a listener's
+   target (engine_listener_act) in every document of its world. Answers its step unit, a walk's rest's or a handler
+   compile's, STEP_UNIT_NONE when every act was asked. */
+static StepUnit engine_row_act(JSContext *ctx, Flow *f) {
     StepUnit unit = STEP_UNIT_NONE;
     JSContext *doc = engine_act_realm(ctx);
     JSValue docs, len;
     uint32_t n = 0;
 
     if (!doc) return STEP_UNIT_NONE;
+    if (!f->act_walk) {
+        unit = engine_user_scroll(doc, f) ? STEP_UNIT_USER_SCROLL
+             : engine_close_request_fork(doc, f) ? STEP_UNIT_CLOSE_REQUEST
+             : engine_open_again(doc, f) ? STEP_UNIT_OPEN_AGAIN : STEP_UNIT_NONE;
+        if (unit != STEP_UNIT_NONE) {
+            if (flow_frame(f) != NULL) f->row = 0;   /* the row's replay is the act it made */
+            else engine_row_took(f, /*seed*/ false);
+            return unit;
+        }
+    }
     /* A listener act in every document of this agent the timeline holds, in HTML §8.1.7.3 Processing model's list
        order (navigable_tree_order): a popup the page opened holds listeners a person or the attacker reaches.
        Named residual. Not covered: the scroll act is offered in the session page's document only, and an act's
@@ -15010,7 +15017,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                                                    : STEP_UNIT_RETIRE_EXHAUSTED_ASK;
             return FLOW_STEP_RETIRED;
         }
-        if (nu.arm == NEXT_DRIVE_ROW) return engine_drive_row_step(ctx, f, orphan_take_ended);
+        if (nu.arm == NEXT_DRIVE_ROW) { g_unframed_steps++; return engine_drive_row_step(ctx, f, orphan_take_ended); }
         /* The delivery is the flow's input, so its composition is its first work, resting between units and
            installed (solve_flow_composed) before the step after runs page code. */
         if (nu.arm == NEXT_COMPOSE_DELIVERY) {
