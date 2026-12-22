@@ -2918,6 +2918,12 @@ JS_EXTERN void  JS_AsyncStateWrite(const void *blob, const JSStateBlobIO *io);
 JS_EXTERN void *JS_AsyncStateRead(JSContext *ctx, const JSStateBlobIO *io);
 JS_EXTERN void  JS_ObjLayoutWrite(JSContext *ctx, const void *blob, const JSStateBlobIO *io);
 JS_EXTERN void *JS_ObjLayoutRead(JSContext *ctx, const JSStateBlobIO *io);
+/* A key order within the process: Hold answers the shared key list the blob stands on (NULL for no key) with a
+   reference the caller owns, and how many of its keys (`*n`) the blob names; OfHeld makes a blob of the two, taking
+   the reference, and Unhold gives one back. Hold allocates nothing. */
+JS_EXTERN void *JS_ObjLayoutHold(const void *blob, uint32_t *n);
+JS_EXTERN void *JS_ObjLayoutOfHeld(JSContext *ctx, void *run, uint32_t n);
+JS_EXTERN void  JS_ObjLayoutUnhold(JSRuntime *rt, void *run);
 #define JS_MAP_MUTATE_OVERWRITE 1
 #define JS_MAP_MUTATE_DELETE    2
 /* The FORK GENERATION stamped onto every object created from now on: 0 = no flow is running (baseline), else

@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "solver/bookkeeping.h"   /* what a switch walks, in dev builds */
+#include "solver/reclaim_only.h"   /* last: no allocator but the refusal edge's below */
 
 /* ONE CAPTURED SLOT IS TWO STATES OF IT, AND A STATE IS A PAIR: does the slot EXIST, and — only then — what
    DESCRIPTOR does it hold. The baseline's pair is (existed, base), read once at capture and restored by unapply;
@@ -406,7 +407,8 @@ typedef struct CowSeg { CowEntries e; int n; int depth; struct CowSeg *base; int
    in its own words. So the delta states it, both ends assert it, and the proxy is gone rather than kept
    beside it. */
 struct CowDelta { CowEntries e; int n; uint32_t fork_gen; CowSlots hash; int hash_cap; CowSeg *base;
-                  int head_applied; int pins; };
+                  int head_applied; int pins;
+                  size_t unsaved;   /* cow_base_take */ };
 
 /* THE CHAIN CURRENTLY APPLIED TO THE HEAP — a property of the heap, not of any flow, exactly as the DOM's is of
    the document. A switch moves it to the incoming flow's chain by walking to the two chains' lowest common
@@ -824,7 +826,7 @@ int cow_entries_naming(JSValueConst v, int *out_base)
 /* cow_entries_naming_over's visited deltas and segments, chained by address; distinct objects, so one table. */
 typedef struct CowSeen { const void *p; struct CowSeen *next; } CowSeen;
 PAGED_DEFINE(CowSeens, CowSeen)
-BUCKETS_DEFINE(CowSeenBuckets, CowSeen, calloc)
+BUCKETS_DEFINE(CowSeenBuckets, CowSeen, reclaim_never_calloc)
 
 /* Whether `p` was visited before; records it if not. */
 static int cow_seen(CowSeens *nodes, long *n, CowSeenBuckets *t, const void *p)
@@ -846,7 +848,7 @@ static int cow_seen(CowSeens *nodes, long *n, CowSeenBuckets *t, const void *p)
 int cow_entries_naming_over(JSValueConst v, const CowDelta *(*delta_at)(int i, void *arg), int n, void *arg)
 {
     void *p = JS_VALUE_GET_PTR(v);
-    CowSeens nodes = { PAGED_INIT(CowSeen, calloc) };
+    CowSeens nodes = { PAGED_INIT(CowSeen, reclaim_never_calloc) };
     CowSeenBuckets t = { 0 };
     long seen = 0;
     size_t cap = 16;
@@ -943,6 +945,18 @@ static bool cow_state_undeduped(const CowDelta *d, int kind, const void *key) {
    one remaining route to the failure this whole mechanism exists to prevent: a later capture of a different
    target finding a row that answers for it, being told its state is already recorded, and recording nothing.
    A missing write in a flow's delta is another flow observing it, at some later switch, with no crash. */
+/* The state `e` found, taken as its baseline. The entry's flow side is made at the next unapply, which runs with no
+   sale open to it, so its size is summed for cow_unapply_fund to ask for while one is. */
+static void cow_base_take(CowDelta *d, CowEntry *e, void *blob) {
+    e->a_base = blob;
+    d->unsaved += c_alloc_block(blob) + 2 * sizeof(void *);
+}
+
+void cow_unapply_fund(CowDelta *d) {
+    if (d == NULL || d->unsaved == 0) return;
+    free(reclaim_malloc(d->unsaved));   /* a refusal is met again, and CHECKed, at the unapply's own allocation */
+}
+
 static void cow_state_entry_set(CowDelta *d, CowEntry *e, int kind, void *key) {
     DCHECK(g_capturing > 0,
            "a COW state entry was constructed outside a capture scope — filing it can grow the index, and "
@@ -1204,7 +1218,7 @@ static void cow_composing_note(JSContext *ctx, JSValueConst obj)
 
     if (id >= g_composing_cap) {
         uint32_t cap = id + 16;
-        CowComposingRow *t = realloc(g_composing, sizeof *t * cap);
+        CowComposingRow *t = reclaim_realloc(g_composing, sizeof *t * cap);
 
         CHECK(t != NULL, "cow: OOM growing the composing-class capture census");
         memset(t + g_composing_cap, 0, sizeof *t * (cap - g_composing_cap));
@@ -1219,7 +1233,7 @@ static void cow_composing_note(JSContext *ctx, JSValueConst obj)
         s = JS_AtomToCString(ctx, a);
         JS_FreeAtom(ctx, a);
         CHECK(s != NULL, "cow: OOM naming a composing class");
-        g_composing[id].name = strdup(s);
+        g_composing[id].name = reclaim_strdup(s);
         CHECK(g_composing[id].name != NULL, "cow: OOM naming a composing class");
         JS_FreeCString(ctx, s);
     }
@@ -1409,7 +1423,7 @@ void cow_capture_async_state(JSContext *ctx, JSValueConst obj) {
     CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, obj);
-    cow_state_entry_set(d, e, COW_STATE_ASYNC, JS_VALUE_GET_PTR(obj)); e->a_base = blob;
+    cow_state_entry_set(d, e, COW_STATE_ASYNC, JS_VALUE_GET_PTR(obj)); cow_base_take(d, e, blob);
     cow_capture_end();
 }
 
@@ -1685,7 +1699,7 @@ void cow_capture_module_eval(JSContext *ctx, void *mod) {
     cow_room_for_one(d, "cow: OOM growing delta (module_eval)");
     CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
-    cow_state_entry_set(d, e, COW_STATE_MODULE, mod); e->target = mod; e->a_base = blob;
+    cow_state_entry_set(d, e, COW_STATE_MODULE, mod); e->target = mod; cow_base_take(d, e, blob);
     cow_capture_end();
 }
 
@@ -1731,7 +1745,7 @@ void cow_capture_host_state_at(JSContext *ctx, JSValueConst owner, void *p, size
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, owner);
     cow_state_entry_set(d, e, COW_STATE_HOST, p); e->target = p; e->a_len = n;
-    e->a_base = cow_state_save(ctx, e);   /* the bytes as this flow found them */
+    cow_base_take(d, e, cow_state_save(ctx, e));   /* the bytes as this flow found them */
     cow_capture_end();
 }
 
@@ -1760,7 +1774,7 @@ void cow_capture_body_mark(JSContext *ctx, JSValueConst body, JSBodyMark *mark) 
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, body);
     cow_state_entry_set(d, e, COW_STATE_BODY, mark); e->target = mark; e->a_len = sizeof *mark;
-    e->a_base = cow_state_save(ctx, e);   /* 0: the mark as this timeline found it */
+    cow_base_take(d, e, cow_state_save(ctx, e));   /* 0: the mark as this timeline found it */
     cow_capture_end();
 }
 
@@ -1780,7 +1794,7 @@ void cow_capture_closure_mark(JSContext *ctx, JSValueConst fn) {
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, fn);
     cow_state_entry_set(d, e, COW_STATE_CLOSURE, mark); e->target = mark; e->a_len = sizeof *mark;
-    e->a_base = cow_state_save(ctx, e);
+    cow_base_take(d, e, cow_state_save(ctx, e));
     cow_capture_end();
 }
 
@@ -1808,7 +1822,7 @@ void cow_capture_buffer(JSContext *ctx, JSValueConst abuf) {
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, abuf);
     cow_state_entry_set(d, e, COW_STATE_BUFFER, JS_VALUE_GET_PTR(abuf));
-    e->a_base = cow_state_save(ctx, e);   /* the storage as this flow found it */
+    cow_base_take(d, e, cow_state_save(ctx, e));   /* the storage as this flow found it */
     cow_capture_end();
 }
 
@@ -1830,7 +1844,7 @@ void cow_capture_obj_state(JSContext *ctx, JSValueConst obj) {
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, obj);
     cow_state_entry_set(d, e, COW_STATE_OBJECT, JS_VALUE_GET_PTR(obj));
-    e->a_base = cow_state_save(ctx, e);   /* the object as this flow found it */
+    cow_base_take(d, e, cow_state_save(ctx, e));   /* the object as this flow found it */
     cow_capture_end();
 }
 
@@ -1852,7 +1866,7 @@ void cow_capture_layout_state(JSContext *ctx, JSValueConst obj) {
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, obj);
     cow_state_entry_set(d, e, COW_STATE_LAYOUT, JS_VALUE_GET_PTR(obj));
-    e->a_base = cow_state_save(ctx, e);   /* the order as this flow found it */
+    cow_base_take(d, e, cow_state_save(ctx, e));   /* the order as this flow found it */
     cow_capture_end();
 }
 
@@ -1885,7 +1899,7 @@ void cow_capture_iter_state(JSContext *ctx, JSValueConst obj) {
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, obj);
     cow_state_entry_set(d, e, COW_STATE_ITER, JS_VALUE_GET_PTR(obj));
-    e->a_base = cow_state_save(ctx, e);   /* the walk as this flow found it */
+    cow_base_take(d, e, cow_state_save(ctx, e));   /* the walk as this flow found it */
     cow_capture_end();
 }
 
@@ -2041,7 +2055,7 @@ void cow_capture_host_record_at(JSValueConst owner, void *p, const CowRecord *re
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, owner);
     cow_state_entry_set(d, e, COW_STATE_HOST_REC, p); e->target = p; e->rec = rec;
-    e->a_base = cow_state_save(ctx, e);   /* the record as this flow found it */
+    cow_base_take(d, e, cow_state_save(ctx, e));   /* the record as this flow found it */
     cow_capture_end();
 }
 
@@ -2301,6 +2315,7 @@ void cow_unapply(JSContext *ctx, CowDelta *d) {
            "lost every write this delta holds");
     cow_swap_begin();
     cow_unapply_entries(ctx, &d->e, d->n);
+    d->unsaved = 0;
     d->head_applied = 0;
     g_heads_applied--;
     cow_swap_end();
@@ -2523,7 +2538,7 @@ CowDelta *cow_delta_fork(JSContext *ctx, CowDelta *src) {
     seg->out = 0;
     seg->pin = 0;
     cow_seg_born(seg);
-    src->e = COW_ENTRIES_INIT; src->n = 0;   /* fresh empty head for the running flow */
+    src->e = COW_ENTRIES_INIT; src->n = 0; src->unsaved = 0;   /* fresh empty head for the running flow */
     CowSlots_free(&src->hash); src->hash_cap = 0;
     /* A pinned source's reach moves onto the new segment, which reaches everything its old base did. */
     if (src->pins > 0) {
@@ -2978,7 +2993,7 @@ static void cow_seg_kinds_know(CowSeg *s) {
         if (!own_recs && prev) {
             k->recs = prev->kinds.recs;   /* its own entries list none, so its list is its base's */
         } else if (own_recs) {
-            k->recs = malloc(sizeof *k->recs * (size_t)w.host_rec_n);
+            k->recs = reclaim_never_malloc(sizeof *k->recs * (size_t)w.host_rec_n);
             CHECK(k->recs != NULL, "cow: OOM listing a frozen segment's component layouts");
             memcpy(k->recs, w.host_recs, sizeof *k->recs * (size_t)w.host_rec_n);
             k->recs_own = 1;
@@ -3239,7 +3254,7 @@ static void cow_bytes_put(CowBytes *o, const void *p, size_t n) {
         size_t c = o->cap ? o->cap : 256;
         uint8_t *g;
         while (c < o->n + n) c *= 2;
-        g = realloc(o->b, c);
+        g = reclaim_never_realloc(o->b, c);
         if (g == NULL) { o->refused = 1; return; }
         o->b = g; o->cap = c;
     }
@@ -3278,7 +3293,7 @@ static void cow_rec_vals(JSContext *ctx, const CowRecord *rec, const void *blob,
 
 size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSValue v, void *arg),
                             void (*take_cell)(void *cell, void *arg), void (*take_act)(void *act, void *arg),
-                            void *arg, uint8_t **bytes) {
+                            void (*take_order)(void *run, void *arg), void *arg, uint8_t **bytes) {
     CowBytes o = { 0 };
     int32_t n;
 
@@ -3334,14 +3349,18 @@ size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSVa
             continue;
         }
         if (kind == 'L') {
-            /* an object's key order: each half by key name (JS_ObjLayoutWrite) */
-            CowBlobIO bio = { .o = &o, .take = take, .arg = arg };
-            JSStateBlobIO io = { .put = cow_io_put, .take = cow_io_take, .arg = &bio };
+            /* an object's key order: each half as the shared list it stands on and how many of its keys it names */
             for (int h = 0; h < 2; h++) {
                 const void *blob = h ? e->a_cur : e->a_base;
                 uint8_t has = blob != NULL;
+                uint32_t keys;
+                void *run;
+
                 cow_bytes_put(&o, &has, 1);
-                if (has) JS_ObjLayoutWrite(ctx, blob, &io);
+                if (!has) continue;
+                run = JS_ObjLayoutHold(blob, &keys);
+                cow_bytes_put(&o, &keys, sizeof keys);
+                if (run) take_order(run, arg);
             }
             continue;
         }
@@ -3388,6 +3407,7 @@ void cow_delta_head_drop(JSContext *ctx, CowDelta *d) {
     cow_entries_release(ctx, &d->e, d->n);
     CowSlots_free(&d->hash);
     d->n = d->hash_cap = 0;
+    d->unsaved = 0;
 }
 
 typedef struct { const uint8_t *p, *end; } CowRead;
@@ -3408,10 +3428,11 @@ static void *cow_read_blob(CowRead *r, size_t n) {
 }
 
 int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_t n, JSValue *vals, int n_vals,
-                        void *const *cells, int n_cells, void *const *acts, int n_acts) {
+                        void *const *cells, int n_cells, void *const *acts, int n_acts, void *const *orders,
+                        int n_orders) {
     CowRead r = { bytes, bytes + n };
     int32_t count;
-    int v = 0, c = 0, a = 0;
+    int v = 0, c = 0, a = 0, w = 0;
 
     DCHECK(d != NULL && d->n == 0 && d->e.p.n == 0 && !d->head_applied,
            "a head was read into a delta that already holds one, or whose head is on the heap");
@@ -3458,15 +3479,18 @@ int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_
             e->base.value = vals[v++]; e->base.getter = vals[v++]; e->base.setter = vals[v++];
             e->cur.value = vals[v++]; e->cur.getter = vals[v++]; e->cur.setter = vals[v++];
         } else if (kind == 'L') {
-            CowBlobIO bio = { .p = &r.p, .end = r.end, .vals = vals, .v = &v, .n_vals = n_vals };
-            JSStateBlobIO io = { .get = cow_io_get, .next = cow_io_next, .arg = &bio };
             e->is_state = 1;
             e->state_kind = COW_STATE_LAYOUT;
             e->state_key = JS_VALUE_GET_PTR(e->obj);   /* the identity cow_capture_layout_state files it under */
             for (int h = 0; h < 2; h++) {
                 uint8_t has;
+                uint32_t keys;
+
                 cow_read_take(&r, &has, 1);
-                if (has) *(h ? &e->a_cur : &e->a_base) = JS_ObjLayoutRead(ctx, &io);
+                if (!has) continue;
+                cow_read_take(&r, &keys, sizeof keys);
+                CHECK(!keys || w < n_orders, "cow: a sold member's key order names a list its write did not hand");
+                *(h ? &e->a_cur : &e->a_base) = JS_ObjLayoutOfHeld(ctx, keys ? orders[w++] : NULL, keys);
             }
         } else if (kind == 'A') {
             CowBlobIO bio = { .p = &r.p, .end = r.end, .vals = vals, .v = &v, .n_vals = n_vals };
@@ -3926,7 +3950,7 @@ void cow_record_cross_declare(const CowRecord *rec) {
         DCHECKF(strcmp(((const CowRecordCross *)g_cross_layouts[i]->host)->name, x->name) != 0,
                 "two crossing layouts share the name `%s`, so a read could not tell which one a record is", x->name);
     }
-    g_cross_layouts = realloc(g_cross_layouts, sizeof *g_cross_layouts * (size_t)(g_cross_layouts_n + 1));
+    g_cross_layouts = reclaim_never_realloc(g_cross_layouts, sizeof *g_cross_layouts * (size_t)(g_cross_layouts_n + 1));
     CHECK(g_cross_layouts != NULL, "cow: OOM declaring a crossing layout");
     g_cross_layouts[g_cross_layouts_n++] = rec;
 }
@@ -4092,7 +4116,7 @@ PAGED_DEFINE(CowPlaced, unsigned char)
 static bool cow_cross_entries(JSContext *ctx, const JSValue *vals, int n, void *const *cells, int n_cells, int count,
                               CowEntries *out, const char **gap) {
     CowCrossIn in = { ctx, vals, n, 0, cells, n_cells, 0 };
-    CowPlaced placed = { PAGED_INIT(unsigned char, calloc) };
+    CowPlaced placed = { PAGED_INIT(unsigned char, reclaim_never_calloc) };
     int k = 0;
     bool ok = true;
 
