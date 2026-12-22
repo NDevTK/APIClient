@@ -10185,6 +10185,20 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
            "inherits the discovering flow's account");
 }
 
+/* Ranks the drive `f`, minted and not dispatched, by how many of its identity have been explored by now, where that is
+   more than twice what its mint read: drives are minted ahead of the thread, so every one of a body minted before the
+   first ran would stand as new. The doubling keeps a drive's re-ranks logarithmic in the count. Answers whether it
+   moved, so the pick asks again. */
+static bool engine_drive_recount(Flow *f) {
+    unsigned now;
+
+    if (!f->dispatch_due || flow_cold(f)) return false;
+    now = novelty_drive_seen(engine_drive_identity(f));
+    if ((int64_t)now <= 2 * f->orphan_seen) return false;
+    flow_set_orphan_seen(f, (int64_t)now);
+    return true;
+}
+
 /* The first dispatch of the drive `f` engine_drive_mint minted, switched in with its substitution installed:
    builds the call in its own timeline, then the person types when the member's act is typing, before the call's
    first opcode. */
@@ -20183,6 +20197,7 @@ static int engine_sched_slice(void) {
            by asking each member rather than by counting unproductive picks. */
         if (!best && solve_seeds_release()) continue;
         if (!best) break;
+        if (best != cur && engine_drive_recount(best)) continue;
         if (best != cur) {                  /* context switch: swap COW delta + decision + pins */
             /* The ledger's row for this dispatch, read before the switch moves anything, so its terms are the ones
                the pick compared. */
