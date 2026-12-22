@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/hpack_decoder_adapter_test.cc at 0b2bc13f, case for case. Each TEST_P runs under both
+//! quiche/http2/hpack/hpack_decoder_adapter_test.cc at ac027f30, case for case. Each TEST_P runs under both
 //! INSTANTIATE_TEST_SUITE_P suites, NoHandler and WithHandler, which instantiate the same ::testing::Bool() at this
 //! revision: the input whole and randomly split, each with a fresh fixture. HpackDecoderAdapterPeer's reads and
 //! calls are the adapter's cfg(test) accessors. The RFC 7541 examples' blocks are cited by section in place of

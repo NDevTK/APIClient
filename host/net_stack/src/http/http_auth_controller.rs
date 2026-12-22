@@ -1,4 +1,4 @@
-//! Chromium net/http/http_auth_controller.cc at 155.0.8059.84: one request's authentication with one target (a
+//! Chromium net/http/http_auth_controller.cc at 159.0.8154.112: one request's authentication with one target (a
 //! proxy or the origin server). It sends cached credentials before a challenge where the cache's protection
 //! space covers the request, picks the challenge to answer from a 401 or 407, chooses the identity to try (the
 //! URL's, the cache's, the platform's default, or the person's from a prompt), and computes the credentials field

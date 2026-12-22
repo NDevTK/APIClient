@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/decode_http2_structures_test.cc at 0b2bc13f, case for case: each fixed-size structure
+//! quiche/http2/decoder/decode_http2_structures_test.cc at ac027f30, case for case: each fixed-size structure
 //! decoded from literal bytes, and 100 random structures each encoded by Http2FrameBuilder and decoded back.
 
 use super::decode_buffer::DecodeBuffer;

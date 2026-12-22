@@ -152,7 +152,7 @@ impl TrustStore for TrustStoreInMemory {
     }
 }
 
-/// pki/trust_store_in_memory_unittest.cc at b780f192, case for case.
+/// pki/trust_store_in_memory_unittest.cc at 7968531b, case for case.
 #[cfg(test)]
 mod tests {
     use super::*;

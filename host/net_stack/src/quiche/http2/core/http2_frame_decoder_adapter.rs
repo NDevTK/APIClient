@@ -1,4 +1,4 @@
-//! quiche/http2/core/http2_frame_decoder_adapter.cc at 0b2bc13f: SpdyFramer's deframing interface over
+//! quiche/http2/core/http2_frame_decoder_adapter.cc at ac027f30: SpdyFramer's deframing interface over
 //! Http2FrameDecoder. It decodes frames (RFC 9113 §4 HTTP Frames) and their HPACK blocks, checks what the frame
 //! decoder leaves unchecked (stream ids, CONTINUATION order, DATA flags), and reports each frame to a
 //! SpdyFramerVisitorInterface.

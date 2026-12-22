@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_ping_frame.cc at 0b2bc13f: PING (RFC 9000 §19.2 PING Frames).
+//! quiche/quic/core/frames/quic_ping_frame.cc at ac027f30: PING (RFC 9000 §19.2 PING Frames).
 
 use std::fmt;
 

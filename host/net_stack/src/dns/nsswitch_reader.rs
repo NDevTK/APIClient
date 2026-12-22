@@ -1,4 +1,4 @@
-//! net/dns/nsswitch_reader.cc at 155.0.8059.84: NsswitchReader's parse of nsswitch.conf's "hosts:" database into
+//! net/dns/nsswitch_reader.cc at 159.0.8154.112: NsswitchReader's parse of nsswitch.conf's "hosts:" database into
 //! service specifications. Reading the file (ReadNsswitch, with its kMaxFileSize) is the caller's: this crate
 //! does no I/O.
 

@@ -1,4 +1,4 @@
-//! Chromium net/http/http_auth_handler.cc at 155.0.8059.84: one authentication scheme's state for one challenger
+//! Chromium net/http/http_auth_handler.cc at 159.0.8154.112: one authentication scheme's state for one challenger
 //! (RFC 9110 §11): it is made from a challenge, judges the challenges that answer its attempts, and computes
 //! the credentials field each attempt sends.
 

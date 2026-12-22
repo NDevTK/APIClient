@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/chacha_base_encrypter.cc at 0b2bc13f: a ChaCha20-Poly1305 encrypter with
+//! quiche/quic/core/crypto/chacha_base_encrypter.cc at ac027f30: a ChaCha20-Poly1305 encrypter with
 //! ChaCha20-based header protection, the mask five bytes of keystream whose counter is the sample's first four
 //! bytes, little endian, and whose nonce is the rest (RFC 9001 §5.4.4 ChaCha20-Based Header Protection).
 

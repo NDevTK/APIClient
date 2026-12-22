@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_string_decoder_test.cc at 0b2bc13f, case for case. The collector listens
+//! quiche/http2/hpack/decoder/hpack_string_decoder_test.cc at ac027f30, case for case. The collector listens
 //! directly, where quiche wraps it in a logging listener. The validator does not clear the collector after
 //! checking it, as quiche's does: start_decoding clears it before each decoding. A negative control checks
 //! that a wrong expected string, or a wrong H bit, fails.

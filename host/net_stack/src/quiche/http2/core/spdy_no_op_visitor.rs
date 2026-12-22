@@ -1,4 +1,4 @@
-//! quiche/http2/core/spdy_no_op_visitor.cc at 0b2bc13f: a deframer visitor, debug visitor and headers handler
+//! quiche/http2/core/spdy_no_op_visitor.cc at ac027f30: a deframer visitor, debug visitor and headers handler
 //! that ignores every call, for tests and the fuzz target that need one. Its own handler is itself, and it calls
 //! every unknown frame valid.
 

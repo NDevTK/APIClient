@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/hpack_entry.cc at 0b2bc13f: a header field in an HPACK table, and the name-value pair a
+//! quiche/http2/hpack/hpack_entry.cc at ac027f30: a header field in an HPACK table, and the name-value pair a
 //! table is indexed by.
 
 /// The overhead RFC 7541 §4.1 Calculating Table Size adds to an entry's name and value lengths.

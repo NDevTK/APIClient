@@ -1,4 +1,4 @@
-//! quiche/common/http/http_header_block_test.cc at 0b2bc13f, case for case. KeyMemoryReclaimedOnLookup checks
+//! quiche/common/http/http_header_block_test.cc at ac027f30, case for case. KeyMemoryReclaimedOnLookup checks
 //! the arena's reuse of an unassigned key's memory; with no arena, its port checks that an unassigned lookup
 //! adds no header and leaves the block usable. Moves are std::mem::take, which leaves an empty block as a C++
 //! move does. Negative controls check that a wrong expected value fails and that names differing in case are

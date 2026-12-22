@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/hpack_encoder_test.cc at 0b2bc13f, case for case. HpackEncoderPeer's reads are the
+//! quiche/http2/hpack/hpack_encoder_test.cc at ac027f30, case for case. HpackEncoderPeer's reads are the
 //! encoder's cfg(test) accessors. Each HpackEncoderTest case runs on a fresh fixture once per encode strategy;
 //! the HpackEncoderTestWithDefaultStrategy cases run on kDefault alone. Negative controls check that a wrong
 //! expected encoding fails under each strategy and that the incremental strategies return several pieces.

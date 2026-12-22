@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_decoder_state.cc at 0b2bc13f: the HPACK decompressor state. It resolves each
+//! quiche/http2/hpack/decoder/hpack_decoder_state.cc at ac027f30: the HPACK decompressor state. It resolves each
 //! whole entry against the static and dynamic tables, applies RFC 7541 §3.2 Header Field Representation
 //! Processing to the dynamic table, and reports the resulting header fields to an HpackDecoderListener.
 //!

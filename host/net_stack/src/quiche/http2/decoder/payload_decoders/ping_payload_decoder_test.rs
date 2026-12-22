@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/payload_decoders/ping_payload_decoder_test.cc at 0b2bc13f, case for case.
+//! quiche/http2/decoder/payload_decoders/ping_payload_decoder_test.cc at ac027f30, case for case.
 
 use super::ping_payload_decoder::PingPayloadDecoder;
 use crate::quiche::http2::core::http2_constants::*;

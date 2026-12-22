@@ -625,28 +625,14 @@ fn do_send_client_finished(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<
     Ok(Wait::Flush)
 }
 
-/// can_false_start: TLS 1.2 with ECDHE and an AEAD, the strongest settings before TLS 1.3 (the ServerHello
-/// downgrade sentinel guards the step from TLS 1.3), and ALPN negotiated, which BoringSSL requires unless
-/// false_start_allowed_without_alpn is set, as Chrome does not.
-fn can_false_start(s3: &Ssl3State, cipher: SslCipher) -> bool {
-    cipher.mkey == KeyExchange::Ecdhe && cipher.aead && !s3.alpn_selected.is_empty()
-}
-
-/// do_finish_flight: a resumption's flight is its last. With SSL_MODE_ENABLE_FALSE_START, which Chrome sets, a
-/// full handshake reports completion before the server's Finished where can_false_start allows, and
-/// application data may follow.
+/// do_finish_flight: a resumption's flight is its last. Chrome leaves SSL_MODE_ENABLE_FALSE_START off
+/// (kSuppressTLS12FalseStart, ssl_client_socket_impl.cc), so a full handshake completes at the server's Finished.
 fn do_finish_flight(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Result<Wait, SslError> {
-    if s3.session_reused {
-        hs.state = ClientState::FinishClientHandshake;
-        return Ok(Wait::Ok);
-    }
-    hs.state = ClientState::ReadSessionTicket;
-    // No False Start on renegotiation.
-    if !s3.initial_handshake_complete && can_false_start(s3, new_cipher(hs)) {
-        hs.in_false_start = true;
-        hs.can_early_write = true;
-        return Ok(Wait::EarlyReturn);
-    }
+    hs.state = if s3.session_reused {
+        ClientState::FinishClientHandshake
+    } else {
+        ClientState::ReadSessionTicket
+    };
     Ok(Wait::Ok)
 }
 
@@ -750,7 +736,6 @@ fn do_finish_client_handshake(s3: &mut Ssl3State, hs: &mut SslHandshake) -> Resu
             .or_else(|| hs.session.take())
             .expect("a completed handshake made or resumed a session"),
     );
-    hs.in_false_start = false;
     hs.state = ClientState::Done;
     Ok(Wait::Ok)
 }
@@ -1161,7 +1146,7 @@ mod tls12_tests {
             p.handshake(&[sh, flight].concat()),
             Ok(HandshakeStatus::Complete)
         );
-        assert!(p.ssl.session_reused() && !p.ssl.in_false_start());
+        assert!(p.ssl.session_reused());
         let out = p.ssl.take_output();
         assert_eq!(&out[..6], &[20, 3, 3, 0, 1, 1]);
         let (mut client, _) = p.keys(&session.secret, 0xc02f);
@@ -1589,9 +1574,9 @@ mod tls12_tests {
         let mut p = Peer::new(true);
         let alpn = [0, 3, 2, b'h', b'2'];
         let flight = p.rsa_flight(&[(16, &alpn)]);
-        assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::Complete));
+        assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::WantRead));
         let (finished, mut server) = p.finish(false, 0xc02f, false, None);
-        p.ssl.provide_input(&finished);
+        assert_eq!(p.handshake(&finished), Ok(HandshakeStatus::Complete));
         p.ssl
             .provide_input(&sealed(&mut server, &record(22, &[0, 0, 0, 0])));
         assert_eq!(
@@ -1672,25 +1657,23 @@ mod tls12_tests {
         );
     }
 
-    /// A full ECDHE_RSA handshake with EMS: the client's Finished checks, False Start returns early once ALPN
-    /// is negotiated, a write goes out under the new keys, and a read finishes the handshake and hands the
-    /// session with its ticket to the zone.
+    /// A full ECDHE_RSA handshake with EMS and ALPN: the client's Finished checks, the handshake waits for the
+    /// server's, with no False Start, and hands the session with its ticket to the zone, and data goes both ways
+    /// under the new keys.
     #[test]
-    fn ecdhe_rsa_false_start_and_ticket() {
+    fn ecdhe_rsa_with_alpn_and_ticket() {
         let mut p = Peer::new(true);
         let alpn = [0, 9, 8, b'h', b't', b't', b'p', b'/', b'1', b'.', b'1'];
         let flight = p.rsa_flight(&[(23, &[]), (35, &[]), (16, &alpn), (0xff01, &[0])]);
-        assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::Complete));
-        assert!(p.ssl.in_false_start());
+        assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::WantRead));
         let (finished, mut server) = p.finish(true, 0xc02f, false, Some(b"opaque ticket"));
-        p.ssl.write(b"early").unwrap();
-        let early = p.ssl.take_output();
-        assert_eq!(early[0], 23, "application data under the new keys");
-        p.ssl.provide_input(&finished);
+        assert_eq!(p.handshake(&finished), Ok(HandshakeStatus::Complete));
+        p.ssl.write(b"request").unwrap();
+        let request = p.ssl.take_output();
+        assert_eq!(request[0], 23, "application data under the new keys");
         let data = server.seal_tls12(23, TLS1_2_VERSION, b"reply").unwrap();
         p.ssl.provide_input(&record(23, &data));
         assert_eq!(p.ssl.read(), Ok(ReadStatus::Data(b"reply".to_vec())));
-        assert!(!p.ssl.in_false_start());
         let session = p.ssl.session().unwrap();
         assert!(session.extended_master_secret);
         assert_eq!(
@@ -1704,14 +1687,13 @@ mod tls12_tests {
         assert_eq!(p.ssl.take_new_sessions().len(), 1);
     }
 
-    /// Without ALPN there is no False Start: the handshake completes at the server's Finished, and the session
-    /// goes to the zone by the server's session ID.
+    /// Without ALPN, EMS or a ticket the handshake completes at the server's Finished, and the session goes to the
+    /// zone by the server's session ID.
     #[test]
     fn no_alpn_completes_at_finished() {
         let mut p = Peer::new(false);
         let flight = p.rsa_flight(&[]);
         assert_eq!(p.handshake(&flight), Ok(HandshakeStatus::WantRead));
-        assert!(!p.ssl.in_false_start());
         let (finished, _) = p.finish(false, 0xc02f, false, None);
         assert_eq!(p.handshake(&finished), Ok(HandshakeStatus::Complete));
         assert!(!p.ssl.session().unwrap().extended_master_secret);

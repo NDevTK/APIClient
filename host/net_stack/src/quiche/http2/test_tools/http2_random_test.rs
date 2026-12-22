@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/http2_random_test.cc at 0b2bc13f, case for case, and the RFC 8439 §2.3.2 block
+//! quiche/http2/test_tools/http2_random_test.cc at ac027f30, case for case, and the RFC 8439 §2.3.2 block
 //! vector for the keystream the generator draws from. STLShuffle shuffles with a Fisher-Yates driven by
 //! `uniform`, where the C++ hands the generator to std::shuffle.
 

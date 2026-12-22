@@ -1,4 +1,4 @@
-//! quiche/quic/core/http/spdy_utils.cc at 0b2bc13f: conversions between HTTP/2's structures and HTTP/3's.
+//! quiche/quic/core/http/spdy_utils.cc at ac027f30: conversions between HTTP/2's structures and HTTP/3's.
 //!
 //! Named residual. Not covered: the header-list conversions (CopyAndValidateHeaders, CopyAndValidateTrailers,
 //! PopulateHeaderBlockFromUrl and GetPromisedUrlFromHeaders), which QuicSpdyStream reads. Next diff: each with

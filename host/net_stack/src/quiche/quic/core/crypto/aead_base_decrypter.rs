@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/aead_base_decrypter.cc at 0b2bc13f: packet protection's removal with an AEAD, the
+//! quiche/quic/core/crypto/aead_base_decrypter.cc at ac027f30: packet protection's removal with an AEAD, the
 //! nonce made as the encrypter makes it (RFC 9001 §5.3 AEAD Usage). Only the IETF nonce construction is ported:
 //! gQUIC's nonce prefix and its preliminary key with the diversification nonce are not.
 

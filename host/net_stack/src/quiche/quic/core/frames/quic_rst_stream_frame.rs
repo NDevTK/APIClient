@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_rst_stream_frame.cc at 0b2bc13f: RESET_STREAM (RFC 9000 §19.4 RESET_STREAM
+//! quiche/quic/core/frames/quic_rst_stream_frame.cc at ac027f30: RESET_STREAM (RFC 9000 §19.4 RESET_STREAM
 //! Frames).
 
 use std::fmt;

@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/payload_decoders/window_update_payload_decoder.cc at 0b2bc13f: decodes the payload of a WINDOW_UPDATE frame
+//! quiche/http2/decoder/payload_decoders/window_update_payload_decoder.cc at ac027f30: decodes the payload of a WINDOW_UPDATE frame
 //! (RFC 9113 §6.9 WINDOW_UPDATE), exactly one Http2WindowUpdateFields.
 
 use crate::quiche::http2::core::http2_constants::Http2FrameType;

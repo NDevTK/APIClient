@@ -1,4 +1,4 @@
-//! quiche/quic/test_tools/mock_clock.cc at 0b2bc13f: a clock that moves only when the test advances it. Reset is
+//! quiche/quic/test_tools/mock_clock.cc at ac027f30: a clock that moves only when the test advances it. Reset is
 //! not ported until a ported test calls it.
 
 use std::cell::Cell;

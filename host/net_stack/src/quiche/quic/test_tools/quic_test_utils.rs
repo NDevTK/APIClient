@@ -1,4 +1,4 @@
-//! The parts of quiche/quic/test_tools/quic_test_utils.cc at 0b2bc13f the ported tests use.
+//! The parts of quiche/quic/test_tools/quic_test_utils.cc at ac027f30 the ported tests use.
 
 use crate::quiche::quic::core::crypto::quic_crypter::QuicCrypter;
 use crate::quiche::quic::core::crypto::quic_decrypter::QuicDecrypter;

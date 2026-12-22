@@ -1,4 +1,4 @@
-//! Chromium net/base/network_anonymization_key.h at 155.0.8059.84: the context a request was made in, by which
+//! Chromium net/base/network_anonymization_key.h at 159.0.8154.112: the context a request was made in, by which
 //! shared network state (connections, TLS sessions) is partitioned. Chrome partitions by it by default
 //! (chrome_main_delegate.cc calls NetworkAnonymizationKey::PartitionByDefault).
 //!

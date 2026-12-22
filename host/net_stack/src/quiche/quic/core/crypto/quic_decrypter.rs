@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/quic_decrypter.cc at 0b2bc13f: a decrypter of packets and of their headers'
+//! quiche/quic/core/crypto/quic_decrypter.cc at ac027f30: a decrypter of packets and of their headers'
 //! protection mask, and CreateFromCipherSuite. Not ported, as only gQUIC uses them: Create, which picks gQUIC's
 //! crypters by QuicTag, SetPreliminaryKey, SetDiversificationNonce and DiversifyPreliminaryKey (the
 //! diversification nonce) and GetNoncePrefix (the nonce prefix).

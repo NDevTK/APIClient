@@ -1,4 +1,4 @@
-//! net/socket/transport_client_socket.h at 155.0.8059.84: a TCP socket that connects itself, the StreamSocket calls
+//! net/socket/transport_client_socket.h at 159.0.8154.112: a TCP socket that connects itself, the StreamSocket calls
 //! DnsTCPAttempt makes on it. stream_socket.rs is the connected stream a layered socket runs over.
 
 use crate::base::completion_once_callback::CompletionOnceCallback;

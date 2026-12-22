@@ -1,5 +1,5 @@
 //! BoringSSL pki/test_helpers.cc's readers of pki/testdata, and crypto/test/der_trailing_data.cc. The files are
-//! checked in under src/pki/testdata, as fetched from BoringSSL at b780f192, and read at run time, so every
+//! checked in under src/pki/testdata, as fetched from BoringSSL at 7968531b, and read at run time, so every
 //! expectation comes from the file and none is retyped.
 
 use std::collections::{BTreeMap, BTreeSet};

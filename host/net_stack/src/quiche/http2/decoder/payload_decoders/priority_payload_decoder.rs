@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/payload_decoders/priority_payload_decoder.cc at 0b2bc13f: decodes the payload of a PRIORITY frame
+//! quiche/http2/decoder/payload_decoders/priority_payload_decoder.cc at ac027f30: decodes the payload of a PRIORITY frame
 //! (RFC 9113 §6.3 PRIORITY), exactly one Http2PriorityFields.
 
 use crate::quiche::http2::core::http2_constants::Http2FrameType;

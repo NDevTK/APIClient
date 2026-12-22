@@ -1,4 +1,4 @@
-//! Chromium services/cert_verifier/cert_verifier_service_factory.cc at 155.0.8059.84, its CT half: the log
+//! Chromium services/cert_verifier/cert_verifier_service_factory.cc at 159.0.8154.112, its CT half: the log
 //! list Chrome hands the certificate verifier (network::mojom::CTLogInfo) turned into the logs MultiLogCTVerifier
 //! checks SCTs against and the ChromeCTPolicyEnforcer over them. The built-in list it is handed at startup is
 //! chrome/browser/net/system_network_context_manager.cc's GetStaticCtLogListMojo, ported beside it because this

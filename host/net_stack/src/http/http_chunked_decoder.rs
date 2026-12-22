@@ -1,4 +1,4 @@
-//! Chromium net/http/http_chunked_decoder.cc at 155.0.8059.84: removes the chunk framing of a body read with
+//! Chromium net/http/http_chunked_decoder.cc at 159.0.8154.112: removes the chunk framing of a body read with
 //! `Transfer-Encoding: chunked` (RFC 9112 §7.1), in place, across reads that split it anywhere.
 //!
 //! A chunk-size is parsed more leniently than the RFC's 1*HEXDIG: trailing spaces are allowed, because sites pad
@@ -151,7 +151,7 @@ impl HttpChunkedDecoder {
     }
 }
 
-/// net/http/http_chunked_decoder_unittest.cc at 155.0.8059.84, case for case.
+/// net/http/http_chunked_decoder_unittest.cc at 159.0.8154.112, case for case.
 #[cfg(test)]
 mod tests {
     use super::*;

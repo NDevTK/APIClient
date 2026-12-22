@@ -91,7 +91,7 @@ impl<'a> PemTokenizer<'a> {
     }
 }
 
-/// pki/pem_unittest.cc at b780f192: PEMTokenizerTest. PEMDecode, PEMDecodeSingle and PEMEncode are not ported,
+/// pki/pem_unittest.cc at 7968531b: PEMTokenizerTest. PEMDecode, PEMDecodeSingle and PEMEncode are not ported,
 /// so their cases are not either.
 #[cfg(test)]
 mod tests {

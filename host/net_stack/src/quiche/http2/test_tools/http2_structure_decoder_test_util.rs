@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/http2_structure_decoder_test_util.cc at 0b2bc13f: Http2StructureDecoderPeer, which
+//! quiche/http2/test_tools/http2_structure_decoder_test_util.cc at ac027f30: Http2StructureDecoderPeer, which
 //! overwrites a decoder's state with random values, so a test sees whether a decoding depends on an earlier one.
 
 use super::http2_random::Http2Random;

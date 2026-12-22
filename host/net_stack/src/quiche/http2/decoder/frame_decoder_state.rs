@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/frame_decoder_state.cc at 0b2bc13f: the state every payload decoder shares: the frame
+//! quiche/http2/decoder/frame_decoder_state.cc at ac027f30: the state every payload decoder shares: the frame
 //! header just decoded, how much of the payload and of its trailing padding remain, and the decoder of fixed-size
 //! structures that may be split across buffers.
 //!

@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/hpack_block_builder.cc at 0b2bc13f: builds HPACK blocks for tests, valid entries
+//! quiche/http2/test_tools/hpack_block_builder.cc at ac027f30: builds HPACK blocks for tests, valid entries
 //! from the `append_*` entry methods and arbitrary bytes from the primitives below them. Strings are appended as
 //! given; nothing is Huffman encoded here.
 

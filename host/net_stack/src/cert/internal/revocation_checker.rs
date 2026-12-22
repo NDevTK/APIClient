@@ -1,4 +1,4 @@
-//! Chromium net/cert/internal/revocation_checker.cc at 155.0.8059.84: checking a validated chain's revocation
+//! Chromium net/cert/internal/revocation_checker.cc at 159.0.8154.112: checking a validated chain's revocation
 //! status, through the CRLSet and through each certificate's OCSP or CRL.
 //!
 //! Named residual. Not covered: online OCSP and CRL checking, which needs CertNetFetcher's requests through the

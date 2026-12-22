@@ -1,4 +1,4 @@
-//! quiche/http2/core/http2_constants_test.cc at 0b2bc13f, case for case. The C++ cases that cast an integer to
+//! quiche/http2/core/http2_constants_test.cc at ac027f30, case for case. The C++ cases that cast an integer to
 //! an enum read here as the newtype built from that integer.
 
 use super::http2_constants::*;

@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/payload_decoders/ping_payload_decoder.cc at 0b2bc13f: decodes the payload of a PING frame
+//! quiche/http2/decoder/payload_decoders/ping_payload_decoder.cc at ac027f30: decodes the payload of a PING frame
 //! (RFC 9113 §6.7 PING), exactly one Http2PingFields.
 
 use crate::quiche::http2::core::http2_constants::{Http2FrameFlag, Http2FrameType};

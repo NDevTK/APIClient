@@ -1,4 +1,4 @@
-//! Chromium net/cert/ct_objects_extractor.cc at 155.0.8059.84: the SCT list a server delivers inside a
+//! Chromium net/cert/ct_objects_extractor.cc at 159.0.8154.112: the SCT list a server delivers inside a
 //! certificate (RFC 6962 §3.3's X.509v3 extension), and the log entries an SCT's signature covers (§3.2
 //! signed_entry).
 //!

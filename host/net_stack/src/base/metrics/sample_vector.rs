@@ -1,4 +1,4 @@
-//! base/metrics/sample_vector.h at 155.0.8059.84: how many samples fell in each bucket of a BucketRanges. The
+//! base/metrics/sample_vector.h at 159.0.8154.112: how many samples fell in each bucket of a BucketRanges. The
 //! single-sample form, persistent storage, iteration and the sum are not ported: ResolveContext adds samples and
 //! reads counts.
 

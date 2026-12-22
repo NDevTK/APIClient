@@ -1,4 +1,4 @@
-//! net/dns/dns_attempt.{h,cc} at 155.0.8059.84: one exchange of a query and its response with one server. The NetLog
+//! net/dns/dns_attempt.{h,cc} at 159.0.8154.112: one exchange of a query and its response with one server. The NetLog
 //! and DoH's resolution details are not ported.
 
 use std::cell::Ref;

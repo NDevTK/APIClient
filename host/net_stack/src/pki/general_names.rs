@@ -251,7 +251,7 @@ pub fn parse_general_name<'a>(
     true
 }
 
-/// pki/general_names_unittest.cc at b780f192, case for case, reading pki/testdata/name_constraints_unittest.
+/// pki/general_names_unittest.cc at 7968531b, case for case, reading pki/testdata/name_constraints_unittest.
 #[cfg(test)]
 mod tests {
     use super::*;

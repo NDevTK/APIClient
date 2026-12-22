@@ -1,4 +1,4 @@
-//! Chromium net/cert/merkle_tree_leaf.h and .cc at 155.0.8059.84: RFC 6962 §3.4's MerkleTreeLeaf of a
+//! Chromium net/cert/merkle_tree_leaf.h and .cc at 159.0.8154.112: RFC 6962 §3.4's MerkleTreeLeaf of a
 //! certificate and one of its SCTs, and the leaf's hash.
 
 use super::ct_objects_extractor::{get_precert_signed_entry, get_x509_signed_entry};

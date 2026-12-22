@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/http2_frame_builder.cc at 0b2bc13f: builds HTTP/2 frames, or parts of them, from
+//! quiche/http2/test_tools/http2_frame_builder.cc at ac027f30: builds HTTP/2 frames, or parts of them, from
 //! integers, enums and structures, for tests of the decoders.
 //!
 //! The C++ reports a value an encoder could not have written (a 31-bit field with its high bit set, a zero

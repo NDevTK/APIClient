@@ -1,4 +1,4 @@
-//! Chromium net/http/http_util.cc at 155.0.8059.84, the part HTTP/1.1 response parsing and request headers use:
+//! Chromium net/http/http_util.cc at 159.0.8154.112, the part HTTP/1.1 response parsing and request headers use:
 //! LWS and token classes, the header-block locators, AssembleRawHeaders, the header, value and name-value pair
 //! iterators with Unquote, the request line, and the Accept-Encoding and Content-Encoding parsers
 //! HttpNetworkTransaction's ContentEncodingsValid reads.
@@ -559,7 +559,7 @@ pub fn headers_contain_multiple_copies_of_field(
     false
 }
 
-/// net/http/http_util_unittest.cc at 155.0.8059.84: the cases for what this file ports, case for case.
+/// net/http/http_util_unittest.cc at 159.0.8154.112: the cases for what this file ports, case for case.
 /// ParseAcceptEncoding: the codings an Accept-Encoding value allows, lower-cased, with `identity`, and `gzip` and
 /// `compress` mirrored to their `x-` spellings; `*` alone for an empty value. None for a value with a quote, a
 /// parameter other than `q`, or a qvalue outside RFC 9110 §12.4.2's grammar. A coding with q=0 is left out.

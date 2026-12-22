@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_stream_priority_test.cc at 0b2bc13f: the HttpStreamPriority and
+//! quiche/quic/core/quic_stream_priority_test.cc at ac027f30: the HttpStreamPriority and
 //! SerializePriorityFieldValue cases, case for case. The WebTransportStreamPriority, QuicStreamPriority and
 //! ParsePriorityFieldValue cases test what is not ported.
 

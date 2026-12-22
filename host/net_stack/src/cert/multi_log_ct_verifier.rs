@@ -1,4 +1,4 @@
-//! Chromium net/cert/multi_log_ct_verifier.cc at 155.0.8059.84: the CTVerifier over the known logs, which finds
+//! Chromium net/cert/multi_log_ct_verifier.cc at 159.0.8154.112: the CTVerifier over the known logs, which finds
 //! a certificate's SCTs where a server delivers them (RFC 6962 §3.3) and checks each against its log.
 //!
 //! Named residual. Not covered: the NetLog events (SIGNED_CERTIFICATE_TIMESTAMPS_RECEIVED and _CHECKED) and the

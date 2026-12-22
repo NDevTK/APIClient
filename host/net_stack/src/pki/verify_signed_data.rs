@@ -262,7 +262,7 @@ pub fn verify_signed_data(
     verify_signed_data_with_key(algorithm, signed_data, signature_value, &public_key, cache)
 }
 
-/// pki/verify_signed_data_unittest.cc at b780f192, case for case, reading pki/testdata/verify_signed_data_unittest.
+/// pki/verify_signed_data_unittest.cc at 7968531b, case for case, reading pki/testdata/verify_signed_data_unittest.
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,4 +1,4 @@
-//! Chromium net/cert/cert_verify_result.h at 155.0.8059.84: what a verification answers.
+//! Chromium net/cert/cert_verify_result.h at 159.0.8154.112: what a verification answers.
 
 use std::sync::Arc;
 

@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/huffman/huffman_spec_tables.cc at 0b2bc13f: each byte's code in HPACK's Huffman code (RFC
+//! quiche/http2/hpack/huffman/huffman_spec_tables.cc at ac027f30: each byte's code in HPACK's Huffman code (RFC
 //! 7541 Appendix B Huffman Code), generated from the fetched source and checked row for row against the RFC.
 //!
 //! Only the two tables hpack_huffman_encoder.cc reads are ported, indexed by byte. EOS (symbol 256) is never

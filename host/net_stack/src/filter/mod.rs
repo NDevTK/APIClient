@@ -1,4 +1,4 @@
-//! Chromium net/filter at 155.0.8059.84: the response body's content decoding, a chain of SourceStreams from the
+//! Chromium net/filter at 159.0.8154.112: the response body's content decoding, a chain of SourceStreams from the
 //! body's bytes to the decoded ones, ported one component per file.
 
 pub mod brotli_source_stream;

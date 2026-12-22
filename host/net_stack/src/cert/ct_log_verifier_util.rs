@@ -1,4 +1,4 @@
-//! Chromium net/cert/ct_log_verifier_util.cc at 155.0.8059.84: the Merkle tree's interior hash.
+//! Chromium net/cert/ct_log_verifier_util.cc at 159.0.8154.112: the Merkle tree's interior hash.
 
 use crate::crypto::fipsmodule::sha::sha256::Sha256Ctx;
 

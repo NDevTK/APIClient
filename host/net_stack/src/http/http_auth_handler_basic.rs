@@ -1,4 +1,4 @@
-//! Chromium net/http/http_auth_handler_basic.cc at 155.0.8059.84: the Basic scheme (RFC 7617 The 'Basic' HTTP
+//! Chromium net/http/http_auth_handler_basic.cc at 159.0.8154.112: the Basic scheme (RFC 7617 The 'Basic' HTTP
 //! Authentication Scheme): one round, whose credentials field is `Basic` and the base64 of `user:password` in
 //! UTF-8.
 
@@ -155,7 +155,7 @@ impl HttpAuthHandlerFactory for Factory {
     }
 }
 
-/// net/http/http_auth_handler_basic_unittest.cc at 155.0.8059.84, case for case.
+/// net/http/http_auth_handler_basic_unittest.cc at 159.0.8154.112, case for case.
 #[cfg(test)]
 mod tests {
     use super::*;

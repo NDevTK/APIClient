@@ -1,4 +1,4 @@
-//! Chromium net/filter/gzip_source_stream.cc at 155.0.8059.84: Content-Encoding `gzip` (RFC 1952) and `deflate`
+//! Chromium net/filter/gzip_source_stream.cc at 159.0.8154.112: Content-Encoding `gzip` (RFC 1952) and `deflate`
 //! (RFC 1950's zlib stream, or a raw RFC 1951 stream as some servers send it), decoded by third_party/zlib's
 //! inflate. A gzip member's header is skipped by GZipHeader and its footer is skipped unchecked; bytes after
 //! the stream are ignored, as other browsers ignore them.

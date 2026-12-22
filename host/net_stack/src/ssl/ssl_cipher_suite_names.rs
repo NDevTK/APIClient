@@ -1,6 +1,6 @@
-//! Chromium net/ssl/ssl_cipher_suite_names.cc at 155.0.8059.84: whether a negotiated cipher suite is one HTTP/2
+//! Chromium net/ssl/ssl_cipher_suite_names.cc at 159.0.8154.112: whether a negotiated cipher suite is one HTTP/2
 //! allows (IsTLSCipherSuiteAllowedByHTTP2, which SpdySession::HasAcceptableTransportSecurity reads), from the
-//! suite's key exchange and record protection in BoringSSL's kCiphers (ssl/ssl_cipher.cc at b780f192).
+//! suite's key exchange and record protection in BoringSSL's kCiphers (ssl/ssl_cipher.cc at 7968531b).
 //!
 //! Not ported: SSLCipherSuiteToStrings, SSLVersionToString, ParseSSLCipherString and ObsoleteSSLStatus, which
 //! feed only DevTools' security panel, NetLog and command-line parsing.

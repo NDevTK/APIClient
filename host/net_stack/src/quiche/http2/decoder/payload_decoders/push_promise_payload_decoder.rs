@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/payload_decoders/push_promise_payload_decoder.cc at 0b2bc13f: decodes the payload of a
+//! quiche/http2/decoder/payload_decoders/push_promise_payload_decoder.cc at ac027f30: decodes the payload of a
 //! PUSH_PROMISE frame (RFC 9113 §6.6 PUSH_PROMISE): the optional Pad Length, the Promised Stream ID, then the
 //! HPACK fragment.
 

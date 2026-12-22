@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/http2_frame_decoder_test.cc at 0b2bc13f, case for case: whole frames decoded at every
+//! quiche/http2/decoder/http2_frame_decoder_test.cc at ac027f30, case for case: whole frames decoded at every
 //! cut RandomDecoderTest makes, checking the one FrameParts collected; after an error, that the decoder discards
 //! exactly the rest of the payload. Negative controls check that a wrong expectation fails.
 //!

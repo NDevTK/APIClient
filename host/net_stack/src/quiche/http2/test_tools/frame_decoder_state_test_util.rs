@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/frame_decoder_state_test_util.cc at 0b2bc13f: FrameDecoderStatePeer, which injects the
+//! quiche/http2/test_tools/frame_decoder_state_test_util.cc at ac027f30: FrameDecoderStatePeer, which injects the
 //! frame header a payload decoder test decodes the payload of, as the frame decoder would have just decoded it.
 //! Randomize is ported with its first user.
 

@@ -1,4 +1,4 @@
-//! Chromium 155.0.8059.84's third_party/zlib (zlib 1.3.2, revision 09a1572a as README.chromium records), the
+//! Chromium 159.0.8154.112's third_party/zlib (zlib 1.4, revision 99623ef7 as README.chromium records), the
 //! decompression half that net/filter's GzipSourceStream links: inflate with the zlib and raw wrappers, its
 //! decoding tables and Adler-32. The tree mirrors zlib's: Chrome's x86-64 and ARM builds compile
 //! contrib/optimizations/inflate.c and inffast_chunk.c in place of inflate.c and inffast.c (BUILD.gn's

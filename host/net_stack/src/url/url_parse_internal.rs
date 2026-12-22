@@ -1,4 +1,4 @@
-//! Chromium url/url_parse_internal.h at 155.0.8059.84: the helpers url_parse and the file URL parser share.
+//! Chromium url/url_parse_internal.h at 159.0.8154.112: the helpers url_parse and the file URL parser share.
 
 use super::url_canon_internal::CanonChar;
 

@@ -1,4 +1,4 @@
-//! Chromium base/base64.cc at 155.0.8059.84 over third_party/modp_b64/modp_b64.cc: base64 with the standard
+//! Chromium base/base64.cc at 159.0.8154.112 over third_party/modp_b64/modp_b64.cc: base64 with the standard
 //! alphabet (RFC 4648 §4), padded on encode. Decoding ignores the bits a final group leaves over, as modp_b64
 //! does, so a non-canonical final character decodes.
 
@@ -104,7 +104,7 @@ mod tests {
     use super::*;
     use Base64DecodePolicy::*;
 
-    /// base/base64_unittest.cc at 155.0.8059.84: Basic, ForgivingAndStrictDecode and Binary.
+    /// base/base64_unittest.cc at 159.0.8154.112: Basic, ForgivingAndStrictDecode and Binary.
     #[test]
     fn basic() {
         let encoded = base64_encode(b"hello world");

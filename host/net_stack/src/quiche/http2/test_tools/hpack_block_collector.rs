@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/hpack_block_collector.cc at 0b2bc13f: an HpackEntryDecoderListener that collects a
+//! quiche/http2/test_tools/hpack_block_collector.cc at ac027f30: an HpackEntryDecoderListener that collects a
 //! block's entries, each with an HpackEntryCollector, for comparing a decoding with the entries expected.
 
 use super::hpack_block_builder::HpackBlockBuilder;

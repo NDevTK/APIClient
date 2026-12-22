@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_retire_connection_id_frame.cc at 0b2bc13f: RETIRE_CONNECTION_ID (RFC 9000
+//! quiche/quic/core/frames/quic_retire_connection_id_frame.cc at ac027f30: RETIRE_CONNECTION_ID (RFC 9000
 //! §19.16 RETIRE_CONNECTION_ID Frames).
 
 use std::fmt;

@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/hpack_example.cc at 0b2bc13f: reads the bytes of an example written as RFC 7541
+//! quiche/http2/test_tools/hpack_example.cc at ac027f30: reads the bytes of an example written as RFC 7541
 //! Appendix C writes them, hex digit pairs with whitespace between and `|` comments to the end of the line.
 
 /// The example's bytes; panics on a malformed or empty example.

@@ -1,4 +1,4 @@
-//! Chromium url/url_canon_path.cc at 155.0.8059.84: the path canonicalizer (URL Standard §4.4 URL parsing, path
+//! Chromium url/url_canon_path.cc at 159.0.8154.112: the path canonicalizer (URL Standard §4.4 URL parsing, path
 //! start state and path state): dot segments resolved, the path percent-encode set escaped, and a special URL's
 //! backslashes turned into slashes.
 

@@ -1,4 +1,4 @@
-//! Chromium net/socket/socks5_client_socket.cc at 155.0.8059.84: a tunnel through a SOCKS5 proxy (RFC 1928 SOCKS
+//! Chromium net/socket/socks5_client_socket.cc at 159.0.8154.112: a tunnel through a SOCKS5 proxy (RFC 1928 SOCKS
 //! Protocol Version 5) over the connection to the proxy. Connect greets the proxy offering no authentication
 //! (§3), sends CONNECT naming the destination by its domain name so the proxy resolves it (§4, ATYP 0x03), and
 //! reads the reply (§6), whose bound address it skips. Once the handshake completes, reads and writes pass to

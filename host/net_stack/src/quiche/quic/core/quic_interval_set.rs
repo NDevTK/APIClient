@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_interval_set.h at 0b2bc13f: a set of values held as the fewest half-open intervals,
+//! quiche/quic/core/quic_interval_set.h at ac027f30: a set of values held as the fewest half-open intervals,
 //! sorted by min, each non-empty, and no two intersecting or adjacent. Chrome backs it with base::flat_set
 //! (net/third_party/quiche/overrides/quiche_platform_impl/quiche_containers_impl.h), a sorted vector, which the
 //! Vec here is; so an interval's bounds can change in place where quiche needs a const_cast.

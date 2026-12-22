@@ -1,4 +1,4 @@
-//! base/strings/string_util_unittest.cc at 155.0.8059.84: IsStringUTF8, with its helpers
+//! base/strings/string_util_unittest.cc at 159.0.8154.112: IsStringUTF8, with its helpers
 //! TestStructurallyValidUtf8, TestStructurallyInvalidUtf8 and TestNoncharacters.
 
 use super::string_util::{is_string_utf8, is_string_utf8_allowing_noncharacters};

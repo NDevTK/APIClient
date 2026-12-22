@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_decoding_error.cc at 0b2bc13f: why an HPACK block failed to decode.
+//! quiche/http2/hpack/decoder/hpack_decoding_error.cc at ac027f30: why an HPACK block failed to decode.
 
 use std::fmt;
 

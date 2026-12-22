@@ -1,4 +1,4 @@
-//! net/cert/internal/trust_store_chrome_unittest.cc at 155.0.8059.84, case for case over the compiled-table half.
+//! net/cert/internal/trust_store_chrome_unittest.cc at 159.0.8154.112, case for case over the compiled-table half.
 //!
 //! The cases over a RootStore proto (EnforceAnchorExpiryAndConstraintsFromProto, CrsRootIdsFromProto, the three
 //! LoadProto cases), over the SignerSet or MTC metadata (MTCConstraints, LoadCompiledInMtcTrustAnchorCaIds,
@@ -470,8 +470,8 @@ fn override_constraints() {
         min_version: Some("20"),
         max_version_exclusive: None,
         permitted_dns_names: &[],
-        index_not_after: None,
-        index_after: None,
+        serial_not_after: None,
+        serial_after: None,
         validity_starts_not_after: None,
         validity_starts_after: None,
     }];

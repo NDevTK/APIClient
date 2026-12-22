@@ -1,4 +1,4 @@
-//! quiche/common/quiche_socket_address_test.cc at 0b2bc13f, case for case. The sockaddr cases build a
+//! quiche/common/quiche_socket_address_test.cc at ac027f30, case for case. The sockaddr cases build a
 //! std::net::SocketAddr, the port's OS socket address, so FromSockaddrIPv4 and FromSockaddrIPv6 each check the
 //! one constructor. Not ported: FromSocket, which binds a UDP socket, as FromSocket itself is not.
 

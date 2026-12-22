@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_packets.cc at 0b2bc13f: a packet's header, its bytes before and after encryption, and a
+//! quiche/quic/core/quic_packets.cc at ac027f30: a packet's header, its bytes before and after encryption, and a
 //! serialized packet with its frames. A buffer quiche owns or borrows by an owns_buffer flag is a Cow here, so
 //! release_encrypted_buffer is the Cow's drop; and a frame owns its ACK frame, so has_ack_frame_copy, which told
 //! quiche's destructor whether it could delete one, has no counterpart.

@@ -349,7 +349,7 @@ mod tests {
             .collect()
     }
 
-    /// BoringSSL's crypto/cipher/test/aes_{128,256}_cbc_sha1_tls_tests.txt (b780f192), every case: KEY is the
+    /// BoringSSL's crypto/cipher/test/aes_{128,256}_cbc_sha1_tls_tests.txt (7968531b), every case: KEY is the
     /// MAC key then the AES key, NONCE the explicit IV, AD the 11-byte sequence-type-version prefix, CT||TAG the
     /// ciphertext. Cases marked NO_SEAL carry non-minimal or bad padding and are only opened; FAILS must not
     /// open.

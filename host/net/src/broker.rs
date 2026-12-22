@@ -182,6 +182,10 @@ impl Connecting {
 /// ConnectJob::OnTimeout's ERR_TIMED_OUT. The socket carries a client socket's options before anything is written
 /// to it.
 pub(crate) fn connect(peer: &Peer, resolved: Vec<SocketAddr>) -> Result<Made, NoConnection> {
+    // Named residual. Not covered: on macOS, the source port Chromium picks for a publicly routable peer
+    // (kTcpPortRandomizationMac, net/socket/ephemeral_port_randomizer_mac.cc), so that no port is reused to one peer
+    // within 120 seconds. Next diff: that file ported, with the socket bound before it connects. Its absence shows as
+    // macOS's own port choice in a capture of repeated connections to one peer.
     let end = Instant::now() + CONNECT_TIMEOUT;
     let mut why = Vec::new();
     let mut error: NetError = ERR_TIMED_OUT;

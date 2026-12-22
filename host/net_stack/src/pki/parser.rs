@@ -140,7 +140,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// pki/parser_unittest.cc at b780f192, case for case.
+/// pki/parser_unittest.cc at 7968531b, case for case.
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/aead_base_encrypter.cc at 0b2bc13f: packet protection with an AEAD, the nonce the IV
+//! quiche/quic/core/crypto/aead_base_encrypter.cc at ac027f30: packet protection with an AEAD, the nonce the IV
 //! XORed with the packet number left-padded to the IV's length (RFC 9001 §5.3 AEAD Usage). Only the IETF nonce
 //! construction is ported: gQUIC's nonce prefix (SetNoncePrefix, GetNoncePrefix) is not.
 

@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_framer.cc at 0b2bc13f: the packet number encoding (RFC 9000 §17.1 Packet Number Encoding
+//! quiche/quic/core/quic_framer.cc at ac027f30: the packet number encoding (RFC 9000 §17.1 Packet Number Encoding
 //! and Decoding), the frame readers, the frame writers and the frame sizes, the packet writers with packet
 //! protection, and the packet readers with header protection removal, decryption and key update. quiche's static
 //! members are this module's functions. Chrome's client runs RFCv1 alone, so only the IETF arms are ported, a

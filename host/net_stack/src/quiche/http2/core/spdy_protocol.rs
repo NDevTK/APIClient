@@ -1,4 +1,4 @@
-//! quiche/http2/core/spdy_protocol.cc at 0b2bc13f: stream ids, SPDY/3 priorities and the HTTP/2 weights they map
+//! quiche/http2/core/spdy_protocol.cc at ac027f30: stream ids, SPDY/3 priorities and the HTTP/2 weights they map
 //! to, the frame types, the pseudo-header names (RFC 9113 §8.3 HTTP Control Data) and SpdySerializedFrame; the
 //! protocol's constants, flags, settings and error codes; and the frame IRs SpdyFramer serializes. quiche's
 //! StreamPrecedence and WriteSchedulerType are not ported: neither the framer, the deframer nor net/spdy reads

@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/hpack_decoder_adapter.cc at 0b2bc13f: decodes HPACK blocks (RFC 7541) with HpackDecoder for
+//! quiche/http2/hpack/hpack_decoder_adapter.cc at ac027f30: decodes HPACK blocks (RFC 7541) with HpackDecoder for
 //! a SpdyHeadersHandlerInterface, counting each block's encoded and decoded bytes, and refuses a fragment or a
 //! block past the caller's limits (RFC 9113 §10.5.1 Limits on Field Block Size).
 //!

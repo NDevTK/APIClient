@@ -1,4 +1,4 @@
-//! CertVerifyProcBuiltin (Chromium net/cert/cert_verify_proc_builtin.cc at 155.0.8059.84): Chrome's certificate
+//! CertVerifyProcBuiltin (Chromium net/cert/cert_verify_proc_builtin.cc at 159.0.8154.112): Chrome's certificate
 //! verifier, CertPathBuilder over the system trust store with Chrome's policy added by PathBuilderDelegateImpl,
 //! and the result it maps to cert_status bits and a net error.
 //!
@@ -619,17 +619,17 @@ impl PathBuilderDelegateImpl<'_> {
             return false;
         }
 
-        // index_not_after and index_after bound the MTC leaf's serial number.
+        // A bound on the serial number is an MTC leaf's alone.
         if path.trust_anchor.mtc_anchor().is_some()
-            && (constraint.index_not_after.is_some() || constraint.index_after.is_some())
+            && (constraint.serial_not_after.is_some() || constraint.serial_after.is_some())
         {
             let Some(serial) = parse_uint64(path.certs[0].tbs().serial_number) else {
                 return false;
             };
             if constraint
-                .index_not_after
+                .serial_not_after
                 .is_some_and(|bound| serial > bound)
-                || constraint.index_after.is_some_and(|bound| serial <= bound)
+                || constraint.serial_after.is_some_and(|bound| serial <= bound)
             {
                 return false;
             }

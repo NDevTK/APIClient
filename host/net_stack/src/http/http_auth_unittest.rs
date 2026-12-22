@@ -1,4 +1,4 @@
-//! net/http/http_auth_unittest.cc at 155.0.8059.84, case for case. ChooseBestChallenge's rows that need the
+//! net/http/http_auth_unittest.cc at 159.0.8154.112, case for case. ChooseBestChallenge's rows that need the
 //! Digest, NTLM or Negotiate handler are not ported: the factory registers Basic alone (its named residual).
 
 use std::collections::BTreeSet;

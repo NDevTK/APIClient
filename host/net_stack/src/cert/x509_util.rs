@@ -1,4 +1,4 @@
-//! Chromium net/cert/x509_util.cc at 155.0.8059.84: the certificate helpers the verifier uses.
+//! Chromium net/cert/x509_util.cc at 159.0.8154.112: the certificate helpers the verifier uses.
 
 use std::sync::Arc;
 

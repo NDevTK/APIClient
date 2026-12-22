@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_error_codes.cc at 0b2bc13f: QUIC's internal connection and stream error codes, the codes
+//! quiche/quic/core/quic_error_codes.cc at ac027f30: QUIC's internal connection and stream error codes, the codes
 //! on the wire (RFC 9000 §20 Error Codes, RFC 9114 §8.1 HTTP/3 Error Codes, RFC 9204 §6 Error Handling), and the
 //! mappings between them. A code read from a peer's frame can be any number, so the internal codes are integers
 //! with named values, as quiche's unscoped enums are, rather than closed enums. HistogramEnumString and

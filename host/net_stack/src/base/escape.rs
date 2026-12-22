@@ -1,4 +1,4 @@
-//! Chromium base/strings/escape.cc at 155.0.8059.84, the binary unescaping the identity in a URL is read with:
+//! Chromium base/strings/escape.cc at 159.0.8154.112, the binary unescaping the identity in a URL is read with:
 //! every `%XX` becomes its byte, whatever the bytes make.
 //!
 //! Named residual. Not covered: the escaping functions and UnescapeURLComponent's rule-driven unescaping. Next
@@ -73,7 +73,7 @@ pub fn contains_encoded_bytes(escaped_text: &[u8], bytes: impl Fn(u8) -> bool) -
     false
 }
 
-/// base/strings/escape_unittest.cc at 155.0.8059.84: the cases of what this file ports, case for case.
+/// base/strings/escape_unittest.cc at 159.0.8154.112: the cases of what this file ports, case for case.
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,6 @@
-# Platform trust anchors: the person's local anchors and distrusts, as Chrome 155 reads them
+# Platform trust anchors: the person's local anchors and distrusts, as Chrome reads them
 
-The product's verifier trusts what Chrome 155.0.8059.84 trusts on the same machine: the Chrome Root Store, and
+The product's verifier trusts what the followed Chrome trusts on the same machine: the Chrome Root Store, and
 the platform's locally added anchors and distrusts. This replaces docs/net-stack-verify-design.md §1's
 "The local roots are none in this product".
 

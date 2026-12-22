@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_error_codes_test.cc at 0b2bc13f, case for case.
+//! quiche/quic/core/quic_error_codes_test.cc at ac027f30, case for case.
 
 use super::quic_error_codes::*;
 use crate::ssl::tls_record::SSL_AD_MISSING_EXTENSION;

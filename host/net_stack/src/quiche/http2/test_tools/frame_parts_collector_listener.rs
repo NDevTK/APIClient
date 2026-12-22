@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/frame_parts_collector_listener.cc at 0b2bc13f: FramePartsCollectorListener, a
+//! quiche/http2/test_tools/frame_parts_collector_listener.cc at ac027f30: FramePartsCollectorListener, a
 //! FramePartsCollector that expects every call, for tests of the whole frame decoder.
 
 use std::ops::{Deref, DerefMut};

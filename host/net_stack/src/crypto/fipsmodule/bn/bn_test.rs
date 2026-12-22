@@ -1,4 +1,4 @@
-//! BoringSSL crypto/fipsmodule/bn/bn_test.cc at b780f192, for the operations ported here: the Product, Square,
+//! BoringSSL crypto/fipsmodule/bn/bn_test.cc at 7968531b, for the operations ported here: the Product, Square,
 //! Quotient, LShift, LShift1, RShift, ModMul, ModSquare and ModExp file tests, over the test/ files checked in
 //! beside this module. The files' signed operands are run as their magnitudes, which is what BN_div, BN_mul and
 //! the shifts compute on before they apply signs; a modular test reduces a negative operand to its residue first,

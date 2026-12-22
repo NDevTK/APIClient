@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_entry_decoder_listener.h at 0b2bc13f: what HpackEntryDecoder reports, one
+//! quiche/http2/hpack/decoder/hpack_entry_decoder_listener.h at ac027f30: what HpackEntryDecoder reports, one
 //! entry at a time. HpackEntryDecoderVLoggingListener, which only logs, and HpackEntryDecoderNoOpListener, which
 //! no member-3 code uses, are not ported.
 

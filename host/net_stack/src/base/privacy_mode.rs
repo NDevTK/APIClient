@@ -1,4 +1,4 @@
-//! Chromium net/base/privacy_mode.h at 155.0.8059.84: whether a request may carry credentials, which also keys
+//! Chromium net/base/privacy_mode.h at 159.0.8154.112: whether a request may carry credentials, which also keys
 //! the connections and TLS sessions it may share.
 
 /// PrivacyMode, which URLRequestHttpJob::DeterminePrivacyMode derives from whether the request allows credentials,

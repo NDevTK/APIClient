@@ -1,4 +1,4 @@
-//! quiche/http2/core/spdy_framer.cc at 0b2bc13f: serializes frame IRs into frames (RFC 9113 §6 Frame
+//! quiche/http2/core/spdy_framer.cc at ac027f30: serializes frame IRs into frames (RFC 9113 §6 Frame
 //! Definitions), HPACK-encoding header blocks (RFC 7541) and continuing a block too large for one frame in
 //! CONTINUATION frames (RFC 9113 §6.10 CONTINUATION).
 //!

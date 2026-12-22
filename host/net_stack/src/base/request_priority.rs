@@ -1,4 +1,4 @@
-//! Chromium net/base/request_priority.cc at 155.0.8059.84: the priority a request carries through the stack, which
+//! Chromium net/base/request_priority.cc at 159.0.8154.112: the priority a request carries through the stack, which
 //! orders HTTP/2 writes (SpdyWriteQueue) and becomes the stream's HTTP/2 weight and RFC 9218 urgency.
 
 /// RequestPriority, lowest first, so a priority indexes an array of NUM_PRIORITIES entries.

@@ -1,4 +1,4 @@
-//! Chromium 155.0.8059.84's third_party/zstd (zstd at 10da6ba6, the revision DEPS pins): the decompression half
+//! Chromium 159.0.8154.112's third_party/zstd (zstd at 10da6ba6, the revision DEPS pins): the decompression half
 //! net/filter's ZstdSourceStream links, ported. The tree mirrors zstd's src/lib: common/ and decompress/.
 //!
 //! Chrome's BUILD.gn compiles the decoder with ZSTD_STRIP_ERROR_STRINGS and no legacy formats. The port is that

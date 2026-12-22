@@ -1,4 +1,4 @@
-/* Chromium's zlib (src/third_party/zlib, zlib 1.3.2 with Chromium's changes and its chromeconf.h, which prefixes
+/* Chromium's zlib (src/third_party/zlib, zlib 1.4 with Chromium's changes and its chromeconf.h, which prefixes
  * every exported name with Cr_z_), the inflater libpng decodes with, built from the followed Chromium's own tree
  * into the object store.
  *
@@ -20,8 +20,8 @@ import { toolIdentity } from "./obj_store.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const PATH = "third_party/zlib";
-const TREE = "dfd162a7c62be8b0fa676ed3c64bcccbc04e3350";
-const VERSION = "1.3.2.1-motley";
+const TREE = "4308e02c530bd5b1e43b8c23e24a9c3b1bca49a7";
+const VERSION = "1.4";
 /* The headers a consumer (libpng's sources) includes: zlib.h, zconf.h and the chromeconf.h zconf.h reads. */
 const HEADERS = ["zlib.h", "zconf.h", "chromeconf.h"];
 /* BUILD.gn's -O3 (zlib_internal_config's optimize_speed) for a release build. */

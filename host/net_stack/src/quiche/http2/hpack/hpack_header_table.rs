@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/hpack_header_table.cc at 0b2bc13f: the encoder's view of the static table and its own
+//! quiche/http2/hpack/hpack_header_table.cc at ac027f30: the encoder's view of the static table and its own
 //! dynamic table (RFC 7541 §2.3 Indexing Tables), looked up by name and value or by name, with eviction as RFC
 //! 7541 §4.3 Entry Eviction When Dynamic Table Size Changes and §4.4 Entry Eviction When Adding New Entries
 //! describe.

@@ -1,6 +1,6 @@
 //! The zone's half of a CONNECT tunnel's proxy authentication (docs/net-stack-design.md §3, HTTP authentication):
 //! the profile's HttpAuthCache and, for each tunnelling send that may carry credentials, the proxy's
-//! HttpAuthController, as Chromium 155.0.8059.84's HttpProxyConnectJob holds one per job. The network process
+//! HttpAuthController, as Chromium 159.0.8154.112's HttpProxyConnectJob holds one per job. The network process
 //! holds neither: each CONNECT carries the one field computed here, and a 407 comes back as a challenge.
 //!
 //! Whether a send may carry the person's proxy credentials is the egress policy's credential-state signal,

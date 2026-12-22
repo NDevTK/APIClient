@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_time.cc at 0b2bc13f: QuicTimeDelta, a signed span of microseconds; QuicTime, a point on
+//! quiche/quic/core/quic_time.cc at ac027f30: QuicTimeDelta, a signed span of microseconds; QuicTime, a point on
 //! a QuicClock's monotonic timeline, where 0 is uninitialized; and QuicWallTime, microseconds since the UNIX
 //! epoch. Arithmetic past the 64-bit range is a caller's bug, as signed overflow is in quiche.
 

@@ -89,7 +89,7 @@ pub fn encode_utc_time(time: &GeneralizedTime) -> Option<[u8; UTC_TIME_LENGTH]> 
     written.then_some(out)
 }
 
-/// BoringSSL pki/encode_values_unittest.cc at b780f192, case for case.
+/// BoringSSL pki/encode_values_unittest.cc at 7968531b, case for case.
 #[cfg(test)]
 mod tests {
     use super::*;

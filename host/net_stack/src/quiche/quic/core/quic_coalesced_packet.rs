@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_coalesced_packet.cc at 0b2bc13f: packets of different encryption levels gathered into
+//! quiche/quic/core/quic_coalesced_packet.cc at ac027f30: packets of different encryption levels gathered into
 //! one datagram before it is sent (RFC 9000 §12.2 Coalescing Packets). The Initial packet is kept as a copy of
 //! its SerializedPacket, frames and all, to be serialized again with the datagram's padding; the other levels'
 //! as their encrypted bytes. The copy also owns the Initial packet's bytes, which quiche drops, because

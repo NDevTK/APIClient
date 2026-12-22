@@ -1,4 +1,4 @@
-//! Chromium net/http/http_request_headers.cc at 155.0.8059.84: a request's headers in the order they were
+//! Chromium net/http/http_request_headers.cc at 159.0.8154.112: a request's headers in the order they were
 //! first set, which is the order they are written. Setting a header that is present, in any case, replaces its
 //! value in place and keeps its first spelling.
 //!
@@ -170,7 +170,7 @@ impl HttpRequestHeaders {
     }
 }
 
-/// net/http/http_request_headers_unittest.cc at 155.0.8059.84, case for case.
+/// net/http/http_request_headers_unittest.cc at 159.0.8154.112, case for case.
 #[cfg(test)]
 mod tests {
     use super::*;

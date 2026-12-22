@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/varint/hpack_varint_encoder.cc at 0b2bc13f: encodes an HPACK integer (RFC 7541 §5.1
+//! quiche/http2/hpack/varint/hpack_varint_encoder.cc at ac027f30: encodes an HPACK integer (RFC 7541 §5.1
 //! Integer Representation).
 
 /// Appends `varint` with its prefix in the low `prefix_length` (1 to 8) bits of the first byte, whose other bits

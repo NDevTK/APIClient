@@ -1,4 +1,4 @@
-//! Chromium net/cert/ct_serialization.cc at 155.0.8059.84: RFC 6962's TLS-encoded Certificate Transparency
+//! Chromium net/cert/ct_serialization.cc at 159.0.8154.112: RFC 6962's TLS-encoded Certificate Transparency
 //! structures (§3.2 SignedCertificateTimestamp and SignedCertificateTimestampList, §3.4 MerkleTreeLeaf, §3.5
 //! TreeHeadSignature), read from what a server sent and written as the data a log's signature covers.
 //!

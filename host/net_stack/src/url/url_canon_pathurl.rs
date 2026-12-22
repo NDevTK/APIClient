@@ -1,4 +1,4 @@
-//! Chromium url/url_canon_pathurl.cc at 155.0.8059.84: canonicalizing a "path URL", one with no authority and an
+//! Chromium url/url_canon_pathurl.cc at 159.0.8154.112: canonicalizing a "path URL", one with no authority and an
 //! opaque path, such as "javascript:" and "data:" (URL Standard §4.4 URL parsing, opaque path state).
 
 use super::third_party::mozilla::url_parse::{Component, Parsed};

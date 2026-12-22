@@ -1,4 +1,4 @@
-//! The BoGo shim (BoringSSL ssl/test/runner's PORTING.md contract, runner at b780f192) over apiclient-net-stack's
+//! The BoGo shim (BoringSSL ssl/test/runner's PORTING.md contract, runner at 7968531b) over apiclient-net-stack's
 //! TLS client, for gate G1: `-resume-count` + 1 connections to the runner on loopback `-port`, each sending the
 //! 64-bit little-endian `-shim-id` first, then the handshake and bssl_shim.cc's exchange, in which every byte
 //! read is written back XORed with 0xff until the peer closes; each later connection offers the session the one
@@ -126,9 +126,6 @@ struct Config {
     expect_cipher_no_aes: Option<u16>,
     expect_no_session: bool,
     expect_ticket_renewal: bool,
-    /// -false-start: the handshake is expected to return early in False Start, which this client takes
-    /// whenever BoringSSL's conditions hold, as Chrome sets SSL_MODE_ENABLE_FALSE_START.
-    false_start: bool,
     /// The peer's close_notify is required, where BoringSSL's shim otherwise sets SSL_set_quiet_shutdown.
     check_close_notify: bool,
     /// -no-tls12 and -no-tls13 (SSL_OP_NO_TLSv1_2, SSL_OP_NO_TLSv1_3).
@@ -229,7 +226,6 @@ const FLAGS: &[(&str, bool)] = &[
     ("-expect-cipher-no-aes", true),
     ("-expect-no-session", false),
     ("-expect-ticket-renewal", false),
-    ("-false-start", false),
     ("-check-close-notify", false),
     ("-no-tls1", false),
     ("-no-tls11", false),
@@ -304,7 +300,6 @@ fn apply(c: &mut Config, flag: &str, value: &str) {
         }
         "-expect-no-session" => c.expect_no_session = true,
         "-expect-ticket-renewal" => c.expect_ticket_renewal = true,
-        "-false-start" => c.false_start = true,
         "-check-close-notify" => c.check_close_notify = true,
         // The client never enables a version below TLS 1.2 (version()), so refusing one changes nothing.
         "-no-tls1" | "-no-tls11" => {}
@@ -355,7 +350,6 @@ fn parse() -> Flags {
         expect_cipher_no_aes: None,
         expect_no_session: false,
         expect_ticket_renewal: false,
-        false_start: false,
         check_close_notify: false,
         no_tls12: false,
         no_tls13: false,
@@ -610,7 +604,7 @@ impl Shim<'_> {
     fn check_exchange(&self, got_new_session: bool, close_notify: bool) -> Result<(), String> {
         let c = self.config;
         let tls13 = self.ssl.version() >= TLS1_3_VERSION;
-        if !tls13 && !c.false_start && got_new_session {
+        if !tls13 && got_new_session {
             return Err("new session was established after the handshake".into());
         }
         if tls13 && got_new_session == c.expect_no_session {
@@ -640,7 +634,7 @@ impl Shim<'_> {
 
     /// CheckHandshakeProperties for a client: the handshake's results against the connection's -expect flags,
     /// and what bssl_shim.cc checks with no flag (no ALPN or ALPS unless expected, a peer certificate, the
-    /// handshake done unless -false-start, and a TLS 1.2 session made when one is due). `got_new_session` is
+    /// handshake done, and a TLS 1.2 session made when one is due). `got_new_session` is
     /// whether the handshake handed out a session.
     fn check_handshake(&self, got_new_session: bool) -> Result<(), String> {
         let c = self.config;
@@ -657,24 +651,14 @@ impl Shim<'_> {
                 if expect_resume { " not" } else { "" }
             ));
         }
-        let expect_handshake_done = self.is_resume || !c.false_start;
-        let handshake_done = !self.ssl.in_false_start();
-        if expect_handshake_done != handshake_done {
+        let expect_new_session = !c.expect_no_session
+            && (!self.ssl.session_reused() || c.expect_ticket_renewal)
+            && session.ssl_version < TLS1_3_VERSION;
+        if expect_new_session != got_new_session {
             return Err(format!(
-                "handshake was{} completed",
-                if handshake_done { "" } else { " not" }
+                "new session was{} cached, but we expected the opposite",
+                if got_new_session { "" } else { " not" }
             ));
-        }
-        if expect_handshake_done {
-            let expect_new_session = !c.expect_no_session
-                && (!self.ssl.session_reused() || c.expect_ticket_renewal)
-                && session.ssl_version < TLS1_3_VERSION;
-            if expect_new_session != got_new_session {
-                return Err(format!(
-                    "new session was{} cached, but we expected the opposite",
-                    if got_new_session { "" } else { " not" }
-                ));
-            }
         }
         if self.ssl.alpn_selected() != c.expect_alpn.as_deref().unwrap_or_default() {
             return Err("negotiated alpn proto mismatch".into());

@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/http2_hpack_constants_test.cc at 0b2bc13f, case for case. The rows that cast 123 and 124
+//! quiche/http2/hpack/http2_hpack_constants_test.cc at ac027f30, case for case. The rows that cast 123 and 124
 //! to HpackEntryType are not ported: a Rust enum cannot hold a value outside its variants.
 
 use super::http2_hpack_constants::{HpackEntryType, hpack_entry_type_to_string};

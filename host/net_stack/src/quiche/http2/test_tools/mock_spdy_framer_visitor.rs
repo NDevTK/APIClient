@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/mock_spdy_framer_visitor.h at 0b2bc13f: a SpdyFramerVisitorInterface that records its
+//! quiche/http2/test_tools/mock_spdy_framer_visitor.h at ac027f30: a SpdyFramerVisitorInterface that records its
 //! calls. quiche's is a gmock mock; here a test reads the record with assert_calls!, which, like a StrictMock
 //! under InSequence, fails on a call missing, extra or out of order. Header blocks go to a RecordingHeadersHandler
 //! made at on_header_frame_start and dropped at on_header_frame_end, as DelegateHeaderHandling arranges.

@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_stream_frame.cc at 0b2bc13f: STREAM (RFC 9000 §19.8 STREAM Frames).
+//! quiche/quic/core/frames/quic_stream_frame.cc at ac027f30: STREAM (RFC 9000 §19.8 STREAM Frames).
 
 use std::fmt;
 

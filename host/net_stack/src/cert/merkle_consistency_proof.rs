@@ -1,4 +1,4 @@
-//! Chromium net/cert/merkle_consistency_proof.h and .cc at 155.0.8059.84: a consistency proof of RFC 6962
+//! Chromium net/cert/merkle_consistency_proof.h and .cc at 159.0.8154.112: a consistency proof of RFC 6962
 //! §2.1.2 between two sizes of one log's tree.
 
 /// MerkleConsistencyProof.

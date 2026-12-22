@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/hpack_static_table.cc at 0b2bc13f: the static table's entries, and the indexes by name and
+//! quiche/http2/hpack/hpack_static_table.cc at ac027f30: the static table's entries, and the indexes by name and
 //! value and by name that the encoder looks entries up in. The indexes key on the source table's static bytes.
 //!
 //! quiche declares the table and index types in hpack_header_table.h; they stay here beside the table they index.

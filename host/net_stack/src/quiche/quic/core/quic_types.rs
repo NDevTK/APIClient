@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_types.cc at 0b2bc13f: the types the QUIC code shares, those the frames and QuicFramer's
+//! quiche/quic/core/quic_types.cc at ac027f30: the types the QUIC code shares, those the frames and QuicFramer's
 //! frame codec use. Each other type of quic_types.h lands with the member that first uses it.
 //! Enums whose every value this code computes are closed Rust enums; a type a peer's bytes can fill with any
 //! number is an integer with named values, as quiche's unscoped enums are.

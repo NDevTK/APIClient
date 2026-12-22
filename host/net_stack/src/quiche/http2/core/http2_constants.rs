@@ -1,4 +1,4 @@
-//! quiche/http2/core/http2_constants.cc at 0b2bc13f: the frame types, flags, error codes and SETTINGS parameters
+//! quiche/http2/core/http2_constants.cc at ac027f30: the frame types, flags, error codes and SETTINGS parameters
 //! of RFC 9113 (with RFC 7838's ALTSVC and RFC 9218's PRIORITY_UPDATE), and the names that format them.
 //!
 //! A frame type, error code or settings parameter is a newtype over its wire integer, as quiche's enum classes

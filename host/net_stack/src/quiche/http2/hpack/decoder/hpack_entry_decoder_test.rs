@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_entry_decoder_test.cc at 0b2bc13f, case for case; each TEST_P loops over the
+//! quiche/http2/hpack/decoder/hpack_entry_decoder_test.cc at ac027f30, case for case; each TEST_P loops over the
 //! three literal kinds. The collector listens directly, where quiche wraps it in a logging listener. A negative
 //! control checks that a wrong expected index, name or value fails.
 

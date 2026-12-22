@@ -1,4 +1,4 @@
-//! Chromium url/url_canon_host.cc at 155.0.8059.84: the host canonicalizer (URL Standard §3.5 Host parsing),
+//! Chromium url/url_canon_host.cc at 159.0.8154.112: the host canonicalizer (URL Standard §3.5 Host parsing),
 //! for special, file and non-special (opaque host) URLs, over 8-bit (UTF-8) and 16-bit (UTF-16) input.
 
 use super::third_party::mozilla::url_parse::Component;

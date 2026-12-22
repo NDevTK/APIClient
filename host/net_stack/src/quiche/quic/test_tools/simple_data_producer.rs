@@ -1,4 +1,4 @@
-//! quiche/quic/test_tools/simple_data_producer.cc at 0b2bc13f: a data producer over data saved ahead.
+//! quiche/quic/test_tools/simple_data_producer.cc at ac027f30: a data producer over data saved ahead.
 //! Named residual. Not covered: the stream half, SaveStreamData into a QuicStreamSendBufferInlining. Next diff:
 //! member 5 of step 10, which ports that buffer. Absence shows as write_stream_data's panic.
 

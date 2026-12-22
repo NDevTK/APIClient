@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_stop_sending_frame.cc at 0b2bc13f: STOP_SENDING (RFC 9000 §19.5 STOP_SENDING
+//! quiche/quic/core/frames/quic_stop_sending_frame.cc at ac027f30: STOP_SENDING (RFC 9000 §19.5 STOP_SENDING
 //! Frames).
 
 use std::fmt;

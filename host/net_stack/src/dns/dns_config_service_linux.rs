@@ -1,4 +1,4 @@
-//! net/dns/dns_config_service_linux.cc at 155.0.8059.84: the DnsConfig read from resolv.conf and nsswitch.conf
+//! net/dns/dns_config_service_linux.cc at 159.0.8154.112: the DnsConfig read from resolv.conf and nsswitch.conf
 //! (ConvertResStateToDnsConfig, IsNsswitchConfigCompatible and the ConfigReader's work). Reading the files and
 //! watching them are the zone's: this crate does no I/O.
 

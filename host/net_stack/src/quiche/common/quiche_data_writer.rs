@@ -1,4 +1,4 @@
-//! quiche/common/quiche_data_writer.cc at 0b2bc13f: writes fixed-width integers in a chosen byte order, strings
+//! quiche/common/quiche_data_writer.cc at ac027f30: writes fixed-width integers in a chosen byte order, strings
 //! and RFC 9000 §16 variable-length integers into a caller's buffer, refusing any write that does not fit.
 //! quiche's MoQ varint writers are not ported: nothing in the ported tree writes a MoQ varint.
 

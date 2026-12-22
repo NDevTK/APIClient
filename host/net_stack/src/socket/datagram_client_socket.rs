@@ -1,4 +1,4 @@
-//! net/socket/datagram_client_socket.h at 155.0.8059.84: a UDP socket connected to one peer, the calls DnsUDPAttempt
+//! net/socket/datagram_client_socket.h at 159.0.8154.112: a UDP socket connected to one peer, the calls DnsUDPAttempt
 //! makes on it. This crate opens no socket, so its implementation is the caller's (client_socket_factory.rs).
 
 use crate::base::completion_once_callback::CompletionOnceCallback;

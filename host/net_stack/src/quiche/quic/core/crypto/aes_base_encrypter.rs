@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/aes_base_encrypter.cc at 0b2bc13f: an AES-GCM encrypter with AES-based header
+//! quiche/quic/core/crypto/aes_base_encrypter.cc at ac027f30: an AES-GCM encrypter with AES-based header
 //! protection, the mask the sample's AES-ECB encryption (RFC 9001 §5.4.3 AES-Based Header Protection).
 
 use aes::cipher::{Array, BlockCipherEncrypt, KeyInit};

@@ -1,4 +1,4 @@
-//! Chromium net/http/http_basic_state.cc at 155.0.8059.84: what an HTTP/1.x stream holds of its connection, the
+//! Chromium net/http/http_basic_state.cc at 159.0.8154.112: what an HTTP/1.x stream holds of its connection, the
 //! socket's handle, the read buffer and the parser over them.
 
 use super::http_request_info::HttpRequestInfo;

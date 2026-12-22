@@ -1,4 +1,4 @@
-//! Chromium net/base/upload_progress.h at 155.0.8059.84: how much of a request body has been read for sending.
+//! Chromium net/base/upload_progress.h at 159.0.8154.112: how much of a request body has been read for sending.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UploadProgress {

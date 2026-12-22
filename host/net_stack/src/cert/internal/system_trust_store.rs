@@ -1,4 +1,4 @@
-//! Chromium net/cert/internal/system_trust_store.h and .cc at 155.0.8059.84: SystemTrustStore, the trust store the
+//! Chromium net/cert/internal/system_trust_store.h and .cc at 159.0.8154.112: SystemTrustStore, the trust store the
 //! verifier builds paths against, with what it knows about where each anchor came from, and the Chrome Root
 //! Store's implementation of it over the platform's own trust settings.
 

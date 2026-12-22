@@ -3,8 +3,8 @@
  * The pin is the harfbuzz commit the DEPS of engine/followed_chromium.json's Chromium names (`harfbuzz_revision`),
  * fetched by git and checked by its commit id; a build reads that DEPS again and refuses a pin it does not name.
  * The sources and defines are those of Chromium's own third_party/harfbuzz/BUILD.gn at the same tag, read from it
- * at build time, less its two Rust backends (HAVE_FONTATIONS, HAVE_HARFRUST and hb-harfrust.cc), which this
- * build does not compile; HarfBuzz's own OpenType shaper is the one Chromium runs. It also leaves out HB_NO_DRAW:
+ * at build time, less its two Rust backends (HAVE_FONTATIONS, the enable_harfrust arm's HAVE_HARFRUST, and
+ * hb-harfrust.cc), which this build does not compile; HarfBuzz's own OpenType shaper is the one Chromium runs. It also leaves out HB_NO_DRAW:
  * Chromium draws glyphs with Skia's scaler, which this engine does not carry, so HarfBuzz's draw API
  * (hb_font_draw_glyph over 'glyf', 'CFF ' and 'CFF2') is the engine's one outline reader. For the same reason it
  * compiles hb-outline.cc, which Chromium's list leaves out with the draw API, and leaves out HB_NO_OUTLINE: its
@@ -26,13 +26,13 @@ import { toolIdentity } from "./obj_store.mjs";
 const SELF = fileURLToPath(import.meta.url);
 const ENGINE = dirname(SELF);
 const REPO = "https://chromium.googlesource.com/external/github.com/harfbuzz/harfbuzz.git";
-const COMMIT = "f5efbbef3841bdcdc6427bde7c2971f62ac8c8f1";
-const HB_VERSION = "14.4.0";
+const COMMIT = "316e8022228475d7cf35c2b08f6acd5ebf93da57";
+const HB_VERSION = "15.1.0";
 const DEPS_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag + "/DEPS?format=TEXT";
 const GN_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag +
                         "/third_party/harfbuzz/BUILD.gn?format=TEXT";
 /* What this build leaves out of Chromium's configuration: the Rust components, and HB_NO_DRAW (see above). */
-const RUST_DEFINES = ["HAVE_FONTATIONS", "HAVE_HARFRUST"];
+const RUST_DEFINES = ["HAVE_FONTATIONS"];
 const DRAW_DEFINES = ["HB_NO_DRAW"];
 const RUST_SOURCES = ["src/src/hb-harfrust.cc"];
 /* What this build adds to Chromium's sources: the outline the draw API's synthetic embolden runs on. */
@@ -72,6 +72,8 @@ function chromiumConfig(tag) {
   const sources = list("sources").filter((s) => s.endsWith(".cc"));
   const defines = list("defines");
   if (!/defines \+= \[ "HAVE_PTHREAD" \]/.test(gn)) throw new Error("[harfbuzz] BUILD.gn no longer adds HAVE_PTHREAD");
+  if (defines.includes("HAVE_HARFRUST") || !/if \(enable_harfrust\) \{\s*defines \+= \[ "HAVE_HARFRUST" \]/.test(gn))
+    throw new Error("[harfbuzz] BUILD.gn no longer defines HAVE_HARFRUST under enable_harfrust alone");
   for (const d of RUST_DEFINES) if (!defines.includes(d)) throw new Error("[harfbuzz] BUILD.gn no longer defines " + d);
   for (const d of DRAW_DEFINES) if (!defines.includes(d)) throw new Error("[harfbuzz] BUILD.gn no longer defines " + d);
   for (const s of RUST_SOURCES) if (!sources.includes(s)) throw new Error("[harfbuzz] BUILD.gn no longer lists " + s);

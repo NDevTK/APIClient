@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_ack_frame.cc at 0b2bc13f: ACK (RFC 9000 §19.3 ACK Frames) and the packet number
+//! quiche/quic/core/frames/quic_ack_frame.cc at ac027f30: ACK (RFC 9000 §19.3 ACK Frames) and the packet number
 //! set it acknowledges.
 
 use std::fmt;

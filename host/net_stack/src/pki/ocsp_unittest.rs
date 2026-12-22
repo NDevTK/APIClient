@@ -1,4 +1,4 @@
-//! BoringSSL pki/ocsp_unittest.cc at b780f192, case for case: CheckOCSPTest.FromFile over each file of
+//! BoringSSL pki/ocsp_unittest.cc at 7968531b, case for case: CheckOCSPTest.FromFile over each file of
 //! pki/testdata/ocsp_unittest, and CreateOCSPGetURLTest.Basic over each responder URL.
 
 use std::sync::Arc;

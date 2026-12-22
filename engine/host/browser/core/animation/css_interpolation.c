@@ -43,9 +43,10 @@ static const char *const INTERPOLABLE[] = {
     "row-rule-inset-junction-start", "row-rule-width", "rx", "ry", "scale", "scrollbar-color",
     "shape-image-threshold", "shape-margin", "shape-outside", "stop-color", "stop-opacity", "stroke",
     "stroke-dasharray", "stroke-dashoffset", "stroke-miterlimit", "stroke-opacity", "stroke-width", "tab-size",
-    "text-decoration-color", "text-decoration-thickness", "text-emphasis-color", "text-indent", "text-shadow",
-    "text-size-adjust", "text-underline-offset", "top", "transform", "transform-origin", "translate",
-    "vertical-align", "visibility", "widows", "width", "word-spacing", "x", "y", "z-index", "zoom",
+    "text-decoration-color", "text-decoration-inset", "text-decoration-thickness", "text-emphasis-color",
+    "text-indent", "text-shadow", "text-size-adjust", "text-underline-offset", "top", "transform",
+    "transform-origin", "translate", "vertical-align", "visibility", "widows", "width", "word-spacing", "x", "y",
+    "z-index", "zoom",
 };
 
 /* The interpolation type of a property: which computed values it holds and how a pair combines. */

@@ -1,4 +1,4 @@
-//! Chromium net/cert/ev_root_ca_metadata.cc at 155.0.8059.84: the EV policy OIDs of the roots that issue
+//! Chromium net/cert/ev_root_ca_metadata.cc at 159.0.8154.112: the EV policy OIDs of the roots that issue
 //! extended-validation certificates, by root fingerprint.
 //! The compiled metadata is cert/chrome_ev_roots_inc.rs, generated from the Chrome Root Store's ev_policy_oids.
 

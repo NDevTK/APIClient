@@ -3,9 +3,9 @@
 // leaf of the key type it authenticates with. Every leaf comes from the oracle's root, which the client's verifier
 // holds as an additional trust anchor; a leaf from an unknown root and one for another name are the verifier's
 // negative controls. A row compares the client's report with what the server saw: version, suite, the master
-// secret (key log lines), ALPN, extended_master_secret, the ticket, a stapled OCSP response, False Start where
-// can_false_start allows it, and the reply. Refusal rows name the net error Chrome's socket gives and the
-// operation that gave it. Refusals a conforming OpenSSL server never provokes (a downgrade sentinel, a P-521 leaf)
+// secret (key log lines), ALPN, extended_master_secret, the ticket, a stapled OCSP response, that no
+// request leaves before the server's Finished (no False Start), and the reply. Refusal rows name the net error
+// Chrome's socket gives and the operation that gave it. Refusals a conforming OpenSSL server never provokes (a downgrade sentinel, a P-521 leaf)
 // are handshake_client.rs's unit tests. TLS 1.3 rows resume by PSK, whose binders OpenSSL checks; their key log
 // lines are not compared, since the client prints its resumption secret.
 //
@@ -65,34 +65,34 @@ const certs = {
 };
 
 // Chrome's TLS 1.2 suites (cipher_suites.rs tls12_cipher_suites) by OpenSSL name, with the key that authenticates
-// each and whether can_false_start allows it (ECDHE with an AEAD).
+// each.
 const SUITES = [
-  ['0xc02b', 'ECDHE-ECDSA-AES128-GCM-SHA256', 'p256', true],
-  ['0xc02f', 'ECDHE-RSA-AES128-GCM-SHA256', 'rsa', true],
-  ['0xc02c', 'ECDHE-ECDSA-AES256-GCM-SHA384', 'p256', true],
-  ['0xc030', 'ECDHE-RSA-AES256-GCM-SHA384', 'rsa', true],
-  ['0xcca9', 'ECDHE-ECDSA-CHACHA20-POLY1305', 'p256', true],
-  ['0xcca8', 'ECDHE-RSA-CHACHA20-POLY1305', 'rsa', true],
-  ['0xc013', 'ECDHE-RSA-AES128-SHA', 'rsa', false],
-  ['0xc014', 'ECDHE-RSA-AES256-SHA', 'rsa', false],
-  ['0x009c', 'AES128-GCM-SHA256', 'rsa', false],
-  ['0x009d', 'AES256-GCM-SHA384', 'rsa', false],
-  ['0x002f', 'AES128-SHA', 'rsa', false],
-  ['0x0035', 'AES256-SHA', 'rsa', false],
+  ['0xc02b', 'ECDHE-ECDSA-AES128-GCM-SHA256', 'p256'],
+  ['0xc02f', 'ECDHE-RSA-AES128-GCM-SHA256', 'rsa'],
+  ['0xc02c', 'ECDHE-ECDSA-AES256-GCM-SHA384', 'p256'],
+  ['0xc030', 'ECDHE-RSA-AES256-GCM-SHA384', 'rsa'],
+  ['0xcca9', 'ECDHE-ECDSA-CHACHA20-POLY1305', 'p256'],
+  ['0xcca8', 'ECDHE-RSA-CHACHA20-POLY1305', 'rsa'],
+  ['0xc013', 'ECDHE-RSA-AES128-SHA', 'rsa'],
+  ['0xc014', 'ECDHE-RSA-AES256-SHA', 'rsa'],
+  ['0x009c', 'AES128-GCM-SHA256', 'rsa'],
+  ['0x009d', 'AES256-GCM-SHA384', 'rsa'],
+  ['0x002f', 'AES128-SHA', 'rsa'],
+  ['0x0035', 'AES256-SHA', 'rsa'],
 ];
 
 const rows = [];
-for (const [id, name, key, fs] of SUITES)
+for (const [id, name, key] of SUITES)
   rows.push({ name: name, server: { ciphers: name, ...certs[key] },
-              expect: { cipher: id, false_start: fs, ems: true, ticket: true } });
+              expect: { cipher: id, ems: true, ticket: true } });
 rows.push({ name: 'no extended_master_secret',
             server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA, secureOptions: 1 /* SSL_OP_NO_EXTENDED_MASTER_SECRET */ },
             expect: { cipher: '0xc02f', ems: false } });
 rows.push({ name: 'no ticket', server: { ciphers: 'AES128-GCM-SHA256', ...RSA,
                                          secureOptions: 0x4000 /* SSL_OP_NO_TICKET */ },
             expect: { cipher: '0x009c', ticket: false, session_id_len: 32 } });
-rows.push({ name: 'no ALPN, so no False Start', alpn: null,
-            server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA }, expect: { false_start: false, alpn: '' } });
+rows.push({ name: 'no ALPN', alpn: null,
+            server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA }, expect: { alpn: '' } });
 for (const [curve, group] of [['X25519', 29], ['P-256', 23], ['P-384', 24]])
   rows.push({ name: 'group ' + curve, server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA, ecdhCurve: curve },
               expect: { group } });
@@ -144,7 +144,7 @@ for (const suite of ['TLS_AES_128_GCM_SHA256', 'TLS_AES_256_GCM_SHA384'])
 rows.push({ name: 'renegotiation on HTTP/1.1', renegotiate: {}, server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA },
             expect: { renegotiated: true } });
 rows.push({ name: 'renegotiation without ALPN', alpn: null, renegotiate: {},
-            server: { ciphers: 'AES128-SHA', ...RSA }, expect: { renegotiated: true, alpn: '', false_start: false } });
+            server: { ciphers: 'AES128-SHA', ...RSA }, expect: { renegotiated: true, alpn: '' } });
 rows.push({ name: 'renegotiation refused on h2', alpnProtocols: ['h2'], renegotiate: {},
             server: { ciphers: 'ECDHE-RSA-AES128-GCM-SHA256', ...RSA }, expect: { error: -107 /* ERR_SSL_PROTOCOL_ERROR */, at: 'read' } });
 rows.push({ name: 'renegotiation asking for a client certificate', renegotiate: { requestCert: true },
@@ -223,7 +223,7 @@ for (const row of rows) {
     if (got.cert_status !== 0 || got.known_root || got.verified_chain !== 2)
       problems.push('the chain did not verify to the oracle\'s root');
     if (got.reply !== 'HTTP/1.1 200 OK') problems.push('reply ' + JSON.stringify(got.reply));
-    if ('false_start' in e && got.false_start !== e.false_start) problems.push('false_start ' + got.false_start);
+    if (got.false_start) problems.push('a request before the server\'s Finished');
     if ('ems' in e && got.ems !== e.ems) problems.push('ems ' + got.ems);
     if (e.ticket === true && !(got.ticket_len > 0)) problems.push('no ticket');
     if (e.ticket === false && got.ticket_len !== 0) problems.push('a ticket');

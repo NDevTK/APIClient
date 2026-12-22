@@ -1,4 +1,4 @@
-//! quiche/http2/core/spdy_frame_builder.cc at 0b2bc13f: writes frame headers (RFC 9113 §4.1 Frame Format) and
+//! quiche/http2/core/spdy_frame_builder.cc at ac027f30: writes frame headers (RFC 9113 §4.1 Frame Format) and
 //! big-endian fields into a buffer of a size fixed at construction, which may hold several frames.
 //!
 //! quiche's builder can also write into a ZeroCopyOutputBuffer; that mode is not ported, since only SpdyFramer's

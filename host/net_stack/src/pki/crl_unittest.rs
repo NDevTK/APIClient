@@ -1,4 +1,4 @@
-//! BoringSSL pki/crl_unittest.cc at b780f192, case for case: CheckCRLTest.FromFile over each file of
+//! BoringSSL pki/crl_unittest.cc at 7968531b, case for case: CheckCRLTest.FromFile over each file of
 //! pki/testdata/crl_unittest, whose name's prefix gives the expected status: good, revoked, and otherwise
 //! (bad, invalid) unknown.
 

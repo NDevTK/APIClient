@@ -24,14 +24,14 @@ const RS_OUT = join(ENGINE, "..", "host", "modules", "public_suffix", "src", "ta
 
 /* The pin: the followed Chrome's tag, and the SHA-256 of each file's bytes there. Bytes that differ stop the
    generator. */
-const CHROMIUM_TAG = "155.0.8059.84";
+const CHROMIUM_TAG = "159.0.8154.112";
 const DIR = "net/base/registry_controlled_domains";
 const LIST_PATH = `${DIR}/effective_tld_names.dat`;
 const GPERF_PATH = `${DIR}/effective_tld_names.gperf`;
 const URL_SRC = `https://chromium.googlesource.com/chromium/src/+/refs/tags/${CHROMIUM_TAG}/${LIST_PATH}`;
 const GPERF_SRC = `https://chromium.googlesource.com/chromium/src/+/refs/tags/${CHROMIUM_TAG}/${GPERF_PATH}`;
-const SHA256 = "4155611645690529d1bbea0cfe653b0c45f63b028e0ba039de29a97edc3204ca";
-const GPERF_SHA256 = "5c33e74141b30ad96e6f3d7eb1b2095dd640ad080e2fbc9ac9997557470610dd";
+const SHA256 = "d4d5c24befb4a21306ace7f28cb04d35121d90f300f8c56c442937f9d1b5e278";
+const GPERF_SHA256 = "f5c0db1d0a63875ef306cfa60fcf42eb3bada5cc964c6b01df71c98ec64bf6e8";
 
 /* A file's bytes at the tag, which gitiles serves base64-encoded under `?format=TEXT`, refused unless they hash
    to `sha256`. */

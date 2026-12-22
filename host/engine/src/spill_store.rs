@@ -43,7 +43,7 @@ struct Account {
 }
 
 /// The default budget given `available` bytes free: the followed Chromium's own default for its HTTP disk cache,
-/// also a store whose every entry can be derived again, at 155.0.8059.84 (net/disk_cache/cache_util.cc's
+/// also a store whose every entry can be derived again, at 159.0.8154.112 (net/disk_cache/cache_util.cc's
 /// PreferredCacheSize for DISK_CACHE off Windows, at its 400 percent): 80% of a small disk, then 80 MiB, 10%,
 /// 200 MiB and 1% of what is free as it grows, scaled by four up to a fifth of it, and never past 1280 MiB.
 /// A heuristic placeholder, not fitted to any measurement: the person's own setting replaces it (DiskTier::new).

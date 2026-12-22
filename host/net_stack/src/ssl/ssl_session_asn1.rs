@@ -1,4 +1,4 @@
-//! BoringSSL's ssl/ssl_asn1.cc at b780f192: SSL_SESSION_to_bytes and SSL_SESSION_from_bytes, the DER encoding
+//! BoringSSL's ssl/ssl_asn1.cc at 7968531b: SSL_SESSION_to_bytes and SSL_SESSION_from_bytes, the DER encoding
 //! of a session (the SSLSession SEQUENCE ssl_asn1.cc documents) in which the zone keeps the sessions a
 //! connection makes and hands one back to the connection that offers it (docs/net-stack-design.md §3). The
 //! decoder is that of a context made with TLS_with_buffers_method, as Chrome's is, whose X509 method caches no

@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/random_decoder_test_base_test.cc at 0b2bc13f, case for case except the two
+//! quiche/http2/test_tools/random_decoder_test_base_test.cc at ac027f30, case for case except the two
 //! CorruptEnumTest cases, whose subject is not ported (random_decoder_test_base.rs). The C++ callbacks read the
 //! fixture's input buffer, which here is lent to decode_segments, so the fixture counts what each call consumed
 //! and the callbacks read that.

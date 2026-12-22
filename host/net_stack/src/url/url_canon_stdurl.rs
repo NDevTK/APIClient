@@ -1,4 +1,4 @@
-//! Chromium url/url_canon_stdurl.cc at 155.0.8059.84: canonicalizing a special ("standard") URL, one with an
+//! Chromium url/url_canon_stdurl.cc at 159.0.8154.112: canonicalizing a special ("standard") URL, one with an
 //! authority holding a host.
 
 use super::third_party::mozilla::url_parse::{Component, PORT_UNSPECIFIED, Parsed};

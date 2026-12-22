@@ -1,4 +1,4 @@
-//! CertBuilder (Chromium net/test/cert_builder.cc at 155.0.8059.84): builds certificate chains for tests,
+//! CertBuilder (Chromium net/test/cert_builder.cc at 159.0.8154.112): builds certificate chains for tests,
 //! each certificate signed by its issuer's key, P-256 with ECDSA-SHA256 by default. Where Chrome draws random
 //! subjects, serials, key identifiers and keys, this draws them from a per-thread counter, so every run builds
 //! the same chains. A builder whose issuer is None issues itself.

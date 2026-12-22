@@ -1,4 +1,4 @@
-//! Chromium base/win/object_watcher.cc at 155.0.8059.84: a wait on a kernel object, registered with the OS's
+//! Chromium base/win/object_watcher.cc at 159.0.8154.112: a wait on a kernel object, registered with the OS's
 //! wait threads (RegisterWaitForSingleObject, WT_EXECUTEINWAITTHREAD), whose signal runs the delegate on the
 //! thread that started the watch. The wait thread's DoneWaiting posts the signal to that thread's
 //! MessagePumpForIo (message_pump_win.rs's post_signal), which runs Signal unless the watch stopped meanwhile.

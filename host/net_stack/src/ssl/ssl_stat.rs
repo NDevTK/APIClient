@@ -1,4 +1,4 @@
-//! BoringSSL ssl/ssl_stat.cc at b780f192: the long names of TLS alerts.
+//! BoringSSL ssl/ssl_stat.cc at 7968531b: the long names of TLS alerts.
 
 use super::tls_record::*;
 

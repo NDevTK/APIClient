@@ -452,7 +452,7 @@ impl<'a> NameConstraints<'a> {
     }
 }
 
-/// pki/name_constraints_unittest.cc at b780f192, case for case: its statements translated one to one, each
+/// pki/name_constraints_unittest.cc at 7968531b, case for case: its statements translated one to one, each
 /// TEST_P run with the extension critical and not, reading pki/testdata/name_constraints_unittest.
 #[cfg(test)]
 mod tests {

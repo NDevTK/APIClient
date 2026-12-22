@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/http2_structure_decoder_test.cc at 0b2bc13f, case for case: each structure decoded from
+//! quiche/http2/decoder/http2_structure_decoder_test.cc at ac027f30, case for case: each structure decoded from
 //! literal bytes and from 100 random encodings, at every cut RandomDecoderTest makes, through
 //! Http2StructureDecoder's start and resume. A negative control checks that a wrong expectation fails.
 

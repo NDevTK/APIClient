@@ -114,7 +114,7 @@ static JSContext *top_traversable_realm(JSContext *ctx)
 
 /* §6.6.2's has system focus. Every top-level traversable has it, whichever instance holds the traversable:
    Chromium also keeps a copy of the page's focus in each process that holds a frame of it
-   (FrameTree::ReplicatePageFocus, 155.0.8059.84).
+   (FrameTree::ReplicatePageFocus, 159.0.8154.112).
 
    Named residual. Not covered: a change of system focus. Next diff builds: `window.focus()`'s transfer between
    top-level traversables (FOC_ENTER's DCHECK), written into every instance that holds a frame of either page.

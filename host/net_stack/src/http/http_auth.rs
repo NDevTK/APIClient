@@ -1,4 +1,4 @@
-//! Chromium net/http/http_auth.cc at 155.0.8059.84: HTTP authentication's shared vocabulary (who is challenged,
+//! Chromium net/http/http_auth.cc at 159.0.8154.112: HTTP authentication's shared vocabulary (who is challenged,
 //! the schemes, how a challenge answers an attempt, where an identity came from) and the two choices made over a
 //! response's challenges (RFC 9110 §11 HTTP Authentication): which challenge to answer first, and what a new
 //! round of challenges says about the attempt in progress.

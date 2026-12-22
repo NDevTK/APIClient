@@ -1,4 +1,4 @@
-//! net/dns/serial_worker.cc at 155.0.8059.84: work that runs on the thread pool one item at a time, the
+//! net/dns/serial_worker.cc at 159.0.8154.112: work that runs on the thread pool one item at a time, the
 //! request to work again while it runs folded into one rerun, and a failure retried with back-off.
 //!
 //! Chrome's subclass supplies CreateWorkItem and OnWorkFinished; here a SerialWorkerClient does, over a work item

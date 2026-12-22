@@ -1,4 +1,4 @@
-/* A box's effective appearance: Blink's LayoutTheme::AdjustStyle at Chromium 155.0.8059.84, which resolves the
+/* A box's effective appearance: Blink's LayoutTheme::AdjustStyle at Chromium 159.0.8154.112, which resolves the
  * computed `appearance` (css-ui-4 §6.1 "Switching appearance: the appearance property") against the element's
  * own widget (AdjustAppearanceWithElementType over AutoAppearanceFor) and its author styling
  * (AdjustAppearanceWithAuthorStyle). css-ui-4 §6.1 leaves which elements are "widgets" and their native

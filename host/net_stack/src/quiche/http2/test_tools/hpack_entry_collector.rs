@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/hpack_entry_collector.cc at 0b2bc13f: an HpackEntryDecoderListener that collects one
+//! quiche/http2/test_tools/hpack_entry_collector.cc at ac027f30: an HpackEntryDecoderListener that collects one
 //! entry and checks the order of the calls, for comparing a decoding with what was expected. quiche's
 //! kInvalidHeaderType, an out-of-range cast, is a `None` kind here.
 

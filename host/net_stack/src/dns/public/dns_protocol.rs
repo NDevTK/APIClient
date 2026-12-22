@@ -1,4 +1,4 @@
-//! net/dns/public/dns_protocol.h at 155.0.8059.84: the DNS and mDNS protocols' constants (RFC 1035 §4.1 Format,
+//! net/dns/public/dns_protocol.h at 159.0.8154.112: the DNS and mDNS protocols' constants (RFC 1035 §4.1 Format,
 //! RFC 6762 Multicast DNS, and the IANA DNS parameters registries).
 
 pub const DEFAULT_PORT: u16 = 53;

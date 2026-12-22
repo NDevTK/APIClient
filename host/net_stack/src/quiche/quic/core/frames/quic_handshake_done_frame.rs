@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_handshake_done_frame.cc at 0b2bc13f: HANDSHAKE_DONE (RFC 9000 §19.20
+//! quiche/quic/core/frames/quic_handshake_done_frame.cc at ac027f30: HANDSHAKE_DONE (RFC 9000 §19.20
 //! HANDSHAKE_DONE Frames).
 
 use std::fmt;

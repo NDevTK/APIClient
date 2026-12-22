@@ -6,7 +6,8 @@ docs/net-stack-verify-design.md.
 
 How each claim was obtained:
 - **fetched**: read from bytes fetched with curl at the named revision: Chromium tag 155.0.8059.84, and
-  BoringSSL b780f192ce515ed8ed358f6c0947bd7acce438b9, the `boringssl_revision` in that tag's DEPS.
+  BoringSSL b780f192ce515ed8ed358f6c0947bd7acce438b9, the `boringssl_revision` in that tag's DEPS. The port
+  follows `engine/followed_chromium.json`, and each file's header names its tag.
 - **crate**: read in the .crate source from static.crates.io.
 - **capture**: read in a CI Chrome capture: CfT 155.0.8059.84 under stock policy, from the host-matrix
   measure job.
@@ -46,7 +47,7 @@ The network process links the crate. The zone links only the state types that cr
 
 ## 2. Dependencies: the project's own code, and no new library
 
-The stack is the project's own code, ported from the sources Chrome 155 links. Under CLAUDE.md:
+The stack is the project's own code, ported from the sources the followed Chrome links. Under CLAUDE.md:
 - no new library is taken on; an OS's own system calls and interfaces, and declarations of them, are the platform;
 - behaviour a page or a peer can observe is never left to a library, the C library included;
 - a crate already here stays only where the table below says why our own would be worse, and may otherwise serve
@@ -84,13 +85,12 @@ no page-observable value depends on it.
 *TLS: not rustls.* Evidence (crate, capture):
 - rustls lacks the TLS 1.2 CBC and static-RSA suites Chrome offers. Those are 0xc013, 0xc014, 0x009c,
   0x009d, 0x002f and 0x0035.
-- It lacks False Start.
 - It lacks BoringSSL's extension permutation, GREASE, ALPS, trust_anchors and server_padding.
 
 *HTTP/2: quiche's http2 and net/spdy, not h2.* The measured differences are in step 6 of §4.
 
 *QUIC and HTTP/3: quiche's QUIC and net/quic, not quinn-proto.*
-- The port covers quiche/quic/core at the DEPS revision 0b2bc13f: the connection, framer, streams,
+- The port covers quiche/quic/core at the DEPS revision: the connection, framer, streams,
   congestion control, crypto streams, and http/ and qpack/.
 - Above it sit net/quic's QuicChromiumClientSession, QuicSessionPool and QuicHttpStream.
 - The QUIC-mode TLS handshake is net_stack's own ssl/.
@@ -183,7 +183,7 @@ Each step is its own commits, each with its readings.
 1. The ClientHello builder, compared with Chrome's capture, the permutation compared as a set.
 2. The TLS client:
    - the TLS 1.3 key schedule (RFC 8448 vectors), the record layer and the TLS 1.3 handshake;
-   - TLS 1.2: ECDHE AEAD, ECDHE CBC, static RSA, False Start and renegotiation.
+   - TLS 1.2: ECDHE AEAD, ECDHE CBC, static RSA and renegotiation.
 3. Verification's core: docs/net-stack-verify-design.md §3, its steps 1 to 5 (the pki/ port, CertVerifyProc
    and the Chrome Root Store with its constraints).
 4. The TLS socket over a transport: SSLClientSocketImpl's Connect, ReadIfReady and Write through
@@ -204,8 +204,8 @@ Each step is its own commits, each with its readings.
      runs a reply once whole and once split across reads.
    - The network process moves its sends onto this stream in the switch commit (step 9); until then it runs in
      the crate's tests and testing/native/tls_client.rs.
-6. HTTP/2, a port of what Chrome 155 links: quiche's http2 core, decoder and HPACK at
-   0b2bc13f4fdad122a0ffc163b182a9b0f9cfdfbd (DEPS), under net/spdy's BufferedSpdyFramer and SpdySession.
+6. HTTP/2, a port of what Chrome links: quiche's http2 core, decoder and HPACK at
+   the DEPS revision, under net/spdy's BufferedSpdyFramer and SpdySession.
    - Why a port. Chrome's split is quiche for framing and HPACK, and net/spdy for the session: flow control,
      the write queue, priorities, pings and GOAWAY. hyperium h2 does both jobs in one crate. Against Chrome
      (table below), h2 0.4.12 would need its own versions of several parts replaced: the pseudo-header order,
@@ -437,7 +437,7 @@ Each step is its own commits, each with its readings.
    - Order, each a diff of its own: net/filter (brotli, then gzip with zlib, then zstd); the proxy sockets; the
      loop with cleartext HTTP/1.1, deleting curl's cleartext path; TLS over HTTP/1.1 and HTTP/2 with the session
      protocol, deleting curl, its build, pins and license rows; the zone's HttpServerProperties per world.
-10. QUIC, HTTP/3 and Alt-Svc, a port of what Chrome 155 links: quiche/quic at 0b2bc13f (DEPS), under net/quic's
+10. QUIC, HTTP/3 and Alt-Svc, a port of what Chrome links: quiche/quic at the DEPS revision, under net/quic's
    session, pool and stream, with the QUIC transport parameters measured against Chrome.
    - What runs. Chrome's client runs QUIC version 1 alone: net/quic/quic_context.h's DefaultSupportedQuicVersions
      returns RFCv1, and an Alt-Svc `h3` names it. quiche's flags take their external values in Chrome
@@ -526,7 +526,7 @@ Each step is its own commits, each with its readings.
      | ClientHello | 1682 to 1695 bytes; TLS 1.3 alone; suites 0x1301 0x1302 0x1303 with no GREASE; extensions permuted per connection and no GREASE extension: supported_groups (X25519MLKEM768, X25519, P-256, P-384), key_share (X25519MLKEM768, X25519), supported_versions, psk_key_exchange_modes, server_name, ALPN h3, ALPS 0x44cd h3, compress_certificate brotli, signature_algorithms, trust anchors 0xca34 and quic_transport_parameters | QuicCryptoClientConfig's SSL_CTX and TlsClientHandshaker |
 11. The crates §2 marks "goes", each replaced by its port in its own commit, with the corpus that checks it:
    Wycheproof and ACVP for the crypto (G3), the url and IDNA unittests for url/.
-12. Name resolution: a port of what Chrome 155 runs on Linux (fetched).
+12. Name resolution: a port of what Chrome runs on Linux (fetched).
    - What runs. net/base/features.cc enables kAsyncDns by default on Linux. So HostResolverManager's
      CreateTaskSequence resolves an address query with its own client first: a DnsTask over DnsTransaction, on
      the DnsConfig that DnsConfigServiceLinux reads from resolv.conf, nsswitch.conf and the hosts file.
@@ -569,7 +569,7 @@ Each step is its own commits, each with its readings.
 Each gate must hold before curl is deleted. A logic bug in TLS verification or in the handshake state
 machine is a MITM that no sandbox contains.
 
-- **G1: BoGo.** BoringSSL's ssl/test/runner at b780f192 against the net_stack shim (testing/bogo.sh,
+- **G1: BoGo.** BoringSSL's ssl/test/runner at the followed Chrome's revision against the net_stack shim (testing/bogo.sh,
   testing/native/bogo_shim.rs).
   - It gives a pass/fail census with its denominator.
   - Excluded tests are listed with their reasons (server-side tests and the like) in

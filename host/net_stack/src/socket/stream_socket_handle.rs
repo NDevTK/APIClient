@@ -1,4 +1,4 @@
-//! Chromium net/socket/stream_socket_handle.h at 155.0.8059.84 with ClientSocketHandle's pool link: a connected
+//! Chromium net/socket/stream_socket_handle.h at 159.0.8154.112 with ClientSocketHandle's pool link: a connected
 //! socket handed to a stream, whether it carried an earlier request, and when it connected. A handle a pool gave
 //! out returns its socket to that pool when reset or dropped (ClientSocketHandle::ResetInternal's ReleaseSocket),
 //! and the pool decides whether it stays idle.

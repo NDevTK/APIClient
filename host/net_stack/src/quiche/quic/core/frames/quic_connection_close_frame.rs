@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_connection_close_frame.cc at 0b2bc13f: CONNECTION_CLOSE (RFC 9000 §19.19
+//! quiche/quic/core/frames/quic_connection_close_frame.cc at ac027f30: CONNECTION_CLOSE (RFC 9000 §19.19
 //! CONNECTION_CLOSE Frames). Chrome's client runs RFCv1 alone, so the constructor's gQUIC arm, which a version
 //! without IETF frames takes, is not ported.
 

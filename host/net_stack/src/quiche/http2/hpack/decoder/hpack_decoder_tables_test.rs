@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_decoder_tables_test.cc at 0b2bc13f, case for case: random inserts under a
+//! quiche/http2/hpack/decoder/hpack_decoder_tables_test.cc at ac027f30, case for case: random inserts under a
 //! series of size limits, each checked against a model table. A negative control checks that a model that
 //! disagrees with the table fails.
 

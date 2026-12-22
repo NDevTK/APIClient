@@ -1,4 +1,4 @@
-//! Chromium //net/dns at 155.0.8059.84: the DNS client's messages, and what the stack's keys carry of a request's
+//! Chromium //net/dns at 159.0.8154.112: the DNS client's messages, and what the stack's keys carry of a request's
 //! DNS configuration.
 
 pub mod dns_attempt;

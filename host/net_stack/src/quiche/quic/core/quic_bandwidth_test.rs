@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_bandwidth_test.cc at 0b2bc13f, case for case.
+//! quiche/quic/core/quic_bandwidth_test.cc at ac027f30, case for case.
 
 use super::quic_bandwidth::QuicBandwidth;
 use super::quic_time::QuicTimeDelta;

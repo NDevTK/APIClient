@@ -1,4 +1,4 @@
-//! Chromium components/certificate_transparency/ct_known_logs.cc at 155.0.8059.84: the log list Chrome builds
+//! Chromium components/certificate_transparency/ct_known_logs.cc at 159.0.8154.112: the log list Chrome builds
 //! in, every log that is or was qualified.
 //!
 //! The list is data/log_list_inc.rs, which engine/ct_known_logs_list.mjs generates from log_list.json at the

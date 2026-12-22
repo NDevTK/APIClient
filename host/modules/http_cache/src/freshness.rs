@@ -1,5 +1,5 @@
 //! RFC 9111 §4.2 Freshness as the followed Chromium computes it (net/http/http_response_headers.cc at
-//! 155.0.8059.84: GetFreshnessLifetimes, GetCurrentAge and RequiresValidation). Times are microseconds since
+//! 159.0.8154.112: GetFreshnessLifetimes, GetCurrentAge and RequiresValidation). Times are microseconds since
 //! the epoch and durations microseconds; `i64::MAX` is base::TimeDelta::Max(), a lifetime that never ends.
 
 use crate::date::http_date;

@@ -1,4 +1,4 @@
-//! quiche/common/quiche_data_reader_test.cc at 0b2bc13f, case for case. MoqVarint and MoqVarintString are not
+//! quiche/common/quiche_data_reader_test.cc at ac027f30, case for case. MoqVarint and MoqVarintString are not
 //! ported, as the reader's MoQ varints are not (quiche_data_reader.rs). ReadDecimal64, which quiche's test does
 //! not reach, has its own cases after the ported ones.
 

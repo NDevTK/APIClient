@@ -1,4 +1,4 @@
-//! Chromium url/url_canon_internal.h and url_canon_internal.cc at 155.0.8059.84: the escaping, unescaping and
+//! Chromium url/url_canon_internal.h and url_canon_internal.cc at 159.0.8154.112: the escaping, unescaping and
 //! UTF conversion helpers the host canonicalizer shares, over 8-bit and 16-bit code units alike.
 
 use super::url_canon::CanonMode;

@@ -1,4 +1,4 @@
-//! Chromium net/cert/internal/trust_store_chrome.cc at 155.0.8059.84: TrustStoreChrome, the Chrome Root Store
+//! Chromium net/cert/internal/trust_store_chrome.cc at 159.0.8154.112: TrustStoreChrome, the Chrome Root Store
 //! as a trust store, with the data the store attaches to an anchor, which the verifier's delegate checks a path
 //! against.
 //!
@@ -49,8 +49,8 @@ pub struct StaticChromeRootCertConstraints {
     pub min_version: Option<&'static str>,
     pub max_version_exclusive: Option<&'static str>,
     pub permitted_dns_names: &'static [&'static str],
-    pub index_not_after: Option<u64>,
-    pub index_after: Option<u64>,
+    pub serial_not_after: Option<u64>,
+    pub serial_after: Option<u64>,
     pub validity_starts_not_after: Option<Time>,
     pub validity_starts_after: Option<Time>,
 }
@@ -119,9 +119,9 @@ pub struct ChromeRootCertConstraints {
     /// The leaf's names must be within these DNS subtrees.
     pub permitted_dns_names: Vec<String>,
     /// For an MTC anchor, the leaf's serial must be at most this (the field names an older draft's index).
-    pub index_not_after: Option<u64>,
+    pub serial_not_after: Option<u64>,
     /// For an MTC anchor, the leaf's serial must be above this.
-    pub index_after: Option<u64>,
+    pub serial_after: Option<u64>,
     /// The leaf's notBefore must be at or before this.
     pub validity_starts_not_after: Option<Time>,
     /// The leaf's notBefore must be after this.
@@ -167,8 +167,8 @@ impl From<&StaticChromeRootCertConstraints> for ChromeRootCertConstraints {
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect(),
-            index_not_after: constraints.index_not_after,
-            index_after: constraints.index_after,
+            serial_not_after: constraints.serial_not_after,
+            serial_after: constraints.serial_after,
             validity_starts_not_after: constraints.validity_starts_not_after,
             validity_starts_after: constraints.validity_starts_after,
         }

@@ -1,4 +1,4 @@
-//! Chromium components/certificate_transparency at 155.0.8059.84: the CT log list Chrome builds in and Chrome's
+//! Chromium components/certificate_transparency at 159.0.8154.112: the CT log list Chrome builds in and Chrome's
 //! CT policy over it.
 
 pub mod chrome_ct_policy_enforcer;

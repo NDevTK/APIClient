@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_interval.h at 0b2bc13f: the half-open interval [min, max) over an ordered type. An
+//! quiche/quic/core/quic_interval.h at ac027f30: the half-open interval [min, max) over an ordered type. An
 //! interval whose max is not above its min is empty, and all empty intervals are equal.
 
 use std::cmp::Ordering;

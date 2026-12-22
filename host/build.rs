@@ -7,7 +7,7 @@
 #[path = "build_revision.rs"]
 mod build_revision;
 
-/// build/config/win/BUILD.gn's delayloads_except_dbghelp at Chromium 155.0.8059.84: "to avoid unconditionally
+/// build/config/win/BUILD.gn's delayloads_except_dbghelp at Chromium 159.0.8154.112: "to avoid unconditionally
 /// loading user32.dll - we require that the following dlls are all delayloaded".
 const LOADS_USER32: &[&str] = &[
     "user32.dll",

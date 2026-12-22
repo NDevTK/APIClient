@@ -19,8 +19,8 @@ import { fileURLToPath } from "node:url";
 import { chromiumDir, followedChromium } from "./chromium_dir.mjs";
 
 const PATH = "net/data/ssl/chrome_root_store";
-/* The directory's git tree at the followed tag, 155.0.8059.84 (gitiles' listing of net/data/ssl). */
-const TREE = "ca645c83af54a404ffce2822c170413993299131";
+/* The directory's git tree at the followed tag, 159.0.8154.112 (gitiles' listing of net/data/ssl). */
+const TREE = "c8b6ad995c0f8a499c26fb0b4a191f04340d0148";
 const fail = (msg) => { throw new Error("[chrome_root_store] " + msg); };
 
 /* The certificates of a PEM text, by the hex SHA-256 of their DER: { der }. Every block must be a
@@ -108,7 +108,7 @@ const KNOWN = {
                 "enforce_anchor_constraints", "tls_trust_anchor", "trust_anchor_id", "crs_root_id"],
   MtcAnchor: ["log_id", "constraints", "tls_trust_anchor", "crs_root_id"],
   ConstraintSet: ["sct_not_after_sec", "sct_all_after_sec", "min_version", "max_version_exclusive",
-                  "permitted_dns_names", "index_not_after", "index_after", "validity_starts_not_after_sec",
+                  "permitted_dns_names", "serial_not_after", "serial_after", "validity_starts_not_after_sec",
                   "validity_starts_after_sec"],
 };
 function checkFields(msg, type) {
@@ -179,8 +179,8 @@ function constraints(list) {
     " min_version: " + optional(one(c, "min_version"), rustStr) + "," +
     " max_version_exclusive: " + optional(one(c, "max_version_exclusive"), rustStr) + "," +
     " permitted_dns_names: &[" + (c.permitted_dns_names ?? []).map(rustStr).join(", ") + "]," +
-    " index_not_after: " + optional(one(c, "index_not_after"), String) + "," +
-    " index_after: " + optional(one(c, "index_after"), String) + "," +
+    " serial_not_after: " + optional(one(c, "serial_not_after"), String) + "," +
+    " serial_after: " + optional(one(c, "serial_after"), String) + "," +
     " validity_starts_not_after: " + time(one(c, "validity_starts_not_after_sec")) + "," +
     " validity_starts_after: " + time(one(c, "validity_starts_after_sec")) + " }").join(", ") + "]";
 }

@@ -1,4 +1,4 @@
-//! net/dns/public/resolv_reader.cc at 155.0.8059.84: the resolver state's reader, and the nameservers in a
+//! net/dns/public/resolv_reader.cc at 159.0.8154.112: the resolver state's reader, and the nameservers in a
 //! state.
 
 use super::res_state::{MAXNS, Nameserver, RES_INIT, ResNinit, ResState};

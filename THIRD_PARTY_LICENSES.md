@@ -8,21 +8,21 @@ are not repeated here.
 ## Code and test data
 
 The network stack in `host/net_stack` is this project's own Rust, written from the sources below so that it
-behaves as Chrome 155.0.8059.84 does. The test data those projects publish is carried unchanged in the
+behaves as Chrome 159.0.8154.112 does. The test data those projects publish is carried unchanged in the
 `testdata` directories beside the code that reads it.
 
 | Work | Revision | Used in | License |
 |---|---|---|---|
-| Chromium | 155.0.8059.84 | `host/net_stack/src`: `base`, `cert`, `components`, `dns`, `filter`, `http`, `quic`, `services`, `socket`, `spdy`, `ssl` (net/ssl), `test`, `url`, and their test data; `host/net_stack/fuzz/dict`, from net/data/fuzzer_dictionaries; `host/net/src`'s ports of net/dns and net/socket; `host/sandbox/src`'s of sandbox/win, sandbox/policy and sandbox/mac; `host/net_process/src`'s ports of net/socket, net/spdy, net/url_request and base's message pump; `host/browser/core/animation/css_interpolation.c`'s interpolable property list, from `third_party/blink/renderer/core/css/css_properties.json5`; `host/browser/core/css/css_shipped_property.c`'s property name list, from that file and `third_party/blink/renderer/platform/runtime_enabled_features.json5` | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `host/net_stack/src`: `base`, `cert`, `components`, `dns`, `filter`, `http`, `quic`, `services`, `socket`, `spdy`, `ssl` (net/ssl), `test`, `url`, and their test data; `host/net_stack/fuzz/dict`, from net/data/fuzzer_dictionaries; `host/net/src`'s ports of net/dns and net/socket; `host/sandbox/src`'s of sandbox/win, sandbox/policy and sandbox/mac; `host/net_process/src`'s ports of net/socket, net/spdy, net/url_request and base's message pump; `host/browser/core/animation/css_interpolation.c`'s interpolable property list, from `third_party/blink/renderer/core/css/css_properties.json5`; `host/browser/core/css/css_shipped_property.c`'s property name list, from that file and `third_party/blink/renderer/platform/runtime_enabled_features.json5` | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `host/browser/core/html/inner_text.c`'s algorithm, from `third_party/blink/renderer/core/editing/element_inner_text.cc` | BSD-3-Clause |
-| Chromium `url/third_party/mozilla` | 155.0.8059.84 | `host/net_stack/src/url/third_party/mozilla` | BSD-3-Clause; `url_parse` MPL-1.1 / GPL-2.0-or-later / LGPL-2.1-or-later |
-| web-platform-tests, as Chromium vendors it | 155.0.8059.84 | `host/net_stack/src/url/testdata/urltestdata.json` | BSD-3-Clause |
-| quiche | 0b2bc13f4fdad122a0ffc163b182a9b0f9cfdfbd | `host/net_stack/src/quiche` | BSD-3-Clause |
-| BoringSSL | b780f192ce515ed8ed358f6c0947bd7acce438b9 | `host/net_stack/src`: `crypto`, `pki`, `ssl` (the handshake), and their test data; `testing/native/bogo_shim.rs`, `testing/bogo_config.json` | Apache-2.0, with the notices for its support code |
+| Chromium `url/third_party/mozilla` | 159.0.8154.112 | `host/net_stack/src/url/third_party/mozilla` | BSD-3-Clause; `url_parse` MPL-1.1 / GPL-2.0-or-later / LGPL-2.1-or-later |
+| web-platform-tests, as Chromium vendors it | 159.0.8154.112 | `host/net_stack/src/url/testdata/urltestdata.json` | BSD-3-Clause |
+| quiche | ac027f3065b8dcdf268386040785a5dc759f79a9 | `host/net_stack/src/quiche` | BSD-3-Clause |
+| BoringSSL | 7968531b8f882e3ab4c38fac8d8674231f40442e | `host/net_stack/src`: `crypto`, `pki`, `ssl` (the handshake), and their test data; `testing/native/bogo_shim.rs`, `testing/bogo_config.json` | Apache-2.0, with the notices for its support code |
 | Fiat Cryptography, as BoringSSL carries it | 6ccc6638716d4632304baf1adbb5c47c3a12ea6f | `host/net_stack/src/third_party/fiat` | MIT OR Apache-2.0 OR BSD-1-Clause |
 | Brotli | cfa184a997ac19454d5a3ae97f6d600aac2445a6 | `host/net_stack/src/brotli` and its test data | MIT |
-| zlib, as Chromium carries it (with its contrib/optimizations and contrib/tests/infcover.cc) | 1.3.2 (09a1572aa624e5ddb6c075dc013880de70b1b9b9), at Chromium 155.0.8059.84 | `host/net_stack/src/third_party/zlib` | Zlib; Chromium's own additions BSD-3-Clause |
-| Zstandard (zstd, with its xxHash), as Chromium's DEPS pins it | 10da6ba6de05e29169261fa4b68eb99239f770dd, at Chromium 155.0.8059.84 | `host/net_stack/src/third_party/zstd` | BSD-3-Clause OR GPL-2.0-only; used under BSD-3-Clause |
+| zlib, as Chromium carries it (with its contrib/optimizations and contrib/tests/infcover.cc) | 1.4 (99623ef7097352da7993ba614161fd6a311e046e), at Chromium 159.0.8154.112 | `host/net_stack/src/third_party/zlib` | Zlib; Chromium's own additions BSD-3-Clause |
+| Zstandard (zstd, with its xxHash), as Chromium's DEPS pins it | 10da6ba6de05e29169261fa4b68eb99239f770dd, at Chromium 159.0.8154.112 | `host/net_stack/src/third_party/zstd` | BSD-3-Clause OR GPL-2.0-only; used under BSD-3-Clause |
 | serde_json_lenient | 0.2.4 (ec5b6e7782647f8e165e3d2e619dbe4541071cf7) | `host/net_stack/src/third_party/serde_json_lenient` | MIT OR Apache-2.0 |
 | GNU C Library `resolv/inet_ntop.c` and `resolv/inet_pton.c` | glibc-2.39 | `host/net_stack/src/quiche/common/quiche_ip_address.rs` | ISC; `inet_pton.c` also LGPL-2.1-or-later |
 | GNU C Library `resolv/resolv.h` and `resolv/bits/types/res_state.h`: the option bits and limits res_ninit uses | glibc-2.39 | `host/net_stack/src/dns/public/res_state.rs` | LGPL-2.1-or-later |

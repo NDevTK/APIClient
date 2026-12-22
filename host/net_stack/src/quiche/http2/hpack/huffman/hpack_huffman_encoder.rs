@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/huffman/hpack_huffman_encoder.cc at 0b2bc13f: encodes a string with HPACK's Huffman code
+//! quiche/http2/hpack/huffman/hpack_huffman_encoder.cc at ac027f30: encodes a string with HPACK's Huffman code
 //! (RFC 7541 §5.2 String Literal Representation, and Appendix B Huffman Code).
 //!
 //! quiche's reloadable flag hpack_huffman_encoder_64bit_accumulator selects a second encoder for inputs of 25

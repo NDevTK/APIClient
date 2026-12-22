@@ -22,7 +22,7 @@ rules.
 | `engine/qjs` | QuickJS, grown into the forced-execution engine (C). |
 | `engine/lexbor` | Lexbor, the DOM, HTML and CSS parsers and URL (C). |
 | `engine/host` | The browser components (`browser/`), the scheduler and solver (`solver/`), and the fixture driver `test_forced.c` (C). |
-| `host/` | The native host, a Rust workspace. `src/` is the `apiclient-host` binary: the session, the trusted zone's fetch and the engine-process side of the ABI. `engine` embeds the WASM engine through wasmtime. `zone` is the trusted zone's egress policy, URL and referrer logic. `net` and `net_process` hold the network process; the zone resolves and connects every socket the network process speaks over and hands it the connected socket. `net_stack` is the network process's own Rust stack (TLS, HTTP/1.1, HTTP/2, QUIC), a port of what Chrome 155 runs, which the network process runs. `sandbox` is the OS sandbox and platform layer, with a backend each for Linux, Windows and macOS. `check` is `check.h`'s DCHECK/CHECK/DFAIL in Rust. `modules/` holds the cookie jar, the HTTP cache, fetch metadata, MIME sniffing and the public suffix list. |
+| `host/` | The native host, a Rust workspace. `src/` is the `apiclient-host` binary: the session, the trusted zone's fetch and the engine-process side of the ABI. `engine` embeds the WASM engine through wasmtime. `zone` is the trusted zone's egress policy, URL and referrer logic. `net` and `net_process` hold the network process; the zone resolves and connects every socket the network process speaks over and hands it the connected socket. `net_stack` is the network process's own Rust stack (TLS, HTTP/1.1, HTTP/2, QUIC), a port of what Chrome 159 runs, which the network process runs. `sandbox` is the OS sandbox and platform layer, with a backend each for Linux, Windows and macOS. `check` is `check.h`'s DCHECK/CHECK/DFAIL in Rust. `modules/` holds the cookie jar, the HTTP cache, fetch metadata, MIME sniffing and the public suffix list. |
 | `engine/*.mjs` | Build, gate and publish tooling (Node). It is not product code. |
 | `testing/` | The standing real-site census and its Chrome oracle (`testing/census`), the native oracle drivers (`testing/native`), the wire capture against real Chrome, and the CI matrix script. |
 
@@ -157,7 +157,7 @@ the parked frontier), and its records (`@SEND`, `@E`, DFAIL sites and the rest) 
 The host is the browser the person uses, so time travel covers the whole product.
 
 - It is Rust, apart from the project's own layout, paint and rasterizer. The network process runs the host's
-  own Rust network stack (`host/net_stack`), a port of what Chrome 155 runs, which must send exactly what
+  own Rust network stack (`host/net_stack`), a port of what Chrome 159 runs, which must send exactly what
   Chrome sends.
 - Every process that parses untrusted bytes runs in an OS sandbox. The engine instances also have the WASM
   wall, and the network process is the zone's only route to the network.

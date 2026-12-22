@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/hpack_output_stream_test.cc at 0b2bc13f, case for case. Negative controls check that a
+//! quiche/http2/hpack/hpack_output_stream_test.cc at ac027f30, case for case. Negative controls check that a
 //! wrong expected integer encoding fails and that bits outside bit_size are refused.
 
 use super::hpack_output_stream::HpackOutputStream;

@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/payload_decoders/altsvc_payload_decoder.cc at 0b2bc13f: decodes the payload of an
+//! quiche/http2/decoder/payload_decoders/altsvc_payload_decoder.cc at ac027f30: decodes the payload of an
 //! ALTSVC frame (RFC 7838 §4 The ALTSVC HTTP/2 Frame): the Origin Length, the Origin, then the
 //! Alt-Svc-Field-Value.
 

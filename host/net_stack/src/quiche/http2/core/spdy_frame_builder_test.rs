@@ -1,4 +1,4 @@
-//! quiche/http2/core/spdy_frame_builder_test.cc at 0b2bc13f. Its GetWritableBuffer case is ported; its
+//! quiche/http2/core/spdy_frame_builder_test.cc at ac027f30. Its GetWritableBuffer case is ported; its
 //! GetWritableOutput and GetWritableOutputNegative cases test the ZeroCopyOutputBuffer mode, which is not ported.
 //! Added: the frame header begin_new_frame writes, and negative controls that a write past the capacity, or a
 //! frame begun past a frame left open, is refused.

@@ -1,4 +1,4 @@
-//! Chromium net/http/http_response_info.h at 155.0.8059.84: what a response's stream learnt about it.
+//! Chromium net/http/http_response_info.h at 159.0.8154.112: what a response's stream learnt about it.
 //!
 //! Named residual. Not covered: the HTTP cache's fields and pickling, the proxy chain, cert_request_info, ssl_info, DNS aliases and the shared-dictionary flags; and the ALPN fields of an HTTP/1.1
 //! response, which HttpNetworkTransaction sets. Next diff: ssl_info and HTTP/1.1's ALPN with the network process's

@@ -11,6 +11,7 @@ typedef struct {
 
 static const SubtagScript SCRIPT_NAME_CODE_LIST[] = {
     { "zyyy", USCRIPT_COMMON }, { "qaai", USCRIPT_INHERITED }, { "arab", USCRIPT_ARABIC },
+    { "aran", USCRIPT_ARABIC_NASTALIQ },
     { "armn", USCRIPT_ARMENIAN }, { "beng", USCRIPT_BENGALI }, { "bopo", USCRIPT_BOPOMOFO },
     { "cher", USCRIPT_CHEROKEE }, { "copt", USCRIPT_COPTIC }, { "cyrl", USCRIPT_CYRILLIC },
     { "dsrt", USCRIPT_DESERET }, { "deva", USCRIPT_DEVANAGARI }, { "ethi", USCRIPT_ETHIOPIC },
@@ -74,7 +75,8 @@ static const SubtagScript LOCALE_SCRIPT_LIST[] = {
     { "kbd", USCRIPT_CYRILLIC }, { "kha", USCRIPT_LATIN }, { "khw", USCRIPT_ARABIC }, { "kk", USCRIPT_CYRILLIC },
     { "kl", USCRIPT_LATIN }, { "km", USCRIPT_KHMER }, { "kn", USCRIPT_KANNADA }, { "ko", USCRIPT_HANGUL },
     { "kok", USCRIPT_DEVANAGARI }, { "kos", USCRIPT_LATIN }, { "kpe", USCRIPT_LATIN }, { "krc", USCRIPT_CYRILLIC },
-    { "ks", USCRIPT_ARABIC }, { "ku", USCRIPT_ARABIC }, { "kum", USCRIPT_CYRILLIC }, { "kvx", USCRIPT_ARABIC },
+    { "ks", USCRIPT_ARABIC_NASTALIQ }, { "ku", USCRIPT_ARABIC }, { "kum", USCRIPT_CYRILLIC },
+    { "kvx", USCRIPT_ARABIC },
     { "kxp", USCRIPT_ARABIC }, { "ky", USCRIPT_CYRILLIC }, { "la", USCRIPT_LATIN }, { "lah", USCRIPT_ARABIC },
     { "lb", USCRIPT_LATIN }, { "lez", USCRIPT_CYRILLIC }, { "lki", USCRIPT_ARABIC }, { "ln", USCRIPT_LATIN },
     { "lo", USCRIPT_LAO }, { "lrc", USCRIPT_ARABIC }, { "lt", USCRIPT_LATIN }, { "luz", USCRIPT_ARABIC },
@@ -102,7 +104,8 @@ static const SubtagScript LOCALE_SCRIPT_LIST[] = {
     { "tpi", USCRIPT_LATIN }, { "tr", USCRIPT_LATIN }, { "trv", USCRIPT_LATIN }, { "ts", USCRIPT_LATIN },
     { "tt", USCRIPT_CYRILLIC }, { "ttt", USCRIPT_ARABIC }, { "tvl", USCRIPT_LATIN }, { "tw", USCRIPT_LATIN },
     { "ty", USCRIPT_LATIN }, { "tyv", USCRIPT_CYRILLIC }, { "udm", USCRIPT_CYRILLIC }, { "ug", USCRIPT_ARABIC },
-    { "uk", USCRIPT_CYRILLIC }, { "und", USCRIPT_LATIN }, { "ur", USCRIPT_ARABIC }, { "uz", USCRIPT_CYRILLIC },
+    { "uk", USCRIPT_CYRILLIC }, { "und", USCRIPT_LATIN }, { "ur", USCRIPT_ARABIC_NASTALIQ },
+    { "uz", USCRIPT_CYRILLIC },
     { "ve", USCRIPT_LATIN }, { "vi", USCRIPT_LATIN }, { "wal", USCRIPT_ETHIOPIC }, { "war", USCRIPT_LATIN },
     { "wo", USCRIPT_LATIN }, { "xh", USCRIPT_LATIN }, { "yap", USCRIPT_LATIN }, { "yo", USCRIPT_LATIN },
     { "za", USCRIPT_LATIN }, { "zdj", USCRIPT_ARABIC }, { "zh", USCRIPT_SIMPLIFIED_HAN }, { "zu", USCRIPT_LATIN },

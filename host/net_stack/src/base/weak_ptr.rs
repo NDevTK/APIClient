@@ -1,4 +1,4 @@
-//! base::WeakPtr and base::WeakPtrFactory (base/memory/weak_ptr.h at 155.0.8059.84) over Rc. A target lives in an
+//! base::WeakPtr and base::WeakPtrFactory (base/memory/weak_ptr.h at 159.0.8154.112) over Rc. A target lives in an
 //! Rc its owner holds, and its factory hands out WeakPtrs that stop resolving once the factory invalidates them or
 //! is dropped, where Chrome's destructor runs. A std Weak alone would go on resolving while a caller's temporary
 //! Rc keeps the target allocated after its owner let it go, which Chrome's WeakPtr never does.

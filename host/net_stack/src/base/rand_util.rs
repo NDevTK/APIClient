@@ -1,4 +1,4 @@
-//! base/rand_util.cc at 155.0.8059.84: RandUint64 from the OS's entropy source, and RandDouble, RandGenerator and
+//! base/rand_util.cc at 159.0.8154.112: RandUint64 from the OS's entropy source, and RandDouble, RandGenerator and
 //! RandIntInclusive over it.
 
 /// RandUint64: eight bytes of the OS's entropy.

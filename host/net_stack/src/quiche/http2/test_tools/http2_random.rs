@@ -1,10 +1,10 @@
-//! quiche/http2/test_tools/http2_random.cc at 0b2bc13f: the tests' random generator, a ChaCha20 keystream under
+//! quiche/http2/test_tools/http2_random.cc at ac027f30: the tests' random generator, a ChaCha20 keystream under
 //! a 32-byte key with a zero nonce and a block counter that advances once per draw. A key reproduces its
 //! sequence, so a failure seen with one key can be replayed. UniformInRange and Skewed are ported with the first
 //! test that draws them.
 
 /// RFC 8439 §2.3 The ChaCha20 Block Function, XORed over `buf` from block `counter` on, as BoringSSL's
-/// CRYPTO_chacha_20 (crypto/chacha/chacha.cc at b780f192) does, the counter wrapping to zero past 2^32 - 1.
+/// CRYPTO_chacha_20 (crypto/chacha/chacha.cc at 7968531b) does, the counter wrapping to zero past 2^32 - 1.
 pub fn crypto_chacha_20(buf: &mut [u8], key: &[u8; 32], nonce: &[u8; 12], mut counter: u32) {
     let word = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
     for block in buf.chunks_mut(64) {

@@ -1,4 +1,4 @@
-//! The zone's reads for net/dns/dns_config_service_linux.cc at 155.0.8059.84: resolv.conf, nsswitch.conf and the
+//! The zone's reads for net/dns/dns_config_service_linux.cc at 159.0.8154.112: resolv.conf, nsswitch.conf and the
 //! hosts file with Chrome's own size limits, and what glibc's res_ninit reads besides the file (the environment,
 //! the host name and the interface table), taken from the kernel rather than through glibc; and
 //! DnsConfigServiceLinux, the zone's DnsConfigService over them, which watches the three files.

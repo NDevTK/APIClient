@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_decoder.cc at 0b2bc13f: decodes HPACK blocks into header lists (RFC 7541 §3
+//! quiche/http2/hpack/decoder/hpack_decoder.cc at ac027f30: decodes HPACK blocks into header lists (RFC 7541 §3
 //! Header Block Decoding). HpackBlockDecoder splits a block into entry parts, HpackWholeEntryBuffer assembles
 //! them into whole entries, and HpackDecoderState resolves those against the tables for the listener.
 //!

@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/decode_status.cc at 0b2bc13f: the status that decoding of HTTP/2 frames and HPACK
+//! quiche/http2/decoder/decode_status.cc at ac027f30: the status that decoding of HTTP/2 frames and HPACK
 //! objects reports.
 
 use std::fmt;

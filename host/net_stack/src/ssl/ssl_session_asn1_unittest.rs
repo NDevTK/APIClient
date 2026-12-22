@@ -1,4 +1,4 @@
-//! BoringSSL's ssl/ssl_test.cc at b780f192: SSLTest.SessionEncoding, case for case: the three sessions it
+//! BoringSSL's ssl/ssl_test.cc at 7968531b: SSLTest.SessionEncoding, case for case: the three sessions it
 //! carries decode and encode back to the same bytes, and the four malformed ones are refused. The legacy d2i and
 //! i2d entry points it also checks are SSL_SESSION_from_bytes and SSL_SESSION_to_bytes underneath, so they add
 //! no case. This port's own cases follow: a session this client's handshake makes round-trips, and each bound

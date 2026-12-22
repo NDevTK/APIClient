@@ -1,4 +1,4 @@
-//! net/dns/dns_server_iterator.{h,cc} at 155.0.8059.84: which nameserver a transaction's next attempt goes to. The
+//! net/dns/dns_server_iterator.{h,cc} at 159.0.8154.112: which nameserver a transaction's next attempt goes to. The
 //! DoH and platform iterators are not ported (resolve_context.rs's residual).
 
 use std::rc::{Rc, Weak};

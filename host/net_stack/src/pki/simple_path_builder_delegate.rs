@@ -135,7 +135,7 @@ impl CertPathBuilderDelegate for SimplePathBuilderDelegate {
     }
 }
 
-/// pki/simple_path_builder_delegate_unittest.cc at b780f192.
+/// pki/simple_path_builder_delegate_unittest.cc at 7968531b.
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/verify_macros.h at 0b2bc13f: checks inside a function returning AssertionResult,
+//! quiche/http2/test_tools/verify_macros.h at ac027f30: checks inside a function returning AssertionResult,
 //! which return a failure naming the file, line and expression instead of failing the test where they stand,
 //! so a caller can expect a failure. An extra format string and arguments are appended to the message.
 

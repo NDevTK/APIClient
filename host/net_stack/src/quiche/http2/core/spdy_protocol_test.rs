@@ -1,4 +1,4 @@
-//! quiche/http2/core/spdy_protocol_test.cc at 0b2bc13f: the cases for the items spdy_protocol.rs holds, case for
+//! quiche/http2/core/spdy_protocol_test.cc at ac027f30: the cases for the items spdy_protocol.rs holds, case for
 //! case; the SpdyStreamPrecedenceTest cases are not ported, since StreamPrecedence is not. An EXPECT_QUICHE_BUG
 //! is the debug assert's message in a debug build and the clamped value in a release build. SpdySerializedFrame's
 //! begin() and end() are its slice's bounds, so Basic checks its size and bytes.

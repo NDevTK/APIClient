@@ -1,4 +1,4 @@
-//! third_party/brotli at google/brotli cfa184a997ac19454d5a3ae97f6d600aac2445a6, the revision Chrome 155's
+//! third_party/brotli at google/brotli cfa184a997ac19454d5a3ae97f6d600aac2445a6, the revision Chrome 159's
 //! README.chromium records: the decoder (dec/) and the parts of common/ it reads, ported file for file into a tree
 //! that mirrors brotli's c/ directory.
 //!

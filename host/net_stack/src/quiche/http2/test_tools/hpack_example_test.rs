@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/hpack_example_test.cc at 0b2bc13f, case for case. EXPECT_QUICHE_DEATH is a panic
+//! quiche/http2/test_tools/hpack_example_test.cc at ac027f30, case for case. EXPECT_QUICHE_DEATH is a panic
 //! caught and its message matched.
 
 use super::hpack_example::hpack_example_to_string_or_die;

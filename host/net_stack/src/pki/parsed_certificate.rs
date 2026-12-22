@@ -438,7 +438,7 @@ impl std::fmt::Debug for ParsedCertificate {
     }
 }
 
-/// pki/parsed_certificate_unittest.cc at b780f192, case for case, reading pki/testdata/parse_certificate_unittest.
+/// pki/parsed_certificate_unittest.cc at 7968531b, case for case, reading pki/testdata/parse_certificate_unittest.
 #[cfg(test)]
 mod tests {
     use super::*;

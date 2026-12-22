@@ -1,4 +1,4 @@
-//! The Chromium base/strings/string_util.h (155.0.8059.84) pieces the stack uses: ASCII whitespace, trimming,
+//! The Chromium base/strings/string_util.h (159.0.8154.112) pieces the stack uses: ASCII whitespace, trimming,
 //! lower-casing and UTF-8 validation.
 
 use super::utf_string_conversion_utils::{cbu8_next, is_valid_character, is_valid_codepoint};

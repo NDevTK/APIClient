@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/http2_hpack_constants.h at 0b2bc13f: the kinds of HPACK entry (RFC 7541 §6 Binary Format)
+//! quiche/http2/hpack/http2_hpack_constants.h at ac027f30: the kinds of HPACK entry (RFC 7541 §6 Binary Format)
 //! and the first index of the dynamic table.
 
 use std::fmt;

@@ -1,4 +1,4 @@
-//! quiche/http2/core/spdy_framer_test.cc at 0b2bc13f, case for case: the cases that serialize frames and compare
+//! quiche/http2/core/spdy_framer_test.cc at ac027f30, case for case: the cases that serialize frames and compare
 //! them with the expected bytes, and the cases that read frames through Http2DecoderAdapter. Each runs once, since
 //! its USE/NOT_USE parameter picks the ZeroCopyOutputBuffer overloads, which are not ported; for the same reason
 //! SpdyFramerPeer::SerializeHeaders and SerializePushPromise are the framer's own methods here, without the

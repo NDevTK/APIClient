@@ -1,4 +1,4 @@
-//! Chromium net/base/auth.h at 155.0.8059.84: the challenge an authentication prompt shows the person, and the
+//! Chromium net/base/auth.h at 159.0.8154.112: the challenge an authentication prompt shows the person, and the
 //! credentials they answer it with.
 
 use crate::url::scheme_host_port::SchemeHostPort;

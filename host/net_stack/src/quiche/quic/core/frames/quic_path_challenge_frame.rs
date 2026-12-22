@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_path_challenge_frame.cc at 0b2bc13f: PATH_CHALLENGE (RFC 9000 §19.17 PATH_CHALLENGE
+//! quiche/quic/core/frames/quic_path_challenge_frame.cc at ac027f30: PATH_CHALLENGE (RFC 9000 §19.17 PATH_CHALLENGE
 //! Frames).
 
 use std::fmt;

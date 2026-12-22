@@ -1,4 +1,4 @@
-//! Chromium net/cert/ct_verifier.h at 155.0.8059.84: the interface that verifies a chain's SCTs.
+//! Chromium net/cert/ct_verifier.h at 159.0.8154.112: the interface that verifies a chain's SCTs.
 
 use super::signed_certificate_timestamp_and_status::SignedCertificateTimestampAndStatusList;
 use super::x509_certificate::X509Certificate;

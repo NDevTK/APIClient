@@ -249,7 +249,7 @@ pub fn find_email_addresses_in_name(name_rdn_sequence: &[u8]) -> Option<Vec<Vec<
     Some(contained_email_addresses)
 }
 
-/// pki/verify_name_match_unittest.cc at b780f192, case for case (each parameterized suite over its full
+/// pki/verify_name_match_unittest.cc at 7968531b, case for case (each parameterized suite over its full
 /// cross product), reading pki/testdata/verify_name_match_unittest/names.
 #[cfg(test)]
 mod tests {

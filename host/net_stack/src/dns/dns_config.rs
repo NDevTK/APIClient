@@ -1,4 +1,4 @@
-//! net/dns/dns_config.{h,cc} at 155.0.8059.84: the DNS client's configuration, as a DnsConfigService reads it
+//! net/dns/dns_config.{h,cc} at 159.0.8154.112: the DNS client's configuration, as a DnsConfigService reads it
 //! from the system and DnsConfigOverrides change it.
 
 use super::dns_hosts::DnsHosts;

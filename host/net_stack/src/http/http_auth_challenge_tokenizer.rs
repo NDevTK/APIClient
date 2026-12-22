@@ -1,4 +1,4 @@
-//! Chromium net/http/http_auth_challenge_tokenizer.cc at 155.0.8059.84: a `WWW-Authenticate` or
+//! Chromium net/http/http_auth_challenge_tokenizer.cc at 159.0.8154.112: a `WWW-Authenticate` or
 //! `Proxy-Authenticate` challenge split into its auth-scheme and its parameters (RFC 9110 §11.3 Challenge and
 //! Response), which a scheme reads as name-value pairs or as one base64 token.
 
@@ -70,7 +70,7 @@ impl<'a> HttpAuthChallengeTokenizer<'a> {
     }
 }
 
-/// net/http/http_auth_challenge_tokenizer_unittest.cc at 155.0.8059.84, case for case.
+/// net/http/http_auth_challenge_tokenizer_unittest.cc at 159.0.8154.112, case for case.
 #[cfg(test)]
 mod tests {
     use super::*;

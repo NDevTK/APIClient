@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/random_decoder_test_base.cc at 0b2bc13f: RandomDecoderTest, the base of tests that
+//! quiche/http2/test_tools/random_decoder_test_base.cc at ac027f30: RandomDecoderTest, the base of tests that
 //! decode one input cut into buffers at many boundaries, as transport may cut it, and check each decoding.
 //!
 //! A test fixture implements the trait's start_decoding and resume_decoding. A validator is handed the fixture

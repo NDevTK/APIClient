@@ -1,4 +1,4 @@
-//! quiche/common/quiche_data_writer_test.cc at 0b2bc13f, case for case. Each TEST_P case runs once per byte
+//! quiche/common/quiche_data_writer_test.cc at ac027f30, case for case. Each TEST_P case runs once per byte
 //! order, as the suite's NetworkByteOrder and HostByteOrder instances do. MoqVarint is not ported, as the
 //! writer's MoQ varints are not (quiche_data_writer.rs).
 

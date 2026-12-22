@@ -1,4 +1,4 @@
-//! net/dns/dns_transaction.{h,cc} at 155.0.8059.84: a stub resolver's lookup of one name and type (RFC 1034 §5.3.1
+//! net/dns/dns_transaction.{h,cc} at 159.0.8154.112: a stub resolver's lookup of one name and type (RFC 1034 §5.3.1
 //! Stub resolvers). It searches the configuration's suffixes, retries over its nameservers with overlapping
 //! attempts, and moves to TCP for a truncated reply. The NetLog, the histograms and target networks, which only
 //! Android has, are not ported.

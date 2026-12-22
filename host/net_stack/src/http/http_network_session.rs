@@ -1,4 +1,4 @@
-//! Chromium net/http/http_network_session.cc at 155.0.8059.84: the HTTP/2 settings HttpNetworkSession gives its
+//! Chromium net/http/http_network_session.cc at 159.0.8154.112: the HTTP/2 settings HttpNetworkSession gives its
 //! SpdySessionPool, at HttpNetworkSessionParams' defaults, which Chrome's network service keeps where no field
 //! trial or switch sets them (components/network_session_configurator's ConfigureHttp2Params and
 //! ConfigureQuicParams).

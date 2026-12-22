@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/http2_structures_test_util.cc at 0b2bc13f: SerializeStructure; Randomize, which sets
+//! quiche/http2/test_tools/http2_structures_test_util.cc at ac027f30: SerializeStructure; Randomize, which sets
 //! a structure's fields to random values an encoder could write (a 24-bit field has only its low 24 bits set);
 //! and predicates over a frame header's type and flags. FrameHasPriority and FrameCanHavePayload are ported with
 //! their first user.

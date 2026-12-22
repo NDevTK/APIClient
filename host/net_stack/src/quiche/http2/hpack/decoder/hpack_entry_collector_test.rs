@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_entry_collector_test.cc at 0b2bc13f, case for case. EXPECT_FATAL_FAILURE is a
+//! quiche/http2/hpack/decoder/hpack_entry_collector_test.cc at ac027f30, case for case. EXPECT_FATAL_FAILURE is a
 //! panic caught and its message matched. Each case's misuse is the negative control of the collector's checks.
 
 use crate::quiche::http2::hpack::decoder::hpack_entry_decoder_listener::HpackEntryDecoderListener;

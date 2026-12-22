@@ -1138,14 +1138,14 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
     /* CSS 2.1 §4.2 "Rules for handling parsing errors": "User agents must ignore a declaration with an unknown
        property." In a block of properties a name that is neither custom nor in CSSOM §2's supported set is
        dropped, as Chrome 155 drops it (lexbor hands it on as a custom declaration). cssom_cascaded_value asserts
-       that nothing reads such a name. A name Chrome 155 ships is not unknown to the web: it is a property this
-       engine has not built, and its drop is the gap a run reports. */
+       that nothing reads such a name. A name the followed Chrome ships is not unknown to the web: it is a property
+       this engine has not built, and its drop is the gap a run reports. */
     if ((d->context == CSSOM_BLOCK_UNRESTRICTED || d->context == CSSOM_BLOCK_KEYFRAME) && !d->descriptors &&
         !(name[0] == '-' && name[1] == '-') && cssom_supported_css_property_named(name) == NULL) {
         if (css_shipped_property_is(name))
-            DFAILF_DETAIL(name, "a page declares `%s`, a property Chrome 155 ships and this engine has not built, "
-                          "so the declaration is dropped as an unknown one. Build the property (its grammar, computed "
-                          "value and every effect), or the supported property it aliases", name);
+            DFAILF_DETAIL(name, "a page declares `%s`, a property the followed Chrome ships and this engine has not "
+                          "built, so the declaration is dropped as an unknown one. Build the property (its grammar, "
+                          "computed value and every effect), or the supported property it aliases", name);
         return;
     }
     lh = css_shorthand_longhands(name, &n);

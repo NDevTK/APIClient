@@ -1,5 +1,5 @@
 //! A response's header fields as the followed Chromium's net::HttpResponseHeaders reads them
-//! (net/http/http_response_headers.cc at 155.0.8059.84): a field whose name HttpUtil::IsNonCoalescingHeader does
+//! (net/http/http_response_headers.cc at 159.0.8154.112): a field whose name HttpUtil::IsNonCoalescingHeader does
 //! not list is split at every comma outside a quoted string, and each piece trimmed of spaces and tabs, so
 //! `EnumerateHeader` yields one value per piece.
 

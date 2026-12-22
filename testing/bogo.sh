@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate G1: BoringSSL's ssl/test/runner (BoGo) at the revision Chrome 155.0.8059.84 pins, against
+# Gate G1: BoringSSL's ssl/test/runner (BoGo) at the revision Chrome 159.0.8154.112 pins, against
 # testing/native/bogo_shim.rs over apiclient-net-stack. Fetches the runner's sources (a sparse checkout of
 # ssl/test and util/testresult), builds it with the Go toolchain its go.mod names (GOTOOLCHAIN=auto), builds the
 # shim, and runs every test with testing/bogo_config.json, then the tests the config disables on their own. It
@@ -9,7 +9,7 @@
 #
 #   testing/bogo.sh [<work directory>]
 set -eu
-BORINGSSL=b780f192ce515ed8ed358f6c0947bd7acce438b9
+BORINGSSL=7968531b8f882e3ab4c38fac8d8674231f40442e
 here="$(cd "$(dirname "$0")" && pwd)"
 dir="${1:-${TMPDIR:-/tmp}/net-stack-bogo}"
 mkdir -p "$dir"

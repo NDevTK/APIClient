@@ -21,9 +21,9 @@ import { fileURLToPath } from "node:url";
 import { chromiumDir, followedChromium } from "./chromium_dir.mjs";
 
 const PATH = "components/certificate_transparency/data";
-/* The directory's git tree at the followed tag, 155.0.8059.84 (gitiles' listing of
+/* The directory's git tree at the followed tag, 159.0.8154.112 (gitiles' listing of
    components/certificate_transparency). */
-const TREE = "4d00f1f506b2692d565e19a1951d490069824946";
+const TREE = "6a561a83e427ac644a42acadd28dff862050c7b9";
 const OUT = "log_list_inc.rs";
 const fail = (msg) => { throw new Error("[ct_known_logs_list] " + msg); };
 

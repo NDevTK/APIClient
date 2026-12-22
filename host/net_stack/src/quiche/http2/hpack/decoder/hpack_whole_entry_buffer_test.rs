@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_whole_entry_buffer_test.cc at 0b2bc13f, case for case. quiche's StrictMock
+//! quiche/http2/hpack/decoder/hpack_whole_entry_buffer_test.cc at ac027f30, case for case. quiche's StrictMock
 //! listener is a recording listener whose whole call list is compared at each expectation, so an unexpected call
 //! fails as it does under the mock. Each part is handed the input that holds it, here the test's own string. A
 //! control shows the rows that expect no call after an error are armed: without the error the same call arrives.

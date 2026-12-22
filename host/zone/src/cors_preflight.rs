@@ -46,7 +46,7 @@ fn delta_seconds(values: &[&[u8]]) -> Option<u64> {
 }
 
 /// The imposed limit on max-age: the followed Chromium's kMaxTimeout (services/network/cors/preflight_result.cc
-/// at 155.0.8059.84), two hours.
+/// at 159.0.8154.112), two hours.
 const MAX_AGE_LIMIT: u64 = 2 * 3600;
 
 /// What a request asks of a preflight: its method, its header list, whether its credentials mode is "include",

@@ -1,4 +1,4 @@
-//! Chromium //net/spdy at 155.0.8059.84: HTTP/2 sessions and streams over quiche's framer and HPACK.
+//! Chromium //net/spdy at 159.0.8154.112: HTTP/2 sessions and streams over quiche's framer and HPACK.
 
 pub mod alps_decoder;
 pub mod buffered_spdy_framer;

@@ -1,4 +1,4 @@
-//! BoringSSL's crypto/chacha at b780f192: ChaCha20 (RFC 8439 §2.4 The ChaCha20 Encryption Algorithm), its
+//! BoringSSL's crypto/chacha at 7968531b: ChaCha20 (RFC 8439 §2.4 The ChaCha20 Encryption Algorithm), its
 //! portable chacha_core. QUIC's ChaCha20 header protection takes one block per packet, where BoringSSL's vector
 //! assembly gains nothing. CRYPTO_hchacha20 is not ported: only XChaCha20-Poly1305 calls it.
 

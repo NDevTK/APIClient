@@ -1,4 +1,4 @@
-//! Chromium components/certificate_transparency/data at 155.0.8059.84: the built-in log list, as the build
+//! Chromium components/certificate_transparency/data at 159.0.8154.112: the built-in log list, as the build
 //! generates it.
 
 #[rustfmt::skip]

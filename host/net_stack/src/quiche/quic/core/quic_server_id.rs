@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_server_id.cc at 0b2bc13f: the id a QUIC session and its cached crypto state are known
+//! quiche/quic/core/quic_server_id.cc at ac027f30: the id a QUIC session and its cached crypto state are known
 //! by, a host and port, and the cache key that orders and compares them.
 
 use crate::url::third_party::mozilla::url_parse::{

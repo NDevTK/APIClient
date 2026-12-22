@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/quic_encrypter.cc at 0b2bc13f: an encrypter of packets and of their headers'
+//! quiche/quic/core/crypto/quic_encrypter.cc at ac027f30: an encrypter of packets and of their headers'
 //! protection mask, and CreateFromCipherSuite. Create, which picks gQUIC's crypters by QuicTag, is not ported.
 //! EncryptPacket encrypts in place: quiche's callers either do so (EncryptInPlace) or copy the plaintext to the
 //! output first (EncryptPayload), and a Rust slice cannot be both the plaintext and the output.

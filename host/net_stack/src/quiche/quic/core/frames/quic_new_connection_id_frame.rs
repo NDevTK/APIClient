@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_new_connection_id_frame.cc at 0b2bc13f: NEW_CONNECTION_ID (RFC 9000 §19.15
+//! quiche/quic/core/frames/quic_new_connection_id_frame.cc at ac027f30: NEW_CONNECTION_ID (RFC 9000 §19.15
 //! NEW_CONNECTION_ID Frames).
 
 use std::fmt;

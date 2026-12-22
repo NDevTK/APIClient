@@ -1,4 +1,4 @@
-//! quiche/common/structured_headers_test.cc at 0b2bc13f: the serialization and model cases, case for case, over
+//! quiche/common/structured_headers_test.cc at ac027f30: the serialization and model cases, case for case, over
 //! the test tables' rows that have an expected value. The parse cases need the parser, which is not ported: no
 //! code here parses a structured field. C++'s const and non-const overloads of one accessor are one method here.
 

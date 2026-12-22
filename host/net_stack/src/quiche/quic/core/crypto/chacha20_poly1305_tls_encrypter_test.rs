@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/chacha20_poly1305_tls_encrypter_test.cc at 0b2bc13f, its vector from RFC 7539 §2.8.2,
+//! quiche/quic/core/crypto/chacha20_poly1305_tls_encrypter_test.cc at ac027f30, its vector from RFC 7539 §2.8.2,
 //! which RFC 8439 §2.8.2 Example and Test Vector for AEAD_CHACHA20_POLY1305 keeps.
 
 use super::chacha20_poly1305_tls_decrypter::ChaCha20Poly1305TlsDecrypter;

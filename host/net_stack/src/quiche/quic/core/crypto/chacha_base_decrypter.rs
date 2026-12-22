@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/chacha_base_decrypter.cc at 0b2bc13f: a ChaCha20-Poly1305 decrypter with
+//! quiche/quic/core/crypto/chacha_base_decrypter.cc at ac027f30: a ChaCha20-Poly1305 decrypter with
 //! ChaCha20-based header protection (RFC 9001 §5.4.4 ChaCha20-Based Header Protection).
 
 use super::aead_base_decrypter::AeadBaseDecrypter;

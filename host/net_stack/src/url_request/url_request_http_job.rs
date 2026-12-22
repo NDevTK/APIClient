@@ -1,4 +1,4 @@
-//! One request through the stack, the part of Chromium's URLRequestHttpJob (155.0.8059.84) below the network
+//! One request through the stack, the part of Chromium's URLRequestHttpJob (159.0.8154.112) below the network
 //! service's URLLoader (net_process/src/url_loader.rs): an HttpNetworkTransaction over the pool's streams, its
 //! body read to the end through SetUpSourceStream's decoders (net/filter), and the response the loader takes
 //! back. The zone computed every field; the transaction adds only BuildRequestHeaders' framing. The request's

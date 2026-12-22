@@ -1,4 +1,4 @@
-//! Chromium net/cert/x509_cert_types.cc at 155.0.8059.84: CertPrincipal, the parts of a Name //net reads.
+//! Chromium net/cert/x509_cert_types.cc at 159.0.8154.112: CertPrincipal, the parts of a Name //net reads.
 
 use crate::pki::parse_name::{
     PrintableStringHandling, TYPE_COMMON_NAME_OID, TYPE_COUNTRY_NAME_OID, TYPE_LOCALITY_NAME_OID,

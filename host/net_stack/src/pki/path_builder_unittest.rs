@@ -1,4 +1,4 @@
-//! BoringSSL pki/path_builder_unittest.cc at b780f192, case for case: PathBuilderMultiRootTest,
+//! BoringSSL pki/path_builder_unittest.cc at 7968531b, case for case: PathBuilderMultiRootTest,
 //! PathBuilderKeyRolloverTest, PathBuilderDistrustTest, PathBuilderCheckPathAfterVerificationTest,
 //! PathBuilderMTCTest and PathBuilderPrioritizationTest. Each test reads its certificates from pki/testdata/path_builder_unittest.
 //!

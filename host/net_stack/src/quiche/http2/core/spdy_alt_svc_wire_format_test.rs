@@ -1,4 +1,4 @@
-//! quiche/http2/core/spdy_alt_svc_wire_format_test.cc at 0b2bc13f, case for case; the private helpers are
+//! quiche/http2/core/spdy_alt_svc_wire_format_test.cc at ac027f30, case for case; the private helpers are
 //! reached through the wire format's cfg(test) peers. Negative controls check that a value one byte off a
 //! valid one is refused and that a wrong expected serialization fails.
 

@@ -1,4 +1,4 @@
-//! Chromium net/socket/ssl_client_socket_impl.cc at 155.0.8059.84: Chrome's TLS client socket over a transport
+//! Chromium net/socket/ssl_client_socket_impl.cc at 159.0.8154.112: Chrome's TLS client socket over a transport
 //! StreamSocket through a SocketBIOAdapter. Connect runs Init and the handshake loop, whose verify wait
 //! VerifyCert answers with the verifier's verdict (HandleVerifyResult); ReadIfReady and Write carry application
 //! data; the transport's readiness retries every blocked operation (RetryAllOperations). A completed pending

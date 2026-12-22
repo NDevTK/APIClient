@@ -146,7 +146,7 @@ function varint(r) {
 }
 
 // RFC 9000 §18.2 Transport Parameter Definitions, with the extensions quiche's TransportParameterIdToString names
-// (quic/core/crypto/transport_parameters.cc at 0b2bc13f). §18.1 Reserved Transport Parameters: an identifier
+// (quic/core/crypto/transport_parameters.cc at ac027f30). §18.1 Reserved Transport Parameters: an identifier
 // 31 * N + 27 is GREASE.
 const TRANSPORT_PARAMETERS = new Map([
   [0x00, ['original_destination_connection_id', 'cid']], [0x01, ['max_idle_timeout', 'int']],

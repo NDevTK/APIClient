@@ -1,4 +1,4 @@
-//! base/metrics/bucket_ranges.h at 155.0.8059.84, and histogram.cc's Histogram::InitializeBucketRanges: the
+//! base/metrics/bucket_ranges.h at 159.0.8154.112, and histogram.cc's Histogram::InitializeBucketRanges: the
 //! boundaries of a histogram's buckets. The checksum, which guards ranges in shared memory, is not ported.
 
 /// HistogramBase::Sample32.

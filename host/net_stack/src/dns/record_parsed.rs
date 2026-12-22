@@ -1,4 +1,4 @@
-//! net/dns/record_parsed.cc at 155.0.8059.84: one record read from a response with its RDATA parsed by type. A
+//! net/dns/record_parsed.cc at 159.0.8154.112: one record read from a response with its RDATA parsed by type. A
 //! record of a type Chrome does not read keeps no RDATA; a known type whose RDATA is malformed fails the record.
 
 use std::any::Any;

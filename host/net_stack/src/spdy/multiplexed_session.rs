@@ -1,4 +1,4 @@
-//! Chromium net/spdy/multiplexed_session.cc at 155.0.8059.84: what an HTTP stream reads of the HTTP/2 or QUIC
+//! Chromium net/spdy/multiplexed_session.cc at 159.0.8154.112: what an HTTP stream reads of the HTTP/2 or QUIC
 //! session it runs over, through a handle that keeps answering once the session is gone.
 
 use std::cell::RefCell;

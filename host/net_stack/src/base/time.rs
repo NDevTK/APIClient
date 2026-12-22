@@ -1,4 +1,4 @@
-//! base::Time, base::TimeTicks and base::TimeDelta (Chromium base/time/time.h at 155.0.8059.84), microseconds. base::Time counts
+//! base::Time, base::TimeTicks and base::TimeDelta (Chromium base/time/time.h at 159.0.8154.112), microseconds. base::Time counts
 //! from 1601; this one counts from the Unix epoch, which changes no comparison or difference. The stack reads no
 //! clock: every Time arrives from the zone, which records it as a flow's input.
 

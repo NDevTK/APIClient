@@ -1,4 +1,4 @@
-//! quiche/http2/core/http2_structures.cc at 0b2bc13f: the fixed-size structures of RFC 9113's frames, the
+//! quiche/http2/core/http2_structures.cc at ac027f30: the fixed-size structures of RFC 9113's frames, the
 //! frame header (§4.1 Frame Format) and each frame's fixed fields, decoded by decoder/decode_http2_structures.
 //!
 //! Every structure is named Http2<X>Fields after the frame that always carries it, except the frame header;

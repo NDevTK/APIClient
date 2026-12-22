@@ -1,4 +1,4 @@
-//! net/dns/dns_query.cc at 155.0.8059.84: a query message on the wire (RFC 1035 §4.1 Format), one question
+//! net/dns/dns_query.cc at 159.0.8154.112: a query message on the wire (RFC 1035 §4.1 Format), one question
 //! with recursion desired, and an OPT record (RFC 6891 §6.1.2 Wire Format) when it carries options or padding.
 
 use super::dns_names_util::network_to_dotted_name;

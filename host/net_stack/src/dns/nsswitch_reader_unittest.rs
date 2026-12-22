@@ -1,4 +1,4 @@
-//! net/dns/nsswitch_reader_unittest.cc at 155.0.8059.84, case for case. ActualReadAndParseHosts reads the
+//! net/dns/nsswitch_reader_unittest.cc at 159.0.8154.112, case for case. ActualReadAndParseHosts reads the
 //! machine's file, so it is ported beside the zone's ReadNsswitch.
 
 use super::nsswitch_reader::{

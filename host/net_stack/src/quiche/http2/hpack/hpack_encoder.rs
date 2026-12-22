@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/hpack_encoder.cc at 0b2bc13f: encodes header lists as HPACK header blocks (RFC 7541), whole
+//! quiche/http2/hpack/hpack_encoder.cc at ac027f30: encodes header lists as HPACK header blocks (RFC 7541), whole
 //! or a bounded piece at a time. Pseudo-headers are emitted before regular headers (RFC 9113 §8.3 HTTP Control
 //! Data), and a cookie is split into crumbs (RFC 9113 §8.2.3 Compressing the Cookie Header Field) unless that is
 //! disabled.

@@ -1,4 +1,4 @@
-//! Chromium url/url_canon_mailtourl.cc at 155.0.8059.84: canonicalizing a mailto: URL, which has only a scheme,
+//! Chromium url/url_canon_mailtourl.cc at 159.0.8154.112: canonicalizing a mailto: URL, which has only a scheme,
 //! a path and a query.
 
 use super::third_party::mozilla::url_parse::{Component, Parsed};

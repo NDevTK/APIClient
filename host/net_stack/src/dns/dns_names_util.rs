@@ -1,4 +1,4 @@
-//! net/dns/dns_names_util.cc at 155.0.8059.84: DNS names between dotted form and wire form (RFC 1035 §3.1 Name
+//! net/dns/dns_names_util.cc at 159.0.8154.112: DNS names between dotted form and wire form (RFC 1035 §3.1 Name
 //! space definitions), and the length-prefixed reads a record's fields use. A name's labels are bytes, not text:
 //! a server may send any octet in one. A reader is a `&[u8]` that each read advances past what it took.
 //! DomainNameComparator lands with HostCache, its first user.

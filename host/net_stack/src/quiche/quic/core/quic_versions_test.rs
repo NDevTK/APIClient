@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_versions_test.cc at 0b2bc13f. Not ported: QuicVersionEnabling and the
+//! quiche/quic/core/quic_versions_test.cc at ac027f30. Not ported: QuicVersionEnabling and the
 //! FilterSupportedVersions cases, which turn version flags on and off where the port fixes them at their external
 //! values (FilterSupportedVersionsExternalFlags checks those instead); CreateQuicVersionLabel's half that turns
 //! off the GREASE label's randomness; and the ParseSerializeParseIdentityProperty fuzz test, whose regression case

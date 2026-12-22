@@ -645,7 +645,7 @@ static int js_beforeunload_step(JSContext *ctx, void *st, JSValue cb_result, JSV
         /* A document nothing has ever run in has no listener for this event and no returnValue to set, so the
            whole of the steps to fire beforeunload is empty for it — see active_realm. Chromium also fires nothing
            at a Document whose body element (HTML §3.1.7 DOM tree accessors) is null, which step 4 does not say:
-           Blink's Document::DispatchBeforeUnloadEvent returns before its dispatch on `!body()` (155.0.8059.84,
+           Blink's Document::DispatchBeforeUnloadEvent returns before its dispatch on `!body()` (159.0.8154.112,
            third_party/blink/renderer/core/dom/document.cc). Measured in Chrome 155.0.8059.84 closing its only
            tab, twice each: no beforeunload while the parser waits on a script in the head or after load removed
            the body, and beforeunload while it waits on a script in the body. */

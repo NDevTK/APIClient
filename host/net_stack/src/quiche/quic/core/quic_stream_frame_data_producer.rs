@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_stream_frame_data_producer.h at 0b2bc13f: where a STREAM or CRYPTO frame's data comes
+//! quiche/quic/core/quic_stream_frame_data_producer.h at ac027f30: where a STREAM or CRYPTO frame's data comes
 //! from when the frame is written without a buffer of its own.
 
 use super::quic_data_writer::QuicDataWriter;

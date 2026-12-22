@@ -1,4 +1,4 @@
-//! Chromium net/cert/merkle_audit_proof.h and .cc at 155.0.8059.84: an audit (inclusion) proof of RFC 6962
+//! Chromium net/cert/merkle_audit_proof.h and .cc at 159.0.8154.112: an audit (inclusion) proof of RFC 6962
 //! §2.1.1.
 
 /// CalculateAuditPathLength: how many nodes the audit path of leaf `leaf_index` has in a tree of `tree_size`

@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/decode_http2_structures.cc at 0b2bc13f: DoDecode for each fixed-size structure of
+//! quiche/http2/decoder/decode_http2_structures.cc at ac027f30: DoDecode for each fixed-size structure of
 //! core/http2_structures, reading its whole encoding and advancing the buffer by its encoded size.
 //!
 //! The buffer must hold the whole structure (`b.remaining() >= ENCODED_SIZE`); Http2StructureDecoder is what

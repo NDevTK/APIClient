@@ -1,4 +1,4 @@
-//! quiche/http2/core/spdy_headers_handler_interface.h at 0b2bc13f: what accepts a decoded field block (RFC 9113
+//! quiche/http2/core/spdy_headers_handler_interface.h at ac027f30: what accepts a decoded field block (RFC 9113
 //! §4.3 Field Section Compression and Decompression), the HpackDecoderAdapter's output.
 
 pub trait SpdyHeadersHandlerInterface {

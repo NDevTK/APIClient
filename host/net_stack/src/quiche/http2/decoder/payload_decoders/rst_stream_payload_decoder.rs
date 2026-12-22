@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/payload_decoders/rst_stream_payload_decoder.cc at 0b2bc13f: decodes the payload of a RST_STREAM frame
+//! quiche/http2/decoder/payload_decoders/rst_stream_payload_decoder.cc at ac027f30: decodes the payload of a RST_STREAM frame
 //! (RFC 9113 §6.4 RST_STREAM), exactly one Http2RstStreamFields.
 
 use crate::quiche::http2::core::http2_constants::Http2FrameType;

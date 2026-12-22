@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_block_collector_test.cc at 0b2bc13f, case for case. Its expected failures of
+//! quiche/http2/hpack/decoder/hpack_block_collector_test.cc at ac027f30, case for case. Its expected failures of
 //! verify_eq are the collector's negative controls.
 
 use crate::quiche::http2::hpack::decoder::hpack_entry_decoder_listener::HpackEntryDecoderListener;

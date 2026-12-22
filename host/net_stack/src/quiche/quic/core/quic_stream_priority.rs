@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_stream_priority.cc at 0b2bc13f: HttpStreamPriority, an HTTP request's RFC 9218 priority,
+//! quiche/quic/core/quic_stream_priority.cc at ac027f30: HttpStreamPriority, an HTTP request's RFC 9218 priority,
 //! and SerializePriorityFieldValue, which writes it as a Priority field value (RFC 9218 §5 The Priority HTTP
 //! Header Field). HTTP/2 requests carry it too. The WebTransport priority and the field's parse are QUIC's and
 //! are not ported here.

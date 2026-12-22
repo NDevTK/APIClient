@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/aes_base_decrypter.cc at 0b2bc13f: an AES-GCM decrypter with AES-based header
+//! quiche/quic/core/crypto/aes_base_decrypter.cc at ac027f30: an AES-GCM decrypter with AES-based header
 //! protection (RFC 9001 §5.4.3 AES-Based Header Protection).
 
 use super::aead_base_decrypter::AeadBaseDecrypter;

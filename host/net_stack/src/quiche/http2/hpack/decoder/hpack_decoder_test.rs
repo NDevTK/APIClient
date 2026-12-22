@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_decoder_test.cc at 0b2bc13f, case for case; each TEST_P runs over its
+//! quiche/http2/hpack/decoder/hpack_decoder_test.cc at ac027f30, case for case; each TEST_P runs over its
 //! INSTANTIATE values, whole and fragmented, each with a fresh fixture. quiche's fixture is its own listener and,
 //! at the first error, swaps a StrictMock in as the state's listener; here the listener fails any call after an
 //! error, and a control shows that check is armed. A second control decodes a literal whose name ends one

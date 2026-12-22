@@ -1042,6 +1042,7 @@ fn boringssl_keccak_tests() {
         let input = t.get_bytes("Input");
         let ok = [
             (KeccakConfig::Sha3_256, "SHA3-256", 32),
+            (KeccakConfig::Sha3_384, "SHA3-384", 48),
             (KeccakConfig::Sha3_512, "SHA3-512", 64),
             (KeccakConfig::Shake128, "SHAKE-128", 512),
             (KeccakConfig::Shake256, "SHAKE-256", 512),

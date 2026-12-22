@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_new_token_frame.cc at 0b2bc13f: NEW_TOKEN (RFC 9000 §19.7 NEW_TOKEN Frames).
+//! quiche/quic/core/frames/quic_new_token_frame.cc at ac027f30: NEW_TOKEN (RFC 9000 §19.7 NEW_TOKEN Frames).
 
 use std::fmt;
 

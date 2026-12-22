@@ -1,4 +1,4 @@
-//! Chromium base/json/json_reader.cc at 155.0.8059.84, with the serde_json_lenient wrapper it calls
+//! Chromium base/json/json_reader.cc at 159.0.8154.112, with the serde_json_lenient wrapper it calls
 //! (third_party/rust/serde_json_lenient/v0_2/wrapper/lib.rs and visitor.rs): JSON text into a Value, through
 //! serde_json_lenient's Deserializer configured by JSONParserOptions.
 

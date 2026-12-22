@@ -122,7 +122,7 @@ mod tests {
         }
     }
 
-    /// HMACTest.TestVectors over crypto/hmac/hmac_tests.txt at b780f192 (RFC 2104's, RFC 4231's and NIST's
+    /// HMACTest.TestVectors over crypto/hmac/hmac_tests.txt at 7968531b (RFC 2104's, RFC 4231's and NIST's
     /// vectors): the one-shot MAC, the context, a context re-initialised with the same key, and the input fed
     /// one byte at a time.
     #[test]

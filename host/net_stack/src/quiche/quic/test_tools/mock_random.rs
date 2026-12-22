@@ -1,4 +1,4 @@
-//! quiche/quic/test_tools/mock_random.cc at 0b2bc13f: a random source whose bytes and integers are fixed, so a
+//! quiche/quic/test_tools/mock_random.cc at ac027f30: a random source whose bytes and integers are fixed, so a
 //! test can predict them. Its gMock expectations have no counterpart, and ChangeValue and ResetBase are not
 //! ported until a ported test calls them; the default behaviour is the whole mock.
 

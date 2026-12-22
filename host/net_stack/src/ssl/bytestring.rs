@@ -1064,7 +1064,7 @@ mod tests {
         assert!(!Cbs::new(&[0x08]).is_valid_asn1_bitstring());
     }
 
-    /// crypto/bytestring/bytestring_test.cc at b780f192, CBBTest.ASN1.
+    /// crypto/bytestring/bytestring_test.cc at 7968531b, CBBTest.ASN1.
     #[test]
     fn add_asn1() {
         use super::{
@@ -1165,7 +1165,7 @@ mod tests {
         }
     }
 
-    /// crypto/bytestring/bytestring_test.cc at b780f192, CBBTest.AddOIDFromText's CBS_asn1_oid_to_text half.
+    /// crypto/bytestring/bytestring_test.cc at 7968531b, CBBTest.AddOIDFromText's CBS_asn1_oid_to_text half.
     #[test]
     fn asn1_oid_to_text() {
         for (text, der) in [

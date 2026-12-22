@@ -1,4 +1,4 @@
-//! Chromium net/http at 155.0.8059.84: HTTP/1.1 over a stream and HTTP authentication, ported one component per
+//! Chromium net/http at 159.0.8154.112: HTTP/1.1 over a stream and HTTP authentication, ported one component per
 //! file.
 
 pub mod alternative_service;

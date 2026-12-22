@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/http2_frame_builder_test.cc at 0b2bc13f, case for case. EXPECT_NONFATAL_FAILURE
+//! quiche/http2/test_tools/http2_frame_builder_test.cc at ac027f30, case for case. EXPECT_NONFATAL_FAILURE
 //! reads as the builder's one recorded failure, taken and matched by `expect_one_failure`.
 
 use super::http2_frame_builder::Http2FrameBuilder;

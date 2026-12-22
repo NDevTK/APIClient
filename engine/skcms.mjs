@@ -21,9 +21,9 @@ import { toolIdentity } from "./obj_store.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const SKIA = "https://skia.googlesource.com/skia/+";
-const SKIA_COMMIT = "29ed1e87a0a50f3d8347e988842d9d59e7573efa";
+const SKIA_COMMIT = "9512aca3e71f1f5b9d8148e3936b43e7213d3c91";
 const PATH = "modules/skcms";
-const TREE = "21cdd4d14bb49a40ca286e930a3041ce6008c40d";
+const TREE = "6fc19584406c970fc99de50c1ccafd009eedda3f";
 const DEPS_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag + "/DEPS?format=TEXT";
 /* The skcms.gni lists Chromium's skcms_TransformBaseline_and_public compiles. */
 const LISTS = ["skcms_public", "skcms_TransformBaseline"];

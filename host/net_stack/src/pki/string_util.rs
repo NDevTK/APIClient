@@ -22,7 +22,7 @@ pub fn split_string(s: &str, split_char: char) -> Vec<&str> {
     s.split(split_char).collect()
 }
 
-/// pki/string_util_unittest.cc at b780f192: IsAscii (as `<[u8]>::is_ascii`), IsEqualNoCase (as
+/// pki/string_util_unittest.cc at 7968531b: IsAscii (as `<[u8]>::is_ascii`), IsEqualNoCase (as
 /// `eq_ignore_ascii_case`), SplitString and HexEncode.
 #[cfg(test)]
 mod tests {

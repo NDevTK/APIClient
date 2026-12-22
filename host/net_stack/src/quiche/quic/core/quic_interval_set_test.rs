@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_interval_set_test.cc at 0b2bc13f, case for case.
+//! quiche/quic/core/quic_interval_set_test.cc at ac027f30, case for case.
 //! - DecrementIterator steps back from end() with iter().next_back(); stepping forward again onto end() has no
 //!   counterpart, since a slice iterator is not bidirectional.
 //! - OutputReturnsOstreamRef has no counterpart: Display writes through a Formatter and returns fmt::Result.

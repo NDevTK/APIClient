@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_entry_type_decoder.cc at 0b2bc13f: decodes an HPACK entry's kind and the
+//! quiche/http2/hpack/decoder/hpack_entry_type_decoder.cc at ac027f30: decodes an HPACK entry's kind and the
 //! integer that follows it (an index or a table size), resumably across buffers. The first byte's high bits
 //! give the kind (RFC 7541 §6 Binary Format), and its low bits begin the integer (§5.1 Integer
 //! Representation).

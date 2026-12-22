@@ -1,5 +1,5 @@
 //! The access tokens a sandboxed program runs under: the spawner's side, which makes them as
-//! sandbox/win/src/restricted_token.cc and restricted_token_utils.cc at Chromium 155.0.8059.84 do, and the
+//! sandbox/win/src/restricted_token.cc and restricted_token_utils.cc at Chromium 159.0.8154.112 do, and the
 //! program's side, which gives up the one it started with (target_services.cc's LowerToken).
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};

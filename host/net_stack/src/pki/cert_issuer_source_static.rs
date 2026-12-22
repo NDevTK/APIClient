@@ -68,7 +68,7 @@ impl CertIssuerSource for CertIssuerSourceStatic {
     }
 }
 
-/// pki/cert_issuer_source_static_unittest.cc at b780f192 with the typed suites it instantiates from
+/// pki/cert_issuer_source_static_unittest.cc at 7968531b with the typed suites it instantiates from
 /// cert_issuer_source_sync_unittest.h (CertIssuerSourceSyncTest and CertIssuerSourceSyncNormalizationTest;
 /// CertIssuerSourceSyncNotNormalizedTest is left uninstantiated there), case for case.
 #[cfg(test)]

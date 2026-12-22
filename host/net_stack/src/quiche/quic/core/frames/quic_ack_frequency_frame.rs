@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_ack_frequency_frame.cc at 0b2bc13f: ACK_FREQUENCY (draft-ietf-quic-ack-frequency),
+//! quiche/quic/core/frames/quic_ack_frequency_frame.cc at ac027f30: ACK_FREQUENCY (draft-ietf-quic-ack-frequency),
 //! the sender's control of acknowledgement delays.
 
 use std::fmt;

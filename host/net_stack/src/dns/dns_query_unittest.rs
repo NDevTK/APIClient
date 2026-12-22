@@ -1,4 +1,4 @@
-//! net/dns/dns_query_unittest.cc at 155.0.8059.84, case for case. CopiesAreIndependent holds by Clone owning its
+//! net/dns/dns_query_unittest.cc at 159.0.8154.112, case for case. CopiesAreIndependent holds by Clone owning its
 //! buffer; the test keeps its comparison of the two.
 
 use super::dns_names_util::dotted_name_to_network;

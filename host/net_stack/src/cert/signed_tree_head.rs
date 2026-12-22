@@ -1,4 +1,4 @@
-//! Chromium net/cert/signed_tree_head.h and .cc at 155.0.8059.84: RFC 6962 §3.5's Signed Tree Head, version 1.
+//! Chromium net/cert/signed_tree_head.h and .cc at 159.0.8154.112: RFC 6962 §3.5's Signed Tree Head, version 1.
 
 use super::signed_certificate_timestamp::DigitallySigned;
 use crate::base::time::Time;

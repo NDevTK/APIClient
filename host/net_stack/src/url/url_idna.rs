@@ -1,4 +1,4 @@
-//! Chromium url/url_idna_icu.cc at 155.0.8059.84: IDNToASCII, UTS 46 ToASCII as URL Standard §3.3 IDNA's
+//! Chromium url/url_idna_icu.cc at 159.0.8154.112: IDNToASCII, UTS 46 ToASCII as URL Standard §3.3 IDNA's
 //! domain to ASCII runs it with beStrict false, on the idna crate's UTS 46 over ICU4X data.
 //!
 //! url_idna_icu.cc opens ICU's UTS 46 with CheckBidi, CheckJoiners (kUseIDNAContextJRules is enabled by

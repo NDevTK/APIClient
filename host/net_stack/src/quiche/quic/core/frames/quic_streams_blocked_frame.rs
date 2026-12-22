@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_streams_blocked_frame.cc at 0b2bc13f: STREAMS_BLOCKED (RFC 9000 §19.14
+//! quiche/quic/core/frames/quic_streams_blocked_frame.cc at ac027f30: STREAMS_BLOCKED (RFC 9000 §19.14
 //! STREAMS_BLOCKED Frames), by which the sender tells the peer it wished to open a stream beyond its limit.
 
 use std::fmt;

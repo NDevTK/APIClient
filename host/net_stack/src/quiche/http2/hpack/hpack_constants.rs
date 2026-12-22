@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/hpack_constants.cc at 0b2bc13f: the 61 entries of RFC 7541 Appendix A Static Table
+//! quiche/http2/hpack/hpack_constants.cc at ac027f30: the 61 entries of RFC 7541 Appendix A Static Table
 //! Definition, the one HpackStaticTable built from them, and the prefixes the encoder writes. The Huffman code
 //! vector is not ported: no file in quiche reads it, and the encoder reads huffman_spec_tables.
 

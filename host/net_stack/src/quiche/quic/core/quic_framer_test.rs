@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_framer_test.cc at 0b2bc13f, run over RFCv1. The read cases read whole packets through
+//! quiche/quic/core/quic_framer_test.cc at ac027f30, run over RFCv1. The read cases read whole packets through
 //! ProcessPacket (the QuicFramerTest fixture); the Build cases build them with BuildDataPacket. RFC 9001
 //! Appendix A's Initial and short header packets are the port's own cases.
 //! - Named residual. Not covered: ConstructEncryptedPacket and ConstructMisFramedEncryptedPacket, whose

@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/varint/hpack_varint_decoder_test.cc at 0b2bc13f, case for case: every row decoded at every
+//! quiche/http2/hpack/varint/hpack_varint_decoder_test.cc at ac027f30, case for case: every row decoded at every
 //! cut RandomDecoderTest makes, under each pair of the TEST_P's values (the first byte's bits outside the prefix,
 //! and bytes appended after the integer), which the decoder must ignore. A negative control checks that a wrong
 //! expectation fails.

@@ -1,4 +1,4 @@
-//! Chromium net/spdy/spdy_session_pool.cc at 155.0.8059.84 for the network process: the HTTP/2 sessions over the
+//! Chromium net/spdy/spdy_session_pool.cc at 159.0.8154.112 for the network process: the HTTP/2 sessions over the
 //! pool's TLS connections, each available to new streams under its SpdySessionKey until it goes away, and let go
 //! once it drained (RemoveUnavailableSession). It lives beside the sockets, as Chrome's lives in its network
 //! service (docs/net-stack-design.md §4 step 9).

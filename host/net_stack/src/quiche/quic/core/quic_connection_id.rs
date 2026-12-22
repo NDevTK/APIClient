@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_connection_id.cc at 0b2bc13f: a connection ID of 0 to 255 bytes (RFC 9000 §5.1
+//! quiche/quic/core/quic_connection_id.cc at ac027f30: a connection ID of 0 to 255 bytes (RFC 9000 §5.1
 //! Connection ID), kept inline up to 23 bytes as quiche keeps it, and on the heap beyond.
 
 use std::cmp::Ordering;

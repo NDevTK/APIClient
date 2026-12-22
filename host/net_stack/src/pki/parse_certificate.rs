@@ -829,7 +829,7 @@ fn parse_mtc_ca_subject(subject_tlv: &[u8]) -> Option<&[u8]> {
     .then_some(attribute.value)
 }
 
-/// pki/parse_certificate_unittest.cc at b780f192, case for case, reading pki/testdata/parse_certificate_unittest.
+/// pki/parse_certificate_unittest.cc at 7968531b, case for case, reading pki/testdata/parse_certificate_unittest.
 #[cfg(test)]
 mod tests {
     use super::*;

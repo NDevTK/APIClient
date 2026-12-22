@@ -1,4 +1,4 @@
-//! quiche/http2/core/spdy_alt_svc_wire_format.cc at 0b2bc13f: parses and serializes the Alt-Svc field value
+//! quiche/http2/core/spdy_alt_svc_wire_format.cc at ac027f30: parses and serializes the Alt-Svc field value
 //! (RFC 7838 §3 The Alt-Svc HTTP Header Field), which the HTTP/1.1 header field and the HTTP/2 ALTSVC frame
 //! (RFC 7838 §4 The ALTSVC HTTP/2 Frame) carry alike. Values are bytes: a protocol id is percent-decoded from
 //! any octets, and a host is the quoted bytes between the escapes.

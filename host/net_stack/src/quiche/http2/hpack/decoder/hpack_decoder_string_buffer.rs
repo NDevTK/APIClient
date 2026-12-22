@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_decoder_string_buffer.cc at 0b2bc13f: collects one HPACK string, a name or
+//! quiche/http2/hpack/decoder/hpack_decoder_string_buffer.cc at ac027f30: collects one HPACK string, a name or
 //! a value, decoding its Huffman encoding as it arrives.
 //!
 //! A plain string that arrives whole stays where it is in the input: quiche keeps a view of the caller's bytes

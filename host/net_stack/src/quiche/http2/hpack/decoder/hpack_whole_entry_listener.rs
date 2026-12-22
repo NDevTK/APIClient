@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_whole_entry_listener.h at 0b2bc13f: what HpackWholeEntryBuffer reports, one
+//! quiche/http2/hpack/decoder/hpack_whole_entry_listener.h at ac027f30: what HpackWholeEntryBuffer reports, one
 //! whole entry at a time. HpackWholeEntryNoOpListener, which quiche's buffer swaps in after an error, is not
 //! ported: here the buffer makes no listener call once it has reported an error.
 

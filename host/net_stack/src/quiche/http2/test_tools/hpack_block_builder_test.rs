@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/hpack_block_builder_test.cc at 0b2bc13f, case for case: the RFC 7541 Appendix C.2,
+//! quiche/http2/test_tools/hpack_block_builder_test.cc at ac027f30, case for case: the RFC 7541 Appendix C.2,
 //! C.3 and C.4 examples, and dynamic table size updates.
 
 use super::hpack_block_builder::HpackBlockBuilder;

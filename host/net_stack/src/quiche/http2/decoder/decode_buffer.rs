@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/decode_buffer.cc at 0b2bc13f: a cursor over borrowed bytes from which the decoders read
+//! quiche/http2/decoder/decode_buffer.cc at ac027f30: a cursor over borrowed bytes from which the decoders read
 //! HTTP/2's big-endian integers, and DecodeBufferSubset, which limits a decoder to a known-length part of
 //! another buffer and advances that buffer past what it consumed when it is dropped.
 //!

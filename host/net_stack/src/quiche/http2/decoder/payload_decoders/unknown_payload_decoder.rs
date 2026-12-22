@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/payload_decoders/unknown_payload_decoder.cc at 0b2bc13f: passes the payload of a frame
+//! quiche/http2/decoder/payload_decoders/unknown_payload_decoder.cc at ac027f30: passes the payload of a frame
 //! of an unknown type to the listener, which RFC 9113 §4.1 Frame Format has an endpoint ignore.
 
 use crate::quiche::http2::core::http2_constants::is_supported_http2_frame_type;

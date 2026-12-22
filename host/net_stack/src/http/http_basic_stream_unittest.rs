@@ -1,6 +1,6 @@
 //! HttpBasicStream over a plain stream socket (MockTCPClientSocket over SequencedSocketData), driven through the
 //! HttpStream trait: the request line it generates, a response read through it, reuse of its connection by the
-//! next stream, and Close. Chromium has no unittest of its own for it at 155.0.8059.84; HttpNetworkTransaction's
+//! next stream, and Close. Chromium has no unittest of its own for it at 159.0.8154.112; HttpNetworkTransaction's
 //! tests drive it there.
 
 use crate::url::gurl::Gurl;

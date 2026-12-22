@@ -1,4 +1,4 @@
-//! net/dns/dns_udp_attempt.{h,cc} at 155.0.8059.84: an attempt over UDP. One datagram goes out and the first that
+//! net/dns/dns_udp_attempt.{h,cc} at 159.0.8154.112: an attempt over UDP. One datagram goes out and the first that
 //! comes back is the result: a reply that does not match the query fails the attempt.
 
 use std::cell::{Cell, Ref, RefCell};

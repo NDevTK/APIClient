@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_string_decoder.h at 0b2bc13f: decodes an HPACK string literal (RFC 7541 §5.2
+//! quiche/http2/hpack/decoder/hpack_string_decoder.h at ac027f30: decodes an HPACK string literal (RFC 7541 §5.2
 //! String Literal Representation), its H bit and 7-bit-prefix length and then its bytes, resumably across
 //! buffers. The bytes go to the listener as they arrive, still Huffman encoded where the H bit says so.
 

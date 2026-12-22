@@ -21,7 +21,7 @@ import { toolIdentity } from "./obj_store.mjs";
 const SELF = fileURLToPath(import.meta.url);
 const ENGINE = dirname(SELF);
 const REPO = "https://chromium.googlesource.com/webm/libwebp.git";
-const COMMIT = "b43b2caa710c0c997c066cb32c7fea1391fad70a";
+const COMMIT = "68dd1c3040d500f56fe7ffb754b1813fb64b5887";
 const DEPS_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag + "/DEPS?format=TEXT";
 const GN_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag +
                         "/third_party/libwebp/BUILD.gn?format=TEXT";

@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/varint/hpack_varint_round_trip_test.cc at 0b2bc13f, case for case: values at and around
+//! quiche/http2/hpack/varint/hpack_varint_round_trip_test.cc at ac027f30, case for case: values at and around
 //! each boundary of the number of extension bytes, for every prefix length, are encoded with HpackBlockBuilder
 //! and decoded at every RandomDecoderTest cut, also with random bytes after them and with redundant extension
 //! bytes. Its logging is not ported; the Encode case keeps EncodeNoRandom's checks. A negative control checks

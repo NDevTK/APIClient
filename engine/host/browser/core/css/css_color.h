@@ -132,7 +132,7 @@ bool css_color_is_currentcolor(const char *text, size_t len);
    white points, and alpha belongs to none of them. */
 void css_color_convert(CssColor *c, CssColorSpace dest);
 
-/* Blink's Color::Dark and Color::Light at Chromium 155.0.8059.84 (platform/graphics/color.cc): `c` in sRGB
+/* Blink's Color::Dark and Color::Light at Chromium 159.0.8154.112 (platform/graphics/color.cc): `c` in sRGB
    with each channel scaled by max(0, (v − 0.33) / v), or by min(1, v + 0.33) / v, where v is the largest
    channel, each quantized to 8 bits; Light answers rgb(84, 84, 84) for a black, keeping the alpha. The two
    tones of css-backgrounds-3 §3.2's 3-D border styles, which "UAs may choose their own algorithm" for

@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/aes_128_gcm_encrypter_test.cc at 0b2bc13f, with the vectors quiche selected from
+//! quiche/quic/core/crypto/aes_128_gcm_encrypter_test.cc at ac027f30, with the vectors quiche selected from
 //! NIST's CAVP file gcmEncryptExtIV128.rsp.
 
 use super::aes_128_gcm_encrypter::Aes128GcmEncrypter;

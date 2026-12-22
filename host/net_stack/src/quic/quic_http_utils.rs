@@ -1,4 +1,4 @@
-//! Chromium net/quic/quic_http_utils.cc at 155.0.8059.84: a request's priority as an RFC 9218 urgency, which HTTP/3
+//! Chromium net/quic/quic_http_utils.cc at 159.0.8154.112: a request's priority as an RFC 9218 urgency, which HTTP/3
 //! and HTTP/2 requests send in their Priority field. The NetLog parameters are not ported.
 
 use crate::base::request_priority::RequestPriority;
@@ -19,7 +19,7 @@ pub fn convert_quic_priority_to_request_priority(priority: SpdyPriority) -> Requ
 
 #[cfg(test)]
 mod tests {
-    //! net/quic/quic_http_utils_test.cc at 155.0.8059.84, case for case.
+    //! net/quic/quic_http_utils_test.cc at 159.0.8154.112, case for case.
 
     use super::*;
     use RequestPriority::*;

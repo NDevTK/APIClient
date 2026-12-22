@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_frame.cc at 0b2bc13f: QuicFrame, one frame of any kind, and what works on lists
+//! quiche/quic/core/frames/quic_frame.cc at ac027f30: QuicFrame, one frame of any kind, and what works on lists
 //! of them. quiche's tagged union of inlined frames and owning pointers is an enum here, boxing the frames quiche
 //! keeps out of line; a frame owns what it points to, so DeleteFrame and DeleteFrames are its drop, and
 //! CopyQuicFrame and CopyQuicFrames its clone. The frames borrow read-path data for `'a`.

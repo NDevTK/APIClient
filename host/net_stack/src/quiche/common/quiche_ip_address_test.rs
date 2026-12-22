@@ -1,4 +1,4 @@
-//! quiche/common/quiche_ip_address_test.cc at 0b2bc13f, case for case. The IPv6 case reads the in6_addr as
+//! quiche/common/quiche_ip_address_test.cc at ac027f30, case for case. The IPv6 case reads the in6_addr as
 //! 16-bit words in host order on a little-endian host; it checks the same bytes here in network order.
 //! glibc_presentation_forms is the port's own: inet_ntop's and inet_pton's edges, against glibc 2.39's answers.
 

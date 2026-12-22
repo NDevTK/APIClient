@@ -1,4 +1,4 @@
-//! Chromium net/base/load_timing_info.h at 155.0.8059.84: when a request blocked on each phase of its load, the
+//! Chromium net/base/load_timing_info.h at 159.0.8154.112: when a request blocked on each phase of its load, the
 //! times Resource Timing's phases are read from. A phase that did not apply holds the null TimeTicks.
 //!
 //! Not ported: socket_log_id, the socket's NetLog source id, as the stack has no NetLog; the service worker times,

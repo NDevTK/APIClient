@@ -1,4 +1,4 @@
-//! Chromium base/strings/string_tokenizer.h at 155.0.8059.84: splits a string into tokens at any of a set of
+//! Chromium base/strings/string_tokenizer.h at 159.0.8154.112: splits a string into tokens at any of a set of
 //! delimiter bytes, optionally returning the delimiters, empty tokens, and quoted spans as part of one token.
 
 use super::string_util::is_ascii_whitespace;
@@ -192,7 +192,7 @@ impl<'a> StringTokenizer<'a> {
     }
 }
 
-/// base/strings/string_tokenizer_unittest.cc at 155.0.8059.84, case for case.
+/// base/strings/string_tokenizer_unittest.cc at 159.0.8154.112, case for case.
 #[cfg(test)]
 mod tests {
     use super::*;

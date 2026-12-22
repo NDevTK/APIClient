@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/hpack_output_stream.cc at 0b2bc13f: the bit-level writer an HPACK block is encoded into.
+//! quiche/http2/hpack/hpack_output_stream.cc at ac027f30: the bit-level writer an HPACK block is encoded into.
 //! Every public method but append_bits leaves the buffer ending on a byte boundary.
 
 use super::hpack_constants::HpackPrefix;

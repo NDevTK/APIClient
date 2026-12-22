@@ -208,7 +208,7 @@ pub fn convert_to_rfc2253(rdn_sequence: &RdnSequence<'_>) -> Option<String> {
     Some(rdns.join(","))
 }
 
-/// pki/parse_name_unittest.cc at b780f192, case for case, reading pki/testdata/verify_name_match_unittest.
+/// pki/parse_name_unittest.cc at 7968531b, case for case, reading pki/testdata/verify_name_match_unittest.
 #[cfg(test)]
 mod tests {
     use super::*;

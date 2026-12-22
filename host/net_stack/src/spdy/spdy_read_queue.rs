@@ -1,4 +1,4 @@
-//! Chromium net/spdy/spdy_read_queue.cc at 155.0.8059.84: a FIFO of the bytes a stream received, which its
+//! Chromium net/spdy/spdy_read_queue.cc at 159.0.8154.112: a FIFO of the bytes a stream received, which its
 //! delegate reads out.
 
 use std::collections::VecDeque;

@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_decoder_string_buffer_test.cc at 0b2bc13f, case for case. Each data call is
+//! quiche/http2/hpack/decoder/hpack_decoder_string_buffer_test.cc at ac027f30, case for case. Each data call is
 //! handed the input that holds it, here the test's own string, and so is each read. The identity rows check
 //! that an unbuffered string is the input's own bytes and a buffered one a copy. Negative controls check that
 //! data from outside the input it is handed with, and a read of an unbuffered string against another input, are

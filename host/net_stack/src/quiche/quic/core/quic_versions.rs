@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_versions.cc at 0b2bc13f: the QUIC versions quiche names, their wire labels, ALPNs and
+//! quiche/quic/core/quic_versions.cc at ac027f30: the QUIC versions quiche names, their wire labels, ALPNs and
 //! strings. Chrome's client runs RFCv1 alone (net/quic/quic_context.h's DefaultSupportedQuicVersions), but every
 //! version quiche names is kept as data, so a Version Negotiation packet listing one reads as it does in Chrome.
 //! The version flags take their external values, so QuicEnableVersion and QuicDisableVersion, which only tests

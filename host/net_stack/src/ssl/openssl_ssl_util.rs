@@ -1,4 +1,4 @@
-//! Chromium net/ssl/openssl_ssl_util.cc at 155.0.8059.84: how //net reads a failed BoringSSL call as a net
+//! Chromium net/ssl/openssl_ssl_util.cc at 159.0.8154.112: how //net reads a failed BoringSSL call as a net
 //! error. A failed call is an SslError, whose error queue reads [cause, reason] (tls_record.rs), or the peer's
 //! close_notify during a handshake (Reason::ZeroReturn), which BoringSSL reports as SSL_ERROR_ZERO_RETURN with
 //! nothing queued.
@@ -31,7 +31,7 @@ pub fn err_lib(reason: Reason) -> ErrLib {
 }
 
 /// RFC 8446 §6 AlertDescription values MapOpenSSLErrorSSL names through their SSL_R_ reasons
-/// (SSL_AD_REASON_OFFSET + description, include/openssl/ssl.h at b780f192).
+/// (SSL_AD_REASON_OFFSET + description, include/openssl/ssl.h at 7968531b).
 const BAD_RECORD_MAC: u8 = 20;
 const DECOMPRESSION_FAILURE: u8 = 30;
 const HANDSHAKE_FAILURE: u8 = 40;

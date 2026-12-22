@@ -2206,7 +2206,7 @@ impl Session {
                     v.owed.push_back((None, act));
                 }
                 // Chromium binds F12 to the developer tools' toggle, which the browser handles before the page or
-                // the omnibox (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 155.0.8059.84);
+                // the omnibox (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 159.0.8154.112);
                 // the solver panel stands where the developer tools dock.
                 PersonAct::Key(ref k) if k.key == "F12" => {
                     if k.pressed {
@@ -2434,7 +2434,7 @@ impl Session {
             Intent::Panel => v.toggle_panel(self.store.feed(), &self.zone),
             Intent::Reload if v.shown.loading => refused("the traversable is loading"),
             // Chromium's reload button reloads bypassing the cache when Shift or Control is held
-            // (chrome/browser/ui/views/toolbar/reload_button.cc, 155.0.8059.84), and validates otherwise.
+            // (chrome/browser/ui/views/toolbar/reload_button.cc, 159.0.8154.112), and validates otherwise.
             Intent::Reload => {
                 let a = v.shown.address.clone();
                 let id = v.history.reload();

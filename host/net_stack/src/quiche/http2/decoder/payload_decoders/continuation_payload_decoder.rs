@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/payload_decoders/continuation_payload_decoder.cc at 0b2bc13f: decodes the payload of a
+//! quiche/http2/decoder/payload_decoders/continuation_payload_decoder.cc at ac027f30: decodes the payload of a
 //! CONTINUATION frame (RFC 9113 §6.10 CONTINUATION), all of it an HPACK fragment.
 
 use crate::quiche::http2::core::http2_constants::{Http2FrameFlag, Http2FrameType};

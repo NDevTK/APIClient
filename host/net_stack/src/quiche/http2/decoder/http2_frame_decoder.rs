@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/http2_frame_decoder.cc at 0b2bc13f: decodes the input up to the end of the first frame
+//! quiche/http2/decoder/http2_frame_decoder.cc at ac027f30: decodes the input up to the end of the first frame
 //! in it, reporting the frame to the listener as it goes.
 //!
 //! Validation is minimal: stream ids and the order of frames (CONTINUATION placement) are not checked. After

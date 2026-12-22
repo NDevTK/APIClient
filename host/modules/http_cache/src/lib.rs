@@ -1,6 +1,6 @@
 //! The HTTP cache of Fetch §4.6 HTTP-network-or-cache fetch: one store whose keys carry the partition (§2.8
 //! HTTP cache partitions, §2.7 Network partition keys), storing, selecting, validating and invalidating
-//! responses under RFC 9111 HTTP Caching as Chromium 155.0.8059.84's net::HttpCache does (net/http's
+//! responses under RFC 9111 HTTP Caching as Chromium 159.0.8154.112's net::HttpCache does (net/http's
 //! http_cache.cc, http_cache_transaction.cc, http_cache_util.cc, http_vary_data.cc, http_response_headers.cc).
 //! Where RFC 9111 leaves a choice, it is Chromium's; where Chromium departs from the standard unmeasured, the
 //! standard's step is taken and the site says so. Per hop, `plan` answers from the store or says how to send,

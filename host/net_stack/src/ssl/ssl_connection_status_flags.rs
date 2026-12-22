@@ -1,4 +1,4 @@
-//! Chromium net/ssl/ssl_connection_status_flags.h at 155.0.8059.84: SSLInfo's connection_status, the cipher
+//! Chromium net/ssl/ssl_connection_status_flags.h at 159.0.8154.112: SSLInfo's connection_status, the cipher
 //! suite in the low 16 bits and the protocol version in bits 20 to 22.
 
 pub const SSL_CONNECTION_CIPHERSUITE_MASK: i32 = 0xffff;

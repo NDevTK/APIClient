@@ -1,4 +1,4 @@
-//! Chromium net/http/http_auth_cache.cc at 155.0.8059.84: the credentials a profile has used, per challenger,
+//! Chromium net/http/http_auth_cache.cc at 159.0.8154.112: the credentials a profile has used, per challenger,
 //! target, realm and scheme, with the paths each protects (RFC 7617 §2.2 Reusing Credentials: a path at or
 //! below one the credentials were accepted on is in their protection space), so a request can send them before
 //! being challenged. A server's entries may be keyed by the network anonymization key; a proxy's never are.

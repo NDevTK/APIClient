@@ -1,4 +1,4 @@
-//! Process mitigation policies, as sandbox/win/src/process_mitigations.cc at Chromium 155.0.8059.84 applies them:
+//! Process mitigation policies, as sandbox/win/src/process_mitigations.cc at Chromium 159.0.8154.112 applies them:
 //! the ones a program is created under (policy.rs), kept to those this system knows, and the ones the program puts
 //! on itself once it holds its final token.
 

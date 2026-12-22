@@ -1,4 +1,4 @@
-//! Chromium net/socket/transport_client_socket_pool.cc at 155.0.8059.84 for the network process: each group's
+//! Chromium net/socket/transport_client_socket_pool.cc at 159.0.8154.112 for the network process: each group's
 //! idle connections, its six-socket limit (client_socket_pool_manager.cc's g_max_sockets_per_group), and the
 //! requests waiting for one. A group is ClientSocketPool::GroupId's destination and privacy mode, the Send's
 //! partition as its network anonymization key, and its proxy chain. A new connection is the zone's (broker.rs,
@@ -2048,10 +2048,9 @@ mod tests {
     }
 
     /// SSLConnectJob's handshake completes over a loopback socket against the TLS 1.2 test server, whose chain
-    /// ends at the context's additional trust anchor, and a send's HTTP/1.1 exchange runs over the TLS socket.
-    /// With ALPN negotiated the client False Starts (BoringSSL's ssl_can_false_start), so the request is sealed
-    /// behind the client's Finished before the server's arrives. The socket then goes idle, and a second send
-    /// to its group reuses it without a new connection.
+    /// ends at the context's additional trust anchor, and a send's HTTP/1.1 exchange runs over the TLS socket. The
+    /// request follows the server's Finished, since there is no False Start. The socket then goes idle, and a
+    /// second send to its group reuses it without a new connection.
     #[test]
     fn tls_handshake_then_http11_exchanges() {
         let [leaf, intermediate, root] = example_test_chain();
@@ -2062,7 +2061,7 @@ mod tests {
         let mut server = connect(&pool, 3);
         let mut tls = serve_first_flight(&pool, &mut server, &leaf, &intermediate, false);
 
-        // ClientKeyExchange, ChangeCipherSpec and Finished, then the request under False Start.
+        // ClientKeyExchange, ChangeCipherSpec and Finished, then the request once the server's Finished is in.
         let second_flight = [
             read_record(&mut server),
             read_record(&mut server),
@@ -2070,6 +2069,8 @@ mod tests {
         ]
         .concat();
         let (finished, mut sealer) = tls.finish_flight(&second_flight, true, 0xc02b, false, None);
+        server.write_all(&finished).expect("the server's Finished");
+        forward_readable(&pool);
         let head = b"GET /a HTTP/1.1\r\nHost: example.test\r\nConnection: keep-alive\r\nUser-Agent: t\r\n\r\n";
         let mut open = |record: Vec<u8>| {
             tls.client_opener
@@ -2082,8 +2083,8 @@ mod tests {
         assert!(job.take_answer().is_none(), "the reply is not in");
         let reply = record(23, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
         server
-            .write_all(&[finished, sealed(&mut sealer, &reply)].concat())
-            .expect("the server's Finished and reply");
+            .write_all(&sealed(&mut sealer, &reply))
+            .expect("the reply");
         let answered = |job: &UrlRequestHttpJob| loop {
             if let Some(answer) = job.take_answer() {
                 break answer.expect("the send is answered");
@@ -2198,11 +2199,13 @@ mod tests {
         .concat();
         let (finished, mut sealer) =
             tls.finish_flight(&second_flight, true, 0xc02b, false, Some(b"ticket-1"));
+        server.write_all(&finished).expect("the server's Finished");
+        forward_readable(&pool);
         read_record(&mut server);
         let reply = record(23, b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
         server
-            .write_all(&[finished, sealed(&mut sealer, &reply)].concat())
-            .expect("the server's last flight and reply");
+            .write_all(&sealed(&mut sealer, &reply))
+            .expect("the reply");
         while job.take_answer().is_none() {
             forward_readable(&pool);
         }
@@ -2348,7 +2351,7 @@ mod tests {
         }
     }
 
-    /// An h2 connection through SSLConnectJob: the server negotiates h2 by ALPN, the client False Starts, and its
+    /// An h2 connection through SSLConnectJob: the server negotiates h2 by ALPN, and the client's
     /// SpdySession sends Chrome's preface, SETTINGS and connection WINDOW_UPDATE (docs/net-stack-design.md §4 step
     /// 6's capture), then the request's HEADERS with Chrome's pseudo-header order. A second send, whose Connect
     /// was queued behind the first's, takes a stream on the new session and its Connect is dropped
@@ -2364,7 +2367,6 @@ mod tests {
         let mut server = connect(&pool, 3);
         let mut tls =
             serve_first_flight_with(&pool, &mut server, &leaf, &intermediate, false, ALPN_H2);
-        settle(&pool);
         let second_flight = [
             read_record(&mut server),
             read_record(&mut server),
@@ -2372,6 +2374,9 @@ mod tests {
         ]
         .concat();
         let (finished, mut sealer) = tls.finish_flight(&second_flight, true, 0xc02b, false, None);
+        server.write_all(&finished).expect("the server's Finished");
+        forward_readable(&pool);
+        settle(&pool);
         let mut client = H2Reader {
             opener: tls.client_opener.take().expect("the client's keys"),
             bytes: Vec::new(),
@@ -2437,8 +2442,8 @@ mod tests {
         ]
         .concat();
         server
-            .write_all(&[finished, sealed(&mut sealer, &record(23, &server_frames))].concat())
-            .expect("the server's Finished and reply");
+            .write_all(&sealed(&mut sealer, &record(23, &server_frames)))
+            .expect("the reply");
         let answered = |job: &UrlRequestHttpJob| loop {
             settle(&pool);
             if let Some(answer) = job.take_answer() {
@@ -2550,6 +2555,8 @@ mod tests {
         ]
         .concat();
         let (finished, mut sealer) = tls.finish_flight(&second_flight, true, 0xc02b, false, None);
+        proxy.write_all(&finished).expect("the server's Finished");
+        forward_readable(&pool);
         let head = tls
             .client_opener
             .as_mut()
@@ -2559,7 +2566,7 @@ mod tests {
         assert!(head.starts_with(b"GET /a HTTP/1.1\r\nHost: example.test\r\n"));
         let reply = record(23, b"HTTP/1.1 204 No Content\r\n\r\n");
         proxy
-            .write_all(&[finished, sealed(&mut sealer, &reply)].concat())
+            .write_all(&sealed(&mut sealer, &reply))
             .expect("the reply");
         loop {
             forward_readable(&pool);

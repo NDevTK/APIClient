@@ -1,4 +1,4 @@
-//! quiche/http2/core/recording_headers_handler.cc at 0b2bc13f: a SpdyHeadersHandlerInterface that keeps the last
+//! quiche/http2/core/recording_headers_handler.cc at ac027f30: a SpdyHeadersHandlerInterface that keeps the last
 //! block it was given as an HttpHeaderBlock, a repeated name's values joined, with the block's byte counts.
 //!
 //! The handler quiche's constructor can wrap and forward to is not ported: only Http2TraceLogger passes one, and

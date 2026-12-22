@@ -1,4 +1,4 @@
-//! quiche/common/quiche_socket_address.cc at 0b2bc13f: an IP address and a port. The OS's socket address, a
+//! quiche/common/quiche_socket_address.cc at ac027f30: an IP address and a port. The OS's socket address, a
 //! sockaddr_storage in quiche, is std::net::SocketAddr here, as this crate's socket layer receives it. FromSocket
 //! and the (sockaddr*, socklen_t) constructor are not ported: the first asks the OS for a socket's name and this
 //! crate opens no socket, and the second checks a C buffer's length, which a typed address cannot get wrong.

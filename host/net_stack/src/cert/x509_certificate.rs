@@ -1,4 +1,4 @@
-//! Chromium net/cert/x509_certificate.cc at 155.0.8059.84: X509Certificate, a leaf with the intermediates sent
+//! Chromium net/cert/x509_certificate.cc at 159.0.8154.112: X509Certificate, a leaf with the intermediates sent
 //! beside it, as //net passes a chain between its layers.
 
 use std::sync::Arc;

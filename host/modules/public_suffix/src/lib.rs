@@ -1,6 +1,6 @@
 //! URL §3.2 Host miscellaneous: obtaining a domain's public suffix and registrable domain, as the trusted zone
 //! answers them for sites and the cookie jar; and Chromium net/base/registry_controlled_domains/
-//! registry_controlled_domain.cc at 155.0.8059.84's registry lookup, whose private and unknown filters the
+//! registry_controlled_domain.cc at 159.0.8154.112's registry lookup, whose private and unknown filters the
 //! certificate name check asks.
 //!
 //! The list is table.rs, which engine/pslgen.mjs writes from Chromium's rule map at the pinned tag (the
@@ -278,7 +278,7 @@ mod tests {
     }
 }
 
-/// net/base/registry_controlled_domains/registry_controlled_domain_unittest.cc at 155.0.8059.84: the cases over
+/// net/base/registry_controlled_domains/registry_controlled_domain_unittest.cc at 159.0.8154.112: the cases over
 /// GetRegistry and GetCanonicalHostRegistry, HostIsRegistryIdentifier and the private filter, case for case. A
 /// GURL case is asked of the host GURL parses from it. The cases over GetDomainAndRegistry, SameDomainOrHost,
 /// HostHasRegistryControlledDomain and PermissiveGetHostRegistry need CanonicalizeHost, which this crate does not

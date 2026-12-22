@@ -1,4 +1,4 @@
-//! Chromium net/cert/ct_log_verifier.cc at 155.0.8059.84: one Certificate Transparency log's checks of what it
+//! Chromium net/cert/ct_log_verifier.cc at 159.0.8154.112: one Certificate Transparency log's checks of what it
 //! signed (RFC 6962 §3.2 SCTs, §3.5 tree heads) and of its Merkle proofs (§2.1.1 audit, §2.1.2 consistency).
 //!
 //! Named residual. Not covered: a P-224 log key, which BoringSSL's EVP_parse_public_key reads and the stack's

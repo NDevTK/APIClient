@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_constants.cc at 0b2bc13f: the constant values the QUIC code shares. The UFloat16 and
+//! quiche/quic/core/quic_constants.cc at ac027f30: the constant values the QUIC code shares. The UFloat16 and
 //! diversification nonce constants are not ported: only gQUIC's ack delay is a UFloat16, only a gQUIC header
 //! carries the nonce, and Chrome's client runs RFCv1 alone.
 

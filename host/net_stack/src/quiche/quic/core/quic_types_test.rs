@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_types_test.cc at 0b2bc13f.
+//! quiche/quic/core/quic_types_test.cc at ac027f30.
 //! - PacketHeaderFormatTest's Stringify of static_cast<PacketHeaderFormat>(0xff) is not ported: PacketHeaderFormat
 //!   is a closed enum here, which holds no value outside its variants.
 //! - QuicSSLConfigTest's Equality is not ported yet: QuicSSLConfig lands with the TLS handshake (step 10's

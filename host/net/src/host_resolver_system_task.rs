@@ -1,4 +1,4 @@
-//! The system resolver as Chromium 155.0.8059.84 calls it: net/dns/host_resolver_system_task.cc's
+//! The system resolver as Chromium 159.0.8154.112 calls it: net/dns/host_resolver_system_task.cc's
 //! SystemHostResolverCall over net/dns/address_info.cc's AddressInfo. Chrome on Linux makes this call outside its
 //! sandboxed network service (SystemDnsResolver, in the browser process), as the zone makes it here.
 //!

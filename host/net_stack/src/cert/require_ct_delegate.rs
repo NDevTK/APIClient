@@ -1,4 +1,4 @@
-//! Chromium net/cert/require_ct_delegate.cc at 155.0.8059.84: which hosts require CT.
+//! Chromium net/cert/require_ct_delegate.cc at 159.0.8154.112: which hosts require CT.
 
 use super::ct_policy_status::{CtPolicyCompliance, CtRequirementsStatus};
 use super::x509_certificate::X509Certificate;

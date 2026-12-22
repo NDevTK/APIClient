@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/hpack_round_trip_test.cc at 0b2bc13f, case for case: header sets encoded with HpackEncoder
+//! quiche/http2/hpack/hpack_round_trip_test.cc at ac027f30, case for case: header sets encoded with HpackEncoder
 //! and decoded with HpackDecoderAdapter, the block given whole, a byte at a time, and a byte at a time each after
 //! an empty fragment. Each case runs on a fresh fixture per InputSizeParam. A negative control checks that a block
 //! the decoder does not get whole fails the round trip.

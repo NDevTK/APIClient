@@ -1,4 +1,4 @@
-//! Chromium net/http/http_connection_info.h at 155.0.8059.84: the protocol a response came over, with Chrome's
+//! Chromium net/http/http_connection_info.h at 159.0.8154.112: the protocol a response came over, with Chrome's
 //! numbering, which the reply reports.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

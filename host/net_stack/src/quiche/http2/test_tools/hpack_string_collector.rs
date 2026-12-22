@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/hpack_string_collector.cc at 0b2bc13f: an HpackStringDecoderListener that collects
+//! quiche/http2/test_tools/hpack_string_collector.cc at ac027f30: an HpackStringDecoderListener that collects
 //! one string and checks the order of the calls, for comparing a decoding with what was expected.
 
 use std::fmt;

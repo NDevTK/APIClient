@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/payload_decoders/priority_update_payload_decoder.cc at 0b2bc13f: decodes the payload of a
+//! quiche/http2/decoder/payload_decoders/priority_update_payload_decoder.cc at ac027f30: decodes the payload of a
 //! PRIORITY_UPDATE frame (RFC 9218 §7.1 HTTP/2 PRIORITY_UPDATE Frame): the fixed fields, then the Priority Field
 //! Value.
 

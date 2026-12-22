@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/crypto_utils_test.cc at 0b2bc13f, and RFC 9001 Appendix A's keys, Retry and
+//! quiche/quic/core/crypto/crypto_utils_test.cc at ac027f30, and RFC 9001 Appendix A's keys, Retry and
 //! ChaCha20-Poly1305 short header packet as the port's own cases (A.2 and A.3, whole Initial packets, are read
 //! and written in quic_framer_test.rs). Not ported: HandshakeFailureReasonToString (gQUIC's handshake),
 //! AuthTagLengths (QuicEncrypter::Create, gQUIC's QuicTag-keyed factory), GetSSLErrorStack (no BoringSSL error

@@ -1,4 +1,4 @@
-//! Chromium net/spdy/http2_priority_dependencies.cc at 155.0.8059.84: the HTTP/2 priority fields of the streams a
+//! Chromium net/spdy/http2_priority_dependencies.cc at 159.0.8154.112: the HTTP/2 priority fields of the streams a
 //! session opens (RFC 7540 §5.3 Stream Priority). The streams form one chain, ordered by SPDY/3 priority and then
 //! by creation: each depends exclusively on the newest stream of the same or a higher priority. The weight is the
 //! priority mapped by Spdy3PriorityToHttp2Weight, for servers that read the weight as a SPDY/3 priority.

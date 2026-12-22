@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_decoder_state_test.cc at 0b2bc13f, case for case. quiche's StrictMock listener
+//! quiche/http2/hpack/decoder/hpack_decoder_state_test.cc at ac027f30, case for case. quiche's StrictMock listener
 //! is a recording listener whose whole call list is compared where quiche verifies and clears its expectations,
 //! and once more at the end of each case. The test's strings are written into one input of fixed capacity, which
 //! stands for the decode call's input and is handed with each string and each read. A control shows that the

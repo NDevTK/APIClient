@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/frame_parts.cc at 0b2bc13f: FrameParts, a listener that records the calls for one
+//! quiche/http2/test_tools/frame_parts.cc at ac027f30: FrameParts, a listener that records the calls for one
 //! frame, and against which the parts a test expects are compared. Its gtest ASSERTs are panics.
 
 use std::fmt;

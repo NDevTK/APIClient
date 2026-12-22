@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/random_util.cc at 0b2bc13f: random header names and values for tests.
+//! quiche/http2/test_tools/random_util.cc at ac027f30: random header names and values for tests.
 
 use super::http2_random::Http2Random;
 

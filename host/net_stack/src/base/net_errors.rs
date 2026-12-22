@@ -1,4 +1,4 @@
-//! Net error codes (Chromium net/base/net_error_list.h at 155.0.8059.84): the values the TLS socket, the
+//! Net error codes (Chromium net/base/net_error_list.h at 159.0.8154.112): the values the TLS socket, the
 //! certificate verifier and the HTTP stream return. The list is Chromium's, so a code keeps its number wherever
 //! it is reported.
 

@@ -1,13 +1,13 @@
 {
-  "measured": "Chrome for Testing 155.0.8059.84 on each platform's host-matrix runner (testing/ci/measure_chrome.sh, run 47589408701 at 8ae6253d6: images ubuntu26 20261129.15.1 under Xvfb, win25-vs2026 20261129.326.1 and macos26 20261130.0538.1 on their own displays), its navigator values and request fields recorded by testing/wire_capture.mjs --site testing/fetch_metadata_site.mjs and stated by testing/followed_platform_row.mjs. platformVersion is the measuring runner's own OS version, which Chrome computes on each machine",
-  "fullVersion": "155.0.8059.84",
+  "measured": "Chrome for Testing 159.0.8154.112 on each platform's host-matrix runner (testing/ci/measure_chrome.sh, runs 50914921140 at c9290ae8e, images ubuntu26 20261214.36.1 under Xvfb and win25-vs2026 20261213.340.1 on its own display, and 50920616287 at ec458df8e, image macos26 20261215.0569.1 on its own display), its navigator values and request fields recorded by testing/wire_capture.mjs --site testing/fetch_metadata_site.mjs and stated by testing/followed_platform_row.mjs. platformVersion is the measuring runner's own OS version, which Chrome computes on each machine",
+  "fullVersion": "159.0.8154.112",
   "brands": [
-    { "brand": "Chromium", "version": "155", "fullVersion": "155.0.8059.84" },
-    { "brand": "Not(A:Brand", "version": "24", "fullVersion": "24.0.0.0" }
+    { "brand": "Chromium", "version": "159", "fullVersion": "159.0.8154.112" },
+    { "brand": "Not/A)Brand", "version": "8", "fullVersion": "8.0.0.0" }
   ],
   "platforms": {
     "linux-x86_64": {
-      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
       "platform": "Linux x86_64",
       "uaPlatform": "Linux",
       "platformVersion": "",
@@ -19,7 +19,7 @@
       "wow64": false
     },
     "windows-x86_64": {
-      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
       "platform": "Win32",
       "uaPlatform": "Windows",
       "platformVersion": "19.0.0",
@@ -31,10 +31,10 @@
       "wow64": false
     },
     "macos-arm64": {
-      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
       "platform": "MacIntel",
       "uaPlatform": "macOS",
-      "platformVersion": "26.7.2",
+      "platformVersion": "26.7.3",
       "architecture": "arm",
       "bitness": "64",
       "model": "",

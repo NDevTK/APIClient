@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/quic_crypter.h at 0b2bc13f: what packet protection's encrypters and decrypters share,
+//! quiche/quic/core/crypto/quic_crypter.h at ac027f30: what packet protection's encrypters and decrypters share,
 //! the keys RFC 9001 §5.1 Packet Protection Keys derives. Only IETF QUIC's nonce construction is ported: the
 //! packet protection IV XORed with the packet number (RFC 9001 §5.3 AEAD Usage). SetNoncePrefix,
 //! SetNoncePrefixOrIV and GetNoncePrefixSize are gQUIC's nonce prefix, which Chrome's client never uses.

@@ -30,7 +30,7 @@ pub fn ip_address_matches_with_netmask(addr1: &[u8], addr2: &[u8], mask: &[u8]) 
             .all(|((a, b), m)| a & m == b & m)
 }
 
-/// pki/ip_util_unittest.cc at b780f192, case for case.
+/// pki/ip_util_unittest.cc at 7968531b, case for case.
 #[cfg(test)]
 mod tests {
     use super::*;

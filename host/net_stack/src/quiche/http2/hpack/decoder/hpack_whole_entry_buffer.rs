@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_whole_entry_buffer.cc at 0b2bc13f: assembles the parts HpackEntryDecoder
+//! quiche/http2/hpack/decoder/hpack_whole_entry_buffer.cc at ac027f30: assembles the parts HpackEntryDecoder
 //! reports into whole entries, so its listener sees one call per entry however the block was split.
 //!
 //! The listener and the decode call's input are borrowed per call through `with_listener`, where quiche's buffer

@@ -29,8 +29,7 @@ pub enum HandshakeStatus {
     /// SSL_ERROR_WANT_CERTIFICATE_VERIFY: the server's chain waits on the verifier; hand its answer to
     /// set_certificate_verify_result and call again.
     WantCertificateVerify,
-    /// The handshake completed, or returned early for TLS 1.2 False Start (SSL_in_false_start), when the
-    /// connection may write and a read finishes the handshake first.
+    /// The handshake completed.
     Complete,
 }
 
@@ -111,10 +110,10 @@ pub struct Ssl {
     new_sessions: Vec<SslSession>,
 }
 
-/// TLSEXT_MAXLEN_host_name (include/openssl/tls1.h at b780f192).
+/// TLSEXT_MAXLEN_host_name (include/openssl/tls1.h at 7968531b).
 const TLSEXT_MAXLEN_HOST_NAME: usize = 255;
 
-/// SSL_set_tlsext_host_name (ssl/ssl_lib.cc at b780f192): an empty name or one longer than
+/// SSL_set_tlsext_host_name (ssl/ssl_lib.cc at 7968531b): an empty name or one longer than
 /// TLSEXT_MAXLEN_host_name is refused with SSL_R_SSL3_EXT_INVALID_SERVERNAME.
 fn ssl_set_tlsext_host_name(name: &str) -> Result<(), SslError> {
     if name.is_empty() || name.len() > TLSEXT_MAXLEN_HOST_NAME {
@@ -294,20 +293,14 @@ impl Ssl {
         !self.read_buffer.is_empty()
     }
 
-    /// SSL_in_false_start: the handshake reported completion early and has not ended.
-    pub fn in_false_start(&self) -> bool {
-        self.hs.as_ref().is_some_and(|hs| hs.in_false_start)
-    }
-
     /// The resumable sessions made since the last call, for the zone's session cache: a TLS 1.2 handshake's
     /// at its end (ssl_update_cache), TLS 1.3's from NewSessionTickets.
     pub fn take_new_sessions(&mut self) -> Vec<SslSession> {
         std::mem::take(&mut self.new_sessions)
     }
 
-    /// SSL_read through ssl_read_impl once the handshake completed or returned early for False Start: a
-    /// handshake in progress (False Start's, or a renegotiation's) is finished first; then post-handshake
-    /// messages as they complete, any of which may begin a renegotiation; then the next record's application
+    /// SSL_read through ssl_read_impl once the handshake completed: a renegotiation in progress is finished
+    /// first; then post-handshake messages as they complete, any of which may begin a renegotiation; then the next record's application
     /// data. A record with no data to return (an empty record, a handshake fragment, a skipped alert) is
     /// consumed and the next one read.
     pub fn read(&mut self) -> Result<ReadStatus, SslError> {
@@ -315,10 +308,8 @@ impl Ssl {
             return Err(e);
         }
         assert!(
-            self.hs
-                .as_ref()
-                .is_none_or(|hs| hs.in_false_start || self.s3.initial_handshake_complete),
-            "SSL_read follows a completed handshake or False Start"
+            self.hs.is_none() || self.s3.initial_handshake_complete,
+            "SSL_read follows a completed handshake"
         );
         loop {
             if self.hs.is_some() {
@@ -329,9 +320,6 @@ impl Ssl {
                     }
                     HandshakeStatus::WantCertificateVerify => {
                         unreachable!("{RENEGOTIATION_VERIFIES_BY_COMPARISON}")
-                    }
-                    HandshakeStatus::Complete if self.hs.is_some() => {
-                        unreachable!("False Start returns early once, and a read finishes it")
                     }
                     HandshakeStatus::Complete => {}
                 }
@@ -444,20 +432,17 @@ impl Ssl {
         Ok(())
     }
 
-    /// SSL_write once the handshake completed or returned early for False Start: a renegotiation in progress
-    /// is finished first (ssl_can_write); then any queued handshake flight (a KeyUpdate acknowledgment) and
+    /// SSL_write once the handshake completed: a renegotiation in progress is finished first (ssl_can_write); then any queued handshake flight (a KeyUpdate acknowledgment) and
     /// `data` as application data records, all flushed. A write clears key_update_pending.
     pub fn write(&mut self, data: &[u8]) -> Result<WriteStatus, SslError> {
         if let Some(e) = self.error {
             return Err(e);
         }
         assert!(
-            self.hs
-                .as_ref()
-                .is_none_or(|hs| hs.can_early_write || self.s3.initial_handshake_complete),
-            "SSL_write follows a completed handshake or False Start"
+            self.hs.is_none() || self.s3.initial_handshake_complete,
+            "SSL_write follows a completed handshake"
         );
-        if self.hs.as_ref().is_some_and(|hs| !hs.can_early_write) {
+        if self.hs.is_some() {
             match self.do_handshake()? {
                 HandshakeStatus::WantRead => return Ok(WriteStatus::WantRead),
                 HandshakeStatus::WantClientCertificate => {
@@ -577,10 +562,6 @@ impl Ssl {
                     return Ok(HandshakeStatus::WantCertificateVerify);
                 }
                 Wait::CertificateVerify => {}
-                Wait::EarlyReturn => {
-                    hs.wait = Wait::Ok;
-                    return Ok(HandshakeStatus::Complete);
-                }
             }
             let hs = self.hs.as_mut().expect("checked above");
             hs.wait = Wait::Ok;

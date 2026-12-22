@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_path_response_frame.cc at 0b2bc13f: PATH_RESPONSE (RFC 9000 §19.18 PATH_RESPONSE
+//! quiche/quic/core/frames/quic_path_response_frame.cc at ac027f30: PATH_RESPONSE (RFC 9000 §19.18 PATH_RESPONSE
 //! Frames).
 
 use std::fmt;

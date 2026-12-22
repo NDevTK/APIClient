@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_decoder_tables.cc at 0b2bc13f: the static and dynamic tables a decoder looks
+//! quiche/http2/hpack/decoder/hpack_decoder_tables.cc at ac027f30: the static and dynamic tables a decoder looks
 //! indexed fields up in (RFC 7541 §2.3 Indexing Tables), with the dynamic table's eviction (§4.3 Entry Eviction
 //! When Dynamic Table Size Changes, §4.4 Entry Eviction When Adding New Entries).
 

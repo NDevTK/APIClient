@@ -1,4 +1,4 @@
-//! quiche/common/structured_headers.cc at 0b2bc13f: the Structured Field values of RFC 9651 (Items, Parameters,
+//! quiche/common/structured_headers.cc at ac027f30: the Structured Field values of RFC 9651 (Items, Parameters,
 //! Inner Lists, Lists and Dictionaries) and their serialization (RFC 9651 §4.1 Serializing Structured Fields),
 //! which the RFC 9218 priority field a request carries is written with. Chrome 155's quiche predates RFC 9651's
 //! Dates and Display Strings, and so does this model. Strings, tokens and keys hold bytes, as quiche's

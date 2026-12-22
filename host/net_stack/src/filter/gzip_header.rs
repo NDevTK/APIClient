@@ -1,4 +1,4 @@
-//! Chromium net/filter/gzip_header.cc at 155.0.8059.84: a gzip member's header (RFC 1952 §2.3), read across any
+//! Chromium net/filter/gzip_header.cc at 159.0.8154.112: a gzip member's header (RFC 1952 §2.3), read across any
 //! number of pieces and skipped, so the deflate data after it can be inflated raw. The header's CRC, its
 //! modification time, flags other than its optional fields', and reserved bits are not checked.
 

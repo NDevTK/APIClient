@@ -1,4 +1,4 @@
-//! Chromium net/cert/asn1_util.cc at 155.0.8059.84: reading fields out of a DER Certificate (RFC 5280 §4.1
+//! Chromium net/cert/asn1_util.cc at 159.0.8154.112: reading fields out of a DER Certificate (RFC 5280 §4.1
 //! Basic Certificate Fields) without parsing the whole of it.
 
 use crate::pki::parser::Parser;

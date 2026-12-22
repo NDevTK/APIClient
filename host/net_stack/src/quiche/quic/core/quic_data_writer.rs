@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_data_writer.cc at 0b2bc13f: QuicheDataWriter with QUIC's connection IDs and random
+//! quiche/quic/core/quic_data_writer.cc at ac027f30: QuicheDataWriter with QUIC's connection IDs and random
 //! bytes. Its UFloat16 writer is not ported: only gQUIC's ACK frame writes that encoding, and Chrome's client runs
 //! QUIC version 1.
 

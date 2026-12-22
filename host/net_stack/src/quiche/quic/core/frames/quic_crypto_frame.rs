@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_crypto_frame.cc at 0b2bc13f: CRYPTO (RFC 9000 §19.6 CRYPTO Frames).
+//! quiche/quic/core/frames/quic_crypto_frame.cc at ac027f30: CRYPTO (RFC 9000 §19.6 CRYPTO Frames).
 
 use std::fmt;
 

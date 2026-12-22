@@ -1,4 +1,4 @@
-//! BoringSSL pki/verify_certificate_chain_typed_unittest.h at b780f192: VerifyCertificateChainSingleRootTest's
+//! BoringSSL pki/verify_certificate_chain_typed_unittest.h at 7968531b: VerifyCertificateChainSingleRootTest's
 //! typed tests, which verify_certificate_chain's own tests and the path builder's instantiate with their
 //! delegates' Verify. Each case reads its .test file under pki/testdata/verify_certificate_chain_unittest.
 

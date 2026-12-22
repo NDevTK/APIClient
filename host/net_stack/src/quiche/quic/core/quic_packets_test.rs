@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_packets_test.cc at 0b2bc13f, case for case. header_to_string is the port's own: the
+//! quiche/quic/core/quic_packets_test.cc at ac027f30, case for case. header_to_string is the port's own: the
 //! header's operator<<, which quiche's file does not reach.
 
 use std::borrow::Cow;

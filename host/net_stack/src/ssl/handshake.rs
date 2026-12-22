@@ -34,9 +34,6 @@ pub enum Wait {
     CertificateVerify,
     /// ssl_hs_read_change_cipher_spec: read TLS 1.2's ChangeCipherSpec record.
     ReadChangeCipherSpec,
-    /// ssl_hs_early_return: the handshake reports completion before it ends (TLS 1.2 False Start); the
-    /// connection may write, and the next read resumes the handshake.
-    EarlyReturn,
 }
 
 /// handshake_client.cc's client_hs_state_t, for the states this client reaches.
@@ -129,10 +126,6 @@ pub struct SslHandshake {
     pub(super) peer_key: Vec<u8>,
     /// TLS 1.2's key block, derived once and cut for each direction (hs->key_block).
     pub(super) key_block: Vec<u8>,
-    /// The handshake returned early for False Start (in_false_start), and application data may be written
-    /// before it ends (can_early_write).
-    pub(super) in_false_start: bool,
-    pub(super) can_early_write: bool,
     /// The zone's session this handshake offered (ssl->session), kept until the server's ServerHello shows it
     /// resumed in TLS 1.2; a TLS 1.3 resumption moves it into new_session.
     pub(super) session: Option<SslSession>,
@@ -186,8 +179,6 @@ impl SslHandshake {
             certificate_status_expected: false,
             peer_key: Vec::new(),
             key_block: Vec::new(),
-            in_false_start: false,
-            can_early_write: false,
             session: None,
             has_new_session: false,
             cert_verify_result: None,

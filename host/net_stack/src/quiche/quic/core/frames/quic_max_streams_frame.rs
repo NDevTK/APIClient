@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_max_streams_frame.cc at 0b2bc13f: MAX_STREAMS (RFC 9000 §19.11 MAX_STREAMS
+//! quiche/quic/core/frames/quic_max_streams_frame.cc at ac027f30: MAX_STREAMS (RFC 9000 §19.11 MAX_STREAMS
 //! Frames), by which the sender tells the peer how many streams it may open.
 
 use std::fmt;

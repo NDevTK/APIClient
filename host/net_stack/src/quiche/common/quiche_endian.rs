@@ -1,4 +1,4 @@
-//! quiche/common/quiche_endian.h at 0b2bc13f: conversion between host and network byte order, and the lengths of
+//! quiche/common/quiche_endian.h at ac027f30: conversion between host and network byte order, and the lengths of
 //! RFC 9000 §16 Variable-Length Integer Encoding.
 //!
 //! quiche's conversions assume a little-endian host and always swap; these convert with `to_be`/`from_be`, which

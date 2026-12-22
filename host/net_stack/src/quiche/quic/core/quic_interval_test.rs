@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_interval_test.cc at 0b2bc13f, case for case.
+//! quiche/quic/core/quic_interval_test.cc at ac027f30, case for case.
 //! - QuicIntervalConstructorTest's Move and ImplicitConversion have no counterpart: a Rust move is not observable
 //!   and Rust converts no argument implicitly.
 //! - OutputReturnsOstreamRef has none either: Display writes through a Formatter and returns fmt::Result.

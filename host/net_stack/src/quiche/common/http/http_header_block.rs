@@ -1,4 +1,4 @@
-//! quiche/common/http/http_header_block.cc at 0b2bc13f: an HTTP header block, a map from names to values that
+//! quiche/common/http/http_header_block.cc at ac027f30: an HTTP header block, a map from names to values that
 //! keeps insertion order and looks names up ignoring ASCII case.
 //!
 //! A value appended to an existing name is kept as a fragment. The value is the fragments joined by "; " when

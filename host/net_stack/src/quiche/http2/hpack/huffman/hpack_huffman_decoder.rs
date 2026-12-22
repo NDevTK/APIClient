@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/huffman/hpack_huffman_decoder.cc at 0b2bc13f: decodes a string encoded with HPACK's Huffman
+//! quiche/http2/hpack/huffman/hpack_huffman_decoder.cc at ac027f30: decodes a string encoded with HPACK's Huffman
 //! code (RFC 7541 Appendix B Huffman Code) incrementally, as fragments of it arrive.
 //!
 //! A symbol is a byte, or EOS (256). A symbol's canonical is its position when the symbols are sorted by code

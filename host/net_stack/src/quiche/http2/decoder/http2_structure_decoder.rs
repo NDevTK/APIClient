@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/http2_structure_decoder.cc at 0b2bc13f: decodes a fixed-size structure of
+//! quiche/http2/decoder/http2_structure_decoder.cc at ac027f30: decodes a fixed-size structure of
 //! core/http2_structures from one buffer when it is whole there, and otherwise gathers its bytes across buffers
 //! until it is.
 //!

@@ -1,4 +1,4 @@
-//! quiche/common/quiche_random.cc at 0b2bc13f: the random source QUIC draws from. Secure randomness (connection
+//! quiche/common/quiche_random.cc at ac027f30: the random source QUIC draws from. Secure randomness (connection
 //! IDs, stateless reset tokens) comes from the OS, as BoringSSL's RAND_bytes does; insecure randomness (GREASE,
 //! the transport parameters' shuffle, padding choices) comes from xoshiro256++ 1.0, whose per-thread state is
 //! seeded from the OS.

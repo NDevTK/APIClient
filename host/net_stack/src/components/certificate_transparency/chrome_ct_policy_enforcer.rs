@@ -1,4 +1,4 @@
-//! Chromium components/certificate_transparency/chrome_ct_policy_enforcer.cc at 155.0.8059.84: the CT policy
+//! Chromium components/certificate_transparency/chrome_ct_policy_enforcer.cc at 159.0.8154.112: the CT policy
 //! Chrome enforces ("Certificate Transparency in Chrome", the on-or-after 15 April 2022 policy), over the log
 //! list's disqualifications, operators and log types.
 //!

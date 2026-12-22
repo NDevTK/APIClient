@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/http2_structure_decoder_remaining_payload_test.cc at 0b2bc13f, case for case: each
+//! quiche/http2/decoder/http2_structure_decoder_remaining_payload_test.cc at ac027f30, case for case: each
 //! structure decoded through the remaining-payload start and resume, with the payload left at every size from
 //! none to one more than the structure, at every cut RandomDecoderTest makes, from literal bytes and from 100
 //! random encodings (quiche's random_decode_count flag default). The decoder's state is randomized before each

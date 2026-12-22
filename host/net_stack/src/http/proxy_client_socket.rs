@@ -1,4 +1,4 @@
-//! Chromium net/http/proxy_client_socket.cc at 155.0.8059.84: what every tunnelling proxy socket shares: the
+//! Chromium net/http/proxy_client_socket.cc at 159.0.8154.112: what every tunnelling proxy socket shares: the
 //! CONNECT request's head (RFC 9110 §9.3.6 CONNECT) and the handling of a proxy's 407. The two auth functions are
 //! the zone's half of a tunnel's round, since the zone holds the controller (docs/net-stack-design.md §3).
 

@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_padding_frame.cc at 0b2bc13f: PADDING (RFC 9000 §19.1 PADDING Frames).
+//! quiche/quic/core/frames/quic_padding_frame.cc at ac027f30: PADDING (RFC 9000 §19.1 PADDING Frames).
 
 use std::fmt;
 

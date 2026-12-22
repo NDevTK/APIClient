@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/huffman/hpack_huffman_transcoder_test.cc at 0b2bc13f, case for case: strings encoded with
+//! quiche/http2/hpack/huffman/hpack_huffman_transcoder_test.cc at ac027f30, case for case: strings encoded with
 //! the Huffman encoder decode to themselves, in buffers cut many ways. Each parameterized instantiation is one
 //! loop iteration with a fresh fixture. A negative control checks that a wrong expectation fails.
 

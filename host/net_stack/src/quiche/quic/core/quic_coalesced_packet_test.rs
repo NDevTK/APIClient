@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_coalesced_packet_test.cc at 0b2bc13f. A case that expects a QUIC_BUG and goes on after
+//! quiche/quic/core/quic_coalesced_packet_test.cc at ac027f30. A case that expects a QUIC_BUG and goes on after
 //! it runs to the DFAIL under debug assertions and whole on the release arm.
 
 use super::frames::quic_frame::QuicFrame;

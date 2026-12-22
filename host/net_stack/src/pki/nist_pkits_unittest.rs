@@ -1,4 +1,4 @@
-//! BoringSSL pki/nist_pkits_unittest.h and nist_pkits_unittest.cc at b780f192: PkitsTestInfo and the PkitsTest
+//! BoringSSL pki/nist_pkits_unittest.h and nist_pkits_unittest.cc at 7968531b: PkitsTestInfo and the PkitsTest
 //! fixture that runs a PKITS case through a delegate. The cases are pki/testdata/nist-pkits/pkits_testcases-inl.h,
 //! which BoringSSL inlines as C++ and this port reads at run time with `read_pkits_testcases`, so every
 //! expectation comes from that file and none is retyped.

@@ -1,4 +1,4 @@
-//! Chromium net/http/http_auth_preferences.h at 155.0.8059.84, the preferences the Basic handler and the
+//! Chromium net/http/http_auth_preferences.h at 159.0.8154.112, the preferences the Basic handler and the
 //! registry factory read: whether Basic may answer a challenger over cleartext HTTP, the allowed schemes, and the
 //! filter of challengers allowed every registered scheme.
 //!

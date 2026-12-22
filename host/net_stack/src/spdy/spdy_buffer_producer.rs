@@ -1,4 +1,4 @@
-//! Chromium net/spdy/spdy_buffer_producer.cc at 155.0.8059.84: what the write queue holds in place of a buffer,
+//! Chromium net/spdy/spdy_buffer_producer.cc at 159.0.8154.112: what the write queue holds in place of a buffer,
 //! since some frames are made only when they are written (a stream's HEADERS takes its stream id then).
 
 use super::spdy_buffer::SpdyBuffer;

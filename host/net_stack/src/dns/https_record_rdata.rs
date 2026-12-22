@@ -1,4 +1,4 @@
-//! net/dns/https_record_rdata.cc at 155.0.8059.84: the HTTPS record's RDATA (RFC 9460 §2.2 RDATA Wire Format),
+//! net/dns/https_record_rdata.cc at 159.0.8154.112: the HTTPS record's RDATA (RFC 9460 §2.2 RDATA Wire Format),
 //! in AliasMode (priority 0) or ServiceMode with its SvcParams. The service params feed connection setup: ALPN
 //! and no-default-alpn the h3 upgrade, ech the ECH config list, the hints and the port the endpoint.
 

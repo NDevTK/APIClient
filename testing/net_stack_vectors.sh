@@ -8,7 +8,7 @@
 set -eu
 WYCHEPROOF=c0cfeee0654850a5f407628a00381e6e685227cd   # C2SP/wycheproof main, 2026-12-06
 ACVP=c719d09ba78c58c8a2083f0967c23fafb2e088bc         # usnistgov/ACVP-Server master, 2026-12-06
-BORINGSSL=b780f192ce515ed8ed358f6c0947bd7acce438b9    # Chrome 155.0.8059.84's DEPS boringssl_revision
+BORINGSSL=7968531b8f882e3ab4c38fac8d8674231f40442e    # Chrome 159.0.8154.112's DEPS boringssl_revision
 here="$(cd "$(dirname "$0")" && pwd)"
 dir="${1:-${TMPDIR:-/tmp}/net-stack-vectors}"
 while read -r digest path; do

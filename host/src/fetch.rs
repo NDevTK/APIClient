@@ -300,7 +300,7 @@ impl Answer {
     }
 }
 
-/// URLRequestHttpJob::DeterminePrivacyMode (url_request_http_job.cc at 155.0.8059.84) for a send whose
+/// URLRequestHttpJob::DeterminePrivacyMode (url_request_http_job.cc at 159.0.8154.112) for a send whose
 /// credentials are `include_credentials`. Without credentials the request still sends client certificates
 /// (services/network's ShouldSendClientCertificates while kOmitCorsClientCert is disabled, its default), so its
 /// mode is PRIVACY_MODE_ENABLED. With them, the cookie settings answer (CookieSettings::IsPrivacyModeEnabled):

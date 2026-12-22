@@ -498,7 +498,7 @@ static double dlr_band_surplus(const double band[3][4][2], const double whole[4]
 /* css-backgrounds-3 §3.2 "Line Patterns: the border-style properties"' 3-D styles — `inset` "Looks as if the
    content on the inside of the border is sunken into the canvas", `groove` "Looks as if it were carved in the
    canvas. (This is typically achieved by creating a "shadow" from two colors that are slightly lighter and
-   darker than the specified border-color.)" — as Blink's BoxBorderPainter draws them at 155.0.8059.84.
+   darker than the specified border-color.)" — as Blink's BoxBorderPainter draws them at 159.0.8154.112.
    DarkenBoxSide: an inset's top and left, and an outset's bottom and right, take the darker tone. */
 static bool dlr_side_darkens(int side, DisplayBorderStyle style)
 {

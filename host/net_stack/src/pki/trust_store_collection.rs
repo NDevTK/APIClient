@@ -67,7 +67,7 @@ impl TrustStore for TrustStoreCollection<'_> {
     }
 }
 
-/// pki/trust_store_collection_unittest.cc at b780f192, case for case.
+/// pki/trust_store_collection_unittest.cc at 7968531b, case for case.
 #[cfg(test)]
 mod tests {
     use super::*;

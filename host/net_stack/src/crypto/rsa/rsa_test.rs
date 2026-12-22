@@ -1,4 +1,4 @@
-//! BoringSSL crypto/rsa/rsa_test.cc at b780f192, for the public-key operations ported here: ASN1's and
+//! BoringSSL crypto/rsa/rsa_test.cc at 7968531b, for the public-key operations ported here: ASN1's and
 //! BadExponent's refused keys, KeyLimits over the test/ public keys, TestDecrypt's known answer, and
 //! RSAEncryptTest's PKCS#1 v1.5 round trip. A key's private half is the tests' own (test/rsa_private.rs); the
 //! original's private-key, key-generation and OAEP tests cover code the stack does not have. Each constant is

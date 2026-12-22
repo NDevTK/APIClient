@@ -1,4 +1,4 @@
-//! Chromium base/strings/string_number_conversions.cc at 155.0.8059.84: the string-to-number conversions the
+//! Chromium base/strings/string_number_conversions.cc at 159.0.8154.112: the string-to-number conversions the
 //! stack uses.
 
 use super::string_util::is_ascii_whitespace;
@@ -117,7 +117,7 @@ pub fn hex_string_to_span(input: &str, output: &mut [u8]) -> bool {
     true
 }
 
-/// base/strings/string_number_conversions_unittest.cc at 155.0.8059.84: StringToInt64, HexStringToInt64 and the
+/// base/strings/string_number_conversions_unittest.cc at 159.0.8154.112: StringToInt64, HexStringToInt64 and the
 /// HexStringToSpan half of HexStringToBytesStringSpan, case for case.
 #[cfg(test)]
 mod tests {

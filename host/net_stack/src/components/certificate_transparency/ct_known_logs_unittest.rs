@@ -1,4 +1,4 @@
-//! components/certificate_transparency/ct_known_logs_unittest.cc at 155.0.8059.84, with the generated table's
+//! components/certificate_transparency/ct_known_logs_unittest.cc at 159.0.8154.112, with the generated table's
 //! own invariants beside it.
 
 use super::ct_known_logs::{get_disqualified_logs, get_known_logs};

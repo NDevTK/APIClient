@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_string_decoder_listener.h at 0b2bc13f: what HpackStringDecoder reports. quiche
+//! quiche/http2/hpack/decoder/hpack_string_decoder_listener.h at ac027f30: what HpackStringDecoder reports. quiche
 //! decodes through a template parameter and declares this interface for its tests; here it is the trait the
 //! decoder is generic over. HpackStringDecoderVLoggingListener, which only logs, is not ported.
 

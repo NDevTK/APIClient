@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_blocked_frame.cc at 0b2bc13f: that the sender is flow-control blocked but
+//! quiche/quic/core/frames/quic_blocked_frame.cc at ac027f30: that the sender is flow-control blocked but
 //! otherwise ready to send, carried as DATA_BLOCKED and STREAM_DATA_BLOCKED (RFC 9000 §19.12 DATA_BLOCKED
 //! Frames, §19.13 STREAM_DATA_BLOCKED Frames). Advisory and optional.
 

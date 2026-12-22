@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_connection_id_test.cc at 0b2bc13f, case for case.
+//! quiche/quic/core/quic_connection_id_test.cc at ac027f30, case for case.
 
 use super::quic_connection_id::{
     QUIC_DEFAULT_CONNECTION_ID_LENGTH, QuicConnectionId, empty_quic_connection_id,

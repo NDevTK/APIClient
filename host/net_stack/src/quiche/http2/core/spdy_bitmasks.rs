@@ -1,4 +1,4 @@
-//! quiche/http2/core/spdy_bitmasks.h at 0b2bc13f: the masks of a frame header's fields (RFC 9113 §4.1 Frame
+//! quiche/http2/core/spdy_bitmasks.h at ac027f30: the masks of a frame header's fields (RFC 9113 §4.1 Frame
 //! Format).
 
 /// The Stream Identifier's 31 bits, without the reserved bit.

@@ -22,10 +22,10 @@ import { toolIdentity } from "./obj_store.mjs";
 const SELF = fileURLToPath(import.meta.url);
 const ENGINE = dirname(SELF);
 const REPO = "https://skia.googlesource.com/external/github.com/google/wuffs-mirror-release-c.git";
-const COMMIT = "7411f488fe2e2c205c3d3b3d28638b7356522930";
+const COMMIT = "3bbda65fd6e7266f6cd80bc48f0c7ebce4e8f24b";
 const RELEASE = "release/c/wuffs-v0.4.c";
-const RELEASE_SHA256 = "1f8039ef82911604c063f6ac2ed57254bdb17d742aebdeae06356530d4a0fde7";
-const VERSION_STRING = "0.4.0-alpha.10+3966.20260623";
+const RELEASE_SHA256 = "120d99117039dea38544d565744e9b23b489a067b4200930e0bd674dde022a13";
+const VERSION_STRING = "0.4.0-alpha.11+4041.20261018";
 const DEPS_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag + "/DEPS?format=TEXT";
 
 /* The modules compiled: the decoders core/image/image_decoder.c runs Wuffs for (GIF, BMP; WebP, JPEG and PNG are

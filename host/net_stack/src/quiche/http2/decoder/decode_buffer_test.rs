@@ -1,4 +1,4 @@
-//! quiche/http2/decoder/decode_buffer_test.cc at 0b2bc13f, case for case.
+//! quiche/http2/decoder/decode_buffer_test.cc at ac027f30, case for case.
 //! - NonNullBufferRequired has no counterpart, since a slice is never null.
 //! - TwoSubsets and BaseCursorAdvanced are compile errors here. They run as compile_fail doctests on
 //!   DecodeBufferSubset::new and DecodeBuffer::advance_cursor, and DecodeBufferSubset's doctest, which

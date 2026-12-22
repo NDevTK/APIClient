@@ -1,4 +1,4 @@
-//! net/dns/resolve_context.{h,cc} at 155.0.8059.84: what a profile's resolver keeps across DnsSessions, and each
+//! net/dns/resolve_context.{h,cc} at 159.0.8154.112: what a profile's resolver keeps across DnsSessions, and each
 //! nameserver's failures and round-trip times in the current one, which set the period before a transaction falls
 //! back to its next attempt. The field trials GetDefaultFallbackPeriod and GetMaxFallbackPeriod read by connection
 //! type have no group, so both are their defaults. The histograms are not ported.

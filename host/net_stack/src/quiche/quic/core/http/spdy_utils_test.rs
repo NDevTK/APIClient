@@ -1,4 +1,4 @@
-//! quiche/quic/core/http/spdy_utils_test.cc at 0b2bc13f: the ExtractQuicVersionFromAltSvcEntry cases. The
+//! quiche/quic/core/http/spdy_utils_test.cc at ac027f30: the ExtractQuicVersionFromAltSvcEntry cases. The
 //! header-list cases land with the conversions they test (spdy_utils.rs's residual).
 
 use super::spdy_utils::extract_quic_version_from_alt_svc_entry;

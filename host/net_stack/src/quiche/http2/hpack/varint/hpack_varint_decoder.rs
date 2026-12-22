@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/varint/hpack_varint_decoder.cc at 0b2bc13f: decodes an HPACK integer (RFC 7541 §5.1
+//! quiche/http2/hpack/varint/hpack_varint_decoder.cc at ac027f30: decodes an HPACK integer (RFC 7541 §5.1
 //! Integer Representation) resumably across buffers. `start` or `start_extended` takes the byte holding the
 //! prefix, `resume` continues when either returned DecodeInProgress, and `value` is the result once done.
 //!

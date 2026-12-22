@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/hpack_entry_test.cc at 0b2bc13f, case for case. absl::Hash is the standard library's
+//! quiche/http2/hpack/hpack_entry_test.cc at ac027f30, case for case. absl::Hash is the standard library's
 //! hasher here.
 
 use super::hpack_entry::{HpackEntry, HpackLookupEntry};

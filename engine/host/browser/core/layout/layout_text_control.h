@@ -1,5 +1,5 @@
 /* A form control's default intrinsic content size: Blink's LayoutBox::DefaultIntrinsicContentInlineSize and
- * DefaultIntrinsicContentBlockSize at Chromium 155.0.8059.84, for a text field and a textarea over
+ * DefaultIntrinsicContentBlockSize at Chromium 159.0.8154.112, for a text field and a textarea over
  * layout_text_control's GetAvgCharWidth and for a checkbox or radio over its theme part. HTML §15.5.16 "The input element as a text
  * entry widget" states a field's inline size as "converting a character width to pixels" over the `size`
  * attribute and leaves the rounding to the agent; a page observes Chrome's, so it is followed (lane scratchpad

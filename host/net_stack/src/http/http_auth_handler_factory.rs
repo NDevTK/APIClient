@@ -1,4 +1,4 @@
-//! Chromium net/http/http_auth_handler_factory.cc at 155.0.8059.84: making a scheme's handler from a challenge,
+//! Chromium net/http/http_auth_handler_factory.cc at 159.0.8154.112: making a scheme's handler from a challenge,
 //! and the registry that dispatches a challenge to the factory registered for its scheme.
 //!
 //! Named residual. Not covered: the Digest, NTLM and Negotiate factories CreateDefault registers beside Basic

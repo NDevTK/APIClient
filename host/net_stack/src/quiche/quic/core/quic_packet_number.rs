@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_packet_number.cc at 0b2bc13f: a full packet number (RFC 9000 §12.3 Packet Numbers), or
+//! quiche/quic/core/quic_packet_number.cc at ac027f30: a full packet number (RFC 9000 §12.3 Packet Numbers), or
 //! none. Comparing or doing arithmetic on the uninitialized value is a caller's bug; the arithmetic wraps as
 //! quiche's unsigned arithmetic does where its debug checks are off.
 

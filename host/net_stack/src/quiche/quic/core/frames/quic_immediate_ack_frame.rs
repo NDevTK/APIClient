@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_immediate_ack_frame.cc at 0b2bc13f: IMMEDIATE_ACK (draft-ietf-quic-ack-frequency).
+//! quiche/quic/core/frames/quic_immediate_ack_frame.cc at ac027f30: IMMEDIATE_ACK (draft-ietf-quic-ack-frequency).
 
 use std::fmt;
 

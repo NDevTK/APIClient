@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_entry_type_decoder_test.cc at 0b2bc13f, case for case, plus every first byte
+//! quiche/http2/hpack/decoder/hpack_entry_type_decoder_test.cc at ac027f30, case for case, plus every first byte
 //! checked against the RFC 7541 §6 Binary Format pattern of its kind. A negative control checks that a wrong
 //! expected kind or integer fails.
 

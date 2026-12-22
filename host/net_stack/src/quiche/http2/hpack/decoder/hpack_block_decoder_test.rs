@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_block_decoder_test.cc at 0b2bc13f, case for case: the RFC 7541 Appendix C.2,
+//! quiche/http2/hpack/decoder/hpack_block_decoder_test.cc at ac027f30, case for case: the RFC 7541 Appendix C.2,
 //! C.3.1 and C.5.1 blocks and a shuffled computed block, each decoded at every RandomDecoderTest cut. The
 //! collector listens directly, where quiche wraps it in a logging listener, and the decoder's DebugString,
 //! which quiche only checks does not crash, is not ported. A negative control checks that a wrong expected

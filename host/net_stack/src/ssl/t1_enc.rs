@@ -146,7 +146,7 @@ mod tests {
             .collect()
     }
 
-    /// BoringSSL's TLS12-KDF KAT (crypto/fipsmodule/self_check/self_check.cc.inc at b780f192): P_SHA256 with the
+    /// BoringSSL's TLS12-KDF KAT (crypto/fipsmodule/self_check/self_check.cc.inc at 7968531b): P_SHA256 with the
     /// label "FIPS self test" and its terminating zero byte.
     #[test]
     fn boringssl_tls12_kdf_kat() {

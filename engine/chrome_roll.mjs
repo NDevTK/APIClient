@@ -100,7 +100,7 @@ function ourFiles() {
 }
 
 const SOURCE_NAME =
-  /[A-Za-z0-9_][A-Za-z0-9_./+-]*\.(?:\{h,cc\}|\{cc,h\}|cc\.inc|cc|h|mm|c|inc|pl|S|json5?|textproto|proto|mojom|gperf|dat|idl|sb|py|gn)\b/g;
+  /[A-Za-z0-9_][A-Za-z0-9_./+-]*\.(?:\{h,cc\}|\{cc,h\}|cc\.inc|cc|h|mm|c|inc|pl|S|json5?|textproto|proto|mojom|gperf|dat|idl|sb|py|gn)(?!\w)/g;
 const spellings = (token) => {
   const brace = /\.\{(\w+),(\w+)\}$/.exec(token);
   return brace ? [1, 2].map((i) => token.slice(0, brace.index + 1) + brace[i]) : [token];
@@ -237,15 +237,17 @@ function writeDiffs(dir, differing, revs, trees) {
   }
 }
 
-/* Moves `at <revision>` and `(<revision>)` in a comment to the new revision where every upstream file the comment
-   names before it is unchanged or reviewed. "Chrome <version>" names what was measured and stays. */
+/* Moves `at <revision>`, `(<revision>)` and `, <revision>)` in a comment to the new revision where every upstream
+   file the comment names before it is unchanged or reviewed. "Chrome <version>" names what was measured and
+   stays. */
 function moveCitations(files, revs, trees, byName, names, reviewed) {
   const moved = [], left = [], short = (rev) => (VERSION.test(rev) ? rev : rev.slice(0, 8));
   for (const ours of files) {
     if (!/^(host|testing\/native|engine\/host)\//.test(ours.path)) continue;
     let out = "", at = 0;
     for (const [repo, { from, to }] of Object.entries(revs)) {
-      const seen = new RegExp("(?<=\\b(?:at|tag) |\\()(" + from + "|" + short(from) + ")\\b", "g");
+      const rev = "(" + from + "|" + short(from) + ")\\b";
+      const seen = new RegExp("(?<=\\b(?:at|tag)(?: Chromium)? |\\()" + rev + "|(?<=, )" + rev + "(?=\\))", "g");
       const text = ours.text;
       out = ""; at = 0;
       for (const m of text.matchAll(seen)) {
@@ -259,8 +261,8 @@ function moveCitations(files, revs, trees, byName, names, reviewed) {
         const ok = cites.length > 0 && open.length === 0 && !/Chrome(?: for Testing)? \(?$/.test(text.slice(0, m.index));
         (ok ? moved : left).push({ where: ours.path + ":" + line, repo, open });
         if (!ok) continue;
-        out += text.slice(at, m.index) + (m[1] === from ? to : short(to));
-        at = m.index + m[1].length;
+        out += text.slice(at, m.index) + (m[0] === from ? to : short(to));
+        at = m.index + m[0].length;
       }
       ours.text = out + text.slice(at);
     }

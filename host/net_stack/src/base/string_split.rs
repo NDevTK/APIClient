@@ -1,4 +1,4 @@
-//! Chromium base/strings/string_split.cc at 155.0.8059.84: splitting a string into pieces or key-value pairs.
+//! Chromium base/strings/string_split.cc at 159.0.8154.112: splitting a string into pieces or key-value pairs.
 
 use super::string_util::{TrimPositions, trim_whitespace_ascii, trim_whitespace_ascii_bytes};
 
@@ -145,7 +145,7 @@ pub fn split_string_into_key_value_pairs(
     (success, key_value_pairs)
 }
 
-/// base/strings/string_split_unittest.cc at 155.0.8059.84: the SplitStringIntoKeyValuePairs,
+/// base/strings/string_split_unittest.cc at 159.0.8154.112: the SplitStringIntoKeyValuePairs,
 /// SplitStringPieceUsingSubstr and SplitString_Basics cases, case for case, over the string-pair type.
 #[cfg(test)]
 mod tests {

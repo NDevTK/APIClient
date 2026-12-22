@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_reset_stream_at_frame.cc at 0b2bc13f: RESET_STREAM_AT
+//! quiche/quic/core/frames/quic_reset_stream_at_frame.cc at ac027f30: RESET_STREAM_AT
 //! (draft-ietf-quic-reliable-stream-reset), which resets a stream once the receiver has read up to a point.
 
 use std::fmt;

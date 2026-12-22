@@ -1,4 +1,4 @@
-//! Third-party code Chrome 155.0.8059.84 builds, ported: Chromium's //third_party, and BoringSSL b780f192's
+//! Third-party code Chrome 159.0.8154.112 builds, ported: Chromium's //third_party, and BoringSSL 7968531b's
 //! third_party/.
 
 pub mod fiat;

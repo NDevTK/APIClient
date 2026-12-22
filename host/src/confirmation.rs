@@ -3,7 +3,7 @@
 //! (bitmap_font.rs), from text the session serialized or the surface's own. No chrome document or page instance
 //! draws any of it. While it is shown it takes all input: a click acts only on its two controls, Escape cancels,
 //! Return takes the unload prompt's default control, and the rest is dropped. As Chromium's dialog buttons do (ui/views/window/dialog_client_view.cc's InputEventActivationProtector and
-//! ui/views/input_protection/default_input_protection_policy.cc, 155.0.8059.84), an activation within
+//! ui/views/input_protection/default_input_protection_policy.cc, 159.0.8154.112), an activation within
 //! views::GetDoubleClickInterval of the surface showing, of the window moving, or of the previous activation
 //! is ignored.
 

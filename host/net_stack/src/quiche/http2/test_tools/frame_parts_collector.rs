@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/frame_parts_collector.cc at 0b2bc13f: FramePartsCollector, which records each frame a
+//! quiche/http2/test_tools/frame_parts_collector.cc at ac027f30: FramePartsCollector, which records each frame a
 //! listener is told of in a FrameParts. A listener built on it implements FailingHttp2FrameDecoderListener for
 //! the calls it expects and forwards each to the FrameParts these methods return; any other call fails the test.
 //! Its gtest EXPECTs are panics.

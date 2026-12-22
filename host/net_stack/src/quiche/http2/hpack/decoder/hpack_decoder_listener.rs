@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_decoder_listener.h at 0b2bc13f: what HpackDecoder reports, the header list
+//! quiche/http2/hpack/decoder/hpack_decoder_listener.h at ac027f30: what HpackDecoder reports, the header list
 //! of each block. HpackDecoderNoOpListener, which no member-3 code uses, is not ported.
 
 pub trait HpackDecoderListener {

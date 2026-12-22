@@ -1,4 +1,4 @@
-//! BoringSSL pki/path_builder_pkits_unittest.cc at b780f192: every PKITS suite through CertPathBuilder, with the
+//! BoringSSL pki/path_builder_pkits_unittest.cc at 7968531b: every PKITS suite through CertPathBuilder, with the
 //! first certificate as the trust anchor, the rest but the target from a static source, and each certificate
 //! but the anchor checked against the case's CRLs by CheckCRL, hard-failing as PKITS §4.4 asks. The cases
 //! needing what crl.rs does not process (CRLs signed outside the chain, non-URI or relative distribution point

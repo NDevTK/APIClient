@@ -1,5 +1,5 @@
 //! Closing the handles system DLLs opened while the program started, as
-//! sandbox/win/src/handle_closer_agent.cc at Chromium 155.0.8059.84 does: such a handle keeps the access the
+//! sandbox/win/src/handle_closer_agent.cc at Chromium 159.0.8154.112 does: such a handle keeps the access the
 //! initial token had, which the final token would be refused.
 
 use windows_sys::Wdk::Foundation::{

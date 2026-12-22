@@ -1,4 +1,4 @@
-//! Chromium net/spdy/header_coalescer.cc at 155.0.8059.84: the SpdyHeadersHandlerInterface that collects a
+//! Chromium net/spdy/header_coalescer.cc at 159.0.8154.112: the SpdyHeadersHandlerInterface that collects a
 //! received field block into an HttpHeaderBlock and refuses the block at its first malformed field (RFC 9113
 //! §8.1.1 Malformed Messages): an empty name, a pseudo-header after a regular field (§8.3 HTTP Control Data), a
 //! name that is not a token or has an uppercase letter (§8.2.1 Field Validity), a field section past the

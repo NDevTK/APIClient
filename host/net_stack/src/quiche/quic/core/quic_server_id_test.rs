@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_server_id_test.cc at 0b2bc13f, case for case. QuicServerIdHash is the derived Hash
+//! quiche/quic/core/quic_server_id_test.cc at ac027f30, case for case. QuicServerIdHash is the derived Hash
 //! over the fields absl::Hash combines, through std's hasher.
 
 use std::hash::{BuildHasher, RandomState};

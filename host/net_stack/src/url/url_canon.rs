@@ -1,4 +1,4 @@
-//! Chromium url/url_canon.h at 155.0.8059.84: the types the canonicalizers share. Chromium's CanonOutput is a
+//! Chromium url/url_canon.h at 159.0.8154.112: the types the canonicalizers share. Chromium's CanonOutput is a
 //! growable buffer of code units, which here is a Vec; each canonicalizer is in the file that defines it.
 
 use super::third_party::mozilla::url_parse::{Component, Parsed};

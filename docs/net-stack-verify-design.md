@@ -2,7 +2,7 @@
 
 Base: origin/main 5ae51dc84. How each claim was obtained:
 - **fetched**: read from bytes fetched with curl. Approved by the coordinator after net7's first draft, with its notes on AIA egress and the revocation default folded in.
-  - Chromium sources are at tag 155.0.8059.84, fetched into the lanes' scratchpads, which do not outlive the session: refetch by path at the tag.
+  - Chromium sources are at tag 155.0.8059.84, where these readings were taken; the port follows `engine/followed_chromium.json`, and each file's header names its tag.
   - BoringSSL sources are at b780f192ce515ed8ed358f6c0947bd7acce438b9, the boringssl_revision in that tag's DEPS. The pki/ sources likewise.
 - **crate**: read in the rustls-webpki 0.103.17 .crate from static.crates.io.
 - **inferred**: stated as inferred.
@@ -80,7 +80,7 @@ The pref defaults come from net/cert/cert_verifier.h's Config (fetched): `bool e
 - VERIFY_REV_CHECKING_REQUIRED_LOCAL_ANCHORS (hard fail) applies only to non-public roots.
 
 ### CT (chrome_ct_policy_enforcer.cc, fetched)
-- Compliance comes from the SCTs: embedded, TLS extension, OCSP.
+- Compliance comes from the SCTs: embedded or in the TLS extension. Chrome 159 reads none from OCSP.
 - They are checked against the built-in log list, Chrome's components/certificate_transparency data at the tag.
 - The count and diversity policy depends on certificate lifetime, with 180 days as the boundary.
 - Enforcement only while IsLogDataTimely: fewer than 70 days since log_list_date.
@@ -92,7 +92,7 @@ The pref defaults come from net/cert/cert_verifier.h's Config (fetched): `bool e
 - AssignVerifyResult gives the net error (ERR_CERT_*) and the verified chain.
 - It also gives public_key_hashes, which HPKP (TransportSecurityState::CheckPublicKeyPins in HandleVerifyResult) reads.
 - VerifyNameMatch(hostname) gives CERT_STATUS_COMMON_NAME_INVALID: SAN only, no CN fallback.
-- Validity too long (MTC lifetime) and MTC revocation: the MTC/plants04 anchors exist in 155. pki/ has merkle_tree.cc and path_builder_unittest/mtc_plants04.
+- Validity too long (MTC lifetime) and MTC revocation: pki/ has merkle_tree.cc and, at 159, path_builder_unittest/mtc_plants07; kVerifyMTCs is off.
 
 ### AIA (cert_issuer_source_aia.cc, fetched)
 - At most kMaxFetchesPerCert = 5 URLs per certificate.
@@ -123,9 +123,9 @@ The PEM bundle went with curl in the switch commit; a test's or an intercepting 
 InstanceParams.additional_trust_anchors (the zone's Configure, host/net/src/protocol.rs).
 
 How a constraint is evaluated:
-- A min/max_version constraint is evaluated against the followed Chrome version, 155.0.8059.84, a constant beside the table.
+- A min/max_version constraint is evaluated against the followed Chrome version, a constant beside the table.
 - sct_not_after is evaluated against the SCTs' timestamps.
-- So the same anchor answers as Chrome 155 does.
+- So the same anchor answers as the followed Chrome does.
 
 ### The CRLSet, beside the Root Store
 The Root Store is a build constant: the tables above, generated at the followed tag and checked in. The CRLSet is not at the tag; it is component data. Fetched at 155.0.8059.84:
@@ -184,7 +184,7 @@ A fork would replace the parser's model, the path builder, the chain verifier an
 5. TrustStoreChrome from the generated table, with CheckChromeRootConstraints.
 6. CT: SCT parsing, log list, ChromeCTPolicyEnforcer.
 7. CRLSet; ocsp.cc for stapled results; AIA via the zone (section 4).
-8. MTC (merkle_tree.cc, plants04 anchors).
+8. MTC (merkle_tree.cc, plants07 anchors).
 
 Each step is a residual at the verifier's entry until built. The entry DFAILs (debug_assert) on a construct it does not handle. It never answers "valid" for one.
 

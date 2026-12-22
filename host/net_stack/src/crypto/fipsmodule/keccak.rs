@@ -7,6 +7,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeccakConfig {
     Sha3_256,
+    Sha3_384,
     Sha3_512,
     Shake128,
     Shake256,
@@ -138,6 +139,7 @@ impl KeccakSt {
     pub fn new(config: KeccakConfig) -> Self {
         let (capacity_bytes, required_out_len) = match config {
             KeccakConfig::Sha3_256 => (512 / 8, 32),
+            KeccakConfig::Sha3_384 => (768 / 8, 48),
             KeccakConfig::Sha3_512 => (1024 / 8, 64),
             KeccakConfig::Shake128 => (256 / 8, 0),
             KeccakConfig::Shake256 => (512 / 8, 0),
@@ -204,7 +206,7 @@ impl KeccakSt {
     /// keccak_finalize: the configuration's domain-separation bits and pad10*1 (FIPS 202 §5.1, §6.1, §6.2).
     fn finalize(&mut self) {
         let terminator = match self.config {
-            KeccakConfig::Sha3_256 | KeccakConfig::Sha3_512 => 0x06,
+            KeccakConfig::Sha3_256 | KeccakConfig::Sha3_384 | KeccakConfig::Sha3_512 => 0x06,
             KeccakConfig::Shake128 | KeccakConfig::Shake256 => 0x1f,
         };
         xor_byte(&mut self.state, self.absorb_offset, terminator);
@@ -277,10 +279,11 @@ mod tests {
     /// output; testing/net_stack_vectors.sh runs the whole file (KeccakTestVectors).
     #[test]
     fn keccak_test_vectors() {
-        for (input, sha3_256, sha3_512, shake128, shake256) in [
+        for (input, sha3_256, sha3_384, sha3_512, shake128, shake256) in [
             (
                 "",
                 "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a",
+                "0c63a75b845e4f7d01107d852e4c2485c51a50aaaa94fc61995e71bbee983a2ac3713831264adb47fb6bd1e058d5f004",
                 "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26",
                 "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26",
                 "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f",
@@ -288,6 +291,7 @@ mod tests {
             (
                 "33",
                 "1bf0b26eb2090599dd68cbb42c86a674cb07ab7adc103ad3ccdf521bb79056b9",
+                "5f9714f2c47c4ee6af02e96db42b64a3750f5ec5f3541d1a1a6fd20d3632395c55439e208557e782f22a9714885b6e0c",
                 "73fb266a903f956a9034d52c2d2793c37fddc32077898f5d871173da1d646fb80bbc21a0522390b75d3bcc88bd78960bdb73be323ad5fc5b3a16089992957d3a",
                 "0a7fddc22e37eaf05b744459f6129fd1c97cb501aaf497ecb6d5d9b1cfadcbf5",
                 "08946cd494a2c00b0e9321af0c225309e9d1b9d14ce8eeb4ed5182031c3f29b0",
@@ -295,6 +299,7 @@ mod tests {
         ] {
             let input = hex(input);
             assert_eq!(keccak(&input, KeccakConfig::Sha3_256, 32), hex(sha3_256));
+            assert_eq!(keccak(&input, KeccakConfig::Sha3_384, 48), hex(sha3_384));
             assert_eq!(keccak(&input, KeccakConfig::Sha3_512, 64), hex(sha3_512));
             assert_eq!(keccak(&input, KeccakConfig::Shake128, 32), hex(shake128));
             assert_eq!(keccak(&input, KeccakConfig::Shake256, 32), hex(shake256));

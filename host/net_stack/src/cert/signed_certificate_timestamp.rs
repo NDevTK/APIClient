@@ -1,4 +1,4 @@
-//! Chromium net/cert/signed_certificate_timestamp.h and .cc at 155.0.8059.84: the SignedCertificateTimestamp of
+//! Chromium net/cert/signed_certificate_timestamp.h and .cc at 159.0.8154.112: the SignedCertificateTimestamp of
 //! RFC 6962 §3.2, the DigitallySigned it carries, and the signed entry its signature covers.
 
 use crate::base::time::Time;

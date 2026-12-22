@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_utils.cc at 0b2bc13f: the connection ID length checks. The rest of QuicUtils lands
+//! quiche/quic/core/quic_utils.cc at ac027f30: the connection ID length checks. The rest of QuicUtils lands
 //! with the connection (member 6 of docs/net-stack-design.md §4 step 10), its first caller.
 
 use super::quic_connection_id::{

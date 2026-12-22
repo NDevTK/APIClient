@@ -1,4 +1,4 @@
-//! Chromium net/http/http_proxy_client_socket.cc at 155.0.8059.84: a tunnel through an HTTP proxy (RFC 9110
+//! Chromium net/http/http_proxy_client_socket.cc at 159.0.8154.112: a tunnel through an HTTP proxy (RFC 9110
 //! §9.3.6 CONNECT). The tunnel stands once the proxy answers 200 with nothing after its head; a 407 is answered by
 //! RestartWithAuth on the same connection once its body is drained; any other answer fails the tunnel, so no
 //! proxy byte reaches the page as the origin's. The auth controller is the zone's (docs/net-stack-design.md §3):

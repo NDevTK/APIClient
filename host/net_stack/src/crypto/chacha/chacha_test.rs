@@ -1,4 +1,4 @@
-//! BoringSSL's crypto/chacha/chacha_test.cc at b780f192. Its ABI case is not ported: there is no assembly.
+//! BoringSSL's crypto/chacha/chacha_test.cc at 7968531b. Its ABI case is not ported: there is no assembly.
 //! CRYPTO_chacha_20 works in place here, so each case's separate-buffer and in-place runs are one.
 
 use super::crypto_chacha_20;

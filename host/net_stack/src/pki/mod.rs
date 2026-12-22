@@ -1,4 +1,4 @@
-//! X.509 certificate verification as Chrome runs it: a port of BoringSSL's pki/ library at b780f192, one module
+//! X.509 certificate verification as Chrome runs it: a port of BoringSSL's pki/ library at 7968531b, one module
 //! per BoringSSL file and named as it is (docs/net-stack-verify-design.md §3). der::Input is a byte slice here,
 //! its comparisons and string views the slice's own.
 //!

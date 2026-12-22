@@ -1,4 +1,4 @@
-//! quiche/common/quiche_data_reader.cc at 0b2bc13f: a cursor over borrowed bytes that reads fixed-width integers
+//! quiche/common/quiche_data_reader.cc at ac027f30: a cursor over borrowed bytes that reads fixed-width integers
 //! in a chosen byte order, length-prefixed strings and RFC 9000 §16 variable-length integers.
 //!
 //! A read that runs past the end fails and moves the cursor to the end, so every later read fails too. A failed

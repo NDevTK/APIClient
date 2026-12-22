@@ -1,5 +1,5 @@
 /* Blink's locale-to-script mapping for font selection (third_party/blink/renderer/platform/text/
- * locale_to_script_mapping.cc at Chromium 155.0.8059.84): the script a content language selects fonts for,
+ * locale_to_script_mapping.cc at Chromium 159.0.8154.112): the script a content language selects fonts for,
  * which the followed Chrome's per-character fallback passes on as its locale. Its two tables are that file's
  * kScriptNameCodeList and kLocaleScriptList, generated from the fetched source. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FONTS_LOCALE_TO_SCRIPT_MAPPING_H

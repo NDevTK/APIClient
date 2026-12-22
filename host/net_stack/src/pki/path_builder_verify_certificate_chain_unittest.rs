@@ -1,4 +1,4 @@
-//! BoringSSL pki/path_builder_verify_certificate_chain_unittest.cc at b780f192: the
+//! BoringSSL pki/path_builder_verify_certificate_chain_unittest.cc at 7968531b: the
 //! VerifyCertificateChainSingleRootTest cases through CertPathBuilder, with the chain's last certificate in a
 //! TrustStoreInMemory and the rest in a CertIssuerSourceStatic. Each compares only whether a valid path was
 //! found, and its policy set, since the errors of a built path differ from the chain's.

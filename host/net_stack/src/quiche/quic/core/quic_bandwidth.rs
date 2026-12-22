@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_bandwidth.cc at 0b2bc13f: a bandwidth in bits per second, never negative.
+//! quiche/quic/core/quic_bandwidth.cc at ac027f30: a bandwidth in bits per second, never negative.
 //!
 //! Where C++ mixes the signed bit rate with the unsigned kNumMicrosPerSecond or a QuicByteCount, the signed
 //! operand converts to unsigned as C++'s usual arithmetic conversions convert it; the `as u64` casts below are

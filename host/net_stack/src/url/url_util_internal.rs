@@ -1,4 +1,4 @@
-//! Chromium url/url_util_internal.h at 155.0.8059.84: the scheme comparison url_parse and the canonicalizers
+//! Chromium url/url_util_internal.h at 159.0.8154.112: the scheme comparison url_parse and the canonicalizers
 //! share with url_util.
 
 use super::third_party::mozilla::url_parse::Component;

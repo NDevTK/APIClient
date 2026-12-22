@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/decoder/hpack_entry_decoder.cc at 0b2bc13f: decodes one HPACK entry (RFC 7541 §6 Binary
+//! quiche/http2/hpack/decoder/hpack_entry_decoder.cc at ac027f30: decodes one HPACK entry (RFC 7541 §6 Binary
 //! Format), its kind and integer and then any literal name and value, resumably across buffers, reporting each
 //! part to an HpackEntryDecoderListener as it is decoded.
 

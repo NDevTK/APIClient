@@ -1,4 +1,4 @@
-//! quiche/quic/core/frames/quic_window_update_frame.cc at 0b2bc13f: flow control updates of a stream or the
+//! quiche/quic/core/frames/quic_window_update_frame.cc at ac027f30: flow control updates of a stream or the
 //! connection, carried as MAX_STREAM_DATA and MAX_DATA (RFC 9000 §19.10 MAX_STREAM_DATA Frames, §19.9 MAX_DATA
 //! Frames). Like SPDY's WINDOW_UPDATE, but with an absolute maximum rather than a delta.
 

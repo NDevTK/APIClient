@@ -1,4 +1,4 @@
-//! The packet protection key schedule of quiche/quic/core/crypto/crypto_utils.cc at 0b2bc13f: the Initial
+//! The packet protection key schedule of quiche/quic/core/crypto/crypto_utils.cc at ac027f30: the Initial
 //! secrets (RFC 9001 §5.2 Initial Secrets), each secret's key, IV and header protection key (§5.1 Packet
 //! Protection Keys), the next key phase's secret (§6.1 Initiating a Key Update) and the Retry Integrity Tag
 //! (§5.8 Retry Packet Integrity). Not ported: what only gQUIC's QUIC_CRYPTO handshake calls (DeriveKeys,

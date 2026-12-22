@@ -1,4 +1,4 @@
-//! Chromium net/spdy/header_coalescer_test.cc at 155.0.8059.84, case for case. ExpectEntry reads the NetLog entry
+//! Chromium net/spdy/header_coalescer_test.cc at 159.0.8154.112, case for case. ExpectEntry reads the NetLog entry
 //! Chromium writes for a refused field; here it reads the coalescer's InvalidHeader, which holds the same name,
 //! value and error, the name's bytes as received where the NetLog escapes them for its JSON. Controls: the bytes a
 //! value may hold are field-content's (RFC 9110 §5.5 Field Values), and a field after a refused one is neither

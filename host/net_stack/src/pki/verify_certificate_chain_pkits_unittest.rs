@@ -1,4 +1,4 @@
-//! BoringSSL pki/verify_certificate_chain_pkits_unittest.cc at b780f192: the PKITS suites that need no CRL,
+//! BoringSSL pki/verify_certificate_chain_pkits_unittest.cc at 7968531b: the PKITS suites that need no CRL,
 //! through VerifyCertificateChain with the first certificate as the trust anchor. 4.7.4 and 4.7.5 are disabled
 //! there, since they need CRL checking, and are disabled here by the same names.
 

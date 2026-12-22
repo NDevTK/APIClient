@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_tag.cc at 0b2bc13f: QuicTag, a four-byte label whose first character is its low byte,
+//! quiche/quic/core/quic_tag.cc at ac027f30: QuicTag, a four-byte label whose first character is its low byte,
 //! as a connection option or a transport parameter's Google tag carries it.
 
 pub type QuicTag = u32;

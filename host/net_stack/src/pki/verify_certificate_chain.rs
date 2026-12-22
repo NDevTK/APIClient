@@ -1602,7 +1602,7 @@ pub fn verify_certificate_is_self_signed(
     true
 }
 
-/// pki/verify_certificate_chain_unittest.cc at b780f192: VerifyCertificateChainSingleRootTest's typed tests
+/// pki/verify_certificate_chain_unittest.cc at 7968531b: VerifyCertificateChainSingleRootTest's typed tests
 /// (verify_certificate_chain_typed_unittest.rs) through VerifyCertificateChainTestDelegate, and the three
 /// VerifyCertificateIsSelfSigned tests.
 #[cfg(test)]

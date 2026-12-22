@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/huffman/hpack_huffman_decoder_test.cc at 0b2bc13f, case for case. ReloadableFlag8BitTable
+//! quiche/http2/hpack/huffman/hpack_huffman_decoder_test.cc at ac027f30, case for case. ReloadableFlag8BitTable
 //! runs with the flag true, the one decoder ported. The file's HpackHuffmanDecoderTest fixture, a
 //! RandomDecoderTest none of its cases decode through, is not ported. Negative controls check that EOS and a
 //! wrongly padded string are refused and that a wrong expectation fails.

@@ -12,7 +12,7 @@
 
 use apiclient_net_stack::ssl::client_hello::{Platform, client_hello};
 use apiclient_net_stack::ssl::ssl_config::{SslConfig, SslContextConfig};
-use apiclient_net_stack::ssl::ssl_lib::{HandshakeStatus, Ssl};
+use apiclient_net_stack::ssl::ssl_lib::Ssl;
 use apiclient_net_stack::ssl::ssl_session::SslSession;
 use apiclient_net_stack::ssl::tls_record::{Reason, SslError};
 
@@ -68,11 +68,7 @@ fuzz_target!(|data: &[u8]| {
             ssl.provide_input(&record);
         }
     }
-    let result = match do_handshake_trusting(&mut ssl) {
-        Ok(HandshakeStatus::Complete) if ssl.in_false_start() => ssl.read().map(|_| ()),
-        r => r.map(|_| ()),
-    };
-    if let Err(e) = result {
+    if let Err(e) = do_handshake_trusting(&mut ssl) {
         check_failure(&mut ssl, e);
     }
 });

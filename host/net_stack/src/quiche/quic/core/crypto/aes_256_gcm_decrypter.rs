@@ -1,4 +1,4 @@
-//! quiche/quic/core/crypto/aes_256_gcm_decrypter.cc at 0b2bc13f: AES-256-GCM packet protection's removal (RFC 9001 §5.3
+//! quiche/quic/core/crypto/aes_256_gcm_decrypter.cc at ac027f30: AES-256-GCM packet protection's removal (RFC 9001 §5.3
 //! AEAD Usage) with its header protection, a TLS 1.3 cipher suite's.
 
 use super::aead_base_encrypter::{AUTH_TAG_SIZE, AeadAlgorithm, MAX_NONCE_SIZE};

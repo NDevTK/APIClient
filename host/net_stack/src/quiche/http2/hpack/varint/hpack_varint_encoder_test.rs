@@ -1,4 +1,4 @@
-//! quiche/http2/hpack/varint/hpack_varint_encoder_test.cc at 0b2bc13f, case for case. The rows were generated
+//! quiche/http2/hpack/varint/hpack_varint_encoder_test.cc at ac027f30, case for case. The rows were generated
 //! from the fetched file (8 short, 41 long and 8 last-byte-zero rows). A negative control checks that a wrong
 //! expected encoding fails.
 

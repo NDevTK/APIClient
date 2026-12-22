@@ -19,10 +19,10 @@ import { toolIdentity } from "./obj_store.mjs";
 const SELF = fileURLToPath(import.meta.url);
 const ENGINE = dirname(SELF);
 const REPO = "https://chromium.googlesource.com/chromium/deps/icu.git";
-const COMMIT = "6ebb40c594776cc2c21ea14df85a2a89a328b364";
+const COMMIT = "d3c612f4414600bd06a68db89944df130b5bc248";
 const ICU_VERSION = "78.2";
 const DATA = "common/icudtl.dat";
-const DATA_SHA256 = "495c45cc7a65562ec461f860c310c6b66e006acd96833f61d1aa31f77fe18cf1";
+const DATA_SHA256 = "eccdb4c815b98d90dba72c85f156ca3ced5a2625923655f50d8702217951d15c";
 const DEPS_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag + "/DEPS?format=TEXT";
 
 /* BUILD.gn's icu_config defines, which it makes public: every ICU object and every C++ unit that includes ICU's

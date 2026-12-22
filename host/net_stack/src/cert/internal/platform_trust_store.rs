@@ -1,4 +1,4 @@
-//! Chromium net/cert/internal/platform_trust_store.h at 155.0.8059.84: the person's own trust settings, which
+//! Chromium net/cert/internal/platform_trust_store.h at 159.0.8154.112: the person's own trust settings, which
 //! SystemTrustStoreChrome asks before the Chrome Root Store. Chromium's implementations (TrustStoreNSS,
 //! TrustStoreWin, TrustStoreMac) ask the OS on every GetTrust and SyncGetIssuersOf. Each of their answers is a
 //! function of the certificate's DER and the OS store's contents, so here a sandboxed reader per OS writes, for
@@ -115,7 +115,7 @@ impl TrustStore for PlatformTrustStore {
     }
 }
 
-/// BoringSSL pki/trust_store_collection_unittest.cc at b780f192, case for case, its TrustStoreInMemory stores
+/// BoringSSL pki/trust_store_collection_unittest.cc at 7968531b, case for case, its TrustStoreInMemory stores
 /// PlatformTrustStores whose records are all issuers; an issuer comes back as a certificate parsed from the
 /// snapshot, so it is compared by DER. Then this port's own cases for the snapshot's rules.
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! net/dns/dns_tcp_attempt.{h,cc} at 155.0.8059.84: an attempt over TCP, on a connection of its own. Each message
+//! net/dns/dns_tcp_attempt.{h,cc} at 159.0.8154.112: an attempt over TCP, on a connection of its own. Each message
 //! follows its two-octet length (RFC 1035 §4.2.2 TCP usage), and the length and the query are two writes.
 
 use std::cell::{Cell, Ref, RefCell};

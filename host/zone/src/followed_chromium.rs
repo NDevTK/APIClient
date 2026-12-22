@@ -102,21 +102,21 @@ mod tests {
     /// (testing/followed_platform_row.mjs checks each against its navigation's request fields).
     #[test]
     fn measured_rows() {
-        let ua = "\"Chromium\";v=\"155\", \"Not(A:Brand\";v=\"24\"";
+        let ua = "\"Chromium\";v=\"159\", \"Not/A)Brand\";v=\"8\"";
         let want = [
             (
                 "linux-x86_64",
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
                 "\"Linux\"",
             ),
             (
                 "windows-x86_64",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
                 "\"Windows\"",
             ),
             (
                 "macos-arm64",
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
                 "\"macOS\"",
             ),
         ];

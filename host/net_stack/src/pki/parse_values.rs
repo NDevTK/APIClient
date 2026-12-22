@@ -252,7 +252,7 @@ pub fn parse_bmp_string(input: &[u8]) -> Option<String> {
     Some(out)
 }
 
-/// pki/parse_values_unittest.cc at b780f192, case for case.
+/// pki/parse_values_unittest.cc at 7968531b, case for case.
 #[cfg(test)]
 mod tests {
     use super::*;

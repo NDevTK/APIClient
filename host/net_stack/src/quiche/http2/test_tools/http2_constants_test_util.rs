@@ -1,4 +1,4 @@
-//! quiche/http2/test_tools/http2_constants_test_util.cc at 0b2bc13f: every known error code and settings
+//! quiche/http2/test_tools/http2_constants_test_util.cc at ac027f30: every known error code and settings
 //! parameter, and the flags each frame type defines.
 
 use crate::quiche::http2::core::http2_constants::{

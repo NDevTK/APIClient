@@ -1,4 +1,4 @@
-//! quiche/quic/core/quic_data_reader.cc at 0b2bc13f: QuicheDataReader with QUIC's connection IDs. Its UFloat16
+//! quiche/quic/core/quic_data_reader.cc at ac027f30: QuicheDataReader with QUIC's connection IDs. Its UFloat16
 //! reader is not ported: only gQUIC's ACK frame reads that encoding, and Chrome's client runs QUIC version 1.
 
 use std::ops::{Deref, DerefMut};
