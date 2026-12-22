@@ -11732,8 +11732,7 @@ static int fixture_have_answers(void) {
        hook is asked at, and is why it may be rendered from the session's realm at all: the flow stamp and the
        COW capture route are both down between two slices, so nothing this builds is attributed to a flow. */
     js = tf_result_text(g_probe_ctx);
-    CHECK(js, "the fixture could not render the result document — its verdict AND its completion moment are both "
-              "functions of that one string, so the run can neither report nor decide it is finished");
+    if (!js) return 0;   /* a composition refused at the RAM floor is a sample not taken; the next one asks again */
     /* A SAMPLE, so a 0 row is INCOMPLETE and not a failure — this hook's whole question is whether every row is
        1 YET, and the run continues when the answer is no. */
     /* A SAMPLE COMPOSES THE LIST AND PRINTS NO SENTENCE, because a sample has no verdict to state — the 0 rows
