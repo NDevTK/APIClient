@@ -15,8 +15,6 @@
 #include "quickjs.h"
 #include "solver/solve.h"
 #include "solver/concolic.h"
-#include "solver/endpoint.h"
-#include "solver/engine.h"
 #include "core/html/hyperlink.h"
 #include "core/html/hyperlink_audit.h"
 #include "core/html/hyperlink_download.h"
@@ -466,7 +464,7 @@ int hyperlink_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSVa
         r = session_history_fragment_nav_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, 0, NULL, involvement, JS_NULL,
                                               in, out_cb, out_argc);
     else if (*phase == LINK_DOCUMENT)
-        r = navigable_navigate_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, NULL, NULL, involvement, JS_NULL, in,
+        r = navigable_navigate_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, JS_UNDEFINED, NULL, involvement, JS_NULL, in,
                                     out_cb, out_argc);
     else if (*phase == LINK_DOWNLOAD)
         r = hyperlink_download_call(ctx, call_phase, cb, cb_cap, JS_UNDEFINED, JS_UNDEFINED, involvement, in, out_cb,
@@ -497,28 +495,20 @@ enter:
     DCHECK(JS_IsString(hrefv) || concolic_is(hrefv),
            "a hyperlink with no href was picked as an activation target — hyperlink_has_activation is what decides "
            "that, and it reads the same attribute");
-    /* A request holding a value with no example never leaves, so a link to one is recorded and the document stays.
-       Named residual. Not covered: the rest of the activation over such an href (its pings, its download, the
-       navigable its target names and the navigate event). Next diff builds: each step over the unknown as its operand.
-       Absence shows as: a `navigate` listener that a click on such a link does not run. */
-    if (link_href_unaddressed(ctx, hrefv)) {
-        address = link_address_value(ctx, el, hrefv, NULL);
-        endpoint_record(ctx, "GET", address, NULL, 0, NULL, engine_prov_of_running_path(),
-                        engine_driven_of_running_path(), EPD_NAVIGATION, FETCH_CREDENTIALS_UNPLACED);
-        JS_FreeValue(ctx, address);
-        JS_FreeValue(ctx, hrefv);
-        *phase = LINK_CHOOSE;
-        return JS_STEP_DONE;
+    /* Steps 4, 5 and 9. `url` is NULL where the href has no bytes, which navigates its target to the unknown.
+       Named residual. Not covered: the pings and the download of a link to such an href, and a noopener target's
+       record of it. Next diff builds: each over the unknown as its operand, with window.open's. Absence shows as: a
+       `<a download>` whose unknown href is recorded as a navigation. */
+    if (!link_href_unaddressed(ctx, hrefv)) {
+        href = link_href_bytes(ctx, hrefv);
+        url = link_url_string(ctx, href);
+        JS_FreeCString(ctx, href);
+        if (!url) {
+            JS_FreeValue(ctx, hrefv);
+            return JS_STEP_DONE;
+        }
     }
-    /* Steps 4, 5 and 9. */
-    href = link_href_bytes(ctx, hrefv);
-    url = link_url_string(ctx, href);
-    JS_FreeCString(ctx, href);
-    if (!url) {
-        JS_FreeValue(ctx, hrefv);
-        return JS_STEP_DONE;
-    }
-    if (*phase == LINK_CHOOSE) {
+    if (*phase == LINK_CHOOSE && url) {
         hyperlink_audit_send(ctx, el, url);
         if (hyperlink_download_wanted(ctx, el, url)) {
             address = link_address_value(ctx, el, hrefv, url);
@@ -574,7 +564,7 @@ enter:
     if (at_destination || !window_proxy_is(navigable)) goto out;
     /* §7.4.2.2 step 16: a destination that differs from the active entry's URL in its fragment alone is navigated to as
        a fragment. Either navigate runs the page's `navigate` listeners, so the behavior parks on it. */
-    if (JS_VALUE_GET_PTR(navigable) == JS_VALUE_GET_PTR(document_window_proxy(ctx)) &&
+    if (url && JS_VALUE_GET_PTR(navigable) == JS_VALUE_GET_PTR(document_window_proxy(ctx)) &&
         session_history_is_fragment_navigation(ctx, url)) {
         address = link_address_value(ctx, el, hrefv, url);
         *phase = LINK_FRAGMENT;
@@ -585,8 +575,14 @@ enter:
         goto out;
     }
     *phase = LINK_DOCUMENT;
-    r = navigable_navigate_call(ctx, call_phase, cb, cb_cap, navigable, url, referrer_policy, involvement, el,
+    address = link_address_value(ctx, el, hrefv, url);
+    if (url && concolic_is(address) && !concolic_example_present(address)) {   /* unknown in its fragment alone */
+        JS_FreeValue(ctx, address);
+        address = link_address_value(ctx, el, JS_UNDEFINED, url);
+    }
+    r = navigable_navigate_call(ctx, call_phase, cb, cb_cap, navigable, address, referrer_policy, involvement, el,
                                 JS_UNDEFINED, out_cb, out_argc);
+    JS_FreeValue(ctx, address);
     if (r <= 0) {
         *phase = LINK_CHOOSE;
         r = r < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;

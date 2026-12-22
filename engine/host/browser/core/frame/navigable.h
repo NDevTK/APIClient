@@ -455,10 +455,11 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
 /* navigable_navigate_begin and _run as a request the caller's machine parks on, for "auto" history handling and no
    documentResource: a call into a door whose state is the record, in the request buffer `cb` (at least
    NAVIGABLE_NAVIGATE_CB_SLOTS) under `phase`. The first leg answers JS_STEP_CALL or 0 when nothing was owed; the
-   resume consumes `in` and answers 0, or a negative code when it threw. For a link's activation behaviour. */
+   resume consumes `in` and answers 0, or a negative code when it threw. `url` is a String, or the unknown it was
+   computed from (NavigationComputed's). For a link's activation behaviour. */
 #define NAVIGABLE_NAVIGATE_CB_SLOTS 7
 int navigable_navigate_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst proxy,
-                            const char *url, const char *referrer_policy, UserNavigationInvolvement user_involvement,
+                            JSValueConst url, const char *referrer_policy, UserNavigationInvolvement user_involvement,
                             JSValueConst source_element, JSValue in, JSValue **out_cb, int *out_argc);
 /* Enqueues the document-load job of a fresh open of this page at `addr`, on this realm's navigable (see
    core/frame/open_again.h and the residual at the definition). */

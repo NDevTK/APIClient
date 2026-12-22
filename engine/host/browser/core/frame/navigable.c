@@ -2709,6 +2709,7 @@ static int js_nav_door(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
 {
     NavigableNavigateWork *w = st;
     uint32_t involvement = 0;
+    NavigationComputed computed = NAVIGATION_COMPUTED_NONE;
     const char *url, *refpol;
     bool owed;
 
@@ -2718,22 +2719,24 @@ static int js_nav_door(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
     JS_FreeValue(ctx, cb_result);
     *presult = JS_UNDEFINED;
     navigable_navigate_start(w);
-    DCHECK(argc == 5 && window_proxy_is(argv[0]) && JS_IsString(argv[1]) && JS_IsString(argv[2]) &&
+    DCHECK(argc == 5 && window_proxy_is(argv[0]) && (JS_IsString(argv[1]) || concolic_is(argv[1])) && JS_IsString(argv[2]) &&
            JS_IsNumber(argv[3]) && (JS_IsNull(argv[4]) || JS_IsObject(argv[4])),
            "§7.4.2.2's navigate door was called without its navigable, url, referrer policy, user involvement and "
            "source element — navigable_navigate_call is its one caller and states all five");
     CHECK(JS_ToUint32(ctx, &involvement, argv[3]) == 0, "navigation: a navigate door's involvement is no Number");
     DCHECK(involvement < USER_NAVIGATION_INVOLVEMENT_BROWSER_UI,
            "§7.4.2.2's navigate door was given a user navigation involvement its callers do not produce");
-    url = JS_ToCString(ctx, argv[1]);
+    if (concolic_is(argv[1])) computed.url = argv[1];
+    url = nav_computed_unaddressed(argv[1]) ? NULL : document_address_example(ctx, argv[1]);
     refpol = JS_ToCString(ctx, argv[2]);
-    CHECK(url != NULL && refpol != NULL, "navigation: OOM reading a navigate door's operands");
+    CHECK(refpol != NULL, "navigation: OOM reading a navigate door's operands");
     /* A link's activation behaviour (§4.6.5's follow the hyperlink) navigates with exceptionsEnabled false. */
-    owed = navigable_navigate_begin(ctx, w, argv[0], url, /*documentResource*/ NULL, /*post*/ NULL, refpol,
-                                    "auto", (UserNavigationInvolvement)involvement, argv[4],
-                                    /*form_data_entry_list*/ JS_NULL, /*exceptionsEnabled*/ false, presult);
+    owed = navigable_navigate_computed_begin(ctx, w, argv[0], url, &computed, /*documentResource*/ NULL,
+                                             /*post*/ NULL, refpol, "auto", (UserNavigationInvolvement)involvement,
+                                             argv[4], /*form_data_entry_list*/ JS_NULL, /*exceptionsEnabled*/ false,
+                                             presult);
     JS_FreeCString(ctx, refpol);
-    JS_FreeCString(ctx, url);
+    if (url) JS_FreeCString(ctx, url);
     if (!owed) return JS_STEP_DONE;
     STEP_GOTO(hdr->stage, NAV_DOOR_RUN, NULL);
     return JS_STEP_YIELD;
@@ -2752,7 +2755,7 @@ static const IdlStepDecl NAV_DOOR_DECL = {
 };
 
 int navigable_navigate_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst proxy,
-                            const char *url, const char *referrer_policy, UserNavigationInvolvement user_involvement,
+                            JSValueConst url, const char *referrer_policy, UserNavigationInvolvement user_involvement,
                             JSValueConst source_element, JSValue in, JSValue **out_cb, int *out_argc)
 {
     JSValue out = JS_UNDEFINED;
@@ -2768,11 +2771,11 @@ int navigable_navigate_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_
         fn = idl_step_function(ctx, "navigate", g_navigate_door_id);
         CHECK(!JS_IsException(fn), "navigation: the navigate door could not be allocated");
         argv[0] = JS_DupValue(ctx, proxy);
-        argv[1] = JS_NewString(ctx, url);
+        argv[1] = JS_DupValue(ctx, url);
         argv[2] = JS_NewString(ctx, referrer_policy);
         argv[3] = JS_NewUint32(ctx, (uint32_t)user_involvement);
         argv[4] = JS_DupValue(ctx, source_element);
-        CHECK(!JS_IsException(argv[1]) && !JS_IsException(argv[2]), "navigation: OOM naming a navigate door's url");
+        CHECK(!JS_IsException(argv[2]), "navigation: OOM naming a navigate door's referrer policy");
         r = step_call_run(ctx, phase, cb, cb_cap, fn, JS_UNDEFINED, 5, argv, in, &out, out_cb, out_argc);
         JS_FreeValue(ctx, fn);
         for (int i = 0; i < 5; i++) JS_FreeValue(ctx, argv[i]);
