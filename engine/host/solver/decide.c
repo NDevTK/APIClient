@@ -2282,6 +2282,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
         refined = 1;
     }
     if (refined < 0 && op == OPCMP_NONE) refined = concolic_strpred_outcome(cond);
+    if (refined < 0 && op == OPCMP_NONE) refined = concolic_ordinal_outcome(cond);
     /* The address component whose string domain answers this question, and the facets its read held before it. */
     pread = concolic_propose_read(cond);
     pfacets = pread ? concolic_read_facets(pread) : 0;
@@ -2377,6 +2378,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
                    "file the true arm's constraint under a path that may run the false one");
             concolic_bound(rsubj, arm ? rel : rel_op_negate(rel), rnum, rtok);
             concolic_ordering_facet(cond, arm);
+            concolic_ordinal_file(cond, arm);
         }
     }
     /* The third class: a method call over an unknown whose result is the boolean tested, §@H's headline shape
