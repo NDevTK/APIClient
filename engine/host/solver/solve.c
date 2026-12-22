@@ -289,6 +289,7 @@ typedef struct {
        Without it `tried:6` beside an empty `payloads` cannot be told from a producer that dropped a field, and
        `reached` cannot be read beside a list holding only probes. */
     int resumed;
+    uint8_t resumed_bytes_probe;   /* 1 where one of those runs is the delivery probe */
     /* How many parked candidates came back and were refused (solve_resume_candidate), because this build's
        carrier declaration (cand_learn_root) contradicts their payload. A withdrawn record never runs, so neither
        `tried` nor `resumed` moves; without this, "never parked", "parked and ran" and "parked and refused"
@@ -1562,11 +1563,15 @@ static int cand_probes(const Cand *e) {
    observe_delivery routes on, rather than by restating add_pending's rule for pushing one. It makes
    `deliveryProbed` absent rather than 0 for a search that has no such probe: a source that declares no
    percent-encode set. */
+static int bytes_are_delivery_probe(const char *bytes) {
+    return !strncmp(bytes, SOLVE_BYTES_LOCATOR, sizeof SOLVE_BYTES_LOCATOR - 1);
+}
+
 static int cand_has_delivery_probe(const Cand *e) {
     DCHECK(e != NULL, "the delivery-probe question was asked of no search");
+    if (e->resumed_bytes_probe) return 1;
     for (int i = 0; i < e->npl; i++)
-        if (e->pl[i].kind == CAND_PROBE && e->pl[i].bytes &&
-            !strncmp(e->pl[i].bytes, SOLVE_BYTES_LOCATOR, sizeof SOLVE_BYTES_LOCATOR - 1)) return 1;
+        if (e->pl[i].kind == CAND_PROBE && e->pl[i].bytes && bytes_are_delivery_probe(e->pl[i].bytes)) return 1;
     return 0;
 }
 
@@ -1577,10 +1582,6 @@ static int cand_has_escape(const Cand *e) {
     return 0;
 }
 
-/* The kind of these exact bytes in this search's record, or 0 for bytes it does not hold. The cold tier is the
-   one legitimate producer of 0: a resumed candidate's payload rides the flow rather than this record (solve.h,
-   on `payloads` being empty beside a non-zero `tried`), unless this session derived the same bytes, which is
-   then the same row. Callers read 0 against Flow.cand_resumed, never as "not found". */
 /* Whether `a` and `b` are one candidate's bytes: equal but for the markers in their witnesses' slots, since the
    marker is a slot of the witness's class (a re-fire carries the session's, solve_refire). */
 static int bytes_same_but_marker(const char *a, const char *b) {
@@ -1599,10 +1600,15 @@ static int bytes_same_but_marker(const char *a, const char *b) {
     return *a == *b;
 }
 
+/* The kind of these exact bytes in this search's record, or 0 for a breakout it does not hold. The cold tier is the
+   one legitimate producer of bytes with no row: a resumed candidate's payload rides the flow rather than this record
+   (solve.h, on `payloads` being empty beside a non-zero `tried`). A probe's bytes say themselves that they are one;
+   callers read 0 against Flow.cand_resumed, never as "not found". */
 static int cand_kind_of(const Cand *e, const char *bytes) {
     DCHECK(e != NULL && bytes != NULL, "a candidate's kind was asked of no search, or about no bytes");
     for (int i = 0; i < e->npl; i++) if (bytes_same_but_marker(e->pl[i].bytes, bytes)) return e->pl[i].kind;
-    return 0;
+    return bytes_are_delivery_probe(bytes) || !strcmp(bytes, derive_probe(sink_class(e->sink)->derive)) ? CAND_PROBE
+                                                                                                        : 0;
 }
 
 /* Can this search account for the bytes that just arrived at its sink? breakout_arrived's condition, as one
@@ -3185,7 +3191,7 @@ static int filter_survived(const char *out) {
 
     /* The delivery probe is read here, at the same point, because it observes which of the running flow's own
        bytes reach this search's sink. Its token is the partition; nothing else carries it. */
-    if (!strncmp(f->cand_payload, SOLVE_BYTES_LOCATOR, sizeof SOLVE_BYTES_LOCATOR - 1))
+    if (bytes_are_delivery_probe(f->cand_payload))
         observe_delivery(e, out);
 
     solve_filter_survival(out, f->cand_payload, &o);
@@ -4031,6 +4037,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
         e->tried++;
         /* And which of those runs this is: the term of solve.h's `tried` arithmetic that has no row in `pl`. */
         e->resumed++;
+        if (bytes_are_delivery_probe(payload)) e->resumed_bytes_probe = 1;
     }
     /* A resumed candidate re-runs the whole page as a fresh one does, so it counts as one. */
     g_cands_seeded++;
