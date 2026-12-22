@@ -14,11 +14,13 @@
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_image.h"
+#include "core/css/css_image_set.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/style_image.h"
 #include "core/dom/document.h"
 #include "core/fetch/fetch.h"
 #include "core/frame/policy_container.h"
+#include "core/frame/viewport.h"
 #include "core/image/bitmap_image.h"
 #include "core/image/image_decoder.h"
 #include "core/layout/generated_content.h"
@@ -202,6 +204,33 @@ static void si_fetch(JSContext *ctx, char *url, const char *sheet)
     free(url);
 }
 
+char *style_image_used(JSContext *ctx, const char *item, double *dppx)
+{
+    const CssImageSetOption *o;
+    CssImageSet set;
+    char *out = NULL;
+
+    *dppx = 1.0;
+    switch (strcmp(item, "none") ? css_image_kind(item, strlen(item)) : CSS_IMAGE_NOT_AN_IMAGE) {
+    case CSS_IMAGE_NOT_AN_IMAGE:
+        return NULL;
+    case CSS_IMAGE_SET:
+        if (!css_image_set_parse(item, strlen(item), &set)) return NULL;
+        o = css_image_set_select(&set, viewport_device_pixel_ratio(ctx));
+        /* An image of no resolution has no finite size, and Chrome 159 draws none of it. */
+        if (o != NULL && o->dppx > 0.0) {
+            out = reclaim_strdup(o->image);
+            *dppx = o->dppx;
+        }
+        css_image_set_free(&set);
+        return out;
+    case CSS_IMAGE_URL:
+    case CSS_IMAGE_GRADIENT:
+        return reclaim_strdup(item);
+    }
+    return NULL;
+}
+
 /* The urls of one subject's background-image layers, the first layer first. */
 static void si_load_layers(JSContext *ctx, lxb_dom_element_t *el)
 {
@@ -209,11 +238,12 @@ static void si_load_layers(JSContext *ctx, lxb_dom_element_t *el)
 
     css_computed_list(el, "background-image", &layers);
     for (int i = 0; i < layers.n; i++) {
-        char *url;
+        double dppx;
+        char *used = style_image_used(ctx, layers.v[i], &dppx), *url;
         JSValue held;
 
-        if (css_image_kind(layers.v[i], strlen(layers.v[i])) != CSS_IMAGE_URL) continue;
-        url = css_image_url(layers.v[i], strlen(layers.v[i]));
+        url = used != NULL && css_image_kind(used, strlen(used)) == CSS_IMAGE_URL ? css_image_url(used, strlen(used)) : NULL;
+        free(used);
         /* An empty url and one that names a fragment of the document are no request. */
         if (url == NULL || url[0] == '\0' || url[0] == '#') { free(url); continue; }
         held = si_get(ctx, url);
