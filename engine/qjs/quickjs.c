@@ -1233,6 +1233,8 @@ typedef struct JSWeakRefRecord {
 typedef struct JSMapRecord {
     int ref_count; /* used during enumeration to avoid freeing the record */
     bool empty; /* true if the record is deleted */
+    uint64_t ord; /* its insertion among every record this process made: a collection's records stand in rising
+                     order, and one a delta takes out and puts back (JS_MapAddRecord) keeps its own */
     struct JSMapState *map;
     struct list_head link;
     struct list_head hash_link;
@@ -83824,6 +83826,7 @@ typedef struct JSMapForEach {
     struct JSMapState *s;      /* borrowed: hdr.this_val holds the collection object alive */
     struct list_head *el;      /* the cursor into s->records */
     struct JSMapRecord *lock;  /* the record this machine holds a ref to across the callback, or NULL */
+    uint64_t ord;              /* the last record visited (JSMapRecord.ord), 0 before the first */
     JSValue cb[5];             /* [thisArg, callback, value, key, collection] */
 } JSMapForEach;
 static const JSTrampStepDef js_map_foreach_def;
