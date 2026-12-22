@@ -727,7 +727,7 @@ pub fn title(row: &Row) -> String {
         Row::Entry(e) => format!("{} {}", e.act, entry_sentence(e)),
         Row::Finding(f) => finding_title(f),
         Row::Parked(p) => format!("Input reaches {}, not proven", p.search.sink),
-        Row::Gap(_) | Row::Observed(_) | Row::Refused(_) => {
+        Row::Gap(_) | Row::Group(_) | Row::Observed(_) | Row::Refused(_) => {
             unreachable!("a row with no detail was titled")
         }
     }
@@ -1005,7 +1005,7 @@ pub fn lines(row: &Row, opened: bool, run: Option<ProofRun>) -> Vec<DetailLine> 
         Row::Entry(e) => entry(&mut l, e),
         Row::Finding(f) => finding(&mut l, f, run),
         Row::Parked(p) => parked(&mut l, p),
-        Row::Gap(_) | Row::Observed(_) | Row::Refused(_) => {}
+        Row::Gap(_) | Row::Group(_) | Row::Observed(_) | Row::Refused(_) => {}
     }
     l.folded(opened)
 }
@@ -1030,6 +1030,7 @@ pub fn tests_row() -> ApiRow {
         kind: apiclient_view::endpoint::RequestKind::Call,
         method: "GET".to_owned(),
         address: "/api/users/{id}/{t}{u}?v=1".to_owned(),
+        resolved: None,
         address_spans: vec![
             span("/api/users/", Root::Literal),
             span("{id}", Root::Attacker("location.search:id".to_owned())),
