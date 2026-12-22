@@ -20,13 +20,15 @@ use crate::chrome_document::ChromeState;
 use crate::confirmation::{Answer, Confirmation, Shown};
 use crate::panel_document::{self, Panel, Room};
 use crate::pointer::{Area, Pointer, PointerInput, Routed};
-use crate::{chrome_document, environment};
+use crate::{bitmap_font, chrome_document, environment};
 
 /// The height of the chrome's band across the window's top, in logical pixels; the page's area is below it.
 const CHROME_HEIGHT: u32 = chrome_document::HEIGHT;
 
 /// CSS Color 4's `white`, the canvas a page's transparent pixels show.
 const CANVAS: u32 = 0x00ff_ffff;
+/// The ink of what the window says while it starts.
+const SAID: u32 = 0x005f_6368;
 
 /// An act the person performed in the page's area, which the session hands the instance presenting the
 /// person's world. Points are in CSS pixels: `client` from the viewport's origin, `screen` in the coordinate
@@ -119,6 +121,9 @@ pub struct Ui {
     /// The person's world's frames, or None while it has none to show (a crashed tab).
     pages: Receiver<Option<Frame>>,
     chromes: Receiver<Frame>,
+    /// What the zone does before the toolbar's first frame, and the last it said.
+    starting: Receiver<&'static str>,
+    said: &'static str,
     /// Where the person's environment goes once the window has opened: the zone, which states it to every
     /// instance before the first starts.
     environment: Option<Sender<Environments>>,
@@ -156,9 +161,13 @@ pub struct Ui {
 }
 
 impl Ui {
+    /// The person's world's frames, the toolbar's, and what the window says until the first of those.
     pub fn new(
-        pages: Receiver<Option<Frame>>,
-        chromes: Receiver<Frame>,
+        (pages, chromes, starting): (
+            Receiver<Option<Frame>>,
+            Receiver<Frame>,
+            Receiver<&'static str>,
+        ),
         environment: Sender<Environments>,
         acts: ActLink,
         chrome_acts: Sender<ChromeInput<ChromeState>>,
@@ -168,6 +177,8 @@ impl Ui {
         Ui {
             pages,
             chromes,
+            starting,
+            said: "",
             environment: Some(environment),
             acts,
             chrome_acts,
@@ -578,6 +589,10 @@ impl Shell for Ui {
             self.page = f;
             any = true;
         }
+        while let Ok(text) = self.starting.try_recv() {
+            self.said = text;
+            any = true;
+        }
         while let Ok(f) = self.chromes.try_recv() {
             self.chrome = Some(f);
             any = true;
@@ -641,6 +656,11 @@ impl Shell for Ui {
             )
             .collect();
         compose(target, width, height, CANVAS, &layers);
+        // The toolbar is an engine's picture, so nothing but the window itself can say why there is none yet.
+        if self.chrome.is_none() {
+            let px = (self.scale * 2.0).round().max(1.0) as u32;
+            bitmap_font::draw(target, width, 12 * px, 12 * px, px, SAID, self.said);
+        }
         if let Some(s) = &mut self.confirming {
             s.paint(target, width, height, band, self.scale);
         }

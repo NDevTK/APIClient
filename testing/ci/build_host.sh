@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # A Windows or macOS runner's build of what its package holds: the release host and its network process. The
 # binaries are checked as belonging to this revision, the host's engine role is started under this
-# OS's sandbox, and both are copied to the directory $2; the result file is $1 (testing/ci/report.sh).
+# OS's sandbox, and both are copied to the directory $2 with the engine module of $3 (qjs.wasm, the same file on every
+# OS) compiled for this one, which the host is built to run; the result file is $1 (testing/ci/report.sh).
 set -u
-out="$1" dest="$2"
+out="$1" dest="$2" engine="$3"
 cd "$(dirname "$0")/../../host" || exit 2
 . ../testing/ci/report.sh
 report_open "$out" "$(uname -s) host build"
@@ -14,6 +15,14 @@ exe=""
 mkdir -p "$dest"
 
 step "toolchain" rustc -vV
+# The packages of the step after it are named too, so the dependencies' features resolve alike and wasmtime is compiled once.
+step "engine compiler" cargo build --locked --release -p apiclient-host -p apiclient-net-process -p apiclient-engine \
+  --bin compile-engine
+step "engine module" bash -c '"$1" "$2/qjs.wasm" "$3/store" "$3/qjs.cwasm" > "$3/module" && cat "$3/module"' - \
+  "target/release/compile-engine$exe" "$engine" "$dest"
+APICLIENT_ENGINE_MODULE="$(tr -d '\r\n' < "$dest/module")"
+export APICLIENT_ENGINE_MODULE
+rm -rf "$dest/module" "$dest/store"
 step "build" cargo build --locked --release -p apiclient-host -p apiclient-net-process
 # The shipped binaries' graph enables no probe control (host/sandbox/Cargo.toml's `probe` feature).
 step "no probe feature" bash -c 't="$(cargo tree --locked -e features -p apiclient-host -p apiclient-net-process \

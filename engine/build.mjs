@@ -2089,7 +2089,8 @@ if (NATIVE_HOST_MODE) {
   const label = "native host (" + WASM_REGIME + ")";
   if (ABI_LINK.code) STAGES.push(onHost(skipped(label, "the production ABI link did not link"), STAGE_HOST.WASM));
   else {
-    const linked = buildNativeHost(ROOT, OBJ_STORE, WASM_REGIME === "dev", join(OUT, "apiclient-host"));
+    const linked = buildNativeHost(ROOT, OBJ_STORE, WASM_REGIME === "dev", join(OUT, "apiclient-host"),
+                                   join(ABI_DIR, "qjs.wasm"));
     STAGES.push(onHost(linked.ok ? { label, verdict: "PASS", code: 0, kind: null }
                                  : { label, verdict: "FAILED — " + linked.why, code: 1, kind: STAGE_KIND.DEFECT },
                        STAGE_HOST.WASM));
