@@ -205,9 +205,12 @@ void engine_work_settle(JSContext *ctx);
    baseline's coordinate, from which every path starts. */
 int64_t engine_clock_coord(void);
 /* The reply clock every agent's event-loop clock reads (core/timing/event_loop.h's event_loop_now): the running
-   flow's (engine_reply_clock); while an arm re-dispatches what precedes its re-ask, the ask's (its parent's path
-   work there plus its waits), since those steps are its parent's and read the clock the parent read; 0 with no
-   flow running, the baseline's. */
+   flow's (engine_reply_clock); while an arm re-dispatches what precedes its re-ask, what its parent read there last
+   (flow.h's `reask_clock`), so a question composed over the clock is the one its fork asked; 0 with no flow running,
+   the baseline's.
+   Named residual. Not covered: a re-dispatched native that reads the clock at two coordinates before its ask.
+   Next diff builds: the parent's coordinate at the resume point, counted from. Absence shows as: "a member forked
+   before re-asking the question its own fork asked" from a question over two moments. */
 int64_t engine_loop_clock(void);
 /* Whether `f` re-executes below the coordinate its rebuild recorded, read at the running member's clock now
    (engine_clock_coord) and at a parked member's step boundary. flow_in_prefix asks it of the open step's start,
