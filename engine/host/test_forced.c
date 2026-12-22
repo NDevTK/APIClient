@@ -2826,6 +2826,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/tasetunk.h"
 #include "fixture/cellref.h"
 #include "fixture/ownrun.h"
+#include "fixture/looplen.h"
 #if !APICLIENT_DEV
 #include "fixture/gapsite.h"   /* crosses DFAIL constructs, which abort a dev build */
 #endif
@@ -2950,6 +2951,7 @@ TF_DOCS[] = {
     { "scripterr", HTML_SCRIPTERR },
     { "dwspin", HTML_DWSPIN },
     { "ownrun", HTML_OWNRUN },
+    { "looplen", HTML_LOOPLEN },
     { "sheetblock", HTML_SHEETBLOCK },
     { "sheetfork", HTML_SHEETFORK },
     { "dwpause", HTML_DWPAUSE },
