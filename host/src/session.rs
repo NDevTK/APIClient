@@ -2914,6 +2914,7 @@ impl Session {
         if let Some(at) = root.filter(|r| !self.instances[self.index_of(*r)].state.ended()) {
             let v = self.view.as_mut().expect("tested above");
             v.shown.editing = None;
+            v.shown.address.clone_from(&address);
             v.show_state();
             v.entered = Some(address.clone());
             self.deliver(at, Delivery::PersonFragment(address));
@@ -2938,6 +2939,10 @@ impl Session {
         if let Some(k) = handed.iter().rposition(|h| h.kind == "fragment") {
             handed.remove(k);
         }
+        eprintln!(
+            "[host] @NAVIGATIONRESTART {}",
+            serde_json::json!({"instance": at.0, "url": address})
+        );
         let v = self.view.as_mut().expect("tested above");
         let id = v.history.navigate(&address);
         self.navigate_person(&address, CacheMode::Default, id);
