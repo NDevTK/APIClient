@@ -2,6 +2,7 @@
    last matching one gives. Each value is Chrome 159.0.8154.112's for this page's own bytes.
    - `keys`: an id, classes, an attribute, a type in either case, the states, the lists of one and of more.
    - `ancestors`: what an ancestor's names decide, by child, descendant and sibling combinators, and in a shadow tree.
+   - `specificity`: for pairs of selectors of one element, whether the first outweighs the later one (Selectors 4 §16).
    - `edits`: one element after each way CSSOM changes the rules of a sheet, a grouping rule and a media list.
    - `quirks`: a class and an id of another case, in this no-quirks document and in a quirks one.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
@@ -43,6 +44,14 @@ static const char HTML_RULESET[] =
     "function(){w.media.deleteMedium('print')},function(){w.disabled=true},function(){w.disabled=false},function(){w.deleteRule(0)},"
     "function(){e.textContent='#n .m{z-index:55}'},function(){e.remove()}].forEach(function(f){f();t.push(Z(m))});"
     "fetch('/api/rset/edits?v='+t.join('.'));"
+    "var x=document.createElement('div');x.className='g h';x.innerHTML='<p class=\"a b\" id=x title=t></p>';document.body.append(x);"
+    "e=document.createElement('style');document.head.append(e);t=[];['p:first-child|p',':first-child|p',':is(.a.b)|p.a',"
+    "':is(.a.b)|.a[title]',':not(.c.d)|p.a',':is(div p)|p',':is(.g p,p)|div p',':is(#x,q)|.a.b.a',':where(#x)|p',"
+    "':where(:is(#x),:not(.c))|p',':nth-child(1 of .a.b)|.a.b',':nth-child(1 of .a.b)|.a.b.a.b',':nth-child(1)|p',"
+    "'p:not(:is(.c .d.e))|.a.b.a',':not(:not(.a.b))|p.a','div:has(.a.b) p|.g .a',':is(.g .a.b,#y)|.g.h .a.b',"
+    "'.g.h{.a{z-index:7!important}}|.g .a','.g.h,#y{.a{z-index:7!important}}|.g.g.h.h .a.b','.g .a{&.b{z-index:7!important}}|.a.b.a'].forEach(function(s){"
+    "s=s.split('|');e.textContent=(s[0].indexOf('{')<0?s[0]+'{z-index:7!important}':s[0])+s[1]+'{z-index:8!important}';t.push(Z(x.firstChild)==7?1:0)});"
+    "e.remove();fetch('/api/rset/specificity?v='+t.join('.'));"
     "var f=document.createElement('iframe');document.body.appendChild(f);var d=f.contentDocument;"
     "d.open();d.write('<style>.aB{z-index:4}#I{z-index:6}</style><p class=ab></p><p class=AB></p><p id=i></p><p id=I></p>');d.close();"
     "fetch('/api/rset/quirks?v='+d.compatMode+'.'+[].map.call(d.querySelectorAll('p'),function(e){return Z(e)}).join('.')+'.'+"
