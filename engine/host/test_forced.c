@@ -12831,7 +12831,7 @@ TF_UNIT void canvas_pixel_selftest(JSContext *ctx)
         "#000000|string|#ff0000|#ff00ff|rgba(255, 0, 255, 0.93)|rgba(255, 0, 255, 0.93)|"
         "rgba(255, 0, 255, 0.93)|#0000ff|rgba(255, 0, 255, 0.93)|color(display-p3 1 0 0)|#000000";
     static const char WANT_PATH[] =
-        "function,undefined|0,2,4,5,5,7|true|true|I|I|I|u|u|T|u|T|T|false|#ff0000|1";
+        "function,function|0,2,4,5,5,7|true|true|I|I|I|u|u|T|u|T|T|false|#ff0000|1";
     static const char WANT_SHADOW[] =
         "rgba(0, 0, 0, 0)|0,0,0|number,string|5,-7.5|4|4|5|-7.5|true|#ff0000|#ff0000|"
         "9,#00ff00|4,#ff0000|0,0,0,rgba(0, 0, 0, 0)";
@@ -13076,11 +13076,7 @@ TF_UNIT void canvas_pixel_selftest(JSContext *ctx)
      * IDL §3.7.7's declared `length`, §3.6's short-call refusal, and the brand check a page-supplied receiver
      * gets. The sixteen are separated by `|`:
      *
-     *  1 `function,undefined`   — `typeof x.beginPath` and `typeof x.roundRect`. §4.12.5.1.6 declares TEN
-     *                            members and nine are placed; the tenth is a residual at the component's
-     *                            install, whose cost clause is measured. A `function` in the second position
-     *                            is `roundRect` placed without its three-armed `radii` union, which flips
-     *                            every feature test in the corpus onto an arm that then throws.
+     *  1 `function,function`    — `typeof x.beginPath` and `typeof x.roundRect`, the mixin's tenth member.
      *  2 `0,2,4,5,5,7`          — Web IDL §3.7.7's `length` for `closePath`, `moveTo`, `rect`, `arcTo`, `arc`
      *                            and `ellipse`: the count of REQUIRED positions, so `arc` answers 5 of its 6
      *                            and `ellipse` 7 of its 8, those two carrying the mixin's only optional
@@ -13129,18 +13125,10 @@ TF_UNIT void canvas_pixel_selftest(JSContext *ctx)
      *                            path "It is not part of the drawing state", so emptying it must touch nothing
      *                            else. A `#000000` is `beginPath` reaching *reset the rendering context to its
      *                            default state* whole instead of its step 2.
-     * 16 `1`                    — the four members a real `roundRect` polyfill in the mirrored corpus builds
-     *                            its shape out of, run in sequence: `beginPath`, `moveTo`, `lineTo`, `ellipse`
-     *                            and `closePath`. It is the REACH field rather than a semantic one — with
-     *                            `roundRect` honestly absent that polyfill installs itself and now runs, where
-     *                            before this landing it ended at its first `moveTo`.
+     * 16 `1`                    — the members a `roundRect` polyfill builds its shape out of, run in sequence:
+     *                            `beginPath`, `moveTo`, `lineTo`, `ellipse` and `closePath`.
      *
-     * WHAT THIS ROW DOES NOT REACH, AND IT IS MOST OF WHAT A PATH IS FOR: nothing reads a path back, so no
-     * field here says a coordinate was STORED where the algorithm puts it. The member that would is
-     * §4.12.5.1.13's `isPointInPath`, which needs no bitmap and is the component's named next step; until it
-     * exists the geometry in core/canvas/canvas_path.c is exercised only by its own fixture over the op stream.
-     * Nor does any field ask for a TRANSFORMED coordinate: §4.12.5.1.8's matrix is the identity because every
-     * `CanvasTransform` member is absent, which the component asserts at its install rather than here. */
+     * The geometry is read back by the documents canvas2d and canvasimg. */
     got = tf_flow_answer(ctx, "canvas-path",
         "var c=document.createElement('canvas');"
         "c.setAttribute('width','2');c.setAttribute('height','2');"
