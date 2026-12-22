@@ -35,12 +35,15 @@
 #define CV_STATE_NAME(id, name) name,
 enum { CONSTRAINT_VALIDATION_STATES(CV_STATE_ENUM) CV_STATE_COUNT };
 
-/* Declared once per AGENT (the custom-validity slot key and the member ids), installed per realm on the
-   interfaces that DECLARE §4.10.21.3's members. Both are reached from §4.10's declaration point, because that
-   is where the prototypes these go on arrive. */
+/* Declared once per agent, and installed per realm: `iface`'s share of §4.10.21.3's members on its prototype (none for
+   an interface that declares none), and ValidityState's attributes on its own. */
 void constraint_validation_declare(JSContext *ctx);
-void constraint_validation_install(JSContext *ctx, JSValueConst input_proto, JSValueConst textarea_proto);
+void constraint_validation_install(JSContext *ctx, const char *iface, JSValueConst proto);
+void constraint_validation_install_validity_state(JSContext *ctx, JSValueConst proto);
 void constraint_validation_free(JSRuntime *rt);
+
+/* §4.10.5.1.5's valid email address over `s[0, len)`. */
+bool constraint_validation_is_valid_email(const char *s, size_t len);
 
 /* §4.10.21.1's "a submittable element is a CANDIDATE FOR CONSTRAINT VALIDATION except when a condition has
    barred the element from constraint validation", and `willValidate`'s whole answer. */

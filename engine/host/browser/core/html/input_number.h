@@ -97,4 +97,9 @@ bool input_step_mismatch(double value, const InputStepRange *r);
 double input_step_align_up(double v, const InputStepRange *r);
 double input_step_align_down(double v, const InputStepRange *r);
 
+/* §4.10.5.1.13's corrected value of a Range control whose value is the number `v`: the minimum for an underflow, the
+   maximum for an overflow that is not below the minimum, and for a step mismatch the nearest number that has none and
+   is in range, ties "rounded towards positive infinity". */
+double input_range_clamp(double v, const InputStepRange *r);
+
 #endif

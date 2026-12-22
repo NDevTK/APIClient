@@ -47,6 +47,7 @@
 #include "core/html/html_select.h"
 #include "core/html/html_table.h"
 #include "core/events/event_target.h"
+#include "core/html/constraint_validation.h"
 #include "core/html/custom_elements.h"
 #include "core/dom/slot.h"
 #include "core/html/element_internals.h"
@@ -1048,6 +1049,7 @@ void html_element_install_protos(JSContext *ctx)
         if (!strcmp(HTML_IFACE[i].iface, "HTMLOutputElement"))
             dom_token_list_install_reflection(ctx, p, "htmlFor");
         if (!strcmp(HTML_IFACE[i].iface, "HTMLOutputElement")) html_output_install(ctx, p);
+        constraint_validation_install(ctx, HTML_IFACE[i].iface, p);
         /* §8.1.8.2's Window event handlers. HTMLElement already has the others that a body acts on for its Window. */
         if (!strcmp(HTML_IFACE[i].iface, "HTMLBodyElement") ||
             !strcmp(HTML_IFACE[i].iface, "HTMLFrameSetElement"))

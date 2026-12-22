@@ -319,31 +319,25 @@ static JSValue iv_sanitize(JSContext *ctx, lxb_dom_element_t *el, HtmlInputState
         break;
     }
     /* §4.10.5.1.13: "If the value of the element is not a valid floating-point number, then set it to the best
-       representation, as a floating-point number, of the DEFAULT VALUE" — "the minimum plus half the difference
-       between the minimum and the maximum, unless the maximum is less than the minimum, in which case the
-       default value is the minimum". This is why an empty `<input type=range>` reads back as `50` and not as
-       the empty string every other state falls to. */
+       representation, as a floating-point number, of the default value", then the section's three corrections of an
+       underflow, an overflow and a step mismatch (input_range_clamp). Chrome 159.0.8154.112 writes the number back
+       where nothing was corrected too (`05` reads `5`), and this follows it. */
     case INPUT_STATE_RANGE: {
         double d;
         bool valid = false;
         InputStepRange rg;
 
         if (len) html_parse_floating_point(s, len, &d, &valid);
-        if (valid) { iv_add(&b, s, len); break; }
-        /* THE MINIMUM AND THE MAXIMUM ARE §4.10.5.3.7's, read through the component that owns them — including
-           §4.10.5.1.13's defaults of 0 and 100, which are that section's statement of a DEFAULT MINIMUM and
-           DEFAULT MAXIMUM and not two numbers belonging to this algorithm. Read here a second time they would
-           be the pair that stops agreeing with the underflow the same control is validated by. */
         input_step_range_of(el, INPUT_STATE_RANGE, &rg);
         DCHECK(rg.has_min && rg.has_max,
                "the Range state answered with no minimum or no maximum — §4.10.5.1.13 states a default for "
                "both, so this state always has both and its default value is always a number");
+        if (!valid) d = rg.max < rg.min ? rg.min : rg.min + (rg.max - rg.min) / 2;
         JS_FreeCString(ctx, s);
         JS_FreeValue(ctx, value);
         free(b.s);
         if (pchanged) *pchanged = true;
-        return html_best_representation_of_number(ctx, rg.max < rg.min ? rg.min
-                                                                       : rg.min + (rg.max - rg.min) / 2);
+        return html_best_representation_of_number(ctx, input_range_clamp(d, &rg));
     }
     /* §4.10.5.1.7, §4.10.5.1.8, §4.10.5.1.9 and §4.10.5.1.10 are ONE SENTENCE FOUR TIMES: "If the value of the
        element is not a valid date / month / week / time string, then set it to the empty string instead." They

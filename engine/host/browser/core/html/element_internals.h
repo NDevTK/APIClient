@@ -46,4 +46,9 @@ JSValue element_internals_submission_value(JSContext *ctx, JSValueConst wrap);
    nothing reads that yet, so no accessor for it is exported. */
 uint32_t element_internals_validity_flags(JSContext *ctx, JSValueConst el);
 
+/* The ValidityState of `el`, a listed element, the same object at every read. OWNED. */
+JSValue element_internals_validity_state_of(JSContext *ctx, JSValueConst el);
+/* The element the ValidityState `state` reports on, or JS_UNDEFINED where `state` is none. OWNED. */
+JSValue element_internals_validity_target(JSContext *ctx, JSValueConst state);
+
 #endif

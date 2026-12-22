@@ -560,3 +560,17 @@ double input_step_align_down(double v, const InputStepRange *r)
            "the largest aligned value not above a number came out above it");
     return aligned;
 }
+
+double input_range_clamp(double v, const InputStepRange *r)
+{
+    double up, down;
+
+    DCHECK(r->has_min && r->has_max, "a Range control's value was corrected with no minimum or no maximum");
+    if (v > r->max) v = r->max;
+    if (v < r->min) v = r->min;
+    if (!input_step_mismatch(v, r)) return v;
+    up = input_step_align_up(v, r);
+    down = input_step_align_down(v, r);
+    if (up <= r->max && (up - v <= v - down || down < r->min)) return up;
+    return down >= r->min ? down : v;
+}

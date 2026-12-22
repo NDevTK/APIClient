@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include <lexbor/dom/dom.h>
+#include <lexbor/html/html.h>
 
 #include "check.h"
 #include "libregexp.h"
@@ -32,17 +33,21 @@
 #include "quickjs-step.h"
 #include "core/css/css_color.h"
 #include "core/dom/attr_list.h"
+#include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/html/constraint_validation.h"
 #include "core/html/custom_elements.h"
 #include "core/html/element_internals.h"
+#include "core/html/focus.h"
 #include "core/html/html_form.h"
 #include "core/html/input_checkedness.h"
 #include "core/html/input_number.h"
 #include "core/html/input_value.h"
+#include "core/html/validation_message.h"
 #include "core/idl_args.h"
+#include "core/layout/layout_job.h"
 #include "core/url/url.h"
 #include "solver/concolic.h"
 
@@ -150,6 +155,9 @@ bool constraint_validation_is_candidate(JSContext *ctx, JSValueConst wrap)
         if (cv_has(el, "readonly")) return false;
         return !(st == INPUT_STATE_HIDDEN || st == INPUT_STATE_RESET || st == INPUT_STATE_BUTTON);
     }
+    /* `fieldset` and `output` are listed and not submittable (§4.10.2 "Categories"), and §4.8.7 "The object element":
+       "Any object element is barred from constraint validation". */
+    if (cv_tag_is(n, "fieldset") || cv_tag_is(n, "output") || cv_tag_is(n, "object")) return false;
     return true;   /* a `select`, and a form-associated custom element */
 }
 
@@ -195,7 +203,7 @@ static bool cv_is_label(const char *s, size_t len)
     return true;
 }
 
-static bool cv_is_valid_email(const char *s, size_t len)
+bool constraint_validation_is_valid_email(const char *s, size_t len)
 {
     size_t at = 0, i, start;
     bool found = false;
@@ -466,6 +474,7 @@ struct ConstraintValidationRun {
     uint8_t   unknown_bit; /* which state the unknown value decides, for the fork's negative arm */
     JSValue   controls;    /* step 1's list of submittable elements (owned) */
     JSValue   invalid;     /* step 2's invalid controls (owned) */
+    JSValue   focus;       /* the element the report focuses, or undefined while none is chosen (owned) */
     JSValue   field;       /* the control step 3.2 is asking about, held across its suspensions (owned) */
     JSValue   value;       /* that control's value, held for the same reason (owned) */
     JSValue   ev;          /* step 5.1's `invalid` event (owned) */
@@ -476,7 +485,7 @@ struct ConstraintValidationRun {
     size_t    tok;         /* which of the element's `values` is being matched */
     size_t    tok_at;      /* where in the subject that value starts */
     REExecContext ec;
-    char      fork_op[48];
+    char      fork_op[56];
 };
 
 static void cv_run_elem_visit(JSContext *ctx, void *elem, JSStepVisit *v)
@@ -486,6 +495,7 @@ static void cv_run_elem_visit(JSContext *ctx, void *elem, JSStepVisit *v)
 
     v->val(ctx, &r->controls);
     v->val(ctx, &r->invalid);
+    v->val(ctx, &r->focus);
     v->val(ctx, &r->field);
     v->val(ctx, &r->value);
     v->val(ctx, &r->ev);
@@ -521,6 +531,7 @@ void constraint_validation_release(JSContext *ctx, ConstraintValidationRun **slo
     cv_field_end(ctx, r);   /* the live match, the matcher, the capture block, the field and its value */
     JS_FreeValue(ctx, r->controls);
     JS_FreeValue(ctx, r->invalid);
+    JS_FreeValue(ctx, r->focus);
     JS_FreeValue(ctx, r->ev);
     STEP_CB_FOREACH(r->cb, k) JS_FreeValue(ctx, r->cb[k]);
     js_free(ctx, r);
@@ -572,7 +583,9 @@ static uint32_t cv_states(JSContext *ctx, JSValueConst wrap, const CvValue *v, i
         }
         return flags;
     }
-    if (cv_tag_is(n, "button")) return flags;   /* §4.10.6 constrains a button by nothing but a custom error */
+    /* These are constrained by nothing but a custom error. */
+    if (cv_tag_is(n, "button") || cv_tag_is(n, "fieldset") || cv_tag_is(n, "output") || cv_tag_is(n, "object"))
+        return flags;
 
     if (cv_tag_is(n, "textarea")) {
         /* §4.10.11: required, mutable, and the value is the empty string. */
@@ -583,8 +596,8 @@ static uint32_t cv_states(JSContext *ctx, JSValueConst wrap, const CvValue *v, i
         return flags;
     }
     DCHECK(cv_tag_is(n, "input"), "a control that is not an input, select, textarea, button or form-associated "
-                                  "custom element reached §4.10.21.1 — §4.10.2's submittable list has no "
-                                  "sixth member");
+                                  "custom element reached §4.10.21.1 — §4.10.2's listed elements have no other "
+                                  "member");
 
     /* §4.10.5.1.15 and §4.10.5.1.16: the Checkbox and Radio Button states are about CHECKEDNESS, not a value. */
     if (st == INPUT_STATE_CHECKBOX) {
@@ -649,7 +662,7 @@ static uint32_t cv_states(JSContext *ctx, JSValueConst wrap, const CvValue *v, i
         if (v->unknown) { if (*punknown_bit < 0) *punknown_bit = CV_TYPE_MISMATCH; }
         else if (v->len) {
             if (!cv_has(el, "multiple")) {
-                if (!cv_is_valid_email(v->s, v->len)) flags |= 1u << CV_TYPE_MISMATCH;
+                if (!constraint_validation_is_valid_email(v->s, v->len)) flags |= 1u << CV_TYPE_MISMATCH;
             } else {
                 /* §4.10.5.1.5's VALID EMAIL ADDRESS LIST: a set of comma-separated tokens each of which is a
                    valid email address. Splitting on commas strips each token's leading and trailing ASCII
@@ -665,7 +678,7 @@ static uint32_t cv_states(JSContext *ctx, JSValueConst wrap, const CvValue *v, i
                                          v->s[a] == '\r' || v->s[a] == ' ')) a++;
                         while (b > a && (v->s[b - 1] == '\t' || v->s[b - 1] == '\n' || v->s[b - 1] == '\f' ||
                                          v->s[b - 1] == '\r' || v->s[b - 1] == ' ')) b--;
-                        if (!cv_is_valid_email(v->s + a, b - a)) flags |= 1u << CV_TYPE_MISMATCH;
+                        if (!constraint_validation_is_valid_email(v->s + a, b - a)) flags |= 1u << CV_TYPE_MISMATCH;
                     }
                     start = i + 1;
                 }
@@ -771,6 +784,25 @@ static void cv_field_end(JSContext *ctx, ConstraintValidationRun *r)
     r->value = JS_UNDEFINED;
 }
 
+/* The predicate an unknown value is asked: the constraint and the attributes that state it. Two controls fed from one
+   source are one question where they constrain it alike and two where they do not, and one control answers
+   `validity`, `checkValidity()` and its form's submission alike. */
+static void cv_fork_op(ConstraintValidationRun *r, lxb_dom_element_t *el)
+{
+    static const char *const ATTR[] = { "type", "pattern", "min", "max", "step", "multiple", "required" };
+    static const char *const STATE[] = { CONSTRAINT_VALIDATION_STATES(CV_STATE_NAME) };
+    uint32_t hash = 2166136261u;   /* FNV-1a */
+    size_t i, j, n;
+
+    for (i = 0; i < sizeof ATTR / sizeof ATTR[0]; i++) {
+        const char *v = cv_attr(el, ATTR[i], &n);
+
+        for (j = 0; v != NULL && j < n; j++) hash = (hash ^ (unsigned char)v[j]) * 16777619u;
+        hash = (hash ^ (cv_has(el, ATTR[i]) ? 0x100u : 0x200u)) * 16777619u;
+    }
+    snprintf(r->fork_op, sizeof r->fork_op, "satisfies-constraints>%s>%08x", STATE[r->unknown_bit], (unsigned)hash);
+}
+
 /* Step 3.2 for the field the run is standing on. Returns JS_STEP_YIELD / JS_STEP_FORK (the caller returns it),
    -1 with a throw live, or 0 once `r->flags` is the field's validity states. */
 static int cv_field_step(JSContext *ctx, JSStepHdr *h, ConstraintValidationRun *r)
@@ -800,9 +832,7 @@ static int cv_field_step(JSContext *ctx, JSStepHdr *h, ConstraintValidationRun *
     if (r->fld_phase == CVF_FORK) {
         int arm = 0, rc;
 
-        /* The position is part of the predicate: two controls fed from the same source are two independent
-           questions, and one answer replayed for both would delete one of the four worlds. */
-        snprintf(r->fork_op, sizeof r->fork_op, "satisfies-constraints>%u", (unsigned)r->i);
+        cv_fork_op(r, cv_elem(r->field));
         rc = step_fork_run(ctx, h, r->value, r->fork_op, 2, JS_OUTCOME_REAL_UNSTATED, &arm);
         if (rc) return rc;
         /* OUTCOME 0 is the ordinary completion — the control satisfies its constraints and the submission goes
@@ -833,25 +863,86 @@ static int cv_field_step(JSContext *ctx, JSStepHdr *h, ConstraintValidationRun *
 
 /* ---- §4.10.21.2 ---------------------------------------------------------------------------------------------- */
 
-int constraint_validation_interactively_run(JSContext *ctx, JSStepHdr *h, ConstraintValidationRun **slot,
-                                            JSValueConst form, JSValue in, bool *ppositive,
-                                            JSValue **out_cb, int *out_argc)
+/* A run at `*slot` with every owned field written: an abandoned one is released through the one declaration, which
+   frees exactly what the state holds. */
+static ConstraintValidationRun *cv_run_new(JSContext *ctx, ConstraintValidationRun **slot)
+{
+    ConstraintValidationRun *r = js_mallocz(ctx, sizeof *r);
+    int k;
+
+    CHECK(r != NULL, "constraint validation: OOM allocating §4.10.21.2's own state");
+    *slot = r;
+    r->controls = r->invalid = r->focus = r->field = r->value = r->ev = JS_UNDEFINED;
+    STEP_CB_FOREACH(r->cb, k) r->cb[k] = JS_UNDEFINED;
+    r->phase = CVR_COLLECT;
+    r->fld_phase = CVF_STATES;
+    return r;
+}
+
+/* The validity states of the one element `el`: 0 with `*pflags`, or the step code the caller returns. */
+static int cv_flags_run(JSContext *ctx, JSStepHdr *h, ConstraintValidationRun **slot, JSValueConst el, uint32_t *pflags)
 {
     ConstraintValidationRun *r = *slot;
     int rc;
 
     if (!r) {
-        int k;
+        r = cv_run_new(ctx, slot);
+        r->field = JS_DupValue(ctx, el);
+    }
+    rc = cv_field_step(ctx, h, r);
+    if (rc) return rc;
+    *pflags = r->flags;
+    constraint_validation_release(ctx, slot);
+    return 0;
+}
 
-        r = js_mallocz(ctx, sizeof *r);
-        CHECK(r != NULL, "constraint validation: OOM allocating §4.10.21.2's own state");
-        *slot = r;
-        /* EVERY owned field before anything that can fail: an abandoned run is released through the one
-           declaration, which frees exactly what the state holds and nothing else. */
-        r->controls = r->invalid = r->field = r->value = r->ev = JS_UNDEFINED;
-        STEP_CB_FOREACH(r->cb, k) r->cb[k] = JS_UNDEFINED;
-        r->phase = CVR_COLLECT;
-        r->fld_phase = CVF_STATES;
+/* "Report the problems with the constraints of at least one of the elements given in unhandled invalid controls to the
+   user" over r->invalid: "User agents may focus one of those elements in the process, by running the focusing steps",
+   and Chrome 159.0.8154.112 focuses the first that is focusable. The bubble it draws there is read by no script.
+   Named residual. Not covered: a form-associated custom element's validation anchor, which the section focuses in its
+   place. Next diff builds: element_internals.c's record of it, read here. Absence shows as: `form.reportValidity()`
+   leaving the focus alone where an invalid custom element named an input as its anchor. */
+static int cv_report_run(JSContext *ctx, ConstraintValidationRun *r, JSValue in, JSValue **out_cb, int *out_argc)
+{
+    uint32_t n = cv_array_len(ctx, r->invalid);
+    JSContext *docctx;
+
+    if (JS_IsUndefined(r->focus)) {
+        JSValue el;
+        bool exists = false;
+
+        JS_FreeValue(ctx, in);
+        if (r->i == n) return 0;
+        el = JS_GetPropertyUint32(ctx, r->invalid, r->i++);
+        docctx = JS_IsNull(el) ? NULL : document_active_realm_of(lxb_dom_interface_node(node_of(el)->owner_document));
+        if (docctx != NULL) {
+            /* The candidate's box test reads its style on a layout job this activation owns. */
+            LayoutJob *job = layout_job_new();
+
+            layout_job_enter(job);
+            exists = focus_focusable_area_exists(docctx, el);
+            layout_job_leave(job);
+            layout_job_free(job);
+        }
+        if (exists) r->focus = el;
+        else JS_FreeValue(ctx, el);
+        return JS_STEP_YIELD;
+    }
+    docctx = document_active_realm_of(lxb_dom_interface_node(node_of(r->focus)->owner_document));
+    DCHECK(docctx != NULL, "an invalid control being focused is in no active document any more; the focusing steps "
+                           "started in one, and nothing between their rests was asked about it");
+    return focus_element_run(docctx, r->focus, &r->fphase, STEP_CB(r->cb), in, out_cb, out_argc);
+}
+
+/* §4.10.21.2's static validation, and with `interactive` the report its interactive one adds. */
+static int cv_validate_run(JSContext *ctx, JSStepHdr *h, ConstraintValidationRun **slot, JSValueConst form,
+                           bool interactive, JSValue in, bool *ppositive, JSValue **out_cb, int *out_argc)
+{
+    ConstraintValidationRun *r = *slot;
+    int rc;
+
+    if (!r) {
+        r = cv_run_new(ctx, slot);
         /* Step 1: "let controls be a list of all the submittable elements whose form owner is form, in tree
            order" — the same sentence §4.10.22.3 step 5.3 walks, read again HERE because the page's code ran in
            between and may have moved a control out of the form. */
@@ -907,46 +998,218 @@ int constraint_validation_interactively_run(JSContext *ctx, JSStepHdr *h, Constr
             in = JS_UNDEFINED;
             if (rc > 0) return rc;
             if (rc < 0) return -1;
-            /* Step 5.2 adds the field to UNHANDLED INVALID CONTROLS when the event was not canceled — the list
-               step 6 returns and interactive validation's step 3 reports. A canceled `invalid` is a script
-               claiming responsibility for the control, which changes what a user agent PRESENTS and not the
-               result, and this engine's presentation is the phase below. */
-            (void)not_canceled;
+            /* Step 6.2: a canceled event leaves the unhandled invalid controls without the field, which the list
+               then holds null for. */
+            if (!not_canceled)
+                JS_DefinePropertyValueUint32(ctx, r->invalid, r->i, JS_NULL, JS_PROP_C_W_E);
             JS_FreeValue(ctx, r->ev);
             r->ev = JS_UNDEFINED;
             r->fphase = 0;   /* the next control's dispatch is its own request, not this one resumed */
             r->i++;
             return JS_STEP_YIELD;
         }
+        r->i = 0;
         r->phase = CVR_REPORT;
     }
     DCHECK(r->phase == CVR_REPORT, "§4.10.21.2 resumed into a phase it does not have");
     DCHECK(CV_PHASE_STEPS[CVR_REPORT] != NULL, "the phase list lost the step its last phase rests at");
-    /* Interactive validation's step 3 is "report the problems with the constraints of at least one of the
-       elements in unhandled invalid controls to the USER", which is a presentation with no scriptable result:
-       a focus, a scroll, a bubble. This engine has no user to present to — a missing IO device, not a missing
-       behaviour — and step 4 returns the negative result either way, which IS what step 5.4 examines. */
+    if (interactive) {
+        rc = cv_report_run(ctx, r, in, out_cb, out_argc);
+        if (rc) return rc;
+    }
     *ppositive = false;
     return 0;
 }
 
-/* ---- §4.10.21.3's members ------------------------------------------------------------------------------------
- *
- * `willValidate` and `setCustomValidity` are the two of them that compute an answer with no walk and no page
- * code in them. The rest of the interface — `validity`, `validationMessage`, `checkValidity()`,
- * `reportValidity()` — is honestly ABSENT here rather than stubbed: each of the first two answers with a
- * ValidityState or with the message that object would explain, and the class that object belongs to is
- * element_internals.c's, which exports no way to mint one for a built-in control. They land in the same diff
- * that adds the accessor the DFAIL above names. */
+int constraint_validation_interactively_run(JSContext *ctx, JSStepHdr *h, ConstraintValidationRun **slot,
+                                            JSValueConst form, JSValue in, bool *ppositive,
+                                            JSValue **out_cb, int *out_argc)
+{
+    return cv_validate_run(ctx, h, slot, form, true, in, ppositive, out_cb, out_argc);
+}
+
+/* ---- §4.10.21.3's members ------------------------------------------------------------------------------------ */
+
+static const char *const CV_INTERFACES[] = { "HTMLButtonElement", "HTMLFieldSetElement", "HTMLInputElement",
+                                             "HTMLObjectElement", "HTMLOutputElement", "HTMLSelectElement",
+                                             "HTMLTextAreaElement" };
+#define CV_INTERFACE_COUNT ((int)(sizeof CV_INTERFACES / sizeof CV_INTERFACES[0]))
+
+/* Whether `v` is an element of one of the interfaces that declare the section's members. */
+static bool cv_is_listed(JSValueConst v)
+{
+    static const lxb_tag_id_t TAG[] = { LXB_TAG_BUTTON, LXB_TAG_FIELDSET, LXB_TAG_INPUT, LXB_TAG_OBJECT,
+                                        LXB_TAG_OUTPUT, LXB_TAG_SELECT, LXB_TAG_TEXTAREA };
+    lxb_dom_node_t *n = node_of(v);
+    size_t i;
+
+    for (i = 0; n != NULL && i < sizeof TAG / sizeof TAG[0]; i++)
+        if (lxb_html_tree_node_is(n, TAG[i])) return true;
+    return false;
+}
+
 static int g_id_set_custom = -1;
 
-enum { CV_WILL_VALIDATE = 0 };
+enum { CV_WILL_VALIDATE = 0, CV_VALIDITY };
 
 static JSValue js_cv_get(JSContext *ctx, JSValueConst this_val, int magic)
 {
+    if (!cv_is_listed(this_val)) return JS_ThrowTypeError(ctx, "Illegal invocation");
+    if (magic == CV_VALIDITY) return element_internals_validity_state_of(ctx, this_val);
     DCHECK(magic == CV_WILL_VALIDATE, "a §4.10.21.3 accessor ran with a magic this component does not declare");
     return JS_NewBool(ctx, constraint_validation_is_candidate(ctx, this_val));
 }
+
+/* The members that need the element's validity states, one machine: a pattern match and an unknown value's fork both
+   rest. The magic of a ValidityState attribute is its state, CV_STATE_COUNT for `valid`. */
+enum { CV_OP_MESSAGE = CV_STATE_COUNT + 1, CV_OP_CHECK, CV_OP_REPORT, CV_OP_FORM_CHECK, CV_OP_FORM_REPORT, CV_OP_COUNT };
+
+#define CV_MEMBER_ALGORITHM "HTML §4.10.21.3 The constraint validation API"
+#define CV_MEMBER_STAGES(X) \
+    X(CVM_STATES, CV_MEMBER_ALGORITHM ": the validity states of the element") \
+    X(CVM_FIRE, CV_MEMBER_ALGORITHM ": check validity steps step 1.1 (fire an event named invalid at element)") \
+    X(CVM_REPORT, CV_MEMBER_ALGORITHM ": report validity steps step 1.2 (report the problems with the constraints)") \
+    X(CVM_FORM, CV_MEMBER_ALGORITHM ": statically or interactively validate the constraints of the form")
+enum { IDL_STEP_STAGE_BASE(CV_MEMBER_STAGES) CV_MEMBER_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const CV_MEMBER_STEPS[] = { CV_MEMBER_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    ConstraintValidationRun *run;
+    JSValue     el;          /* owned once `begun` */
+    JSValue     ev;          /* the `invalid` event; owned once `begun` */
+    EventFireCb cb;
+    uint8_t     fphase;
+    uint8_t     begun;
+} CvMemberState;
+
+static void cv_member_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    CvMemberState *s = st;
+    int k;
+
+    constraint_validation_visit(ctx, &s->run, v);
+    if (!s->begun) return;
+    v->val(ctx, &s->el);
+    v->val(ctx, &s->ev);
+    STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
+}
+
+/* validationMessage's answer over the states: a barred or valid element's is "", a custom error's its message. A
+   message that quotes an unknown value is derived from it. */
+static JSValue cv_message(JSContext *ctx, JSValueConst el, uint32_t flags)
+{
+    CvValue v;
+    JSValue m;
+    JSValueConst op[1];
+
+    if (flags == 0 || !constraint_validation_is_candidate(ctx, el)) return JS_NewString(ctx, "");
+    if (flags & (1u << CV_CUSTOM_ERROR)) return cv_custom_message(ctx, el);
+    cv_value_read(ctx, &v, el);
+    if (v.unknown && !(flags & (1u << CV_VALUE_MISSING | 1u << CV_PATTERN_MISMATCH))) {
+        op[0] = v.val;
+        m = concolic_new_derived(ctx, "validationMessage", op, 1, JS_UNDEFINED);
+    } else {
+        m = validation_message_of(ctx, cv_elem(el), flags, v.s, v.len);
+    }
+    cv_value_free(ctx, &v);
+    return m;
+}
+
+static int js_cv_member(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv, JSValue cb_result,
+                        JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    CvMemberState *s = st;
+    int op = idl_step_magic(hdr), r, k;
+    uint32_t flags = 0;
+    bool answer = false, not_canceled = true;
+
+    (void)argc; (void)argv;
+    *presult = JS_UNDEFINED;
+    if (!s->begun) {
+        s->ev = JS_UNDEFINED;
+        STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
+        s->el = op <= CV_STATE_COUNT ? element_internals_validity_target(ctx, hdr->this_val)
+                                     : JS_DupValue(ctx, hdr->this_val);
+        s->begun = 1;
+        if (op <= CV_STATE_COUNT ? !JS_IsObject(s->el)
+            : op >= CV_OP_FORM_CHECK ? !lxb_html_tree_node_is(node_of(s->el), LXB_TAG_FORM) : !cv_is_listed(s->el)) {
+            JS_FreeValue(ctx, cb_result);
+            JS_ThrowTypeError(ctx, "Illegal invocation");
+            return JS_STEP_ABRUPT;
+        }
+    }
+    STEP_DISPATCH(CV_MEMBER_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(CVM_STATES);
+    JS_FreeValue(ctx, cb_result);
+    if (op >= CV_OP_FORM_CHECK) {
+        hdr->stage = CVM_FORM;
+        return JS_STEP_YIELD;
+    }
+    r = cv_flags_run(ctx, hdr, &s->run, s->el, &flags);
+    if (r > 0) return r;
+    if (r < 0) return JS_STEP_ABRUPT;
+    if (op == CV_OP_MESSAGE) {
+        *presult = cv_message(ctx, s->el, flags);
+        return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
+    }
+    if (op <= CV_STATE_COUNT) {
+        *presult = JS_NewBool(ctx, op == CV_STATE_COUNT ? flags == 0 : (flags & (1u << op)) != 0);
+        return JS_STEP_DONE;
+    }
+    /* "If element is a candidate for constraint validation and does not satisfy its constraints". */
+    if (flags == 0 || !constraint_validation_is_candidate(ctx, s->el)) {
+        *presult = JS_TRUE;
+        return JS_STEP_DONE;
+    }
+    hdr->stage = CVM_FIRE;
+    return JS_STEP_YIELD;
+
+    STEP_ARM(CVM_FIRE);
+    if (JS_IsUndefined(s->ev)) {
+        s->ev = event_new(ctx, "invalid", /*bubbles*/ false, /*cancelable*/ true);
+        if (JS_IsException(s->ev)) {
+            s->ev = JS_UNDEFINED;
+            JS_FreeValue(ctx, cb_result);
+            return JS_STEP_ABRUPT;
+        }
+    }
+    r = event_target_fire_run(ctx, &s->fphase, STEP_CB(s->cb), s->el, s->ev, JS_UNDEFINED, cb_result, &not_canceled,
+                              out_cb, out_argc);
+    if (r > 0) return r;
+    if (r < 0) return JS_STEP_ABRUPT;
+    if (op == CV_OP_REPORT && not_canceled) {
+        cv_run_new(ctx, &s->run);
+        s->run->invalid = JS_NewArray(ctx);
+        CHECK(!JS_IsException(s->run->invalid), "constraint validation: OOM reporting one element's problems");
+        JS_DefinePropertyValueUint32(ctx, s->run->invalid, 0, JS_DupValue(ctx, s->el), JS_PROP_C_W_E);
+        hdr->stage = CVM_REPORT;
+        return JS_STEP_YIELD;
+    }
+    *presult = JS_FALSE;
+    return JS_STEP_DONE;
+
+    STEP_ARM(CVM_REPORT);
+    r = cv_report_run(ctx, s->run, cb_result, out_cb, out_argc);
+    if (r > 0) return r;
+    if (r < 0) return JS_STEP_ABRUPT;
+    constraint_validation_release(ctx, &s->run);
+    *presult = JS_FALSE;
+    return JS_STEP_DONE;
+
+    STEP_ARM(CVM_FORM);
+    r = cv_validate_run(ctx, hdr, &s->run, s->el, op == CV_OP_FORM_REPORT, cb_result, &answer, out_cb, out_argc);
+    if (r > 0) return r;
+    if (r < 0) return JS_STEP_ABRUPT;
+    constraint_validation_release(ctx, &s->run);
+    *presult = JS_NewBool(ctx, answer);
+    return JS_STEP_DONE;
+}
+
+static const IdlStepDecl CV_MEMBER_STEP = {
+    js_cv_member, sizeof(CvMemberState), cv_member_visit, NULL, CV_MEMBER_ALGORITHM, CV_MEMBER_STEPS
+};
+static int g_id_member[CV_OP_COUNT];
 
 /* "The setCustomValidity(error) method steps are: set error to the result of NORMALIZING NEWLINES given error;
    set the custom validity error message to error." Infra's normalization is CRLF and lone CR to LF. */
@@ -961,8 +1224,7 @@ static JSValue js_cv_set_custom_validity(JSContext *ctx, JSValueConst this_val, 
     (void)magic;
     DCHECK(argc >= 1, "setCustomValidity reached its steps with no argument — Web IDL's own count check throws "
                       "before this and it did not run");
-    if (!cv_elem(this_val)) return JS_ThrowTypeError(ctx, "setCustomValidity was called on something that is "
-                                                          "not a form control");
+    if (!cv_is_listed(this_val)) return JS_ThrowTypeError(ctx, "Illegal invocation");
     s = JS_ToCStringLen(ctx, &len, argv[0]);
     if (!s) return JS_EXCEPTION;
     norm = js_malloc(ctx, len + 1);
@@ -989,6 +1251,7 @@ static JSValue js_cv_set_custom_validity(JSContext *ctx, JSValueConst this_val, 
 void constraint_validation_declare(JSContext *ctx)
 {
     static const IdlArgType ONE_STR[1] = { IDL_DOMSTRING };
+    int k;
 
     DCHECK(JS_IsUndefined(g_custom_key), "constraint_validation_declare ran twice — one instance is one agent");
     g_custom_key = JS_NewPrivateSymbol(ctx, "customValidityErrorMessage");
@@ -996,15 +1259,38 @@ void constraint_validation_declare(JSContext *ctx)
     g_atom_custom = JS_ValueToAtom(ctx, g_custom_key);
     CHECK(g_atom_custom != JS_ATOM_NULL, "the custom-validity slot key could not be interned");
     g_id_set_custom = idl_method_id(ctx, ONE_STR, 1, js_cv_set_custom_validity, 0);
+    for (k = 0; k < CV_OP_COUNT; k++)
+        g_id_member[k] = k <= CV_OP_MESSAGE ? idl_getter_id_step(ctx, &CV_MEMBER_STEP, k)
+                                            : idl_method_id_step(ctx, NULL, 0, NULL, 0, &CV_MEMBER_STEP, k);
 }
 
-void constraint_validation_install(JSContext *ctx, JSValueConst input_proto, JSValueConst textarea_proto)
+void constraint_validation_install(JSContext *ctx, const char *iface, JSValueConst proto)
 {
+    int i;
+
     DCHECK(g_id_set_custom >= 0, "§4.10.21.3's members were installed before they were declared");
-    idl_install_accessor(ctx, input_proto, "willValidate", js_cv_get, CV_WILL_VALIDATE, -1);
-    idl_install_accessor(ctx, textarea_proto, "willValidate", js_cv_get, CV_WILL_VALIDATE, -1);
-    idl_install_method(ctx, input_proto, "setCustomValidity", g_id_set_custom);
-    idl_install_method(ctx, textarea_proto, "setCustomValidity", g_id_set_custom);
+    if (strcmp(iface, "HTMLFormElement") == 0) {
+        idl_install_method(ctx, proto, "checkValidity", g_id_member[CV_OP_FORM_CHECK]);
+        idl_install_method(ctx, proto, "reportValidity", g_id_member[CV_OP_FORM_REPORT]);
+        return;
+    }
+    for (i = 0; i < CV_INTERFACE_COUNT && strcmp(iface, CV_INTERFACES[i]) != 0; i++) {}
+    if (i == CV_INTERFACE_COUNT) return;
+    idl_install_accessor(ctx, proto, "willValidate", js_cv_get, CV_WILL_VALIDATE, -1);
+    idl_install_accessor(ctx, proto, "validity", js_cv_get, CV_VALIDITY, -1);
+    idl_install_accessor_step(ctx, proto, "validationMessage", g_id_member[CV_OP_MESSAGE], -1);
+    idl_install_method(ctx, proto, "checkValidity", g_id_member[CV_OP_CHECK]);
+    idl_install_method(ctx, proto, "reportValidity", g_id_member[CV_OP_REPORT]);
+    idl_install_method(ctx, proto, "setCustomValidity", g_id_set_custom);
+}
+
+void constraint_validation_install_validity_state(JSContext *ctx, JSValueConst proto)
+{
+    static const char *const NAMES[] = { CONSTRAINT_VALIDATION_STATES(CV_STATE_NAME) "valid" };
+    int i;
+
+    DCHECK(g_id_set_custom >= 0, "ValidityState's attributes were installed before they were declared");
+    for (i = 0; i <= CV_STATE_COUNT; i++) idl_install_accessor_step(ctx, proto, NAMES[i], g_id_member[i], -1);
 }
 
 void constraint_validation_free(JSRuntime *rt)

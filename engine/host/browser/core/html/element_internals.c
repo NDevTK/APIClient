@@ -392,24 +392,27 @@ static JSValue ei_states_set(JSContext *ctx, JSValueConst el)
 }
 
 /* ---- §4.10.21.1's ValidityState ------------------------------------------------------------------------------
- * LIVE over the element, which the standard says in as many words: the object reports the flags the element
- * has NOW, so it holds the element rather than a copy of the bits. */
-static JSValue js_validity_get(JSContext *ctx, JSValueConst this_val, int magic)
+ * It is live over the element, so it holds the element and not a copy of the flags; its attributes are
+ * constraint_validation.c's, which compute them. */
+JSValue element_internals_validity_target(JSContext *ctx, JSValueConst state)
 {
-    JSValue el = ei_slot(ctx, this_val, g_atom_vtarget);
-    uint32_t bits;
+    return ei_slot(ctx, state, g_atom_vtarget);
+}
 
-    if (!JS_IsObject(el)) {
-        JS_FreeValue(ctx, el);
-        return JS_ThrowTypeError(ctx, "not a ValidityState");
-    }
-    bits = ei_flags_of(ctx, el);
-    JS_FreeValue(ctx, el);
-    /* magic CV_STATE_COUNT is `valid`: "none of the other conditions are true", which is the whole of §4.10.21.1's
-       "an element satisfies its constraints if it is not suffering from any of the above validity states". */
-    if (magic == CV_STATE_COUNT) return JS_NewBool(ctx, bits == 0);
-    DCHECK(magic >= 0 && magic < CV_STATE_COUNT, "a ValidityState attribute ran with a magic §4.10.21.1 does not name");
-    return JS_NewBool(ctx, (bits & (1u << magic)) != 0);
+JSValue element_internals_validity_state_of(JSContext *ctx, JSValueConst el)
+{
+    JSValue v = ei_slot(ctx, el, g_atom_validity), proto;
+
+    if (JS_IsObject(v)) return v;
+    JS_FreeValue(ctx, v);
+    proto = JS_GetClassProto(ctx, g_validity_class);
+    DCHECK(!JS_IsNull(proto), "a ValidityState was minted in a realm that never ran its install");
+    v = JS_NewObjectProtoClass(ctx, proto, g_validity_class);
+    JS_FreeValue(ctx, proto);
+    CHECK(!JS_IsException(v), "a ValidityState could not be allocated");
+    JS_DefinePropertyValue(ctx, v, g_atom_vtarget, JS_DupValue(ctx, el), EI_SLOT_FLAGS);
+    JS_DefinePropertyValue(ctx, (JSValue)el, g_atom_validity, JS_DupValue(ctx, v), EI_SLOT_FLAGS);
+    return v;
 }
 
 /* ---- §4.10.21.1's candidacy ---------------------------------------------------------------------------------- */
@@ -455,24 +458,9 @@ static JSValue js_internals_get(JSContext *ctx, JSValueConst this_val, int magic
     case EI_WILL_VALIDATE:
         r = JS_NewBool(ctx, ei_is_candidate(ctx, el));
         break;
-    case EI_VALIDITY: {
-        /* The object is cached on the ELEMENT so a page that re-reads `internals.validity` gets the same live
-           object, which is what "this object is live" is for. */
-        JSValue v = ei_slot(ctx, el, g_atom_validity);
-
-        if (JS_IsObject(v)) { r = v; break; }
-        JS_FreeValue(ctx, v);
-        {
-            JSValue proto = JS_GetClassProto(ctx, g_validity_class);
-            DCHECK(!JS_IsNull(proto), "a ValidityState was minted in a realm that never ran its install");
-            r = JS_NewObjectProtoClass(ctx, proto, g_validity_class);
-            JS_FreeValue(ctx, proto);
-            CHECK(!JS_IsException(r), "a ValidityState could not be allocated");
-            JS_DefinePropertyValue(ctx, r, g_atom_vtarget, JS_DupValue(ctx, el), EI_SLOT_FLAGS);
-            JS_DefinePropertyValue(ctx, (JSValue)el, g_atom_validity, JS_DupValue(ctx, r), EI_SLOT_FLAGS);
-        }
+    case EI_VALIDITY:
+        r = element_internals_validity_state_of(ctx, el);
         break;
-    }
     case EI_VALIDATION_MESSAGE: {
         JSValue rec = ei_face_record(ctx, el, false);
 
@@ -1148,9 +1136,7 @@ static void element_internals_install_protos(JSContext *ctx)
     proto = JS_NewObject(ctx);
     CHECK(!JS_IsException(proto), "ValidityState.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "ValidityState");
-    for (i = 0; i < CV_STATE_COUNT; i++)
-        idl_install_accessor(ctx, proto, VALIDITY_FLAG_NAMES[i], js_validity_get, i, -1);
-    idl_install_accessor(ctx, proto, "valid", js_validity_get, CV_STATE_COUNT, -1);
+    constraint_validation_install_validity_state(ctx, proto);
     JS_SetClassProto(ctx, g_validity_class, proto);
 }
 

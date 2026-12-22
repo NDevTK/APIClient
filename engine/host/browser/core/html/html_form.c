@@ -3523,7 +3523,6 @@ void html_form_install(JSContext *ctx, JSValueConst form_proto, JSValueConst inp
     popover_target_install(ctx, button_proto);
     popover_target_install(ctx, input_proto);
     idl_install_accessor(ctx, option_proto, "label", js_option_label, 0, g_id_option_label);
-    constraint_validation_install(ctx, input_proto, textarea_proto);
     input_value_install(ctx, input_proto);   /* §4.10.5.4's `files`, on the prototype §4.10 owns */
     input_picker_install(ctx, input_proto);  /* §4.10.5.4's `showPicker()`, on the same prototype */
     /* §4.10.20's six members, on BOTH text-control prototypes — the section shares its algorithms across the

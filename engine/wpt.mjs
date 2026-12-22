@@ -784,6 +784,8 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                    "html/semantics/interactive-elements",
                    /* HTML §4.9 "Tabular data": the table, section, row and cell members of core/html/html_table.c. */
                    "html/semantics/tabular-data",
+                   /* HTML §4.10.21 "Constraints": core/html/constraint_validation.c. */
+                   "html/semantics/forms/constraints",
                    /* POINTER EVENTS — THE THIRD ENTRY FOUND THE SAME WAY, AND THE ONE THAT SHOWS WHY THE
                       TWO ABOVE ARE NOT ENOUGH ON THEIR OWN. A lane landed `PointerEvent` — the interface a
                       real bundle feature-detects and this engine answered false for — and the interface has
