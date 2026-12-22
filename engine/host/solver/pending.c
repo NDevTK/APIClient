@@ -770,10 +770,13 @@ int64_t pending_entry_due(JSValueConst reg, int i)
 
 void pending_arrival_by(JSValueConst reg, uint32_t entry, int64_t due)
 {
-    int n = pend_len(reg), i;
+    int n = pend_len(reg), i, k;
     int64_t held_due;
     uint32_t held = pend_bound(reg, &held_due);
 
+    /* A bound whose entry landed or left the register (an aborted request) bounds nothing any more. */
+    for (k = 0; k < n && pending_entry_ordinal(reg, k) != held; k++) {}
+    if (k == n || pend_due_with(reg, k, 0, 0) == 0) held = 0;
     for (i = 0; i < n && pending_entry_ordinal(reg, i) != entry; i++) {}
     if (i == n) {
         DFAILF("the arrival of entry %u was placed on a register that does not hold the entry — the race names an "
