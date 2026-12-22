@@ -2317,13 +2317,20 @@ struct JSObject {
           "it, or no flow's decision state is loaded. Run the code on a flow, or find where an unknown was "  \
           "minted in a realm or activation that reads no world's input")
 
+/* Whether tag `tag` is one the JSValue tag enum holds: false for a slot nobody wrote, or one read out of memory
+   that was freed. */
+static inline bool js_tag_is_value(int64_t tag)
+{
+    return JS_TAG_IS_FLOAT64(tag) || (tag >= JS_TAG_FIRST && tag <= JS_TAG_FLOAT64);
+}
+
 /* Whether a value with tag `tag` is held in a JSObject cell: an object, or an unknown, whose cell is one. An
    operation with no arm of its own for JS_TAG_CONCOLIC asks this and treats the unknown's cell as an object.
    `tag` is wider than any tag so that one zero-extended from an unsigned holder lands outside the enum's range
    and fails the assert instead of answering false; every holder keeps the int JS_VALUE_GET_TAG returns. */
 static inline bool js_tag_is_object_cell(int64_t tag)
 {
-    DCHECK(JS_TAG_IS_FLOAT64(tag) || (tag >= JS_TAG_FIRST && tag <= JS_TAG_FLOAT64),
+    DCHECK(js_tag_is_value(tag),
            "a tag outside the JSValue tag enum was asked whether it names an object cell: a holder widened it "
            "through an unsigned type; hold the tag in the int JS_VALUE_GET_TAG returns");
     return tag == JS_TAG_OBJECT || tag == JS_TAG_CONCOLIC;
@@ -3195,6 +3202,9 @@ static JSValue js_bool(bool v)
 
 static JSValue js_dup(JSValueConst v)
 {
+    DCHECKF(js_tag_is_value(JS_VALUE_GET_TAG(v)),
+            "a value of tag %lld was copied, which no JSValue has: the slot it was read from was never written, or "
+            "its storage was freed", (long long)JS_VALUE_GET_TAG(v));
     if (JS_VALUE_HAS_REF_COUNT(v)) {
         void *p = JS_VALUE_GET_PTR(v);
         JS_REF_COUNT(p)++;
@@ -21412,12 +21422,38 @@ static bool tramp_buf_shared(const JSValue *lb)
 {
     return tramp_buf_hdr(lb)->shares > 1;
 }
+
+/* The value slots of a state's frame, read off the frame: its cell array begins where they end. A call root's
+   function has no bytecode to size it from (clone_susp_frame), so no caller asks the function. */
+static int state_frame_slots(const JSStackFrame *sf)
+{
+    const JSValue *end = (const JSValue *)sf->var_refs;
+
+    DCHECK(sf->arg_buf != NULL && end >= sf->var_buf && sf->var_buf >= sf->arg_buf,
+           "a state's frame places its cell array before its values, so its slots cannot be counted off it");
+    return (int)(end - sf->arg_buf);
+}
+
+/* A dormant frame's live slots are values: checked where a chain parks, resumes or is copied. */
+static void tramp_live_slots_check(const JSValue *lo, const JSValue *end)
+{
+#if APICLIENT_DEV
+    for (const JSValue *v = lo; v < end; v++)
+        DCHECKF(js_tag_is_value(JS_VALUE_GET_TAG(*v)),
+                "live slot %td of %td in a dormant frame holds tag %lld, which no JSValue has: its live end "
+                "covers a slot nobody wrote, or the frame was built from storage that was freed",
+                v - lo, end - lo, (long long)JS_VALUE_GET_TAG(*v));
+#else
+    (void)lo; (void)end;
+#endif
+}
 static void tramp_caller_own(JSContext *ctx, TrampFrame *rtf, JSAsyncFunctionState *base);
 static TrampFrame *tramp_frame_unshare(JSContext *ctx, TrampFrame *callee, TrampFrame *c,
                                        JSAsyncFunctionState *base);
 static void tramp_buf_own(JSRuntime *rt, TrampFrame *top, TrampFrame *f, JSAsyncFunctionState *base,
                           JSValue *live_end);
 static bool tramp_frame_runs_owned(TrampFrame *t);
+static JSValue *tramp_buf_base(TrampFrame *t);
 static bool tramp_frame_args_owned(TrampFrame *t, JSAsyncFunctionState *base);
 static void tramp_args_own(JSContext *ctx, TrampFrame *t, JSAsyncFunctionState *base);
 /* A state's frame (a base, or a coroutine record's body) about to run: a fork shares only a dormant frame's
@@ -46865,7 +46901,7 @@ static int clone_susp_frame(JSContext *ctx, JSAsyncFunctionState *cs, JSAsyncFun
            call root drives a function this engine did not write. `var_refs` is the top of the block — the same
            thing TRAMP_SP_LIMIT reads — so the frame carries its own size and a clone cannot disagree with the
            original about it. The DCHECK below is what says the placement and the allocation still agree. */
-        lc = (int)((JSValue *)of->var_refs - of->arg_buf);
+        lc = state_frame_slots(of);
         nrefs = 0;
     } else {
         /* the ONE layout law — the clone is the SAME frame, so it is sized by the same macro the interpreter
@@ -46998,6 +47034,12 @@ static void tramp_chain_park_ends(TrampFrame *top, bool park) {
 
     DCHECK(top->chains == 1, "a chain's top frame is held by other chains — a fork copies the running frame");
     if (ts) ts->chain_sp = NULL;
+#if APICLIENT_DEV
+    if (tramp_buf_base(top) != NULL && tramp_live_sf(top)->cur_sp != NULL)
+        tramp_live_slots_check(tramp_buf_base(top), tramp_live_sf(top)->cur_sp);
+    for (TrampFrame *t = top; t->up; t = t->up)
+        tramp_live_slots_check(tramp_buf_base(t->up), t->caller_sp);
+#endif
     for (TrampFrame *t = top; t->up; t = t->up) {
         JSAsyncFunctionState *cs = tramp_coro_state(t->up);
         if (!park && t->up->chains > 1)
@@ -47035,15 +47077,10 @@ static JSValue *tramp_buf_base(TrampFrame *t) {
     return tramp_frame_is_coro(t) ? tramp_live_sf(t)->arg_buf : t->local_buf;
 }
 /* The SIZE of that buffer, in JSValue slots — the twin of tramp_buf_base, and the bound every pointer
-   translated out of it must respect. A plain frame RECORDED it at birth; an async/generator body's buffer is
-   its func_state frame, built by async_func_init from the SAME layout law over sf->arg_count. */
+   translated out of it must respect. A plain frame recorded it at birth; a coroutine body's is its state's
+   frame, which carries it. */
 static int tramp_buf_slots(TrampFrame *t) {
-    JSStackFrame *lsf;
-    JSFunctionBytecode *lb;
-    if (!tramp_frame_is_coro(t)) return t->local_slots;
-    lsf = tramp_live_sf(t);
-    lb = JS_VALUE_GET_OBJ(lsf->cur_func)->u.func.function_bytecode;
-    return TRAMP_FRAME_SLOTS(lsf->arg_count, lb);
+    return tramp_frame_is_coro(t) ? state_frame_slots(tramp_live_sf(t)) : t->local_slots;
 }
 
 /* A STEP_ROOT base is EMBEDDED in the JSReactionFlow that holds the DERIVED PROMISE its completion settles. The
@@ -47599,12 +47636,18 @@ static void clone_ctor_proto_window(JSContext *ctx, const JSCtorProto *ost, JSCt
     int j;
 
     if (q >= ob->arg_buf && q <= ob->arg_buf + bslots) {
+        DCHECK(q + ost->argc <= ob->arg_buf + bslots,
+               "clone_deep_flow: a parked construct's argument window runs past the end of the base frame it "
+               "starts in");
         cst->args = cb->arg_buf + (q - ob->arg_buf);
         return;
     }
     for (j = 0; j < n; j++) {
         JSValue *b = tramp_buf_base(oa[j]);
         if (b && q >= b && q <= b + tramp_buf_slots(oa[j])) {
+            DCHECK(q + ost->argc <= b + tramp_buf_slots(oa[j]),
+                   "clone_deep_flow: a parked construct's argument window runs past the end of the frame it "
+                   "starts in");
             cst->args = tramp_buf_base(ca[j]) + (q - b);
             return;
         }
@@ -47655,7 +47698,7 @@ static void tramp_buf_own(JSRuntime *rt, TrampFrame *top, TrampFrame *f, JSAsync
 {
     JSStackFrame *lsf = f ? tramp_live_sf(f) : &base->frame;
     JSAsyncFunctionState *cs = f ? tramp_coro_state(f) : base;
-    const int slots = f ? tramp_buf_slots(f) : (int)((JSValue *)lsf->var_refs - lsf->arg_buf);
+    const int slots = f ? tramp_buf_slots(f) : state_frame_slots(lsf);
     JSValue *lo = f ? tramp_buf_base(f) : lsf->arg_buf, *hi = lo + slots, *nw;
     TrampBuf *oh = tramp_buf_hdr(lo);
     size_t cells = sizeof(JSVarRef *) * (size_t)lsf->var_ref_count;
@@ -47679,6 +47722,7 @@ static void tramp_buf_own(JSRuntime *rt, TrampFrame *top, TrampFrame *f, JSAsync
         tramp_buf_free(rt, nw);
         return;
     }
+    tramp_live_slots_check(lo, live_end);
     memcpy(nw, lo, sizeof(JSValue) * (size_t)(live_end - lo));
     memcpy(nw + slots, hi, cells);
     /* the references this frame owns move with it: the copy holds them, the other sharers keep theirs */
@@ -48344,7 +48388,7 @@ static TrampFrame *tramp_frame_unshare(JSContext *ctx, TrampFrame *callee, Tramp
         DCHECK(base != NULL, "a shared bottom frame stands on no base — a fork shares only a flow's chain");
         csf = &base->frame;
         cbuf = csf->arg_buf;
-        cslots = (int)((JSValue *)csf->var_refs - cbuf);
+        cslots = state_frame_slots(csf);
     }
     ct = tramp_frame_new(ctx->rt);
     CHECK(ct != NULL && tramp_frame_clone_into(c->caller_ctx, c, ct, false, true, live_end, csf, csf, cbuf, cbuf,
@@ -48536,8 +48580,7 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
         JSStackFrame *caller_clone, *caller_orig; JSValue *cob, *ccb; int cslots;
         if (i == n - 1) { caller_clone = cb;                     caller_orig = ob;
                           cob = ob->arg_buf;                     ccb = cb->arg_buf;
-                          cslots = TRAMP_FRAME_SLOTS(ob->arg_count,
-                                       JS_VALUE_GET_OBJ(ob->cur_func)->u.func.function_bytecode); }
+                          cslots = state_frame_slots(ob); }
         else            { caller_clone = tramp_live_sf(ca[i+1]); caller_orig = tramp_live_sf(oa[i + 1]);
                           cob = tramp_buf_base(oa[i + 1]);       ccb = tramp_buf_base(ca[i + 1]);
                           cslots = tramp_buf_slots(oa[i + 1]); }
@@ -48604,7 +48647,7 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
        sibling's record naming the parent's copy, so the window moves into the sibling's by the same offset. The
        original and cloned chains are walked in step, link for link. */
     {
-        int bslots = TRAMP_FRAME_SLOTS(ob->arg_count, JS_VALUE_GET_OBJ(ob->cur_func)->u.func.function_bytecode);
+        int bslots = state_frame_slots(ob);
 
         for (int ji = 0; ji < sh; ji++) {
             uint8_t olk = oa[ji]->cont_kind, clk = ca[ji]->cont_kind;
