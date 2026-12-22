@@ -893,22 +893,40 @@ pub struct PersonActNotice {
     pub target: String,
     pub after: String,
     pub readiness: String,
+    /// The zone's number of a pointer act, which its detail states back; 0 for any other act.
+    pub act: u32,
+}
+
+/// The number a pointer act's detail states, None where it states none.
+fn act_number(detail: &str) -> Option<u32> {
+    let v: serde_json::Value = serde_json::from_str(detail).ok()?;
+    u32::try_from(v.get("act")?.as_u64()?)
+        .ok()
+        .filter(|&n| n != 0)
+}
+
+/// Whether `kind` is an act of the person's mouse, whose handed record is found by its number: the moves the page could
+/// not observe are stated by none.
+fn is_pointer(kind: &str) -> bool {
+    matches!(kind, "move" | "press" | "release" | "pointer-leave")
 }
 
 /// An act of the person's the zone handed a person's instance: its `person.act` kind, the document it went to (a
-/// click's, as the zone's hit test routed it; None for an act on the instance's active document, which the
-/// instance names), and its detail as the zone composes it from what it handed (a click's point, a key's fields).
+/// pointer act's, as the zone's hit test routed it; None for an act on the instance's active document, which the
+/// instance names), and its detail as the zone composes it from what it handed (a pointer act's point, a key's fields).
 #[derive(Debug)]
 pub struct HandedAct {
     pub kind: &'static str,
     pub doc: Option<String>,
     pub detail: String,
+    /// The zone's number of a pointer act; 0 for any other act.
+    pub act: u32,
 }
 
 /// The record relayed to the instance re-executing a person's world for notice `n` of that world's instance, whose
 /// documents descend from the seed `seed` and of which `holds` answers whether the instance holds a document: the
 /// oldest act in `handed` of the notice's kind and document, with the acts handed before it taken as performing
-/// nothing (an act on a document that is no longer active, a click whose hit test found no element). The kind,
+/// nothing (an act on a document that is no longer active, a move the page could not observe). The kind,
 /// document and detail are the zone's; the instance states only what the zone cannot compute, the target's creation
 /// name, the act's due point and the readiness it saw, and the target's word must be the one the kind addresses.
 /// An act the zone never handed is refused: an engine's statement about itself grants nothing.
@@ -921,6 +939,7 @@ pub fn attest_person_act(
     let name = format!("{seed}{}", n.doc);
     let at = handed.iter().position(|h| {
         h.kind == n.kind
+            && h.act == n.act
             && match &h.doc {
                 Some(d) => *d == name,
                 None => holds(&name),
@@ -933,8 +952,8 @@ pub fn attest_person_act(
         ));
     };
     let word = match n.kind.as_str() {
-        "click" | "wheel" => None,
-        "key" => Some("document"),
+        "move" | "press" | "release" | "wheel" => None,
+        "key" | "pointer-leave" => Some("document"),
         _ => Some("window"),
     };
     let targets_word = n.target == "document" || n.target == "window";
@@ -1245,7 +1264,16 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
                 "a person.act notice is not six fields, only its document empty: {line:?}"
             )));
         }
+        let act = match is_pointer(f[1]) {
+            false => 0,
+            true => act_number(f[4]).ok_or_else(|| {
+                EngineFailure(format!(
+                    "a person.act notice of the pointer states no number of its act: {line:?}"
+                ))
+            })?,
+        };
         return Ok(Effect::PersonAct(PersonActNotice {
+            act,
             kind: f[1].to_owned(),
             doc: f[2].to_owned(),
             target: f[3].to_owned(),
@@ -1985,16 +2013,17 @@ mod tests {
     fn person_act_is_relayed_unread() {
         let reg = Registry::new();
         let at = InstanceId(1);
-        let line = "person.act\tclick\t.2\tparse#4\t{\"clientX\":1}\tnone\tcomplete";
+        let line = "person.act\tpress\t.2\tparse#4\t{\"clientX\":1,\"act\":9}\tnone\tcomplete";
         let Ok(Effect::PersonAct(n)) = judge(&reg, at, line) else {
             panic!("a person.act notice was not judged an act")
         };
         assert_eq!(
-            (&n.kind[..], &n.doc[..], &n.target[..]),
-            ("click", ".2", "parse#4")
+            (&n.kind[..], &n.doc[..], &n.target[..], n.act),
+            ("press", ".2", "parse#4", 9)
         );
         for bad in [
-            "person.act\tclick",
+            "person.act\tpress",
+            "person.act\tpress\t.2\tparse#4\t{\"clientX\":1}\tnone\tcomplete",
             "person.act\t\t\tparse#4\t{}\tnone\tcomplete",
         ] {
             assert!(judge(&reg, at, bad).is_err(), "{bad:?} was taken");
@@ -2008,6 +2037,7 @@ mod tests {
             target: target.to_owned(),
             after: "none".to_owned(),
             readiness: "complete".to_owned(),
+            act: u32::from(is_pointer(kind)) * 2,
         }
     }
 
@@ -2015,17 +2045,19 @@ mod tests {
     fn honest_person_act_takes_the_zones_record() {
         let mut handed = VecDeque::from([
             HandedAct {
-                kind: "click",
+                kind: "press",
                 doc: Some("p.1".to_owned()),
                 detail: "{\"clientX\":3}".to_owned(),
+                act: 1,
             },
             HandedAct {
                 kind: "key",
                 doc: None,
                 detail: "{\"key\":\"a\"}".to_owned(),
+                act: 0,
             },
         ]);
-        // The click performed nothing; the key is the act the instance states, with the zone's detail.
+        // The press performed nothing; the key is the act the instance states, with the zone's detail.
         let got = attest_person_act(
             &mut handed,
             "p",
@@ -2040,21 +2072,36 @@ mod tests {
     }
 
     #[test]
+    fn a_stated_move_is_the_one_of_its_number() {
+        let mv = |act: u32| HandedAct {
+            kind: "move",
+            doc: Some("p".to_owned()),
+            detail: format!("{{\"act\":{act}}}"),
+            act,
+        };
+        let mut handed = VecDeque::from([mv(1), mv(2), mv(3)]);
+        let got = attest_person_act(&mut handed, "p", |_| false, &notice("move", "", "parse#4"));
+        assert_eq!(got.unwrap(), "move\t\tparse#4\t{\"act\":2}\tnone\tcomplete");
+        assert_eq!(handed.len(), 1, "the move before it was observed by nobody");
+    }
+
+    #[test]
     fn dishonest_person_act() {
         let handed = || {
             VecDeque::from([HandedAct {
-                kind: "click",
+                kind: "press",
                 doc: Some("p".to_owned()),
                 detail: "{}".to_owned(),
+                act: 2,
             }])
         };
-        // An act never handed, a click on another document, a key the zone handed none of, a document the
-        // instance does not hold, and a click stated at the window.
+        // An act never handed, a press on another document, a key the zone handed none of, a document the
+        // instance does not hold, and a press stated at the window.
         for (n, holds) in [
-            (notice("click", ".9", "parse#4"), false),
+            (notice("press", ".9", "parse#4"), false),
             (notice("key", "", "document"), true),
             (notice("leave", ".3", "window"), false),
-            (notice("click", "", "window"), true),
+            (notice("press", "", "window"), true),
         ] {
             let mut h = handed();
             assert!(
