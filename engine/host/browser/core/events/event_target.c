@@ -681,7 +681,8 @@ bool event_target_has_listener_for(JSContext *ctx, JSValueConst target, const ch
     return any;
 }
 
-static bool target_has_blocking_listener(JSContext *ctx, JSValueConst target, const char *type)
+/* A live listener for `type` on `target`, one that is not passive where `blocking`. */
+static bool target_has_listener(JSContext *ctx, JSValueConst target, const char *type, bool blocking)
 {
     JSValue map = listener_map(ctx, event_target_receiver(ctx, target), 0);
     JSValue arr = JS_IsObject(map) ? JS_GetPropertyStr(ctx, map, type) : JS_UNDEFINED;
@@ -691,7 +692,7 @@ static bool target_has_blocking_listener(JSContext *ctx, JSValueConst target, co
     for (k = 0; k < len && !any; k++) {
         JSValue rec = JS_GetPropertyUint32(ctx, arr, k);
 
-        any = !rec_flag(ctx, rec, "removed") && !rec_flag(ctx, rec, "passive");
+        any = !rec_flag(ctx, rec, "removed") && !(blocking && rec_flag(ctx, rec, "passive"));
         JS_FreeValue(ctx, rec);
     }
     JS_FreeValue(ctx, arr);
@@ -701,19 +702,29 @@ static bool target_has_blocking_listener(JSContext *ctx, JSValueConst target, co
 
 static JSValue dispatch_get_parent(JSContext *ctx, JSValueConst target, JSValueConst ev);
 
-bool event_target_path_blocks(JSContext *ctx, JSValueConst target, JSValueConst ev, const char *type)
+static bool path_has_listener(JSContext *ctx, JSValueConst target, JSValueConst ev, const char *type, bool blocking)
 {
     JSValue at = JS_DupValue(ctx, target);
-    bool blocks = false;
+    bool has = false;
 
-    while (JS_IsObject(at) && !(blocks = target_has_blocking_listener(ctx, at, type))) {
+    while (JS_IsObject(at) && !(has = target_has_listener(ctx, at, type, blocking))) {
         JSValue parent = dispatch_get_parent(ctx, at, ev);
 
         JS_FreeValue(ctx, at);
         at = parent;
     }
     JS_FreeValue(ctx, at);
-    return blocks;
+    return has;
+}
+
+bool event_target_path_blocks(JSContext *ctx, JSValueConst target, JSValueConst ev, const char *type)
+{
+    return path_has_listener(ctx, target, ev, type, true);
+}
+
+bool event_target_path_listens(JSContext *ctx, JSValueConst target, JSValueConst ev, const char *type)
+{
+    return path_has_listener(ctx, target, ev, type, false);
 }
 
 static JSValue handler_map(JSContext *ctx, JSValueConst target, int create);

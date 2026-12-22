@@ -37,6 +37,7 @@ mod permissions_policy;
 mod person_send;
 mod plain_words;
 mod poc_steps;
+mod pointer;
 mod profile;
 mod record_detail;
 mod record_list;
