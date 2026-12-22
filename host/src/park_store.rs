@@ -10,14 +10,18 @@
 //! no entry names is deleted whenever an entry is replaced or deleted.
 //!
 //! Bounded: the entries and the blobs they name together never pass the zone's disk tier budget (spill_store.rs's
-//! DiskTier), as the spill blobs never do, so the cold tier holds at most twice that budget on disk. A park that
-//! would pass it is not kept and the earlier entry stays, which `[host] @PARKREFUSED` states; the next run then
+//! DiskTier), as the spill blobs never do, so the cold tier holds at most twice that budget on disk. An instance asked
+//! to park is told its room first (ParkStore::room) and writes the members of most value that fit. A park that
+//! would still pass the budget is not kept and the earlier entry stays, which `[host] @PARKREFUSED` states; the next run then
 //! resumes the earlier frontier or starts from its seed, which costs work and loses no finding.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+
+/// More than an entry's lines before its document take: its key, its writer and its environment.
+const ENTRY_HEAD_MAX: u64 = 64 << 10;
 
 /// A residue read back for a document: the module digest that wrote it, its records and the blobs they name.
 pub struct Residue {
@@ -159,6 +163,17 @@ impl ParkStore {
             recipes: recipes.to_vec(),
             blobs,
         })
+    }
+
+    /// How many bytes a park under `key` may take of the `budget`, its entry and the blobs only it names.
+    pub fn room(&self, key: &str, budget: u64) -> u64 {
+        let (others, named) = self.entries_besides(&self.path(key));
+        let blobs = named.iter().map(|d| {
+            std::fs::metadata(self.blobs.join(d))
+                .unwrap_or_else(|e| panic!("the park store's blob {d} cannot be sized: {e}"))
+                .len()
+        });
+        budget.saturating_sub(others + blobs.sum::<u64>() + ENTRY_HEAD_MAX)
     }
 
     /// Keeps `recipes`, written by the module `writer`, as the residue under `key`, with `blobs`, the bytes of
@@ -316,7 +331,7 @@ impl ParkStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{BlobName, ParkStore, blob_digest, blob_names};
+    use super::{BlobName, ENTRY_HEAD_MAX, ParkStore, blob_digest, blob_names};
 
     fn fresh_dir(name: &str) -> std::path::PathBuf {
         let mut r = [0u8; 8];
@@ -348,6 +363,15 @@ mod tests {
         );
         assert_eq!(s.residue(a).expect("kept").recipes, b"g1");
         let held = 2 + 1 + "w2".len() as u64 + 1 + 2 + a.len() as u64 + 1;
+        assert_eq!(
+            (
+                s.room(a, held + ENTRY_HEAD_MAX),
+                s.room(b, held + 9 + ENTRY_HEAD_MAX),
+                s.room(b, held)
+            ),
+            (held, 9, 0),
+            "an entry's own bytes are its room again, another's are not"
+        );
         assert!(
             !s.put(b, "w", "", &[b'x'; 64], &[], held + 10),
             "past the budget, nothing is kept"

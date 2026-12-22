@@ -1849,6 +1849,19 @@ impl Session {
         self.web_test = Some((web_test::Report::default(), None));
     }
 
+    /// How many bytes of solving instance `i`'s park the store can keep beside the other solving instances', None for a
+    /// session that keeps none.
+    fn park_room(&self, i: usize) -> Option<u64> {
+        let sharing = self
+            .instances
+            .iter()
+            .filter(|x| !x.observed && x.state != State::Gone)
+            .count() as u64;
+        self.parks
+            .as_ref()
+            .map(|p| p.room(&self.instances[i].residue, self.limits.tier.budget()) / sharing.max(1))
+    }
+
     /// The person asked the host to stop, the session came to rest (`rested`), or in web-test mode the harness printed
     /// its verdict.
     fn stopping(&self) -> bool {
@@ -4153,6 +4166,10 @@ impl Session {
         }
         let stopping = self.stopping();
         let closing = self.person_closing();
+        // The solving instances that stop together share what the store can keep, evenly.
+        let room = (stopping && !self.instances[i].parking && !self.instances[i].observed)
+            .then(|| self.park_room(i))
+            .flatten();
         let me = &mut self.instances[i];
         // Stepped for another reason, it states its wait again when it next rests.
         if let Some(pace) = &mut me.pace {
@@ -4164,6 +4181,9 @@ impl Session {
         // result is printed as at any end, then the park document (qjs_park_next), which finish keeps in the
         // profile's park store for the next run's qjs_begin.
         if !me.parking && stopping && !(me.observed && closing) {
+            if let Some(bytes) = room {
+                me.process.qjs_park_room(bytes)?;
+            }
             me.process.qjs_request_park()?;
             me.parking = true;
         }

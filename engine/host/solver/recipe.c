@@ -365,6 +365,12 @@ void recipe_add_act(Recipe *r, const RecipeAct *a) {
 
 void recipe_drop_drive(Recipe *r, int i) {
     DCHECKF(i >= 0 && i < r->ndrive, "drive %d of a recipe that states %d was left out", i, r->ndrive);
+    /* The next event of a listener whose first is left out is its first. */
+    for (int k = i + 1; k < r->ndrive && !r->drive[i].again; k++)
+        if (r->drive[k].locator == r->drive[i].locator && !strcmp(r->drive[k].doc, r->drive[i].doc)) {
+            r->drive[k].again = false;
+            break;
+        }
     free(r->drive[i].doc);
     memmove(r->drive + i, r->drive + i + 1, (size_t)(--r->ndrive - i) * sizeof *r->drive);
 }

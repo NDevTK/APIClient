@@ -226,6 +226,8 @@ QJS_EXPORT void qjs_set_spill_store(void);
 /* The renderer measures the platform's room, stated once at boot (main.c). */
 QJS_EXPORT void qjs_set_platform_room(void);
 QJS_EXPORT void qjs_request_park(void);
+/* How many bytes of this instance's park the host's store can keep, stated before a park begins (main.c). */
+QJS_EXPORT void qjs_park_room(uint64_t bytes);
 QJS_EXPORT void qjs_emit_partial(int whole);
 /* The same line at a census instant, over the census objects the host just printed (solver/result.h's
    ResultCensus, which stays the caller's): a native line-stream host's form, so one sample walks the frontier

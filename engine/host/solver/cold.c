@@ -220,10 +220,7 @@ bool cold_census(ColdCensus *out)
            in, and the overwhelming majority of them on a document that fetches are entries the host has
            ALREADY ANSWERED and the flow has not yet delivered. cold.h states what that cost a reader and names
            the two functions that answer the debt and the rate instead.
-           ASKED OF THE REGISTER ITSELF rather than measured here — the same rule the rest of this walk keeps.
-           It is a JS Array of records now, so its bytes are quickjs's and its strings are shared with
-           everything else that names them; a `sizeof` restated here would have to know the record's shape,
-           which is exactly what drifts the next time a field is added. */
+           Its bytes here are its slots; the records it shares with its siblings are counted below the walk. */
         out->pend_count += pending_count(f->pending);
         /* Each row awaiting bytes has its park on the member's register. A written stub's register is in its
            bytes, its live one only the keyed stand-ins, so its rows are bounded by the length the sale recorded;
@@ -236,12 +233,12 @@ bool cold_census(ColdCensus *out)
                 f->bulk_released, f->sold != NULL, engine_flow_rows_awaiting(f),
                 f->bulk_released ? -1 : engine_flow_rows_unparked(f),
                 f->sold ? f->sold->track_n : pending_count(f->pending));
-        out->pend_bytes += pending_bytes(f->pending);
         /* …AND THE DEBT INSIDE THAT LENGTH, IN THE UNIT THE DELIVERY ARM CONSUMES — see cold.h. Asked of the
            register itself for the same reason its bytes are: the predicate that decides what
            flow_deliver_one_reply may take belongs beside the register's other questions and not restated here,
            where the next kind added would silently be counted as deliverable. */
-        out->pend_ready += pending_deliverable_count(f->pending);
+        const int ready = pending_deliverable_count(f->pending);
+        out->pend_ready += ready;
         /* …AND THE SAME TWO QUESTIONS IN MEMBERS RATHER THAN IN ENTRIES — the reply-delivery arm's own guard,
            asked through the very predicate that arm is guarded on (solver/flow.h's flow_stack_empty) rather
            than restated here. See cold.h for why `framed` above cannot answer the first of them and why the
@@ -250,7 +247,7 @@ bool cold_census(ColdCensus *out)
            pending_deliverable_count is a walk of its register and this walk is over every member. */
         if (flow_stack_empty(f)) {
             out->stack_empty++;
-            if (pending_ready(f->pending)) out->can_deliver++;
+            if (ready) out->can_deliver++;
         }
         /* THE PROGRAM TEXT IS NOT A PER-FLOW ROW ANY MORE — see the shared block below. What this walk used to
            add here was `strlen` over every row of every flow, which both multiplied the sharing back out and
@@ -264,12 +261,14 @@ bool cold_census(ColdCensus *out)
            two `char *` they measured. The queue is a JS Array of [record, senderOrigin, due, sent] entries now, so its
            bytes are quickjs's and its strings are shared with everything else that names them — the same
            reason the unstarted-operation queue beside it contributes nothing to this walk, and the same rule
-           the pending register keeps by asking ITSELF (pending_bytes) rather than restating its shape here.
+           the pending records are counted by (pending_records_bytes).
            THE QUEUED JOBS ARE OFF IT TOO, with the `jobcap * sizeof(FlowJob)` row that used to measure them:
            the queue is a JS Array of records now, so its bytes are quickjs's and its arguments are the same
            values everything else in the heap names. `job_count` above is unchanged and is what the pager
            actually reads. */
     }
+
+    out->pend_bytes = out->pend_count * (long)sizeof(JSValue) + pending_records_bytes();
 
     /* THE PARTITION HOLDS — asserted here, where the whole population is in hand and one member was not.
        cold.h states the three rows sum to `out_of_programs` and that identity is the entire reason a reader
@@ -2354,6 +2353,7 @@ static uint32_t park_cross_survey_gaps(JSFlowGraph *g, const char *prefix, ParkC
    the dry walk named holds neither. */
 typedef struct { uint64_t len; uint8_t sha[32]; uint64_t key; uint8_t *resident; } ParkBlob;
 static ParkPtrMap g_park_blobs;   /* the digest's first eight bytes -> blob ordinal */
+static uint64_t g_park_blob_bytes;   /* the lengths of the blobs the document names */
 static ParkBlob *g_park_blob;
 static uint32_t g_park_blob_n, g_park_blob_cap;
 static uint8_t *g_park_blob_page;   /* the bytes cold_park_blob last read from the disk tier */
@@ -2407,7 +2407,10 @@ static uint32_t park_blob(const uint8_t *bytes, size_t len)
     }
     g_park_blob[g_park_blob_n++] = t;
     if (key) park_map_put(&g_park_blobs, PARK_SERIAL_KEY(key), g_park_blob_n);
-    if (!g_park_dry) park_blob_keep(&g_park_blob[g_park_blob_n - 1], bytes, len);
+    if (!g_park_dry) {
+        park_blob_keep(&g_park_blob[g_park_blob_n - 1], bytes, len);
+        g_park_blob_bytes += len;
+    }
     head[0] = 'B';
     for (int i = 0; i < 32; i++) snprintf(head + 1 + 2 * i, 3, "%02x", t.sha[i]);
     snprintf(head + 65, sizeof head - 65, ",%llu", (unsigned long long)len);
@@ -3721,6 +3724,7 @@ static void park_names_back(ParkNames *s)
     g_parked_census = s->census;
 }
 
+static Flow *park_member_at(int k);
 /* How many members a park taken now writes restorable (ColdParkCross's `restorable`): the park's own writers over a
    copy of the document's names, in the order the park writes the members, with no record reaching the document. A
    held snapshot is skipped, since every park sheds it unwritten. Requires the heap at the baseline. */
@@ -3734,7 +3738,7 @@ static long park_restorable_count(void)
     park_names_aside(&saved);
     g_park_dry = true;
     cow_kinds_walk_begin();
-    for (int i = 0; (f = flow_at(i)) != NULL; i++) {
+    for (int i = 0; (f = park_member_at(i)) != NULL; i++) {
         ParkParts p;
 
         int funded;
@@ -4164,9 +4168,62 @@ static struct {
     ColdPreview would;
     ColdParked before;
     ColdParkCross cross_before;
-    long deep_written, restorable_would;
+    long deep_written, restorable_would, left;
     bool restorable_asked;
+    uint64_t most;   /* the most one member's records took */
 } g_park_run;
+static uint64_t g_park_room = UINT64_MAX;
+void cold_park_set_room(uint64_t bytes) { g_park_room = bytes; }
+long cold_park_left(void) { return g_park_run.left; }
+
+/* The members a park with a stated room writes, by registry index, most valuable first; empty without one, which writes
+   them in the registry's order. */
+PAGED_DEFINE(ParkOrder, uint32_t)
+static ParkOrder g_park_order = { PAGED_INIT(uint32_t, reclaim_calloc) };
+static bool park_order_before(uint32_t a, uint32_t b)
+{
+    const double x = flow_weight(flow_at((int)a)), y = flow_weight(flow_at((int)b));
+
+    return x != y ? x > y : a < b;
+}
+/* The entry at `i` of the heap [0, n), whose root is the member of least value, moved to its place. */
+static void park_order_sift(uint32_t i, uint32_t n)
+{
+    for (uint32_t c; (c = 2 * i + 1) < n; i = c) {
+        uint32_t *at = ParkOrder_at(&g_park_order, i), *down, least;
+
+        if (c + 1 < n && park_order_before(*ParkOrder_at(&g_park_order, c), *ParkOrder_at(&g_park_order, c + 1))) c++;
+        down = ParkOrder_at(&g_park_order, c);
+        if (!park_order_before(*at, *down)) return;
+        least = *down;
+        *down = *at;
+        *at = least;
+    }
+}
+static void park_order_make(void)
+{
+    const uint32_t n = (uint32_t)flow_count();
+
+    ParkOrder_free(&g_park_order);
+    if (g_park_room == UINT64_MAX || !n) return;
+    CHECK(ParkOrder_grow(&g_park_order, n), "the cold tier could not order the members of a park");
+    for (uint32_t i = 0; i < n; i++) *ParkOrder_at(&g_park_order, i) = i;
+    for (uint32_t i = n / 2; i-- > 0;) park_order_sift(i, n);
+    for (uint32_t end = n; end-- > 1;) {
+        uint32_t *root = ParkOrder_at(&g_park_order, 0), *last = ParkOrder_at(&g_park_order, end), least = *root;
+
+        *root = *last;
+        *last = least;
+        park_order_sift(0, end);
+    }
+}
+/* The `k`-th member the park writes, NULL past the last. */
+static Flow *park_member_at(int k)
+{
+    return g_park_order.p.n && k < flow_count() ? flow_at((int)*ParkOrder_at(&g_park_order, (size_t)k)) : flow_at(k);
+}
+/* What the document takes of the store: its records and the blobs they name. */
+static uint64_t park_stored_bytes(void) { return cold_park_bytes() + g_park_blob_bytes; }
 
 void cold_park_begin(void)
 {
@@ -4183,6 +4240,7 @@ void cold_park_begin(void)
     cow_install_baseline(pending_ctx());
     dom_cow_install_baseline();
     cow_kinds_walk_begin();
+    park_order_make();
     if (g_park_run.restorable_asked) g_park_run.restorable_would = park_restorable_count();
     /* A foreign world's segment is a peer document's timeline materialized here, which no member's record names and
        no replay of ours re-derives. It crosses as the vector it was materialized from (solver/world.h), first after
@@ -4207,10 +4265,17 @@ bool cold_park_write_members(size_t bytes)
     Flow *f;
 
     DCHECK(g_park_run.open, "a park's members were written before the park began or after it ended");
-    for (; (f = flow_at(g_park_run.next)) != NULL; g_park_run.next++) {
+    for (; (f = park_member_at(g_park_run.next)) != NULL; g_park_run.next++) {
+        const uint64_t stood = park_stored_bytes();
         int funded;
 
         if (cold_park_bytes() - from >= bytes) return false;
+        /* Room for one more is judged by the most a member took so far, since its own records are known once written. */
+        if (g_park_room != UINT64_MAX && g_park_run.most && stood + g_park_run.most > g_park_room) {
+            f->park_left = true;
+            g_park_run.left++;
+            continue;
+        }
         DCHECK(!flow_cold(f) || f->sold == NULL,
                "a written stub reached the park's write — engine_park_step sheds every written stub's snapshot "
                "before it, since its record is its recipe, so the write's funding moves no stub's bytes");
@@ -4218,12 +4283,14 @@ bool cold_park_write_members(size_t bytes)
         if (park_flow_deep(f)) g_park_run.deep_written++;
         cold_park_flow(f);
         engine_park_fund_end(funded);
+        if (park_stored_bytes() - stood > g_park_run.most) g_park_run.most = park_stored_bytes() - stood;
     }
     if (cold_park_bytes() != from) return false;   /* the end's walks take a rest of their own */
     cow_kinds_walk_end();
     park_twins_check();
     cold_parked(&after);
-    DCHECKF(!g_park_run.restorable_asked ||
+    ParkOrder_free(&g_park_order);
+    DCHECKF(!g_park_run.restorable_asked || g_park_run.left ||
                 g_cross.restorable - g_park_run.cross_before.restorable == g_park_run.restorable_would,
             "the park wrote %ld restorable member(s) and the dry walk of its own writers over the same frontier "
             "counted %ld — the two run one function over one copy of the names, so a difference is a gap one of "
@@ -4231,13 +4298,14 @@ bool cold_park_write_members(size_t bytes)
             g_cross.restorable - g_park_run.cross_before.restorable, g_park_run.restorable_would);
     /* The residue is the one the preview described, per record kind: a member that left between the two walks, a kind
        added to one selection alone, or a member the frontier gained while the park rested fires here. */
-    DCHECK(after.flows - g_park_run.before.flows == g_park_run.would.flows &&
+    DCHECK(g_park_run.left ||
+           (after.flows - g_park_run.before.flows == g_park_run.would.flows &&
            after.cands - g_park_run.before.cands == g_park_run.would.cands &&
            after.worlds - g_park_run.before.worlds == g_park_run.would.worlds &&
            after.orphans - g_park_run.before.orphans == g_park_run.would.orphans &&
            after.commits - g_park_run.before.commits == g_park_run.would.commits &&
            after.delivers - g_park_run.before.delivers == g_park_run.would.delivers &&
-           g_park_run.deep_written == g_park_run.would.deep,
+           g_park_run.deep_written == g_park_run.would.deep),
            "the park wrote a different residue from the one its own preview described — the host evicts an engine on "
            "the strength of that description");
     DCHECK(g_park_recs == 0 || g_parked_census.flows + g_parked_census.cands > 0,
@@ -7780,6 +7848,9 @@ void cold_free(void)
         free(g_park_blob[i].resident);
     }
     free(g_park_blob); g_park_blob = NULL; g_park_blob_n = g_park_blob_cap = 0;
+    g_park_blob_bytes = 0;
+    g_park_room = UINT64_MAX;
+    memset(&g_park_run, 0, sizeof g_park_run);
     free(g_park_blob_page); g_park_blob_page = NULL; g_park_blob_page_cap = 0;
     park_given_free();
     g_park_reply_hi = 0;
