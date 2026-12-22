@@ -27192,7 +27192,7 @@ void JS_FlowStepRest(void)
 {
     DCHECK(g_step_running != NULL,
            "a rest was declared with no step machine running — only a running step yields at its own rest point");
-    g_step_running->rested = 1;
+    g_step_running->rested = JS_REST_STEP;
 }
 /* A host charge inside an unpriced span (quickjs-unpriced.h) retires nothing: the probe an assert's condition
    shares with priced code is work only where a release build makes it too. */
@@ -32190,6 +32190,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* Whether this entry continues a step that yielded to re-ask (JS_FlowStepReask), whose dispatch
                    was counted at that step's own entry. */
                 int reentered;
+                /* Whether a call-root flow the step started took a rest the step did not yield for (JS_REST_SETTLE). */
+                bool settle_rested;
                 int st;
                 g_step_chain = tf_top; g_step_running = h;
                 /* THE STAGE IS A SPEC STEP, ASSERTED WHERE EVERY MACHINE PASSES. A converted machine declares
@@ -32237,12 +32239,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             "dispatch — a re-ask yields with no progress and its next entry is not counted, so "
                             "the step before the ask must retire nothing", st,
                             (unsigned long long)(js_flow_work_pos() - step_at - !reentered));
+                    /* The step ran on past that flow's rest, so its next entry is counted as on a path that took none. */
+                    settle_rested = h->rested == JS_REST_SETTLE;
+                    if (settle_rested) h->rested = 0;
                     DCHECKF(!h->rested || st == JS_STEP_YIELD,
                             "the step machine for %s (stage %u) returned %d after the scheduler took a rest offered "
                             "inside its step — the step suspends at a taken rest, so it yields there",
                             h->def != NULL && h->def->algorithm != NULL ? h->def->algorithm : "(no algorithm)",
                             (unsigned)h->stage, st);
-                    DCHECKF(g_flow_preempt_yes == rests_at || h->rested,
+                    DCHECKF(g_flow_preempt_yes == rests_at || h->rested || settle_rested,
                             "the scheduler took %llu rests inside the step machine for %s (stage %u), which did not "
                             "mark it rested — its next entry would count the dispatch again, so its path's work "
                             "would depend on where the scheduler rested; offer the rest through js_step_rest_offer",
@@ -66984,7 +66989,7 @@ static bool js_step_rest_offer(int ykind)
     if (!js_flow_preempt(ykind))
         return false;
     if (g_step_running != NULL)
-        g_step_running->rested = 1;
+        g_step_running->rested = JS_REST_STEP;
     return true;
 }
 
@@ -91111,16 +91116,19 @@ static int js_settle_as_flow(JSContext *ctx, JSValueConst func, JSValueConst val
     if (reaction_call_flow_init(ctx, &rf->fs, JS_UNDEFINED, func, 1, vc(&value)) < 0) { reaction_flow_free(ctx, rf); return -1; }
     r = JS_IsException(reaction_flow_step(ctx, rf)) ? -1 : 0;
     /* Called inside a running step machine's step (a host settle a built-in's algorithm makes), a rest the
-       call-root flow took — it parked into the pump — is the step's: the step is marked rested and yields at its
-       next point (JS_FlowStepRested), and its next entry continues the same dispatch uncounted. */
-    if (g_flow_preempt_yes != rests_at && g_step_running != NULL)
-        g_step_running->rested = 1;
+       call-root flow took — it parked into the pump — is marked on the step, which may yield for it at its next
+       point (JS_FlowStepRested) or run on as though none was taken. */
+    if (g_flow_preempt_yes != rests_at && g_step_running != NULL && !g_step_running->rested)
+        g_step_running->rested = JS_REST_SETTLE;
     return r;
 }
 
 int JS_FlowStepRested(void)
 {
-    return g_step_running != NULL && g_step_running->rested;
+    if (g_step_running == NULL || !g_step_running->rested)
+        return 0;
+    g_step_running->rested = JS_REST_STEP;   /* the asker yields for it */
+    return 1;
 }
 
 /* THE HOST-FACING FORM. A reply the trusted host owes a page is delivered by CALLING something — a promise's

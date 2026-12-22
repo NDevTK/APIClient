@@ -696,7 +696,10 @@ typedef struct JSStepHdr {
     /* Raised when the scheduler takes a rest offered inside the step (js_step_rest_offer: a compile's mark, a
        regexp's compile or match) or the step rests on its own allowance (JS_FlowStepRest): the step yields there
        and its next entry continues the same dispatch, uncounted, so whether a rest was taken moves no work on the
-       path. */
+       path. JS_REST_SETTLE is a rest a call-root flow the step started took: that flow is parked, so the step owes
+       no yield, and the mark becomes JS_REST_STEP only where the step asks and yields for it (JS_FlowStepRested). */
+#define JS_REST_STEP 1
+#define JS_REST_SETTLE 2
     uint8_t rested;
     int argc;
     int arg;             /* def->arg — the mode that used to be an init parameter */
