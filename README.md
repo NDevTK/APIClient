@@ -1,50 +1,48 @@
 # APIClient
 
-A spec-compliant concolic web browser. It loads a seed address the way a browser does and runs the page's
-unmodified bundle on a patched QuickJS over a Lexbor DOM, under forced multi-path execution: wherever a value
-the page cannot know (a URL component, a reply, a stored key, a user act) decides a branch, both arms run, each
-in its own copy-on-write world that can be parked and resumed. One run produces two views:
+A web browser that maps a site's API and finds its script-injection holes while you look at the page.
 
-- the app's API surface, including endpoints the page never calls, with computed example keys and values and
-  the inputs that reach each one;
-- security findings (XSS sinks, attacker-steered requests), each proven by firing the PoC the engine built.
+It loads an address as Chrome does and runs the page's own, unmodified JavaScript. Wherever a value the page cannot
+know (part of the address, a server's reply, a stored key, a click) decides a branch, it runs both sides, each in its
+own copy of the page that can be paused and resumed. One run gives two views:
 
-The goal is to learn the logged-in surface while logged out, because a single-page app ships the same bundle
-to everyone.
+- **The app's API**, including endpoints the page never called, with example keys and values and the input that reaches
+  each one. A single-page app ships the same code to everyone, so this shows much of the logged-in API while logged out.
+- **Security findings**: cross-site scripting and requests an attacker can redirect, each proven by running the attack
+  the engine built.
 
-`CLAUDE.md` is the specification every change follows. `docs/claude-record.md` holds the history behind its
-rules.
+![The solver panel beside a page with a script-injection hole](docs/screenshots/solver-panel-surface.png)
 
-## Layout
+By default it sends only what the page itself would send. A request it worked out by exploring is listed, not sent,
+until you allow it for that origin. `SECURITY.md` has the full model.
 
-| Path | What it is |
+## The window
+
+The toolbar has back, forward, reload and an address bar. The page takes your clicks and typing. The count at the right
+of the address bar, or F12, opens the solver panel, which fills in while the run goes on:
+
+| Tab | What it lists |
 |---|---|
-| `engine/qjs` | QuickJS, grown into the forced-execution engine (C). |
-| `engine/lexbor` | Lexbor, the DOM, HTML and CSS parsers and URL (C). |
-| `engine/host` | The browser components (`browser/`), the scheduler and solver (`solver/`), and the fixture driver `test_forced.c` (C). |
-| `host/` | The native host, a Rust workspace. `src/` is the `apiclient-host` binary: the session, the trusted zone's fetch and the engine-process side of the ABI. `engine` embeds the WASM engine through wasmtime. `zone` is the trusted zone's egress policy, URL and referrer logic. `net` and `net_process` hold the network process; the zone resolves and connects every socket the network process speaks over and hands it the connected socket. `net_stack` is the network process's own Rust stack (TLS, HTTP/1.1, HTTP/2, QUIC), a port of what Chrome 159 runs, which the network process runs. `sandbox` is the OS sandbox and platform layer, with a backend each for Linux, Windows and macOS. `check` is `check.h`'s DCHECK/CHECK/DFAIL in Rust. `modules/` holds the cookie jar, the HTTP cache, fetch metadata, MIME sniffing and the public suffix list. |
-| `engine/*.mjs` | Build, gate and publish tooling (Node). It is not product code. |
-| `testing/` | The standing real-site census and its Chrome oracle (`testing/census`), the native oracle drivers (`testing/native`), the wire capture against real Chrome, and the CI matrix script. |
+| Surface | Every request, entry point and finding, in four classes: plain API, security-relevant API, request findings and sink findings. Filter by class, by fact or by value, and sort by any column. |
+| Egress | The requests that were worked out but not sent, by origin and the reason. **Grant…** allows more at that origin, after a confirmation the host draws itself. |
+| Gaps | The unbuilt engine features this page ran into. Results after one may be incomplete. |
+| Unsolved | Places attacker input reached a dangerous sink and no attack has worked yet. This does not mean they are safe. |
 
-## Platforms
+A record opens to its details: the request, what an attacker controls, the state it assumed, and the steps that
+reproduce it.
 
-Linux, macOS and Windows run the browser from a package each run of the CI workflow publishes (see CI), a real
-site in the host's window with no build of your own; CI's smoke job runs each package on its own platform's
-runner.
+![A proven finding, with the address that reproduces it](docs/screenshots/solver-panel-record.png)
 
-| OS | What runs | What does not, and why |
-|---|---|---|
-| Linux (x64) | Everything in this file: the package `apiclient-linux-x64-<revision>`, or a build from source. | |
-| macOS (Apple silicon) | The package `apiclient-macos-arm64-<revision>`, in its window, under the Seatbelt sandbox. | Building the engine from source, which `engine/build.mjs` does on Linux. |
-| Windows (x64) | The package `apiclient-windows-x64-<revision>`, in its window, under the Windows sandbox (restricted tokens, a job, an alternate desktop, win32k lockdown, and an AppContainer for the network process). | Building the engine from source. |
+Not built yet: more than one tab, scrolling the page, back and forward entries for the links and forms a
+page follows itself, and a view of the worlds a run forked.
 
-The host presents the OS it runs on, as a person's Chrome there does: the user agent, client hints and navigator
-values are the followed Chrome's, measured on that OS (`engine/followed_chromium.json`). On an OS with no
-measured row, such as an Intel Mac or Windows on Arm, it refuses to start and names the measurement it lacks.
+## Running a downloaded build
 
-The WASM engine (`qjs.wasm`) is the same file on every OS, but `engine/build.mjs` builds it on Linux.
+There is a package for Linux (x64), Windows (x64) and macOS (Apple silicon). Each presents itself as Chrome 159 on the
+system it runs on. On a system with no measured Chrome, such as an Intel Mac or Windows on Arm, it refuses to start and
+says what is missing.
 
-### Running a downloaded build on Linux
+### Linux
 
 1. Pick a run's result on the `ci-results` branch: `ci/<revision>/package-linux-x64.md` names the artifact and
    its download address, which GitHub serves to a signed-in account until the repository's artifact retention
@@ -61,7 +59,7 @@ The WASM engine (`qjs.wasm`) is the same file on every OS, but `engine/build.mjs
    and says so, because its sandbox is built on them. Allow this directory's binaries once, as Ubuntu allows
    Chrome: `sudo bash apparmor/install.sh "$PWD/*"`.
 
-### Running a downloaded build on Windows
+### Windows
 
 The package `apiclient-windows-x64-<revision>` runs on 64-bit Windows 10 or 11 on x64. It holds
 `apiclient-host.exe` (the browser and its window), `apiclient-net-process.exe` (the network process),
@@ -85,7 +83,7 @@ The package `apiclient-windows-x64-<revision>` runs on 64-bit Windows 10 or 11 o
    session. `.\apiclient-host.exe --sandbox-selftest` starts the engine role under the Windows sandbox and says
    whether it held.
 
-### Running a downloaded build on macOS
+### macOS
 
 The package `apiclient-macos-arm64-<revision>` runs on Apple silicon Macs. It holds `apiclient-host` (the
 browser and its window), `apiclient-net-process` (the network process), `qjs.wasm` and `qjs.mjs.build.json` (the
@@ -103,7 +101,9 @@ engine and its build stamp), `run.sh` and `SHA256SUMS`.
    `~/Library/Application Support/APIClient` (`APICLIENT_DATA` moves them); behind a TLS-intercepting proxy,
    `APICLIENT_CA_BUNDLE` names a PEM file holding its CA. Closing the window ends the session.
 
-## Building and running
+## Building
+
+The engine builds on Linux only; the packages for Windows and macOS are built by CI.
 
 Requirements: Node 22, clang 18, and Rust 1.97 for the host. The WASM engine also needs an emsdk installed
 at `engine/.work/emsdk`, because build.mjs spawns `engine/.work/emsdk/upstream/emscripten/emcc`.
@@ -127,11 +127,7 @@ node engine/stages.mjs gates [min]   # the gate suite (slow), after the default 
 A single fixture document runs against a native build: `qjs-native-none --doc <name>`. The document names
 are `TF_DOCS` in `engine/host/test_forced.c`.
 
-Several agents share one checkout. Run builds from a frozen snapshot of one revision:
-`engine/frozen_snapshot.sh <sha> <name> node engine/build.mjs …`, which holds a build slot while the build runs.
-The stages need no slot: run `nice -n 15 node engine/stages.mjs …` in that snapshot afterwards.
-
-### Running a real site
+### Running it
 
 `node engine/build.mjs` installs the WASM engine at `engine/host/out/abi/qjs.wasm`, and `node engine/build.mjs
 native-host` builds the host and its network process beside it in `engine/host/out`:
@@ -139,93 +135,43 @@ native-host` builds the host and its network process beside it in `engine/host/o
 ```
 engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <object store> \
   --user-data-dir <profile directory> --net-process engine/host/out/apiclient-net-process [--additional-trust-anchors <pem>] \
-  --seed https://example.com/
+  --window --seed https://example.com/
 ```
 
-`--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions, the record store of
+Without `--window` it runs headless. `--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions, the record store of
 the product's identities among it, lives there; a run in a fresh one starts from an empty product.
 
 `--engine-native <qjs-native program>` runs the native engine build in place of `--engine`/`--store` (Linux,
 development only). The host writes the result document to stdout as one `@RESULT` line (and `@PARK` for
 the parked frontier), and its records (`@SEND`, `@E`, DFAIL sites and the rest) to stderr as JSON lines.
 
-`testing/census/census.mjs` builds that pair at a revision and runs the seed list `testing/census/seeds.json`
-(testing/README.md).
+## Layout
 
-## The native host
+| Path | What it is |
+|---|---|
+| `engine/qjs`, `engine/lexbor` | The JavaScript engine, grown from QuickJS, and the DOM, HTML, CSS and URL parsers, grown from Lexbor (C). |
+| `engine/host` | The browser components (`browser/`), the scheduler and solver (`solver/`) and the test documents (`fixture/`, driven by `test_forced.c`) (C). |
+| `host/` | The program itself, a Rust workspace: the window and session (`src/`, `window`, `compositor`), the trusted zone that decides every request (`zone`), the network process (`net_process`) with its own TLS, HTTP and QUIC stack ported from Chromium (`net_stack`), and the sandbox for Linux, Windows and macOS (`sandbox`). |
+| `testing/` | Real-site runs, comparisons against real Chrome, and the CI scripts. `testing/README.md` is the guide. |
+| `engine/*.mjs` | Build, check and publish tools (Node). None of it ships. |
 
-The host is the browser the person uses, so time travel covers the whole product.
+Pages run in a WebAssembly engine inside an operating-system sandbox, one process per origin. No JavaScript runs in
+the host. `docs/spec/host.md` and `docs/spec/network-stack.md` say more.
 
-- It is Rust, apart from the project's own layout, paint and rasterizer. The network process runs the host's
-  own Rust network stack (`host/net_stack`), a port of what Chrome 159 runs, which must send exactly what
-  Chrome sends.
-- Every process that parses untrusted bytes runs in an OS sandbox. The engine instances also have the WASM
-  wall, and the network process is the zone's only route to the network.
-- It targets Linux, Windows and macOS.
-- No JavaScript runs in the product. The Chrome extension and the Node trusted zone are deleted. The zone owns
-  egress, referrer, cookies, the HTTP cache, fetch and provisioning.
+## Tests
 
-`--window` opens the host's browser window and shows the person's world in it:
+GitHub Actions runs them, and <https://ndevtk.github.io/APIClient/> shows the results. The raw tables are on the
+`ci-results` branch under `ci/<revision>/`.
 
-```
-engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.wasm --store <object store> \
-  --net-process engine/host/out/apiclient-net-process [--additional-trust-anchors <pem>] \
-  --window --seed https://example.com/
-```
+| Workflow | What it runs | When |
+|---|---|---|
+| `fixtures` | Every test document on the native engine | Each batch of changes, before it reaches `main` |
+| `test262` | The JavaScript conformance suite | When the JavaScript engine changes |
+| `wpt` | The web platform tests | Daily, when `main` has moved |
+| `host-matrix` | The host on Linux, Windows and macOS, and the three packages, each run on its own system | By hand |
+| `chrome-roll` | Whether a newer major Chrome is out, and what differs | Daily |
 
-- The window is winit's, and softbuffer presents it (`host/window`). It is the platform layer's windowing on X11,
-  Wayland, Win32 and AppKit.
-- The zone composites the frames it is handed (`host/compositor`). A frame is checked RGBA that an engine
-  process painted with the project's own layout, paint and rasterizer. The zone decodes no format.
-- Closing the window is the person's stop: the session writes its frontier and prints its result.
-- The person's world runs in an engine instance of its own, which does not fork. Solving instances re-execute
-  it: their trunk's requests are answered from the person's instance's record, never sent again. The person's
-  instance's result is printed as `[host] @OBSERVEDRESULT`, beside the solver's `@RESULT`, and never merged
-  into it.
+## Contributing
 
-- The chrome is a script-free document that a sandboxed chrome process draws (`host/src/chrome.rs`) from view
-  state the zone hands it: one tab, whose title, loading spinner and crashed state it shows, and a toolbar with
-  reload, an address bar that edits and navigates, and back and forward buttons.
-- The zone keeps the session history of the person's tab (`host/src/navigation_controller.rs`): an entry for each
-  document the person's navigations load, and the entries a page adds to its own document (`pushState`,
-  fragments), which its engine instance states as it applies them. Back and forward between entries of the shown
-  document go to that instance, which fires `popstate`; to another document's entry they load that document
-  again, since no back/forward cache keeps it.
-- In the page's area the person's primary-button clicks, typed text and keys reach their world.
-- Resizing the window, or docking the solver panel, is a new viewport reading: the page relays out and gets
-  `resize` and its media query changes in the order Chrome fires them.
-
-### The solver panel
-
-F12, or the record count beside the address bar, docks the solver panel at the right of the page. A sandboxed
-chrome process draws it as a script-free document from view state the zone hands it, and every click on it is
-checked against what the zone last showed.
-
-- Surface: the records solving has found so far, streamed in as they land, in the four record classes (plain
-  API, security-relevant API, request findings, sink findings). Each row states computed facts, never a rank,
-  and the person filters by class and by fact (fire-verified, credentialed, orphan drive, victim act, assumes
-  state) and sorts by when it was learned, address, method, origin, input class or verification.
-- A record's detail: its request, egress signals, attacker roots, minimal input class, assumed state, and per
-  witness its verification, world, the person's steps and the attack's steps.
-- Egress: the requests solving composed that the egress policy refused, one per request identity, grouped by
-  origin and the signal that refused them, with what a grant at that origin would release.
-
-![The solver panel's Surface list on excalidraw.com](docs/screenshots/solver-panel-surface.png)
-
-![A record's detail in the solver panel](docs/screenshots/solver-panel-record.png)
-
-Not built yet: session history entries that a page's own cross-document navigations make (links, forms), more
-than one tab, scrolling, the zone-drawn confirmation that widens an origin's egress, and a timeline of the
-worlds that solving forked.
-
-## CI
-
-`.github/workflows/host-matrix.yml` runs only when started by hand. Given a revision, it tests the Rust host on
-Linux, Windows and macOS (`testing/ci/host_matrix.sh`), builds the release WASM engine and the Linux host with
-`node engine/build.mjs release native-host` (`testing/ci/build_linux.sh`) and the Windows and macOS hosts with
-cargo (`testing/ci/build_host.sh`), uploads one package per platform as a workflow artifact
-(`testing/ci/package.sh`), and runs each package on its own platform's runner against https://example.com/,
-headless and in its window (`testing/ci/smoke_package.sh`). It commits each job's result to the `ci-results`
-branch under `ci/<revision>/`: a matrix runner's as `<runner>.md`, a build's as `build-<platform>.md`, a
-package's, with its download address, as `package-<platform>.md`, and its run's as `smoke-<platform>.md`. The newest result is the branch's tip commit (`git log origin/ci-results`): the
-directories are named by revision, so they sort by hash, not by time.
+`CLAUDE.md` is the specification every change follows, with rules for each area in `docs/spec/`. The licenses of the
+work this builds on are in `THIRD_PARTY_LICENSES.md`.
