@@ -10,7 +10,7 @@ static void probes_compress(const char *js, Probe *tab, int *n) {
     fold_row(&f_tt, &f_why, param_value_is(js, "/api/cmz-deflate", "w", "cmzZL"),
              "no /api/cmz-deflate?w=cmzZL record: a \"deflate\" CompressionStream did not answer RFC 1950's CMF/FLG "
              "check and the input's ADLER32");
-    fold_row(&f_tt, &f_why, !param_value_is(js, "/api/cmz-gzip", "w", "cmzREF"),
+    fold_row(&f_tt, &f_why, param_value_count_of(js, "/api/cmz-gzip", "w", "cmzREF") == 0,
              "a /api/cmz-gzip?w=cmzREF record: CompressionStream is not defined on some flow");
     const char *e_why = NULL; int e_tt = 1;
     fold_row(&e_tt, &e_why, param_value_is(js, "/api/cmz-format", "w", "cmzTE"),

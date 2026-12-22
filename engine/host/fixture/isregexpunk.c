@@ -37,7 +37,7 @@ static void probes_isregexpunk(const char *js, Probe *tab, int *n) {
                                   param_value_is(js, ROWS[i][1], "w", ROWS[i][3]),
                  "NOT BOTH ARMS: one of IsRegExp's two completions over the unknown matcher left no witness "
                  "fetch, so step 3's ToBoolean was not asked as a fork");
-        fold_row(&tt[i], &why[i], !param_value_is(js, ROWS[i][1], "w", ROWS[i][4]), ROWS[i][5]);
+        fold_row(&tt[i], &why[i], param_value_count_of(js, ROWS[i][1], "w", ROWS[i][4]) == 0, ROWS[i][5]);
         rows[i] = (Probe){ ROWS[i][0], tt[i], ROWS[i][6], SESS_EXPLORE, why[i] };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));

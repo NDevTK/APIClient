@@ -151,7 +151,7 @@ static void probes_modules(const char *js, Probe *tab, int *n) {
     const char *ms_bare_why = NULL;
  int ms_bare = 1;
     fold_row(&ms_bare, &ms_bare_why, param_value_is(js, "/api/modbare", "w", "TypeError")
-                                     && !param_value_is(js, "/api/modbare", "w", "msLOADED"),
+                                     && param_value_count_of(js, "/api/modbare", "w", "msLOADED") == 0,
              "`import('chunk/mdmod.js')` did not reject with step 14's TypeError alone — `msLOADED` is the "
              "bare specifier fetched as a document-relative address, which no import map remapped");
     const char *ms_same_ask_why = NULL;
@@ -161,7 +161,7 @@ static void probes_modules(const char *js, Probe *tab, int *n) {
     const char *ms_same_why = NULL;
  int ms_same = 1;
     fold_row(&ms_same, &ms_same_why, param_value_is(js, "/api/modsame", "w", "muSAME")
-                                     && !param_value_is(js, "/api/modsame", "w", "muTWO"),
+                                     && param_value_count_of(js, "/api/modsame", "w", "muTWO") == 0,
              "`/chunk/mdmod.js` and `./chunk/../chunk/mdmod.js` did not answer one namespace — `muTWO` is a "
              "module map keyed by the specifier rather than by the URL resolve a module specifier returns; an "
              "error name is a load of one spelling failing");
@@ -231,7 +231,7 @@ static void probes_modules(const char *js, Probe *tab, int *n) {
     const char *im_err_why = NULL;
  int im_err = 1;
     fold_row(&im_err, &im_err_why, param_value_is(js, "/api/imerr", "w", "imSYNTAX")
-                                   && !param_value_is(js, "/api/imerr", "w", "imNONE"),
+                                   && param_value_count_of(js, "/api/imerr", "w", "imNONE") == 0,
              "an import map that does not parse was not reported at the global as its SyntaxError (HTML §8.1.4.8's"
              " register an import map)");
     /* §9.3.3's CROSS-DOCUMENT MESSAGE, IN TWO ROWS BECAUSE A MISSING FORK TOKEN HAS TWO READINGS. The first
