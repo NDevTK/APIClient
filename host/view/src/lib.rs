@@ -2,6 +2,7 @@
 //! record store keys every record by, the rows its feed carries to the browser's chrome (`surface`), and a request
 //! body's structure (`body`).
 
+pub mod assumptions;
 pub mod body;
 pub mod identity;
 pub mod surface;

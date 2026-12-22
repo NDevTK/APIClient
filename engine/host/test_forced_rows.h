@@ -363,6 +363,10 @@ int emitted_record_has_both(const char *js, const char *url, const char *a, cons
 const char *emitted_record_method_at(const char *js, const char *u, size_t *len);
 int emitted_record_method(const char *js, const char *url, const char *method);
 const char *param_values_in(const EmittedRec *r, const char *pname);
+/* `r` of document `js` with each set number written as the facts on its chain (solver/endpoint.h's
+   endpoint_sets_json), nearest first: a witness's `"set":7` as `"assumed":[{"decision":...},...]` and `assumes` as
+   its sets' lists. malloc'd, `*n` its length. */
+char *rec_stated(const char *js, const EmittedRec *r, size_t *n);
 /* Whether a record of `url` states a body with a member or field `name` whose value is the known text `text`. */
 int body_field_is(const char *js, const char *url, const char *name, const char *text);
 int param_value_count(const char *js, const char *url, const char *pname);
