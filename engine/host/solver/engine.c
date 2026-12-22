@@ -11436,8 +11436,7 @@ static bool engine_drive_row_leave(JSContext *ctx, Flow *f, int gate, bool rest)
 
     DCHECK(g_sess_forking && !f->row && flow_running() == f && flow_frame(f) == NULL,
            "a drive row was left by a row, or by a flow that is not at a task boundary of a forking session");
-    /* A re-fire's member performs what its recipe states (engine_replayed_act) and offers nothing. */
-    if (!bits || solve_refire_recipe(f)) return false;
+    if (!bits) return false;
     if (bits & FLOW_ROW_ACTS) f->row_acts_at = now;   /* before the fork, so both arms stand in the answer */
     if (bits & FLOW_ROW_FRESH) f->row_seeds_at = now;
     fresh = (bits & FLOW_ROW_FRESH) && engine_orphan_born_since(ctx, f, since);
