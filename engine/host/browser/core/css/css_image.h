@@ -20,11 +20,9 @@
  * a spelling for a value whose own module has not stated one.
  *
  * WHAT IS NOT COVERED, BY NAME. The production is css-images-3 §2's `<image> = <url> | <gradient>`, which is
- * the level css-backgrounds-3 normatively references. css-images-4 §2 "2D Image Values: the <image> type"
- * widens it to `<url> | <image()> | <image-set()> | <cross-fade()> | <element()> | <gradient>`, and THOSE FOUR
- * EXTRA ARMS ARE WHAT IS MISSING: each of those function names reaches a DFAIL naming its own section rather
- * than being refused, because refusing would DROP a declaration that is valid CSS and the drop is silent — the
- * page's `background` would read as undeclared, with the property's initial value to show for it.
+ * the level css-backgrounds-3 normatively references, with css-images-4 §2.4's `<image-set()>`. css-images-4 §2 "2D
+ * Image Values: the <image> type" adds `<image()>`, `<cross-fade()>` and `<element()>`, which reach a DFAIL naming
+ * their section rather than being refused, because refusing would DROP a declaration that is valid CSS silently.
  *
  * `<gradient>` ITSELF IS READ AT LEVEL 4, and the split is deliberate rather than an oversight. §3 "Gradients"
  * there has SIX notations rather than four; §3.1 and §3.2.1 "Adding <color-interpolation-method>" hang that
@@ -71,14 +69,15 @@ typedef enum {
        css-backgrounds-3 §2.3 "Image Sources: the background-image property" states `<bg-image> = <image> |
        none` for itself, exactly as the note on `css_image_is_image` below records. ZERO so that an unset
        variable refuses rather than being admitted.
-       IN A RELEASE BUILD css-images-4 §2's FOUR EXTRA ARMS REACH THIS, and that is the arm beneath the banner's
-       `DFAIL` rather than a classification made here: the crash is compiled out there, so `image-set(...)`
+       In a release build css-images-4 §2's three unbuilt arms reach this, and that is the arm beneath the banner's
+       `DFAIL` rather than a classification made here: the crash is compiled out there, so `cross-fade(...)`
        leaves this walk with the refusal and the banner's silent drop is what happens. A consumer that maps
        this member to a property's `none` keyword would additionally report that drop AS a declared `none`,
        which is a second property reached by the same gap — BUILD the arm the `DFAIL` names. */
     CSS_IMAGE_NOT_AN_IMAGE = 0,
     CSS_IMAGE_URL,        /* the `<url>` arm, css-values-4 §4.5 "Resource Locators: the <url> type" */
-    CSS_IMAGE_GRADIENT    /* the `<gradient>` arm, read at css-images-4 §3 "Gradients" — see the banner */
+    CSS_IMAGE_GRADIENT,   /* the `<gradient>` arm, read at css-images-4 §3 "Gradients" — see the banner */
+    CSS_IMAGE_SET         /* css-images-4 §2.4's `<image-set()>`, core/css/css_image_set.h's */
 } CssImageKind;
 
 /* The span is a single component value — CSS Syntax §4 makes a function token one however many commas its
