@@ -50333,6 +50333,8 @@ typedef struct {
     uint32_t n_held;
     bool survey;        /* record a case no writer has (JS_FlowGraphSurvey) rather than stopping on it */
     bool cross;         /* the cross-session form (JSFlowGraphRoots.cross_session, JS_FlowGraphCross*) */
+    bool print;         /* a fingerprint of one body (JS_CowAuditTake): each reference is its address, and nothing is
+                           anchored or entered */
     const JSFlowGraphCross *x;   /* a cross-session write's born names, NULL for none */
     JSObject **order;
     uint32_t n_order, cap_order;
@@ -50513,8 +50515,14 @@ static void fg_host_add(FGWriter *w, JSValueConst v, uint32_t name)
     g->n_hosts++;
 }
 
+#if APICLIENT_DEV
+static void ca_value(FGBuf *out, JSValueConst v);
+#endif
 static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
 {
+#if APICLIENT_DEV
+    if (w->print) { ca_value(out, v); return; }
+#endif
     switch (JS_VALUE_GET_TAG(v)) {
     /* A symbol carries no birth generation and its identity is what it means, so it is named by the live symbol
        itself, the anchor's counted reference keeping it. */
@@ -50612,6 +50620,7 @@ static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
 static void fg_key(FGWriter *w, FGBuf *out, JSAtom atom)
 {
     JSAtomStruct *a;
+    if (w->print) { fg_u32(out, atom); return; }
     if (__JS_AtomIsTaggedInt(atom)) { fg_u8(out, 'k'); fg_u32(out, __JS_AtomToUInt32(atom)); return; }
     a = w->ctx->rt->atom_array[atom];
     if (a->atom_type == JS_ATOM_TYPE_SYMBOL || a->atom_type == JS_ATOM_TYPE_GLOBAL_SYMBOL) {
@@ -50637,6 +50646,7 @@ static uint32_t fg_realm(FGWriter *w, JSContext *realm)
 {
     JSFlowGraph *g = w->g;
 
+    if (w->print) return (uint32_t)realm->serial;
     for (uint32_t i = 0; i < g->n_realms; i++)
         if (g->realms[i] == realm) return i;
     if (w->cross && !fg_sealed(w, realm))
@@ -50836,6 +50846,7 @@ static void fg_cell(FGWriter *w, FGBuf *out, JSVarRef *vr)
     uint32_t i;
 
     if (!vr) { fg_u8(out, 'N'); return; }
+    if (w->print) { fg_put(out, &vr, sizeof vr); return; }
     if (fg_map_get(&w->cells, vr, &i)) { fg_u8(out, 'c'); fg_u32(out, i); return; }
     if (!vr->is_detached && fg_map_get(&w->frame_sfs, vr->stack_frame, &i)) {
         if (w->survey) { fg_gap(w, out, FG_GAP_OPEN_CELL, 0); return; }
@@ -50908,6 +50919,7 @@ static uint32_t fg_cfn(FGWriter *w, const void *c, uint8_t kind)
     uint32_t i;
 
     if (!c) return 0;
+    if (w->print) return (uint32_t)(uintptr_t)c;
     if (fg_map_get(&w->cfn_ix, c, &i)) {
         DCHECK(g->cfn_kinds[i] == kind, "flow graph: one C address is named as a function and as a declaration");
         return i + 1;
@@ -98820,6 +98832,9 @@ static int _JS_AddIntrinsicCallSite(JSContext *ctx)
 
 #include "quickjs-builtin-domexception.inc.h"
 #include "quickjs-builtin-base64.inc.h"
+#if APICLIENT_DEV
+#include "quickjs-cow-audit.inc.h"
+#endif
 
 bool JS_DetectModule(const char *input, size_t input_len)
 {
