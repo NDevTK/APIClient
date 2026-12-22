@@ -63,6 +63,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          . testing/ci/memory_cgroup.sh
           log="$RUNNER_TEMP/log" out="$RUNNER_TEMP/result/${{ matrix.name }}.md"; mkdir -p "$RUNNER_TEMP/result"
           t0=$(date +%s); rc=0; prlimit --core=1:1 ${{ matrix.run }} > "$log" 2>&1 || rc=$?
           {

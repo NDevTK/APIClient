@@ -137,6 +137,7 @@ jobs:
           tar -C engine/host -xzf "$RUNNER_TEMP/host/out.tgz"
           sudo bash host/sandbox/apparmor/install.sh "$PWD/engine/host/out/**"
           git clone -q --filter=blob:none --sparse https://github.com/web-platform-tests/wpt.git engine/.work/wpt
+          . .ci/testing/ci/memory_cgroup.sh
           ROOT="$PWD" bash .ci/testing/ci/wpt_shard.sh ${{ matrix.shard }} ${{ strategy.job-total }} "$RUNNER_TEMP/areas" "$RUNNER_TEMP/host/areas"
           head -4 "$RUNNER_TEMP"/areas/*.txt
       - uses: actions/upload-artifact@v4
