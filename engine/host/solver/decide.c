@@ -2281,6 +2281,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
                          "does, and that is a Boolean");
         refined = 1;
     }
+    if (refined < 0 && op == OPCMP_NONE) refined = concolic_strpred_outcome(cond);
     /* The address component whose string domain answers this question, and the facets its read held before it. */
     pread = concolic_propose_read(cond);
     pfacets = pread ? concolic_read_facets(pread) : 0;

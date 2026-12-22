@@ -2607,6 +2607,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/bodyread.h"
 #include "fixture/thinring.h"
 #include "fixture/reflectunk.h"
+#include "fixture/affixgate.h"
 #include "fixture/fdvalue.h"
 #include "fixture/intrname.h"
 #include "fixture/mruid.h"
@@ -3393,6 +3394,7 @@ TF_DOCS[] = {
     { "bodyread", HTML_BODYREAD },
     { "thinring", HTML_THINRING },
     { "reflectunk", HTML_REFLECTUNK },
+    { "affixgate", HTML_AFFIXGATE },
     { "fdvalue", HTML_FDVALUE },
     { "intrname", HTML_INTRNAME },
     { "mruid", HTML_MRUID },

@@ -8412,6 +8412,49 @@ int concolic_strpred(JSValueConst v, ConcolicCallPred *out) {
     return 1;
 }
 
+/* Whether `s` holds a lone surrogate, WTF-8's ED A0..BF: the one spelling whose bytes and code units split differently. */
+static bool holds_surrogate(const char *s)
+{
+    while ((s = strchr(s, '\xED')) != NULL)
+        if ((unsigned char)*++s >= 0xA0) return true;
+    return false;
+}
+
+/* Whether a String that answers `test` over `known` answers `test2` over `asked`: 1, 0, or -1 where some do and some do
+   not. A prefix is held by a String that begins with a longer one, and two of which neither begins the other are not held
+   together; a suffix alike; and what a prefix, a suffix or a substring contains is contained. */
+static int string_test_implies(int test, const char *known, int test2, const char *asked)
+{
+    size_t kn = strlen(known), an = strlen(asked), n = kn < an ? kn : an;
+
+    if (test2 == JS_STRING_TEST_CONTAINS) return strstr(known, asked) ? 1 : -1;
+    if (test != test2) return -1;
+    if (test == JS_STRING_TEST_PREFIX) return strncmp(known, asked, n) ? 0 : an <= kn ? 1 : -1;
+    DCHECK(test == JS_STRING_TEST_SUFFIX, "a string test outside JS_STRING_TEST_* was asked what it implies");
+    return memcmp(known + kn - n, asked + an - n, n) ? 0 : an <= kn ? 1 : -1;
+}
+
+int concolic_strpred_outcome(JSValueConst cond)
+{
+    ConcolicCallPred q;
+    const ConcolicPred *r;
+    int n;
+
+    if (!concolic_strpred(cond, &q) || q.test == JS_STRING_TEST_NONE || q.nargs != 1 || holds_surrogate(q.args[0]))
+        return -1;
+    r = concolic_strpred_read(q.subject, &n);
+    for (int i = 0; i < n; i++) {
+        int says;
+
+        if (r[i].test == JS_STRING_TEST_NONE || r[i].nargs != 1 || holds_surrogate(r[i].args[0])) continue;
+        /* A test that failed says of the one asked what its holding would have contradicted. */
+        says = r[i].holds ? string_test_implies(r[i].test, r[i].args[0], q.test, q.args[0])
+                          : string_test_implies(q.test, q.args[0], r[i].test, r[i].args[0]) == 1 ? 0 : -1;
+        if (says >= 0) return says;
+    }
+    return -1;
+}
+
 const char *concolic_cmp_subject(JSValueConst v) {
     Concolic *c = JS_GetConcolicRecord(v);
     if (!c || c->cmp_op == OPCMP_NONE) return NULL;
