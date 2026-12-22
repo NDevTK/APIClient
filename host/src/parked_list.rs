@@ -6,7 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use apiclient_view::surface::{Change, Feed, ParkedRow, RecordClass, Row, RowKey, Search};
+use apiclient_view::surface::{
+    Change, Feed, ParkedRow, RecordClass, Row, RowKey, Search, SenderPin,
+};
 
 use crate::panel_document::{self, Detail, PanelIntent, PanelState, RowRef, RowView, Tab};
 use crate::record_detail::{self, DetailLine, Lines};
@@ -34,6 +36,24 @@ fn counted(n: u64, thing: &str) -> String {
 }
 
 /// The sums over a row's instances: candidate runs seeded, and breakouts that arrived at the sink.
+/// The senders one path needs together, by the origin each must have. An origin compared after a computation is named
+/// with what was compared, since the sender's own may be spelled otherwise.
+fn senders(together: &[SenderPin]) -> String {
+    let one = |p: &SenderPin| match &p.subject {
+        Some(s) if *s == p.principal => p.equals.clone(),
+        Some(s) => format!("a sender whose {s} is {}", p.equals),
+        None => format!(
+            "a sender for whom a value computed from {} is {}",
+            p.principal, p.equals
+        ),
+    };
+    let v: Vec<String> = together.iter().map(one).collect();
+    match &v[..] {
+        [one] => one.clone(),
+        all => format!("{}, all in one visit", all.join(" and ")),
+    }
+}
+
 fn totals(p: &ParkedRow) -> (u64, u64) {
     p.searches
         .iter()
@@ -104,7 +124,7 @@ impl ParkedList {
         let blocks = p.searches.iter().flat_map(|s| &s.policy_blocks);
         let directives: BTreeSet<&str> = blocks.map(|b| b.directive.as_str()).collect();
         facts.extend(directives.iter().map(|d| format!("blocked by {d}")));
-        if p.searches.iter().any(|s| s.sender_demand.is_some()) {
+        if p.searches.iter().any(|s| !s.sender_demand.is_empty()) {
             facts.push("waits on a sender".to_owned());
         }
         facts.push("unsolved".to_owned());
@@ -151,7 +171,14 @@ impl ParkedList {
                 &format!("{} arrived at the sink", counted(s.reached, "breakout")),
             );
             l.opt("no breakout", &s.no_breakout);
-            l.opt("sender demand", &s.sender_demand);
+            for (k, together) in s.sender_demand.iter().enumerate() {
+                let label = if k == 0 {
+                    "waits for a message from"
+                } else {
+                    "or from"
+                };
+                l.field(label, &senders(together));
+            }
             for b in &s.policy_blocks {
                 l.heading("Blocked by the page's policy");
                 l.field("directive", &b.directive);
@@ -286,7 +313,7 @@ mod tests {
                     tried,
                     reached,
                     no_breakout: None,
-                    sender_demand: None,
+                    sender_demand: vec![],
                     policy_blocks: vec![],
                     delivery: FindingDelivery {
                         kind: Some("url-fragment".to_owned()),
@@ -295,6 +322,24 @@ mod tests {
                 })
                 .collect(),
         }))
+    }
+
+    /// Senders one path needs together are named together.
+    #[test]
+    fn senders_of_one_path_are_named_together() {
+        let pin = |equals: &str, subject: Option<&str>| SenderPin {
+            principal: "message origin".to_owned(),
+            equals: equals.to_owned(),
+            kind: "string".to_owned(),
+            loose: false,
+            subject: subject.map(str::to_owned),
+        };
+        let a = pin("https://a.example", Some("message origin"));
+        assert_eq!(senders(std::slice::from_ref(&a)), "https://a.example");
+        assert_eq!(
+            senders(&[a, pin("b.example", Some("message origin.host"))]),
+            "https://a.example and a sender whose message origin.host is b.example, all in one visit"
+        );
     }
 
     /// Searches list in the order the zone first learned them, each with its instances' sums and the class a
