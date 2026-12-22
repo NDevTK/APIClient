@@ -1,0 +1,44 @@
+# The results site (testing/ci/results_site.mjs) on GitHub Pages, rebuilt from the ci-results branch after each run that
+# publishes there. The repository's Pages source must be "GitHub Actions".
+name: pages
+
+on:
+  workflow_run:
+    workflows: [fixtures, host-matrix]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: ci-results
+          fetch-depth: 0
+          path: ci-results
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node testing/ci/results_site.mjs ci-results "$RUNNER_TEMP/site"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+      - id: deploy
+        uses: actions/deploy-pages@v4
