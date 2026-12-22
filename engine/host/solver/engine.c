@@ -7852,6 +7852,8 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     sib->close_req_asked = parent->close_req_asked;
     /* And its page epoch, which the bodies its parent's takes marked are read against (flow.h's `page_epoch`). */
     sib->page_epoch = parent->page_epoch;
+    sib->orphan_news = parent->orphan_news;
+    sib->orphan_walked = parent->orphan_walked;
     sib->persist_wrote = parent->persist_wrote;
     /* The arm continues its parent's timeline, so its parks are witnessed under the parent's tag (lineage.h). */
     sib->lineage = parent->lineage;
@@ -9203,7 +9205,15 @@ static int engine_orphan_hold(JSContext *ctx, JSValueConst fn) {
           "engine: OOM holding a closure born on a flow's path");
     thread_work_analysis_end(&span);
     f->orphan_held = cell;
+    f->orphan_news++;
     return 1;
+}
+/* JSTimeTravelHooks.nest_ran (flow.h's `orphan_news`). */
+void engine_nest_ran(JSContext *ctx) {
+    Flow *f = flow_running();
+
+    (void)ctx;
+    if (f) f->orphan_news++;
 }
 
 /* Rebuilds `f`'s held closures without those whose body has since entered in its timeline, once they are at least
@@ -10028,6 +10038,10 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
     }
     JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_kept);
     f->orphan_kept = NULL;
+    if (f->orphan_walked == f->orphan_news + 1) {
+        g_orphan_asks_memo++;
+        return 0;
+    }
     f->orphan_walk = JS_OrphanWalkNew(ctx, engine_world_reach(ctx, f), f->page_epoch,
                                        (uint32_t)engine_drives_called(f));
     f->orphan_walk_gen = gen;
@@ -10092,6 +10106,7 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
         f->orphan_walk = NULL;
         g_orphan_gen_seen = f->orphan_walk_gen; g_orphan_gen_world = f->world; g_orphan_gen_valid = 1;
         g_orphan_gen_epoch = f->page_epoch;
+        f->orphan_walked = f->orphan_news + 1;
         g_orphan_asks_empty++;
         DCHECK(JS_IsUndefined(t.fn), "an orphan take that reported nothing still left a function on the record");
         return 0;

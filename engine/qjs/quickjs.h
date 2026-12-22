@@ -2835,6 +2835,9 @@ typedef struct JSTimeTravelHooks {
        value the entry may hold), before the running flow raises it, so a timeline that never ran or took the
        body reads JS_BODY_UNENTERED. */
     void (*body_mark)(JSContext *ctx, JSValueConst body, JSBodyMark *mark);
+    /* A body that declares functions ran for the first time in the running timeline: one its call did not close over
+       is from here on a body JS_OrphanWalkStep can hand over. May be NULL. */
+    void (*nest_ran)(JSContext *ctx);
     /* Capture whether the closure `fn` was entered (JS_ClosureEnteredMark) before the running flow marks it. */
     void (*closure_mark)(JSContext *ctx, JSValueConst fn);
 } JSTimeTravelHooks;
