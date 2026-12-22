@@ -47,7 +47,7 @@ static void probes_absentarm(const char *js, Probe *tab, int *n) {
              param_value_is(js, "/api/abskey", "str", "true") && param_value_is(js, "/api/abskey", "tpl", "true"),
              "a value written under `k + \"\"` was not read back under `String(k)` or `${k}`, which convert `k` with "
              "the hint §7.1.21 ToPropertyKey passes, so the string form bought a slot of its own");
-    fold_row(&abskey_tt, &abskey_why, !param_value_is(js, "/api/abskey", "other", "false"),
+    fold_row(&abskey_tt, &abskey_why, param_value_count_of(js, "/api/abskey", "other", "false") == 0,
              "`k + \"5\"` read the slot written under `k + \"\"` — two property names shared one slot");
     /* `0 + s` is §13.15.3's numeric arm and `"0" + s` its string arm. An address carries its example's bytes
        where every hole holds one (`s` holds `undefined`), and otherwise shapes: the expression for the sum, the

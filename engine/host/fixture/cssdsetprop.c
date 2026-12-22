@@ -14,7 +14,7 @@ static void probes_cssdsetprop(const char *js, Probe *tab, int *n) {
     const char *nm_why = NULL; int nm_tt = 1;
     fold_row(&nm_tt, &nm_why, param_value_is(js, "/api/csdname", "w", "csdNONE"),
              "NOT REACHED: no csdNONE on /api/csdname, so setProperty on an unsupported name did not return");
-    fold_row(&nm_tt, &nm_why, !param_value_is(js, "/api/csdname", "w", "csdDECLARED"),
+    fold_row(&nm_tt, &nm_why, param_value_count_of(js, "/api/csdname", "w", "csdDECLARED") == 0,
              "setProperty declared a name that is no supported CSS property — step 2 returns before the value "
              "is looked at, so its fork ran over a name the block cannot hold");
     const char *pr_why = NULL; int pr_tt = 1;
@@ -22,7 +22,7 @@ static void probes_cssdsetprop(const char *js, Probe *tab, int *n) {
                               param_value_is(js, "/api/csdprio", "w", "csdREMOVED"),
              "setProperty with the priority 'urgent' over a value with no example did not reach both step 3's "
              "removal and step 4's return");
-    fold_row(&pr_tt, &pr_why, !param_value_is(js, "/api/csdprio", "w", "csdWROTE"),
+    fold_row(&pr_tt, &pr_why, param_value_count_of(js, "/api/csdprio", "w", "csdWROTE") == 0,
              "setProperty wrote a declaration under the priority 'urgent' — step 4 returns before the parse");
     const char *co_why = NULL; int co_tt = 1;
     fold_row(&co_tt, &co_why, param_value_is(js, "/api/csdconc", "r", "1") &&

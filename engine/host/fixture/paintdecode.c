@@ -1,4 +1,6 @@
 #include "test_forced_rows.h"
+#include "test_forced_host.h"
+#include "core/rendering/rendering.h"
 
 /* The rows of the `paintdecode` document (fixture/paintdecode.h): the image loaded at its natural width, its paint
    rested between every two of the decode's 43 rest units (691,254 bytes over 16 KiB units), and the decode spans
@@ -21,3 +23,5 @@ static void probes_paintdecode(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_paintdecode);
+/* Its paint is what it measures, so its frames are shown. */
+TF_HOST(paintdecode, .docs = TF_HOST_DOCS("paintdecode"), .begin = rendering_shows_frames);

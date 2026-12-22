@@ -14,7 +14,7 @@ static void probes_recread(const char *js, Probe *tab, int *n) {
              "document every write changes the value, so the entry was captured for a read");
     fold_row(&rr_tt, &rr_why, param_value_is(js, "/api/rr/w", "x", "9"),
              "NOT REACHED: the writing arm reported no /api/rr/w?x=9, so its record lost its write at a freeze");
-    fold_row(&rr_tt, &rr_why, param_value_is(js, "/api/rr/r", "x", "5") && !param_value_is(js, "/api/rr/r", "x", "9"),
+    fold_row(&rr_tt, &rr_why, param_value_is(js, "/api/rr/r", "x", "5") && param_value_count_of(js, "/api/rr/r", "x", "9") == 0,
              "the reading arm did not report x=5 alone: the sibling's write reached a world that only read the record");
     fold_row(&rr_tt, &rr_why, param_value_is(js, "/api/rr/r", "y", "4") && param_value_is(js, "/api/rr/w", "y", "4"),
              "a world reported another `p.y` than 4: a record every arm only read came back changed");

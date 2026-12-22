@@ -30,6 +30,9 @@ static void probes_fontload(const char *js, Probe *tab, int *n) {
         { "font-load-painted", "fl-paint.woff2",
           "css-fonts-4 §5.2: a face used by text no script measures was not requested, so update the "
           "rendering's layout did not start the load" },
+        { "font-load-data", "fl-data.woff2",
+          "css-fonts-4 §5.2: a face whose range holds only the character a timer wrote into a text was not requested at "
+          "the next frame" },
         { "font-weight-normal", "fl-w-400.woff2",
           "css-fonts-4 §5.2: of a family's 400 and 700 faces, the 400 one was not requested for normal text" },
         { "font-weight-600", "fl-b-700.woff2",

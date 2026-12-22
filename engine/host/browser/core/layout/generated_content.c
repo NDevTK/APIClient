@@ -70,6 +70,12 @@ static bool gc_originating_suppresses(lxb_dom_element_t *el)
     return replaced_element_is(el);
 }
 
+bool generated_content_styled(lxb_dom_element_t *el, lxb_css_selector_pseudo_element_id_t id)
+{
+    DCHECK(el != NULL && gc_is_before_after(id), "whether a ::before or ::after is styled was asked of no element");
+    return pseudo_element_from(el) == NULL && !gc_originating_suppresses(el) && css_cascade_pass_pseudo_styled(el, id);
+}
+
 lxb_dom_element_t *generated_content_box(lxb_dom_element_t *el, lxb_css_selector_pseudo_element_id_t id)
 {
     lxb_dom_element_t *pe;
@@ -100,8 +106,7 @@ bool generated_content_box_ask(lxb_dom_element_t *el, lxb_css_selector_pseudo_el
 {
     DCHECK(el != NULL && gc_is_before_after(id), "a generated content box's styles were asked of no element");
     if (!cssom_style_ask(el)) return false;
-    if (pseudo_element_from(el) != NULL || gc_originating_suppresses(el) || !css_cascade_pass_pseudo_styled(el, id))
-        return true;
+    if (!generated_content_styled(el, id)) return true;
     return cssom_style_ask(css_cascade_pass_pseudo_element(el, id));
 }
 
