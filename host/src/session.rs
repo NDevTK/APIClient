@@ -82,13 +82,13 @@ use crate::notice::{
 };
 use crate::operations::{self, Handed};
 use crate::panel_document::Panel;
-use crate::panel_document::{PanelIntent, PanelState, Section, Tab};
+use crate::panel_document::{self, PanelIntent, PanelState, RowRef, Section, Tab};
 use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
 use crate::person_send::{Speaker, stripped};
 use crate::record_detail::ProofRun;
-use crate::record_list::RecordList;
+use crate::record_list::{self, RecordList};
 use crate::registry::{
     AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, requests_oac,
     serialized_origin,
@@ -145,16 +145,33 @@ enum State {
     Stalled,
     /// Its frontier is done.
     Done,
+    /// Its frontier was written down with members left in it: at the person's stop, or as every one rested on a refusal.
+    Parked,
     /// It failed, or answered what the zone refuses, and was shut down (bad_message.rs); its failure is in the
     /// session's `gone`.
     Gone,
 }
 
 impl State {
-    /// Whether the instance takes nothing more: its frontier is done, or it is gone.
+    /// Whether the instance takes nothing more: its frontier is done or written down, or it is gone.
     fn ended(self) -> bool {
-        matches!(self, State::Done | State::Gone)
+        matches!(self, State::Done | State::Parked | State::Gone)
     }
+}
+
+/// What an instance rested on as its frontier came to be written down.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Rest {
+    /// None: it had work to run.
+    Work,
+    /// Its next timer or frame.
+    Time,
+    /// A fetch it asked for.
+    Reply,
+    /// A refusal, for every member; the engine wrote it down unasked.
+    Refusal,
+    /// An act of the person or a message of another document, as a page that finished loading does.
+    Nothing,
 }
 
 /// The person's request to close the browser (the window's close, SIGINT, SIGHUP), as Chromium 155's quit takes it
@@ -566,6 +583,8 @@ struct Instance {
     state: State,
     /// Its frontier is to be written down: asked by the zone (qjs_request_park), or begun by the engine.
     parking: bool,
+    /// What it rested on when the person's stop reached it; None before one.
+    rest: Option<Rest>,
     /// Its last step answered ENGINE_STEP_PARKING: members of its frontier are written, so nothing is handed to it
     /// until a step answers DONE.
     writing: bool,
@@ -651,6 +670,46 @@ impl Instance {
     /// When its owed partial is read: PARTIAL_EVERY after its last one.
     fn partial_at(&self) -> Instant {
         self.last_partial + PARTIAL_EVERY
+    }
+
+    /// Its frontier begins to be written down, stated as `[host] @PARKING <json>` with what it rested on: `rest`, unless
+    /// the person's stop found it (note_rests).
+    fn begin_park(&mut self, rest: Rest) {
+        self.parking = true;
+        let rest = *self.rest.get_or_insert(rest);
+        eprintln!(
+            "[host] @PARKING {}",
+            serde_json::json!({"instance": self.id.0, "person": self.observed, "rest": format!("{rest:?}")})
+        );
+    }
+
+    /// The state its last step ended it in, by the count its last result document `doc` states of what a park wrote,
+    /// each park begun or written stated as `[host] @PARKED <json>`.
+    fn end_park(
+        &self,
+        doc: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<State, EngineFailure> {
+        let count = |k: &str| {
+            let n = doc.get(k).and_then(serde_json::Value::as_u64);
+            n.ok_or_else(|| EngineFailure(format!("the result document states no count {k}")))
+        };
+        let (records, bytes, flows) = (
+            count("_parkRecords")?,
+            count("_parkBytes")?,
+            count("_flows")?,
+        );
+        if self.parking || records > 0 {
+            eprintln!(
+                "[host] @PARKED {}",
+                serde_json::json!({"instance": self.id.0, "person": self.observed, "members": flows,
+                                   "records": records, "bytes": bytes})
+            );
+        }
+        Ok(if records > 0 {
+            State::Parked
+        } else {
+            State::Done
+        })
     }
 
     /// Whether it rests until real time reaches its next timer or frame.
@@ -809,6 +868,13 @@ struct GrantAsk {
     permits: Vec<(&'static str, &'static str)>,
 }
 
+/// The row the arrow keys stand on: one by what it is, or the first or the last in view of the next state shown.
+enum Cursor {
+    On(RowRef),
+    First,
+    Last,
+}
+
 struct PanelView {
     link: PanelLink,
     open: bool,
@@ -821,6 +887,13 @@ struct PanelView {
     filter: TextFilter,
     /// Whether a solving run is still going, as the last turn saw it.
     solving: bool,
+    /// The state the panel was last handed; None before it first opened.
+    shown: Option<PanelState>,
+    /// Whether the panel has the person's keys: they clicked in it last, and not in the page or the toolbar.
+    focused: bool,
+    cursor: Option<Cursor>,
+    /// The wheel's turn over the panel in CSS pixels that has moved no row yet.
+    wheel: f64,
     /// The asks made so far, and the one shown.
     asks: u64,
     asked: Option<GrantAsk>,
@@ -1025,7 +1098,7 @@ impl PanelView {
 
     /// The shown tab's state, a detail read from `feed` and a refusal group's release from `zone`'s policy,
     /// handed to the panel thread while the panel is open.
-    fn show(&self, feed: &Feed, zone: &ZoneFetch, speakers: &[Speaker]) {
+    fn show(&mut self, feed: &Feed, zone: &ZoneFetch, speakers: &[Speaker]) {
         if self.open {
             let slots = self.link.slots;
             let mut state = match self.tab {
@@ -1052,11 +1125,101 @@ impl PanelView {
             };
             state.typing = self.filter.editing.as_ref().map(halves);
             state.solving = self.solving;
+            let edge = match self.cursor {
+                Some(Cursor::First) => state.rows.first(),
+                Some(Cursor::Last) => state.rows.last(),
+                Some(Cursor::On(_)) | None => None,
+            };
+            if let Some(row) = edge {
+                self.cursor = Some(Cursor::On(row.key.clone()));
+            }
+            if let Some(at) = self.at_cursor(&state) {
+                state.selected = Some(at);
+            }
+            self.shown = Some(state.clone());
             // The panel thread ends only when the zone drops its end.
             let _ = self
                 .link
                 .to
                 .send(ChromeInput::State(Panel { slots, state }));
+        }
+    }
+
+    /// The slot of the row the arrow keys stand on, where `state` shows it.
+    fn at_cursor(&self, state: &PanelState) -> Option<usize> {
+        let Some(Cursor::On(key)) = &self.cursor else {
+            return None;
+        };
+        state.rows.iter().position(|r| r.key == *key)
+    }
+
+    /// The view moved by `by` rows, or lines of a detail; whether it could.
+    fn scroll(&mut self, by: isize) -> bool {
+        let to = self
+            .shown
+            .as_ref()
+            .and_then(|seen| record_list::moved(seen, self.link.slots, by));
+        let Some(to) = to else { return false };
+        match self.tab {
+            Tab::Findings => self.findings.show_from(to),
+            Tab::Api => self.api.show_from(to),
+            Tab::NotSent => self.egress.show_from(to),
+            Tab::Gaps => self.gaps.show_from(to),
+        }
+        true
+    }
+
+    /// The wheel's turn since the last taken as whole rows or lines; whether the view moved.
+    fn turn_wheel(&mut self) -> bool {
+        let detail = self.shown.as_ref().is_some_and(|s| s.detail.is_some());
+        let step = f64::from(panel_document::step(detail));
+        let by = (self.wheel / step).trunc();
+        self.wheel -= by * step;
+        by != 0.0 && self.scroll(by as isize)
+    }
+
+    /// The person's key `k` on the focused panel, no field of which is edited: the arrows walk the rows, or move a
+    /// detail's lines, Enter opens the row they stand on and Escape leaves the detail. Whether it did anything.
+    fn navigate(&mut self, k: &Key) -> bool {
+        let Some(seen) = self.shown.clone() else {
+            return false;
+        };
+        let at = self.at_cursor(&seen);
+        let act = |p: &mut PanelView, intent| p.act(intent, &seen).is_ok();
+        match (k.key.as_str(), &seen.detail) {
+            ("PageUp", _) => act(self, PanelIntent::PageUp),
+            ("PageDown", _) => act(self, PanelIntent::PageDown),
+            ("Home", _) => self.scroll(isize::MIN),
+            ("End", _) => self.scroll(isize::MAX),
+            ("Escape" | "ArrowLeft", Some(_)) => act(self, PanelIntent::List),
+            ("ArrowUp", Some(_)) => self.scroll(-1),
+            ("ArrowDown", Some(_)) => self.scroll(1),
+            ("Enter" | "ArrowRight", None) => {
+                at.is_some_and(|slot| act(self, PanelIntent::Row(slot)))
+            }
+            ("ArrowUp" | "ArrowDown", None) => {
+                let down = k.key == "ArrowDown";
+                let next = match at {
+                    Some(slot) if down => seen.rows.get(slot + 1),
+                    Some(slot) => slot.checked_sub(1).map(|s| &seen.rows[s]),
+                    // Keys that begin in the list, or whose row was scrolled out of view, begin at the view's edge.
+                    None => None,
+                };
+                if let Some(row) = next {
+                    self.cursor = Some(Cursor::On(row.key.clone()));
+                    return true;
+                }
+                if at.is_some() && !self.scroll(if down { 1 } else { -1 }) {
+                    return false;
+                }
+                self.cursor = Some(if down == at.is_some() {
+                    Cursor::Last
+                } else {
+                    Cursor::First
+                });
+                true
+            }
+            _ => false,
         }
     }
 
@@ -1092,7 +1255,6 @@ impl PanelView {
     /// The person's `intent` on the panel that showed `seen`, validated against it: one made on another tab
     /// than the zone's is refused, and the rest are the shown tab's list's. Close is the caller's.
     fn act(&mut self, intent: PanelIntent, seen: &PanelState) -> Result<(), String> {
-        let slots = self.link.slots;
         match intent {
             PanelIntent::Close => unreachable!("the panel's close toggles the PageView's panel"),
             _ if seen.tab != self.tab => Err("the panel showed another tab".to_owned()),
@@ -1114,13 +1276,28 @@ impl PanelView {
                 self.refilter();
                 Ok(())
             }
+            PanelIntent::PageUp | PanelIntent::PageDown => {
+                let shown = match &seen.detail {
+                    Some(d) => d.lines.len(),
+                    None => seen.rows.len(),
+                } as isize;
+                let up = intent == PanelIntent::PageUp;
+                if self.scroll(if up { -shown } else { shown }) {
+                    Ok(())
+                } else {
+                    Err("the view showed its end".to_owned())
+                }
+            }
             _ => {
                 self.filter.leave();
+                if let PanelIntent::Row(k) = intent {
+                    self.cursor = seen.rows.get(k).map(|r| Cursor::On(r.key.clone()));
+                }
                 match self.tab {
-                    Tab::Findings => self.findings.act(intent, seen, slots),
-                    Tab::Api => self.api.act(intent, seen, slots),
-                    Tab::NotSent => self.egress.act(intent, seen, slots),
-                    Tab::Gaps => self.gaps.act(intent, seen, slots),
+                    Tab::Findings => self.findings.act(intent, seen),
+                    Tab::Api => self.api.act(intent, seen),
+                    Tab::NotSent => self.egress.act(intent, seen),
+                    Tab::Gaps => self.gaps.act(intent, seen),
                 }
             }
         }
@@ -1903,6 +2080,10 @@ impl Session {
                 api: RecordList::new(Tab::Api),
                 filter: TextFilter::default(),
                 solving: true,
+                shown: None,
+                focused: false,
+                cursor: None,
+                wheel: 0.0,
                 egress: EgressList::default(),
                 gaps: GapList::default(),
                 asks: 0,
@@ -2096,6 +2277,7 @@ impl Session {
             path_origin: 0,
             state: State::Running,
             parking: false,
+            rest: None,
             writing: false,
             last_partial: Instant::now(),
             partial_owed: false,
@@ -2240,6 +2422,7 @@ impl Session {
                 // The person's stop: the presented traversable is closed, and a resting instance is stepped so it
                 // writes its frontier down.
                 self.person_closed(&out);
+                self.note_rests();
                 self.wake_stalled();
             }
             let partial_due = self.pay_partials(&out, &pick_of);
@@ -2524,6 +2707,7 @@ impl Session {
                 // Routed as the person saw the page: over the pictures composed when the click arrived.
                 PersonAct::Click { client, screen } => {
                     v.panel.leave_field();
+                    v.panel.focused = false;
                     let (doc, client) = match (&root, &v.last) {
                         (Some(root), Some(last)) => {
                             let (doc, at) = click_target(root, last, &v.surfaces, v.ratio, client);
@@ -2606,18 +2790,30 @@ impl Session {
                         v.panel.show(self.store.feed(), &self.zone, &self.speakers);
                     }
                 }
+                // And the panel the person clicked in last, as the developer tools take a page's keys.
+                PersonAct::Key(ref k) if v.panel.open && v.panel.focused => {
+                    if k.pressed && v.panel.navigate(k) {
+                        v.panel.show(self.store.feed(), &self.zone, &self.speakers);
+                    }
+                }
                 PersonAct::Key(_) => v.owed.push_back((None, act)),
+                PersonAct::PanelWheel(delta) => v.panel.wheel += delta,
             }
         }
         let intents: Vec<(Intent, Modifiers)> =
             v.intents.try_iter().map(|(i, m, ())| (i, m)).collect();
+        if v.panel.turn_wheel() {
+            v.panel.show(self.store.feed(), &self.zone, &self.speakers);
+        }
         for (intent, modifiers) in intents {
             self.chrome_intent(intent, modifiers);
+            self.view.as_mut().expect("tested above").panel.focused = false;
         }
         let v = self.view.as_mut().expect("tested above");
         let panel: Vec<_> = v.panel.link.intents.try_iter().collect();
         let feed = self.store.feed();
         for (intent, _, seen) in panel {
+            v.panel.focused = intent != PanelIntent::Close;
             let acted = match intent {
                 PanelIntent::Close if v.panel.open => {
                     v.toggle_panel(feed, &self.zone, &self.speakers);
@@ -2816,6 +3012,9 @@ impl Session {
                             "key": text(&k.key), "code": text(&k.code), "text": text(&k.text),
                             "location": k.location, "keyCode": k.key_code, "modifiers": k.modifiers});
                         s.handed_person(i, "key", None, detail);
+                    }
+                    PersonAct::PanelWheel(_) => {
+                        unreachable!("a wheel over the panel is owed to no document")
                     }
                 }
                 Ok(())
@@ -3333,8 +3532,10 @@ impl Session {
             && self.view.as_ref().is_some_and(|v| {
                 v.shown.crashed
                     || v.check.is_some()
-                    || v.root
-                        .is_some_and(|r| self.instances[self.index_of(r)].state != State::Done)
+                    || v.root.is_some_and(|r| {
+                        let state = self.instances[self.index_of(r)].state;
+                        !matches!(state, State::Done | State::Parked)
+                    })
             })
     }
 
@@ -3387,6 +3588,26 @@ impl Session {
             }
             Then::Rendezvous { at, .. } => !self.instances[self.index_of(*at)].state.ended(),
         })
+    }
+
+    /// What each instance rests on, kept before the stop wakes it.
+    fn note_rests(&mut self) {
+        let mut asked = BTreeSet::new();
+        for t in self.waiting.values() {
+            if let Then::Pay { at, .. } | Then::Rendezvous { at, .. } = t {
+                asked.insert(*at);
+            }
+        }
+        for x in &mut self.instances {
+            let rest = match x.state {
+                State::Running => Rest::Work,
+                State::Stalled if x.waits_for_time() => Rest::Time,
+                State::Stalled if asked.contains(&x.id) => Rest::Reply,
+                State::Stalled => Rest::Nothing,
+                State::Done | State::Parked | State::Gone => continue,
+            };
+            x.rest.get_or_insert(rest);
+        }
     }
 
     /// Every resting instance stepped again, to look anew at what it lists: a target it waited on was seated or
@@ -4017,7 +4238,7 @@ impl Session {
         // profile's park store for the next run's qjs_begin.
         if !me.parking && stopping && !(me.observed && closing) {
             me.process.qjs_request_park()?;
-            me.parking = true;
+            me.begin_park(Rest::Work);
         }
         me.process.send_step()
     }
@@ -4127,7 +4348,10 @@ impl Session {
         let me = &mut self.instances[i];
         if step == ENGINE_STEP_PARKING {
             // A frontier whose every member rests on a refusal is written down without the zone asking.
-            (me.parking, me.writing) = (true, true);
+            if !me.parking {
+                me.begin_park(Rest::Refusal);
+            }
+            me.writing = true;
             return self.notices(i);
         }
         me.writing = false;
@@ -4141,7 +4365,11 @@ impl Session {
                 .map_err(EngineFailure)?;
         }
         me.partial_owed = true;
-        if step == ENGINE_STEP_DONE || me.partial_at() <= Instant::now() {
+        let mut end = State::Done;
+        if step == ENGINE_STEP_DONE {
+            let doc = self.surface_partial(i)?;
+            end = self.instances[i].end_park(&doc)?;
+        } else if me.partial_at() <= Instant::now() {
             self.surface_partial(i)?;
         }
         let me = &mut self.instances[i];
@@ -4155,7 +4383,7 @@ impl Session {
         self.notices(i)?;
         self.present(i)?;
         if step == ENGINE_STEP_DONE {
-            self.instances[i].state = State::Done;
+            self.instances[i].state = end;
             self.held.end(at);
             self.person_world_ended(at);
             self.unload_ended(at);
@@ -4269,7 +4497,12 @@ impl Session {
     /// Named residual. Not covered: the engine composes the whole surface document for each partial. Next diff
     /// builds: qjs_surface_document answering only the records changed since its last answer. Absence shows as: the
     /// zone's time per partial growing with the surface while its delta stays small.
-    fn surface_partial(&mut self, i: usize) -> Result<(), EngineFailure> {
+    ///
+    /// Answers the document's members.
+    fn surface_partial(
+        &mut self,
+        i: usize,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, EngineFailure> {
         let root = self.solving_root() == Some(i);
         let me = &mut self.instances[i];
         let doc = result_members(&me.process.qjs_surface_document()?)?;
@@ -4282,7 +4515,7 @@ impl Session {
         }
         me.last_partial = Instant::now();
         me.partial_owed = false;
-        Ok(())
+        Ok(doc)
     }
 
     /// Reads the partial each instance at rest owes whose time has come, and answers when the next one falls due, at
@@ -4606,6 +4839,10 @@ impl Session {
                 declined(&what, "the target's instance has finished its frontier");
                 return;
             }
+            State::Parked => {
+                declined(&what, "the target's instance was written down");
+                return;
+            }
             State::Gone => {
                 declined(&what, "the target's instance is gone");
                 return;
@@ -4835,6 +5072,7 @@ impl Session {
         let t = self.index_of(to);
         match self.instances[t].state {
             State::Done => return refuse(self, "the target's instance has finished its frontier"),
+            State::Parked => return refuse(self, "the target's instance was written down"),
             State::Gone => return refuse(self, "the target's instance is gone"),
             State::Running | State::Stalled => {}
         }
@@ -6001,6 +6239,7 @@ impl Session {
             path_origin,
             state: State::Running,
             parking: false,
+            rest: None,
             writing: false,
             last_partial: Instant::now(),
             partial_owed: false,
@@ -6062,7 +6301,8 @@ impl Session {
                 }
             };
             let head = serde_json::json!({"instance": x.id.0, "url": x.url, "origin": x.stamp,
-                                          "ended": format!("{:?}", x.state)});
+                                          "ended": format!("{:?}", x.state),
+                                          "rest": x.rest.map(|r| format!("{r:?}"))});
             if x.observed {
                 // The person's own world: what it observed is passive discovery, shown beside the solver's
                 // surface and never merged into it; it parks no frontier.
@@ -6400,7 +6640,7 @@ fn absorb(store: &mut RecordStore, x: &mut Instance) -> Result<(), EngineFailure
     );
     for page in x.process.qjs_records_taken()? {
         let text = engine_text(&page, "the engine's row take")?;
-        for r in store.records(&x.reporter, text) {
+        for r in store.records(&mut x.reporter, text) {
             eprintln!(
                 "[host] @SURFACEREFUSED {}",
                 serde_json::json!({"instance": x.id.0, "line": r.line, "reason": r.reason})

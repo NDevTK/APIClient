@@ -2,6 +2,7 @@
 
 #include "check.h"
 #include "solver/witness_set.h"
+#include "solver/assumption_log.h"
 #include "test_forced_selftest.h"
 
 /* ─── A PIN IS A VALUE AND NOT ITS SPELLING ────────────────────────────────────────────────────────────────
@@ -107,6 +108,17 @@ static void pins_each_selftest(void)
     CHECK(!strcmp(e[0]->value, "uno"), "the witness stated a source with the value a nearer copy shadows");
     CHECK(v1 == 4 && v2 == 2 && wit_set_equal(w1, w2),
           "a second witness over the same frozen segment re-added the segment's entries or stated other ones");
+    /* In the assumption log each is one path's chain: a, b, the nearer a, c. */
+    CHECK(wit_set_log(w1) == wit_set_log(w2), "two witnesses of one path are two sets of the assumption log");
+    {
+        static const char *const from_tip[] = { "three", "uno", "two", "one" };
+        int at = wit_set_log(w1), k = 0;
+
+        for (; at; at = assumption_log_set(at).from, k++)
+            CHECK(k < 4 && !strcmp(assumption_log_fact(assumption_log_set(at).fact)->value, from_tip[k]),
+                  "a witness's chain does not hold its path's pins in the order it took them");
+        CHECK(k == 4, "a witness's chain lost a pin of its path");
+    }
     free(e);
     wit_set_unref(w1);
     wit_set_unref(w2);

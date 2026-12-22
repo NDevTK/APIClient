@@ -1,6 +1,6 @@
 /* Puts the publication gate in the path of the push, so a push cannot be issued without its verdict.
  *
- *   node engine/publish.mjs <sha> --expect <n> [--remote origin] [--prose <paths>] [--candidate]
+ *   node engine/publish.mjs <sha> --expect <n> [--remote origin] [--prose <paths>]
  *
  * `engine/pubgate.mjs` answers whether a cut is allowed and refuses a caller that has not stated how many
  * commits it believes it is publishing. This wrapper connects that verdict to the act:
@@ -42,9 +42,6 @@ const remote = flag("--remote") || "origin";
 /* The paths the publisher claims are prose-only, as an input: `prosediff.mjs` measures the claim, and it is
    spawned here so the claim has an exit status in front of the push. It is opt-in, a claim and not a scan:
    preprocessing every changed `.c` on every publish would cost minutes on a large translation unit. */
-/* The session branch alone, through every check below, so another machine can build the commits before `main` has
-   them. Publishing the same sha without it brings `main` up by a fast-forward. */
-const candidate = argv.includes("--candidate");
 const prose = (flag("--prose") || "").split(",").map((x) => x.trim()).filter(Boolean);
 
 if (rev === null || expect === null)
@@ -65,10 +62,8 @@ const here = git(["rev-parse", "--abbrev-ref", "HEAD"]).stdout.trim();
 if (here === "HEAD")
   die(2, "HEAD is detached, so there is no session branch to publish to and this would push to ONE ref.",
          "CLAUDE.md: a push to `main` alone is REVERSED by the next merge of the session branch.");
-if (candidate && here === "main")
-  die(2, "REFUSED: --candidate moves the session branch alone, and the current branch is main.");
-const dests = candidate ? [here] : here === "main" ? ["main"] : ["main", here];
-if (dests.length === 1 && !candidate)
+const dests = here === "main" ? ["main"] : ["main", here];
+if (dests.length === 1)
   say("WARNING: the current branch IS main, so this publishes to ONE ref. That is the state CLAUDE.md's " +
       "two-ref rule exists to prevent; it is allowed here only because there is no second ref to name.");
 
@@ -100,7 +95,7 @@ say("running the gate; its whole chain is below and is not piped anywhere ──
 /* The gate, spawned with stdio inherited. A nonzero verdict spawns nothing: `if <check>; then <act>`. */
 const gate = spawnSync(process.execPath,
                        [new URL("pubgate.mjs", import.meta.url).pathname, "--remote", remote,
-                        "--branch", candidate ? here : "main", "--head", sha, "--cut", sha, "--expect", String(expect)],
+                        "--branch", "main", "--head", sha, "--cut", sha, "--expect", String(expect)],
                        { stdio: "inherit" });
 if (gate.status !== 0)
   die(gate.status === null ? 3 : gate.status,
@@ -249,5 +244,9 @@ const files = git(["ls-tree", "-r", sha, "--name-only"]).stdout.trim().split("\n
 say(`tree at ${sha.slice(0, 7)} holds ${files} file(s) -- the pointer check above says WHICH commit, this says ` +
     "there is a tree under it");
 if (bad) die(1, `${bad} destination(s) do not hold ${sha.slice(0, 7)}. The publication is INCOMPLETE.`);
-say(candidate ? `${n} candidate commit(s) on ${here} alone, verified by content; main does not have them.`
-              : `published ${n} commit(s) to ${dests.length} ref(s), verified by content.`);
+say(`published ${n} commit(s) to ${dests.length} ref(s), verified by content.`);
+
+/* The results site shows what main holds, so it is rebuilt here (.github/workflows/pages.yml) and not after each run. */
+const site = spawnSync("gh", ["api", "-X", "POST", "repos/{owner}/{repo}/actions/workflows/pages.yml/dispatches", "-f", "ref=main"],
+                       { encoding: "utf8" });
+say(site.status === 0 ? "the results site is being rebuilt." : `the results site was not rebuilt: ${(site.stderr || String(site.error)).trim()}`);

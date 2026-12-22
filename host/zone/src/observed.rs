@@ -6,12 +6,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use apiclient_view::body::{Composed, NodeValue};
 use apiclient_view::endpoint::{
-    GroupKey, ObservedRequest, ObservedRow, Operation, Outcome, Part, RequestKind,
+    Basis, GroupKey, ObservedRequest, ObservedRow, Operation, Outcome, Part, RequestKind,
 };
 use apiclient_view::surface::{Body, BodyContent, Domain, Example, Param, Provenance};
 use mime_sniff::MimeType;
 use url::Url;
 
+use crate::splits::Splits;
 use crate::{operation, sent_body, template};
 
 /// How many earlier values of a param or a body leaf a request keeps beside its last one: what a reader is shown, a
@@ -159,6 +160,16 @@ pub struct Endpoint {
     held: Vec<(Shape, BTreeMap<Slot, VecDeque<String>>)>,
     /// The documents that sent each of the row's requests, oldest first, by the session's numbers for the zone's records.
     documents: Vec<Vec<usize>>,
+    /// Of an endpoint a split may divide or an undone one join: the last exchange of each address and request.
+    kept: BTreeMap<(String, usize), Kept>,
+}
+
+/// Exchanges of one address and one request: the last of them, who sent them and how many there were.
+#[derive(Clone, Debug)]
+pub struct Kept {
+    pub exchange: Exchange,
+    pub documents: Vec<usize>,
+    pub times: u64,
 }
 
 /// `value` sent at `slot`: the values sent there before, the last one first, without it.
@@ -173,8 +184,9 @@ fn sent(values: &mut BTreeMap<Slot, VecDeque<String>>, slot: Slot, value: &str) 
     before
 }
 
-/// `x`'s body as the structure the page sent, and the endpoints it was sent to: one for each operation it states.
-pub fn read(x: &Exchange) -> (Option<Body>, Vec<GroupKey>) {
+/// `x`'s body as the structure the page sent, and the endpoints it was sent to under the reader's `splits`: one for each
+/// operation it states.
+pub fn read(x: &Exchange, splits: &Splits) -> (Option<Body>, Vec<GroupKey>) {
     let mime = x
         .headers
         .iter()
@@ -183,12 +195,14 @@ pub fn read(x: &Exchange) -> (Option<Body>, Vec<GroupKey>) {
     let body = body.map(|b| sent_body::read(mime.map(|(_, v)| v.as_str()), b));
     let url = Url::parse(&x.url).expect("an exchange's URL is one the zone's parser serialized");
     let path = url.path();
-    let key = GroupKey {
+    let (template, mut values) = template::of(path.strip_prefix('/').unwrap_or(path));
+    let mut key = GroupKey {
         origin: url.origin().ascii_serialization(),
         method: x.method.clone(),
-        template: template::of(path.strip_prefix('/').unwrap_or(path)),
+        template,
         operation: None,
     };
+    splits.apply(&mut key, &mut values);
     let structure = body.as_ref().and_then(|b| match &b.content {
         BodyContent::Composed(c) => Some(c),
         BodyContent::Sent(_) => None,
@@ -208,18 +222,25 @@ pub fn read(x: &Exchange) -> (Option<Body>, Vec<GroupKey>) {
 }
 
 impl Endpoint {
-    pub fn new(key: GroupKey) -> Endpoint {
+    pub fn new(key: GroupKey, split: Vec<usize>) -> Endpoint {
         Endpoint {
             row: ObservedRow {
                 key,
                 group: None,
+                split,
                 kind: RequestKind::Asset,
                 exchanges: 0,
                 requests: Vec::new(),
             },
             held: Vec::new(),
             documents: Vec::new(),
+            kept: BTreeMap::new(),
         }
+    }
+
+    /// Every exchange kept, the endpoint given up.
+    pub fn into_kept(self) -> impl Iterator<Item = Kept> {
+        self.kept.into_values()
     }
 
     /// The documents that sent the row's request `k`.
@@ -227,8 +248,9 @@ impl Endpoint {
         &self.documents[k]
     }
 
-    /// `x`, an exchange of this endpoint that `document` sent with `body`; whether no earlier one had its shape.
-    pub fn add(&mut self, x: Exchange, mut body: Option<Body>, document: Option<usize>) -> bool {
+    /// Exchanges of this endpoint, whose last sent `body`; whether no earlier one had its shape.
+    pub fn add(&mut self, new: &Kept, mut body: Option<Body>) -> bool {
+        let x = new.exchange.clone();
         let kind = kind_of(&x);
         let (address, q) = match x.url.split_once('?') {
             Some((a, q)) => (a.to_owned(), Some(q)),
@@ -255,8 +277,28 @@ impl Endpoint {
             self.documents.push(Vec::new());
             self.held.len() - 1
         });
-        let seen = &mut self.documents[k];
-        seen.extend(document.filter(|d| !seen.contains(d)));
+        let sent_by = |seen: &mut Vec<usize>| {
+            for d in &new.documents {
+                if !seen.contains(d) {
+                    seen.push(*d);
+                }
+            }
+        };
+        sent_by(&mut self.documents[k]);
+        let guessed = |p: &Part| match p {
+            Part::Param { basis, .. } => *basis == Basis::Likely,
+            Part::Literal(s) => template::identifier_form(s),
+        };
+        if self.row.key.template.iter().any(guessed) {
+            let kept = self.kept.entry((address.clone(), k)).or_insert(Kept {
+                times: 0,
+                documents: Vec::new(),
+                exchange: x.clone(),
+            });
+            kept.times += new.times;
+            kept.exchange = x.clone();
+            sent_by(&mut kept.documents);
+        }
         let values = &mut self.held[k].1;
         for p in &mut params {
             let before = sent(values, named(p), &p.examples[0].text);
@@ -276,7 +318,7 @@ impl Endpoint {
         let was = known.map_or(0, |k| self.row.requests[k].exchanges);
         let request = ObservedRequest {
             kind,
-            exchanges: was + 1,
+            exchanges: was + new.times,
             destination: x.destination,
             redirected: x.redirected,
             requester: x.requester,
@@ -292,7 +334,7 @@ impl Endpoint {
             Some(k) => self.row.requests[k] = request,
             None => self.row.requests.push(request),
         }
-        self.row.exchanges += 1;
+        self.row.exchanges += new.times;
         self.row.kind = self
             .row
             .requests
@@ -312,14 +354,19 @@ pub mod tests {
 
     /// `x` added to `e`, one of the endpoints it was sent to.
     fn add(e: &mut Endpoint, x: Exchange, document: Option<usize>) -> bool {
-        let (body, keys) = read(&x);
+        let (body, keys) = read(&x, &Splits::none());
         assert!(keys.contains(&e.row.key), "an exchange of another endpoint");
-        e.add(x, body, document)
+        let new = Kept {
+            exchange: x,
+            documents: document.into_iter().collect(),
+            times: 1,
+        };
+        e.add(&new, body)
     }
 
     /// The one endpoint `x` was sent to.
     pub fn key_of(x: &Exchange) -> GroupKey {
-        let mut keys = read(x).1;
+        let mut keys = read(x, &Splits::none()).1;
         assert_eq!(keys.len(), 1);
         keys.remove(0)
     }
@@ -360,7 +407,7 @@ pub mod tests {
     /// A poll adds no request: it moves the count, and its earlier values stand beside the last one's.
     #[test]
     fn a_poll_is_one_request() {
-        let mut e = Endpoint::new(key_of(&gql("[]")));
+        let mut e = Endpoint::new(key_of(&gql("[]")), vec![]);
         for k in 0..100 {
             let new = add(
                 &mut e,
@@ -399,7 +446,7 @@ pub mod tests {
                 "",
             )
         };
-        let mut e = Endpoint::new(key_of(&at(7)));
+        let mut e = Endpoint::new(key_of(&at(7)), vec![]);
         assert!(add(&mut e, at(7), None));
         assert!(!add(&mut e, at(8), None));
         let p = &e.row.requests[0].params[0];
@@ -411,7 +458,7 @@ pub mod tests {
     #[test]
     fn a_query_keeps_its_spelling() {
         let at = |q: &str| exchange("GET", &format!("https://a.test/s/?{q}"), "", "text/html");
-        let mut e = Endpoint::new(key_of(&at("")));
+        let mut e = Endpoint::new(key_of(&at("")), vec![]);
         add(&mut e, at("q=a%20b&q=c&flag"), None);
         assert!(!add(&mut e, at("q=d&flag&q=c"), None));
         let r = &e.row.requests[0];
