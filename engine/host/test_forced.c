@@ -2509,6 +2509,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/richkeys.h"
 #include "fixture/selectionmodify.h"
 #include "fixture/listua.h"
+#include "fixture/svguse.h"
 #include "fixture/listmarker.h"
 #include "fixture/listimage.h"
 #include "fixture/groupedreplaced.h"
@@ -3346,6 +3347,7 @@ TF_DOCS[] = {
     { "richkeys", HTML_RICHKEYS },
     { "selectionmodify", HTML_SELECTIONMODIFY },
     { "listua", HTML_LISTUA },
+    { "svguse", HTML_SVGUSE },
     { "listmarker", HTML_LISTMARKER },
     { "listimage", HTML_LISTIMAGE },
     { "groupedreplaced", HTML_GROUPEDREPLACED },

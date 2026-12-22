@@ -709,6 +709,18 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
                                          out_undet);
 }
 
+bool selector_match_instance(lxb_dom_node_t *node, const lxb_dom_node_t *tree_root, const lxb_css_selector_list_t *list,
+                             lxb_css_selector_specificity_t *out_spec, SelectorUndet *out_undet)
+{
+    bool hit;
+
+    DCHECK(tree_root != NULL && g_arena->tree_root == NULL, "a use element's instance was matched in no tree, or inside a match");
+    g_arena->tree_root = tree_root;
+    hit = selector_match_node(node, NULL, list, out_spec, out_undet);
+    g_arena->tree_root = NULL;
+    return hit;
+}
+
 bool selector_match_pseudo_element(lxb_dom_node_t *node, const lxb_dom_node_t *scope,
                                    const lxb_css_selector_list_t *list, lxb_css_selector_pseudo_element_id_t pseudo,
                                    lxb_css_selector_specificity_t *out_spec, SelectorUndet *out_undet)

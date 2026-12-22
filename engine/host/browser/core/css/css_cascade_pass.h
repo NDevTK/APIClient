@@ -128,6 +128,9 @@ void css_cascade_pass_color_scheme_hold(const lxb_dom_node_t *doc, unsigned whic
 lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originating,
                                                   lxb_css_selector_pseudo_element_id_t id);
 
+/* The instance of `corresponding` under `parent` (core/dom/pseudo_element.h), one record per pair held as those are. */
+lxb_dom_element_t *css_cascade_pass_instance(lxb_dom_element_t *corresponding, lxb_dom_element_t *parent);
+
 /* Whether a rule whose subject names `originating`'s pseudo-element `id` may apply to it, from its closed author
    match (core/css/css_match_result.h's pseudo_styled bits, which also carry the UA origin's pseudo-element
    rules); its match is closed in this job (asserted). */
