@@ -23564,15 +23564,14 @@ static void iter_close_defer(JSContext *ctx, JSValueConst iter)
    sp[-1]; an unwind has no operand to borrow, and it must carry the in-flight exception across a close that can
    SUSPEND, so neither can live in an interpreter local. This state is that difference and nothing else, which is
    why the two modes share the CONT_* kinds and the whole sequence: the state's PRESENCE is the mode. */
-typedef struct JSIterClose {
-    JSValue iter;        /* owned: the iterator being closed */
-    JSValue saved_exc;   /* owned when the completion is ABRUPT — the exception the close must not overwrite
-                            (7.4.9's abrupt completion wins). UNINITIALIZED = a NORMAL completion, whose own
-                            throw propagates and whose result must be an Object. */
-    void *outer;         /* the machine WAITING for the close to finish (a short-circuiting consumer), or NULL
-                            when the close is the unwind's own and there is nothing to resume into. */
-    uint8_t outer_kind;  /* CONT_* of `outer` */
-} JSIterClose;
+/* `iter` is the iterator being closed. `saved_exc` is the exception the close must not overwrite where the completion is
+   abrupt, and UNINITIALIZED for a normal one, whose own throw propagates and whose result must be an Object. `outer` is
+   the machine waiting for the close to finish, NULL where the close is the unwind's own. */
+#define JS_ITER_CLOSE_FIELDS(F)                                                                                \
+    F(OWN_VAL, JSValue, iter)                                                                                  \
+    F(OWN_VAL, JSValue, saved_exc)                                                                             \
+    F(OUTER, void *, outer)
+CONT_RECORD_DEFINE(JSIterClose, js_iter_close, JS_ITER_CLOSE_FIELDS)
 #define CONT_ITER_CLOSE    28  /* cont_state = NULL for OP_iterator_close (its iterator stays at sp[-1] for the
                                   whole sequence), a JSIterClose otherwise: 7.4.9 step 2's
                                   `? GetMethod(iterator, "return")`. */
@@ -37008,13 +37007,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     {
                         JSIterClose *ce = js_malloc(ctx, sizeof(*ce));
                         if (unlikely(!ce)) { js_iter_consume_end(ctx, s); js_free_rt(rt, s); JUMP(exception); }
-                        ce->iter = js_dup(s->iter);
+                        *CONT_OWN_SLOT(&ce->iter) = js_dup(s->iter);
                         ce->outer = s; ce->outer_kind = CONT_ITER_CONSUME;
                         if (s->abrupt) {
-                            ce->saved_exc = rt->current_exception;
+                            *CONT_OWN_SLOT(&ce->saved_exc) = rt->current_exception;
                             rt->current_exception = JS_UNINITIALIZED;
                         } else {
-                            ce->saved_exc = JS_UNINITIALIZED;
+                            *CONT_OWN_SLOT(&ce->saved_exc) = JS_UNINITIALIZED;
                         }
                         ir.gp_obj = ce->iter; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                         ir.gp_outer = ce; ir.gp_outer_kind = CONT_ITER_CLOSE;
@@ -37396,8 +37395,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     if (!s->keyed && !s->driving_next && !s->iter_done) {
                         JSIterClose *ce = js_malloc(ctx, sizeof(*ce));
                         if (likely(ce != NULL)) {
-                            ce->iter = js_dup(s->iter);
-                            ce->saved_exc = JS_UNINITIALIZED;
+                            *CONT_OWN_SLOT(&ce->iter) = js_dup(s->iter);
+                            *CONT_OWN_SLOT(&ce->saved_exc) = JS_UNINITIALIZED;
                             ce->outer = s; ce->outer_kind = CONT_PROMISE_ALL;
                             s->close_then_step = 1;
                             ir.gp_obj = ce->iter; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
@@ -37896,10 +37895,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        "an async-from-sync close was parked with neither a completion to preserve nor a "
                        "TypeError to raise after it");
                 if (unlikely(!ce)) { JS_ThrowOutOfMemory(ctx); JUMP(do_async_from_sync_abrupt); }
-                ce->iter = js_dup(s->sync_iter);
+                *CONT_OWN_SLOT(&ce->iter) = js_dup(s->sync_iter);
                 /* UNINITIALIZED when nothing is pending, which IS the normal-completion close 27.1.5.2.3 step 8.c asks
                    for: the close's own throw then propagates and step 6's must-be-an-Object applies. */
-                ce->saved_exc = rt->current_exception;
+                *CONT_OWN_SLOT(&ce->saved_exc) = rt->current_exception;
                 rt->current_exception = JS_UNINITIALIZED;
                 ce->outer = s; ce->outer_kind = CONT_ASYNC_FROM_SYNC;
                 ir.gp_obj = ce->iter; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
@@ -38154,8 +38153,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         JSIterClose *hce = js_malloc(ctx, sizeof(*hce));
                         it->drive_close = 0;
                         if (unlikely(!hce)) { JS_ThrowOutOfMemory(ctx); JUMP(exception); }
-                        hce->iter = js_dup(it->obj);
-                        hce->saved_exc = JS_UNINITIALIZED;   /* a NORMAL completion: the close's own throw propagates */
+                        *CONT_OWN_SLOT(&hce->iter) = js_dup(it->obj);
+                        *CONT_OWN_SLOT(&hce->saved_exc) = JS_UNINITIALIZED;   /* a NORMAL completion: the close's own throw propagates */
                         hce->outer = it; hce->outer_kind = CONT_ITER_HELPER;
                         ir.gp_obj = hce->iter; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
                         ir.gp_outer = hce; ir.gp_outer_kind = CONT_ITER_CLOSE;
@@ -45432,8 +45431,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         {
             JSIterClose *ce = js_malloc(ctx, sizeof(*ce));
             if (unlikely(!ce)) { JS_FreeValue(ctx, ci); JUMP(exception); }
-            ce->iter = ci;
-            ce->saved_exc = rt->current_exception;   /* non-UNINITIALIZED: this close is the ABRUPT kind */
+            *CONT_OWN_SLOT(&ce->iter) = ci;
+            *CONT_OWN_SLOT(&ce->saved_exc) = rt->current_exception;   /* non-UNINITIALIZED: this close is the ABRUPT kind */
             rt->current_exception = JS_UNINITIALIZED;
             ce->outer = NULL; ce->outer_kind = CONT_NONE;   /* the unwind's own: nothing to resume into */
             ir.gp_obj = ci; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
@@ -45550,8 +45549,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             JSIterClose *ce = js_malloc(ctx, sizeof(*ce));
             ir.cont_st = pa_throw;
             if (unlikely(!ce)) { JS_ThrowOutOfMemory(ctx); JUMP(do_promise_all_reject); }
-            ce->iter = js_dup(pa_throw->iter);
-            ce->saved_exc = rt->current_exception;
+            *CONT_OWN_SLOT(&ce->iter) = js_dup(pa_throw->iter);
+            *CONT_OWN_SLOT(&ce->saved_exc) = rt->current_exception;
             rt->current_exception = JS_UNINITIALIZED;
             ce->outer = pa_throw; ce->outer_kind = CONT_PROMISE_ALL;
             ir.gp_obj = ce->iter; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
@@ -46113,8 +46112,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                    That is why the close needs a continuation rather than a deferral. */
                 JSIterClose *ce = js_malloc(ctx, sizeof(*ce));
                 if (unlikely(!ce)) { JS_ThrowOutOfMemory(ctx); JUMP(do_promise_all_reject); }
-                ce->iter = js_dup(ps->iter);
-                ce->saved_exc = rt->current_exception;
+                *CONT_OWN_SLOT(&ce->iter) = js_dup(ps->iter);
+                *CONT_OWN_SLOT(&ce->saved_exc) = rt->current_exception;
                 rt->current_exception = JS_UNINITIALIZED;
                 ce->outer = ps; ce->outer_kind = CONT_PROMISE_ALL;
                 ir.gp_obj = ce->iter; ir.gp_atom = JS_ATOM_return; ir.gp_op = GP_GET; ir.gp_val = JS_UNDEFINED;
@@ -47387,6 +47386,8 @@ static void js_array_join_visit(JSContext *ctx, void *st, JSStepVisit *v);
     X(CONT_AFS_GET, JSAsyncFromSync, js_async_from_sync, LINK)                                                 \
     X(CONT_AFS_CONT, JSAsyncFromSync, js_async_from_sync, LINK)                                                \
     X(CONT_GOPD_DESC, JSGopdDesc, js_gopd_desc, LINK)                                                          \
+    X(CONT_ITER_CLOSE, JSIterClose, js_iter_close, LINK)                                                       \
+    X(CONT_ITER_CLOSE_CALL, JSIterClose, js_iter_close, LINK)                                                  \
     X(CONT_SET_RECV, JSSetRecv, js_set_recv, LINK)                                                             \
     X(CONT_DEFINE_CLASS, JSOpClass, js_op_class, LINK)                                          \
     X(CONT_ARG_LIST, JSArgList, js_arg_list, LINK)                                                             \
@@ -47445,6 +47446,14 @@ static bool cont_kind_recordless(uint8_t kind)
     default: return false;
     }
 }
+/* Does a frame of the declared kind `kind` stand without its record when `st` is NULL: OP_iterator_close's Call, whose
+   iterator is the caller's own operand (JSIterClose is an unwind's close). */
+static bool cont_record_absent(uint8_t kind, const void *st)
+{
+    DCHECK(st != NULL || kind == CONT_ITER_CLOSE_CALL || !cont_kind_declared(kind),
+           "a frame's continuation of a declared kind holds no record");
+    return kind == CONT_ITER_CLOSE_CALL && st == NULL;
+}
 /* The bytes of a declared record under `kind`. */
 static size_t cont_record_size(uint8_t kind)
 {
@@ -47487,7 +47496,7 @@ static void *cont_outer_get(void *st, uint8_t kind, uint8_t *out_kind)
     /* No arm yet: a kind that has never been asked for its requester by a fork. */
     case CONT_SETTER: case CONT_ITER_HELPER: case CONT_ITER_FROM: case CONT_PROMISE_TRY:
     case CONT_IMPORT: case CONT_FOROF_NEXT: case CONT_INSTANCEOF:
-    case CONT_FROM_CTOR: case CONT_ITER_CLOSE: case CONT_ITER_CLOSE_CALL:
+    case CONT_FROM_CTOR:
     case CONT_ITER_NEXT_OP: case CONT_FOROF_ACQUIRE: case CONT_FOROF_GET:
     case CONT_FORAWAIT_GET: case CONT_FORAWAIT_SYNC_GET: case CONT_FORAWAIT_WRAP: case CONT_PROMISE_CAP:
     case CONT_PROMISE_TRY_SETTLE: case CONT_ITER_HELPER_GET:
@@ -47526,7 +47535,7 @@ static void cont_outer_set(void *st, uint8_t kind, void *outer, uint8_t outer_ki
     /* No arm yet, as in cont_outer_get. */
     case CONT_AGEN_CREATE: case CONT_SETTER: case CONT_ITER_HELPER: case CONT_ITER_FROM: case CONT_PROMISE_TRY:
     case CONT_IMPORT: case CONT_FOROF_NEXT: case CONT_INSTANCEOF:
-    case CONT_AGEN_DRIVE: case CONT_FROM_CTOR: case CONT_ITER_CLOSE: case CONT_ITER_CLOSE_CALL:
+    case CONT_AGEN_DRIVE: case CONT_FROM_CTOR:
     case CONT_ITER_NEXT_OP: case CONT_FOROF_ACQUIRE: case CONT_FOROF_GET:
     case CONT_FORAWAIT_GET: case CONT_FORAWAIT_SYNC_GET: case CONT_FORAWAIT_WRAP: case CONT_PROMISE_CAP:
     case CONT_PROMISE_TRY_SETTLE: case CONT_ITER_HELPER_GET:
@@ -47561,8 +47570,8 @@ static void *tramp_cont_clone_one(JSContext *ctx, void *st, uint8_t kind)
     case CONT_NONE: case CONT_AGEN_CREATE: case CONT_SETTER:
     case CONT_ITER_HELPER: case CONT_ITER_FROM:
     case CONT_PROMISE_TRY: case CONT_IMPORT: case CONT_FOROF_NEXT: case CONT_INSTANCEOF:
-    case CONT_AGEN_DRIVE: case CONT_FROM_CTOR: case CONT_ITER_CLOSE:
-    case CONT_ITER_CLOSE_CALL: case CONT_ITER_NEXT_OP: case CONT_FOROF_ACQUIRE:
+    case CONT_AGEN_DRIVE: case CONT_FROM_CTOR:
+    case CONT_ITER_NEXT_OP: case CONT_FOROF_ACQUIRE:
     case CONT_FOROF_GET: case CONT_FORAWAIT_GET: case CONT_FORAWAIT_SYNC_GET: case CONT_FORAWAIT_WRAP:
     case CONT_PROMISE_CAP: case CONT_PROMISE_TRY_SETTLE:
     case CONT_ITER_HELPER_GET: case CONT_ITER_CALL_GET:
@@ -48320,7 +48329,7 @@ static int tramp_frame_clone_into(JSContext *ctx, TrampFrame *otf, TrampFrame *c
                     if ((const uint8_t *)otf->sf.arg_buf >= ob && (const uint8_t *)otf->sf.arg_buf < ob + ssz)
                         ct->sf.arg_buf = (JSValue *)((uint8_t *)ns + ((const uint8_t *)otf->sf.arg_buf - ob));
                 }
-            } else if (cont_kind_declared(otf->cont_kind)) {
+            } else if (cont_kind_declared(otf->cont_kind) && !cont_record_absent(otf->cont_kind, otf->cont_state)) {
                 /* A BRANCH INSIDE A CALLEE WHOSE CALLER LEFT A DECLARED RECORD — a getter or trap (CONT_GETPROP),
                    a coercion method (CONT_TOPRIM), a constructor body (CONT_CONSTRUCT), a Promise executor
                    (CONT_PROMISE_EXEC), a subclass's resolving function (CONT_ASYNC_SETTLE), a consumer's `next`
@@ -48335,9 +48344,9 @@ static int tramp_frame_clone_into(JSContext *ctx, TrampFrame *otf, TrampFrame *c
                        || (const uint8_t *)ct->sf.arg_buf >= (const uint8_t *)os + cont_record_size(otf->cont_kind),
                        "clone_deep_flow: a forked frame reads its arguments out of the PARENT's continuation record "
                        "— a callback/accessor frame owns its arguments, and one with none has no argument buffer");
-            } else if (cont_kind_recordless(otf->cont_kind)) {
-                /* a setter body, an iterator's `next` or a delegated call: the frame's own operands are the whole
-                   continuation, so there is nothing to copy. */
+            } else if (cont_kind_recordless(otf->cont_kind) || otf->cont_kind == CONT_ITER_CLOSE_CALL) {
+                /* a setter body, an iterator's `next`, a delegated call or the opcode's close: the caller's operands
+                   are the whole continuation, so there is nothing to copy. */
                 DCHECK(otf->cont_state == NULL, "a frame kind declared recordless carries a record");
             } else {
                 /* The KIND is the one fact needed to act on this, so it is in the message. A DFAIL that says
@@ -52334,6 +52343,8 @@ static void *fg_rlinks(FGReader *r, uint8_t kind)
     uint8_t prev_kind = CONT_NONE;
     int64_t prev_off = -1;
 
+    if (kind == CONT_ITER_CLOSE_CALL && !fg_r8(r))
+        return NULL;
     while (kind != CONT_NONE && !cont_kind_recordless(kind)) {
         void *st;
         int64_t off;
@@ -53667,14 +53678,16 @@ static void tramp_cont_free_one(JSContext *ctx, void *st, uint8_t kind, ContLink
     /* A declared record, released with nobody to answer to, and its requester after it: the operation can never
        finish, so whatever asked for it can never be answered either. */
     CONT_RECORD_KINDS(CONT_REC_CASE_FREE)
+    case CONT_ITER_HELPER:
+        return;   /* an iterator helper's own record, which its object frees and a caller's operand holds */
     case CONT_NONE:
         /* answered above */
         break;
     /* No arm yet: a record no released flow has yet held. A kind whose state is NULL never reaches the switch.
        CONT_IMPORT is reached as the TOPRIM arm's parked capability, which that arm releases itself. */
-    case CONT_IMPORT: case CONT_AGEN_CREATE: case CONT_SETTER: case CONT_ITER_HELPER: case CONT_ITER_FROM: case CONT_PROMISE_TRY:
+    case CONT_IMPORT: case CONT_AGEN_CREATE: case CONT_SETTER: case CONT_ITER_FROM: case CONT_PROMISE_TRY:
     case CONT_FOROF_NEXT: case CONT_INSTANCEOF:
-    case CONT_AGEN_DRIVE: case CONT_FROM_CTOR: case CONT_ITER_CLOSE: case CONT_ITER_CLOSE_CALL:
+    case CONT_AGEN_DRIVE: case CONT_FROM_CTOR:
     case CONT_ITER_NEXT_OP: case CONT_FOROF_ACQUIRE: case CONT_FOROF_GET:
     case CONT_FORAWAIT_GET: case CONT_FORAWAIT_SYNC_GET: case CONT_FORAWAIT_WRAP: case CONT_PROMISE_CAP:
     case CONT_PROMISE_TRY_SETTLE: case CONT_ITER_HELPER_GET:
@@ -53726,11 +53739,13 @@ static void tramp_cont_mark_one(JSContext *ctx, void *st, uint8_t kind, ContLink
         return;
     }
     CONT_RECORD_KINDS(CONT_REC_CASE_MARK)
+    case CONT_ITER_HELPER:
+        return;   /* its object marks the record */
     case CONT_NONE:
         break;
-    case CONT_IMPORT: case CONT_AGEN_CREATE: case CONT_SETTER: case CONT_ITER_HELPER: case CONT_ITER_FROM: case CONT_PROMISE_TRY:
+    case CONT_IMPORT: case CONT_AGEN_CREATE: case CONT_SETTER: case CONT_ITER_FROM: case CONT_PROMISE_TRY:
     case CONT_FOROF_NEXT: case CONT_INSTANCEOF:
-    case CONT_AGEN_DRIVE: case CONT_FROM_CTOR: case CONT_ITER_CLOSE: case CONT_ITER_CLOSE_CALL:
+    case CONT_AGEN_DRIVE: case CONT_FROM_CTOR:
     case CONT_ITER_NEXT_OP: case CONT_FOROF_ACQUIRE: case CONT_FOROF_GET:
     case CONT_FORAWAIT_GET: case CONT_FORAWAIT_SYNC_GET: case CONT_FORAWAIT_WRAP: case CONT_PROMISE_CAP:
     case CONT_PROMISE_TRY_SETTLE: case CONT_ITER_HELPER_GET:
@@ -90243,7 +90258,7 @@ static bool fg_rec_writable(uint8_t kind, void *st)
    (fg_frame_links). */
 static bool fg_cont_written(uint8_t kind, void *st)
 {
-    return kind == CONT_NONE || cont_kind_recordless(kind) || kind == CONT_STEP
+    return kind == CONT_NONE || cont_kind_recordless(kind) || kind == CONT_STEP || cont_record_absent(kind, st)
            || (cont_kind_declared(kind) && fg_rec_writable(kind, st));
 }
 
@@ -90413,6 +90428,10 @@ static void fg_machine(FGWriter *w, FGBuf *out, JSStepHdr *h)
    waits on, CONT_NONE ending it. The frame's record states its own kind, and a recordless kind has no link. */
 static void fg_links(FGWriter *w, FGBuf *out, void *st, uint8_t kind)
 {
+    if (kind == CONT_ITER_CLOSE_CALL) {   /* whether its record follows (cont_record_absent) */
+        fg_u8(out, st != NULL);
+        if (!st) return;
+    }
     while (kind != CONT_NONE && !cont_kind_recordless(kind)) {
         const bool machine = kind == CONT_STEP || kind == CONT_STEP_YIELD;
         uint8_t next_kind;
