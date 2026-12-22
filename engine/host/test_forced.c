@@ -1833,6 +1833,20 @@ static JSValue js_sell_in_step(JSContext *ctx, JSValueConst this_val, int argc, 
 
 /* The engine's one-way notices, drained whole, before the bill and the payment that follow them, the order
    a zone reads each line in as it arrives; fixture_provide drains here first for that order. */
+/* The person's clipboard and PRIMARY, as a zone holds them: the record of the last `clipboard.write`, and of the last
+   `selection.write`, NULL before one. */
+static char *g_tf_clipboard, *g_tf_primary;
+
+static void tf_keep(char **slot, const char *notice, size_t len, const char *name)
+{
+    size_t n = strlen(name);
+
+    if (len <= n || memcmp(notice, name, n) != 0) return;
+    free(*slot);
+    *slot = strndup(notice + n, len - n);
+    CHECK(*slot != NULL, "the fixture could not keep a clipboard");
+}
+
 void tf_notices_drain(void)
 {
     const char *nz;
@@ -1848,6 +1862,8 @@ void tf_notices_drain(void)
         const char *end = strchr(nz, '\n');
         size_t len = end ? (size_t)(end - nz) : strlen(nz);
 
+        tf_keep(&g_tf_clipboard, nz, len, "clipboard.write\t");
+        tf_keep(&g_tf_primary, nz, len, "selection.write\t");
         if (len > sizeof(ROUTE_SEED_NOTICE) &&
             !memcmp(nz, ROUTE_SEED_NOTICE "\t", sizeof(ROUTE_SEED_NOTICE))) {
             const char *addr = nz + sizeof(ROUTE_SEED_NOTICE);
@@ -2177,9 +2193,25 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/idlindex.h"
 #include "fixture/fetchreply.h"
 #include "fixture/modules.h"
+#include "fixture/importmap.h"
+#include "fixture/bindingworlds.h"
+#include "fixture/modulespecifier.h"
+#include "fixture/moduleentry.h"
+#include "fixture/cryptoexport.h"
+#include "fixture/injectedscript.h"
 #include "fixture/operands.h"
+#include "fixture/accessorfork.h"
+#include "fixture/asyncdispose.h"
+#include "fixture/byobmin.h"
+#include "fixture/ctorfork.h"
 #include "fixture/scripts.h"
 #include "fixture/dom.h"
+#include "fixture/domerror.h"
+#include "fixture/addition.h"
+#include "fixture/domunknown.h"
+#include "fixture/domscroll.h"
+#include "fixture/domforms.h"
+#include "fixture/byidseam.h"
 #include "fixture/isolation.h"
 #include "fixture/platform.h"
 #include "fixture/windowclose.h"
@@ -2468,11 +2500,18 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/tuplegate.h"
 #include "fixture/replysrc.h"
 #include "fixture/storedreq.h"
+#include "fixture/storedtoken.h"
+#include "fixture/storednote.h"
 #include "fixture/recordrank.h"
 #include "fixture/requestpieces.h"
 #include "fixture/requestroute.h"
 #include "fixture/clobber.h"
 #include "fixture/srcreach.h"
+#include "fixture/srccontainer.h"
+#include "fixture/srcstring.h"
+#include "fixture/srcfragment.h"
+#include "fixture/srcmember.h"
+#include "fixture/srcmessage.h"
 #include "fixture/cutboot.h"
 #include "fixture/envbeside.h"
 #include "fixture/armnode.h"
@@ -2503,6 +2542,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/enterkey.h"
 #include "fixture/caretkeys.h"
 #include "fixture/mouseselect.h"
+#include "fixture/clipboardkeys.h"
+#include "fixture/undokeys.h"
+#include "fixture/pageselect.h"
+#include "fixture/richkeys.h"
+#include "fixture/selectionmodify.h"
+#include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
 #include "fixture/personact.h"
@@ -2790,6 +2835,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/workererror.h"
 #include "fixture/xhrredirect.h"
 #include "fixture/uspiter.h"
+#include "fixture/uspeach.h"
+#include "fixture/uspmutate.h"
+#include "fixture/uspappend.h"
 #include "fixture/hdrclass.h"
 #include "fixture/fileparsetext.h"
 #include "fixture/requestunk.h"
@@ -2920,9 +2968,25 @@ TF_DOCS[] = {
     { "idlindex", HTML_IDLINDEX },
     { "fetchreply", HTML_FETCHREPLY },
     { "modules", HTML_MODULES },
+    { "importmap", HTML_IMPORTMAP },
+    { "bindingworlds", HTML_BINDINGWORLDS },
+    { "modulespecifier", HTML_MODULESPECIFIER },
+    { "moduleentry", HTML_MODULEENTRY },
+    { "cryptoexport", HTML_CRYPTOEXPORT },
+    { "injectedscript", HTML_INJECTEDSCRIPT },
     { "operands", HTML_OPERANDS },
+    { "accessorfork", HTML_ACCESSORFORK },
+    { "asyncdispose", HTML_ASYNCDISPOSE },
+    { "byobmin", HTML_BYOBMIN },
+    { "ctorfork", HTML_CTORFORK },
     { "scripts", HTML_SCRIPTS },
     { "dom", HTML_DOM },
+    { "domerror", HTML_DOMERROR },
+    { "addition", HTML_ADDITION },
+    { "domunknown", HTML_DOMUNKNOWN },
+    { "domscroll", HTML_DOMSCROLL },
+    { "domforms", HTML_DOMFORMS },
+    { "byidseam", HTML_BYIDSEAM },
     { "isolation", HTML_ISOLATION },
     { "platform", HTML_PLATFORM },
     { "windowclose", HTML_WINDOWCLOSE },
@@ -3275,6 +3339,11 @@ TF_DOCS[] = {
     { "windowname", HTML_WINDOWNAME },
     { "clobber", HTML_CLOBBER },
     { "srcreach", HTML_SRCREACH },
+    { "srccontainer", HTML_SRCCONTAINER },
+    { "srcstring", HTML_SRCSTRING },
+    { "srcfragment", HTML_SRCFRAGMENT },
+    { "srcmember", HTML_SRCMEMBER },
+    { "srcmessage", HTML_SRCMESSAGE },
     { "srcreachneg", HTML_SRCREACHNEG },
     { "cutboot", HTML_CUTBOOT },
     { "envbeside", HTML_ENVBESIDE },
@@ -3306,6 +3375,12 @@ TF_DOCS[] = {
     { "enterkey", HTML_ENTERKEY },
     { "caretkeys", HTML_CARETKEYS },
     { "mouseselect", HTML_MOUSESELECT },
+    { "clipboardkeys", HTML_CLIPBOARDKEYS },
+    { "undokeys", HTML_UNDOKEYS },
+    { "pageselect", HTML_PAGESELECT },
+    { "richkeys", HTML_RICHKEYS },
+    { "selectionmodify", HTML_SELECTIONMODIFY },
+    { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
     { "personact", HTML_PERSONACT },
@@ -3619,6 +3694,9 @@ TF_DOCS[] = {
     { "workererror", HTML_WORKERERROR },
     { "workererror-cancel", HTML_WORKERERROR_CANCEL },
     { "uspiter", HTML_USPITER },
+    { "uspeach", HTML_USPEACH },
+    { "uspmutate", HTML_USPMUTATE },
+    { "uspappend", HTML_USPAPPEND },
     { "hdrclass", HTML_HDRCLASS },
     { "fileparse-text", HTML_FILEPARSE_TEXT },
     { "requestunk", HTML_REQUESTUNK },
@@ -3652,6 +3730,8 @@ TF_DOCS[] = {
     { "replysrc", HTML_REPLYSRC },
     { "replysrcbare", HTML_REPLYSRCBARE },
     { "storedreq", HTML_STOREDREQ },
+    { "storedtoken", HTML_STOREDTOKEN },
+    { "storednote", HTML_STOREDNOTE },
     { "recordrank", HTML_RECORDRANK },
     { "recordrankframe", HTML_RECORDRANKFRAME, OPENER_POLICY_SAME_ORIGIN, .xfo = "DENY" },
     { "requestpieces", HTML_REQUESTPIECES },
@@ -8206,6 +8286,11 @@ static int hostreq_answer_all(JSContext *ctx)
                 v = (mlen == 6 && !memcmp(last, "closed", 6)) ? JS_FALSE
                   : (mlen == 6 && !memcmp(last, "length", 6)) ? JS_NewInt32(ctx, 0)
                                                               : JS_NULL;
+            } else if (!strncmp(tab + 1, "clipboard.read", 14)) {
+                const char *held = tab[15] == '\t' ? g_tf_primary : g_tf_clipboard;
+
+                v = held == NULL ? JS_NULL : JS_ParseJSON(ctx, held, strlen(held), "<clipboard>");
+                CHECK(!JS_IsException(v), "the engine's clipboard.write is no JSON");
             } else if (!strncmp(tab + 1, "navigable.navigate\t", 19) || !strncmp(tab + 1, "navigable.swap\t", 15)) {
                 /* A provision record (core/frame/navigable_notice.h): this fixture seats every one, answering
                    core/frame/navigable_provision.h's `{"seated": <document>}`, the record's first field. */
@@ -21786,6 +21871,9 @@ int main(int argc, char **argv) {
         g_tf_walk_at_run = (long)at_run.charged_input[THREAD_WORK_DOM_WALK];
     }
     if (g_tf_person_world) {
+        /* Named residual. Not covered: a person's acts under the replay gate, since a person's world is never parked. Next
+           diff builds: a park of that world's one timeline, whose recorded acts the resume performs again. Absence shows
+           as: engine/replaygate.mjs scoring no person-world document's resume. */
         CHECK(cold_residue == NULL, "a document whose run is the person's world was resumed from a park");
         engine_set_presented();   /* it waits for the person's next act, and the run ends where none comes */
         engine_run_person_world(ctx);

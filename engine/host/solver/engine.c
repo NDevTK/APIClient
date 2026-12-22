@@ -7543,6 +7543,7 @@ int64_t engine_loop_clock(void) {
     if (f == NULL) return 0;
     if (g_in_step > 0 && f->pc.reask_slot != 0) return f->pc.reask_clock;
     clock = engine_reply_clock(f);
+    if (APICLIENT_UNPRICED_OPEN()) return clock;   /* an assert's operand, which no arm reads again */
     if (g_in_step > 0) g_step_loop_clock = clock;
     return clock;
 }

@@ -79,6 +79,7 @@
 #include "core/file/blob.h"
 #include "core/file/file_device.h"
 #include "core/file/file_list.h"
+#include "core/editing/undo_stack.h"
 #include "core/html/date_time_microsyntax.h"
 #include "core/html/enumerated_attribute.h"
 #include "core/html/html_form.h"
@@ -956,6 +957,7 @@ void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
        not a condition restated here. */
     iv_text_drop(ctx, el);
     text_control_change_drop(ctx, el);
+    undo_stack_forget(ctx, lxb_dom_interface_node(el));
     own = iv_dirty(el);
     if (!JS_IsUninitialized(own)) {
         bool changed = false;

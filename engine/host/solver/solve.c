@@ -4849,9 +4849,10 @@ static void cand_composed(Flow *f) {
         char *v = delivery_compose_take(dc, i, src == NULL);
 
         if (!src) {
+            if (!v) continue;   /* the slot delivers nothing, or the one before it did */
             DCHECK(!f->cand_head && vfk < 0, "a candidate composed a head over the one it was seeded with");
             f->cand_head = v;
-            if (route && v && !concolic_head_is_payloads(v)) {
+            if (route && !concolic_head_is_payloads(v)) {
                 e->url_head = reclaim_strdup(v);
                 CHECK(e->url_head, "solve: OOM learning a route's head");
             }

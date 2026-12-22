@@ -14,6 +14,7 @@
 #include "core/css/css_length.h"
 #include "core/css/css_style_declaration.h"   /* the style ask §9.4.2's scan makes before each read */
 #include "core/timing/thread_work.h"
+#include "core/html/global_attributes.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_baseline.h"
 #include "core/layout/box_subject.h"
@@ -2430,8 +2431,8 @@ static bool bf_walk_edges_ask(lxb_dom_element_t *el)
            (bf_is_flex_or_grid_item(el) || bf_is_absolutely_positioned(el) || used_value_margins_ask(el, true));
 }
 
-/* Blink's `-internal-empty-line-height: fabricated`: `el`, an input button with an empty label, has the line it would have
-   around a character. */
+/* Blink's `-internal-empty-line-height: fabricated` and LayoutBlockFlow::HasLineIfEmpty: `el`, an input button with an empty
+   label or an editing host without a line or a block, has the line it would have around a character. */
 static void bf_fabricate_line(lxb_dom_element_t *el, BfBox *out)
 {
     CssPx line = css_used_line_height_px(el), a = css_font_ascent_px(el), d = css_font_descent_px(el);
@@ -2601,7 +2602,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
            so both of §9.4.2's ends are inside it and the pass is the whole of the choice. */
         out.baseline = pass == BF_BASELINE_FIRST ? first_baseline : last_baseline;
         out.has_line_box = any_line_box;
-        if (!any_line_box && button_label_generated(el)) {
+        if (!any_line_box && (button_label_generated(el) || html_element_is_editing_host(el))) {
             bf_fabricate_line(el, &out);
             *result = out;
             return true;
@@ -2974,6 +2975,16 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
        otherwise" — or every one of them collapsed through, in which case `run` holds their whole merged run and
        §8.3.1's own note applies: "a box's own margins collapse if … all of its in-flow children's margins (if
        any) collapse". */
+    {
+        bool inline_seen = false;
+
+        if (!wrapper && html_element_is_editing_host(el) && bf_next_block_box(el, NULL, &inline_seen) == NULL) {
+            bf_fabricate_line(el, &out);
+            if (has_float_bottom) out.content_h = css_px_max(out.content_h, float_bottom);
+            *result = out;
+            return true;
+        }
+    }
     if (through_ok) {
         out.collapse_through = true;
         out.top = bf_run_merge(bf_run_merge(out.top, out.bottom), w.run);
@@ -3508,6 +3519,8 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
         bool answered = false;
 
         if (!bf_flex_auto_block_size(el, out, &answered)) return false;
+        if (answered && html_element_is_editing_host(el) && !box_tree_child_exists(box_tree_first_child(el)))
+            *out = css_used_line_height_px(el);   /* an empty editing host's line, as bf_fabricate_line's */
         if (answered) return true;
     }
     /* css-grid-1 §5.2 "Sizing Grid Containers": "the grid container's auto block size is its max-content

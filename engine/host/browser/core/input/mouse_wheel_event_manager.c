@@ -19,6 +19,7 @@
 #include "core/dom/node.h"
 #include "core/events/event_target.h"
 #include "core/events/wheel_event.h"
+#include "core/events/ui_event.h"
 #include "core/frame/viewport.h"
 #include "core/input/input_hit_test.h"
 #include "core/input/mouse_wheel_event_manager.h"
@@ -93,10 +94,7 @@ static JSValue wheel_event(JSContext *ctx, WheelState *s, bool cancelable)
     JS_SetPropertyStr(realm, init, "screenY", JS_NewFloat64(realm, wheel_arg(ctx, s, ARG_SCREEN_Y)));
     JS_SetPropertyStr(realm, init, "button", JS_NewInt32(realm, 0));
     JS_SetPropertyStr(realm, init, "buttons", JS_NewInt32(realm, 0));
-    JS_SetPropertyStr(realm, init, "shiftKey", JS_NewBool(realm, modifiers & ENGINE_KEY_SHIFT));
-    JS_SetPropertyStr(realm, init, "ctrlKey", JS_NewBool(realm, modifiers & ENGINE_KEY_CONTROL));
-    JS_SetPropertyStr(realm, init, "altKey", JS_NewBool(realm, modifiers & ENGINE_KEY_ALT));
-    JS_SetPropertyStr(realm, init, "metaKey", JS_NewBool(realm, modifiers & ENGINE_KEY_META));
+    ui_event_init_held(realm, init, modifiers);
     JS_SetPropertyStr(realm, init, "deltaX", JS_NewFloat64(realm, dx));
     JS_SetPropertyStr(realm, init, "deltaY", JS_NewFloat64(realm, dy));
     JS_SetPropertyStr(realm, init, "deltaMode", JS_NewUint32(realm, 0));   /* WheelEvent.DOM_DELTA_PIXEL */

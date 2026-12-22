@@ -153,6 +153,7 @@ jobs:
 
   # The release host and network process on Windows and macOS (testing/ci/build_host.sh).
   host:
+    needs: engine
     strategy:
       fail-fast: false
       matrix:
@@ -177,9 +178,16 @@ jobs:
         run: |
           rustup toolchain install 1.97.0 --profile minimal
           rustup default 1.97.0
+      - name: Engine
+        uses: actions/download-artifact@v4
+        with:
+          name: built-linux-x64
+          path: ${{ runner.temp }}/engine
       - name: Build
         shell: bash
-        run: bash testing/ci/build_host.sh "$RUNNER_TEMP/result/build-${{ matrix.platform }}.md" "$RUNNER_TEMP/built"
+        run: |
+          bash testing/ci/build_host.sh "$RUNNER_TEMP/result/build-${{ matrix.platform }}.md" "$RUNNER_TEMP/built" \
+            "$RUNNER_TEMP/engine"
       - name: Record a job that ended before its script wrote a result
         if: failure()
         shell: bash
