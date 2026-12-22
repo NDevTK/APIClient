@@ -71,7 +71,7 @@ void text_run_measure_init(TextRunMeasure *m)
     m->splits = false;
     m->atomic_sizes_differ = false;
     m->faces_of = NULL;
-    m->faces.n = 0;
+    memset(&m->faces, 0, sizeof m->faces);
     m->web_faces = NULL;
     m->finished = false;
     m->scripts = NULL;
@@ -116,7 +116,7 @@ static TextRunItem *tr_append_item(TextRunMeasure *m, TextRunItemKind kind, lxb_
     it->kind = kind;
     it->style = style;
     it->cp = 0;
-    it->face = INSTALLED_FONT_COUNT;
+    it->face = FONT_ID_NONE;
     it->synthetic_bold = false;
     it->advance = css_px(0.0);
     it->seg = TEXT_RUN_NO_SEG;
@@ -143,6 +143,7 @@ static void tr_append(TextRunMeasure *m, uint32_t cp, const TextRunText *t, uint
     TextRunItem *c = tr_append_item(m, TEXT_RUN_ITEM_CHAR, style);
 
     if (m->faces_of != style) {
+        font_fallback_list_free(&m->faces);
         css_font_fallback_list(style, &m->faces);
         if (m->web_faces != NULL) css_font_selector_walk_free(m->web_faces);
         m->web_faces = css_font_selector_walk_open(style);
@@ -588,10 +589,11 @@ static CssPx tr_tab_advance(lxb_dom_element_t *style, CssPx pos)
            "one");
     if (ts.is_number) {
         FontFallbackList faces;
-        InstalledFont space;
+        FontId space;
 
         css_font_fallback_list(container, &faces);
         space = font_matching_font_for_character(&faces, 0x20, NULL);
+        font_fallback_list_free(&faces);
         /* §4.2's advance is "including its associated letter-spacing and word-spacing". */
         size = css_px_add(css_font_advance_measure_px(container, space, 0x0020),
                           css_px_add(css_letter_spacing_px(container), css_word_spacing_px(container)));
@@ -1630,6 +1632,7 @@ void text_run_measure_release(TextRunMeasure *m)
     if (m->prep == TR_PREP_BREAKS) line_break_pass_release(&m->breaks);
     if (m->web_faces != NULL) css_font_selector_walk_free(m->web_faces);
     m->web_faces = NULL;
+    font_fallback_list_free(&m->faces);
     free(m->items);
     free(m->actions);
     free(m->item_of_cp);
@@ -1823,13 +1826,13 @@ size_t text_run_measure_item_glyphs(const TextRunMeasure *m, size_t i, const Har
     return c->glyph_n;
 }
 
-InstalledFont text_run_measure_item_face(const TextRunMeasure *m, size_t i)
+FontId text_run_measure_item_face(const TextRunMeasure *m, size_t i)
 {
     tr_require_answers(m);
     DCHECK(i < m->count, "an item of a collected run was read past its end");
     DCHECK(m->items[i].kind == TEXT_RUN_ITEM_CHAR,
            "the FACE of a collected item that is not a character was read — only a character is drawn");
-    DCHECK((unsigned)m->items[i].face < (unsigned)INSTALLED_FONT_COUNT,
+    DCHECK(m->items[i].face != FONT_ID_NONE,
            "a collected character carries no face. `tr_append` chooses one for every character, so this is a "
            "record reached before it was filled");
     return m->items[i].face;
