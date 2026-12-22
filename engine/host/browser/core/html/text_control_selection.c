@@ -15,6 +15,7 @@
 #include "core/events/event_target.h"
 #include "core/html/html_form.h"
 #include "core/html/input_value.h"
+#include "core/html/text_control_change.h"
 #include "core/html/text_control_selection.h"
 #include "core/idl_args.h"
 #include "core/rendering/visual_update.h"
@@ -896,7 +897,7 @@ void text_control_selection_edit_range(JSContext *ctx, JSValueConst wrap, TcsEdi
     v = tcs_relevant_value(ctx, wrap, &c);
     DCHECK(s <= e && (e <= len || concolic_is(v)), "a text control's stored selection is outside its relevant value — "
                                                    "every write of the value clamps it");
-    /* An unknown value is measured by its example, which the path's later answers about it may shorten. */
+    /* An unknown value's length is its example's, which the path's later answers about it may shorten. */
     if (e > len) e = len;
     if (s > e) s = e;
     *start = s;
@@ -934,11 +935,13 @@ void text_control_selection_user_replace(JSContext *ctx, JSValueConst wrap, uint
 
     CHECK(tcs_control_of(wrap, &c), "a person's edit was applied to an element with no text entry cursor position");
     DCHECK(JS_IsString(text), "a person's edit inserts a string");
+    text_control_change_begins(ctx, wrap);
     value = tcs_relevant_value(ctx, wrap, &c);
     spliced = tcs_splice(ctx, value, start, end, text, &new_len);
     JS_FreeValue(ctx, value);
     tcs_set_relevant_value(ctx, wrap, &c, spliced);
     JS_FreeValue(ctx, spliced);
+    text_control_change_made(ctx, wrap);
     tcs_store_offset(ctx, c.el, TCS_START, start + new_len);
     tcs_store_offset(ctx, c.el, TCS_END, start + new_len);
     none = JS_NewString(ctx, TCS_DIR_NONE);

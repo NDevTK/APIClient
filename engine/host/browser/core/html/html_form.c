@@ -863,6 +863,11 @@ JSValue html_form_submittable_controls(JSContext *ctx, JSValueConst form)
 /* §4.10.18.1's user validity, absent for false. Submitting the form sets it. */
 #define SLOT_USER_VALIDITY "userValidity"
 
+void html_form_set_user_validity(JSContext *ctx, JSValueConst wrap)
+{
+    node_internal_slot_set(ctx, node_of(wrap), SLOT_USER_VALIDITY, JS_TRUE);
+}
+
 void html_form_clear_user_validity(JSContext *ctx, JSValueConst wrap)
 {
     lxb_dom_node_t *n = node_of(wrap);
@@ -1671,7 +1676,8 @@ static const char *const SUBMIT_STEPS_REQUEST[] = {
 static const char *const SUBMIT_STEPS_ACTIVATION[] = {
     SUBMIT_STAGES(JS_STEP_STAGE_LABEL,
                   "HTML §4.10.6 The button element's activation behavior step 3 (submit element's form owner from "
-                  "element with userInvolvement), through §4.10.22.3 steps 1-5.2")
+                  "element with userInvolvement) or §4.10.22.2 Implicit submission's (submit form from form), "
+                  "through §4.10.22.3 steps 1-5.2")
     NULL
 };
 
@@ -2261,10 +2267,11 @@ static int js_submit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
                 s->submitter = JS_DupValue(ctx, s->hdr.this_val);   /* step 2 */
             }
         } else if (s->hdr.arg == SUBMIT_FROM_ACTIVATION) {
-            /* §4.10.6's "submit element's form owner from element": the submitter is the button, whose form
-               owner this form is (html_form_activation_run asked it at the call). */
-            DCHECK(html_form_is_submit_button(ctx, given),
-                   "a submit button's activation behaviour entered the submission with no submit button");
+            /* The submitter is the button, whose form owner this form is (html_form_activation_run asked it at the
+               call), or for an implicit submission the form. */
+            DCHECK(html_form_is_submit_button(ctx, given) ||
+                       JS_VALUE_GET_PTR(given) == JS_VALUE_GET_PTR(s->hdr.this_val),
+                   "a submission with userInvolvement \"activation\" was given neither a submit button nor its form");
             s->submitter = JS_DupValue(ctx, given);
         } else {
             /* §4.10.3's submit() steps: "submit this from THIS" — the submitter is the form, which is what
@@ -2481,6 +2488,24 @@ int html_form_activation_run(JSContext *ctx, JSValueConst el, uint8_t *call_phas
     r = step_call_run(ctx, call_phase, cb, cb_cap, fn, owner, 1, argv, JS_UNDEFINED, &out, out_cb, out_argc);
     JS_FreeValue(ctx, fn);
     JS_FreeValue(ctx, owner);
+    if (r <= 0) JS_FreeValue(ctx, out);
+    return r;
+}
+
+int html_form_submit_implicitly_run(JSContext *ctx, JSValueConst form, uint8_t *call_phase, JSValue *cb, int cb_cap,
+                                    JSValue in, JSValue **out_cb, int *out_argc)
+{
+    JSValue fn = JS_UNDEFINED, out = JS_UNDEFINED;
+    int r;
+
+    DCHECK(cb_cap >= HTML_FORM_ACTIVATION_CB_SLOTS, "an implicit submission's request buffer is too narrow");
+    if (*call_phase == 0) {
+        DCHECK(html_form_is_form_element(form), "an implicit submission of something that is no form");
+        fn = JS_NewCFunction2(ctx, NULL, "submit", 1, JS_CFUNC_step, g_id_actsubmit);
+        CHECK(!JS_IsException(fn), "form: OOM making an implicit submission");
+    }
+    r = step_call_run(ctx, call_phase, cb, cb_cap, fn, form, 1, &form, in, &out, out_cb, out_argc);
+    JS_FreeValue(ctx, fn);
     if (r <= 0) JS_FreeValue(ctx, out);
     return r;
 }

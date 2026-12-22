@@ -170,6 +170,10 @@ bool html_form_control_is_disabled(JSContext *ctx, JSValueConst wrap);
 bool html_form_activation_has(JSContext *ctx, JSValueConst el);
 int html_form_activation_run(JSContext *ctx, JSValueConst el, uint8_t *call_phase, JSValue *cb, int cb_cap,
                              JSValue in, JSValue **out_cb, int *out_argc);
+/* HTML §4.10.22.2 Implicit submission's "submit form from form with userInvolvement set to \"activation\"", under the
+   same contract. `form` is read at the first entry only. */
+int html_form_submit_implicitly_run(JSContext *ctx, JSValueConst form, uint8_t *call_phase, JSValue *cb, int cb_cap,
+                                    JSValue in, JSValue **out_cb, int *out_argc);
 /* HTML §4.15 Disabled elements' "actually disabled" for element `n`, which is what :disabled matches. `*kind` is
    set when `n` is one of the elements HTML §4.16.3's :enabled can match (button, input, select, textarea,
    optgroup, option, fieldset, a form-associated custom element), so :enabled is `*kind && !result`. `realm` is
@@ -276,6 +280,8 @@ bool html_form_button_type_is_button(const lxb_dom_node_t *n);
 JSValue html_form_submittable_controls(JSContext *ctx, JSValueConst form);
 /* The resettable elements (§4.10.2) whose form owner is `form`, in tree order: a new Array (owned). */
 JSValue html_form_resettable_controls(JSContext *ctx, JSValueConst form);
+/* §4.10.18.1's user validity to true, as a person's committed change of the control makes it. */
+void html_form_set_user_validity(JSContext *ctx, JSValueConst wrap);
 /* §4.10.18.1's user validity to false, as each reset algorithm does first. */
 void html_form_clear_user_validity(JSContext *ctx, JSValueConst wrap);
 
