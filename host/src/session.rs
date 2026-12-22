@@ -81,7 +81,7 @@ use crate::notice::{
     world_document,
 };
 use crate::operations::{self, Handed};
-use crate::panel_document::{self, PanelIntent, PanelState, RowRef, Section, Tab};
+use crate::panel_document::{self, PanelIntent, PanelState, RowRef, Section, Solver, Tab};
 use crate::panel_document::{Panel, Room};
 use crate::panel_width::PanelWidth;
 use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
@@ -89,6 +89,7 @@ use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
 use crate::person_send::{Speaker, stripped};
 use crate::pointer::PointerInput;
+use crate::process_singleton::{ProcessSingleton, SecondStart, StoreLock};
 use crate::record_detail::ProofRun;
 use crate::record_list::{self, RecordList};
 use crate::registry::{
@@ -758,6 +759,7 @@ struct PageView {
     show: Box<dyn FnMut(Option<Picture>)>,
     /// Closes the window; None once it did (close_window).
     close: Option<Box<dyn FnOnce()>>,
+    raise: Box<dyn Fn()>,
     root: Option<InstanceId>,
     /// The instance whose document the person navigated away from, until the navigation's document is seated:
     /// HTML §7.4.6.1 unloads the displayed document when the new one is applied, and a navigation that is not
@@ -825,10 +827,21 @@ const MOVE_EVERY: Duration = Duration::from_micros(16_667);
 /// is seated in, whichever of the person's instances performed them.
 struct Replay {
     person: GroupId,
-    solving: GroupId,
+    /// None while the trunk waits for the park store (WaitingTrunk).
+    solving: Option<GroupId>,
     /// The records of acts on documents whose counterpart no solving instance has seated yet, by that counterpart's
     /// name, in the person's order: the re-execution has not created it yet.
     held: BTreeMap<String, Vec<String>>,
+}
+
+/// The seed's document whose solving instance is not seated yet: the finishing host of the last session still writes
+/// the park store, which holds the frontier the instance resumes.
+struct WaitingTrunk {
+    doc: pay::SeedDocument,
+    /// The person's root instance it re-executes; None for one that failed as it was seated.
+    person: Option<InstanceId>,
+    /// The acts of the person's world, by their documents, where that world ended first.
+    ended: Option<BTreeMap<String, Vec<String>>>,
 }
 
 /// The person's navigation of the presented traversable from the browser UI while HTML §7.4.2.2 navigate's
@@ -898,6 +911,8 @@ pub struct WindowSinks {
     pub show: Box<dyn FnMut(Option<Picture>)>,
     /// Closes the window, asked once, as the session begins to stop.
     pub close: Box<dyn FnOnce()>,
+    /// Brings the window to the person's front.
+    pub raise: Box<dyn Fn()>,
 }
 
 /// The page area's display as the window opened: its environment lines and the device pixel ratio they state.
@@ -950,8 +965,8 @@ struct PanelView {
     gaps: GapList,
     /// What the person types to filter every tab.
     filter: TextFilter,
-    /// Whether a solving run is still going, as the last turn saw it.
-    solving: bool,
+    /// Where the solving stood as the last turn saw it.
+    solver: Solver,
     /// The state the panel was last handed; None before it first opened.
     shown: Option<PanelState>,
     /// Whether the panel has the person's keys: they clicked in it last, and not in the page or the toolbar.
@@ -1189,7 +1204,7 @@ impl PanelView {
                 (before.to_owned(), after.to_owned())
             };
             state.typing = self.filter.editing.as_ref().map(halves);
-            state.solving = self.solving;
+            state.solver = self.solver;
             let edge = match self.cursor {
                 Some(Cursor::First) => state.rows.first(),
                 Some(Cursor::Last) => state.rows.last(),
@@ -1564,6 +1579,15 @@ pub struct Session {
     /// The profile's park documents, which a solving root resumes from and its park is kept in; none for a run
     /// with no profile's residues (keep_parks).
     parks: Option<ParkStore>,
+    /// The lock `parks` stands under, held to the session's end; or, while the finishing host of the last session
+    /// holds it, where it arrives, and the trunks waiting for it.
+    park_lock: Option<StoreLock>,
+    park_lock_owed: Option<Receiver<StoreLock>>,
+    waiting_trunks: Vec<WaitingTrunk>,
+    /// This process's hold on the profile until release_profile, and the starts it was handed while the person
+    /// decides whether to close the browser.
+    singleton: Option<ProcessSingleton>,
+    starts: Vec<SecondStart>,
     /// The documents a record was seen in, each once: the zone's own records, which a person's send speaks as.
     speakers: Vec<Speaker>,
     /// The zone's revision of its refused requests (ZoneFetch::refused_since) the store holds.
@@ -2039,6 +2063,11 @@ impl Session {
             reg: Registry::new(),
             store,
             parks: None,
+            park_lock: None,
+            park_lock_owed: None,
+            waiting_trunks: Vec::new(),
+            singleton: None,
+            starts: Vec::new(),
             speakers: Vec::new(),
             refused_seen: 0,
             level1: Level1::default(),
@@ -2080,6 +2109,53 @@ impl Session {
             "web-test mode is asked before the top-level document is seated"
         );
         self.web_test = Some((web_test::Report::default(), None));
+    }
+
+    /// Takes other processes' starts on the profile `singleton` holds, and lets go of it at the session's end.
+    pub fn stand_on(&mut self, singleton: ProcessSingleton) {
+        singleton.wakes(self.pump.waker());
+        self.singleton = Some(singleton);
+    }
+
+    /// Each start another process handed this host on its profile: the window comes to the front and opens the
+    /// start's address as one the person entered. While the person is asked whether to close the browser it waits
+    /// for what they decide, and a host with no window takes none.
+    fn take_second_starts(&mut self) {
+        let quitting = self.quit != Quit::Idle;
+        while let Some(mut s) = self.singleton.as_ref().and_then(ProcessSingleton::next) {
+            let Some(v) = self.view.as_ref().filter(|_| s.start.window) else {
+                s.refused("another host is running on this user data directory");
+                continue;
+            };
+            (v.raise)();
+            if quitting {
+                s.wait();
+            }
+            self.starts.push(s);
+        }
+        if quitting {
+            return;
+        }
+        for s in std::mem::take(&mut self.starts) {
+            match s.start.seed.as_deref().map(omnibox::classify) {
+                Some(Typed::Refused(why)) => {
+                    s.refused(&why.to_string());
+                    continue;
+                }
+                Some(Typed::Navigate(u)) => self.enter_address(u.to_string()),
+                None => {}
+            }
+            s.opened();
+        }
+    }
+
+    /// The profile let go of once nothing of this session changes it any more: the person's pages unloaded, and each
+    /// solving step begun before the stop was folded into the record store. The solving instances write their
+    /// frontiers down after this, under the park store's own lock, so a host started now waits for neither.
+    fn release_profile(&mut self) {
+        self.store.release();
+        self.singleton = None;
+        eprintln!("[host] @PROFILERELEASED {{}}");
     }
 
     /// The person asked the host to stop, or in web-test mode the harness printed its verdict.
@@ -2236,12 +2312,21 @@ impl Session {
     }
 
     /// Resume each solving instance from its first document's residue in `parks`, and keep its park there.
-    pub fn keep_parks(&mut self, parks: ParkStore) {
+    /// The store is this host's under `lock`; one a finishing host still holds arrives later, and no solving
+    /// instance is seated before it, since its own park would replace the frontier that host is writing down.
+    pub fn keep_parks(&mut self, parks: ParkStore, lock: Result<StoreLock, Receiver<StoreLock>>) {
         assert!(
             self.instances.is_empty(),
             "the park store is attached before any document is seated"
         );
         self.parks = Some(parks);
+        match lock {
+            Ok(l) => self.park_lock = Some(l),
+            Err(owed) => {
+                eprintln!("[host] @PARKSTOREHELD {{}}");
+                self.park_lock_owed = Some(owed);
+            }
+        }
     }
 
     /// Shows the person's world in a window: each picture of the person's top-level document is handed to
@@ -2263,6 +2348,7 @@ impl Session {
         self.view = Some(PageView {
             show: window.show,
             close: Some(window.close),
+            raise: window.raise,
             root: None,
             leaving: None,
             check: None,
@@ -2296,7 +2382,7 @@ impl Session {
                 findings: RecordList::new(Tab::Findings),
                 api: RecordList::new(Tab::Api),
                 filter: TextFilter::default(),
-                solving: true,
+                solver: Solver::Running,
                 shown: None,
                 focused: false,
                 cursor: None,
@@ -2660,6 +2746,8 @@ impl Session {
         let mut held: BTreeMap<u64, (usize, Option<i32>)> = BTreeMap::new();
         loop {
             self.take_close_requests();
+            self.take_second_starts();
+            self.take_park_lock()?;
             let quit_due = self.quit_due();
             if self.stopping() {
                 // The person's stop: the window closes, the presented traversable is closed behind it, and a
@@ -2668,7 +2756,16 @@ impl Session {
                 self.person_closed(&out);
                 self.note_rests();
                 self.wake_stalled();
+                if let Some(s) = &mut self.singleton {
+                    s.finishing();
+                    self.starts.clear();
+                    if pick_of.is_empty() && !self.person_closing() {
+                        self.release_profile();
+                    }
+                }
             }
+            // The profile is let go of before the first solving instance is stepped to write its frontier down.
+            let releasing = self.stopping() && self.singleton.is_some();
             let partial_due = self.pay_partials(&out, &pick_of);
             let paced_due = self.pay_waits();
             let early_due = self.zone.start_due(&mut self.net, Instant::now());
@@ -2703,7 +2800,7 @@ impl Session {
                     .find(|(i, x)| x.observed && ready(x, *i))
                 {
                     Some((i, _)) => Some(i),
-                    None if picks <= absorbed + PICK_LAG => {
+                    None if picks <= absorbed + PICK_LAG && !releasing => {
                         let mut candidates: Vec<level1::Candidate> = self
                             .instances
                             .iter()
@@ -3150,8 +3247,14 @@ impl Session {
         let api = v.panel.api.fold(feed);
         // One that rests until something new reaches it has run what it could.
         let mut solvers = self.instances.iter().filter(|x| !x.observed).peekable();
-        let solving = solvers.peek().is_none() || solvers.any(|x| x.state == State::Running);
-        let turned = std::mem::replace(&mut v.panel.solving, solving) != solving;
+        let solver = if !self.waiting_trunks.is_empty() {
+            Solver::Waiting
+        } else if solvers.peek().is_none() || solvers.any(|x| x.state == State::Running) {
+            Solver::Running
+        } else {
+            Solver::Done
+        };
+        let turned = std::mem::replace(&mut v.panel.solver, solver) != solver;
         if api || refused || gaps || findings || turned {
             let findings = v.panel.findings.count(Section::Proven).0;
             let requests = v.panel.api.count(Section::Requests).0;
@@ -3896,6 +3999,9 @@ impl Session {
     /// server holds its TLS handshake.
     fn owes(&self) -> bool {
         let exiting = self.stopping();
+        if !exiting && !self.waiting_trunks.is_empty() {
+            return true;
+        }
         let person = |at: &InstanceId| self.instances[self.index_of(*at)].observed;
         self.waiting.iter().any(|(&id, t)| match t {
             Then::Seed { .. } | Then::PersonSend(_) => !exiting,
@@ -4076,26 +4182,81 @@ impl Session {
         if self.web_test.is_some() {
             return Ok(());
         }
+        // The solving root's group re-executes the person's presented world, taking the person's acts as that
+        // world performs them.
+        let person = person.filter(|_| self.view.is_some());
+        if let Some(p) = person {
+            let replay = Replay {
+                person: self.reg.group(p).expect("a seated instance is in a group"),
+                solving: None,
+                held: BTreeMap::new(),
+            };
+            self.replays.insert(p, replay);
+        }
+        let trunk = WaitingTrunk {
+            doc,
+            person,
+            ended: None,
+        };
+        if self.park_lock_owed.is_some() {
+            self.waiting_trunks.push(trunk);
+            return Ok(());
+        }
+        self.seat_trunk(trunk)
+    }
+
+    /// The park store's lock, once the finishing host of the last session let go of it, and each trunk that waited
+    /// for it seated, unless the session stops by then: it wrote no frontier, so it leaves that host's in place.
+    fn take_park_lock(&mut self) -> Result<(), EngineFailure> {
+        let Some(owed) = &self.park_lock_owed else {
+            return Ok(());
+        };
+        if self.stopping() {
+            self.waiting_trunks.clear();
+            return Ok(());
+        }
+        let Ok(lock) = owed.try_recv() else {
+            return Ok(());
+        };
+        self.park_lock = Some(lock);
+        self.park_lock_owed = None;
+        eprintln!("[host] @PARKSTORETAKEN {{}}");
+        for t in std::mem::take(&mut self.waiting_trunks) {
+            self.seat_trunk(t)?;
+        }
+        Ok(())
+    }
+
+    /// The seed's solving instance seated, and the acts the person's world performed meanwhile handed to it. One
+    /// whose person's world ended, or never began, is told that none follow.
+    fn seat_trunk(&mut self, t: WaitingTrunk) -> Result<(), EngineFailure> {
         let before = self.instances.len();
         let replays = self.view.is_some();
-        self.seat_root(&doc, doc.record.clone(), Role::Solving, replays)?;
-        // The solving root's group re-executes the person's presented world, taking the person's acts as that
-        // world performs them; one whose person's instance failed as it was seated is told at once that none
-        // follow.
-        if replays && let Some(trunk) = seated(self, before) {
-            match person {
-                Some(p) => {
-                    let group = |id| self.reg.group(id).expect("a seated instance is in a group");
-                    let replay = Replay {
-                        person: group(p),
-                        solving: group(trunk),
-                        held: BTreeMap::new(),
-                    };
-                    self.replays.insert(p, replay);
-                }
-                None => self.deliver(trunk, Delivery::PersonEnded),
+        self.seat_root(&t.doc, t.doc.record.clone(), Role::Solving, replays)?;
+        let Some(trunk) = self.instances.get(before).map(|x| x.id) else {
+            if let Some(p) = t.person {
+                self.replays.remove(&p);
             }
+            return Ok(());
+        };
+        if !replays {
+            return Ok(());
         }
+        let group = self
+            .reg
+            .group(trunk)
+            .expect("a seated instance is in a group");
+        if let Some(r) = t.person.and_then(|p| self.replays.get_mut(&p)) {
+            r.solving = Some(group);
+            self.release_held_acts(group, &t.doc.record.name);
+            return Ok(());
+        }
+        let mut held = t.ended.unwrap_or_default();
+        for record in held.remove(&t.doc.record.name).unwrap_or_default() {
+            self.deliver_person_act(trunk, record);
+        }
+        never_performed(&held);
+        self.deliver(trunk, Delivery::PersonEnded);
         Ok(())
     }
 
@@ -4218,7 +4379,8 @@ impl Session {
         let name = operations::replayed_name(seated).unwrap_or_else(|| {
             panic!("the person's document {seated} is not named below its root")
         });
-        self.reg.seated_in(r.solving, &name).ok_or(name)
+        let solving = r.solving.and_then(|g| self.reg.seated_in(g, &name));
+        solving.ok_or(name)
     }
 
     /// The zone's record of the person's act it handed instance `i` (attest_person_act): kept only while a solving
@@ -4258,19 +4420,19 @@ impl Session {
         let Some(r) = self.replays.remove(&at) else {
             return;
         };
-        for (name, records) in &r.held {
-            for record in records {
-                let kind = record.split('\t').next().unwrap_or(record);
-                declined(
-                    &format!("person.act {kind} {name}"),
-                    "unperformed: the re-execution never seated the act's document",
-                );
+        let Some(solving) = r.solving else {
+            let mut waiting = self.waiting_trunks.iter_mut();
+            if let Some(t) = waiting.find(|t| t.person == Some(at)) {
+                t.person = None;
+                t.ended = Some(r.held);
             }
-        }
+            return;
+        };
+        never_performed(&r.held);
         let ended: Vec<InstanceId> = self
             .instances
             .iter()
-            .filter(|x| self.reg.group(x.id) == Some(r.solving))
+            .filter(|x| self.reg.group(x.id) == Some(solving))
             .map(|x| x.id)
             .collect();
         for id in ended {
@@ -4300,7 +4462,7 @@ impl Session {
         let Some(records) = self
             .replays
             .values_mut()
-            .find(|r| r.solving == group)
+            .find(|r| r.solving == Some(group))
             .and_then(|r| r.held.remove(name))
         else {
             return;
@@ -4317,7 +4479,7 @@ impl Session {
     /// Whether a solving instance newly spawned in `group` re-executes a person's world still running, so it
     /// takes the acts relayed to it (qjs_set_replays_person).
     fn replays_person(&self, group: GroupId) -> bool {
-        self.replays.values().any(|r| r.solving == group)
+        self.replays.values().any(|r| r.solving == Some(group))
     }
 
     /// `doc` seated under `record` as a new top-level traversable's document, in an instance of `role`; a solving
@@ -6816,6 +6978,19 @@ fn take_result(store: &mut RecordStore, x: &mut Instance) -> Result<Taken, Engin
         blobs.push(b);
     }
     Ok(Taken { doc, park, blobs })
+}
+
+/// The acts `held` for documents the re-execution never seated, each stated unperformed.
+fn never_performed(held: &BTreeMap<String, Vec<String>>) {
+    for (name, records) in held {
+        for record in records {
+            let kind = record.split('\t').next().unwrap_or(record);
+            declined(
+                &format!("person.act {kind} {name}"),
+                "unperformed: the re-execution never seated the act's document",
+            );
+        }
+    }
 }
 
 /// The world an instance runs: the person's own (`observed`), or a solving one.
