@@ -1554,7 +1554,7 @@ static int dec_arrival_fork(const char *why, uint32_t asked, int held, void **si
         /* A replaying flow takes a host arrival only where its record took it. The caller holds the arrival
            while that point is ahead of the cursor, so a recorded slot still standing here is one the hold let
            through, and dec_leave_path below would discard the record for the flow to re-explore. */
-        DCHECKF(!held || g_c == dec_total(),
+        DCHECKF(!held || !dec_arrival_ahead(asked, 0, -1),
                 "the held completion %s was taken at slot %d of a record of %d slot(s) that does not take it "
                 "there — its caller holds it while decide_completion_ahead answers 1, or leaves the path itself "
                 "(decide_leave_path) once nothing can reach the recorded slot", why, g_c, dec_total());
@@ -1599,7 +1599,9 @@ void decide_arrival_landed(const char *why, uint64_t what) {
     if (dec_owed_take(asked, -1) >= 0) return;
     if (g_c < dec_total()) {
         if (dec_replay(asked, 0) >= 0) return;
-        DCHECKF(g_c == dec_total(),
+        /* What the record still holds here are slots over sources this candidate delivers, which no question of
+           its asks: the path ends in front of them. */
+        DCHECKF(!dec_arrival_ahead(asked, 0, -1),
                 "the held arrival %s landed at slot %d of a record of %d slot(s) that does not take it there — "
                 "its caller holds it while decide_arrival_ahead answers 1, or leaves the path itself "
                 "(decide_leave_path) once nothing can reach the recorded slot", why, g_c, dec_total());
