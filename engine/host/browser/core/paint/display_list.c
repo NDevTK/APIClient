@@ -319,6 +319,13 @@ void display_list_seal(DisplayList *dl)
         dl->path = v;
         dl->path_cap = dl->path_n;
     }
+    if (dl->tile_n < dl->tile_cap) {
+        DisplayTile *v = dl->tile_n ? lexbor_realloc(dl->tile, dl->tile_n * sizeof *v) : NULL;
+        CHECK(v != NULL || dl->tile_n == 0, "a display list could not give back its spare tile capacity");
+        if (dl->tile_n == 0) free(dl->tile);
+        dl->tile = v;
+        dl->tile_cap = dl->tile_n;
+    }
     if (dl->rrect_n < dl->rrect_cap) {
         DisplayRRect *v = dl->rrect_n ? lexbor_realloc(dl->rrect, dl->rrect_n * sizeof *v) : NULL;
         CHECK(v != NULL || dl->rrect_n == 0, "a display list could not give back its spare rounded clip capacity");
@@ -341,6 +348,8 @@ void display_list_init(DisplayList *dl)
     dl->grad_n = dl->grad_cap = 0;
     dl->rrect = NULL;
     dl->rrect_n = dl->rrect_cap = 0;
+    dl->tile = NULL;
+    dl->tile_n = dl->tile_cap = 0;
     dl->open_group = 0;
     dl->clip = (DisplayClip){ 0 };
 }
@@ -370,6 +379,9 @@ void display_list_free(DisplayList *dl)
     free(dl->grad);
     dl->grad = NULL;
     dl->grad_n = dl->grad_cap = 0;
+    free(dl->tile);
+    dl->tile = NULL;
+    dl->tile_n = dl->tile_cap = 0;
     free(dl->rrect);
     dl->rrect = NULL;
     dl->rrect_n = dl->rrect_cap = 0;
@@ -779,6 +791,27 @@ void display_list_narrow_clip(DisplayList *dl, const DisplayRRect *edge)
     dl->clip.rounded_n++;
 }
 
+uint32_t display_list_add_tile(DisplayList *dl, const DisplayTile *t)
+{
+    DCHECK(dl != NULL && t != NULL, "a background tile was laid with an operand missing");
+    DCHECKF(isfinite(t->tile[0].px) && isfinite(t->tile[1].px) && t->tile[2].px > 0.0 && t->tile[3].px > 0.0 &&
+                isfinite(t->tile[2].px) && isfinite(t->tile[3].px) && t->step[0].px >= 0.0 && t->step[1].px >= 0.0 &&
+                isfinite(t->step[0].px) && isfinite(t->step[1].px),
+            "a tile at (%g, %g) of %g x %g stepping %g, %g is not a finite tile of some extent", t->tile[0].px,
+            t->tile[1].px, t->tile[2].px, t->tile[3].px, t->step[0].px, t->step[1].px);
+    if (dl->tile_n == dl->tile_cap) {
+        size_t cap = dl->tile_cap ? dl->tile_cap * 2 : 4;
+        DisplayTile *v = lexbor_realloc(dl->tile, cap * sizeof *v);
+
+        CHECK(v != NULL, "paint: OOM growing a display list's tiles");
+        dl->tile = v;
+        dl->tile_cap = cap;
+    }
+    CHECK(dl->tile_n < UINT32_MAX, "a display list holds more tiles than a mark can name");
+    dl->tile[dl->tile_n++] = *t;
+    return (uint32_t)dl->tile_n;
+}
+
 uint32_t display_list_add_shadow_box(DisplayList *dl, const DisplayRRect *box)
 {
     DCHECK(dl != NULL && box != NULL, "a shadow's box was laid with an operand missing");
@@ -834,7 +867,7 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
            "than one an author wrote, and the border area it describes would extend OUTSIDE the box's border "
            "box");
     DCHECKF((mark->kind == DISPLAY_MARK_FILL_RECT || mark->kind == DISPLAY_MARK_BORDER ||
-             mark->kind == DISPLAY_MARK_GRADIENT || mark->kind == DISPLAY_MARK_SHADOW ||
+             mark->kind == DISPLAY_MARK_GRADIENT || mark->kind == DISPLAY_MARK_SHADOW || mark->tile != 0 ||
              mark->kind == DISPLAY_MARK_SURFACE) ? dl_radii_fit(mark)
                                                    : dl_radii_are_zero(mark),
             "a display mark of kind %d carries corner radii that are negative, non-finite or past §4.5's scaling "
@@ -853,6 +886,9 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
             "a display mark of kind %d names shadow box %u of %zu with blur %g: a shadow, and no other kind, names one "
             "display_list_add_shadow_box answered, and its blur radius is finite and not negative", (int)mark->kind,
             mark->shadow_box, dl->rrect_n, mark->blur.px);
+    DCHECKF(mark->tile <= (mark->kind == DISPLAY_MARK_IMAGE ? dl->tile_n : 0), "a display mark of kind %d names tile %u of "
+            "%zu; an image of a background layer names one display_list_add_tile answered", (int)mark->kind, mark->tile,
+            dl->tile_n);
     DCHECK(!mark->clip.on, "a producer laid its own clip on a mark; display_list_set_clip is the one source of it");
     DCHECK(mark->kind != DISPLAY_MARK_BORDER || dl_border_styles_are_defined(mark),
            "a border mark carries a line style outside CSS 2.1 §8.5.3 \"Border style: 'border-top-style', "
@@ -999,6 +1035,12 @@ CssEnvSet display_list_env(const DisplayList *dl)
         case DISPLAY_MARK_SURFACE:
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;
             for (k = 0; k < 8; k++) env |= dl->v[i].radii[k / 2][k % 2].env;
+            if (dl->v[i].tile != 0) {
+                const DisplayTile *t = &dl->tile[dl->v[i].tile - 1];
+
+                for (k = 0; k < 4; k++) env |= t->tile[k].env;
+                env |= t->step[0].env | t->step[1].env;
+            }
             break;
         /* A gradient's tiles are placed and sized by lengths of their own (background-position and -size). */
         case DISPLAY_MARK_GRADIENT: {
