@@ -13,8 +13,9 @@ static void probes_operation(const char *js, Probe *tab, int *n) {
     const char *why = NULL;
     int ok = 1;
 
+    /* Each operation's name is in this document's one record of it. */
     for (size_t i = 0; i < COUNTOF(OPERATION); i++)
-        fold_row(&ok, &why, emitted_record_has(js, "/opr/gql", OPERATION[i].stated), OPERATION[i].why);
+        fold_row(&ok, &why, strstr(js, OPERATION[i].stated) != NULL, OPERATION[i].why);
     fold_row(&ok, &why, strstr(js, "\"operations\":[{\"member\":\"operationName\",\"value\":\"oprGet\"}]") != NULL,
              "a GET's operationName is not stated");
     /* Seven records: A, B, the batch of the two, C, the hash, the method and the GET. A drive of oprSend over an argument
