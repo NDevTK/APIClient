@@ -209,3 +209,58 @@ static void display_image_mark_selftest(void)
 }
 
 TF_SELFTEST(display_image_mark_selftest);
+
+/* A SHADOW mark's green channel over white, at pixels of Chrome for Testing 159.0.8154.112's screenshot of the same boxes:
+   an outer shadow of a square box, one of a box with 30px corners at half alpha, and an inset one with an offset and a
+   spread, whose opening and padding box are given as the painter gives them. */
+static void display_shadow_mark_selftest(void)
+{
+    static const struct {
+        double area[5], box[5], blur, color[4];     /* x, y, width, height and radius */
+        int inset, at[7][3];
+    } T[] = {
+        { { 60, 60, 100, 60, 0 }, { 60, 60, 100, 60, 0 }, 20, { 0, 0, 0, 1 }, 0,
+          { { 110, 40, 251 }, { 110, 50, 213 }, { 110, 59, 133 }, { 110, 60, 255 }, { 50, 50, 248 }, { 0, 0, 255 }, { 219, 179, 255 } } },
+        { { 60, 70, 100, 60, 30 }, { 60, 60, 100, 60, 30 }, 40, { 0, 0, 0, 0.5 }, 0,
+          { { 110, 65, 255 }, { 110, 130, 194 }, { 70, 125, 212 }, { 50, 115, 232 }, { 110, 119, 255 }, { 0, 0, 255 }, { 219, 0, 255 } } },
+        { { 63, 63, 94, 54, 9 }, { 68, 70, 90, 50, 7 }, 10, { 1, 0, 0, 1 }, 1,
+          { { 110, 64, 30 }, { 110, 68, 96 }, { 110, 72, 179 }, { 110, 115, 213 }, { 65, 90, 76 }, { 155, 90, 179 }, { 70, 69, 65 } } },
+    };
+
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        DisplayListRasterCount count = { 0 };
+        RasterSurface surf;
+        DisplayRRect box;
+        DisplayList dl;
+        DisplayMark m;
+        uint8_t q[4];
+
+        memset(&m, 0, sizeof m);
+        memset(&box, 0, sizeof box);
+        display_list_init(&dl);
+        for (int k = 0; k < 4; k++) {
+            m.rect[k].px = T[i].area[k];
+            box.rect[k].px = T[i].box[k];
+            m.radii[k][0].px = m.radii[k][1].px = T[i].area[4];
+            box.radii[k][0].px = box.radii[k][1].px = T[i].box[4];
+        }
+        m.kind = DISPLAY_MARK_SHADOW;
+        m.shadow_inset = (uint8_t)T[i].inset;
+        m.blur.px = T[i].blur;
+        m.color = css_color_make(CSS_COLOR_SPACE_SRGB, T[i].color[0], T[i].color[1], T[i].color[2], T[i].color[3], 0, true);
+        m.shadow_box = display_list_add_shadow_box(&dl, &box);
+        display_list_append(&dl, &m);
+        raster_surface_init(&surf, 220, 180);
+        memset(surf.px, 255, raster_surface_bytes(&surf));
+        display_list_raster(&dl, 1.0, &surf, &count);
+        for (int k = 0; k < 7; k++) {
+            raster_surface_get(&surf, T[i].at[k][0], T[i].at[k][1], q);
+            CHECKF(abs(q[1] - T[i].at[k][2]) <= 1, "shadow %zu is %u at (%d, %d), where Chrome 159 paints %d", i, q[1],
+                   T[i].at[k][0], T[i].at[k][1], T[i].at[k][2]);
+        }
+        raster_surface_free(&surf);
+        display_list_free(&dl);
+    }
+}
+
+TF_SELFTEST(display_shadow_mark_selftest);
