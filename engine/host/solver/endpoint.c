@@ -144,6 +144,8 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                     (endpoint_mark_asset), which no scan of that string can map to `path`, because the scan reads
                     the shape's hole mask and the string has none. */
                  char **disps; int ndisp, dispcap;
+                 /* Each distinct place of the page's code a sighting's request was composed at (EpSite). */
+                 struct EpSite *sites; int nsites, sitescap;
                  /* `driven` is whose act the sighting was (solver/engine.h's PENDING_DRIVEN_*), part of the
                     identity beside `prov`: a drive's values are offered as examples marked driven, so they may
                     not merge into the page's own record. */
@@ -2251,6 +2253,32 @@ static char *request_address(JSContext *ctx, const char *disp) {
     return out;
 }
 
+/* Where the page's code composed a request: the call path it stood on with who waits for the running job
+   (JS_RunningRequestPathHash), the path on the stack alone, and how many frames and waiters each folded. */
+typedef struct EpSite { uint64_t path, stack; int frames, waiters; } EpSite;
+
+/* The running code's site, `frames` 0 where no page frame stands. */
+static EpSite site_now(JSContext *ctx) {
+    EpSite s = { 0, 0, 0, 0 };
+
+    s.frames = JS_RunningCallPathHash(ctx, &s.stack);
+    if (s.frames) JS_RunningRequestPathHash(ctx, &s.path, &s.waiters);
+    return s;
+}
+
+/* Files `site` on `e`; 1 when it is new there. */
+static int endpoint_site_add(Endpoint *e, EpSite site) {
+    if (!site.frames) return 0;
+    for (int i = 0; i < e->nsites; i++) if (e->sites[i].path == site.path) return 0;
+    if (e->nsites == e->sitescap) {
+        e->sitescap = e->sitescap ? e->sitescap * 2 : 2;
+        e->sites = realloc(e->sites, (size_t)e->sitescap * sizeof *e->sites);
+        CHECK(e->sites, "endpoint: OOM filing where a request was composed");
+    }
+    e->sites[e->nsites++] = site;
+    return 1;
+}
+
 typedef struct { const char *want; int hit; } RootHas;
 
 static void root_has_visit(void *ud, const char *p, size_t n) {
@@ -3045,6 +3073,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
 
     body_names(&kvb, body, body_node);
     NoveltyId nid = endpoint_identity(method, path, prov, driven, &kvb);
+    EpSite site = sighting_mechanism(door, body != NULL) == EPM_CODE ? site_now(ctx) : (EpSite){ 0, 0, 0, 0 };
 
     for (int i = 0; i < g_eps_n; i++) {                 /* merge into an existing same-identity endpoint */
         if (same_identity(&g_eps[i], method, path, prov, driven, &kvb)) {
@@ -3124,6 +3153,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
             if (!ask_pre_program && g_eps[i].pre_program) g_ask_merged_pre_program++;
             endpoint_disp_add(&g_eps[i], disp);
             if (sent) endpoint_disp_add(&g_eps[i], sent);
+            if (endpoint_site_add(&g_eps[i], site)) endpoint_touch(i);
             goto done;
         }
     }
@@ -3134,6 +3164,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     e->id = nid;
     endpoint_disp_add(e, disp);
     if (sent) endpoint_disp_add(e, sent);
+    endpoint_site_add(e, site);
     /* Whether any program had started when this record was born, read at the mint, the instant the fact is about;
        a read at the census would answer for the end of the run. */
     e->pre_program = !engine_any_program_started();
@@ -3861,6 +3892,16 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
     json_buf_raw(b, ","); json_buf_key(b, "kind"); json_buf_str(b, endpoint_kind_token(endpoint_kind(e)));
     json_buf_raw(b, ","); json_buf_key(b, "resolved");
     if (e->resolved) json_buf_str(b, e->resolved); else json_buf_raw(b, "null");
+    json_buf_raw(b, ","); json_buf_key(b, "sites"); json_buf_raw(b, "[");
+    for (int j = 0; j < e->nsites; j++) {
+        char t[128];
+
+        snprintf(t, sizeof t, "%s{\"path\":\"%016llx\",\"stack\":\"%016llx\",\"frames\":%d,\"waiters\":%d}",
+                 j ? "," : "", (unsigned long long)e->sites[j].path, (unsigned long long)e->sites[j].stack,
+                 e->sites[j].frames, e->sites[j].waiters);
+        json_buf_raw(b, t);
+    }
+    json_buf_raw(b, "]");
     /* And what this record is evidence of, always, in the three words the pending line spells, through
        solver/engine.h's `engine_provenance_token`, so a zone reading both about one app meets one vocabulary.
        No absence-is-the-statement here, unlike `excludes` and `bounds`: the three words cover every way this
@@ -4179,6 +4220,7 @@ void endpoint_free(void) {
         free(g_eps[i].method); free(g_eps[i].path);
         for (int d = 0; d < g_eps[i].ndisp; d++) free(g_eps[i].disps[d]);
         free(g_eps[i].disps);
+        free(g_eps[i].sites);
         /* The body fields freed where every other owned field is: a struct copied or freed field by field creates
            an obligation at every such site, which a field added to one and not the other silently breaks. */
         body_node_free(g_eps[i].body_node);
