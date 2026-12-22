@@ -31,6 +31,7 @@
 #include "core/structured_clone.h"
 #include "core/url/url.h"
 #include "solver/concolic.h"   /* an entry's URL is an address value, a String or a derivation of unknown input */
+#include "solver/endpoint.h"     /* …and the surface lists it */
 #include "solver/route_seed.h"   /* §7.4.4 step 8 is where an application declares one of its own pages */
 #include "solver/reclaim.h"
 #include "solver/engine.h"   /* the presented instance states its applied history steps to the zone */
@@ -1786,6 +1787,13 @@ void session_history_url_update_begin(JSContext *ctx, SessionHistoryUrlUpdate *w
        `/routes/us-east-1/admin`, a page a person can be served, and a shape here would declare
        `/routes/{…}.region/admin`, which no server has. */
     route_seed_declare(ctx, document_url(ctx), new_url_bytes);
+    /* And it is a page the surface lists, under the value it is: an address no request is made of.
+       Named residual. Not covered: a route a page keeps in the fragment, which §7.4.2.3.3 sets. Next diff: the fragment
+       navigation recorded where the page's code reads the fragment back. Absence shows as: an app routed by `#/settings`
+       that lists one page. */
+    if (strcmp(document_url(ctx), new_url_bytes))
+        endpoint_record(ctx, "GET", new_url, NULL, 0, NULL, engine_prov_of_running_path(),
+                        engine_driven_of_running_path(), EPD_HISTORY_STATE, FETCH_CREDENTIALS_UNPLACED);
     /* STEP 8 ITSELF, WITH THE VALUE. The Document's address keeps the domain that the entry above does not, so
        a `location.pathname` read on the next line still forks both arms while the seed already went out
        carrying the real bytes — the two facts §Solver-half says an address is, each reaching the consumer that

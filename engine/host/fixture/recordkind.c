@@ -11,6 +11,7 @@ static void probes_recordkind(const char *js, Probe *tab, int *n) {
         { "/rk/both.png", "\"kind\":\"call\"", "an address the page's code also fetches stayed the preload's asset" },
         { "https://x.test/rk/frame", "\"kind\":\"page\"", "a frame's address is no page" },
         { "https://x.test/rk/search", "\"kind\":\"page\"", "a form's GET names no page" },
+        { "https://x.test/rk/route/7", "\"kind\":\"page\"", "an address pushState made the document's own is no page" },
         { "https://x.test/rk/login", "\"kind\":\"call\"", "a form's POST is no call" },
     };
     const char *why = NULL;
