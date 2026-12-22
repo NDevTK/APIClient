@@ -232,13 +232,6 @@ typedef lxb_css_value_length_percentage_t lxb_css_property_inset_block_end_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_inset_inline_end_t;
 
 typedef struct {
-    lxb_css_text_transform_type_t type_case;
-    lxb_css_text_transform_type_t full_width;
-    lxb_css_text_transform_type_t full_size_kana;
-}
-lxb_css_property_text_transform_t;
-
-typedef struct {
     lxb_css_text_justify_type_t type;
 }
 lxb_css_property_text_justify_t;
@@ -283,8 +276,8 @@ typedef struct {
 }
 lxb_css_property_word_wrap_t;
 
-typedef lxb_css_value_length_type_t lxb_css_property_word_spacing_t;
-typedef lxb_css_value_length_type_t lxb_css_property_letter_spacing_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_word_spacing_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_letter_spacing_t;
 
 typedef struct {
     lxb_css_hanging_punctuation_type_t type_first;
@@ -1471,19 +1464,6 @@ lxb_css_property_inset_inline_end_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_inset_inline_end_serialize(const void *style,
                                             lexbor_serialize_cb_f cb, void *ctx);
-
-/* Text-transform. */
-
-LXB_API void *
-lxb_css_property_text_transform_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_text_transform_destroy(lxb_css_memory_t *memory,
-                                        void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_text_transform_serialize(const void *style,
-                                          lexbor_serialize_cb_f cb, void *ctx);
 
 /* Text-justify. */
 

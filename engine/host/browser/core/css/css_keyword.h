@@ -172,7 +172,11 @@
     X(TITLING_CAPS,       "titling-caps") \
     X(TEXT,               "text") \
     X(EMOJI,              "emoji") \
-    X(UNICODE,            "unicode")
+    X(UNICODE,            "unicode") \
+    X(CAPITALIZE,         "capitalize") \
+    X(UPPERCASE,          "uppercase") \
+    X(LOWERCASE,          "lowercase") \
+    X(MATH_AUTO,          "math-auto")
 
 /* INVALID is zero so a zeroed value that is not a keyword holds no keyword. */
 typedef enum {
@@ -202,6 +206,8 @@ typedef enum {
     CSS_KEYWORDS_BASELINE_SHIFT,
     CSS_KEYWORDS_FLEX_BASIS,
     CSS_KEYWORDS_GAP,
+    CSS_KEYWORDS_TEXT_SPACING,
+    CSS_KEYWORDS_TEXT_TRANSFORM,
     CSS_KEYWORDS_POSITION,
     CSS_KEYWORDS_BOX_SIZING,
     CSS_KEYWORDS_CLEAR,

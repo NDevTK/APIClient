@@ -125,6 +125,15 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        <length-percentage [0,∞]> | <line-width>`, whose <line-width> keywords Chrome 155 refuses. */
     case CSS_KEYWORDS_GAP:
         return k == CSS_KEYWORD_NORMAL;
+    /* css-text-4 §8.1 "Word Spacing: the word-spacing property" and §8.2 "Tracking: the letter-spacing property":
+       `normal | <length-percentage>`. */
+    case CSS_KEYWORDS_TEXT_SPACING:
+        return k == CSS_KEYWORD_NORMAL;
+    /* css-text-4 §2.1 "Case Transforms: the text-transform property". Chrome 159.0.8154.112 refuses its
+       `full-width` and `full-size-kana`. */
+    case CSS_KEYWORDS_TEXT_TRANSFORM:
+        return k == CSS_KEYWORD_NONE || k == CSS_KEYWORD_CAPITALIZE || k == CSS_KEYWORD_UPPERCASE ||
+               k == CSS_KEYWORD_LOWERCASE || k == CSS_KEYWORD_MATH_AUTO;
     case CSS_KEYWORDS_FLEX_BASIS:
         return k == CSS_KEYWORD_CONTENT || kw_size(k);
     /* css-position-3 §2 "Choosing A Positioning Scheme: position property": `static | relative | absolute |

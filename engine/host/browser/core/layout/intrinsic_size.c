@@ -825,6 +825,8 @@ static void is_rederived(IsHeld *h)
    between activations. False when the allowance ran out first. */
 static bool is_text_steps(lxb_dom_element_t *el, const lxb_char_t *text, size_t len, IsHeld *h)
 {
+    size_t before;
+
     if (h->meas == NULL)
         IS_COMMIT(h, {
             h->meas = is_measure_new();
@@ -840,8 +842,9 @@ static bool is_text_steps(lxb_dom_element_t *el, const lxb_char_t *text, size_t 
             break;
         }
         if (layout_job_allowance_spent()) return false;
+        before = h->meas->m.count;
         IS_COMMIT(h, text_run_measure_text_step(&h->meas->m, &h->meas->text));
-        layout_job_line_items_charge(1);
+        layout_job_line_items_charge(h->meas->m.count > before ? h->meas->m.count - before : 1);
     }
     while (!text_run_measure_finish_done(&h->meas->m)) {
         if (layout_job_allowance_spent()) return false;

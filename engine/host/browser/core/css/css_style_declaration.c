@@ -3288,9 +3288,8 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        `input, button { line-height: initial }`, `input, select, textarea { text-align: initial }`, and the
        `select` and `button` members of its `box-sizing:
        border-box` and `text-align: center` rules. Its `input` rules with attribute selectors, and Chrome's
-       rules over the four controls, are `cssd_ua_form_control`'s. The rules over `letter-spacing`, `word-spacing`, `text-transform`,
-       `text-indent`, `text-shadow`, `appearance`, `overflow-clip-margin` and `field-sizing` are not here:
-       core/css/css_property_id.h computes none of the eight. */
+       rules over the four controls, are `cssd_ua_form_control`'s. The rules over `text-indent`, `overflow-clip-margin` and
+       `field-sizing` are not here: core/css/css_property_id.h computes none of the three. */
     { "input", "line-height", "initial" },     { "button", "line-height", "initial" },
     { "input", "text-align", "initial" },      { "select", "text-align", "initial" },
     { "textarea", "text-align", "initial" },   { "button", "text-align", "center" },
@@ -3730,6 +3729,10 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     cssd_form_set(f, "font-variant-position", "normal", false);
     cssd_form_set(f, "font-variant-emoji", "normal", false);
     cssd_form_set(f, "line-height", "normal", false);
+    cssd_form_set(f, "letter-spacing", "normal", false);
+    cssd_form_set(f, "word-spacing", "normal", false);
+    cssd_form_set(f, "text-transform", "none", false);
+    cssd_form_set(f, "text-shadow", "none", false);
     cssd_form_set(f, "color", "FieldText", false);
     cssd_form_set(f, "text-align", "start", false);
     if (textarea) {

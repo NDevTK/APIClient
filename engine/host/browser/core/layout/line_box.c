@@ -1,6 +1,7 @@
 /* CSS 2.2 §9.4.2's inline formatting context and §10.8's line height calculation. See line_box.h for which box
    establishes this formatting context, for the input a line box's height does not need, and for why §9.4.2's
    zero-height line box is a second answer. */
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -3655,6 +3656,17 @@ static LineBoxFragment lb_text_fragment(LbFill *f, lxb_dom_element_t *style, con
     CssPx left, right;
 
     lb_visual_extent(&f->m, f->lines[i], lo, hi, &left, &right);
+    if (lo < hi) {
+        /* A part of a text spans whole 1/64 px, rounded outwards, as Blink's FragmentItem::LocalRect has it
+           (LayoutUnit::FromFloatEncompassRound over its caret positions). */
+        bool empty = left.px == right.px;
+
+        left = css_px_atom_enclosed("Blink LayoutUnit::FromFloatFloor: floor(px * 64) / 64", left, -1.0 / 64.0, 0.0,
+                                    floor(left.px * 64.0) / 64.0);
+        right = empty ? left
+                      : css_px_atom_enclosed("Blink LayoutUnit::FromFloatCeil: ceil(px * 64) / 64", right, 0.0,
+                                             1.0 / 64.0, ceil(right.px * 64.0) / 64.0);
+    }
     out.inline_start = css_px_add(ctx->box[b].origin_x, css_px_add(align, left));
     out.inline_end = css_px_add(ctx->box[b].origin_x, css_px_add(align, right));
     out.block_start = css_px_sub(baseline, css_font_ascent_px(box));

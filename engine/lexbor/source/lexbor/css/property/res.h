@@ -361,6 +361,14 @@ static const uintptr_t lxb_css_property_text_rendering_keywords[4] = {
     LXB_CSS_VALUE_GEOMETRICPRECISION
 };
 
+static const uintptr_t lxb_css_property_text_transform_keywords[5] = {
+    LXB_CSS_VALUE_NONE,
+    LXB_CSS_VALUE_CAPITALIZE,
+    LXB_CSS_VALUE_UPPERCASE,
+    LXB_CSS_VALUE_LOWERCASE,
+    LXB_CSS_VALUE_MATH_AUTO
+};
+
 static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_ENTRY] = 
 {
     {(lxb_char_t *) "#undef", 6, LXB_CSS_PROPERTY__UNDEF, lxb_css_property_state__undef,
@@ -654,7 +662,7 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
      &(lxb_css_property_left_t) {.type = LXB_CSS_VALUE_AUTO, .u.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}, NULL, 0, NULL, NULL, NULL, 0},
     {(lxb_char_t *) "letter-spacing", 14, LXB_CSS_PROPERTY_LETTER_SPACING, lxb_css_property_state_letter_spacing,
      lxb_css_property_letter_spacing_create, lxb_css_property_letter_spacing_destroy, lxb_css_property_letter_spacing_serialize,
-     &(lxb_css_property_letter_spacing_t) {.type = LXB_CSS_LETTER_SPACING_NORMAL}, NULL, 0, NULL, NULL, NULL, 0},
+     &(lxb_css_property_letter_spacing_t) {.type = LXB_CSS_VALUE_NORMAL}, NULL, 0, NULL, NULL, NULL, 0},
     {(lxb_char_t *) "line-break", 10, LXB_CSS_PROPERTY_LINE_BREAK, lxb_css_property_state_line_break,
      lxb_css_property_line_break_create, lxb_css_property_line_break_destroy, lxb_css_property_line_break_serialize,
      &(lxb_css_property_line_break_t) {.type = LXB_CSS_LINE_BREAK_AUTO}, NULL, 0, NULL, NULL, NULL, 0},
@@ -912,9 +920,10 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
      lxb_css_property__keyword_create, lxb_css_property__keyword_destroy, lxb_css_property__keyword_serialize,
      &(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}, NULL, 0, NULL, NULL,
      lxb_css_property_text_rendering_keywords, 4},
-    {(lxb_char_t *) "text-transform", 14, LXB_CSS_PROPERTY_TEXT_TRANSFORM, lxb_css_property_state_text_transform,
-     lxb_css_property_text_transform_create, lxb_css_property_text_transform_destroy, lxb_css_property_text_transform_serialize,
-     &(lxb_css_property_text_transform_t) {.type_case = LXB_CSS_TEXT_TRANSFORM_NONE, .full_width = LXB_CSS_PROPERTY__UNDEF, .full_size_kana = LXB_CSS_PROPERTY__UNDEF}, NULL, 0, NULL, NULL, NULL, 0},
+    {(lxb_char_t *) "text-transform", 14, LXB_CSS_PROPERTY_TEXT_TRANSFORM, lxb_css_property_state__keyword,
+     lxb_css_property__keyword_create, lxb_css_property__keyword_destroy, lxb_css_property__keyword_serialize,
+     &(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}, NULL, 0, NULL, NULL,
+     lxb_css_property_text_transform_keywords, 5},
     {(lxb_char_t *) "top", 3, LXB_CSS_PROPERTY_TOP, lxb_css_property_state_top,
      lxb_css_property_top_create, lxb_css_property_top_destroy, lxb_css_property_top_serialize,
      &(lxb_css_property_top_t) {.type = LXB_CSS_VALUE_AUTO, .u.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}, NULL, 0, NULL, NULL, NULL, 0},
@@ -938,7 +947,7 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
      &(lxb_css_property_word_break_t) {.type = LXB_CSS_WORD_BREAK_NORMAL}, NULL, 0, NULL, NULL, NULL, 0},
     {(lxb_char_t *) "word-spacing", 12, LXB_CSS_PROPERTY_WORD_SPACING, lxb_css_property_state_word_spacing,
      lxb_css_property_word_spacing_create, lxb_css_property_word_spacing_destroy, lxb_css_property_word_spacing_serialize,
-     &(lxb_css_property_word_spacing_t) {.type = LXB_CSS_WORD_SPACING_NORMAL}, NULL, 0, NULL, NULL, NULL, 0},
+     &(lxb_css_property_word_spacing_t) {.type = LXB_CSS_VALUE_NORMAL}, NULL, 0, NULL, NULL, NULL, 0},
     {(lxb_char_t *) "word-wrap", 9, LXB_CSS_PROPERTY_WORD_WRAP, lxb_css_property_state_word_wrap,
      lxb_css_property_word_wrap_create, lxb_css_property_word_wrap_destroy, lxb_css_property_word_wrap_serialize,
      &(lxb_css_property_word_wrap_t) {.type = LXB_CSS_WORD_WRAP_NORMAL}, NULL, 0, NULL, NULL, NULL, 0},

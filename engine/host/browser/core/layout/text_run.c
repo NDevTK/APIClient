@@ -11,6 +11,7 @@
 #include <lexbor/encoding/decode.h>
 #include <unicode/ubidi.h>
 #include <unicode/uchar.h>
+#include <unicode/uscript.h>
 #include <unicode/utf16.h>
 
 #include "check.h"
@@ -26,32 +27,12 @@
 #include "core/timing/thread_work.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
-/* The three properties that would change this measurement's sum and that the cascade computes no value for:
-   css-text-3 §7.2 "Tracking: the letter-spacing property" adds its length "between each typographic character
-   unit", §7.1 "Word Spacing: the word-spacing property" adds its length "at each word separator character", and
-   §2.1 "Case Transforms: the text-transform property" changes which characters there are to measure. None is
-   modelled by core/css/css_computed_value.c, so a declaration reaches no consumer. This asserts that, so the
-   commit that models one fails here naming the term it must become; it answers off a static list and is
-   side-effect-free. */
-static void tr_require_no_spacing_model(void)
-{
-    DCHECK(!css_computed_models("letter-spacing") && !css_computed_models("word-spacing") &&
-               !css_computed_models("text-transform"),
-           "core/css/css_computed_value.c now derives a computed value for `letter-spacing`, `word-spacing` or "
-           "`text-transform`, and this measurement does not read it. css-text-3 §7.2 makes tracking an addition "
-           "\"between each typographic character unit\" — including, by its own note, after the last one — §7.1 "
-           "makes word spacing an addition \"at each word separator character\", and §2.1's case transform "
-           "changes the codepoint whose advance is measured. ADD each to the per-character sum below (and, for "
-           "letter-spacing, to the line as well as to the whole, since it survives at a break the same way the "
-           "trailing space does not) rather than deleting this assert");
-}
-
 /* The four properties that would change where it breaks: css-text-3 §5's controls over [UAX14]'s baseline ("the
    line-break property allows choosing various levels of 'strictness'", "the word-break property controls what
    types of letters are glommed together to form unbreakable 'words'", "the overflow-wrap property allows the UA
    to take a break anywhere in otherwise-unbreakable strings", "the hyphens property controls whether automatic
    hyphenation is allowed"); UAX14 §8 "Customization" is the annex's side of the same statement.
-   It is a separate assert from the one above because its remedy is elsewhere: engine/gen_line_break.mjs applies
+   engine/gen_line_break.mjs applies
    LB1's default resolution of CJ to NS at generation time, sound only "in the absence of such criteria", and
    `line-break: loose` resolves CJ to ID instead. */
 static void tr_require_no_line_break_tailoring(void)
@@ -79,6 +60,7 @@ void text_run_measure_init(TextRunMeasure *m)
     m->count = 0;
     m->capacity = 0;
     m->in_white_space_run = false;
+    m->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
     m->actions = NULL;
     m->item_of_cp = NULL;
     m->ncps = 0;
@@ -313,6 +295,7 @@ void text_run_measure_add_float(TextRunMeasure *m, lxb_dom_element_t *style, Css
     it->size[TEXT_RUN_SIZE_MIN_CONTENT] = css_px(0.0);
     it->size[TEXT_RUN_SIZE_MAX_CONTENT] = max_content;
     if (max_content.px != 0.0) m->atomic_sizes_differ = true;
+    m->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
 }
 
 void text_run_measure_add_placeholder(TextRunMeasure *m, lxb_dom_element_t *style)
@@ -343,6 +326,7 @@ static void tr_append_forced_break(TextRunMeasure *m, lxb_dom_element_t *style)
        sequence of collapsible spaces and tabs immediately preceding or following a segment break is removed").
        The flag follows step 4's wording. */
     m->in_white_space_run = false;
+    m->last_cp = TR_HTML_NEWLINE;
 }
 
 /* The element whose text a phrasing break is: its box-tree parent (text_run.h). */
@@ -402,10 +386,7 @@ void text_run_measure_add_atomic(TextRunMeasure *m, lxb_dom_element_t *style, Cs
            "an atomic inline was added to a measurement that has already produced its answers. [UAX14] ran over "
            "the code points as they stood, so this is one accumulator being used for two runs");
     /* The [UAX14] pass will include this position, so the unhonoured tailoring is asserted here too (a context
-       holding only an `<img>` adds no text node). The spacing model is asserted here, unlike at a forced break,
-       because this item has an inline extent: §7.2's "between each typographic character unit" puts a tracking
-       term at each side of it. */
-    tr_require_no_spacing_model();
+       holding only an `<img>` adds no text node). */
     tr_require_no_line_break_tailoring();
     DCHECK(line_break_class_of(TR_OBJECT_REPLACEMENT) == LB_CLASS_CB,
            "U+FFFC OBJECT REPLACEMENT CHARACTER's [UAX14] Line_Break class is not CB in "
@@ -444,6 +425,7 @@ void text_run_measure_add_atomic(TextRunMeasure *m, lxb_dom_element_t *style, Cs
        on its sides under §4.1.1 step 4 ("any collapsible space immediately following another collapsible
        space"), and `<div>a <img> b</div>` keeps a space on each side of the image. */
     m->in_white_space_run = false;
+    m->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
 }
 
 /* The node and supplied-character entries' shared tail: `white-space` asked once of `style`, and the bytes. */
@@ -455,7 +437,6 @@ static void tr_text_begin(TextRunMeasure *m, lxb_dom_element_t *style, const lxb
     DCHECK(!m->finished, "characters were added to a measurement that has already produced its two answers. "
                          "text_run_measure_finish_begin closed the collection those answers are derived from, "
                          "so this is one accumulator being used for two runs");
-    tr_require_no_spacing_model();
     tr_require_no_line_break_tailoring();
     /* `white-space` is asked once per node, not once per white-space character: asking only where a space
        appears would accept a `pre-wrap` run that happens to contain none, a correctness owed to the string
@@ -463,9 +444,10 @@ static void tr_text_begin(TextRunMeasure *m, lxb_dom_element_t *style, const lxb
     ws = white_space_rules(style);
     t->style = style;
     t->rules = ws;
+    t->transform = text_transform_of(style);
     /* An empty run (DOM §4.10's `data` may be the empty string) contributes nothing and leaves the collapsing
        state as it was, so a collapsible run split across it collapses as one run. */
-    t->p = data;
+    t->data = t->p = data;
     t->end = data == NULL ? NULL : data + len;
     t->src = NULL;
     t->units = 0;
@@ -511,23 +493,9 @@ bool text_run_measure_text_done(const TextRunText *t)
     return t->p == t->end;
 }
 
-void text_run_measure_text_step(TextRunMeasure *m, TextRunText *t)
+/* One character of `t`'s text, whose source is the `len` code units at `off`. */
+static void tr_text_character(TextRunMeasure *m, TextRunText *t, uint32_t cp, uint32_t off, uint32_t len)
 {
-    uint32_t cp, off = t->units, len;
-
-    DCHECK(!m->finished && !text_run_measure_text_done(t),
-           "a text node was stepped past its last character or into a closed measurement");
-    cp = (uint32_t)lxb_encoding_decode_valid_utf_8_single(&t->p, t->end);
-    /* DOM §4.10's offsets count UTF-16 code units, and a code point above U+FFFF is a surrogate pair. */
-    len = cp > 0xFFFF ? 2 : 1;
-    t->units += len;
-    /* Lexbor's decoder, rather than another hand-rolled UTF-8 walk. It requires well-formed bytes, which a DOM
-       string has: lexbor's parser replaces malformed input and quickjs's encoder emits the three-byte form even
-       for an unpaired surrogate, which decodes to that code point. */
-    DCHECK(cp != (uint32_t)LXB_ENCODING_DECODE_ERROR,
-           "a DOM string held bytes that are not well-formed UTF-8. Lexbor's parser replaces malformed "
-           "input and every other writer of character data in this engine goes through quickjs's own "
-           "encoder, so a tree containing one was built by something that did neither");
     /* A page can put an unpaired surrogate in a Text node (`textContent = '\uD800'`), and fonts map scalar
        values only. The run holds Infra §4.7 "Strings"' conversion into a scalar value string ("replace any
        surrogates with U+FFFD"), as Blink's HarfBuzz path does (hb_buffer_add_utf16's replacement code point);
@@ -553,6 +521,43 @@ void text_run_measure_text_step(TextRunMeasure *m, TextRunText *t)
         break;
     }
     tr_append(m, cp, t, off, len, TEXT_RUN_SPACE_NONE);
+}
+
+void text_run_measure_text_step(TextRunMeasure *m, TextRunText *t)
+{
+    DCHECK(!m->finished && !text_run_measure_text_done(t),
+           "a text node was stepped past its last character or into a closed measurement");
+    if (t->transform.transform == CSS_KEYWORD_NONE) {
+        uint32_t cp = (uint32_t)lxb_encoding_decode_valid_utf_8_single(&t->p, t->end), off = t->units;
+        /* DOM §4.10's offsets count UTF-16 code units, and a code point above U+FFFF is a surrogate pair. */
+        uint32_t len = cp > 0xFFFF ? 2 : 1;
+
+        /* Lexbor's decoder requires well-formed bytes, which a DOM string has: lexbor's parser replaces malformed
+           input and quickjs's encoder emits the three-byte form even for an unpaired surrogate, which decodes to
+           that code point. */
+        DCHECK(cp != (uint32_t)LXB_ENCODING_DECODE_ERROR,
+               "a DOM string held bytes that are not well-formed UTF-8. Lexbor's parser replaces malformed "
+               "input and every other writer of character data in this engine goes through quickjs's own "
+               "encoder, so a tree containing one was built by something that did neither");
+        t->units += len;
+        tr_text_character(m, t, cp, off, len);
+        m->last_cp = cp;
+    } else {
+        CaseMapChar *c;
+        size_t n, i;
+        uint32_t units;
+
+        t->p = t->data + text_transform_piece(&t->transform, t->data, (size_t)(t->end - t->data),
+                                              (size_t)(t->p - t->data), m->last_cp, &c, &n, &units);
+        for (i = 0; i < n; i++) {
+            DCHECKF(c[i].len > 0 && c[i].len <= UINT8_MAX, "a case mapping made one character of %u code units",
+                    c[i].len);
+            tr_text_character(m, t, c[i].cp, t->units + c[i].off, c[i].len);
+        }
+        if (n > 0) m->last_cp = c[n - 1].cp;
+        t->units += units;
+        free(c);
+    }
 }
 
 /* ---- the measurement ---------------------------------------------------------------------------------------- */
@@ -585,7 +590,10 @@ static CssPx tr_tab_advance(lxb_dom_element_t *style, CssPx pos)
 
         css_font_fallback_list(container, &faces);
         space = font_matching_font_for_character(&faces, 0x20, NULL);
-        size = css_px_scale(css_font_advance_measure_px(container, space, 0x0020), ts.number);
+        /* §4.2's advance is "including its associated letter-spacing and word-spacing". */
+        size = css_px_add(css_font_advance_measure_px(container, space, 0x0020),
+                          css_px_add(css_letter_spacing_px(container), css_word_spacing_px(container)));
+        size = css_px_scale(size, ts.number);
     } else {
         size = ts.px;
     }
@@ -645,12 +653,14 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
     q.kerning = !css_computed_keyword_is(style, "font-kerning", CSS_KEYWORD_NONE);
     /* SVG 2 §13.10.2 "The 'text-rendering' property"' `optimizeSpeed`, which Chrome 155 shapes with `liga`, `clig`
        and `calt` off (font_features.cc, where `font-variant-ligatures` is `normal`).
+       A letter spacing turns them off too: css-text-4 §8.2's "user agents should not
+       apply optional ligatures".
        Named residual. Not covered: `font-variant`'s longhands (css-fonts-4 §6.4 to §6.10), whose
-       `font-variant-ligatures` decides these three first, and css-text-3's rule that a non-zero `letter-spacing`
-       turns them off. Next diff builds: each longhand's OpenType features in the shape request, and §6.6's
-       synthesized small capitals for a face without them. Its absence shows as text that draws and measures the
-       same under `font-variant: small-caps` or `tabular-nums` as under `normal`. */
-    q.ligatures = !css_computed_keyword_is(style, "text-rendering", CSS_KEYWORD_OPTIMIZESPEED);
+       `font-variant-ligatures` decides these three first. Next diff builds: each longhand's OpenType features in the
+       shape request, and §6.6's synthesized small capitals for a face without them. Its absence shows as text that
+       draws and measures the same under `font-variant: small-caps` or `tabular-nums` as under `normal`. */
+    q.ligatures = !css_computed_keyword_is(style, "text-rendering", CSS_KEYWORD_OPTIMIZESPEED) &&
+                  css_letter_spacing_px(style).px == 0.0;
     text = tr_shape_text(m, from, to, start, &len);
     thread_work_begin(&span);
     n = harfbuzz_shaper_shape(&q, text, len, *start, to - from, g);
@@ -660,13 +670,38 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
     return n;
 }
 
-/* A cluster's advance at its element's size: HarfBuzz's 16.16 pixels with the size's own form. */
-static CssPx tr_cluster_advance(lxb_dom_element_t *style, int64_t units)
+/* The scripts css-text-4 §8.2.1 "Cursive Scripts" keeps letter spacing out of, as Chrome 159 lists them (Chromium
+   159.0.8154.112 third_party/blink/renderer/platform/fonts/shaping/shape_result.cc's IsCursiveScript). */
+static bool tr_script_is_cursive(UScriptCode script)
 {
-    CssPx size = css_font_size_px(style);
+    return script == USCRIPT_ARABIC || script == USCRIPT_HANIFI_ROHINGYA || script == USCRIPT_MANDAIC ||
+           script == USCRIPT_MONGOLIAN || script == USCRIPT_NKO || script == USCRIPT_PHAGS_PA ||
+           script == USCRIPT_SYRIAC;
+}
 
-    if (size.px == 0.0) return css_px(0.0);
-    return css_px_scale(size, ((double)units / 65536.0) / size.px);
+/* `advance` with the spacing after the typographic character unit that begins with `c`: css-text-4 §8.1's after a
+   word separator, and §8.2's after every unit but a default-ignorable one, "zero-width" to Blink's
+   ShapeResultSpacing::ComputeSpacing. */
+static CssPx tr_add_spacing(const TextRunItem *c, UScriptCode script, CssPx advance)
+{
+    CssPx letter = css_letter_spacing_px(c->style), word = css_word_spacing_px(c->style);
+    bool separator = c->cp == 0x0020 || c->cp == 0x00A0;
+
+    if ((letter.px != 0.0 || letter.env != CSS_ENV_NONE) && (separator || !tr_script_is_cursive(script)) &&
+        !u_hasBinaryProperty((UChar32)c->cp, UCHAR_DEFAULT_IGNORABLE_CODE_POINT))
+        advance = css_px_add(advance, letter);
+    if (separator && (word.px != 0.0 || word.env != CSS_ENV_NONE)) advance = css_px_add(advance, word);
+    return advance;
+}
+
+/* The advance of the cluster that begins with `c`: HarfBuzz's 16.16 pixels at its element's size, with the size's own
+   form, and its spacing. */
+static CssPx tr_cluster_advance(const TextRunItem *c, UScriptCode script, int64_t units)
+{
+    CssPx size = css_font_size_px(c->style);
+
+    return tr_add_spacing(c, script,
+                          size.px == 0.0 ? css_px(0.0) : css_px_scale(size, ((double)units / 65536.0) / size.px));
 }
 
 /* The last line-end reshape: shape run `shape`'s characters `[from, cut)` reshaped alone, one advance per
@@ -711,7 +746,7 @@ static CssPx tr_cut_advance(const TextRunMeasure *m, uint32_t shape, size_t from
             uint32_t cl = g[j].cluster;
 
             for (; j < n && g[j].cluster == cl; j++) units += g[j].x_advance;
-            c->adv[at - from] = tr_cluster_advance(m->items[r->lo].style, units);
+            c->adv[at - from] = tr_cluster_advance(&m->items[at], r->script, units);
         }
         free(g);
         c->shape = shape;
@@ -1328,7 +1363,7 @@ static void tr_shape_run(TextRunMeasure *m, const TextRunShapeRun *r)
         c->safe_before = cl == start || !g[j].unsafe_to_break;
         for (; j < n && g[j].cluster == cl; j++) units += g[j].x_advance;
         c->glyph_n = (uint32_t)(m->nglyphs + j - c->glyph_lo);
-        c->advance = tr_cluster_advance(c->style, units);
+        c->advance = tr_cluster_advance(c, r->script, units);
     }
     m->nglyphs += n;
     free(g);
@@ -1744,7 +1779,7 @@ bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_d
     tr_require_answers(m);
     it = tr_char_at(m, i);
     if (it->src == NULL) return false;
-    DCHECK(it->src_len == 1 || it->src_len == 2, "a character's source spans neither one nor two code units");
+    DCHECK(it->src_len > 0, "a character's source spans no code unit");
     *node = it->src;
     *off = it->src_off;
     *len = it->src_len;

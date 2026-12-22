@@ -46,9 +46,17 @@
    and Korean, 'unbreaking' a line requires joining the two lines with a space"); the no-separator branch needs
    content-language tailoring through §5's controls (`word-break`, `line-break`, `overflow-wrap`, `hyphens`),
    none of which the cascade computes, which text_run.c asserts.
-   Not measured, and asserted in text_run.c: css-text-3 §7.1 "Word Spacing: the word-spacing property", §7.2
-   "Tracking: the letter-spacing property" and §2.1 "Case Transforms: the text-transform property", none of
-   which the cascade computes; the assert fires when one gains a computed value. */
+   The characters are core/layout/text_transform.h's, css-text-3 §2.1 "Case Transforms: the text-transform property"
+   applied ahead of the white space processing. */
+
+/* css-text-4 §8.1 "Word Spacing: the word-spacing property" and §8.2 "Tracking: the letter-spacing property" are
+   added after each typographic character unit, in the advance of the cluster it is, as Blink's
+   ShapeResult::ApplySpacing adds them (Chromium 159.0.8154.112). §8.2 applies letter spacing at neither end of a
+   line; Chrome 159.0.8154.112 keeps it after a line's last unit (`a` under `letter-spacing: 2px` is 2px wider).
+   Named residual. Not covered: Blink's rule that a space which is the first character of a formatting context whose
+   container collapses white space takes no word spacing, met by a preserved space of an inline box alone. Next diff
+   builds: the container's `white-space` as an operand of the measurement. Absence shows as such a box one
+   `word-spacing` wider than Chrome's. */
 
 /* Shaping is Blink's: the collected code points are segmented into runs of one element, script and bidi level
    (Blink's InlineItem, snapped as one width) and, within those, of one face (core/fonts/run_segmenter.h, ICU's
@@ -73,6 +81,7 @@
 #include "core/fonts/harfbuzz_shaper.h"
 #include "core/fonts/run_segmenter.h"
 #include "core/layout/line_break.h"
+#include "core/layout/text_transform.h"
 #include "core/layout/white_space.h"
 
 /* The run is a sequence of items, four kinds of which only one is text.
@@ -174,7 +183,8 @@ typedef struct {
     CssPx size[2];
     /* A character's source: the Text node it was decoded from (NULL for supplied characters) and the DOM §4.10
        code unit offset of its first code unit there, with its length in code units (2 for a code point a
-       surrogate pair spells). A collapsible space's run survives as its first character's. */
+       surrogate pair spells). A collapsible space's run survives as its first character's. A character a case
+       mapping made has the source core/intl/case_map.h gives it, which several characters may share. */
     const lxb_dom_node_t *src;
     uint32_t src_off;
     uint8_t src_len;
@@ -223,6 +233,12 @@ typedef struct {
     /* Whether the last character added was in a collapsible white-space run, so the next does not open a second
        surviving space (§4.1.1 step 4). It survives between nodes, so a run split across nodes collapses once. */
     bool in_white_space_run;
+    /* The last code point of the context's last text, or TEXT_TRANSFORM_NO_CHARACTER: whether `capitalize` finds the
+       next text in the middle of a word.
+       Named residual. Not covered: Blink's PreviousCharacter reads it from the text inside a float or an atomic
+       inline between the two texts. Next diff builds: that box's last text as the character it leaves. Absence shows
+       as: `foo<input value=x>bar` under `capitalize` reading `Bar` where Chrome reads `bar`. */
+    uint32_t last_cp;
     /* [UAX14]'s action at every position of the run's code points (characters, forced breaks, atomics):
        `actions[k]` is the boundary before code point `k`, and `item_of_cp[k]` its item. Written by `finish`,
        which also applies §5.5's U+00A0 tailoring beside an atomic inline (`tr_atomic_nbsp_tailoring`), and
@@ -286,14 +302,16 @@ typedef struct {
 /* Begin a formatting context's measurement. Every field is written. */
 void text_run_measure_init(TextRunMeasure *m);
 
-/* Add one text node's characters, in tree order, one code point per `step`, held between them so a caller
+/* Add one text node's characters, in tree order, one code point per `step` or, under a `text-transform`, one piece
+   (core/layout/text_transform.h) of them, held between them so a caller
    that rests can stop inside a node. Nothing else may be added to `m` until `done`. The characters' element is
    the text node's flat-tree parent, whose computed values they have. Nodes of one formatting context must be added in document order (§4.1.1
    and [UAX14] are stated over adjacent characters). The caller has established that the run generates a box
    (CSS 2.2 §9.2.2.1 "Anonymous inline boxes", answered by core/layout/block_flow.h). */
 typedef struct {
     lxb_dom_element_t *style;
-    const lxb_char_t *p, *end;              /* the node's bytes still to decode */
+    const lxb_char_t *data, *p, *end;       /* the node's bytes, and those still to decode */
+    TextTransform transform;                /* read once per node */
     WhiteSpaceRules rules;                  /* css-text-3 §3's `white-space`, read once per node */
     const lxb_dom_node_t *src;              /* the Text node, or NULL for supplied characters */
     uint32_t units;                         /* DOM code units of `src` decoded before `p` */

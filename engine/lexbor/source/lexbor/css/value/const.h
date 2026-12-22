@@ -562,7 +562,7 @@ enum {
     LXB_CSS_VALUE_CAPITALIZE                 = 0x021f,
     LXB_CSS_VALUE_UPPERCASE                  = 0x0220,
     LXB_CSS_VALUE_LOWERCASE                  = 0x0221,
-    LXB_CSS_VALUE_FULL_SIZE_KANA             = 0x0222,
+    LXB_CSS_VALUE_MATH_AUTO                  = 0x0222,
     LXB_CSS_VALUE_EMBED                      = 0x0223,
     LXB_CSS_VALUE_BIDI_OVERRIDE              = 0x0224,
     LXB_CSS_VALUE_ISOLATE_OVERRIDE           = 0x0225,

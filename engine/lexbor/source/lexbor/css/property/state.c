@@ -3197,100 +3197,6 @@ lxb_css_property_state_max_block_size(lxb_css_parser_t *parser,
 }
 
 bool
-lxb_css_property_state_text_transform(lxb_css_parser_t *parser,
-                                      const lxb_css_syntax_token_t *token, void *ctx)
-{
-    lxb_css_value_type_t type;
-    lxb_css_rule_declaration_t *declar = ctx;
-    lxb_css_property_text_transform_t *tt;
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
-    }
-
-    tt = declar->u.text_transform;
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_TEXT_TRANSFORM_NONE:
-            tt->type_case = type;
-            break;
-
-        case LXB_CSS_TEXT_TRANSFORM_CAPITALIZE:
-        case LXB_CSS_TEXT_TRANSFORM_UPPERCASE:
-        case LXB_CSS_TEXT_TRANSFORM_LOWERCASE:
-            tt->type_case = type;
-            goto next;
-
-        case LXB_CSS_TEXT_TRANSFORM_FULL_WIDTH:
-            tt->full_width = type;
-            goto next;
-
-        case LXB_CSS_TEXT_TRANSFORM_FULL_SIZE_KANA:
-            tt->full_size_kana = type;
-            goto next;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return lxb_css_parser_success(parser);
-
-next:
-
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_success(parser);
-    }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-
-    switch (type) {
-        case LXB_CSS_TEXT_TRANSFORM_CAPITALIZE:
-        case LXB_CSS_TEXT_TRANSFORM_UPPERCASE:
-        case LXB_CSS_TEXT_TRANSFORM_LOWERCASE:
-            if (tt->type_case != LXB_CSS_VALUE__UNDEF) {
-                return lxb_css_parser_failed(parser);
-            }
-
-            tt->type_case = type;
-            goto next;
-
-        case LXB_CSS_TEXT_TRANSFORM_FULL_WIDTH:
-            if (tt->full_width != LXB_CSS_VALUE__UNDEF) {
-                return lxb_css_parser_failed(parser);
-            }
-
-            tt->full_width = type;
-            goto next;
-
-        case LXB_CSS_TEXT_TRANSFORM_FULL_SIZE_KANA:
-            if (tt->full_size_kana != LXB_CSS_VALUE__UNDEF) {
-                return lxb_css_parser_failed(parser);
-            }
-
-            tt->full_size_kana = type;
-            goto next;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-}
-
-bool
 lxb_css_property_state_text_justify(lxb_css_parser_t *parser,
                                     const lxb_css_syntax_token_t *token, void *ctx)
 {
@@ -3662,61 +3568,6 @@ lxb_css_property_state_word_wrap(lxb_css_parser_t *parser,
                                  const lxb_css_syntax_token_t *token, void *ctx)
 {
     return lxb_css_property_state_overflow_wrap(parser, token, ctx);
-}
-
-bool
-lxb_css_property_state_word_spacing(lxb_css_parser_t *parser,
-                                    const lxb_css_syntax_token_t *token, void *ctx)
-{
-    bool res;
-    lxb_css_value_type_t type;
-    lxb_css_rule_declaration_t *declar = ctx;
-
-    /* letter-spacing shares this state; both rows are `normal | <length>`. */
-    if (lxb_css_property_state_value_math(parser, token, LXB_CSS_MATH_PRODUCTION_LENGTH,
-                                          &declar->u.word_spacing->type, &declar->u.word_spacing->math, &res)) {
-        return res;
-    }
-
-    res = lxb_css_property_state_length(parser, token,
-                                        &declar->u.word_spacing->length);
-    if (res) {
-        declar->u.word_spacing->type = LXB_CSS_VALUE__LENGTH;
-
-        return lxb_css_parser_success(parser);
-    }
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
-    }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_WORD_SPACING_NORMAL:
-            declar->u.word_spacing->type = type;
-            break;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return lxb_css_parser_success(parser);
-}
-
-bool
-lxb_css_property_state_letter_spacing(lxb_css_parser_t *parser,
-                                      const lxb_css_syntax_token_t *token, void *ctx)
-{
-    return lxb_css_property_state_word_spacing(parser, token, ctx);
 }
 
 bool
@@ -7463,6 +7314,51 @@ lxb_css_property_state_column_gap(lxb_css_parser_t *parser,
     lxb_css_rule_declaration_t *declar = ctx;
 
     return lxb_css_property_state_gap_longhand(parser, token, declar->u.column_gap);
+}
+
+/* css-text-4 §8.1 "Word Spacing: the word-spacing property" and §8.2 "Tracking: the letter-spacing property":
+   `normal | <length-percentage>`, negative values included. */
+static bool
+lxb_css_property_state_spacing(lxb_css_parser_t *parser,
+                               const lxb_css_syntax_token_t *token,
+                               lxb_css_value_length_percentage_t *spacing)
+{
+    lxb_css_value_type_t type = lxb_css_property_state_css_wide(token);
+
+    if (type == LXB_CSS_VALUE__UNDEF && token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+        && lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                 lxb_css_syntax_token_ident(token)->length) == LXB_CSS_VALUE_NORMAL)
+    {
+        type = LXB_CSS_VALUE_NORMAL;
+    }
+
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        spacing->type = type;
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    return lxb_css_property_state_length_percentage(parser, token, spacing) ? lxb_css_parser_success(parser)
+                                                                            : lxb_css_parser_failed(parser);
+}
+
+bool
+lxb_css_property_state_word_spacing(lxb_css_parser_t *parser,
+                                    const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_spacing(parser, token, declar->u.word_spacing);
+}
+
+bool
+lxb_css_property_state_letter_spacing(lxb_css_parser_t *parser,
+                                      const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_spacing(parser, token, declar->u.letter_spacing);
 }
 
 /* CSS Gaps 1 §2.2 "Gap Shorthand: the gap property": `<'row-gap'> <'column-gap'>?`. A CSS-wide keyword is the

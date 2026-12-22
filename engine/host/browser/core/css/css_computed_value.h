@@ -205,6 +205,11 @@ CssGridAutoFlow css_computed_grid_auto_flow(lxb_dom_element_t *el);
    invalid declaration also computes to, is CSS_GRID_LINE_AUTO. `*out` owns its name: css_grid_line_free. */
 void css_computed_grid_line(lxb_dom_element_t *el, const char *name, CssGridLine *out);
 
+/* The used letter and word spacing of `el`'s text: css-text-4 §8.2 "Tracking: the letter-spacing property" and §8.1
+   "Word Spacing: the word-spacing property", zero for `normal`. */
+CssPx css_letter_spacing_px(lxb_dom_element_t *el);
+CssPx css_word_spacing_px(lxb_dom_element_t *el);
+
 /* CSS Gaps 1 §2.1 "Row and Column Gutters: the row-gap and column-gap properties"' computed `row-gap` (`rows`)
    or `column-gap` on `el`: "specified keyword, else a computed <length-percentage> value". False for `normal`,
    the initial value. The §2.2 `gap` shorthand and §2.4's legacy names reach the cascade as these longhands. */

@@ -1545,6 +1545,21 @@ static bool computed_outline_offset(lxb_dom_element_t *el, char *spec, CssLength
     return true;
 }
 
+/* css-text-4 §8.1 "Word Spacing: the word-spacing property" and §8.2 "Tracking: the letter-spacing property":
+   `normal` "Computes to zero". The two write that zero apart: §8.2's "for legacy reasons, a computed letter-spacing
+   of zero yields a resolved value … of normal", and Chrome 159.0.8154.112 writes `word-spacing: normal` as `0px`. */
+static bool computed_text_spacing(lxb_dom_element_t *el, CssPropertyId id, char *spec, CssLength *out)
+{
+    if (!computed_length(el, css_property_name(id), spec, out)) return false;
+    if (id == CSS_PROPERTY_WORD_SPACING) {
+        if (css_length_is_keyword(*out, CSS_KEYWORD_NORMAL)) *out = css_cv_px(css_px(0.0));
+    } else if (out->kind == CSS_LENGTH_ABSOLUTE && out->px.px == 0.0 && out->px.env == CSS_ENV_NONE) {
+        out->kind = CSS_LENGTH_KEYWORD;
+        out->keyword = CSS_KEYWORD_NORMAL;
+    }
+    return true;
+}
+
 /* ---- css-fonts-4 §2.5 "Font size: the font-size property" ------------------------------------------------- */
 
 /* Whether `el`'s family list is exactly the one generic family `monospace`, the test real Chrome selects the
@@ -1936,6 +1951,8 @@ static bool cv_length_of(lxb_dom_element_t *el, CssPropertyId id, char *spec, Cs
     if (id == CSS_PROPERTY_OUTLINE_WIDTH) return computed_line_width(el, name, spec, out);
     if (id == CSS_PROPERTY_OUTLINE_OFFSET) return computed_outline_offset(el, spec, out);
     if (id == CSS_PROPERTY_FONT_SIZE) return computed_font_size(el, spec, out);
+    if (id == CSS_PROPERTY_LETTER_SPACING || id == CSS_PROPERTY_WORD_SPACING)
+        return computed_text_spacing(el, id, spec, out);
     return computed_length(el, name, spec, out);
 }
 
@@ -2780,6 +2797,26 @@ static char *css_cv_component(const char *text, int i, int *count)
     *count = k;
     return out;
 }
+
+/* One spacing's used length, a percentage "relative to used font-size", as a Blink TextRunLayoutUnit holds it:
+   1/65536 px, cut toward zero. */
+static CssPx cv_text_spacing_px(lxb_dom_element_t *el, const char *name)
+{
+    CssLength len = css_computed_length(el, name);
+    CssPx px;
+    double cut;
+
+    if (css_length_is_keyword(len, CSS_KEYWORD_NORMAL)) return css_px(0.0);
+    px = len.kind == CSS_LENGTH_ABSOLUTE ? len.px : css_length_resolve_pct(len, css_font_size_px(el));
+    if (px.px == 0.0) return px;
+    /* A cut below one unit, after Blink's `float` has rounded the length by at most one part in 2^24. */
+    cut = 1.0 / 65536.0 + fabs(px.px) / 16777216.0;
+    return css_px_atom_enclosed("Blink TextRunLayoutUnit: trunc(px * 65536) / 65536", px, -cut, cut,
+                                trunc((double)(float)px.px * 65536.0) / 65536.0);
+}
+
+CssPx css_letter_spacing_px(lxb_dom_element_t *el) { return cv_text_spacing_px(el, "letter-spacing"); }
+CssPx css_word_spacing_px(lxb_dom_element_t *el) { return cv_text_spacing_px(el, "word-spacing"); }
 
 bool css_computed_gap(lxb_dom_element_t *el, bool rows, CssLength *out)
 {

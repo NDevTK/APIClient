@@ -2990,6 +2990,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "transition-behavior",
         "baseline-source", "alignment-baseline", "baseline-shift",
         "text-align", "text-align-last",
+        /* css-text-4 states no shorthand over these three. */
+        "text-transform", "letter-spacing", "word-spacing",
         "font-size", "line-height", "font-family", "font-style", "font-weight", "font-stretch",
         "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing",
         "font-size-adjust", "font-variation-settings",

@@ -183,7 +183,6 @@ struct lxb_css_rule_declaration {
         lxb_css_property_inset_inline_start_t    *inset_inline_start;
         lxb_css_property_inset_block_end_t       *inset_block_end;
         lxb_css_property_inset_inline_end_t      *inset_inline_end;
-        lxb_css_property_text_transform_t        *text_transform;
         lxb_css_property_text_justify_t          *text_justify;
         lxb_css_property_text_indent_t           *text_indent;
         lxb_css_property_white_space_t           *white_space;

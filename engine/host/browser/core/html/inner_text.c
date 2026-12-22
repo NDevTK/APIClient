@@ -34,6 +34,7 @@
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_box.h"
+#include "core/layout/text_transform.h"
 #include "core/layout/white_space.h"
 #include "core/loader/data_block.h"
 #include "core/svg/svg_geometry.h"
@@ -88,6 +89,8 @@ typedef struct {
     lxb_dom_element_t *generated;
     size_t pos;
     WhiteSpaceRules rules;
+    TextTransform transform;
+    uint32_t last_cp;         /* the context's character before, for text_transform_piece */
     bool in_run;              /* css-text-3 §4.1.1: the character before was a collapsible space */
     bool line_start;          /* nothing rendered since the line's beginning */
     bool pending;             /* the context's last byte is a collapsible space no content has followed */
@@ -196,6 +199,7 @@ static bool it_is_out_of_flow(lxb_dom_element_t *el)
 /* A line ends: css-text-3 §4.1.2 removes the collapsible space at its end. */
 static void it_line_end(ItState *s)
 {
+    s->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
     if (s->pending) {
         if (s->pending_text != SIZE_MAX) {
             DCHECK(s->bytes_n > 0 && s->texts[s->pending_text].len > 0,
@@ -227,13 +231,60 @@ static void it_context_begin(ItState *s, lxb_dom_element_t *container)
     s->pending = false;
     s->in_run = false;
     s->line_start = true;
+    s->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
 }
 
-/* The characters of the text held, up to one stint. Its bytes are kept as the DOM holds them, a collapsed run as
-   one space.
-   Named residual. Not covered: css-text-3 §2.1 "Case Transforms: the text-transform property", which neither this nor
-   text layout applies. Next diff builds: the property's computed value and its transform as a component both read.
-   Absence shows as: `innerText` of an element under `text-transform: uppercase` in the case the DOM holds. */
+/* One rendered character of the text held, its bytes `put[0, n)`. */
+static void it_character(JSContext *ctx, ItState *s, uint32_t cp, const char *put, size_t n)
+{
+    size_t own = s->text != NULL ? s->texts_n - 1 : SIZE_MAX;
+
+    switch (white_space_step(&s->rules, cp, &s->in_run)) {
+    case WHITE_SPACE_COLLAPSED:
+        return;
+    case WHITE_SPACE_FORCED_BREAK:
+        it_line_end(s);
+        break;
+    case WHITE_SPACE_SPACE:
+        if (s->rules.space != TEXT_RUN_SPACE_COLLAPSIBLE) {
+            it_content(s);
+            break;
+        }
+        if (s->line_start) return;   /* §4.1.2's removal at a line's beginning */
+        s->pending = true;
+        s->pending_text = own;
+        put = " ";
+        n = 1;
+        break;
+    case WHITE_SPACE_CHARACTER:
+        it_content(s);
+        break;
+    }
+    if (own == SIZE_MAX) return;
+    it_append(ctx, &s->bytes, &s->bytes_n, &s->bytes_cap, put, n);
+    s->texts[own].len += n;
+}
+
+/* `cp`, a scalar value or an unpaired surrogate, as the UTF-8 a DOM string holds it in. */
+static size_t it_encode(uint32_t cp, char out[4])
+{
+    if (cp < 0x80) { out[0] = (char)cp; return 1; }
+    if (cp < 0x800) { out[0] = (char)(0xC0 | cp >> 6); out[1] = (char)(0x80 | (cp & 0x3F)); return 2; }
+    if (cp < 0x10000) {
+        out[0] = (char)(0xE0 | cp >> 12);
+        out[1] = (char)(0x80 | (cp >> 6 & 0x3F));
+        out[2] = (char)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    out[0] = (char)(0xF0 | cp >> 18);
+    out[1] = (char)(0x80 | (cp >> 12 & 0x3F));
+    out[2] = (char)(0x80 | (cp >> 6 & 0x3F));
+    out[3] = (char)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+/* The characters of the text held, up to one stint: as the DOM holds them, or as its style's `text-transform` makes
+   them, a collapsed run as one space. */
 static void it_characters(JSContext *ctx, ItState *s)
 {
     const lxb_char_t *data;
@@ -248,38 +299,29 @@ static void it_characters(JSContext *ctx, ItState *s)
         data = box_tree_text(s->generated, &len);
     }
     while (s->pos < len && stint < 1024) {
-        const lxb_char_t *p = data + s->pos, *q = p;
-        uint32_t cp = (uint32_t)lxb_encoding_decode_valid_utf_8_single(&q, data + len);
-        size_t own = s->text != NULL ? s->texts_n - 1 : SIZE_MAX;
-        const char *put = (const char *)p;
-        size_t put_n = (size_t)(q - p);
+        if (s->transform.transform == CSS_KEYWORD_NONE) {
+            const lxb_char_t *p = data + s->pos, *q = p;
+            uint32_t cp = (uint32_t)lxb_encoding_decode_valid_utf_8_single(&q, data + len);
 
-        stint++;
-        s->pos += put_n;
-        switch (white_space_step(&s->rules, cp, &s->in_run)) {
-        case WHITE_SPACE_COLLAPSED:
-            continue;
-        case WHITE_SPACE_FORCED_BREAK:
-            it_line_end(s);
-            break;
-        case WHITE_SPACE_SPACE:
-            if (s->rules.space != TEXT_RUN_SPACE_COLLAPSIBLE) {
-                it_content(s);
-                break;
+            it_character(ctx, s, cp, (const char *)p, (size_t)(q - p));
+            s->pos += (size_t)(q - p);
+            s->last_cp = cp;
+            stint++;
+        } else {
+            CaseMapChar *c;
+            size_t n, i;
+            uint32_t units;
+
+            s->pos = text_transform_piece(&s->transform, data, len, s->pos, s->last_cp, &c, &n, &units);
+            for (i = 0; i < n; i++) {
+                char b[4];
+
+                it_character(ctx, s, c[i].cp, b, it_encode(c[i].cp, b));
             }
-            if (s->line_start) continue;   /* §4.1.2's removal at a line's beginning */
-            s->pending = true;
-            s->pending_text = own;
-            put = " ";
-            put_n = 1;
-            break;
-        case WHITE_SPACE_CHARACTER:
-            it_content(s);
-            break;
+            if (n > 0) s->last_cp = c[n - 1].cp;
+            free(c);
+            stint += units;
         }
-        if (own == SIZE_MAX) continue;
-        it_append(ctx, &s->bytes, &s->bytes_n, &s->bytes_cap, put, put_n);
-        s->texts[own].len += put_n;
     }
     layout_job_line_items_charge(stint ? stint : 1);
     if (s->pos == len) {
@@ -328,9 +370,11 @@ static bool it_context_step(JSContext *ctx, ItState *s)
         if (it_is_inline_box(s->in)) it_content(s);
         else it_line_end(s);
         s->in_run = false;
+        s->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
     } else if (box_tree_child_is_text(s->at)) {
         s->generated = lxb_dom_interface_element(s->at.node);
         s->rules = white_space_rules(s->generated);
+        s->transform = text_transform_of(s->generated);
         s->pos = 0;
     } else if (dom_node_is_text(s->at.node)) {
         lxb_dom_node_t *p = flat_tree_parent(s->at.node);
@@ -339,13 +383,17 @@ static bool it_context_step(JSContext *ctx, ItState *s)
         it_open_text(ctx, s, s->at.node);
         s->text = s->at.node;
         s->rules = white_space_rules(lxb_dom_interface_element(p));
+        s->transform = text_transform_of(lxb_dom_interface_element(p));
         s->pos = 0;
     } else if (s->at.node->type == LXB_DOM_NODE_TYPE_ELEMENT) {
         el = lxb_dom_interface_element(s->at.node);
         if (!cssom_style_ask(el)) return false;
         d = css_computed_display(el);
         if (css_display_spells(d, CSS_KEYWORD_NONE) || it_is_out_of_flow(el)) {
-            /* Out of flow, so the characters on its two sides are adjacent. */
+            /* Out of flow, so the characters on its two sides are adjacent; a float parts their words, as
+               text_run_measure_add_float has it. */
+            if (!css_display_spells(d, CSS_KEYWORD_NONE) && block_flow_is_floated(el))
+                s->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
         } else if (phrasing_break_of(el) == PHRASING_BREAK_FORCED) {
             it_line_end(s);
         } else if (phrasing_break_of(el) == PHRASING_BREAK_OPPORTUNITY) {
@@ -357,6 +405,7 @@ static bool it_context_step(JSContext *ctx, ItState *s)
         } else if (d.kind == CSS_DISPLAY_PAIR && d.outer == CSS_KEYWORD_INLINE) {
             it_content(s);             /* an atomic inline */
             s->in_run = false;
+            s->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
         } else {
             it_line_end(s);
         }
@@ -407,25 +456,57 @@ static void it_emit_required(ItState *s, uint8_t count)
     if (s->any && s->required < count) s->required = count;
 }
 
-/* `unknown` as the text its node renders as. The tree holds the unknown's shape, so where white space processing
-   changed nothing the text is the unknown itself; otherwise it derives from it, its example processed alike. */
+/* `*data[0, *len)` as `t` transforms it, js_malloc'd at `*data`. */
+static void it_transform_example(JSContext *ctx, const TextTransform *t, const char *text, char **data, size_t *len)
+{
+    size_t n = *len, pos = 0, cap = 0, i, k;
+    uint32_t last = TEXT_TRANSFORM_NO_CHARACTER, units;
+
+    *data = NULL;
+    *len = 0;
+    while (pos < n) {
+        CaseMapChar *c;
+
+        pos = text_transform_piece(t, (const lxb_char_t *)text, n, pos, last, &c, &k, &units);
+        for (i = 0; i < k; i++) {
+            char b[4];
+
+            it_append(ctx, data, len, &cap, b, it_encode(c[i].cp, b));
+        }
+        if (k > 0) last = c[k - 1].cp;
+        free(c);
+    }
+}
+
+/* `unknown` as the text its node renders as. The tree holds the unknown's shape, so where no transform applies and
+   white space processing changed nothing the text is the unknown itself; otherwise it derives from it, its example
+   processed alike. */
 static JSValue it_unknown_text(JSContext *ctx, JSValueConst unknown, const lxb_dom_node_t *text, const char *data,
-                               size_t len, const WhiteSpaceRules *rules)
+                               size_t len, const WhiteSpaceRules *rules, const TextTransform *transform)
 {
     const lxb_dom_character_data_t *cd = (const lxb_dom_character_data_t *)text;
     JSValue ex, out = JS_UNDEFINED;
     JSValueConst op[1] = { unknown };
 
-    if (cd->data.length == len && memcmp(cd->data.data, data, len) == 0) return JS_DupValue(ctx, unknown);
+    if (transform->transform == CSS_KEYWORD_NONE && cd->data.length == len && memcmp(cd->data.data, data, len) == 0)
+        return JS_DupValue(ctx, unknown);
     ex = concolic_example(ctx, unknown);
     if (JS_IsString(ex)) {
         size_t n = 0, o = 0;
         const char *e = JS_ToCStringLen(ctx, &n, ex);
-        const lxb_char_t *p = (const lxb_char_t *)e, *end = p + n;
-        char *b = js_malloc(ctx, n + 1);
+        const lxb_char_t *p, *end;
+        char *b, *changed = NULL;
         bool run = false;
 
-        CHECK(e != NULL && b != NULL, "innerText could not process an unknown's example");
+        CHECK(e != NULL, "innerText could not read an unknown's example");
+        p = (const lxb_char_t *)e;
+        if (transform->transform != CSS_KEYWORD_NONE) {
+            it_transform_example(ctx, transform, e, &changed, &n);
+            p = (const lxb_char_t *)changed;
+        }
+        end = p + n;
+        b = js_malloc(ctx, n + 1);
+        CHECK(b != NULL, "innerText could not process an unknown's example");
         while (p < end) {
             const lxb_char_t *q = p;
             uint32_t cp = (uint32_t)lxb_encoding_decode_valid_utf_8_single(&q, end);
@@ -442,6 +523,7 @@ static JSValue it_unknown_text(JSContext *ctx, JSValueConst unknown, const lxb_d
         if (o > 0 && rules->space == TEXT_RUN_SPACE_COLLAPSIBLE && b[o - 1] == ' ') o--;
         out = JS_NewStringLen(ctx, b, o);
         js_free(ctx, b);
+        js_free(ctx, changed);
         JS_FreeCString(ctx, e);
     }
     JS_FreeValue(ctx, ex);
@@ -467,9 +549,15 @@ static void it_emit_text(JSContext *ctx, ItState *s, const lxb_dom_node_t *n, co
 
     if (len != 0 && concolic_is(slot)) {
         WhiteSpaceRules rules = { TEXT_RUN_SPACE_PRESERVED, true, false };
+        TextTransform transform = { CSS_KEYWORD_NONE, "" };
 
-        if (!s->raw) rules = white_space_rules(lxb_dom_interface_element(flat_tree_parent(n)));
-        it_emit_unknown(ctx, s, it_unknown_text(ctx, slot, n, data, len, &rules));
+        if (!s->raw) {
+            lxb_dom_element_t *parent = lxb_dom_interface_element(flat_tree_parent(n));
+
+            rules = white_space_rules(parent);
+            transform = text_transform_of(parent);
+        }
+        it_emit_unknown(ctx, s, it_unknown_text(ctx, slot, n, data, len, &rules, &transform));
     } else {
         it_emit(ctx, s, data, len);
     }

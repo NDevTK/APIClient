@@ -2675,67 +2675,6 @@ lxb_css_property_inset_inline_end_serialize(const void *style,
     return lxb_css_property_top_serialize(style, cb, ctx);
 }
 
-/* Text-transform. */
-
-LXB_API void *
-lxb_css_property_text_transform_create(lxb_css_memory_t *memory)
-{
-    return lexbor_mraw_calloc(memory->mraw,
-                              sizeof(lxb_css_property_text_transform_t));
-}
-
-LXB_API void *
-lxb_css_property_text_transform_destroy(lxb_css_memory_t *memory,
-                                        void *style, bool self_destroy)
-{
-    return lxb_css_property__undef_destroy(memory, style, self_destroy);
-}
-
-LXB_API lxb_status_t
-lxb_css_property_text_transform_serialize(const void *style,
-                                          lexbor_serialize_cb_f cb, void *ctx)
-{
-    bool ws_print;
-    lxb_status_t status;
-    const lxb_css_property_text_transform_t *tt = style;
-
-    static const lexbor_str_t str_ws = lexbor_str(" ");
-
-    ws_print = false;
-
-    if (tt->type_case != LXB_CSS_VALUE__UNDEF) {
-        status = lxb_css_value_serialize(tt->type_case, cb, ctx);
-        if (status != LXB_STATUS_OK) {
-            return status;
-        }
-
-        ws_print = true;
-    }
-
-    if (tt->full_width != LXB_CSS_VALUE__UNDEF) {
-        if (ws_print) {
-            lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
-        }
-
-        status = lxb_css_value_serialize(tt->full_width, cb, ctx);
-        if (status != LXB_STATUS_OK) {
-            return status;
-        }
-
-        ws_print = true;
-    }
-
-    if (tt->full_size_kana != LXB_CSS_VALUE__UNDEF) {
-        if (ws_print) {
-            lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
-        }
-
-        return lxb_css_value_serialize(tt->full_size_kana, cb, ctx);
-    }
-
-    return LXB_STATUS_OK;
-}
-
 /* Text-justify. */
 
 LXB_API void *
@@ -3010,7 +2949,7 @@ LXB_API lxb_status_t
 lxb_css_property_word_spacing_serialize(const void *style,
                                         lexbor_serialize_cb_f cb, void *ctx)
 {
-    return lxb_css_value_length_type_sr(style, cb, ctx);
+    return lxb_css_value_length_percentage_sr(style, cb, ctx);
 }
 
 /* Letter-spacing. */
@@ -3033,7 +2972,7 @@ LXB_API lxb_status_t
 lxb_css_property_letter_spacing_serialize(const void *style,
                                           lexbor_serialize_cb_f cb, void *ctx)
 {
-    return lxb_css_value_length_type_sr(style, cb, ctx);
+    return lxb_css_value_length_percentage_sr(style, cb, ctx);
 }
 
 /* Hanging-punctuation. */

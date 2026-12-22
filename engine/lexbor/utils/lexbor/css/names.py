@@ -262,7 +262,7 @@ styles = {
 
     # https://drafts.csswg.org/css-text-3/
 
-    "text-transform": {"values": ["none", "capitalize", "uppercase", "lowercase", "full-width", "full-size-kana"], "initial": "&(lxb_css_property_text_transform_t) {.type_case = LXB_CSS_TEXT_TRANSFORM_NONE, .full_width = LXB_CSS_PROPERTY__UNDEF, .full_size_kana = LXB_CSS_PROPERTY__UNDEF}"},
+    "text-transform": {"values": ["none", "capitalize", "uppercase", "lowercase", "math-auto"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
     # css-text-4 §7.1 "Text Alignment: the text-align shorthand" makes text-align a shorthand of text-align-all
     # and text-align-last, with match-parent and justify-all. Chrome 155 (Chrome for Testing 155.0.8059.84,
     # measured with CSS.supports and style.textAlign) has no text-align-all, keeps text-align-last as its own
@@ -279,8 +279,8 @@ styles = {
     "hyphens": {"values": ["none", "manual", "auto"], "initial": "&(lxb_css_property_hyphens_t) {.type = LXB_CSS_HYPHENS_MANUAL}"},
     "overflow-wrap": {"values": ["normal", "break-word", "anywhere"], "initial": "&(lxb_css_property_overflow_wrap_t) {.type = LXB_CSS_OVERFLOW_WRAP_NORMAL}"},
     "word-wrap": {"values": ["normal", "break-word", "anywhere"], "initial": "&(lxb_css_property_word_wrap_t) {.type = LXB_CSS_WORD_WRAP_NORMAL}"},
-    "word-spacing": {"values": ["normal", "_length", "_math"], "initial": "&(lxb_css_property_word_spacing_t) {.type = LXB_CSS_WORD_SPACING_NORMAL}"},
-    "letter-spacing": {"values": ["normal", "_length", "_math"], "initial": "&(lxb_css_property_letter_spacing_t) {.type = LXB_CSS_LETTER_SPACING_NORMAL}"},
+    "word-spacing": {"values": ["normal", "_length", "_percentage", "_math"], "initial": "&(lxb_css_property_word_spacing_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "letter-spacing": {"values": ["normal", "_length", "_percentage", "_math"], "initial": "&(lxb_css_property_letter_spacing_t) {.type = LXB_CSS_VALUE_NORMAL}"},
     "hanging-punctuation": {"values": ["none", "first", "force-end", "allow-end", "last"], "initial": "&(lxb_css_property_hanging_punctuation_t) {.type_first = LXB_CSS_HANGING_PUNCTUATION_NONE}"},
 
     # https://drafts.csswg.org/css-fonts/
