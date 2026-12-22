@@ -146,6 +146,19 @@ fn after_acts(json: &str) -> Option<String> {
     }
 }
 
+/// The names a body holds at its top, or None where it has none: a text, an array or bytes.
+fn fields_sent(b: &Body) -> Option<String> {
+    let BodyContent::Composed(c) = &b.content else {
+        return None;
+    };
+    let top = c.nodes.iter().filter(|n| n.depth == 1);
+    let names: Vec<&str> = top
+        .filter_map(|n| n.name.as_ref())
+        .map(|n| n.text.as_str())
+        .collect();
+    (!names.is_empty()).then(|| format!("sends {}", names.join(", ")))
+}
+
 /// When the page sends `a`, what an attacker chooses of it, and whether it spends the person's session, each in a few
 /// words.
 fn when_sent(a: &ApiRow) -> Vec<String> {
@@ -157,6 +170,7 @@ fn when_sent(a: &ApiRow) -> Vec<String> {
     }];
     let acts = a.witnesses.iter().flatten().find_map(|w| w.acts.as_deref());
     said.extend(acts.and_then(after_acts));
+    said.extend(a.body.as_ref().and_then(fields_sent));
     if let Some(r) = &a.attacker {
         let part = if r.address.is_some() {
             "the address"
@@ -209,6 +223,12 @@ fn observed(o: &ObservedRow) -> Record {
     };
     let answers: BTreeSet<String> = o.requests.iter().map(answer).collect();
     said.extend(answers);
+    let fields: BTreeSet<String> = o
+        .requests
+        .iter()
+        .filter_map(|r| fields_sent(r.body.as_ref()?))
+        .collect();
+    said.extend(fields);
     if o.requests.iter().any(|r| !r.cookies.is_empty()) {
         said.push("with cookies".to_owned());
     }
@@ -674,6 +694,10 @@ impl RecordList {
             send: match (&self.form, row) {
                 (Some(_), _) => Some("Send"),
                 (None, Some(Row::Api(a))) => SendForm::new(a).map(|_| "Send\u{2026}"),
+                // A page's navigation or a file's load is no request its code composes.
+                (None, Some(Row::Observed(o))) if o.kind == RequestKind::Call => {
+                    SendForm::sent(&o.key.method, &o.requests[0]).map(|_| "Send\u{2026}")
+                }
                 (None, _) => None,
             },
             form: self.form.is_some(),
@@ -788,10 +812,20 @@ impl RecordList {
         else {
             return;
         };
-        if let Some(Row::Api(a)) = store.feed().get(key)
-            && let Some(form) = SendForm::new(a)
-        {
-            self.form = Some(SendView::new(form, store.seen_in(key).to_vec()));
+        let form = match store.feed().get(key) {
+            Some(Row::Api(a)) => {
+                SendForm::new(a).map(|f| SendView::new(f, store.seen_in(key).to_vec()))
+            }
+            // The first of its requests, which a copy takes too.
+            Some(Row::Observed(o)) => SendForm::sent(&o.key.method, &o.requests[0]).map(|f| {
+                let mut v = SendView::new(f, store.sent_by(&o.key, 0).to_vec());
+                v.cookies = !o.requests[0].cookies.is_empty();
+                v
+            }),
+            _ => None,
+        };
+        if form.is_some() {
+            self.form = form;
             self.detail_first = 0;
         }
     }
@@ -1173,8 +1207,7 @@ mod tests {
         let d = l.view(99, &feed, &[]).detail.expect("the detail is shown");
         assert_eq!(
             (d.title.as_str(), d.send),
-            ("GET /orders?q=b%20c", None),
-            "no document is stated to send it as"
+            ("GET /orders?q=b%20c", Some("Send\u{2026}"))
         );
         let has = |label: &str, value: &str| {
             let line = d.lines.iter().find(|l| l.label == label);

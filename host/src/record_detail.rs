@@ -490,7 +490,7 @@ fn observed(l: &mut Lines, row: &ObservedRow) {
     for (k, o) in row.requests.iter().enumerate() {
         let title = match (row.requests.len(), k) {
             (1, _) => "Request".to_owned(),
-            (n, 0) => format!("Request 1 of {n}, which Copy takes"),
+            (n, 0) => format!("Request 1 of {n}, which Copy and Send take"),
             (n, k) => format!("Request {} of {n}", k + 1),
         };
         request(
