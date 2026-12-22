@@ -4335,6 +4335,7 @@ void flow_sale_begin(Flow *f) {
     DCHECK(g_sale_of == NULL, "a sale began inside another — the refusal edge is latched while a sale runs");
     DCHECK((f->ix_in != 0) != (flow_host_owed(f) != 0),
            "a member to sell stands in the order's index and on the host-owed list, or on neither");
+    DCHECK_NO_TAKE(f);   /* its stand-ins compact the register next */
     g_sale_of = f;
 #if APICLIENT_DEV
     flow_sale_key_read(f, &g_sale_key);
@@ -4401,6 +4402,11 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
 
 /* The part of a release a park record does not read (flow.h): the compile, the continuations and frames, the
    other agents' realms, the owed replies, the heap delta and the DOM head and base, and the pin blob. */
+void flow_orphan_walk_end(JSContext *ctx, Flow *f) {
+    JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
+    f->orphan_walk = NULL;
+}
+
 void flow_release_bulk(JSContext *ctx, Flow *f) {
     DCHECK(f != g_running,
            "the running flow was released — its heap delta, document writes and decision state are live rather than "
@@ -4415,10 +4421,7 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
     if (f->cold)        { }
     else if (f->ix_in)  flow_ix_remove(f);
     else if (!f->held)  flow_owed_unlink(f);
-    /* An orphan take it rests inside ends unfinished, before anything its reach marked is released; the flow's next
-       ask, if it has one, walks again. */
-    JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
-    f->orphan_walk = NULL;
+    flow_orphan_walk_end(ctx, f);
     /* And the parked continuations are released here, because the flow owns them: every park takes a reference that
        only the resume gives back. Each park's disposer rides the park (quickjs.h's JSFlowParkFreeFn), so this calls one
        function over the set. `paged` does not excuse it: flow_release's work-item assert is about a dropped item, while
@@ -6355,6 +6358,7 @@ int flow_job_retract_external(JSContext *ctx, Flow *f) {
     int d = flow_deliver_pending(f), back = 0, i;
     JSValue q;
 
+    DCHECK_NO_TAKE(f);
     /* A sale at the allocator's floor hands back here, so a member holding no routed task allocates nothing. */
     if (flow_job_external(f) == 0) return 0;
     q = JS_NewArray(ctx);

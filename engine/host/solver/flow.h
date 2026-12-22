@@ -2678,6 +2678,16 @@ void  flow_release(JSContext *ctx, Flow *f);
    cold out of the order's index or the host-owed list. flow_release then frees the remainder. Asserts the flow
    is not switched in and not released twice. */
 void  flow_release_bulk(JSContext *ctx, Flow *f);
+/* An orphan take the flow rests inside ends unfinished; its next ask, if it has one, walks again. The take's reach
+   holds raw marks over the flow's world, so this comes before anything of that world is released: at the head of
+   flow_release_bulk, and of a sale's hand-backs, which release the register's records ahead of the bulk. */
+void  flow_orphan_walk_end(JSContext *ctx, Flow *f);
+/* Asked where a member that is not running has its register or its queues written. */
+#define DCHECK_NO_TAKE(f)                                                                                      \
+    DCHECKF((f)->orphan_walk == NULL,                                                                          \
+            "world %s.%u is written while it rests inside an orphan take, whose reach holds raw marks over what " \
+            "the write releases; end the take first (flow_orphan_walk_end)", world_doc_name((f)->world.doc),    \
+            (unsigned)(f)->world.serial)
 /* A sale (the pager's, engine.c): `f` stays a registry member as a cold-resident stub (`cold`). Begin takes it
    out of the order's index or the host-owed list and marks it; the caller then builds its stand-in register and
    runs flow_release_bulk, which for a stub also gives back its queued jobs and a drive's function (the drive is

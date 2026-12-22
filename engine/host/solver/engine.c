@@ -2282,6 +2282,7 @@ void engine_cancel_entry(JSContext *ctx, Flow *f, int slot) {
    with the zone, as engine_cancel_entry does, and no machine of theirs is suspended to say so at its fini. A
    synchronous one is counted with the sale's requests (g_paged_reqs), an asynchronous one here. */
 static void flow_hand_sends(JSContext *ctx, Flow *f) {
+    DCHECK_NO_TAKE(f);
     for (int i = 0, n = pending_count(f->pending); i < n; i++) {
         JSValue e = pending_entry(f->pending, i);
         if (pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ && !pending_get_int(e, PEND_HAVE_VALUE)) {
@@ -3250,6 +3251,7 @@ static void engine_retract_span(JSContext *ctx, Flow *only)
 static void engine_retract_flow(JSContext *ctx, Flow *f)
 {
     DCHECK(f != NULL, "a question was handed back on no flow at all");
+    DCHECK_NO_TAKE(f);
     engine_retract_span(ctx, f);
 }
 
@@ -17058,6 +17060,7 @@ static bool engine_park_step(JSContext *ctx)
             engine_residency_charge(THREAD_WORK_UNITS_PER_PARK_VISIT);
             engine_park_shed_stub(ctx, f);
             if (flow_cold(f) && f->restore == NULL) engine_trail_arrivals(f);
+            flow_orphan_walk_end(ctx, f);
             flow_job_retract_external(ctx, f);
         }
         engine_retract_operations(ctx);
@@ -18547,6 +18550,8 @@ static int engine_sale_release(Flow *tail) {
     /* The synchronous requests leave with the flow, counted (see g_paged_reqs); an answered HOSTREQ entry still
        awaits answers from other peer timelines and stays counted. */
     g_paged_reqs += pending_count_kind(tail->pending, FLOW_PENDING_HOSTREQ);
+    /* The hand-backs and the stand-ins below release records of the member's register, ahead of its bulk. */
+    SALE_STEP(funded, "flow_orphan_walk_end", flow_orphan_walk_end(g_sess_ctx, tail));
     /* The debt that leaves by being given back: a recipe cannot carry a rendezvous token (engine.h: it is the
        zone's name, has no generation, and does not outlive the zone's session), so the question is returned rather
        than parked. Per flow, because this is a partial park: the instance keeps running and the operation is
