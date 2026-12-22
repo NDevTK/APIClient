@@ -674,7 +674,7 @@ static void window_message_send_remote(JSContext *ctx, JSValueConst target, JSVa
         CHECK(notice != NULL, "window message: OOM building the cross-instance post notice");
         snprintf(notice, strlen(op) + sizeof clock + 2, "%s\t%s", op, clock);
     }
-    engine_host_notify(ctx, notice);
+    engine_routed_notify(ctx, notice);
     free(notice);
     free(head);
     free(op);

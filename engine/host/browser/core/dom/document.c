@@ -2551,7 +2551,7 @@ static void document_report_load_to_container(JSContext *ctx, JSValueConst proxy
     CHECK(notice != NULL, "document: OOM building a child's load report — a dropped one is an `<iframe>` whose "
                           "`load` never fires at its container");
     snprintf(notice, cap, "%s\t%s\t%s", head, child, clock);
-    engine_host_notify(ctx, notice);
+    engine_routed_notify(ctx, notice);
     lexbor_free(notice);
     free(head);
 }
