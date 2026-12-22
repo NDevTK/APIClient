@@ -2453,6 +2453,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pacedclock.h"
 #include "fixture/pacedmessage.h"
 #include "fixture/repost.h"
+#include "fixture/persontype.h"
 #include "fixture/personwheel.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
@@ -3238,6 +3239,7 @@ TF_DOCS[] = {
     { "pacedclock", HTML_PACEDCLOCK },
     { "pacedmessage", HTML_PACEDMESSAGE },
     { "repost", HTML_REPOST },
+    { "persontype", HTML_PERSONTYPE },
     { "personwheel", HTML_PERSONWHEEL },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
