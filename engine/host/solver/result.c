@@ -1849,6 +1849,7 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(reply_dropped, pending_index_dropped_total());
     METRIC_SET(reply_outstanding, pending_index_keyed_now());
     METRIC_SET(reply_records, (long)reply_record_last_id());
+    METRIC_SET(reply_answers, (long)reply_record_answers());
     METRIC_SET(reply_trail_rows, reply_trail_rows_total());
     METRIC_SET(paged_reqs, e.paged_reqs);
     METRIC_SET(paged_asks, e.paged_asks);

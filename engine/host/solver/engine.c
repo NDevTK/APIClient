@@ -97,6 +97,9 @@
 #include "solver/reply_decode.h" /* …and what the reply body itself teaches — see engine_provide */
 #include "solver/reply_body.h"   /* a streamed reply's pieces after its head */
 #include "solver/pending_index.h" /* which records a reply answers, without walking the frontier to find out */
+#include "solver/reply_bytes.h"
+#include "solver/reply_value.h"   /* a reply the zone stated before */
+#include "core/crypto/secure_hash.h"
 #include "solver/reply_record.h"  /* the answered sends, and the trail of them a flow's path has taken */
 #include "solver/assumption_log.h"
 #include "solver/named_callback.h"
@@ -5812,7 +5815,8 @@ Flow *engine_frontier_unrested(void) {
 
 /* See engine.h. */
 JSValue engine_reply_record(JSContext *ctx, const char *json, const uint8_t *body, size_t n) {
-    JSValue v;
+    uint8_t digest[REPLY_VALUE_DIGEST_LEN];
+    JSValue v, buf = JS_UNDEFINED;
 
     DCHECK(json != NULL, "a reply record was built from no text — a network error is the JSON `null`");
     DCHECK(body != NULL || n == 0,
@@ -5822,6 +5826,23 @@ JSValue engine_reply_record(JSContext *ctx, const char *json, const uint8_t *bod
     /* The record's allocations, its body's copy among them, sell at rest when refused: the zone's bytes are the
        only copy this engine is offered, so memory decides where members live, never whether the reply lands. */
     engine_rest_arm();
+    /* A reply the zone stated before is the value it was then. */
+    if (body != NULL) {
+        SecureHash h;
+
+        secure_hash_init(&h, SECURE_HASH_SHA256);
+        secure_hash_update(&h, (const uint8_t *)json, strlen(json));
+        secure_hash_finish(&h, digest, sizeof digest);
+        buf = reply_bytes_intern(ctx, body, n);
+        CHECK(!JS_IsException(buf), "engine: a delivered reply's body is larger than the instance's whole memory "
+                                    "limit, which no relocation can fund");
+        v = reply_value_held(ctx, digest, buf);
+        if (!JS_IsUndefined(v)) {
+            JS_FreeValue(ctx, buf);
+            engine_rest_disarm();
+            return v;
+        }
+    }
     v = JS_ParseJSONHostRecord(ctx, json, strlen(json), "<reply>");
     if (JS_IsException(v)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
@@ -5833,15 +5854,23 @@ JSValue engine_reply_record(JSContext *ctx, const char *json, const uint8_t *bod
     }
     /* §2.2.4 Bodies' body onto §2.2.6 Responses' response, in core/fetch/fetch.h, which owns both. A network
        error has no response, so a body beside one is a host answering a failure and a payload at once. */
-    if (JS_IsObject(v))
+    if (JS_IsObject(v)) {
         fetch_reply_set_body(ctx, v, body, n);
-    else
+        /* A streamed head's body grows after it is delivered, so its record is its own. */
+        if (body != NULL) {
+            JSValue stream = JS_GetPropertyStr(ctx, v, "stream");
+
+            if (JS_IsUndefined(stream)) reply_value_hold(ctx, digest, buf, v);
+            JS_FreeValue(ctx, stream);
+        }
+    } else
         DCHECK(n == 0,
                "a NETWORK ERROR arrived carrying bytes — Fetch §2.2.6 Responses defines a network error as "
                "a response whose body is null, and the delivery machine rejects on it rather than reading "
                "one, so these bytes name a reply the trusted zone did and did not have at the same time "
                "(§5.6 stood on this sentence and is Fetch methods, where fetch() REJECTS over a network "
                "error rather than where one is defined)");
+    JS_FreeValue(ctx, buf);
     engine_rest_disarm();
     return v;
 }
