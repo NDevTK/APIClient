@@ -40,6 +40,17 @@ static const char HTML_EVENTSECOND[] =
     "  db.onabort = function (e) { esSay('d')(e); fetch('/api/es/idb?l=' + esLog.join('.')); };"
     "  s.add(1, 1); s.add(2, 1).onerror = esSay('r');"
     "};"
+    /* The connection's handler that one world replaces before the request fails. */
+    "var ewArm = 'kept', ewOpen = indexedDB.open('ew', 1);"
+    "ewOpen.onupgradeneeded = function () { ewOpen.result.createObjectStore('s'); };"
+    "ewOpen.onsuccess = function () {"
+    "  var db = ewOpen.result, s;"
+    "  db.onerror = function (e) { fetch('/api/es/world?h=' + ewArm + '_first' + e.target.constructor.name.slice(3, 5)); };"
+    "  if (location.hash.length > 3) {"
+    "    ewArm = 'set'; db.onerror = function (e) { fetch('/api/es/world?h=' + ewArm + '_second' + e.eventPhase); };"
+    "  }"
+    "  s = db.transaction('s', 'readwrite').objectStore('s'); s.add(1, 1); s.add(2, 1);"
+    "};"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

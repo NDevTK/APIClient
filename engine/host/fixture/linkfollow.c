@@ -28,6 +28,14 @@ static void probes_linkfollow(const char *js, Probe *tab, int *n) {
              "the navigate events of the three clicks, or the address after them, are not Chrome's");
     const Probe down[] = { { "linkfollow-download", tt, "id='lfDown'", SESS_EXPLORE, why } };
     probes_append(tab, n, down, 1);
+
+    why = NULL; tt = 1;
+    FORK_ROW(js, &tt, &why, "/api/lf/world", "h", "the link's fragment and the address its click left", "lf_lf", "other_other");
+    fold_row(&tt, &why, !param_value_is(js, "/api/lf/world", "h", "lf_other") &&
+                        !param_value_is(js, "/api/lf/world", "h", "other_lf"),
+             "a click moved one world's address by the other's link");
+    const Probe world[] = { { "linkfollow-world", tt, "lfPing.hash = 'other'", SESS_EXPLORE, why } };
+    probes_append(tab, n, world, 1);
 }
 
 static void probes_linkunk(const char *js, Probe *tab, int *n) {
@@ -50,6 +58,11 @@ static void probes_linkunk(const char *js, Probe *tab, int *n) {
              "the setter wrote the example back, so the search names no source");
     const Probe parts[] = { { "linkunk-parts", tt, "luSet.hash = 'z'", SESS_EXPLORE, why } };
     probes_append(tab, n, parts, 1);
+
+    why = NULL; tt = 1;
+    FORK_ROW(js, &tt, &why, "/api/lu/world", "h", "the fragment set on a link with an unknown href", "z", "w");
+    const Probe world[] = { { "linkunk-world", tt, "luSet.hash = 'w'", SESS_EXPLORE, why } };
+    probes_append(tab, n, world, 1);
 }
 
 TF_ROWS(probes_linkfollow);

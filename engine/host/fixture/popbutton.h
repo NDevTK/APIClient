@@ -62,24 +62,36 @@ static const char HTML_POPBUTTON[] =
     "var pbPop = pbGet('pbP'); pbPop.showPopover(); pbPop.popover = 'manual'; pbLog.push(pbOpen('pbP')); pbPop.showPopover();"
     "pbPop.remove(); pbLog.push(pbPop.matches(':popover-open')); document.body.append(pbPop); pbLog.push(pbOpen('pbP'));"
     "pbSay('gone');"
+    /* Each world's own popover state and top layer: `pbQ` is open under every world, and `pbP` above it in one. */
+    "pbPop.popover = 'auto'; if (location.hash.length > 3) pbPop.showPopover();"
+    "setTimeout(function () {"
+    "  var top = document.elementFromPoint(innerWidth / 2, innerHeight / 2);"
+    "  fetch('/api/pb/world?s=' + pbOpen('pbP') + pbOpen('pbQ') + (top && top.closest('[popover]') || {}).id);"
+    "}, 0);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
 
 /* A person's click outside the open popovers hides them before the click event; one inside the outer popover hides the
-   inner one alone. */
+   inner one alone. The world that hid them itself has none to dismiss, so its click fires no `beforetoggle`. */
 static const char HTML_POPDISMISS[] =
     "<!doctype html><html><body>"
     "<p id='pdOut'>outside</p>"
     "<div id='pdA' popover>outer<div id='pdB' popover>inner</div></div>"
     "<script>"
+    "var pdWorld = 'open', pdLog = '';"
     "function pdOpen(id) { return document.getElementById(id).matches(':popover-open') ? 1 : 0; }"
     "['pdOut', 'pdA'].forEach(function (i) {"
     "  document.getElementById(i).addEventListener('click', function pdClick(e) {"
-    "    fetch('/api/pd/' + i + '?s=' + pdOpen('pdA') + pdOpen('pdB') + (e.isTrusted ? 't' : 'f'));"
+    "    fetch('/api/pd/' + i + '?s=' + pdOpen('pdA') + pdOpen('pdB') + (e.isTrusted ? 't' : 'f') + '&w=' + pdWorld + pdLog);"
     "  });"
     "});"
+    "['pdA', 'pdB'].forEach(function (i) {"
+    "  document.getElementById(i).addEventListener('beforetoggle', function (e) { pdLog += '_' + i + e.newState[0]; });"
+    "});"
     "document.getElementById('pdA').showPopover(); document.getElementById('pdB').showPopover();"
+    "if (location.hash.length > 3) { pdWorld = 'shut'; document.getElementById('pdA').hidePopover(); }"
+    "pdLog = '';"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

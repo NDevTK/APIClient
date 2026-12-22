@@ -15,6 +15,7 @@ static const char HTML_CHECKACT[] =
     "<input type='checkbox' id='caBox'>"
     "<input type='radio' name='can' id='caRad1' checked><input type='radio' name='can' id='caRad2'>"
     "<label id='caLab'>terms<input type='checkbox' id='caTerms'></label>"
+    "<input type='checkbox' id='caWorld'>"
     "<script>"
     "var caVia = false;"
     "function caGet(id) { return document.getElementById(id); }"
@@ -28,6 +29,12 @@ static const char HTML_CHECKACT[] =
     "caGet('caTerms').addEventListener('change', function caTermsChange() {"
     "  if (caVia) fetch('/api/ca/terms?on=' + caGet('caTerms').checked);"
     "});"
+    /* The handler property that one world replaces: each world's click runs that world's handler. */
+    "var caArm = 'kept';"
+    "caGet('caWorld').onchange = function caWorldFirst() { fetch('/api/ca/world?h=' + caArm + '_first'); };"
+    "if (location.hash.length > 3) {"
+    "  caArm = 'set'; caGet('caWorld').onchange = function caWorldSecond() { fetch('/api/ca/world?h=' + caArm + '_second'); };"
+    "}"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

@@ -16,13 +16,18 @@ static const char HTML_LINKFOLLOW[] =
     "<a id='lfDown' href='/api/lf/file' download='a.txt'>b</a>"
     "<a id='lfStop' href='/api/lf/stopped' download>c</a>"
     "<script>"
-    "var lfLog = [];"
+    "var lfLog = [], lfKey = location.hash;"
     "navigation.addEventListener('navigate', function (e) {"
     "  lfLog.push(e.sourceElement.id + '_' + e.downloadRequest + '_' + e.navigationType + '_' + e.hashChange);"
     "  if (e.sourceElement.id === 'lfStop') e.preventDefault();"
     "});"
     "['lfPing', 'lfDown', 'lfStop'].forEach(function (i) { document.getElementById(i).click(); });"
     "fetch('/api/lf/log?l=' + lfLog.join('.') + '&h=' + location.hash.slice(1) + '&p=' + lfDown.ping.length);"
+    /* One world's link has another fragment, and each world's click moves that world's own address. */
+    "lfPing.ping = ''; if (lfKey.length > 3) lfPing.hash = 'other';"
+    "setTimeout(function () {"
+    "  lfPing.click(); fetch('/api/lf/world?h=' + lfPing.hash.slice(1) + '_' + location.hash.slice(1));"
+    "}, 0);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
@@ -35,6 +40,8 @@ static const char HTML_LINKUNK[] =
     "var luHash = location.hash.slice(1);"
     "var luSet = document.createElement('a'); luSet.href = '/api/lu/set?q=' + luHash; luSet.hash = 'z';"
     "fetch('/api/lu/parts?p=' + luSet.pathname + '&h=' + luSet.hash.slice(1) + '&s=' + luSet.search.slice(3));"
+    "if (luHash.length > 2) luSet.hash = 'w';"
+    "fetch('/api/lu/world?h=' + luSet.hash.slice(1) + '&s=' + luSet.search.slice(3));"
     "var luGo = document.createElement('a'); luGo.href = '/api/lu/page?q=' + luHash; luGo.click();"
     "</script>"
     TF_CANVAS_INK
