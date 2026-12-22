@@ -3225,9 +3225,11 @@ char **flow_priced_set(const Flow *f, int *n) {
     return a.e;
 }
 
-int flow_priced_log(const Flow *f) {
-    int a = 0, v = 0, set = 0;
+int flow_priced_log(Flow *f) {
+    int a = f->priced_log.slots, v = f->priced_log.env, set = f->priced_log.set;
 
+    DCHECKF(a <= f->assumed_slots_n && v <= f->env_slots_n, "a path's assumption set covers %d and %d slots of its %d "
+            "and %d", a, v, f->assumed_slots_n, f->env_slots_n);
     while (a < f->assumed_slots_n || v < f->env_slots_n) {
         const int aat = a < f->assumed_slots_n ? f->assumed_slots[a] : INT_MAX;
         const int vat = v < f->env_slots_n ? f->env_slots[v] : INT_MAX;
@@ -3237,8 +3239,14 @@ int flow_priced_log(const Flow *f) {
         set = assumption_log_extend(set, &(WitEntry){ .what = WIT_PRICED, .subject = (char *)name,
                                                       .value = (char *)flow_priced_token(kind) });
     }
+    f->priced_log.set = set;
+    f->priced_log.slots = a;
+    f->priced_log.env = v;
     return set;
 }
+
+/* `f`'s priced lists lost a decision, or took one under those its assumption set covers. */
+static void flow_priced_log_drop(Flow *f) { memset(&f->priced_log, 0, sizeof f->priced_log); }
 
 /* A priced count moved: the member stands in the class of its new count at the same code site, which moves no
    service, since the service is the code site's. */
@@ -3306,15 +3314,19 @@ void flow_note_assumed_slot(int slot, const char *name) {
     Flow *f = g_running;
     DCHECK(f != NULL, "an assumed decision slot was recorded with no flow running");
     if (flow_slot_note(&f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, slot, name,
-                       f->route_slots_end))
+                       f->route_slots_end)) {
+        if (f->assumed_slots[f->assumed_slots_n - 1] != slot) flow_priced_log_drop(f);
         flow_priced_moved(f);
+    }
 }
 
 void flow_note_env_slot(int slot, const char *name) {
     Flow *f = g_running;
     DCHECK(f != NULL, "an env decision slot was recorded with no flow running");
-    if (flow_slot_note(&f->env_slots, &f->env_slot_names, &f->env_slots_n, slot, name, f->route_slots_end))
+    if (flow_slot_note(&f->env_slots, &f->env_slot_names, &f->env_slots_n, slot, name, f->route_slots_end)) {
+        if (f->env_slots[f->env_slots_n - 1] != slot) flow_priced_log_drop(f);
         flow_priced_moved(f);
+    }
 }
 
 void flow_priced_truncate(int c) {
@@ -3324,7 +3336,10 @@ void flow_priced_truncate(int c) {
     a = flow_slot_truncate(&f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, c);
     e = flow_slot_truncate(&f->env_slots, &f->env_slot_names, &f->env_slots_n, c);
     if (f->route_slots_end > c) f->route_slots_end = c;
-    if (a || e) flow_priced_moved(f);
+    if (a || e) {
+        flow_priced_log_drop(f);
+        flow_priced_moved(f);
+    }
 }
 
 void flow_born_cut(int c) {
@@ -3406,6 +3421,7 @@ void flow_priced_take_route(Flow *f, const FlowPricedRoute *r) {
         if (r->ne && r->el[r->ne - 1] + 1 > end) end = r->el[r->ne - 1] + 1;
         f->route_slots_end = end;
     }
+    flow_priced_log_drop(f);
     flow_priced_moved(f);
 }
 
@@ -3860,6 +3876,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     for (int i = 0; i < parent->env_slots_n; i++)
         flow_env_slot_push(sib, parent->env_slots[i], parent->env_slot_names[i]);
     if (at_branch.env_slot >= 0) flow_env_slot_push(sib, at_branch.env_slot, at_branch.priced_name);
+    sib->priced_log = parent->priced_log;   /* over a prefix of the lists the two share */
     /* And the site, the optimism term's operand: the arm stands at its parent's code site, in the family it just
        joined, so both read one service count and the fork moves nothing; in its parent's class unless its own arm
        is priced. The keyless class flow_new stood it in is freed as the arm leaves it, if it was the last there. */
@@ -4240,6 +4257,7 @@ void flow_rebuild_begin(Flow *f) {
     free(f->env_slots); free(f->env_slot_names);
     f->assumed_slots = NULL; f->assumed_slot_names = NULL; f->assumed_slots_n = 0;
     f->env_slots = NULL; f->env_slot_names = NULL; f->env_slots_n = 0;
+    flow_priced_log_drop(f);
     flow_paid_unref(f);
     for (int k = 0; k < f->user_acts_n; k++) free(f->user_acts[k]);
     free(f->user_acts); free(f->user_act_at); free(f->user_act_attacker);

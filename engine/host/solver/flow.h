@@ -894,6 +894,10 @@ typedef struct Flow {
     int  *env_slots;
     const char **env_slot_names;
     int   env_slots_n;
+    /* The path's priced decisions as a set of the assumption log (flow_priced_log), over the first `slots` and `env`
+       of the two lists above; a decision that lands under one it holds makes it over the empty prefix. A cache over the
+       lists, fork-carried with them. */
+    struct { int set, slots, env; } priced_log;
     /* A candidate born on a route (flow_priced_take_route) holds the route's priced decisions before its replay
        re-meets them: one past the highest slot the route held, 0 for none, below which a replayed slot may arrive
        under the flow's last held slot. Fork-carried, and a cold-tier scalar (FLOW_RECORD_SCALARS). */
@@ -2624,8 +2628,9 @@ const char *flow_priced_token(FlowPricedKind kind);
 /* `f`'s priced decisions as one assumption set: entries `token \x1f name` (flow_priced_token's spelling), sorted
    bytewise, each once, `*n` of them; malloc'd, the caller frees each entry and the array; NULL for none. */
 char **flow_priced_set(const Flow *f, int *n);
-/* The same decisions as a set of the assumption log (solver/assumption_log.h), in the order the path took them. */
-int    flow_priced_log(const Flow *f);
+/* The same decisions as a set of the assumption log (solver/assumption_log.h), in the order the path took them. A call
+   adds the ones taken since the last. */
+int    flow_priced_log(Flow *f);
 /* Visits each of `f`'s priced decisions, each slot list in slot order, with its kind and
    name (borrowed, agent-lifetime); answers how many, which equals flow_assumed(f) + flow_against_env(f). */
 int   flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const char *name, void *ud), void *ud);
