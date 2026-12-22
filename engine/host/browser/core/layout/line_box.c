@@ -1581,7 +1581,13 @@ void line_box_record_shed(LineBoxRecord *r)
     for (i = 0; i < r->cap; i++) {
         LbEntry *e = &r->tab[i];
 
-        if (e->style == NULL || e->fill == NULL || !lb_fill_complete(e->fill)) continue;
+        if (e->style == NULL || e->fill == NULL) continue;
+        if (!lb_fill_complete(e->fill)) {
+            /* The answers its lines were derived from go with the job's, so a dev build has none to derive them from
+               a second time. */
+            e->fill->checks = false;
+            continue;
+        }
         e->paid_atomics = e->fill->atomics;
         /* A dev build's second derivation is compared and released by the extents walk, so a fill still holding
            it has not had that walk asked (a banded fill holds facts from its lines). */
