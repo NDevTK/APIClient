@@ -4214,6 +4214,11 @@ int node_child_text_getter_id(JSContext *ctx)
     return idl_getter_id_step(ctx, &NODE_TEXT_STEP, NODE_TEXT_CHILDREN);
 }
 
+int node_text_content_getter_id(JSContext *ctx)
+{
+    return idl_getter_id_step(ctx, &NODE_TEXT_STEP, NODE_TEXT_DESCENDANTS_OF);
+}
+
 /* The prototype of a node type's interface in this realm. Owned. */
 JSValue node_type_proto(JSContext *ctx, int node_type)
 {

@@ -2579,6 +2579,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttattr.h"
 #include "fixture/ttcode.h"
 #include "fixture/framing.h"
+#include "fixture/ttscript.h"
 #include "fixture/navreq.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
@@ -3363,6 +3364,7 @@ TF_DOCS[] = {
     { "ttattr", HTML_TTATTR },
     { "ttcode", HTML_TTCODE },
     { "framing", HTML_FRAMING },
+    { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
     { "nrfork", HTML_NRFORK },

@@ -45,6 +45,8 @@ void node_text_visit(JSContext *ctx, void *s, JSStepVisit *v);
 /* A getter id over DOM §4.11's child text content, the textContent getter's element arm walking Text children
    only: HTML §4.12.1 The script element's `text` getter. Declared per agent. */
 int node_child_text_getter_id(JSContext *ctx);
+/* A getter id over DOM §4.4's get text content, for HTMLScriptElement's own `textContent`. Declared per agent. */
+int node_text_content_getter_id(JSContext *ctx);
 
 /* The wrapper this node ALREADY has, or JS_UNDEFINED — node_wrap's lookup without node_wrap's allocation, for a
    component whose question is answered by a slot ON the wrapper and must not mint one to ask. BORROWED. */

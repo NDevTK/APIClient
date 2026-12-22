@@ -293,6 +293,8 @@ typedef enum {
     /* `(I or DOMString)`, I an interface — DOM's "node or text" members (`el.append('hi')`): a value
        implementing I crosses as itself, anything else is a DOMString. The class is declared beside the type. */
     IDL_STRING_UNLESS_IFACE,
+    /* `(I or DOMString)?`, HTMLScriptElement's `textContent`: null and undefined are the IDL null. */
+    IDL_STRING_UNLESS_IFACE_NULLABLE,
     /* `(E or I)`, E an enumeration and I an interface — File System Access §3.2.2's `StartInDirectory`,
        `(WellKnownDirectory or FileSystemHandle)`. §3.2.25: a platform object implementing I is a reference to
        itself, and everything else reaches the string-type step, which for an enumeration is §3.2.18 (ToString,
@@ -549,6 +551,7 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
        as the arm block's comment in idl_args.c states. */
     case IDL_STRING_UNLESS_CALLABLE:
     case IDL_STRING_UNLESS_IFACE:
+    case IDL_STRING_UNLESS_IFACE_NULLABLE:
     /* An unknown implements no interface, so at the shorter arity it is the USVString entry's value; at the
        longer the position was rewritten to the interface before the rule is asked. */
     case IDL_INTERFACE_OR_USVSTRING:
@@ -584,6 +587,7 @@ static inline bool idl_type_brands_interface(IdlArgType t)
     /* The union's arm is the brand test, so without a brand no arm can be chosen. */
     case IDL_STRING_UNLESS_IFACE:
     case IDL_STRING_UNLESS_CALLABLE:
+    case IDL_STRING_UNLESS_IFACE_NULLABLE:
     /* Likewise: without a brand every value, the CSSNumericValue included, would take the numeric arm. */
     case IDL_DOUBLE_UNLESS_IFACE:
     case IDL_UNRESTRICTED_DOUBLE_UNLESS_IFACE:

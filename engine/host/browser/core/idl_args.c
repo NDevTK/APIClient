@@ -4090,6 +4090,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                "handler with no @S detection at all");
         if (t == IDL_STRING_UNLESS_CALLABLE)
             t = JS_IsFunction(ctx, a) || idl_arg_implements(ctx, m, ti, a) ? IDL_ANY : IDL_DOMSTRING;   /* its own rule */
+        if (t == IDL_STRING_UNLESS_IFACE_NULLABLE)
+            t = JS_IsNull(a) || JS_IsUndefined(a) ? IDL_DOMSTRING_NULLABLE : IDL_STRING_UNLESS_IFACE;
         if (t == IDL_STRING_UNLESS_IFACE) {
             DCHECK(idl_arg_iface_stated(m, ti),
                    "a member declared an interface-or-string union with no interface to brand against — the "

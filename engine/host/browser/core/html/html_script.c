@@ -59,6 +59,7 @@ static JSValue g_parser_doc_key = JS_UNDEFINED;
 static JSAtom  g_atom_parser_doc = JS_ATOM_NULL;
 static int     g_id_set_async = -1;   /* the `async` setter's pool id — declared per AGENT, installed per REALM */
 static int     g_id_text_get = -1, g_id_text_set = -1;   /* §4.12.1's `text` */
+static int     g_id_text_content_get = -1, g_id_text_content_set = -1;
 /* §4.12.1.1's error arm, as a machine — registered per RUNTIME, like every other host step def. */
 static int     g_err_stepid = -1;
 static int     g_error_frame_stepid = -1;   /* script_error_frame_def's id in this agent's runtime */
@@ -73,6 +74,8 @@ static int     g_load_stepid = -1;   /* script_load_def's id in this agent's run
    where an agent's one-per-runtime state is minted; the steps themselves are beside the getter. */
 static JSValue js_script_set_async(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic);
 static const IdlStepDecl SCRIPT_TEXT_SET_STEP;
+enum { SCRIPT_SET_TEXT = 0, SCRIPT_SET_TEXT_CONTENT };   /* its members, by magic */
+static bool script_owes_compliance(JSContext *ctx, const lxb_dom_node_t *n);
 
 static void script_children_changed(JSContext *ctx, lxb_dom_node_t *parent);
 
@@ -318,7 +321,14 @@ void html_script_init(JSContext *ctx)
     /* `attribute (TrustedScript or DOMString) text`. */
     g_id_text_get = node_child_text_getter_id(ctx);
     idl_this_iface(html_script_value_is, "HTMLScriptElement");
-    g_id_text_set = idl_setter_id_step(ctx, IDL_STRING_UNLESS_IFACE, false, &SCRIPT_TEXT_SET_STEP, 0);
+    g_id_text_set = idl_setter_id_step(ctx, IDL_STRING_UNLESS_IFACE, false, &SCRIPT_TEXT_SET_STEP, SCRIPT_SET_TEXT);
+    idl_iface_brand(trusted_type_class(TRUSTED_TYPE_SCRIPT));
+    idl_this_iface(html_script_value_is, "HTMLScriptElement");
+    /* `attribute (TrustedScript or DOMString)? textContent`, which shadows Node's. */
+    g_id_text_content_get = node_text_content_getter_id(ctx);
+    idl_this_iface(html_script_value_is, "HTMLScriptElement");
+    g_id_text_content_set = idl_setter_id_step(ctx, IDL_STRING_UNLESS_IFACE_NULLABLE, false, &SCRIPT_TEXT_SET_STEP,
+                                               SCRIPT_SET_TEXT_CONTENT);
     idl_iface_brand(trusted_type_class(TRUSTED_TYPE_SCRIPT));
     idl_this_iface(html_script_value_is, "HTMLScriptElement");
     /* HTML §4.12.1.1 "Processing model"'s children changed steps FOR `script` ELEMENTS — the family is DOM
@@ -352,7 +362,7 @@ void html_script_free(JSRuntime *rt)
     JS_FreeValueRT(rt, g_parser_doc_key);
     g_parser_doc_key = JS_UNDEFINED;
     g_id_set_async = -1;
-    g_id_text_get = g_id_text_set = -1;
+    g_id_text_get = g_id_text_set = g_id_text_content_get = g_id_text_content_set = -1;
     /* GIVEN BACK WITH THE RUNTIME THAT ISSUED IT. The id is only meaningful against that runtime's table, and
        a corpus host takes one down and brings another up per file — a stale id would have the next agent's
        first `<script src="">` queue a task against a def the previous runtime owned. */
@@ -567,10 +577,21 @@ static JSValue js_script_set_async(JSContext *ctx, JSValueConst this_val, JSValu
     return JS_UNDEFINED;
 }
 
-/* HTML §4.12.1 The script element: "The text setter steps are: Let compliantScript be the result of invoking the
-   get trusted type compliant string algorithm with TrustedScript, this's relevant global object, the given value,
-   "HTMLScriptElement text", and "script". Update script trustedness for this given compliantScript. String replace
-   all with compliantScript within this." Step 3's replace all rests per node and runs no script. */
+/* Trusted Types §4.1.2.1's script text: the text last given through a compliant sink or by the parser, which prepare the
+   script text compares with the child text content. Absent is the empty string. A clone's is absent, as in Chrome
+   159.0.8154.112. */
+#define SCRIPT_TEXT_SLOT "scriptText"
+
+void html_script_update_trustedness(JSContext *ctx, lxb_dom_node_t *n, JSValueConst value)
+{
+    DCHECK(html_script_is(n) && (JS_IsString(value) || concolic_is(value)),
+           "Trusted Types §4.1.2.2 was run for no script element, or with no string");
+    node_internal_slot_set(ctx, n, SCRIPT_TEXT_SLOT, value);
+}
+
+/* HTML §4.12.1's text and textContent setter steps: get trusted type compliant string for this member's sink, update
+   script trustedness, then string replace all, whose removal steps rest per node and run no script. A null textContent
+   is the empty string. */
 #define SCRIPT_TEXT_SET_STAGES(X) \
     X(STS_START, "HTML §4.12.1 text setter steps 1-3 (the Trusted Types compliant string, whose default policy's " \
                  "callback runs here; DOM §4.4 string replace all steps 1-2)") \
@@ -614,19 +635,19 @@ static int js_script_set_text(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
     STEP_ARM(STS_START);
     {
         lxb_dom_node_t *n = node_of(hdr->this_val);
-        JSValue compliant;
+        JSValue compliant, value;
         int r;
 
         DCHECK(argc == 1 && html_script_is(n),
                "HTMLScriptElement.text= reached its body without its converted value or its brand check");
-        r = trusted_types_compliant_string_run(ctx, hdr, &s->tt, TRUSTED_TYPE_SCRIPT, argv[0], "HTMLScriptElement text",
+        value = JS_IsNull(argv[0]) ? JS_NewString(ctx, "") : JS_DupValue(ctx, argv[0]);
+        r = trusted_types_compliant_string_run(ctx, hdr, &s->tt, TRUSTED_TYPE_SCRIPT, value,
+                                               idl_step_magic(hdr) == SCRIPT_SET_TEXT ? "HTMLScriptElement text"
+                                                                                      : "HTMLScriptElement textContent",
                                                cb_result, &compliant, out_cb, out_argc);
+        JS_FreeValue(ctx, value);
         if (r) return r < 0 ? JS_STEP_ABRUPT : r;
-        /* Named residual. Not covered: step 2, "Update script trustedness", the element's script text that
-           prepare compares with its child text content under Trusted Types enforcement. Next diff builds: that
-           slot, written by the text, textContent and innerText setters and read by "prepare the script element".
-           Absence shows as: a script whose text changed after a TrustedScript assignment running where
-           `require-trusted-types-for 'script'` refuses it. */
+        html_script_update_trustedness(ctx, n, compliant);
         s->replacing = 1;
         r = node_string_replace_all_start(ctx, hdr, &s->ra, compliant, n, STS_RA_RM_RANGES, STS_DONE);   /* STEP 3 */
         JS_FreeValue(ctx, compliant);
@@ -643,7 +664,7 @@ static int js_script_set_text(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
 
 static const IdlStepDecl SCRIPT_TEXT_SET_STEP = {
     js_script_set_text, sizeof(ScriptTextSetState), script_text_set_visit, NULL,
-    "HTML §4.12.1 HTMLScriptElement text setter (over DOM §4.4 string replace all)", SCRIPT_TEXT_SET_STEPS,
+    "HTML §4.12.1 HTMLScriptElement text and textContent setters (over DOM §4.4 string replace all)", SCRIPT_TEXT_SET_STEPS,
     .script_forbidden = script_text_set_script_forbidden
 };
 
@@ -654,11 +675,12 @@ bool html_script_value_is(JSValueConst v)
 
 void html_script_install(JSContext *ctx, JSValueConst proto)
 {
-    DCHECK(g_id_set_async >= 0 && g_id_text_get >= 0 && g_id_text_set >= 0,
+    DCHECK(g_id_set_async >= 0 && g_id_text_get >= 0 && g_id_text_set >= 0 && g_id_text_content_set >= 0,
            "§4.12.1's members were installed before html_script_init declared them");
     idl_install_accessor(ctx, proto, "async", js_script_async, 0, g_id_set_async);
     /* "The text getter steps are to return this's child text content." */
     idl_install_accessor_step(ctx, proto, "text", g_id_text_get, g_id_text_set);
+    idl_install_accessor_step(ctx, proto, "textContent", g_id_text_content_get, g_id_text_content_set);
 }
 
 /* HTML §4.12.1.1 "Processing model": "The script HTML element POST-CONNECTION STEPS, given insertedNode, are:
@@ -748,8 +770,15 @@ void html_script_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
        what it does in a browser. */
     if (!strcmp(local, "src")) {
         if (val) {
+            lxb_dom_node_t *n = lxb_dom_interface_node(el);
+            JSContext *realm = document_realm_of(n);
             ScriptImmediate imm;
 
+            /* A default policy's callback cannot run here, so the member that wrote the attribute drives it. */
+            if (realm != NULL && node_is_connected(n) && script_owes_compliance(realm, n)) {
+                element_post_connection_record(n);
+                return;
+            }
             script_post_connection(ctx, el, &imm);
             /* AND IT CANNOT OWE A NESTED RUN, WHICH IS WHY THIS DOOR NEEDS NO MACHINE UNDER IT. §4.12.1.1
                reaches step 36 only for what falls PAST step 35's "if el's type is `classic` and el has a src
@@ -844,6 +873,87 @@ void html_script_cloned(JSContext *ctx, lxb_dom_node_t *src, lxb_dom_node_t *cop
     if (script_already_started(ctx, src)) script_set_already_started(ctx, copy);
 }
 
+/* The unknown that a script setter wrote as `n`'s text, or JS_UNDEFINED where its text is known. Owned. */
+static JSValue script_unknown_text(JSContext *ctx, const lxb_dom_node_t *n)
+{
+    JSValue v = node_internal_slot(n, "textContent");
+
+    if (concolic_is(v)) return v;
+    JS_FreeValue(ctx, v);
+    return JS_UNDEFINED;
+}
+
+/* Trusted Types §3.8's test: whether `n`'s child text content is what its script text holds. */
+static bool script_text_is_trusted(JSContext *ctx, const lxb_dom_node_t *n)
+{
+    JSValue slot = node_internal_slot(n, SCRIPT_TEXT_SLOT);
+    size_t text_n = 0, slot_n = 0;
+    char *text = dom_child_text_content(n, &text_n);
+    bool same;
+
+    if (JS_IsUninitialized(slot)) {
+        same = text_n == 0;
+    } else if (concolic_is(slot)) {   /* its Text node holds its shape */
+        const char *shape = concolic_shape_c(slot);
+
+        same = shape != NULL && strlen(shape) == text_n && memcmp(shape, text, text_n) == 0;
+    } else {
+        const char *bytes = JS_ToCStringLen(ctx, &slot_n, slot);
+
+        CHECK(bytes != NULL, "Trusted Types §3.8: OOM reading a script's text");
+        same = slot_n == text_n && memcmp(bytes, text, text_n) == 0;
+        JS_FreeCString(ctx, bytes);
+    }
+    JS_FreeValue(ctx, slot);
+    free(text);
+    return same;
+}
+
+/* Whether Trusted Types §3.8 has a question to ask before `n` can be prepared. The policies are asked first, since few
+   documents have one that requires a TrustedScript. */
+static bool script_owes_compliance(JSContext *ctx, const lxb_dom_node_t *n)
+{
+    return !script_already_started(ctx, n) &&
+           trusted_types_required(ctx, TRUSTED_TYPE_SCRIPT, /*include_report_only*/ true) &&
+           !script_text_is_trusted(ctx, n);
+}
+
+/* §4.12.1.1's source text: the compliant text `given` of `given_n` bytes, or where that is NULL the child text content,
+   which is then the script text. Owned (`free`), terminated. */
+static char *script_source_text(const lxb_dom_node_t *n, const char *given, size_t given_n, size_t *len)
+{
+    char *copy;
+
+    if (given == NULL) return dom_child_text_content(n, len);
+    copy = lexbor_malloc(given_n + 1);
+    CHECK(copy != NULL, "HTML §4.12.1.1: OOM holding a script's source text");
+    memcpy(copy, given, given_n);
+    copy[given_n] = '\0';
+    *len = given_n;
+    return copy;
+}
+
+static void script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inserted, const char *given, size_t given_n,
+                           ScriptImmediate *imm);
+
+/* As Chrome 159.0.8154.112 does, Trusted Types §3.8 is asked before the type and whether or not there is a `src`, and its
+   answer is not kept as the script text.
+   Named residual. Not covered: a parser's script whose text the page changed before its end tag. Next diff builds: the
+   text the parser itself inserted, compared at the end tag. Absence shows as: a script opened by one document.write,
+   appended to and closed by another, which runs under `require-trusted-types-for 'script'`. */
+void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inserted, ScriptImmediate *imm)
+{
+    DCHECK(imm != NULL, "a script was prepared with nowhere to report the run it may owe");
+    *imm = (ScriptImmediate)SCRIPT_IMMEDIATE_EMPTY;
+    if (!html_script_is(lxb_dom_interface_node(el))) return;
+    if (!parser_inserted && script_owes_compliance(ctx, lxb_dom_interface_node(el))) {
+        imm->el = el;
+        imm->compliance = true;
+        return;
+    }
+    script_prepare(ctx, el, parser_inserted, NULL, 0, imm);
+}
+
 /* HTML §4.12.1.1 "Processing model"'s "prepare the script element" — the one body, reached by both of the two
  * ways a `script` element becomes a program in this engine.
  *
@@ -862,7 +972,8 @@ void html_script_cloned(JSContext *ctx, lxb_dom_node_t *src, lxb_dom_node_t *cop
  * the caller is either §13.2.6 tree construction, which is the thing that sets it, or page code, which cannot.
  * It was a hardcoded `false` with a paragraph arguing that everything reaching here was page-inserted, and that
  * paragraph is gone with the second caller it did not anticipate. */
-void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inserted, ScriptImmediate *imm)
+static void script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inserted, const char *given, size_t given_n,
+                           ScriptImmediate *imm)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(el);
     size_t n_len = 0;
@@ -914,7 +1025,7 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
        program. */
     has_src = lxb_dom_element_has_attribute(el, (const lxb_char_t *)"src", 3);
     {
-        char *probe = has_src ? NULL : dom_child_text_content(n, &n_len);
+        char *probe = has_src ? NULL : script_source_text(n, given, given_n, &n_len);
 
         if (!has_src) {
             bool empty = n_len == 0;
@@ -1069,7 +1180,7 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
        its parser-inserted inline `<script>` elements reach this line as a page-inserted one does. */
     if (!has_src) {
         size_t csp_n = 0;
-        char *csp_text = dom_child_text_content(n, &csp_n);
+        char *csp_text = script_source_text(n, given, given_n, &csp_n);
         JSValue nonce_slot = nonce_attribute_metadata(ctx, el);
         const char *nonce = JS_ToCString(ctx, nonce_slot);
         bool allowed;
@@ -1091,7 +1202,7 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
         char *txt;
 
         if (has_src) { html_script_queue_error(ctx, el); return; }
-        txt = dom_child_text_content(n, &n_len);
+        txt = script_source_text(n, given, given_n, &n_len);
         DCHECK(txt != NULL && n_len != 0,
                "§4.12.1.1's step 15 marked an `importmap` script already started and then found it has no text — "
                "step 6 returns for an element with no `src` whose source text is empty");
@@ -1226,7 +1337,7 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
            "§4.12.1.1 owes no fetch for a classic script whose source it already has, so its tail ends at "
            "`immediately execute the script element` and only a module leaves by another door");
     {
-        char *txt = dom_child_text_content(n, &n_len);
+        char *txt = script_source_text(n, given, given_n, &n_len);
         /* STEP 5's SOURCE TEXT AGAIN, AND IT IS NOT EMPTY — step 6 above returned for an element with no src
            whose child text content is the empty string, and no page code has run since (the steps between are
            this engine's own reads). A second read rather than a saved buffer because the first is discarded on
@@ -1377,6 +1488,17 @@ void html_script_parser_prepare(lxb_dom_node_t *script, ScriptImmediate *imm)
        breath as the end tag — "it must have its parser document set and its force async set to false" — so the
        XML caller passes true here for the standard's own reason and not by analogy with this one. */
     html_script_prepare(ctx, lxb_dom_interface_element(script), /*parser_inserted*/true, imm);
+    /* Trusted Types §4.1.2.3: the parser's text is the script text, which only a later preparation reads. */
+    if (!script_already_started(ctx, script)) {
+        size_t n = 0;
+        char *text = dom_child_text_content(script, &n);
+        JSValue v = JS_NewStringLen(ctx, text, n);
+
+        CHECK(!JS_IsException(v), "Trusted Types §4.1.2.3: OOM keeping a parsed script's text");
+        if (n) html_script_update_trustedness(ctx, script, v);
+        JS_FreeValue(ctx, v);
+        free(text);
+    }
 }
 
 void html_script_parser_inserted(lxb_dom_node_t *script)
@@ -1409,6 +1531,7 @@ void html_script_immediate_free(ScriptImmediate *imm)
    cross-session resume reads this byte and a private numbering says nothing about the algorithm. */
 enum {
     SX_IDLE = 0,   /* nothing owed — the state a driving machine's buffer is built in and returns to */
+    SX_COMPLIANCE, /* Trusted Types §3.8 is asked before el can be prepared */
     SX_FETCH,      /* a pending parsing-blocking script's result is not ready: its park has not landed */
     SX_SHEETS,     /* it is ready, and its parser's Document may have a style sheet that is blocking scripts */
     SX_ERROR,      /* step 4: its result is null, and `error` is being fired at el */
@@ -1441,6 +1564,8 @@ void html_script_exec_init(ScriptExec *x)
     x->ev = JS_UNDEFINED;
     x->fphase = 0;
     for (int k = 0; k < EVENT_FIRE_CB_SLOTS; k++) x->fcb[k] = JS_UNDEFINED;
+    trusted_types_compliant_run_init(&x->tt);
+    x->source = JS_UNDEFINED;
 }
 
 
@@ -1468,6 +1593,16 @@ void html_script_exec_begin(ScriptExec *x, ScriptImmediate *imm)
            "a second §4.12.1.1 step 36 run was begun on a state that is still executing one — a machine holds "
            "one nested program at a time, and adopting another would drop whichever of the two the state stops "
            "naming, with §3.1.7's currentScript left holding its element");
+    if (imm->compliance) {
+        DCHECK(imm->el != NULL && imm->text == NULL && imm->url == NULL,
+               "a preparation that stopped at Trusted Types §3.8 reported a run too");
+        x->el = imm->el;
+        x->type = SCRIPT_TYPE_NONE;
+        x->spun = false;
+        x->stage = SX_COMPLIANCE;
+        *imm = (ScriptImmediate)SCRIPT_IMMEDIATE_EMPTY;
+        return;
+    }
     DCHECK(html_script_immediate_owed(imm) && (imm->text != NULL) != (imm->url != NULL),
            "§4.12.1.1 step 36's run was begun on an EMPTY report, or on one holding both inline text and a "
            "pending parsing-blocking script's address — an empty record is the positive statement that this "
@@ -1526,6 +1661,8 @@ void html_script_exec_visit(JSContext *ctx, ScriptExec *x, JSStepVisit *v)
     report_exception_work_visit(ctx, &x->rx, v);
     v->val(ctx, &x->ev);
     for (int k = 0; k < EVENT_FIRE_CB_SLOTS; k++) v->val(ctx, &x->fcb[k]);
+    trusted_types_compliant_run_visit(ctx, &x->tt, v);
+    v->val(ctx, &x->source);
 }
 
 void html_script_exec_release(JSContext *ctx, ScriptExec *x)
@@ -1635,6 +1772,56 @@ int html_script_exec_wait(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr)
     return 0;
 }
 
+/* Trusted Types §3.8 for `x`'s element, then the rest of its preparation: the source text is the policy's answer, and what
+   the callback did to the element (its type, its `src`, its place in the tree) is read after it. Returns a step code, or
+   0 with the run the preparation owes begun in `x`, which is idle where it owes none. */
+static int script_exec_compliance(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue in, JSValue **out_cb,
+                                  int *out_argc)
+{
+    lxb_dom_element_t *el = x->el;
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    JSValue compliant;
+    int r;
+
+    if (JS_IsUndefined(x->source)) {
+        x->source = script_unknown_text(ctx, n);
+        if (JS_IsUndefined(x->source)) {
+            size_t len = 0;
+            char *text = dom_child_text_content(n, &len);
+
+            x->source = JS_NewStringLen(ctx, text, len);
+            CHECK(!JS_IsException(x->source), "Trusted Types §3.8: OOM reading a script's text");
+            free(text);
+        }
+        trusted_types_compliant_run_init(&x->tt);
+    }
+    r = trusted_types_compliant_string_run(ctx, hdr, &x->tt, TRUSTED_TYPE_SCRIPT, x->source,
+                                           n->ns == LXB_NS_SVG ? "SVGScriptElement text" : "HTMLScriptElement text", in,
+                                           &compliant, out_cb, out_argc);
+    if (r > 0) return r;
+    JS_FreeValue(ctx, x->source);
+    x->source = JS_UNDEFINED;
+    trusted_types_compliant_run_init(&x->tt);
+    script_exec_idle(ctx, x);
+    if (r < 0) {   /* as in Chrome 159.0.8154.112, refused text is empty text: nothing is reported and a `src` loads */
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        compliant = JS_NewString(ctx, "");
+    }
+    if (node_is_connected(n)) {
+        bool unknown = concolic_is(compliant);
+        size_t len = 0;
+        const char *text = unknown ? concolic_shape_c(compliant) : JS_ToCStringLen(ctx, &len, compliant);
+        ScriptImmediate imm = SCRIPT_IMMEDIATE_EMPTY;
+
+        CHECK(text != NULL, "Trusted Types §3.8: OOM reading a default policy's script");
+        script_prepare(document_realm_of(n), el, /*parser_inserted*/ false, text, unknown ? strlen(text) : len, &imm);
+        if (!unknown) JS_FreeCString(ctx, text);
+        if (html_script_immediate_owed(&imm)) html_script_exec_begin(x, &imm);
+    }
+    JS_FreeValue(ctx, compliant);
+    return 0;
+}
+
 int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue in, JSValue **out_cb,
                          int *out_argc)
 {
@@ -1648,6 +1835,12 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
            "\"execute the script element\" is a switch on EL and this state has none — step 6's classic arm "
            "sets this document's §3.1.7 currentScript to it, so a run without one could not open its bracket");
 
+    if (x->stage == SX_COMPLIANCE) {
+        r = script_exec_compliance(ctx, x, hdr, in, out_cb, out_argc);
+        if (r || x->stage == SX_IDLE) return r;
+        DCHECK(x->stage == SX_RUN, "a script a page inserted was prepared as its parser's pending one");
+        in = JS_UNDEFINED;
+    }
     if (x->stage == SX_CLEANUP) {
         DCHECK(JS_IsUndefined(in), "\"execute the script element\" resumed from its checkpoint carrying a value");
         goto cleanup;

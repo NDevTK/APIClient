@@ -1093,6 +1093,7 @@ static int js_inner_text_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
             r = trusted_types_compliant_string_run(ctx, hdr, &s->tt, TRUSTED_TYPE_SCRIPT, argv[0],
                                                    "HTMLScriptElement innerText", cb_result, &val, out_cb, out_argc);
             if (r) return r < 0 ? JS_STEP_ABRUPT : r;
+            html_script_update_trustedness(ctx, self, val);
         } else {
             val = JS_DupValue(ctx, argv[0]);
         }

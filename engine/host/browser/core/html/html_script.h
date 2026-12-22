@@ -78,6 +78,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/events/report_exception.h"   /* §8.1.4.4 step 8's report — see "execute the script element" below */
+#include "core/html/trusted_types.h"         /* TrustedTypesCompliantRun: prepare the script text */
 #include "core/loader/script_type.h"         /* ScriptType: which arm of "execute the script element" a report owes */
 
 /* IS THIS NODE A `script` ELEMENT? The INTERNED TAG ID and the pair of namespaces a `script` can be in —
@@ -94,6 +95,9 @@ bool html_script_value_is(JSValueConst v);
 /* The slot key. Once per runtime, beside the other per-element slot declarations, and released with them —
    the key is a Symbol and its atom is an interned reference, so an agent torn down without this leaves both
    for the runtime's own leak walk to count. */
+/* Trusted Types §4.1.2.2 "Update script trustedness algorithm" for the script element `n`: `value` (borrowed) is the
+   compliant string its text, textContent or innerText setter was given. */
+void html_script_update_trustedness(JSContext *ctx, lxb_dom_node_t *n, JSValueConst value);
 void html_script_init(JSContext *ctx);
 void html_script_free(JSRuntime *rt);
 
@@ -151,8 +155,11 @@ typedef struct {
     /* Inline text that is the pending parsing-blocking script all the same: its Document has a style sheet that is
        blocking scripts. */
     bool               waits;
+    /* The preparation stopped at Trusted Types §3.8 "Prepare the script text", whose default policy's callback is the
+       page's code: the run asks it and then prepares `el` with its answer. Nothing else is set but `el`. */
+    bool               compliance;
 } ScriptImmediate;
-#define SCRIPT_IMMEDIATE_EMPTY { NULL, 0, NULL, SCRIPT_TYPE_NONE, NULL, 0, false }
+#define SCRIPT_IMMEDIATE_EMPTY { NULL, 0, NULL, SCRIPT_TYPE_NONE, NULL, 0, false, false }
 
 /* Whether the report names a script the parser executes before its next input character. */
 static inline bool html_script_immediate_owed(const ScriptImmediate *imm) { return imm->el != NULL; }
@@ -224,6 +231,8 @@ typedef struct {
     JSValue             ev;      /* step 4's `error` Event, held across its dispatch (owned) */
     uint8_t             fphase;  /* event_target_fire_run's own cursor for step 4's fire */
     EventFireCb         fcb;
+    TrustedTypesCompliantRun tt;   /* Trusted Types §3.8's request, and its input: the child text content (owned) */
+    JSValue             source;
 } ScriptExec;
 
 /* An idle state: nothing owed, nothing owned. Called where the driving machine's buffer is built. */
