@@ -16,7 +16,7 @@ typedef struct {
     long turn, n;
 } Leak;
 
-static int g_on;
+static int g_on, g_skip;
 static JSCowAudit *g_before;
 static uint32_t g_fork_gen;
 static uint64_t g_serial;
@@ -58,13 +58,15 @@ void cow_audit_open(JSContext *ctx, uint32_t fork_gen, uint64_t serial)
     DCHECK(g_on && g_before == NULL, "an audited turn opened inside another, or with the audit off");
     g_fork_gen = fork_gen;
     g_serial = serial;
-    g_before = JS_CowAuditTake(ctx, fork_gen);
+    g_skip = g_turns >= 400;
+    if (!g_skip) g_before = JS_CowAuditTake(ctx, fork_gen);
 }
 
 void cow_audit_close(JSContext *ctx)
 {
     JSCowAudit *after;
 
+    if (g_skip) return;
     DCHECK(g_on && g_before != NULL, "an audited turn closed that never opened");
     after = JS_CowAuditTake(ctx, g_fork_gen);
     g_turns++;
@@ -109,6 +111,13 @@ long cow_audit_report(JSContext *ctx)
         printf("@COWLEAK class=%s part=\"%s\" property=\"%s\" times=%ld first={turn %ld, flow %llu, object \"%s\"}\n",
                audit_class(ctx, g_leaks[i].cls, nm, sizeof nm), g_leaks[i].part, g_leaks[i].prop, g_leaks[i].n,
                g_leaks[i].turn, (unsigned long long)g_leaks[i].serial, g_leaks[i].name);
+    if (g_leaks_n) {   /* the survey's one line, which the run's table keeps */
+        printf("@E COWLEAKS");
+        for (int i = 0; i < g_leaks_n; i++)
+            printf(" %s/%s/%s=%ld", audit_class(ctx, g_leaks[i].cls, nm, sizeof nm), g_leaks[i].part, g_leaks[i].prop,
+                   g_leaks[i].n);
+        printf("\n");
+    }
     printf("@COWAUDIT turns=%ld things=%ld kinds=%d unread=", g_turns, g_things, g_leaks_n);
     for (uint32_t c = 0; c < g_bare_n; c++)
         if (g_bare[c]) printf("%s:%ld,", audit_class(ctx, c, nm, sizeof nm), g_bare[c]);

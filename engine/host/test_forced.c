@@ -21470,6 +21470,7 @@ int main(int argc, char **argv) {
     int audit_cow = arg_has(argc, argv, "--audit-cow");
 
 #if APICLIENT_DEV
+    if (doc_name) audit_cow = 1;   /* the survey: every named document audited */
     if (audit_cow) cow_audit_enable();
 #endif
     int cold_doc = !doc_name && (cold_park_path || cold_resume_path || cold_whole_path);
