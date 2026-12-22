@@ -31,7 +31,6 @@ _Static_assert(BOX_TREE_NODE == 0, "a zero-initialised box-tree child must be a 
 
 #define BT_BEFORE LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE
 #define BT_AFTER  LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER
-#define BT_MARKER LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER
 
 static BoxTreeChild bt_end(void)
 {
@@ -114,10 +113,10 @@ static BoxTreeChild bt_marker_of(lxb_dom_element_t *box)
     return c;
 }
 
-/* Where in element `e`'s own content a walk stands. Forward: before its inside ::marker, before its ::before, at its
-   content (its text sequence or its first flat-tree child), at its ::after, past them all. Backward the same slots are
-   taken in the opposite order, with BT_AT_EXIT standing before its ::marker. */
-typedef enum { BT_AT_MARKER, BT_AT_BEFORE, BT_AT_CONTENT, BT_AT_AFTER, BT_AT_EXIT } BtSlot;
+/* Where in element `e`'s own content a walk stands. Forward: before its ::before, at its content (its text
+   sequence or its first flat-tree child), at its ::after, past all three. Backward the same slots are taken in
+   the opposite order, with BT_AT_EXIT standing before its ::before. */
+typedef enum { BT_AT_BEFORE, BT_AT_CONTENT, BT_AT_AFTER, BT_AT_EXIT } BtSlot;
 
 /* A walk's place: in `e`'s content at `slot`, or, where `cand` is not NULL, at that node of `e`'s content. */
 typedef struct {
@@ -132,21 +131,6 @@ static bool bt_ask_gc(lxb_dom_element_t *e, lxb_css_selector_pseudo_element_id_t
     if (ok == NULL || generated_content_box_ask(e, id)) return true;
     *ok = false;
     return false;
-}
-
-static bool bt_ask_marker(lxb_dom_element_t *e, bool *ok)
-{
-    if (ok == NULL || list_marker_ask(e)) return true;
-    *ok = false;
-    return false;
-}
-
-/* The box of `e`'s inside ::marker as a node, or NULL. */
-static lxb_dom_node_t *bt_inside_marker(lxb_dom_element_t *e)
-{
-    lxb_dom_element_t *m = list_marker_inside(e);
-
-    return m != NULL ? lxb_dom_interface_node(m) : NULL;
 }
 
 static bool bt_ask_text(lxb_dom_element_t *e, bool *ok)
@@ -174,9 +158,7 @@ static BtAt bt_after_node(lxb_dom_node_t *n)
                                                              : NULL;
     lxb_dom_node_t *s, *p;
 
-    if (pe != NULL)
-        return (BtAt){ pe->originating, pe->id == BT_MARKER ? BT_AT_BEFORE : pe->id == BT_BEFORE ? BT_AT_CONTENT : BT_AT_EXIT,
-                       NULL };
+    if (pe != NULL) return (BtAt){ pe->originating, pe->id == BT_BEFORE ? BT_AT_CONTENT : BT_AT_EXIT, NULL };
     s = flat_tree_next_sibling(n);
     p = flat_tree_parent(n);
     DCHECK(p != NULL && p->type == LXB_DOM_NODE_TYPE_ELEMENT,
@@ -192,9 +174,7 @@ static BtAt bt_before_node(lxb_dom_node_t *n)
                                                              : NULL;
     lxb_dom_node_t *s, *p;
 
-    if (pe != NULL)
-        return (BtAt){ pe->originating, pe->id == BT_MARKER ? BT_AT_EXIT : pe->id == BT_BEFORE ? BT_AT_MARKER : BT_AT_CONTENT,
-                       NULL };
+    if (pe != NULL) return (BtAt){ pe->originating, pe->id == BT_BEFORE ? BT_AT_EXIT : BT_AT_CONTENT, NULL };
     s = flat_tree_prev_sibling(n);
     p = flat_tree_parent(n);
     DCHECK(p != NULL && p->type == LXB_DOM_NODE_TYPE_ELEMENT,
@@ -240,11 +220,6 @@ static BoxTreeChild bt_forward(lxb_dom_element_t *box, BtAt at, bool *ok)
             continue;
         }
         switch (at.slot) {
-        case BT_AT_MARKER:
-            if (!bt_ask_marker(at.e, ok)) return bt_end();
-            at.cand = bt_inside_marker(at.e);
-            at.slot = BT_AT_BEFORE;
-            break;
         case BT_AT_BEFORE:
             if (!bt_ask_gc(at.e, BT_BEFORE, ok)) return bt_end();
             at.cand = bt_generated(at.e, BT_BEFORE);
@@ -296,10 +271,6 @@ static BoxTreeChild bt_backward(lxb_dom_element_t *box, BtAt at)
             break;
         case BT_AT_BEFORE:
             at.cand = bt_generated(at.e, BT_BEFORE);
-            at.slot = BT_AT_MARKER;
-            break;
-        case BT_AT_MARKER:
-            at.cand = bt_inside_marker(at.e);
             at.slot = BT_AT_EXIT;
             break;
         case BT_AT_EXIT:
@@ -534,9 +505,9 @@ bool box_tree_first_child_ask(lxb_dom_element_t *box)
     bool ok = true;
 
     DCHECK(box != NULL, "a box's first member was asked of no box");
-    if (!list_marker_ask(box)) return false;
+    if (!list_marker_box_generated_ask(box)) return false;
     if (!bt_ask_style(lxb_dom_interface_node(box), &ok)) return false;
-    bt_forward(box, (BtAt){ box, BT_AT_MARKER, NULL }, &ok);
+    bt_forward(box, (BtAt){ box, BT_AT_BEFORE, NULL }, &ok);
     return ok;
 }
 
@@ -571,9 +542,9 @@ static void bt_require_in_sequence(lxb_dom_element_t *box, BoxTreeChild child)
     bool member = false;
 
     if (box_tree_child_is_marker(child)) {
-        DCHECKF(child.node == lxb_dom_interface_node(box) && list_marker_is_outside(box),
+        DCHECKF(child.node == lxb_dom_interface_node(box) && list_marker_box_generated(box),
                 "%s, stepped as a child of %s: a marker this sequence does not yield. It yields css-lists-3 "
-                "§3.1's outside ::marker at the head of a list item's sequence where `list_marker_is_outside` answers "
+                "§3.1's ::marker at the head of a list item's sequence where `list_marker_box_generated` answers "
                 "TRUE", bt_subject(child, nbuf, sizeof nbuf), box_subject(box, bbuf, sizeof bbuf));
         return;
     }
@@ -692,8 +663,8 @@ BoxTreeChild box_tree_first_child(lxb_dom_element_t *box)
        Named residual. Not covered: a ::before or ::after that is itself a list item, whose ::marker css-lists-3
        §3.1 names ::before::marker. Next diff: a marker record whose originating element is a pseudo-element.
        Its absence shows as `display: list-item` on a ::before drawing no marker. */
-    if (list_marker_is_outside(box)) return bt_marker_of(box);
-    first = bt_wrap(box, bt_forward(box, (BtAt){ box, BT_AT_MARKER, NULL }, NULL));
+    if (pseudo_element_from(box) == NULL && list_marker_box_generated(box)) return bt_marker_of(box);
+    first = bt_wrap(box, bt_forward(box, (BtAt){ box, BT_AT_BEFORE, NULL }, NULL));
     bt_require_answer_is_in_sequence(box, first);
     return first;
 }
@@ -728,8 +699,9 @@ BoxTreeChild box_tree_prev_sibling(lxb_dom_element_t *box, BoxTreeChild child)
     /* A part before this member is the last of a run, whose anonymous table is the member. */
     if (box_tree_child_exists(prev) && bt_is_table_part(box, prev))
         prev = bt_table_ending_at(box, prev);
-    /* Before the first content member stands the outside marker, where the list item has one. */
-    if (!box_tree_child_exists(prev) && list_marker_is_outside(box)) prev = bt_marker_of(box);
+    /* Before the first content member stands the marker, where the list item has one. */
+    if (!box_tree_child_exists(prev) && pseudo_element_from(box) == NULL && list_marker_box_generated(box))
+        prev = bt_marker_of(box);
     /* THE ROUND TRIP. The two directions descend into a spliced element at opposite ends, so they can be
        taught about a tree separately; this equality makes a disagreement a crash. */
     DCHECK(!box_tree_child_exists(prev) || box_tree_child_same(box_tree_next_sibling(box, prev), child),
@@ -753,7 +725,7 @@ const lxb_char_t *box_tree_text(lxb_dom_element_t *e, size_t *len)
     return button_label_generated(e) ? button_label_text(e, len) : list_box_option_label(e, len);
 }
 
-/* The node after `n` in a pre-order walk of `root`'s box subtree: `n`'s inside ::marker, its ::before box, flat-tree children and
+/* The node after `n` in a pre-order walk of `root`'s box subtree: `n`'s ::before box, flat-tree children and
    ::after box when `descend`, then the following place in its parent's content, climbing towards `root`. `ok`
    as `bt_forward`'s: each generated box's styles are asked before its read. */
 static lxb_dom_node_t *bt_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool descend, bool *ok)
@@ -762,17 +734,12 @@ static lxb_dom_node_t *bt_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool 
 
     DCHECK(n != NULL && root != NULL && root->type == LXB_DOM_NODE_TYPE_ELEMENT,
            "a box-tree pre-order step was asked with no node or no element root");
-    if (descend && n->type == LXB_DOM_NODE_TYPE_ELEMENT) at = (BtAt){ lxb_dom_interface_element(n), BT_AT_MARKER, NULL };
+    if (descend && n->type == LXB_DOM_NODE_TYPE_ELEMENT) at = (BtAt){ lxb_dom_interface_element(n), BT_AT_BEFORE, NULL };
     else if (n == root) return NULL;
     else at = bt_after_node(n);
     for (;;) {
         if (at.cand != NULL) return at.cand;
         switch (at.slot) {
-        case BT_AT_MARKER:
-            if (!bt_ask_marker(at.e, ok)) return NULL;
-            at.cand = bt_inside_marker(at.e);
-            at.slot = BT_AT_BEFORE;
-            break;
         case BT_AT_BEFORE:
             if (!bt_ask_gc(at.e, BT_BEFORE, ok)) return NULL;
             at.cand = bt_generated(at.e, BT_BEFORE);

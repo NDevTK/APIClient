@@ -591,22 +591,6 @@ static lxb_selectors_value_t host_attr_value_read(const lxb_dom_node_t *node,
     return LXB_SELECTORS_VALUE_UNDETERMINED;
 }
 
-bool selector_attr_value(const lxb_dom_attr_t *attr, const lxb_char_t **v, size_t *n)
-{
-    JSValueConst taint = attr_value_concolic(attr);
-    const char *pinned;
-
-    DCHECK(attr->value != NULL, "the value of an attribute that has none was asked for a selector's comparison");
-    *v = attr->value->data;
-    *n = attr->value->length;
-    if (!concolic_is(taint)) return true;
-    pinned = concolic_pin_bytes(taint);
-    if (pinned == NULL) return false;
-    *v = (const lxb_char_t *)pinned;
-    *n = strlen(pinned);
-    return true;
-}
-
 static const lxb_selectors_host_cb_t HOST_CB = { host_element_state, host_attr_value_read };
 
 bool selector_match_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseudo_class_id_t id)
@@ -723,18 +707,6 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
 {
     return selector_match_pseudo_element(node, scope, list, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF, out_spec,
                                          out_undet);
-}
-
-bool selector_match_instance(lxb_dom_node_t *node, const lxb_dom_node_t *tree_root, const lxb_css_selector_list_t *list,
-                             lxb_css_selector_specificity_t *out_spec, SelectorUndet *out_undet)
-{
-    bool hit;
-
-    DCHECK(tree_root != NULL && g_arena->tree_root == NULL, "a use element's instance was matched in no tree, or inside a match");
-    g_arena->tree_root = tree_root;
-    hit = selector_match_node(node, NULL, list, out_spec, out_undet);
-    g_arena->tree_root = NULL;
-    return hit;
 }
 
 bool selector_match_pseudo_element(lxb_dom_node_t *node, const lxb_dom_node_t *scope,

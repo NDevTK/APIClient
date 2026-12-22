@@ -261,10 +261,6 @@ struct lxb_selectors {
     const lxb_selectors_host_cb_t *host;
     void                     *host_ctx;
 
-    /* The element a combinator does not step out of, to its parent or its siblings, where the match is in a tree that is a
-       copy of a part of the document (SVG 2 5.5.1 The use-element shadow tree); NULL for a match in the document. */
-    const lxb_dom_node_t     *tree_root;
-
     lxb_selectors_opt_t      options;
     lxb_status_t             status;
 

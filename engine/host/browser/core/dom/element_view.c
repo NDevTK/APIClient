@@ -31,7 +31,6 @@
 #include "core/geometry/dom_rect.h"
 #include "core/geometry/dom_rect_list.h"
 #include "core/idl_args.h"
-#include "core/layout/list_marker.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/control_text.h"
 #include "core/layout/layout_job.h"
@@ -366,13 +365,10 @@ bool element_view_has_box(const lxb_dom_node_t *n)
     contents = css_display_spells(d, CSS_KEYWORD_CONTENTS);
     if (contents) return false;
     /* A pseudo-element record exists for any pseudo-element whose style was asked; css-pseudo-4 §4.1's
-       ::before and ::after have a box only where core/layout/generated_content.h generates one, and a ::marker one on a line
-       only where it is inside (core/layout/list_marker.h). */
+       ::before and ::after have a box only where core/layout/generated_content.h generates one. */
     if (pseudo_element_from((const lxb_dom_element_t *)n) != NULL) {
         const PseudoElement *pe = pseudo_element_from((const lxb_dom_element_t *)n);
 
-        if (pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER)
-            return list_marker_inside(pe->originating) == (const lxb_dom_element_t *)n;
         return (pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE || pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER) &&
                generated_content_box(pe->originating, pe->id) == (const lxb_dom_element_t *)n;
     }

@@ -55,35 +55,22 @@ struct Link {
     connection: Arc<RustConnection>,
     window: Window,
     atoms: Atoms,
-    commands: Arc<Mutex<Sender<Command>>>,
+    commands: Sender<Command>,
 }
 
 static LINK: Mutex<Option<Link>> = Mutex::new(None);
 
 impl Link {
     fn send(&self, command: Command) -> Result<(), Failed> {
-        post(
-            &self.commands,
-            &self.connection,
-            self.window,
-            self.atoms,
-            command,
-        )
+        self.commands
+            .send(command)
+            .map_err(|_| "the X server is gone")?;
+        wake(&self.connection, self.window, self.atoms)
     }
 }
 
-/// `command` handed to the selections' thread, and that one woken, whose event states the time it was at. Both happen
-/// under the lock, so the k-th event is the k-th command's: one taken at an earlier event would be answered before
-/// what the server had sent by its own, such as another program's taking the clipboard.
-fn post(
-    commands: &Mutex<Sender<Command>>,
-    c: &RustConnection,
-    window: Window,
-    atoms: Atoms,
-    command: Command,
-) -> Result<(), Failed> {
-    let commands = commands.lock().unwrap_or_else(PoisonError::into_inner);
-    commands.send(command).map_err(|_| "the X server is gone")?;
+/// The selections' thread woken, whose event states the time it was at.
+fn wake(c: &RustConnection, window: Window, atoms: Atoms) -> Result<(), Failed> {
     c.change_property8(
         PropMode::APPEND,
         window,
@@ -116,13 +103,12 @@ fn open() -> Result<Link, Failed> {
     )?;
     let connection = Arc::new(connection);
     let (commands, taken) = channel();
-    let commands = Arc::new(Mutex::new(commands));
     let mut thread = Selections {
         c: Arc::clone(&connection),
         window,
         atoms,
         commands: taken,
-        own: Arc::clone(&commands),
+        own: commands.clone(),
         held: [None, None],
         reads: VecDeque::new(),
         asked: 0,
@@ -214,7 +200,7 @@ struct Selections {
     window: Window,
     atoms: Atoms,
     commands: Receiver<Command>,
-    own: Arc<Mutex<Sender<Command>>>,
+    own: Sender<Command>,
     /// By Selection's order.
     held: [Option<Held>; 2],
     /// The first is asked; the others wait for it, since each is answered in the one property.
@@ -265,20 +251,18 @@ impl Selections {
             return Ok(());
         }
         if e.atom == self.atoms.COMMAND {
-            // Another client can write the property too, and brings no command.
-            let Ok(command) = self.commands.try_recv() else {
-                return Ok(());
-            };
-            match command {
-                Command::Write(on, text, to) => {
-                    let owned = self.own(on, text, e.time).map_err(|e| e.to_string());
-                    // An asker that has gone takes nothing.
-                    let _ = to.send(owned);
-                }
-                Command::Read(on, done) => self.read(on, done, e.time)?,
-                Command::Silent(n) => {
-                    if self.reads.front().is_some_and(|r| r.n == n) {
-                        self.end(None, e.time)?;
+            while let Ok(command) = self.commands.try_recv() {
+                match command {
+                    Command::Write(on, text, to) => {
+                        let owned = self.own(on, text, e.time).map_err(|e| e.to_string());
+                        // An asker that has gone takes nothing.
+                        let _ = to.send(owned);
+                    }
+                    Command::Read(on, done) => self.read(on, done, e.time)?,
+                    Command::Silent(n) => {
+                        if self.reads.front().is_some_and(|r| r.n == n) {
+                            self.end(None, e.time)?;
+                        }
                     }
                 }
             }
@@ -425,7 +409,9 @@ impl Selections {
                         }
                     }
                     // The thread that waits on the connection goes with it.
-                    let _ = post(&own, &c, window, atoms, Command::Silent(n));
+                    if own.send(Command::Silent(n)).is_ok() {
+                        let _ = wake(&c, window, atoms);
+                    }
                 })?;
         }
         let target = self.targets()[r.target];

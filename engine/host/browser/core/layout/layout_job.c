@@ -906,7 +906,7 @@ void layout_job_served_end_at(const LayoutJobServed *s, const char *file, int li
     thread_work_census(&tw);
     DCHECKF(tw.charged_input[THREAD_WORK_LAYOUT_BOX] == s->box && tw.charged_input[THREAD_WORK_LAYOUT_LINE] == s->line
                 && tw.charged_input[THREAD_WORK_SELECTOR_MATCH] == s->rules,
-            "%s:%d read layout as served and computed it: %llu box questions, %llu line items and %llu selector steps "
+            "%s:%d read layout as served and computed it: %llu box questions, %llu line items and %llu rule tests "
             "inside the read. %s asks what this read needs under its resting drive before the read; ask the "
             "missing producer there",
             file, line, (unsigned long long)tw.charged_input[THREAD_WORK_LAYOUT_BOX] - s->box,

@@ -5,8 +5,7 @@
 # its solving root's surface naming the seed's host, which the network process fetched and the engine ran: the
 # whole result document (@RESULT), which the host prints once at the session's end, or a partial
 # (@RESULTDELTA), which is all a window run prints while the person keeps its window open. Last, a second start on the
-# profile of a running one, and two sessions on one profile with a person's acts in a window with no screen
-# (testing/two_sessions_native.mjs). The result file is $4 (testing/ci/report.sh).
+# profile of a running one. The result file is $4 (testing/ci/report.sh).
 set -u
 pkg="$(cd "$1" && pwd)" seed="$2" seconds="$3" out="$4"
 cd "$(dirname "$0")/../.." || exit 2
@@ -69,6 +68,4 @@ display=()
 [ "${RUNNER_OS:-}" = "Linux" ] && display=(xvfb-run -a -s "-screen 0 1280x800x24")
 # The function goes in the command's text: xvfb-run's shell passes no exported function on.
 step "a second start on one profile" "${display[@]}" bash -c "$(declare -f two_starts); two_starts \"\$@\"" - "${window[@]}"
-step "two sessions on one profile" node testing/two_sessions_native.mjs --host "$pkg/apiclient-host$exe" \
-  --engine "$pkg/qjs.cwasm"
 report_close

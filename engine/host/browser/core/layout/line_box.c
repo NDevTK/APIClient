@@ -530,10 +530,13 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
     bool atomic, inline_box, inline_block, inline_grid, inline_flex, on_the_line;
 
     /* css-lists-3 §3.5's outside marker box "is placed outside the principal block box", so it is on no line
-       box of the list item's content. An item without a line keeps one for it (block_flow.c's bf_fabricate_line).
-       Named residual. Not covered: a marker whose line is taller above its baseline than the item's first line,
-       which Chrome 159 pushes that line down by. Next diff: the difference as a strut on the first line box.
-       Absence shows as a `::marker` of a larger font reaching above its item. */
+       box of the list item's content; an inside one aborts at the classification.
+       Named residual. §3.5 leaves undefined how "the size or contents of the marker box may affect … the
+       height of its first line box, and in some cases may cause the creation of a new line box", and Chrome
+       answers it (its line breaker keeps a line holding the marker non-empty, and an item with no line box
+       gets the marker's block size). Not covered: that contribution. Next diff: the marker box laid out over
+       §3.2's marker string, once css-counter-styles-3 generates it, with its extent taken into the first line
+       box. Absence shows as an empty list item measuring zero tall where Chrome gives it one line. */
     if (box_tree_child_is_marker(c)) {
         DCHECK(block_flow_child_kind(parent, c) == BLOCK_FLOW_CHILD_OUTSIDE_MARKER,
                "a pseudo-element member of a list item's inline formatting context was classified as something "

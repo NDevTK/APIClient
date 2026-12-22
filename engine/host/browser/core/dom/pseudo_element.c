@@ -5,34 +5,6 @@
 #include "check.h"
 #include "core/dom/pseudo_element.h"
 
-static PseudoElement *pe_alloc(lxb_dom_element_t *originating)
-{
-    PseudoElement *pe = lexbor_calloc(1, sizeof *pe);
-
-    CHECK(pe != NULL, "pseudo-element: OOM allocating a style subject record");
-    pe->element.element.node.type = LXB_DOM_NODE_TYPE_ELEMENT;
-    pe->element.element.node.local_name = LXB_TAG__UNDEF;
-    pe->element.element.node.ns = LXB_NS__UNDEF;
-    pe->element.element.node.owner_document = originating->node.owner_document;
-    pe->originating = originating;
-    return pe;
-}
-
-PseudoElement *pseudo_element_create_instance(lxb_dom_element_t *corresponding, lxb_dom_element_t *parent)
-{
-    const PseudoElement *above;
-    PseudoElement *pe;
-
-    DCHECK(corresponding != NULL && parent != NULL && corresponding->node.local_name != LXB_TAG__UNDEF,
-           "an instance was made of something that is not a source-document element, or under nothing");
-    pe = pe_alloc(parent);
-    pe->corresponding = corresponding;
-    above = pseudo_element_from(parent);
-    pe->tree_root = above != NULL && lxb_dom_interface_node(above->corresponding) == lxb_dom_interface_node(corresponding)->parent
-                        ? above->tree_root : corresponding;
-    return pe;
-}
-
 PseudoElement *pseudo_element_create(lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id)
 {
     PseudoElement *pe;
@@ -43,7 +15,13 @@ PseudoElement *pseudo_element_create(lxb_dom_element_t *originating, lxb_css_sel
            "nests one pseudo-element in another only as a sub-pseudo-element, which is not built");
     DCHECK(id != LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF && id < LXB_CSS_SELECTOR_PSEUDO_ELEMENT__LAST_ENTRY,
            "a pseudo-element was made with no pseudo-element id");
-    pe = pe_alloc(originating);
+    pe = lexbor_calloc(1, sizeof *pe);
+    CHECK(pe != NULL, "pseudo-element: OOM allocating a style subject record");
+    pe->element.element.node.type = LXB_DOM_NODE_TYPE_ELEMENT;
+    pe->element.element.node.local_name = LXB_TAG__UNDEF;
+    pe->element.element.node.ns = LXB_NS__UNDEF;
+    pe->element.element.node.owner_document = originating->node.owner_document;
+    pe->originating = originating;
     pe->id = id;
     return pe;
 }

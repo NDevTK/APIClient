@@ -223,8 +223,9 @@ static uint32_t csd_run(const CssCascadedStyle *s, const char *name, uint32_t *l
     return start;
 }
 
-/* Add a run to `c`. Answers how many of the run's declarations are the hint origin's, and how many the UA sheet's type rows',
-   which carry no specificity, so that a caller asserts each declares a property, or a pair's two, at most once. */
+/* Add a run to `c`, asserting the hint and UA origins declare the property at most once. Answers how many of
+   the run's declarations are each of those two origins', so a pair's caller can assert the same across both
+   members. */
 static void csd_add_run(const CssCascadedStyle *s, CssCascade *c, uint32_t start, uint32_t len,
                         unsigned *hints, unsigned *uas)
 {
@@ -234,7 +235,7 @@ static void csd_add_run(const CssCascadedStyle *s, CssCascade *c, uint32_t start
         const CsdDecl *d = &s->v[s->by_name[k].at];
 
         if (d->origin == CSS_ORIGIN_PRESENTATIONAL_HINT) ++*hints;
-        if (d->origin == CSS_ORIGIN_UA && d->specificity == 0) ++*uas;
+        if (d->origin == CSS_ORIGIN_UA) ++*uas;
         css_cascade_add(c, d->origin, d->important, d->element_attached, d->layer, d->specificity, d->proximity,
                         d->seq, d->decl_order, d->value, d->base);
     }
@@ -251,14 +252,13 @@ static char *csd_cascade(const CssCascadedStyle *s, const char *name, uint32_t s
 
     csd_add_run(s, c, start, len, &hints, &uas);
     csd_add_run(s, c, pstart, plen, &hints, &uas);
-    /* The hint origin and the UA sheet's type rows are each one position in css-cascade-5 §6.1's Order of Appearance,
-       and HTML §15 states each margin, padding and dimension in one spelling per element, so neither
-       declares both members of a pair; two would need an order between rows these tables do not record. The UA sheet's
-       rules by selector stand above its type rows by their specificity. */
+    /* The hint origin and the UA origin are each one position in css-cascade-5 §6.1's Order of Appearance,
+       and HTML §15 states each margin, padding and dimension in one spelling per element, so neither origin
+       declares both members of a pair; two would need an order between rows these tables do not record. */
     DCHECKF(hints <= 1 && uas <= 1,
-            "`%s`: the presentational hint origin declares it %u times and the UA sheet's type rows %u times across its "
-            "css-logical-1 §4 group pair on one element. Each is one Order of Appearance position, so "
-            "give the table an order over its rows and pass it as the declaration position",
+            "`%s`: the presentational hint origin declares it %u times and the UA origin %u times across its "
+            "css-logical-1 §4 group pair on one element. Each origin is one Order of Appearance position, so "
+            "give the origin's table an order over its rows and pass it as the declaration position",
             name, hints, uas);
     out = css_cascade_value(c, origin, base);
     css_cascade_free(c);

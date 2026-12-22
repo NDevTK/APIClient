@@ -11,7 +11,6 @@
 #include <lexbor/dom/interfaces/node.h>
 
 #include "check.h"
-#include "core/css/css_cascade_pass.h"
 #include "core/css/css_color_scheme.h"
 #include "core/css/css_color.h"
 #include "core/css/css_paint.h"
@@ -54,7 +53,6 @@ static SvgMatrix sm_translate_scale(double tx, double ty, double sx, double sy)
    size in user units (SVG 2 §8.9 "Units"' percentage basis) and the clip rectangle in client CSS pixels. */
 typedef struct {
     lxb_dom_element_t *el;
-    lxb_dom_element_t *style;   /* whose computed values it is painted with: `el`, or its instance under a use element */
     SvgMatrix m;
     double vw, vh;
     double clip[4];          /* x0, y0, x1, y1 */
@@ -122,16 +120,15 @@ static bool svg_is_svg_element(lxb_dom_node_t *n)
 
 /* ---- paint ----------------------------------------------------------------------------------------------- */
 
-/* SVG 2 §13.2 "Specifying paint": the paint of `f`'s `prop` (fill or stroke) at its `opacity_prop`, for a shape
+/* SVG 2 §13.2 "Specifying paint": the paint of `el`'s `prop` (fill or stroke) at its `opacity_prop`, for a shape
    whose tight bounding box is `bbox` (NULL for none) under frame `f`: a colour in sRGB with the opacity in its
    alpha (`server` left empty), or a §14 gradient in `server`, which the caller frees. False for `none`, for a
    paint that lays no ink, and for `context-fill` and `context-stroke` outside a marker or a use element's shadow
    tree, which reference no paint. A <url> whose paint server reference is invalid paints its fallback, "If a paint
    server reference in a <paint> is invalid, and no fall-back value is given, no paint is rendered". */
-static bool svg_paint(const SvgFrame *f, const char *prop, const char *opacity_prop, const double *bbox, CssColor *out,
-                      SvgGradient *server)
+static bool svg_paint(lxb_dom_element_t *el, const char *prop, const char *opacity_prop, const double *bbox,
+                      const SvgFrame *f, CssColor *out, SvgGradient *server)
 {
-    lxb_dom_element_t *el = f->style;
     char *v = css_computed_value(el, prop), *o;
     CssColor current;
     CssPaint paint;
@@ -147,7 +144,7 @@ static bool svg_paint(const SvgFrame *f, const char *prop, const char *opacity_p
     opacity = fmin(1.0, fmax(0.0, strtod(o, NULL)));
     free(o);
     if (ok && paint.kind == CSS_PAINT_URL) {
-        switch (svg_paint_server_resolve(f->el, paint.url, paint.url_len, bbox, f->vw, f->vh, opacity, out, server)) {
+        switch (svg_paint_server_resolve(el, paint.url, paint.url_len, bbox, f->vw, f->vh, opacity, out, server)) {
         case SVG_PAINT_SERVER_INVALID:
             break;
         case SVG_PAINT_SERVER_NONE:
@@ -267,9 +264,8 @@ static void svg_dashes(lxb_dom_element_t *el, const SvgFrame *f, DisplayPath *dp
 }
 
 /* A shape: §13.8 "Controlling paint operation order"'s normal order, fill then stroke. */
-static void svg_shape(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
+static void svg_shape(SvgWalk *w, lxb_dom_element_t *el, const SvgFrame *f, SvgMatrix m)
 {
-    lxb_dom_element_t *el = f->style;
     RasterPath p;
     DisplayPath dp;
     CssColor color;
@@ -279,7 +275,7 @@ static void svg_shape(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
 
     if (!css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) return;
     raster_path_init(&p);
-    if (!svg_geometry_equivalent_path(f->el, f->vw, f->vh, &p)) {
+    if (!svg_geometry_equivalent_path(el, f->vw, f->vh, &p)) {
         raster_path_free(&p);
         return;
     }
@@ -289,7 +285,7 @@ static void svg_shape(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
     dp.v = p.v;
     dp.ops = (uint32_t)p.n;
     dp.m[0] = m.a; dp.m[1] = m.b; dp.m[2] = m.c; dp.m[3] = m.d; dp.m[4] = m.e; dp.m[5] = m.f;
-    if (svg_paint(f, "fill", "fill-opacity", has_bbox ? bbox : NULL, &color, &server)) {
+    if (svg_paint(el, "fill", "fill-opacity", has_bbox ? bbox : NULL, f, &color, &server)) {
         dp.stroke = 0;
         dp.fill_rule = svg_kw(el, "fill-rule", "evenodd") ? RASTER_FILL_EVENODD : RASTER_FILL_NONZERO;
         dp.server = server;
@@ -297,7 +293,7 @@ static void svg_shape(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
         svg_gradient_free(&server);
         memset(&dp.server, 0, sizeof dp.server);
     }
-    if (svg_paint(f, "stroke", "stroke-opacity", has_bbox ? bbox : NULL, &color, &server)) {
+    if (svg_paint(el, "stroke", "stroke-opacity", has_bbox ? bbox : NULL, f, &color, &server)) {
         char *sw = css_computed_value(el, "stroke-width"), *ml = css_computed_value(el, "stroke-miterlimit");
         double width = 0, limit = strtod(ml, NULL);
 
@@ -447,7 +443,6 @@ static void svg_push_children(SvgWalk *w, lxb_dom_element_t *el, const SvgFrame 
 
         if (!svg_is_svg_element(n)) continue;
         c.el = lxb_dom_interface_element(n);
-        c.style = base->style == base->el ? c.el : css_cascade_pass_instance(c.el, base->style);
         c.exit = false;
         sw_push(w, &c);
     }
@@ -480,7 +475,7 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
            "flattened here. BUILD the flattening");
     local = (SvgMatrix){ t.a.px, t.b.px, t.c.px, t.d.px, t.e.px, t.f.px };
     m = sm_mul(f.m, local);
-    opacity = css_computed_opacity(f.style);
+    opacity = css_computed_opacity(el);
     if (opacity <= 0) return;
     if (opacity < 1) {
         DisplayMark g;
@@ -495,7 +490,7 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
         sw_push(w, &exit);
     }
     if (svg_geometry_is_shape(el)) {
-        svg_shape(w, &f, m);
+        svg_shape(w, el, &f, m);
         return;
     }
     f.m = m;
@@ -504,8 +499,6 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
     } else if (svg_geometry_name_is(el, "switch")) {
         for (lxb_dom_node_t *n = lxb_dom_interface_node(el)->first_child; n != NULL; n = n->next) {
             if (!svg_is_svg_element(n) || !svg_conditions_true(lxb_dom_interface_element(n))) continue;
-            f.style = f.style == f.el ? lxb_dom_interface_element(n)
-                                      : css_cascade_pass_instance(lxb_dom_interface_element(n), f.style);
             f.el = lxb_dom_interface_element(n);
             sw_push(w, &f);
             break;
@@ -522,8 +515,11 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
             return;
         f.m = sm_mul(f.m, sm_translate_scale(x, y, 1, 1));
         f.el = target;
-        f.style = css_cascade_pass_instance(target, f.style);
         f.chain = svg_chain_push(w, f.chain, target);
+        /* Named residual: the referenced element is rendered with its own computed style, where SVG 2 §5.5.1
+           "The use-element shadow tree" clones it into a shadow tree that inherits from the use element. The next
+           diff builds that shadow tree; its absence shows as a referenced element taking its own ancestors' fill
+           rather than the use element's. */
         if (svg_geometry_name_is(target, "symbol")) {
             double vb[4], uw = svg_geometry_size(el, "width", f.vw, f.vh, 100);
             double uh = svg_geometry_size(el, "height", f.vw, f.vh, 100);
@@ -587,7 +583,7 @@ size_t svg_paint_outermost(lxb_dom_element_t *el, const CssPx box[4], DisplayLis
     DCHECK(el != NULL && out != NULL && svg_geometry_name_is(el, "svg") && lxb_dom_interface_node(el)->ns == LXB_NS_SVG,
            "svg_paint_outermost was handed something other than an svg element");
     memset(&root, 0, sizeof root);
-    root.el = root.style = el;
+    root.el = el;
     root.chain = SVG_NO_CHAIN;
     root.clip[0] = box[0].px;
     root.clip[1] = box[1].px;

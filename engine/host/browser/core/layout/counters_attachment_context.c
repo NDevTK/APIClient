@@ -26,7 +26,6 @@
 #include "core/layout/generated_content.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/list_box.h"
-#include "core/layout/list_item_ordinal.h"
 #include "core/layout/list_marker.h"
 #include "core/layout/replaced_element.h"
 
@@ -65,7 +64,6 @@ struct CaWalk {
     bool started;
     lxb_dom_element_t *building;   /* the generated box whose text is being built, which §4.7's reads are at */
     int quote_depth;               /* css-content-3 §4.2's, before the next quote item the walk reaches */
-    ListItemOrdinals ordinals;
 };
 
 /* One counter name's directives on one box, combined as Blink's CounterDirectives combines them: §4.1 honours
@@ -388,24 +386,6 @@ static void ca_list_item_counter(struct CaWalk *w, lxb_dom_element_t *el)
     if (n->local_name != LXB_TAG_LI) ca_create(w, el, CA_LIST_ITEM, sizeof CA_LIST_ITEM - 1, 0);
 }
 
-/* The number of `obj`, where it is a list item, from its directives of `list-item`. */
-static void ca_list_item_ordinal(struct CaWalk *w, lxb_dom_element_t *obj, const CaDirectives *ds)
-{
-    CssDisplay d = css_computed_display(obj);
-    const CaDirective *item = NULL;
-    int set, increment;
-    size_t i;
-
-    if (pseudo_element_from(obj) != NULL || !(d.kind == CSS_DISPLAY_PAIR && d.list_item)) return;
-    for (i = 0; i < ds->n; i++)
-        if (ds->d[i].len == sizeof CA_LIST_ITEM - 1 && memcmp(ds->d[i].name, CA_LIST_ITEM, ds->d[i].len) == 0)
-            item = &ds->d[i];
-    set = item != NULL ? ca_saturate(item->set_v) : 0;
-    increment = item != NULL ? ca_saturate(item->increment_v) : 0;
-    list_item_ordinals_item(&w->ordinals, obj, item != NULL && item->set ? &set : NULL,
-                            item != NULL && item->increment ? &increment : NULL);
-}
-
 static bool ca_contains_style(lxb_dom_element_t *el)
 {
     return (css_computed_contain(el) & CSS_CONTAIN_STYLE) != 0;
@@ -420,7 +400,6 @@ static void ca_enter(struct CaWalk *w, lxb_dom_element_t *obj)
     size_t i;
 
     ca_directives(obj, &ds);
-    ca_list_item_ordinal(w, obj, &ds);
     for (i = 0; i < ds.n; i++) ca_process(w, obj, &ds.d[i]);
     if (ca_html_list_counter(obj) && !ca_has_list_item_directive(&ds)) ca_list_item_counter(w, obj);
     ca_directives_end(&ds);
@@ -471,12 +450,14 @@ static void ca_push_frame(struct CaWalk *w, lxb_dom_element_t *e, bool entered)
     w->nframes++;
 }
 
-/* A ::marker, ::before or ::after box: entered, its text built, and left. */
-static void ca_visit_pseudo(struct CaWalk *w, lxb_dom_element_t *pe)
+/* A ::marker, ::before or ::after box: entered, its text built where it is a generated box (a ::marker's quote
+   items move the depth, as Chrome 155's do), and left. */
+static void ca_visit_pseudo(struct CaWalk *w, lxb_dom_element_t *pe, bool generated_box)
 {
     ca_enter(w, pe);
     w->building = pe;
-    if (!pseudo_element_from(pe)->text_built) generated_content_build_text(pe);
+    if (generated_box && !pseudo_element_from(pe)->text_built) generated_content_build_text(pe);
+    else if (!generated_box) generated_content_walk_quotes(pe);
     w->building = NULL;
     ca_leave(w, pe);
 }
@@ -497,7 +478,6 @@ static void ca_walk_free(struct CaWalk *w)
     }
     free(w->stacks);
     free(w->frames);
-    list_item_ordinals_free(&w->ordinals);
 }
 
 /* A walk abandoned inside a commit, back at its root. */
@@ -527,21 +507,14 @@ static bool ca_step(struct CaWalk *w, bool ask)
     lxb_dom_element_t *e = f->e, *g;
     lxb_dom_node_t *c;
 
-    if (w->ordinals.count_at != NULL) {
-        g = list_item_ordinals_uncounted(&w->ordinals);
-        if (g != NULL && !ca_ask(g, ask)) return false;
-        CA_COMMIT(w, list_item_ordinals_count(&w->ordinals, g));
-        return true;
-    }
     switch (f->slot) {
     case CA_AT_MARKER:
         if (ask && !list_marker_box_generated_ask(e)) return false;
-        if (list_marker_box_generated(e) && (list_marker_counts(e) ||
-                                             css_cascade_pass_pseudo_styled(e, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER))) {
+        if (list_marker_box_generated(e) && css_cascade_pass_pseudo_styled(e, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER)) {
             g = list_marker_pseudo_element(e);
             if (!ca_ask(g, ask)) return false;
             CA_COMMIT(w, {
-                ca_visit_pseudo(w, g);
+                ca_visit_pseudo(w, g, false);
                 f->slot = CA_AT_BEFORE;
             });
         }
@@ -555,7 +528,7 @@ static bool ca_step(struct CaWalk *w, bool ask)
         if (ask && !generated_content_box_ask(e, id)) return false;
         g = generated_content_box(e, id);
         CA_COMMIT(w, {
-            if (g != NULL) ca_visit_pseudo(w, g);
+            if (g != NULL) ca_visit_pseudo(w, g, true);
             f->slot = f->slot == CA_AT_BEFORE ? CA_AT_CHILDREN : CA_AT_EXIT;
         });
         return true;
@@ -576,11 +549,9 @@ static bool ca_step(struct CaWalk *w, bool ask)
                 f->child = c;
                 d = css_computed_display(ce);
                 if (css_display_is_box(d, CSS_KEYWORD_CONTENTS)) {
-                    list_item_ordinals_enter(&w->ordinals, ce);
                     ca_push_frame(w, ce, false);
                 } else if (!css_display_is_box(d, CSS_KEYWORD_NONE)) {
                     ca_enter(w, ce);
-                    list_item_ordinals_enter(&w->ordinals, ce);
                     ca_push_frame(w, ce, true);
                 }
             });
@@ -589,10 +560,7 @@ static bool ca_step(struct CaWalk *w, bool ask)
         f->child = c;
         return true;
     case CA_AT_EXIT:
-        CA_COMMIT(w, {
-            if (f->entered) ca_leave(w, e);
-            list_item_ordinals_leave(&w->ordinals, e);
-        });
+        CA_COMMIT(w, if (f->entered) ca_leave(w, e));
         /* An element with style containment is a scope of Blink's StyleContainmentScopeTree, whose quotes start
            at the depth before it and leave the depth after it as it was, whether or not it generates a box
            (css18-chrome/sc2.html: a display: contents one scopes its quotes, a ::before's own does not). */
@@ -641,9 +609,8 @@ bool counters_attachment_walk_to(lxb_dom_element_t *pe, bool ask)
     char bbuf[200];
 
     DCHECK(rec != NULL && (rec->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE ||
-                           rec->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER ||
-                           rec->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER),
-           "the counters walk was asked to reach something other than a ::marker, ::before or ::after record");
+                           rec->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER),
+           "the counters walk was asked to reach something other than a ::before or ::after record");
     if (rec->text_built) return true;
     w = ca_walk_of(pe, true);
     if (!w->started) {
@@ -715,15 +682,6 @@ int counters_attachment_quote_depth(lxb_dom_element_t *pe, bool open)
     depth = w->quote_depth;
     w->quote_depth = open ? depth + 1 : depth > 0 ? depth - 1 : 0;
     return depth;
-}
-
-int counters_attachment_list_item_number(lxb_dom_element_t *pe)
-{
-    struct CaWalk *w = ca_walk_of(pe, false);
-
-    DCHECK(w != NULL && w->building == pe && w->ordinals.item == pseudo_element_from(pe)->originating,
-           "a list item's number was read at a ::marker the counters walk is not building");
-    return w != NULL ? w->ordinals.value : 0;
 }
 
 void counters_attachment_record_release(CountersAttachmentRecord *r)

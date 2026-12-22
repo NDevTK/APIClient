@@ -644,7 +644,7 @@ static void hint_svg_size(lxb_dom_element_t *el, const char *tag, size_t taglen,
 }
 
 /* SVG 2 §6.6 "Presentation attributes"' rows for the paint properties of §13.4 and §13.5 this engine types, for
-   §14.2.4.2's stop properties, for `color` and `visibility`, and for `opacity` (css-color-4 §3.3, the group core/paint/svg_paint.c composites),
+   §14.2.4.2's stop properties and for `opacity` (css-color-4 §3.3, the group core/paint/svg_paint.c composites),
    on "Any element in the SVG namespace"; `fill` excepts the animation elements, "which have a different ‘fill’
    attribute". */
 static void hint_svg_paint(lxb_dom_element_t *el, const char *tag, size_t taglen, CssHintSink sink, void *ud)
@@ -652,7 +652,7 @@ static void hint_svg_paint(lxb_dom_element_t *el, const char *tag, size_t taglen
     static const char *const NAMES[] = { "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width",
                                          "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
                                          "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "opacity",
-                                         "stop-color", "stop-opacity", "color", "visibility" };
+                                         "stop-color", "stop-opacity" };
     static const char *const ANIMATION[] = { "animate", "animateMotion", "animateTransform", "set", NULL };
     bool animation = false;
 
@@ -703,31 +703,6 @@ static void hint_svg_transform(lxb_dom_element_t *el, const char *tag, size_t ta
     value = css_transform_attribute_to_css((const char *)v, v != NULL ? vlen : 0);
     sink(ud, "transform", value != NULL ? value : "none");
     free(value);
-}
-
-/* HTML §15.3.7 Lists' rules over the `type` attribute of an ol, a ul and an li: a numbering keyword is matched with its case
-   (`s`) and names nothing on a ul, a bullet's without it (`i`) and names nothing on an ol. */
-static void hint_list_type(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen, CssHintSink sink, void *ud)
-{
-    static const HintKeyword NUMBER[] = {
-        { "1", "decimal" }, { "a", "lower-alpha" }, { "A", "upper-alpha" }, { "i", "lower-roman" }, { "I", "upper-roman" },
-        { NULL, NULL }
-    };
-    static const HintKeyword BULLET[] = {
-        { "none", "none" }, { "disc", "disc" }, { "circle", "circle" }, { "square", "square" }, { NULL, NULL }
-    };
-    bool ol = taglen == 2 && memcmp(tag, "ol", 2) == 0, ul = taglen == 2 && memcmp(tag, "ul", 2) == 0;
-    bool li = taglen == 2 && memcmp(tag, "li", 2) == 0;
-    size_t vlen = 0;
-    const lxb_char_t *v;
-
-    if (!ol && !ul && !li) return;
-    v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"type", 4, &vlen);
-    if (v == NULL) return;
-    for (const HintKeyword *k = NUMBER; !ul && k->keyword != NULL; k++)
-        if (strlen(k->keyword) == vlen && memcmp(k->keyword, v, vlen) == 0) sink(ud, "list-style-type", k->value);
-    for (const HintKeyword *k = BULLET; !ol && k->keyword != NULL; k++)
-        if (enumerated_attribute_keyword_match(k->keyword, (const char *)v, vlen)) sink(ud, "list-style-type", k->value);
 }
 
 void css_presentational_hints_collect(lxb_dom_element_t *el, CssHintSink sink, void *ud)
@@ -800,7 +775,6 @@ void css_presentational_hints_collect(lxb_dom_element_t *el, CssHintSink sink, v
             free(dim);
         }
     }
-    hint_list_type(el, tag, taglen, sink, ud);
     /* HTML §15.3.8 Tables' `align` HINT. */
     {
         const lxb_char_t *v;

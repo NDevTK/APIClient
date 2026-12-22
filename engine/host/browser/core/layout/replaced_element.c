@@ -20,9 +20,7 @@
 #include "core/html/image_input_type.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
-#include "core/dom/pseudo_element.h"
 #include "core/layout/intrinsic_size.h"
-#include "core/layout/list_marker.h"
 #include "core/layout/replaced_element.h"
 
 /* Not a replaced element: every field zeroed, per replaced_element.h's contract. */
@@ -393,25 +391,6 @@ static ReplacedElement rep_classify(lxb_dom_element_t *el)
 
     DCHECK(el != NULL, "HTML §15.4's replaced-element question was asked about no element");
     n = lxb_dom_interface_node(el);
-    /* An inside marker drawn as an image or a symbol is a box on the baseline, its margins in its width
-       (core/layout/list_marker.h). */
-    if (n->local_name == LXB_TAG__UNDEF) {
-        ListMarkerImage image;
-
-        if (pseudo_element_from(el)->id != LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER) return rep_not();
-        if (list_marker_image(el, &image)) {
-            free(image.url);
-            return rep_sized(image.width.px + LIST_MARKER_IMAGE_PADDING, image.height.px);
-        }
-        if (list_marker_symbol(el) != LIST_MARKER_SYMBOL_NONE) {
-            CssPx width = list_marker_symbol_inside_width(el);
-            ReplacedElement r = rep_sized(width.px, 0.0);
-
-            r.width = width;
-            return r;
-        }
-        return rep_not();
-    }
     /* The outermost `svg` — one whose parent is not itself an SVG element — has CSS box layout (css-display-3
        Appendix B's "svg whose parent is an HTML element, as well as document root elements"); every other SVG
        element is laid out by SVG, not by CSS. */

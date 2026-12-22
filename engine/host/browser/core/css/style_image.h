@@ -1,6 +1,6 @@
 /* The images a document's style names by url, Blink's StyleFetchedImage and ElementStyleResources: css-backgrounds-3 §2.3
- * "Image Sources: the background-image property"'s `<url>` layers and css-lists-3 §3.3 "Image Markers: the list-style-image
- * property"'s, fetched when a style is resolved and drawn by core/paint/box_paint.c.
+ * "Image Sources: the background-image property"'s `<url>` layers, fetched when a style is resolved and drawn by
+ * core/paint/box_paint.c.
  *
  * A fetch is css-values-4 §4.5.4 "URL Processing Model"'s fetch a style resource, destination "image" and CORS mode
  * "no-cors", which holds the document's load event. When it starts is Chrome 159's, measured: at the style change event
@@ -9,8 +9,8 @@
  * whose `content` is declared; not for `display: none`, its descendants, or a declaration that lost the cascade. One url is asked once
  * for the document's life.
  *
- * Named residual. Not covered: the urls of mask-image, border-image-source, cursor and content, which
- * Chrome fetches at the same event. Next: each of those properties as its paint is built. Absence shows as: no request for a mask's image. */
+ * Named residual. Not covered: the urls of mask-image, border-image-source, list-style-image, cursor and content, which
+ * Chrome fetches at the same event. Next: each of those properties as its paint is built. Absence shows as: no request for a list bullet's image. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_STYLE_IMAGE_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_STYLE_IMAGE_H
 
@@ -26,14 +26,6 @@ void style_image_free(JSRuntime *rt);
 /* The image a layer's computed value `item` draws in `ctx`'s document: itself, at 1 image pixel a CSS pixel, or the option an
    image-set() selects at the viewport's device pixel ratio, at `*dppx`. OWNED; NULL where it draws none. */
 char *style_image_used(JSContext *ctx, const char *item, double *dppx);
-
-/* The address of the image `item`, a computed <image> or `none`, draws in `ctx`'s document, with style_image_used's `*dppx`.
-   OWNED; NULL where it names none. */
-char *style_image_url(JSContext *ctx, const char *item, double *dppx);
-
-/* Where the resource at the absolute `url` stands in `ctx`'s document; one nothing asked for yet is loading. */
-typedef enum { STYLE_IMAGE_LOADING, STYLE_IMAGE_FAILED, STYLE_IMAGE_LOADED } StyleImageState;
-StyleImageState style_image_state(JSContext *ctx, const char *url);
 
 /* Starts the fetch of each image the style of `el` and of its ::before and ::after names and the document has not asked for.
    Nothing where `el` is not rendered. The style change event's walk calls it with the styles of `el`'s flat-tree ancestors

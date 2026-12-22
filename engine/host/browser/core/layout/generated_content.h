@@ -44,4 +44,8 @@ bool generated_content_text_ask(lxb_dom_element_t *box);
    which must be building `box` (the walk calls this). */
 void generated_content_build_text(lxb_dom_element_t *box);
 
+/* Moves the counters walk's quote depth over the quote items of `marker`'s computed `content`, a ::marker the walk
+   is passing, whose text this file does not build (core/layout/list_marker.h). */
+void generated_content_walk_quotes(lxb_dom_element_t *marker);
+
 #endif

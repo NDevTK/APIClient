@@ -25,19 +25,12 @@
 #include "core/layout/counters_attachment_context.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/layout_job.h"
-#include "core/layout/list_marker.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_box.h"
 
 static bool gc_is_before_after(lxb_css_selector_pseudo_element_id_t id)
 {
     return id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE || id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER;
-}
-
-/* The pseudo-elements whose box holds a text built here. */
-static bool gc_has_text(lxb_css_selector_pseudo_element_id_t id)
-{
-    return gc_is_before_after(id) || id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER;
 }
 
 /* §4.1's "suppressed when ... the originating element, is replaced", over the elements Chrome 155.0.8059.84
@@ -270,23 +263,14 @@ static bool gc_is_optgroup_label(const PseudoElement *pe)
     return pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE && html_optgroup_is(lxb_dom_interface_node(pe->originating));
 }
 
-/* Whether ::marker record `pe` is on css-lists-3 §3.2's second or third arm: its `content` is `normal`. */
-static bool gc_is_plain_marker(lxb_dom_element_t *pe)
-{
-    return pseudo_element_from(pe)->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER && list_marker_content_is_normal(pe);
-}
-
-/* Whether the text of `pe` is built by the counters walk: a computed `content` that holds counter(), counters() or a
-   quote, or a marker that shows its item's number. */
+/* Whether the computed `content` of `pe` holds counter(), counters() or a quote, whose text the counters walk
+   builds. */
 static bool gc_reads_walk(lxb_dom_element_t *pe)
 {
     CssValueParse vp;
-    const lxb_css_property_content_t *c;
+    const lxb_css_property_content_t *c = gc_content_list(pe, &vp);
     bool yes = false;
     size_t i;
-
-    if (gc_is_plain_marker(pe)) return list_marker_counts(pseudo_element_from(pe)->originating);
-    c = gc_content_list(pe, &vp);
 
     if (gc_is_optgroup_label(pseudo_element_from(pe))) c = NULL;
     for (i = 0; c != NULL && i < c->length; i++)
@@ -295,6 +279,21 @@ static bool gc_reads_walk(lxb_dom_element_t *pe)
             yes = true;
     css_value_parse_end(&vp);
     return yes;
+}
+
+void generated_content_walk_quotes(lxb_dom_element_t *marker)
+{
+    PseudoElement *pe = pseudo_element_from(marker);
+    CssValueParse vp;
+    const lxb_css_property_content_t *c;
+    size_t i;
+
+    DCHECK(pe != NULL && pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER,
+           "the quote depth was walked over something other than a ::marker, whose text no walk builds");
+    c = gc_content_list(marker, &vp);
+    for (i = 0; c != NULL && i < c->length; i++)
+        if (gc_is_quote(c->items[i].type)) counters_attachment_quote_depth(marker, gc_opens(c->items[i].type));
+    css_value_parse_end(&vp);
 }
 
 /* The text of the computed `content` list's items, in order (css-content-3 §1: each item "contributes an
@@ -310,18 +309,8 @@ void generated_content_build_text(lxb_dom_element_t *el)
     CssValueParse vp;
     size_t i, cap = 0;
 
-    DCHECK(pe != NULL && gc_has_text(pe->id) && !pe->text_built,
-           "a generated box's text was built for something other than an unbuilt ::marker, ::before or ::after record");
-    if (gc_is_plain_marker(el)) {
-        char *text = list_marker_text(el);
-
-        layout_job_commit_begin(&commit, gc_text_restart, pe);
-        gc_append(pe, &cap, (const lxb_char_t *)text, strlen(text));
-        pe->text_built = true;
-        layout_job_commit_end(&commit);
-        free(text);
-        return;
-    }
+    DCHECK(pe != NULL && gc_is_before_after(pe->id) && !pe->text_built,
+           "a generated box's text was built for something other than an unbuilt ::before or ::after record");
     if (gc_is_optgroup_label(pe)) {
         size_t len = 0;
         const lxb_char_t *label = lxb_dom_element_get_attribute(pe->originating, (const lxb_char_t *)"label", 5, &len);
@@ -379,8 +368,8 @@ bool generated_content_text_ask(lxb_dom_element_t *box)
 {
     PseudoElement *pe = pseudo_element_from(box);
 
-    DCHECK(pe != NULL && gc_has_text(pe->id),
-           "a generated content text was asked of something other than a ::marker, ::before or ::after record");
+    DCHECK(pe != NULL && gc_is_before_after(pe->id),
+           "a generated content text was asked of something other than a ::before or ::after record");
     if (pe->text_built || !gc_reads_walk(box)) return true;
     return counters_attachment_walk_to(box, true);
 }
@@ -389,8 +378,8 @@ const lxb_char_t *generated_content_text(lxb_dom_element_t *box, size_t *len)
 {
     PseudoElement *pe = pseudo_element_from(box);
 
-    DCHECK(pe != NULL && gc_has_text(pe->id),
-           "a generated content text was asked of something other than a ::marker, ::before or ::after record");
+    DCHECK(pe != NULL && gc_is_before_after(pe->id),
+           "a generated content text was asked of something other than a ::before or ::after record");
     if (!pe->text_built) {
         if (gc_reads_walk(box)) counters_attachment_walk_to(box, false);
         else generated_content_build_text(box);

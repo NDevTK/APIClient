@@ -7,7 +7,6 @@
 
 pub mod clipboard;
 mod keys;
-mod scripted;
 #[cfg(target_os = "linux")]
 mod x11_key_code;
 
@@ -15,7 +14,6 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 
 use keys::Keys;
-pub use scripted::run_scripted;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -186,8 +184,7 @@ pub trait Shell {
 }
 
 /// What another thread hands the event loop.
-#[doc(hidden)]
-pub enum Wake {
+enum Wake {
     /// The shell has something to take (`Shell::woken`).
     Shell,
     /// The window comes to the person's front.
@@ -198,25 +195,12 @@ pub enum Wake {
 
 /// Wakes the event loop from any thread: the shell's `woken` runs on the loop's thread.
 #[derive(Clone)]
-pub enum Waker {
-    #[doc(hidden)]
-    Platform(EventLoopProxy<Wake>),
-    /// The loop of a window with no screen (scripted.rs).
-    #[doc(hidden)]
-    Scripted(std::sync::mpsc::Sender<Wake>),
-}
+pub struct Waker(EventLoopProxy<Wake>);
 
 impl Waker {
-    fn send(&self, wake: Wake) -> bool {
-        match self {
-            Waker::Platform(p) => p.send_event(wake).is_ok(),
-            Waker::Scripted(s) => s.send(wake).is_ok(),
-        }
-    }
-
     /// False once the loop has ended, when nothing is woken.
     pub fn wake(&self) -> bool {
-        self.send(Wake::Shell)
+        self.0.send_event(Wake::Shell).is_ok()
     }
 
     /// Brings the window to the person's front, out of the taskbar where they put it there, as Chrome's
@@ -224,13 +208,13 @@ impl Waker {
     /// an activation token, which the process the person started holds. Next diff hands XDG_ACTIVATION_TOKEN over
     /// with that process's start and activates the surface with it. Absence shows as the window staying behind.
     pub fn raise(&self) -> bool {
-        self.send(Wake::Raise)
+        self.0.send_event(Wake::Raise).is_ok()
     }
 
     /// Closes the window and ends its loop, whose `run` then returns; the shell's `closed` is not called, since
     /// the person did not close it. False once the loop has ended.
     pub fn close(&self) -> bool {
-        self.send(Wake::Close)
+        self.0.send_event(Wake::Close).is_ok()
     }
 }
 
@@ -418,7 +402,7 @@ pub fn run<S: Shell>(spec: Spec, make: impl FnOnce(Waker) -> S) {
     let el = EventLoop::<Wake>::with_user_event()
         .build()
         .unwrap_or_else(|e| panic!("the platform refused the host an event loop: {e}"));
-    let shell = make(Waker::Platform(el.create_proxy()));
+    let shell = make(Waker(el.create_proxy()));
     let mut app = App {
         spec,
         shell,

@@ -154,8 +154,6 @@
 #include "core/css/css_color.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_style_sheet.h"
-#include "core/css/element_rule_collector.h"
-#include "core/css/rule_set.h"
 #include "core/css/style_sheet_list.h"
 #include "solver/concolic.h"   /* §6.6.1's `item` takes an index unknown external input crosses AS ITSELF */
 #include "solver/dom_cow.h"
@@ -1777,16 +1775,13 @@ typedef struct {
     size_t                len;
     lxb_css_memory_t     *mem;   /* OWNED — the arena the stylesheet, its rules and its selectors live in */
     lxb_css_stylesheet_t *sst;   /* BORROWED from `mem`, which is the one owner; NULL once a failed run ended */
-    lxb_css_rule_t      **rules; /* OWNED array of rules borrowed from `mem`: the top-level list, by index */
-    CssDecls             *decls; /* OWNED, beside `rules`: a style rule's collapsed block, made when it first matches */
-    RuleSet              *set;   /* OWNED: the style rules' selectors by what their subjects must be */
+    lxb_css_rule_t      **rules; /* OWNED array of rules borrowed from `mem`: the top-level list, by index, so a
+                                    build that rests continues at a rule without walking the list to it */
     uint32_t              nrules;
     CssSheetParse        *run;   /* OWNED while the parse of `text` into `sst` is under way, else NULL */
     uint64_t             *unit_bytes;   /* OWNED: what each work unit run so far charged, `units` of them */
     uint32_t              units, units_cap;
     bool                  parsed;   /* the run ended: `sst` holds the rules and `rules` indexes them, or it failed */
-    const char           *served;   /* the emission last found to be `text`, compared as an address alone */
-    uint64_t              served_digest;
 } CssdSheetParse;
 
 /* Indexed by the sheet's position in CSSOM §6.2's list — a POSITION and not an identity, so two documents in
@@ -1809,9 +1804,6 @@ static void cssd_sheet_parse_drop(CssdSheetParse *e)
         lxb_css_memory_destroy(e->mem, true);
     }
     free(e->text);
-    for (uint32_t i = 0; i < e->nrules; i++) cssd_decls_free(&e->decls[i]);
-    lexbor_free(e->decls);
-    rule_set_free(e->set);
     free(e->rules);
     free(e->unit_bytes);
     e->text = NULL;
@@ -1819,9 +1811,6 @@ static void cssd_sheet_parse_drop(CssdSheetParse *e)
     e->mem = NULL;
     e->sst = NULL;
     e->rules = NULL;
-    e->decls = NULL;
-    e->set = NULL;
-    e->served = NULL;
     e->nrules = 0;
     e->unit_bytes = NULL;
     e->units = e->units_cap = 0;
@@ -1839,9 +1828,7 @@ static void cssd_sheet_parse_free(void)
 }
 
 /* Runs `e`'s next work unit, charged to whatever span is open, and records what it charged. The span counts
-   the sheet's bytes once, at the unit that ends the run.
-   Named residual. Not covered: that unit files every rule of the sheet in `set` without a rest. Next diff: the filing taken
-   rule by rule in units of its own. Absence shows as one unit of a sheet of many rules longer than a rest's. */
+   the sheet's bytes once, at the unit that ends the run. */
 static void cssd_sheet_unit_run(CssdSheetParse *e)
 {
     unsigned calls;
@@ -1888,31 +1875,9 @@ static void cssd_sheet_unit_run(CssdSheetParse *e)
         for (n = 0, r = lxb_css_rule_list(e->sst->root)->first; r; r = r->next) n++;
         e->rules = lexbor_malloc((size_t)(n ? n : 1) * sizeof *e->rules);
         CHECK(e->rules != NULL, "cssom: the per-sheet parse's rule index allocation failed");
-        e->decls = lexbor_calloc(n ? n : 1, sizeof *e->decls);
-        CHECK(e->decls != NULL, "cssom: the per-sheet parse's declaration blocks could not be allocated");
-        e->set = rule_set_create();
-        for (n = 0, r = lxb_css_rule_list(e->sst->root)->first; r; r = r->next) {
-            lxb_css_rule_style_t *st = lxb_css_rule_style(r);
-
-            if (r->type == LXB_CSS_RULE_STYLE && st->selector != NULL && st->declarations != NULL)
-                rule_set_add(e->set, n, st->selector);
-            e->rules[n++] = r;
-        }
-        rule_set_seal(e->set);
+        for (n = 0, r = lxb_css_rule_list(e->sst->root)->first; r; r = r->next) e->rules[n++] = r;
         e->nrules = n;
     }
-}
-
-/* Whether `e` is of the emission `text`: by its bytes the first time, and then by its address, length and digest, which an
-   emission made anew where that one was freed does not share. */
-static bool cssd_sheet_parse_is(CssdSheetParse *e, const char *text, size_t len, uint64_t digest)
-{
-    if (e->text == NULL || e->len != len) return false;
-    if (e->served == text && e->served_digest == digest) return true;
-    if (memcmp(e->text, text, len) != 0) return false;
-    e->served = text;
-    e->served_digest = digest;
-    return true;
 }
 
 /* THE PARSE OF `text` (`len` bytes, `digest` its emission's), stored in slot `si` or, inside a residency span
@@ -1932,7 +1897,6 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t si, const char *text, si
     bool residency = thread_work_residency_open();
     uint32_t paid, at;
     CssdSheetParse *e;
-    bool same;
 
     DCHECK(text != NULL && len > 0,
            "a sheet was handed to the parse table with no emission to be a parse OF — the walk tests for an "
@@ -1949,14 +1913,12 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t si, const char *text, si
         g_sheet_parse_n = want;
     }
     e = &g_sheet_parse[si];
-    same = cssd_sheet_parse_is(e, text, len, digest);
-    if (residency && !(e->parsed && same)) {
+    if (residency && !(e->parsed && e->len == len && memcmp(e->text, text, len) == 0)) {
         DCHECK(!rests && scratch != NULL && scratch->text == NULL,
                "a residency span's sheet parse was asked to rest, or with no private entry or one still held");
         e = scratch;
-        same = false;
     }
-    if (!same) {
+    if (e->text == NULL || e->len != len || memcmp(e->text, text, len) != 0) {
         cssd_sheet_parse_drop(e);
         /* THE KEY IS THIS TABLE'S OWN COPY AND NEVER THE CALLER'S POINTER: the caller frees its emission at
            the end of every sheet iteration, and the run's tokenizer reads the text it was begun on until it
@@ -2018,18 +1980,12 @@ STATIC_ACTIVATION static bool g_collecting_sheets = false;
 /* The UA origin's pseudo-element rules: HTML §15.3.4 Phrasing content's `q::before { content: open-quote; }` and
    `q::after { content: close-quote; }`, which Chrome 155.0.8059.84's html.css also declares, and html.css's
    `optgroup::-internal-optgroup-label`, whose box is the ::before record (core/layout/generated_content.c). Each row is an HTML
-   element's local name, the pseudo-element and one longhand declaration; a row of LXB_TAG__UNDEF is every element's, and
-   styles nothing by itself. */
+   element's local name, the pseudo-element and one longhand declaration. */
 static const struct {
     lxb_tag_id_t tag;
     lxb_css_selector_pseudo_element_id_t id;
     const char *prop, *value;
 } UA_PSEUDO[] = {
-    /* css-lists-3 §3.1.1 Properties Applying to ::marker, whose `white-space: pre` Chrome 159 gives an outside marker alone. Its `font-variant-numeric: tabular-nums` is of no property
-       core/css/css_property_id.h computes. */
-    { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "unicode-bidi", "isolate" },
-    { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "white-space", "pre" },
-    { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "text-transform", "none" },
     { LXB_TAG_Q, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "content", "open-quote" },
     { LXB_TAG_Q, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER, "content", "close-quote" },
     { LXB_TAG_OPTGROUP, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "content", "\"\"" },
@@ -2045,8 +2001,7 @@ static bool cssd_ua_pseudo_row_matches(size_t i, const lxb_dom_element_t *origin
 {
     const lxb_dom_node_t *n = lxb_dom_interface_node(origin);
 
-    return UA_PSEUDO[i].id == id &&
-           (UA_PSEUDO[i].tag == LXB_TAG__UNDEF || (n->ns == LXB_NS_HTML && n->local_name == UA_PSEUDO[i].tag));
+    return UA_PSEUDO[i].id == id && n->ns == LXB_NS_HTML && n->local_name == UA_PSEUDO[i].tag;
 }
 
 /* Records on `m` each pseudo-element a UA_PSEUDO row styles on `origin`. */
@@ -2055,7 +2010,7 @@ static void cssd_ua_pseudo_styled(CssMatchResult *m, const lxb_dom_element_t *or
     size_t i;
 
     for (i = 0; i < sizeof UA_PSEUDO / sizeof UA_PSEUDO[0]; i++)
-        if (UA_PSEUDO[i].tag != LXB_TAG__UNDEF && cssd_ua_pseudo_row_matches(i, origin, UA_PSEUDO[i].id))
+        if (cssd_ua_pseudo_row_matches(i, origin, UA_PSEUDO[i].id))
             css_match_result_pseudo_styled_add(m, UA_PSEUDO[i].id);
 }
 
@@ -2068,9 +2023,7 @@ static void cssd_ua_pseudo_collect(lxb_dom_element_t *el, CssCascadedStyle *s, u
 
     DCHECK(pe != NULL, "the UA origin's pseudo-element rules were collected for an element of a document");
     for (i = 0; i < sizeof UA_PSEUDO / sizeof UA_PSEUDO[0]; i++)
-        if (cssd_ua_pseudo_row_matches(i, pe->originating, pe->id) &&
-            (pe->id != LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER || strcmp(UA_PSEUDO[i].prop, "white-space") != 0 ||
-             css_marker_is_outside(pe->originating)))
+        if (cssd_ua_pseudo_row_matches(i, pe->originating, pe->id))
             css_cascaded_style_add_held(s, UA_PSEUDO[i].prop, CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                         UA_PSEUDO[i].value);
 }
@@ -2083,126 +2036,64 @@ static const lxb_css_selector_pseudo_element_id_t CSSD_BOXED_PSEUDO[] = {
     LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER,
 };
 
-static bool cssd_pseudo_is_boxed(lxb_css_selector_pseudo_element_id_t id)
+/* Records on `m` each of CSSD_BOXED_PSEUDO a style rule's selector may style on `origin`: asked only where the
+   selector names it, and an undetermined match counts as one that may, so the bit is a superset of the rules
+   the pseudo-element's own match will apply and decides no arm. Answers how many tests it ran. */
+static uint64_t cssd_pseudo_styled_test(CssMatchResult *m, const CssRuleCascadeSheet *view, uint32_t rule,
+                                        const CssAuthorSheet *sheet, lxb_dom_element_t *origin,
+                                        const lxb_css_selector_list_t *sel)
 {
-    for (size_t i = 0; i < sizeof CSSD_BOXED_PSEUDO / sizeof CSSD_BOXED_PSEUDO[0]; i++)
-        if (CSSD_BOXED_PSEUDO[i] == id) return true;
-    return false;
-}
+    uint64_t tests = 0;
+    size_t i;
 
-/* What a match result's rules are matched against. A pseudo-element's are matched on its originating element, asking for the
-   pseudo-element, and an instance's on the element it copies, inside its tree. */
-typedef struct {
-    lxb_dom_element_t                   *origin;
-    const lxb_dom_node_t                *tree_root;   /* an instance's, else NULL */
-    lxb_css_selector_pseudo_element_id_t pseudo;
-} CssdMatchSubject;
-
-static CssdMatchSubject cssd_match_subject(lxb_dom_element_t *subject)
-{
-    const PseudoElement *pe = pseudo_element_from(subject);
-
-    if (pe == NULL) return (CssdMatchSubject){ subject, NULL, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF };
-    if (pe->corresponding != NULL)
-        return (CssdMatchSubject){ pe->corresponding, lxb_dom_interface_node(pe->tree_root), pe->id };
-    return (CssdMatchSubject){ pe->originating, NULL, pe->id };
-}
-
-/* The answer of one rule, over those of its selectors that were tested. */
-typedef struct {
-    bool          hit;
-    uint32_t      specificity, proximity;   /* the hit that sorts last (css-cascade-6 §2.1: specificity, then proximity) */
-    SelectorUndet undet;                    /* the first test that was not determined */
-} CssdRuleMatch;
-
-/* Matches one selector of a rule for `id` on the subject's element and adds its answer to `a`. With `keeps` false a test
-   that is not determined ends in selector_match_node's own abort. */
-static void cssd_selector_test(const CssdMatchSubject *on, const CssAuthorSheet *sheet, const RuleData *d,
-                               lxb_css_selector_pseudo_element_id_t id, bool keeps, CssdRuleMatch *a)
-{
-    const CssScope *scope = sheet->view.scope[d->rule];
-    lxb_dom_node_t *node = lxb_dom_interface_node(on->origin);
-    lxb_css_selector_specificity_t spec = 0;
-    uint32_t proximity = CSS_SCOPE_PROXIMITY_NONE;
-    SelectorUndet u = { 0 };
-    bool hit;
-
-    /* CSS Cascade 6 §3.5.3: a scoped style rule matches an element in scope, with its root as `:scope`, and carries
-       §3.1's Scope Proximity. */
-    if (scope != NULL)
-        hit = css_scope_match(scope, on->origin, id, sheet->implicit_scope_root, d->selector, &spec, &proximity,
-                              keeps ? &u : NULL) == CSS_SCOPE_HIT;
-    else if (on->tree_root != NULL)
-        hit = selector_match_instance(node, on->tree_root, d->selector, &spec, keeps ? &u : NULL);
-    else
-        hit = selector_match_pseudo_element(node, NULL, d->selector, id, &spec, keeps ? &u : NULL);
-    if (hit && (!a->hit || spec > a->specificity || (spec == a->specificity && proximity < a->proximity))) {
-        a->hit = true;
-        a->specificity = (uint32_t)spec;
-        a->proximity = proximity;
-    }
-    if (!hit && u.undetermined && !a->undet.undetermined) a->undet = u;
-}
-
-#if APICLIENT_DEV
-/* Whether every selector of `p`'s that matches the subject is one the collector answers: the buckets and the ancestor filter
-   leave out no rule. Asked of each doubling count of the sheets a match ends. */
-static void cssd_collected_check(ElementRuleCollector *c, const CssdMatchSubject *on, const CssdSheetParse *p)
-{
-    STATIC_INSTRUMENT static uint64_t g_checked;
-    const RuleData *next;
-
-    g_checked++;
-    if ((g_checked & (g_checked - 1)) != 0) return;
-    element_rule_collector_open(c, p->set, 0);
-    next = element_rule_collector_next(c);
-    for (uint32_t i = 0; i < rule_set_count(p->set); i++) {
-        const RuleData *d = rule_set_at(p->set, i);
-        lxb_dom_node_t *node = lxb_dom_interface_node(on->origin);
-        lxb_css_selector_specificity_t spec;
+    for (i = 0; i < sizeof CSSD_BOXED_PSEUDO / sizeof CSSD_BOXED_PSEUDO[0]; i++) {
+        lxb_css_selector_pseudo_element_id_t id = CSSD_BOXED_PSEUDO[i];
+        lxb_css_selector_specificity_t spec = 0;
+        uint32_t proximity = CSS_SCOPE_PROXIMITY_NONE;
         SelectorUndet u;
+        bool may;
 
-        if (d == next) {
-            next = element_rule_collector_next(c);
-            continue;
-        }
-        DCHECKF(!(on->tree_root != NULL ? selector_match_instance(node, on->tree_root, d->selector, &spec, &u)
-                                        : selector_match_pseudo_element(node, NULL, d->selector, d->pseudo, &spec, &u)),
-                "rule %u of a sheet matches an element its rule set does not answer it for: the key it is filed under, or an "
-                "ancestor identifier it was hashed with, is one a match does not need", d->rule);
+        if (!lxb_selectors_list_names_pseudo_element(sel, id)) continue;
+        tests++;
+        if (view->scope[rule] != NULL)
+            may = css_scope_match(view->scope[rule], origin, id, sheet->implicit_scope_root, sel, &spec, &proximity,
+                                  &u) != CSS_SCOPE_MISS;
+        else
+            may = selector_match_pseudo_element(lxb_dom_interface_node(origin), NULL, sel, id, &spec, &u) ||
+                  u.undetermined;
+        if (may) css_match_result_pseudo_styled_add(m, id);
     }
-    DCHECK(next == NULL, "a collector answered a sheet's selectors in another order than the sheet's");
+    return tests;
 }
-#endif
 
 /* Builds `m`, an open author match result (core/css/css_match_result.h), from its position on: every longhand
    declaration of every style rule whose selector matches its element, with the rule's position in the set's
    emission counted across sheets and the declaration's index in its rule's collapsed block, closed at the set's
-   end. Only the rules the sheet's rule set collects for the element are tested. With `rests`, each of those and each step of
-   a sheet's parse is asked of the resting drive (layout_job_rule_take, layout_job_parse_take) and the build stops where one
-   is refused, its position left in `m`; the sheet's parse is found again by its text when it continues, because another
-   flow's build may have replaced the slot in between. True when closed. */
+   end. With `rests`, each rule tested and each step of a sheet's parse is asked of the resting drive
+   (layout_job_rule_take, layout_job_parse_take) and the build stops where one is refused, its position left
+   in `m`; the sheet's parse is found again by its text when it continues, because another flow's build may
+   have replaced the slot in between. True when closed. */
 static bool cssd_match_result_run(CssMatchResult *m, bool rests)
 {
     lxb_dom_element_t *subject = css_match_result_element(m);
-    const CssdMatchSubject on = cssd_match_subject(subject);
-    const bool element = pseudo_element_from(subject) == NULL;
+    const PseudoElement *pe = pseudo_element_from(subject);
+    /* A pseudo-element's rules are matched on its originating element, asking for the pseudo-element. */
+    lxb_dom_element_t *origin = pe != NULL ? pe->originating : subject;
+    lxb_css_selector_pseudo_element_id_t pseudo = pe != NULL ? pe->id : LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF;
+    lxb_dom_node_t *self = lxb_dom_interface_node(origin);
     const CssAuthorSheets *sheets = css_match_result_sheets(m);
     CssMatchPosition *at = css_match_result_position(m);
-    uint64_t tested = 0, declared = 0, steps = at->begun ? 0 : THREAD_WORK_SELECTOR_STEPS_PER_ELEMENT;
+    uint64_t tested = 0, own = at->begun ? 0 : THREAD_WORK_SELECTOR_TESTS_PER_ELEMENT;
     bool closed = false, parked;
     ThreadWorkSpan tw;
-    ElementRuleCollector c;
     CssdSheetParse scratch = { 0 };   /* a residency span's parse of a sheet the table does not hold (cssd_sheet_parsed) */
 
     thread_work_begin(&tw);
     at->begun = true;
-    element_rule_collector_begin(&c, lxb_dom_interface_node(on.origin), on.tree_root);
     for (; at->sheet < css_author_sheets_count(sheets); at->sheet++, at->rule = 0) {
         const CssAuthorSheet *sheet = css_author_sheets_at(sheets, at->sheet);
         const CssRuleCascadeSheet *view = &sheet->view;
         const CssdSheetParse *p;
-        const RuleData *d;
 
         /* The selector lists and declaration blocks this emission parses back to; a parse only when this sheet
            position's emission has changed since the last build (the parse table above). The table's arena owns
@@ -2211,104 +2102,102 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
         p = cssd_sheet_parsed(sheet->si, view->text, sheet->len, sheet->digest, rests, &parked, &scratch);
         if (parked) goto out;
         if (p->rules != NULL) {
-            /* The round trip: each emitted rule parses back as exactly one rule at the same index, because the index names
-               its cascade layer. The layer entry is NULL for exactly the non-style rules the emission writes (an
-               `@namespace`), so the two answer each other. */
+            /* The round trip is asserted per rule: each emitted rule parses back as exactly one rule at the
+               same index, because the index names its cascade layer. The layer entry is NULL for exactly the
+               non-style rules the emission writes (an `@namespace`), so the two answer each other. */
             DCHECKF(p->nrules == view->n,
                     "a CSS style sheet's rules did not round-trip: the rule objects serialized to a text that "
                     "parses back to %u rules where %u went in. A rule holds the serialization lexbor produced "
                     "for it, so find which rule's text does not re-parse to itself and fix the serializer that "
                     "wrote it", p->nrules, view->n);
-            element_rule_collector_open(&c, p->set, at->rule);
-            steps += c.keys;
-            for (d = element_rule_collector_next(&c); d != NULL && d->rule < view->n;) {
-                const uint32_t rule = d->rule;
-                const CssLayerNode *layer = view->layer[rule];
-                CssdRuleMatch a = { 0 };
+            for (; at->rule < p->nrules && at->rule < view->n; at->rule++) {
+                lxb_css_rule_t *r = p->rules[at->rule];
+                lxb_css_rule_style_t *st = lxb_css_rule_style(r);
+                const CssLayerNode *layer = view->layer[at->rule];
+                lxb_css_selector_specificity_t spec = 0;
+                uint32_t proximity = CSS_SCOPE_PROXIMITY_NONE;
+                CssDecls rd = { 0 };
                 const CssomExactDeclarations *sd;
-                bool taken = !rests;
                 uint32_t j;
 
-                DCHECK(layer != NULL,
+                DCHECK((r->type == LXB_CSS_RULE_STYLE) == (layer != NULL),
                        "a CSS style sheet's rules did not round-trip in order: the rule at this index parses "
                        "back as a different kind of rule than the one the author cascade emitted there, so "
                        "every rule after it would be cascaded in a neighbour's layer");
-                at->rule = rule;
-                /* A selector whose subject names a pseudo-element is that pseudo-element's: on an element's own match it
-                   tells whether the pseudo-element may be styled, where an undetermined test may. */
-                for (; d != NULL && d->rule == rule; d = element_rule_collector_next(&c)) {
-                    if (d->pseudo != on.pseudo && !(element && cssd_pseudo_is_boxed(d->pseudo))) continue;
-                    if (!taken && !layout_job_rule_take()) goto out;
-                    taken = true;
-                    tested++;
-                    if (d->pseudo != on.pseudo) {
-                        CssdRuleMatch styled = { 0 };
-
-                        cssd_selector_test(&on, sheet, d, d->pseudo, true, &styled);
-                        if (styled.hit || styled.undet.undetermined) css_match_result_pseudo_styled_add(m, d->pseudo);
-                        continue;
-                    }
-                    cssd_selector_test(&on, sheet, d, on.pseudo, rests, &a);
-                }
+                if (r->type != LXB_CSS_RULE_STYLE || !st->selector || !st->declarations) continue;
+                if (rests && !layout_job_rule_take()) goto out;
+                tested++;
+                if (pe == NULL) tested += cssd_pseudo_styled_test(m, view, at->rule, sheet, origin, st->selector);
                 /* A resting build keeps Kleene's third answer: the job's step machine forks on the predicate
                    (layout_job_decline) and the build parks at this rule, which the next run tests again with
-                   the arm settled in the flow's constraint. */
-                if (!a.hit && a.undet.undetermined && a.undet.forkable) {
-                    layout_job_decline(&a.undet);
-                    goto out;
+                   the arm settled in the flow's constraint. A build that cannot rest passes no record, and
+                   selector_match_node aborts naming the reader to convert if a match would fork. */
+                if (view->scope[at->rule] != NULL) {
+                    /* CSS Cascade 6 §3.5.3: a scoped style rule matches an element in scope, with its root as
+                       `:scope`, and carries §3.1's Scope Proximity. */
+                    SelectorUndet u;
+                    CssScopeMatch hit = css_scope_match(view->scope[at->rule], origin, pseudo,
+                                                        sheet->implicit_scope_root, st->selector, &spec,
+                                                        &proximity, rests ? &u : NULL);
+
+                    if (hit == CSS_SCOPE_UNDETERMINED) {
+                        layout_job_decline(&u);
+                        goto out;
+                    }
+                    if (hit == CSS_SCOPE_MISS) continue;
+                } else if (rests) {
+                    SelectorUndet u;
+                    bool hit = selector_match_pseudo_element(self, NULL, st->selector, pseudo, &spec, &u);
+
+                    if (u.undetermined && u.forkable) {
+                        layout_job_decline(&u);
+                        goto out;
+                    }
+                    if (!hit) continue;
+                } else if (!selector_match_pseudo_element(self, NULL, st->selector, pseudo, &spec, NULL)) {
+                    continue;
                 }
-                if (!a.hit) continue;
                 /* CSS Conditional 5 §5.4: "Style declarations within the @container rule are filtered by its
                    condition to only match when the container query is true for their element's query
                    container." */
-                if (view->cq[rule] != NULL && !container_query_matches(view->cq[rule], subject)) continue;
+                if (view->cq[at->rule] != NULL && !container_query_matches(view->cq[at->rule], subject))
+                    continue;
                 /* The rule's own §6.6 declarations, expanded to longhands and collapsed to one per property,
                    so every declaration of one rule shares `seq + rule` (css-cascade-5 §6.1's Order of
                    Appearance, and §7.3.6 `revert-rule`'s rule identity) and is ordered within it by its
                    index. css-logical-1 §4's pair is two names in one such block. Numbers are exact. */
                 /* A rule whose block a CSSOM write filed declarations for answers from that store, which keeps
                    what the projection in the emission hides. */
-                sd = view->decls != NULL ? view->decls[rule] : NULL;
+                sd = view->decls != NULL ? view->decls[at->rule] : NULL;
                 if (sd != NULL) {
-                    declared += sd->n;
                     for (j = 0; j < sd->n; j++)
                         if (sd->value[j])
-                            css_match_result_add(m, sd->name[j], sd->value[j], sd->important[j], layer, a.specificity,
-                                                 a.proximity, at->seq + rule, j, sheet->location);
+                            css_match_result_add(m, sd->name[j], sd->value[j], sd->important[j], layer,
+                                                 (uint32_t)spec, proximity, at->seq + at->rule, j, sheet->location);
                     continue;
                 }
-                if (p->decls[rule].v == NULL)
-                    cssd_decls_from_list(lxb_css_rule_style(p->rules[rule])->declarations, p->text, p->len, &p->decls[rule]);
-                declared += p->decls[rule].n;
-                for (j = 0; j < p->decls[rule].n; j++) {
-                    const CssDecl *v = &p->decls[rule].v[j];
-
-                    if (v->exact)
-                        css_match_result_add(m, v->name, v->exact, v->important, layer, a.specificity, a.proximity,
-                                             at->seq + rule, j, sheet->location);
-                }
+                cssd_decls_from_list(st->declarations, view->text, strlen(view->text), &rd);
+                for (j = 0; j < rd.n; j++)
+                    if (rd.v[j].exact)
+                        css_match_result_add(m, rd.v[j].name, rd.v[j].exact, rd.v[j].important, layer,
+                                             (uint32_t)spec, proximity, at->seq + at->rule, j, sheet->location);
+                cssd_decls_free(&rd);
             }
-#if APICLIENT_DEV
-            cssd_collected_check(&c, &on, p);
-#endif
         }
         /* css-cascade-5 §6.1's Order of Appearance across sheets: "declarations from style sheets independently
            linked by the originating document are treated as if they were concatenated in linking order". */
         at->seq += view->n;
         cssd_sheet_parse_drop(&scratch);
     }
-    if (element) cssd_ua_pseudo_styled(m, on.origin);
+    if (pe == NULL) cssd_ua_pseudo_styled(m, origin);
     css_match_result_finish(m, at->seq);
     closed = true;
 out:
-    element_rule_collector_end(&c);
     cssd_sheet_parse_drop(&scratch);
-    /* Charged by the match's input (core/timing/thread_work.h's steps), the element itself once; a sheet re-parsed for it
+    /* Charged by the match's input, the rules this run tested and the element once; a sheet re-parsed for it
        charges its bytes inside. */
-    steps += tested * THREAD_WORK_SELECTOR_STEPS_PER_TEST +
-             declared * THREAD_WORK_SELECTOR_STEPS_PER_DECLARATION;
     thread_work_end(&tw, THREAD_WORK_SELECTOR_MATCH, tested);
-    thread_work_charge(THREAD_WORK_SELECTOR_MATCH, steps);
+    thread_work_charge(THREAD_WORK_SELECTOR_MATCH, tested + own);
     return closed;
 }
 
@@ -3072,8 +2961,19 @@ unsigned cssom_parse_rules(const char *text, size_t len, CssomRuleFn cb, void *u
  * HTML §15.3.6 selects the headings with `:heading` rather than by name; the six elements that pseudo-class matches
  * in an HTML document are the six named here, and there is no seventh element for a row to be missing.
  *
- * A rule whose selector is no single type is a row of UA_RULE, and HTML §15.3.6's `:heading(n)` rules are
- * cssd_ua_heading_font_size's and cssd_ua_heading_margin_block's, functions of HTML §4.3.11.1's heading level.
+ * WHAT A TYPE-SELECTOR TABLE CANNOT EXPRESS IS NAMED RATHER THAN APPROXIMATED, and each one is a rule whose
+ * SELECTOR is not a tag: HTML §15.5.5's `details > summary:first-of-type { display: list-item }` gives the FIRST
+ * summary of a details a marker, which the row below reads as plain `block` — the two are both block-level
+ * block containers and differ in the marker box alone, so the deviation is in the marker and not in the box
+ * type, and closing it needs a structural selector this layer does not evaluate. HTML §15.3.7's list-style rules
+ * are the same absence stated once above.
+ *   `:heading(n)`'S FONT SIZES AND BLOCK MARGINS USED TO BE ON THAT LIST AND ARE NOT AN ABSENCE ANY MORE —
+ *   `cssd_ua_heading_font_size` and `cssd_ua_heading_margin_block`
+ *   below answer them, because the level that pseudo-class selects on is HTML §4.3.11.1 "Heading levels & offsets"'s
+ *   algorithm over the element alone rather than a selector anything has to match. The clause is rewritten and
+ *   not deleted so that a reader who re-derives a-pseudo-class-needs-a-matcher from the `summary` case above
+ *   does not conclude the same of a level: the two are different in kind, and which one a rule is decides
+ *   whether it is buildable here.
  *   THE MARGINS OF HTML §15.3.3 Flow content AND HTML §15.3.6 Sections and headings ARE HERE NOW — the first
  *   as longhand rows of the table, the second as `cssd_ua_heading_margin_block` beside the font sizes — AND
  *   THE RESIDUAL THAT NAMED THEM IS RETIRED WITH ITS REASONING REWRITTEN RATHER THAN DROPPED, TWICE OVER,
@@ -3102,8 +3002,43 @@ unsigned cssom_parse_rules(const char *text, size_t len, CssomRuleFn cb, void *u
  *   it applies to both the start and end edges." THE TELL WAS IN THE CLAUSE'S OWN SENTENCE — it named a
  *   mechanism ("carry a shorthand row") as the thing to build, and a clause that names a mechanism is a claim
  *   about THIS TREE written by somebody who knew what was missing and was guessing at what fills it.
- *   A rule of HTML §15 whose selector is no single type is a row of UA_RULE below, which the selector matcher
- *   answers. */
+ *   THE FOUR OTHER SECTIONS' MARGINS AND PADDINGS ARE HERE NOW except for TWO RULES, and the clause that
+ *   named them is rewritten rather than deleted because it was wrong in a way a reader re-derives.
+ *   IT WAS A PER-SECTION ANSWER TO A PER-RULE QUESTION. It read `§15.3.7 IS THE ONE THAT MUST NOT LAND
+ *   ALONE`, on the ground that `:is(dir, dl, menu, ol, ul) :is(dir, dl, menu, ol, ul) { margin-block: 0 }` is
+ *   a DESCENDANT COMBINATOR this layer does not evaluate, so a type rule landing without it gives a NESTED
+ *   list the 1em a browser takes away. That reasoning is exactly right and it is about ONE of HTML §15.3.7
+ *   "Lists"' three margin-and-padding rules. The section has three descendant rules and every one of them
+ *   governs `margin-block`, `list-style-type` or (in quirks mode) `list-style-position`; NOTHING in it alters
+ *   a `padding-inline-start`, and `dd` is a member of none of the `:is()` lists — so `dd { margin-inline-start:
+ *   40px }` and `dir, menu, ol, ul { padding-inline-start: 40px }` answer the same at every nesting depth in a
+ *   browser and land below, while `dir, dl, menu, ol, ul { margin-block: 1em }` waits.
+ *   AND ITS ENUMERATION WAS SHORT BY A RULE INSIDE THE SECTION IT HAD JUST LANDED, which is the failure a
+ *   list of absences has: it named four OTHER sections and HTML §15.3.3 "Flow content"'s own
+ *   `dialog { margin: auto; padding: 1em }` is a bare type selector in that section's main block — neither a
+ *   presentational hint nor a quirks rule — and is owed here as much as any of them.
+ *   WHAT IS NOT COVERED, AS TWO RULES RATHER THAN AS SECTIONS:
+ *     HTML §15.3.7 "Lists"' `dir, dl, menu, ol, ul { margin-block: 1em }`, for the companion-rule reason
+ *     above. WHAT THE NEXT DIFF BUILDS: a UA rule whose key is a SELECTOR compiled through
+ *     core/dom/selector_match.h's `selector_list_compile` and matched with `selector_match_node` — which
+ *     `cssd_match_result_run` above already runs once per element per rule — so this table's `{tag, prop}` key
+ *     becomes the degenerate shape of one; the §15.3.8 `table > tr` comment below names the same diff.
+ *     HTML §15.3.3 "Flow content"'s `dialog { margin: auto; padding: 1em }`, which is NINE declarations of one
+ *     rule whose parts decide each other: `position: absolute`, `width: fit-content` and `height: fit-content`
+ *     are what make its `margin: auto` CENTRE the box. Landing the margin alone would be RIGHT ONLY WHILE
+ *     `position` IS MISSING — a static block takes CSS 2.1 §10.3.3's rule 5 and both margins are 0 — and
+ *     core/layout/used_value.c DFAILs by name on that state, in its own words — "a HORIZONTAL margin
+ *     computes to `auto` on an ABSOLUTELY POSITIONED box, whose used value CSS 2.1 §10.3.7 solves from its
+ *     own constraint equation" — so the row would silently become an abort on the day the row beside it
+ *     lands. WHAT THE NEXT DIFF BUILDS: CSS 2.1 §10.3.7 "Absolutely positioned, non-replaced elements"' used
+ *     `left`/`right` and static position in core/layout/used_value.c, and css-sizing-3 §3.2 "Sizing Values:
+ *     the <length-percentage [0,∞]>, auto | none, stretch, min-content, max-content, and fit-content
+ *     values"' `fit-content`, with the whole rule landing together afterwards.
+ *   HOW THEIR ABSENCE WOULD SHOW: a nested `<ul>` carries a block margin between its items where a browser
+ *   carries none, and an OPEN `<dialog>` is a full-width static band rather than a shrink-wrapped box centred
+ *   in its containing block.
+ *   RETIREMENT: this record goes when every margin and padding HTML §15 states over a bare type selector has
+ *   a row here, at which point there is no partial transcription left for a reader to re-derive a reason for. */
 /*
  * AND HTML §15.3.4 Phrasing content's `ruby { display: ruby }` / `rt { display: ruby-text }` ARE DELIBERATELY
  * ABSENT, which is the one place adding a row would make this engine WORSE rather than more complete, and the
@@ -3220,16 +3155,25 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "dl", "display", "block" },    { "dt", "display", "block" },
     { "menu", "display", "block" },  { "ol", "display", "block" },
     { "ul", "display", "block" },    { "li", "display", "list-item" },
-    /* HTML §15.3.7 Lists, whose rules over a nested list are UA_RULE's. Its `li { text-align: match-parent; }` is not here:
-       Chrome 159.0.8154.112 has no such rule (`<ul dir=rtl><li dir=ltr>` computes `start`, where a declared match-parent
-       computes a side). */
-    { "dir", "margin-block-start", "1em" },  { "dir", "margin-block-end", "1em" },
-    { "dl", "margin-block-start", "1em" },   { "dl", "margin-block-end", "1em" },
-    { "menu", "margin-block-start", "1em" }, { "menu", "margin-block-end", "1em" },
-    { "ol", "margin-block-start", "1em" },   { "ol", "margin-block-end", "1em" },
-    { "ul", "margin-block-start", "1em" },   { "ul", "margin-block-end", "1em" },
-    { "ol", "list-style-type", "decimal" },  { "dir", "list-style-type", "disc" },
-    { "menu", "list-style-type", "disc" },   { "ul", "list-style-type", "disc" },
+    /* HTML §15.3.7 "Lists"' TWO UNCONDITIONAL INLINE-EDGE RULES, transcribed verbatim from that section:
+         dd { margin-inline-start: 40px; }
+         dir, menu, ol, ul { padding-inline-start: 40px; }
+       EACH IS ONE ROW PER TAG AND NOT TWO, which is the difference between these and every `margin-block`
+       above: css-logical-1 §4.2 "Flow-Relative Margins: the margin-block-start, margin-block-end,
+       margin-inline-start, margin-inline-end properties and margin-block and margin-inline shorthands"' two
+       edges belong to the SHORTHAND, and both rules here name a LONGHAND — the start edge alone — so the end
+       edge keeps its initial `0` in a browser too.
+       `dl` IS IN THE FIRST LIST AND NOT THE SECOND AND `dd` IS IN NEITHER, which is the section's own spelling
+       and is the kind of thing a re-spelling loses: `dir, menu, ol, ul` is four tags where the section's
+       display rule is seven, so a `<dl>` has NO padding and a `<dd>` has a margin instead.
+       WHY THESE TWO LAND AND THE SECTION'S `margin-block` RULE DOES NOT is the per-rule answer the retired
+       residual above got wrong as a per-section one, and the test is a companion rule: §15.3.7's three
+       descendant-combinator rules govern `margin-block`, `list-style-type` and (in quirks mode)
+       `list-style-position`, and not one of them names a `padding-inline-start` or reaches a `dd`. So a
+       browser answers these two identically at every nesting depth and this table can too.
+       WITHOUT THEM EVERY `<ul>` AND `<ol>` IN EVERY RENDERED DOCUMENT WAS FLUSH WITH ITS CONTAINING BLOCK —
+       the list indent is 40px of `padding-inline-start` and nothing else, so a nav, a table of contents and a
+       bulleted list all sat in the margin of the prose around them rather than inside it. */
     { "dd", "margin-inline-start", "40px" },
     { "dir", "padding-inline-start", "40px" }, { "menu", "padding-inline-start", "40px" },
     { "ol", "padding-inline-start", "40px" },  { "ul", "padding-inline-start", "40px" },
@@ -3287,7 +3231,17 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        presentational hint is `vertical-align: top`, which §4.2.3 puts in `baseline-shift`, and `th_cell_align`
        reads the shift BEFORE the alignment baseline; a cell whose shift did not inherit would answer
        `baseline` for a row the markup aligned to its top.
-       `table > tr` is a row of UA_RULE. */
+       WHAT THESE ROWS DO NOT COVER IS `table > tr`, WHICH IS A COMBINATOR AND NOT A TAG. A `<tr>` whose parent
+       is the `<table>` element takes the `tr` row here and inherits the table's own initial `baseline` where
+       the first rule states `middle`; every `<tr>` inside a row group is `middle` already, so the divergence is
+       confined to a tree the HTML parser does not build — HTML §13.2.6.4.9 The "in table" insertion mode
+       answers a `"tr"` start tag by "Insert an HTML element for a "tbody" start tag token with no attributes,
+       then switch the insertion mode to "in table body". Reprocess the current token." The next diff gives this
+       layer core/dom/selector_match.h's matcher, which `cssd_match_result_run` above already runs once
+       per element per rule, so a UA rule becomes a SELECTOR and this table's `{tag, prop}` key becomes the
+       degenerate shape of one — which is also what `cssd_ua_display_conditional` below stops being. Its absence
+       shows as a script-built `table.appendChild(tr)` row of two or more cells whose §17.5.3 height is measured
+       through the baseline procedure while a browser measures it as the tallest cell box. */
     { "thead", "baseline-source", "auto" }, { "thead", "alignment-baseline", "middle" },
     { "thead", "baseline-shift", "0px" },
     { "tbody", "baseline-source", "auto" }, { "tbody", "alignment-baseline", "middle" },
@@ -4164,86 +4118,6 @@ static void cssd_ua_overlay(lxb_dom_element_t *el, const lxb_char_t *tag, size_t
     cssd_form_set(f, "visibility", "visible", false);
 }
 
-/* The UA sheet's rules whose selector is no single type, each with its declarations as longhands, collected through one rule
-   set as an author sheet's are, for which a subject is written as a list of types and not as an `:is()` of them. They enter
-   the cascade at the specificity that matched, above the type rows. */
-#define UA_RULE_DECLS 3
-#define UA_IN_LIST ":is(dir, dl, menu, ol, ul)"
-#define UA_IN_ITEMS ":is(dir, menu, ol, ul)"
-static const struct {
-    const char *selector;
-    bool quirks;   /* in quirks mode alone */
-    struct { const char *prop, *value; } decl[UA_RULE_DECLS];
-} UA_RULE[] = {
-    /* HTML §15.3.7 Lists */
-    { UA_IN_LIST " dir," UA_IN_LIST " dl," UA_IN_LIST " menu," UA_IN_LIST " ol," UA_IN_LIST " ul", false,
-      { { "margin-block-start", "0" }, { "margin-block-end", "0" } } },
-    { UA_IN_ITEMS " dir," UA_IN_ITEMS " menu," UA_IN_ITEMS " ul", false, { { "list-style-type", "circle" } } },
-    { UA_IN_ITEMS " " UA_IN_ITEMS " dir," UA_IN_ITEMS " " UA_IN_ITEMS " menu," UA_IN_ITEMS " " UA_IN_ITEMS " ul", false,
-      { { "list-style-type", "square" } } },
-    /* HTML §15.3.8 Tables, whose `vertical-align: middle` is css-inline-3 §4.2's three longhands. */
-    { "table > tr", false,
-      { { "baseline-source", "auto" }, { "alignment-baseline", "middle" }, { "baseline-shift", "0px" } } },
-    { "li", true, { { "list-style-position", "inside" } } },
-    { "li dir,li menu,li ol,li ul", true, { { "list-style-position", "outside" } } },
-    { UA_IN_ITEMS " dir," UA_IN_ITEMS " menu," UA_IN_ITEMS " ol," UA_IN_ITEMS " ul," UA_IN_ITEMS " li", true,
-      { { "list-style-position", "unset" } } },
-    /* HTML §15.5.5 The details and summary elements */
-    { "details > summary:first-of-type", false,
-      { { "display", "list-item" }, { "counter-increment", "list-item 0" }, { "list-style-position", "inside" } } },
-    { "details > summary:first-of-type", false, { { "list-style-type", "disclosure-closed" } } },
-    { "details[open] > summary:first-of-type", false, { { "list-style-type", "disclosure-open" } } },
-};
-
-/* The rules' compiled selectors, by row, and their rule set; the agent's, read only. */
-static SelectorList *g_ua_rule[sizeof UA_RULE / sizeof UA_RULE[0]];
-static RuleSet *g_ua_rules;
-
-static void cssd_ua_rules_init(void)
-{
-    g_ua_rules = rule_set_create();
-    for (size_t i = 0; i < sizeof UA_RULE / sizeof UA_RULE[0]; i++) {
-        g_ua_rule[i] = selector_list_compile(UA_RULE[i].selector);
-        CHECK(g_ua_rule[i] != NULL, "a selector of the UA sheet does not parse");
-        rule_set_add(g_ua_rules, (uint32_t)i, g_ua_rule[i]->list);
-    }
-    rule_set_seal(g_ua_rules);
-}
-
-static void cssd_ua_rules_free(void)
-{
-    rule_set_free(g_ua_rules);
-    g_ua_rules = NULL;
-    for (size_t i = 0; i < sizeof UA_RULE / sizeof UA_RULE[0]; i++) {
-        if (g_ua_rule[i] != NULL && --g_ua_rule[i]->refs == 0) selector_list_destroy(NULL, g_ua_rule[i]);
-        g_ua_rule[i] = NULL;
-    }
-}
-
-/* UA_RULE's declarations on `el`, added from declaration order `k` on; the next order. */
-static uint32_t cssd_ua_rules_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t seq, uint32_t k)
-{
-    lxb_dom_node_t *node = lxb_dom_interface_node(el);
-    const bool quirks = node->owner_document->compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS;
-    ElementRuleCollector c;
-    const RuleData *d;
-
-    element_rule_collector_begin(&c, node, NULL);
-    element_rule_collector_open(&c, g_ua_rules, 0);
-    while ((d = element_rule_collector_next(&c)) != NULL) {
-        const size_t i = d->rule;
-        lxb_css_selector_specificity_t spec = 0;
-
-        if ((UA_RULE[i].quirks && !quirks) || !selector_match_node(node, NULL, d->selector, &spec, NULL)) continue;
-        DCHECK(spec > 0, "a UA rule matched at specificity 0, where a type row's declaration of the property ties it");
-        for (size_t j = 0; j < UA_RULE_DECLS && UA_RULE[i].decl[j].prop != NULL; j++)
-            css_cascaded_style_add_held(s, UA_RULE[i].decl[j].prop, CSS_ORIGIN_UA, false, false, NULL, spec, seq, k++,
-                                        UA_RULE[i].decl[j].value);
-    }
-    element_rule_collector_end(&c);
-    return k;
-}
-
 /* Every UA declaration on `el`, added to `s` at Order of Appearance position `seq` with its css-cascade-5
    §6.3 importance; each property is declared once. Three rules are functions of the element and are asked
    ahead of the type table for the properties they set, which is css-cascade-5 §6.1's Specificity order
@@ -4309,7 +4183,6 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
                                     is_display && strcmp(UA_DEFAULT[i].tag, "noscript") == 0, false, NULL, 0, seq,
                                     k++, UA_DEFAULT[i].value);
     }
-    k = cssd_ua_rules_collect(el, s, seq, k);
     /* The values below are the static tables' too. */
     /* The initial `inline` is declared only where no UA rule declares `display`: the table, the conditional
        rules, or the form-control rules (meter and progress, which have no table row). */
@@ -4741,12 +4614,12 @@ static CssAuthorSheets *cssd_author_sheets(lxb_dom_node_t *root, bool rests)
 }
 
 /* The root whose sheet set styles `el`: its own, or its originating element's for a pseudo-element, which is in
-   no tree, or that of the element an instance copies (core/dom/pseudo_element.h). */
+   no tree (core/dom/pseudo_element.h). */
 static lxb_dom_node_t *cssd_subject_root(lxb_dom_element_t *el)
 {
     const PseudoElement *pe = pseudo_element_from(el);
 
-    return node_root(lxb_dom_interface_node(pe == NULL ? el : pe->corresponding != NULL ? pe->corresponding : pe->originating));
+    return node_root(lxb_dom_interface_node(pe != NULL ? pe->originating : el));
 }
 
 /* `el`'s match result a shed released, re-derived whole in a residency span and held. The caller asks again, so
@@ -4825,23 +4698,20 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
        155.0.8059.84 enforces by dropping every other declaration (measured: `::marker { z-index: 7 }` reads
        back `auto`). Next diff: that per-pseudo-element filter on the author declarations above. Its absence
        shows as such a declaration changing a computed value Chrome leaves inherited or initial.
-       Named residual. Not covered: the UA origin's pseudo-element rules other than UA_PSEUDO's (::backdrop and
-       ::placeholder). Next diff: their rows in UA_PSEUDO. Its
+       Named residual. Not covered: the UA origin's pseudo-element rules other than UA_PSEUDO's (css-lists-3
+       §3.1.1's ::marker declarations, ::backdrop and ::placeholder). Next diff: their rows in UA_PSEUDO. Its
        absence shows as a pseudo-element's UA-declared property answering its inherited or initial value. */
-    if (pseudo_element_from(el) != NULL && pseudo_element_from(el)->corresponding == NULL) {
+    if (pseudo_element_from(el) != NULL) {
         cssd_ua_pseudo_collect(el, s, ++seq);
     } else {
-        const PseudoElement *pe = pseudo_element_from(el);
-        lxb_dom_element_t *of = pe != NULL ? pe->corresponding : el;   /* whose attributes and name `el` has */
-
-        cssd_inline_collect(of, s, order, ++seq);
+        cssd_inline_collect(el, s, order, ++seq);
         hints.s = s;
         hints.seq = ++seq;
         hints.k = 0;
-        css_presentational_hints_collect(of, cssd_hint_add, &hints);
-        cssd_ua_collect(of, s, ++seq);
+        css_presentational_hints_collect(el, cssd_hint_add, &hints);
+        cssd_ua_collect(el, s, ++seq);
         /* CSS Transitions Level 1 §4: a running transition's current value, at the transition origin. */
-        if (pe == NULL && css_cascade_pass_transitions_apply()) css_transitions_collect(el, s, ++seq);
+        if (css_cascade_pass_transitions_apply()) css_transitions_collect(el, s, ++seq);
     }
     css_cascade_pass_cascaded_hold(s);
     css_cascaded_style_resolve(s);
@@ -7920,7 +7790,6 @@ void cssom_init(JSContext *ctx)
     /* The UA stylesheet's own invariants, for the same reason: it is scanned first-match-wins, so a duplicated
        row is a declaration that can never be reported and a transcription error nothing else would surface. */
     cssd_ua_table_check();
-    cssd_ua_rules_init();
     /* And the table of initial values lexbor's registry does not carry, whose rows are scanned the same
        way and whose every name must still be ABSENT from that registry — a condition
        `cssom_initial_value` cannot ask at the row it is looking up, because the registry is asked and
@@ -8237,7 +8106,6 @@ void cssom_free(JSRuntime *rt)
        pointing at the arena it is about to free — a check that reads `g_parser` and would read it out of
        freed memory if the parser had gone first. */
     cssd_sheet_parse_free();
-    cssd_ua_rules_free();
     /* The selector state is released BY NAME: `lxb_css_parser_destroy` frees the parser's stack, rules, string
        buffer, log and tokenizer and does NOT touch `selectors`, so the record installed in cssom_init is this
        component's to free — and freeing it after the parser would read a pointer out of freed memory. */
