@@ -12,7 +12,7 @@ use apiclient_view::surface::{Body, BodyContent, Domain, Example, Param, Provena
 use mime_sniff::MimeType;
 use url::Url;
 
-use crate::sent_body;
+use crate::{sent_body, template};
 
 /// How many earlier values of a param or a body leaf a request keeps beside its last one: what a reader is shown, a
 /// placeholder no measurement stands behind.
@@ -55,6 +55,16 @@ fn kind_of(x: &Exchange) -> RequestKind {
     }
 }
 
+fn param(name: &str, location: &str, value: &str) -> Param {
+    Param {
+        name: name.to_owned(),
+        location: location.to_owned(),
+        value_class: "concrete".to_owned(),
+        examples: vec![example(value)],
+        domain: Domain::default(),
+    }
+}
+
 /// The query's params as the request spelled them, one for each `&` part.
 fn query(q: Option<&str>) -> Vec<Param> {
     let parts = q.into_iter().flat_map(|q| q.split('&'));
@@ -62,13 +72,24 @@ fn query(q: Option<&str>) -> Vec<Param> {
         .filter(|p| !p.is_empty())
         .map(|p| {
             let (name, value) = p.split_once('=').unwrap_or((p, ""));
-            Param {
-                name: name.to_owned(),
-                location: "query".to_owned(),
-                value_class: "concrete".to_owned(),
-                examples: vec![example(value)],
-                domain: Domain::default(),
-            }
+            param(name, "query", value)
+        })
+        .collect()
+}
+
+/// The value `address`, one of `template`'s, holds at each of its params.
+fn path_params(template: &[Part], address: &str) -> Vec<Param> {
+    // Every address of a template has as many segments, and only its path may hold a `/` after the origin's.
+    let segments = address
+        .rsplitn(template.len() + 1, '/')
+        .take(template.len());
+    let values: Vec<&str> = segments.collect();
+    template
+        .iter()
+        .zip(values.into_iter().rev())
+        .filter_map(|(p, v)| match p {
+            Part::Literal(_) => None,
+            Part::Param { name, .. } => Some(param(name, "path", v)),
         })
         .collect()
 }
@@ -80,8 +101,25 @@ fn example(text: &str) -> Example {
     }
 }
 
-/// Where a value stands in a request: a query param's name or a body leaf's, under the names that hold it.
-type Slot = (bool, Vec<String>);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Place {
+    Path,
+    Query,
+    Body,
+}
+
+impl Place {
+    fn of(p: &Param) -> Place {
+        if p.location == "path" {
+            Place::Path
+        } else {
+            Place::Query
+        }
+    }
+}
+
+/// Where a value stands in a request: a param's name, or a body leaf's under the names that hold it.
+type Slot = (Place, Vec<String>);
 
 /// Each node of `c` with its place, the items of one array sharing one.
 fn places(c: &Composed) -> Vec<Slot> {
@@ -91,7 +129,7 @@ fn places(c: &Composed) -> Vec<Slot> {
         .map(|n| {
             path.truncate(n.depth);
             path.push(n.name.as_ref().map(|m| m.text.clone()).unwrap_or_default());
-            (true, path.clone())
+            (Place::Body, path.clone())
         })
         .collect()
 }
@@ -139,11 +177,10 @@ fn sent(values: &mut BTreeMap<Slot, VecDeque<String>>, slot: Slot, value: &str) 
 pub fn key_of(x: &Exchange) -> GroupKey {
     let url = Url::parse(&x.url).expect("an exchange's URL is one the zone's parser serialized");
     let path = url.path();
-    let segments = path.strip_prefix('/').unwrap_or(path).split('/');
     GroupKey {
         origin: url.origin().ascii_serialization(),
         method: x.method.clone(),
-        template: segments.map(|s| Part::Literal(s.to_owned())).collect(),
+        template: template::of(path.strip_prefix('/').unwrap_or(path)),
     }
 }
 
@@ -152,6 +189,7 @@ impl Endpoint {
         Endpoint {
             row: ObservedRow {
                 key,
+                group: None,
                 kind: RequestKind::Asset,
                 exchanges: 0,
                 requests: Vec::new(),
@@ -174,7 +212,8 @@ impl Endpoint {
             Some((a, q)) => (a.to_owned(), Some(q)),
             None => (x.url.clone(), None),
         };
-        let mut params = query(q);
+        let mut params = path_params(&self.row.key.template, &address);
+        params.extend(query(q));
         let mime = x
             .headers
             .iter()
@@ -184,7 +223,7 @@ impl Endpoint {
             .filter(|b| !b.is_empty())
             .map(|b| sent_body::read(mime.map(|(_, v)| v.as_str()), &b));
         let at = composed(&mut body).map(|c| places(c)).unwrap_or_default();
-        let named = |p: &Param| (false, vec![p.name.clone()]);
+        let named = |p: &Param| (Place::of(p), vec![p.name.clone()]);
         let shape = Shape {
             destination: x.destination.clone(),
             redirected: x.redirected,
@@ -255,6 +294,7 @@ impl Endpoint {
 pub mod tests {
     use super::*;
     use apiclient_view::body::Encoding;
+    use apiclient_view::endpoint::template_text;
 
     pub fn exchange(method: &str, url: &str, destination: &str, mime: &str) -> Exchange {
         Exchange {
@@ -316,6 +356,26 @@ pub mod tests {
         );
     }
 
+    /// Two addresses that differ in an identifier are one endpoint, whose param holds both.
+    #[test]
+    fn an_identifier_groups_two_addresses() {
+        let at = |id: u32| {
+            exchange(
+                "GET",
+                &format!("https://a.test/users/{id}/posts?n=1"),
+                "",
+                "",
+            )
+        };
+        let mut e = Endpoint::new(key_of(&at(7)));
+        assert!(e.add(at(7), None));
+        assert!(!e.add(at(8), None));
+        let p = &e.row.requests[0].params[0];
+        let values: Vec<&str> = p.examples.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!((p.name.as_str(), p.location.as_str()), ("users id", "path"));
+        assert_eq!(values, ["8", "7"]);
+    }
+
     #[test]
     fn a_query_keeps_its_spelling() {
         let at = |q: &str| exchange("GET", &format!("https://a.test/s/?{q}"), "", "text/html");
@@ -333,14 +393,8 @@ pub mod tests {
         };
         assert_eq!(r.params.len(), 3);
         assert_eq!(texts(0), ["d", "c", "a%20b"]);
-        let template: Vec<&str> = e
-            .row
-            .key
-            .template
-            .iter()
-            .map(|Part::Literal(s)| s.as_str())
-            .collect();
-        assert_eq!(template, ["s", ""]);
+        let template = template_text(&e.row.key.template);
+        assert_eq!(template, "/s/");
     }
 
     /// What a request is follows from who loads it and what its reply is, never from its address.
