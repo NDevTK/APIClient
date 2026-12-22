@@ -1,6 +1,7 @@
 /* The standing real-site census (CLAUDE.md, Build and testing): the shipped host's run of each seed at one SHA,
  * one seed at a time under `nice -n 19`, and the crashes and DFAIL sites those runs reached, by construct.
- *   census.mjs build <sha> <artifacts-root>    freeze and build native-host, copy its artifacts out (or reuse)
+ *   census.mjs build <sha> <artifacts-root> [--lane <name>]  freeze and build native-host, copy its artifacts out
+ *                                              (or reuse); the lane picks the build slot (frozen_snapshot.sh)
  *   census.mjs run <artifacts-dir> <out-dir> [--seeds f] [--only a,b] [--backstop-s s] [--cap-mb m]
  *              [--chrome-loads n]                each seed's Chrome loads, its engine run, then the oracle
  *   census.mjs table <out-dir>                   the crash table again, from the per-seed summaries
@@ -118,7 +119,7 @@ function stampOf(dir) {
   return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null;
 }
 
-function build(sha, artifactsRoot) {
+function build(sha, artifactsRoot, lane) {
   const full = spawnSync('git', ['-C', ROOT, 'rev-parse', '--verify', sha + '^{commit}'], { encoding: 'utf8' });
   if (full.status !== 0) die(`${sha} is not a commit here: ${full.stderr}`);
   const head = full.stdout.trim();
@@ -134,10 +135,10 @@ function build(sha, artifactsRoot) {
     return out;
   }
   const r = spawnSync(join(ROOT, 'engine', 'frozen_snapshot.sh'),
-                      [head, 'census', 'prlimit', '--data=6442450944:', 'node', 'engine/build.mjs', 'native-host', 'release'],
+                      [head, lane, 'prlimit', '--data=6442450944:', 'node', 'engine/build.mjs', 'native-host', 'release'],
                       { cwd: ROOT, stdio: 'inherit',
                         env: { ...process.env, APICLIENT_OBJ_STORE: STORE } });
-  const snap = join(process.env.FROZEN_SNAPSHOT_ROOT || '/tmp/apiclient-frozen', 'snap-census-' + head.slice(0, 8));
+  const snap = join(process.env.FROZEN_SNAPSHOT_ROOT || '/tmp/apiclient-frozen', `snap-${lane}-${head.slice(0, 8)}`);
   const files = { 'apiclient-host': 'engine/host/out/apiclient-host', 'apiclient-net-process': 'engine/host/out/apiclient-net-process',
                   'qjs.wasm': 'engine/host/out/abi/qjs.wasm', 'qjs.mjs.build.json': 'engine/host/out/abi/qjs.mjs.build.json' };
   const missing = Object.values(files).filter((f) => !existsSync(join(snap, f)));
@@ -450,8 +451,8 @@ const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name, dflt) => { const i = rest.indexOf(name); return i === -1 ? dflt : rest.splice(i, 2)[1]; };
 if (cmd === 'build') {
   const [sha, artifactsRoot] = rest;
-  if (!sha || !artifactsRoot) die('usage: census.mjs build <sha> <artifacts-root>');
-  console.log(build(sha, artifactsRoot));
+  if (!sha || !artifactsRoot) die('usage: census.mjs build <sha> <artifacts-root> [--lane <name>]');
+  console.log(build(sha, artifactsRoot, flag('--lane', 'census')));
 } else if (cmd === 'run') {
   const seedsFile = flag('--seeds', join(ROOT, 'testing', 'census', 'seeds.json'));
   const only = flag('--only', null);
