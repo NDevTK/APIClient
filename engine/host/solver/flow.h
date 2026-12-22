@@ -1101,6 +1101,8 @@ typedef struct Flow {
     int64_t *decl_slot;
     char **decl_req, **decl_why;
     int decl_log_n;
+    /* The log holds refusals another build's run took, whose slots count that build's parks (engine_decline_rebuilt). */
+    bool decl_foreign;
 
     /* Dev-only stamps for the assertion sub-linear ordering rests on: a member not holding the thread cannot
        change its own half of the order while the frontier generation stands still. flow_weight is the family's

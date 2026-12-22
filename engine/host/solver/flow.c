@@ -4580,6 +4580,7 @@ void flow_release(JSContext *ctx, Flow *f) {
     for (int i = 0; i < f->decl_log_n; i++) { free(f->decl_req[i]); free(f->decl_why[i]); }
     free(f->decl_slot); free(f->decl_req); free(f->decl_why);
     f->decl_slot = NULL; f->decl_req = f->decl_why = NULL; f->decl_log_n = 0;
+    f->decl_foreign = false;
     /* And the routed deliveries, one release for the array and every [record, senderOrigin, due, sent] entry; that they
        are gone is asserted above and by the caller. */
     JS_FreeValue(ctx, f->deliver_q); f->deliver_q = JS_UNDEFINED;

@@ -6791,11 +6791,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             c->joins++;
         } else if (kind == 'D') {
             /* A refusal the flow written before it took, which its replay answers at the park it names.
-               Named residual. Not covered: under another build the record is skipped, since a park slot is the
-               park's ordinal on the path the recording build ran. Next diff builds: the refusal named by its
-               request's identity and that request's ordinal among the path's parks of it. Absence shows as: a
-               member resumed under another build whose path took a refusal leaves it at decide.c's
-               dec_leave_path. */
+               Under another build the slot is checked against the request (decline_log_answer). */
             const char *comma;
             char *req, *why, *ep;
             long long slot;
@@ -6809,15 +6805,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 ;
             CHECK(comma < end, "cold: a 'D' record does not state the refusal's reason after its request");
             c->declines++;
-            if (!c->same_build) {
-                c->declines_skipped++;
-            } else {
-                req = park_unhex(ep + 1, comma);
-                why = park_unhex(comma + 1, end);
-                engine_decline_rebuilt(last_flow, (int64_t)slot, req, why);
-                free(req);
-                free(why);
-            }
+            req = park_unhex(ep + 1, comma);
+            why = park_unhex(comma + 1, end);
+            engine_decline_rebuilt(last_flow, (int64_t)slot, req, why, !c->same_build);
+            free(req);
+            free(why);
         } else if (kind == 'L') {
             park_act_read(p, end, &acts_in, c);
         } else if (kind == 'A') {
