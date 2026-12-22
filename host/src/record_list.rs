@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use apiclient_view::body::NodeValue;
+use apiclient_view::endpoint::RequestKind;
 use apiclient_view::surface::{
     ApiRow, BodyContent, Change, EntryRow, Feed, FindingRow, ParkedRow, Performer, Provenance,
     RecordClass, Row, RowKey,
@@ -99,7 +100,8 @@ pub struct RecordList {
     sort: Sort,
     /// The rows the filter passes, in list order.
     list: BTreeSet<Place>,
-    folded: BTreeSet<Section>,
+    /// The sections the person sees folded: while no filter is set, and while one is, which looks into every section.
+    folded: [BTreeSet<Section>; 2],
     first: usize,
     selected: Option<RowKey>,
     /// Whether the selected row's detail is shown in place of the list, and its first line in view.
@@ -170,6 +172,16 @@ fn lower(parts: &[&str]) -> String {
     parts.join("\n").to_lowercase()
 }
 
+/// The section a request of `kind` stands in.
+fn of_kind(kind: RequestKind) -> Section {
+    match kind {
+        RequestKind::Call => Section::Requests,
+        RequestKind::Page => Section::Pages,
+        RequestKind::Undetermined => Section::Undetermined,
+        RequestKind::Asset => Section::Assets,
+    }
+}
+
 fn api(a: &ApiRow) -> Record {
     let r = RequestText::new(a);
     let own = r.template.strip_prefix(&a.partition).unwrap_or(&r.template);
@@ -217,7 +229,7 @@ fn api(a: &ApiRow) -> Record {
     engine.extend([view.lead.as_str(), &view.main, &view.sub]);
     let text = lower(&engine);
     Record {
-        section: Section::Requests,
+        section: of_kind(a.kind),
         view,
         learned: 0,
         server_claim: false,
@@ -373,7 +385,11 @@ impl RecordList {
             words: Words::default(),
             sort: Sort::Address,
             list: BTreeSet::new(),
-            folded: BTreeSet::new(),
+            // What names no endpoint is a heading with its count until the person looks into it.
+            folded: [
+                BTreeSet::from([Section::Pages, Section::Undetermined, Section::Assets]),
+                BTreeSet::new(),
+            ],
             first: 0,
             selected: None,
             detail: false,
@@ -412,6 +428,9 @@ impl RecordList {
 
     pub fn filter(&mut self, words: &Words) {
         if self.words != *words {
+            if self.words.is_empty() {
+                self.folded[1].clear();
+            }
             self.words = words.clone();
             self.rebuild();
         }
@@ -481,6 +500,11 @@ impl RecordList {
         )
     }
 
+    /// The sections that show their heading alone.
+    fn folds(&self) -> &BTreeSet<Section> {
+        &self.folded[usize::from(!self.words.is_empty())]
+    }
+
     /// Each section that lists a row, with how many the filter passes.
     fn sections(&self) -> BTreeMap<Section, usize> {
         let mut n = BTreeMap::new();
@@ -494,7 +518,7 @@ impl RecordList {
     fn total(&self) -> usize {
         self.sections()
             .iter()
-            .map(|(s, n)| 1 + if self.folded.contains(s) { 0 } else { *n })
+            .map(|(s, n)| 1 + if self.folds().contains(s) { 0 } else { *n })
             .sum()
     }
 
@@ -503,7 +527,7 @@ impl RecordList {
         let mut at = 0;
         let mut places = self.list.iter();
         for (s, n) in self.sections() {
-            let folded = self.folded.contains(&s);
+            let folded = self.folds().contains(&s);
             if at >= self.first && rows.len() < slots {
                 rows.push(heading(s, n, folded));
             }
@@ -766,8 +790,9 @@ impl RecordList {
                     .ok_or_else(|| format!("slot {k} showed no row"))?;
                 match &v.key {
                     RowRef::Section(s) => {
-                        if !self.folded.remove(s) {
-                            self.folded.insert(*s);
+                        let folds = &mut self.folded[usize::from(!self.words.is_empty())];
+                        if !folds.remove(s) {
+                            folds.insert(*s);
                         }
                         self.first = self.first.min(self.total().saturating_sub(1));
                     }
@@ -820,7 +845,7 @@ mod tests {
                 digest,
             },
             class: RecordClass::PlainApi,
-            kind: apiclient_view::endpoint::RequestKind::Call,
+            kind: RequestKind::Call,
             method: "GET".to_owned(),
             address: address.to_owned(),
             resolved: None,
@@ -975,6 +1000,50 @@ mod tests {
         let shown = l.view(9, &feed, &[]);
         l.act(PanelIntent::Row(0), &shown, 9).unwrap();
         assert_eq!(l.view(9, &feed, &[]).total, 1);
+    }
+
+    /// What names no endpoint, a page, a file or an address no run worked out, stands under a folded heading of its own and
+    /// out of the count of requests; a filter looks into it, and what is folded while it is set is forgotten with it.
+    #[test]
+    fn what_names_no_endpoint_is_folded() {
+        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        for (d, address, kind) in [
+            (1, "/orders", RequestKind::Call),
+            (2, "/home", RequestKind::Page),
+            (3, "/app.js", RequestKind::Asset),
+            (4, "/logo.png", RequestKind::Asset),
+            (5, "/of/it", RequestKind::Undetermined),
+        ] {
+            let Row::Api(mut a) = api(d, address) else {
+                unreachable!()
+            };
+            a.kind = kind;
+            feed.upsert(Row::Api(a));
+        }
+        l.fold(&feed);
+        let shown = l.view(9, &feed, &[]);
+        assert_eq!(
+            mains(&shown),
+            [
+                "\u{25be} Requests (1)",
+                "/orders",
+                "\u{25b8} Pages (1)",
+                "\u{25b8} Address unknown (1)",
+                "\u{25b8} Files (2)"
+            ]
+        );
+        assert_eq!(l.count(Section::Requests), (1, 1));
+        l.act(PanelIntent::Row(4), &shown, 9).unwrap();
+        assert_eq!(l.view(9, &feed, &[]).total, 7);
+        l.filter(&Words::of("home"));
+        let shown = l.view(9, &feed, &[]);
+        assert_eq!(mains(&shown), ["\u{25be} Pages (1)", "/home"]);
+        l.act(PanelIntent::Row(0), &shown, 9).unwrap();
+        assert_eq!(l.view(9, &feed, &[]).total, 1);
+        l.filter(&Words::default());
+        assert_eq!(l.view(9, &feed, &[]).total, 7);
+        l.filter(&Words::of("home"));
+        assert_eq!(l.view(9, &feed, &[]).total, 2);
     }
 
     /// What the panel did not offer is refused, and the pager moves by what it showed.
