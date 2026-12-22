@@ -2,10 +2,11 @@
 # One shard of the native fixture run: every <shards>th document of the list $5 from the <shard>th, four at a time, by
 # the binary $1; then the shard's share of the list $6 through engine/replaygate.mjs. Rows go to $4.
 #   fixture_shard.sh <binary> <shard> <shards> <rows.tsv> <documents> <replayed documents>
-# A row is mode, document, verdict, seconds and the first line that says why. An entry `name@n` runs at that work quantum.
+# ROOT is the tree under test, this script's own where it is unset. A row is mode, document, verdict, seconds and the
+# first line that says why. An entry `name@n` runs at that work quantum.
 set -u
 bin="$(realpath "$1")" shard="$2" shards="$3" rows="$4" docs="$(realpath "$5")" replay="$(realpath "$6")"
-cd "$(dirname "$0")/../.." || exit 2
+cd "${ROOT:-$(dirname "$0")/../..}" || exit 2
 logs="$(mktemp -d)"
 mkdir -p "$(dirname "$rows")"; : > "$rows"; rows="$(realpath "$rows")"
 export bin rows logs

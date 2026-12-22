@@ -19,7 +19,7 @@ on:
         default: ""
 
 concurrency:
-  group: fixtures-${{ github.ref }}-${{ inputs.docs }}-${{ inputs.replay }}
+  group: fixtures-${{ inputs.ref || github.ref }}-${{ inputs.docs }}-${{ inputs.replay }}
   cancel-in-progress: true
 
 permissions:
@@ -106,11 +106,16 @@ jobs:
         with:
           name: fixture-binary
           path: engine/host/out
+      # The scripts are this workflow's own, so a revision older than they are is tested by them too.
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+          sparse-checkout: testing/ci
       - name: Run
         shell: bash
         run: |
           chmod +x engine/host/out/qjs-native-none
-          bash testing/ci/fixture_shard.sh engine/host/out/qjs-native-none ${{ matrix.shard }} "$SHARDS" \
+          ROOT="$PWD" bash .ci/testing/ci/fixture_shard.sh engine/host/out/qjs-native-none ${{ matrix.shard }} "$SHARDS" \
             "$RUNNER_TEMP/rows/${{ matrix.shard }}.tsv" engine/host/out/docs engine/host/out/replay
       - uses: actions/upload-artifact@v4
         if: always()
@@ -139,13 +144,17 @@ jobs:
           pattern: rows-*
           merge-multiple: true
           path: ${{ runner.temp }}/rows
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+          sparse-checkout: testing/ci
       - name: Table
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/result"; rc=0
-          bash testing/ci/fixture_table.sh "$RUNNER_TEMP/result/fixtures.md" "$RUNNER_TEMP/bin/docs" \
+          bash .ci/testing/ci/fixture_table.sh "$RUNNER_TEMP/result/fixtures.md" "$RUNNER_TEMP/bin/docs" \
             "$RUNNER_TEMP/bin/replay" "$RUNNER_TEMP"/rows/*.tsv || rc=$?
-          bash testing/ci/publish_results.sh "${{ needs.build.outputs.sha }}" "$RUNNER_TEMP/result"
+          bash .ci/testing/ci/publish_results.sh "${{ needs.build.outputs.sha }}" "$RUNNER_TEMP/result"
           exit $rc
