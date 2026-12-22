@@ -566,6 +566,20 @@ static void gate_tally(void *ud, const char *src, const char *equals, int compos
     t->refused += !composable;
 }
 
+/* The examples a fired path took from its string domains (concolic_path_proposals), a base `heads` composes aside: that
+   base is delivered by its head. Counted into `t`, or with `e` learned as the search's gates. */
+typedef struct { GateTally *t; Cand *e; const HeadsTaken *heads; } ProposalWalk;
+
+static void proposal_walk(void *ud, const char *src, const char *equals, int composable) {
+    ProposalWalk *p = ud;
+    const char *base = concolic_delivery_base(src);
+
+    for (int i = 0; i < p->heads->n; i++)
+        if (base && !strcmp(p->heads->src[i], base)) return;
+    if (p->e) gate_learn(p->e, src, equals, composable);
+    else gate_tally(p->t, src, equals, composable);
+}
+
 /* A candidate's fire was observed (the marker called, or a request class's request leaving): a PoC when every act
    its path needs is one a person performs, else a refusal the search records. */
 static void fire_observed(JSContext *ctx, Flow *f) {
@@ -600,8 +614,8 @@ static void fire_observed(JSContext *ctx, Flow *f) {
     }
     DCHECK(dl == NULL, "a fire with every message delivered still composed one");
     DCHECK(refused == NULL, "a fire recorded as a PoC carries a message composition's refusal");
-    /* A pin this run made on an attacker source is an arm the replayed path decided and no delivery did, so the
-       PoC would not state the value its path needs. The source becomes a gate of the search and the payload is
+    /* A pin this run made on an attacker source, or an example its string domain proposed for one, is a value the
+       replayed path took and no delivery carried, so the PoC would not state the value its path needs. The source becomes a gate of the search and the payload is
        verified again under it; a source no delivery here can carry is counted and goes no further. */
     {
         Cand *e = search_of(f->cand_src, sink_class_of_name(fire_target_sink(&f->fire)));
@@ -612,12 +626,14 @@ static void fire_observed(JSContext *ctx, Flow *f) {
         concolic_path_gates(e->root, gate_tally, &t);
         concolic_path_heads(e->root, heads_take, &h);
         for (int i = 0; i < h.n; i++) { t.n++; t.refused += !h.c[i]; }
+        concolic_path_proposals(e->root, proposal_walk, &(ProposalWalk){ &t, NULL, &h });
         if (t.n) {
             e->fired_ungated++;
             /* The other bases' heads are composed by the verification's candidate as its first work, which
                retires it where one admits no value (cand_composed). */
             if (!t.refused) {
                 concolic_path_gates(e->root, gate_learn, e);
+                concolic_path_proposals(e->root, proposal_walk, &(ProposalWalk){ NULL, e, &h });
                 queue_verification(e, f->cand_payload, flow_deliveries_text(f), heads_delivery(NULL, &h));
             }
             heads_free(&h);
@@ -2157,6 +2173,11 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
     CHECK(twin != NULL, "an @S finding was recorded for a sink that was never detected as pending");
     /* The lead the PoC states is the one the firing flow delivered (solve_flow_begin), fixed at its seed. */
     CHECK(flow_running() != NULL, "an @S finding was recorded with no flow switched in");
+    /* A proof rests on what its delivery carries and on observations. */
+    DCHECKF(concolic_path_proposals(NULL, NULL, NULL) == 0,
+            "an @S finding on %s is recorded on a path that read %d attacker source(s) as an example this engine "
+            "proposed and the PoC does not deliver — fire_observed must refuse the fire or verify it again with "
+            "that source delivered", source, concolic_path_proposals(NULL, NULL, NULL));
     if (g_first_fire_work < 0) g_first_fire_work = engine_work_retired();
     /* Both doors into g_pending state the root (detection off the value, a cold resume off the park record), so
        a NULL here names a third door. */

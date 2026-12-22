@@ -5944,10 +5944,14 @@ static int row_base(int row)
    which belongs in the same object as the payload's member. Next diff builds: the gate's member joined into the
    payload's JSON text, as tuple_join joins a tuple. Absence shows as: a fire behind a check on a sibling JSON
    member counted under `firedUngated` with no verification run. */
+static int gate_deliverable(int row)
+{
+    return !g_srcs[row].path && !g_srcs[row].json &&
+           (g_srcs[row].deliver == SRC_DELIVER_ADDRESS || g_srcs[row].deliver == SRC_DELIVER_NAVIGABLE_NAME);
+}
 static int gate_composable(int row, const Cons *c)
 {
-    return c->valkind == (signed char)CONCOLIC_LIT_STRING && !g_srcs[row].path && !g_srcs[row].json &&
-           (g_srcs[row].deliver == SRC_DELIVER_ADDRESS || g_srcs[row].deliver == SRC_DELIVER_NAVIGABLE_NAME);
+    return c->valkind == (signed char)CONCOLIC_LIT_STRING && gate_deliverable(row);
 }
 
 /* Whether a gate at `row` composes beside a payload at `own_row`: on the payload's own base only a tuple beside
@@ -5981,6 +5985,27 @@ int concolic_path_gates(const char *root,
             continue;
         found++;
         if (cb) cb(ud, g_srcs[i].src, c->val, gate_composable(i, c) && gate_beside(i, own_row));
+    }
+    return found;
+}
+
+int concolic_path_proposals(const char *root,
+                            void (*cb)(void *ud, const char *src, const char *equals, int composable), void *ud)
+{
+    int own_row = root ? root_declared_row(root) : -1, found = 0;
+
+    for (int i = 0; i < g_srcs_n; i++) {
+        const Cons *c = cons_find(g_srcs[i].src), *b = cons_find(g_srcs[row_base(i)].src);
+        int row = i, delivered = 0;
+
+        if (g_srcs[i].principal || !c || !c->prop_chose) continue;
+        if (row_base(i) != i && b && b->prop_chose) continue;   /* the component's own row states the same bytes */
+        if (concolic_src_pinned(g_srcs[i].src) || concolic_src_pinned(g_srcs[facet_row(row_base(i))].src)) continue;
+        while (row >= 0 && !(delivered = concolic_src_delivering(g_srcs[row].src)))
+            row = g_srcs[row].parent ? src_row(g_srcs[row].parent, strlen(g_srcs[row].parent)) : -1;
+        if (delivered) continue;
+        found++;
+        if (cb) cb(ud, g_srcs[i].src, c->prop_chose, gate_deliverable(i) && gate_beside(i, own_row));
     }
     return found;
 }

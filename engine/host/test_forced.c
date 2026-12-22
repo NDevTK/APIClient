@@ -2379,6 +2379,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/typeoffacet.h"
 #include "fixture/sparoute.h"
 #include "fixture/pocgates.h"
+#include "fixture/poccarry.h"
 #include "fixture/envgate.h"
 #include "fixture/timegate.h"
 #include "fixture/datenum.h"
@@ -3078,6 +3079,7 @@ TF_DOCS[] = {
     { "typeoffacet", HTML_TYPEOFFACET },
     { "sparoute", HTML_SPAROUTE },
     { "pocgates", HTML_POCGATES },
+    { "poccarry", HTML_POCCARRY },
     { "envgate", HTML_ENVGATE },
     { "timegate", HTML_TIMEGATE },
     { "datenum", HTML_DATENUM },

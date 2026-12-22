@@ -698,6 +698,14 @@ typedef enum { CONCOLIC_INPUT_ANY = 0, CONCOLIC_INPUT_TYPE, CONCOLIC_INPUT_DOMAI
     ConcolicInputClass;
 /* The one spelling of an input class a record states: `any`, `type`, `domain`, `exact`. */
 const char *concolic_input_token(ConcolicInputClass cls);
+/* The declared attacker sources (a principal aside) whose read answered the running flow an example its string domain
+   proposed and whose bytes this world does not deliver, each handed to `cb` with the example (borrowed) and with
+   `composable` as concolic_path_gates hands it; answers how many. One the path pinned since is a gate of
+   concolic_path_gates and is not among them. The example met every arm the path took, so delivered as a gate it
+   leads a browser there; undelivered, it is the engine's choice, and no proof rests on it. */
+int         concolic_path_proposals(const char *root,
+                                    void (*cb)(void *ud, const char *src, const char *equals, int composable),
+                                    void *ud);
 /* The class of the declared source `src` (asserted declared), its base's for a getter row. */
 ConcolicInputClass concolic_input_class(const char *src);
 /* The class of source path `src`, declared or not (an act's source a drive names without declaring it): a declared
