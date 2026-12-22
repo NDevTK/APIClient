@@ -312,6 +312,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_request_park();
             Event::Unit
         }
+        Call::ParkRoom(bytes) => {
+            inst.qjs_park_room(bytes);
+            Event::Unit
+        }
         Call::RequestPaintEveryWorld => {
             inst.qjs_request_paint_every_world();
             Event::Unit
