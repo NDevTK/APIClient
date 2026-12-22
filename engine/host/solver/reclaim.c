@@ -93,11 +93,6 @@ void *reclaim_calloc(size_t num, size_t size)
     }
 }
 
-void *reclaim_never_malloc(size_t size) { return malloc(size); }
-void *reclaim_never_realloc(void *ptr, size_t size) { return realloc(ptr, size); }
-void *reclaim_never_calloc(size_t num, size_t size) { return calloc(num, size); }
-char *reclaim_never_strdup(const char *s) { return strdup(s); }
-
 /* THE ONE OF THE FOUR THAT RETURNS VOID — lexbor_memory_free_f is `void (*)(void *)`, while the public
    lexbor_free that calls it answers NULL for the caller's convenience. Writing this one to the public
    function's shape instead of the pointer's is an incompatible function pointer, so the difference is stated

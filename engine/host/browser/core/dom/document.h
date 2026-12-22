@@ -488,6 +488,10 @@ JSValue document_url_value(JSContext *ctx);
    address is UNKNOWN, which is a capability this engine does not have, and the crash naming it is here. */
 const char *document_address_example(JSContext *ctx, JSValueConst address);
 
+/* Whether `address` is unknown input with no bytes for the entry above to answer: no example once its holes were asked
+   (document_address_propose), and more than its fragment unknown. An arrival asks this before it spends the bytes. */
+bool document_address_unstated(JSContext *ctx, JSValueConst address);
+
 /* Whether a hole of `address`, a value holding no example, now has its string domain's proposal pending
    (solver/concolic.h's concolic_propose_hole): the address itself where it is a source's own read, else the
    next read among a concatenation's holes, `*asked` (zero at the arrival's first entry, kept on its machine)

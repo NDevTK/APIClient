@@ -70,7 +70,7 @@ typedef enum {
        the attacker's own (`attacker`: opening the page's address again), in performed order. `kind` is the act's event
        (RECIPE_ACT_KINDS); `document` the document it targets, by its creation path below the seed (as `O`'s); `target`
        `document`, `window`, or the target element's creation name (core/dom/creation_name.h), never a position in the
-       tree; `detail` a JSON object of exactly the kind's own fields (recipe.c's ACT_DETAIL: a click's point, a key's
+       tree; `detail` a JSON object of exactly the kind's own fields (recipe.c's ACT_DETAIL: a pointer act's point, a key's
        key, code and text, a traversal's delta). The due point is `after`, the last recorded input the path consumed
        before the act — `R <occurrence> <method> <url>` and ` <body digest>` when the request has a body, the reply
        consumed after `occurrence` others of that method, URL and body, or `A <index>`, the act before it in this
@@ -127,7 +127,7 @@ typedef struct { uint64_t locator; char *doc; bool again; } RecipeDrive;
 typedef struct { char *by, *kind, *doc, *target, *detail, *after, *readiness; } RecipeAct;
 /* The act kinds an `A` entry names, space-separated. */
 #define RECIPE_ACT_KINDS                                                                                        \
-    "click wheel key scroll close-request activation traverse fragment navigate quit leave resize view-state open unload-prompt"
+    "move press release pointer-leave wheel key scroll close-request activation traverse fragment navigate quit leave resize view-state open unload-prompt"
 
 typedef struct { int frames; uint64_t path; uint32_t end; } RecipeWrite;   /* `frames` 0 for none */
 typedef struct { char *key; int arm; } RecipeAnswer;

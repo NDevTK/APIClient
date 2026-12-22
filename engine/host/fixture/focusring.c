@@ -9,12 +9,15 @@ static int g_fr_relayed;
 /* The document's host acts, at each consultation of its exploring session: the person's world states its click at once
    and ends, so no timeline waits on the person after it. */
 static void focusring_consult(JSContext *ctx) {
-    const char *why;
+    static const char *const acts[] = { TF_FOCUSRING_CLICK };
 
     (void)ctx;
     if (!tf_exploring() || g_fr_relayed) return;
-    why = engine_person_act_relayed(TF_FOCUSRING_ACT);
-    DCHECKF(why == NULL, "the fixture's relayed act was refused: %s", why ? why : "");
+    for (size_t i = 0; i < COUNTOF(acts); i++) {
+        const char *why = engine_person_act_relayed(acts[i]);
+
+        DCHECKF(why == NULL, "the fixture's relayed act %zu was refused: %s", i, why ? why : "");
+    }
     engine_person_world_ended();
     g_fr_relayed = 1;
 }

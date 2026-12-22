@@ -38,9 +38,6 @@ static const char HTML_OWNSPLIT[] =
     /* An enumeration of a record parsed out of the jar, whose chain is that of any parsed object. */
     "var osj = JSON.parse('{\"s\":\"' + document.cookie.slice(0, 3) + '\"}');"
     "for (var osk in osj) ose++;"
-    /* A locale's subtags, copied to the length the list states and compared. */
-    "var osl = navigator.language.toLowerCase().split('-'), osm = osl.slice(0, osl.length);"
-    "if (osm[1] === 'osx' || osm[1] === 'osy') ose++;"
     /* Reads, a write and a call this page guards, which throw where nothing injected the state they name. */
     "var ost = 0; [function () { return document.cookie.split('; ')[99].length; },"
     "  function () { return window.__osState.user; }, function () { window.__osState.user = 1; },"

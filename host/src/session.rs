@@ -47,7 +47,7 @@ use apiclient_engine::abi::{
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits, engine_text};
 use apiclient_engine::protocol::{
     Grade, PERSON_KEY_ALT, PERSON_KEY_CONTROL, PERSON_KEY_META, PERSON_KEY_SHIFT, PaintLayer,
-    PersonKey, PersonWheel, Picture,
+    PersonKey, PersonWheel, Picture, PointerKind,
 };
 use apiclient_net::{Header, NetProcess};
 use apiclient_sandbox::pump::{Next, Pump};
@@ -81,12 +81,14 @@ use crate::notice::{
     world_document,
 };
 use crate::operations::{self, Handed};
-use crate::panel_document::Panel;
 use crate::panel_document::{self, PanelIntent, PanelState, RowRef, Section, Tab};
+use crate::panel_document::{Panel, Room};
+use crate::panel_width::PanelWidth;
 use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
 use crate::person_send::{Speaker, stripped};
+use crate::pointer::PointerInput;
 use crate::record_detail::ProofRun;
 use crate::record_list::{self, RecordList};
 use crate::registry::{
@@ -102,7 +104,7 @@ use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
-use apiclient_view::surface::{Feed, RefusedRow, RefusedWitness};
+use apiclient_view::surface::{Feed, RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
 use apiclient_zone::record_store::{RecordStore, Reporter};
@@ -786,7 +788,26 @@ struct PageView {
     ratio: f64,
     /// The person's presses the zone handed each document, which bound the activations routed to its ancestors.
     presses: BTreeMap<String, Presses>,
+    mouse: Mouse,
 }
+
+/// Where the person's mouse is among the documents of the page they see, as Chromium's RenderWidgetHostInputEventRouter
+/// keeps it: the documents it is over, the top-level one first and each embedding the next, and the one a press began
+/// in, which keeps the pointer until every button is up.
+#[derive(Default)]
+struct Mouse {
+    over: Vec<String>,
+    grab: Option<String>,
+    /// The pointer acts handed so far, which number them.
+    acts: u32,
+    /// When the next move may be handed, one frame after the last, and whether one is held until then.
+    next_move: Option<Instant>,
+    held: bool,
+}
+
+/// The time between two moves handed to a document: a frame at the refresh rate the engine models (rendering.c's 60 Hz),
+/// since Chrome dispatches the moves of a frame as one before it renders.
+const MOVE_EVERY: Duration = Duration::from_micros(16_667);
 
 /// A person's world and the solving browsing context group re-executing it (ROOT_NAME's group). Each document of
 /// the person's world has its counterpart there under the same creation path below the root (operations.rs's
@@ -875,8 +896,11 @@ pub struct PanelLink {
     pub intents: Receiver<Found<Panel>>,
     /// The window's sink for whether the panel is docked.
     pub layout: Box<dyn FnMut(bool)>,
-    /// How many row slots the panel's document holds.
+    /// How many row slots the panel's document holds, and what the panel's area has room for.
     pub slots: usize,
+    pub room: Room,
+    /// Where the width the person gives it is kept.
+    pub width: PanelWidth,
     /// The window's sink for the confirmation it draws over everything (confirmation.rs), and the person's
     /// answers.
     pub confirm: Box<dyn FnMut(Option<Confirmation>)>,
@@ -1123,12 +1147,12 @@ impl PanelView {
     /// handed to the panel thread while the panel is open.
     fn show(&mut self, feed: &Feed, zone: &ZoneFetch, speakers: &[Speaker]) {
         if self.open {
-            let slots = self.link.slots;
+            let PanelLink { slots, room, .. } = self.link;
             let mut state = match self.tab {
-                Tab::Findings => self.findings.view(slots, feed, speakers),
-                Tab::Api => self.api.view(slots, feed, speakers),
-                Tab::NotSent => self.egress.view(slots, &|o, s, v| zone.grant(o, s, v)),
-                Tab::Gaps => self.gaps.view(slots),
+                Tab::Findings => self.findings.view(room, feed, speakers),
+                Tab::Api => self.api.view(room, feed, speakers),
+                Tab::NotSent => self.egress.view(room, &|o, s, v| zone.grant(o, s, v)),
+                Tab::Gaps => self.gaps.view(room),
             };
             let (requests, ways_in) = (
                 self.api.count(Section::Requests),
@@ -1164,7 +1188,7 @@ impl PanelView {
             let _ = self
                 .link
                 .to
-                .send(ChromeInput::State(Panel { slots, state }));
+                .send(ChromeInput::State(Panel { slots, state, room }));
         }
     }
 
@@ -1181,7 +1205,7 @@ impl PanelView {
         let to = self
             .shown
             .as_ref()
-            .and_then(|seen| record_list::moved(seen, self.link.slots, by));
+            .and_then(|seen| record_list::moved(seen, self.link.room.slots, by));
         let Some(to) = to else { return false };
         match self.tab {
             Tab::Findings => self.findings.show_from(to),
@@ -1401,6 +1425,85 @@ impl PageView {
         (self.panel.link.confirm)(c);
     }
 
+    /// Owes the pointer act `p` of the page's area to the documents it concerns: the one under it, or the one a press in
+    /// progress began in. A document the pointer left is told first, the innermost before those embedding it, and each
+    /// that embeds the one it entered is told of the move, whose hit test finds its frame element. An act on a page that
+    /// shows nothing yet is on nothing.
+    fn route_pointer(&mut self, root: Option<&str>, p: PointerInput) {
+        let (Some(root), Some(last)) = (root, &self.last) else {
+            return;
+        };
+        let place = |doc: &str| {
+            let (x, y) = match doc == root {
+                true => (0.0, 0.0),
+                false => surface_origin(last, &self.surfaces, doc)?,
+            };
+            Some((p.client.0 - x / self.ratio, p.client.1 - y / self.ratio))
+        };
+        let mut owed: Vec<(String, PointerInput)> = Vec::new();
+        if let Some(doc) = self.mouse.grab.clone() {
+            // Its document may have gone, with its frame, while the button was down.
+            if let Some(client) = place(&doc) {
+                owed.push((doc, PointerInput { client, ..p }));
+            }
+        } else {
+            let mut under = match p.kind {
+                PointerKind::Leave => Vec::new(),
+                _ => documents_at(root, last, &self.surfaces, self.ratio, p.client),
+            };
+            let over: Vec<String> = under.iter().map(|(d, _)| d.clone()).collect();
+            for old in self.mouse.over.iter().rev().filter(|d| !over.contains(d)) {
+                let left = PointerInput {
+                    kind: PointerKind::Leave,
+                    client: place(old).unwrap_or(p.client),
+                    movement: (0.0, 0.0),
+                    button: 0,
+                    clicks: 0,
+                    ..p
+                };
+                owed.push((old.clone(), left));
+            }
+            if let Some((doc, client)) = under.pop() {
+                if over != self.mouse.over {
+                    // From the innermost that embeds both the document left and the one entered.
+                    let both = over
+                        .iter()
+                        .zip(&self.mouse.over)
+                        .take_while(|(a, b)| a == b);
+                    let from = both.count().saturating_sub(1);
+                    for (embedder, client) in under.into_iter().skip(from) {
+                        let entered = PointerInput {
+                            kind: PointerKind::Move,
+                            client,
+                            button: 0,
+                            clicks: 0,
+                            ..p
+                        };
+                        owed.push((embedder, entered));
+                    }
+                }
+                if p.kind == PointerKind::Press {
+                    self.mouse.grab = Some(doc.clone());
+                }
+                owed.push((doc, PointerInput { client, ..p }));
+            }
+            self.mouse.over = over;
+        }
+        if p.buttons == 0 {
+            self.mouse.grab = None;
+        }
+        for (doc, p) in owed {
+            if let Some((Some(waiting), PersonAct::Pointer(q))) = self.owed.back_mut()
+                && *waiting == doc
+                && q.coalesces(&p)
+            {
+                q.coalesce(p);
+                continue;
+            }
+            self.owed.push_back((Some(doc), PersonAct::Pointer(p)));
+        }
+    }
+
     fn show_state(&self) {
         // The chrome thread ends only when the zone drops its end.
         let _ = self.chrome.send(ChromeInput::State(self.shown.clone()));
@@ -1576,18 +1679,19 @@ fn ink<'a>(l: &'a PaintLayer, child: Option<&'a Frame>) -> Ink<'a> {
     }
 }
 
-/// The document the person's click at `client` (CSS pixels of the top-level viewport) lands in, and the point in
-/// that document's viewport: the zone's hit test over the composed surfaces, from `root`'s picture `last` down
-/// through each child whose surface takes the point, the point translated by that surface's origin (Chromium's
-/// RenderWidgetHostInputEventRouter over viz hit-test data). A child with no picture yet takes it at its surface.
-fn click_target(
+/// The documents under `client`, a point of the top-level document `root`'s viewport in CSS pixels, over the pictures
+/// `last` and `surfaces` compose into: each with the point in its own viewport, the outermost first and the one the act
+/// goes to last (Chromium's RenderWidgetHostInputEventRouter over viz hit-test data). A child with no picture yet takes
+/// it at its surface.
+fn documents_at(
     root: &str,
     last: &Picture,
     surfaces: &BTreeMap<String, Picture>,
     ratio: f64,
     client: (f64, f64),
-) -> (String, (f64, f64)) {
-    let (mut doc, mut picture) = (root, Some(last));
+) -> Vec<(String, (f64, f64))> {
+    let mut found = vec![(root.to_owned(), client)];
+    let mut picture = Some(last);
     let (mut x, mut y) = (client.0 * ratio, client.1 * ratio);
     while let Some(p) = picture {
         let inks: Vec<Ink<'_>> = std::iter::once(Ink::Picture(&p.rgba))
@@ -1606,10 +1710,34 @@ fn click_target(
         };
         x -= f64::from(origin.0);
         y -= f64::from(origin.1);
-        doc = document;
+        found.push((document.clone(), (x / ratio, y / ratio)));
         picture = surfaces.get(document).filter(|c| c.framed);
     }
-    (doc.to_owned(), (x / ratio, y / ratio))
+    found
+}
+
+/// The origin of document `doc`'s viewport in the picture `p`, in device pixels, where `p` or a document it embeds
+/// shows it.
+fn surface_origin(
+    p: &Picture,
+    surfaces: &BTreeMap<String, Picture>,
+    doc: &str,
+) -> Option<(f64, f64)> {
+    p.layers.iter().find_map(|l| {
+        let PaintLayer::Surface {
+            document, origin, ..
+        } = l
+        else {
+            return None;
+        };
+        let at = (f64::from(origin.0), f64::from(origin.1));
+        if document == doc {
+            return Some(at);
+        }
+        let child = surfaces.get(document).filter(|c| c.framed)?;
+        let (x, y) = surface_origin(child, surfaces, doc)?;
+        Some((at.0 + x, at.1 + y))
+    })
 }
 
 fn flat(p: &Picture, surfaces: &BTreeMap<String, Picture>) -> Frame {
@@ -2129,6 +2257,7 @@ impl Session {
             surfaces: BTreeMap::new(),
             ratio: display.ratio,
             presses: BTreeMap::new(),
+            mouse: Mouse::default(),
         });
         self.environment.push_str(&display.environment);
     }
@@ -2462,6 +2591,12 @@ impl Session {
             let paced_due = self.pay_waits();
             let early_due = self.zone.start_due(&mut self.net, Instant::now());
             self.hand_person_acts(&out);
+            let move_due = self
+                .view
+                .as_ref()
+                .filter(|v| v.mouse.held)
+                .and_then(|v| v.mouse.next_move)
+                .filter(|&t| t > Instant::now());
             self.unload_check_progress()?;
             // A navigation the person's act began may have ended at once, answered with no send (the HTTP cache):
             // nothing else would hand it on.
@@ -2584,6 +2719,7 @@ impl Session {
             let due = partial_due
                 .into_iter()
                 .chain(paced_due)
+                .chain(move_due)
                 .chain(early_due)
                 .min();
             let next = self.pump.next_any(due).unwrap_or_else(|| {
@@ -2735,8 +2871,8 @@ impl Session {
         }
     }
 
-    /// The person's acts the window handed over, each given to the instance holding its document (a click's as the
-    /// zone's hit test routed it, `click_target`) in the order the person performed them, between two of its
+    /// The person's acts the window handed over, each given to the instance holding its document (a pointer act's as the
+    /// zone's hit test routed it, `documents_at`) in the order the person performed them, between two of its
     /// steps; one whose step is out takes them after it. An act given wakes a resting instance, since it is the
     /// person's answer to the wait. The instance states each act it performs as `person.act`, at its target and
     /// due point, which `relay_person_act` hands the solving instance re-executing that world.
@@ -2745,24 +2881,20 @@ impl Session {
         let Some(v) = &mut self.view else {
             return;
         };
+        v.mouse.held = false;
         let mut typed = None;
         let acts: Vec<PersonAct> = v.acts.try_iter().collect();
         for act in acts {
             match act {
-                // Routed as the person saw the page: over the pictures composed when the click arrived.
-                PersonAct::Click { client, screen } => {
-                    v.panel.leave_field();
-                    v.panel.focused = false;
-                    let (doc, client) = match (&root, &v.last) {
-                        (Some(root), Some(last)) => {
-                            let (doc, at) = click_target(root, last, &v.surfaces, v.ratio, client);
-                            (Some(doc), at)
-                        }
-                        _ => (None, client),
-                    };
-                    v.owed.push_back((doc, PersonAct::Click { client, screen }));
+                // Routed as the person saw the page: over the pictures composed when the act arrived.
+                PersonAct::Pointer(p) => {
+                    if p.kind == PointerKind::Press {
+                        v.panel.leave_field();
+                        v.panel.focused = false;
+                    }
+                    v.route_pointer(root.as_deref(), p);
                 }
-                // Routed as a click is. One that waits behind another over the same document adds to it, as
+                // Routed to the document it is over. One that waits behind another over the same document adds to it, as
                 // Chromium's MouseWheelEventQueue coalesces the wheels a busy renderer has not taken.
                 PersonAct::Wheel {
                     client,
@@ -2772,7 +2904,9 @@ impl Session {
                 } => {
                     let (doc, client) = match (&root, &v.last) {
                         (Some(root), Some(last)) => {
-                            let (doc, at) = click_target(root, last, &v.surfaces, v.ratio, client);
+                            let (doc, at) = documents_at(root, last, &v.surfaces, v.ratio, client)
+                                .pop()
+                                .expect("the top-level document is under every point");
                             (Some(doc), at)
                         }
                         _ => (None, client),
@@ -2843,6 +2977,19 @@ impl Session {
                 }
                 PersonAct::Key(_) => v.owed.push_back((None, act)),
                 PersonAct::PanelWheel(delta) => v.panel.wheel += delta,
+                PersonAct::PanelArea { width, height } => {
+                    let slots = v.panel.link.slots;
+                    let room = Room::of(width, height);
+                    // Named residual. Not covered: a window moved to a taller monitor than the one it opened on. Next
+                    // diff seats the panel's document again with the slots that one holds. Absence shows as empty space
+                    // under the panel's last row there.
+                    v.panel.link.room = Room {
+                        slots: room.slots.min(slots),
+                        ..room
+                    };
+                    v.panel.show(self.store.feed(), &self.zone, &self.speakers);
+                }
+                PersonAct::PanelWidth(width) => v.panel.link.width.write(width),
             }
         }
         let intents: Vec<(Intent, Modifiers)> =
@@ -2879,6 +3026,7 @@ impl Session {
             }
         }
         v.panel.api.open_form(&self.store);
+        let split = v.panel.api.take_split();
         if v.panel.api.take_send() {
             v.panel.ask_send(&mut self.zone, &self.speakers);
             v.panel.show(feed, &self.zone, &self.speakers);
@@ -2906,6 +3054,11 @@ impl Session {
                 v.panel.show(feed, &self.zone, &self.speakers);
             }
         }
+        // The person's split of a guess regroups the store's rows, which the fold below brings to the list.
+        if let Some((endpoint, part, split)) = split {
+            self.store.split(&endpoint, part, split);
+        }
+        let feed = self.store.feed();
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
         let refused = v.panel.egress.fold(feed);
         let gaps = v.panel.gaps.fold(feed);
@@ -2990,18 +3143,53 @@ impl Session {
                 v.owed.push_front((Some(doc), act));
                 return;
             }
+            // A move is handed once a frame, and only once its instance took the one before it, so neither a fast mouse
+            // nor a busy page grows a queue; an act that follows it lets it go at once, since the page sees both.
+            if let PersonAct::Pointer(p) = &act
+                && p.kind == PointerKind::Move
+                && self.view.as_ref().is_some_and(|v| v.owed.is_empty())
+            {
+                let waits = self.named(i, |s| s.instances[i].process.qjs_person_move_waiting());
+                let v = self.view.as_mut().expect("tested above");
+                match waits {
+                    Ok(waits) if waits || v.mouse.next_move.is_some_and(|t| t > Instant::now()) => {
+                        v.mouse.held = true;
+                        v.owed.push_front((Some(doc), act));
+                        return;
+                    }
+                    Ok(_) => {}
+                    Err(f) => {
+                        self.fail_instance(i, f);
+                        continue;
+                    }
+                }
+            }
             let handed = self.named(i, |s| {
                 match act {
-                    PersonAct::Click { client, screen } => {
-                        s.instances[i]
-                            .process
-                            .qjs_person_click(&doc, client, screen)?;
-                        let detail = serde_json::json!({"clientX": client.0, "clientY": client.1,
-                                                        "screenX": screen.0, "screenY": screen.1});
-                        s.handed_person(i, "click", Some(doc.clone()), detail);
+                    PersonAct::Pointer(p) => {
                         let v = s.view.as_mut().expect("tested above");
-                        v.presses.entry(doc.clone()).or_default().events +=
-                            ACTIVATION_EVENTS_PER_PRESS;
+                        v.mouse.acts += 1;
+                        let number = v.mouse.acts;
+                        let (kind, activates) = match p.kind {
+                            PointerKind::Move => ("move", false),
+                            PointerKind::Press => ("press", true),
+                            PointerKind::Release => ("release", false),
+                            PointerKind::Leave => ("pointer-leave", false),
+                        };
+                        if p.kind == PointerKind::Move {
+                            v.mouse.next_move = Some(Instant::now() + MOVE_EVERY);
+                        }
+                        if activates {
+                            v.presses.entry(doc.clone()).or_default().events +=
+                                ACTIVATION_EVENTS_PER_PRESS;
+                        }
+                        let act = p.person(number);
+                        s.instances[i].process.qjs_person_pointer(&doc, act)?;
+                        let detail = serde_json::json!({"clientX": act.client.0, "clientY": act.client.1,
+                            "screenX": act.screen.0, "screenY": act.screen.1, "movementX": act.movement.0,
+                            "movementY": act.movement.1, "button": act.button, "buttons": act.buttons,
+                            "modifiers": act.modifiers, "clicks": act.clicks, "act": number});
+                        s.handed_act(i, kind, Some(doc.clone()), detail, number);
                     }
                     PersonAct::Wheel {
                         client,
@@ -3058,8 +3246,10 @@ impl Session {
                             "location": k.location, "keyCode": k.key_code, "modifiers": k.modifiers});
                         s.handed_person(i, "key", None, detail);
                     }
-                    PersonAct::PanelWheel(_) => {
-                        unreachable!("a wheel over the panel is owed to no document")
+                    PersonAct::PanelWheel(_)
+                    | PersonAct::PanelArea { .. }
+                    | PersonAct::PanelWidth(_) => {
+                        unreachable!("an act on the panel is owed to no document")
                     }
                 }
                 Ok(())
@@ -3954,11 +4144,24 @@ impl Session {
         doc: Option<String>,
         detail: serde_json::Value,
     ) {
+        self.handed_act(i, kind, doc, detail, 0);
+    }
+
+    /// The same for a pointer act, the zone's `act`-th.
+    fn handed_act(
+        &mut self,
+        i: usize,
+        kind: &'static str,
+        doc: Option<String>,
+        detail: serde_json::Value,
+        act: u32,
+    ) {
         if self.replay_of(i).is_some() {
             self.instances[i].handed.push_back(HandedAct {
                 kind,
                 doc,
                 detail: detail.to_string(),
+                act,
             });
         }
     }
@@ -6657,28 +6860,31 @@ fn fold_passive(
     for s in zone.take_passive() {
         let speaker = s.sender.as_ref().and_then(|d| sender(reg, d));
         let document = speaker.map(|d| numbered(speakers, d));
-        let Some(row) = store.observed(s.exchange, document) else {
-            continue;
-        };
-        let r = row
-            .requests
-            .last()
-            .expect("a new shape is the last request");
-        let status = match &r.outcome {
-            ObservedOutcome::Answered { status, .. } => Some(status),
-            ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
-        };
-        eprintln!(
-            "[host] @OBSERVED {}",
-            serde_json::json!({
-                "kind": r.kind.token(),
-                "method": row.key.method, "origin": row.key.origin,
-                "template": row.key.template.iter().map(Part::to_string).collect::<Vec<_>>(),
-                "request": row.requests.len(), "status": status, "redirected": r.redirected,
-                "params": r.params.iter().map(|p| &p.name).collect::<Vec<_>>(),
-                "body": r.body.is_some(),
-            })
-        );
+        for key in store.observed(s.exchange, document) {
+            let Some(Row::Observed(row)) = store.feed().get(&RowKey::Observed(key)) else {
+                unreachable!("an endpoint the page just sent a request to has a row")
+            };
+            let r = row
+                .requests
+                .last()
+                .expect("a new shape is the last request");
+            let status = match &r.outcome {
+                ObservedOutcome::Answered { status, .. } => Some(status),
+                ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
+            };
+            eprintln!(
+                "[host] @OBSERVED {}",
+                serde_json::json!({
+                    "kind": r.kind.token(),
+                    "method": row.key.method, "origin": row.key.origin,
+                    "template": row.key.template.iter().map(Part::to_string).collect::<Vec<_>>(),
+                    "request": row.requests.len(), "status": status, "redirected": r.redirected,
+                    "params": r.params.iter().map(|p| &p.name).collect::<Vec<_>>(),
+                    "body": r.body.is_some(),
+                    "operation": row.key.operation.as_ref().map(|o| &o.value),
+                })
+            );
+        }
     }
 }
 

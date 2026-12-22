@@ -479,31 +479,8 @@ void JS_ObjLayoutFree(JSRuntime *rt, void *blob)
     js_free_rt(rt, l);
 }
 
-void *JS_ObjLayoutHold(const void *blob, uint32_t *n)
-{
-    const JSObjLayout *l = blob;
-
-    *n = l->n;
-    return js_key_order_dup(*l).run;
-}
-
-void *JS_ObjLayoutOfHeld(JSContext *ctx, void *run, uint32_t n)
-{
-    JSObjLayout *l = js_malloc(ctx, sizeof(*l));
-
-    DCHECK((run == NULL) == (n == 0), "a held key list names no run for its keys, or a run for none");
-    CHECK(l != NULL, "OOM reading a sold member's key order");
-    *l = (JSObjLayout){ run, n };
-    return l;
-}
-
-void JS_ObjLayoutUnhold(JSRuntime *rt, void *run)
-{
-    js_key_run_free(rt, run);
-}
-
-/* The blob for a later session: its count, then each key as a value (a String, or the Symbol itself), so it reads
-   back by name. */
+/* The blob for a sold member's head: its count, then each key as a value (a String, or the Symbol itself), so it
+   reads back by name in a later instance. */
 void JS_ObjLayoutWrite(JSContext *ctx, const void *blob, const JSStateBlobIO *io)
 {
     const JSObjLayout *l = blob;
@@ -523,13 +500,13 @@ void *JS_ObjLayoutRead(JSContext *ctx, const JSStateBlobIO *io)
 
     io->get(&n, sizeof n, io->arg);
     l = js_mallocz(ctx, sizeof(*l));
-    CHECK(l != NULL, "OOM reading a parked member's key order");
+    CHECK(l != NULL, "OOM reading a sold member's key order");
     for (i = 0; i < n; i++) {
         JSValue v = io->next(io->arg);
         const JSAtom key = JS_ValueToAtom(ctx, v);
 
         JS_FreeValue(ctx, v);
-        CHECK(key != JS_ATOM_NULL, "a parked member's key order holds a key that did not read back as one");
+        CHECK(key != JS_ATOM_NULL, "a sold member's key order holds a key that did not read back as one");
         js_key_order_push(ctx->rt, l, key, n - i);
         JS_FreeAtom(ctx, key);
     }

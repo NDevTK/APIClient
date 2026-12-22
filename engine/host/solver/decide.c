@@ -13,7 +13,6 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdint.h>
-#include "solver/reclaim_only.h"   /* last: no allocator but the refusal edge's below */
 
 static void *decide_fork_blob(int cursor, int arm, uint32_t asked, uint32_t roots);   /* the sibling's (below) */
 static int dec_replay(uint32_t asked, uint32_t asked_sig);   /* the recorded arm at the cursor (below) */
@@ -739,7 +738,7 @@ static void fork_mech_count(const char *key)
         if (!strcmp(g_fork_mech[i].key, key)) { g_fork_mech[i].n++; return; }
     if (g_fork_mech_n == g_fork_mech_cap) {
         int nc = g_fork_mech_cap ? g_fork_mech_cap * 2 : 8;
-        void *p = reclaim_realloc(g_fork_mech, (size_t)nc * sizeof *g_fork_mech);
+        void *p = realloc(g_fork_mech, (size_t)nc * sizeof *g_fork_mech);
         CHECK(p, "decide: OOM recording which mechanism is growing the frontier");
         g_fork_mech = p; g_fork_mech_cap = nc;
     }
@@ -2730,7 +2729,7 @@ static int outcome_recorded(JSValueConst over, const char *op, int n, const bool
     uint32_t *hash;
 
     if (g_c >= total) return -1;
-    hash = reclaim_malloc((size_t)n * sizeof *hash);
+    hash = malloc((size_t)n * sizeof *hash);
     CHECK(hash != NULL, "decide: OOM reading an outcome's recorded question");
     for (int d = 0; d < n; d++) {
         char *key = left[d] ? solver_outcome_key(over, op, d) : NULL;

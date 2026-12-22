@@ -2416,8 +2416,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowrange.h"
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
-#include "fixture/keyroom.h"
-#include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
 #include "fixture/rafcancel.h"
@@ -2470,7 +2468,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/closurekinds.h"
 #include "fixture/orphanlist.h"
 #include "fixture/handparam.h"
+#include "fixture/enterkey.h"
+#include "fixture/caretkeys.h"
+#include "fixture/mouseselect.h"
 #include "fixture/personwheel.h"
+#include "fixture/personpointer.h"
+#include "fixture/personact.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
 #include "fixture/opdue.h"
@@ -2555,6 +2558,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/frameviewport.h"
 #include "fixture/svgres.h"
 #include "fixture/menulist.h"
+#include "fixture/webfont.h"
 #include "fixture/controlstyled.h"
 #include "fixture/bgimage.h"
 #include "fixture/imagescale.h"
@@ -2608,6 +2612,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttcode.h"
 #include "fixture/framing.h"
 #include "fixture/recordkind.h"
+#include "fixture/operation.h"
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
 #include "fixture/xlocfork.h"
@@ -2853,10 +2858,9 @@ static int fixture_provide(JSContext *ctx) {
    pressure act that sheds every resting layout job at each slice (engine_force_layout_shed), unless the run is
    its no-pressure twin (`--pressure-act none`). `cookie`, when set, is a second Set-Cookie field of the root
    document's own response, received beside every document's `rootc` before any script runs. `fragment`, when set,
-   is the fragment of the address the document is opened at, so it is the attacker's and carries an example.
-   `room_mib`, when set, is what the run may add to the address space the process holds before it (native only). */
+   is the fragment of the address the document is opened at, so it is the attacker's and carries an example. */
 static const struct { const char *name; const char *src; OpenerPolicyValue coop; unsigned share; const char *frame;
-                      const char *xfo; int shed; const char *cookie; const char *fragment; unsigned room_mib; }
+                      const char *xfo; int shed; const char *cookie; const char *fragment; }
 TF_DOCS[] = {
     { "css", HTML_CSS },
     { "timers", HTML_TIMERS },
@@ -3222,9 +3226,6 @@ TF_DOCS[] = {
     { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
-    { "onepresence", HTML_ONEPRESENCE },
-    { "keyroom", HTML_KEYROOM, .room_mib = 32 },
-    { "keyroomtight", HTML_KEYROOMTIGHT, .room_mib = 16 },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
     { "rafcancel", HTML_RAFCANCEL },
@@ -3276,7 +3277,12 @@ TF_DOCS[] = {
     { "closurekinds", HTML_CLOSUREKINDS },
     { "orphanlist", HTML_ORPHANLIST },
     { "handparam", HTML_HANDPARAM },
+    { "enterkey", HTML_ENTERKEY },
+    { "caretkeys", HTML_CARETKEYS },
+    { "mouseselect", HTML_MOUSESELECT },
     { "personwheel", HTML_PERSONWHEEL },
+    { "personpointer", HTML_PERSONPOINTER },
+    { "personact", HTML_PERSONACT },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
     { "opdue", HTML_OPDUE },
@@ -3365,6 +3371,7 @@ TF_DOCS[] = {
     { "frameviewport", HTML_FRAMEVIEWPORT },
     { "svgres", HTML_SVGRES },
     { "menulist", HTML_MENULIST },
+    { "webfont", HTML_WEBFONT },
     { "controlstyled", HTML_CONTROLSTYLED },
     { "bgimage", HTML_BGIMAGE },
     { "imagescale", HTML_IMAGESCALE },
@@ -3420,6 +3427,7 @@ TF_DOCS[] = {
     { "ttcode", HTML_TTCODE },
     { "framing", HTML_FRAMING },
     { "recordkind", HTML_RECORDKIND },
+    { "operation", HTML_OPERATION },
     { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
@@ -3800,6 +3808,17 @@ static void tf_host_select(const char *member, const char *flag_page) {
         }
 }
 
+/* Whether this process runs its document as the person's world, set before a realm is built. */
+static bool g_tf_person_world;
+
+/* Whether the document `member`, or NULL for none, is run so. */
+static bool tf_doc_runs_person_world(const char *member) {
+    for (size_t i = 0; member != NULL && i < g_tf_hosts_n; i++)
+        for (const char *const *d = g_tf_hosts[i]->docs; *d; d++)
+            if (!strcmp(*d, member)) return g_tf_hosts[i]->person_world;
+    return false;
+}
+
 static void tf_host_begin(void) {
     if (g_tf_host && g_tf_host->begin) g_tf_host->begin();
 }
@@ -3909,22 +3928,6 @@ static int tf_doc_shed(const char *name) {
     for (i = 0; name && i < COUNTOF(TF_DOCS); i++)
         if (!strcmp(TF_DOCS[i].name, name)) return TF_DOCS[i].shed;
     return 0;
-}
-
-/* Lowers the host's ceiling to the address space mapped now and the room document `name`'s row states. */
-static void tf_doc_room_arm(const char *name) {
-#if !(defined(__EMSCRIPTEN__) || defined(__SANITIZE_ADDRESS__) || \
-      (defined(__has_feature) && __has_feature(address_sanitizer)))
-    RamSizes at;
-
-    for (size_t i = 0; name && i < COUNTOF(TF_DOCS); i++) {
-        if (strcmp(TF_DOCS[i].name, name) || TF_DOCS[i].room_mib == 0) continue;
-        ram_sizes_read(&at);
-        ram_limit_host_ceiling(at.mapped + ((uint64_t)TF_DOCS[i].room_mib << 20));
-    }
-#else
-    (void)name;
-#endif
 }
 
 /* Document `name`'s second root Set-Cookie field, or NULL for none. */
@@ -8717,6 +8720,11 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
                      JS_NewCFunction(ctx, js_wasm_instance_memory, "wasmInstanceMemory", 3));
     tf_global_define(ctx, g, "wasmMemoryStore", JS_NewCFunction(ctx, js_wasm_memory_store, "wasmMemoryStore", 3));
     tf_global_define(ctx, g, "wasmMemoryLoad", JS_NewCFunction(ctx, js_wasm_memory_load, "wasmMemoryLoad", 2));
+    /* The person's world holds no unknown. */
+    if (g_tf_person_world) {
+        JS_FreeValue(ctx, g);
+        return;
+    }
     /* It stands for state a server injects, so a finding rooted there is labelled with that precondition; the
        claim is given back before platform_agent_free at this fixture's teardowns. */
     if (!concolic_source_precondition_declared_by("test_forced", FIXTURE_STATE_SRC))
@@ -21255,8 +21263,13 @@ int main(int argc, char **argv) {
        The COW hook stays where it was: its position answers a different question (the baseline must not be
        captured), and the two were only ever adjacent. */
     concolic_install_hooks();
-    concolic_install_source_overlay();   /* a SOLVER host: attacker-controlled values are symbolic sources */
-    flow_graph_concolic_selftest(ctx);   /* a parked graph carries a Concolic record; it mints, so after the hooks */
+    /* A solver host makes attacker-controlled values symbolic sources; the person's world reads the spec's own. */
+    g_tf_person_world = tf_doc_runs_person_world(arg_val(argc, argv, "--doc"));
+    if (g_tf_person_world) concolic_declare_browser_only();
+    else {
+        concolic_install_source_overlay();
+        flow_graph_concolic_selftest(ctx);   /* a parked graph carries a Concolic record, which only a solver host mints */
+    }
 
     /* BASELINE setup (mark 0): the globals here must NOT be captured, so install the COW hook AFTER.
        THIS FIXTURE'S DOCUMENT IS ITS OWN TOP-LEVEL TRAVERSABLE, so §8.1.3.1's top-level creation URL is the
@@ -21392,7 +21405,6 @@ int main(int argc, char **argv) {
         if (tf_ram_share_arg(argc, argv) != 0) engine_set_ram_share(tf_ram_share_arg(argc, argv));
         else if (tf_doc_share(doc_name) != 0) engine_set_ram_share(tf_doc_share(doc_name));
         if (tf_doc_shed(doc_name) && !g_tf_pressure_none) engine_force_layout_shed();
-        tf_doc_room_arm(doc_name);
         if (tf_doc_frame(doc_name) == NULL)
             root_proxy = navigable_root(ctx, world_local_doc(), NULL, tf_doc_coop(doc_name), "u",
                                         serialized_policy_container_none(), &root_embedder, 0);
@@ -21449,7 +21461,7 @@ int main(int argc, char **argv) {
     /* INDEXED DATABASE'S PUT/GET ROUND TRIP, at the BASELINE and before the time-travel hooks — the same
        position core/file/file_system.c's two roots are built at, and for the same reason: a record written
        here belongs to the pre-boot baseline rather than to whichever flow happened to run first. */
-    idb_store_selftest(ctx);
+    if (!g_tf_person_world) idb_store_selftest(ctx);   /* it stores an unknown reply */
     /* WebAssembly Core §4.6's interpreter over the wasm validator's side tables, at the baseline: its memories
        are owner objects of the agent's memory instance class, which tf_agent_init declares. A `--doc` run leaves
        the testsuite's scripts to the `--min` run: they read no document and cost more than most documents do. */
@@ -21586,17 +21598,20 @@ int main(int argc, char **argv) {
     css_logical_writing_mode_selftest(dom);
     abs_inline_cb_selftest(dom);
     tf_selftest_tree_remove(dom, selftest_tree);
-    /* AFTER the platform init above, because the two rows it checks are declared by window_message_init. */
-    tf_selftest_run("message_source_selftest");   /* §9.3.3's sources, and the unforgeable-origin rule that decides their findings */
-    /* AT THE BASELINE, where no flow has narrowed anything — the pins it writes are cleared after each one,
-       for the reason the §9.3.3 block above states. */
-    tf_selftest_run_ctx("pin_kind_selftest", ctx);      /* a pin is a VALUE and not its §7.1.19 spelling */
-    tf_selftest_run("pins_each_selftest");        /* …and a witness states each pinned source once, at its nearest copy */
-    tf_selftest_run_ctx("pin_algo_selftest", ctx);     /* …and only §7.2.14's arm determines one; §7.2.13's leaves a SET */
-    tf_selftest_run_ctx("pin_subject_selftest", ctx);  /* …and it names the value compared, never a source it was derived from */
-    tf_selftest_run_ctx("string_limit_concat_selftest", ctx);   /* the concolic `+` throws where its length bound passes the limit */
-    tf_selftest_run_ctx("nameless_carry_selftest", ctx);   /* a nameless receiver's reason reaches its member */
-    tf_selftest_run("looseeq_selftest");          /* …and that SET is a real narrowing, filed as the predicate that held */
+    /* The solver's own, which mint unknowns: the person's world has none. */
+    if (!g_tf_person_world) {
+        /* AFTER the platform init above, because the two rows it checks are declared by window_message_init. */
+        tf_selftest_run("message_source_selftest");   /* §9.3.3's sources, and the unforgeable-origin rule that decides their findings */
+        /* AT THE BASELINE, where no flow has narrowed anything — the pins it writes are cleared after each one,
+           for the reason the §9.3.3 block above states. */
+        tf_selftest_run_ctx("pin_kind_selftest", ctx);      /* a pin is a VALUE and not its §7.1.19 spelling */
+        tf_selftest_run("pins_each_selftest");        /* …and a witness states each pinned source once, at its nearest copy */
+        tf_selftest_run_ctx("pin_algo_selftest", ctx);     /* …and only §7.2.14's arm determines one; §7.2.13's leaves a SET */
+        tf_selftest_run_ctx("pin_subject_selftest", ctx);  /* …and it names the value compared, never a source it was derived from */
+        tf_selftest_run_ctx("string_limit_concat_selftest", ctx);   /* the concolic `+` throws where its length bound passes the limit */
+        tf_selftest_run_ctx("nameless_carry_selftest", ctx);   /* a nameless receiver's reason reaches its member */
+        tf_selftest_run("looseeq_selftest");          /* …and that SET is a real narrowing, filed as the predicate that held */
+    }
     tf_selftest_run("tree_construction_write_selftest");   /* §13.2.6's DOM writes, and the character merge's bytes */
     /* HTML §7.5.2 "Loading HTML documents"' parser over the Document that now has its realm and navigable: the
        open is the baseline's, and the parse is the networking task every timeline takes (main.c's install), so
@@ -21736,7 +21751,13 @@ int main(int argc, char **argv) {
         thread_work_census(&at_run);
         g_tf_walk_at_run = (long)at_run.charged_input[THREAD_WORK_DOM_WALK];
     }
-    engine_run(ctx, cold_residue);   /* @H + @S detection */
+    if (g_tf_person_world) {
+        CHECK(cold_residue == NULL, "a document whose run is the person's world was resumed from a park");
+        engine_set_presented();   /* it waits for the person's next act, and the run ends where none comes */
+        engine_run_person_world(ctx);
+    } else {
+        engine_run(ctx, cold_residue);   /* @H + @S detection */
+    }
     if (cold_whole_path) tf_whole_store(cold_whole_path);
     /* No verify call: the candidate re-fires are FLOWS on the same frontier, so engine_run already ran them. */
     /* THE TREE IS NOT DESTROYED HERE ANY MORE — it goes at the END of this function, where main.c's own

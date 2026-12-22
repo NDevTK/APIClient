@@ -37,7 +37,6 @@
 #include <lexbor/dom/dom.h>
 #include <lexbor/dom/capture.h>   /* lexbor's mutators record their writes through this file */
 #include "solver/bookkeeping.h"   /* what a switch walks, in dev builds */
-#include "solver/reclaim_only.h"   /* last: no allocator but the refusal edge's below */
 
 typedef struct DomUndo {
     /* kind 0 covers a content attribute on an element, whose bytes live in the Lexbor tree. Its concolic value
@@ -3229,7 +3228,7 @@ void *dom_buf_fit(void *buf, int n, int *cap)
         return NULL;
     }
     if (n == *cap) return buf;
-    fit = reclaim_never_realloc(buf, (size_t)n * sizeof *fit);
+    fit = realloc(buf, (size_t)n * sizeof *fit);
     if (fit == NULL) return buf;
     *cap = n;
     return fit;
@@ -3271,7 +3270,7 @@ static void dx_put(DomXOut *o, const void *p, size_t k)
         uint8_t *b;
 
         while (cap < o->n + k) cap *= 2;
-        b = reclaim_never_realloc(o->b, cap);
+        b = realloc(o->b, cap);
         if (b == NULL && o->refusable) { o->refused = true; return; }
         CHECK(b != NULL, "dom-cow: OOM writing a DOM delta's cross-session form");
         o->b = b;
@@ -3330,13 +3329,13 @@ static void dx_born_add(DomXW *w, const lxb_dom_node_t *n)
                                   "entry owns is under that entry's node alone, and no node has two creations");
     if (w->n_born == w->cap_born) {
         w->cap_born = w->cap_born ? w->cap_born * 2 : 64;
-        w->born = reclaim_never_realloc(w->born, sizeof *w->born * w->cap_born);
+        w->born = realloc(w->born, sizeof *w->born * w->cap_born);
         CHECK(w->born != NULL, "dom-cow: OOM surveying a DOM delta's created nodes");
     }
     w->born[w->n_born++] = n;
     if ((w->n_born + 1) * 2 > w->set_cap) {
         uint32_t cap = w->set_cap ? w->set_cap * 2 : 128;
-        DomXSlot *set = reclaim_never_calloc(cap, sizeof *set);
+        DomXSlot *set = calloc(cap, sizeof *set);
 
         CHECK(set != NULL, "dom-cow: OOM indexing a DOM delta's created nodes");
         for (uint32_t i = 0; i < w->n_born - 1; i++) dx_set_put(set, cap, w->born[i], i + 1);
@@ -3672,7 +3671,7 @@ uint8_t *dom_cow_cross_write(const void *seg, const void *head, int n, const Dom
     free(w.set);
     if (w.gap || w.out.refused) { free(w.out.b); *len = 0; return NULL; }
     *len = w.out.n;
-    if (w.out.b == NULL) w.out.b = reclaim_never_malloc(1);
+    if (w.out.b == NULL) w.out.b = malloc(1);
     if (w.out.b == NULL && x->refusable) return NULL;
     CHECK(w.out.b != NULL, "dom-cow: OOM writing an empty DOM delta's cross-session form");
     return w.out.b;
@@ -3784,7 +3783,7 @@ static void dxi_tree(DomXIn *in, const DomCowCross *x)
 #define DXI_SLOT(nd) do { \
         if (n_slot == cap_slot) { \
             cap_slot = cap_slot ? cap_slot * 2 : 32; \
-            slot = reclaim_never_realloc(slot, sizeof *slot * cap_slot); \
+            slot = realloc(slot, sizeof *slot * cap_slot); \
             CHECK(slot != NULL, "dom-cow: OOM building a created tree from its cross-session description"); \
         } \
         slot[n_slot++] = (nd); \
@@ -4065,7 +4064,7 @@ static int dom_made_block(const DomUndo *e, int n, DomMade *out)
 uint8_t *dom_cow_sold_write(const void *head, int n, const void *base, int segs, size_t *len, void **made,
                             int *n_made)
 {
-    const DomSeg **chain = reclaim_never_malloc(sizeof *chain * (size_t)(segs + 1));
+    const DomSeg **chain = malloc(sizeof *chain * (size_t)(segs + 1));
     DomXOut out = { .refusable = true };
     const DomSeg *s = base;
     DomMade *m = NULL;
@@ -4077,7 +4076,7 @@ uint8_t *dom_cow_sold_write(const void *head, int n, const void *base, int segs,
     for (int i = 0; i < segs; i++, s = s->base) chain[i] = s;
     nm = dom_made_block(head, n, NULL);
     for (int i = 0; i < segs; i++) nm += dom_made_block(chain[i]->e, chain[i]->n, NULL);
-    if (nm && (m = reclaim_never_malloc(sizeof *m * (size_t)nm)) == NULL) out.refused = true;
+    if (nm && (m = malloc(sizeof *m * (size_t)nm)) == NULL) out.refused = true;
     dx_num(&out, (uint64_t)segs);
     for (int i = 0; i <= segs && !out.refused; i++) {
         size_t bl = 0;

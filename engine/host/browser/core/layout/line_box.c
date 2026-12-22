@@ -2763,38 +2763,113 @@ bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvai
     return line_box_atomics_ask(style, run, avail) && line_box_extents_ask(style, run, avail);
 }
 
-bool line_box_sequence_caret(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t at, CssPx *x,
-                             CssPx *baseline)
+/* Whether a caret counts item `j`: a character or a forced break. */
+static bool lb_caret_counts(const TextRunMeasure *m, size_t j)
+{
+    return text_run_measure_item_is_forced_break(m, j) || text_run_measure_item_is_text(m, j);
+}
+
+bool line_box_sequence_caret(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t at,
+                             bool upstream, CssPx *x, CssPx *baseline)
 {
     const LbLineFacts *facts;
     size_t i, j, item = 0, line = 0, seen = 0;
-    bool any = false;
+    bool any = false, opened = false, wraps = upstream && at > 0;
     CssPx right;
     LbFill *f;
 
     LAYOUT_READ(line_box_glyphs_ask(style, run, avail));
     f = lb_layout(style, run, avail);
     facts = lb_fill_facts(f, style);
-    for (i = 0; i < f->n && seen <= at; i++) {
-        for (j = f->lines[i].from; j < f->lines[i].to && seen <= at; j++) {
-            bool broken = text_run_measure_item_is_forced_break(&f->m, j);
-
-            if (!broken && !text_run_measure_item_is_text(&f->m, j)) continue;
+    for (i = 0; i < f->n && (wraps ? seen < at : seen <= at); i++) {
+        for (j = f->lines[i].from; j < f->lines[i].to && (wraps ? seen < at : seen <= at); j++) {
+            if (!lb_caret_counts(&f->m, j)) continue;
             any = true;
             line = i;
             item = seen++ < at ? j + 1 : j;
-            /* After a forced break the caret is at the start of the line it opened. */
-            if (broken && item == j + 1 && i + 1 < f->n) {
+            /* After a forced break the caret is at the start of the line it opened, which has no box where nothing
+               follows the break. */
+            opened = item == j + 1 && text_run_measure_item_is_forced_break(&f->m, j);
+            if (opened && i + 1 < f->n) {
                 line = i + 1;
                 item = f->lines[line].from;
+                opened = false;
             }
         }
     }
     if (!any) return false;
+    if (opened) item = f->lines[line].from;
     lb_visual_extent(&f->m, f->lines[line], item, item, x, &right);
     *x = css_px_add(lb_fill_align(f, style, line), *x);
     *baseline = css_px_add(facts[line].top, facts[line].e.above);
+    if (opened) *baseline = css_px_add(*baseline, css_used_line_height_px(style));
     return true;
+}
+
+size_t line_box_sequence_lines(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
+                               LineBoxSequenceLine **out)
+{
+    const LbLineFacts *facts;
+    LineBoxSequenceLine *v;
+    size_t i, j, seen = 0;
+    LbFill *f;
+
+    LAYOUT_READ(line_box_glyphs_ask(style, run, avail));
+    f = lb_layout(style, run, avail);
+    facts = lb_fill_facts(f, style);
+    v = layout_job_scratch_calloc(f->n + 1, sizeof *v);
+    for (i = 0; i < f->n; i++) {
+        v[i].from = seen;
+        for (j = f->lines[i].from; j < f->lines[i].to; j++) {
+            if (!lb_caret_counts(&f->m, j)) continue;
+            DCHECK(!v[i].broken, "a line box of a text sequence holds a character after its forced break");
+            v[i].broken = text_run_measure_item_is_forced_break(&f->m, j);
+            seen++;
+        }
+        v[i].to = seen - v[i].broken;
+        v[i].top = facts[i].top;
+        v[i].bottom = css_px_add(facts[i].top, css_px_add(facts[i].e.above, facts[i].e.below));
+    }
+    *out = v;
+    if (f->n == 0 || !v[f->n - 1].broken) return f->n;
+    /* The line a last forced break opened: a caret stands on it, and it has no box. */
+    v[f->n] = (LineBoxSequenceLine){ seen, seen, false, v[f->n - 1].bottom,
+                                     css_px_add(v[f->n - 1].bottom, css_used_line_height_px(style)) };
+    return f->n + 1;
+}
+
+size_t line_box_sequence_at_x(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t line,
+                              CssPx x)
+{
+    TextRunVisualLine vis;
+    double best = INFINITY, start, px;
+    size_t i, j, seen = 0, at = 0;
+    LbFill *f;
+
+    LAYOUT_READ(line_box_glyphs_ask(style, run, avail));
+    f = lb_layout(style, run, avail);
+    for (i = 0; i < f->n && i < line; i++)
+        for (j = f->lines[i].from; j < f->lines[i].to; j++) seen += lb_caret_counts(&f->m, j);
+    if (line >= f->n) return seen;
+    at = seen;
+    start = lb_fill_align(f, style, line).px;
+    text_run_visual_line_begin(&vis, &f->m, f->lines[line]);
+    for (j = f->lines[line].from; j < f->lines[line].to; j++) {
+        bool rtl;
+
+        if (!lb_caret_counts(&f->m, j)) continue;
+        rtl = text_run_visual_line_rtl(&vis, j);
+        /* The place before the character, then the place after it where it is no forced break. */
+        for (int after = 0; after <= !text_run_measure_item_is_forced_break(&f->m, j); after++) {
+            px = start + (rtl == (after != 0) ? text_run_visual_line_left(&vis, j) : text_run_visual_line_right(&vis, j)).px;
+            if (fabs(px - x.px) > best) continue;
+            best = fabs(px - x.px);
+            at = seen + (size_t)after;
+        }
+        seen++;
+    }
+    text_run_visual_line_release(&vis);
+    return at;
 }
 
 size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, LineBoxGlyph **out)

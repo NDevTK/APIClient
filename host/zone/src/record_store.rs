@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use apiclient_view::assumptions::AssumptionLog;
-use apiclient_view::endpoint::{GroupKey, ObservedRow};
+use apiclient_view::endpoint::GroupKey;
 use apiclient_view::identity::{Identity, Line};
 use apiclient_view::surface::{
     ApiRow, Construct, Feed, GapRow, ParkedRow, ParkedSearch, RefusedRow, Row, RowKey, Search,
@@ -30,9 +30,10 @@ use apiclient_view::surface::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::document_name::{document_of_world, name_parent};
+use crate::document_name::name_parent;
 use crate::groups::{Groups, Moved};
-use crate::observed::{self, Endpoint, Exchange};
+use crate::observed::{self, Endpoint, Exchange, Kept};
+use crate::splits::{self, Splits};
 use crate::{api_row, entry_row, finding_row, parked_row};
 
 /// A reporter of this store, numbered from 1; 0 files what an earlier session restored.
@@ -43,13 +44,15 @@ const RESTORED: ReporterId = 0;
 const MAGIC: &str = "apiclient-record-store/1";
 /// A take page's first line: solver/endpoint.h's ENDPOINT_TAKE_SPELLING for endpoint rows, solver/solve.h's
 /// SOLVE_TAKE_SPELLING for findings.
-const RECORD_SPELLING: &str = "endpoint-rows/4";
+const RECORD_SPELLING: &str = "endpoint-rows/5";
 const FINDING_SPELLING: &str = "finding-rows/1";
 const ENTRY_SPELLING: &str = "entry-rows/3";
 /// The change lines a partition file may hold beyond twice its identities before it is compacted.
 const SLACK_LINES: u64 = 64;
 /// The index file's name in the store's directory, and its first line.
 const INDEX_FILE: &str = "profile.index";
+/// The reader's splits, in the same directory (splits.rs).
+const SPLITS_FILE: &str = "profile.splits";
 const INDEX_MAGIC: &str = "apiclient-record-index/1";
 
 /// One identity's place in its set.
@@ -300,13 +303,8 @@ impl Reporter {
         self.speakers = speakers;
     }
 
-    /// The document a sighting stood in, by the name of its world: one of the instance's, or the nearest one it was
-    /// minted from. A sighting no flow stood at (a park's) names none and is the first document's.
-    fn seen_at(&self, world: Option<&str>) -> Option<usize> {
-        let Some(world) = world else {
-            return self.speakers.first().map(|(_, s)| *s);
-        };
-        let mut name = document_of_world(world)?;
+    /// The zone's document of the name an engine states: one of the instance's, or the nearest one it was minted from.
+    fn seated(&self, mut name: &str) -> Option<usize> {
         loop {
             if let Some((_, s)) = self.speakers.iter().find(|(n, _)| n == name) {
                 return Some(*s);
@@ -359,6 +357,8 @@ pub struct RecordStore {
     /// a claim, under the partition.
     proven: BTreeSet<(String, Search)>,
     claimed: BTreeMap<(String, Search), Identity>,
+    /// The guesses of an endpoint's unknowns the reader split.
+    splits: Splits,
     /// The API records by endpoint.
     groups: Groups,
     /// The endpoints the person's page sent requests to.
@@ -393,6 +393,7 @@ impl RecordStore {
             finding_kept: BTreeMap::new(),
             proven: BTreeSet::new(),
             claimed: BTreeMap::new(),
+            splits: Splits::load(&dir.join(SPLITS_FILE)),
             groups: Groups::default(),
             observed: HashMap::new(),
             seen_in: HashMap::new(),
@@ -602,10 +603,17 @@ impl RecordStore {
             .ok_or("no `identity` novelty.h spells")?;
         let key = RowKey::Record(r.partition.clone(), identity);
         let mut row = api_row::read(&r.partition, identity, o, &r.log)?;
+        let documents = api_row::documents(o)?;
         if let Some(was) = r.rows.get_mut(&identity) {
             row.witnesses = std::mem::take(&mut was.witnesses);
         }
         r.rows.insert(identity, row.clone());
+        for s in documents.iter().filter_map(|name| r.seated(name)) {
+            let seen = self.seen_in.entry(key.clone()).or_default();
+            if !seen.contains(&s) {
+                seen.push(s);
+            }
+        }
         self.api_stated_by.insert(key, r.id);
         self.api_row(row);
         Ok(())
@@ -620,7 +628,6 @@ impl RecordStore {
         o: &serde_json::Map<String, Value>,
     ) -> Result<(), String> {
         let (of, at, w) = api_row::witness_line(o, &r.log)?;
-        let seen = r.seen_at(w.as_ref().map(|w| &w.world[..]));
         let row = r
             .rows
             .get_mut(&of)
@@ -646,12 +653,6 @@ impl RecordStore {
         } else {
             let row = row.clone();
             self.api_row(row);
-        }
-        if let Some(s) = seen {
-            let seen = self.seen_in.entry(key).or_default();
-            if !seen.contains(&s) {
-                seen.push(s);
-            }
         }
         Ok(())
     }
@@ -718,26 +719,78 @@ impl RecordStore {
         Ok(())
     }
 
-    /// An exchange of the person's world, which the zone recorded, added to its endpoint's row, with the session's number
-    /// for the zone's record of the document that sent it; the row where the exchange is the first of its shape there.
-    pub fn observed(&mut self, x: Exchange, document: Option<usize>) -> Option<&ObservedRow> {
-        let key = observed::key_of(&x);
-        let e = self
-            .observed
-            .entry(key.clone())
-            .or_insert_with(|| Endpoint::new(key.clone()));
-        let new = e.add(x, document);
-        self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
-        let moved = self.groups.observe(&key);
-        self.regroup(moved);
-        new.then(|| &self.observed[&key].row)
+    /// An exchange of the person's world, which the zone recorded, added to the row of each endpoint it was sent to, with
+    /// the session's number for the zone's record of the document that sent it; the endpoints where it is the first of its
+    /// shape.
+    pub fn observed(&mut self, x: Exchange, document: Option<usize>) -> Vec<GroupKey> {
+        let sent = Kept {
+            exchange: x,
+            documents: document.into_iter().collect(),
+            times: 1,
+        };
+        self.sent(&sent, |_| true)
+    }
+
+    /// `sent` added to each endpoint it was sent to that `to` takes; those where it is the first of its shape.
+    fn sent(&mut self, sent: &Kept, to: impl Fn(&GroupKey) -> bool) -> Vec<GroupKey> {
+        let (body, keys) = observed::read(&sent.exchange, &self.splits);
+        let mut new = Vec::new();
+        for key in keys.into_iter().filter(to) {
+            let split = self.splits.of(&key);
+            let e = self
+                .observed
+                .entry(key.clone())
+                .or_insert_with(|| Endpoint::new(key.clone(), split));
+            if e.add(sent, body.clone()) {
+                new.push(key.clone());
+            }
+            self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
+            let moved = self.groups.observe(&key, &self.splits);
+            self.regroup(moved);
+        }
+        new
     }
 
     /// API record `a` as it stands now, in its endpoint's group and in the feed.
     fn api_row(&mut self, a: ApiRow) {
-        let moved = self.groups.put(&a);
+        let moved = self.groups.put(&a, &self.splits);
         self.regroup(moved);
         self.feed.upsert(Row::Api(Box::new(a)));
+    }
+
+    /// Segment `segment` of endpoint `key`, which a guess groups, split into its values for this and every later session,
+    /// or its split undone; whether that changed anything. The records and what the page sent stand under their new
+    /// endpoints at once, and the ones they left are gone from the feed.
+    pub fn split(&mut self, key: &GroupKey, segment: usize, split: bool) -> bool {
+        if !self.splits.set(key, segment, split) {
+            return false;
+        }
+        for (partition, identity) in self.groups.alike(key) {
+            let Some(Row::Api(a)) = self.feed.get(&RowKey::Record(partition, identity)) else {
+                panic!("a group holds a record the feed does not")
+            };
+            let moved = self.groups.put(a, &self.splits);
+            self.regroup(moved);
+        }
+        let sent = self.observed.keys().filter(|k| splits::alike(k, key));
+        let sent: Vec<GroupKey> = sent.cloned().collect();
+        let gone: Vec<Endpoint> = sent
+            .iter()
+            .filter_map(|k| self.observed.remove(k))
+            .collect();
+        for k in &sent {
+            let moved = self.groups.forget(k, &self.splits);
+            self.regroup(moved);
+            self.feed.remove(&RowKey::Observed(k.clone()));
+        }
+        for (k, e) in sent.iter().zip(gone) {
+            for kept in e.into_kept() {
+                self.sent(&kept, |to| {
+                    (&to.method, &to.operation) == (&k.method, &k.operation)
+                });
+            }
+        }
+        true
     }
 
     /// The rows `moved` names stated again.
@@ -775,10 +828,7 @@ impl RecordStore {
     }
 
     /// The documents the API record `key` was seen in, oldest first: the zone's own records of them. A row says only which
-    /// of its instance's documents, all of one origin, a sighting stood in.
-    /// Named residual. Not covered: a sighting that repeats an earlier one's witness in another document, which the engine
-    /// keeps the first world of. Next diff: endpoint.c states each record's documents. Its absence shows as a request a
-    /// frame and its page both make that the panel offers to send as one of them only.
+    /// of its instance's documents, all of one origin, asked for it.
     pub fn seen_in(&self, key: &RowKey) -> &[usize] {
         self.seen_in.get(key).map_or(&[], Vec::as_slice)
     }
@@ -1696,7 +1746,7 @@ mod tests {
         };
         serde_json::json!({
             "identity": id, "kind": "call", "method": "GET", "url": "https://a.test/u/{location.hash}",
-            "resolved": "https://a.test/u/", "addressSpans": [{"text": "https://a.test/u/"},
+            "resolved": "https://a.test/u/", "operations": [], "documents": ["1"], "addressSpans": [{"text": "https://a.test/u/"},
                              {"text": "{location.hash}", "root": "location.hash", "attackerSource": true}],
             "provenance": "derived", "driven": false, "door": "fetch", "mintedAt": "post-program",
             "addressClass": "unknown", "witnessClass": "may-rest-on",
@@ -1972,12 +2022,12 @@ mod tests {
                 .is_empty()
         );
         let x = || observed::tests::exchange("GET", u, "", "application/json");
-        assert!(s.observed(x(), Some(4)).is_some());
-        assert!(s.observed(x(), Some(2)).is_none());
+        assert!(s.observed(x(), Some(4)).len() == 1);
+        assert!(s.observed(x(), Some(2)).is_empty());
         let of = |f: fn(&Row) -> bool| s.feed().rows().filter(|r| f(r)).count();
         assert_eq!(of(|r| matches!(r, Row::Api(_))), 1);
         assert_eq!(of(|r| matches!(r, Row::Observed(_))), 1);
-        let key = RowKey::Observed(observed::key_of(&x()));
+        let key = RowKey::Observed(observed::tests::key_of(&x()));
         let Some(Row::Observed(o)) = s.feed().get(&key) else {
             panic!("an endpoint the page sent a request to has a row")
         };
@@ -2003,7 +2053,7 @@ mod tests {
 
     /// The endpoint of the records that takes what the page sent to `url`, with every observed address its row names.
     fn taken(s: &RecordStore, url: &str) -> Option<(String, Vec<String>)> {
-        let own = observed::key_of(&observed::tests::exchange("GET", url, "", ""));
+        let own = observed::tests::key_of(&observed::tests::exchange("GET", url, "", ""));
         let Some(Row::Observed(o)) = s.feed().get(&RowKey::Observed(own)) else {
             panic!("the page sent a request to {url}")
         };
@@ -2079,9 +2129,132 @@ mod tests {
         );
     }
 
+    /// A batch is of each operation it states, on both sides, and an operation the solver has no name for takes any.
+    #[test]
+    fn an_operation_is_an_endpoint() {
+        let dir = Scratch::new("operation");
+        let mut s = dir.open();
+        let mut r = s.reporter("https://a.test");
+        let gql = |body: &str| Exchange {
+            body: Some(body.as_bytes().to_vec()),
+            ..observed::tests::exchange("POST", "https://a.test/gql", "", "application/json")
+        };
+        let new = s.observed(
+            gql(r#"[{"operationName":"A"},{"operationName":"B"}]"#),
+            None,
+        );
+        assert_eq!(new.len(), 2);
+        assert_eq!(s.observed(gql(r#"[{"operationName":"B"}]"#), None).len(), 0);
+        let line = |id: &str, operations: &[&str]| {
+            let mut v: Value =
+                serde_json::from_str(&concrete_line(id, "https://a.test/gql")).expect("a row");
+            v["method"] = Value::from("POST");
+            let of = |o: &&str| serde_json::json!({"member": "operationName", "value": o});
+            v["operations"] = operations.iter().map(of).collect();
+            format!("{RECORD_SPELLING}\n{v}\n")
+        };
+        let taken = |s: &RecordStore, k: &GroupKey| {
+            let Some(Row::Observed(o)) = s.feed().get(&RowKey::Observed(k.clone())) else {
+                panic!("an endpoint the page sent a request to has a row")
+            };
+            let of = |g: GroupKey| g.operation.map_or("any".to_owned(), |o| o.value);
+            o.group.clone().map(of)
+        };
+        assert!(s.records(&mut r, &line(A, &[])).is_empty());
+        assert_eq!(
+            new.iter().map(|k| taken(&s, k)).collect::<Vec<_>>(),
+            [Some("any".to_owned()), Some("any".to_owned())]
+        );
+        assert!(s.records(&mut r, &line(B, &["B", "C"])).is_empty());
+        assert_eq!(
+            new.iter().map(|k| taken(&s, k)).collect::<Vec<_>>(),
+            [Some("any".to_owned()), Some("B".to_owned())]
+        );
+        let groups = s.feed().rows().filter(|r| matches!(r, Row::Group(_)));
+        assert_eq!(groups.count(), 3);
+        assert!(s.records(&mut r, &line(B, &["C"])).is_empty());
+        assert_eq!(taken(&s, &new[1]), Some("any".to_owned()));
+    }
+
+    /// A split divides an endpoint's records and what the page sent there, with every count and document, for a later
+    /// session too, and its undoing puts them together again.
+    #[test]
+    fn a_split_divides_a_guess_and_is_undone() {
+        let dir = Scratch::new("split");
+        let mut s = dir.open();
+        let mut r = s.reporter("https://a.test");
+        let page = |l: String| format!("{RECORD_SPELLING}\n{l}\n");
+        let url = |id: u32| format!("https://a.test/y/{id}/wins");
+        assert!(
+            s.records(&mut r, &page(concrete_line(A, &url(2024))))
+                .is_empty()
+        );
+        assert!(
+            s.records(&mut r, &page(concrete_line(B, &url(2025))))
+                .is_empty()
+        );
+        let x = |id: u32| observed::tests::exchange("GET", &url(id), "", "application/json");
+        for (id, document) in [(2024, 1), (2025, 2), (2024, 3)] {
+            s.observed(x(id), Some(document));
+        }
+        let stands = |s: &RecordStore| {
+            let mut v: Vec<(String, usize, u64, Vec<usize>)> = Vec::new();
+            for row in s.feed().rows() {
+                if let Row::Group(g) = row {
+                    let [own] = g.observed.as_slice() else {
+                        panic!("{g:?}")
+                    };
+                    let Some(Row::Observed(o)) = s.feed().get(&RowKey::Observed(own.clone()))
+                    else {
+                        panic!("an endpoint's row names a row")
+                    };
+                    assert_eq!(g.split, o.split);
+                    let text = format!("{}{:?}", template_text(&g.key.template), g.split);
+                    v.push((
+                        text,
+                        g.records.len(),
+                        o.exchanges,
+                        s.sent_by(own, 0).to_vec(),
+                    ));
+                }
+            }
+            v.sort();
+            v
+        };
+        let whole = stands(&s);
+        assert_eq!(
+            whole,
+            [("/y/{y id}/wins[]".to_owned(), 2, 3, vec![1, 2, 3])]
+        );
+        let key = observed::tests::key_of(&x(2024));
+        assert!(!s.split(&key, 0, true), "a segment no guess groups");
+        assert!(s.split(&key, 1, true));
+        let divided = [
+            ("/y/2024/wins[1]".to_owned(), 1, 2, vec![1, 3]),
+            ("/y/2025/wins[1]".to_owned(), 1, 1, vec![2]),
+        ];
+        assert_eq!(stands(&s), divided);
+        let mut later = dir.open();
+        assert_eq!(later.observed(x(2024), None).len(), 1);
+        assert_eq!(later.observed(x(2025), None).len(), 1, "the split is kept");
+        drop(later);
+        assert!(s.split(&key, 1, false));
+        let mut again = stands(&s);
+        again[0].3.sort_unstable();
+        assert_eq!(again, whole);
+        assert!(!s.split(&key, 1, false));
+        let mut last = dir.open();
+        last.observed(x(2024), None);
+        assert_eq!(
+            last.observed(x(2025), None).len(),
+            0,
+            "and so is its undoing"
+        );
+    }
+
     /// The documents a record was seen in are the zone's, of its reporter's instance: a row that names another origin,
     /// partition, cookie or instance's document changes none of them, and another partition's reporter of the same
-    /// identity adds none. Of its own instance's, a record is seen in those its sightings stood in and no other.
+    /// identity adds none. Of its own instance's, a record is seen in those that asked for it and no other.
     #[test]
     fn a_record_was_seen_where_the_zone_says() {
         let dir = Scratch::new("seen-in");
@@ -2102,26 +2275,27 @@ mod tests {
         ] {
             lying[member] = serde_json::json!(claim);
         }
-        let page = |row: &str, world: &str| {
-            let mut lines = vec![row.to_owned()];
-            lines.extend(witness_lines(A, "candidate", world));
-            record_page(&lines)
+        let page = |row: &str, documents: &[&str]| {
+            let mut v: Value = serde_json::from_str(row).expect("a row");
+            v["documents"] = serde_json::json!(documents);
+            record_page(&[v.to_string()])
         };
         let at = |p: &str| RowKey::Record(p.to_owned(), Identity::parse(A).expect("an identity"));
-        s.records(&mut other, &record_page(&assumption_lines()));
-        s.records(&mut mine, &record_page(&assumption_lines()));
-        s.records(&mut other, &page(&lying.to_string(), "1:0:3"));
+        s.records(&mut other, &page(&lying.to_string(), &["1", "2"]));
         assert_eq!(s.seen_in(&at("https://a.test")), [0usize; 0]);
         assert_eq!(
             s.seen_in(&at("https://evil.test")),
             [7],
-            "the sighting no flow stood at, and not the one it says stood in document 1"
+            "its own document, and not the one of another instance it names"
         );
         let honest = concrete_line(A, "https://a.test/api/me");
-        assert!(s.records(&mut mine, &page(&honest, "1:0:3")).is_empty());
+        assert!(s.records(&mut mine, &page(&honest, &["1"])).is_empty());
         assert_eq!(s.seen_in(&at("https://a.test")), [3]);
-        let below = format!("{frame}.2-0123456789abcdef:0:9");
-        assert!(s.records(&mut mine, &page(&honest, &below)).is_empty());
+        let below = format!("{frame}.2-0123456789abcdef");
+        assert!(
+            s.records(&mut mine, &page(&honest, &["1", &below]))
+                .is_empty()
+        );
         assert_eq!(s.seen_in(&at("https://a.test")), [3, 4]);
         assert_eq!(s.seen_in(&at("https://evil.test")), [7]);
     }

@@ -28682,19 +28682,17 @@ static no_inline int js_base_nullish_fork(JSContext *ctx, JSValueConst base, uin
 }
 /* §6.2.5.5 GetValue step 2 over an identifier no binding of this path resolves, whose value where one does is the
    unknown `cv`: the fork over whether it is unresolvable. The path's own arm answers 1 with the ReferenceError thrown;
-   the sibling, which re-dispatches the opcode at `op_pc`, answers 0 and reads `cv`. The question is whether `cv` is
-   undefined, the one a read of the global object's property of that name asks too, so a path that decided either has
-   decided both. */
+   the sibling, which re-dispatches the opcode at `op_pc`, answers 0 and reads `cv`. */
 static no_inline int js_unresolvable_fork(JSContext *ctx, JSValueConst cv, JSAtom name, uint8_t *op_pc, JSValue *sp,
                                           JSStackFrame *sf, void *tf_top, JSAsyncFunctionState *gen_state)
 {
-    JSValue pair[2] = { js_dup(cv), JS_UNDEFINED };
+    JSValue pred = g_concolic.derived(ctx, "6.2.5.5 GetValue step 2, an unresolvable Reference", &cv, 1, JS_TRUE);
     int arm, holds;
 
-    g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_STRICT);
-    arm = branch_arm_fork(ctx, pair[0], op_pc, sf, sp, tf_top, gen_state);
-    holds = arm >= 0 ? arm : JS_ToBool(ctx, pair[0]);
-    JS_FreeValue(ctx, pair[0]);
+    if (JS_IsException(pred)) return 1;
+    arm = branch_arm_fork(ctx, pred, op_pc, sf, sp, tf_top, gen_state);
+    holds = arm >= 0 ? arm : JS_ToBool(ctx, pred);
+    JS_FreeValue(ctx, pred);
     if (holds) JS_ThrowReferenceErrorNotDefined(ctx, name);
     return holds;
 }

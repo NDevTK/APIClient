@@ -30,7 +30,6 @@
 #include <stdio.h>
 #include "solver/bookkeeping.h"   /* what an enumeration of the constraint walks, in dev builds */
 #include "solver/witness_set.h"   /* a record's witness, kept per frozen segment (concolic_witness_set) */
-#include "solver/reclaim_only.h"   /* last: no allocator but the refusal edge's below */
 
 /* The per-value state hung off the JSObject via JS_SetOpaque.
  *
@@ -2061,7 +2060,7 @@ void concolic_exclude(const char *ident, const char *tok) {
     c = cons_entry(key);
     free(key);
     for (i = 0; i < c->nexcl; i++) if (!strcmp(c->excl[i], tok)) return;   /* the same gate, tested again */
-    a = reclaim_realloc(c->excl, (size_t)(c->nexcl + 1) * sizeof(char *));
+    a = realloc(c->excl, (size_t)(c->nexcl + 1) * sizeof(char *));
     CHECK(a, "concolic: OOM recording a value this flow proved its input is not");
     c->excl = a;
     c->excl[c->nexcl] = reclaim_strdup(tok);
@@ -2110,7 +2109,7 @@ void concolic_looseeq(const char *ident, ConcolicLit kind, const char *tok) {
     free(key);
     for (i = 0; i < c->nleq; i++)
         if (concolic_looseeq_same(&c->leq[i], kind, tok)) return;   /* the same gate, tested again */
-    a = reclaim_realloc(c->leq, (size_t)(c->nleq + 1) * sizeof(ConcolicLooseEq));
+    a = realloc(c->leq, (size_t)(c->nleq + 1) * sizeof(ConcolicLooseEq));
     CHECK(a, "concolic: OOM recording a loose equality this flow's own run proved of its input");
     c->leq = a;
     {   /* The one deep copy, through concolic_looseeq_copy like every other holder; the row is assembled on
@@ -2243,7 +2242,7 @@ void concolic_strpred_file(const char *ident, const char *method, int test, cons
     free(key);
     for (i = 0; i < c->npred; i++)
         if (concolic_pred_same(&c->pred[i], method, test, args, nargs, holds)) return;  /* the same gate, again */
-    a = reclaim_realloc(c->pred, (size_t)(c->npred + 1) * sizeof(ConcolicPred));
+    a = realloc(c->pred, (size_t)(c->npred + 1) * sizeof(ConcolicPred));
     CHECK(a, "concolic: OOM recording a predicate this flow's own run proved of its input");
     c->pred = a;
     {   /* The one deep copy, through concolic_pred_copy like every other holder; the borrowed row is
@@ -2301,7 +2300,7 @@ static void sub_file(const char *recv, const char *tok, int holds, int last, dou
     for (i = 0; i < c->nsub; i++)
         if (!strcmp(c->sub[i].tok, tok) && c->sub[i].last == last && c->sub[i].start == start) break;
     if (i == c->nsub) {
-        a = reclaim_realloc(c->sub, (size_t)(c->nsub + 1) * sizeof *a);
+        a = realloc(c->sub, (size_t)(c->nsub + 1) * sizeof *a);
         CHECK(a, "concolic: OOM recording a substring facet");
         c->sub = a;
         c->sub[i].tok = reclaim_strdup(tok);
@@ -2485,7 +2484,7 @@ void *concolic_pins_suspend(void) {
            an entry's address across this; a shrink asks nothing to sell, and one the allocator refuses leaves
            the head as it was. */
         if (g_pins_n < g_pins_cap) {
-            Cons *fit = reclaim_never_realloc(g_pins, (size_t)g_pins_n * sizeof *fit);
+            Cons *fit = realloc(g_pins, (size_t)g_pins_n * sizeof *fit);
             if (fit) { g_pins = fit; g_pins_cap = g_pins_n; }
         }
         s->e = g_pins; s->n = g_pins_n; s->hash = g_pins_hash; s->hash_cap = g_pins_hash_cap;
@@ -2634,7 +2633,7 @@ static void pin_put(PinBytes *o, const void *p, size_t n) {
         size_t c = o->cap ? o->cap : 256;
         uint8_t *g;
         while (c < o->n + n) c *= 2;
-        g = reclaim_realloc(o->b, c);
+        g = realloc(o->b, c);
         if (g == NULL) { o->bad = 1; return; }
         o->b = g; o->cap = c;
     }
@@ -2848,7 +2847,7 @@ uint8_t *concolic_pins_seg_write(const void *seg, size_t *len) {
 
     /* A segment on the disk tier is held there in this form already. */
     if (s->out) {
-        uint8_t *b = reclaim_malloc(s->out_len);
+        uint8_t *b = malloc(s->out_len);
 
         CHECK(b != NULL, "concolic: OOM writing a path constraint in the cross-session form");
         engine_spill_read(s->out, 0, b, s->out_len);
@@ -3219,7 +3218,7 @@ void concolic_search_facet(JSValueConst cond, int arm)
             r->hi = fmin(r->hi, v);
             if (v != floor(v)) r->hi = r->lo - 1;   /* no index equals a fraction */
         } else {
-            double *g = reclaim_realloc(r->ex, (size_t)(r->nex + 1) * sizeof *g);
+            double *g = realloc(r->ex, (size_t)(r->nex + 1) * sizeof *g);
 
             CHECK(g, "concolic: OOM recording a search range's exclusion");
             r->ex = g;
@@ -3263,7 +3262,7 @@ static void rx_file(const char *recv, const uint8_t *prog, uint32_t len, int hol
         if (c->rx[i].holds == holds && c->rx[i].len == len && !memcmp(c->rx[i].prog, prog, len) &&
             !c->rx[i].of == !of && (!of || !strcmp(c->rx[i].of, of)))
             return;
-    a = reclaim_realloc(c->rx, (size_t)(c->nrx + 1) * sizeof *a);
+    a = realloc(c->rx, (size_t)(c->nrx + 1) * sizeof *a);
     CHECK(a, "concolic: OOM recording a program facet");
     c->rx = a;
     a[c->nrx].prog = reclaim_malloc(len);
@@ -6970,8 +6969,6 @@ static void example_note_written(JSContext *ctx, JSValueConst ex, JSAtom atom)
     JS_FreeValue(ctx, rec);
 }
 
-static int record_example(JSContext *ctx, const Concolic *c, JSValue *out);
-
 /* The member's example, read off the parent's by §10.1.8.1 OrdinaryGet ( obj, propertyKey, receiver ): 1 with
    `*out` owned (`undefined` included) where one is held, 0 where none is. The walk decides where the member is:
    the parent's own slot, then each [[Prototype]], a primitive's being its realm's %Number.prototype% and kin
@@ -7004,15 +7001,6 @@ static int example_member(JSContext *ctx, JSValueConst parent_example, JSAtom at
     /* Where the walk stopped and what the presence bit will say are one fact: a held example is a data
        property's value or the chain's end, never an accessor, and the chain's end holds `undefined`. */
     held = !found || !(flags & JS_PROP_GETSET);
-    /* An example the real operation computed over a page's own list holds that list's elements, which may be unknown
-       themselves (`names.slice(0, n)` over a split): the member's bytes are then the element's. */
-    if (held && concolic_is(*out)) {
-        JSValue el = *out;
-
-        held = record_example(ctx, JS_GetConcolicRecord(el), out);
-        JS_FreeValue(ctx, el);
-        return held;
-    }
     DCHECK(held ? (found || JS_IsUndefined(*out)) : JS_IsUndefined(*out),
            "a member's example disagrees with where OrdinaryGet found the member — an accessor must hold no "
            "bytes and a member absent along the whole chain must hold `undefined`, or the presence bit the "
@@ -7191,7 +7179,7 @@ static int member_row_add(const char *src, const char *ident, const char *root, 
 
     if (g_members_n == g_members_cap) {
         int nc = g_members_cap ? g_members_cap * 2 : 16;
-        MemberRow *g = reclaim_realloc(g_members, (size_t)nc * sizeof *g);
+        MemberRow *g = realloc(g_members, (size_t)nc * sizeof *g);
         CHECK(g, "concolic: OOM growing the member structure table");
         g_members = g; g_members_cap = nc;
     }
@@ -7298,6 +7286,7 @@ const char *concolic_source_identity(const char *src)
     }
     return g_members[m].name;
 }
+static int record_example(JSContext *ctx, const Concolic *c, JSValue *out);
 
 static uint32_t example_units(JSContext *ctx, JSValueConst ex);
 JSValue concolic_piece_slice(JSContext *ctx, JSValueConst s, uint32_t from, uint32_t to, JSValue example);
@@ -10183,7 +10172,7 @@ static void source_chain_put(int row, char **out, size_t *len)
         const char *kind = g_srcs[row].key ? "k" : g_srcs[row].json ? "j" : "n";
         const char *param = g_srcs[row].key ? g_srcs[row].key : g_srcs[row].json ? g_srcs[row].json : g_srcs[row].path;
         size_t add = strlen(g_srcs[row].src) + strlen(g_srcs[row].parent) + strlen(param) + 6;
-        char *grown = reclaim_realloc(*out, *len + add + 1);
+        char *grown = realloc(*out, *len + add + 1);
 
         CHECK(grown != NULL, "concolic: OOM spelling a row chain");
         *out = grown;
@@ -10469,7 +10458,7 @@ void concolic_tuple_facet(JSValueConst list, const char *name, int holds, JSValu
         DCHECK(c->sub[i].holds == holds, "one path held a list to carry a tuple and not to carry it — the name "
                                          "chain asks each name once per list and a path takes one arm");
     } else {
-        a = reclaim_realloc(c->sub, (size_t)(c->nsub + 1) * sizeof *a);
+        a = realloc(c->sub, (size_t)(c->nsub + 1) * sizeof *a);
         CHECK(a, "concolic: OOM recording a tuple facet");
         c->sub = a;
         c->sub[i] = (SubFacet){ reclaim_strdup(name), (signed char)holds, 0, 0, 0, 0, NULL };
@@ -11192,7 +11181,7 @@ bool concolic_key_domain_holds(JSContext *ctx, JSValueConst key, const char *s, 
         if (held) return true;
     }
     if (!g_keynames_n) return false;
-    z = n < sizeof buf ? buf : reclaim_malloc(n + 1);
+    z = n < sizeof buf ? buf : malloc(n + 1);
     CHECK(z != NULL, "concolic: OOM spelling a name against an unknown key's domain");
     memcpy(z, s, n);
     z[n] = 0;
@@ -12245,7 +12234,10 @@ static JSValue concolic_exotic_get_prototype(JSContext *ctx, JSValueConst obj) {
             link = JS_GetPrototype(ctx, ex);
         JS_FreeValue(ctx, ex);
         CHECK(!JS_IsException(link), "concolic: an example's prototype could not be read");
+        /* The first world to ask makes it for every one that reads the value, so it is no path's birth. */
+        JS_FlowRealizeBegin();
         c->proto = concolic_new_derived(ctx, "[[GetPrototypeOf]]", &obj, 1, link);
+        JS_FlowRealizeEnd();
     }
     /* concolic_new_derived answers JS_UNINITIALIZED only when no operand is unknown, and the receiver reached
        this entry through this class's own exotic table; said here because JS_GetPrototype's own check would
@@ -12974,7 +12966,7 @@ static int mint_example_pinned(const char *src, const char *root) {
     if (!root) return 1;   /* no member to ask about, so any pin on the path may be one of its operands' */
     if (src && (e = cons_find(src)) && (e->val || e->prop)) return 1;
     for (int i = 0; root_member(root, i, &p, &n); i++) {
-        char *one = reclaim_malloc(n + 1);
+        char *one = malloc(n + 1);
         int pinned;
 
         CHECK(one, "concolic: OOM naming a root member for the mint-example record");
@@ -13821,7 +13813,7 @@ static int piece_clip_one(void *ud, const JSUnknownPiece *q)
     PieceClip *k = ud;
     uint32_t lo = q->offset > k->from ? q->offset : k->from;
     uint32_t hi = q->offset + q->length < k->to ? q->offset + q->length : k->to;
-    JSUnknownPiece *g = reclaim_realloc(k->pc, (size_t)(k->n + 1) * sizeof *g);
+    JSUnknownPiece *g = realloc(k->pc, (size_t)(k->n + 1) * sizeof *g);
 
     CHECK(g, "concolic: OOM recording which unknown owns which units of a slice");
     k->pc = g;
