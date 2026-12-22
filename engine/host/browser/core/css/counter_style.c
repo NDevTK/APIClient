@@ -1036,7 +1036,8 @@ static void cs_generate(const CsStyle *s, int value, CsChain *chain, CsBuf *out)
     lexbor_free(init.s);
 }
 
-char *counter_style_representation(lxb_dom_node_t *scope, const lxb_css_value_counter_style_t *cs, int value)
+/* `value` in the style `cs` names, between that style's prefix and suffix where `marker`. OWNED. */
+static char *cs_text(lxb_dom_node_t *scope, const lxb_css_value_counter_style_t *cs, int value, bool marker)
 {
     CsChain chain = { NULL, 0, 0 };
     CsBuf out = { NULL, 0, 0 };
@@ -1104,8 +1105,20 @@ char *counter_style_representation(lxb_dom_node_t *scope, const lxb_css_value_co
            :host rule naming a style only its own tree defines, rendering `decimal`. */
         cs_lookup(cs_tree_root(scope), name, &s);
     }
+    if (marker) cs_put(&out, s.prefix);
     cs_generate(&s, value, &chain, &out);
+    if (marker) cs_put(&out, s.suffix);
     cs_style_free(&s);
     free(chain.v);
     return out.s;
+}
+
+char *counter_style_representation(lxb_dom_node_t *scope, const lxb_css_value_counter_style_t *cs, int value)
+{
+    return cs_text(scope, cs, value, false);
+}
+
+char *counter_style_marker_string(lxb_dom_node_t *scope, const lxb_css_value_counter_style_t *cs, int value)
+{
+    return cs_text(scope, cs, value, true);
 }

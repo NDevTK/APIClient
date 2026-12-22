@@ -141,7 +141,8 @@ static int si_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
                          ? bitmap_image_new(ctx, bytes, n, &hdr, fetch_reply_type(ctx, reply) != FETCH_REPLY_OPAQUE)
                          : JS_FALSE);
     JS_FreeCString(ctx, url);
-    if (answer == IMAGE_HEADER_SIZED) visual_update_document_changed(document_associated(ctx));
+    /* A failed one changes the page too: a list item's marker is its `list-style-type` then (core/layout/list_marker.h). */
+    visual_update_document_changed(document_associated(ctx));
     if (!JS_IsNull(delay)) document_load_event_delay_lower(ctx, JS_DupValue(ctx, delay));
     return JS_STEP_DONE;
 }
@@ -231,27 +232,53 @@ char *style_image_used(JSContext *ctx, const char *item, double *dppx)
     return NULL;
 }
 
+/* The address of the image `item`, a computed <image> or `none`, draws in `ctx`'s document, and its image pixels a CSS pixel.
+   OWNED; NULL where it draws none of an address. An empty one and one that names a fragment of the document are no request. */
+char *style_image_url(JSContext *ctx, const char *item, double *dppx)
+{
+    char *used = style_image_used(ctx, item, dppx), *url;
+
+    url = used != NULL && css_image_kind(used, strlen(used)) == CSS_IMAGE_URL ? css_image_url(used, strlen(used)) : NULL;
+    free(used);
+    if (url != NULL && (url[0] == '\0' || url[0] == '#')) {
+        free(url);
+        return NULL;
+    }
+    return url;
+}
+
+/* Asks for the image `item` of `el`'s `property` where the document has not. */
+static void si_load_item(JSContext *ctx, lxb_dom_element_t *el, const char *property, const char *item)
+{
+    double dppx;
+    char *url = style_image_url(ctx, item, &dppx);
+    JSValue held;
+
+    if (url == NULL) return;
+    held = si_get(ctx, url);
+    if (JS_IsUndefined(held)) si_fetch(ctx, url, cssom_cascaded_sheet(el, property));
+    else free(url);
+    JS_FreeValue(ctx, held);
+}
+
 /* The urls of one subject's background-image layers, the first layer first. */
 static void si_load_layers(JSContext *ctx, lxb_dom_element_t *el)
 {
     CssComputedList layers;
 
     css_computed_list(el, "background-image", &layers);
-    for (int i = 0; i < layers.n; i++) {
-        double dppx;
-        char *used = style_image_used(ctx, layers.v[i], &dppx), *url;
-        JSValue held;
-
-        url = used != NULL && css_image_kind(used, strlen(used)) == CSS_IMAGE_URL ? css_image_url(used, strlen(used)) : NULL;
-        free(used);
-        /* An empty url and one that names a fragment of the document are no request. */
-        if (url == NULL || url[0] == '\0' || url[0] == '#') { free(url); continue; }
-        held = si_get(ctx, url);
-        if (JS_IsUndefined(held)) si_fetch(ctx, url, cssom_cascaded_sheet(el, "background-image"));
-        else free(url);
-        JS_FreeValue(ctx, held);
-    }
+    for (int i = 0; i < layers.n; i++) si_load_item(ctx, el, "background-image", layers.v[i]);
     css_computed_list_free(&layers);
+}
+
+StyleImageState style_image_state(JSContext *ctx, const char *url)
+{
+    JSValue v = si_get(ctx, url);
+    StyleImageState s = JS_IsObject(v) ? STYLE_IMAGE_LOADED : JS_IsBool(v) && !JS_VALUE_GET_BOOL(v) ? STYLE_IMAGE_FAILED
+                                                                                                  : STYLE_IMAGE_LOADING;
+
+    JS_FreeValue(ctx, v);
+    return s;
 }
 
 bool style_image_load_pending(lxb_dom_element_t *el)
@@ -259,6 +286,7 @@ bool style_image_load_pending(lxb_dom_element_t *el)
     static const lxb_css_selector_pseudo_element_id_t PSEUDO[] = { LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE,
                                                                    LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER };
     JSContext *ctx = document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
+    char *marker;
 
     DCHECK(ctx != NULL, "an element whose style names images has no document realm");
     for (lxb_dom_element_t *e = el; e != NULL; e = css_parent_element(e))
@@ -266,6 +294,9 @@ bool style_image_load_pending(lxb_dom_element_t *el)
     for (size_t i = 0; i < sizeof PSEUDO / sizeof PSEUDO[0]; i++)
         if (!generated_content_box_ask(el, PSEUDO[i])) return false;
     si_load_layers(ctx, el);
+    marker = css_computed_value(el, "list-style-image");
+    si_load_item(ctx, el, "list-style-image", marker);
+    free(marker);
     for (size_t i = 0; i < sizeof PSEUDO / sizeof PSEUDO[0]; i++) {
         lxb_dom_element_t *pe;
         char *content;

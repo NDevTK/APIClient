@@ -345,7 +345,7 @@ fn main() {
         panic!("{why}");
     }
     apiclient_sandbox::platform::arm_stop_request();
-    if std::env::args().any(|a| a == "--window") {
+    if std::env::args().any(|a| a == "--window" || a == SCRIPT) {
         // Asked before a window opens, so a start another host takes shows none of its own.
         let held = match ask_for_profile(true) {
             Asked::Finishing => None,
@@ -414,6 +414,25 @@ fn engine_failed(f: &EngineFailure) -> ! {
     std::process::exit(1);
 }
 
+/// The switch that opens a window with no screen.
+const SCRIPT: &str = "--scripted-window";
+
+/// The host's window, a platform's or a `script`'s, until its loop ends.
+fn open_window<S: apiclient_window::Shell>(
+    script: Option<String>,
+    make: impl FnOnce(apiclient_window::Waker) -> S,
+) {
+    match script {
+        Some(s) => apiclient_window::run_scripted(&s, make),
+        None => apiclient_window::run(
+            apiclient_window::Spec {
+                title: "APIClient".to_owned(),
+            },
+            make,
+        ),
+    }
+}
+
 /// `--window`: the session shown in the host's window. The window's event loop keeps this thread, as macOS
 /// requires of its first thread; the session runs on the zone's thread, handing each frame of the person's
 /// world to the UI (ui.rs). The person's world lives while the window is open, so the session begins to end at
@@ -446,130 +465,132 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
     let (to_session, acts) = std::sync::mpsc::channel();
     let (to_window, zone_waker) = std::sync::mpsc::channel();
     let mut zone = None;
-    apiclient_window::run(
-        apiclient_window::Spec {
-            title: "APIClient".to_owned(),
-        },
-        |waker| {
-            let (closer, stopper, raiser) = (waker.clone(), waker.clone(), waker.clone());
-            let held = held.take().expect("the loop makes its shell once");
-            let frames = |to: std::sync::mpsc::Sender<apiclient_compositor::Frame>,
-                          waker: apiclient_window::Waker| {
-                move |p: apiclient_engine::protocol::Picture| {
+    // A test switch: the file holds what a person does in a window, which stands in the window's own place
+    // (host/window's scripted.rs), so a run with no screen shows what their acts lead to.
+    let args: Vec<String> = std::env::args().collect();
+    let script = args.windows(2).find(|w| w[0] == SCRIPT).map(|w| {
+        std::fs::read_to_string(&w[1])
+            .unwrap_or_else(|e| panic!("the window's script {} is unreadable: {e}", w[1]))
+    });
+    open_window(script, |waker| {
+        let (closer, stopper, raiser) = (waker.clone(), waker.clone(), waker.clone());
+        let held = held.take().expect("the loop makes its shell once");
+        let frames = |to: std::sync::mpsc::Sender<apiclient_compositor::Frame>,
+                      waker: apiclient_window::Waker| {
+            move |p: apiclient_engine::protocol::Picture| {
+                assert!(
+                    p.layers.is_empty(),
+                    "the chrome's picture embeds a surface no zone composes"
+                );
+                let f = apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
+                    .expect("a picture the protocol admitted is a frame");
+                if to.send(f).is_ok() {
+                    waker.wake();
+                }
+            }
+        };
+        let show_chrome = frames(chrome_to_ui, waker.clone());
+        let show_panel = frames(panel_to_ui, waker.clone());
+        // Whether the zone docks the solver panel, which the window composites and routes clicks by.
+        let layout = {
+            let waker = waker.clone();
+            move |open: bool| {
+                if dock.send(open).is_ok() {
+                    waker.wake();
+                }
+            }
+        };
+        // The confirmation the zone asks the person, which the window's thread draws itself.
+        let confirm = {
+            let waker = waker.clone();
+            move |c: Option<confirmation::Confirmation>| {
+                if ask.send(c).is_ok() {
+                    waker.wake();
+                }
+            }
+        };
+        let starting = {
+            let waker = waker.clone();
+            move |text: &'static str| {
+                if say.send(text).is_ok() {
+                    waker.wake();
+                }
+            }
+        };
+        let repaint = waker.clone();
+        // The person's world's pictures, or None while it has none (a crashed tab).
+        let show = {
+            let (to, waker) = (to_ui, waker);
+            move |p: Option<apiclient_engine::protocol::Picture>| {
+                let f = p.map(|p| {
                     assert!(
                         p.layers.is_empty(),
-                        "the chrome's picture embeds a surface no zone composes"
+                        "the session shows only composed pictures"
                     );
-                    let f = apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
-                        .expect("a picture the protocol admitted is a frame");
-                    if to.send(f).is_ok() {
-                        waker.wake();
-                    }
+                    apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
+                        .expect("a picture the protocol admitted is a frame")
+                });
+                if to.send(f).is_ok() {
+                    waker.wake();
                 }
-            };
-            let show_chrome = frames(chrome_to_ui, waker.clone());
-            let show_panel = frames(panel_to_ui, waker.clone());
-            // Whether the zone docks the solver panel, which the window composites and routes clicks by.
-            let layout = {
-                let waker = waker.clone();
-                move |open: bool| {
-                    if dock.send(open).is_ok() {
-                        waker.wake();
-                    }
-                }
-            };
-            // The confirmation the zone asks the person, which the window's thread draws itself.
-            let confirm = {
-                let waker = waker.clone();
-                move |c: Option<confirmation::Confirmation>| {
-                    if ask.send(c).is_ok() {
-                        waker.wake();
-                    }
-                }
-            };
-            let starting = {
-                let waker = waker.clone();
-                move |text: &'static str| {
-                    if say.send(text).is_ok() {
-                        waker.wake();
-                    }
-                }
-            };
-            let repaint = waker.clone();
-            // The person's world's pictures, or None while it has none (a crashed tab).
-            let show = {
-                let (to, waker) = (to_ui, waker);
-                move |p: Option<apiclient_engine::protocol::Picture>| {
-                    let f = p.map(|p| {
-                        assert!(
-                            p.layers.is_empty(),
-                            "the session shows only composed pictures"
-                        );
-                        apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
-                            .expect("a picture the protocol admitted is a frame")
-                    });
-                    if to.send(f).is_ok() {
-                        waker.wake();
-                    }
-                }
-            };
-            zone = Some(
-                std::thread::Builder::new()
-                    .name("zone".to_owned())
-                    .spawn(move || {
-                        // The person's display, stated to every instance before the first starts.
-                        let environment = environments
-                            .recv()
-                            .expect("the window opens before its loop ends");
-                        let window = Window {
-                            show: Box::new(show),
-                            close: Box::new(move || {
-                                stopper.close();
-                            }),
-                            starting: Box::new(starting),
-                            raise: Box::new(move || {
-                                raiser.raise();
-                            }),
-                            show_chrome: Box::new(show_chrome),
-                            chrome: (to_chrome, chrome_inputs),
-                            show_panel: Box::new(show_panel),
-                            panel: (to_panel, panel_inputs),
-                            layout: Box::new(layout),
-                            confirm: Box::new(confirm),
-                            answers,
-                            environment,
-                            acts,
-                            waker: to_window,
-                        };
-                        let ended = host_main(Some(window), held);
-                        // A session that failed never reached the stop that closes its window.
-                        closer.close();
-                        ended
-                    })
-                    .expect("the OS refused the zone's thread"),
-            );
-            ui::Ui::new(
-                (pages, chromes, said),
-                to_zone,
-                ui::ActLink {
-                    acts: to_session,
-                    zone: zone_waker,
-                },
-                ui_to_chrome,
-                ui::PanelLink {
-                    width: panel_width.unwrap_or(panel_document::WIDTH),
-                    frames: panel_frames,
-                    docked,
-                    acts: ui_to_panel,
-                },
-                ui::ConfirmLink {
-                    asks,
-                    answers: answer,
-                    repaint,
-                },
-            )
-        },
-    );
+            }
+        };
+        zone = Some(
+            std::thread::Builder::new()
+                .name("zone".to_owned())
+                .spawn(move || {
+                    // The person's display, stated to every instance before the first starts.
+                    let environment = environments
+                        .recv()
+                        .expect("the window opens before its loop ends");
+                    let window = Window {
+                        show: Box::new(show),
+                        close: Box::new(move || {
+                            stopper.close();
+                        }),
+                        starting: Box::new(starting),
+                        raise: Box::new(move || {
+                            raiser.raise();
+                        }),
+                        show_chrome: Box::new(show_chrome),
+                        chrome: (to_chrome, chrome_inputs),
+                        show_panel: Box::new(show_panel),
+                        panel: (to_panel, panel_inputs),
+                        layout: Box::new(layout),
+                        confirm: Box::new(confirm),
+                        answers,
+                        environment,
+                        acts,
+                        waker: to_window,
+                    };
+                    let ended = host_main(Some(window), held);
+                    // A session that failed never reached the stop that closes its window.
+                    closer.close();
+                    ended
+                })
+                .expect("the OS refused the zone's thread"),
+        );
+        ui::Ui::new(
+            (pages, chromes, said),
+            to_zone,
+            ui::ActLink {
+                acts: to_session,
+                zone: zone_waker,
+            },
+            ui_to_chrome,
+            ui::PanelLink {
+                width: panel_width.unwrap_or(panel_document::WIDTH),
+                frames: panel_frames,
+                docked,
+                acts: ui_to_panel,
+            },
+            ui::ConfirmLink {
+                asks,
+                answers: answer,
+                repaint,
+            },
+        )
+    });
     let ended = zone
         .expect("the window's loop made the zone's thread")
         .join()
@@ -711,7 +732,7 @@ struct Window {
     waker: std::sync::mpsc::Sender<apiclient_sandbox::pump::Waker>,
 }
 
-const USAGE: &str = "usage: apiclient-host (--engine <qjs.cwasm | qjs.wasm --store <object store>> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
+const USAGE: &str = "usage: apiclient-host (--engine <qjs.cwasm | qjs.wasm --store <object store>> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --scripted-window <script> | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
 
 /// What the window says until the person closes it where the engine's file is no engine this host runs.
 const NO_ENGINE: &str = "The browser cannot start: its engine file (qjs.cwasm) is missing or damaged.\n\

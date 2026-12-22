@@ -51446,7 +51446,8 @@ static const void *fg_code_at(int64_t off, uint8_t kind)
     uintptr_t a = kind == 't' ? (uintptr_t)(void *)JS_FlowGraphCrossWrite : (uintptr_t)fg_data_anchor;
     return (const void *)(a + (uintptr_t)off);
 }
-/* The cross-session form's header, before the graph's own bytes: the root and cell root counts, then each anchor ('g', a
+/* The cross-session form's header, before the graph's own bytes: the root and cell root counts, the count of the
+   activations its await continuations write, then each anchor ('g', a
    baseline name and the shape the reader checks it against; 'y' and a predefined atom; 's' and a symbol's seal
    name; 'b' and a born name; 'c', a
    body born after the seal: its program's name, its locator high and low, and its shape), each baseline cell's
@@ -51467,6 +51468,7 @@ uint8_t *JS_FlowGraphCrossWriteCells(JSContext *ctx, const JSValueConst *roots, 
 
     fg_u32(&o, g->n_roots);
     fg_u32(&o, g->n_cell_roots);
+    fg_u32(&o, g->n_acts);
     fg_u32(&o, g->n_anchors);
     for (uint32_t i = 0; i < g->n_anchors; i++) {
         JSValueConst a = g->anchors[i];
@@ -51557,6 +51559,8 @@ int JS_FlowGraphCrossReadCells(JSContext *ctx, const uint8_t *bytes, size_t len,
     if (g->n_roots != (uint32_t)n) goto done;
     FGX_U32(g->n_cell_roots);
     if (g->n_cell_roots != (uint32_t)n_cells) goto done;
+    FGX_U32(g->n_acts);
+    if (g->n_acts > len) goto done;
     FGX_U32(k);
     if (k > len) goto done;
     g->anchors = fg_grow(NULL, sizeof *g->anchors * (k + 1));
