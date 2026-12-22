@@ -2404,6 +2404,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     concolic_search_facet(cond, arm);
     /* A branch over a RegExp match's result files what the match fixes on its subject. */
     concolic_match_facet(cond, arm);
+    concolic_cut_facet(ctx, cond, arm);
     /* An arm the component's observed example contradicts, over a question whose answer this path filed on the
        component's read (an equality's failing arm, the read's own truthy arm, a substring or program facet), has
        the read's string domain propose the component's example before the flow's next opcode (CLAUDE.md's solver

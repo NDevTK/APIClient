@@ -2458,6 +2458,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/persontype.h"
 #include "fixture/assumeloop.h"
 #include "fixture/closurekinds.h"
+#include "fixture/handparam.h"
 #include "fixture/personwheel.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
@@ -3250,6 +3251,7 @@ TF_DOCS[] = {
     { "persontype", HTML_PERSONTYPE },
     { "assumeloop", HTML_ASSUMELOOP },
     { "closurekinds", HTML_CLOSUREKINDS },
+    { "handparam", HTML_HANDPARAM },
     { "personwheel", HTML_PERSONWHEEL },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
