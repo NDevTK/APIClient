@@ -88,9 +88,11 @@ typedef enum { WIT_VPIECE_PATH = 0, WIT_VPIECE_ADDRESS, WIT_VPIECE_HEADER, WIT_V
 typedef struct { int asked; WitSet *set; WitVerify verify; char *acts;
                  WitPiece vpiece; char *vheader; char *vroot; char *vcanon; char *world; int64_t work;
                  int queued;   /* whether it stands in the take's queue */ } Witness;
-/* `is_file` is whether a reply's bytes were a static file, decided by them (magic bytes and content type, not a URL
-   suffix), so it is written after the record exists. `mechanisms` is each EndpointMechanism a sighting was, a navigation
-   that sent a body being the page's code composing a request: what the record is follows from the two (endpoint_kind). */
+/* What the replies of a record's address were, the last of these any was: written after the record exists, a file by its
+   bytes (magic bytes and content type, not a URL suffix) and data by what its script did (named_callback.h). */
+typedef enum { EPR_NONE, EPR_FILE, EPR_DATA } EndpointReply;
+/* `mechanisms` is each EndpointMechanism a sighting was, a navigation that sent a body being the page's code composing a
+   request: what the record is follows from those and the reply (endpoint_kind). */
 /* `prov` is what this record is evidence of, part of its identity rather than a label (endpoint.h has why the
    pending line's most-observed fold is right there and wrong here): every value, exclusion, bound and predicate on
    a record was observed at one grade, because a sighting at another grade cannot reach it. */
@@ -141,7 +143,8 @@ static void spans_free(EpSpans *sp) {
 }
 
 typedef struct { char *method; char *path; Param *params; int np, pcap;
-                 EpHeader *hdrs; int nh, hcap; int is_file; unsigned mechanisms; int prov; int pre_program; int door;
+                 EpHeader *hdrs; int nh, hcap; EndpointReply reply; unsigned mechanisms;
+                 int prov; int pre_program; int door;
                  /* Every spelling of the address this record was recorded under and, of a concrete one, the URL its
                     request is sent to, owned: the string the host is handed and hands back with the reply
                     (endpoint_mark_asset), which no scan of that string can map to `path`, because the scan reads
@@ -270,8 +273,9 @@ static int address_names_nothing(const Endpoint *e) {
 
 static EndpointKind endpoint_kind(const Endpoint *e) {
     DCHECK(e->mechanisms, "a record holds no sighting's mechanism");
-    if (e->is_file) return EPK_ASSET;
-    if (e->mechanisms & EPM_CODE) return address_names_nothing(e) ? EPK_UNDETERMINED : EPK_CALL;
+    if (e->reply == EPR_FILE) return EPK_ASSET;
+    if (e->reply == EPR_DATA || (e->mechanisms & EPM_CODE))
+        return address_names_nothing(e) ? EPK_UNDETERMINED : EPK_CALL;
     return e->mechanisms & EPM_NAVIGATION ? EPK_PAGE : EPK_ASSET;
 }
 
@@ -3317,23 +3321,28 @@ void endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
    open() method parses, and URL Standard §1.3 "Percent-encoded bytes" puts U+007B ({) and U+007D (}) in the path
    percent-encode set, so a serialization spells holes `%7B…%7D`; core/xhr/xml_http_request.c answers through
    `xhr_request_address`, whose projection is this display form. Every same-(method, path) record is marked, since what the bytes were is a fact about the address. */
-void endpoint_mark_asset(const char *method, const char *url) {
+static void endpoint_mark_reply(const char *method, const char *url, EndpointReply reply) {
     DCHECK(method && *method && url && *url,
-           "an asset verdict arrived naming no request — the reply register is keyed on the (method, url) pair the "
+           "a verdict on a reply arrived naming no request — the reply register is keyed on the (method, url) pair the "
            "request was owed under, so a verdict missing either half names no record");
     for (int i = 0; i < g_eps_n; i++) {
         if (strcmp(g_eps[i].method, method)) continue;
         for (int d = 0; d < g_eps[i].ndisp; d++) {
             if (strcmp(g_eps[i].disps[d], url)) continue;
             for (int j = 0; j < g_eps_n; j++)
-                if (!g_eps[j].is_file && !strcmp(g_eps[j].method, method) && !strcmp(g_eps[j].path, g_eps[i].path)) {
-                    g_eps[j].is_file = 1;
+                if (g_eps[j].reply < reply && !strcmp(g_eps[j].method, method) &&
+                    !strcmp(g_eps[j].path, g_eps[i].path)) {
+                    g_eps[j].reply = reply;
                     endpoint_touch(j);
                 }
             break;
         }
     }
 }
+
+void endpoint_mark_asset(const char *method, const char *url) { endpoint_mark_reply(method, url, EPR_FILE); }
+
+void endpoint_mark_data(const char *method, const char *url) { endpoint_mark_reply(method, url, EPR_DATA); }
 
 /* What the emitted array holds, in one walk (endpoint.h). */
 void endpoint_surface_census(long *assets, long *emitted, long *pre_program) {

@@ -537,6 +537,8 @@ struct JSRuntime {
     int orphan_script_takes_cap;
     JSOrphanBornFn *orphan_born;
     void *orphan_born_opaque;
+    JSProgramCallFn *program_call;   /* JS_SetProgramCallHook's */
+    void *program_call_opaque;
     /* The request-site census (JS_NetSiteCensus): every live body holding a site, linked through its
        `net_site_link`, and two lifetime counts over every body this runtime compiled. Nothing branches on
        them; they are a measurement. */
@@ -9013,12 +9015,27 @@ static void js_body_mark_entered(JSContext *ctx, JSFunctionBytecode *b, uint8_t 
     b->mark.entered = mark;
     b->mark.epoch = epoch;
 }
-/* Marks the closure `p` entered in the running timeline (`u.func.entered`), captured first as a body's mark is. */
-static void js_closure_mark_entered(JSContext *ctx, JSObject *p)
+/* Marks the closure `p` entered in the running timeline (`u.func.entered`), captured first as a body's mark is.
+   Whether this is its first entry there. */
+static bool js_closure_mark_entered(JSContext *ctx, JSObject *p)
 {
-    if (p->u.func.entered) return;
+    if (p->u.func.entered) return false;
     if (g_time_travel.closure_mark) g_time_travel.closure_mark(ctx, js_object_value(p));
     p->u.func.entered = 1;
+    return true;
+}
+/* Tells the host of the call that entered `sf` with `argc` arguments, where a program's own code made it
+   (quickjs.h's JSProgramCallFn). A builtin's callback is the builtin's call. */
+static void js_program_call_tell(JSRuntime *rt, const JSStackFrame *sf, int argc)
+{
+    const JSStackFrame *by = sf->prev_frame;
+    const JSFunctionBytecode *pb;
+
+    if (argc == 0 || by == NULL || by->is_call_root || !JS_IsUndefined(sf->step_func)) return;
+    if (!JS_FunctionHasBody(by->cur_func)) return;
+    pb = JS_VALUE_GET_OBJ(by->cur_func)->u.func.function_bytecode;
+    if (pb->is_program && !pb->from_eval && !pb->from_inline_script)
+        rt->program_call(pb->realm, sf->cur_func, pb->filename, rt->program_call_opaque);
 }
 void JS_ClosureSetDrives(JSValueConst fn, uint32_t drives)
 {
@@ -29617,7 +29634,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        trampoline's pushes (do_tramp_call, the construct push, the apply reshape), and the coroutine resume —
        so the mark cannot be missed by a call shape nobody thought of. See JSFunctionBytecode.mark. */
     js_body_mark_entered(ctx, b, JS_BODY_RAN, 0);
-    if (!b->is_program) js_closure_mark_entered(ctx, JS_VALUE_GET_OBJ(sf->cur_func));
+    bool first_entry = !b->is_program && js_closure_mark_entered(ctx, JS_VALUE_GET_OBJ(sf->cur_func));
     b->ran = 1;
     /* AND IT IS STANDING SOMEWHERE, from this instant. The frame is born with a NULL cur_pc — three separate
        birth sites write that NULL — and until the body reached an opcode that happened to store one, a stack
@@ -29627,6 +29644,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        call shape can forget, and `pc` is already exactly what it should say — the body's first byte on a fresh
        entry, the resume point on a coroutine resume, both of which are where the frame is about to execute. */
     sf->cur_pc = pc;
+    if (first_entry && rt->program_call) js_program_call_tell(rt, sf, argc);
     /* A direct eval whose parse rested resumes inside its opcode, past the dispatch that counted it when it first
        ran (JSEvalHold.rested), so where the scheduler rested moves no work on the path. */
     if (unlikely(sf->eval_hold != NULL) && sf->eval_hold->rested) {
@@ -91529,6 +91547,12 @@ void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *opaque)
 {
     rt->orphan_born = hook;
     rt->orphan_born_opaque = opaque;
+}
+
+void JS_SetProgramCallHook(JSRuntime *rt, JSProgramCallFn *hook, void *opaque)
+{
+    rt->program_call = hook;
+    rt->program_call_opaque = opaque;
 }
 
 /* IS THIS GC OBJECT A BODY THE PAGE DEFINED AND NOBODY HAS EVER ENTERED — the candidate test, factored out so
