@@ -1557,11 +1557,14 @@ static size_t ev_client_rects_px(const EvTarget *t, CssPx (**out)[4])
     /* step 1 */
     if (!t->has_box) return 0;
     /* step 2 */
-    if (ev_has_svg_layout_box(t->node))
+    if (ev_has_svg_layout_box(t->node)) {
         DFAIL("CSSOM VIEW §6's getClientRects() step 2: an element with an associated SVG layout box answers "
               "with a single DOMRect describing \"the bounding box of the element as defined by the SVG "
               "specification\", SVG 2's object bounding box, which this engine does not lay out. Build it beside "
               "the CSS border box, in its own component");
+        /* No rectangle: no CSS box holds the element, so ev_client_rects_ask asks none of the reads below. */
+        return 0;
+    }
     /* A `wbr` reports no rectangle in Chrome 159.0.8154.112, where a `br` reports one (core/layout/phrasing_break.h). */
     if (phrasing_break_of(el) == PHRASING_BREAK_OPPORTUNITY) return 0;
     kind = element_view_fragment_kind(el);
