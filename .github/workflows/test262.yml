@@ -1,0 +1,78 @@
+# test262 at the commit the submodule pins: the whole corpus on the JavaScript engine under forced time travel
+# (engine/test262.mjs), and intl402 in a document's realm (engine/test262_browser.mjs), whose Intl the browser half
+# installs. The tables are ci/<sha>/test262.md and test262-intl.md on the ci-results branch.
+name: test262
+
+on:
+  push:
+    branches: ["claude/hard-problems-workarounds-m5ey5o"]
+    paths: ["engine/qjs/**", "engine/test262.mjs", ".github/workflows/test262.yml"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Revision to test (branch, tag or SHA)"
+        default: main
+
+concurrency:
+  group: test262-${{ inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # publish_results.sh commits the table
+
+jobs:
+  corpus:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: test262
+            run: node engine/test262.mjs
+          - name: test262-intl
+            run: node engine/test262_browser.mjs engine/host/out/qjs-native-none intl402 --jobs 4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revision
+        shell: bash
+        env:
+          REF: ${{ inputs.ref || github.sha }}
+        run: |
+          git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+          git -c submodule."engine/qjs/test262".update=checkout submodule update -q --init --depth 1 engine/qjs/test262
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/cache@v4
+        if: matrix.name == 'test262-intl'
+        with:
+          path: engine/.work/obj
+          key: native-obj-262-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: native-obj-
+      - name: Build
+        if: matrix.name == 'test262-intl'
+        shell: bash
+        run: |
+          sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq llvm lld
+          node engine/build.mjs native
+      - name: Run
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          log="$RUNNER_TEMP/log" out="$RUNNER_TEMP/result/${{ matrix.name }}.md"; mkdir -p "$RUNNER_TEMP/result"
+          t0=$(date +%s); rc=0; prlimit --core=1:1 ${{ matrix.run }} > "$log" 2>&1 || rc=$?
+          {
+            echo "# ${{ matrix.name }}"
+            echo "revision: $(git rev-parse HEAD)"
+            echo "corpus: $(git -C engine/qjs/test262 rev-parse HEAD)"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+            echo "exit: $rc"; echo "seconds: $(($(date +%s) - t0))"; echo; echo '```'
+            tail -n 400 "$log" | cut -c1-400; echo '```'
+          } > "$out"
+          tail -n 60 "$log"
+          bash testing/ci/publish_results.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/result"
+          exit $rc

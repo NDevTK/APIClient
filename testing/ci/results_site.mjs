@@ -3,7 +3,7 @@
 //   node testing/ci/results_site.mjs <ci-results checkout with its history> <out dir>
 //
 // It reads the result files the workflows publish, ci/<revision>/fixtures.md (testing/ci/fixture_table.sh) and
-// ci/<revision>/wpt.md (testing/ci/wpt_table.sh) and ci/<revision>/<os>-latest.md (testing/ci/report.sh), and states nothing they do not hold: a revision with no file is
+// ci/<revision>/wpt.md (testing/ci/wpt_table.sh), ci/<revision>/test262*.md (.github/workflows/test262.yml) and ci/<revision>/<os>-latest.md (testing/ci/report.sh), and states nothing they do not hold: a revision with no file is
 // absent, and a document with no row is shown as one. Every string from a result is escaped, a page's own text among them.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -43,6 +43,16 @@ function wpt(sha) {
   return { sha, at: when(path), run: field(text, 'run').split(' ')[0], areas };
 }
 
+/* A test262 run's own summary: run-test262's `<errors>/<executions> errors`, or the browser runner's `ran` line. */
+function test262(sha, name) {
+  const path = `ci/${sha}/${name}.md`;
+  if (!existsSync(join(results, path))) return null;
+  const text = readFileSync(join(results, path), 'utf8');
+  const m = text.match(/^ {2}(\d+)\/(\d+) errors/m), b = text.match(/^ {2}ran (\d+): (\d+) pass, (\d+) fail, (\d+) unscored/m);
+  const sum = m ? { ran: +m[2], bad: +m[1] } : b ? { ran: +b[1], bad: +b[3] + +b[4] } : null;
+  return { sha, name, at: when(path), run: field(text, 'run').split(' ')[0], sum };
+}
+
 function platform(sha, os) {
   const path = `ci/${sha}/${os}-latest.md`;
   if (!existsSync(join(results, path))) return null;
@@ -54,6 +64,8 @@ function platform(sha, os) {
 const shas = readdirSync(join(results, 'ci')).filter((d) => /^[0-9a-f]{40}$/.test(d));
 const runs = shas.map(fixtures).filter(Boolean).sort((a, b) => a.at.localeCompare(b.at));
 const wpts = shas.map(wpt).filter(Boolean).sort((a, b) => a.at.localeCompare(b.at));
+const T262 = [['test262', 'Language and built-ins, under forced time travel'], ['test262-intl', 'Intl, in a page']];
+const t262 = T262.map(([name]) => shas.map((sha) => test262(sha, name)).filter(Boolean).sort((a, b) => b.at.localeCompare(a.at)));
 const OSES = ['ubuntu', 'windows', 'macos'];
 const matrix = shas.map((sha) => ({ sha, os: OSES.map((o) => platform(sha, o)) })).filter((m) => m.os.some(Boolean))
   .map((m) => ({ ...m, at: m.os.filter(Boolean).map((p) => p.at).sort().pop() })).sort((a, b) => b.at.localeCompare(a.at));
@@ -127,6 +139,13 @@ ${lastWpt.areas.map((a) => (/^NO/.test(a.runs) ? `<tr><td><code>${esc(a.area)}</
     : `<tr><td><code>${esc(a.area)}</code></td><td class="num">${num(+a.runs)}</td><td class="num">${num(a.pass)}${signed(before(a))}</td><td class="num">${num(a.fail)}</td><td class="num">${num(a.notrun)}</td><td class="num">${num(a.aborted)}</td></tr>`)).join('\n')}
 </tbody></table></div>`;
 
+const t262Section = `<div class="scroll"><table><thead><tr><th>Suite</th><th>Revision</th><th>Executions</th><th>Not passing</th></tr></thead><tbody>
+${T262.map(([, label], i) => t262[i].slice(0, 5).map((t, j) => `<tr><td>${j ? '' : esc(label)}</td><td>${link(t.sha)} ${day(utc(t.at))}</td>` +
+    (t.sum ? `<td class="num">${num(t.sum.ran)}</td><td class="num"><i class="v-${t.sum.bad ? 'FAIL' : 'PASS'}"></i><a href="${esc(t.run)}">${num(t.sum.bad)}</a></td>`
+           : `<td colspan="2"><i class="v-OTHER"></i><a href="${esc(t.run)}">ended without a summary</a></td>`) + '</tr>').join('')
+    || `<tr><td>${esc(label)}</td><td colspan="3" class="none">not run</td></tr>`).join('\n')}
+</tbody></table></div>`;
+
 const cell = (p) => {
   if (!p) return '<td class="none">not run</td>';
   const red = p.steps.filter((s) => s.rc !== 0);
@@ -156,6 +175,7 @@ input{font:inherit;padding:4px 8px;border:1px solid var(--axis);border-radius:4p
 <h1>APIClient test results</h1><p class="soft">Read from the runs' own result files on the ci-results branch. Built ${day(new Date().toISOString())}.</p>
 <h2>Fixture documents</h2>${fixtureSection}
 <h2>Web platform tests</h2>${wptSection}
+<h2>Test262, the JavaScript standard's tests</h2>${t262Section}
 <h2>Host on each system</h2><p class="soft">Format, lints, the workspace's tests, the sandbox probe and the wire comparison with Chrome.</p>
 <div class="scroll"><table><thead><tr><th>Revision</th><th>Linux</th><th>Windows</th><th>macOS</th></tr></thead><tbody>
 ${matrix.slice(0, 25).map((m) => `<tr><td>${link(m.sha)} <span class="soft">${esc(subject(m.sha).slice(0, 80))}</span><br>${day(utc(m.at))}</td>${m.os.map(cell).join('')}</tr>`).join('\n')}

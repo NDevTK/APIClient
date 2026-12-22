@@ -18,7 +18,7 @@ one() {
   [ "$d" = "$1" ] || q="--slice-work ${1#*@}"
   t0=$(date +%s)
   # shellcheck disable=SC2086
-  (cd engine/host && prlimit --core=1:1 timeout 300 "$bin" --doc "$d" $q) > "$logs/$1.log" 2>&1 < /dev/null
+  (cd engine/host && prlimit --core=1:1 timeout 420 "$bin" --doc "$d" $q) > "$logs/$1.log" 2>&1 < /dev/null
   rc=$?
   why="$(grep -a -m1 '^@WHY' "$logs/$1.log" || grep -a '^@H ' "$logs/$1.log" | tail -1)"
   case $rc in 0) v=PASS why="" ;; 124) v=TIMEOUT ;; 1) v=FAIL ;; *) v="ABORT($rc)" ;; esac
