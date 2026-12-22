@@ -906,6 +906,13 @@ const char *engine_host_requests(void);
    told. A notice is immutable once sent, so nothing un-sends it when the flow parks or is outranked, and it
    needs no COW capture. */
 void        engine_host_notify(JSContext *ctx, const char *op);
+/* The same for a routed record (engine_record_head), which the running flow's path sends a peer once: a member the
+   pager rebuilt re-executes the call without sending, since its first run sent the record in this session.
+   Named residual. Not covered: a member resumed from a park sends again what the earlier session sent, and its peer,
+   resumed from its own park, holds that record too. Next diff builds: the park stating whether the peer's document was
+   parked with it, and the resumed member withholding as a rebuilt one does. Absence shows as: a resumed peer's
+   listener called twice for one post. */
+void        engine_routed_notify(JSContext *ctx, const char *op);
 /* Drain the notices posted since the last call, newline-joined; "" when there are none. */
 const char *engine_host_notices(void);
 

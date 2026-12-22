@@ -437,7 +437,7 @@ static void ua_post_ancestor(JSContext *ctx, JSValueConst parent, JSValueConst b
     CHECK(notice != NULL, "user activation: OOM building the cross-instance notification — a dropped one leaves "
                           "the embedding page reporting no interaction after the person's click in its frame");
     snprintf(notice, cap, "%s\t%s\t%s\t%s", head, below_doc, activated, clock);
-    engine_host_notify(ctx, notice);
+    engine_routed_notify(ctx, notice);
     free(notice);
     free(head);
 }
