@@ -6,7 +6,9 @@ real-site evidence for it.
 
 ## Level 2: flows within a document
 
-The current Level 2 policy is one WFQ: accumulated emitted value, the flow's search fitness, a UCB optimism bonus counting service at the code site a flow stands at on the family's account (so arms minted at one site share one count and an arm reaching unserved code outranks a crowd; a running flow stands at the code it executes, re-read at each quantum of the service it gives under a page frame, never where a slice ends), minus work aging; a flow resting on an assumption ranks behind the observed world by a price per assumption.
+The thread is shared by halves between the observed class and the rest (docs/spec/scheduler.md) by a stride over retired work: the class in service keeps the thread until it leads by one work quantum, or, for the rest, until the lead is paid back, so a class that wakes is dispatched within one quantum. One half is the split that names neither side and is the only number in it; the quantum is ENGINE_QUANTUM_WORK, the unit the thread is already handed out in. EVIDENCE_HERE
+
+Inside each half the current Level 2 policy is one WFQ: accumulated emitted value, the flow's search fitness, a UCB optimism bonus counting service at the code site a flow stands at on the family's account (so arms minted at one site share one count and an arm reaching unserved code outranks a crowd; a running flow stands at the code it executes, re-read at each quantum of the service it gives under a page frame, never where a slice ends), minus work aging; a flow resting on an assumption ranks behind the observed world by a price per assumption.
 
 The price is a floor under the service count of the optimism bonus: the site a priced flow stands at reads as served at least that much per assumption. It ranks such a flow by the one order every flow is ranked by, so it is no tier by construction, but the price is of the size of a minute's work and has no measured basis, so on many sites a run ends before an assumed flow is first dispatched.
 
