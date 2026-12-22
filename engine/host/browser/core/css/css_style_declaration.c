@@ -2086,8 +2086,10 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
 {
     lxb_dom_element_t *subject = css_match_result_element(m);
     const PseudoElement *pe = pseudo_element_from(subject);
-    /* A pseudo-element's rules are matched on its originating element, asking for the pseudo-element. */
-    lxb_dom_element_t *origin = pe != NULL ? pe->originating : subject;
+    /* A pseudo-element's rules are matched on its originating element, asking for the pseudo-element, and an instance's on
+       the element it copies, inside its tree. */
+    const lxb_dom_node_t *tree_root = pe != NULL && pe->corresponding != NULL ? lxb_dom_interface_node(pe->tree_root) : NULL;
+    lxb_dom_element_t *origin = tree_root != NULL ? pe->corresponding : pe != NULL ? pe->originating : subject;
     lxb_css_selector_pseudo_element_id_t pseudo = pe != NULL ? pe->id : LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF;
     lxb_dom_node_t *self = lxb_dom_interface_node(origin);
     const CssAuthorSheets *sheets = css_match_result_sheets(m);
@@ -2156,14 +2158,17 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                     if (hit == CSS_SCOPE_MISS) continue;
                 } else if (rests) {
                     SelectorUndet u;
-                    bool hit = selector_match_pseudo_element(self, NULL, st->selector, pseudo, &spec, &u);
+                    bool hit = tree_root != NULL
+                                   ? selector_match_instance(self, tree_root, st->selector, &spec, &u)
+                                   : selector_match_pseudo_element(self, NULL, st->selector, pseudo, &spec, &u);
 
                     if (u.undetermined && u.forkable) {
                         layout_job_decline(&u);
                         goto out;
                     }
                     if (!hit) continue;
-                } else if (!selector_match_pseudo_element(self, NULL, st->selector, pseudo, &spec, NULL)) {
+                } else if (tree_root != NULL ? !selector_match_instance(self, tree_root, st->selector, &spec, NULL)
+                                             : !selector_match_pseudo_element(self, NULL, st->selector, pseudo, &spec, NULL)) {
                     continue;
                 }
                 /* CSS Conditional 5 §5.4: "Style declarations within the @container rule are filtered by its
@@ -4639,12 +4644,12 @@ static CssAuthorSheets *cssd_author_sheets(lxb_dom_node_t *root, bool rests)
 }
 
 /* The root whose sheet set styles `el`: its own, or its originating element's for a pseudo-element, which is in
-   no tree (core/dom/pseudo_element.h). */
+   no tree, or that of the element an instance copies (core/dom/pseudo_element.h). */
 static lxb_dom_node_t *cssd_subject_root(lxb_dom_element_t *el)
 {
     const PseudoElement *pe = pseudo_element_from(el);
 
-    return node_root(lxb_dom_interface_node(pe != NULL ? pe->originating : el));
+    return node_root(lxb_dom_interface_node(pe == NULL ? el : pe->corresponding != NULL ? pe->corresponding : pe->originating));
 }
 
 /* `el`'s match result a shed released, re-derived whole in a residency span and held. The caller asks again, so
@@ -4726,17 +4731,20 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
        Named residual. Not covered: the UA origin's pseudo-element rules other than UA_PSEUDO's (::backdrop and
        ::placeholder). Next diff: their rows in UA_PSEUDO. Its
        absence shows as a pseudo-element's UA-declared property answering its inherited or initial value. */
-    if (pseudo_element_from(el) != NULL) {
+    if (pseudo_element_from(el) != NULL && pseudo_element_from(el)->corresponding == NULL) {
         cssd_ua_pseudo_collect(el, s, ++seq);
     } else {
-        cssd_inline_collect(el, s, order, ++seq);
+        const PseudoElement *pe = pseudo_element_from(el);
+        lxb_dom_element_t *of = pe != NULL ? pe->corresponding : el;   /* whose attributes and name `el` has */
+
+        cssd_inline_collect(of, s, order, ++seq);
         hints.s = s;
         hints.seq = ++seq;
         hints.k = 0;
-        css_presentational_hints_collect(el, cssd_hint_add, &hints);
-        cssd_ua_collect(el, s, ++seq);
+        css_presentational_hints_collect(of, cssd_hint_add, &hints);
+        cssd_ua_collect(of, s, ++seq);
         /* CSS Transitions Level 1 §4: a running transition's current value, at the transition origin. */
-        if (css_cascade_pass_transitions_apply()) css_transitions_collect(el, s, ++seq);
+        if (pe == NULL && css_cascade_pass_transitions_apply()) css_transitions_collect(el, s, ++seq);
     }
     css_cascade_pass_cascaded_hold(s);
     css_cascaded_style_resolve(s);
