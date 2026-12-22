@@ -32,31 +32,19 @@ struct Origin {
     /* §7.1.1's DOMAIN: "null unless stated otherwise", and §7.1.1.2's `document.domain` setter is the only
        thing in the platform that states otherwise — origin_set_domain below is that setter's step 6 and the
        only writer there is or can be. NULL is the spec's null.
-       IT IS A POINTER INTO AGENT-LIFETIME STORAGE and never an inline value, because this slot is the one
-       mutable field of an otherwise immutable record: the running flow captures it into its COW delta by BYTES
-       before writing, and a byte capture may only ever restore a pointer that is still live. g_domains below is
-       what keeps every parsed domain alive for the agent, exactly as g_origins does for the records.
+       It is the host's serialization, which parses back to the same host, as the runtime's interned copy: this
+       slot is captured by its bytes into the running flow's delta, so each path has its own value, and an
+       interned copy is alive for every value any parked path holds.
        AN ORIGIN IS SHARED BETWEEN DOCUMENTS (§7.3.2.1's inheritance cases), and the standard says so precisely to
        state that document.domain "affects both" — which is why origins are never interned BY VALUE here: two
        Documents the spec gives separate tuple origins to must not become one record this setter changes for
        both, and two Documents it gives ONE record to must. */
-    const UrlHost *domain;
+    const char *domain;
+    char    *host_serialized;   /* `host`, serialized at the mint — tuple only */
     char    *serialized;  /* §7.1.1's serialization, computed at the mint — see origin_serialized */
     uint32_t id;
     Origin  *next;
 };
-
-/* EVERY DOMAIN §7.1.1.2's SETTER HAS EVER PARSED, in a list of stable nodes for the agent. A relaxed domain is
-   never freed and never overwritten in place: the slot that names it is captured by BYTES into a flow's delta,
-   so a second `document.domain =` that reused the storage would rewrite what a parked sibling still points at,
-   and a free would leave it pointing at nothing. Appending instead makes the slot's every historical value live
-   — which is the same rule g_origins states for the records themselves. */
-typedef struct OriginDomain {
-    UrlHost              host;
-    struct OriginDomain *next;
-} OriginDomain;
-
-static OriginDomain *g_domains;
 
 /* EVERY ORIGIN THIS AGENT HAS MINTED. They are immutable and live for the agent: a parked flow's COW delta
    holds a POD pointer to one (window_proxy.c captures its record by bytes), so freeing one before the agent
@@ -93,7 +81,8 @@ static char *origin_strdup(const char *s)
     return c;
 }
 
-static char *tuple_serialize(const char *scheme, const UrlHost *host, int port);
+static char *tuple_serialize(const char *scheme, const char *host, int port);
+static char *host_serialize(const UrlHost *host);
 
 const Origin *origin_opaque_new(void)
 {
@@ -121,7 +110,8 @@ static const Origin *origin_tuple_new(const char *scheme, const UrlHost *host, i
     o->scheme = origin_strdup(scheme);
     origin_host_copy(&o->host, host);
     o->port = port;
-    o->serialized = tuple_serialize(o->scheme, &o->host, o->port);
+    o->host_serialized = host_serialize(host);
+    o->serialized = tuple_serialize(o->scheme, o->host_serialized, o->port);
     return o;
 }
 
@@ -169,19 +159,24 @@ bool origin_same_origin_domain(const Origin *a, const Origin *b)
     DCHECK(a != NULL && b != NULL, "§7.1.1's same origin-domain was asked about a NULL origin");
     if (a->nonce || b->nonce)
         return a->nonce == b->nonce;                                        /* step 1 */
-    if (!strcmp(a->scheme, b->scheme) && a->domain && b->domain && url_host_equal(a->domain, b->domain))
+    if (!strcmp(a->scheme, b->scheme) && a->domain && b->domain && !strcmp(a->domain, b->domain))
         return true;                                                        /* step 2.1 */
     return origin_same(a, b) && !a->domain && !b->domain;                   /* step 2.2 */
 }
 
-/* §7.1.1's EFFECTIVE DOMAIN, all three steps — the value §7.1.1.2's getter serializes and the host its setter
+/* §7.1.1's EFFECTIVE DOMAIN, all three steps — the value §7.1.1.2's getter answers and the host its setter
    measures the assigned value against. */
-const UrlHost *origin_effective_domain(const Origin *o)
+const char *origin_effective_domain(const Origin *o)
 {
     DCHECK(o != NULL, "§7.1.1's effective domain was asked of no origin");
     if (o->nonce) return NULL;      /* step 1 — an opaque origin has no components at all */
-    if (o->domain) return o->domain;                                        /* step 2 */
-    return &o->host;                                                        /* step 3 */
+    return o->domain ? o->domain : o->host_serialized;                      /* steps 2 and 3 */
+}
+
+bool origin_has_domain(const Origin *o)
+{
+    DCHECK(o != NULL, "§7.1.1's domain was asked of no origin");
+    return o->domain != NULL;
 }
 
 /* §7.1.1's TUPLE COMPONENTS — see origin.h for why they are not the effective domain and why an opaque origin
@@ -245,7 +240,8 @@ bool origin_same_as_url(const Origin *o, const UrlRecord *u)
 void origin_set_domain(JSContext *ctx, JSValueConst owner, const Origin *o, const UrlHost *domain)
 {
     Origin *m = (Origin *)o;   /* §7.1.1's one mutable component — see origin.h */
-    OriginDomain *d;
+    char *text;
+    const char *name;
 
     DCHECK(o != NULL && domain != NULL, "§7.1.1.2 step 6 was asked to set a domain on no origin, or to no host");
     DCHECK(!o->nonce, "§7.1.1.2 step 6 reached an OPAQUE origin — only the domain of a TUPLE origin can be "
@@ -264,18 +260,17 @@ void origin_set_domain(JSContext *ctx, JSValueConst owner, const Origin *o, cons
            "cluster, so the only origins in this heap are this agent's own; one that is not came from "
            "origin_parse, which is how a PEER INSTANCE's principal arrives, and relaxing a peer's domain would "
            "be claiming same origin-domain across the boundary that exists to prevent exactly that");
-    d = lexbor_calloc(1, sizeof *d);
-    CHECK(d != NULL, "origin: OOM recording a relaxed domain — §7.1.1.2's setter has already passed every one "
-                     "of its security checks at this point, so there is no answer left that is not this one");
-    origin_host_copy(&d->host, domain);
-    d->next = g_domains;
-    g_domains = d;
+    text = host_serialize(domain);
+    name = JS_InternName(JS_GetRuntime(ctx), text);
+    CHECK(name != NULL, "origin: OOM recording a relaxed domain — §7.1.1.2's setter has already passed every one "
+                        "of its security checks at this point, so there is no answer left that is not this one");
+    free(text);
     /* THE SOLVER OWNS THE TIME TRAVEL — the same split every DOM write host-edge follows. The slot is shared
        baseline state (an origin lives for the agent and several Documents may hold this one record), so the
        running flow captures its BYTES before the write; without it, one forked arm's relaxation would decide
        every sibling arm's `contentDocument`. Only the slot: the rest of the record is written once, at its mint. */
     cow_capture_host_state(ctx, owner, &m->domain, sizeof m->domain);
-    m->domain = &d->host;
+    m->domain = name;
 }
 
 /* §7.1.1's SERIALIZATION: "1. If origin is an opaque origin, then return `null`. 2. Otherwise, let result be
@@ -283,18 +278,22 @@ void origin_set_domain(JSContext *ctx, JSValueConst owner, const Origin *o, cons
    port is non-null, append U+003A COLON and origin's port, serialized, to result. 6. Return result."
    Computed at the mint and kept, because it is a function of components no algorithm changes (`domain` is not one
    of them) and every caller wants bytes to hand outwards; so no flow writes it after the record is handed out. */
-static char *tuple_serialize(const char *scheme, const UrlHost *host, int port)
+static char *host_serialize(const UrlHost *host)
 {
-    char *h = url_serialize_host(host), *s;
-    size_t n;
+    char *h = url_serialize_host(host);
 
     CHECK(h != NULL, "origin: OOM serializing a tuple origin's host");
-    n = strlen(scheme) + strlen(h) + 16;
-    s = lexbor_malloc(n);
+    return h;
+}
+
+static char *tuple_serialize(const char *scheme, const char *host, int port)
+{
+    size_t n = strlen(scheme) + strlen(host) + 16;
+    char *s = lexbor_malloc(n);
+
     CHECK(s != NULL, "origin: OOM serializing an origin");
-    if (port >= 0) snprintf(s, n, "%s://%s:%d", scheme, h, port);   /* step 5 */
-    else           snprintf(s, n, "%s://%s", scheme, h);
-    free(h);
+    if (port >= 0) snprintf(s, n, "%s://%s:%d", scheme, host, port);   /* step 5 */
+    else           snprintf(s, n, "%s://%s", scheme, host);
     return s;
 }
 
@@ -387,8 +386,10 @@ char *origin_serialize_of_url(const UrlRecord *u)
 {
     UrlRecord scratch;
     const UrlRecord *t = origin_tuple_url(u, &scratch);
-    char *s = t ? tuple_serialize(t->scheme, &t->host, t->port) : origin_strdup("null");
+    char *h = t ? host_serialize(&t->host) : NULL;
+    char *s = t ? tuple_serialize(t->scheme, h, t->port) : origin_strdup("null");
 
+    free(h);
     url_record_free(&scratch);
     return s;
 }
@@ -487,25 +488,16 @@ const Origin *origin_by_id(uint32_t id)
 void origin_release(void)
 {
     Origin *o = g_origins;
-    OriginDomain *d = g_domains;
 
     while (o) {
         Origin *n = o->next;
         free(o->scheme);
         url_host_free(&o->host);
+        free(o->host_serialized);
         free(o->serialized);
         c_free_record(o);
         o = n;
     }
-    /* The relaxed domains outlive the records that point at them by exactly nothing: both lists go together,
-       and neither is walked from the other. */
-    while (d) {
-        OriginDomain *n = d->next;
-        url_host_free(&d->host);
-        free(d);
-        d = n;
-    }
-    g_domains = NULL;
     g_origins = NULL;
     g_agent = NULL;
     g_next_id = 1;

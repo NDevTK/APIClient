@@ -1,6 +1,7 @@
 /* HTML §7.1.1.2's `document.domain`. See document_domain.h for why it is its own component. */
 #include <stdbool.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "check.h"
 #include "quickjs.h"
@@ -76,9 +77,7 @@ static JSValue js_doc_domain(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_document_t *dom = dd_receiver(ctx, this_val);
     const Origin *o;
-    const UrlHost *eff;
-    char *s;
-    JSValue v;
+    const char *eff;
 
     (void)magic;
     if (!dom) return JS_EXCEPTION;
@@ -91,21 +90,17 @@ static JSValue js_doc_domain(JSContext *ctx, JSValueConst this_val, int magic)
     o = dd_origin(dom);
     eff = o ? origin_effective_domain(o) : NULL;
     if (!eff) return JS_NewStringLen(ctx, "", 0);
-    s = url_serialize_host(eff);
-    CHECK(s != NULL, "document.domain: OOM serializing an effective domain");
     /* THE PRINCIPAL, CONCRETE. A bundle compares this against a literal and builds cookie domains out of it, and
        a shape here would lose every endpoint behind the comparison — the same rule location.origin follows. */
-    v = JS_NewString(ctx, s);
-    free(s);
-    return v;
+    return JS_NewString(ctx, eff);
 }
 
 static JSValue js_doc_set_domain(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     lxb_dom_document_t *dom = dd_receiver(ctx, this_val);
     const Origin *o;
-    const UrlHost *eff;
-    UrlHost parsed;
+    const char *eff;
+    UrlHost effective, parsed;
     const char *s;
     size_t n = 0;
     bool ok;
@@ -147,7 +142,10 @@ static JSValue js_doc_set_domain(JSContext *ctx, JSValueConst this_val, JSValueC
     if (!s) return JS_EXCEPTION;
     /* STEP 4 — "if the given value is not a registrable domain suffix of and is not equal to effectiveDomain,
        then throw a SecurityError". */
-    ok = registrable_domain_suffix_or_equal(s, n, eff, &parsed);
+    ok = url_parse_host(&effective, eff, strlen(eff), /*is_opaque*/ false);
+    CHECK(ok, "§7.1.1's effective domain is a host's serialization, and the host parser refused it");
+    ok = registrable_domain_suffix_or_equal(s, n, &effective, &parsed);
+    url_host_free(&effective);
     JS_FreeCString(ctx, s);
     if (!ok) {
         url_host_free(&parsed);

@@ -441,7 +441,7 @@ static bool proxy_top_level_origin_text(const ProxyData *p, const Origin *o, con
         *name = "origin";
         return true;
     }
-    if (o != NULL && o != origin_agent() && !origin_is_opaque(o) && origin_effective_domain(o) == origin_host(o)) {
+    if (o != NULL && o != origin_agent() && !origin_is_opaque(o) && !origin_has_domain(o)) {
         *name = origin_serialized(o);
         return true;
     }

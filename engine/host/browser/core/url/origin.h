@@ -85,9 +85,12 @@ bool origin_same_origin_domain(const Origin *a, const Origin *b);
 
 /* §7.1.1's EFFECTIVE DOMAIN: "1. If origin is an opaque origin, then return null. 2. If origin's domain is
    non-null, then return origin's domain. 3. Return origin's host." NULL is step 1 and it is what makes
-   §7.1.1.2's `document.domain` getter answer the empty string and its setter throw. BORROWED — it is the
-   record's own host or the agent's parsed domain, both of which live for the agent. */
-const UrlHost *origin_effective_domain(const Origin *o);
+   §7.1.1.2's `document.domain` getter answer the empty string and its setter throw. The host is answered
+   serialized, which parses back to the same host. BORROWED — it is the record's own host or the runtime's
+   interned copy of the domain, both of which live for the agent. */
+const char *origin_effective_domain(const Origin *o);
+/* Whether §7.1.1's domain is non-null, on the running flow's path: whether a `document.domain` write relaxed it. */
+bool origin_has_domain(const Origin *o);
 
 /* §7.1.1's THREE TUPLE COMPONENTS, for the algorithms that READ an origin rather than compare two of them.
    CSP §6.7.2.8 is the caller and it reads all three: its schemeless-`host-source` arm asks whether the CSP
@@ -121,9 +124,7 @@ bool origin_same_as_url(const Origin *o, const UrlRecord *u);
    IT IS A PER-FLOW WRITE ON SHARED STATE, so it captures into the running flow's COW delta before it writes —
    an arm that relaxed its domain must not leave a sibling arm's `contentDocument` null. `owner` is the JS
    object whose algorithm is doing the writing (the Document), which is what anchors the delta entry.
-   THE DOMAIN IS COPIED into agent-lifetime storage and never freed while the agent runs, for the same reason
-   the records are: a parked flow's delta holds this slot as a POD pointer, so a freed domain would resume that
-   flow onto freed memory. The caller keeps ownership of what it passed. */
+   The caller keeps ownership of what it passed. */
 void origin_set_domain(JSContext *ctx, JSValueConst owner, const Origin *o, const UrlHost *domain);
 
 /* §7.1.1's SERIALIZATION — "null" for an opaque origin, `scheme://host[:port]` otherwise. BORROWED and
