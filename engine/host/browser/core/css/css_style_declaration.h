@@ -27,8 +27,11 @@ void cssom_init(JSContext *ctx);
    and none of those survives into a cascaded value. The one exception is the one §7.3.4 states — a `revert` in
    the user-agent origin "is equivalent to unset" — which is answered as that keyword for §7 to resolve. */
 char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name);
+/* The location of the style sheet the declaration that value came from is in, or NULL for an embedded sheet, a style
+   attribute and another origin. BORROWED for the current job. */
+const char *cssom_cascaded_sheet(lxb_dom_element_t *el, const char *name);
 /* What a relative URL in that value resolves against, css-values-4 §4.5.4 "URL Processing Model"'s style resource base URL:
-   the location of the sheet its declaration is in, else `el`'s document's base URL. BORROWED for the current job. */
+   that location, else `el`'s document's base URL. BORROWED for the current job. */
 const char *cssom_cascaded_base(lxb_dom_element_t *el, const char *name);
 
 /* Whether the cascaded value of any of the `n` longhands `names` came from the author origin: Blink's
