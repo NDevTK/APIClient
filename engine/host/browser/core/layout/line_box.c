@@ -19,6 +19,9 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/flex_container_baseline.h"
+#include "core/layout/flex_item.h"
+#include "core/layout/flex_line.h"
+#include "core/layout/flex_position.h"
 #include "core/layout/float_placement.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/flow_position.h"
@@ -2871,7 +2874,8 @@ typedef struct {
 typedef struct {
     lxb_dom_element_t *style;
     LbBox *box;              /* owned, in tree order; the caller owes exactly one `free` */
-    size_t n;                /* never zero — §9.4.2's unmixed shape is the single entry `{NULL, NULL}` */
+    size_t n;                /* §9.4.2's unmixed shape is the single entry `{NULL, NULL}`; zero only for a Text
+                                node css-flexbox-1 §4 wraps in no item, which is on no line */
 } LbContext;
 
 /* The subject of every crash below: an element, not a line. This walk is reached from every CSSOM View §6
@@ -3165,6 +3169,42 @@ static bool lb_anonymous_cell_context(lxb_dom_element_t *part, lxb_dom_node_t *c
     return true;
 }
 
+/* The context of css-flexbox-1 §4's anonymous flex item of `container` whose child text sequence holds `text`: "each
+   child text sequence is wrapped in an anonymous block container flex item", placed and as wide as core/layout/
+   flex_position.h answers and styled by the container. A sequence of white space alone "is instead not rendered", so
+   its nodes are on no line. False ("not yet") with `ctx` unwritten. */
+static bool lb_anonymous_flex_item_context(lxb_dom_element_t *container, lxb_dom_node_t *text, LbContext *ctx)
+{
+    FlexLineMember *m = NULL;
+    size_t n = 0, i;
+    CssPx x, y, w, h;
+    bool in = false;
+
+    if (!flex_position_operands_ask(container) || !flex_line_members_ask(container, &m, &n)) return false;
+    ctx->style = container;
+    ctx->box = NULL;
+    ctx->n = 0;
+    for (i = 0; i < n && !in; i++) {
+        BoxTreeChild c = box_tree_child_of_node(m[i].first);
+
+        if (!m[i].anonymous) continue;
+        for (; !in && box_tree_child_exists(c) && box_tree_child_node(c) != m[i].end;
+             c = box_tree_next_sibling(container, c))
+            in = box_tree_child_is_node(c, text);
+        if (!in) continue;
+        flex_position_anonymous_box(container, m[i].first, &x, &y, &w, &h);
+        ctx->box = layout_job_scratch_alloc(sizeof *ctx->box);
+        CHECK(ctx->box != NULL, "out of memory naming one anonymous flex item's inline formatting context");
+        ctx->box[0].run = flex_item_text_sequence_run(container, m[i].first);
+        ctx->box[0].origin_x = x;
+        ctx->box[0].origin_y = y;
+        ctx->box[0].avail = line_box_available_width_stated(w);
+        ctx->n = 1;
+    }
+    layout_job_scratch_free(m);
+    return true;
+}
+
 /* The inline formatting context `subject` (a box on a line, or a Text node) is on: the nearest ancestor that
    generates a block container box, reached by walking past the inline boxes between, then which of §9.4.2's
    two shapes holds this box. §9.4.2's
@@ -3201,6 +3241,11 @@ static bool lb_establishing_context(lxb_dom_node_t *subject, LbContext *out)
            nearest block container, whose context is its own. */
         if (!container && !step_over && table_box_kind_is_tabular_container(table_box_kind(d))) {
             if (!lb_anonymous_cell_context(anc, child, &ctx)) return false;
+            *out = ctx;
+            return true;
+        }
+        if (subject->type == LXB_DOM_NODE_TYPE_TEXT && flex_item_display_is_flex_container(d)) {
+            if (!lb_anonymous_flex_item_context(anc, child, &ctx)) return false;
             *out = ctx;
             return true;
         }

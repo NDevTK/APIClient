@@ -385,9 +385,7 @@ static bool sa_anon_flex_items_fold(lxb_dom_element_t *c, bool vertical, bool en
         at = css_px_add(origin, vertical ? y : x);
         extent = vertical ? h : w;
         *best = ending_at_hi ? css_px_max(*best, css_px_add(at, extent)) : css_px_min(*best, at);
-        /* The sequence as core/layout/block_flow.h's half-open run, as core/layout/flex_line.c measures it. */
-        seq.after = box_tree_child_node(box_tree_prev_sibling(c, box_tree_child_of_node(m[i].first)));
-        seq.end = m[i].end;
+        seq = flex_item_text_sequence_run(c, m[i].first);
         ready = sa_fold_span(c, seq, line_box_available_width_stated(w), at, vertical, ending_at_hi, best);
     }
     layout_job_scratch_free(m);

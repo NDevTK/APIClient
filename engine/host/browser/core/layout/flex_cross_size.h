@@ -97,7 +97,12 @@ bool flex_cross_size_item_stretches(lxb_dom_element_t *container, lxb_dom_elemen
    definite, §9.8 "Definite and Indefinite Sizes" makes `el`'s definite too. */
 lxb_dom_element_t *flex_cross_size_stretching_container(lxb_dom_element_t *el);
 
-/* §9.4's step 7 for §4's anonymous item `m` of `container`: its line boxes laid out at its used main size,
+/* The width the line boxes of §4's anonymous item `m` of `container` are laid out at: its used main size in a `row`
+   container, and in a `column` one step 7's hypothetical cross size, which for its `auto` width is css-sizing-3
+   §5.1 "Intrinsic Sizes"' fit-content size in the container's inner width. False ("not yet") as below. */
+bool flex_cross_size_anonymous_width_ask(lxb_dom_element_t *container, const FlexLineMember *m, CssPx *out);
+
+/* §9.4's step 7 for §4's anonymous item `m` of `container`: its line boxes laid out at that width,
    as the content height CSS 2.1 §10.6.3's first bullet gives, with `*first_baseline` and `*last_baseline` the
    distances from its top to its first and last line box's baseline (core/layout/line_box.h). The item always
    holds a line box: §4 drops a sequence of document white space. */

@@ -531,18 +531,12 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
         memset(&it, 0, sizeof it);
         switch (kind) {
         case FLEX_ITEM_CHILD_TEXT: {
-            lxb_dom_node_t *end = flex_item_text_sequence_end(container, c);
-            BlockFlowRun seq;
+            BlockFlowRun seq = flex_item_text_sequence_run(container, c);
 
-            /* §4's sequence as core/layout/block_flow.h's half-open run, whose `after` is a box-tree position;
-               `->prev` is NULL at the start of a `contents` element's children and would start the run at the
-               container's start. */
-            seq.after = box_tree_child_node(box_tree_prev_sibling(container, box_tree_child_of_node(c)));
-            seq.end = end;
-            next = end;
+            next = seq.end;
             it.el = NULL;
             it.first = c;
-            it.end = end;
+            it.end = seq.end;
             it.order = 0;
             if (out != NULL) fl_fill(&it, inner_main, fl_measure_run(container, seq, vertical), vertical);
             break;
@@ -634,8 +628,8 @@ static bool fl_measures_ask(lxb_dom_element_t *container, bool vertical)
         case FLEX_ITEM_CHILD_NONE:
             break;
         case FLEX_ITEM_CHILD_TEXT:
-            seq.after = box_tree_child_node(box_tree_prev_sibling(container, box_tree_child_of_node(c)));
-            seq.end = next = flex_item_text_sequence_end(container, c);
+            seq = flex_item_text_sequence_run(container, c);
+            next = seq.end;
             if (!(vertical ? intrinsic_block_run_size_ask(container, seq)
                            : intrinsic_inline_run_sizes_ask(container, seq)))
                 return false;

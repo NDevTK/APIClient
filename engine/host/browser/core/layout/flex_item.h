@@ -22,6 +22,7 @@
 
 #include "core/css/css_display.h"
 #include "core/css/css_length.h"
+#include "core/layout/block_flow.h"
 
 /* css-flexbox-1 §3 "Flex Containers: the flex and inline-flex display values"' two values, decided from a
    computed `display` alone, so a consumer can learn which module owns a box first. "A flex container
@@ -112,6 +113,11 @@ FlexItemChildKind flex_item_child_kind(lxb_dom_element_t *container, lxb_dom_nod
    Min-content Single-line Size" sums item contributions while one item's min-content is a maximum over its
    segments, so splitting a sequence widens the container. */
 lxb_dom_node_t *flex_item_text_sequence_end(lxb_dom_element_t *container, lxb_dom_node_t *first);
+/* That sequence as core/layout/block_flow.h's half-open run, `first` its first text node: `after` is the box-tree
+   member before it (NULL at the container's start) and `end` the entry above. Not `first->prev`: under css-display-3
+   §2.5's splice that is NULL at the start of a `contents` element's children, which would start the run at the
+   container's own start. */
+BlockFlowRun flex_item_text_sequence_run(lxb_dom_element_t *container, lxb_dom_node_t *first);
 
 /* §4.4 "Collapsed Items"' collapsed flex item: `item`'s computed `visibility` is `collapse` ("Specifying
    visibility: collapse on a flex item causes it to become a collapsed flex item"; css-display-3 §4

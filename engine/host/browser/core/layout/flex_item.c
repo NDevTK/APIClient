@@ -322,6 +322,15 @@ lxb_dom_node_t *flex_item_text_sequence_end(lxb_dom_element_t *container, lxb_do
     return box_tree_child_node(box_tree_next_sibling(container, box_tree_child_of_node(b)));
 }
 
+BlockFlowRun flex_item_text_sequence_run(lxb_dom_element_t *container, lxb_dom_node_t *first)
+{
+    BlockFlowRun run;
+
+    run.after = box_tree_child_node(box_tree_prev_sibling(container, box_tree_child_of_node(first)));
+    run.end = flex_item_text_sequence_end(container, first);
+    return run;
+}
+
 bool flex_item_is_collapsed(lxb_dom_element_t *item)
 {
     DCHECK(item != NULL, "css-flexbox-1 §4.4's collapsed-item question was asked with no element");

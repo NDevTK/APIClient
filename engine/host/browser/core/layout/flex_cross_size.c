@@ -250,21 +250,33 @@ static CssPx fx_outer_hypothetical_cross(lxb_dom_element_t *container, lxb_dom_e
      - Outer: zero. Anonymous, it has initial edges ("non-inherited properties have their initial value", CSS 2.2
        §9.2.1.1 "Anonymous block boxes"); reading them off the container would be the mistake core/layout/
        flex_line.c avoids in the main axis by answering zero for a NULL element. */
-/* §4's child text sequence of anonymous item `m` as core/layout/block_flow.h's half-open run, filled at the
-   item's used main size: `after` is the box-tree member before the sequence (NULL at the container's start) and
-   `end` one past its last text node, as core/layout/flex_line.c hands it to the intrinsic pass. Not
-   `first->prev`: under css-display-3 §2.5's splice that is NULL at the start of a `contents` element's
-   children, which would start the run at the container's own start. */
+/* §4's child text sequence of anonymous item `m` with the width its line boxes are filled at. */
 static bool fx_anonymous_run_ask(lxb_dom_element_t *container, const FlexLineMember *m, BlockFlowRun *seq,
                                  LineBoxAvailableWidth *avail)
 {
-    CssPx main;
+    CssPx width;
 
     DCHECK(m->anonymous, "an anonymous flex item's line boxes were measured for an element item");
-    seq->after = box_tree_child_node(box_tree_prev_sibling(container, box_tree_child_of_node(m->first)));
-    seq->end = m->end;
-    if (!flex_line_used_main_size_ask(container, m->first, &main)) return false;
-    *avail = line_box_available_width_stated(main);
+    *seq = flex_item_text_sequence_run(container, m->first);
+    if (!flex_cross_size_anonymous_width_ask(container, m, &width)) return false;
+    *avail = line_box_available_width_stated(width);
+    return true;
+}
+
+bool flex_cross_size_anonymous_width_ask(lxb_dom_element_t *container, const FlexLineMember *m, CssPx *out)
+{
+    IntrinsicInlineSizes sizes;
+    BlockFlowRun seq;
+    CssPx inner;
+
+    DCHECK(m->anonymous && out != NULL, "an anonymous flex item's width was asked of an element item");
+    if (!flex_container_axis_is_vertical(container, FLEX_AXIS_MAIN))
+        return flex_line_used_main_size_ask(container, m->first, out);
+    seq = flex_item_text_sequence_run(container, m->first);
+    if (!used_value_content_ask(container, false, &inner) || !intrinsic_inline_run_sizes_ask(container, seq))
+        return false;
+    sizes = intrinsic_inline_run_sizes(container, seq);
+    *out = css_px_min(sizes.max_content, css_px_max(sizes.min_content, inner));
     return true;
 }
 
@@ -373,21 +385,20 @@ static void fx_require_supported_container(lxb_dom_element_t *container)
 }
 
 /* §9.4's step 8.2 for one line member on the cross axis (`vertical` for a block one): its outer hypothetical
-   cross size. An element item is step 7 plus its edges; §4's anonymous item is line boxes at its used main size
-   on a block cross axis. */
+   cross size. An element item is step 7 plus its edges; §4's anonymous item is its line boxes' height on a block cross
+   axis and its fit-content width on an inline one. */
 static CssPx fx_member_outer_hypothetical_cross(lxb_dom_element_t *container, const FlexLineMember *m,
                                                bool vertical)
 {
     lxb_dom_element_t *item;
-    char nbuf[160];
+    CssPx width;
 
     DCHECK(m->first != NULL, "a flex line member carries no identity node");
     if (m->anonymous) {
-        if (!vertical)
-            DFAILF("%s: §4's anonymous flex item of a multi-line `column` container needs step 7's hypothetical "
-                   "cross size on the inline axis. BUILD its fit-content width over its text sequence's "
-                   "intrinsic sizes (core/layout/intrinsic_size.h's run) and the container's inner width",
-                   box_subject(container, nbuf, sizeof nbuf));
+        if (!vertical) {
+            LAYOUT_READ(flex_cross_size_anonymous_width_ask(container, m, &width));
+            return width;
+        }
         return fx_anonymous_outer_hypothetical_cross(container, m);
     }
     DCHECK(m->first->type == LXB_DOM_NODE_TYPE_ELEMENT && m->end == NULL,

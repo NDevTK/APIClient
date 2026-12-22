@@ -13,6 +13,7 @@
 #include "core/layout/flex_cross_size.h"
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
+#include "core/layout/layout_job.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/used_value.h"
 
@@ -106,19 +107,19 @@ static FlexBaselineExtent fb_synthesized_extent(lxb_dom_element_t *container, co
     FlexBaselineExtent e;
     lxb_dom_element_t *item;
     const char *start = flex_container_start_margin(container, FLEX_AXIS_CROSS);
-    CssPx ml, mr, width;
-    char nbuf[160];
+    CssPx ml = css_px(0.0), mr = css_px(0.0), width;
 
     DCHECK(!flex_container_axis_is_vertical(container, FLEX_AXIS_CROSS),
            "a baseline was synthesized across the main axis of a container whose cross axis is the vertical one");
-    if (m->anonymous)
-        DFAILF("%s: §4's anonymous item of a `column` container synthesizes its baseline from its border box, "
-               "whose width is its used cross size; build that size for the anonymous item first",
-               box_subject_node(m->first, nbuf, sizeof nbuf));
-    item = lxb_dom_interface_element(m->first);
-    ml = used_value_px(item, "margin-left");
-    mr = used_value_px(item, "margin-right");
-    width = used_value_border_edge_px(item, false);
+    if (m->anonymous) {
+        /* A baseline-aligned item is not stretched, so its used cross size is the hypothetical one. */
+        LAYOUT_READ(flex_cross_size_anonymous_width_ask(container, m, &width));
+    } else {
+        item = lxb_dom_interface_element(m->first);
+        ml = used_value_px(item, "margin-left");
+        mr = used_value_px(item, "margin-right");
+        width = used_value_border_edge_px(item, false);
+    }
     e.before = flex_margin_is_low(start) ? ml : css_px_add(mr, width);
     e.after = css_px_sub(css_px_add(css_px_add(ml, width), mr), e.before);
     return e;
@@ -162,7 +163,9 @@ bool flex_baseline_member_ask(lxb_dom_element_t *container, const FlexLineMember
     bool has;
 
     if (!fb_aligns(container, m)) return true;
-    if (m->anonymous) return flex_cross_size_anonymous_lines_ask(container, m);
+    if (m->anonymous)
+        return fb_parallel(container, m) ? flex_cross_size_anonymous_lines_ask(container, m)
+                                         : flex_cross_size_anonymous_width_ask(container, m, &px);
     item = lxb_dom_interface_element(m->first);
     if (!fb_parallel(container, m)) return used_value_border_edge_ask(item, false, &px);
     if (!used_value_border_edge_ask(item, true, &px)) return false;
@@ -207,22 +210,16 @@ bool flex_baseline_line_extent(lxb_dom_element_t *container, const FlexLineMembe
 }
 
 CssPx flex_baseline_margin_offset(lxb_dom_element_t *container, const FlexLineMember *m, size_t n,
-                                  lxb_dom_element_t *item, CssPx line_size)
+                                  const FlexLineMember *item, CssPx line_size)
 {
-    size_t i;
-    const FlexLineMember *self = NULL;
     FlexBaselineExtent group, e;
     CssKeyword pref;
     CssPx at;
-    char nbuf[160];
 
-    for (i = 0; i < n && self == NULL; i++)
-        if (!m[i].anonymous && m[i].first == lxb_dom_interface_node(item)) self = &m[i];
-    DCHECKF(self != NULL, "%s: §9.3 collected no flex line member for this item of its container",
-            box_subject(item, nbuf, sizeof nbuf));
-    pref = fb_align(container, self).baseline;
-    e = fb_member_extent(container, self);
-    (void)fb_group_extent(container, m, n, self->line, pref, &group);
+    DCHECK(item >= m && item < m + n, "a baseline offset was asked for a member of another container's lines");
+    pref = fb_align(container, item).baseline;
+    e = fb_member_extent(container, item);
+    (void)fb_group_extent(container, m, n, item->line, pref, &group);
     /* css-align-3 §9.3 aligns the group's baselines; css-flexbox-1 §8.3 then puts "the item with the largest
        distance between its baseline and its cross-start margin edge" flush with the line's cross-start edge,
        which is the `safe self-start` fallback of `first baseline`. `last baseline`'s `safe self-end` puts the

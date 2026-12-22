@@ -37,14 +37,15 @@ bool flex_baseline_member_ask(lxb_dom_element_t *container, const FlexLineMember
 bool flex_baseline_line_extent(lxb_dom_element_t *container, const FlexLineMember *m, size_t n, size_t line,
                                FlexBaselineExtent *out);
 
-/* css-align-3 §9.3 for the baseline-aligned element `item` on a line `line_size` long in the cross axis: the
+/* css-align-3 §9.3 for the baseline-aligned member `item` on a line `line_size` long in the cross axis: the
    distance from the line's cross-start edge to the item's cross-start margin edge, its group aligned by baseline
    and positioned by its fallback alignment (css-align-3 §4.2: `safe self-start` for `first baseline`, `safe
    self-end` for `last baseline`). Each member's baseline is its first or last baseline set as the preference
    names, from its first or last in-flow line box, or synthesized from its border box where it has none or has
    none in the cross axis (§8.3: "If the item does not have a baseline in the necessary axis, then one is
-   synthesized from the flex item's border box"). `m` and `n` are the container's members, as above. */
+   synthesized from the flex item's border box"). `m` and `n` are the container's members, as above, and
+   `item` is one of them. */
 CssPx flex_baseline_margin_offset(lxb_dom_element_t *container, const FlexLineMember *m, size_t n,
-                                  lxb_dom_element_t *item, CssPx line_size);
+                                  const FlexLineMember *item, CssPx line_size);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_LAYOUT_FLEX_BASELINE_H */

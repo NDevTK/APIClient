@@ -272,7 +272,8 @@ static bool fp_cross_margins(lxb_dom_element_t *item, FpAxes a, CssPx line, CssP
 /* css-align-3 §6.2's `align-self` position `align` (resolved, not `baseline`) as the share of the line's free
    cross space before `item`'s margin box: 0 at cross-start, 1 at cross-end. `flex-start` is the line's
    cross-start edge and `start` the container's start side (css-align-3 §4.1), which differ under
-   `wrap-reverse`. */
+   `wrap-reverse`. §4's anonymous item inherits its container's writing mode and direction, so `item` is the
+   container for it. */
 static double fp_cross_share(lxb_dom_element_t *item, CssAlign align, FpAxes a)
 {
     char nbuf[160];
@@ -313,25 +314,42 @@ static double fp_cross_share(lxb_dom_element_t *item, CssAlign align, FpAxes a)
     }
 }
 
-/* §9.6 steps 13 and 14 for `item` on the one line, whose cross size is `line`: the distance from the line's
-   cross-start edge to the item's border box. `m` and `n` are the container's §9.3 members. */
-static CssPx fp_cross_offset(lxb_dom_element_t *container, const FlexLineMember *m, size_t n,
-                             lxb_dom_element_t *item, FpAxes a, CssPx line)
+/* The used cross size of §4's anonymous item `m` on a line whose cross size is `line`. §9.4 step 11: "If a flex
+   item has align-self: stretch, its computed cross size property is auto, and neither of its cross-axis margins are
+   auto, the used outer cross size is the used cross size of its flex line"; its cross size and margins are their
+   initial `auto` and 0. Otherwise it is step 7's hypothetical one. */
+static CssPx fp_anonymous_cross(lxb_dom_element_t *container, const FlexLineMember *m, CssAlign align, FpAxes a,
+                                CssPx line)
 {
-    CssPx mt, mb, outer, diff;
-    CssAlign align;
+    CssPx cross, first, last;
+
+    if (align.value == CSS_KEYWORD_STRETCH || align.value == CSS_KEYWORD_NORMAL) return line;
+    if (!a.main_vertical) return flex_cross_size_anonymous_lines(container, m, &first, &last);
+    LAYOUT_READ(flex_cross_size_anonymous_width_ask(container, m, &cross));
+    return cross;
+}
+
+/* §9.6 steps 13 and 14 for `item`, one of the container's `n` §9.3 members `m`, on its line, whose cross size is
+   `line`: the distance from the line's cross-start edge to the item's border box, whose cross extent is written to
+   `*extent`. */
+static CssPx fp_cross_offset(lxb_dom_element_t *container, const FlexLineMember *m, size_t n,
+                             const FlexLineMember *item, FpAxes a, CssPx line, CssPx *extent)
+{
+    lxb_dom_element_t *el = item->anonymous ? NULL : lxb_dom_interface_element(item->first);
+    CssPx mt = css_px(0.0), mb = css_px(0.0), diff;
+    CssAlign align = flex_cross_size_resolved_align(container, el);
     double share;
 
-    if (fp_cross_margins(item, a, line, &mt, &mb)) return mt;
-    outer = css_px_add(item_edges_border_box(item, !a.main_vertical), css_px_add(mt, mb));
-    diff = css_px_sub(line, outer);
+    *extent = el == NULL ? fp_anonymous_cross(container, item, align, a, line)
+                         : item_edges_border_box(el, !a.main_vertical);
+    if (el != NULL && fp_cross_margins(el, a, line, &mt, &mb)) return mt;
+    diff = css_px_sub(line, css_px_add(*extent, css_px_add(mt, mb)));
     /* Step 14, over css-align-3 §6.2's `align-self`: the margin box is what is aligned. css-align-3 §9.3 places
        a baseline-aligned item by its baseline-sharing group, fallback alignment included, so the share and the
        `safe` test below do not apply to it. */
-    align = flex_cross_size_resolved_align(container, item);
     if (align.value == CSS_KEYWORD_BASELINE)
         return css_px_add(flex_baseline_margin_offset(container, m, n, item, line), mt);
-    share = fp_cross_share(item, align, a);
+    share = fp_cross_share(el == NULL ? container : el, align, a);
     /* css-align-3 §4.4's `safe`: an overflowing subject is aligned "as if the alignment mode were flow-start",
        the cross-start side here. */
     if (align.overflow == CSS_KEYWORD_SAFE && diff.px < 0.0) share = 0.0;
@@ -544,13 +562,12 @@ CssPx flex_position_item_margin(lxb_dom_element_t *container, lxb_dom_element_t 
     return out;
 }
 
-/* What LAYOUT_Q_FLEX_PLACE answers, in the job's answer storage: each §9.3 member in order, and for an element
-   item its border box's physical offset from the container's content box (an anonymous item's is
-   flex_position_anonymous_box's, so it is left zero). */
+/* What LAYOUT_Q_FLEX_PLACE answers, in the job's answer storage: each §9.3 member in order, with its border box's
+   physical offset from the container's content box and its physical extents. */
 struct FlexPlaceAnswer {
     size_t                 n;
     const lxb_dom_node_t **first;
-    CssPx                 *x, *y;
+    CssPx                 *x, *y, *w, *h;
 };
 
 /* §9.5 and §9.6 for every member of `container`, whose operands are answered: each line's main-axis placement
@@ -569,11 +586,13 @@ static const struct FlexPlaceAnswer *fp_place_all(lxb_dom_element_t *container)
     lines = fp_lines_place(container, a, &cross, &at);
     main_box = used_value_content_px(container, a.main_vertical);
     cross_box = used_value_content_px(container, !a.main_vertical);
-    ans = layout_job_answer_storage(sizeof *ans + n * (sizeof *ans->first + 2 * sizeof *ans->x));
+    ans = layout_job_answer_storage(sizeof *ans + n * (sizeof *ans->first + 4 * sizeof *ans->x));
     ans->n = n;
     ans->first = (const lxb_dom_node_t **)(ans + 1);
     ans->x = (CssPx *)(ans->first + n);
     ans->y = ans->x + n;
+    ans->w = ans->y + n;
+    ans->h = ans->w + n;
     p = n == 0 ? NULL : layout_job_scratch_calloc(n, sizeof *p);
     CHECK(n == 0 || p != NULL, "out of memory holding a flex container's placements");
     for (s = 0; s < n; s = e) {
@@ -581,19 +600,16 @@ static const struct FlexPlaceAnswer *fp_place_all(lxb_dom_element_t *container)
         DCHECK(m[s].line < lines, "a member's §9.3 line is past the lines §9.4 measured over the same walk");
         fp_line_main(container, m + s, e - s, a, p + s);
         for (i = s; i < e; i++) {
-            lxb_dom_element_t *item;
-            CssPx main, c;
+            CssPx main, c, extent;
 
             ans->first[i] = m[i].first;
-            ans->x[i] = ans->y[i] = css_px(0.0);
-            if (m[i].anonymous) continue;
-            item = lxb_dom_interface_element(m[i].first);
             main = fp_physical(a.main_start, p[i].at, p[i].border, main_box);
-            c = fp_physical(a.cross_start,
-                            css_px_add(at[m[i].line], fp_cross_offset(container, m, n, item, a, cross[m[i].line])),
-                            item_edges_border_box(item, !a.main_vertical), cross_box);
+            c = fp_cross_offset(container, m, n, &m[i], a, cross[m[i].line], &extent);
+            c = fp_physical(a.cross_start, css_px_add(at[m[i].line], c), extent, cross_box);
             ans->x[i] = a.main_vertical ? c : main;
             ans->y[i] = a.main_vertical ? main : c;
+            ans->w[i] = a.main_vertical ? extent : p[i].border;
+            ans->h[i] = a.main_vertical ? p[i].border : extent;
         }
     }
     layout_job_scratch_free(p);
@@ -603,25 +619,35 @@ static const struct FlexPlaceAnswer *fp_place_all(lxb_dom_element_t *container)
     return ans;
 }
 
-void flex_position_item_offset(lxb_dom_element_t *container, lxb_dom_element_t *item, CssPx *x, CssPx *y)
+/* `container`'s placement answer and in `*at` the member `first` names in it; NULL for a cycle's zero answer, which
+   is no placement (layout_job_ask), so the item stands at the container's origin. */
+static const struct FlexPlaceAnswer *fp_placed(lxb_dom_element_t *container, const lxb_dom_node_t *first, size_t *at)
 {
     LayoutAnswer a;
-    size_t i;
     char nbuf[160];
+
+    LAYOUT_READ(layout_job_ask(layout_question(LAYOUT_Q_FLEX_PLACE, container, 1), &a));
+    if (a.flex_place == NULL) return NULL;
+    for (*at = 0; *at < a.flex_place->n; ++*at)
+        if (a.flex_place->first[*at] == first) return a.flex_place;
+    DFAILF("%s: §9.3's step 5 collected no flex item this node names in its container — an element item is named by "
+           "its element and an anonymous one by its sequence's first text node only",
+           box_subject_node((lxb_dom_node_t *)first, nbuf, sizeof nbuf));
+    return NULL;
+}
+
+void flex_position_item_offset(lxb_dom_element_t *container, lxb_dom_element_t *item, CssPx *x, CssPx *y)
+{
+    const struct FlexPlaceAnswer *p;
+    size_t i;
 
     DCHECK(x != NULL && y != NULL, "a flex item's position was asked with nowhere to put it");
     (void)fp_require_built(container, item);
-    LAYOUT_READ(layout_job_ask(layout_question(LAYOUT_Q_FLEX_PLACE, container, 1), &a));
-    /* A cycle's zero answer is no placement (layout_job_ask), so the item stands at the container's origin. */
     *x = *y = css_px(0.0);
-    for (i = 0; a.flex_place != NULL && i < a.flex_place->n; i++)
-        if (a.flex_place->first[i] == lxb_dom_interface_node(item)) {
-            *x = a.flex_place->x[i];
-            *y = a.flex_place->y[i];
-            return;
-        }
-    DFAILF("%s: §9.3's step 5 collected no flex item this element names in its container",
-           box_subject(item, nbuf, sizeof nbuf));
+    p = fp_placed(container, lxb_dom_interface_node(item), &i);
+    if (p == NULL) return;
+    *x = p->x[i];
+    *y = p->y[i];
 }
 
 /* The operand pass the question below answers: every member, asked in order, stopping at the first deferred. */
@@ -642,7 +668,7 @@ static bool fp_operands_ask(lxb_dom_element_t *container)
         lxb_dom_element_t *el;
 
         if (m[i].anonymous) {
-            done = flex_cross_size_anonymous_lines_ask(container, &m[i]);
+            done = flex_cross_size_anonymous_lines_ask(container, &m[i]) && flex_baseline_member_ask(container, &m[i]);
             continue;
         }
         el = lxb_dom_interface_element(m[i].first);
@@ -676,43 +702,11 @@ bool flex_position_operands_ask(lxb_dom_element_t *container)
     return layout_job_ask(q, &a);
 }
 
-/* css-align-3 §6.2's share of the free cross space before an item resolving to `align`: 0 at the line's
-   cross-start, 1 at its cross-end. The values an anonymous item can take, since its own `align-self` is the
-   initial `auto` (css-flexbox-1 §4: "align-items sets the default alignment for all of the flex container's
-   items, including anonymous flex items"); `self-start`, `self-end` and `baseline` are refused by name. */
-static double fp_anonymous_cross_share(lxb_dom_element_t *container, CssAlign align, FpAxes a)
-{
-    char nbuf[160];
-
-    switch (align.value) {
-    case CSS_KEYWORD_NORMAL:
-    case CSS_KEYWORD_STRETCH:
-    case CSS_KEYWORD_FLEX_START:
-        return 0.0;
-    case CSS_KEYWORD_FLEX_END:
-        return 1.0;
-    case CSS_KEYWORD_START:
-    case CSS_KEYWORD_END:
-        return fp_start_is_cross_start(a) == (align.value == CSS_KEYWORD_START) ? 0.0 : 1.0;
-    case CSS_KEYWORD_CENTER:
-        return 0.5;
-    default:
-        DFAILF("%s: `align-items: %s` places an anonymous flex item by its own start side or its baseline; build "
-               "css-align-3 §4.1's self-alignment and §9.3's baseline sharing group for an item with no element",
-               box_subject(container, nbuf, sizeof nbuf), css_keyword_name(align.value));
-        return 0.0;
-    }
-}
-
 void flex_position_anonymous_box(lxb_dom_element_t *container, const lxb_dom_node_t *first,
                                  CssPx *x, CssPx *y, CssPx *w, CssPx *h)
 {
-    FlexLineMember *m = NULL, *me = NULL;
-    FpAxes a;
-    CssPx border = css_px(0.0), ms = css_px(0.0), mend = css_px(0.0), main, line, start, cross, fb, lb, diff;
-    CssAlign align;
-    size_t n = 0, i;
-    double share;
+    const struct FlexPlaceAnswer *p;
+    size_t i;
     char nbuf[160];
 
     DCHECK(x != NULL && y != NULL && w != NULL && h != NULL,
@@ -721,44 +715,11 @@ void flex_position_anonymous_box(lxb_dom_element_t *container, const lxb_dom_nod
                 flex_item_display_is_flex_container(css_computed_display(container)),
             "%s: an anonymous flex item's box was asked of a node that is not a text node of a flex container",
             box_subject_node((lxb_dom_node_t *)first, nbuf, sizeof nbuf));
-    if (!css_computed_keyword_is(container, "writing-mode", CSS_KEYWORD_HORIZONTAL_TB) ||
-        flex_container_axis_is_vertical(container, FLEX_AXIS_MAIN))
-        DFAILF("%s: an anonymous flex item is placed for `row` and `row-reverse` in `horizontal-tb`, the axis "
-               "core/layout/flex_line.c's main size for it is built for. Build the column main size (its line "
-               "boxes' height at the container's inner width)", box_subject(container, nbuf, sizeof nbuf));
-    a.main_vertical = false;
-    a.main_start = flex_container_start_margin(container, FLEX_AXIS_MAIN);
-    a.cross_start = flex_container_start_margin(container, FLEX_AXIS_CROSS);
-    a.start = fp_start_side(container, false);
-    n = flex_line_members(container, &m);
-    for (i = 0; i < n; i++)
-        if (m[i].first == first) me = &m[i];
-    DCHECKF(me != NULL && me->anonymous,
-            "%s: no anonymous flex item of this container starts at this node. A child text sequence is one item "
-            "and only its first text node names it, so a later node of the sequence is not a name for the item",
-            box_subject_node((lxb_dom_node_t *)first, nbuf, sizeof nbuf));
-    main = fp_main_offset(container, m, n, first, a, &border, &ms, &mend);
-    *w = border;
-    *x = fp_physical(a.main_start, main, border, used_value_content_px(container, false));
-    /* §9.4 step 11: "If a flex item has align-self: stretch, its computed cross size property is auto, and
-       neither of its cross-axis margins are auto, the used outer cross size is the used cross size of its flex
-       line"; an anonymous item's cross size and margins are their initial `auto` and 0. Otherwise its cross
-       size is step 7's hypothetical one, its line boxes' height at its used main size. */
-    line = fp_line_place(container, m, n, first, a, &start);
-    align = flex_cross_size_resolved_align(container, NULL);
-    if (align.value == CSS_KEYWORD_STRETCH || align.value == CSS_KEYWORD_NORMAL) {
-        cross = line;
-        share = 0.0;
-    } else {
-        cross = flex_cross_size_anonymous_lines(container, me, &fb, &lb);
-        share = fp_anonymous_cross_share(container, align, a);
-    }
-    diff = css_px_sub(line, cross);
-    /* css-align-3 §4.4's `safe`: an overflowing subject is aligned "as if the alignment mode were flow-start",
-       the cross-start side here. */
-    if (align.overflow == CSS_KEYWORD_SAFE && diff.px < 0.0) share = 0.0;
-    *h = cross;
-    *y = fp_physical(a.cross_start, css_px_add(start, css_px_scale(diff, share)), cross,
-                     used_value_content_px(container, true));
-    layout_job_scratch_free(m);
+    *x = *y = *w = *h = css_px(0.0);
+    p = fp_placed(container, first, &i);
+    if (p == NULL) return;
+    *x = p->x[i];
+    *y = p->y[i];
+    *w = p->w[i];
+    *h = p->h[i];
 }

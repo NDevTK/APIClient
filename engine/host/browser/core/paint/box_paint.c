@@ -40,6 +40,9 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"   /* css-display-3 §2.5's spliced child sequence — the range this walk steps */
 #include "core/layout/containment.h"
+#include "core/layout/flex_item.h"
+#include "core/layout/flex_line.h"
+#include "core/layout/flex_position.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/object_fit.h"
 #include "core/layout/line_box.h"    /* line_box_glyphs — CSS 2.1 §E.2 step 7.2.1's "the text", placed */
@@ -2005,6 +2008,48 @@ static bool bp_anon_cell_line_boxes(BpState *st, lxb_dom_element_t *part)
     return ok;
 }
 
+/* css-flexbox-1 §4: each child text sequence of flex container `el` "is wrapped in an anonymous block container flex
+   item", whose line boxes are CSS 2.1 §E.2 step 7.2.1's at the place core/layout/flex_position.h gives it. An element
+   item has offers of its own: §4.3 "Flex Item Z-Ordering" paints it "exactly the same as inline blocks". */
+static bool bp_anon_flex_line_boxes_ask(lxb_dom_element_t *el)
+{
+    FlexLineMember *m = NULL;
+    size_t n = 0, i;
+    CssPx x, y, w, h;
+    bool ready = true;
+
+    if (!flex_position_operands_ask(el) || !flex_line_members_ask(el, &m, &n)) return false;
+    for (i = 0; i < n && ready; i++) {
+        if (!m[i].anonymous) continue;
+        flex_position_anonymous_box(el, m[i].first, &x, &y, &w, &h);
+        ready = line_box_glyphs_ask(el, flex_item_text_sequence_run(el, m[i].first), line_box_available_width_stated(w));
+    }
+    layout_job_scratch_free(m);
+    return ready;
+}
+
+static bool bp_anon_flex_line_boxes(BpState *st, lxb_dom_element_t *el)
+{
+    FlexLineMember *m = NULL;
+    size_t n, i;
+    CssPx x0, y0, x, y, w, h;
+    bool ok = true, any = false;
+
+    LAYOUT_READ(bp_anon_flex_line_boxes_ask(el));
+    bp_scrolled_content_origin(el, &x0, &y0);
+    n = flex_line_members(el, &m);
+    for (i = 0; i < n && ok; i++) {
+        if (!m[i].anonymous) continue;
+        any = true;
+        flex_position_anonymous_box(el, m[i].first, &x, &y, &w, &h);
+        ok = bp_context_step_7_2_1(st, el, flex_item_text_sequence_run(el, m[i].first), line_box_available_width_stated(w),
+                                   css_px_add(x0, x), css_px_add(y0, y));
+    }
+    layout_job_scratch_free(m);
+    if (!any) bp_decline(st, BOX_PAINT_DECLINE_NO_INLINE_CONTEXT);
+    return ok;
+}
+
 static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
 {
     BlockFlowAnonBox *v;
@@ -2013,6 +2058,7 @@ static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
     bool ok = true;
 
     if (bp_is_table_part(el)) return bp_anon_cell_line_boxes(st, el);
+    if (flex_item_display_is_flex_container(css_computed_display(el))) return bp_anon_flex_line_boxes(st, el);
 
     if (block_flow_establishes_inline_context_served(el, "core/paint/box_paint.c's box_paint_ready")) {
         BlockFlowRun whole;
@@ -2290,6 +2336,7 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
     bool establishes, ready = true;
 
     if (bp_is_table_part(el)) return bp_anon_cell_line_boxes_ask(el);
+    if (flex_item_display_is_flex_container(css_computed_display(el))) return bp_anon_flex_line_boxes_ask(el);
 
     if (!block_flow_establishes_inline_context_ask(el, &establishes)) return false;
     if (establishes) {
