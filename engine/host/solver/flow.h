@@ -2561,8 +2561,10 @@ void  flow_observe_rung(Flow *f, int rung);
 void  flow_retire_fitness(Flow *f);
 /* A flow's path marks, read at one instant. `assumed_slot` is the decision slot of a fork's sibling arm when that
    arm takes absent application state as present, `env_slot` when it goes against an environment unknown's example
-   (decide.c's dec_fork_here), and -1 otherwise; at most one is a slot. */
-typedef struct { int forced, forced_by, pinned, peer_driven, peer_pinned, assumed_slot, env_slot; const char *priced_name; }
+   (decide.c's dec_fork_here), and -1 otherwise; at most one is a slot. `against` is the FlowForcedBy of the sibling's
+   own arm where its example contradicts it, FLOW_FORCED_NONE otherwise. */
+typedef struct { int forced, forced_by, pinned, peer_driven, peer_pinned, assumed_slot, env_slot; const char *priced_name;
+                 int against; }
     FlowPathMarks;
 /* The producer that first set a flow's `path_forced`, and for a branch its subject's root class (decide.c's
    decide_note_forced_arm): an attacker source alone, a root with a held precondition, an environment unknown, absent
