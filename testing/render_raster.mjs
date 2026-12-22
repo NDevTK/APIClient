@@ -386,7 +386,7 @@ async function drive(opts) {
     inheritedCoepReportOnly: 'unsafe-none', inheritedCoepReportOnlyEndpoint: '',
     inheritedReferrerPolicy: 'strict-origin-when-cross-origin',
     parentNavigable: 'u', openerNavigable: 'N', containerPolicy: 'null', ancestorOrigins: 'none', frameOwner: '-,-',
-    creationSandboxFlags: 'none',
+    creationSandboxFlags: 'none', aboutBaseUrl: '',
   }, cs);
   M.ccall('qjs_init', 'number', operands.map(() => 'number'), operands);
   while (M.ccall('qjs_load', 'number', [], []) === 1) {}   /* the load qjs_init began, a work quantum per call */

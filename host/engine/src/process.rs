@@ -491,6 +491,7 @@ impl EngineProcess {
             f.ancestor_origins,
             f.frame_owner,
             f.creation_sandbox_flags,
+            f.about_base_url,
         ];
         self.i32_call(Call::Init {
             html: html.to_vec(),
@@ -524,6 +525,7 @@ impl EngineProcess {
             f.ancestor_origins,
             f.frame_owner,
             f.creation_sandbox_flags,
+            f.about_base_url,
         ];
         self.i32_call(Call::Join {
             html: html.to_vec(),

@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 24;
+pub const VERSION: u16 = 25;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -23,7 +23,7 @@ pub const ENGINE_HEAP_MAX: u64 = 262_144 * 65_536;
 pub const MAX_FROM_ENGINE: u64 = ENGINE_HEAP_MAX + 64;
 
 /// The operands of qjs_init after the document, in the header's order (abi.rs's InitFacts).
-pub const INIT_FACTS: usize = 18;
+pub const INIT_FACTS: usize = 19;
 
 /// A message from the zone to the engine process.
 #[derive(Debug, PartialEq)]

@@ -83,6 +83,7 @@ function statement(url, creationSandboxFlags) {
     ancestorOrigins: 'none',
     frameOwner: '-,-',   // HTML §15.3.2: a document nothing embeds has no container frame element
     creationSandboxFlags,
+    aboutBaseUrl: '',   // HTML §7.4.5: a document created from a response has none
   };
 }
 

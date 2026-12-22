@@ -43,6 +43,8 @@
     X(METHOD, method, TOKEN)                   /* §7.4.5 step 6: `GET`, or `POST` with a POST resource */        \
     X(CONTENT_TYPE, contentType, TOKEN)        /* a POST resource's request content-type, else empty */         \
     X(BODY, body, TOKEN)                       /* its request body as RFC 4648 §4 base64, else `-` */           \
+    X(ABOUT_BASE_URL, aboutBaseUrl, TOKEN)     /* HTML §7.4.5's about base URL of a srcdoc document, else `-` */  \
+    X(SRCDOC, srcdoc, BASE64)                  /* its document resource (§4.8.5), else empty */                 \
     X(POLICY, policy, BASE64)                  /* the creator's CSP list's enforce policies (CSP §2.2) */        \
     X(POLICY_REPORT_ONLY, policyReportOnly, BASE64) /* …and its report policies */
 

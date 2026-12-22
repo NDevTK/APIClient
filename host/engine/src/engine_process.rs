@@ -137,6 +137,7 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
                     ancestor_origins: f(15),
                     frame_owner: f(16),
                     creation_sandbox_flags: f(17),
+                    about_base_url: f(18),
                 },
             ))
         }
@@ -167,6 +168,7 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
                     ancestor_origins: f(15),
                     frame_owner: f(16),
                     creation_sandbox_flags: f(17),
+                    about_base_url: f(18),
                 },
                 &arrival,
             ))

@@ -328,7 +328,8 @@ typedef struct {
     char *inherited_csp, *inherited_csp_report_only, *inherited_csp_self_origin, *inherited_coep,
          *inherited_coep_endpoint, *inherited_coep_report_only, *inherited_coep_report_only_endpoint,
          *inherited_referrer_policy;
-    char *parent_navigable, *opener_navigable, *container_policy, *ancestor_origins, *frame_owner, *arrival;
+    char *parent_navigable, *opener_navigable, *container_policy, *ancestor_origins, *frame_owner, *arrival,
+         *about_base_url;
 } QjsPendingDocument;
 
 static QjsPendingDocument *g_pending;
@@ -410,7 +411,8 @@ static void qjs_pending_free(QjsPendingDocument *p)
                        &p->inherited_csp_self_origin, &p->inherited_coep, &p->inherited_coep_endpoint,
                        &p->inherited_coep_report_only, &p->inherited_coep_report_only_endpoint,
                        &p->inherited_referrer_policy, &p->parent_navigable, &p->opener_navigable,
-                       &p->container_policy, &p->ancestor_origins, &p->frame_owner, &p->arrival };
+                       &p->container_policy, &p->ancestor_origins, &p->frame_owner, &p->arrival,
+                       &p->about_base_url };
     size_t i;
 
     DCHECK(p->decoded == NULL && p->scan == NULL && p->xscan == NULL,
@@ -431,7 +433,7 @@ static QjsPendingDocument *qjs_pending_new(const char *url, const char *top_leve
                                            const char *inherited_referrer_policy,
                                            const char *parent_navigable, const char *opener_navigable,
                                            const char *container_policy, const char *ancestor_origins,
-                                           const char *frame_owner,
+                                           const char *frame_owner, const char *about_base_url,
                                            SandboxFlags creation_flags, NavigationParams np)
 {
     QjsPendingDocument *p = calloc(1, sizeof *p);
@@ -452,6 +454,7 @@ static QjsPendingDocument *qjs_pending_new(const char *url, const char *top_leve
     p->container_policy = qjs_own(container_policy);
     p->ancestor_origins = qjs_own(ancestor_origins);
     p->frame_owner = qjs_own(frame_owner);
+    p->about_base_url = qjs_own(about_base_url);
     p->creation_flags = creation_flags;
     p->np = np;   /* moved: the pending record frees it */
     return p;
@@ -572,6 +575,8 @@ static SerializedPolicyContainer qjs_inherited_container(const char *csp, const 
 /* `frame_owner` is HTML §15.3.2 "The page"'s container frame element margins for this document's navigable,
  * parsed by the creating instance from the container element's attributes in core/css/css_presentational_hints.h's
  * grammar, `-,-` for a navigable with no container frame element (navigable_root_frame_owner). */
+/* `about_base_url` is HTML §7.4.5's about base URL of an iframe srcdoc document, whose bytes are then the document
+ * resource its embedder holds; empty for every other document. */
 /* `creation_sandbox_flags` is HTML §7.1.5 "Sandboxing"'s creation sandboxing flag set for this document's
  * navigable, separate from the container (§7.3.2.1 sets them in different steps). §7.1.5 reads the embedder's
  * iframe sandboxing flag set and its node document's active sandboxing flag set, which live in the creating
@@ -591,7 +596,7 @@ QJS_EXPORT int qjs_init(const char *html, unsigned html_len, const char *url, co
                         const char *parent_navigable, const char *opener_navigable,
                         const char *container_policy,
                         const char *ancestor_origins, const char *frame_owner,
-                        const char *creation_sandbox_flags)
+                        const char *creation_sandbox_flags, const char *about_base_url)
 {
     /* §7.1.5's set, parsed before anything is built from it; see the read below. */
     SandboxFlags creation_flags = 0;
@@ -652,10 +657,20 @@ QJS_EXPORT int qjs_init(const char *html, unsigned html_len, const char *url, co
         CHECK(url != NULL && *url && url_parse(&rec, url, strlen(url), NULL),
               "the host started this engine without a document ADDRESS — a document is loaded FROM somewhere, "
               "and every relative URL the page builds resolves against it");
+        CHECK(about_base_url != NULL, "the host stated no about base URL fact, not even the empty one");
+        DCHECK((*about_base_url != '\0') == !strcmp(url, "about:srcdoc") &&
+                   (!*about_base_url || (creation_flags & SANDBOX_ORIGIN)),
+               "a root document's address and its about base URL disagree on whether it is an iframe srcdoc document, "
+               "or it is one whose origin is not opaque, which its embedder's own instance holds");
         origin = (creation_flags & SANDBOX_ORIGIN) ? strdup("null") : url_serialize_origin(&rec);
         CHECK(origin != NULL, "the document address has no serializable origin, or OOM");
-        /* The novelty scope is the address's origin whatever the sandbox makes the principal: it qualifies how
-           this instance's relative addresses resolve, which a sandboxed document's do against its own URL. */
+        /* The novelty scope is the origin that this instance's relative addresses resolve against, whatever the
+           sandbox makes the principal: the address's, or an iframe srcdoc document's about base URL's. */
+        if (*about_base_url) {
+            url_record_free(&rec);
+            CHECK(url_parse(&rec, about_base_url, strlen(about_base_url), NULL),
+                  "the host stated an about base URL that is not an absolute URL");
+        }
         novelty_scope = url_serialize_origin(&rec);
         CHECK(novelty_scope != NULL, "the document address has no serializable origin, or OOM");
         url_record_free(&rec);
@@ -702,7 +717,7 @@ QJS_EXPORT int qjs_init(const char *html, unsigned html_len, const char *url, co
                                 inherited_csp_self_origin, inherited_coep, inherited_coep_endpoint,
                                 inherited_coep_report_only, inherited_coep_report_only_endpoint,
                                 inherited_referrer_policy, parent_navigable, opener_navigable, container_policy,
-                                ancestor_origins, frame_owner, creation_flags, np);
+                                ancestor_origins, frame_owner, about_base_url, creation_flags, np);
     g_pending->origin = origin;   /* taken */
     engine_parse_begin(g_pending, html, html_len, &response_headers, /*is_root*/ true);
     g_pending->response_headers = response_headers;   /* taken */
@@ -825,10 +840,10 @@ static void qjs_init_install(QjsPendingDocument *p)
                              serialized_response_permissions_policy(np->permissions_policy,
                                                                     np->permissions_policy_report_only),
                              np->sandbox_flags,
-                             /* §7.4's about base URL: NULL. This root document is created from a response, the
-                                arm §2.4.3 "Document base URLs" answers with the document's own address. */
-                             world_local_doc(), root_proxy, /*about_base_url*/ NULL,
-                             /*is_iframe_srcdoc*/ false);
+                             /* A document created from a fetched response has no about base URL, and §2.4.3
+                                "Document base URLs" then answers its own address. */
+                             world_local_doc(), root_proxy, *p->about_base_url ? p->about_base_url : NULL,
+                             /*is_iframe_srcdoc*/ *p->about_base_url != '\0');
         /* HTML §13.2.3.2 "Determining the character encoding"'s answer onto the Document, as
            core/frame/navigable.c does: the Document record is the realm builder's product, so this is the first
            moment there is anything to write it on. Without it DOM §4.5 "Interface Document"'s UTF-8 default
@@ -899,7 +914,8 @@ QJS_EXPORT int qjs_join(const char *html, unsigned html_len, const char *url, co
                         const char *parent_navigable, const char *opener_navigable,
                         const char *container_policy,
                         const char *ancestor_origins, const char *frame_owner,
-                        const char *creation_sandbox_flags, const char *arrival)
+                        const char *creation_sandbox_flags, const char *about_base_url,
+                        const char *arrival)
 {
     /* §7.1.5's set for this document's navigable, stated as in qjs_init. */
     SandboxFlags creation_flags = 0;
@@ -923,6 +939,9 @@ QJS_EXPORT int qjs_join(const char *html, unsigned html_len, const char *url, co
            "ONE frontier, and there is no session for them to be members of yet");
     CHECK(html != NULL, "a document joined this agent with no bytes at all — a join ADDS a Document, and there "
                         "is no tree to build from nothing");
+    DCHECK(about_base_url != NULL && !*about_base_url,
+           "an iframe srcdoc document was joined to this agent — its origin is opaque where another instance creates "
+           "it, and an opaque origin is an agent cluster of its own");
     /* The same two-sided read `qjs_init` makes. */
     DCHECK(html[html_len] == '\0',
            "a joined document's bytes carry no guard byte at their stated length — the ABI placement writes "
@@ -1000,7 +1019,7 @@ QJS_EXPORT int qjs_join(const char *html, unsigned html_len, const char *url, co
     p = qjs_pending_new(url, top_level_url, inherited_csp, inherited_csp_report_only, inherited_csp_self_origin,
                         inherited_coep, inherited_coep_endpoint, inherited_coep_report_only,
                         inherited_coep_report_only_endpoint, inherited_referrer_policy, parent_navigable,
-                        opener_navigable, container_policy, ancestor_origins, frame_owner, creation_flags, np);
+                        opener_navigable, container_policy, ancestor_origins, frame_owner, about_base_url, creation_flags, np);
     p->doc = doc;
     p->arrival = qjs_own(arrival);
     engine_parse_begin(p, html, html_len, &response_headers, /*is_root*/ false);

@@ -73,7 +73,8 @@ use crate::level1::{self, Level1};
 use crate::navigation_controller::{Applied, NavigationController, NavigationId, Traversal};
 use crate::notice::{
     self, Child, Create, Effect, HandedAct, Open, PersonActNotice, Provision, RouteSeed,
-    attest_person_act, declined, navigable_identity, sandbox_word, world_document,
+    SANDBOXED_ORIGIN, attest_person_act, declined, navigable_identity, sandbox_word,
+    world_document,
 };
 use crate::operations::{self, Handed};
 use crate::panel_document::Panel;
@@ -118,7 +119,6 @@ const UNLOAD_CHECK_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// HTML §7.1.5's flags this file reads, as notice.rs's SANDBOX_FLAGS orders them.
 const SANDBOXED_AUXILIARY_NAVIGATION: u16 = 1 << 1;
-const SANDBOXED_ORIGIN: u16 = 1 << 4;
 const SANDBOX_PROPAGATES_TO_AUXILIARY: u16 = 1 << 10;
 
 /// The engine every instance of the session runs: the shipped WASM module, compiled, or the native program the
@@ -442,6 +442,7 @@ fn facts_owned(f: &InitFacts<'_>) -> Vec<Vec<u8>> {
         f.ancestor_origins,
         f.frame_owner,
         f.creation_sandbox_flags,
+        f.about_base_url,
     ]
     .iter()
     .map(|b| b.to_vec())
@@ -469,6 +470,7 @@ fn facts_view(v: &[Vec<u8>]) -> InitFacts<'_> {
         ancestor_origins: &v[15],
         frame_owner: &v[16],
         creation_sandbox_flags: &v[17],
+        about_base_url: &v[18],
     }
 }
 
@@ -1353,6 +1355,7 @@ pub fn top_level_facts<'a>(
         ancestor_origins: b"none",
         frame_owner: b"-,-",
         creation_sandbox_flags: sandbox,
+        about_base_url: b"",
     }
 }
 
@@ -4512,6 +4515,33 @@ impl Session {
         // record does not carry. Next diff: the container's destination on navigable_notice.h's create record.
         // Its absence shows as `Sec-Fetch-Dest: iframe` on a <frame>'s cross-origin load.
         let marks = (c.provenance, c.driven, c.pinned);
+        if let Some(srcdoc) = &c.srcdoc {
+            // HTML §7.4.5's create navigation params from a srcdoc resource: the response is the creator's own markup,
+            // so nothing is sent. The document's origin is opaque by its flags, which seat_child reads from the zone's
+            // record (`sandbox`), and so is its agent cluster. The charset is that of the notice's text.
+            let load = Load::Loaded {
+                url: c.address.clone(),
+                headers: vec![Header {
+                    name: b"Content-Type".to_vec(),
+                    value: b"text/html;charset=utf-8".to_vec(),
+                }],
+                body: srcdoc.html.clone(),
+            };
+            self.loading.insert(c.child.clone(), Vec::new());
+            self.creating.insert(c.child.clone(), c.creator.clone());
+            return self.provisioned(
+                Provisioning {
+                    at,
+                    c,
+                    creator,
+                    sandbox,
+                    policy: container_policy,
+                    record,
+                    what,
+                },
+                load,
+            );
+        }
         let request = navigation_request(
             &c.address,
             "iframe",
@@ -4894,6 +4924,7 @@ impl Session {
             pinned: p.pinned,
             clock: p.clock,
             post: p.post,
+            srcdoc: None,
         };
         // HTML §7.1.5: the engine's statement can only add flags to the zone's record of the navigable.
         let sandbox = nav.sandbox | p.sandbox;
@@ -5076,6 +5107,10 @@ impl Session {
             ancestor_origins: c.ancestor_origins.as_bytes(),
             frame_owner: c.frame_owner.as_bytes(),
             creation_sandbox_flags: sandbox_flags.as_bytes(),
+            about_base_url: c
+                .srcdoc
+                .as_ref()
+                .map_or(&b""[..], |s| s.about_base_url.as_bytes()),
         };
         // An opaque origin holds no cookies; a tuple origin's document sees the store as a document of its
         // top-level traversable's site does.

@@ -178,6 +178,7 @@ fn seat(
         ancestor_origins: p.take("ancestor origins"),
         frame_owner: p.take("container frame element margins"),
         creation_sandbox_flags: p.take("creation sandboxing flags"),
+        about_base_url: p.take("about base URL"),
     };
     let facts_sandbox = facts.creation_sandbox_flags;
     // HTML §7.3.1.3: a navigable with no parent is a top-level traversable; a record states no opener the zone

@@ -245,6 +245,7 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, residue, arriv
       inheritedCoep, inheritedCoepEndpoint,
       inheritedCoepReportOnly, inheritedCoepReportOnlyEndpoint, inheritedReferrerPolicy,
       parentNavigable, openerNavigable, containerPolicy, ancestorOrigins, frameOwner, creationSandboxFlags,
+      aboutBaseUrl: '',
     }, cs);
 
     M.ccall('qjs_init', 'number', operands.map(() => 'number'), operands);

@@ -19243,6 +19243,7 @@ static int abi_pay(void)
             const char *jancestors = abi_take(&p, "ancestor origins");
             const char *jframe_owner = abi_take(&p, "container frame element margins");
             const char *jsandbox = abi_take(&p, "creation sandboxing flags");
+            const char *jabout_base_url = abi_take(&p, "about base URL");
             /* How the zone reached this document, a provenance word qjs_join CHECKs. */
             const char *jarrival = abi_take(&p, "arrival grade");
             char **grown;
@@ -19263,7 +19264,7 @@ static int abi_pay(void)
                    "notice's child, which a peer holds a WindowProxy for, so this frontier may not drain");
             jr = qjs_join(jhtml, (unsigned)jb_n, jurl, jdoc, jheaders, jtlu, jcsp, jcsp_ro, jcsp_self, jcoep,
                           jcoep_ep, jcoep_ro, jcoep_ro_ep, jreferrer_policy, jparent, jopener, jcontainer,
-                          jancestors, jframe_owner, jsandbox, jarrival);
+                          jancestors, jframe_owner, jsandbox, jabout_base_url, jarrival);
             DCHECK(jr == 0, "qjs_join refused the document this zone routed here");
             free(jheaders);
             free(jcsp);
@@ -19989,7 +19990,7 @@ static void abi_paint(const char *dir, const char *doc_id, const char *url)
    `<address><TAB><name><TAB><headers b64><TAB><document b64><TAB><top-level creation URL><TAB>
     <inherited CSP b64><TAB><CSP self-origin><TAB><COEP><TAB><COEP endpoint><TAB><COEP report-only><TAB>
     <COEP report-only endpoint><TAB><parent navigable><TAB><opener navigable><TAB><container policy><TAB>
-    <ancestor origins><TAB><creation sandboxing flags><TAB><peer reference>`,
+    <ancestor origins><TAB><creation sandboxing flags><TAB><about base URL><TAB><peer reference>`,
    verb first and tab separated, which is `wpt_runner.c`'s child channel's own shape rather than a second
    grammar. The LAST field is the one that is not a `qjs_init` parameter and not a fact about the Document at
    all: it is whether another agent created this navigable and still holds a WindowProxy for it, which decides
@@ -20021,7 +20022,7 @@ TF_UNIT int abi_main(int argc, char **argv)
     const char *verb, *url, *doc_id, *top_level_url, *csp_self, *coep, *coep_ep;
     const char *coep_ro, *coep_ro_ep, *referrer_policy, *parent, *opener, *container_policy, *ancestor_origins,
                 *frame_owner;
-    const char *creation_sandbox_flags, *referenced_f, *arrival_f;
+    const char *creation_sandbox_flags, *about_base_url, *referenced_f, *arrival_f;
     char *headers, *html, *csp, *csp_ro;
     size_t headers_n = 0, html_n = 0, csp_n = 0, csp_ro_n = 0;
     int r, referenced;
@@ -20176,6 +20177,8 @@ TF_UNIT int abi_main(int argc, char **argv)
           "with a word of its own, so an absent field is a caller that did not state which applies and this "
           "instance would run the scripts, submit the forms and relax the `document.domain` an embedder's "
           "`sandbox` attribute forbids");
+    /* HTML §7.4.5's about base URL of an iframe srcdoc document, empty for any other. */
+    about_base_url = abi_take(&p, "about base URL");
     /* AND THE NINETEENTH, WHICH IS NOT A DOCUMENT FACT AT ALL. The eighteen above are HTML §7.5.1's — they
        describe the Document this process builds — and this one describes the INSTANCE: whether some other
        agent created the navigable this document is the active document of, and therefore still holds a
@@ -20211,7 +20214,8 @@ TF_UNIT int abi_main(int argc, char **argv)
        not on that list at all: it arrives in the header block above, where a server put it. */
     r = qjs_init(html, (unsigned)html_n, url, doc_id, headers, top_level_url,
                  csp, csp_ro, csp_self, coep, coep_ep, coep_ro, coep_ro_ep, referrer_policy,
-                 parent, opener, container_policy, ancestor_origins, frame_owner, creation_sandbox_flags);
+                 parent, opener, container_policy, ancestor_origins, frame_owner, creation_sandbox_flags,
+                 about_base_url);
     DCHECK(r == 0, "qjs_init refused the document this process was handed");
     /* The root document's load, which the entry began, a work quantum per call (the ABI's `Load`). */
     while ((r = qjs_load()) == 1) {}

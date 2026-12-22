@@ -3513,41 +3513,14 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
     } else {
         /* A srcdoc frame reaches this arm only when `sandbox` makes its origin opaque: §7.3.2.1 step 1 comes
            before the step that gives about:srcdoc its creator's origin, and an opaque origin is its own agent
-           cluster (§8.1.2.2).
-
-           Two things must cross and the notice carries neither. The resource is bytes the provisioning record
-           already has a path for, reaching qjs_init as its document. The about base URL (HTML §7.4.5, §2.4.3) has
-           none, so it needs a notice field and a parameter at each step to that entry; without it the frame's
-           relative URLs fail to parse silently, since a peer's root document is not marked as an iframe srcdoc
-           document. Neither can be derived from what the record holds. Until then `<iframe sandbox srcdoc>`
-           would show an empty document whose scripts never run. */
-        if (document_resource != NULL)
-            DFAIL("§7.3.1.3's create reached its CROSS-INSTANCE arm for a child navigable that carries "
-                  "§7.4.2.2's DOCUMENT RESOURCE — an `<iframe sandbox srcdoc=\"…\">`, whose §7.1.5 sandboxed "
-                  "origin flag forces §7.3.2.1's determine-the-origin past its about:srcdoc step and into a "
-                  "fresh OPAQUE origin, so the frame is a document of another agent cluster and another "
-                  "INSTANCE. The notice below carries this navigable's address, origin, parent, container "
-                  "policy, ancestor origins, sandboxing flags and its creator's whole policy container, and it "
-                  "does NOT carry the document's own BYTES, nor §7.4's ABOUT BASE URL — TWO facts a srcdoc "
-                  "peer cannot derive and not one. Add §7.4.5's resource AND that base URL to "
-                  "navigable_notice.h's create table. THE TWO HALVES COST DIFFERENT AMOUNTS AND THE COMMENT "
-                  "ABOVE HOLDS THE LEDGER: the RESOURCE reaches a peer's qjs_init as the provisioning record's "
-                  "own bytes and needs nothing but this field, while the ABOUT BASE URL reaches nothing — "
-                  "qjs_init takes no about base URL at all, and main.c's root install states NULL for the one "
-                  "document_install now takes, because a root document is created FROM A RESPONSE and §2.4.3 "
-                  "answers for one with its own address. The value reaches a Document only through THIS file's "
-                  "realm-builder call, which is a CHILD realm of THIS agent and not a peer's root. So it is an "
-                  "ABI SIGNATURE and every hop to it, not a field — and the last hop, document_install's own "
-                  "parameter, is the one that already exists. A PREVIOUS CLAUSE HERE SAID THE REFUSAL WAS "
-                  "navigable_load_enqueue's, `the load a peer's host provisions included`, and THAT IS FALSE: "
-                  "that function is static in this file, is in no header, and has three call sites all here. "
-                  "A LATER CLAUSE SAID SUCH A PEER STILL REACHES core/dom/document.c's §2.4.3 step 1 assert, "
-                  "and that is retired too: step 1's condition is §4.8.5's CLASS, carried as a creation fact "
-                  "and stated FALSE by every root install, so a peer handed the resource alone answers step 3 "
-                  "— the address — and fails every relative URL SILENTLY. This refusal is the only thing "
-                  "standing there. THE CLASS IS NOT A THIRD FIELD: it is derived from the resource at the "
-                  "open, so a peer derives it from the resource too, and what must cross is still TWO. "
-                  "Both are entries of navigable_notice.h's create table, which every reader indexes by name");
+           cluster (§8.1.2.2). Its peer can derive neither the document resource nor the about base URL (§7.4.5,
+           §2.4.3), so both cross, and the base URL's presence is what says that the document is an iframe srcdoc
+           document. */
+        DCHECK((document_resource != NULL) == !strcmp(addr, "about:srcdoc"),
+               "a navigable created in a peer instance has a document resource and an address that disagree on "
+               "whether it holds an iframe srcdoc document");
+        DCHECK(document_resource == NULL || is_child,
+               "an auxiliary navigable was created with a document resource, which only an iframe's srcdoc gives");
         /* The notice. A child navigable's peer is told: its document's name and the creator's, for routing; its
            address and origin; its parent (§7.3.1.3); Permissions Policy §9.5's answer for its container; and
            the clone of the creator's policy container (§7.3.2.1), as text and self-origin. */
@@ -3638,6 +3611,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         /* CSP §2.2's list, its enforce and its report policies as the creator's container holds them. */
         char *policy_b64 = nav_notice_base64(creator_policy.csp);
         char *policy_report_only_b64 = nav_notice_base64(creator_policy.csp_report_only);
+        char *srcdoc_b64 = nav_notice_base64(document_resource ? document_resource : "");
         char clock[ENGINE_CLOCK_TOKEN_CAP];
         /* HTML §7.4.5 step 6's POST resource of the create's own navigate, for the zone's load of `addr`. */
         char *post_b64 = NULL;
@@ -3678,6 +3652,8 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
             [NAVIGABLE_CREATE_METHOD] = post ? "POST" : "GET",
             [NAVIGABLE_CREATE_CONTENT_TYPE] = post ? post->content_type : "",
             [NAVIGABLE_CREATE_BODY] = post ? post_b64 : "-",
+            [NAVIGABLE_CREATE_ABOUT_BASE_URL] = document_resource ? document_base_url(ctx) : "-",
+            [NAVIGABLE_CREATE_SRCDOC] = srcdoc_b64,
             [NAVIGABLE_CREATE_POLICY] = policy_b64,
             [NAVIGABLE_CREATE_POLICY_REPORT_ONLY] = policy_report_only_b64,
         };
@@ -3693,6 +3669,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         free(op);
         free(policy_b64);
         free(policy_report_only_b64);
+        free(srcdoc_b64);
         free(post_b64);
         free(parent_id);
         free(opener_id);
