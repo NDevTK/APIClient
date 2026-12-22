@@ -27,6 +27,7 @@
 #include "core/events/navigation_current_entry_change_event.h"
 #include "core/events/pop_state_event.h"
 #include "core/events/hash_change_event.h"
+#include "core/events/clipboard_event.h"
 #include "core/events/close_event.h"
 #include "core/events/before_unload_event.h"
 #include "core/events/security_policy_violation_event.h"
@@ -43,6 +44,7 @@
 #include "core/events/keyboard_event.h"
 #include "core/events/focus_event.h"
 #include "core/events/input_event.h"
+#include "core/editing/editor.h"
 #include "core/input/keyboard_event_manager.h"
 #include "core/events/event_path.h"
 #include "core/frame/window_proxy.h"   /* a Window target is handed to script as its WindowProxy */
@@ -948,6 +950,7 @@ static void event_declare_subclasses(JSContext *ctx)
     pointer_event_init(ctx);
     wheel_event_init(ctx);
     drag_event_init(ctx);
+    clipboard_event_init(ctx);
     keyboard_event_init(ctx);
     focus_event_init(ctx);
     input_event_init(ctx);   /* `InputEvent : UIEvent` */
@@ -955,17 +958,20 @@ static void event_declare_subclasses(JSContext *ctx)
     mouse_event_manager_init(ctx);
     mouse_wheel_event_manager_init(ctx);
     keyboard_event_manager_init(ctx);
+    editor_init(ctx);
 }
 
 /* The reverse of the declaration order, which is the order of the prototype chains. */
 static void event_free_subclasses(JSRuntime *rt)
 {
+    editor_free();
     keyboard_event_manager_free();
     mouse_wheel_event_manager_free();
     mouse_event_manager_free();
     input_event_free(rt);
     focus_event_free(rt);
     keyboard_event_free(rt);
+    clipboard_event_free(rt);
     drag_event_free(rt);
     wheel_event_free(rt);
     pointer_event_free(rt);
