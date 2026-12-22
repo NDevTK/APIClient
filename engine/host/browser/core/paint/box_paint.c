@@ -21,6 +21,7 @@
 #include "core/css/css_shadow.h"
 #include "core/css/style_image.h"
 #include "core/css/font_metrics.h"   /* a face's underline position, from its 'post' table */
+#include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 #include "core/fonts/open_type_metrics.h"
 #include "core/dom/document.h"       /* document_active_realm_of — CSS 2.1 §10.1's initial containing block is
@@ -1673,7 +1674,7 @@ static bool bp_new_line(const LineBoxGlyph *a, const LineBoxGlyph *b)
 
 static bool bp_is_space_glyph(const LineBoxGlyph *g)
 {
-    return g->glyph == open_type_metrics_glyph_id(installed_font_metrics(g->face), 0x20);
+    return g->glyph == open_type_metrics_glyph_id(font_data_metrics(g->face), 0x20);
 }
 
 /* css-text-decor-3 §2 "Line Decoration: Underline, Overline, and Strike-Through": decorating box `a`'s underline
@@ -1691,7 +1692,7 @@ typedef enum { BP_LINE_UNDER, BP_LINE_OVER, BP_LINE_THROUGH } BpLine;
 
 static bool bp_underline(BpState *st, const BpRun *r, lxb_dom_element_t *a, size_t from, size_t to, BpLine kind)
 {
-    InstalledFont face = css_first_available_font(a);
+    FontId face = css_first_available_font(a);
     double em = css_font_size_px(a).px, off, th;
     CssColor color;
     char *style;
@@ -1728,7 +1729,7 @@ static bool bp_underline(BpState *st, const BpRun *r, lxb_dom_element_t *a, size
         if (k + 1 < r->n && !bp_new_line(&r->g[k], &r->g[k + 1])) {
             x1 = r->g[k + 1].origin_x;
         } else {
-            const OpenTypeMetrics *m = installed_font_metrics(r->g[k].face);
+            const OpenTypeMetrics *m = font_data_metrics(r->g[k].face);
             double adv = (double)open_type_metrics_advance_width(m, r->g[k].glyph) / m->units_per_em;
 
             x1 = css_px_add(r->g[k].origin_x, css_px_scale(css_font_size_px(r->g[k].style), adv));

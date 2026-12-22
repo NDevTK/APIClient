@@ -155,7 +155,7 @@ typedef struct {
     /* The installed face css-fonts-4 §5.2 renders a character with, chosen once at collection so the advance
        summed and the glyph painted are one face's, and whether Chrome draws it with synthetic bold
        (core/fonts/font_matching.h). Only a character has one. */
-    InstalledFont face;
+    FontId face;
     bool synthetic_bold;
     /* A character's shaped advance at its element's `font-size`: its cluster's whole advance when it begins one,
        zero inside one. Written by the shape phase; a tab's is unused, since §4.2's tab stop is positioned where
@@ -206,7 +206,7 @@ typedef struct {
 /* One shape run: the characters `[lo, hi)`, consecutive items of one item run and one face, shaped together. */
 typedef struct {
     size_t lo, hi;
-    InstalledFont face;
+    FontId face;
     UScriptCode script;
     bool rtl;
     SmallCapsRun caps;              /* css-fonts-4 §6.6's `font-variant-caps` over these characters */
@@ -530,7 +530,7 @@ bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_d
 
 /* Item `i`'s face, for the character kind only: the one it was shaped in and its glyphs are drawn from
    (core/fonts/font_matching.h). */
-InstalledFont text_run_measure_item_face(const TextRunMeasure *m, size_t i);
+FontId text_run_measure_item_face(const TextRunMeasure *m, size_t i);
 /* …and whether its glyphs are drawn with synthetic bold. */
 bool text_run_measure_item_synthetic_bold(const TextRunMeasure *m, size_t i);
 /* The size in CSS pixels its glyphs are set at: its element's `font-size`, or core/fonts/small_caps.h's for a
