@@ -165,7 +165,11 @@ async function waitForRoom(needMiB, id) {
 
 /* One seed's engine run, started once the cgroup's room exceeds the cap plus 500 MiB, under a soft
    `prlimit --data` of the cap. At the wall backstop the zone is asked to stop (SIGTERM, its own park-and-print
-   path) and GRACE_S later its process group is killed; each is its own terminal event, never DONE. */
+   path) and GRACE_S later its process group is killed; each is its own terminal event, never DONE. The backstop
+   counts from the seed's document (`@SEED`): the host's first run of an engine compiles its module, tens of seconds of
+   CPU before any engine runs, so a clock from the spawn would measure the compiler (`seedS` states what came before).
+   A host that states no seed within SEED_S is stopped by that. */
+const SEED_S = 600;
 async function runSeed(art, seed, outDir, backstopS, capMiB) {
   const { room, waitedS } = await waitForRoom(capMiB + 500, seed.id);
   /* The host's profile, fresh for each seed, so no seed's run starts from another's product. */
@@ -174,6 +178,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
                 '--engine', join(art, 'qjs.wasm'), '--store', STORE, '--user-data-dir', userData,
                 '--net-process', join(art, 'apiclient-net-process'), ...trustAnchorArgs(), '--seed', seed.url];
   const t0 = Date.now();
+  let seedS = null;
   const child = spawn('nice', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let lastResult = null, partials = 0, deltaBytes = 0, parkBytes = 0, otherStdout = 0;
   const fold = resultFold();
@@ -218,6 +223,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     counts[r.name] = (counts[r.name] || 0) + 1;
     records.push(r);
     const b = r.body || {};
+    if (r.name === '@SEED' && seedS === null) seedS = (Date.now() - t0) / 1000;
     if (r.name === '@SEND') {
       const dest = (b.headers || []).find((h) => /^sec-fetch-dest:/i.test(h));
       sends.push({ order: sends.length, atMs: Date.now() - t0, method: b.method, url: b.url, hop: b.hop,
@@ -232,12 +238,12 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     else if (r.name === '@WHY' && !why) why = b;
     else if (r.name === '@E' && !err) err = b;
   });
-  let stopAskedS = null, killedS = null, stoppedByCensus = false;
+  let stopAskedS = null, killedS = null, stoppedByCensus = false;   /* seconds since the spawn */
   const timer = setInterval(() => {
     const s = (Date.now() - t0) / 1000;
     /* The stop request goes to the zone alone (nice and prlimit exec it, so it holds the child's pid): the
        engine process must keep running for the zone to park it and print the result. */
-    if (stopAskedS === null && (s >= backstopS || censusStop)) {
+    if (stopAskedS === null && (s >= (seedS === null ? SEED_S : seedS + backstopS) || censusStop)) {
       stopAskedS = Math.round(s); stoppedByCensus = censusStop;
       try { process.kill(child.pid, 'SIGTERM'); } catch { /* ended */ }
     }
@@ -274,7 +280,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   }
   const summary = {
     id: seed.id, url: seed.url, control: !!seed.control, artifacts: art, revision: stampOf(art).head,
-    regime: stampOf(art).assertRegime, started: new Date(t0).toISOString(), wallS, backstopS, capMiB,
+    regime: stampOf(art).assertRegime, started: new Date(t0).toISOString(), wallS, seedS, backstopS, capMiB,
     roomAtStartMiB: room, waitedForRoomS: waitedS, load1AtStart: os.loadavg()[0],
     exit: { code, signal }, stop: { askedS: stopAskedS, killedS, byCensus: stoppedByCensus }, terminal,
     seed: (records.find((r) => r.name === '@SEED') || {}).body || null,
@@ -290,7 +296,9 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
        `@RESULTDELTA` partials ('deltas'), which `foldLost` says could not be folded. */
     resultFrom, resultPartials: partials, deltaBytes, foldLost, resultBytes, resultsOverCap, lastPrintedKept,
     parkBytes, stderrOverCap,
-    parks: records.filter((r) => r.name === '@PARKED').map((r) => r.body),
+    /* Each instance whose frontier was written down: what it rested on, and what was written once it was. */
+    parks: records.filter((r) => r.name === '@PARKING').map((r) => ({ ...r.body,
+      ...records.find((q) => q.name === '@PARKED' && q.body.instance === r.body.instance)?.body })),
     /* The widest step of each kind (engine.h's engine_step_widest_json); null where no whole result was printed. */
     stepWidest: result && result._cold ? result._cold.stepWidest ?? null : null,
     pageErrors: result && Array.isArray(result.pageErrors) ? result.pageErrors.map((m) => String(m).slice(0, 400)) : null,
@@ -329,9 +337,10 @@ function pageApiOf(requests) {
    and an engine record names the construct that ended the run. */
 function terminalOf({ code, signal, why, err, panic, stopAskedS, killedS, result, parks = [] }) {
   /* A park's `@PARKING` with no `@PARKED` after it: the write its engine was inside. */
-  const open = parks.filter((p) => p.name === '@PARKING').length - parks.filter((p) => p.name === '@PARKED').length;
-  const unended = open > 0 ? `, ${open} engine(s) inside a park (${parks.filter((p) => p.name === '@PARKING')
-    .map((p) => p.body.members).join(', ')} members asked)` : '';
+  const written = new Set(parks.filter((p) => p.name === '@PARKED').map((p) => p.body.instance));
+  const open = parks.filter((p) => p.name === '@PARKING' && !written.has(p.body.instance));
+  const unended = open.length ? `, inside the park of ${open.map((p) =>
+    `${p.body.person ? 'the person\'s' : 'solving'} instance ${p.body.instance}`).join(', ')}` : '';
   if (killedS !== null) return { kind: 'backstop-killed', at: `asked to stop at ${stopAskedS}s, killed at ${killedS}s${unended}` };
   if (why) return { kind: why.cond === null ? 'DCHECK/DFAIL' : why.cond === 'unreachable' ? 'DFAIL'
                          : why.phase === 'assert' ? 'DCHECK' : 'WHY:' + why.phase,

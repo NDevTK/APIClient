@@ -14,7 +14,8 @@ use crate::panel_document::{
     self, Count, Detail, PanelIntent, PanelState, RowRef, RowTone, RowView, Tab,
 };
 use crate::record_detail::{DetailLine, Lines};
-use crate::record_list::{Paged, counted};
+use crate::record_list::Paged;
+use crate::record_row::counted;
 use crate::text_filter::Words;
 
 /// One construct: the order the zone first learned it in, and its row in each partition that crossed it.
