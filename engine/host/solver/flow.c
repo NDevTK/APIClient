@@ -5424,6 +5424,18 @@ FlowArrival flow_deliver_entry_at(JSValueConst e)
 
 static void flow_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v);
 
+/* The queue `*q`, which holds nothing, minted around its first entry `e`. The Array is placed once it holds the entry:
+   either allocation may ask the frontier for memory, and a sale reads every member's queues (engine_queue_len). */
+static void flow_queue_mint(JSContext *ctx, JSValue *q, JSValue e)
+{
+    JSValue a = JS_NewArray(ctx);
+
+    DCHECK(JS_IsUndefined(*q), "a flow's queue was minted over one standing");
+    CHECK(!JS_IsException(a), "flow: OOM allocating a flow's queue");
+    flow_list_put(ctx, a, 0, e);
+    *q = a;
+}
+
 /* See flow.h. The position is a binary search over the due points (an upper bound); the shift is the take's. */
 void flow_queue_insert_due(JSContext *ctx, JSValue *q, int n, JSValue e)
 {
@@ -5432,10 +5444,9 @@ void flow_queue_insert_due(JSContext *ctx, JSValue *q, int n, JSValue e)
 
     DCHECK(q != NULL && n >= 0 && (n == 0 || JS_IsObject(*q)),
            "an entry was inserted into a queue with entries and no Array standing");
-    if (!JS_IsObject(*q)) {
-        JS_FreeValue(ctx, *q);
-        *q = JS_NewArray(ctx);
-        CHECK(!JS_IsException(*q), "flow: OOM allocating a flow's queue");
+    if (n == 0) {
+        flow_queue_mint(ctx, q, e);
+        return;
     }
     while (lo < hi) {
         const int mid = lo + (hi - lo) / 2;
@@ -5749,12 +5760,8 @@ void flow_world_commit_push_at(JSContext *ctx, Flow *f, int slot, const char *ve
     flow_list_put(ctx, e, 1, JS_NewInt32(ctx, taken));
     flow_list_put(ctx, e, 2, JS_NewInt32(ctx, (int)arm));
     flow_list_put(ctx, e, 3, JS_NewInt64(ctx, at));
-    if (!JS_IsObject(f->deliver_world_q)) {
-        JS_FreeValue(ctx, f->deliver_world_q);
-        f->deliver_world_q = JS_NewArray(ctx);
-        CHECK(!JS_IsException(f->deliver_world_q), "flow: OOM allocating a flow's delivery-world record");
-    }
-    flow_list_put(ctx, f->deliver_world_q, (uint32_t)(slot >= 0 ? slot : flow_world_commits(f)), e);
+    if (!JS_IsObject(f->deliver_world_q)) flow_queue_mint(ctx, &f->deliver_world_q, e);
+    else flow_list_put(ctx, f->deliver_world_q, (uint32_t)(slot >= 0 ? slot : flow_world_commits(f)), e);
     cow_engine_write_end();
     /* And the ledger's own count, raised on the line that performs the append. This is the only site that appends
        (the fork shares its parent's entries and states nothing), so a row on a flow that was never counted here is
@@ -6047,10 +6054,10 @@ static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCo
     for (i = 0; i < argc; i++)
         flow_list_put(ctx, e, (uint32_t)(JOB_HDR + i), JS_DupValue(ctx, argv[i]));
     at = job_queue_len(*q);
-    if (!JS_IsObject(*q)) {
-        JS_FreeValue(ctx, *q);
-        *q = JS_NewArray(ctx);
-        CHECK(!JS_IsException(*q), "flow: OOM allocating a flow's job queue");
+    if (at == 0) {
+        flow_queue_mint(ctx, q, e);
+        cow_engine_write_end();
+        return;
     }
     /* An earlier arrival goes in front of the entries stamped after it, shifting them up by one, so the queue stays
        in stamp order; job_pick_index still takes a microtask before any task. */
