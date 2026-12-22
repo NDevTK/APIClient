@@ -1521,6 +1521,18 @@ void idl_install_accessor_at(JSContext *ctx, JSValueConst target, const char *na
 #define idl_install_accessor(ctx, target, name, getter, magic, setter) \
     idl_install_accessor_at((ctx), (target), (name), (getter), (magic), (setter), IDL_SITE)
 
+/* The members of one interface that need no conversion, from a table of quickjs rows: read-only attributes
+ * (JS_CGETSET_MAGIC_DEF), operations taking nothing (JS_CFUNC_DEF, JS_CFUNC_MAGIC_DEF) and constants
+ * (JS_PROP_INT32_DEF). A row states a name, a body and a magic; the property attributes are Web IDL §3.7.5
+ * Constants', §3.7.6 Attributes' and §3.7.7 Operations', never the row macro's, which are ECMA-262 §17's and leave
+ * a built-in out of for-in. JS_SetPropertyFunctionList, which obeys the row, is for the ECMAScript objects of
+ * core/intl and is poisoned below for every file that declares an interface. */
+void idl_install_members_at(JSContext *ctx, JSValueConst target, const JSCFunctionListEntry *rows, int n,
+                            const char *at_file, int at_line);
+#define idl_install_members(ctx, target, rows) \
+    idl_install_members_at((ctx), (target), (rows), (int)(sizeof(rows) / sizeof((rows)[0])), IDL_SITE)
+#pragma GCC poison JS_SetPropertyFunctionList
+
 /* An interface object that states its IDL's exposure, through the same gate as the member installers: Web IDL
  * §3.3.13 [SecureContext] removes the interface's property on the global as well as its members ("there will
  * be no \"HeartbeatSensor\" property on Window"). When not exposed nothing is minted or defined, so

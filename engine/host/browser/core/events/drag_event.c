@@ -183,7 +183,7 @@ void drag_event_install_protos(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "DragEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "DragEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_de_proto, (int)(sizeof(js_de_proto) / sizeof(js_de_proto[0])));
+    idl_install_members(ctx, proto, js_de_proto);
     JS_SetClassProto(ctx, g_de_class, JS_DupValue(ctx, proto));
     ctor = idl_step_constructor(ctx, "DragEvent", g_ctor_stepid);
     CHECK(!JS_IsException(ctor), "the DragEvent interface object could not be allocated");

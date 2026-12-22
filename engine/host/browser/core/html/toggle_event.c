@@ -211,7 +211,7 @@ static void toggle_event_install_realm(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "ToggleEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "ToggleEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_te_proto, (int)(sizeof(js_te_proto) / sizeof(js_te_proto[0])));
+    idl_install_members(ctx, proto, js_te_proto);
     JS_SetClassProto(ctx, g_te_class, JS_DupValue(ctx, proto));
 
     ctor = idl_step_constructor(ctx, "ToggleEvent", g_ctor_stepid);

@@ -919,13 +919,14 @@ const CALL_FORMS = new Map(Object.entries({
 const TARGET_FORMS = new Map(Object.entries({
   idl_interface_tag:          1,
   JS_SetPropertyFunctionList: 1,
+  idl_install_members:        1,
   event_target_install_handlers: 1,
   byte_reader_install:        1,
 }));
 
 /* A `JSCFunctionListEntry` row. The name is the first argument of the entry macro; a table is read only when
-   something hands it to JS_SetPropertyFunctionList, so a table that is declared and never installed is not
-   credited with anything. */
+   something hands it to idl_install_members or JS_SetPropertyFunctionList, so a table that is declared and never
+   installed is not credited with anything. */
 const ENTRY_RE = /\b(JS_C(?:FUNC|GETSET)\w*_DEF|JS_PROP_\w+_DEF|JS_ALIAS\w*_DEF|JS_OBJECT_DEF)\s*\(/g;
 /* The same question of a JSCFunctionListEntry row, answered by the macro that builds it. `JS_ALIAS*_DEF` and
    `JS_OBJECT_DEF` are undeclared: an alias is a second name for a member defined elsewhere, and an object
@@ -2987,24 +2988,24 @@ export function installedMembers(paths, env) {
     }
 
     /* 2. the JSCFunctionListEntry tables, read only where one is installed */
-    for (const site of callSites(masked, "JS_SetPropertyFunctionList")) {
+    for (const form of ["idl_install_members", "JS_SetPropertyFunctionList"]) for (const site of callSites(masked, form)) {
       const f = fnAt(site.at);
       if (!f) continue;
       const R = scoped(f);
       const tableExpr = stripCast(site.args[2] || "");
       const t = /^[A-Za-z_]\w*$/.test(tableExpr) ? R.rows(tableExpr) : null;
-      if (!t) { report(site.at, "JS_SetPropertyFunctionList", tableExpr); continue; }
+      if (!t) { report(site.at, form, tableExpr); continue; }
       for (const row of t.rows) {
         ENTRY_RE.lastIndex = 0;
         const m = ENTRY_RE.exec(row);
-        if (!m) { report(site.at, `JS_SetPropertyFunctionList/${tableExpr}`, row); continue; }
+        if (!m) { report(site.at, `${form}/${tableExpr}`, row); continue; }
         const open = row.indexOf("(", m.index);
         const end = matchAt(row, open);
         const args = splitTop(row.slice(open + 1, end - 1));
         const names = R.strings(args[0] || "", null);
         if (!names) { report(site.at, `${m[1]} in ${tableExpr}`, args[0] || ""); continue; }
         const noop = /\bjs_noop\b/.test(row);
-        emit(names, noop, f, stripCast(site.args[1] || ""), site.at, `JS_SetPropertyFunctionList/${tableExpr}`,
+        emit(names, noop, f, stripCast(site.args[1] || ""), site.at, `${form}/${tableExpr}`,
              ENTRY_KIND(m[1]));
       }
     }

@@ -900,8 +900,7 @@ void file_reader_install_proto(JSContext *ctx)
     idl_interface_tag(ctx, proto, "FileReader");
     /* §6.2.1 Event Handler Content Attributes' six, which that section lists ON this interface. */
     event_target_install_handlers(ctx, proto, EH_FILE_READER);
-    JS_SetPropertyFunctionList(ctx, proto, FR_CONSTANTS,
-                               (int)(sizeof(FR_CONSTANTS) / sizeof(FR_CONSTANTS[0])));
+    idl_install_members(ctx, proto, FR_CONSTANTS);
     idl_install_accessor(ctx, proto, "readyState", js_fr_get, FR_GET_READY_STATE, -1);
     idl_install_accessor(ctx, proto, "result", js_fr_get, FR_GET_RESULT, -1);
     idl_install_accessor(ctx, proto, "error", js_fr_get, FR_GET_ERROR, -1);
@@ -916,8 +915,7 @@ void file_reader_install_proto(JSContext *ctx)
        moved. */
     ctor = idl_step_constructor(ctx, "FileReader", g_id_ctor);
     CHECK(!JS_IsException(ctor), "the FileReader interface object could not be allocated");
-    JS_SetPropertyFunctionList(ctx, ctor, FR_CONSTANTS,
-                               (int)(sizeof(FR_CONSTANTS) / sizeof(FR_CONSTANTS[0])));
+    idl_install_members(ctx, ctor, FR_CONSTANTS);
     JS_SetConstructor(ctx, ctor, proto);
     idl_interface_object_inherit(ctx, ctor, proto);   /* `interface FileReader : EventTarget` */
     /* THE HANDOVER IS LAST: JS_SetClassProto TAKES the reference, so `proto` is this function's until the realm

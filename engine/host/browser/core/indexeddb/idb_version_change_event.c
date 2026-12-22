@@ -273,7 +273,7 @@ static void idb_version_change_event_install_realm(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "IDBVersionChangeEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "IDBVersionChangeEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_vce_proto, (int)(sizeof js_vce_proto / sizeof js_vce_proto[0]));
+    idl_install_members(ctx, proto, js_vce_proto);
     JS_SetClassProto(ctx, g_vce_class, JS_DupValue(ctx, proto));
 
     ctor = idl_step_constructor(ctx, "IDBVersionChangeEvent", g_ctor_stepid);

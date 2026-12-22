@@ -557,7 +557,7 @@ void pointer_event_install_protos(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "PointerEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "PointerEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_pe_proto, (int)(sizeof(js_pe_proto) / sizeof(js_pe_proto[0])));
+    idl_install_members(ctx, proto, js_pe_proto);
     /* Web IDL §3.3.13 leaves the member out of a realm that is no secure context, and a page tests for it
        before it calls it. */
     idl_install_method_exposed(ctx, proto, "getCoalescedEvents", g_coalesced_id, IDL_SECURE_CONTEXT);

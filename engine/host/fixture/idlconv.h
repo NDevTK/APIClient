@@ -18,6 +18,20 @@ static const char HTML_IDLCONV[] =
     "  function () { new MutationObserver(undefined); }, function () { new ResizeObserver(); },"
     "  function () { requestIdleCallback(undefined); }, function () { new IntersectionObserver(null); }"
     " ].map(icT).join());"
+    /* §3.7.5 to §3.7.7: an interface's members are enumerable, and §3.4.10 [LegacyUnforgeable] isTrusted is each
+       event's own. `d` names a descriptor's flags. */
+    "function icD(o, k) { var d = Object.getOwnPropertyDescriptor(o, k); return d ? (d.get ? 'a' : 'v') +"
+    "  (d.writable ? 'w' : '') + (d.enumerable ? 'e' : '') + (d.configurable ? 'c' : '') : 'none'; }"
+    "var icE = new MouseEvent('x'), icK = []; for (var icX in icE) icK.push(icX);"
+    "icS('/api/ic-forin', ['isTrusted', 'pageX', 'view', 'type', 'preventDefault', 'NONE', 'initEvent', 'constructor']"
+    "  .map(function (k) { return icK.includes(k) ? 1 : 0; }).join(''));"
+    "icS('/api/ic-desc', [[Event.prototype, 'type'], [Event.prototype, 'composedPath'], [Event, 'AT_TARGET'],"
+    "  [Event.prototype, 'isTrusted'], [icE, 'isTrusted'], [Request.prototype, 'url'], [Request.prototype, 'clone'],"
+    "  [Response.prototype, 'body'], [Response, 'error'], [ProgressEvent.prototype, 'loaded'], [WebSocket, 'OPEN'],"
+    "  [Node.prototype, 'TEXT_NODE']].map(function (a) { return icD(a[0], a[1]); }).join());"
+    "icS('/api/ic-trusted', [JSON.stringify(new Event('x')), Object.getOwnPropertyDescriptor(icE, 'isTrusted').get ==="
+    "  Object.getOwnPropertyDescriptor(new MouseEvent('y'), 'isTrusted').get, icT(function () {"
+    "  Object.defineProperty(icE, 'isTrusted', {value: true}); }), Object.keys(icE).join(), Object.keys(Event.prototype).join()].join('|'));"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

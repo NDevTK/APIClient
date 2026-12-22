@@ -275,8 +275,7 @@ void error_event_install_realm(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "ErrorEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "ErrorEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_ee_proto,
-                               (int)(sizeof(js_ee_proto) / sizeof(js_ee_proto[0])));
+    idl_install_members(ctx, proto, js_ee_proto);
 
     ctor = idl_step_constructor(ctx, "ErrorEvent", g_ctor_stepid);
     CHECK(!JS_IsException(ctor), "the ErrorEvent interface object could not be allocated");

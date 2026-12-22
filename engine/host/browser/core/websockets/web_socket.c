@@ -812,7 +812,7 @@ void web_socket_install_realm(JSContext *ctx)
     proto = event_target_derived_proto(ctx);   /* `interface WebSocket : EventTarget` */
     idl_interface_tag(ctx, proto, "WebSocket");
     event_target_install_handlers(ctx, proto, EH_WEB_SOCKET);
-    JS_SetPropertyFunctionList(ctx, proto, WS_CONSTANTS, (int)(sizeof(WS_CONSTANTS) / sizeof(WS_CONSTANTS[0])));
+    idl_install_members(ctx, proto, WS_CONSTANTS);
     idl_install_accessor(ctx, proto, "url", js_ws_get, WS_GET_URL, -1);
     idl_install_accessor(ctx, proto, "readyState", js_ws_get, WS_GET_READY_STATE, -1);
     idl_install_accessor(ctx, proto, "bufferedAmount", js_ws_get, WS_GET_BUFFERED_AMOUNT, -1);
@@ -824,7 +824,7 @@ void web_socket_install_realm(JSContext *ctx)
 
     ctor = idl_step_constructor(ctx, "WebSocket", g_ctor_id);
     CHECK(!JS_IsException(ctor), "the WebSocket interface object could not be allocated");
-    JS_SetPropertyFunctionList(ctx, ctor, WS_CONSTANTS, (int)(sizeof(WS_CONSTANTS) / sizeof(WS_CONSTANTS[0])));
+    idl_install_members(ctx, ctor, WS_CONSTANTS);
     JS_SetConstructor(ctx, ctor, proto);
     global = JS_GetGlobalObject(ctx);
     idl_define_global_property_reference(ctx, global, "WebSocket", ctor);

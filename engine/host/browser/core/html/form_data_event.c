@@ -181,7 +181,7 @@ static void form_data_event_install_proto(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "FormDataEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "FormDataEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_fde_proto, (int)(sizeof(js_fde_proto) / sizeof(js_fde_proto[0])));
+    idl_install_members(ctx, proto, js_fde_proto);
     JS_SetClassProto(ctx, g_fde_class, proto);
 }
 

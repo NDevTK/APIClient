@@ -239,8 +239,7 @@ void node_filter_install(JSContext *ctx, JSValueConst global)
        left all sixteen constants below attributed to no interface at all. */
     JSValue obj = idl_callback_interface_object(ctx, "NodeFilter");
 
-    JS_SetPropertyFunctionList(ctx, obj, js_node_filter_consts,
-                               (int)(sizeof(js_node_filter_consts) / sizeof(js_node_filter_consts[0])));
+    idl_install_members(ctx, obj, js_node_filter_consts);
     idl_members_excluded(ctx, obj, "NodeFilter", NODE_FILTER_EXCLUDED,
                          (int)(sizeof(NODE_FILTER_EXCLUDED) / sizeof(NODE_FILTER_EXCLUDED[0])),
                          "Web IDL §3.11.1 \"Legacy callback interface object\" places only constants on "

@@ -256,8 +256,7 @@ void navigation_current_entry_change_event_install_protos(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "NavigationCurrentEntryChangeEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "NavigationCurrentEntryChangeEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_nce_proto,
-                               (int)(sizeof(js_nce_proto) / sizeof(js_nce_proto[0])));
+    idl_install_members(ctx, proto, js_nce_proto);
     JS_SetClassProto(ctx, g_nce_class, JS_DupValue(ctx, proto));
 
     /* §3.7.1's interface object, on THIS realm's global — one per realm, whose `prototype` is the prototype

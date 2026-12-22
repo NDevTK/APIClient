@@ -54,6 +54,7 @@ static int     g_ready;
 /* Event.prototype is per realm (Web IDL §3.7), in the context's class-proto slot: a C member runs in the realm
    that defined it, so a shared prototype would answer every document out of one realm. */
 static JSClassID g_event_class;
+static JSClassID g_is_trusted_slot = JS_INVALID_CLASS_ID;   /* this realm's isTrusted getter */
 static int     g_ctor_stepid = -1;
 /* Declared once per agent, since the member pool is sealed after init, and installed in every realm. */
 static int g_cancel_bubble_setid = -1, g_return_value_setid = -1, g_init_event_id = -1;
@@ -388,7 +389,7 @@ void event_clear_targets(JSContext *ctx, JSValueConst ev)
 static JSValue event_make_proto(JSContext *ctx, JSValueConst proto, JSValueConst type, bool bubbles,
                                 bool cancelable, bool composed, bool trusted)
 {
-    JSValue ev, slots;
+    JSValue ev, slots, getter;
     JSAtom k;
     int attached;
 
@@ -396,6 +397,17 @@ static JSValue event_make_proto(JSContext *ctx, JSValueConst proto, JSValueConst
     ev = JS_NewObjectProto(ctx, proto);
     if (JS_IsException(ev))
         return ev;
+    /* [LegacyUnforgeable] isTrusted (Web IDL §3.4.10): an own accessor, not configurable, whose getter every event
+       of the realm shares (Chrome 159 keeps one per event interface). */
+    k = JS_NewAtom(ctx, "isTrusted");
+    getter = realm_value_get(ctx, g_is_trusted_slot);
+    CHECK(k != JS_ATOM_NULL && JS_DefineProperty(ctx, ev, k, JS_UNDEFINED, getter, JS_UNDEFINED,
+                                                 JS_PROP_GETSET | JS_PROP_ENUMERABLE | JS_PROP_HAS_GET |
+                                                     JS_PROP_HAS_SET | JS_PROP_HAS_CONFIGURABLE |
+                                                     JS_PROP_HAS_ENUMERABLE) >= 0,
+          "an event's isTrusted could not be defined on it");
+    JS_FreeValue(ctx, getter);
+    JS_FreeAtom(ctx, k);
     slots = idl_slots_new(ctx);
     k = JS_ValueToAtom(ctx, g_key);
     CHECK(!JS_IsException(slots) && k != JS_ATOM_NULL, "the Event slot record allocation failed");
@@ -492,9 +504,10 @@ JSValue event_new_untrusted_of(JSContext *ctx, JSValueConst type, bool bubbles, 
 }
 
 /* §2.2's read-only attributes, over the record. `magic` indexes SLOT_NAME. */
+enum { EVENT_SLOT_IS_TRUSTED = 7 };
 static const char *const SLOT_NAME[] = {
-    "type", "target", "currentTarget", "eventPhase", "bubbles", "cancelable", "composed", "isTrusted",
-    "timeStamp",
+    "type", "target", "currentTarget", "eventPhase", "bubbles", "cancelable", "composed",
+    [EVENT_SLOT_IS_TRUSTED] = "isTrusted", "timeStamp",
 };
 
 static JSValue js_event_get(JSContext *ctx, JSValueConst this_val, int magic)
@@ -754,32 +767,26 @@ static JSValue js_event_ctor(JSContext *ctx, JSValueConst this_val, int argc, JS
                       /*trusted*/ false);
 }
 
-/* Event.prototype's members.
-
-   Named residual. Not covered: Web IDL §3.7.6 and §3.7.7's [[Enumerable]] true, which these
-   JS_CGETSET_MAGIC_DEF and JS_CFUNC_DEF rows leave false, as they do for the other event interfaces, Request
-   and Response. Next diff builds: the `_DEF2` forms with JS_PROP_ENUMERABLE. Absence shows as: `for (var k in
-   event)` listing `cancelBubble` and not `type` or `target`. */
-
-/* Named residual. Not covered: [LegacyUnforgeable] on isTrusted (Web IDL §3.4.10), which is an own accessor of
-   each event, not configurable, and here an ordinary one on the prototype. Next diff builds: the accessor
-   defined in event_make_proto, one function per realm. Absence shows as: `Object.defineProperty(event,
-   "isTrusted", {get: () => true})` succeeding where a browser throws a TypeError. */
-static const JSCFunctionListEntry js_event_proto[] = {
+/* Event.prototype's attributes that are not settable and its operations that take nothing, in Chrome 159's order;
+   isTrusted is each event's own (event_make_proto). */
+static const JSCFunctionListEntry js_event_attrs[] = {
     JS_CGETSET_MAGIC_DEF("type", js_event_get, NULL, 0),
     JS_CGETSET_MAGIC_DEF("target", js_event_get, NULL, 1),
     JS_CGETSET_MAGIC_DEF("currentTarget", js_event_get, NULL, 2),
     JS_CGETSET_MAGIC_DEF("eventPhase", js_event_get, NULL, 3),
     JS_CGETSET_MAGIC_DEF("bubbles", js_event_get, NULL, 4),
     JS_CGETSET_MAGIC_DEF("cancelable", js_event_get, NULL, 5),
-    JS_CGETSET_MAGIC_DEF("composed", js_event_get, NULL, 6),
-    JS_CGETSET_MAGIC_DEF("isTrusted", js_event_get, NULL, 7),
-    JS_CGETSET_MAGIC_DEF("timeStamp", js_event_get, NULL, 8),
     JS_CGETSET_MAGIC_DEF("defaultPrevented", js_event_derived, NULL, 0),
+    JS_CGETSET_MAGIC_DEF("composed", js_event_get, NULL, 6),
+    JS_CGETSET_MAGIC_DEF("timeStamp", js_event_get, NULL, 8),
     JS_CGETSET_MAGIC_DEF("srcElement", js_event_derived, NULL, 1),
+};
+static const JSCFunctionListEntry js_event_ops[] = {
     JS_CFUNC_MAGIC_DEF("preventDefault", 0, js_event_flag, 0),
-    JS_CFUNC_MAGIC_DEF("stopPropagation", 0, js_event_flag, 1),
     JS_CFUNC_MAGIC_DEF("stopImmediatePropagation", 0, js_event_flag, 2),
+    JS_CFUNC_MAGIC_DEF("stopPropagation", 0, js_event_flag, 1),
+};
+static const JSCFunctionListEntry js_event_composed[] = {
     JS_CFUNC_DEF("composedPath", 0, js_event_composed_path),
 };
 
@@ -809,6 +816,7 @@ void event_init(JSContext *ctx)
     CHECK(!JS_IsException(g_key), "the Event slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_event_class);
     JS_NewClass(JS_GetRuntime(ctx), g_event_class, &d);
+    g_is_trusted_slot = realm_value_declare(ctx, "DOM §2.2 this realm's isTrusted getter");
     /* The two attributes with setters.
 
        Named residual. Not covered: their type, `boolean`, over an unknown. IDL_ANY crosses it, and the setters'
@@ -828,6 +836,7 @@ void event_init(JSContext *ctx)
     agent_state_flag("event", &g_ready, "DOM §2.2 Interface Event's declaration latch");
     agent_state_class("event", &g_event_class,
                       "DOM §2.2 Interface Event's class, held for its per-realm prototype slot");
+    agent_state_realm_slot("event", &g_is_trusted_slot, "the per-realm slot DOM §2.2's isTrusted getter is in");
     agent_state_value("event", &g_key, "the private Symbol DOM §2.2 Interface Event's slot record hangs off");
     agent_state_id("event", &g_ctor_stepid,
                    "DOM §2.2 Interface Event's `constructor(DOMString type, optional EventInit eventInitDict "
@@ -855,13 +864,31 @@ void event_install_realm(JSContext *ctx)
     proto = JS_NewObject(ctx);
     CHECK(!JS_IsException(proto), "Event.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "Event");
-    JS_SetPropertyFunctionList(ctx, proto, js_event_proto,
-                               (int)(sizeof(js_event_proto) / sizeof(js_event_proto[0])));
-    JS_SetPropertyFunctionList(ctx, proto, js_event_consts,
-                               (int)(sizeof(js_event_consts) / sizeof(js_event_consts[0])));
-    idl_install_accessor(ctx, proto, "cancelBubble", js_event_get_cancel_bubble, 0, g_cancel_bubble_setid);
+    idl_install_members(ctx, proto, js_event_attrs);
+    {
+        /* Web IDL §3.7.1's [[Unforgeables]]: isTrusted, built with the realm, so its events share the getter. */
+        JSValue unforgeables = JS_NewObjectProtoClass(ctx, proto, JS_CLASS_OBJECT);
+        JSPropertyDescriptor d;
+        JSAtom k = JS_NewAtom(ctx, "isTrusted");
+        int got;
+
+        CHECK(!JS_IsException(unforgeables) && k != JS_ATOM_NULL, "Event's [[Unforgeables]] could not be allocated");
+        idl_install_accessor_unforgeable(ctx, unforgeables, "isTrusted", js_event_get, EVENT_SLOT_IS_TRUSTED, -1);
+        got = JS_GetOwnSlotDesc(ctx, &d, unforgeables, k);
+        CHECK(got == 1, "Event's [[Unforgeables]] holds no isTrusted");
+        realm_value_set(ctx, g_is_trusted_slot, JS_DupValue(ctx, d.getter));
+        JS_FreeValue(ctx, d.getter);
+        JS_FreeValue(ctx, d.setter);
+        JS_FreeValue(ctx, d.value);
+        JS_FreeAtom(ctx, k);
+        JS_FreeValue(ctx, unforgeables);
+    }
     idl_install_accessor(ctx, proto, "returnValue", js_event_get_return_value, 0, g_return_value_setid);
+    idl_install_accessor(ctx, proto, "cancelBubble", js_event_get_cancel_bubble, 0, g_cancel_bubble_setid);
+    idl_install_members(ctx, proto, js_event_consts);
+    idl_install_members(ctx, proto, js_event_composed);
     idl_install_method(ctx, proto, "initEvent", g_init_event_id);
+    idl_install_members(ctx, proto, js_event_ops);
 
     /* Built before the prototype goes to the class, since JS_SetClassProto consumes it. Exposure is
        idl_define_global_property_reference's to answer. */
@@ -871,8 +898,7 @@ void event_install_realm(JSContext *ctx)
 
         CHECK(!JS_IsException(ctor), "the Event interface object could not be allocated");
         JS_SetConstructor(ctx, ctor, proto);
-        JS_SetPropertyFunctionList(ctx, ctor, js_event_consts,
-                                   (int)(sizeof(js_event_consts) / sizeof(js_event_consts[0])));
+        idl_install_members(ctx, ctor, js_event_consts);
         global = JS_GetGlobalObject(ctx);
         idl_define_global_property_reference(ctx, global, "Event", ctor);
         JS_FreeValue(ctx, global);
@@ -966,6 +992,7 @@ void event_free(JSRuntime *rt)
     /* A class id is given back too, since it names a class in a runtime that is gone. No object wears this
        class (event_make_proto uses JS_NewObjectProto), so no finalizer needs it. */
     g_event_class = 0;
+    g_is_trusted_slot = JS_INVALID_CLASS_ID;
     g_ctor_stepid = -1;
     g_cancel_bubble_setid = g_return_value_setid = g_init_event_id = -1;
 }

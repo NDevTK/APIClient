@@ -869,7 +869,7 @@ void event_source_install_realm(JSContext *ctx)
     proto = event_target_derived_proto(ctx);   /* `interface EventSource : EventTarget` */
     idl_interface_tag(ctx, proto, "EventSource");
     event_target_install_handlers(ctx, proto, EH_EVENT_SOURCE);
-    JS_SetPropertyFunctionList(ctx, proto, ES_CONSTANTS, (int)(sizeof(ES_CONSTANTS) / sizeof(ES_CONSTANTS[0])));
+    idl_install_members(ctx, proto, ES_CONSTANTS);
     idl_install_accessor(ctx, proto, "url", js_es_get, ES_GET_URL, -1);
     idl_install_accessor(ctx, proto, "withCredentials", js_es_get, ES_GET_WITH_CREDENTIALS, -1);
     idl_install_accessor(ctx, proto, "readyState", js_es_get, ES_GET_READY_STATE, -1);
@@ -877,7 +877,7 @@ void event_source_install_realm(JSContext *ctx)
 
     ctor = idl_step_constructor(ctx, "EventSource", g_ctor_id);
     CHECK(!JS_IsException(ctor), "the EventSource interface object could not be allocated");
-    JS_SetPropertyFunctionList(ctx, ctor, ES_CONSTANTS, (int)(sizeof(ES_CONSTANTS) / sizeof(ES_CONSTANTS[0])));
+    idl_install_members(ctx, ctor, ES_CONSTANTS);
     JS_SetConstructor(ctx, ctor, proto);
     global = JS_GetGlobalObject(ctx);
     idl_define_global_property_reference(ctx, global, "EventSource", ctor);

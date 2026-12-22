@@ -599,7 +599,7 @@ void mouse_event_install_protos(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "MouseEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "MouseEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_md_proto, (int)(sizeof(js_md_proto) / sizeof(js_md_proto[0])));
+    idl_install_members(ctx, proto, js_md_proto);
     idl_install_method(ctx, proto, "getModifierState", g_modifier_state_id);
     idl_install_method(ctx, proto, "initMouseEvent", g_init_mouse_id);
     idl_install_accessor_step(ctx, proto, "offsetX", g_offset_id[0], -1);

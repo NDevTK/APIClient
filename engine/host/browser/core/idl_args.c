@@ -6984,6 +6984,49 @@ void idl_install_accessor_at(JSContext *ctx, JSValueConst target, const char *na
                         JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE, /*no_user_code*/false, at_file, at_line);
 }
 
+void idl_install_members_at(JSContext *ctx, JSValueConst target, const JSCFunctionListEntry *rows, int n,
+                            const char *at_file, int at_line)
+{
+    for (int i = 0; i < n; i++) {
+        const JSCFunctionListEntry *e = &rows[i];
+        JSValue v;
+        int flags;
+
+        switch (e->def_type) {
+        case JS_DEF_CGETSET_MAGIC:
+            DCHECK(e->u.getset.set.setter_magic == NULL,
+                   "an interface's member table lists a settable attribute: its setter converts the value (Web "
+                   "IDL §3.7.6), so declare it with idl_setter_id and install it with idl_install_accessor");
+            idl_install_accessor_at(ctx, target, e->name, e->u.getset.get.getter_magic, e->magic, -1, at_file,
+                                    at_line);
+            continue;
+        case JS_DEF_CFUNC:
+            DCHECK(e->u.func.length == 0 &&
+                       (e->u.func.cproto == JS_CFUNC_generic || e->u.func.cproto == JS_CFUNC_generic_magic),
+                   "an interface's member table lists an operation that takes an argument or is not a plain "
+                   "function: declare it with idl_method_id, which converts what it takes");
+            v = JS_NewCFunction2(ctx, e->u.func.cfunc.generic, e->name, 0, e->u.func.cproto, e->magic);
+            flags = JS_PROP_C_W_E;
+            break;
+        case JS_DEF_PROP_INT32:
+            v = JS_NewInt32(ctx, e->u.i32);
+            flags = IDL_CONSTANT_PROP_FLAGS;
+            break;
+        default:
+            DFAIL("an interface's member table lists a row that is no attribute, operation or constant");
+            continue;
+        }
+        CHECK(!JS_IsException(v), "an interface member could not be allocated");
+        if (idl_global_member_refused(ctx, target, e->name, at_file, at_line)) {
+            JS_FreeValue(ctx, v);
+            continue;
+        }
+        IDL_NOTE_MEMBER(ctx, target, e->name);
+        CHECK(JS_DefinePropertyValueStr(ctx, (JSValue)target, e->name, v, flags) >= 0,
+              "an interface member could not be defined on its target");
+    }
+}
+
 /* The same install for a member that states the interface its receiver must implement; see idl_args.h. The
    member's body and magic go into the declaration and a wrapper takes their place, so everything else about the
    install is the plain form's. On a global the wrapper gets the receiver already resolved. */

@@ -204,7 +204,7 @@ void page_transition_event_install_protos(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "PageTransitionEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "PageTransitionEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_pte_proto, (int)(sizeof(js_pte_proto) / sizeof(js_pte_proto[0])));
+    idl_install_members(ctx, proto, js_pte_proto);
     JS_SetClassProto(ctx, g_pte_class, JS_DupValue(ctx, proto));
 
     /* §3.7.1's interface object, on THIS realm's global — one `PageTransitionEvent` per realm, whose

@@ -2312,8 +2312,7 @@ void range_install_proto(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "Range.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "Range");
-    JS_SetPropertyFunctionList(ctx, proto, js_range_consts,
-                               (int)(sizeof(js_range_consts) / sizeof(js_range_consts[0])));
+    idl_install_members(ctx, proto, js_range_consts);
     idl_install_accessor_this(ctx, proto, "commonAncestorContainer", js_range_common_ancestor, 0, -1,
                               range_is, "Range");
     idl_install_method(ctx, proto, "setStart", g_id[R_SET_START]);
@@ -2352,8 +2351,7 @@ void range_install(JSContext *ctx, JSValueConst global)
     DCHECK(!JS_IsNull(proto), "Range was installed in a realm that never ran its prototype install");
     ctor = idl_step_constructor(ctx, "Range", g_id_ctor);
     CHECK(!JS_IsException(ctor), "the Range interface object could not be allocated");
-    JS_SetPropertyFunctionList(ctx, ctor, js_range_consts,
-                               (int)(sizeof(js_range_consts) / sizeof(js_range_consts[0])));
+    idl_install_members(ctx, ctor, js_range_consts);
     JS_SetConstructor(ctx, ctor, proto);
     idl_interface_object_inherit(ctx, ctor, proto);   /* `interface Range : AbstractRange` */
     JS_FreeValue(ctx, proto);

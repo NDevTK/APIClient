@@ -1679,8 +1679,7 @@ void request_install_proto(JSContext *ctx)
     proto = JS_NewObject(ctx);
     CHECK(!JS_IsException(proto), "Request.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "Request");
-    JS_SetPropertyFunctionList(ctx, proto, js_request_proto_funcs,
-                               (int)(sizeof(js_request_proto_funcs) / sizeof(js_request_proto_funcs[0])));
+    idl_install_members(ctx, proto, js_request_proto_funcs);
     body_install(ctx, proto, g_request_body_handle);
     idl_members_excluded(ctx, proto, "Request", REQUEST_ABSENT,
                          (int)(sizeof(REQUEST_ABSENT) / sizeof(REQUEST_ABSENT[0])),

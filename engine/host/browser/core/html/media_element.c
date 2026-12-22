@@ -2002,8 +2002,7 @@ void media_element_install_proto(JSContext *ctx, JSValueConst html_proto)
     proto = JS_NewObject(ctx);
     CHECK(!JS_IsException(proto), "MediaError.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "MediaError");
-    JS_SetPropertyFunctionList(ctx, proto, ERROR_CONSTS,
-                               (int)(sizeof(ERROR_CONSTS) / sizeof(ERROR_CONSTS[0])));
+    idl_install_members(ctx, proto, ERROR_CONSTS);
     idl_install_accessor(ctx, proto, "code", js_media_error_field, 0, -1);
     idl_install_accessor(ctx, proto, "message", js_media_error_field, 1, -1);
     JS_SetClassProto(ctx, g_error_class, proto);
@@ -2019,8 +2018,7 @@ void media_element_install_proto(JSContext *ctx, JSValueConst html_proto)
     proto = JS_NewObjectProto(ctx, html_proto);
     CHECK(!JS_IsException(proto), "HTMLMediaElement.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "HTMLMediaElement");
-    JS_SetPropertyFunctionList(ctx, proto, MEDIA_CONSTS,
-                               (int)(sizeof(MEDIA_CONSTS) / sizeof(MEDIA_CONSTS[0])));
+    idl_install_members(ctx, proto, MEDIA_CONSTS);
     element_install_reflections(ctx, proto, g_refl_base, (int)(sizeof(R_MEDIA) / sizeof(R_MEDIA[0])));
 
     idl_install_accessor(ctx, proto, "error", js_media_get, MG_ERROR, -1);
@@ -2065,8 +2063,7 @@ void media_element_install(JSContext *ctx, JSValueConst global)
     proto = media_element_proto(ctx);
     ctor = idl_interface_object(ctx, "HTMLMediaElement", proto);
     CHECK(!JS_IsException(ctor), "the HTMLMediaElement interface object could not be allocated");
-    JS_SetPropertyFunctionList(ctx, ctor, MEDIA_CONSTS,
-                               (int)(sizeof(MEDIA_CONSTS) / sizeof(MEDIA_CONSTS[0])));
+    idl_install_members(ctx, ctor, MEDIA_CONSTS);
     node_install_interface_ctor(ctx, global, "HTMLMediaElement", proto, ctor);
     JS_FreeValue(ctx, proto);
 
@@ -2074,8 +2071,7 @@ void media_element_install(JSContext *ctx, JSValueConst global)
     DCHECK(!JS_IsNull(proto), "MediaError was installed in a realm with no prototype for it");
     ctor = idl_interface_object(ctx, "MediaError", proto);
     CHECK(!JS_IsException(ctor), "the MediaError interface object could not be allocated");
-    JS_SetPropertyFunctionList(ctx, ctor, ERROR_CONSTS,
-                               (int)(sizeof(ERROR_CONSTS) / sizeof(ERROR_CONSTS[0])));
+    idl_install_members(ctx, ctor, ERROR_CONSTS);
     JS_FreeValue(ctx, proto);
     idl_define_global_property_reference(ctx, global, "MediaError", ctor);
 

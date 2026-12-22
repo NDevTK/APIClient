@@ -3215,8 +3215,7 @@ void xhr_install_realm(JSContext *ctx)
     CHECK(!JS_IsException(xhr_p), "XMLHttpRequest.prototype could not be allocated");
     idl_interface_tag(ctx, xhr_p, "XMLHttpRequest");
     event_target_install_handlers(ctx, xhr_p, EH_XHR_READYSTATE);
-    JS_SetPropertyFunctionList(ctx, xhr_p, XHR_CONSTANTS,
-                               (int)(sizeof(XHR_CONSTANTS) / sizeof(XHR_CONSTANTS[0])));
+    idl_install_members(ctx, xhr_p, XHR_CONSTANTS);
     idl_install_accessor(ctx, xhr_p, "readyState", js_xhr_get_ready_state, 0, -1);
     idl_install_method(ctx, xhr_p, "open", g_open_stepid);
     idl_install_method(ctx, xhr_p, "setRequestHeader", g_id_set_request_header);
@@ -3258,8 +3257,7 @@ void xhr_install_realm(JSContext *ctx)
         DCHECK(g_ctor_stepid >= 0, "XMLHttpRequest was installed before xhr_init declared its constructor");
         ctor = idl_step_constructor(ctx, "XMLHttpRequest", g_ctor_stepid);
         CHECK(!JS_IsException(ctor), "the XMLHttpRequest interface object could not be allocated");
-        JS_SetPropertyFunctionList(ctx, ctor, XHR_CONSTANTS,
-                                   (int)(sizeof(XHR_CONSTANTS) / sizeof(XHR_CONSTANTS[0])));
+        idl_install_members(ctx, ctor, XHR_CONSTANTS);
         JS_SetConstructor(ctx, ctor, xhr_p);
         idl_define_global_property_reference(ctx, global, "XMLHttpRequest", ctor);
         JS_FreeValue(ctx, global);

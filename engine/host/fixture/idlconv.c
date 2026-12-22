@@ -5,6 +5,17 @@ static void probes_idlconv(const char *js, Probe *tab, int *n) {
     static const struct { const char *row, *at, *want, *why; } R[] = {
         { "idlconv-callback", "/api/ic-callback", "TypeError%2CTypeError%2CTypeError%2CTypeError%2CTypeError",
           "Web IDL §3.2.19: a required callback did not refuse a value that is not callable" },
+        { "idlconv-forin", "/api/ic-forin", "11111110",
+          "Web IDL §3.7.5 to §3.7.7: for-in over a MouseEvent does not list its attributes, operations and constants" },
+        { "idlconv-desc", "/api/ic-desc", "aec%2Cvwec%2Cve%2Cnone%2Cae%2Caec%2Cvwec%2Caec%2Cvwec%2Caec%2Cve%2Cve",
+          "Web IDL §3.7.5 to §3.7.7: a member's property attributes are not Web IDL's" },
+        { "idlconv-trusted", "/api/ic-trusted",
+          "%7B%22isTrusted%22%3Afalse%7D%7Ctrue%7CTypeError%7CisTrusted%7Ctype%2Ctarget%2CcurrentTarget%2C"
+          "eventPhase%2Cbubbles%2Ccancelable%2CdefaultPrevented%2Ccomposed%2CtimeStamp%2CsrcElement%2C"
+          "returnValue%2CcancelBubble%2CNONE%2CCAPTURING_PHASE%2CAT_TARGET%2CBUBBLING_PHASE%2CcomposedPath%2C"
+          "initEvent%2CpreventDefault%2CstopImmediatePropagation%2CstopPropagation",
+          "Web IDL §3.4.10: isTrusted is not each event's own accessor, or Event.prototype's members are not "
+          "Chrome 159's" },
     };
 
     for (int i = 0; i < (int)COUNTOF(R); i++) {

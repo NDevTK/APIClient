@@ -531,7 +531,7 @@ void ui_event_install_protos(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "UIEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "UIEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_ue_proto, (int)(sizeof(js_ue_proto) / sizeof(js_ue_proto[0])));
+    idl_install_members(ctx, proto, js_ue_proto);
     idl_install_method(ctx, proto, "initUIEvent", g_init_ui_id);
     JS_SetClassProto(ctx, g_ui_class, JS_DupValue(ctx, proto));
 

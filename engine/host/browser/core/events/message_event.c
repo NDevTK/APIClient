@@ -404,8 +404,7 @@ void message_event_install_realm(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "MessageEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "MessageEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_me_proto,
-                               (int)(sizeof(js_me_proto) / sizeof(js_me_proto[0])));
+    idl_install_members(ctx, proto, js_me_proto);
     idl_install_method(ctx, proto, "initMessageEvent", g_init_me_id);
 
     ctor = idl_step_constructor(ctx, "MessageEvent", g_ctor_stepid);

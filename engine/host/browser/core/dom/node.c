@@ -4779,8 +4779,7 @@ void node_install_protos(JSContext *ctx)
     idl_interface_tag(ctx, node_p, "Node");
     node_install_walkers(ctx, node_p);
     node_install_reads(ctx, node_p);
-    JS_SetPropertyFunctionList(ctx, node_p, js_node_consts,
-                               (int)(sizeof(js_node_consts) / sizeof(js_node_consts[0])));
+    idl_install_members(ctx, node_p, js_node_consts);
     idl_install_accessor_this(ctx, node_p, "nodeValue", js_cd_get_data, 1, g_id_nodevalue, node_is_value, "Node");
     idl_install_accessor_step(ctx, node_p, "textContent", g_id_textcontent_get, g_id_textcontent);
     idl_install_method(ctx, node_p, "lookupPrefix", g_id_lookup_prefix);
@@ -4885,8 +4884,7 @@ void node_install_interfaces(JSContext *ctx, JSValueConst global)
         JSValue cmp = node_type_proto(ctx, LXB_DOM_NODE_TYPE_COMMENT);
         /* Web IDL §3.7.5 "Constants" puts them on the interface object too. */
         JSValue node_ctor = idl_interface_object(ctx, "Node", np);
-        JS_SetPropertyFunctionList(ctx, node_ctor, js_node_consts,
-                                   (int)(sizeof(js_node_consts) / sizeof(js_node_consts[0])));
+        idl_install_members(ctx, node_ctor, js_node_consts);
         node_install_interface_ctor(ctx, global, "Node", np, node_ctor);
         node_install_interface(ctx, global, "CharacterData", cdp);
         DCHECK(g_id_text_ctor >= 0 && g_id_comment_ctor >= 0,

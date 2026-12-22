@@ -352,8 +352,7 @@ void security_policy_violation_event_install_protos(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "SecurityPolicyViolationEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "SecurityPolicyViolationEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_spv_proto,
-                               (int)(sizeof(js_spv_proto) / sizeof(js_spv_proto[0])));
+    idl_install_members(ctx, proto, js_spv_proto);
     JS_SetClassProto(ctx, g_spv_class, JS_DupValue(ctx, proto));
 
     /* §3.7.1's interface object, on THIS realm's global — one `SecurityPolicyViolationEvent` per realm, whose

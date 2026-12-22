@@ -273,7 +273,7 @@ void cookie_change_event_install_protos(JSContext *ctx)
        the prototype above really was built over this realm's Event.prototype rather than merely named as
        though it had been. */
     idl_interface_tag(ctx, proto, "CookieChangeEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_cce_proto, (int)(sizeof js_cce_proto / sizeof *js_cce_proto));
+    idl_install_members(ctx, proto, js_cce_proto);
     JS_SetClassProto(ctx, g_cce_class, JS_DupValue(ctx, proto));
 
     ctor = idl_step_constructor(ctx, "CookieChangeEvent", g_ctor_stepid);

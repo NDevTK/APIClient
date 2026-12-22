@@ -209,17 +209,15 @@ void wheel_event_install_protos(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "WheelEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "WheelEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_we_proto, (int)(sizeof(js_we_proto) / sizeof(js_we_proto[0])));
-    JS_SetPropertyFunctionList(ctx, proto, js_we_consts,
-                               (int)(sizeof(js_we_consts) / sizeof(js_we_consts[0])));
+    idl_install_members(ctx, proto, js_we_proto);
+    idl_install_members(ctx, proto, js_we_consts);
     JS_SetClassProto(ctx, g_we_class, JS_DupValue(ctx, proto));
 
     ctor = idl_step_constructor(ctx, "WheelEvent", g_ctor_stepid);
     CHECK(!JS_IsException(ctor), "the WheelEvent interface object could not be allocated");
     JS_SetConstructor(ctx, ctor, proto);
     JS_FreeValue(ctx, proto);
-    JS_SetPropertyFunctionList(ctx, ctor, js_we_consts,
-                               (int)(sizeof(js_we_consts) / sizeof(js_we_consts[0])));
+    idl_install_members(ctx, ctor, js_we_consts);
     global = JS_GetGlobalObject(ctx);
     idl_define_global_property_reference(ctx, global, "WheelEvent", ctor);
     JS_FreeValue(ctx, global);

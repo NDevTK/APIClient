@@ -235,7 +235,7 @@ void pop_state_event_install_protos(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "PopStateEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "PopStateEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_pse_proto, (int)(sizeof(js_pse_proto) / sizeof(js_pse_proto[0])));
+    idl_install_members(ctx, proto, js_pse_proto);
     JS_SetClassProto(ctx, g_pse_class, JS_DupValue(ctx, proto));
 
     /* §3.7.1's interface object, on THIS realm's global — one `PopStateEvent` per realm, whose `prototype` is

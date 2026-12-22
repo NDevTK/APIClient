@@ -1456,6 +1456,6 @@ void body_install(JSContext *ctx, JSValueConst proto, int handle)
             JS_CGETSET_MAGIC_DEF("body", js_body_get_body, NULL, 0),
         };
         e[0].magic = e[1].magic = (int16_t)handle;
-        JS_SetPropertyFunctionList(ctx, (JSValue)proto, e, 2);
+        idl_install_members(ctx, proto, e);
     }
 }

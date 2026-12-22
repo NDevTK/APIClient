@@ -247,7 +247,7 @@ void hash_change_event_install_protos(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "HashChangeEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "HashChangeEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_hce_proto, (int)(sizeof(js_hce_proto) / sizeof(js_hce_proto[0])));
+    idl_install_members(ctx, proto, js_hce_proto);
     JS_SetClassProto(ctx, g_hce_class, JS_DupValue(ctx, proto));
 
     /* §3.7.1's interface object, on THIS realm's global — one `HashChangeEvent` per realm, whose `prototype` is

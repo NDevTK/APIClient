@@ -210,7 +210,7 @@ void progress_event_install_realm(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "ProgressEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "ProgressEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_pe_proto, (int)(sizeof(js_pe_proto) / sizeof(js_pe_proto[0])));
+    idl_install_members(ctx, proto, js_pe_proto);
 
     {
         JSValue global = JS_GetGlobalObject(ctx);

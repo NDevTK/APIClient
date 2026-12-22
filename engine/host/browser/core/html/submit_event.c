@@ -255,7 +255,7 @@ static void submit_event_install_realm(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "SubmitEvent.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "SubmitEvent");
-    JS_SetPropertyFunctionList(ctx, proto, js_se_proto, (int)(sizeof(js_se_proto) / sizeof(js_se_proto[0])));
+    idl_install_members(ctx, proto, js_se_proto);
     JS_SetClassProto(ctx, g_se_class, JS_DupValue(ctx, proto));
 
     /* §3.7.1's interface object, on THIS realm's global — one `SubmitEvent` per realm, whose `prototype` is the

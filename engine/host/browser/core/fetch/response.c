@@ -976,8 +976,7 @@ void response_install_proto(JSContext *ctx)
     proto = JS_NewObject(ctx);
     CHECK(!JS_IsException(proto), "Response.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "Response");
-    JS_SetPropertyFunctionList(ctx, proto, js_response_proto_funcs,
-                               (int)(sizeof(js_response_proto_funcs) / sizeof(js_response_proto_funcs[0])));
+    idl_install_members(ctx, proto, js_response_proto_funcs);
     /* §5.3's mixin: the four readers and `bodyUsed`, from the one component Request includes too. */
     body_install(ctx, proto, g_body_handle);
     /* §5.5's clone(), a STEP because cloning a body tees its stream — see js_response_clone_step. */
@@ -986,8 +985,7 @@ void response_install_proto(JSContext *ctx)
     ctor = idl_step_constructor(ctx, "Response", g_ctor_stepid);
     CHECK(!JS_IsException(ctor), "the Response interface object could not be allocated");
     JS_SetConstructor(ctx, ctor, proto);
-    JS_SetPropertyFunctionList(ctx, ctor, js_response_static_funcs,
-                               (int)(sizeof(js_response_static_funcs) / sizeof(js_response_static_funcs[0])));
+    idl_install_members(ctx, ctor, js_response_static_funcs);
     /* The two statics whose arguments the args machine converts, installed on the INTERFACE OBJECT — which is
        what `static` means in the IDL and is the only difference from a prototype member. */
     idl_install_method(ctx, ctor, "json", g_json_stepid);
