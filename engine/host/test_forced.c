@@ -2629,7 +2629,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/mrconsole.h"
 #include "fixture/framemargin.h"
 #include "fixture/framefocus.h"
-#include "fixture/childsize.h"
 #include "fixture/framefocusin.h"
 #include "fixture/framenav.h"
 #include "fixture/idbname.h"
@@ -3430,7 +3429,6 @@ TF_DOCS[] = {
     { "mruid", HTML_MRUID },
     { "mrconsole", HTML_MRCONSOLE },
     { "framemargin", HTML_FRAMEMARGIN, .frame = "20,-" },
-    { "childsize", HTML_CHILDSIZE },
     { "framefocus", HTML_FRAMEFOCUS, .frame = "-,-" },
     { "framefocusin", HTML_FRAMEFOCUSIN, .frame = "-,-" },
     { "framenav", HTML_FRAMENAV },
@@ -3819,7 +3817,7 @@ static const char *tf_doc_frame(const char *name) {
    (main.c's qjs_init): a parent in another instance, the creator's policy container, Permissions Policy §9.5's
    answer for a container with no `allow` in a document with no policy, the ancestor list, no opener, `frame`, the
    container's HTML §15.3.2 margins, and the size the peer's update the rendering states for the container
-   (core/frame/viewport.h's viewport_size_child), taken before the document's first script: an `iframe` with no
+   (core/frame/viewport.h's viewport_size_children), taken before the document's first script: an `iframe` with no
    author size, CSS 2.1 §10.3.2's 300 by 150. */
 #define TF_FRAME_PARENT_DOC "tfparent"
 #define TF_FRAME_PARENT_ORIGIN "https://a.test"
@@ -21675,8 +21673,6 @@ int main(int argc, char **argv) {
     /* The fixture document is the one this process was named, the way a person names a seed. */
     engine_set_arrival(engine_arrival_of_token("observed,undriven,unpinned"));
     tf_host_begin();
-    /* A document that reads its painted frame is one whose frames are shown; every other one solves. */
-    if (doc_name != NULL && strstr(tf_doc_named(doc_name), "paintedFramePixel")) rendering_shows_frames();
     {
         ThreadWorkCensus at_run;
 

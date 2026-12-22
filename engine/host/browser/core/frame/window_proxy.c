@@ -335,7 +335,7 @@ typedef struct {
        proxy_for_write. */
     uint32_t peer_loaded;
     /* HTML §15.3.2 The page's container content box of a child navigable, width then height in CSS pixels, as its
-       embedder's last update the rendering laid it out (viewport_size_child), which a peer child is stated;
+       embedder's last update the rendering laid it out (viewport_size_children), which a peer child is stated;
        zero until then. `container_call` counts its changes on this path: the reading a viewport source key names.
        Per flow, through proxy_for_write. */
     double container_box[2];

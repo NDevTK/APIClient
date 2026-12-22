@@ -4,11 +4,9 @@
  * The walk is a cache over values the canvas holds: the operations and the pixels under them are immutable, so a walk
  * dropped between two steps is begun again from them and paints the same bytes. Its unit of rest is a band of rows.
  * Named residual. Not covered: a canvas that is painted on and never read keeps every operation since its last full
- * clear, where Chromium flushes past kMaxRecordedOpKB. An instance that shows no frames (core/rendering/rendering.h's
- * rendering_shows_frames) never flushes one by painting it, so there every canvas a script does not read back is such a
- * canvas. Next diff builds: a full-canvas opaque draw retiring the operations under it, as the full clear does, then the
- * painting members as step machines that run this walk past that size. Absence shows as: a page that draws every frame
- * without a clear growing a solving instance's heap with every frame.
+ * clear, where Chromium flushes past kMaxRecordedOpKB. Next diff builds: the painting members as step machines that
+ * run this walk past that size. Absence shows as: a page animating a canvas outside the viewport growing its heap with
+ * every frame.
  * Named residual. Not covered: one path's flattening and stroking rest nowhere. Next diff builds: a resumable
  * raster_path_flatten and raster_path_stroke. Absence shows as: a slice overrun while a path of a million segments is
  * painted. */
