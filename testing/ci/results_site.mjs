@@ -63,7 +63,9 @@ function platform(sha, os) {
 
 const shas = readdirSync(join(results, 'ci')).filter((d) => /^[0-9a-f]{40}$/.test(d));
 const runs = shas.map(fixtures).filter(Boolean).sort((a, b) => a.at.localeCompare(b.at));
-const wpts = shas.map(wpt).filter(Boolean).sort((a, b) => a.at.localeCompare(b.at));
+/* In the order of the revisions, since a run of an older one may finish last. */
+const committed = (sha) => { try { return git('.', ['log', '-1', '--format=%ct', sha]); } catch { return '0'; } };
+const wpts = shas.map(wpt).filter(Boolean).map((w) => ({ ...w, order: +committed(w.sha) })).sort((a, b) => a.order - b.order);
 const T262 = [['test262', 'Language and built-ins, under forced time travel'], ['test262-intl', 'Intl, in a page']];
 const t262 = T262.map(([name]) => shas.map((sha) => test262(sha, name)).filter(Boolean).sort((a, b) => b.at.localeCompare(a.at)));
 const OSES = ['ubuntu', 'windows', 'macos'];
@@ -123,20 +125,22 @@ ${last.bad.map((b) => `<tr><td><code>${esc(b.doc)}</code></td><td>${b.mode === '
     `<td class="why">${esc(b.why)}</td></tr>`).join('\n')}
 </tbody></table></div>`;
 
-const all = (w, k) => w.areas.reduce((n, a) => n + (a[k] || 0), 0);
-const lastWpt = wpts[wpts.length - 1];
-/* The change from the run before it that holds the same area, so a run over fewer areas is not read as a loss. */
-const before = (a) => { for (const w of wpts.slice(0, -1).reverse()) { const b = w.areas.find((x) => x.area === a.area); if (b) return a.pass - b.pass; } return 0; };
+/* Each area's newest reading beside the one before it: a run may cover a few areas only. */
+const areas = [...new Set(wpts.flatMap((w) => w.areas.map((a) => a.area)))].sort().map((area) => {
+  const [last, prev] = wpts.flatMap((w) => w.areas.filter((a) => a.area === area).map((a) => ({ ...a, sha: w.sha, run: w.run }))).reverse();
+  return { ...last, change: prev ? last.pass - prev.pass : 0 };
+});
+const all = (k) => areas.reduce((n, a) => n + (+a[k] || 0), 0);
 const signed = (n) => (n ? ` <span class="soft">${n > 0 ? '+' : '\u2212'}${Math.abs(n)}</span>` : '');
 const num = (n) => n.toLocaleString('en-US');
-const wptSection = !lastWpt ? '<p>No run has published them yet.</p>' : `
-<p>${link(lastWpt.sha)} ${esc(subject(lastWpt.sha))}<br>${day(utc(lastWpt.at))} · <a href="${esc(lastWpt.run)}">run</a></p>
-<div class="tiles">${tile(num(all(lastWpt, 'pass')), 'subtests pass')}${tile(num(all(lastWpt, 'fail')), 'fail', 'FAIL')}${tile(num(all(lastWpt, 'notrun')), 'not run', 'OTHER')}
-${tile(`${num(all(lastWpt, 'aborted'))} of ${num(lastWpt.areas.reduce((n, a) => n + (+a.runs || 0), 0))}`, 'test files stopped early', 'ABORT')}</div>
-<p class="soft">A test file that stopped early counts only the subtests it reached.</p>
-<div class="scroll"><table><thead><tr><th>Area</th><th>Files</th><th>Pass</th><th>Fail</th><th>Not run</th><th>Stopped early</th></tr></thead><tbody>
-${lastWpt.areas.map((a) => (/^NO/.test(a.runs) ? `<tr><td><code>${esc(a.area)}</code></td><td colspan="5"><i class="v-OTHER"></i>no result</td></tr>`
-    : `<tr><td><code>${esc(a.area)}</code></td><td class="num">${num(+a.runs)}</td><td class="num">${num(a.pass)}${signed(before(a))}</td><td class="num">${num(a.fail)}</td><td class="num">${num(a.notrun)}</td><td class="num">${num(a.aborted)}</td></tr>`)).join('\n')}
+const wptSection = !areas.length ? '<p>No run has published them yet.</p>' : `
+<div class="tiles">${tile(num(all('pass')), 'subtests pass')}${tile(num(all('fail')), 'fail', 'FAIL')}${tile(num(all('notrun')), 'not run', 'OTHER')}
+${tile(`${num(all('aborted'))} of ${num(all('runs'))}`, 'test files stopped early', 'ABORT')}</div>
+<p class="soft">Each area at the newest revision that ran it, with its change in passes. A test file that stopped early counts only the subtests it reached.</p>
+<div class="scroll"><table><thead><tr><th>Area</th><th>Files</th><th>Pass</th><th>Fail</th><th>Not run</th><th>Stopped early</th><th>Revision</th></tr></thead><tbody>
+${areas.map((a) => `<tr><td><code>${esc(a.area)}</code></td>` + (/^NO/.test(a.runs) ? '<td colspan="5"><i class="v-OTHER"></i>no result</td>'
+    : `<td class="num">${num(+a.runs)}</td><td class="num">${num(a.pass)}${signed(a.change)}</td><td class="num">${num(a.fail)}</td><td class="num">${num(a.notrun)}</td><td class="num">${num(a.aborted)}</td>`)
+    + `<td>${link(a.sha)} <a href="${esc(a.run)}">run</a></td></tr>`).join('\n')}
 </tbody></table></div>`;
 
 const t262Section = `<div class="scroll"><table><thead><tr><th>Suite</th><th>Revision</th><th>Executions</th><th>Not passing</th></tr></thead><tbody>
