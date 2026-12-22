@@ -10089,7 +10089,7 @@ static void engine_drive_dispatch(JSContext *ctx, Flow *f) {
 static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int argc, int n) {
     OrphanTake t = { fn, -1, argc, n };
     void *dblob;
-    int recorded, claimant;
+    int recorded, claimant, routed;
     uint64_t hash;
     uint32_t doc;
 
@@ -10162,18 +10162,20 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
         JS_FreeValue(ctx, t.fn);
         return recorded == 1 && claimant ? engine_orphan_resume(ctx, f, ORPHAN_CALL_AT_TAKE) : ORPHAN_STEP_ROUTED;
     }
-    if (!g_orphan_claims_closed && engine_orphan_route(ctx, t.fn, t.argc)) {
-        /* No fresh drive beside them: the claimants drive the body from the recorded paths that reached it, and
-           a second timeline calling the same function would stand on nothing. */
-        JS_FreeValue(ctx, t.fn);
-        return ORPHAN_STEP_ROUTED;   /* progress, as seeding one is */
-    }
+    routed = !g_orphan_claims_closed && engine_orphan_route(ctx, t.fn, t.argc) > 0;
 
     /* A listener is the act rung's (engine_listener_act), which offers it at every task boundary where its act is
-       due; this world asked it at this boundary or an earlier one since its page code last ran. */
+       due; this world asked it at this boundary or an earlier one since its page code last ran. Answered before the
+       route is, since whether a claimant waited is the session's and not this path's. */
     if (engine_is_listener(ctx, t.fn)) {
         JS_FreeValue(ctx, t.fn);
         return ORPHAN_STEP_LISTENER;
+    }
+    /* No fresh drive beside the claimants: they drive the body from the recorded paths that reached it, and a second
+       timeline calling the same function would stand on nothing. Progress, as seeding one is. */
+    if (routed) {
+        JS_FreeValue(ctx, t.fn);
+        return ORPHAN_STEP_ROUTED;
     }
     engine_drive_mint(ctx, f, t.fn, t.argc, hash, ORPHAN_SEED_WHY, NULL);
     JS_FreeValue(ctx, t.fn);   /* the take's reference; the sibling holds its own dup */
@@ -10195,15 +10197,14 @@ static StepUnit engine_orphan_unit(int r) {
 }
 
 /* Names the step the seed rung's ask `r` (nonzero, engine_orphan_seed or engine_orphan_take_resume) ended, and stands
-   the seeder. A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. The
-   seeder stands at the seed rung's act once the take ends, whatever it answered: whether it seeds, routes or retires
-   reads the record and the product other runs wrote, so a replay meeting its recorded seed (routed) stands where the
-   seed did. A replay that took its own body is the drive, which stands at that body (engine_orphan_resume), as its
-   mint stood it before its seeder stood at the act, so its path holds no act stand. A rest stands nowhere: whether the walk rests is the slice's, not the
-   path's, and a stand there would precede the mint, so the drive would inherit it on one run and not another. */
+   the seeder at the seed rung's act where the take seeds a drive or routes its body: the record holds the seed's slot,
+   so a replay takes it (routed) in the same order against the arrivals and stands where the seed did. The drive stands
+   at its own body, as does a replay that took its body here (engine_orphan_resume). Every other outcome (a listener
+   left to the act rung, a retired body, a resting walk) stands nowhere: no slot orders it against an arrival, which a
+   replay already holding the message takes first, by the rung above. */
 static void engine_orphan_seed_stand(Flow *f, int r) {
     g_step_unit = engine_orphan_unit(r);
-    if (r != ORPHAN_STEP_RESUMED && r != ORPHAN_STEP_RESTED)
+    if (r == ORPHAN_STEP_SEEDED || r == ORPHAN_STEP_ROUTED)
         engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_ORPHAN_SEED);
 }
 
