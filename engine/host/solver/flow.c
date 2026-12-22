@@ -3076,6 +3076,11 @@ static void flow_share_charge(int64_t us, int replay) {
             (long long)-g_share_lead, (long long)g_share_step_max, (long long)g_share_replay_max);
 }
 
+void flow_share_search(int64_t units) {
+    DCHECK(g_running != NULL && units >= 0, "a search was charged to no share, or for less than nothing");
+    flow_share_charge(units, 0);
+}
+
 /* The interned names of priced decisions (flow_priced_name), owned here and released by flow_registry_free. */
 static char **g_priced_names;
 static int g_priced_names_n, g_priced_names_cap;
@@ -4488,8 +4493,15 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
 /* The part of a release a park record does not read (flow.h): the compile, the continuations and frames, the
    other agents' realms, the owed replies, the heap delta and the DOM head and base, and the pin blob. */
 void flow_orphan_walk_end(JSContext *ctx, Flow *f) {
-    JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
-    f->orphan_walk = NULL;
+    JSRuntime *rt = JS_GetRuntime(ctx);
+
+    JS_OrphanWalkFree(rt, f->orphan_walk);
+    JS_OrphanWalkFree(rt, f->orphan_kept);
+    JS_OrphanTakerFree(rt, f->orphan_taker);
+    JS_OrphanListFree(rt, f->orphan_list);
+    f->orphan_walk = f->orphan_kept = NULL;
+    f->orphan_taker = NULL;
+    f->orphan_list = NULL;
 }
 
 void flow_release_bulk(JSContext *ctx, Flow *f) {
@@ -4966,10 +4978,7 @@ void flow_registry_free(JSContext *ctx) {
 #endif
     /* Every take a survivor rests inside ends unfinished before any survivor is released: a release frees the DOM
        nodes its flow created, whose wrappers another survivor's resting reach can hold marks on. */
-    for (int i = 0; i < g_flows_n; i++) {
-        JS_OrphanWalkFree(JS_GetRuntime(ctx), FLOW_AT(i)->orphan_walk);
-        FLOW_AT(i)->orphan_walk = NULL;
-    }
+    for (int i = 0; i < g_flows_n; i++) flow_orphan_walk_end(ctx, FLOW_AT(i));
     while (g_flows_n) {
         /* And which arm of `g_departures` this one is, raised on the line that performs it and above the
            dev/release split because the departure happens in both. See g_departures_teardown. */
@@ -9914,7 +9923,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
            f->dyn_el == NULL && f->dyn_doc == NULL && f->dyn_realm == NULL && f->dyn_id == NULL &&
            f->dyn_run == NULL &&
            f->dyn_token == NULL && f->dec_blob == NULL && f->pin_blob == NULL &&
-           f->orphan_walk == NULL && f->act_walk == NULL,
+           f->orphan_walk == NULL && f->orphan_kept == NULL && f->orphan_list == NULL && f->act_walk == NULL,
            "a flow was removed with its lazily-loaded chunk bodies, its suspended decision/pin blobs, an orphan "
            "take or a resting walk still attached — the flow's own allocations, freed by nothing else");
     /* And the whole root list, which the release and a walk of the flow's world read alike: every holding but the
