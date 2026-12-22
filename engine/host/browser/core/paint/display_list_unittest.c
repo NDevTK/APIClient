@@ -1,5 +1,7 @@
 #include "core/paint/display_list.h"
 
+#include <limits.h>
+
 #include "check.h"
 #include "core/graphics/raster_surface.h"
 #include "core/paint/display_list_raster.h"
@@ -212,7 +214,7 @@ TF_SELFTEST(display_image_mark_selftest);
 
 /* A SHADOW mark's green channel over white, at pixels of Chrome for Testing 159.0.8154.112's screenshot of the same boxes:
    an outer shadow of a square box, one of a box with 30px corners at half alpha, and an inset one with an offset and a
-   spread, whose opening and padding box are given as the painter gives them. */
+   spread, whose opening and padding box are given as the painter gives them, and one of a small blur. */
 static void display_shadow_mark_selftest(void)
 {
     static const struct {
@@ -225,6 +227,8 @@ static void display_shadow_mark_selftest(void)
           { { 110, 65, 255 }, { 110, 130, 194 }, { 70, 125, 212 }, { 50, 115, 232 }, { 110, 119, 255 }, { 0, 0, 255 }, { 219, 0, 255 } } },
         { { 63, 63, 94, 54, 9 }, { 68, 70, 90, 50, 7 }, 10, { 1, 0, 0, 1 }, 1,
           { { 110, 64, 30 }, { 110, 68, 96 }, { 110, 72, 179 }, { 110, 115, 213 }, { 65, 90, 76 }, { 155, 90, 179 }, { 70, 69, 65 } } },
+        { { 60, 60, 100, 60, 9 }, { 60, 60, 100, 60, 9 }, 2, { 0, 0, 0, 1 }, 0,
+          { { 110, 59, 188 }, { 110, 58, 242 }, { 110, 57, 255 }, { 59, 90, 188 }, { 110, 120, 188 }, { 110, 121, 242 }, { 110, 60, 255 } } },
     };
 
     for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
@@ -246,6 +250,7 @@ static void display_shadow_mark_selftest(void)
         }
         m.kind = DISPLAY_MARK_SHADOW;
         m.shadow_inset = (uint8_t)T[i].inset;
+        m.whole_px = 1;
         m.blur.px = T[i].blur;
         m.color = css_color_make(CSS_COLOR_SPACE_SRGB, T[i].color[0], T[i].color[1], T[i].color[2], T[i].color[3], 0, true);
         m.shadow_box = display_list_add_shadow_box(&dl, &box);
@@ -264,3 +269,65 @@ static void display_shadow_mark_selftest(void)
 }
 
 TF_SELFTEST(display_shadow_mark_selftest);
+
+/* Where a box's edges are drawn: the first and one past the last inked column and row of Chrome for Testing
+   159.0.8154.112's screenshot of a background, a border and a shadow of hard edges at fractional positions. */
+static void display_whole_px_selftest(void)
+{
+    static const struct { DisplayMarkKind kind; double rect[4]; int want[4]; } T[] = {
+        { DISPLAY_MARK_FILL_RECT, { 10.5, 10.25, 40.296875, 20.390625 }, { 11, 10, 51, 31 } },
+        { DISPLAY_MARK_BORDER, { 70.390625, 10.59375, 40, 20 }, { 70, 11, 110, 31 } },
+        { DISPLAY_MARK_SHADOW, { 70.5, 50.5, 40.5, 20.5 }, { 74, 54, 114, 74 } },
+        { DISPLAY_MARK_FILL_RECT, { 10.4, 10.4, 0.2, 0.05 }, { 10, 0, 11, 0 } },
+    };
+
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        DisplayListRasterCount count = { 0 };
+        int got[4] = { INT_MAX, INT_MAX, 0, 0 };
+        RasterSurface surf;
+        DisplayRRect box;
+        DisplayList dl;
+        DisplayMark m;
+
+        memset(&m, 0, sizeof m);
+        memset(&box, 0, sizeof box);
+        display_list_init(&dl);
+        for (int k = 0; k < 4; k++) m.rect[k].px = box.rect[k].px = T[i].rect[k];
+        m.kind = T[i].kind;
+        m.whole_px = 1;
+        m.color = css_color_make(CSS_COLOR_SPACE_SRGB, 0, 0, 0, 1, 0, true);
+        for (int k = 0; k < 4; k++) {
+            m.side[k].color = m.color;
+            m.side[k].style = DISPLAY_BORDER_STYLE_SOLID;
+            m.side[k].width.px = 2;
+        }
+        if (m.kind == DISPLAY_MARK_SHADOW) {
+            m.rect[0].px += 3;
+            m.rect[1].px += 3;
+            m.shadow_box = display_list_add_shadow_box(&dl, &box);
+        }
+        display_list_append(&dl, &m);
+        raster_surface_init(&surf, 130, 90);
+        display_list_raster(&dl, 1.0, &surf, &count);
+        for (int y = 0; y < 90; y++)
+            for (int x = 0; x < 130; x++) {
+                uint8_t q[4];
+
+                raster_surface_get(&surf, x, y, q);
+                if (q[3] == 0) continue;
+                CHECKF(q[3] == 255, "box %zu's pixel (%d, %d) is partly covered, %u", i, x, y, q[3]);
+                if (x < got[0]) got[0] = x;
+                if (y < got[1]) got[1] = y;
+                if (x >= got[2]) got[2] = x + 1;
+                if (y >= got[3]) got[3] = y + 1;
+            }
+        if (got[2] == 0) got[0] = got[1] = 0;
+        if (T[i].want[1] == T[i].want[3]) CHECKF(got[2] == 0, "box %zu has no height and drew to row %d", i, got[3]);
+        else CHECKF(!memcmp(got, T[i].want, sizeof got), "box %zu covers (%d, %d) to (%d, %d), where Chrome 159 covers (%d, %d) "
+                    "to (%d, %d)", i, got[0], got[1], got[2], got[3], T[i].want[0], T[i].want[1], T[i].want[2], T[i].want[3]);
+        raster_surface_free(&surf);
+        display_list_free(&dl);
+    }
+}
+
+TF_SELFTEST(display_whole_px_selftest);
