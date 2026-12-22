@@ -3328,6 +3328,7 @@ TF_DOCS[] = {
     { "datablock", HTML_DATABLOCK },
     { "ifrunk", HTML_IFRUNK },
     { "locunk", HTML_LOCUNK },
+    { "openunk", HTML_OPENUNK },
     { "locentry", HTML_LOCENTRY },
     { "nonceask", HTML_NONCEASK },
     { "sheetsets", HTML_SHEETSETS },
