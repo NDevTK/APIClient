@@ -852,7 +852,7 @@ void window_proxy_set_remote_frame_owner(JSValueConst proxy, const char *seriali
 const char *window_proxy_remote_frame_owner(JSValueConst proxy);
 
 /* HTML §15.3.2's SIZE of a child navigable: its container's content box (width, height in CSS pixels) as the
- * embedder's last update the rendering laid it out (core/frame/viewport.h's viewport_size_children), which a
+ * embedder's last update the rendering laid it out (core/frame/viewport.h's viewport_size_child), which a
  * peer child is stated as a routed record, as Chromium sends a RemoteFrame's FrameVisualProperties. Zero until
  * then. The read answers how many times it has changed on this path; the write answers whether it changed, and
  * counts the change. Per flow. Asserted to be a child navigable's proxy. */
