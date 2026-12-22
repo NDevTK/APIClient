@@ -1120,17 +1120,16 @@ QJS_EXPORT int qjs_load(void)
 }
 
 /* CSP §4.1.2 "Should request be blocked by Content Security Policy?" for a request to `url` with Fetch §2.2.5
- * destination `destination`, made by document `doc_id`, asked for its answer alone: the Send panel shows the
- * frame's verdict on a request the person composed, and the trusted zone holds no CSP matcher. Nothing is
- * reported and no event is queued (asserted), and no flow runs. The request is a fresh one whose creating
- * algorithm states no CSP metadata (Fetch §5.4 "Request class") and has a redirect count of 0.
- * Answers `allowed`, or `blocked<TAB>` and the §6.8.4 directive that refused it. The string is this entry's
- * and stays valid until its next call.
- * Not covered: a report-only policy. `Content-Security-Policy-Report-Only` is not delivered to this engine
- * (core/frame/csp_directive_list.h), so no policy has disposition "report" and the `report-only` answer is
- * never given. The next diff delivers that header as policies of disposition report and answers
- * `report-only<TAB>directive` when only such a policy is violated. Its absence shows as `allowed` for a request
- * that only a report-only policy refuses. */
+   destination `destination`, made by document `doc_id`, asked for its answer alone: the Send panel shows the
+   frame's verdict on a request the person composed, and the trusted zone holds no CSP matcher. Nothing is
+   reported and no event is queued (asserted), and no flow runs. The request is a fresh one whose creating
+   algorithm states no CSP metadata (Fetch §5.4 "Request class") and has a redirect count of 0. Answers
+   `allowed`, or `blocked<TAB>` and the §6.8.4 directive that refused it. The string is this entry's and stays
+   valid until its next call.
+
+   Named residual. Not covered: a report-only policy, which §4.1.2 skips. Next diff builds: CSP §4.1.1's
+   question asked for its answer alone, and `report-only<TAB>directive` where only a report-only policy is
+   violated. Absence shows as: `allowed` for a request that a report-only policy refuses. */
 QJS_EXPORT const char *qjs_check_request_policy(const char *doc_id, const char *url, const char *destination)
 {
     static char *answer;

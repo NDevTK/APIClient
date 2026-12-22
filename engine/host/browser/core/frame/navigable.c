@@ -1357,6 +1357,11 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        by the response URL where its Document belongs (the `peer` answer below), as a browser process commits a
        navigation to the destination's renderer. So the navigable keeps its active document until the response
        arrives, and a request the zone refuses is §7.4.5's network error, which leaves it there. */
+
+    /* Named residual. Not covered: Fetch §4.1 Main fetch's steps before the send for this request (a bad port,
+       Mixed Content, CSP §4.1.2 with the destination `iframe` or `document`). Next diff builds: fetch_main_blocked
+       asked here of the initiator's policy container, a blocked load being §7.4.5's network error. Absence shows
+       as: an `<iframe src>` that the page's `frame-src` refuses is loaded and its document runs. */
     if (fetches && !nav_load_responded(s)) {
         const uint32_t incoming = world_mint_doc(window_proxy_doc(proxy));
         char *op = nav_load_fetch_op(ctx, s, proxy, world_doc_name(incoming), addr);
@@ -2152,8 +2157,7 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
        nothing is fetched. Every navigation comes through this function, so the branch is written once.
 
        Of §7.4.2.3.2: step 1's historyHandling is "replace" (navigable_history_handling). Step 4 is asked here,
-       comparing the initiator with the target's active document. Step 5's CSP check allows, since only
-       `form-action` defines one and it acts on form submissions. Step 6 evaluates in the target's active
+       comparing the initiator with the target's active document. Step 6 evaluates in the target's active
        document, and its String result is a DFAIL in solver/engine.c. Step 7's null arm runs the iframe load
        event steps for an initial insertion, which `initial_insertion` carries on the queued row. */
 
@@ -2161,6 +2165,11 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
        against the initiator origin snapshot. Next diff builds: the navigation ID and that snapshot on the
        task's row. Absence shows as: a load begun before a `javascript:` navigation of the same navigable
        commits after it, or a document.domain write between the two decides nothing. */
+
+    /* Named residual. Not covered: step 5's CSP §4.2.4, whose last step runs the inline check "navigation" on a
+       `javascript:` URL. Next diff builds: policy_allows_inline with CSP_INLINE_NAVIGATION asked of the
+       initiator's container, reporting to the initiator's realm. Absence shows as: a `javascript:` URL that
+       runs in a page whose `script-src` has no 'unsafe-inline', which Chrome 159 blocks. */
     if (is_javascript) {
         if (!window_proxy_same_origin_domain_of(ctx, proxy)) {
             free(addr);

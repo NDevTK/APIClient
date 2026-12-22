@@ -41,11 +41,8 @@ void navigation_params_from_response(NavigationParams *out, const HeaderList *he
     memset(out, 0, sizeof *out);
 
     /* §7.1.7 step 3: "set result's CSP list to the result of parsing a response's Content Security Policies
-       given response". Fetch's `get` joins repeated headers with ", ", which is CSP §2.2's own serialization
-       of a policy LIST — so several `Content-Security-Policy` headers arrive here as the list they are, and
-       policy_container.c splits them apart again on the comma. Nothing is dropped and nothing is merged.
-       `Content-Security-Policy-Report-Only` is deliberately not read: every policy this engine parses has
-       disposition ENFORCE (core/frame/policy_container.h), and a report-only policy blocks nothing. */
+       given response". Fetch's `get` joins repeated headers with ", ", which is CSP §2.2's own serialization of
+       a policy list, and policy_container.c parses it as one. */
     out->csp = header_list_get(headers, "content-security-policy");
     out->csp_report_only = header_list_get(headers, "content-security-policy-report-only");
 
