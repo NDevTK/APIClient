@@ -629,7 +629,7 @@ void *JS_IterStateSave(JSContext *ctx, JSValueConst obj)
         if (!st->u.map_iter) { js_free(ctx, st); return NULL; }
         break;
     case JS_CLASS_ITERATOR_HELPER: case JS_CLASS_ITERATOR_CONCAT: case JS_CLASS_ITERATOR_ZIP:
-    case JS_CLASS_REGEXP_STRING_ITERATOR:
+    case JS_CLASS_REGEXP_STRING_ITERATOR: case JS_CLASS_PROXY:
         st->u.rec = js_iter_rec_blob(ctx, p);
         if (!st->u.rec) { js_free(ctx, st); return NULL; }
         break;
@@ -692,7 +692,7 @@ void JS_IterStateRestore(JSContext *ctx, JSValueConst obj, void *blob)
         js_map_iter_put(ctx, p, st->u.map_iter);
         break;
     case JS_CLASS_ITERATOR_HELPER: case JS_CLASS_ITERATOR_CONCAT: case JS_CLASS_ITERATOR_ZIP:
-    case JS_CLASS_REGEXP_STRING_ITERATOR:
+    case JS_CLASS_REGEXP_STRING_ITERATOR: case JS_CLASS_PROXY:
         js_iter_rec_put(ctx, p, st->u.rec);
         break;
     case JS_CLASS_DISPOSABLE_STACK: case JS_CLASS_ASYNC_DISPOSABLE_STACK:
@@ -724,7 +724,7 @@ void JS_IterStateFree(JSRuntime *rt, void *blob)
         js_map_iter_drop(rt, st->u.map_iter);
         break;
     case JS_CLASS_ITERATOR_HELPER: case JS_CLASS_ITERATOR_CONCAT: case JS_CLASS_ITERATOR_ZIP:
-    case JS_CLASS_REGEXP_STRING_ITERATOR:
+    case JS_CLASS_REGEXP_STRING_ITERATOR: case JS_CLASS_PROXY:
         js_iter_rec_drop(rt, st->class_id, st->u.rec);
         break;
     case JS_CLASS_DISPOSABLE_STACK: case JS_CLASS_ASYNC_DISPOSABLE_STACK:
