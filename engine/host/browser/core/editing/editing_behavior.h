@@ -33,7 +33,9 @@
     X(COPY, "Copy") \
     X(CUT, "Cut") \
     X(PASTE, "Paste") \
-    X(PASTE_AND_MATCH_STYLE, "PasteAndMatchStyle")
+    X(PASTE_AND_MATCH_STYLE, "PasteAndMatchStyle") \
+    X(UNDO, "Undo") \
+    X(REDO, "Redo")
 
 typedef enum {
     EDITOR_NONE = 0,

@@ -2474,6 +2474,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/caretkeys.h"
 #include "fixture/mouseselect.h"
 #include "fixture/clipboardkeys.h"
+#include "fixture/undokeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
 #include "fixture/personact.h"
@@ -3278,6 +3279,7 @@ TF_DOCS[] = {
     { "caretkeys", HTML_CARETKEYS },
     { "mouseselect", HTML_MOUSESELECT },
     { "clipboardkeys", HTML_CLIPBOARDKEYS },
+    { "undokeys", HTML_UNDOKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
     { "personact", HTML_PERSONACT },
