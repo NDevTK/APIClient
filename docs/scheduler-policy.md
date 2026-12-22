@@ -6,7 +6,9 @@ real-site evidence for it.
 
 ## Level 2: flows within a document
 
-The thread is shared by halves between the observed class and the rest (docs/spec/scheduler.md) by a stride over retired work: the class in service keeps the thread until it leads by one work quantum, or, for the rest, until the lead is paid back, so a class that wakes is dispatched within one quantum. One half is the split that names neither side and is the only number in it; the quantum is ENGINE_QUANTUM_WORK, the unit the thread is already handed out in. EVIDENCE_HERE
+The thread is shared by halves between the observed class and the rest (docs/spec/scheduler.md) by a stride over retired work: the class in service keeps the thread until it leads by one work quantum, or, for the rest, until the lead is paid back, so a class that wakes is dispatched within one quantum. One half is the split that names neither side and is the only number in it; the quantum is ENGINE_QUANTUM_WORK, the unit the thread is already handed out in.
+
+Evidence for the halves (release host, twitch, 90 s backstop, one run each, 2026-12-22, load about 20): at 9efde58cd, whose order had no shares, 3 of the page's scripts were recorded, over 602 dispatches and 8.3 M work; at 775fcce56, whose only solver change over its base was the shares, 136, over 7,872 dispatches and 41.2 M work, of which the observed class received 20.1 M and the rest 21.0 M. The two revisions differ by more than the shares, neither run's page code composed a request on the page's own run, and the ratio of the halves has not been compared with another.
 
 Inside each half the current Level 2 policy is one WFQ: accumulated emitted value, the flow's search fitness, a UCB optimism bonus counting service at the code site a flow stands at on the family's account (so arms minted at one site share one count and an arm reaching unserved code outranks a crowd; a running flow stands at the code it executes, re-read at each quantum of the service it gives under a page frame, never where a slice ends), minus work aging; a flow resting on an assumption ranks behind the observed world by a price per assumption.
 
