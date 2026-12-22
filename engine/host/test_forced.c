@@ -2538,6 +2538,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/menulist.h"
 #include "fixture/controlstyled.h"
 #include "fixture/bgimage.h"
+#include "fixture/imagescale.h"
 #include "fixture/fitcontrol.h"
 #include "fixture/inputparts.h"
 #include "fixture/gridfill.h"
@@ -3327,6 +3328,7 @@ TF_DOCS[] = {
     { "menulist", HTML_MENULIST },
     { "controlstyled", HTML_CONTROLSTYLED },
     { "bgimage", HTML_BGIMAGE },
+    { "imagescale", HTML_IMAGESCALE },
     { "fitcontrol", HTML_FITCONTROL },
     { "inputparts", HTML_INPUTPARTS },
     { "gridfill", HTML_GRIDFILL },

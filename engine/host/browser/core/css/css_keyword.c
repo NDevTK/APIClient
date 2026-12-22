@@ -308,6 +308,12 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        155 parses only the two keywords (measured: CSS.supports answers false for `90deg`, `flip`, `0deg`). */
     case CSS_KEYWORDS_IMAGE_ORIENTATION:
         return k == CSS_KEYWORD_FROM_IMAGE || k == CSS_KEYWORD_NONE;
+    /* css-images-3 §5.2 "Determining How To Scale an Image: the image-rendering property": `auto | smooth |
+       high-quality | pixelated | crisp-edges`, of which Chrome 159.0.8154.112 refuses the second and third, and takes
+       `-webkit-optimize-contrast`, which draws as `auto`. */
+    case CSS_KEYWORDS_IMAGE_RENDERING:
+        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_PIXELATED || k == CSS_KEYWORD_CRISP_EDGES ||
+               k == CSS_KEYWORD_WEBKIT_OPTIMIZE_CONTRAST;
     /* css-images-3 §4.5 "Sizing Objects: the object-fit property": `fill | contain | cover | none | scale-down`.
        Chrome 155 refuses css-images-4's `[contain | cover] || scale-down` (measured: `contain scale-down` drops). */
     case CSS_KEYWORDS_OBJECT_FIT:
