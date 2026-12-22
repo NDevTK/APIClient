@@ -93228,6 +93228,26 @@ int JS_RunningRequestPathHash(JSContext *ctx, uint64_t *out, int *waiters)
     return n;
 }
 
+/* MEASURE ONLY */
+int JS_SourceHoldsToken(JSContext *ctx, const char *t, size_t n)
+{
+    struct list_head *el;
+
+    list_for_each(el, &ctx->rt->gc_obj_list) {
+        JSGCObjectHeader *gp = list_entry(el, JSGCObjectHeader, link);
+        const JSFunctionBytecode *b;
+        const char *c, *end;
+
+        if (JS_GC_TYPE(gp) != JS_GC_OBJ_TYPE_FUNCTION_BYTECODE) continue;
+        b = (const JSFunctionBytecode *)gp;
+        if (!b->source || (size_t)b->source_len < n + 2) continue;
+        end = b->source + b->source_len;
+        for (c = b->source + 1; c + n < end && (c = memchr(c, t[0], (size_t)(end - n - c))) != NULL; c++)
+            if (!memcmp(c, t, n) && strchr("'\"`/", c[-1]) && c[n] && strchr("'\"`/?\\", c[n])) return 1;
+    }
+    return 0;
+}
+
 /* The source text of the function the nearest page frame runs (js_page_frame's), when that function was compiled
    under the script name `script_name`: JSFunctionBytecode.source, which the parser keeps for every function.
    Answers NULL at host time and for a body of any other script. Borrowed; valid while that frame stands. */
