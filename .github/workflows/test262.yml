@@ -35,16 +35,8 @@ jobs:
           fetch-depth: 0
       - id: ask
         shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
         run: |
-          run=true
-          if [ "$EVENT" = schedule ]; then
-            while read -r sha; do
-              if git diff --quiet "$sha" HEAD -- engine/qjs engine/test262.mjs 2>/dev/null; then run=false; echo "tested at $sha"; break; fi
-            done < <(git ls-tree -r --name-only origin/ci-results ci | sed -n 's,^ci/\([0-9a-f]*\)/test262\.md$,\1,p')
-          fi
-          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+          bash testing/ci/once_a_day.sh test262.md engine/qjs engine/test262.mjs "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
 
   corpus:
     needs: new
@@ -139,10 +131,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: engine/.work/obj
-          key: obj-native-main-262-${{ github.run_id }}
-          restore-keys: |
-            obj-native-main-
-            obj-native-
+          key: obj-native-262-${{ github.run_id }}
+          restore-keys: obj-native-
       - name: Build
         shell: bash
         run: |

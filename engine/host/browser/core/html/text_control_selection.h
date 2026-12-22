@@ -69,7 +69,7 @@ void text_control_selection_move_to_end(JSContext *ctx, JSValueConst wrap);
  * WHY THE THREE STEPS ARE ONE ENTRY AND NOT A `move_to_start` PRIMITIVE ITS CALLER GUARDS. Steps 7 and 8 ask
  * whether §4.10.20's `setRangeText()` APPLIED IN A STATE, which is this file's per-state bookkeeping and
  * nobody else's; handing that question out as a second exported predicate would put a second public spelling
- * of applicability beside text_control_selection_applies, which is the shape two answers to one question
+ * of applicability beside this file's own, which is the shape two answers to one question
  * drift from. And the move itself has EXACTLY ONE call site in the whole standard — step 9 is the only place
  * in HTML that moves a text entry cursor to the beginning of a text control — so splitting it from its own
  * condition buys no reuse and costs a second file that has to know `setRangeText()` is an offset member.
@@ -81,17 +81,15 @@ void text_control_selection_move_to_end(JSContext *ctx, JSValueConst wrap);
  * IDL getter and therefore through a wrapper, while the BEGINNING is 0 and needs no value at all. It matters
  * because §4.9's attribute change steps fire during an `innerHTML` PARSE as well as for `i.type = "radio"`, so
  * a wrapper minted here would be one JS object per parsed `<input type=...>` for a question that never reads it
- * — and text_control_selection_applies already takes a node, so this is that spelling and not a third one.
+ * — and text_control_selection_has_cursor already takes a node, so this is that spelling and not a third one.
  *
  * IT FIRES NO `select` EVENT, for the same reason move_to_end does not: step 9 moves the state directly and is
  * not one of set the selection range's callers. */
 void text_control_selection_type_changed(JSContext *ctx, lxb_dom_element_t *el, HtmlInputState was);
 
-/* Whether §4.10.20's five offset members apply to an `input` in this state — the standard's own per-state
-   bookkeeping lists, read as ONE predicate so the twenty-one states are answered from one place. Exported
-   because HTML §4.10.5.4's value setter has to know whether the element HAS a text entry cursor position before it
-   runs its step 5 ("...and the element has a text entry cursor position"), and that is this question. */
-bool text_control_selection_applies(const lxb_dom_node_t *n);
+/* Whether an `input` in this state has a text entry cursor position, which HTML §4.10.5.4's value setter asks at its step 5
+   and a person's typing edits at. Not the question whether §4.10.20's offset members apply: Email has one without them. */
+bool text_control_selection_has_cursor(const lxb_dom_node_t *n);
 
 /* The stored selection of `el`, a text control, in UTF-16 code units of its relevant value. */
 void text_control_selection_offsets(JSContext *ctx, lxb_dom_element_t *el, uint32_t *start, uint32_t *end);
@@ -99,8 +97,8 @@ void text_control_selection_offsets(JSContext *ctx, lxb_dom_element_t *el, uint3
 /* The range a person's edit of `wrap`'s text replaces, in code units of its relevant value: a selection that is
    not collapsed; else the empty range at the cursor for an insertion, and the code point before (after) the
    cursor for TCS_EDIT_DELETE_BACKWARD (TCS_EDIT_DELETE_FORWARD), a surrogate pair being one, or the empty range
-   at the cursor when the cursor is at that end. `wrap` is an element text_control_selection_applies answers true
-   for (asserted). */
+   at the cursor when the cursor is at that end. `wrap` is an element text_control_selection_has_cursor answers
+   true for, or a `textarea` (asserted). */
 typedef enum { TCS_EDIT_INSERT, TCS_EDIT_DELETE_BACKWARD, TCS_EDIT_DELETE_FORWARD } TcsEdit;
 void text_control_selection_edit_range(JSContext *ctx, JSValueConst wrap, TcsEdit edit, uint32_t *start,
                                        uint32_t *end);

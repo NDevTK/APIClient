@@ -91,6 +91,7 @@
 #include "core/dom/attr.h"   /* attr_value_concolic — the `value` attribute's concolic value */
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
+#include "core/rendering/visual_update.h"
 #include "solver/dom_cow.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
@@ -108,6 +109,19 @@
 
 /* §4.10.5.4's `files` setter, declared once per AGENT — see input_value_declare. */
 static int g_id_files_set = -1;
+
+/* Every write of what an input shows. */
+static void iv_slot_set(JSContext *ctx, lxb_dom_element_t *el, const char *slot, JSValueConst v)
+{
+    node_internal_slot_set(ctx, lxb_dom_interface_node(el), slot, v);
+    visual_update_element_changed(el);
+}
+
+static void iv_slot_clear(JSContext *ctx, lxb_dom_element_t *el, const char *slot)
+{
+    node_internal_slot_clear(ctx, lxb_dom_interface_node(el), slot);
+    visual_update_element_changed(el);
+}
 
 /* §4.10.5.1's DIRTY VALUE FLAG, which is not a second slot beside the value but the SAME FACT: the flag is set
    to true by exactly the operation that gives the element a value of its own (§4.10.5.4's value-mode setter,
@@ -545,7 +559,7 @@ void input_value_set_relevant(JSContext *ctx, JSValueConst wrap, JSValueConst va
     /* Storing the element's own value IS setting the dirty value flag — see iv_dirty — which is §4.10.20's
        step 2. The sanitization the `value` setter runs at its step 4 is deliberately NOT run here; see the
        header. */
-    node_internal_slot_set(ctx, lxb_dom_interface_node(el), IV_VALUE, val);
+    iv_slot_set(ctx, el, IV_VALUE, val);
 }
 
 bool input_value_user_types(JSContext *ctx, JSValueConst wrap)
@@ -582,7 +596,7 @@ void input_value_user_edit(JSContext *ctx, JSValueConst wrap, const char *src, c
     typed = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, idl_member_types("HTMLInputElement", "value"),
                          JS_UNDEFINED);
     now = iv_sanitize(ctx, el, st, typed, NULL);
-    node_internal_slot_set(ctx, lxb_dom_interface_node(el), IV_VALUE, now);
+    iv_slot_set(ctx, el, IV_VALUE, now);
     JS_FreeValue(ctx, now);
     /* §4.10.20's clamp runs whenever the relevant value changes; the cursor stands after the last character
        typed. Every free-text state has a text entry cursor. */
@@ -602,7 +616,7 @@ JSValue input_value_set(JSContext *ctx, JSValueConst wrap, JSValueConst val)
         JSValue now;
 
         JSValue old = JS_UNINITIALIZED;
-        bool has_cursor = text_control_selection_applies(lxb_dom_interface_node(el));
+        bool has_cursor = text_control_selection_has_cursor(lxb_dom_interface_node(el));
 
         /* Steps 1-4: let oldValue be the element's value, set the element's value to the new value, set the
            DIRTY VALUE FLAG, and invoke the value sanitization algorithm. Storing the element's own value IS
@@ -612,16 +626,15 @@ JSValue input_value_set(JSContext *ctx, JSValueConst wrap, JSValueConst val)
            source. */
         if (has_cursor) old = input_value_get(ctx, wrap);              /* step 1 */
         now = iv_sanitize(ctx, el, st, JS_DupValue(ctx, val), NULL);
-        node_internal_slot_set(ctx, lxb_dom_interface_node(el), IV_VALUE, now);
+        iv_slot_set(ctx, el, IV_VALUE, now);
         JS_FreeValue(ctx, now);
         if (has_cursor) {
             /* §4.10.20's clamp, which runs "whenever the relevant value changes" and preserves a selection
                that still fits — then step 5: "If the element's value (after applying the value sanitization
                algorithm) is different from oldValue, AND THE ELEMENT HAS A TEXT ENTRY CURSOR POSITION, move the
                text entry cursor position to the end of the text control, unselecting any selected text and
-               resetting the selection direction to \"none\"." The second conjunct is what `has_cursor` is: the
-               offset members apply only to the five text states, and a `type=number` assignment therefore runs
-               neither of these. */
+               resetting the selection direction to \"none\"." The second conjunct is what `has_cursor` is, so a
+               `type=number` assignment runs neither of these. */
             JSValue after = input_value_get(ctx, wrap);
 
             text_control_selection_value_changed(ctx, wrap);
@@ -787,7 +800,7 @@ void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
            just stored. Storing it as well would be the second copy that stops agreeing: it would also stop the
            value tracking later writes to that attribute, which a false dirty value flag is exactly what makes
            it do. Clearing the internal slot is that write, captured for the flow's delta like every other. */
-        node_internal_slot_clear(ctx, lxb_dom_interface_node(el), IV_VALUE);
+        iv_slot_clear(ctx, el, IV_VALUE);
     } else if (mwas != INPUT_VALUE_MODE_FILENAME && mnow == INPUT_VALUE_MODE_FILENAME) {
         /* STEP 3: "Otherwise, if the previous state of the element's type attribute put the value IDL attribute
            in any mode other than the filename mode, and the new state of the element's type attribute puts the
@@ -798,7 +811,7 @@ void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
         JSValue empty = JS_NewStringLen(ctx, "", 0);
 
         CHECK(!JS_IsException(empty), "input: the empty string could not be allocated for §4.10.5's step 3");
-        node_internal_slot_set(ctx, lxb_dom_interface_node(el), IV_VALUE, empty);
+        iv_slot_set(ctx, el, IV_VALUE, empty);
         JS_FreeValue(ctx, empty);
     }
 
@@ -814,7 +827,7 @@ void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
         bool changed = false;
         JSValue now_v = iv_sanitize(ctx, el, now, own, &changed);
 
-        if (changed) node_internal_slot_set(ctx, lxb_dom_interface_node(el), IV_VALUE, now_v);
+        if (changed) iv_slot_set(ctx, el, IV_VALUE, now_v);
         JS_FreeValue(ctx, now_v);
     }
     /* STEPS 7-9 — the text entry cursor, which belongs to §4.10.20 and is that component's to answer: whether
@@ -855,7 +868,7 @@ static void iv_files_store(JSContext *ctx, lxb_dom_element_t *el, JSValueConst f
            "an input's list of selected files was set to something that is not a FileList — §4.10.5.4's setter "
            "and §4.10.5.1.17's update the file selection are the only two writers and both brand what they are "
            "given");
-    node_internal_slot_set(ctx, lxb_dom_interface_node(el), IV_FILES, files);
+    iv_slot_set(ctx, el, IV_FILES, files);
 }
 
 /* THE ELEMENT, asserted to be in the state whose algorithms these are. NULL for anything else, which is the
@@ -943,7 +956,7 @@ void input_value_reset(JSContext *ctx, JSValueConst wrap)
     HtmlInputState st = iv_state_of(wrap, &el);
 
     DCHECK(st != INPUT_STATE_NONE, "§4.10.5's reset algorithm ran on an element that is not an `input`");
-    node_internal_slot_clear(ctx, lxb_dom_interface_node(el), IV_VALUE);
+    iv_slot_clear(ctx, el, IV_VALUE);
     input_checkedness_reset(ctx, el);
     if (st == INPUT_STATE_FILE) input_files_clear(ctx, wrap);
     text_control_selection_value_changed(ctx, wrap);

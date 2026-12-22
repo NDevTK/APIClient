@@ -586,6 +586,14 @@ bool used_value_height_basis_is_flow(lxb_dom_element_t *el, lxb_dom_element_t **
    definite. Asserts `el` is not an inline box, which `width` does not apply to. */
 bool used_value_width_is_definite(lxb_dom_element_t *el);
 
+/* Whether `el`'s `auto` width is its fit-content size where a block-level box's would fill its containing block: HTML
+   §15.5.3 "Button layout" has "If the computed value of 'inline-size' is 'auto', then the used value is the fit-content
+   inline size", and Chrome for Testing 159.0.8154.112 sizes a `select`, a `textarea` and every `input` but an image
+   button the same way (fixture/fitcontrol.h). A flex or grid item's stretch is its container's and comes first.
+   Named residual. Not covered: a fieldset's rendered legend, whose `auto` width HTML §15.3.12 "The fieldset and legend
+   elements" sizes alike. Next: the rendered legend's box. Absence shows as a legend as wide as its fieldset. */
+bool used_value_auto_width_fits_content(lxb_dom_element_t *el);
+
 /* The element whose writing mode and direction govern `el`'s placement in its containing block
    (css-writing-modes-4 §7.4 "Flow-Relative Mappings": "the writing mode of the containing block of the box"):
    the containing block's element, or the root element for §10.1's initial containing block ("the 'direction'

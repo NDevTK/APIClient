@@ -107,19 +107,16 @@ const char *document_paint_title(const DocumentPaintFrame *f, size_t *n);
    index, whatever part of them the rendered region shows. */
 const DisplayList *document_paint_list(const DocumentPaintFrame *f);
 
-/* HTML §15.3.2 The page's size for the child navigable `navigable` (window_proxy_navigable_document) in a finished
-   frame: the width and height in CSS pixels of the surface mark `f` laid for it, its container's content box
-   (box_paint.c's iframe arm). False, with `out` untouched, where `f` holds no such mark: the container was not
-   being rendered, or the frame established no rendered region. */
-bool document_paint_child_box(const DocumentPaintFrame *f, uint32_t navigable, double out[2]);
-
 /* Rasterize `f` into `out`, writing what the paint and the raster did to `count`. False where the frame holds no
    rendered region, and then `out` is a zero-area surface and every field of `count` is zero. `out` is
    initialised on every arm and is the caller's to free on every arm; it may not already hold pixels. */
 bool document_paint_raster(const DocumentPaintFrame *f, RasterSurface *out, DocumentPaintCount *count);
 /* `document_paint_raster` as the zone composes it: `out` (empty on entry, the caller's to free with
    display_layers_free) holds the frame's pictures over its device region cut around each child a peer instance
-   paints (core/paint/display_list_raster.h's layers). False, with `out` empty, where there is no region. */
+   paints (core/paint/display_list_raster.h's layers). False, with `out` empty, where there is no region.
+   Named residual. Not covered: both run to completion when the host reads a frame, and charge no flow, however large a
+   blur, an image or the region is. Next diff builds: a raster job that rests at the work quantum and charges its pixels.
+   Absence shows as: one read holding the thread for longer than a quantum on a page with a wide blurred shadow. */
 bool document_paint_raster_layers(const DocumentPaintFrame *f, DisplayLayers *out, DocumentPaintCount *count);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_PAINT_DOCUMENT_PAINT_H */

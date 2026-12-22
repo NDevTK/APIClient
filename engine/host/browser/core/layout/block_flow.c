@@ -19,6 +19,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
 #include "core/layout/box_tree.h"
+#include "core/layout/button_label.h"
 #include "core/layout/button_layout.h"
 #include "core/layout/control_text.h"
 #include "core/layout/flex_container_baseline.h"
@@ -2205,7 +2206,7 @@ typedef struct {
     bool  fill;
 } BfFit;
 
-static void bf_fit_inputs(lxb_dom_element_t *el, lxb_dom_element_t *ce, lxb_dom_element_t *root, bool table, BfFit *f)
+static void bf_fit_inputs(lxb_dom_element_t *el, lxb_dom_element_t *ce, lxb_dom_element_t *root, bool shrinks, BfFit *f)
 {
     bool auto_w;
 
@@ -2216,11 +2217,11 @@ static void bf_fit_inputs(lxb_dom_element_t *el, lxb_dom_element_t *ce, lxb_dom_
     /* A replaced element's used size is CSS 2.1 §10.3.4's and §10.6.2's whatever the band, its percentages
        resolving against the containing block, so it fits by its whole border box as a definite size does (Chrome
        for Testing 155.0.8059.84, fixture/floatreplaced.h rows w, p and r). An `auto` table shrinks to the band
-       down to its min-content width (css-tables-3 §3.9.1, core/layout/table_width.c), so it fits by that border
-       box; any other `auto` width fills the band. */
+       down to its min-content width (css-tables-3 §3.9.1, core/layout/table_width.c), and so does a control whose
+       `auto` width fits its content, so each fits by that border box; any other `auto` width fills the band. */
     auto_w = css_computed_length_is(ce, "width", CSS_KEYWORD_AUTO) && !replaced_element_is(ce);
     f->border_w = css_px(0.0);
-    if (auto_w && table) {
+    if (auto_w && shrinks) {
         f->border_w = used_value_border_edge_from_content_px(ce, intrinsic_inline_sizes(ce).min_content, false);
         auto_w = false;
     } else if (!auto_w) {
@@ -2233,13 +2234,13 @@ static void bf_fit_inputs(lxb_dom_element_t *el, lxb_dom_element_t *ce, lxb_dom_
 
 /* The used lengths `bf_fit_inputs` reads, asked: `el`'s content-left chain, and `ce`'s border box on each axis
    it fits by. False ("not yet") when one was deferred. */
-static bool bf_fit_inputs_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, lxb_dom_element_t *root, bool table)
+static bool bf_fit_inputs_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, lxb_dom_element_t *root, bool shrinks)
 {
     bool auto_w = css_computed_length_is(ce, "width", CSS_KEYWORD_AUTO) && !replaced_element_is(ce);
     CssPx unused;
 
     if (!float_placement_content_left_ask(el, root)) return false;
-    if (auto_w ? table && !used_value_surround_ask(ce, false) : !used_value_border_edge_ask(ce, false, &unused))
+    if (auto_w ? shrinks && !used_value_surround_ask(ce, false) : !used_value_border_edge_ask(ce, false, &unused))
         return false;
     return (used_value_height_behaves_as_auto(ce) && !replaced_element_is(ce)) ||
            used_value_border_edge_ask(ce, true, &unused);
@@ -2266,7 +2267,7 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     BfFit fit;
     CssPx mt, hyp, y, left, right, next = css_px(0.0);
     CssPx clear_bottom = css_px(0.0);
-    bool table, clears, clear_left = false, clear_right = false, any = false, held_float = false;
+    bool shrinks, clears, clear_left = false, clear_right = false, any = false, held_float = false;
     bool any_cleared = false, held_cleared = false, cleared;
     size_t n, i, last = 0;
 
@@ -2284,11 +2285,11 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
         layout_job_scratch_free(v);
         return true;
     }
-    table = table_wrapper_generates(css_computed_display(ce));
+    shrinks = table_wrapper_generates(css_computed_display(ce)) || used_value_auto_width_fits_content(ce);
     /* The band's right edge is `el`'s content width (bf_fit_inputs). */
     root = block_flow_context_root(el);
-    if ((table && !intrinsic_inline_sizes_ask(ce)) || !used_value_content_ask(el, false, &y) ||
-        !used_value_px_ask(ce, "margin-top", &mt) || !bf_fit_inputs_ask(el, ce, root, table)) {
+    if ((shrinks && !intrinsic_inline_sizes_ask(ce)) || !used_value_content_ask(el, false, &y) ||
+        !used_value_px_ask(ce, "margin-top", &mt) || !bf_fit_inputs_ask(el, ce, root, shrinks)) {
         layout_job_scratch_free(v);
         return false;
     }
@@ -2317,7 +2318,7 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
                 layout_job_scratch_free(v);
                 return false;
             }
-            bf_fit_inputs(el, ce, root, table, &fit);
+            bf_fit_inputs(el, ce, root, shrinks, &fit);
             fits = bf_band_fits(boxes, last, with_edge, fit.h0, fit.lo, fit.hi, fit.fill, fit.border_w, &left, &right,
                                 &next, &any);
             layout_job_scratch_free(boxes);
@@ -2350,7 +2351,7 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
         }
     }
     layout_job_scratch_free(v);
-    bf_fit_inputs(el, ce, root, table, &fit);
+    bf_fit_inputs(el, ce, root, shrinks, &fit);
     hyp = w->escaping ? bf_frame_top(el, e, bf_run_merge(w->run, bf_run_of(mt)))
                       : css_px_add(css_px_add(*frame_top, w->pos), bf_run_value(bf_run_merge(w->run, bf_run_of(mt))));
     cleared = any_cleared && (held_cleared || hyp.px < clear_bottom.px);
@@ -2427,6 +2428,19 @@ static bool bf_walk_edges_ask(lxb_dom_element_t *el)
 {
     return used_value_surround_ask(el, true) &&
            (bf_is_flex_or_grid_item(el) || bf_is_absolutely_positioned(el) || used_value_margins_ask(el, true));
+}
+
+/* Blink's `-internal-empty-line-height: fabricated`: `el`, an input button with an empty label, has the line it would have
+   around a character. */
+static void bf_fabricate_line(lxb_dom_element_t *el, BfBox *out)
+{
+    CssPx line = css_used_line_height_px(el), a = css_font_ascent_px(el), d = css_font_descent_px(el);
+    CssPx lead = css_px_sub(line, css_px_add(a, d));
+
+    out->has_line_box = true;
+    out->baseline = css_px_add(a, css_px_atom("Blink CalculateLeadingSpace: floor(leading / 2)", &lead, 1,
+                                              floor(lead.px / 2.0)));
+    out->content_h = line;
 }
 
 static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
@@ -2587,6 +2601,11 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
            so both of §9.4.2's ends are inside it and the pass is the whole of the choice. */
         out.baseline = pass == BF_BASELINE_FIRST ? first_baseline : last_baseline;
         out.has_line_box = any_line_box;
+        if (!any_line_box && button_label_generated(el)) {
+            bf_fabricate_line(el, &out);
+            *result = out;
+            return true;
+        }
         if (any_line_box) {
             DCHECK(h.px >= 0.0,
                    "CSS 2.2 §10.8's step 3 produced a NEGATIVE line box height. It is \"the distance between "

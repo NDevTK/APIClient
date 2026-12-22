@@ -91,7 +91,7 @@ static void probes_contain(const char *js, Probe *tab, int *n) {
              "css-contain-2 §2: `contain: size inline-size` was not dropped as outside the grammar");
     fold_row(&ct_cv_tt, &ct_cv_why, param_value_is(js, "/api/contain", "k8", "style"),
              "css-contain-2 §2: `contain: style` does not compute to itself");
-    fold_row(&ct_ifc_tt, &ct_ifc_why, !param_value_is(js, "/api/contain", "e3", "0"),
+    fold_row(&ct_ifc_tt, &ct_ifc_why, param_value_count_of(js, "/api/contain", "e3", "0") == 0,
              "CSS 2.2 §10.8.1: the uncontained control `inline-block` sits like an empty one, so the e2 row is "
              "unarmed");
     const Probe rows[] = {

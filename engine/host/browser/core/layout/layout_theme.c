@@ -154,7 +154,8 @@ static bool lt_is_control_styled(lxb_dom_element_t *el, LayoutThemeAppearance ap
     return !none;
 }
 
-LayoutThemeAppearance layout_theme_effective_appearance(lxb_dom_element_t *el)
+/* `el`'s appearance after AdjustAppearanceWithElementType, before its author styling is asked. */
+static LayoutThemeAppearance lt_element_appearance(lxb_dom_element_t *el)
 {
     char *computed;
     LayoutThemeAppearance native, out = LAYOUT_THEME_APPEARANCE_NONE;
@@ -176,6 +177,26 @@ LayoutThemeAppearance layout_theme_effective_appearance(lxb_dom_element_t *el)
         }
     DCHECKF(known, "a computed `appearance` of `%s` is outside lexbor's row", computed);
     free(computed);
+    return out;
+}
+
+LayoutThemeAppearance layout_theme_effective_appearance(lxb_dom_element_t *el)
+{
+    LayoutThemeAppearance out = lt_element_appearance(el);
+
     if (!lt_is_control_styled(el, out)) return out;
     return out == LAYOUT_THEME_APPEARANCE_MENULIST ? LAYOUT_THEME_APPEARANCE_MENULIST_BUTTON : LAYOUT_THEME_APPEARANCE_NONE;
+}
+
+bool layout_theme_resets_line_height(lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+
+    if (!lt_is(n, LXB_TAG_INPUT) && !lt_is(n, LXB_TAG_SELECT)) return false;
+    switch (lt_element_appearance(el)) {
+    case LAYOUT_THEME_APPEARANCE_MENULIST:
+    case LAYOUT_THEME_APPEARANCE_MENULIST_BUTTON: return true;   /* styled, the one is the other */
+    case LAYOUT_THEME_APPEARANCE_PUSH_BUTTON:     return !lt_is_control_styled(el, LAYOUT_THEME_APPEARANCE_PUSH_BUTTON);
+    default:                                      return false;
+    }
 }

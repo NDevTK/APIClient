@@ -242,6 +242,8 @@ pub enum PanelIntent {
     PageDown,
 }
 
+/// A label stands beside its value by a negative margin of its own height: two blocks and no flex layout for each of the
+/// document's many lines.
 const STYLE: &str = "html, body { margin: 0; padding: 0; background: #ffffff; font-family: sans-serif; \
 font-size: 12px; color: #202124; }\
 body { border-left: 1px solid #dadce0; }\
@@ -276,7 +278,7 @@ border-bottom: 1px solid #dadce0; }\
 background: #1a73e8; border-radius: 4px; }\
 #grant.off { display: none; }\
 .chips.off, #list.off, #detail.off, .dl.off { display: none; }\
-.dl { height: 16px; line-height: 16px; display: flex; white-space: nowrap; padding: 0 8px; }\
+.dl { height: 16px; line-height: 16px; white-space: nowrap; padding: 0 8px; }\
 .dl.unknown .dk, .dl.unknown .dv { color: #5f6368; }.dl.unknown .dv { background: #f1f3f4; }\
 .dl.attacker .dv { color: #b06000; }\
 .dl.input .dv { background: #f8f9fa; box-shadow: inset 0 -1px #80868b; }\
@@ -285,19 +287,18 @@ background: #1a73e8; border-radius: 4px; }\
 #copies-label { margin: 0 6px 0 2px; font-size: 11px; color: #5f6368; }\
 #copies-said { flex-grow: 1; overflow: hidden; white-space: nowrap; font-size: 11px; color: #188038; }\
 .dl.heading { font-weight: bold; color: #1a73e8; }\
-.dk { flex-shrink: 0; overflow: hidden; color: #5f6368; font-family: monospace; font-size: 11px; }\
-.dl.heading .dk { width: auto; flex-grow: 1; margin-right: 0; font-family: sans-serif; }\
-.dv { flex-grow: 1; overflow: hidden; white-space: pre; font-family: monospace; font-size: 11px; }\
+.dk { height: 16px; margin-bottom: -16px; overflow: hidden; color: #5f6368; font-family: monospace; font-size: 11px; }\
+.dl.heading .dk { width: auto; font-family: sans-serif; }\
+.dv { height: 16px; overflow: hidden; white-space: pre; font-family: monospace; font-size: 11px; }\
 .row { height: 33px; padding: 1px 8px 0 8px; border-bottom: 1px solid #f1f3f4; }\
 .row.selected { background: #e8f0fe; }\
 .row.off { display: none; }\
-.line { height: 16px; line-height: 16px; display: flex; white-space: nowrap; }\
-.method { width: 54px; margin-right: 6px; flex-shrink: 0; color: #3c4043; font-weight: bold; font-size: 11px; \
-overflow: hidden; }\
-.method.off { display: none; }\
-.address { flex-grow: 1; overflow: hidden; }\
-.sub { color: #5f6368; font-size: 11px; }\
-.facts { flex-grow: 1; overflow: hidden; }\
+.method, .address, .facts { height: 16px; line-height: 16px; overflow: hidden; white-space: nowrap; }\
+.method { width: 54px; margin-bottom: -16px; color: #3c4043; font-weight: bold; font-size: 11px; }\
+.address { margin-left: 60px; }\
+.row.wide .method { display: none; }\
+.row.wide .address { margin-left: 0; }\
+.facts { color: #5f6368; font-size: 11px; }\
 .row.heading { background: #f8f9fa; }\
 .row.heading .address { font-weight: bold; }\
 .row.proven .address { color: #b3261e; }\
@@ -325,9 +326,8 @@ pub fn document(slots: usize) -> String {
     let mut rows = String::from("<div id=\"list\">");
     for k in 0..slots {
         rows.push_str(&format!(
-            "<div id=\"r{k}\" class=\"row off\" data-intent=\"row-{k}\"><div class=\"line\">\
-             <div id=\"r{k}-method\" class=\"method\"></div><div id=\"r{k}-address\" class=\"address\"></div></div>\
-             <div class=\"line sub\"><div id=\"r{k}-facts\" class=\"facts\"></div></div></div>"
+            "<div id=\"r{k}\" class=\"row off\" data-intent=\"row-{k}\"><div id=\"r{k}-method\" class=\"method\">\
+             </div><div id=\"r{k}-address\" class=\"address\"></div><div id=\"r{k}-facts\" class=\"facts\"></div></div>"
         ));
     }
     rows.push_str(
@@ -355,10 +355,10 @@ pub fn document(slots: usize) -> String {
     // A label is wrapped in the label column record_detail.rs counts, so the column is as wide as it says.
     let sizes = format!(
         "#list {{ height: {list}px; overflow: hidden; }}#detail {{ height: {}px; overflow: hidden; }}\
-         .dk {{ width: {}px; margin-right: {}px; }}",
+         .dk {{ width: {}px; }}.dv {{ margin-left: {}px; }}",
         list + FILTER,
         record_detail::LABEL_WIDTH,
-        record_detail::LABEL_GAP
+        record_detail::LABEL_WIDTH + record_detail::LABEL_GAP
     );
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Solver</title><style>{STYLE}{sizes}</style></head>\
@@ -592,16 +592,13 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         if state.selected == Some(k) {
             class += " selected";
         }
+        // A row with no lead gives its column to the address.
+        if row.is_some_and(|v| v.lead.is_empty()) {
+            class += " wide";
+        }
         r.push((format!("r{k}"), "class", class));
         let text = |f: fn(&RowView) -> &str| row.map_or(String::new(), |v| field(f(v)));
-        let lead = text(|v| &v.lead);
-        let column = if lead.is_empty() {
-            "method off"
-        } else {
-            "method"
-        };
-        r.push((format!("r{k}-method"), "class", column.to_owned()));
-        r.push((format!("r{k}-method"), "#text", lead));
+        r.push((format!("r{k}-method"), "#text", text(|v| &v.lead)));
         r.push((format!("r{k}-address"), "#text", text(|v| &v.main)));
         r.push((format!("r{k}-facts"), "#text", text(|v| &v.sub)));
     }

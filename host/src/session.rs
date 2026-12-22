@@ -145,16 +145,33 @@ enum State {
     Stalled,
     /// Its frontier is done.
     Done,
+    /// Its frontier was written down with members left in it: at the person's stop, or as every one rested on a refusal.
+    Parked,
     /// It failed, or answered what the zone refuses, and was shut down (bad_message.rs); its failure is in the
     /// session's `gone`.
     Gone,
 }
 
 impl State {
-    /// Whether the instance takes nothing more: its frontier is done, or it is gone.
+    /// Whether the instance takes nothing more: its frontier is done or written down, or it is gone.
     fn ended(self) -> bool {
-        matches!(self, State::Done | State::Gone)
+        matches!(self, State::Done | State::Parked | State::Gone)
     }
+}
+
+/// What an instance rested on as its frontier came to be written down.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Rest {
+    /// None: it had work to run.
+    Work,
+    /// Its next timer or frame.
+    Time,
+    /// A fetch it asked for.
+    Reply,
+    /// A refusal, for every member; the engine wrote it down unasked.
+    Refusal,
+    /// An act of the person or a message of another document, as a page that finished loading does.
+    Nothing,
 }
 
 /// The person's request to close the browser (the window's close, SIGINT, SIGHUP), as Chromium 155's quit takes it
@@ -566,6 +583,8 @@ struct Instance {
     state: State,
     /// Its frontier is to be written down: asked by the zone (qjs_request_park), or begun by the engine.
     parking: bool,
+    /// What it rested on when the person's stop reached it; None before one.
+    rest: Option<Rest>,
     /// Its last step answered ENGINE_STEP_PARKING: members of its frontier are written, so nothing is handed to it
     /// until a step answers DONE.
     writing: bool,
@@ -651,6 +670,47 @@ impl Instance {
     /// When its owed partial is read: PARTIAL_EVERY after its last one.
     fn partial_at(&self) -> Instant {
         self.last_partial + PARTIAL_EVERY
+    }
+
+    /// Its frontier begins to be written down, stated as `[host] @PARKING <json>` with what it rested on: `rest`, unless
+    /// the person's stop found it (note_rests).
+    fn begin_park(&mut self, rest: Rest) {
+        self.parking = true;
+        let rest = *self.rest.get_or_insert(rest);
+        eprintln!(
+            "[host] @PARKING {}",
+            serde_json::json!({"instance": self.id.0, "person": self.observed, "rest": format!("{rest:?}")})
+        );
+    }
+
+    /// The state its last step ended it in, by the count its last result document `doc` states of what a park wrote,
+    /// each park begun or written stated as `[host] @PARKED <json>`, `left` the members the store had no room for.
+    fn end_park(
+        &self,
+        doc: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<State, EngineFailure> {
+        let count = |k: &str| {
+            let n = doc.get(k).and_then(serde_json::Value::as_u64);
+            n.ok_or_else(|| EngineFailure(format!("the result document states no count {k}")))
+        };
+        let (records, bytes, left, flows) = (
+            count("_parkRecords")?,
+            count("_parkBytes")?,
+            count("_parkLeft")?,
+            count("_flows")?,
+        );
+        if self.parking || records > 0 {
+            eprintln!(
+                "[host] @PARKED {}",
+                serde_json::json!({"instance": self.id.0, "person": self.observed, "members": flows,
+                                   "records": records, "bytes": bytes, "left": left})
+            );
+        }
+        Ok(if records > 0 {
+            State::Parked
+        } else {
+            State::Done
+        })
     }
 
     /// Whether it rests until real time reaches its next timer or frame.
@@ -2237,6 +2297,7 @@ impl Session {
             path_origin: 0,
             state: State::Running,
             parking: false,
+            rest: None,
             writing: false,
             last_partial: Instant::now(),
             partial_owed: false,
@@ -2381,6 +2442,7 @@ impl Session {
                 // The person's stop: the presented traversable is closed, and a resting instance is stepped so it
                 // writes its frontier down.
                 self.person_closed(&out);
+                self.note_rests();
                 self.wake_stalled();
             }
             let partial_due = self.pay_partials(&out, &pick_of);
@@ -3494,8 +3556,10 @@ impl Session {
             && self.view.as_ref().is_some_and(|v| {
                 v.shown.crashed
                     || v.check.is_some()
-                    || v.root
-                        .is_some_and(|r| self.instances[self.index_of(r)].state != State::Done)
+                    || v.root.is_some_and(|r| {
+                        let state = self.instances[self.index_of(r)].state;
+                        !matches!(state, State::Done | State::Parked)
+                    })
             })
     }
 
@@ -3548,6 +3612,26 @@ impl Session {
             }
             Then::Rendezvous { at, .. } => !self.instances[self.index_of(*at)].state.ended(),
         })
+    }
+
+    /// What each instance rests on, kept before the stop wakes it.
+    fn note_rests(&mut self) {
+        let mut asked = BTreeSet::new();
+        for t in self.waiting.values() {
+            if let Then::Pay { at, .. } | Then::Rendezvous { at, .. } = t {
+                asked.insert(*at);
+            }
+        }
+        for x in &mut self.instances {
+            let rest = match x.state {
+                State::Running => Rest::Work,
+                State::Stalled if x.waits_for_time() => Rest::Time,
+                State::Stalled if asked.contains(&x.id) => Rest::Reply,
+                State::Stalled => Rest::Nothing,
+                State::Done | State::Parked | State::Gone => continue,
+            };
+            x.rest.get_or_insert(rest);
+        }
     }
 
     /// Every resting instance stepped again, to look anew at what it lists: a target it waited on was seated or
@@ -4185,7 +4269,7 @@ impl Session {
                 me.process.qjs_park_room(bytes)?;
             }
             me.process.qjs_request_park()?;
-            me.parking = true;
+            me.begin_park(Rest::Work);
         }
         me.process.send_step()
     }
@@ -4295,7 +4379,10 @@ impl Session {
         let me = &mut self.instances[i];
         if step == ENGINE_STEP_PARKING {
             // A frontier whose every member rests on a refusal is written down without the zone asking.
-            (me.parking, me.writing) = (true, true);
+            if !me.parking {
+                me.begin_park(Rest::Refusal);
+            }
+            me.writing = true;
             return self.notices(i);
         }
         me.writing = false;
@@ -4309,7 +4396,11 @@ impl Session {
                 .map_err(EngineFailure)?;
         }
         me.partial_owed = true;
-        if step == ENGINE_STEP_DONE || me.partial_at() <= Instant::now() {
+        let mut end = State::Done;
+        if step == ENGINE_STEP_DONE {
+            let doc = self.surface_partial(i)?;
+            end = self.instances[i].end_park(&doc)?;
+        } else if me.partial_at() <= Instant::now() {
             self.surface_partial(i)?;
         }
         let me = &mut self.instances[i];
@@ -4323,7 +4414,7 @@ impl Session {
         self.notices(i)?;
         self.present(i)?;
         if step == ENGINE_STEP_DONE {
-            self.instances[i].state = State::Done;
+            self.instances[i].state = end;
             self.held.end(at);
             self.person_world_ended(at);
             self.unload_ended(at);
@@ -4437,7 +4528,12 @@ impl Session {
     /// Named residual. Not covered: the engine composes the whole surface document for each partial. Next diff
     /// builds: qjs_surface_document answering only the records changed since its last answer. Absence shows as: the
     /// zone's time per partial growing with the surface while its delta stays small.
-    fn surface_partial(&mut self, i: usize) -> Result<(), EngineFailure> {
+    ///
+    /// Answers the document's members.
+    fn surface_partial(
+        &mut self,
+        i: usize,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, EngineFailure> {
         let root = self.solving_root() == Some(i);
         let me = &mut self.instances[i];
         let doc = result_members(&me.process.qjs_surface_document()?)?;
@@ -4450,7 +4546,7 @@ impl Session {
         }
         me.last_partial = Instant::now();
         me.partial_owed = false;
-        Ok(())
+        Ok(doc)
     }
 
     /// Reads the partial each instance at rest owes whose time has come, and answers when the next one falls due, at
@@ -4774,6 +4870,10 @@ impl Session {
                 declined(&what, "the target's instance has finished its frontier");
                 return;
             }
+            State::Parked => {
+                declined(&what, "the target's instance was written down");
+                return;
+            }
             State::Gone => {
                 declined(&what, "the target's instance is gone");
                 return;
@@ -5003,6 +5103,7 @@ impl Session {
         let t = self.index_of(to);
         match self.instances[t].state {
             State::Done => return refuse(self, "the target's instance has finished its frontier"),
+            State::Parked => return refuse(self, "the target's instance was written down"),
             State::Gone => return refuse(self, "the target's instance is gone"),
             State::Running | State::Stalled => {}
         }
@@ -6169,6 +6270,7 @@ impl Session {
             path_origin,
             state: State::Running,
             parking: false,
+            rest: None,
             writing: false,
             last_partial: Instant::now(),
             partial_owed: false,
@@ -6230,7 +6332,8 @@ impl Session {
                 }
             };
             let head = serde_json::json!({"instance": x.id.0, "url": x.url, "origin": x.stamp,
-                                          "ended": format!("{:?}", x.state)});
+                                          "ended": format!("{:?}", x.state),
+                                          "rest": x.rest.map(|r| format!("{r:?}"))});
             if x.observed {
                 // The person's own world: what it observed is passive discovery, shown beside the solver's
                 // surface and never merged into it; it parks no frontier.

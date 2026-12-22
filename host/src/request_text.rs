@@ -121,9 +121,24 @@ fn unnamed_part(part: &str) -> String {
     }
 }
 
-/// The last member a source's spelling names, or None: `{state}.user.id` ends in `id`.
+/// The spelling of what the code reads of the source `root` in an address's hole `text`, which spells the source without
+/// its braces and the read behind it: `{state.user.id}` of `{state}` is `{state}.user.id`.
+pub fn hole_source(text: &str, root: &str) -> String {
+    let bare = |s: &str| s.trim_start_matches('{').trim_end_matches('}').to_owned();
+    let source = bare(root);
+    match bare(text).strip_prefix(&source) {
+        Some(read) if !read.is_empty() => format!("{{{source}}}{read}"),
+        _ => root.to_owned(),
+    }
+}
+
+/// The last member a source's spelling names, or None: `{state}.user.id` ends in `id`, and a reply's percent-encoded
+/// address in none.
 fn last_member(shape: &str) -> Option<String> {
     let at = shape.rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == ']'))?;
+    if shape[at..].starts_with('%') {
+        return None;
+    }
     let name = shape[at + 1..].trim_end_matches(']');
     (!name.is_empty()).then(|| name.to_owned())
 }
@@ -510,9 +525,10 @@ impl RequestText {
                 Root::Unsourced => (false, s.text.as_str()),
             };
             let hole = s.text.trim_start_matches('{').trim_end_matches('}');
+            let spelling = &hole_source(&s.text, spelling);
             // A hole is called by the member its source names, or else after the part of the path before it.
-            let argument = spelling.contains("orphan");
-            let member = last_member(spelling).filter(|_| !argument);
+            let argument = |m: &String| spelling.contains("orphan") && m.starts_with("arg");
+            let member = last_member(spelling).filter(|m| !argument(m));
             let label = member.clone().unwrap_or_else(|| unnamed_part(part));
             let wanted = member.unwrap_or_else(|| format!("{part}-value"));
             let of = |p: &&Param| p.location == "path" && p.name == hole;
@@ -931,6 +947,21 @@ mod tests {
         ] {
             assert_eq!(unnamed_part(part), label);
         }
+    }
+
+    /// A value read out of a reply is called by its member, and never by a piece of the reply's address.
+    #[test]
+    fn a_reply_members_name() {
+        let reply = "http%3A%2F%2Fa.test%2Fapi%2Fme";
+        let read = hole_source(&format!("{{{reply}.JSON.parse().id}}"), reply);
+        assert_eq!(read, format!("{{{reply}}}.JSON.parse().id"));
+        assert_eq!(last_member(&read).as_deref(), Some("id"));
+        assert_eq!(hole_source(&format!("{{{reply}}}"), reply), reply);
+        assert_eq!(last_member(reply), None);
+        assert_eq!(
+            plain_words::source(&read, "http://a.test"),
+            "the reply of /api/me, field id"
+        );
     }
 
     /// The query joins the address, each param's example in place, and a path hole is called by its member.
