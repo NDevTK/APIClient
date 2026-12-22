@@ -9,10 +9,8 @@
  * subpixel advances to the 1/64 px Blink snaps a width to, against Chrome 155 with the same faces.
  *
  * Named residual. Not covered: the content language (Blink passes the element's `lang` as the buffer's
- * language, which selects 'locl' forms), and css-fonts-4 §6's feature properties other than `font-kerning`
- * (`font-variant-*`, `font-feature-settings`), all shaped at their initial values. Next diff builds: a
- * language and a feature list in HarfBuzzShapeRequest read from the run's element. Absence shows as: a run
- * under `lang` or a feature property whose glyphs or width differ from Chrome's. */
+ * language, which selects 'locl' forms). Next diff builds: a language in HarfBuzzShapeRequest read from the run's
+ * element. Absence shows as: a run under `lang` whose glyphs or width differ from Chrome's. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FONTS_HARFBUZZ_SHAPER_H
 #define ENGINE_HOST_BROWSER_CORE_FONTS_HARFBUZZ_SHAPER_H
 
@@ -24,6 +22,7 @@
 #include <unicode/uscript.h>
 
 #include "core/fonts/installed_font.h"
+#include "core/fonts/small_caps.h"
 
 /* HarfBuzz's buffer context length (HB_BUFFER_CONTEXT_LENGTH): the code points on each side of a run that
    its lookups may read and that a caller hands in as context. */
@@ -45,8 +44,13 @@ typedef struct {
     double font_size_px;     /* the used `font-size` in CSS pixels, non-negative and finite */
     UScriptCode script;      /* the run's resolved script (core/fonts/run_segmenter.h) */
     bool rtl;                /* the run's bidi embedding level is odd */
-    bool kerning;            /* css-fonts-4 §6.3: false exactly for `font-kerning: none` */
-    bool ligatures;          /* HarfBuzz's default `liga`, `clig` and `calt`: false where Chrome turns them off */
+    const hb_feature_t *features;   /* core/fonts/font_features.h's for the run's element */
+    unsigned feature_count;
+    /* core/fonts/small_caps.h's case mapping, each character mapped alone as Blink's CaseMappingHarfBuzzBufferFiller
+       maps a run whose length it changes: what a character maps to is one cluster. `case_locale` is
+       core/intl/case_map.h's, read under a mapping only. */
+    SmallCapsCase map;
+    const char *case_locale;
 } HarfBuzzShapeRequest;
 
 /* Creates one HarfBuzz face per installed face over its bytes, once per process; installed_font_init calls it

@@ -15,10 +15,12 @@
 #include <unicode/utf16.h>
 
 #include "check.h"
+#include "core/dom/element_language.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_font_selector.h"
 #include "core/css/css_length.h"
+#include "core/fonts/font_features.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/line_break.h"
@@ -629,14 +631,23 @@ static uint32_t *tr_shape_text(const TextRunMeasure *m, size_t from, size_t to, 
     return t;
 }
 
+/* The size shape run `r` is set at. */
+static CssPx tr_font_size(const TextRunMeasure *m, const TextRunShapeRun *r)
+{
+    CssPx size = css_font_size_px(m->items[r->lo].style);
+
+    if (!r->caps.synthetic || size.px == 0.0) return size;
+    return css_px_scale(size, small_caps_font_size(size.px) / size.px);
+}
+
 /* Shape run `r`'s characters `[from, to)`, HarfBuzz's glyphs stored at `*g` (freed by the caller). The run's
-   element supplies the size, css-fonts-4 §6.3 "Kerning: the font-kerning property"'s `none`, which real
-   Chrome shapes with 'kern' off (Chromium's font_features.cc, for kNoneKerning alone), and `text-rendering`. */
+   element supplies the size and the features. */
 static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t from, size_t to,
                        HarfBuzzGlyph **g, size_t *start)
 {
     lxb_dom_element_t *style = m->items[r->lo].style;
     HarfBuzzShapeRequest q;
+    hb_feature_t features[FONT_FEATURES_MAX];
     ThreadWorkSpan span;
     uint32_t *text;
     size_t n, len;
@@ -647,20 +658,18 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
               "shaped in HarfBuzz's vertical direction with 'vmtx' advances: build that orientation segmentation "
               "(Blink's RunSegmenter orientation dimension) and HB_DIRECTION_TTB runs");
     q.face = r->face;
-    q.font_size_px = css_font_size_px(style).px;
+    q.font_size_px = tr_font_size(m, r).px;
     q.script = r->script;
     q.rtl = r->rtl;
-    q.kerning = !css_computed_keyword_is(style, "font-kerning", CSS_KEYWORD_NONE);
-    /* SVG 2 §13.10.2 "The 'text-rendering' property"' `optimizeSpeed`, which Chrome 155 shapes with `liga`, `clig`
-       and `calt` off (font_features.cc, where `font-variant-ligatures` is `normal`).
-       A letter spacing turns them off too: css-text-4 §8.2's "user agents should not
-       apply optional ligatures".
-       Named residual. Not covered: `font-variant`'s longhands (css-fonts-4 §6.4 to §6.10), whose
-       `font-variant-ligatures` decides these three first. Next diff builds: each longhand's OpenType features in the
-       shape request, and §6.6's synthesized small capitals for a face without them. Its absence shows as text that
-       draws and measures the same under `font-variant: small-caps` or `tabular-nums` as under `normal`. */
-    q.ligatures = !css_computed_keyword_is(style, "text-rendering", CSS_KEYWORD_OPTIMIZESPEED) &&
-                  css_letter_spacing_px(style).px == 0.0;
+    q.features = features;
+    q.feature_count = font_features_of(style, r->caps.feature, features);
+    q.map = r->caps.map;
+    q.case_locale = "";
+    if (q.map != SMALL_CAPS_KEEP_CASE) {
+        const char *lang = element_style_locale(style, &len);
+
+        q.case_locale = case_map_locale(lang, len);
+    }
     text = tr_shape_text(m, from, to, start, &len);
     thread_work_begin(&span);
     n = harfbuzz_shaper_shape(&q, text, len, *start, to - from, g);
@@ -1299,21 +1308,34 @@ static void tr_bidi_paragraph_step(TextRunMeasure *m)
 
 /* Item `i`'s item run and shape run, given its code point `k`'s script and level. A character continues the
    previous item's item run when that is a character of the same element, script and level, and its shape run
-   when it also has the same face, drawn alike (Blink's font run is one SimpleFontData), and neither is a tab. */
+   when it also has the same face, drawn alike (Blink's font run is one SimpleFontData), in the same case run of
+   `font-variant-caps`, and neither is a tab. */
 static void tr_form_runs_at(TextRunMeasure *m, size_t i, size_t k)
 {
     TextRunItem *c = &m->items[i];
     const TextRunItem *p = i > 0 && m->items[i - 1].kind == TEXT_RUN_ITEM_CHAR ? &m->items[i - 1] : NULL;
+    SmallCapsRun run = { CSS_KEYWORD_NORMAL, SMALL_CAPS_KEEP_CASE, false };
+    bool joins, has_upper = false;
+    CssKeyword caps;
 
     if (p != NULL && p->style == c->style && m->scripts[k - 1] == m->scripts[k] && m->levels[k - 1] == m->levels[k])
         c->seg = p->seg;
     else
         c->seg = m->nsegs++;
     if (c->cp == 0x0009) return;
-    if (p != NULL && p->cp != 0x0009 && p->seg == c->seg && p->face == c->face &&
-        p->synthetic_bold == c->synthetic_bold) {
+    joins = p != NULL && p->cp != 0x0009 && p->seg == c->seg && p->face == c->face &&
+            p->synthetic_bold == c->synthetic_bold;
+    caps = css_computed_keyword(c->style, "font-variant-caps");
+    if (caps != CSS_KEYWORD_NORMAL) {
+        has_upper = small_caps_has_upper(c->cp, joins && m->shapes[p->shape].has_upper);
+        run = small_caps_run(c->face, m->scripts[k], caps,
+                             css_computed_keyword_is(c->style, "font-synthesis-small-caps", CSS_KEYWORD_AUTO), has_upper);
+        joins = joins && small_caps_run_equal(run, m->shapes[p->shape].caps);
+    }
+    if (joins) {
         c->shape = p->shape;
         m->shapes[c->shape].hi = i + 1;
+        m->shapes[c->shape].has_upper = has_upper;
         return;
     }
     if (m->nshapes == m->shapes_cap) {
@@ -1330,6 +1352,8 @@ static void tr_form_runs_at(TextRunMeasure *m, size_t i, size_t k)
     m->shapes[m->nshapes].face = c->face;
     m->shapes[m->nshapes].script = m->scripts[k];
     m->shapes[m->nshapes].rtl = (m->levels[k] & 1) != 0;
+    m->shapes[m->nshapes].caps = run;
+    m->shapes[m->nshapes].has_upper = has_upper;
     m->nshapes++;
 }
 
@@ -1815,6 +1839,15 @@ bool text_run_measure_item_synthetic_bold(const TextRunMeasure *m, size_t i)
 {
     (void)text_run_measure_item_face(m, i);   /* the same preconditions */
     return m->items[i].synthetic_bold;
+}
+
+CssPx text_run_measure_item_font_size(const TextRunMeasure *m, size_t i)
+{
+    const TextRunItem *c;
+
+    tr_require_answers(m);
+    c = tr_char_at(m, i);
+    return c->shape == TEXT_RUN_NO_SHAPE ? css_font_size_px(c->style) : tr_font_size(m, &m->shapes[c->shape]);
 }
 
 bool text_run_measure_splits(const TextRunMeasure *m)

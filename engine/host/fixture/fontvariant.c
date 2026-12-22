@@ -12,6 +12,8 @@ static void probes_fontvariant(const char *js, Probe *tab, int *n) {
         { "font-variant-position", "/api/fv/position", "OK4", "css-fonts-4 §6.5's font-variant-position" },
         { "font-variant-emoji", "/api/fv/emoji", "OK5", "css-fonts-4 §9.3's font-variant-emoji" },
         { "font-variant-shorthand", "/api/fv/shorthand", "OK18", "css-fonts-4 §6.11's font-variant" },
+        { "font-variant-width", "/api/fv/width", "OK20", "the features and synthesized capitals a text measures with" },
+        { "font-family-names", "/api/fv/family", "OK8", "css-fonts-4 §2.1.1's names of several identifiers" },
         { "font-variant-fork-none", "/api/fvFork/none", "none", "the shorthand's `none` under the fork's first arm" },
         { "font-variant-fork-sub", "/api/fvFork/normal", "sub", "the shorthand's `sub` under the fork's second arm" },
     };
@@ -26,7 +28,7 @@ static void probes_fontvariant(const char *js, Probe *tab, int *n) {
         snprintf(quoted, sizeof quoted, "\"%s\"", R[i].addr);
         fold_row(&t, &w, !!strstr(js, quoted), "NOT REACHED: there is no record of the row's address");
         fold_row(&t, &w, param_value_is(js, R[i].addr, "v", R[i].want), R[i].why);
-        rows[i] = (Probe){ R[i].row, t, i < 8 ? "/api/fv/" : "/api/fvFork/", SESS_EXPLORE, w };
+        rows[i] = (Probe){ R[i].row, t, i < 8 ? "/api/fv/" : i < 10 ? R[i].addr : "/api/fvFork/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

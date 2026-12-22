@@ -209,6 +209,8 @@ typedef struct {
     InstalledFont face;
     UScriptCode script;
     bool rtl;
+    SmallCapsRun caps;              /* css-fonts-4 §6.6's `font-variant-caps` over these characters */
+    bool has_upper;                 /* the last character's small_caps_has_upper */
 } TextRunShapeRun;
 
 /* css-text-3 §4.1.2's per-line sum over `[lo, at)`, taken forward one item at a time so a walk that is still
@@ -531,6 +533,9 @@ bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_d
 InstalledFont text_run_measure_item_face(const TextRunMeasure *m, size_t i);
 /* …and whether its glyphs are drawn with synthetic bold. */
 bool text_run_measure_item_synthetic_bold(const TextRunMeasure *m, size_t i);
+/* The size in CSS pixels its glyphs are set at: its element's `font-size`, or core/fonts/small_caps.h's for a
+   synthesized small capital. */
+CssPx text_run_measure_item_font_size(const TextRunMeasure *m, size_t i);
 
 /* Item `i`'s glyphs, for the character kind only: the cluster it begins, in logical order, stored at `*glyphs`
    (borrowed until the release); zero glyphs for a character inside a cluster or a tab. */

@@ -1207,11 +1207,10 @@ static bool bp_offer_done(BpState *st, PaintStep step, size_t marks_before, bool
    has its CONTENT BOX ORIGIN in CSSOM VIEW §6 "Extensions to the Element Interface"' CLIENT COORDINATES, and
    core/layout/line_box.h reports each character as an offset from exactly that corner — so the composition is
    one addition per axis and never a second derivation.
-   THE COLOUR AND THE EM ARE READ FROM THE CHARACTER'S OWN ELEMENT, not from the box that establishes the
+   The colour is read from the character's own element, not from the box that establishes the
    context. CSS 2.1 §14.1 "Foreground color: the 'color' property" makes `color` "the foreground color of an
    element's text content" and it is an INHERITED property, so `<p>plain <b style="color:red">red</b></p>` is
-   one formatting context whose characters have two colours; css-values-4 §6.1.1's em is the same shape one
-   property over. `LineBoxGlyph.style` is the inline box each character is in for precisely this reason. */
+   one formatting context whose characters have two colours. `LineBoxGlyph.style` is the inline box each character is in for precisely this reason. */
 static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx origin_y)
 {
     DisplayMark mark;
@@ -1223,7 +1222,7 @@ static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx o
     mark.glyph.synthetic_bold = g->synthetic_bold;
     mark.glyph.origin_x = display_px(css_px_add(origin_x, g->origin_x));
     mark.glyph.origin_y = display_px(css_px_add(origin_y, g->baseline_y));
-    mark.glyph.em = display_px(css_font_size_px(g->style));
+    mark.glyph.em = display_px(g->font_size);
     /* CSSOM §9 puts `color` in its unconditional used-value list, so this is a question that entry answers
        rather than one it crashes on; a FALSE is this engine having no used colour for the property at all, and
        its own crash at the site says which absence that is. It is the same read `bp_border` makes for each of

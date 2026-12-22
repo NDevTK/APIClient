@@ -1,7 +1,8 @@
 /* The font-variant document: css-fonts-4 §6.4 to §6.11 and §9.3's `font-variant` and its seven longhands as Chrome for
    Testing 159.0.8154.112 parses, serializes and computes them, each group comparing the specified value, the computed
    value and the declaration count of its values against Chrome's (the shorthand's group its longhands and the `font`
-   the block composes as well), then a fork on the fragment that declares the shorthand under each arm.
+   the block composes as well), the widths of texts under the values that change them, small capitals synthesized for
+   faces that have none among them, §2.1.1's unquoted family names, then a fork on the fragment that declares the shorthand under each arm.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_FONTVARIANT_H
@@ -68,6 +69,25 @@ static const char HTML_FONTVARIANT[] =
     ",normal,normal,normal|small-caps 12px x','small-caps lining-nums;font:12px x','normal|normal|19|normal,n"
     "ormal,normal,normal,normal,normal,normal|12px x','super !important','super|super|7|normal,normal,normal,"
     "normal,normal,super,normal|','var(--x)','var(--x)|normal|7|,,,,,,|']);"
+    "function wd(h,v){var d=document.createElement('div'),r=document.createRange(),o;d.style.cssText='font:16"
+    "px Liberation Sans;font-variant:'+v;d.textContent=h;document.body.appendChild(d);r.selectNodeContents(d)"
+    ";o=r.getBoundingClientRect().width;d.remove();return ''+o}"
+    "(function(t){var b=[],i;for(i=0;i<t.length;i+=3){var g=wd(t[i],t[i+1]);if(g!==t[i+2])b.push(t[i]+','+t[i"
+    "+1]+':'+g+'=>'+t[i+2])}fetch('/api/fv/width?v='+(b.length?'BAD:'+b.join(';'):'OK'+t.length/3))})(['Hello"
+    " World 12','small-caps','112.046875','Hello World 12','all-small-caps','95.375','Hello','petite-caps','3"
+    "9.6875','Hello','all-petite-caps','36.078125','Hello World 12','unicase','88.265625','Hello','titling-ca"
+    "ps','36.46875','stra\\u00dfe \\ufb01','small-caps','65.578125','e\\u0301E\\u0301','small-caps','18.015625','"
+    "Hello World','small-caps;font-synthesis:none','82.40625','office fi 12','no-common-ligatures','72.640625"
+    "','11 1/2 2nd','tabular-nums','74.4375','11 1/2 2nd','proportional-nums','74.4375','1/2 2nd','diagonal-f"
+    "ractions ordinal','53.390625','12 a2','super','40.046875','12 a2','sub','31.171875','AVA To','small-caps"
+    ";font-family:Liberation Serif','51.09375','office 12 1/2','oldstyle-nums diagonal-fractions;font-family:"
+    "DejaVu Sans','100.1875','office Hello','small-caps discretionary-ligatures;font-family:DejaVu Sans','83."
+    "78125','Ab','small-caps;letter-spacing:2px','22.015625','Hello','small-caps;font-size:10px','25.125']);"
+    "function ff(v){var d=document.createElement('div'),o;document.body.appendChild(d);d.style.fontFamily"
+    "=v;o=d.style.fontFamily;d.remove();return o}(function(t){var b=[],i;for(i=0;i<t.length;i+=2)if(ff(t["
+    "i])!==t[i+1])b.push(t[i]+'=>'+ff(t[i]));fetch('/api/fv/family?v='+(b.length?'BAD:'+b.join(';'):'OK'+"
+    "t.length/2))})(['Liberation Serif','\"Liberation Serif\"','Serif Foo','','x serif, y','\"x serif\", y','"
+    "inherit x','\"inherit x\"','x default','\"x default\"','default','','serif serif','','system-ui x','']);"
     "var d=document.body;d.style.fontVariant=location.hash.length>4?'none':'sub';"
     "fetch('/api/fvFork/'+getComputedStyle(d).fontVariantLigatures+'?v='+getComputedStyle(d).fontVariant);"
     "</script>"

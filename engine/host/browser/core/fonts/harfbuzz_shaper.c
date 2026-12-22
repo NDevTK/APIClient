@@ -5,10 +5,12 @@
 
 #include <harfbuzz/hb.h>
 #include <harfbuzz/hb-icu.h>
+#include <unicode/utf16.h>
 
 #include "check.h"
 #include "core/fonts/harfbuzz_shaper.h"
 #include "core/fonts/open_type_metrics.h"
+#include "core/intl/case_map.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* One HarfBuzz font per installed face, made immutable at init. A module static for installed_font.c's reason:
@@ -81,13 +83,32 @@ hb_font_t *harfbuzz_shaper_font(InstalledFont face)
     return g_fonts[face];
 }
 
+/* The run's characters case-mapped, each to one cluster, between their own context. */
+static void hbs_add_mapped(hb_buffer_t *buf, const HarfBuzzShapeRequest *r, const uint32_t *text, size_t text_len,
+                           size_t start, size_t len)
+{
+    size_t i, k, n;
+
+    hb_buffer_add_utf32(buf, text, (int)text_len, (unsigned)start, 0);
+    for (i = start; i < start + len; i++) {
+        uint16_t u[2];
+        CaseMapChar *c;
+        size_t units = 0;
+
+        U16_APPEND_UNSAFE(u, units, text[i]);
+        n = case_map_apply(r->map == SMALL_CAPS_TO_UPPER ? CASE_MAP_UPPER : CASE_MAP_LOWER, r->case_locale, u, units,
+                           false, &c);
+        for (k = 0; k < n; k++) hb_buffer_add(buf, c[k].cp, (unsigned)i);
+        free(c);
+    }
+    hb_buffer_add_utf32(buf, text, (int)text_len, (unsigned)(start + len), 0);
+}
+
 size_t harfbuzz_shaper_shape(const HarfBuzzShapeRequest *r, const uint32_t *text, size_t text_len, size_t start,
                              size_t len, HarfBuzzGlyph **out)
 {
     hb_buffer_t *buf;
     hb_font_t *font;
-    hb_feature_t off[4];
-    unsigned n_off = 0;
     const hb_glyph_info_t *info;
     const hb_glyph_position_t *pos;
     unsigned n, i;
@@ -111,18 +132,13 @@ size_t harfbuzz_shaper_shape(const HarfBuzzShapeRequest *r, const uint32_t *text
     hb_font_set_scale(font, scale, scale);
     hb_font_set_funcs(font, g_funcs, &advance_scale, NULL);
     buf = hb_buffer_create();
-    hb_buffer_add_utf32(buf, text, (int)text_len, (unsigned)start, (int)len);
+    if (r->map == SMALL_CAPS_KEEP_CASE) hb_buffer_add_utf32(buf, text, (int)text_len, (unsigned)start, (int)len);
+    else hbs_add_mapped(buf, r, text, text_len, start, len);
     hb_buffer_set_script(buf, hb_icu_script_to_script(r->script));
     hb_buffer_set_direction(buf, r->rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     /* One fixed language, so every host shapes alike; the header's residual names the content language. */
     hb_buffer_set_language(buf, hb_language_from_string("en-us", -1));
-    if (!r->kerning) off[n_off++] = (hb_feature_t){ HB_TAG('k', 'e', 'r', 'n'), 0, 0, (unsigned)-1 };
-    if (!r->ligatures) {
-        off[n_off++] = (hb_feature_t){ HB_TAG('l', 'i', 'g', 'a'), 0, 0, (unsigned)-1 };
-        off[n_off++] = (hb_feature_t){ HB_TAG('c', 'l', 'i', 'g'), 0, 0, (unsigned)-1 };
-        off[n_off++] = (hb_feature_t){ HB_TAG('c', 'a', 'l', 't'), 0, 0, (unsigned)-1 };
-    }
-    hb_shape(font, buf, n_off > 0 ? off : NULL, n_off);
+    hb_shape(font, buf, r->features, r->feature_count);
     CHECK(hb_buffer_allocation_successful(buf), "out of memory shaping one run of text with HarfBuzz");
     if (r->rtl) hb_buffer_reverse(buf);
     info = hb_buffer_get_glyph_infos(buf, &n);
