@@ -36,17 +36,19 @@ typedef struct {
 
 /* Blink's glyph advance on Linux: Skia's FreeType scaler sets the face to SkScalarToFDot6 of the text size
    (`(SkFDot6)(x * 64)`, truncated; SkFontHost_FreeType.cpp and SkFDot6.h at Chromium 155.0.8059.84's Skia
-   29ed1e87a), so an unhinted advance is the design advance at that 26.6 size, and HarfBuzzFontData hands it to
-   HarfBuzz through SkiaScalarToHarfBuzzPosition. */
+   29ed1e87a), and reads the unhinted advance FreeType leaves in `linearHoriAdvance`: the design advance times
+   FT_DivFix(size, units_per_EM), in 16.16 pixels, each step rounded. That is the position HarfBuzz takes. */
 static hb_position_t hbs_h_advance(hb_font_t *font, void *data, hb_codepoint_t glyph, void *user)
 {
     const HbsAdvanceScale *k = data;
     hb_font_t *parent = hb_font_get_parent(font);
-    double units = (double)hb_font_get_glyph_h_advance(parent, glyph);
-    double upem = (double)hb_face_get_upem(hb_font_get_face(parent));
+    int64_t units = hb_font_get_glyph_h_advance(parent, glyph), upem = hb_face_get_upem(hb_font_get_face(parent));
+    int64_t x_scale = (((int64_t)k->size_fdot6 << 16) + upem / 2) / upem;   /* FT_DivFix */
+    int64_t advance = (units * x_scale + 32) / 64;                          /* FT_MulDiv */
 
     (void)user;
-    return hbs_position(units * (double)k->size_fdot6 / (64.0 * upem));
+    DCHECK(units >= 0 && upem > 0, "a face's horizontal advance is negative, which 'hmtx' cannot state");
+    return advance > INT_MAX ? INT_MAX : (hb_position_t)advance;
 }
 
 void harfbuzz_shaper_init(void)
