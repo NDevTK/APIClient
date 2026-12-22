@@ -104,13 +104,24 @@ struct Partition {
     /// The file's name before its extension, a digest of the partition, which keys it in the index.
     stem: String,
     path: PathBuf,
-    /// The file, open for appending.
-    file: File,
+    /// The file, open for appending; None once the store was released (RecordStore::release).
+    file: Option<File>,
     /// The change lines the file holds after its first.
     lines: u64,
 }
 
 impl Partition {
+    /// One first asked for after the store was released: what this session files, and nothing of the profile's.
+    fn released(path: &Path, stem: &str) -> Partition {
+        Partition {
+            sets: BTreeMap::new(),
+            stem: stem.to_owned(),
+            path: path.to_owned(),
+            file: None,
+            lines: 0,
+        }
+    }
+
     fn entries(&self) -> u64 {
         self.sets.values().map(|s| s.at.len() as u64).sum()
     }
@@ -122,8 +133,8 @@ impl Partition {
 
     /// `text`, `n` change lines, appended to the file.
     fn append(&mut self, text: &str, n: u64) {
-        self.file
-            .write_all(text.as_bytes())
+        let Some(file) = &mut self.file else { return };
+        file.write_all(text.as_bytes())
             .unwrap_or_else(|e| panic!("{} cannot be written: {e}", self.path.display()));
         self.lines += n;
     }
@@ -131,6 +142,7 @@ impl Partition {
     /// The file rewritten as one line per identity under `partition`, in the order of their last change, so a
     /// read restores the handover order; it replaces the old by rename.
     fn compact(&mut self, partition: &str) {
+        debug_assert!(self.file.is_some(), "a released partition grew its file");
         let mut text = format!("{MAGIC}\t{partition}\n");
         for (spelling, set) in &self.sets {
             for id in set.order.values() {
@@ -149,7 +161,7 @@ impl Partition {
                 self.path.display()
             )
         });
-        self.file = append_to(&self.path);
+        self.file = Some(append_to(&self.path));
         self.lines = self.entries();
     }
 }
@@ -171,7 +183,8 @@ struct Index {
     counts: HashMap<String, u64>,
     total: u64,
     path: PathBuf,
-    file: File,
+    /// Open for appending; None once the store was released.
+    file: Option<File>,
     lines: u64,
 }
 
@@ -216,7 +229,7 @@ impl Index {
         Index {
             total: counts.values().sum(),
             counts,
-            file: append_to(&path),
+            file: Some(append_to(&path)),
             path,
             lines,
         }
@@ -231,8 +244,8 @@ impl Index {
         }
         self.total = self.total - was + n;
         self.counts.insert(stem.to_owned(), n);
-        self.file
-            .write_all(format!("{stem}\t{n}\n").as_bytes())
+        let Some(file) = &mut self.file else { return };
+        file.write_all(format!("{stem}\t{n}\n").as_bytes())
             .unwrap_or_else(|e| panic!("{} cannot be written: {e}", self.path.display()));
         self.lines += 1;
         if self.lines > 2 * self.counts.len() as u64 + SLACK_LINES {
@@ -252,7 +265,7 @@ impl Index {
                     self.path.display()
                 )
             });
-            self.file = append_to(&self.path);
+            self.file = Some(append_to(&self.path));
             self.lines = self.counts.len() as u64;
         }
     }
@@ -401,6 +414,15 @@ impl RecordStore {
         }
     }
 
+    /// The profile's files closed and touched no more, so another host may open the store: what is filed after stays
+    /// in this session's memory, which its last results still read.
+    pub fn release(&mut self) {
+        self.index.file = None;
+        for p in self.parts.values_mut() {
+            p.file = None;
+        }
+    }
+
     /// `partition`'s sets, read from its file at the first ask. The file's name is a digest of the partition,
     /// and its first line names the partition, which is asserted: the file is this zone's own write.
     fn part(&mut self, partition: &str) -> &mut Partition {
@@ -408,7 +430,11 @@ impl RecordStore {
             let digest = Sha256::digest(partition.as_bytes());
             let name: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
             let path = self.dir.join(format!("{name}.set"));
-            let p = load(&path, &name, partition, &mut self.seq);
+            let p = if self.index.file.is_some() {
+                load(&path, &name, partition, &mut self.seq)
+            } else {
+                Partition::released(&path, &name)
+            };
             self.index.state(&name, p.plain());
             self.parts.insert(partition.to_owned(), p);
         }
@@ -1075,7 +1101,7 @@ fn load(path: &Path, stem: &str, partition: &str, seq: &mut u64) -> Partition {
         sets: BTreeMap::new(),
         stem: stem.to_owned(),
         path: path.to_owned(),
-        file: append_to(path),
+        file: Some(append_to(path)),
         lines: 0,
     };
     let Some(body) = complete.strip_prefix(header.as_str()) else {
@@ -1301,6 +1327,26 @@ mod tests {
         assert!(s.owed(&mut other).is_empty());
         // A restored identity is no growth.
         assert_eq!(s.absorb(&mut later, &nov(&[A])).added, 0);
+    }
+
+    /// What is filed after the store is let go of is this session's alone, a partition first read then among it.
+    #[test]
+    fn a_released_store_writes_no_file() {
+        let d = Scratch::new("released");
+        let mut s = d.open();
+        let mut r = s.reporter("https://a.test");
+        let first = nov(&[A]);
+        s.absorb(&mut r, &first);
+        let before = d.file();
+        s.release();
+        s.absorb(&mut r, &nov(&[B]));
+        let mut other = s.reporter("https://b.test");
+        s.absorb(&mut other, &first);
+        assert_eq!(d.file(), before, "a released store has the one file it had");
+        assert_eq!(s.partition_size("https://a.test"), 2);
+        assert_eq!(s.partition_size("https://b.test"), 1);
+        assert_eq!(s.profile_size(), 3);
+        assert_eq!(d.open().profile_size(), 1, "the next host reads what stood");
     }
 
     /// A last line the host did not finish is cut off at the next read, and what was whole survives.

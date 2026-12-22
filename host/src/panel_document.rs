@@ -209,8 +209,17 @@ pub struct PanelState {
     pub total: usize,
     /// The selected row's detail, shown in place of the list; None while the list is shown.
     pub detail: Option<Detail>,
-    /// Whether a solving run is still going.
-    pub solving: bool,
+    pub solver: Solver,
+}
+
+/// Where the solving of the page stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Solver {
+    /// It waits for the last session's host to write its own solving down.
+    Waiting,
+    Running,
+    /// It ran what it could reach.
+    Done,
 }
 
 impl PanelState {
@@ -229,7 +238,7 @@ impl PanelState {
             total: rows.len(),
             rows,
             detail: None,
-            solving: false,
+            solver: Solver::Done,
         }
     }
 }
@@ -576,7 +585,7 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         r.push((format!("d{k}-k"), "#text", key));
         r.push((format!("d{k}-v"), "#text", value));
     }
-    let empty = match (state.tab, state.solving) {
+    let empty = match (state.tab, state.solver != Solver::Done) {
         _ if state.total > 0 || !list => String::new(),
         _ if !state.filter.is_empty() => {
             format!("Nothing here holds \u{201c}{}\u{201d}.", field(&state.filter))
@@ -640,10 +649,10 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         format!("{unit} {}\u{2013}{} of {total}", first + 1, first + shown)
     };
     r.push(("range".into(), "#text", range));
-    let run = if state.solving {
-        "solver running"
-    } else {
-        "solver done"
+    let run = match state.solver {
+        Solver::Waiting => "solver waits: the last session is being saved",
+        Solver::Running => "solver running",
+        Solver::Done => "solver done",
     };
     r.push(("run".into(), "#text", run.to_owned()));
     let pager = |on: bool| if on { "pager" } else { "pager off" }.to_owned();
@@ -806,12 +815,12 @@ mod tests {
     #[test]
     fn an_empty_list() {
         let mut s = PanelState::of(Tab::Findings, vec![]);
-        s.solving = true;
+        s.solver = Solver::Running;
         assert!(
             records(&s, 1, room(1))
                 .contains("empty\t#text\tNothing proven yet. The solver is still looking.\n")
         );
-        s.solving = false;
+        s.solver = Solver::Done;
         s.unproven = 2;
         let r = records(&s, 1, room(1));
         assert!(r.contains("That does not make the page safe.\n"));
