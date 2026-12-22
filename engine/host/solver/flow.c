@@ -1761,9 +1761,21 @@ uint32_t flow_continued_handles(const Flow *f, const uint32_t **out)
     return k;
 }
 
+/* The one door the counts of what the running path wrote are raised through; NULL with no flow running. A context switch
+   puts a delta back through the engine's own write primitives, so a step under one of them that raises a count without
+   asking whose write it is would count the switches. */
+static FlowPathCounters *flow_written_counters(void)
+{
+    DCHECK(!dom_cow_restoring(), "a DOM delta's restore raised a count of the running path's writes; the step under the "
+                                 "write primitive asks dom_cow_restoring() first");
+    return g_running != NULL ? &g_running->pc : NULL;
+}
+
 void flow_running_cascade_written(void)
 {
-    if (g_running != NULL) g_running->pc.cascade_inputs++;
+    FlowPathCounters *pc = flow_written_counters();
+
+    if (pc != NULL) pc->cascade_inputs++;
 }
 
 const Flow *flow_running_cascade_writes(uint64_t *gen)
@@ -1775,7 +1787,9 @@ const Flow *flow_running_cascade_writes(uint64_t *gen)
 
 void flow_running_tree_written(void)
 {
-    if (g_running != NULL) g_running->pc.tree_writes++;
+    FlowPathCounters *pc = flow_written_counters();
+
+    if (pc != NULL) pc->tree_writes++;
 }
 
 const Flow *flow_running_tree_writes(uint64_t *gen)
