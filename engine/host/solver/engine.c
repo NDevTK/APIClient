@@ -17206,7 +17206,7 @@ static void engine_park_close(JSContext *ctx)
     /* No queued job dies with the session: a member may rest holding jobs its timeline has not reached, which the
        replay its recipe drives causes again (cold.h). */
     for (int i = 0; i < flow_count(); i++)
-        DCHECKF(flow_jobs_held(flow_at(i)) == 0 || flow_at(i)->paged,
+        DCHECKF(flow_jobs_held(flow_at(i)) == 0 || flow_at(i)->paged || flow_at(i)->park_left,
                 "the park closed while member %d of %d, resting at `%s`, holds %d queued job(s) and has no recipe — "
                 "its queue would die with the session unwritten",
                 i, flow_count(), step_unit_name(flow_at(i)->step_unit), flow_jobs_held(flow_at(i)));

@@ -49,8 +49,7 @@ enum {
     K_PARK_BLOB, K_PARK_BLOB_PUT, K_PERSON_TRAVERSE, K_PERSON_RESIZE, K_PAINT_DOCUMENT, K_PERSON_KEY,
     K_PERSON_LEAVE, K_SET_REPLAYS_PERSON, K_PERSON_ACT, K_PERSON_ENDED, K_PERSON_NAVIGATE, K_PERSON_DISPLAY,
     K_PERSON_QUIT, K_PACE_CLOCK, K_PACED_WAIT, K_PACED_REACHED, K_PERSON_WHEEL, K_PAINT_SERIAL,
-    K_PERSON_FRAGMENT, K_WATCH_PROOF,
-    K_PERSON_MOVE_WAITING,
+    K_PERSON_FRAGMENT, K_WATCH_PROOF, K_PERSON_MOVE_WAITING, K_PARK_ROOM,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -669,6 +668,7 @@ int engine_process_main(void)
             break;
         }
         case K_REQUEST_PARK: qjs_request_park(); answer_unit(); break;
+        case K_PARK_ROOM: qjs_park_room(take_u64(&c, "park room")); answer_unit(); break;
         case K_PAINT: answer_picture(qjs_paint()); break;
         case K_PAINT_DOCUMENT: answer_picture(qjs_paint_document(take_str(&c, "document name"))); break;
         case K_PAINT_SERIAL: answer_string(qjs_paint_serial(take_str(&c, "document name")), "qjs_paint_serial"); break;
