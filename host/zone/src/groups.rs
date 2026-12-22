@@ -97,7 +97,7 @@ fn examples<'a>(a: &'a ApiRow, text: &str) -> impl Iterator<Item = &'a str> {
 }
 
 /// The origin `a`'s request goes to and the pieces of its path. An address that begins with an unknown is read with its
-/// example there, and has no origin where it has none or the example is no URL.
+/// example there; where it has none, or the example is no URL, that unknown stands for the origin.
 fn address(a: &ApiRow) -> (String, Vec<Piece>) {
     let mut spans = a.address_spans.iter();
     let start = match &a.resolved {
@@ -117,7 +117,10 @@ fn address(a: &ApiRow) -> (String, Vec<Piece>) {
         }
     };
     let mut pieces = Vec::new();
-    let origin = start.map_or(String::new(), |u| {
+    let first = a.address_spans.first();
+    let unknown = first.filter(|s| s.root != Root::Literal);
+    let unknown = unknown.map_or(String::new(), |s| s.text.clone());
+    let origin = start.map_or(unknown, |u| {
         let path = u.path();
         pieces.push(Piece::Text(
             path.strip_prefix('/').unwrap_or(path).to_owned(),
