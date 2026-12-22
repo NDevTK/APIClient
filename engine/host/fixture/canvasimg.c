@@ -11,7 +11,7 @@ static void probes_canvasimg(const char *js, Probe *tab, int *n) {
         { "canvasimg-patterns", "/api/ci/patterns", "OK8", "a painted pixel or an answer is not Chrome's" },
         { "canvasimg-filters", "/api/ci/filters", "OK20", "a painted pixel or an answer is not Chrome's" },
         { "canvasimg-round", "/api/ci/round", "OK12", "a painted pixel or an answer is not Chrome's" },
-        { "canvasimg-files", "/api/ci/files", "OK6", "a painted pixel or an answer is not Chrome's" },
+        { "canvasimg-files", "/api/ci/files", "OK7", "a painted pixel or an answer is not Chrome's" },
         { "canvasimg-file-red", "/api/ciFile/red", "40-255-0-0-255-255-0-0-255-0", "the exported file drawn back" },
         { "canvasimg-file-green", "/api/ciFile/green", "40-0-255-0-255-0-255-0-255-0", "the exported file drawn back" },
         { "canvasimg-blob-red", "/api/ciBlob/red", "image/pngtrue", "the Blob the callback received" },
