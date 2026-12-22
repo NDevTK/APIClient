@@ -240,25 +240,21 @@ static void ltc_menu_list_padding(LayoutThemeAppearance appearance, CssPx *inlin
 /* A select's default size where it is a drop-down box: MenuListIntrinsicInlineSize, the widest option label
    rounded up plus the inline paddings, and MenuListIntrinsicBlockSize, the primary font's Height plus the
    inner element's block padding. Under `appearance: none` Blink's block size is indefinite and the content is
-   the inner element, one line of ltc_menu_list_line with no padding, which is answered here. */
+   the inner element, one line of ltc_menu_list_line with no padding, which is answered here. A list box has no
+   default inline size, and its block size is core/layout/list_box.h's. */
 static bool ltc_menu_list_size(lxb_dom_element_t *el, CssPx *inline_size, CssPx *block_size)
 {
     LayoutThemeAppearance appearance = layout_theme_effective_appearance(el);
     CssPx inline_pad, block_start, block_pad;
     char nbuf[160];
 
-    if (!layout_theme_select_uses_menu_list(el)) {
-        DFAILF("%s: Blink sizes a list box select by its items (ListBoxItemBlockSize times ListBoxSize, the "
-               "widest item plus a scrollbar). Build it",
-               box_subject(el, nbuf, sizeof nbuf));
-        return false;
-    }
     if (appearance == LAYOUT_THEME_APPEARANCE_BASE_SELECT) {
         DFAILF("%s: a select in `appearance: base-select` lays out its button and ::picker(select) boxes, which "
                "Blink sizes as ordinary boxes. Build the customizable select's boxes",
                box_subject(el, nbuf, sizeof nbuf));
         return false;
     }
+    if (!layout_theme_select_uses_menu_list(el)) return false;
     ltc_menu_list_padding(appearance, &inline_pad, &block_start, &block_pad);
     *inline_size = css_px(ceil(intrinsic_menu_list_label_width(el).px) + inline_pad.px);
     *block_size = appearance != LAYOUT_THEME_APPEARANCE_NONE ? css_px_add(ltc_font_height(el), block_pad)

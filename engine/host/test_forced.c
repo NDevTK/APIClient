@@ -2501,6 +2501,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/frameviewport.h"
 #include "fixture/svgres.h"
 #include "fixture/menulist.h"
+#include "fixture/listbox.h"
 #include "fixture/colorscheme.h"
 #include "fixture/perspective.h"
 #include "fixture/perspectivew.h"
@@ -3233,6 +3234,7 @@ TF_DOCS[] = {
     { "frameviewport", HTML_FRAMEVIEWPORT },
     { "svgres", HTML_SVGRES },
     { "menulist", HTML_MENULIST },
+    { "listbox", HTML_LISTBOX },
     { "colorscheme", HTML_COLORSCHEME },
     { "perspective", HTML_PERSPECTIVE },
     { "perspectivew", HTML_PERSPECTIVEW },

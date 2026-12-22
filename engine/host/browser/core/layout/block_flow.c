@@ -35,6 +35,7 @@
 #include "core/layout/flow_placement.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/line_box.h"
+#include "core/layout/list_box.h"
 #include "core/layout/list_marker.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
@@ -3140,6 +3141,7 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
         CssPx content = containment_size(el) ? css_px(0.0) : b.content_h, inline_size, block_size;
 
         if (layout_text_control_default_size(el, &inline_size, &block_size)) content = block_size;
+        else if (list_box_is(el) && !list_box_content_block_size_ask(el, &content)) return false;
 
         b.border_h = used_value_border_edge_from_content_px(el, content, true);
     } else {
@@ -3470,6 +3472,7 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
 
         /* CalculateIntrinsicBlockSizeIgnoringChildren: a form control's default size, then containment. */
         if (layout_text_control_default_size(el, &inline_size, out)) return true;
+        if (list_box_is(el)) return list_box_content_block_size_ask(el, out);
     }
     if (containment_size(el) && (container || flex)) {
         *out = css_px(0.0);

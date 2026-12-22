@@ -19,6 +19,7 @@
 #include "core/dom/element_language.h"
 #include "core/dom/pseudo_element.h"
 #include "core/html/html_form.h"
+#include "core/html/html_option.h"
 #include "core/intl/layout_locale_quotes.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/counters_attachment_context.h"
@@ -246,6 +247,17 @@ static const lxb_css_property_content_t *gc_content_list(lxb_dom_element_t *pe, 
     return d != NULL && d->u.content->type == LXB_CSS_VALUE__LIST ? d->u.content : NULL;
 }
 
+/* Whether `pe` is the box an `optgroup` shows its `label` attribute in, which Chrome 159 makes a UA shadow part
+   (optgroup::-internal-optgroup-label) with the ::before box's place.
+   Named residual. Not covered: an author's own `optgroup::before`, whose content the label replaces here, and
+   getComputedStyle's `content` for it, `""` here and `none` in Chrome. Next diff: a UA shadow part record beside
+   ::before with its own place in core/layout/box_tree.h. Absence shows as an icon an author gives
+   `optgroup::before` missing from a list box. */
+static bool gc_is_optgroup_label(const PseudoElement *pe)
+{
+    return pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE && html_optgroup_is(lxb_dom_interface_node(pe->originating));
+}
+
 /* Whether the computed `content` of `pe` holds counter(), counters() or a quote, whose text the counters walk
    builds. */
 static bool gc_reads_walk(lxb_dom_element_t *pe)
@@ -255,6 +267,7 @@ static bool gc_reads_walk(lxb_dom_element_t *pe)
     bool yes = false;
     size_t i;
 
+    if (gc_is_optgroup_label(pseudo_element_from(pe))) c = NULL;
     for (i = 0; c != NULL && i < c->length; i++)
         if (c->items[i].type == LXB_CSS_VALUE_COUNTER || c->items[i].type == LXB_CSS_VALUE_COUNTERS ||
             gc_is_quote(c->items[i].type))
@@ -293,6 +306,16 @@ void generated_content_build_text(lxb_dom_element_t *el)
 
     DCHECK(pe != NULL && gc_is_before_after(pe->id) && !pe->text_built,
            "a generated box's text was built for something other than an unbuilt ::before or ::after record");
+    if (gc_is_optgroup_label(pe)) {
+        size_t len = 0;
+        const lxb_char_t *label = lxb_dom_element_get_attribute(pe->originating, (const lxb_char_t *)"label", 5, &len);
+
+        layout_job_commit_begin(&commit, gc_text_restart, pe);
+        if (len != 0) gc_append(pe, &cap, label, len);
+        pe->text_built = true;
+        layout_job_commit_end(&commit);
+        return;
+    }
     v = css_computed_value(el, "content");
     DCHECK(v != NULL, "a generated box has no computed `content`");
     layout_job_commit_begin(&commit, gc_text_restart, pe);

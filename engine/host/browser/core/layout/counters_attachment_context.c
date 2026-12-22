@@ -25,6 +25,7 @@
 #include "core/layout/counters_attachment_context.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/list_box.h"
 #include "core/layout/list_marker.h"
 #include "core/layout/replaced_element.h"
 
@@ -534,7 +535,7 @@ static bool ca_step(struct CaWalk *w, bool ask)
     }
     case CA_AT_CHILDREN:
         c = f->child != NULL ? flat_tree_next_sibling(f->child)
-            : f->entered && replaced_element_is(e) ? NULL : flat_tree_first_child(lxb_dom_interface_node(e));
+            : f->entered && (replaced_element_is(e) || list_box_is_drop_down(e)) ? NULL : flat_tree_first_child(lxb_dom_interface_node(e));
         if (c == NULL) {
             f->slot = CA_AT_AFTER;
             return true;

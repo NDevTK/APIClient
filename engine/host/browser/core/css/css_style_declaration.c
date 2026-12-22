@@ -126,6 +126,9 @@
 #include "core/css/css_keyframes.h"
 #include "core/css/css_logical.h"
 #include "core/css/css_match_result.h"   /* the author origin's matched declarations, one result per element */
+#include "core/html/html_option.h"
+#include "core/html/html_select.h"
+#include "core/layout/layout_theme.h"
 #include "core/layout/block_flow.h"   /* the drive a resolved used value's deferred layout is computed under */
 #include "core/layout/layout_job.h"   /* the resting drive a build takes its rules from */
 #include "core/css/css_pending_substitution.h"
@@ -1980,7 +1983,8 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t si, const char *text, si
 STATIC_ACTIVATION static bool g_collecting_sheets = false;
 
 /* The UA origin's pseudo-element rules: HTML §15.3.4 Phrasing content's `q::before { content: open-quote; }` and
-   `q::after { content: close-quote; }`, which Chrome 155.0.8059.84's html.css also declares. Each row is an HTML
+   `q::after { content: close-quote; }`, which Chrome 155.0.8059.84's html.css also declares, and html.css's
+   `optgroup::-internal-optgroup-label`, whose box is the ::before record (core/layout/generated_content.c). Each row is an HTML
    element's local name, the pseudo-element and one longhand declaration. */
 static const struct {
     lxb_tag_id_t tag;
@@ -1989,6 +1993,12 @@ static const struct {
 } UA_PSEUDO[] = {
     { LXB_TAG_Q, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "content", "open-quote" },
     { LXB_TAG_Q, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER, "content", "close-quote" },
+    { LXB_TAG_OPTGROUP, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "content", "\"\"" },
+    { LXB_TAG_OPTGROUP, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "display", "block" },
+    { LXB_TAG_OPTGROUP, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "padding-inline-start", "2px" },
+    { LXB_TAG_OPTGROUP, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "padding-inline-end", "2px" },
+    { LXB_TAG_OPTGROUP, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "padding-block-end", "1px" },
+    { LXB_TAG_OPTGROUP, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "min-block-size", "1.2em" },
 };
 
 static bool cssd_ua_pseudo_row_matches(size_t i, const lxb_dom_element_t *origin,
@@ -3299,6 +3309,10 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "marquee", "display", "inline-block" },
     { "select", "display", "inline-block" }, { "textarea", "display", "inline-block" },
     { "option", "display", "block" }, { "optgroup", "display", "block" },
+    { "optgroup", "font-weight", "bolder" },
+    { "option", "font-weight", "normal" }, { "option", "white-space", "nowrap" },
+    { "option", "padding-inline-start", "2px" }, { "option", "padding-inline-end", "2px" },
+    { "option", "padding-block-end", "1px" }, { "option", "min-block-size", "1.2em" },
     /* HTML §15.3.12 "The fieldset and legend elements"' MARGINS AND PADDINGS, transcribed verbatim from the
        two rules that section states over bare type selectors:
          fieldset {
@@ -3664,6 +3678,49 @@ static bool cssd_type_in(const lxb_char_t *v, size_t vlen, const char *const *ty
     return false;
 }
 
+/* html.css's rules over an `option`, an `optgroup` and an `hr` of a list box, and the pseudo-class rules a type row of
+   UA_DEFAULT has no column for, in Specificity then sheet order (Chrome for Testing 159.0.8154.112). `:hover` and
+   `:active` match nothing here, and the `-internal-auto-base()` second values are `appearance: base-select`'s, which
+   layout refuses by name. The inactive selection is LayoutTheme's #c8c8c8. */
+static void cssd_ua_option(lxb_dom_element_t *el, bool option, bool optgroup, CssdUaForm *f)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el), *select = n->parent, *group = NULL;
+    lxb_dom_node_t *doc = lxb_dom_interface_node(n->owner_document);
+    JSContext *realm = document_active_realm_of(doc);
+    bool list_box, own, in_select, in_group, kind = false, checked, focus;
+
+    while (select != NULL && !html_select_is(select)) {
+        if (group == NULL && html_optgroup_is(select)) group = select;
+        select = select->parent;
+    }
+    list_box = select != NULL && !layout_theme_select_uses_menu_list(lxb_dom_interface_element(select));
+    if (!option && !optgroup) {
+        if (!list_box) return;
+        cssd_form_border(f, NULL, "none", NULL);
+        cssd_form_set(f, "margin-block-start", "0.5em", false);
+        cssd_form_set(f, "margin-block-end", "0", false);
+        return;
+    }
+    own = html_element_actually_disabled(realm, n, &kind);
+    in_select = select != NULL && html_element_actually_disabled(realm, select, &kind);
+    in_group = option && group != NULL && html_element_actually_disabled(realm, group, &kind);
+    if (own || in_group || (option && in_select)) cssd_form_set(f, "color", "light-dark(GrayText, #aaa)", false);
+    if (!list_box) return;
+    cssd_form_set(f, "line-height", "initial", true);
+    if (!option) return;
+    if (group != NULL) cssd_form_set(f, "padding-inline-start", "20px", false);
+    checked = selector_match_element_state(n, LXB_CSS_SELECTOR_PSEUDO_CLASS_CHECKED);
+    if (!checked) return;
+    focus = selector_match_element_state(select, LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS);
+    if (focus) {
+        cssd_form_set(f, "background-color", own ? "#c8c8c8" : "SelectedItem", true);
+        cssd_form_set(f, "color", "SelectedItemText", true);
+        return;
+    }
+    cssd_form_set(f, "background-color", "light-dark(#cecece, #545454)", false);
+    cssd_form_set(f, "color", in_select || own ? "light-dark(gray, #aaa)" : "light-dark(#101010, #FFFFFF)", false);
+}
+
 static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen, CssdUaForm *f)
 {
     static const char *const SIZED[] = { "radio", "checkbox", "reset", "button", "submit", "color", "search", NULL };
@@ -3693,6 +3750,10 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
         cssd_form_set(f, "inline-size", meter ? "5em" : "10em", false);
         /* `vertical-align` is a shorthand here (css_shorthand.c); a <length> sets its `baseline-shift`. */
         cssd_form_set(f, "baseline-shift", "-0.2em", false);
+        return;
+    }
+    if (node->ns == LXB_NS_HTML && (html_option_is(node) || html_optgroup_is(node) || lxb_html_tree_node_is(node, LXB_TAG_HR))) {
+        cssd_ua_option(el, html_option_is(node), html_optgroup_is(node), f);
         return;
     }
     if (node->ns != LXB_NS_HTML || !(input || button || select || textarea)) return;
@@ -3759,9 +3820,31 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
         cssd_form_set(f, "white-space", "pre", false);
         cssd_form_set(f, "background-color", "Field", false);
         cssd_form_border(f, "1px", "solid", FIELD_BORDER);
+        cssd_form_set(f, "align-items", "center", false);
     }
 
     /* (0,1,1), in sheet order. */
+    if (select && disabled) cssd_form_set(f, "opacity", "0.7", false);
+    if (select && !layout_theme_select_uses_menu_list(el)) {
+        static const char *const CORNER[] = { "border-top-left-radius", "border-top-right-radius",
+                                              "border-bottom-right-radius", "border-bottom-left-radius" };
+        unsigned i;
+
+        for (i = 0; i < sizeof CORNER / sizeof CORNER[0]; i++) cssd_form_set(f, CORNER[i], "2px", false);
+        cssd_form_set(f, "align-items", "flex-start", false);
+        cssd_form_set(f, "overflow-x", "hidden", false);
+        cssd_form_set(f, "overflow-y", "scroll", false);
+        cssd_form_set(f, "alignment-baseline", "text-bottom", false);
+        cssd_form_set(f, "white-space", "nowrap", false);
+    } else if (select) {
+        cssd_form_set(f, "background-color", "ButtonFace", false);
+        cssd_form_set(f, "overflow-x", "clip", true);
+        cssd_form_set(f, "overflow-y", "clip", true);
+    }
+    if (select && disabled) {
+        cssd_form_border(f, NULL, NULL, "rgba(118, 118, 118, 0.3)");
+        cssd_form_set(f, "color", "light-dark(GrayText, #aaa)", false);
+    }
     if (input && cssd_type_in(v, vlen, BARE)) {
         cssd_form_set(f, "appearance", "none", false);
         cssd_form_padding(f, "initial", "initial");

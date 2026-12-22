@@ -21,6 +21,7 @@
 #include "core/layout/flow_placement.h"   /* where a stopped children style ask holds its place */
 #include "core/layout/generated_content.h"
 #include "core/layout/layout_job.h"       /* the resting drive and its allowance */
+#include "core/layout/list_box.h"
 #include "core/layout/list_marker.h"
 #include "core/layout/table_box.h"        /* §17.2's box types the third stage is stated over */
 
@@ -69,16 +70,26 @@ static lxb_dom_node_t *bt_generated(lxb_dom_element_t *e, lxb_css_selector_pseud
 }
 
 /* Whether `e`'s content is a text sequence rather than its flat-tree children: an input button's label (HTML
-   §15.5.12: "its contents are expected to be the text of the element's value attribute") or a generated box's
-   `content` text. A generated box with no text has no member, as an empty string lays out nothing. */
+   §15.5.12: "its contents are expected to be the text of the element's value attribute"), an option's `label`
+   attribute (core/layout/list_box.h) or a generated box's `content` text. A generated box with no text has no member, as an empty string lays out nothing. */
 static bool bt_has_text(lxb_dom_element_t *e)
 {
     size_t len = 0;
 
-    if (button_label_generated(e)) return true;
+    if (button_label_generated(e) || list_box_option_shows_label(e)) return true;
     if (pseudo_element_from(e) == NULL) return false;
     generated_content_text(e, &len);
     return len != 0;
+}
+
+/* The first or last flat-tree child of `e`'s content, or NULL for a drop-down box, whose options are its closed
+   picker's. */
+static lxb_dom_node_t *bt_content_end(lxb_dom_element_t *e, bool first)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(e);
+
+    if (list_box_is_drop_down(e)) return NULL;
+    return first ? flat_tree_first_child(n) : flat_tree_last_child(n);
 }
 
 static BoxTreeChild bt_text_of(lxb_dom_element_t *e)
@@ -211,7 +222,7 @@ static BoxTreeChild bt_forward(lxb_dom_element_t *box, BtAt at, bool *ok)
         case BT_AT_CONTENT:
             if (!bt_ask_text(at.e, ok)) return bt_end();
             if (bt_has_text(at.e)) return bt_text_of(at.e);
-            at.cand = flat_tree_first_child(lxb_dom_interface_node(at.e));
+            at.cand = bt_content_end(at.e, true);
             at.slot = BT_AT_AFTER;
             break;
         case BT_AT_AFTER:
@@ -249,7 +260,7 @@ static BoxTreeChild bt_backward(lxb_dom_element_t *box, BtAt at)
             break;
         case BT_AT_CONTENT:
             if (bt_has_text(at.e)) return bt_text_of(at.e);
-            at.cand = flat_tree_last_child(lxb_dom_interface_node(at.e));
+            at.cand = bt_content_end(at.e, false);
             at.slot = BT_AT_BEFORE;
             break;
         case BT_AT_BEFORE:
@@ -546,7 +557,7 @@ static void bt_require_in_sequence(lxb_dom_element_t *box, BoxTreeChild child)
     if (box_tree_child_is_text(child))
         DCHECKF(bt_has_text(lxb_dom_interface_element(child.node)),
                 "%s, stepped as a child of %s: a text sequence its element does not have; an input button's "
-                "label and a generated box's non-empty `content` text are the two",
+                "label, an option's `label` and a generated box's non-empty `content` text are the three",
                 bt_subject(child, nbuf, sizeof nbuf), box_subject(box, bbuf, sizeof bbuf));
     if (member) return;
     DFAILF("%s, stepped as a child of %s: css-display-3 §2.5 \"Box Generation: the none and contents "
@@ -700,7 +711,7 @@ const lxb_char_t *box_tree_text(lxb_dom_element_t *e, size_t *len)
 {
     DCHECK(e != NULL && len != NULL && bt_has_text(e), "a text sequence was asked of an element with none");
     if (pseudo_element_from(e) != NULL) return generated_content_text(e, len);
-    return button_label_text(e, len);
+    return button_label_generated(e) ? button_label_text(e, len) : list_box_option_label(e, len);
 }
 
 /* The node after `n` in a pre-order walk of `root`'s box subtree: `n`'s ::before box, flat-tree children and
@@ -724,7 +735,7 @@ static lxb_dom_node_t *bt_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool 
             at.slot = BT_AT_CONTENT;
             break;
         case BT_AT_CONTENT:
-            at.cand = flat_tree_first_child(lxb_dom_interface_node(at.e));
+            at.cand = bt_content_end(at.e, true);
             at.slot = BT_AT_AFTER;
             break;
         case BT_AT_AFTER:

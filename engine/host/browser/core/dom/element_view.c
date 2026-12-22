@@ -36,6 +36,7 @@
 #include "core/layout/flow_position.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/phrasing_break.h"
+#include "core/layout/list_box.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
@@ -320,6 +321,7 @@ bool element_view_subtree_has_boxes(const lxb_dom_node_t *n)
 
         none = css_display_spells(d, CSS_KEYWORD_NONE);
         if (none) return false;
+        if (a != n && list_box_is_drop_down(lxb_dom_interface_element((lxb_dom_node_t *)a))) return false;
     }
     /* A connected element whose flat-tree chain ends short of the Document is in no flat tree (a host's light
        child no slot takes, or a child of a slot that has assigned nodes), and css-shadow-1 §4.1 generates boxes
