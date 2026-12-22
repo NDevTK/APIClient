@@ -7,7 +7,7 @@ static void probes_getanims(const char *js, Probe *tab, int *n) {
     fold_row(&ga_tt, &ga_why, !!strstr(js, "\"/api/getanims\""),
              "NOT REACHED: no /api/getanims record, so the document aborted before its fetch");
     fold_row(&ga_tt, &ga_why, param_value_is(js, "/api/getanims", "n", "2") &&
-                              !param_value_is(js, "/api/getanims", "e", "TypeError"),
+                              param_value_count_of(js, "/api/getanims", "e", "TypeError") == 0,
              "Web Animations: `getAnimations({ subtree: true })` on an svg whose subtree runs two CSS animations did "
              "not answer both of them");
     const Probe rows[] = {
