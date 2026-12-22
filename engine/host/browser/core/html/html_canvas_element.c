@@ -13,6 +13,7 @@
 #include "core/canvas/canvas_rendering_context_2d.h"
 #include "core/dom/element.h"
 #include "core/dom/node.h"
+#include "core/html/canvas_serialization.h"
 #include "core/html/html_canvas_element.h"
 #include "core/idl_args.h"
 #include "core/idl_slots.h"
@@ -217,6 +218,22 @@ void canvas_bitmap_record(JSContext *ctx, JSValueConst canvas, JSValue op)
 
     JS_SetPropertyStr(ctx, st, "ops", op);
     JS_FreeValue(ctx, st);
+}
+
+JSValue canvas_bitmap_pixels(JSContext *ctx, JSValueConst canvas)
+{
+    JSValue st = canvas_state_peek(ctx, canvas), data;
+
+    if (JS_IsUndefined(st)) return JS_NULL;
+    data = JS_GetPropertyStr(ctx, st, "data");
+    JS_FreeValue(ctx, st);
+    return data;
+}
+
+void canvas_element_dimensions(JSValueConst canvas, uint32_t *width, uint32_t *height)
+{
+    *width = canvas_attr_dimension(canvas, "width", CANVAS_DEFAULT_WIDTH);
+    *height = canvas_attr_dimension(canvas, "height", CANVAS_DEFAULT_HEIGHT);
 }
 
 void canvas_bitmap_taint(JSContext *ctx, JSValueConst canvas)
@@ -431,6 +448,7 @@ void html_canvas_element_declare(JSContext *ctx)
     g_id_get_context = idl_method_id_dict(ctx, GET_CONTEXT, 2, CTX2D_SETTINGS, CTX2D_SETTINGS_N,
                                           js_canvas_get_context, 0);
     idl_optional_from(1);
+    canvas_serialization_declare(ctx);
 
     g_state_key = JS_NewPrivateSymbol(ctx, "canvasElementState");
     CHECK(!JS_IsException(g_state_key), "§4.12.5: the canvas element state slot key allocation failed");
@@ -450,10 +468,12 @@ void html_canvas_install(JSContext *ctx, JSValueConst canvas_proto)
     DCHECK(g_id_get_context >= 0, "§4.12.5's getContext was installed before it was declared");
     DCHECK(JS_IsObject(canvas_proto), "§4.12.5's members were installed with no HTMLCanvasElement.prototype");
     idl_install_method(ctx, canvas_proto, "getContext", g_id_get_context);
+    canvas_serialization_install(ctx, canvas_proto);
 }
 
 void html_canvas_element_free(JSRuntime *rt)
 {
+    canvas_serialization_free();
     /* The slot key is the AGENT's, so it is released with the agent — a Symbol nobody frees is a live GC
        object the runtime's own walk counts as a leak. */
     if (g_atom_state != JS_ATOM_NULL) JS_FreeAtomRT(rt, g_atom_state);

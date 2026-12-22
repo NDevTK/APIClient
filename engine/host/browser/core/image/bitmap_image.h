@@ -48,4 +48,10 @@ bool bitmap_image_decode_step(JSContext *ctx, JSValueConst img, ImageDecoder **c
    record (valid while the caller holds `img`), or NULL when the decoder produced no frame, and the size. */
 bool bitmap_image_frame(JSContext *ctx, JSValueConst img, const uint8_t **rgba, uint32_t *w, uint32_t *h);
 
+/* The frame bitmap_image_frame answers as the ArrayBuffer the record holds, which nothing writes, or null for none. Owned;
+   asked once the decode has ended. */
+JSValue bitmap_image_pixels(JSContext *ctx, JSValueConst img);
+/* Whether the reply was CORS-same-origin, so a page may read the image's pixels. */
+bool bitmap_image_is_cors_same_origin(JSContext *ctx, JSValueConst img);
+
 #endif

@@ -4,9 +4,9 @@
    A painting member records an operation on the canvas's bitmap (core/canvas/canvas_op.h) and getImageData paints what is
    recorded (core/html/html_canvas_element.h's canvas_bitmap_paint_step).
 
-   Named residual. Not covered: §4.12.5.1.4's text members, §4.12.5.1.14's drawImage, createPattern, `filter`,
-   roundRect and the canvas element's toDataURL and toBlob. Next diffs build them in that order of use. Absence shows as:
-   a page's first `ctx.fillText` throwing a TypeError. */
+   Named residual. Not covered: §4.12.5.1.18's `filter` and §4.12.5.1.6's roundRect. Next diff builds: roundRect's radii as a
+   declared type, whose conversion iterates and so can park, and the filter functions of core/css/css_filter.h over an
+   operation's layer. Absence shows as: `ctx.roundRect` and `ctx.filter` being undefined, which pages test for. */
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -20,14 +20,21 @@
 #include "core/agent_state.h"
 #include "core/canvas/canvas_flush.h"
 #include "core/canvas/canvas_gradient.h"
+#include "core/canvas/canvas_image_source.h"
 #include "core/canvas/canvas_op.h"
 #include "core/canvas/canvas_path.h"
 #include "core/canvas/canvas_path_members.h"
+#include "core/canvas/canvas_pattern.h"
 #include "core/canvas/canvas_rendering_context_2d.h"
 #include "core/canvas/canvas_state.h"
+#include "core/canvas/canvas_text.h"
 #include "core/canvas/image_data.h"
 #include "core/canvas/path_2d.h"
+#include "core/canvas/text_metrics.h"
 #include "core/css/css_color.h"
+#include "core/css/css_computed_value.h"
+#include "core/dom/document.h"
+#include "core/dom/node.h"
 #include "core/geometry/dom_matrix.h"
 #include "core/graphics/affine.h"
 #include "core/graphics/composite_operator.h"
@@ -57,7 +64,18 @@
     X(LINE_CAP, "lineCap")                                             \
     X(LINE_JOIN, "lineJoin")                                           \
     X(MITER_LIMIT, "miterLimit")                                       \
-    X(DASH_OFFSET, "lineDashOffset")
+    X(DASH_OFFSET, "lineDashOffset")                                   \
+    X(LANG, "lang")                                                    \
+    X(FONT, "font")                                                    \
+    X(TEXT_ALIGN, "textAlign")                                         \
+    X(TEXT_BASELINE, "textBaseline")                                   \
+    X(DIRECTION, "direction")                                          \
+    X(LETTER_SPACING, "letterSpacing")                                 \
+    X(FONT_KERNING, "fontKerning")                                     \
+    X(FONT_STRETCH, "fontStretch")                                     \
+    X(FONT_VARIANT_CAPS, "fontVariantCaps")                            \
+    X(TEXT_RENDERING, "textRendering")                                 \
+    X(WORD_SPACING, "wordSpacing")
 #define CTX2D_METHODS(X)                                               \
     X(GET_CONTEXT_ATTRIBUTES, "getContextAttributes")                  \
     X(SAVE, "save") X(RESTORE, "restore") X(RESET, "reset")            \
@@ -71,6 +89,8 @@
     X(CLEAR_RECT, "clearRect") X(FILL_RECT, "fillRect") X(STROKE_RECT, "strokeRect") \
     X(BEGIN_PATH, "beginPath") X(FILL, "fill") X(STROKE, "stroke") X(CLIP, "clip") \
     X(IS_POINT_IN_PATH, "isPointInPath") X(IS_POINT_IN_STROKE, "isPointInStroke") \
+    X(CREATE_PATTERN, "createPattern") X(DRAW_IMAGE, "drawImage")      \
+    X(FILL_TEXT, "fillText") X(STROKE_TEXT, "strokeText") X(MEASURE_TEXT, "measureText") \
     X(SET_LINE_DASH, "setLineDash") X(GET_LINE_DASH, "getLineDash")    \
     X(CREATE_IMAGE_DATA, "createImageData") X(GET_IMAGE_DATA, "getImageData") X(PUT_IMAGE_DATA, "putImageData")
 #define CTX2D_M(id, name) M_##id,
@@ -373,6 +393,19 @@ static const char *const CTX2D_CAPS[] = { "butt", "round", "square", NULL };
 static const char *const CTX2D_JOINS[] = { "miter", "round", "bevel", NULL };
 static const char *const CTX2D_QUALITIES[] = { "low", "medium", "high", NULL };
 static const char *const CTX2D_FILL_RULES[] = { "nonzero", "evenodd", NULL };
+static const char *const CTX2D_ALIGNS[] = { "start", "end", "left", "right", "center", NULL };
+static const char *const CTX2D_BASELINES[] = { "top", "hanging", "middle", "alphabetic", "ideographic", "bottom", NULL };
+static const char *const CTX2D_DIRECTIONS[] = { "ltr", "rtl", "inherit", NULL };
+static const char *const CTX2D_KERNINGS[] = { "auto", "normal", "none", NULL };
+static const char *const CTX2D_STRETCHES[] = { "normal", "ultra-condensed", "extra-condensed", "condensed",
+                                               "semi-condensed", "semi-expanded", "expanded", "extra-expanded",
+                                               "ultra-expanded", NULL };
+static const char *const CTX2D_VARIANT_CAPS[] = { "normal", "small-caps", "all-small-caps", "petite-caps",
+                                                  "all-petite-caps", "unicase", "titling-caps", NULL };
+static const char *const CTX2D_RENDERINGS[] = { "auto", "optimizeSpeed", "optimizeLegibility", "geometricPrecision", NULL };
+_Static_assert(CANVAS_ALIGN_CENTER == 4 && CANVAS_BASELINE_ALPHABETIC == 3 && CANVAS_BASELINE_BOTTOM == 5 &&
+                   CANVAS_DIRECTION_INHERIT == 2 && CANVAS_KERNING_NONE == 2,
+               "the text enumerations' strings stand in the order of the values they name");
 _Static_assert(RASTER_LINE_CAP_ROUND == 1 && RASTER_LINE_CAP_SQUARE == 2 && RASTER_LINE_JOIN_ROUND == 1 &&
                    RASTER_LINE_JOIN_BEVEL == 2 && CANVAS_SMOOTHING_HIGH == 2 && RASTER_FILL_EVENODD == 1,
                "the enumerations' strings stand in the order of the values they name");
@@ -387,12 +420,33 @@ static int ctx2d_index_of(const char *const *values, const char *text, size_t le
     return -1;
 }
 
+/* The list an attribute's keyword is from and the field its index is in, or NULL for an attribute that is no keyword. */
+static const char *const *ctx2d_keywords(CanvasState *s, int magic, uint8_t **field)
+{
+    switch (magic) {
+    case M_SMOOTHING_QUALITY: *field = &s->smoothing_quality; return CTX2D_QUALITIES;
+    case M_LINE_CAP: *field = &s->cap; return CTX2D_CAPS;
+    case M_LINE_JOIN: *field = &s->join; return CTX2D_JOINS;
+    case M_TEXT_ALIGN: *field = &s->align; return CTX2D_ALIGNS;
+    case M_TEXT_BASELINE: *field = &s->baseline; return CTX2D_BASELINES;
+    case M_DIRECTION: *field = &s->direction; return CTX2D_DIRECTIONS;
+    case M_FONT_KERNING: *field = &s->kerning; return CTX2D_KERNINGS;
+    case M_FONT_STRETCH: *field = &s->stretch; return CTX2D_STRETCHES;
+    case M_FONT_VARIANT_CAPS: *field = &s->caps; return CTX2D_VARIANT_CAPS;
+    case M_TEXT_RENDERING: *field = &s->rendering; return CTX2D_RENDERINGS;
+    default: return NULL;
+    }
+}
+
 static JSValue js_ctx2d_get(JSContext *ctx, JSValueConst this_val, int magic)
 {
     JSValue st, d, out = JS_UNDEFINED;
+    const char *const *names;
     const CanvasState *s;
+    CanvasState copy;
+    uint8_t *field;
 
-    DCHECK(magic >= 0 && magic <= M_DASH_OFFSET, "a 2D context's attribute getter ran for a method");
+    DCHECK(magic >= 0 && magic <= M_WORD_SPACING, "a 2D context's attribute getter ran for a method");
     st = ctx2d_state_of(ctx, this_val, NAMES[magic]);
     if (JS_IsException(st)) return JS_EXCEPTION;
     d = ctx2d_drawing(ctx, st);
@@ -402,7 +456,6 @@ static JSValue js_ctx2d_get(JSContext *ctx, JSValueConst this_val, int magic)
     case M_GLOBAL_ALPHA: out = JS_NewFloat64(ctx, s->global_alpha); break;
     case M_COMPOSITE: out = JS_NewString(ctx, composite_operator_name((CompositeOperator)s->op)); break;
     case M_SMOOTHING: out = JS_NewBool(ctx, s->smoothing); break;
-    case M_SMOOTHING_QUALITY: out = JS_NewString(ctx, CTX2D_QUALITIES[s->smoothing_quality]); break;
     case M_STROKE_STYLE:
     case M_FILL_STYLE: {
         const CanvasStyle *style = magic == M_FILL_STYLE ? &s->fill : &s->stroke;
@@ -415,11 +468,18 @@ static JSValue js_ctx2d_get(JSContext *ctx, JSValueConst this_val, int magic)
     case M_SHADOW_BLUR: out = JS_NewFloat64(ctx, s->shadow_blur); break;
     case M_SHADOW_COLOR: out = ctx2d_color_serialize(ctx, &s->shadow_color); break;
     case M_LINE_WIDTH: out = JS_NewFloat64(ctx, s->line_width); break;
-    case M_LINE_CAP: out = JS_NewString(ctx, CTX2D_CAPS[s->cap]); break;
-    case M_LINE_JOIN: out = JS_NewString(ctx, CTX2D_JOINS[s->join]); break;
     case M_MITER_LIMIT: out = JS_NewFloat64(ctx, s->miter_limit); break;
     case M_DASH_OFFSET: out = JS_NewFloat64(ctx, s->dash_offset); break;
-    default: DFAIL("a 2D context's attribute getter has no arm for its member"); break;
+    case M_FONT: out = JS_DupValue(ctx, s->font); break;
+    case M_LANG: out = JS_DupValue(ctx, s->lang); break;
+    case M_LETTER_SPACING: out = JS_DupValue(ctx, s->letter_spacing); break;
+    case M_WORD_SPACING: out = JS_DupValue(ctx, s->word_spacing); break;
+    default:
+        copy = *s;
+        names = ctx2d_keywords(&copy, magic, &field);
+        CHECK(names != NULL, "a 2D context's attribute getter has no arm for its member");
+        out = JS_NewString(ctx, names[*field]);
+        break;
     }
     JS_FreeValue(ctx, d);
     JS_FreeValue(ctx, st);
@@ -474,7 +534,9 @@ static JSValue js_ctx2d_set_smoothing(JSContext *ctx, JSValueConst this_val, JSV
 static JSValue js_ctx2d_set_keyword(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), next;
+    const char *const *names;
     CanvasState *s;
+    uint8_t *field;
     const char *text;
     size_t len;
     int k;
@@ -485,27 +547,71 @@ static JSValue js_ctx2d_set_keyword(JSContext *ctx, JSValueConst this_val, JSVal
         JS_FreeValue(ctx, st);
         return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
     }
+    next = ctx2d_drawing_edit(ctx, st, &s);
     if (magic == M_COMPOSITE) {
         k = (int)composite_operator_of(text, len);
         if (k == COMPOSITE_OPERATOR_COUNT) k = -1;
+        field = &s->op;
     } else {
-        k = ctx2d_index_of(magic == M_LINE_CAP ? CTX2D_CAPS : magic == M_LINE_JOIN ? CTX2D_JOINS : CTX2D_QUALITIES, text,
-                           len);
+        names = ctx2d_keywords(s, magic, &field);
+        CHECK(names != NULL, "a 2D context's keyword setter has no arm for its member");
+        k = ctx2d_index_of(names, text, len);
     }
     JS_FreeCString(ctx, text);
     if (k >= 0) {
-        next = ctx2d_drawing_edit(ctx, st, &s);
-        if (magic == M_COMPOSITE) s->op = (uint8_t)k;
-        else if (magic == M_LINE_CAP) s->cap = (uint8_t)k;
-        else if (magic == M_LINE_JOIN) s->join = (uint8_t)k;
-        else s->smoothing_quality = (uint8_t)k;
+        *field = (uint8_t)k;
         ctx2d_drawing_set(ctx, st, next);
+    } else {
+        JS_FreeValue(ctx, next);
     }
     JS_FreeValue(ctx, st);
     return JS_UNDEFINED;
 }
 
-/* §4.12.5.1.10's fillStyle and strokeStyle setters, whose union's gradient arm crosses as itself, and §4.12.5.1.19's
+/* §4.12.5.1.4's string attributes: `font` (canvas_font_specified), `letterSpacing`, `wordSpacing` and `lang`. A value the
+   attribute does not take is ignored. */
+static JSValue js_ctx2d_set_text(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
+{
+    JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), next, canvas, *field;
+    CanvasState *s;
+    const char *text;
+    char *font = NULL;
+    size_t len;
+    bool taken = true;
+
+    if (JS_IsException(st)) return JS_EXCEPTION;
+    text = ctx2d_text(ctx, val, &len);
+    if (text == NULL) {
+        JS_FreeValue(ctx, st);
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
+    }
+    if (magic == M_FONT) {
+        lxb_dom_node_t *n;
+
+        canvas = JS_GetPropertyStr(ctx, st, "canvas");
+        n = node_of(canvas);
+        font = canvas_font_specified(document_active_realm_of(lxb_dom_interface_node(n->owner_document)),
+                                     lxb_dom_interface_element(n), text);
+        JS_FreeValue(ctx, canvas);
+        taken = font != NULL;
+    } else if (magic != M_LANG) {
+        taken = isfinite(canvas_text_spacing(text, 10));
+    }
+    if (taken) {
+        next = ctx2d_drawing_edit(ctx, st, &s);
+        field = magic == M_FONT ? &s->font : magic == M_LANG ? &s->lang
+                : magic == M_LETTER_SPACING ? &s->letter_spacing : &s->word_spacing;
+        JS_FreeValue(ctx, *field);
+        *field = font != NULL ? JS_NewString(ctx, font) : JS_NewStringLen(ctx, text, len);
+        ctx2d_drawing_set(ctx, st, next);
+    }
+    free(font);
+    JS_FreeCString(ctx, text);
+    JS_FreeValue(ctx, st);
+    return JS_UNDEFINED;
+}
+
+/* §4.12.5.1.10's fillStyle and strokeStyle setters, whose union's object arms cross as themselves, and §4.12.5.1.19's
    shadowColor. A string that is no CSS color is ignored. An sRGB colour is held at the bitmap's eight bits a component,
    which CSS Color 4 §16.2.1 "HTML-compatible serialization of sRGB values" writes its `#rrggbb` form for.
 
@@ -516,14 +622,14 @@ static JSValue js_ctx2d_set_keyword(JSContext *ctx, JSValueConst this_val, JSVal
 static JSValue js_ctx2d_set_color(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), next;
-    bool gradient = magic != M_SHADOW_COLOR && canvas_gradient_is(val), parsed = false;
+    bool object = magic != M_SHADOW_COLOR && (canvas_gradient_is(val) || canvas_pattern_is(val)), parsed = false;
     CanvasState *s;
     CssColor c;
     const char *text;
     size_t len;
 
     if (JS_IsException(st)) return JS_EXCEPTION;
-    if (!gradient) {
+    if (!object) {
         text = ctx2d_text(ctx, val, &len);
         if (text != NULL) {
             parsed = css_color_parse(text, len, &c);
@@ -531,7 +637,7 @@ static JSValue js_ctx2d_set_color(JSContext *ctx, JSValueConst this_val, JSValue
         }
         if (parsed && c.space == CSS_COLOR_SPACE_SRGB) css_color_quantize_8bit(&c);
     }
-    if (gradient || parsed) {
+    if (object || parsed) {
         next = ctx2d_drawing_edit(ctx, st, &s);
         if (magic == M_SHADOW_COLOR) {
             s->shadow_color = c;
@@ -539,8 +645,8 @@ static JSValue js_ctx2d_set_color(JSContext *ctx, JSValueConst this_val, JSValue
             CanvasStyle *style = magic == M_FILL_STYLE ? &s->fill : &s->stroke;
 
             JS_FreeValue(ctx, style->object);
-            style->object = gradient ? JS_DupValue(ctx, val) : JS_UNDEFINED;
-            if (!gradient) style->color = c;
+            style->object = object ? JS_DupValue(ctx, val) : JS_UNDEFINED;
+            if (!object) style->color = c;
         }
         ctx2d_drawing_set(ctx, st, next);
     }
@@ -768,7 +874,12 @@ static void ctx2d_record(JSContext *ctx, JSValueConst st, JSValueConst d, Canvas
             op = canvas_op_new(ctx, kind, prev, path, &o);
             JS_FreeValue(ctx, prev);
             o->state = JS_DupValue(ctx, d);
-            if (kind != CANVAS_OP_CLEAR && !JS_IsUndefined(style->object)) o->paint = canvas_gradient_value(ctx, style->object);
+            if (kind != CANVAS_OP_CLEAR && !JS_IsUndefined(style->object)) {
+                o->paint = canvas_gradient_is(style->object) ? canvas_gradient_value(ctx, style->object)
+                                                             : canvas_pattern_value(ctx, style->object);
+                if (canvas_pattern_is(style->object) && !canvas_pattern_value_of(o->paint)->clean)
+                    canvas_bitmap_taint(ctx, canvas);
+            }
             o->rule = (uint8_t)rule;
             if (m != NULL) memcpy(o->m, m, sizeof o->m);
             canvas_bitmap_record(ctx, canvas, op);
@@ -986,6 +1097,244 @@ static JSValue js_ctx2d_is_point(JSContext *ctx, JSValueConst this_val, int argc
     raster_edges_free(&edges);
     raster_path_free(&path);
     JS_FreeValue(ctx, d);
+    JS_FreeValue(ctx, st);
+    return out;
+}
+
+/* ---- §4.12.5.1.15 "Drawing images" and createPattern -------------------------------------------------------------- */
+
+typedef struct {
+    CanvasImageWork work;
+} DrawImageState;
+
+#define DRAW_IMAGE_STAGES(X) \
+    X(DI_ENTER, "HTML §4.12.5.1.15 drawImage steps 1 and 2, or §4.12.5.1.10 createPattern's repetition") \
+    X(DI_PIXELS, "HTML §4.12.5.1.15 check the usability of the image argument, and its pixels: one unit of an image's " \
+                 "decode or of a canvas's painting per step")
+enum { IDL_STEP_STAGE_BASE(DRAW_IMAGE_STAGES) DRAW_IMAGE_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const DRAW_IMAGE_STEPS[] = { DRAW_IMAGE_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+static void draw_image_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    canvas_image_work_visit(ctx, &((DrawImageState *)st)->work, v);
+}
+
+/* drawImage's rectangles from its 3, 5 or 9 arguments: source and destination, each x, y, width and height. False where a
+   coordinate is infinite or NaN, or a side is zero. */
+static bool ctx2d_image_rects(JSContext *ctx, int argc, JSValueConst *argv, const CanvasImage *img, double src[4],
+                              double dst[4])
+{
+    int n = argc >= 9 ? 8 : argc >= 5 ? 4 : 2, i;
+    double a[8] = { 0 };
+
+    for (i = 0; i < n; i++) {
+        a[i] = ctx2d_number(ctx, argv[1 + i]);
+        if (!isfinite(a[i])) return false;
+    }
+    src[0] = src[1] = 0;
+    src[2] = img->drawn_w;
+    src[3] = img->drawn_h;
+    dst[2] = src[2];
+    dst[3] = src[3];
+    if (n == 8) memcpy(src, a, sizeof(double) * 4);
+    memcpy(dst, n == 8 ? a + 4 : a, sizeof(double) * (n == 2 ? 2 : 4));
+    return src[2] != 0 && src[3] != 0 && dst[2] != 0 && dst[3] != 0;
+}
+
+/* Step 5's clip of the source rectangle to the image, the destination cut in the same proportion, on one axis. */
+static bool ctx2d_clip_axis(double *s, double *sl, double *d, double *dl, double limit)
+{
+    double lo, hi, k;
+
+    if (*sl < 0) { *s += *sl; *sl = -*sl; }
+    if (*dl < 0) { *d += *dl; *dl = -*dl; }
+    lo = fmax(*s, 0);
+    hi = fmin(*s + *sl, limit);
+    if (!(lo < hi)) return false;
+    k = *dl / *sl;
+    *d += (lo - *s) * k;
+    *dl = (hi - lo) * k;
+    *s = lo;
+    *sl = hi - lo;
+    return true;
+}
+
+static void ctx2d_draw_image(JSContext *ctx, JSValueConst st, int argc, JSValueConst *argv, CanvasImage *img)
+{
+    JSValue canvas = JS_GetPropertyStr(ctx, st, "canvas"), d = ctx2d_drawing(ctx, st), prev, op;
+    const CanvasState *s = canvas_state_of(d);
+    double src[4], dst[4], place[6], inverse[6], x0, y0, x1, y1;
+    RasterPath user, device;
+    CanvasBitmap b;
+    CanvasOp *o;
+
+    if (ctx2d_image_rects(ctx, argc, argv, img, src, dst) && canvas_bitmap_get(ctx, canvas, &b) &&
+        canvas_bitmap_is_backed(&b) && ctx2d_clip_axis(&src[0], &src[2], &dst[0], &dst[2], img->drawn_w) &&
+        ctx2d_clip_axis(&src[1], &src[3], &dst[1], &dst[3], img->drawn_h) && affine_invert(inverse, img->m)) {
+        raster_path_init(&user);
+        raster_path_init(&device);
+        raster_path_rect(&user, dst[0], dst[1], dst[2], dst[3]);
+        raster_path_append_mapped(&device, user.v, user.n, s->m);
+        prev = canvas_bitmap_operations(ctx, canvas);
+        op = canvas_op_new(ctx, CANVAS_OP_IMAGE, prev, &device, &o);
+        JS_FreeValue(ctx, prev);
+        o->state = JS_DupValue(ctx, d);
+        o->pixels = img->pixels;
+        img->pixels = JS_UNDEFINED;
+        o->width = img->width;
+        o->height = img->height;
+        o->straight = img->straight;
+        /* The pixels' space to the image's natural size, that to the destination, and that by the matrix. */
+        place[0] = dst[2] / src[2];
+        place[1] = place[2] = 0;
+        place[3] = dst[3] / src[3];
+        place[4] = dst[0] - src[0] * place[0];
+        place[5] = dst[1] - src[1] * place[3];
+        affine_multiply(place, place, img->m);
+        affine_multiply(o->m, s->m, place);
+        affine_map(inverse, src[0], src[1], &x0, &y0);
+        affine_map(inverse, src[0] + src[2], src[1] + src[3], &x1, &y1);
+        o->src[0] = fmin(x0, x1);
+        o->src[1] = fmin(y0, y1);
+        o->src[2] = fmax(x0, x1);
+        o->src[3] = fmax(y0, y1);
+        canvas_bitmap_record(ctx, canvas, op);
+        if (!img->clean) canvas_bitmap_taint(ctx, canvas);
+        raster_path_free(&user);
+        raster_path_free(&device);
+    }
+    JS_FreeValue(ctx, d);
+    JS_FreeValue(ctx, canvas);
+}
+
+/* createPattern's repetition: false, with the SyntaxError pending, for a string that is none. */
+static bool ctx2d_repetition(JSContext *ctx, JSValueConst v, bool *x, bool *y)
+{
+    static const char *const REPETITIONS[] = { "", "repeat", "repeat-x", "repeat-y", "no-repeat", NULL };
+    const char *text;
+    size_t len = 0;
+    int k;
+
+    text = JS_IsNull(v) ? NULL : ctx2d_text(ctx, v, &len);
+    if (text == NULL && JS_HasException(ctx)) return false;
+    k = text != NULL ? ctx2d_index_of(REPETITIONS, text, len) : 0;
+    if (text != NULL) JS_FreeCString(ctx, text);
+    if (k < 0) {
+        JS_ThrowDOMException(ctx, "SyntaxError", "createPattern was given no repetition keyword");
+        return false;
+    }
+    *x = k <= 2;
+    *y = k <= 1 || k == 3;
+    return true;
+}
+
+/* drawImage(image, dx, dy), (image, dx, dy, dw, dh) and (image, sx, sy, sw, sh, dx, dy, dw, dh), and
+   createPattern(image, repetition). */
+static int js_ctx2d_image(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValueConst *argv, JSValue cb_result,
+                          JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    DrawImageState *s = state;
+    int magic = idl_step_magic(hdr);
+    JSValue st = ctx2d_state_of(ctx, hdr->this_val, NAMES[magic]);
+    bool x = false, y = false;
+    CanvasImage img;
+
+    (void)cb_result; (void)out_cb; (void)out_argc;
+    if (JS_IsException(st)) return JS_STEP_ABRUPT;
+    if (hdr->stage == DI_ENTER) {
+        if (magic == M_CREATE_PATTERN) ctx2d_repetition(ctx, argv[1], &x, &y);
+        else if (argc != 3 && argc != 5 && argc < 9)
+            JS_ThrowTypeError(ctx, "drawImage: valid arities are 3, 5 and 9, but %d arguments provided", argc);
+        hdr->stage = DI_PIXELS;
+        JS_FreeValue(ctx, st);
+        return JS_HasException(ctx) ? JS_STEP_ABRUPT : JS_STEP_YIELD;
+    }
+    switch (canvas_image_source_resolve(ctx, argv[0], &s->work, &img)) {
+    case CANVAS_IMAGE_NOT_YET:
+        JS_FreeValue(ctx, st);
+        return JS_STEP_YIELD;
+    case CANVAS_IMAGE_BROKEN:
+        JS_ThrowDOMException(ctx, "InvalidStateError", "%s: the image argument is broken, or a canvas with a zero side",
+                             NAMES[magic]);
+        break;
+    case CANVAS_IMAGE_BAD:
+        if (magic == M_CREATE_PATTERN) *presult = JS_NULL;
+        break;
+    case CANVAS_IMAGE_READY:
+        if (magic == M_CREATE_PATTERN) {
+            ctx2d_repetition(ctx, argv[1], &x, &y);
+            *presult = canvas_pattern_new(ctx, &img, x, y);
+        } else {
+            ctx2d_draw_image(ctx, st, argc, argv, &img);
+        }
+        break;
+    }
+    JS_FreeValue(ctx, img.pixels);
+    JS_FreeValue(ctx, st);
+    return JS_HasException(ctx) ? JS_STEP_ABRUPT : JS_STEP_DONE;
+}
+
+static const IdlStepDecl IMAGE_DECL = {
+    js_ctx2d_image, sizeof(DrawImageState), draw_image_visit, NULL,
+    "HTML §4.12.5.1.15 CanvasRenderingContext2D's drawImage() and §4.12.5.1.10's createPattern()", DRAW_IMAGE_STEPS
+};
+
+/* ---- §4.12.5.1.14 "Drawing text to the bitmap" ---------------------------------------------------------------- */
+
+/* fillText(text, x, y, maxWidth), strokeText of the same, and measureText(text). A text wider than `maxWidth` is squeezed
+   to it. */
+static JSValue js_ctx2d_draw_text(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
+{
+    JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), canvas, d, out = JS_UNDEFINED;
+    double x = 0, y = 0, most = INFINITY, squeeze = 1;
+    const CanvasState *s;
+    RasterPath user, device;
+    const char *text;
+    CanvasText t;
+    size_t len;
+    bool rtl;
+
+    if (JS_IsException(st)) return JS_EXCEPTION;
+    if (magic != M_MEASURE_TEXT) {
+        x = ctx2d_number(ctx, argv[1]);
+        y = ctx2d_number(ctx, argv[2]);
+        if (idl_arg_given(argc, argv, 3)) {
+            most = ctx2d_number(ctx, argv[3]);
+            if (!isfinite(most) || most <= 0) x = NAN;
+        }
+    }
+    text = ctx2d_text(ctx, argv[0], &len);
+    if (text == NULL || !isfinite(x) || !isfinite(y)) {
+        if (text != NULL) JS_FreeCString(ctx, text);
+        JS_FreeValue(ctx, st);
+        return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
+    }
+    canvas = JS_GetPropertyStr(ctx, st, "canvas");
+    d = ctx2d_drawing(ctx, st);
+    s = canvas_state_of(d);
+    rtl = s->direction == CANVAS_DIRECTION_INHERIT && node_is_connected(node_of(canvas)) &&
+          css_computed_keyword_is(lxb_dom_interface_element(node_of(canvas)), "direction", CSS_KEYWORD_RTL);
+    canvas_text_prepare(ctx, s, text, len, rtl, &t);
+    if (magic == M_MEASURE_TEXT) {
+        out = text_metrics_new(ctx, &t.metrics);
+    } else {
+        raster_path_init(&user);
+        if (t.metrics.width > most) squeeze = most / t.metrics.width;
+        canvas_text_outline(&t, x, y, squeeze, &user);
+        if (user.n != 0 && magic == M_STROKE_TEXT) {
+            ctx2d_record(ctx, st, d, CANVAS_OP_STROKE, &user, RASTER_FILL_NONZERO, s->m, false);
+        } else if (user.n != 0) {
+            raster_path_init(&device);
+            raster_path_append_mapped(&device, user.v, user.n, s->m);
+            ctx2d_record(ctx, st, d, CANVAS_OP_FILL, &device, RASTER_FILL_NONZERO, NULL, false);
+            raster_path_free(&device);
+        }
+        raster_path_free(&user);
+    }
+    canvas_text_free(&t);
+    JS_FreeCString(ctx, text);
+    JS_FreeValue(ctx, d);
+    JS_FreeValue(ctx, canvas);
     JS_FreeValue(ctx, st);
     return out;
 }
@@ -1231,7 +1580,7 @@ void canvas_rendering_context_2d_step_13(JSContext *ctx)
 static bool ctx2d_style_object_is(JSContext *ctx, JSValueConst v)
 {
     (void)ctx;
-    return canvas_gradient_is(v);
+    return canvas_gradient_is(v) || canvas_pattern_is(v);
 }
 
 static bool ctx2d_path_2d_is(JSContext *ctx, JSValueConst v)
@@ -1280,7 +1629,16 @@ void canvas_rendering_context_2d_init(JSContext *ctx)
     };
     static const int SET_NUMBER[] = { M_GLOBAL_ALPHA, M_SHADOW_OFFSET_X, M_SHADOW_OFFSET_Y, M_SHADOW_BLUR, M_LINE_WIDTH,
                                       M_MITER_LIMIT, M_DASH_OFFSET };
-    static const int SET_KEYWORD[] = { M_COMPOSITE, M_SMOOTHING_QUALITY, M_LINE_CAP, M_LINE_JOIN };
+    static const int SET_KEYWORD[] = { M_COMPOSITE, M_SMOOTHING_QUALITY, M_LINE_CAP, M_LINE_JOIN, M_TEXT_ALIGN,
+                                       M_TEXT_BASELINE, M_DIRECTION, M_FONT_KERNING, M_FONT_STRETCH, M_FONT_VARIANT_CAPS,
+                                       M_TEXT_RENDERING };
+    static const IdlArgType IMAGE[9] = { IDL_INTERFACE, IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE,
+                                         IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE,
+                                         IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE };
+    static const IdlArgType PATTERN[2] = { IDL_INTERFACE, IDL_DOMSTRING_NULLABLE };
+    static const int SET_TEXT[] = { M_FONT, M_LANG, M_LETTER_SPACING, M_WORD_SPACING };
+    static const IdlArgType TEXT[4] = { IDL_DOMSTRING, IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE,
+                                        IDL_UNRESTRICTED_DOUBLE };
     static const int STATE[] = { M_GET_CONTEXT_ATTRIBUTES, M_SAVE, M_RESTORE, M_RESET, M_IS_CONTEXT_LOST, M_GET_TRANSFORM,
                                  M_BEGIN_PATH, M_GET_LINE_DASH };
     JSClassDef def = { "CanvasRenderingContext2D", NULL, NULL };
@@ -1293,12 +1651,16 @@ void canvas_rendering_context_2d_init(JSContext *ctx)
     canvas_state_init(ctx);
     canvas_op_init(ctx);
     canvas_gradient_init(ctx);
+    canvas_pattern_init(ctx);
+    text_metrics_init(ctx);
 
     for (k = 0; k < M_COUNT; k++) g_id[k] = -1;
     for (i = 0; i < sizeof SET_NUMBER / sizeof SET_NUMBER[0]; i++)
         g_id[SET_NUMBER[i]] = idl_setter_id(ctx, IDL_UNRESTRICTED_DOUBLE, false, js_ctx2d_set_number, SET_NUMBER[i]);
     for (i = 0; i < sizeof SET_KEYWORD / sizeof SET_KEYWORD[0]; i++)
         g_id[SET_KEYWORD[i]] = idl_setter_id(ctx, IDL_DOMSTRING, false, js_ctx2d_set_keyword, SET_KEYWORD[i]);
+    for (i = 0; i < sizeof SET_TEXT / sizeof SET_TEXT[0]; i++)
+        g_id[SET_TEXT[i]] = idl_setter_id(ctx, IDL_DOMSTRING, false, js_ctx2d_set_text, SET_TEXT[i]);
     g_id[M_SMOOTHING] = idl_setter_id(ctx, IDL_BOOLEAN, false, js_ctx2d_set_smoothing, M_SMOOTHING);
     g_id[M_SHADOW_COLOR] = idl_setter_id(ctx, IDL_DOMSTRING, false, js_ctx2d_set_color, M_SHADOW_COLOR);
     g_id[M_STROKE_STYLE] = idl_setter_id(ctx, IDL_STRING_UNLESS_IFACE, false, js_ctx2d_set_color, M_STROKE_STYLE);
@@ -1332,6 +1694,16 @@ void canvas_rendering_context_2d_init(JSContext *ctx)
     ctx2d_declare(ctx, M_STROKE, PATH, 1, js_ctx2d_draw_path);
     idl_arg_iface(0, ctx2d_path_2d_is, "Path2D");
     idl_optional_from(0);
+    g_id[M_DRAW_IMAGE] = idl_method_id_step(ctx, IMAGE, 9, NULL, 0, &IMAGE_DECL, M_DRAW_IMAGE);
+    idl_arg_iface(0, canvas_image_source_is, "CanvasImageSource");
+    idl_optional_from(3);
+    g_id[M_CREATE_PATTERN] = idl_method_id_step(ctx, PATTERN, 2, NULL, 0, &IMAGE_DECL, M_CREATE_PATTERN);
+    idl_arg_iface(0, canvas_image_source_is, "CanvasImageSource");
+    ctx2d_declare(ctx, M_FILL_TEXT, TEXT, 4, js_ctx2d_draw_text);
+    idl_optional_from(3);
+    ctx2d_declare(ctx, M_STROKE_TEXT, TEXT, 4, js_ctx2d_draw_text);
+    idl_optional_from(3);
+    ctx2d_declare(ctx, M_MEASURE_TEXT, TEXT, 1, js_ctx2d_draw_text);
     ctx2d_declare(ctx, M_IS_POINT_IN_PATH, POINT, 4, js_ctx2d_is_point);
     idl_arg_iface(0, ctx2d_path_2d_is, "Path2D");
     idl_optional_from(2);
@@ -1366,7 +1738,7 @@ void canvas_rendering_context_2d_init(JSContext *ctx)
 }
 
 /* This realm's CanvasRenderingContext2D.prototype and interface object (Web IDL §3.7.1 "Interface object",
-   §3.7.3 "Interface prototype object"), and CanvasGradient's. The interface has no constructor.
+   §3.7.3 "Interface prototype object"), CanvasGradient's, CanvasPattern's and TextMetrics'. The interface has no constructor.
 
    A missing method is a TypeError in the page, but an assignment to a missing attribute makes an ordinary property and
    says nothing, so an attribute is installed no later than the painting members that read it. */
@@ -1379,6 +1751,8 @@ void canvas_rendering_context_2d_install_realm(JSContext *ctx)
     DCHECK(JS_IsNull(prev), "canvas_rendering_context_2d_install_realm ran twice in one realm");
     JS_FreeValue(ctx, prev);
     canvas_gradient_install_realm(ctx);
+    canvas_pattern_install_realm(ctx);
+    text_metrics_install_realm(ctx);
 
     proto = JS_NewObject(ctx);
     CHECK(!JS_IsException(proto), "CanvasRenderingContext2D.prototype could not be allocated");
@@ -1408,6 +1782,7 @@ void canvas_rendering_context_2d_install_realm(JSContext *ctx)
     idl_install_method(ctx, proto, "createLinearGradient", g_id[M_LINEAR_GRADIENT]);
     idl_install_method(ctx, proto, "createRadialGradient", g_id[M_RADIAL_GRADIENT]);
     idl_install_method(ctx, proto, "createConicGradient", g_id[M_CONIC_GRADIENT]);
+    idl_install_method(ctx, proto, "createPattern", g_id[M_CREATE_PATTERN]);
     idl_install_accessor(ctx, proto, "shadowOffsetX", js_ctx2d_get, M_SHADOW_OFFSET_X, g_id[M_SHADOW_OFFSET_X]);
     idl_install_accessor(ctx, proto, "shadowOffsetY", js_ctx2d_get, M_SHADOW_OFFSET_Y, g_id[M_SHADOW_OFFSET_Y]);
     idl_install_accessor(ctx, proto, "shadowBlur", js_ctx2d_get, M_SHADOW_BLUR, g_id[M_SHADOW_BLUR]);
@@ -1421,6 +1796,10 @@ void canvas_rendering_context_2d_install_realm(JSContext *ctx)
     idl_install_method(ctx, proto, "clip", g_id[M_CLIP]);
     idl_install_method(ctx, proto, "isPointInPath", g_id[M_IS_POINT_IN_PATH]);
     idl_install_method(ctx, proto, "isPointInStroke", g_id[M_IS_POINT_IN_STROKE]);
+    idl_install_method(ctx, proto, "fillText", g_id[M_FILL_TEXT]);
+    idl_install_method(ctx, proto, "strokeText", g_id[M_STROKE_TEXT]);
+    idl_install_method(ctx, proto, "measureText", g_id[M_MEASURE_TEXT]);
+    idl_install_method(ctx, proto, "drawImage", g_id[M_DRAW_IMAGE]);
     idl_install_method(ctx, proto, "createImageData", g_id[M_CREATE_IMAGE_DATA]);
     idl_install_method(ctx, proto, "getImageData", g_id[M_GET_IMAGE_DATA]);
     idl_install_method(ctx, proto, "putImageData", g_id[M_PUT_IMAGE_DATA]);
@@ -1431,6 +1810,17 @@ void canvas_rendering_context_2d_install_realm(JSContext *ctx)
     idl_install_method(ctx, proto, "setLineDash", g_id[M_SET_LINE_DASH]);
     idl_install_method(ctx, proto, "getLineDash", g_id[M_GET_LINE_DASH]);
     idl_install_accessor(ctx, proto, "lineDashOffset", js_ctx2d_get, M_DASH_OFFSET, g_id[M_DASH_OFFSET]);
+    idl_install_accessor(ctx, proto, "lang", js_ctx2d_get, M_LANG, g_id[M_LANG]);
+    idl_install_accessor(ctx, proto, "font", js_ctx2d_get, M_FONT, g_id[M_FONT]);
+    idl_install_accessor(ctx, proto, "textAlign", js_ctx2d_get, M_TEXT_ALIGN, g_id[M_TEXT_ALIGN]);
+    idl_install_accessor(ctx, proto, "textBaseline", js_ctx2d_get, M_TEXT_BASELINE, g_id[M_TEXT_BASELINE]);
+    idl_install_accessor(ctx, proto, "direction", js_ctx2d_get, M_DIRECTION, g_id[M_DIRECTION]);
+    idl_install_accessor(ctx, proto, "letterSpacing", js_ctx2d_get, M_LETTER_SPACING, g_id[M_LETTER_SPACING]);
+    idl_install_accessor(ctx, proto, "fontKerning", js_ctx2d_get, M_FONT_KERNING, g_id[M_FONT_KERNING]);
+    idl_install_accessor(ctx, proto, "fontStretch", js_ctx2d_get, M_FONT_STRETCH, g_id[M_FONT_STRETCH]);
+    idl_install_accessor(ctx, proto, "fontVariantCaps", js_ctx2d_get, M_FONT_VARIANT_CAPS, g_id[M_FONT_VARIANT_CAPS]);
+    idl_install_accessor(ctx, proto, "textRendering", js_ctx2d_get, M_TEXT_RENDERING, g_id[M_TEXT_RENDERING]);
+    idl_install_accessor(ctx, proto, "wordSpacing", js_ctx2d_get, M_WORD_SPACING, g_id[M_WORD_SPACING]);
     idl_install_method(ctx, proto, "closePath", g_id_path[CANVAS_PATH_M_CLOSE_PATH]);
     idl_install_method(ctx, proto, "moveTo", g_id_path[CANVAS_PATH_M_MOVE_TO]);
     idl_install_method(ctx, proto, "lineTo", g_id_path[CANVAS_PATH_M_LINE_TO]);
@@ -1459,6 +1849,8 @@ void canvas_rendering_context_2d_free(JSRuntime *rt)
     JS_FreeValueRT(rt, g_state_key);
     g_state_key = JS_UNDEFINED;
     canvas_gradient_free(rt);
+    canvas_pattern_free(rt);
+    text_metrics_free();
     canvas_op_free();
     canvas_state_free();
     g_class = 0;

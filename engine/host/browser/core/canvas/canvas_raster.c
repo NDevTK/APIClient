@@ -66,6 +66,7 @@ static bool image_texel(const CanvasPaint *p, double x, double y, float out[4])
     }
     q = p->image.px + ((size_t)iy * (size_t)p->image.width + (size_t)ix) * 4;
     for (i = 0; i < 4; i++) out[i] = (float)q[i] * (1.0f / 255.0f);
+    for (i = 0; p->straight && i < 3; i++) out[i] *= out[3];
     return true;
 }
 

@@ -137,3 +137,19 @@ bool bitmap_image_frame(JSContext *ctx, JSValueConst img, const uint8_t **rgba, 
     JS_FreeValue(ctx, px);
     return true;
 }
+
+JSValue bitmap_image_pixels(JSContext *ctx, JSValueConst img)
+{
+    JSValue px = JS_GetPropertyStr(ctx, img, "pixels");
+
+    DCHECK(!JS_IsUndefined(px), "a bitmap image's pixels were asked for before its decode ended");
+    return px;
+}
+
+bool bitmap_image_is_cors_same_origin(JSContext *ctx, JSValueConst img)
+{
+    JSValue v = JS_GetPropertyStr(ctx, img, "corsSameOrigin");
+
+    DCHECK(JS_IsBool(v), "a bitmap image record holds no CORS-same-origin bit; bitmap_image_new writes it");
+    return JS_VALUE_GET_BOOL(v);
+}

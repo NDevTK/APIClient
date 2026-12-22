@@ -154,7 +154,10 @@ typedef enum {
     TASK_SOURCE_WEBSOCKET,
     /* HTML §9.2.3 "Processing model" — "The task source for any tasks that are queued by EventSource objects is
        the remote event task source." */
-    TASK_SOURCE_REMOTE_EVENT
+    TASK_SOURCE_REMOTE_EVENT,
+    /* HTML §4.12.5 "The canvas element", toBlob() step 5: "Queue an element task on the canvas blob serialization task
+       source". */
+    TASK_SOURCE_CANVAS_BLOB_SERIALIZATION
 } TaskSource;
 
 /* Did the producer state a source at all? A task whose standard names no source (CSP §5.5) and a fire the
@@ -193,6 +196,7 @@ static inline const char *task_source_name(TaskSource s)
     case TASK_SOURCE_JAVASCRIPT_ENGINE:        return "javascript-engine";
     case TASK_SOURCE_WEBSOCKET:                return "websocket";
     case TASK_SOURCE_REMOTE_EVENT:             return "remote-event";
+    case TASK_SOURCE_CANVAS_BLOB_SERIALIZATION: return "canvas-blob-serialization";
     }
     return "unknown";
 }

@@ -92,6 +92,10 @@ bool canvas_bitmap_paint_step(JSContext *ctx, JSValueConst canvas, struct Canvas
 JSValue canvas_bitmap_operations(JSContext *ctx, JSValueConst canvas);
 /* `op`, made after canvas_bitmap_operations' answer, is the newest from here on. Taken. */
 void canvas_bitmap_record(JSContext *ctx, JSValueConst canvas, JSValue op);
+/* A painted bitmap's premultiplied pixels as the ArrayBuffer the canvas holds, or null for a clear one. Owned. */
+JSValue canvas_bitmap_pixels(JSContext *ctx, JSValueConst canvas);
+/* The numeric values of the canvas's width and height content attributes, which its bitmap has with no context. */
+void canvas_element_dimensions(JSValueConst canvas, uint32_t *width, uint32_t *height);
 /* §4.12.5.1.2: the bitmap's origin-clean flag to false. */
 void canvas_bitmap_taint(JSContext *ctx, JSValueConst canvas);
 

@@ -31,6 +31,7 @@ typedef struct {
     double             src[4];
     double             alpha;
     bool               repeat_x, repeat_y, extend, smooth;
+    bool               straight;   /* the image's alpha is not premultiplied */
 } CanvasPaint;
 
 /* One shape: closed edges and their rule, the clipping region's coverage (a byte per pixel of the bitmap, or NULL for

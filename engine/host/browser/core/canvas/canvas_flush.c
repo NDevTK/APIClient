@@ -7,6 +7,7 @@
 #include "core/canvas/canvas_flush.h"
 #include "core/canvas/canvas_gradient.h"
 #include "core/canvas/canvas_op.h"
+#include "core/canvas/canvas_pattern.h"
 #include "core/canvas/canvas_raster.h"
 #include "core/canvas/canvas_state.h"
 #include "core/graphics/affine.h"
@@ -172,6 +173,7 @@ static bool flush_paint(JSContext *ctx, const CanvasOp *o, const CanvasState *s,
               "a canvas image operation's pixels are not its size");
         memcpy(p->src, o->src, sizeof p->src);
         p->extend = true;
+        p->straight = o->straight;
         p->smooth = s->smoothing;
         return affine_invert(p->inverse, o->m);
     }
@@ -179,6 +181,27 @@ static bool flush_paint(JSContext *ctx, const CanvasOp *o, const CanvasState *s,
         p->kind = CANVAS_PAINT_GRADIENT;
         p->gradient = canvas_gradient_paint(o->paint);
         return p->gradient != NULL && affine_invert(p->inverse, s->m);
+    }
+    if (JS_IsObject(o->paint)) {
+        const CanvasPatternValue *v = canvas_pattern_value_of(o->paint);
+        double m[6];
+        size_t len = 0;
+
+        CHECK(v != NULL, "a canvas operation's paint is neither a gradient's value nor a pattern's");
+        p->kind = CANVAS_PAINT_IMAGE;
+        p->image.px = JS_GetArrayBuffer(ctx, &len, v->pixels);
+        p->image.width = v->width;
+        p->image.height = v->height;
+        CHECK(p->image.px != NULL && len == (size_t)v->width * (size_t)v->height * 4, "a pattern's pixels are not its size");
+        p->src[2] = v->width;
+        p->src[3] = v->height;
+        p->straight = v->straight;
+        p->smooth = s->smoothing;
+        p->repeat_x = v->repeat_x;
+        p->repeat_y = v->repeat_y;
+        affine_multiply(m, s->m, v->m);
+        affine_multiply(m, m, v->image);
+        return affine_invert(p->inverse, m);
     }
     c = o->kind == CANVAS_OP_STROKE ? s->stroke.color : s->fill.color;
     css_color_convert(&c, CSS_COLOR_SPACE_SRGB);

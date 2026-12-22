@@ -18,8 +18,8 @@ typedef enum {
     CANVAS_OP_FILL,     /* the path, in device pixels, in the state's fill style */
     CANVAS_OP_STROKE,   /* the path's stroke in the state's stroke style: the path in the units `m` maps to device pixels */
     CANVAS_OP_CLEAR,    /* clearRect's path to transparent black */
-    CANVAS_OP_IMAGE,    /* the `width` by `height` premultiplied `pixels`' rectangle `src`, as the path in device pixels,
-                           `m` mapping the image's space to them */
+    CANVAS_OP_IMAGE,    /* the `width` by `height` `pixels`' rectangle `src`, as the path in device pixels, `m` mapping the
+                           pixels' space to them */
     CANVAS_OP_PUT,      /* putImageData's `width` by `height` straight `pixels` at (x, y), without the state */
     CANVAS_OP_CLIP
 } CanvasOpKind;
@@ -37,6 +37,7 @@ typedef struct {
     int32_t  x, y, width, height;
     uint8_t  kind;        /* CanvasOpKind */
     uint8_t  rule;        /* RasterFillRule */
+    uint8_t  straight;    /* an IMAGE's `pixels` are not premultiplied */
 } CanvasOp;
 
 /* The class, once per agent. */

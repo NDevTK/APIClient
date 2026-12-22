@@ -26,6 +26,7 @@ typedef enum { CANVAS_ALIGN_START, CANVAS_ALIGN_END, CANVAS_ALIGN_LEFT, CANVAS_A
 typedef enum { CANVAS_BASELINE_TOP, CANVAS_BASELINE_HANGING, CANVAS_BASELINE_MIDDLE, CANVAS_BASELINE_ALPHABETIC,
                CANVAS_BASELINE_IDEOGRAPHIC, CANVAS_BASELINE_BOTTOM } CanvasTextBaseline;
 typedef enum { CANVAS_DIRECTION_LTR, CANVAS_DIRECTION_RTL, CANVAS_DIRECTION_INHERIT } CanvasDirection;
+typedef enum { CANVAS_KERNING_AUTO, CANVAS_KERNING_NORMAL, CANVAS_KERNING_NONE } CanvasKerning;
 typedef enum { CANVAS_SMOOTHING_LOW, CANVAS_SMOOTHING_MEDIUM, CANVAS_SMOOTHING_HIGH } CanvasSmoothingQuality;
 
 typedef struct {
@@ -43,7 +44,8 @@ typedef struct {
     uint8_t     op;                    /* CompositeOperator */
     uint8_t     cap, join;             /* RasterLineCap, RasterLineJoin */
     uint8_t     align, baseline, direction;
-    uint8_t     kerning, stretch, caps, rendering;   /* indices into canvas_text.h's enumerations */
+    uint8_t     kerning, stretch, caps, rendering;   /* CanvasKerning, and the indices of the context's
+                                                        other text enumerations */
     uint8_t     smoothing, smoothing_quality;
 } CanvasState;
 
