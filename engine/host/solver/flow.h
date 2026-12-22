@@ -2711,10 +2711,10 @@ int64_t flow_compile_work_lifetime(void);
 /* Lifetime: the work charged to compile sites (FLOW_SITE_COMPILE), every row compile's work among it. */
 int64_t flow_compile_site_work_lifetime(void);
 int64_t flow_frameless_work_lifetime(void);
-/* Charges the running flow's share of the thread, and no account or coordinate of the flow, with `units` its search
-   for code to drive read in one activation (engine.c's engine_orphan_take): the search retires nothing on the path,
-   and the halves are shares of the thread, which it holds. */
-void flow_share_search(int64_t units);
+/* Charges the running flow's share of the thread, and no account or coordinate of the flow, with `units` of work its
+   path does not retire: what a search for code to drive read in one activation (engine.c's engine_orphan_take), and a
+   fork. The shares are of the thread, which both hold. */
+void flow_share_spent(int64_t units);
 int64_t flow_charged_work_lifetime(void);
 /* Charge the running flow's site, mid-step, for the `us` units its step ran from there before the member moves to
    another site (a fork stands it at the decision). flow_age_running charges the step's remainder to the site the

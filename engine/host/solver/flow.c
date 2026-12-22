@@ -3118,8 +3118,8 @@ static void flow_share_charge(int64_t us, int replay) {
     if (g_share_own.contended || (s != FLOW_SHARE_OBSERVED && g_share_rest.contended)) g_share_contended_work[s] += us;
 }
 
-void flow_share_search(int64_t units) {
-    DCHECK(g_running != NULL && units >= 0, "a search was charged to no share, or for less than nothing");
+void flow_share_spent(int64_t units) {
+    DCHECK(g_running != NULL && units >= 0, "work of no path was charged to no share, or for less than nothing");
     flow_share_charge(units, 0);
 }
 

@@ -7709,6 +7709,10 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
     g_fork_stood = forked;
 }
 
+static int64_t g_slice_walk;   /* the open slice's work that no path retires, defined beside `g_slice_work0` */
+/* What a fork costs, in engine work, on the open slice and the share of the member that makes it (docs/scheduler-
+   policy.md states how it was read). On no path's clock: a path that replays the decision makes no world. */
+#define FORK_WORK 64
 static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSValue *clone, void *parked,
                                              void *dec_blob, void *pin_blob, FlowPathMarks marks, int line);
 /* The arm's records are built inside a fork's assembly (JS_FlowAssembleBegin), so what they allocate draws no
@@ -8091,6 +8095,10 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     DCHECK(sib->parked == NULL, "a freshly assembled arm already holds parked continuations");
     sib->parked = parked;
     flow_assembly_end(sib, parent);   /* the sibling is fully assembled: it may be paged like any other member */
+    if (parent == flow_running()) {
+        flow_share_spent(FORK_WORK);
+        g_slice_walk += FORK_WORK;
+    }
     DCHECK(g_genfork_n == 0,
            "a fork finished with generator-state swaps still stashed — the sibling's cloned gen_data was never "
            "recorded on its delta");
@@ -9914,10 +9922,8 @@ static JSFlowMark *engine_world_reach(JSContext *ctx, const Flow *f) {
     return m;
 }
 
-static int64_t g_slice_walk;   /* the open slice's walk work, defined beside `g_slice_work0` */
-
 /* Prices `read` entries of a search for code to drive on the open slice, whose turn it spends. Answers the price,
-   which the search's activation charges to the running flow's share (flow_share_search). */
+   which the search's activation charges to the running flow's share (flow_share_spent). */
 static int64_t engine_orphan_search_price(uint64_t read) {
     const int64_t price = (int64_t)thread_work_price(THREAD_WORK_ORPHAN_WALK, read);
 
@@ -9987,7 +9993,7 @@ static bool engine_orphan_listed(JSContext *ctx, Flow *f, OrphanTake *t) {
         took = JS_OrphanTakerTake(ctx, f->orphan_taker, &read, engine_orphan_record, t);
     }
     thread_work_end(&span, THREAD_WORK_ORPHAN_WALK, read);
-    flow_share_search(engine_orphan_search_price(read));
+    flow_share_spent(engine_orphan_search_price(read));
     thread_work_analysis_end(&search);
     return took != 0;
 }
@@ -10061,7 +10067,7 @@ static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != 
    span and retires nothing on the flow's clock, as a memo answer retires nothing: a member the cold tier rebuilt is
    handed its body by a route and never walks, and the two must reach its moves at the same path work. Its charge
    offers the host its turn, spends the open slice (`g_slice_walk`) and is drawn on the flow's share
-   (flow_share_search), so the take rests at the quantum keeping the reach it has marked so far. A walk that handed a
+   (flow_share_spent), so the take rests at the quantum keeping the reach it has marked so far. A walk that handed a
    body over is kept (`orphan_kept`) and answers the flow's next asks until the flow runs, so one reach hands over
    everything it found.
    A body is a candidate only through a closure the flow's own world reaches (engine_world_reach), not one another
@@ -10096,11 +10102,11 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
                 (long long)f->orphan_walk_coord, (long long)engine_clock_coord());
         if (took >= 0) break;
         if (JS_FlowCompileOffer()) {
-            flow_share_search(searched);
+            flow_share_spent(searched);
             return ORPHAN_STEP_RESTED;
         }
     }
-    flow_share_search(searched);
+    flow_share_spent(searched);
     if (!took) {
         JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
         f->orphan_walk = NULL;
