@@ -49,6 +49,8 @@
 #include "core/dom/selection.h"
 #include "core/dom/selection_change.h"
 #include "core/dom/shadow_root.h"
+#include "core/editing/page_selection.h"
+#include "core/html/enumerated_attribute.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/rendering/visual_update.h"
@@ -870,6 +872,100 @@ static const IdlStepDecl SELECTION_STRINGIFIER = {
     sel_str_step, sizeof(SelStrState), sel_str_visit, NULL,
     "Selection API §3 stringifier, over DOM §5.6's stringification steps", RANGE_STR_STEPS };
 
+/* §3's modify(), whose move is the one a person's key makes (core/editing/page_selection.h), read off the layout under a job.
+   Named residual. Not covered: "left" and "right" in right-to-left text, which go the way they do in left-to-right text, and a
+   selection in a text control. Next diff builds: the embedding direction at the focus (UAX #9). Absence shows as: an editor's
+   left arrow going the wrong way through a Hebrew word. */
+#define SEL_MODIFY_STAGES(X) X(SEL_MODIFY_MOVE, "Selection API §3 Selection interface's modify(), its move over the laid out text")
+enum { IDL_STEP_STAGE_BASE(SEL_MODIFY_STAGES) SEL_MODIFY_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const SEL_MODIFY_STEPS[] = { SEL_MODIFY_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    bool             begun;
+    PageSelectionRun run;
+} SelModifyState;
+
+static void sel_modify_visit(JSContext *ctx, void *st, JSStepVisit *v) { page_selection_visit(ctx, &((SelModifyState *)st)->run, v); }
+
+static bool sel_arg_is(JSContext *ctx, int argc, JSValueConst *argv, int i, const char *keyword)
+{
+    size_t n = 0;
+    const char *s;
+    bool is;
+
+    if (i >= argc || !JS_IsString(argv[i])) return false;
+    s = JS_ToCStringLen(ctx, &n, argv[i]);
+    CHECK(s != NULL, "a modify() argument could not be read");
+    is = enumerated_attribute_keyword_match(keyword, s, n);
+    JS_FreeCString(ctx, s);
+    return is;
+}
+
+/* The move the three arguments state; false where one is none of its keywords. */
+static bool sel_modify_move(JSContext *ctx, int argc, JSValueConst *argv, PageMove *move, bool *extends)
+{
+    static const struct { const char *granularity; uint8_t move[2]; } MOVES[] = {
+        { "character", { PAGE_MOVE_LEFT, PAGE_MOVE_RIGHT } },
+        { "word", { PAGE_MOVE_WORD_LEFT, PAGE_MOVE_WORD_RIGHT } },
+        { "sentence", { PAGE_MOVE_SENTENCE_LEFT, PAGE_MOVE_SENTENCE_RIGHT } },
+        { "line", { PAGE_MOVE_UP, PAGE_MOVE_DOWN } },
+        { "paragraph", { PAGE_MOVE_PARAGRAPH_UP, PAGE_MOVE_PARAGRAPH_DOWN } },
+        { "lineboundary", { PAGE_MOVE_LINE_START, PAGE_MOVE_LINE_END } },
+        { "sentenceboundary", { PAGE_MOVE_SENTENCE_START, PAGE_MOVE_SENTENCE_END } },
+        { "paragraphboundary", { PAGE_MOVE_PARAGRAPH_START, PAGE_MOVE_PARAGRAPH_END } },
+        { "documentboundary", { PAGE_MOVE_START, PAGE_MOVE_END } },
+    };
+    bool forward = sel_arg_is(ctx, argc, argv, 1, "forward") || sel_arg_is(ctx, argc, argv, 1, "right");
+
+    *extends = sel_arg_is(ctx, argc, argv, 0, "extend");
+    if (!*extends && !sel_arg_is(ctx, argc, argv, 0, "move")) return false;
+    if (!forward && !sel_arg_is(ctx, argc, argv, 1, "backward") && !sel_arg_is(ctx, argc, argv, 1, "left")) return false;
+    for (size_t i = 0; i < COUNTOF(MOVES); i++) {
+        if (!sel_arg_is(ctx, argc, argv, 2, MOVES[i].granularity)) continue;
+        *move = (PageMove)MOVES[i].move[forward];
+        return true;
+    }
+    return false;
+}
+
+static int sel_modify_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv, JSValue cb_result,
+                           JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    SelModifyState *s = st;
+    const Selection *sel;
+    JSContext *dctx;
+    PageMove move;
+    bool extends;
+    int r;
+
+    if (!s->begun) {
+        s->begun = true;
+        page_selection_init(&s->run);
+        sel = sel_here(ctx, hdr->this_val);
+        if (sel == NULL) {
+            JS_FreeValue(ctx, cb_result);
+            return JS_STEP_ABRUPT;
+        }
+        *presult = JS_UNDEFINED;
+        dctx = document_active_realm_of(sel_doc(sel));
+        if (dctx == NULL || sel_bounds(sel) == NULL || !document_fully_active(dctx) ||
+            !sel_modify_move(ctx, argc, argv, &move, &extends)) {
+            JS_FreeValue(ctx, cb_result);
+            return JS_STEP_DONE;
+        }
+        page_selection_begin_modify(dctx, &s->run, move, extends);
+    }
+    sel = sel_here(ctx, hdr->this_val);
+    dctx = document_active_realm_of(sel_doc(sel));
+    r = page_selection_run(dctx, hdr, &s->run, cb_result, out_cb, out_argc);
+    if (r) return r;
+    *presult = JS_UNDEFINED;
+    return JS_STEP_DONE;
+}
+
+static const IdlStepDecl SELECTION_MODIFY = { sel_modify_step, sizeof(SelModifyState), sel_modify_visit, NULL,
+                                              "Selection API §3 modify()", SEL_MODIFY_STEPS };
+
 /* ---- §4.1 and §4.2's ENTRY POINTS ------------------------------------------------------------------------- */
 
 /* §4.1: "The method must return the selection associated with this if this has an associated browsing context,
@@ -942,7 +1038,7 @@ JSValue selection_new(JSContext *ctx, JSValueConst doc)
     return obj;
 }
 
-static int g_id[SM_N], g_id_delete = -1, g_id_stringifier = -1, g_id_doc_get = -1, g_id_win_get = -1;
+static int g_id[SM_N], g_id_delete = -1, g_id_stringifier = -1, g_id_doc_get = -1, g_id_win_get = -1, g_id_modify = -1;
 
 static const char *const SM_WHAT[] = {
 #define X(m, w) w,
@@ -958,9 +1054,6 @@ static const IdlDictMember GET_COMPOSED_RANGES_OPTIONS[] = {
     { "shadowRoots", IDL_SEQUENCE_INTERFACE, false, NULL, 0 },
 };
 
-/* §3's `modify()`. See the exclusion at install for why. */
-static const char *const SELECTION_ABSENT[] = { "modify" };
-
 void selection_init(JSContext *ctx)
 {
     JSClassDef d = { "Selection", sel_finalizer, sel_gc_mark };
@@ -973,6 +1066,7 @@ void selection_init(JSContext *ctx)
     static const IdlArgType FOUR_POINTS[4] = { IDL_INTERFACE, IDL_UNSIGNED_LONG,
                                               IDL_INTERFACE, IDL_UNSIGNED_LONG };
     static const IdlArgType ONE_DICT[1] = { IDL_DICT };
+    static const IdlArgType THREE_STRINGS[3] = { IDL_DOMSTRING, IDL_DOMSTRING, IDL_DOMSTRING };
     int k;
 
     DCHECK(g_sel_class == 0, "selection_init ran twice — §3's interface and its member declarations are made "
@@ -1027,6 +1121,8 @@ void selection_init(JSContext *ctx)
 
     g_id_delete = idl_method_id_step(ctx, NULL, 0, NULL, 0, &SELECTION_DELETE, 0);
     g_id_stringifier = idl_method_id_step(ctx, NULL, 0, NULL, 0, &SELECTION_STRINGIFIER, 0);
+    g_id_modify = idl_method_id_step(ctx, THREE_STRINGS, 3, NULL, 0, &SELECTION_MODIFY, 0);
+    idl_optional_from(0);
     g_id_doc_get = idl_method_id(ctx, NULL, 0, js_document_get_selection, 0);
     g_id_win_get = idl_method_id(ctx, NULL, 0, js_window_get_selection, 0);
 
@@ -1056,6 +1152,7 @@ void selection_init(JSContext *ctx)
     for (k = 0; k < SM_N; k++) agent_state_id("document", &g_id[k], SM_WHAT[k]);
     agent_state_id("document", &g_id_delete, "Selection API §3's deleteFromDocument step-machine declaration");
     agent_state_id("document", &g_id_stringifier, "Selection API §3's stringifier step-machine declaration");
+    agent_state_id("document", &g_id_modify, "Selection API §3's modify step-machine declaration");
     agent_state_id("document", &g_id_doc_get, "Selection API §4.1's getSelection declaration");
     agent_state_id("document", &g_id_win_get, "Selection API §4.2's getSelection declaration");
     realm_declare_intrinsic(selection_install_proto);
@@ -1097,26 +1194,11 @@ void selection_install_proto(JSContext *ctx)
     idl_install_method(ctx, proto, "extend", g_id[SM_EXTEND]);
     idl_install_method(ctx, proto, "setBaseAndExtent", g_id[SM_SET_BASE_AND_EXTENT]);
     idl_install_method(ctx, proto, "selectAllChildren", g_id[SM_SELECT_ALL_CHILDREN]);
+    idl_install_method(ctx, proto, "modify", g_id_modify);
     idl_install_method(ctx, proto, "deleteFromDocument", g_id_delete);
     idl_install_method(ctx, proto, "containsNode", g_id[SM_CONTAINS_NODE]);
     /* §3's `stringifier;` — Web IDL §3.7.7 names the operation `toString`. */
     idl_install_method(ctx, proto, "toString", g_id_stringifier);
-    /* §3's `modify()`. Its steps 1-9 are string comparisons this file could run; steps 10 and 11 are not — they
-       set the focus (and the anchor) to "the location as if the user had requested to extend [move] selection
-       by granularity", where granularity is one of character, word, sentence, line, paragraph and their
-       boundaries. Every one past "character" is a TEXT SEGMENTATION and a LAYOUT question: a line is decided by
-       line breaking over a rendered box, a word by UAX #29, and step 8's "resolved text direction at this
-       selection's focus" is UAX #9 BD3's embedding direction of the character at a position. This engine runs
-       no layout, so a `modify` that moved by "line" would answer with a position it invented — the shape
-       §NO STUBS refuses. ABSENT is the honest state and the page's own TypeError is the forcing function; what
-       to build first is the UAX #29 segmenter that "word" and "sentence" need, since those two are decidable
-       from the text alone and would leave only the box-shaped granularities on layout. */
-    idl_members_excluded(ctx, proto, "Selection", SELECTION_ABSENT,
-                         (int)(sizeof(SELECTION_ABSENT) / sizeof(SELECTION_ABSENT[0])),
-                         "Selection API §3 modify() steps 10-11 set the selection's focus to \"the location as "
-                         "if the user had requested to extend selection by granularity\", and every "
-                         "granularity but \"character\" is decided by text segmentation and line layout this "
-                         "engine does not run");
     JS_SetClassProto(ctx, g_sel_class, proto);
 }
 

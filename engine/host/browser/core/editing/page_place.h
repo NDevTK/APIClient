@@ -26,6 +26,8 @@ typedef enum { PAGE_UNIT_CHARACTER = 0, PAGE_UNIT_WORD, PAGE_UNIT_PARAGRAPH } Pa
 typedef enum {
     PAGE_MOVE_LEFT = 0, PAGE_MOVE_RIGHT, PAGE_MOVE_WORD_LEFT, PAGE_MOVE_WORD_RIGHT, PAGE_MOVE_LINE_START, PAGE_MOVE_LINE_END,
     PAGE_MOVE_UP, PAGE_MOVE_DOWN, PAGE_MOVE_START, PAGE_MOVE_END,
+    PAGE_MOVE_SENTENCE_LEFT, PAGE_MOVE_SENTENCE_RIGHT, PAGE_MOVE_SENTENCE_START, PAGE_MOVE_SENTENCE_END,
+    PAGE_MOVE_PARAGRAPH_UP, PAGE_MOVE_PARAGRAPH_DOWN, PAGE_MOVE_PARAGRAPH_START, PAGE_MOVE_PARAGRAPH_END,
     PAGE_MOVE_BACKSPACE   /* where the text a Backspace deletes begins */
 } PageMove;
 
@@ -41,7 +43,7 @@ bool page_place_unit_ask(PagePlace at, PageUnit unit, PagePlace *start, PagePlac
    the one before it, within its paragraph. */
 bool page_place_edge_ask(PagePlace at, bool end, PagePlace *out);
 /* Where `move` takes a caret at `at` among the places under `root`, over the paragraphs' ends; `at` itself where there is no
-   further one. A move by a line goes to the caret nearest to `*goal`, an x in the space the text is laid out in, which it sets
+   further one. The four to a start or an end of a line, a sentence or a paragraph stay in it. A move by a line goes to the caret nearest to `*goal`, an x in the space the text is laid out in, which it sets
    where it is NAN. */
 bool page_place_move_ask(PagePlace at, PageMove move, lxb_dom_node_t *root, double *goal, PagePlace *out);
 /* The first and the last place in the text under `root`. */
