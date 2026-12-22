@@ -29,7 +29,7 @@
 typedef struct {
     int                 refs;
     lxb_dom_node_t     *root;     /* borrowed, and compared alone once no set names the body */
-    uint64_t            key;      /* cas_key of the sheets it was made from; 0 where their content has no name */
+    CssSheetContent     key;      /* cas_key of the sheets it was made from; none where their content has no name */
     bool                scoped;   /* a rule in it is scoped, so it holds scoping roots of `root`'s own tree */
     CssLayerOrder      *order;    /* owned; sealed by the build's last run */
     CssAuthorSheet     *v;        /* owned, `n` long, in the sheet list's order */
@@ -160,11 +160,7 @@ static void cas_push(CasBody *s, uint32_t si, CssRuleCascadeSheet view, const lx
     s->v[s->n].implicit_scope_root = implicit;
     s->v[s->n].location = location;
     s->v[s->n].len = strlen(view.text);
-    s->v[s->n].digest = 0xcbf29ce484222325ULL;
-    for (size_t i = 0; i < s->v[s->n].len; i++) {
-        s->v[s->n].digest ^= (unsigned char)view.text[i];
-        s->v[s->n].digest *= 0x100000001b3ULL;
-    }
+    s->v[s->n].digest = css_style_sheet_content_digest(CSS_SHEET_CONTENT_NONE, "emission", 0, view.text, s->v[s->n].len);
     s->n++;
 }
 
@@ -291,24 +287,25 @@ static uint32_t cas_length(JSContext *ctx, JSValueConst sheets)
     return n;
 }
 
-/* The content of `root`'s `ns` sheets and what else of them the emission reads, but for what an ask verifies (cas_holds); 0
-   where a sheet's content has no name. */
-static uint64_t cas_key(JSContext *ctx, JSValueConst sheets, uint32_t ns)
+/* The content of `root`'s `ns` sheets and what else of them the emission reads, but for what an ask verifies (cas_holds);
+   none where a sheet's content has no name. */
+static CssSheetContent cas_key(JSContext *ctx, JSValueConst sheets, uint32_t ns)
 {
-    uint64_t key = css_style_sheet_content_digest(0, "sheets", ns, NULL, 0);
+    CssSheetContent key = css_style_sheet_content_digest(CSS_SHEET_CONTENT_NONE, "sheets", ns, NULL, 0);
 
-    for (uint32_t k = 0; k < ns && key != 0; k++) {
+    for (uint32_t k = 0; k < ns && css_sheet_content_named(&key); k++) {
         JSValue sheet = JS_GetPropertyUint32(ctx, sheets, k);
-        uint64_t content = css_style_sheet_content(sheet);
+        CssSheetContent content = css_style_sheet_content(sheet);
 
-        if (content == 0) {
-            key = 0;
+        if (!css_sheet_content_named(&content)) {
+            key = CSS_SHEET_CONTENT_NONE;
         } else {
             MediaQuerySet *media = css_style_sheet_media(ctx, sheet);
             char *text = media_query_serialize(media), *location = cas_location(ctx, sheet);
 
             CHECK(text != NULL, "cssom: OOM keying a sheet's media");
-            key = css_style_sheet_content_digest(key ^ content, location != NULL ? location : "",
+            key = css_style_sheet_content_digest(key, "sheet", k, (const char *)content.sha256, sizeof content.sha256);
+            key = css_style_sheet_content_digest(key, location != NULL ? location : "",
                                                  css_style_sheet_disabled(sheet), text, strlen(text));
             free(text);
             free(location);
@@ -339,17 +336,17 @@ static bool cas_holds(JSContext *ctx, const CasBody *b, const lxb_dom_node_t *ro
 
 /* The kept body for `root`'s `ns` sheets in state `state`, or NULL with `*key` their content's. */
 static CasBody *cas_kept(JSContext *ctx, const lxb_dom_node_t *root, JSValueConst sheets, uint32_t ns, uint64_t state,
-                         uint64_t *key)
+                         CssSheetContent *key)
 {
     uint32_t i;
 
-    *key = 0;
+    *key = CSS_SHEET_CONTENT_NONE;
     for (i = 0; i < CAS_KEPT && g_kept[i].b != NULL; i++)
         if (g_kept[i].root == root && g_kept[i].state == state && cas_holds(ctx, g_kept[i].b, root, sheets, ns))
             return g_kept[i].b;
     *key = cas_key(ctx, sheets, ns);
-    for (i = 0; *key != 0 && i < CAS_KEPT && g_kept[i].b != NULL; i++)
-        if (g_kept[i].b->key == *key && cas_holds(ctx, g_kept[i].b, root, sheets, ns)) return g_kept[i].b;
+    for (i = 0; css_sheet_content_named(key) && i < CAS_KEPT && g_kept[i].b != NULL; i++)
+        if (css_sheet_content_same(&g_kept[i].b->key, key) && cas_holds(ctx, g_kept[i].b, root, sheets, ns)) return g_kept[i].b;
     return NULL;
 }
 
@@ -454,7 +451,7 @@ static void cas_served_check(JSContext *ctx, const CasBody *b, lxb_dom_node_t *r
             "to a sheet, a rule or a list did not call css_cascade_sheets_written, or left the sheet the name of its content", b->n, b->emits, again.b->n,
             again.b->emits);
     for (uint32_t i = 0; i < b->n; i++)
-        DCHECKF(again.b->v[i].digest == b->v[i].digest &&
+        DCHECKF(css_sheet_content_same(&again.b->v[i].digest, &b->v[i].digest) &&
                     (!b->scoped || again.b->v[i].implicit_scope_root == b->v[i].implicit_scope_root),
                 "sheet %u of an author origin served from a kept one emits other text or has another scoping root now", i);
     cas_body_unref(again.b);
@@ -466,7 +463,8 @@ bool css_author_sheets_run(CssAuthorSheets *s, bool rests)
     JSContext *ctx = cas_realm(s);
     JSValue sheets = style_sheet_list_of(ctx, s->root);
     uint32_t ns = cas_length(ctx, sheets);
-    uint64_t state = 0, writes = 0, key = 0, paid_writes, paid_answers;
+    uint64_t state = 0, writes = 0, paid_writes, paid_answers;
+    CssSheetContent key = CSS_SHEET_CONTENT_NONE;
     bool named = flow_running_sheets(&state, &writes) && ns > 0, done = true;
 
     DCHECK(!s->sealed, "the author origin's sheet set was built on after it was sealed");

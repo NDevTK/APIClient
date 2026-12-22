@@ -2,6 +2,7 @@
    last matching one gives. Each value is Chrome 159.0.8154.112's for this page's own bytes.
    - `keys`: an id, classes, an attribute, a type in either case, the states, the lists of one and of more.
    - `ancestors`: what an ancestor's names decide, by child, descendant and sibling combinators, and in a shadow tree.
+   - `edits`: one element after each way CSSOM changes the rules of a sheet, a grouping rule and a media list.
    - `quirks`: a class and an id of another case, in this no-quirks document and in a quirks one.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
@@ -34,6 +35,14 @@ static const char HTML_RULESET[] =
     "Z(document.querySelector('.w'),'::before'));"
     "fetch('/api/rset/ancestors?v='+[].map.call(document.querySelectorAll('#n *'),function(e){return Z(e)}).join('.')+'_'+"
     "[].map.call(host.shadowRoot.querySelectorAll('*'),function(e){return Z(e)}).join('.'));"
+    "var e=document.createElement('style');e.textContent='@media all{#n .m{z-index:50}#n .m{z-index:51}}';document.head.append(e);"
+    "var m=document.querySelector('#n .l .m'),t=[Z(m)],w=e.sheet,g=w.cssRules[0];[function(){g.deleteRule(1)},function(){"
+    "g.insertRule('#n .m{z-index:52}',1)},function(){g.media.mediaText='print'},function(){g.media.appendMedium('all')},function(){"
+    "g.media.deleteMedium('all')},function(){w.insertRule('#n .m{z-index:53}',0)},function(){w.cssRules[0].selectorText='.o'},"
+    "function(){w.cssRules[0].selectorText='#n .l>.m'},function(){w.cssRules[0].style.zIndex=54},function(){w.media.appendMedium('print')},"
+    "function(){w.media.deleteMedium('print')},function(){w.disabled=true},function(){w.disabled=false},function(){w.deleteRule(0)},"
+    "function(){e.textContent='#n .m{z-index:55}'},function(){e.remove()}].forEach(function(f){f();t.push(Z(m))});"
+    "fetch('/api/rset/edits?v='+t.join('.'));"
     "var f=document.createElement('iframe');document.body.appendChild(f);var d=f.contentDocument;"
     "d.open();d.write('<style>.aB{z-index:4}#I{z-index:6}</style><p class=ab></p><p class=AB></p><p id=i></p><p id=I></p>');d.close();"
     "fetch('/api/rset/quirks?v='+d.compatMode+'.'+[].map.call(d.querySelectorAll('p'),function(e){return Z(e)}).join('.')+'.'+"
