@@ -1,8 +1,8 @@
 /* The generated-content document: css-pseudo-4 §4.1 "Generated Content Pseudo-elements: ::before and ::after"
    boxes laid out as their originating element's first and last children, and css-content-3 §1's `content`
    text in them. Each row compares the page's own readings (getBoundingClientRect of the originating element,
-   getComputedStyle of the pseudo-element) with Chrome 155.0.8059.84's for this page under the paint6 font
-   profile (css15-chrome/fx8.html in the lane scratchpad). `gcbox` reads boxes whose sizes no
+   getComputedStyle of the pseudo-element) with Chrome for Testing 159.0.8154.112's for this page in a window 1280
+   CSS pixels wide, which is the run's. `gcbox` reads boxes whose sizes no
    glyph decides; `gctext` reads widths that text shaping decides. One of test_forced.c's exploring
    documents; it ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_GENCONTENT_H
@@ -45,10 +45,10 @@ static const char HTML_GENCONTENT[] =
     "bl1'), gcg('gcbl1', '::before', 'width'), gcr('gcbl2'), gcr('gcbl3')];var gto = [gcr('gct1'), gcg('g"
     "ct1', '::before', 'width'), gcr('gct2'), gcr('gct3'), gcg('gct3', '::after', 'width'), gcr('gct4'), "
     "gcg('gct4', '::before', 'width')];var gcv = gco.join('|'), gtv = gto.join('|'); fetch('/api/gcbox?v="
-    "' + (gcv === '800x30|800px|10px|800x50|0px|0px|800x20|10px|7px|block|800x20|11px|20px|3px|4px|800x20"
-    "|12px|13px|800x20|5px|800x20|7px|800x32|794px|6px|4px|3px|200x23|10%|10%|80px|760x20|6px|760x20|760x"
-    "20' ? 'GCBOXOK' : 'GCBOXBAD:' + gcv)); fetch('/api/gctext?v=' + (gtv === '72.9375x20|auto|34.6875x20"
-    "|800x20|8px|25.34375x20|21.3438px' ? 'GCTEXTOK' : 'GCTEXTBAD:' + gtv));</script>"
+    "' + (gcv === '1280x30|1280px|10px|1280x50|0px|0px|1280x20|10px|7px|block|1280x20|11px|20px|3px|4px|1"
+    "280x20|12px|13px|1280x20|5px|1280x20|7px|1280x32|1274px|6px|4px|3px|200x23|10%|10%|128px|1240x20|6px"
+    "|1240x20|1240x20' ? 'GCBOXOK' : 'GCBOXBAD:' + gcv)); fetch('/api/gctext?v=' + (gtv === '72.9375x20|a"
+    "uto|34.6875x20|1280x20|8px|25.34375x20|21.3438px' ? 'GCTEXTOK' : 'GCTEXTBAD:' + gtv));</script>"
     TF_CANVAS_INK
     "</body></html>";
 
