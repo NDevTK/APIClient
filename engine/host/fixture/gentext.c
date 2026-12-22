@@ -6,6 +6,7 @@ static void probes_gentext(const char *js, Probe *tab, int *n) {
     static const struct { const char *row, *addr, *want, *why; } R[] = {
         { "gentext-size", "/api/gentext/size", "OK7", "a generated box's text is not the item Chrome makes of it" },
         { "gentext-lines", "/api/gentext/lines", "OK6", "a generated box's text is not the item Chrome makes of it" },
+        { "gentext-baseline", "/api/gentext/baseline", "OK6", "a generated box's text is not the item Chrome makes of it" },
         { "gentext-beside", "/api/gentext/beside", "OK4", "a generated box's text is not the item Chrome makes of it" },
     };
     Probe rows[COUNTOF(R)];

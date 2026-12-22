@@ -28,10 +28,16 @@ static const char HTML_GENTEXT[] =
     "on:column;align-items:flex-end;width:50px','','aa bb cc dd','50,40,0,0,50,40'],['display:flex;justify-co"
     "ntent:center;align-items:center;width:90px;height:60px','','hello wide','90,60,0,0,90,60'],['display:gri"
     "d;place-items:center;width:90px;height:60px','','hello wide','90,60,0,0,90,60'],['display:inline-flex;fl"
-    "ex-direction:column','','aa bb','37.5,20,0,0,37.5,20']]);ck('beside',[['display:contents','display:flex'"
-    ",'xy','38.25,20,30,0,a,a'],['display:contents','display:grid','xy','30,40,0,20,a,a'],['display:flex','di"
-    "splay:flex','xy','38.25,20,30,0,15,20'],['display:contents','display:flex;flex-direction:column',' ','15"
-    ",40,0,20,a,a']]);</script>"
+    "ex-direction:column','','aa bb','37.5,20,0,0,37.5,20']]);ck('baseline',[['display:inline-flex;flex-direc"
+    "tion:column;justify-content:flex-end;height:60px','display:block','xy','38.25,60,30,41,15,60'],['display"
+    ":inline-flex;align-items:center;height:60px','display:block','xy','38.25,60,30,21,15,60'],['display:inli"
+    "ne-flex;align-items:baseline;height:60px;font-size:30px','display:block','xy','53.25,60,45,6,30,60'],['d"
+    "isplay:inline-grid;align-items:end;height:60px','display:block','xy','38.25,60,30,41,15,60'],['display:f"
+    "lex;align-items:flex-end;height:60px','display:inline-flex;align-items:baseline','xy','38.25,60,30,40,15"
+    ",60'],['display:contents','display:inline-flex;flex-direction:column','xy','30,40,0,20,a,a']]);ck('besid"
+    "e',[['display:contents','display:flex','xy','38.25,20,30,0,a,a'],['display:contents','display:grid','xy'"
+    ",'30,40,0,20,a,a'],['display:flex','display:flex','xy','38.25,20,30,0,15,20'],['display:contents','displ"
+    "ay:flex;flex-direction:column',' ','15,40,0,20,a,a']]);</script>"
     TF_CANVAS_INK
     "</body></html>";
 
