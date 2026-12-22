@@ -91,7 +91,19 @@ fn path_params(template: &[Part], address: &str) -> Vec<Param> {
         .zip(values.into_iter().rev())
         .filter_map(|(p, v)| match p {
             Part::Literal(_) => None,
-            Part::Param { name, .. } => Some(param(name, "path", v)),
+            Part::Param {
+                name,
+                before,
+                behind,
+                ..
+            } => {
+                let own = v
+                    .strip_prefix(&**before)
+                    .and_then(|v| v.strip_suffix(&**behind));
+                let own =
+                    own.expect("an address of the template holds the bytes around its unknown");
+                Some(param(name, "path", own))
+            }
         })
         .collect()
 }
@@ -219,7 +231,8 @@ pub fn read(x: &Exchange, splits: &Splits) -> Vec<SentTo> {
     let body = body.map(|b| sent_body::read(mime.map(|(_, v)| v.as_str()), b));
     let url = Url::parse(&x.url).expect("an exchange's URL is one the zone's parser serialized");
     let path = url.path();
-    let (template, mut values) = template::of(path.strip_prefix('/').unwrap_or(path));
+    let file = kind_of(x) == RequestKind::Asset;
+    let (template, mut values) = template::of(path.strip_prefix('/').unwrap_or(path), file);
     let mut key = GroupKey {
         origin: url.origin().ascii_serialization(),
         method: x.method.clone(),
@@ -324,7 +337,7 @@ impl Endpoint {
         sent_by(&mut self.documents[k]);
         let guessed = |p: &Part| match p {
             Part::Param { basis, .. } => *basis == Basis::Likely,
-            Part::Literal(s) => template::identifier_form(s),
+            Part::Literal(s) => template::identifier(s, false).is_some(),
         };
         if self.row.key.template.iter().any(guessed) {
             let kept = self.kept.entry((address.clone(), k)).or_insert(Kept {

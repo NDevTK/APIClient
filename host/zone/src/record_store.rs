@@ -2356,6 +2356,34 @@ mod tests {
         assert_eq!(taken(&s, &new[1]), Some("any".to_owned()));
     }
 
+    /// A file's identifier before its extension: its param holds the identifier alone, and a split of it states the file's
+    /// own address.
+    #[test]
+    fn a_split_keeps_what_stands_around_the_identifier() {
+        let dir = Scratch::new("split-file");
+        let mut s = dir.open();
+        let file = "149e9513-01fa-4fb0-aad4-566afd725d1b.jpg.webp";
+        let url = format!("https://a.test/1024/live/{file}");
+        let x = observed::tests::exchange("GET", &url, "image", "image/webp");
+        s.observed(x.clone(), None);
+        let key = observed::tests::key_of(&x);
+        assert_eq!(
+            template_text(&key.template),
+            "/1024/live/{live id}.jpg.webp"
+        );
+        let Some(Row::Observed(o)) = s.feed().get(&RowKey::Observed(key.clone())) else {
+            panic!("the exchange has a row")
+        };
+        let value = &o.requests[0].params[0].examples[0].text;
+        assert_eq!(value, "149e9513-01fa-4fb0-aad4-566afd725d1b");
+        assert!(s.split(&key, 2, true));
+        let rows = s.feed().rows().filter_map(|r| match r {
+            Row::Observed(o) => Some(template_text(&o.key.template)),
+            _ => None,
+        });
+        assert_eq!(rows.collect::<Vec<_>>(), [format!("/1024/live/{file}")]);
+    }
+
     /// A split divides an endpoint's records and what the page sent there, with every count and document, for a later
     /// session too, and its undoing puts them together again.
     #[test]
