@@ -31,8 +31,8 @@ for (let s = 0; id === null; s += 15) {
   if (found && found.artifacts.length && !found.artifacts[0].expired) { id = found.artifacts[0].id; break; }
   const runs = api("workflows/build.yml/runs?per_page=50");
   if (runs && found) {
-    const mine = runs.workflow_runs.filter((r) => r.display_title.startsWith(`build ${sha} `) &&
-                                                  r.display_title.split(" ").includes(program));
+    const mine = runs.workflow_runs.filter((r) => r.display_title.split(" ")[0] === "build" &&
+                                                  r.display_title.split(" ").includes(sha) && r.display_title.split(" ").includes(program));
     if (!mine.length) die(`no build of ${program} at ${sha} was started: node engine/lanepush.mjs <rev> --lane <name> --build ${program}`);
     if (mine.every((r) => r.status === "completed"))
       if (mine[0].conclusion !== "success") die(`the build ended ${mine[0].conclusion}: ${mine[0].html_url}`);
