@@ -11091,6 +11091,12 @@ void concolic_mark_json_value(JSValueConst v) {
     if (c) c->json_value = 1;
 }
 
+bool concolic_is_json_value(JSValueConst v) {
+    const Concolic *c = JS_GetConcolicRecord(v);
+
+    return c != NULL && c->json_value != 0;
+}
+
 /* §7.3.12 HasProperty ( O, P ) over an example, by §10.1.7.1 OrdinaryHasProperty's walk of own slots, which runs
    none of the page's code: 1 with *has set, or 0 where a link is a Proxy, whose `has` trap is the page's. */
 static int example_has(JSContext *ctx, JSValueConst ex, JSAtom atom, int *has)

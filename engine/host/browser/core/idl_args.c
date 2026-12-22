@@ -4519,26 +4519,57 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    union, and JS_IsArrayBuffer is false for one. A view over a shared buffer takes step 9, and
                    §3.2.26 refuses it below. */
                 buf_arm = JS_IsArrayBuffer(a) || JS_IsDataView(a) || JS_GetTypedArrayType(a) >= 0;
-                if (concolic_is(a)) {
-                    int arm = 0, rc;
+                if (concolic_is(a) && !s->dw.started) {
+                    /* The worlds the value's type facet admits: this union has no string, numeric, boolean or
+                       bigint type, so a primitive other than null and undefined reaches the TypeError of the
+                       last step, and a value parsed from JSON is no buffer. Each admitted set is its own
+                       question, so a completion index means one outcome under one key. Asked only on the entry
+                       that starts the walk: a resume holds the answer a parked member read waits for. */
+                    static const char *const BUF_OPS[8] = {
+                        [1 | 2 | 4] = "§3.2.25 (BufferSource or dictionary) arm",
+                        [1 | 2] = "§3.2.25 (BufferSource or dictionary) arm over an Object or nullish",
+                        [1 | 4] = "§3.2.25 (BufferSource or dictionary) arm over a value parsed from JSON",
+                    };
+                    const unsigned objs = CONCOLIC_TYF_OBJECT | CONCOLIC_TYF_FUNCTION,
+                                   nullish = CONCOLIC_TYF_NULL | CONCOLIC_TYF_UNDEFINED;
+                    const unsigned files[3] = { objs | nullish, CONCOLIC_TYF_OBJECT,
+                                                CONCOLIC_TYF_ALL & ~objs & ~nullish };
+                    unsigned ty = concolic_operand_types(a), admitted = 0;
+                    int outs[3], n_out = 0, k, choice = 0, arm, rc;
 
                     DCHECK(idl_concolic_rule(t) == IDL_CONCOLIC_FORKS,
                            "this conversion forked §3.2.25's arm for a type idl_args.h does not declare as one "
                            "it forks — the SITE and the rule are the two halves of one statement");
-                    /* Three worlds: this union has no string, numeric, boolean or bigint type, so a primitive
-                       other than null and undefined reaches the TypeError of the last step. `cb_result` is
-                       released here, since the sibling's snapshot is taken at this return.
-
-                       Named residual. Not covered: a resume inside the dictionary's walk, which asks this again
-                       and takes a member's answer for the union's. Next diff builds: the ask only while no walk
-                       is in flight, as the boolean union's is. Absence shows as:
-                       `crypto.subtle.importKey("jwk", key, ...)` over an unknown `key` stopping a dev build at
-                       its first member. */
+                    for (k = 0; k < 3; k++)
+                        if ((ty & files[k]) && !(k == 1 && concolic_is_json_value(a))) {
+                            admitted |= 1u << k;
+                            outs[n_out++] = k;
+                        }
+                    DCHECK(n_out > 0, "an unknown reached a (BufferSource or dictionary) union with a type facet "
+                                      "that admits no type — the flow that excluded every type is infeasible");
+                    /* Released here: the sibling's snapshot is taken at the fork's return. */
                     JS_FreeValue(ctx, cb_result);
                     cb_result = JS_UNDEFINED;
-                    rc = step_fork_run(ctx, &s->hdr, a, "§3.2.25 (BufferSource or dictionary) arm", 3,
-                                       JS_OUTCOME_REAL_UNSTATED, &arm);
-                    if (rc) return rc;
+                    if (n_out > 1) {
+                        int real = JS_OUTCOME_REAL_UNSTATED;
+
+                        DCHECK(BUF_OPS[admitted] != NULL, "a type facet reached an admitted outcome set of the "
+                                                          "(BufferSource or dictionary) union that names no fork");
+                        if (concolic_example_present(a)) {
+                            JSValue ex = concolic_example(ctx, a);
+                            int want = JS_IsArrayBuffer(ex) || JS_IsDataView(ex) || JS_GetTypedArrayType(ex) >= 0
+                                           ? 1
+                                     : JS_IsObject(ex) || JS_IsNull(ex) || JS_IsUndefined(ex) ? 0 : 2;
+
+                            JS_FreeValue(ctx, ex);
+                            for (k = 0; k < n_out; k++)
+                                if (outs[k] == want) real = k;
+                        }
+                        rc = step_fork_run(ctx, &s->hdr, a, BUF_OPS[admitted], n_out, real, &choice);
+                        if (rc) return rc;
+                    }
+                    arm = outs[choice];
+                    if (arm != 1) concolic_type_facet_file(a, files[arm]);
                     if (arm == 2) {
                         /* the union's last step, the page's own TypeError */
                         JS_ThrowTypeError(ctx, "argument %d is neither a BufferSource nor a dictionary",

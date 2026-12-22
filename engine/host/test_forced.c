@@ -1344,6 +1344,9 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/arrlenrec", "application/json", "{\"list\":[1,2,3]}" },
     /* HTML_SEQENUMREC's record: a member the document passes as importKey's keyUsages. */
     { "https://x.test/api/seqenumrec", "application/json", "{\"usages\":[\"verify\",\"sign\"]}" },
+    /* HTML_IDLUNK's record: members the document passes as Web IDL arguments. */
+    { "https://x.test/api/idlunk", "application/json",
+      "{\"jwk\":{\"kty\":\"oct\",\"k\":\"AQIDBA\"},\"proto\":\"chat\",\"text\":\"hello\",\"attr\":\"title\"}" },
     /* HTML_FORINREC's record: three members the document enumerates with for-in, deleting one mid-walk. */
     { "https://x.test/api/forinrec", "application/json", "{\"a\":1,\"b\":2,\"c\":3}" },
     /* HTML_INSLOTREC's record: one member; the document writes another and asks `in` of both. */
@@ -2555,6 +2558,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pmxfer.h"
 #include "fixture/portmove.h"
 #include "fixture/seqenumrec.h"
+#include "fixture/idlunk.h"
 #include "fixture/forinrec.h"
 #include "fixture/inslotrec.h"
 #include "fixture/forkenum.h"
@@ -3260,6 +3264,7 @@ TF_DOCS[] = {
     { "pmxfer", HTML_PMXFER },
     { "portmove", HTML_PORTMOVE },
     { "seqenumrec", HTML_SEQENUMREC },
+    { "idlunk", HTML_IDLUNK },
     { "forinrec", HTML_FORINREC },
     { "inslotrec", HTML_INSLOTREC },
     { "forkenum", HTML_FORKENUM },

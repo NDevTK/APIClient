@@ -149,6 +149,8 @@ JSValue concolic_new_rooted(JSContext *ctx, const char *shape, const char *src, 
    XMLHttpRequest's text or json response, JSON.parse with no callable reviver). Its members carry the fact,
    and a Symbol-keyed read of one is answered by its type's intrinsic chain. `v` must be a concolic. */
 void concolic_mark_json_value(JSValueConst v);
+/* Whether `v` is an unknown concolic_mark_json_value or a member read off one marked. */
+bool concolic_is_json_value(JSValueConst v);
 
 /* Predicates + accessors — the ONLY concolic test is this domain-carrying one (never a binary know-nothing). */
 int         concolic_is(JSValueConst v);              /* 1 iff v is a concolic value */
