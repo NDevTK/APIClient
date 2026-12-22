@@ -25,6 +25,7 @@
 #include "core/idl_slots.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
+#include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/events/input_event.h"
 #include "core/events/keyboard_event.h"
@@ -42,6 +43,7 @@
     X(KEY_PRESS,       "UI Events §8.3.1.1 keypress") \
     X(KEY_BEFOREINPUT, "UI Events §3.4.3.1 beforeinput, then the text control's edit") \
     X(KEY_INPUT,       "UI Events §3.4.3.2 input") \
+    X(KEY_CHANGE,      "HTML §4.10.5.5 Common event behaviors (fire change)") \
     X(KEY_TAB,         "HTML §6.6.5 Sequential focus navigation (run the focusing steps for candidate)") \
     X(KEY_SCROLL,      "UI Events §3.5.6.1 keydown and §8.3.1.1 keypress, the default action of a key that scrolls") \
     X(KEY_UP,          "UI Events §3.5.6.2 keyup")
@@ -49,9 +51,9 @@ enum { KEY_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const KEY_STEPS[] = { KEY_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 /* The text control edit a key's default action performs, by Input Events Level 2's inputType. */
-typedef enum { EDIT_INSERT_TEXT, EDIT_LINE_BREAK, EDIT_DELETE_BACKWARD, EDIT_DELETE_FORWARD } KeyEdit;
+typedef enum { EDIT_INSERT_TEXT, EDIT_LINE_BREAK, EDIT_DELETE_BACKWARD, EDIT_DELETE_FORWARD, EDIT_STEP } KeyEdit;
 static const char *const EDIT_INPUT_TYPE[] = {
-    "insertText", "insertLineBreak", "deleteContentBackward", "deleteContentForward",
+    "insertText", "insertLineBreak", "deleteContentBackward", "deleteContentForward", "insertText",
 };
 
 typedef struct {
@@ -64,6 +66,7 @@ typedef struct {
     EventFireCb cb;             /* the request buffer, wide enough for a fire and for the focusing steps */
     JSValue     target;         /* the stage's event target (owned) */
     JSValue     focus;          /* KEY_TAB's candidate (owned) */
+    JSValue     text;           /* EDIT_STEP's new value; for EDIT_INSERT_TEXT, what of the key's text went in (owned) */
     ScrollManagerRun scroll;    /* KEY_SCROLL's */
 } KeyState;
 
@@ -80,6 +83,7 @@ static void key_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->ev);
     v->val(ctx, &s->target);
     v->val(ctx, &s->focus);
+    v->val(ctx, &s->text);
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
     scroll_manager_visit(ctx, &s->scroll, v);
 }
@@ -135,6 +139,17 @@ static JSValue key_event(JSContext *ctx, KeyState *s, const char *type, uint32_t
     return ev;
 }
 
+/* A trusted, bubbling Event with no members of its own. */
+static JSValue key_plain_event(JSContext *realm, const char *name, bool composed)
+{
+    JSValue type = JS_NewString(realm, name);
+    JSValue ev = event_new_derived(realm, event_proto(realm), type, /*bubbles*/ true, /*cancelable*/ false, composed,
+                                   /*trusted*/ true);
+
+    JS_FreeValue(realm, type);
+    return ev;
+}
+
 /* The stage's target, answered afresh: UI Events §3.5.5's focused element, body or root element. False when the
    document has none, which ends the act. */
 static bool key_target(JSContext *ctx, KeyState *s)
@@ -144,8 +159,8 @@ static bool key_target(JSContext *ctx, KeyState *s)
     return !JS_IsNull(s->target);
 }
 
-/* Whether the target is a text control the person edits: a mutable textarea, or an input in a free-text state
-   that is mutable (input_value_user_types). */
+/* Whether the target is a text control the person edits: a mutable textarea, or a mutable input whose text the keys edit
+   (input_value_person_types). */
 static bool key_target_edits(KeyState *s)
 {
     lxb_dom_node_t *n = node_of(s->target);
@@ -154,7 +169,7 @@ static bool key_target_edits(KeyState *s)
     if (n == NULL || n->type != LXB_DOM_NODE_TYPE_ELEMENT) return false;
     realm = key_realm(s->target);
     if (html_form_is_textarea(n)) return html_form_textarea_is_mutable(realm, s->target);
-    return html_form_input_state(n) != INPUT_STATE_NONE && input_value_user_types(realm, s->target);
+    return html_form_input_state(n) != INPUT_STATE_NONE && input_value_person_types(realm, s->target);
 }
 
 /* Dispatches the stage's event at the target: a request while the listeners run, then 0 with s->not_canceled set
@@ -257,19 +272,6 @@ static bool key_scroll_begin(JSContext *ctx, KeyState *s)
     return false;
 }
 
-/* What keydown's default action is when the press entered no text: an edit, Tab's navigation, a scroll, or nothing. */
-static int key_down_default(JSContext *ctx, KeyState *s)
-{
-    uint32_t modifiers = key_arg_u32(ctx, s, ARG_MODIFIERS);
-    bool plain = !(modifiers & (ENGINE_KEY_CONTROL | ENGINE_KEY_ALT | ENGINE_KEY_META));
-
-    if (plain && key_is(ctx, s, "Backspace")) { s->edit = EDIT_DELETE_BACKWARD; return KEY_BEFOREINPUT; }
-    if (plain && key_is(ctx, s, "Delete")) { s->edit = EDIT_DELETE_FORWARD; return KEY_BEFOREINPUT; }
-    if (plain && key_is(ctx, s, "Tab")) return KEY_TAB;
-    if (key_scroll_begin(ctx, s)) return KEY_SCROLL;
-    return -1;
-}
-
 /* The edit itself, after a beforeinput nobody canceled: answers whether the relevant value changed. Enter in an
    input changes nothing (its line break has no place in a single line). */
 static bool key_apply_edit(JSContext *ctx, KeyState *s)
@@ -283,8 +285,13 @@ static bool key_apply_edit(JSContext *ctx, KeyState *s)
 
     (void)ctx;
     if (s->edit == EDIT_LINE_BREAK && !textarea) return false;
+    if (s->edit == EDIT_STEP) {
+        JS_FreeValue(realm, input_value_set(realm, s->target, s->text));
+        return true;
+    }
     text_control_selection_edit_range(realm, s->target, kind, &start, &end);
-    text = s->edit == EDIT_INSERT_TEXT ? JS_DupValue(realm, key_text(s))
+    text = s->edit == EDIT_INSERT_TEXT && !textarea ? input_value_admitted_text(realm, s->target, start, end, key_text(s))
+         : s->edit == EDIT_INSERT_TEXT ? JS_DupValue(realm, key_text(s))
          : JS_NewString(realm, s->edit == EDIT_LINE_BREAK ? "\n" : "");
     CHECK(!JS_IsException(text), "keyboard event manager: OOM building an edit's text");
     if (start == end && key_str_empty(realm, text)) {
@@ -292,8 +299,42 @@ static bool key_apply_edit(JSContext *ctx, KeyState *s)
         return false;
     }
     text_control_selection_user_replace(realm, s->target, start, end, text);
-    JS_FreeValue(realm, text);
+    JS_FreeValue(realm, s->text);
+    s->text = text;
     return true;
+}
+
+/* Steps the number field an arrow key is pressed in, whatever modifiers are held: answers the stage the act goes on at, or
+   -1 where the value stays. Chrome 159.0.8154.112 asks a beforeinput with the new value first, then fires `input` as a
+   plain Event and `change`; a value brought to its limit is asked nothing. */
+static int key_step_number(JSContext *ctx, KeyState *s)
+{
+    JSContext *realm = key_realm(s->target);
+    bool asks;
+
+    (void)ctx;
+    JS_FreeValue(realm, s->text);
+    s->text = JS_UNDEFINED;
+    if (!input_value_spin(realm, s->target, key_is(ctx, s, "ArrowUp"), &s->text, &asks)) return -1;
+    s->edit = EDIT_STEP;
+    if (asks) return KEY_BEFOREINPUT;
+    return key_apply_edit(ctx, s) ? KEY_INPUT : -1;
+}
+
+/* What keydown's default action is when the press entered no text: an edit, Tab's navigation, a scroll, or nothing. */
+static int key_down_default(JSContext *ctx, KeyState *s)
+{
+    uint32_t modifiers = key_arg_u32(ctx, s, ARG_MODIFIERS);
+    bool plain = !(modifiers & (ENGINE_KEY_CONTROL | ENGINE_KEY_ALT | ENGINE_KEY_META));
+
+    if (plain && key_is(ctx, s, "Backspace")) { s->edit = EDIT_DELETE_BACKWARD; return KEY_BEFOREINPUT; }
+    if (plain && key_is(ctx, s, "Delete")) { s->edit = EDIT_DELETE_FORWARD; return KEY_BEFOREINPUT; }
+    if (plain && key_is(ctx, s, "Tab")) return KEY_TAB;
+    if ((key_is(ctx, s, "ArrowUp") || key_is(ctx, s, "ArrowDown")) && key_target_edits(s) &&
+        html_form_input_state(node_of(s->target)) == INPUT_STATE_NUMBER)
+        return key_step_number(ctx, s);
+    if (key_scroll_begin(ctx, s)) return KEY_SCROLL;
+    return -1;
 }
 
 static int key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
@@ -304,7 +345,7 @@ static int key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_c
 
     if (!s->started) {
         s->started = true;
-        s->ev = s->target = s->focus = JS_UNDEFINED;
+        s->ev = s->target = s->focus = s->text = JS_UNDEFINED;
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         s->hdr.stage = JS_ToBool(ctx, step_arg(&s->hdr, ARG_PRESSED)) ? KEY_DOWN : KEY_UP;
     }
@@ -347,7 +388,8 @@ static int key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_c
             if (!key_target(ctx, s) || !key_target_edits(s)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
             JSContext *realm = key_realm(s->target);
             s->ev = input_event_new_to_fire(realm, "beforeinput", EDIT_INPUT_TYPE[s->edit],
-                                            s->edit == EDIT_INSERT_TEXT ? key_text(s) : JS_NULL,
+                                            s->edit == EDIT_INSERT_TEXT ? key_text(s)
+                                            : s->edit == EDIT_STEP      ? (JSValueConst)s->text : JS_NULL,
                                             document_window_of(node_of(s->target)));
             CHECK(!JS_IsException(s->ev), "keyboard event manager: OOM building a beforeinput event");
         }
@@ -362,10 +404,22 @@ static int key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_c
     }
     if (s->hdr.stage == KEY_INPUT) {
         if (JS_IsUndefined(s->ev)) {
-            s->ev = input_event_new_to_fire(key_realm(s->target), "input", EDIT_INPUT_TYPE[s->edit],
-                                            s->edit == EDIT_INSERT_TEXT ? key_text(s) : JS_NULL,
-                                            document_window_of(node_of(s->target)));
+            JSContext *realm = key_realm(s->target);
+            s->ev = s->edit == EDIT_STEP
+                        ? key_plain_event(realm, "input", true)
+                        : input_event_new_to_fire(realm, "input", EDIT_INPUT_TYPE[s->edit],
+                                                  s->edit == EDIT_INSERT_TEXT ? (JSValueConst)s->text : JS_NULL,
+                                                  document_window_of(node_of(s->target)));
             CHECK(!JS_IsException(s->ev), "keyboard event manager: OOM building an input event");
+        }
+        if ((r = key_fire(ctx, s, &in, out_cb, out_argc))) return r;
+        if (s->edit != EDIT_STEP) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
+        STEP_GOTO(s->hdr.stage, KEY_CHANGE, &s->fphase, NULL);
+    }
+    if (s->hdr.stage == KEY_CHANGE) {
+        if (JS_IsUndefined(s->ev)) {
+            s->ev = key_plain_event(key_realm(s->target), "change", false);
+            CHECK(!JS_IsException(s->ev), "keyboard event manager: OOM building a change event");
         }
         if ((r = key_fire(ctx, s, &in, out_cb, out_argc))) return r;
         JS_FreeValue(ctx, in);
