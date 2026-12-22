@@ -10217,15 +10217,18 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
            "inherits the discovering flow's account");
 }
 
-/* Ranks the drive `f`, minted and not dispatched, by how many of its identity have been explored by now, where that is
-   more than twice what its mint read: drives are minted ahead of the thread, so every one of a body minted before the
-   first ran would stand as new. The doubling keeps a drive's re-ranks logarithmic in the count. Answers whether it
-   moved, so the pick asks again. */
+/* Ranks the drive `f`, minted and not dispatched, by a sixteenth of how many of its identity have been explored by now,
+   where that is more than twice what its mint read: drives are minted ahead of the thread, so every one of a body
+   minted before the first ran would stand as new, while the whole count would level the drives an act's world made
+   early with those its repetitions made since, and a listener that takes its messages in order needs the early one
+   (fixture/msgchain.h). The doubling keeps a drive's re-ranks logarithmic in the count. Answers whether it moved, so
+   the pick asks again. */
+#define DRIVE_RECOUNT_SHARE 16
 static bool engine_drive_recount(Flow *f) {
     unsigned now;
 
     if (!f->dispatch_due || flow_cold(f)) return false;
-    now = novelty_drive_seen(engine_drive_identity(f));
+    now = (novelty_drive_seen(engine_drive_identity(f)) + DRIVE_RECOUNT_SHARE - 1) / DRIVE_RECOUNT_SHARE;
     if ((int64_t)now <= 2 * f->orphan_seen) return false;
     flow_set_orphan_seen(f, (int64_t)now);
     return true;
