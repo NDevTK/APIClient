@@ -12,6 +12,7 @@
 #include <lexbor/html/html.h>
 
 #include "check.h"
+#include "core/html/html_form.h"   /* html_form_input_state, for a control's box */
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_color.h"
 #include "core/css/css_color_scheme.h"
@@ -733,15 +734,37 @@ static void cv_display_fill(lxb_dom_element_t *el)
     cv_chain_free(&c);
 }
 
-CssDisplay css_computed_display(lxb_dom_element_t *el)
+/* The value itself, which getComputedStyle serializes. */
+static CssDisplay cv_display_of(lxb_dom_element_t *el)
 {
-    CssComputedValue v;
-
     DCHECK(el != NULL, "a computed `display` was asked of no element");
     css_computed_style_require_record();
     cv_display_fill(el);
-    v = css_computed_style_held(el, CSS_PROPERTY_DISPLAY);
-    return v.display;
+    return css_computed_style_held(el, CSS_PROPERTY_DISPLAY).display;
+}
+
+/* Whether `el` is a control whose box is its own whatever container its `display` names: a checkbox and a radio button are
+   no such control, since their content under `appearance: none` is what the author generates in it. */
+static bool cv_control_owns_its_box(lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    HtmlInputState st;
+
+    if (n->ns != LXB_NS_HTML) return false;
+    if (n->local_name == LXB_TAG_SELECT || n->local_name == LXB_TAG_TEXTAREA) return true;
+    if (n->local_name != LXB_TAG_INPUT) return false;
+    st = html_form_input_state(n);
+    return st != INPUT_STATE_CHECKBOX && st != INPUT_STATE_RADIO;
+}
+
+CssDisplay css_computed_display(lxb_dom_element_t *el)
+{
+    CssDisplay d = cv_display_of(el);
+
+    if (d.kind == CSS_DISPLAY_PAIR && (d.inner == CSS_KEYWORD_FLEX || d.inner == CSS_KEYWORD_GRID) &&
+        cv_control_owns_its_box(el))
+        d.inner = CSS_KEYWORD_FLOW_ROOT;
+    return d;
 }
 
 bool css_computed_display_is(lxb_dom_element_t *el, CssKeyword k)
@@ -4473,7 +4496,7 @@ static JSValue css_resolved_computed(JSContext *ctx, lxb_dom_element_t *el, cons
     /* CSSOM §6.7.2 "Serializing CSS Values": a keyword serializes as its lowercase spelling. */
     if (css_computed_models_keyword(name)) return JS_NewString(ctx, css_keyword_name(css_computed_keyword(el, name)));
     if (strcmp(name, "display") == 0) {
-        char *d = css_display_serialize(css_computed_display(el));
+        char *d = css_display_serialize(cv_display_of(el));
 
         out = JS_NewString(ctx, d);
         free(d);
