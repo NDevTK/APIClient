@@ -502,7 +502,7 @@ static int64_t g_branch_retired_work = 0;
    key. */
 static double site_optimism(int64_t served, int64_t seen, int64_t priced, double fit) {
     double v = (double)served / (1.0 + fit);
-    double least = priced ? (double)(priced * FLOW_PRICED_WORK) + v / FLOW_PRICED_LEVEL : 0.0;
+    double least = priced ? (double)(priced * FLOW_PRICED_WORK + served / FLOW_PRICED_LEVEL) : 0.0;
     return 1.0 / (1.0 + (v > least ? v : least) / (double)ENGINE_PULL_WORK + (double)seen);
 }
 
