@@ -17,6 +17,7 @@
 #include "core/html/input_value.h"
 #include "core/html/text_control_selection.h"
 #include "core/idl_args.h"
+#include "core/rendering/visual_update.h"
 #include "solver/concolic.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -59,8 +60,10 @@ enum { TCS_M_SELECT = 0, TCS_M_START, TCS_M_END, TCS_M_DIRECTION, TCS_M_SET_RANG
  * predicate would answer one of those two wrongly for eight states. */
 
 /* The states whose control holds text the person types, so "a text entry cursor position": every state the five offset
-   members apply to, and Email and Number, where Chrome 159.0.8154.112 types at the cursor while `selectionStart` is
-   null. */
+   members apply to, and Email, where Chrome 159.0.8154.112 types at the cursor while `selectionStart` is null.
+   Named residual. Not covered: Number, whose control holds text its value sanitization may refuse (`1e`). Next diff builds:
+   the field's own text beside the value, which input_value_user_types then answers for. Absence shows as: a key pressed in a
+   number field changing nothing. */
 static bool tcs_has_cursor(HtmlInputState st);
 
 /* §4.10.20's `selectionStart`, `selectionEnd`, `selectionDirection`, `setRangeText()` and `setSelectionRange()`
@@ -127,7 +130,7 @@ static bool tcs_has_selectable_text(HtmlInputState st)
 
 static bool tcs_has_cursor(HtmlInputState st)
 {
-    return st == INPUT_STATE_EMAIL || st == INPUT_STATE_NUMBER || tcs_offsets_apply(st);
+    return st == INPUT_STATE_EMAIL || tcs_offsets_apply(st);
 }
 
 bool text_control_selection_has_cursor(const lxb_dom_node_t *n)
@@ -175,9 +178,7 @@ static bool tcs_receiver(JSContext *ctx, JSValueConst wrap, int magic, const cha
    "replaced\nB" over the raw one. OWNED. */
 static JSValue tcs_relevant_value(JSContext *ctx, JSValueConst wrap, const TcsControl *c)
 {
-    if (c->is_textarea) return html_form_textarea_api_value(ctx, wrap);
-    /* A number field's cursor stands in the text it shows. */
-    return c->st == INPUT_STATE_NUMBER ? input_value_shown(ctx, c->el) : input_value_get(ctx, wrap);
+    return c->is_textarea ? html_form_textarea_api_value(ctx, wrap) : input_value_get(ctx, wrap);
 }
 
 /* THE LENGTH OF THE RELEVANT VALUE IN UTF-16 CODE UNITS, which is the unit §4.10.20 measures every offset in:
@@ -248,6 +249,7 @@ static void tcs_store_offset(JSContext *ctx, lxb_dom_element_t *el, const char *
 
     node_internal_slot_set(ctx, lxb_dom_interface_node(el), slot, n);
     JS_FreeValue(ctx, n);
+    visual_update_element_changed(el);
 }
 
 /* ---- §4.10.20's `select` event ---------------------------------------------------------------------------- */
@@ -769,7 +771,7 @@ static JSValue tcs_splice(JSContext *ctx, JSValueConst value, uint32_t start, ui
 static void tcs_set_relevant_value(JSContext *ctx, JSValueConst wrap, const TcsControl *c, JSValueConst v)
 {
     if (c->is_textarea) html_form_textarea_set_raw_value(ctx, wrap, v);
-    else                input_value_set_shown(ctx, wrap, v);
+    else                input_value_set_relevant(ctx, wrap, v);
 }
 
 /* §4.10.20's `setRangeText(replacement [, start, end [, selectionMode ] ])`, in full. */

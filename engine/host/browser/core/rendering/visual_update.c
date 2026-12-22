@@ -60,6 +60,13 @@ void visual_update_document_changed(lxb_dom_document_t *doc)
     if (!visual_update_pending(docctx)) vu_set(docctx, true);
 }
 
+void visual_update_element_changed(lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+
+    if (node_is_connected(n)) visual_update_document_changed(n->owner_document);
+}
+
 /* DOM §4.2.3's children changed steps: `parent`'s children or data changed. `ctx` is the mutating realm and
    decides nothing here. */
 static void vu_children_changed(JSContext *ctx, lxb_dom_node_t *parent)

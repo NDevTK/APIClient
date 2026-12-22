@@ -51,7 +51,20 @@ static const lxb_dom_node_t *cas_implicit_scope_root(const CssAuthorSheets *s, J
     return NULL;
 }
 
-static void cas_push(CssAuthorSheets *s, uint32_t si, CssRuleCascadeSheet view, const lxb_dom_node_t *implicit)
+/* `sheet`'s location as an owned string, or NULL for an embedded sheet. */
+static char *cas_location(JSContext *ctx, JSValueConst sheet)
+{
+    JSValue loc = css_style_sheet_location(ctx, sheet);
+    const char *held = JS_IsString(loc) ? JS_ToCString(ctx, loc) : NULL;
+    char *out = held != NULL ? reclaim_strdup(held) : NULL;
+
+    CHECK(!JS_IsString(loc) || out != NULL, "cssom: OOM recording a sheet's location");
+    if (held != NULL) JS_FreeCString(ctx, held);
+    JS_FreeValue(ctx, loc);
+    return out;
+}
+
+static void cas_push(CssAuthorSheets *s, uint32_t si, CssRuleCascadeSheet view, const lxb_dom_node_t *implicit, char *location)
 {
     if (s->n == s->cap) {
         uint32_t cap = s->cap ? s->cap * 2 : 8;
@@ -64,6 +77,7 @@ static void cas_push(CssAuthorSheets *s, uint32_t si, CssRuleCascadeSheet view, 
     s->v[s->n].si = si;
     s->v[s->n].view = view;
     s->v[s->n].implicit_scope_root = implicit;
+    s->v[s->n].location = location;
     s->v[s->n].len = strlen(view.text);
     s->v[s->n].digest = 0xcbf29ce484222325ULL;
     for (size_t i = 0; i < s->v[s->n].len; i++) {
@@ -243,7 +257,7 @@ bool css_author_sheets_run(CssAuthorSheets *s, bool rests)
         {
             JSValue sheet = JS_GetPropertyUint32(ctx, sheets, s->at);
 
-            cas_push(s, s->at, view, cas_implicit_scope_root(s, sheet));
+            cas_push(s, s->at, view, cas_implicit_scope_root(s, sheet), cas_location(ctx, sheet));
             JS_FreeValue(ctx, sheet);
         }
     }
@@ -266,7 +280,10 @@ void css_author_sheets_free(CssAuthorSheets *s)
 
     DCHECK(s != NULL, "the author origin's sheet set was freed through nothing");
     if (s->walk != NULL) css_rule_cascade_walk_free(cas_realm(s), s->walk);
-    for (i = 0; i < s->n; i++) css_rule_cascade_sheet_free(&s->v[i].view);
+    for (i = 0; i < s->n; i++) {
+        css_rule_cascade_sheet_free(&s->v[i].view);
+        free(s->v[i].location);
+    }
     for (i = 0; i < s->nregs; i++) css_property_registration_entry_free(&s->regs[i]);
     free(s->regs);
     for (i = 0; i < s->nkeyframes; i++) free(s->keyframes[i]);

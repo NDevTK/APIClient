@@ -66,6 +66,7 @@
 #include "core/html/submit_event.h"
 #include "core/html/text_control_selection.h"
 #include "core/html/user_activation.h"
+#include "core/rendering/visual_update.h"
 #include "core/url/url.h"
 #include "core/timing/thread_work.h"
 #include "solver/concolic.h"
@@ -673,6 +674,7 @@ void html_form_textarea_set_raw_value(JSContext *ctx, JSValueConst wrap, JSValue
        content, and stored twice they would be two facts that stop agreeing (input_value.c's `iv_dirty` states
        the same identity for §4.10.5.1's value). */
     node_internal_slot_set(ctx, lxb_dom_interface_node(el), "value", val);
+    visual_update_element_changed(el);
 }
 
 void html_form_textarea_reset(JSContext *ctx, JSValueConst wrap)
@@ -681,6 +683,7 @@ void html_form_textarea_reset(JSContext *ctx, JSValueConst wrap)
 
     DCHECK(html_form_is_textarea(n), "§4.10.11's reset algorithm ran on an element that is not a `textarea`");
     node_internal_slot_clear(ctx, n, "value");
+    visual_update_element_changed(lxb_dom_interface_element(n));
 }
 
 void html_form_textarea_cloned(JSContext *ctx, lxb_dom_node_t *src, lxb_dom_node_t *copy)
@@ -3149,7 +3152,7 @@ JSValue html_form_control_value(JSContext *ctx, JSValueConst wrap)
 JSValue html_form_shown_value(JSContext *ctx, lxb_dom_element_t *el)
 {
     if (html_form_is_textarea(lxb_dom_interface_node(el))) return textarea_api_value(ctx, el);
-    return input_value_shown(ctx, el);
+    return input_value_current(ctx, el);
 }
 
 bool html_form_input_checkedness(lxb_dom_element_t *el)

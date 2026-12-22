@@ -342,7 +342,6 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
             layout_job_leave(job);
             layout_job_free(job);
             s->viewport = JS_IsUndefined(area);
-            focus_moves_by_pointer(ctx, s->viewport ? JS_NULL : (JSValueConst)area);
         }
         if (s->focus) {
             JSValue v = in;

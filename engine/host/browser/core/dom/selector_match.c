@@ -105,11 +105,18 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
     if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_VISIBLE) {
         /* `:focus`: an element that has the focus (focus.c states the definition). Focus is a fully active
            document's, so an element of a document with no active realm has none.
-           Selectors 4 §9.4 `:focus-visible`: such an element, where the UA indicates the focus (focus.c). */
+           Selectors 4 §9.4 `:focus-visible` matches a focused element the UA indicates focus on, by heuristics
+           it chooses. Every focus move this engine makes is a script's (focus.c's focus trigger is "other" at
+           every site), and WPT's tests of that expect it to indicate: css/selectors/
+           focus-visible-script-focus-001.html (script focus with no prior user interaction) and
+           focus-visible-005.html (programmatic focus).
+           Named residual. Not covered: focus the victim's pointer act moves, which those tests expect not to
+           indicate on an element that does not support keyboard input (focus-visible-script-focus-008.html).
+           Next diff: the focus trigger the pointer act passes, recorded per document beside the focused area,
+           with this arm reading it. Absence shows as: `:focus-visible` matching a button the victim clicked. */
         realm = node->owner_document != NULL
                     ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
-        return realm != NULL && focus_element_has_the_focus(realm, node) &&
-               (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS || focus_is_indicated(realm));
+        return realm != NULL && focus_element_has_the_focus(realm, node);
     }
     if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_WITHIN) {
         /* Selectors 4 §9.5 `:focus-within`: an element `:focus` applies to, or one "whose descendant in the flat

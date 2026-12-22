@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include <lexbor/encoding/encoding.h>   /* a text's characters */
 
 #include "check.h"
 #include "quickjs.h"
@@ -21,7 +22,12 @@
 #include "core/fetch/fetch.h"
 #include "core/dom/element_language.h"
 #include "core/fonts/font_matching.h"
+#include "core/layout/button_label.h"
+#include "core/layout/control_text.h"
+#include "core/layout/generated_content.h"
+#include "core/layout/layout_job.h"
 #include "core/frame/policy_container.h"
+#include "core/rendering/visual_update.h"
 #include "core/loader/script_fetch.h"   /* Fetch §2.2.3 "Statuses"' ok status */
 #include "solver/engine.h"
 #include "solver/flow.h"
@@ -129,6 +135,8 @@ static JSValue sel_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
             "a font reply for %s arrived for a resource that is not loading; the fetch is issued once per "
             "document and writes `loading` before it parks", url);
     sel_set_state(ctx, url, ok ? SEL_LOADED : SEL_ERROR);
+    /* The next frame's text goes on to the next src item, or to a fallback. */
+    if (!ok) visual_update_document_changed(document_associated(ctx));
     JS_FreeCString(ctx, url);
     if (!JS_IsNull(func_data[1]))   /* the load-event delay sel_fetch raised */
         document_load_event_delay_lower(ctx, JS_DupValue(ctx, func_data[1]));
@@ -603,6 +611,100 @@ void css_font_selector_walk_character(CssFontSelectorWalk *w, uint32_t cp)
             if (face->rests) return;
         }
     }
+}
+
+/* ---- a frame's text --------------------------------------------------------------------------------------- */
+
+/* The loads of the characters of `data[*at, len)`, white space excepted, which Chrome 153 requests no font for. False where
+   the drive's allowance ends first, `*at` the byte to go on from. */
+static bool sel_load_characters(CssFontSelectorWalk *w, const lxb_char_t *data, size_t len, size_t *at)
+{
+    const lxb_char_t *p = data + *at, *end = data + len;
+    size_t n = 0;
+
+    while (p < end) {
+        uint32_t cp = (uint32_t)lxb_encoding_decode_valid_utf_8_single(&p, end);
+
+        if (cp >= 0xD800 && cp <= 0xDFFF) cp = 0xFFFD;   /* Infra's scalar value string, as text_run.c reads it */
+        if (cp != ' ' && cp != '\t' && cp != '\n' && cp != '\f' && cp != '\r') css_font_selector_walk_character(w, cp);
+        if (++n % 256 != 0) continue;
+        *at = (size_t)(p - data);
+        layout_job_line_items_charge(256);
+        if (layout_job_allowance_spent()) return false;
+    }
+    layout_job_line_items_charge(n % 256);
+    *at = len;
+    return true;
+}
+
+/* The loads of the whole of a text the author wrote in one value: a control's, a label or a generated box's. */
+static void sel_load_value(lxb_dom_element_t *style, const lxb_char_t *data, size_t len)
+{
+    CssFontSelectorWalk *w = len != 0 ? css_font_selector_walk_open(style) : NULL;
+
+    if (w == NULL) return;
+    for (size_t at = 0; !sel_load_characters(w, data, len, &at);) {}
+    css_font_selector_walk_free(w);
+}
+
+bool css_font_selector_declared(lxb_dom_node_t *root)
+{
+    uint32_t n = 0;
+
+    (void)css_author_sheets_font_faces(cssom_author_sheets(root), &n);
+    return n != 0;
+}
+
+bool css_font_selector_load_text(lxb_dom_element_t *el, CssFontTextPlace *place)
+{
+    static const lxb_css_selector_pseudo_element_id_t PSEUDO[] = { LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE,
+                                                                   LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER };
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    size_t len = 0;
+
+    DCHECK(place != NULL, "an element's text was walked with nowhere to rest");
+    for (lxb_dom_element_t *e = el; e != NULL; e = css_parent_element(e))
+        if (css_computed_display_is(e, CSS_KEYWORD_NONE)) return true;
+    for (size_t i = 0; i < sizeof PSEUDO / sizeof PSEUDO[0]; i++) {
+        lxb_dom_element_t *box;
+
+        if (!generated_content_box_ask(el, PSEUDO[i])) return false;
+        box = generated_content_box(el, PSEUDO[i]);
+        if (box != NULL && !generated_content_text_ask(box)) return false;
+    }
+    if (place->text == NULL) {
+        for (size_t i = 0; i < sizeof PSEUDO / sizeof PSEUDO[0]; i++) {
+            lxb_dom_element_t *box = generated_content_box(el, PSEUDO[i]);
+            const lxb_char_t *text = box != NULL ? generated_content_text(box, &len) : NULL;
+
+            if (text != NULL) sel_load_value(box, text, len);
+        }
+        if (control_text_kind(el) != CONTROL_TEXT_NONE || button_label_generated(el)) {
+            const lxb_char_t *text = button_label_generated(el) ? button_label_text(el, &len) : control_text(el, &len);
+
+            sel_load_value(el, text, len);
+            return true;
+        }
+        for (place->text = n->first_child; place->text != NULL && place->text->type != LXB_DOM_NODE_TYPE_TEXT;)
+            place->text = place->text->next;
+    }
+    if (place->text != NULL) {
+        CssFontSelectorWalk *w = css_font_selector_walk_open(el);
+        bool done = true;
+
+        for (; w != NULL && place->text != NULL; place->text = place->text->next, place->at = 0) {
+            const lexbor_str_t *data;
+
+            if (place->text->type != LXB_DOM_NODE_TYPE_TEXT) continue;
+            data = &lxb_dom_interface_character_data(place->text)->data;
+            done = sel_load_characters(w, data->data, data->length, &place->at);
+            if (!done) break;
+        }
+        if (w != NULL) css_font_selector_walk_free(w);
+        if (!done) return false;
+    }
+    *place = (CssFontTextPlace){ NULL, 0 };
+    return true;
 }
 
 /* ---- declaration ------------------------------------------------------------------------------------------- */

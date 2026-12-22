@@ -8,8 +8,8 @@ static void probes_cowrange(const char *js, Probe *tab, int *n) {
                             param_value_is(js, "/api/cowrange", "v", "b-1-2"),
              "NOT REACHED, or a range moved by a sibling's removal: each arm states `<arm>-1-2` (its range moved "
              "once, by its own removal), and one did not");
-    fold_row(&tt, &why, !param_value_is(js, "/api/cowrange", "v", "a-0-2") &&
-                            !param_value_is(js, "/api/cowrange", "v", "b-0-2"),
+    fold_row(&tt, &why, param_value_count_of(js, "/api/cowrange", "v", "a-0-2") == 0 &&
+                            param_value_count_of(js, "/api/cowrange", "v", "b-0-2") == 0,
              "an arm's range was moved by the removal the other arm performed");
     const Probe rows[] = {
         { "live-range-registry-per-flow", tt, "/api/cowrange", SESS_EXPLORE, why },

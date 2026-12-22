@@ -9,10 +9,13 @@
 #include "core/animation/style_change_event.h"
 #include "core/css/css_cascade_pass.h"   /* css_cascade_pass_element_shed */
 #include "core/css/css_computed_value.h"   /* css_parent_element, the chain the read walks */
+#include "core/css/css_font_selector.h"
 #include "core/css/css_style_declaration.h"
+#include "core/css/style_image.h"
 #include "core/dom/document.h"
 #include "core/dom/named_walk.h"
 #include "core/layout/layout_job.h"
+#include "core/rendering/visual_update.h"
 #include "core/timing/thread_work.h"
 #include "solver/rest_unit.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
@@ -21,6 +24,11 @@ struct StyleChangeWalk {
     LayoutJob      *job;      /* owned */
     lxb_dom_node_t *root;     /* the Document; the running flow's nodes, shared by address */
     lxb_dom_node_t *cursor;   /* the element updated next; NULL once the walk is done */
+    lxb_dom_node_t *hidden;   /* the cursor's outermost ancestor displayed as `none`, or NULL: nothing under it is
+                                 rendered, whatever slot it is assigned to */
+    bool resolves;            /* a cascade input was written: the update of each element's animations is owed */
+    bool loads;               /* each element's text starts its font loads */
+    CssFontTextPlace text;    /* where those of the cursor's stand */
 };
 
 /* Lifetime counts over the process, read by the result document's census and by nothing that decides. */
@@ -30,7 +38,7 @@ unsigned long long style_change_walk_elements_life(void) { return g_elements; }
 unsigned long long style_change_walk_rests_life(void) { return g_rests; }
 
 /* A walk over every element of the Document `root`. OWNED. */
-static StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root)
+static StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root, bool resolves, bool loads)
 {
     StyleChangeWalk *w = calloc(1, sizeof *w);
 
@@ -41,6 +49,8 @@ static StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root)
        transitions this walk starts, completes and cancels. */
     layout_job_after_change(w->job);
     w->root = root;
+    w->resolves = resolves;
+    w->loads = loads;
     w->cursor = named_walk_successor(root, root);
     return w;
 }
@@ -77,6 +87,7 @@ static void walk_advance(StyleChangeWalk *w)
 
     for (; n != kept; n = n->parent) {
         DCHECK(n != NULL, "a style change walk's next element is under no inclusive ancestor of the one before it");
+        if (n == w->hidden) w->hidden = NULL;
         if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) css_cascade_pass_element_shed(lxb_dom_interface_element(n));
     }
     w->cursor = next;
@@ -97,12 +108,26 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
     layout_job_enter(w->job);
     ready = layout_job_drive_begin_resting(&d);
     while (ready && w->cursor != NULL) {
-        if (!walk_style_ask(w->cursor)) {
+        lxb_dom_element_t *el = lxb_dom_interface_element(w->cursor);
+
+        if (w->hidden == NULL && !walk_style_ask(w->cursor)) break;
+        if (w->loads && !css_font_selector_declared(w->root)) w->loads = false;
+        if (!w->loads && !w->resolves) {
+            w->cursor = NULL;
             break;
         }
+        /* An element that is not rendered loads neither an image nor a font. */
+        if (w->hidden == NULL && w->resolves && !style_image_load_pending(el)) break;
+        if (w->hidden == NULL && w->loads && !css_font_selector_load_text(el, &w->text)) break;
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
-        css_animations_update(lxb_dom_interface_element(w->cursor));
-        css_transitions_update(lxb_dom_interface_element(w->cursor));
+        if (w->resolves && w->hidden != NULL) {
+            css_animations_update_unrendered(el);
+            css_transitions_update_unrendered(el);
+        } else if (w->resolves) {
+            css_animations_update(el);
+            css_transitions_update(el);
+        }
+        if (w->hidden == NULL && css_computed_display_is(el, CSS_KEYWORD_NONE)) w->hidden = w->cursor;
         g_elements++;
         walk_advance(w);
         /* A settle the update made (an animation's ready promise) can run page code on a call-root flow; a rest
@@ -124,23 +149,35 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
     return JS_STEP_YIELD;
 }
 
-int style_change_event_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx)
+static int walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx, bool loads)
 {
     int rc;
 
     if (*walk == NULL) {
         lxb_dom_document_t *doc = document_associated(docctx);
 
-        if (!document_animations_style_stale(docctx)) return 0;
+        bool stale = document_animations_style_stale(docctx);
+
+        if (!stale && !loads) return 0;
         DCHECK(doc != NULL, "a style change event was asked of a realm with no Document");
-        *walk = style_change_walk_new(lxb_dom_interface_node(doc));
+        *walk = style_change_walk_new(lxb_dom_interface_node(doc), stale, loads);
     }
     rc = style_change_walk_run(ctx, hdr, *walk);
     if (rc) return rc;
+    if ((*walk)->resolves) document_animations_style_resolved(docctx);
     style_change_walk_destroy(ctx, *walk);
     *walk = NULL;
-    document_animations_style_resolved(docctx);
     return 0;
+}
+
+int style_change_event_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx)
+{
+    return walk_run(ctx, hdr, walk, docctx, false);
+}
+
+int style_change_event_run_frame(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx)
+{
+    return walk_run(ctx, hdr, walk, docctx, visual_update_pending(docctx));
 }
 
 int style_change_event_run_for(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, lxb_dom_node_t *node)

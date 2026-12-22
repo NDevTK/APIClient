@@ -344,6 +344,8 @@ styles = {
     "isolation": {"values": ["auto", "isolate"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     # css-images-3 §5.1: `from-image | none | [ <angle> || flip ]`; Chrome 155 parses only the two keywords.
     "image-orientation": {"values": ["from-image", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_FROM_IMAGE}"},
+    # css-images-3 §5.2 "Determining How To Scale an Image: the image-rendering property": Chrome 159's values.
+    "image-rendering": {"values": ["auto", "crisp-edges", "pixelated", "-webkit-optimize-contrast"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     # css-images-3 §4.5 "Sizing Objects: the object-fit property".
     "object-fit": {"values": ["fill", "contain", "cover", "none", "scale-down"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_FILL}"},
     # css-scrollbars-1 §3 "Scrollbar Thickness: the scrollbar-width property".

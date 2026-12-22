@@ -223,8 +223,7 @@ JSValue validation_message_of(JSContext *ctx, lxb_dom_element_t *el, uint32_t fl
     if (!lxb_html_tree_node_is(n, LXB_TAG_INPUT))
         return JS_NewString(ctx, VM_IS(flags, CV_VALUE_MISSING) ? "Please fill out this field." : "");
     st = html_form_input_state(n);
-    if (VM_IS(flags, CV_BAD_INPUT))
-        return JS_NewString(ctx, st == INPUT_STATE_NUMBER ? "Please enter a number." : "Invalid value.");
+    if (VM_IS(flags, CV_BAD_INPUT)) return JS_NewString(ctx, "Invalid value.");
     if (VM_IS(flags, CV_VALUE_MISSING)) {
         switch (st) {
         case INPUT_STATE_CHECKBOX: return JS_NewString(ctx, "Please check this box if you want to proceed.");

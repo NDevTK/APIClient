@@ -35,6 +35,7 @@
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/item_edges.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/layout_unit.h"
 #include "core/layout/line_box.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_border_collapse.h"
@@ -1888,7 +1889,7 @@ bool used_value_width_is_definite(lxb_dom_element_t *el)
     switch (kind) {
     case UV_BOX_BLOCK_FLOW:
         /* CSS 2.1 §10.3.3's stretch-fit width: definite over a definite containing block. */
-        return uv_cb_width_is_definite(el);
+        return !used_value_auto_width_fits_content(el) && uv_cb_width_is_definite(el);
     case UV_BOX_ABS:
         /* §10.3.7: with both insets stated the width is solved from the containing block, else it shrinks to
            fit. */
@@ -3403,10 +3404,15 @@ static CssPx uv_block_auto_margin(lxb_dom_element_t *el, const char *name, const
        cannot recurse back here: this margin is `auto`, so §10.3.3's over-constrained case (which needs BOTH
        margins non-auto) is false for it and the opposite's non-auto arms answer from its own length. */
     CssPx other = both ? css_px(0.0) : uv_margin(el, opposite, name, ol, box, size_len);
-    CssPx slack = css_px_sub(css_px_sub(cb, inner), other);
+    CssPx slack = css_px_sub(css_px_sub(cb, inner), other), half;
 
     if (slack.px < 0.0) return css_px(0.0);              /* rule 2 */
-    return both ? css_px_scale(slack, 0.5) : slack;      /* rule 6, then rule 4 */
+    if (!both) return slack;                             /* rule 4 */
+    /* Rule 6. Blink halves a LayoutUnit for the leading margin and gives the trailing one the rest: 244.859375 px are
+       122.421875 before the box in Chrome 159.0.8154.112. */
+    half = layout_unit_truncate(css_px_scale(slack, 0.5));
+    return strcmp(name, used_value_containing_block_ends_at_leading(el, false) ? "margin-right" : "margin-left") == 0
+               ? half : css_px_sub(slack, half);
 }
 
 /* A grid item's `auto` margin on one axis, css-grid-1 §10.2 "Aligning with auto margins": "auto margins in
@@ -5429,6 +5435,28 @@ static CssPx uv_stretch_fit_content_width(lxb_dom_element_t *el, UvBox box)
     return css_px_max(a, css_px(0.0));
 }
 
+bool used_value_auto_width_fits_content(lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+
+    DCHECK(el != NULL, "whether an `auto` width fits its content was asked of no element");
+    if (n->ns != LXB_NS_HTML) return false;
+    return lxb_html_tree_node_is(n, LXB_TAG_BUTTON) || lxb_html_tree_node_is(n, LXB_TAG_SELECT) ||
+           lxb_html_tree_node_is(n, LXB_TAG_TEXTAREA) ||
+           (lxb_html_tree_node_is(n, LXB_TAG_INPUT) && !replaced_element_is(el));
+}
+
+/* `used_value_auto_width_fits_content`'s length for a block-level `el` in normal flow, in the box-sizing box: the
+   fit-content size over the width §10.3.3's rule 5 would give it, so its `auto` margins are solved from it. */
+static CssLength uv_block_fit_content_len(lxb_dom_element_t *el, CssLength as_auto, UvBox box)
+{
+    CssPx fill = uv_block_auto_width(el, as_auto, box), surround = css_px(0.0), w;
+
+    if (uv_is_border_box(el)) surround = uv_surround_total(uv_surround(el, false));
+    w = intrinsic_keyword_inline_px(el, CSS_KEYWORD_FIT_CONTENT, css_px_max(css_px_sub(fill, surround), css_px(0.0)));
+    return uv_len_px(css_px_add(w, surround));
+}
+
 /* The preferred size a pass runs with. css-sizing-3 §3.2's intrinsic keywords become the length they size the
    box to: in the inline axis the keyword's size over the box's §5.1 pair and its stretch-fit width
    (core/layout/intrinsic_size.h), in the box-sizing box §3.3 measures; for a block size "this is equivalent to
@@ -5436,8 +5464,12 @@ static CssPx uv_stretch_fit_content_width(lxb_dom_element_t *el, UvBox box)
 static CssLength uv_preferred_len(lxb_dom_element_t *el, UvBox box, bool vertical)
 {
     CssLength len = css_computed_length(el, vertical ? "height" : "width");
+    UsedAspectRatio ratio;
     CssPx w;
 
+    if (!vertical && box == UV_BOX_BLOCK_FLOW && uv_len_is_auto(len) && used_value_auto_width_fits_content(el) &&
+        !uv_ratio_dependent(el, box, false, &ratio))
+        return uv_block_fit_content_len(el, len, box);
     if (!uv_len_is_intrinsic_keyword(len)) return len;
     if (vertical) {
         len.keyword = CSS_KEYWORD_AUTO;

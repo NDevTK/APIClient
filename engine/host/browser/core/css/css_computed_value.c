@@ -12,6 +12,7 @@
 #include <lexbor/html/html.h>
 
 #include "check.h"
+#include "core/html/html_form.h"   /* html_form_input_state, for a control's box */
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_color.h"
 #include "core/css/css_color_scheme.h"
@@ -52,6 +53,7 @@
 #include "core/css/css_touch_action.h"
 #include "core/css/css_value_parse.h"
 #include "core/css/css_serialize.h"
+#include "core/css/css_image_set.h"
 #include "core/css/css_syntax_match.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_individual_transform.h"
@@ -73,6 +75,7 @@
 #include "core/idl_lang_types.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/generated_content.h"
+#include "core/layout/layout_theme.h"
 #include "core/layout/used_value.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
@@ -733,15 +736,37 @@ static void cv_display_fill(lxb_dom_element_t *el)
     cv_chain_free(&c);
 }
 
-CssDisplay css_computed_display(lxb_dom_element_t *el)
+/* The value itself, which getComputedStyle serializes. */
+static CssDisplay cv_display_of(lxb_dom_element_t *el)
 {
-    CssComputedValue v;
-
     DCHECK(el != NULL, "a computed `display` was asked of no element");
     css_computed_style_require_record();
     cv_display_fill(el);
-    v = css_computed_style_held(el, CSS_PROPERTY_DISPLAY);
-    return v.display;
+    return css_computed_style_held(el, CSS_PROPERTY_DISPLAY).display;
+}
+
+/* Whether `el` is a control whose box is its own whatever container its `display` names: a checkbox and a radio button are
+   no such control, since their content under `appearance: none` is what the author generates in it. */
+static bool cv_control_owns_its_box(lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    HtmlInputState st;
+
+    if (n->ns != LXB_NS_HTML) return false;
+    if (n->local_name == LXB_TAG_SELECT || n->local_name == LXB_TAG_TEXTAREA) return true;
+    if (n->local_name != LXB_TAG_INPUT) return false;
+    st = html_form_input_state(n);
+    return st != INPUT_STATE_CHECKBOX && st != INPUT_STATE_RADIO;
+}
+
+CssDisplay css_computed_display(lxb_dom_element_t *el)
+{
+    CssDisplay d = cv_display_of(el);
+
+    if (d.kind == CSS_DISPLAY_PAIR && (d.inner == CSS_KEYWORD_FLEX || d.inner == CSS_KEYWORD_GRID) &&
+        cv_control_owns_its_box(el))
+        d.inner = CSS_KEYWORD_FLOW_ROOT;
+    return d;
 }
 
 bool css_computed_display_is(lxb_dom_element_t *el, CssKeyword k)
@@ -2284,6 +2309,7 @@ static CssLineHeight cv_line_height(lxb_dom_element_t *el)
     bool ok;
 
     css_cv_modelled(el, "line-height");
+    if (layout_theme_resets_line_height(el)) return out;
     cascaded = css_cv_cascaded(el, "line-height");
     defaulting = css_defaulting_of("line-height", cascaded);
     /* css-values-5 "Resolving in Properties"' invalid-at-computed-value-time rule, as cv_length states it. */
@@ -3509,6 +3535,34 @@ bool css_computed_length_text_on(lxb_dom_element_t *el, const char *text, CssLen
     return css_length_parse(css_cv_realm(el), &font, text, CSS_KEYWORDS_NONE, out);
 }
 
+/* css-values-4 §4.5.1 "Relative URLs": the computed value of a relative URL is "the resolved absolute URL", a fragment-only
+   one stays as written (§4.5.2 "Fragment URLs"), and one "that the UA cannot resolve to an absolute URL is the specified
+   value". An inherited value is the parent's computed one, absolute already. */
+static void cv_image_url(lxb_dom_element_t *el, const char *property, const char *item, size_t len, JsonBuf *b)
+{
+    char *url = css_image_url(item, len), *abs = NULL, *text;
+    const char *base = cssom_cascaded_base(el, property);
+    UrlRecord br, r;
+
+    if (url == NULL) {
+        json_buf_raw_n(b, item, len);
+        return;
+    }
+    if (url[0] != '\0' && url[0] != '#') {
+        url_record_init(&br);
+        url_record_init(&r);
+        if (base != NULL && url_parse(&br, base, strlen(base), NULL) && url_parse(&r, url, strlen(url), &br))
+            abs = url_serialize(&r, /*exclude_fragment*/ false);
+        url_record_free(&r);
+        url_record_free(&br);
+    }
+    text = css_serialize_url(abs != NULL ? abs : url, strlen(abs != NULL ? abs : url));
+    json_buf_raw(b, text);
+    free(text);
+    free(abs);
+    free(url);
+}
+
 static void computed_image_item(lxb_dom_element_t *el, const char *property, const char *item, size_t len, JsonBuf *b)
 {
     CssGradient g;
@@ -3516,7 +3570,7 @@ static void computed_image_item(lxb_dom_element_t *el, const char *property, con
 
     switch (css_image_kind(item, len)) {
     case CSS_IMAGE_URL:
-        json_buf_raw_n(b, item, len);
+        cv_image_url(el, property, item, len, b);
         return;
     case CSS_IMAGE_GRADIENT:
         if (css_computed_gradient(el, property, item, len, &g)) {
@@ -3531,6 +3585,31 @@ static void computed_image_item(lxb_dom_element_t *el, const char *property, con
         DFAILF("`%s: %.*s`: a gradient whose colours or lengths do not resolve is invalid at computed-value time "
                "(css-variables-1 §3.1); BUILD the unset fallback for an image list", property, (int)len, item);
         break;
+    /* css-images-4 §2.4: each option's image computed, its resolution in dppx (§7.4's canonical unit) and its type. */
+    case CSS_IMAGE_SET: {
+        CssImageSet set;
+        bool ok = css_image_set_parse(item, len, &set);
+
+        DCHECK(ok, "an image-set() css_image_kind read does not read again");
+        json_buf_raw(b, "image-set(");
+        for (size_t i = 0; ok && i < set.n; i++) {
+            if (i > 0) json_buf_raw(b, ", ");
+            computed_image_item(el, property, set.v[i].image, strlen(set.v[i].image), b);
+            text = css_length_serialize_number_in(set.v[i].dppx, "dppx", LXB_CSS_NUMBER_FORM_CSSOM);
+            json_buf_raw(b, " ");
+            json_buf_raw(b, text);
+            free(text);
+            if (set.v[i].type == NULL) continue;
+            text = css_serialize_string(set.v[i].type, strlen(set.v[i].type));
+            json_buf_raw(b, " type(");
+            json_buf_raw(b, text);
+            json_buf_raw(b, ")");
+            free(text);
+        }
+        json_buf_raw(b, ")");
+        if (ok) css_image_set_free(&set);
+        return;
+    }
     case CSS_IMAGE_NOT_AN_IMAGE:
         /* A guard: core/css/css_shorthand.c admits a non-`none` value of these properties only through
            `css_image_is_image`, so a cascaded value outside the grammar came from a write that bypassed it. */
@@ -4473,7 +4552,7 @@ static JSValue css_resolved_computed(JSContext *ctx, lxb_dom_element_t *el, cons
     /* CSSOM §6.7.2 "Serializing CSS Values": a keyword serializes as its lowercase spelling. */
     if (css_computed_models_keyword(name)) return JS_NewString(ctx, css_keyword_name(css_computed_keyword(el, name)));
     if (strcmp(name, "display") == 0) {
-        char *d = css_display_serialize(css_computed_display(el));
+        char *d = css_display_serialize(cv_display_of(el));
 
         out = JS_NewString(ctx, d);
         free(d);
