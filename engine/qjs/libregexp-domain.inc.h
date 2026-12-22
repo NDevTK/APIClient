@@ -9,7 +9,8 @@
  * units) is collapsed to one value, which leaves every program's language exact over Strings. Each member's
  * set of configurations is a state of its subset construction; the product of those states, with the last
  * unit read, is searched breadth first, so the witness is a shortest String the members admit over the
- * caller's alphabet. The search proposes; the caller's program decides by running on the witness. */
+ * caller's alphabet. A payload (lre_domain_set_payload) is one edge of that search, taken once, which reads every
+ * one of its units. The search proposes; the caller's program decides by running on the witness. */
 
 /* A String's length is at most quickjs.c's JS_STRING_LEN_MAX, below 2^30 units, so no loop iterates more often. */
 #define LRE_DOM_UNITS_MAX     (1u << 30)
@@ -23,12 +24,19 @@
 #define LRE_DOM_NEXT_END      0xFFFFFFFFu
 #define LRE_DOM_NEXT_ANY      0xFFFFFFFEu
 
+/* Where a state stands to the payload: not read yet, inside it, at its end, or past that. */
+enum { LRE_DOM_PAY_AHEAD = 0, LRE_DOM_PAY_IN, LRE_DOM_PAY_END, LRE_DOM_PAY_PAST };
+/* The capture a payload is read by, as a configuration's last register: not begun, begun at the payload's first unit,
+   ended at its last. */
+enum { LRE_DOM_CAP_NONE = 0, LRE_DOM_CAP_OPEN, LRE_DOM_CAP_DONE };
+
 enum { LRE_DOM_LIVE = 0, LRE_DOM_MATCHED = 1, LRE_DOM_EMPTY = 2 };
 
 typedef struct {
     uint8_t *bc;          /* the whole program, header included; owned */
     const uint8_t *body;  /* its first opcode */
-    int body_len, nreg;
+    int body_len, nreg;   /* `nreg` counts the capture's register where `cap` is stated */
+    int cap;              /* the capture that reads the payload, -1 for none */
     bool unicode, want;
 } LREDomProg;
 
@@ -54,6 +62,8 @@ struct LREDomain {
     uint32_t lead;
     bool open_tail;
     bool nonempty;        /* a whole value holds a unit past the lead: the String is not "" */
+    uint32_t *pay;        /* the payload's units, owned; NULL for none */
+    int npay;
     uint32_t *alpha;      /* candidate units, preference order; owned */
     int nalpha;
     uint32_t *rep;        /* one representative of each class of `alpha` the members cannot tell apart */
@@ -120,7 +130,7 @@ void lre_domain_free(LREDomain *d)
     if (!d) return;
     for (int i = 0; i < d->nprog; i++) free(d->prog[i].bc);
     for (int i = 0; i < d->ntok; i++) { free(d->tok[i].u); free(d->tok[i].fail); }
-    free(d->prog); free(d->tok); free(d->alpha); free(d->rep);
+    free(d->prog); free(d->tok); free(d->pay); free(d->alpha); free(d->rep);
     free(d->arena); free(d->node); free(d->hash); free(d->wit); free(d->chk_u); free(d->chk_w);
     free(d->cbuf); free(d->rbuf); free(d->vset);
     free(d);
@@ -168,8 +178,23 @@ int lre_domain_add_program(LREDomain *d, const uint8_t *bc_buf, int bc_len, bool
     p->nreg = (int)get_u32(bc_buf + RE_HEADER_REGISTER_COUNT);
     p->unicode = (lre_get_flags(bc_buf) & (LRE_FLAG_UNICODE | LRE_FLAG_UNICODE_SETS)) != 0;
     p->want = match;
+    p->cap = -1;
     d->nprog++;
     return 1;
+}
+
+int lre_domain_set_payload(LREDomain *d, const uint32_t *units, int n, int prog, int cap)
+{
+    DCHECK(d->nnode == 0 && !d->pay && !d->open_tail, "a payload was set twice, late, or in a head no value ends");
+    DCHECK(n > 0 && (prog < 0 || (prog < d->nprog && cap >= 0)), "a payload holds no unit, or names no member");
+    if (!(d->pay = malloc((size_t)n * sizeof *d->pay))) return LRE_RET_MEMORY_ERROR;
+    memcpy(d->pay, units, (size_t)n * sizeof *units);
+    d->npay = n;
+    if (prog >= 0) {
+        d->prog[prog].cap = cap;
+        d->prog[prog].nreg++;
+    }
+    return 0;
 }
 
 int lre_domain_add_token(LREDomain *d, const uint32_t *units, int n, bool holds, bool last, uint32_t start,
@@ -322,10 +347,11 @@ static void lre_dom_push(LREDomain *d, const uint32_t *cfg, int w)
 
 /* The epsilon closure of the configurations `kset` (`n` of them, `w` words each: the offset, then the
    registers) at a cursor `at0` (no unit read yet) after unit `prev`, with `next` the unit after the cursor
-   (or LRE_DOM_NEXT_END / LRE_DOM_NEXT_ANY). Leaves in `rbuf` the configurations standing at a reading opcode
+   (or LRE_DOM_NEXT_END / LRE_DOM_NEXT_ANY), and `begins` and `ends` whether the payload's first unit is that next one
+   and its last the one before. Leaves in `rbuf` the configurations standing at a reading opcode
    and answers whether one reached `match`. Mirrors lre_exec_backtrack's arm for each opcode. */
 static bool lre_dom_closure(LREDomain *d, const LREDomProg *p, const uint32_t *kset, size_t n, bool at0,
-                            uint32_t prev, uint32_t next)
+                            uint32_t prev, uint32_t next, bool begins, bool ends)
 {
     const int w = 1 + p->nreg;
     uint32_t cfg[1 + 256], *c2;
@@ -358,7 +384,7 @@ static bool lre_dom_closure(LREDomain *d, const LREDomProg *p, const uint32_t *k
         }
         switch (op) {
         case REOP_match:
-            matched = true;
+            matched = p->cap < 0 || c2[p->nreg - 1] == LRE_DOM_CAP_DONE;
             break;
         case REOP_goto:
             cfg[0] = (uint32_t)(nxt + (int)get_u32(pc + 1));
@@ -395,7 +421,15 @@ static bool lre_dom_closure(LREDomain *d, const LREDomProg *p, const uint32_t *k
                 if (!(v1 ^ v2 ^ is_b)) { cfg[0] = (uint32_t)nxt; lre_dom_push(d, cfg, w); }
             }
             break;
-        case REOP_save_start: case REOP_save_end: case REOP_save_reset:
+        case REOP_save_start: case REOP_save_end:
+            if (p->cap >= 0 && (uint32_t)p->cap == re_get_idx(pc + 1)) {   /* it reads the payload, whole and alone */
+                uint32_t *r = &c2[p->nreg - 1];
+
+                if (op == REOP_save_start ? !begins : !ends || *r != LRE_DOM_CAP_OPEN) break;
+                *r = op == REOP_save_start ? LRE_DOM_CAP_OPEN : LRE_DOM_CAP_DONE;
+            }
+            /* fall through */
+        case REOP_save_reset:
             cfg[0] = (uint32_t)nxt; lre_dom_push(d, cfg, w);
             break;
         case REOP_set_i32:
@@ -447,8 +481,9 @@ static bool lre_dom_closure(LREDomain *d, const LREDomProg *p, const uint32_t *k
 
 /* ---- The product state ---------------------------------------------------------------------------------- */
 
-/* A state is words: the units read (saturated at 2) and the last unit; per program its status, its count of
+/* A state is words: the units read (saturated at 2), the last unit, and where the payload stands; per program its status, its count of
    configurations and the configurations, sorted; per token its status, its KMP state and its position. */
+#define LRE_DOM_HEAD 3
 typedef struct { uint32_t *w; size_t n, cap; } LREDomWords;
 
 static void lre_dom_words_put(LREDomain *d, LREDomWords *s, uint32_t v)
@@ -490,6 +525,7 @@ static void lre_dom_root(LREDomain *d, LREDomWords *s)
 {
     lre_dom_words_put(d, s, 0);
     lre_dom_words_put(d, s, LRE_DOM_NO_UNIT);
+    lre_dom_words_put(d, s, LRE_DOM_PAY_AHEAD);
     for (int i = 0; i < d->nprog; i++) {
         lre_dom_words_put(d, s, LRE_DOM_LIVE);
         lre_dom_words_put(d, s, 1);
@@ -502,17 +538,19 @@ static void lre_dom_root(LREDomain *d, LREDomWords *s)
     }
 }
 
-/* The state after reading `c` from the state at `in`, into `out`; false where a member can no longer be met
+/* The state after reading `c` from the state at `in`, into `out`, `pay` where the payload then stands; false where a member can no longer be met
    on any extension (a program that must reject has matched, one that must match can no longer, a token
    occurred where it may not). */
-static bool lre_dom_advance(LREDomain *d, const uint32_t *in, uint32_t c, LREDomWords *out)
+static bool lre_dom_advance(LREDomain *d, const uint32_t *in, uint32_t c, uint32_t pay, LREDomWords *out)
 {
     uint32_t nread = in[0], prev = in[1];
-    size_t at = 2;
+    const bool begins = in[2] == LRE_DOM_PAY_AHEAD && pay != LRE_DOM_PAY_AHEAD, ends = in[2] == LRE_DOM_PAY_END;
+    size_t at = LRE_DOM_HEAD;
 
     out->n = 0;
     lre_dom_words_put(d, out, nread < 2 ? nread + 1 : 2);
     lre_dom_words_put(d, out, c);
+    lre_dom_words_put(d, out, pay);
     for (int i = 0; i < d->nprog && !d->oom; i++) {
         const LREDomProg *p = &d->prog[i];
         const int w = 1 + p->nreg;
@@ -525,7 +563,7 @@ static bool lre_dom_advance(LREDomain *d, const uint32_t *in, uint32_t c, LREDom
             at += 2;
             continue;
         }
-        if (lre_dom_closure(d, p, in + at + 2, n, nread == 0, prev, c)) {
+        if (lre_dom_closure(d, p, in + at + 2, n, nread == 0, prev, c, begins, ends)) {
             if (!p->want) return false;
             lre_dom_words_put(d, out, LRE_DOM_MATCHED);
             lre_dom_words_put(d, out, 0);
@@ -598,8 +636,9 @@ static bool lre_dom_advance(LREDomain *d, const uint32_t *in, uint32_t c, LREDom
 static bool lre_dom_accepting(LREDomain *d, const uint32_t *s)
 {
     uint32_t nread = s[0], prev = s[1];
-    size_t at = 2;
+    size_t at = LRE_DOM_HEAD;
 
+    if (d->pay && s[2] < LRE_DOM_PAY_END) return false;
     if (d->lead != LRE_DOMAIN_NO_LEAD && nread == 1 && !d->open_tail) return false;   /* the lead alone reads "" */
     if (d->lead != LRE_DOMAIN_NO_LEAD && nread == 0 && d->open_tail) return false;
     if (d->nonempty && !d->open_tail && nread == 0) return false;
@@ -610,7 +649,7 @@ static bool lre_dom_accepting(LREDomain *d, const uint32_t *s)
 
         if (st == LRE_DOM_LIVE)
             m = lre_dom_closure(d, p, s + at + 2, n, nread == 0, prev,
-                                d->open_tail ? LRE_DOM_NEXT_ANY : LRE_DOM_NEXT_END);
+                                d->open_tail ? LRE_DOM_NEXT_ANY : LRE_DOM_NEXT_END, false, s[2] == LRE_DOM_PAY_END);
         at += 2 + (size_t)n * (size_t)(1 + p->nreg);
         if (p->want ? !m : (m || d->oom)) return false;
     }
@@ -731,19 +770,38 @@ static void lre_dom_classes(LREDomain *d)
     d->classed = true;
 }
 
-/* Expands the next node: one child per class representative (only the lead first where there is one). */
+/* The state after reading the whole payload from the node at `at`, into `out`; false where a member refuses it. */
+static bool lre_dom_advance_payload(LREDomain *d, uint32_t at, LREDomWords *out)
+{
+    LREDomWords in = { 0 };
+    bool ok = true;
+
+    for (int k = 0; ok && k < d->npay; k++) {
+        const uint32_t *from = k ? in.w : (const uint32_t *)(d->arena + d->node[at].off);
+
+        ok = lre_dom_advance(d, from, d->pay[k], k + 1 < d->npay ? LRE_DOM_PAY_IN : LRE_DOM_PAY_END, out);
+        if (ok && k + 1 < d->npay) { LREDomWords t = in; in = *out; *out = t; }
+    }
+    free(in.w);
+    return ok && !d->oom;
+}
+
+/* Expands the next node: the payload where it is ahead, then one child per class representative (only the lead first
+   where there is one). */
 static int lre_dom_expand(LREDomain *d)
 {
     LREDomWords out = { 0 };
     uint32_t at = d->head++;
     bool lead_first = ((const uint32_t *)(d->arena + d->node[at].off))[0] == 0 && d->lead != LRE_DOMAIN_NO_LEAD;
+    const uint32_t pay = ((const uint32_t *)(d->arena + d->node[at].off))[2];
     int r = 0;
 
-    for (int i = 0; i < (lead_first ? 1 : d->nrep); i++) {
-        uint32_t c = lead_first ? d->lead : d->rep[i], k;
+    for (int i = d->pay && pay == LRE_DOM_PAY_AHEAD && !lead_first ? -1 : 0; i < (lead_first ? 1 : d->nrep); i++) {
+        uint32_t c = i < 0 ? LRE_DOMAIN_PAYLOAD : lead_first ? d->lead : d->rep[i], k;
         const uint32_t *in = (const uint32_t *)(d->arena + d->node[at].off);   /* re-read: the arena moves */
 
-        if (!lre_dom_advance(d, in, c, &out)) { if (d->oom) { r = LRE_RET_MEMORY_ERROR; break; } continue; }
+        if (i < 0 ? !lre_dom_advance_payload(d, at, &out)
+                  : !lre_dom_advance(d, in, c, pay == LRE_DOM_PAY_END ? LRE_DOM_PAY_PAST : pay, &out)) { if (d->oom) { r = LRE_RET_MEMORY_ERROR; break; } continue; }
         k = lre_dom_node(d, &out, at, c);
         if (d->oom) { r = LRE_RET_MEMORY_ERROR; break; }
         if (k != UINT32_MAX && lre_dom_accepting(d, (const uint32_t *)(d->arena + d->node[k].off))) {
@@ -805,7 +863,8 @@ int lre_domain_check_begin(LREDomain *d, const uint32_t *units, int n)
 {
     LREDomWords s = { 0 };
 
-    DCHECK(!d->chk_u && n >= 0, "a string domain's check began over another, or over a negative length");
+    DCHECK(!d->chk_u && n >= 0 && !d->pay, "a string domain's check began over another, over a negative length, or over "
+                                           "a value whose payload it cannot tell");
     d->chk_u = malloc((size_t)(n ? n : 1) * sizeof *d->chk_u);
     if (!d->chk_u) return LRE_RET_MEMORY_ERROR;
     memcpy(d->chk_u, units, (size_t)n * sizeof *units);
@@ -836,7 +895,7 @@ int lre_domain_check_step(LREDomain *d)
     DCHECK(d->chk_u != NULL, "a string domain's check was stepped with none begun");
     if (d->chk_at == d->chk_n) return lre_dom_check_end(d, lre_dom_accepting(d, d->chk_w));
     in = (LREDomWords){ d->chk_w, d->chk_wn, d->chk_wcap };
-    ok = lre_dom_advance(d, in.w, d->chk_u[d->chk_at++], &out);
+    ok = lre_dom_advance(d, in.w, d->chk_u[d->chk_at++], LRE_DOM_PAY_AHEAD, &out);
     free(in.w);
     d->chk_w = out.w;
     d->chk_wn = out.n;
@@ -856,7 +915,7 @@ size_t lre_domain_bytes(const LREDomain *d)
 
     for (int i = 0; i < d->nprog; i++) n += (size_t)RE_HEADER_LEN + (size_t)d->prog[i].body_len;
     for (int i = 0; i < d->ntok; i++) n += (size_t)d->tok[i].n * (sizeof *d->tok[i].u + sizeof *d->tok[i].fail);
-    n += ((size_t)d->chk_n + d->chk_wcap) * sizeof(uint32_t);
+    n += ((size_t)d->chk_n + d->chk_wcap + (size_t)d->npay) * sizeof(uint32_t);
     return n + (size_t)d->nalpha * 2 * sizeof *d->alpha + d->arena_cap + (size_t)d->node_cap * sizeof *d->node +
            (size_t)d->hash_cap * sizeof *d->hash + (size_t)d->nwit * sizeof *d->wit +
            (d->cbuf_cap + d->rbuf_cap) * sizeof *d->cbuf + (size_t)d->vset_cap * sizeof *d->vset;
@@ -928,6 +987,15 @@ int lre_domain_write(const LREDomain *d, uint8_t **buf, size_t *len)
         lre_dom_put32(&o, t->start);
         lre_dom_put32(&o, t->lo);
         lre_dom_put32(&o, t->hi);
+    }
+    lre_dom_put32(&o, (uint32_t)d->npay);
+    if (d->pay) {
+        int prog = d->nprog - 1;
+
+        while (prog >= 0 && d->prog[prog].cap < 0) prog--;
+        lre_dom_put32s(&o, d->pay, (size_t)d->npay);
+        lre_dom_put32(&o, (uint32_t)prog);
+        lre_dom_put32(&o, prog < 0 ? 0 : (uint32_t)d->prog[prog].cap);
     }
     lre_dom_put32(&o, (uint32_t)d->nalpha);
     lre_dom_put32s(&o, d->alpha, (size_t)d->nalpha);
@@ -1030,6 +1098,15 @@ LREDomain *lre_domain_read(const uint8_t **p, const uint8_t *end, int *err)
         if (!in.bad && (lo > hi || ((tf & 1) && ((tf & 2) ? hi > start : lo < start)))) in.bad = true;
         if (!in.bad && lre_domain_add_token(d, u, (int)tn, (tf & 1) != 0, (tf & 2) != 0, start, lo, hi) != 1)
             *err = LRE_RET_MEMORY_ERROR;
+        free(u);
+    }
+    if (!in.bad && !*err && (n = lre_dom_get32(&in)) != 0) {
+        uint32_t *u = lre_dom_get32s(&in, n);
+        int prog = (int)lre_dom_get32(&in), cap = (int)lre_dom_get32(&in);
+
+        if (!u && !in.bad) *err = LRE_RET_MEMORY_ERROR;
+        if (d->open_tail || prog < -1 || prog >= d->nprog || cap < 0 || n > INT32_MAX) in.bad = true;
+        if (!in.bad && !*err && lre_domain_set_payload(d, u, (int)n, prog, cap) < 0) *err = LRE_RET_MEMORY_ERROR;
         free(u);
     }
     if (!in.bad && !*err) {

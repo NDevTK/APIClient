@@ -103,6 +103,12 @@ LREDomain *lre_domain_new(uint32_t lead, bool open_tail);
 int lre_domain_add_program(LREDomain *d, const uint8_t *bc_buf, int bc_len, bool match);
 int lre_domain_add_token(LREDomain *d, const uint32_t *units, int n, bool holds, bool last, uint32_t start,
                          uint32_t lo, uint32_t hi);
+/* The String holds the `n` units at `units` once, read as they stand: the bytes a delivery puts there, of the alphabet
+   or not. Where `prog` is not -1, member `prog` (in the order they were added) matches with its capture `cap` reading
+   exactly them. The witness spells them as the one unit LRE_DOMAIN_PAYLOAD. A whole value only; set once, after every
+   member and before the search. */
+#define LRE_DOMAIN_PAYLOAD 0xFFFFFFFDu
+int lre_domain_set_payload(LREDomain *d, const uint32_t *units, int n, int prog, int cap);
 /* A whole value the String may not be empty: no witness is "" (with a lead, the lead alone already is none). */
 void lre_domain_set_nonempty(LREDomain *d);
 /* The candidate units in preference order; set once, after every member. */

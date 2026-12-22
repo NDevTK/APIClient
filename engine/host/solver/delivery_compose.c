@@ -200,6 +200,24 @@ DeliveryCompose *delivery_compose_copy(const DeliveryCompose *dc)
     return delivery_compose_from_recipe(dc->recipe, dc->recipe_n);
 }
 
+DeliveryCompose *delivery_compose_beside(const DeliveryCompose *dc, ConcolicCompose *c)
+{
+    DeliveryCompose *from = dc ? delivery_compose_copy(dc) : NULL, *to = delivery_compose_new(1 + (from ? from->n : 0));
+    const int headed = from && !from->label[0];
+    int k = 0;
+
+    if (headed) { delivery_compose_set(to, k++, from->c[0], NULL, 0); from->c[0] = NULL; }
+    delivery_compose_set(to, k++, c, NULL, headed);
+    for (int i = headed; from && i < from->n; i++) {
+        DCHECK(from->label[i] && !from->fallback[i], "a route's delivery holds a slot that is no other base's head");
+        delivery_compose_set(to, k++, from->c[i], from->label[i], 0);
+        from->c[i] = NULL;
+    }
+    if (from) delivery_compose_free(from);
+    delivery_compose_seal(to);
+    return to;
+}
+
 void delivery_compose_recipe(const DeliveryCompose *dc, uint8_t **buf, size_t *len)
 {
     DCHECK(dc != NULL && dc->recipe != NULL, "a delivery's recipe was asked of one that holds none");
