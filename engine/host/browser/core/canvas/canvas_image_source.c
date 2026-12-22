@@ -55,6 +55,9 @@ static void cis_orient(ImageOrientation o, double w, double h, double m[6])
     m[5] = (l[1] < 0 ? w : 0) + (l[3] < 0 ? h : 0);
 }
 
+/* Named residual. Not covered: an `img` whose computed 'image-orientation' is `none`, drawn in its EXIF orientation all the
+   same. Next diff builds: core/canvas/canvas_computed_style.h's read of the image's own style ahead of the drawing.
+   Absence shows as: a rotated photograph under that value drawn upright by drawImage and unrotated by Chrome. */
 static CanvasImageUsability cis_image(JSContext *ctx, JSValueConst source, CanvasImageWork *work, CanvasImage *out)
 {
     lxb_dom_element_t *el = lxb_dom_interface_element(node_of(source));
@@ -83,7 +86,7 @@ static CanvasImageUsability cis_image(JSContext *ctx, JSValueConst source, Canva
     out->height = (int)h;
     out->straight = true;
     image_orientation_drawn_size(o, w, h, &dw, &dh);
-    if (!html_image_natural_dimensions(ctx, el, &out->drawn_w, &out->drawn_h) || out->drawn_w <= 0 || out->drawn_h <= 0) {
+    if (!html_image_drawn_dimensions(ctx, el, true, &out->drawn_w, &out->drawn_h) || out->drawn_w <= 0 || out->drawn_h <= 0) {
         out->drawn_w = dw;
         out->drawn_h = dh;
     }

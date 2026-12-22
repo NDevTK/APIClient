@@ -137,6 +137,8 @@ HtmlImageState html_image_current_request_state(JSContext *ctx, lxb_dom_element_
    LAYOUT, core/layout/used_value.h derives every used value per read precisely so that measuring a box writes
    nothing into the running flow's COW delta, and an element with no record has no available request anyway. */
 bool html_image_natural_dimensions(JSContext *ctx, lxb_dom_element_t *el, double *w, double *h);
+/* The same in the orientation the caller draws the image in, its EXIF one where `respect`, with no style read. */
+bool html_image_drawn_dimensions(JSContext *ctx, lxb_dom_element_t *el, bool respect, double *w, double *h);
 
 /* §4.8.3's AGENT-WIDE DECLARATIONS — the class the per-element state hangs off, the argument declarations of
    the legacy factory function, and the step machine that runs a queued element task. Called once per agent

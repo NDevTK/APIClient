@@ -408,7 +408,7 @@ HtmlImageState html_image_current_request_state(JSContext *ctx, lxb_dom_element_
 
 /* See html_image.h: css-images-3 §4.1's natural dimensions of the current request, WITHOUT minting the
    record — the same contract, and the same reason, as the state reader above. */
-bool html_image_natural_dimensions(JSContext *ctx, lxb_dom_element_t *el, double *w, double *h)
+bool html_image_drawn_dimensions(JSContext *ctx, lxb_dom_element_t *el, bool respect, double *w, double *h)
 {
     JSValue wrapper, st = JS_UNDEFINED;
     bool have = false;
@@ -428,14 +428,17 @@ bool html_image_natural_dimensions(JSContext *ctx, lxb_dom_element_t *el, double
            "nowhere for the record to live");
     /* An element no flow has reached carries no record, and §4.8.4.3's initial state is `unavailable`, so it
        has no natural dimensions — the same complete answer the absent record gives the state reader. */
-    /* Layout draws the image in the orientation its `image-orientation` gives, where `naturalWidth` always
-       answers the EXIF one (Blink's ImageLoader::DensityCorrectedNaturalSize; measured in Chrome 155). */
-    if (JS_GetOwnSlot(ctx, &st, wrapper, g_atom_state) > 0)
-        have = img_density_corrected(ctx, st, !css_computed_keyword_is(el, "image-orientation", CSS_KEYWORD_NONE),
-                                     w, h);
+    if (JS_GetOwnSlot(ctx, &st, wrapper, g_atom_state) > 0) have = img_density_corrected(ctx, st, respect, w, h);
     JS_FreeValue(ctx, st);
     JS_FreeValue(ctx, wrapper);
     return have;
+}
+
+/* Layout draws the image in the orientation its `image-orientation` gives, where `naturalWidth` always
+   answers the EXIF one (Blink's ImageLoader::DensityCorrectedNaturalSize; measured in Chrome 155). */
+bool html_image_natural_dimensions(JSContext *ctx, lxb_dom_element_t *el, double *w, double *h)
+{
+    return html_image_drawn_dimensions(ctx, el, !css_computed_keyword_is(el, "image-orientation", CSS_KEYWORD_NONE), w, h);
 }
 
 /* See html_image.h: the current request's image data. The state is asked before the data because
