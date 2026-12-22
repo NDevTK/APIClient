@@ -19,6 +19,7 @@
 #include "core/css/css_image.h"
 #include "core/css/css_length.h"
 #include "core/css/css_shadow.h"
+#include "core/css/style_image.h"
 #include "core/css/font_metrics.h"   /* a face's underline position, from its 'post' table */
 #include "core/fonts/installed_font.h"
 #include "core/fonts/open_type_metrics.h"
@@ -72,6 +73,7 @@
 #include "core/paint/native_theme.h"
 #include "core/layout/layout_job.h"   /* the resting drive the next offer's asks are made under */
 #include "core/timing/thread_work.h"
+#include "solver/reclaim.h"
 #include "solver/metrics.h"
 #include "solver/rest_unit.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
@@ -83,7 +85,11 @@ typedef struct {
     uint32_t           bitmap;
     lxb_dom_element_t *el;
     bool               canvas;
+    char              *url;      /* an image `el`'s style names (core/css/style_image.h), owned; NULL for the element's own */
 } BpPendingImage;
+
+/* A style image this walk has laid a mark of: every further mark names the same bitmap. `url` is owned. */
+typedef struct { char *url; uint32_t bitmap; } BpStyleImage;
 
 typedef struct {
     JSContext      *ctx;
@@ -91,6 +97,8 @@ typedef struct {
     BoxPaintCensus *census;
     BpPendingImage *pending;    /* owned, `npending` of `pending_cap`, in the order the marks were laid */
     size_t          npending, pending_cap;
+    BpStyleImage   *style;      /* owned, `nstyle` of `style_cap` */
+    size_t          nstyle, style_cap;
     /* WHY THE OFFER BEING SERVED RIGHT NOW LAID NOTHING — a bitmask over core/paint/box_paint.h's
        `BoxPaintDecline`, cleared by `bp_visit` at each offer and read by `bp_offer_done` at that same offer's
        tail. IT IS A MASK AND NOT A SINGLE VALUE because one offer is one of CSS 2.1 §E.2 "Painting order"'s
@@ -555,16 +563,145 @@ static void bp_layer_axis(lxb_dom_element_t *src, const char *repeat, const char
     }
 }
 
+/* The bitmap slot of `w` by `h` that box_paint_ready fills with `el`'s pixels. */
+static uint32_t bp_pend(BpState *st, lxb_dom_element_t *el, uint32_t w, uint32_t h, bool canvas, const char *url)
+{
+    BpPendingImage *p;
+
+    if (st->npending == st->pending_cap) {
+        size_t cap = st->pending_cap ? st->pending_cap * 2 : 4;
+        BpPendingImage *v = lexbor_realloc(st->pending, cap * sizeof *v);
+
+        CHECK(v != NULL, "paint: OOM growing the images a walk waits to decode");
+        st->pending = v;
+        st->pending_cap = cap;
+    }
+    p = &st->pending[st->npending++];
+    p->bitmap = display_list_reserve_bitmap(st->out, w, h);
+    p->el = el;
+    p->canvas = canvas;
+    p->url = url != NULL ? reclaim_strdup(url) : NULL;
+    CHECK(url == NULL || p->url != NULL, "paint: OOM naming an image a walk waits to decode");
+    return p->bitmap;
+}
+
+/* The bitmap of the style image at `url`, `w` by `h`, whose record is `img`: the one this walk already laid, else its decoded
+   frame or a slot the decode fills. False where the decoder produced no frame. */
+static bool bp_style_bitmap(BpState *st, lxb_dom_element_t *el, const char *url, JSValueConst img, uint32_t w, uint32_t h,
+                            uint32_t *out)
+{
+    const uint8_t *rgba = NULL;
+    uint32_t fw = 0, fh = 0;
+    char *name;
+
+    for (size_t i = 0; i < st->nstyle; i++)
+        if (!strcmp(st->style[i].url, url)) { *out = st->style[i].bitmap; return true; }
+    if (bitmap_image_frame(st->ctx, img, &rgba, &fw, &fh)) {
+        if (rgba == NULL) return false;
+        *out = display_list_add_bitmap(st->out, rgba, fw, fh, (size_t)fw * fh * 4);
+    } else {
+        *out = bp_pend(st, el, w, h, false, url);
+    }
+    if (st->nstyle == st->style_cap) {
+        size_t cap = st->style_cap ? st->style_cap * 2 : 4;
+        BpStyleImage *v = lexbor_realloc(st->style, cap * sizeof *v);
+
+        CHECK(v != NULL, "paint: OOM recording a style image a walk laid");
+        st->style = v;
+        st->style_cap = cap;
+    }
+    name = reclaim_strdup(url);
+    CHECK(name != NULL, "paint: OOM recording a style image a walk laid");
+    st->style[st->nstyle++] = (BpStyleImage){ name, *out };
+    return true;
+}
+
+/* The one or two components of a computed `background-size` or `background-position` item into `w`, `*n` of them, split at
+   the space outside every function. They point into the copy answered, which the caller frees. */
+static char *bp_components(const char *text, const char *w[2], int *n)
+{
+    char *copy = reclaim_strdup(text), *p;
+    int depth = 0;
+
+    CHECK(copy != NULL, "paint: OOM reading a background layer");
+    w[0] = copy;
+    *n = 1;
+    for (p = copy; *p; p++) {
+        depth += (*p == '(') - (*p == ')');
+        if (*p != ' ' || depth != 0) continue;
+        DCHECKF(*n < 2, "a computed background item `%s` has more than two components", text);
+        if (*n == 2) break;
+        *p = '\0';
+        w[(*n)++] = p + 1;
+    }
+    return copy;
+}
+
+/* css-backgrounds-3 §2.9 "Sizing Images: the background-size property": the concrete size of an image of natural size
+   `nat` (NULL for one with none, a gradient) in a positioning area of extents `area`, from `size`'s computed text. */
+static void bp_layer_size(lxb_dom_element_t *src, const char *size, const double area[2], const double *nat, double out[2])
+{
+    bool set[2] = { false, false };
+    const char *w[2];
+    char *held;
+    int n, k;
+
+    out[0] = nat != NULL ? nat[0] : area[0];
+    out[1] = nat != NULL ? nat[1] : area[1];
+    if (!strcmp(size, "cover") || !strcmp(size, "contain")) {
+        double fx, fy, f;
+
+        if (nat == NULL) return;
+        fx = area[0] / nat[0];
+        fy = area[1] / nat[1];
+        f = size[2] == 'v' ? fmax(fx, fy) : fmin(fx, fy);
+        out[0] = nat[0] * f;
+        out[1] = nat[1] * f;
+        return;
+    }
+    held = bp_components(size, w, &n);
+    for (k = 0; k < n; k++) {
+        CssLength len;
+
+        if (!strcmp(w[k], "auto") || !css_computed_length_text_on(src, w[k], &len)) continue;
+        out[k] = fmax(0.0, bp_length_percentage_px(len, area[k]));
+        set[k] = true;
+    }
+    free(held);
+    /* "An auto value for one dimension is resolved by using the image's natural aspect ratio". */
+    if (nat != NULL && set[0] != set[1]) out[set[0] ? 1 : 0] = out[set[0] ? 0 : 1] * nat[set[0] ? 1 : 0] / nat[set[0] ? 0 : 1];
+}
+
+/* §2.5 "Affixing Images: the background-attachment property": the positioning area `area` of a `fixed` layer is the
+   viewport, and a `local` one's moves with the contents of the box that scrolls. False where no viewport presents. */
+static bool bp_layer_attach(lxb_dom_element_t *box, const char *attach, double area[4])
+{
+    CssPx region[4];
+
+    if (!strcmp(attach, "fixed")) {
+        if (!bp_canvas_region(box, region)) return false;
+        for (int k = 0; k < 4; k++) area[k] = region[k].px;
+    } else if (!strcmp(attach, "local")) {
+        /* Named residual. Not covered: a `local` layer is positioned in the box's padding box, not in its scrollable
+           overflow area. Next: core/layout/scrolling_area.h's extents, asked in box_paint_ready. Absence shows as: a
+           `local` image sized or placed by a percentage of the visible box where Chrome takes the contents'. */
+        area[0] -= element_scroll_position(box, /*vertical*/ false);
+        area[1] -= element_scroll_position(box, /*vertical*/ true);
+    } else {
+        DCHECKF(!strcmp(attach, "scroll"), "`%s` is not a §2.5 attachment keyword", attach);
+    }
+    return true;
+}
+
 /* css-backgrounds-3 §2's image layers of `src`, bottom layer first, positioned in the boxes of `box` (whose
    border box is `rect`) and painted inside each layer's background-clip area, or over `canvas` where it is
-   non-NULL (§2.11.2: the root's background covers the canvas and is positioned against the root element).
-   Named residual: a `url()` layer is not painted. The next diff tiles the decoded image of core/html/
-   html_image.h's fetch through DISPLAY_MARK_IMAGE in this placement; its absence shows as a page's url()
-   backgrounds missing while its gradients paint. */
+   non-NULL (§2.11.2: the root's background covers the canvas and is positioned against the root element). An image that is
+   loading or failed paints nothing: "treated as none". */
 static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_element_t *box, const CssPx rect[4],
                                  const CssPx *canvas)
 {
     char *images = css_computed_value(src, "background-image");
+    JSContext *realm = document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(src)->owner_document));
     char probe[2];
     size_t layers, i;
 
@@ -572,17 +709,33 @@ static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_el
     layers = bp_list_item(images, 0, probe, sizeof probe);
     free(images);
     for (i = layers; i-- > 0;) {
-        char *item = bp_layer_value(src, "background-image", i), *origin, *clip, *size, *repeat, *position,
-             *attach, pos[2][256], axes[2][16];
-        double area[4], tile[4], step[2], ins[4] = { 0, 0, 0, 0 };
+        char *item = bp_layer_value(src, "background-image", i), *url = NULL, *origin, *clip, *size, *repeat,
+             *position, *attach, *placed, axes[2][16];
+        const char *pos[2];
+        double area[4], tile[4], step[2], ins[4] = { 0, 0, 0, 0 }, nat[2] = { 0, 0 };
+        CssImageKind kind = strcmp(item, "none") ? css_image_kind(item, strlen(item)) : CSS_IMAGE_NOT_AN_IMAGE;
+        ImageOrientation orientation = IMAGE_ORIENTATION_TOP_LEFT;
+        JSValue img = JS_UNDEFINED;
+        uint32_t nw = 0, nh = 0, dw = 0, dh = 0;
         CssGradient g;
-        DisplayGradient gr;
         DisplayMark mark;
         int area_kind = 0, clip_kind = 0, k;
+        bool paints;
 
-        if (!strcmp(item, "none") || css_image_kind(item, strlen(item)) != CSS_IMAGE_GRADIENT) {
+        if (kind == CSS_IMAGE_URL && realm != NULL && (url = css_image_url(item, strlen(item))) != NULL)
+            img = style_image_bitmap(realm, url);
+        if (kind == CSS_IMAGE_NOT_AN_IMAGE || (kind == CSS_IMAGE_URL && !JS_IsObject(img))) {
+            free(url);
             free(item);
             continue;
+        }
+        if (kind == CSS_IMAGE_URL) {
+            bitmap_image_size(st->ctx, img, &nw, &nh);
+            orientation = bitmap_image_drawn_orientation(st->ctx, img,
+                                                         !css_computed_keyword_is(src, "image-orientation", CSS_KEYWORD_NONE));
+            image_orientation_drawn_size(orientation, nw, nh, &dw, &dh);
+            nat[0] = dw;
+            nat[1] = dh;
         }
         origin = bp_layer_value(src, "background-origin", i);
         clip = bp_layer_value(src, "background-clip", i);
@@ -590,9 +743,6 @@ static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_el
         repeat = bp_layer_value(src, "background-repeat", i);
         position = bp_layer_value(src, "background-position", i);
         attach = bp_layer_value(src, "background-attachment", i);
-        if (!strcmp(attach, "fixed"))
-            DFAIL("css-backgrounds-3 §2.5 `background-attachment: fixed`: the positioning area is the viewport "
-                  "and the image does not scroll with the box. BUILD the viewport's positioning area here");
         /* §2.8 background-origin and §2.7 background-clip: 0 the border box, 1 the padding box, 2 the content
            box. */
         area_kind = !strcmp(origin, "padding-box") ? 1 : !strcmp(origin, "content-box") ? 2 : 0;
@@ -612,50 +762,71 @@ static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_el
         area[1] = rect[1].px + ins[0];
         area[2] = fmax(0.0, rect[2].px - ins[1] - ins[3]);
         area[3] = fmax(0.0, rect[3].px - ins[0] - ins[2]);
-        /* §2.9: a gradient has no natural dimensions or ratio, so `cover`, `contain` and `auto` take the
-           positioning area's extent, and a length or percentage (of the area) sets its own axis. */
-        tile[2] = area[2];
-        tile[3] = area[3];
-        if (strcmp(size, "cover") && strcmp(size, "contain")) {
-            char w[2][256];
-            int n = sscanf(size, "%255s %255s", w[0], w[1]);
-
-            for (k = 0; k < n && k < 2; k++) {
-                CssLength len;
-
-                if (!strcmp(w[k], "auto")) continue;
-                if (css_computed_length_text_on(src, w[k], &len))
-                    tile[2 + k] = fmax(0.0, bp_length_percentage_px(len, area[2 + k]));
-            }
-        }
-        k = sscanf(position, "%255s %255s", pos[0], pos[1]);
+        paints = bp_layer_attach(box, attach, area);
+        bp_layer_size(src, size, area + 2, kind == CSS_IMAGE_URL ? nat : NULL, tile + 2);
+        placed = bp_components(position, pos, &k);
         DCHECKF(k == 2, "a computed background-position item `%s` is not two offsets", position);
         bp_repeat_axes(repeat, axes);
+        /* §2.9: "If background-repeat is round for one dimension only and if background-size is auto for the other
+           dimension, then there is a third step: that other dimension is scaled so that the original aspect ratio is
+           restored." */
+        if (kind == CSS_IMAGE_URL && !strcmp(axes[0], "round") != !strcmp(axes[1], "round") && strcmp(size, "cover") &&
+            strcmp(size, "contain")) {
+            int r = !strcmp(axes[0], "round") ? 0 : 1, words;
+            const char *w[2];
+            char *held = bp_components(size, w, &words);
+
+            if (words == 1) w[1] = "auto";
+            if ((!strcmp(size, "auto") || !strcmp(w[1 - r], "auto")) && tile[2 + r] > 0.0) {
+                double n = round(area[2 + r] / tile[2 + r]);
+
+                tile[2 + r] = area[2 + r] / (n < 1.0 ? 1.0 : n);
+                tile[3 - r] = tile[2 + r] * nat[1 - r] / nat[r];
+            }
+            free(held);
+        }
         bp_layer_axis(src, axes[0], pos[0], area[2], &tile[2], &tile[0], &step[0]);
         bp_layer_axis(src, axes[1], pos[1], area[3], &tile[3], &tile[1], &step[1]);
+        free(placed);
         tile[0] += area[0];
         tile[1] += area[1];
         /* §2.9: an image whose used extent is zero on either axis is not displayed. */
-        if (tile[2] > 0.0 && tile[3] > 0.0 && css_computed_gradient(src, "background-image", item, strlen(item), &g)) {
+        paints = paints && tile[2] > 0.0 && tile[3] > 0.0;
+        memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
+        if (canvas != NULL) {
+            for (k = 0; k < 4; k++) mark.rect[k] = display_px(canvas[k]);
+        } else {
+            mark.whole_px = 1;
+            for (k = 0; k < 4; k++) mark.rect[k] = display_px(rect[k]);
+            bp_radii(box, rect, &mark);
+            bp_clip_to_area(box, rect, clip_kind, &mark);
+        }
+        if (paints && kind == CSS_IMAGE_URL) {
+            DisplayTile t;
+
+            for (k = 0; k < 4; k++) t.tile[k] = display_px(css_px(tile[k]));
+            for (k = 0; k < 2; k++) t.step[k] = display_px(css_px(step[k]));
+            mark.kind = DISPLAY_MARK_IMAGE;
+            mark.image.orientation = orientation;
+            if (bp_style_bitmap(st, src, url, img, nw, nh, &mark.image.bitmap)) {
+                mark.tile = display_list_add_tile(st->out, &t);
+                display_list_append(st->out, &mark);
+            }
+        } else if (paints && css_computed_gradient(src, "background-image", item, strlen(item), &g)) {
+            DisplayGradient gr;
+
             memset(&gr, 0, sizeof gr);
-            memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
             css_gradient_used(&g, tile[2], tile[3], &gr.g);
             css_gradient_free(&g);
             for (k = 0; k < 4; k++) gr.tile[k] = display_px(css_px(tile[k]));
             gr.step[0] = display_px(css_px(step[0]));
             gr.step[1] = display_px(css_px(step[1]));
             mark.kind = DISPLAY_MARK_GRADIENT;
-            mark.whole_px = canvas == NULL;
-            if (canvas != NULL) {
-                for (k = 0; k < 4; k++) mark.rect[k] = display_px(canvas[k]);
-            } else {
-                for (k = 0; k < 4; k++) mark.rect[k] = display_px(rect[k]);
-                bp_radii(box, rect, &mark);
-                bp_clip_to_area(box, rect, clip_kind, &mark);
-            }
             mark.gradient = display_list_add_gradient(st->out, &gr);
             display_list_append(st->out, &mark);
         }
+        JS_FreeValue(st->ctx, img);
+        free(url);
         free(item);
         free(origin);
         free(clip);
@@ -1153,26 +1324,6 @@ static ImageOrientation bp_image_orientation(JSContext *ctx, lxb_dom_element_t *
                                                                              CSS_KEYWORD_NONE));
 }
 
-/* The bitmap slot of `w` by `h` that box_paint_ready fills with `el`'s pixels. */
-static uint32_t bp_pend(BpState *st, lxb_dom_element_t *el, uint32_t w, uint32_t h, bool canvas)
-{
-    BpPendingImage *p;
-
-    if (st->npending == st->pending_cap) {
-        size_t cap = st->pending_cap ? st->pending_cap * 2 : 4;
-        BpPendingImage *v = lexbor_realloc(st->pending, cap * sizeof *v);
-
-        CHECK(v != NULL, "paint: OOM growing the images a walk waits to decode");
-        st->pending = v;
-        st->pending_cap = cap;
-    }
-    p = &st->pending[st->npending++];
-    p->bitmap = display_list_reserve_bitmap(st->out, w, h);
-    p->el = el;
-    p->canvas = canvas;
-    return p->bitmap;
-}
-
 /* An image's ink: its decoded frame, or, before its first decode in this flow, a slot of its natural size that
    box_paint_ready fills once the decode has run at the rest unit. A decode that produced no frame lays no mark. */
 static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
@@ -1190,7 +1341,7 @@ static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
         else bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
     } else {
         bitmap_image_size(st->ctx, img, &w, &h);
-        bp_image_mark(st, el, bp_pend(st, el, w, h, false), w, h, bp_image_orientation(st->ctx, el, img));
+        bp_image_mark(st, el, bp_pend(st, el, w, h, false, NULL), w, h, bp_image_orientation(st->ctx, el, img));
     }
     JS_FreeValue(st->ctx, img);
 }
@@ -1221,7 +1372,7 @@ static bool bp_replaced_canvas(BpState *st, lxb_dom_element_t *el)
 
     if (!JS_IsNull(wrapper) && canvas_bitmap_get(st->ctx, wrapper, &bm) && canvas_bitmap_is_backed(&bm) &&
         (!bm.painted || bm.premultiplied != NULL || bm.opaque))
-        bp_image_mark(st, el, bp_pend(st, el, bm.width, bm.height, true), bm.width, bm.height, IMAGE_ORIENTATION_TOP_LEFT);
+        bp_image_mark(st, el, bp_pend(st, el, bm.width, bm.height, true, NULL), bm.width, bm.height, IMAGE_ORIENTATION_TOP_LEFT);
     else
         bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
     JS_FreeValue(st->ctx, wrapper);
@@ -2782,7 +2933,9 @@ static bool bp_decode_pending(BoxPaintWalk *w)
         METRIC_ADD(paint_decode_rests, 1);
         return false;
     }
-    img = bp_image_record(w->st.ctx, p->el);
+    img = p->url != NULL
+              ? style_image_bitmap(document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(p->el)->owner_document)), p->url)
+              : bp_image_record(w->st.ctx, p->el);
     DCHECK(JS_IsObject(img), "an image mark's element lost its image data while the walk that laid it rested");
     rest_unit_begin(REST_UNIT_IMAGE_DECODE_BYTES);
     ended = bitmap_image_decode_step(w->st.ctx, img, &w->decoder);
@@ -2896,7 +3049,10 @@ bool box_paint_end(BoxPaintWalk *w)
     paint_order_free(w->order);
     image_decoder_free(w->decoder);
     canvas_flush_destroy(w->st.ctx, w->flush);
+    for (size_t k = 0; k < w->st.npending; k++) free(w->st.pending[k].url);
     free(w->st.pending);
+    for (size_t k = 0; k < w->st.nstyle; k++) free(w->st.style[k].url);
+    free(w->st.style);
     free(w);
     return ok;
 }

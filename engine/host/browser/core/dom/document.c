@@ -9,6 +9,7 @@
 #include "core/agent_state.h"
 #include "core/animation/animatable.h"
 #include "core/animation/animation_timeline.h"
+#include "core/animation/style_change_event.h"
 #include "solver/dom_cow.h"   /* dom_cow_note_created — a created node belongs to the flow's delta */
 #include "solver/c_alloc.h"   /* c_alloc_record: the address is a component record block */
 #include "solver/cow.h"       /* cow_capture_host_record: a Document's address is per-flow state that owns a
@@ -2756,7 +2757,9 @@ static int g_doc_load_stepid = -1;
 /* §13.2.7 step 8's task, over the Document object. Steps 8.4 and 8.5 are service workers' and WebDriver BiDi's,
    which are not built. */
 #define DOC_DCL_STAGES(X) \
-    X(DOC_DCL_FIRE, "HTML §13.2.7 \"The end\" step 8's task")
+    X(DOC_DCL_FIRE, "HTML §13.2.7 \"The end\" step 8's task") \
+    X(DOC_DCL_STYLE, "HTML §13.2.7 \"The end\" step 8's task, at its end — the style change event Chrome runs before " \
+                     "step 10 asks what delays the load event, which the images it fetches do")
 enum { DOC_DCL_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const doc_dcl_steps[] = { DOC_DCL_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -2766,6 +2769,7 @@ typedef struct {
     uint8_t     fphase;    /* the dispatch's own phase, held across a suspension */
     JSValue     ev;        /* the event being dispatched (owned), or JS_UNDEFINED */
     EventFireCb cb;        /* §2.9's dispatch request buffer */
+    StyleChangeWalk *walk; /* the style change event's, a re-derivable cache */
 } DocDclRun;
 
 static void doc_dcl_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -2776,6 +2780,7 @@ static void doc_dcl_visit(JSContext *ctx, void *st, JSStepVisit *v)
     if (!s->started) return;   /* the zeroed state owns nothing before its first step */
     v->val(ctx, &s->ev);
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
+    v->cache(ctx, (void **)&s->walk, style_change_walk_destroy);
 }
 
 static int doc_dcl_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
@@ -2793,6 +2798,7 @@ static int doc_dcl_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **o
             s->started = 1;
             s->fphase = 0;
             s->ev = JS_UNDEFINED;
+            s->walk = NULL;
             STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
             DCHECK(JS_IsSameValue(ctx, step_arg(&s->hdr, 0), d->doc_obj),
                    "§13.2.7 step 8's task was queued for an object that is not its realm's Document");
@@ -2810,7 +2816,13 @@ static int doc_dcl_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **o
         s->ev = JS_UNDEFINED;
         if (r < 0) return JS_STEP_ABRUPT;
         document_load_timing_mark(ctx, DOCUMENT_LOAD_TIMING_DCL_EVENT_END);                /* step 8.3 */
-        return JS_STEP_DONE;
+        STEP_GOTO(s->hdr.stage, DOC_DCL_STYLE, NULL);
+        return JS_STEP_YIELD;
+
+    STEP_ARM(DOC_DCL_STYLE);
+        JS_FreeValue(ctx, cb_result);
+        r = style_change_event_run(ctx, &s->hdr, &s->walk, ctx);
+        return r ? r : JS_STEP_DONE;
 }
 
 static const JSTrampStepDef doc_dcl_def = {
