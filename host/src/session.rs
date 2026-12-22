@@ -81,8 +81,9 @@ use crate::notice::{
     world_document,
 };
 use crate::operations::{self, Handed};
-use crate::panel_document::Panel;
 use crate::panel_document::{self, PanelIntent, PanelState, RowRef, Section, Tab};
+use crate::panel_document::{Panel, Room};
+use crate::panel_width::PanelWidth;
 use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
@@ -875,8 +876,11 @@ pub struct PanelLink {
     pub intents: Receiver<Found<Panel>>,
     /// The window's sink for whether the panel is docked.
     pub layout: Box<dyn FnMut(bool)>,
-    /// How many row slots the panel's document holds.
+    /// How many row slots the panel's document holds, and what the panel's area has room for.
     pub slots: usize,
+    pub room: Room,
+    /// Where the width the person gives it is kept.
+    pub width: PanelWidth,
     /// The window's sink for the confirmation it draws over everything (confirmation.rs), and the person's
     /// answers.
     pub confirm: Box<dyn FnMut(Option<Confirmation>)>,
@@ -1123,12 +1127,12 @@ impl PanelView {
     /// handed to the panel thread while the panel is open.
     fn show(&mut self, feed: &Feed, zone: &ZoneFetch, speakers: &[Speaker]) {
         if self.open {
-            let slots = self.link.slots;
+            let PanelLink { slots, room, .. } = self.link;
             let mut state = match self.tab {
-                Tab::Findings => self.findings.view(slots, feed, speakers),
-                Tab::Api => self.api.view(slots, feed, speakers),
-                Tab::NotSent => self.egress.view(slots, &|o, s, v| zone.grant(o, s, v)),
-                Tab::Gaps => self.gaps.view(slots),
+                Tab::Findings => self.findings.view(room, feed, speakers),
+                Tab::Api => self.api.view(room, feed, speakers),
+                Tab::NotSent => self.egress.view(room, &|o, s, v| zone.grant(o, s, v)),
+                Tab::Gaps => self.gaps.view(room),
             };
             let (requests, ways_in) = (
                 self.api.count(Section::Requests),
@@ -1164,7 +1168,7 @@ impl PanelView {
             let _ = self
                 .link
                 .to
-                .send(ChromeInput::State(Panel { slots, state }));
+                .send(ChromeInput::State(Panel { slots, state, room }));
         }
     }
 
@@ -1181,7 +1185,7 @@ impl PanelView {
         let to = self
             .shown
             .as_ref()
-            .and_then(|seen| record_list::moved(seen, self.link.slots, by));
+            .and_then(|seen| record_list::moved(seen, self.link.room.slots, by));
         let Some(to) = to else { return false };
         match self.tab {
             Tab::Findings => self.findings.show_from(to),
@@ -2843,6 +2847,19 @@ impl Session {
                 }
                 PersonAct::Key(_) => v.owed.push_back((None, act)),
                 PersonAct::PanelWheel(delta) => v.panel.wheel += delta,
+                PersonAct::PanelArea { width, height } => {
+                    let slots = v.panel.link.slots;
+                    let room = Room::of(width, height);
+                    // Named residual. Not covered: a window moved to a taller monitor than the one it opened on. Next
+                    // diff seats the panel's document again with the slots that one holds. Absence shows as empty space
+                    // under the panel's last row there.
+                    v.panel.link.room = Room {
+                        slots: room.slots.min(slots),
+                        ..room
+                    };
+                    v.panel.show(self.store.feed(), &self.zone, &self.speakers);
+                }
+                PersonAct::PanelWidth(width) => v.panel.link.width.write(width),
             }
         }
         let intents: Vec<(Intent, Modifiers)> =
@@ -3064,8 +3081,10 @@ impl Session {
                             "location": k.location, "keyCode": k.key_code, "modifiers": k.modifiers});
                         s.handed_person(i, "key", None, detail);
                     }
-                    PersonAct::PanelWheel(_) => {
-                        unreachable!("a wheel over the panel is owed to no document")
+                    PersonAct::PanelWheel(_)
+                    | PersonAct::PanelArea { .. }
+                    | PersonAct::PanelWidth(_) => {
+                        unreachable!("an act on the panel is owed to no document")
                     }
                 }
                 Ok(())
