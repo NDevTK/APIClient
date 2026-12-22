@@ -41,6 +41,12 @@ void selection_person_set(JSContext *ctx, lxb_dom_node_t *doc, const SelectionPo
 /* The selection of `control`'s document is in the control now, which the document states as a caret before it and fires nothing
    for. */
 void selection_enter_control(JSContext *ctx, lxb_dom_node_t *control);
+/* `host`, an editing host, gets the focus: the caret goes to the start of its content, as in Blink's
+   Element::UpdateSelectionOnFocus, unless the selection is in it.
+   Named residual. Not covered: a script that puts the selection in an editing host without the focus, which gives the host the
+   focus in Chrome 159.0.8154.112, and content at its start that is not rendered. Next diff builds: the focusing steps after a
+   Selection member's. Absence shows as: a page that calls only `getSelection().collapse(node)` leaving the keys at `body`. */
+void selection_enter_editing_host(JSContext *ctx, lxb_dom_node_t *host);
 /* The selection of `doc`; false where it is empty or outside the document tree. */
 bool selection_points(JSContext *ctx, lxb_dom_node_t *doc, SelectionPoints *out);
 /* A script moved a boundary point of `range`, a live range, which may be the selection's. */

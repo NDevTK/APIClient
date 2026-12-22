@@ -452,6 +452,8 @@ static bool is_editable(lxb_dom_element_t *el)
     return false;
 }
 
+bool html_editing_host_is_plain(lxb_dom_element_t *host) { return content_editable_state(host) == CE_PLAINTEXT_ONLY; }
+
 lxb_dom_element_t *html_editing_host_of(lxb_dom_node_t *n)
 {
     lxb_dom_element_t *e = n->type == LXB_DOM_NODE_TYPE_ELEMENT ? lxb_dom_interface_element(n)

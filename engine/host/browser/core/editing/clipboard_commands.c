@@ -10,6 +10,7 @@
 #include "core/editing/editing_text.h"
 #include "core/editing/editor.h"
 #include "core/events/clipboard_event.h"
+#include "core/html/global_attributes.h"
 #include "core/html/html_form.h"
 
 enum { CC_BEGIN = 0, CC_READ, CC_BEFORE, CC_EVENT, CC_PAGE };
@@ -52,6 +53,14 @@ JSValue clipboard_commands_target(JSContext *ctx, JSValueConst el)
     at = node_wrap(ctx, p.start_node->type == LXB_DOM_NODE_TYPE_ELEMENT ? p.start_node : flat_tree_parent(p.start_node));
     CHECK(!JS_IsException(at), "clipboard commands: OOM wrapping an event's target");
     return at;
+}
+
+/* Whether what is selected in the page can be edited there. */
+static bool cc_page_edits(JSContext *ctx)
+{
+    SelectionPoints p;
+
+    return selection_points(ctx, node_of(document_object(ctx)), &p) && html_editing_host_of(p.start_node) != NULL;
 }
 
 /* The selected text of `target`, a string, JS_UNDEFINED where nothing is selected. Owned. */
@@ -118,7 +127,7 @@ int clipboard_commands_run(JSContext *ctx, JSStepHdr *hdr, ClipboardCommandRun *
     }
     if (r->stage == CC_BEFORE) {
         /* beforecut is asked where there is something to edit, and neither event's answer changes what follows. */
-        if (c == EDITOR_COPY || editing_text_is(ctx, target)) {
+        if (c == EDITOR_COPY || editing_text_is(ctx, target) || cc_page_edits(ctx)) {
             if ((rc = cc_fire(ctx, r, target, c == EDITOR_COPY ? "beforecopy" : "beforecut", JS_UNDEFINED, &in, NULL, &held,
                               &data, out_cb, out_argc)))
                 return rc;
@@ -134,6 +143,7 @@ int clipboard_commands_run(JSContext *ctx, JSStepHdr *hdr, ClipboardCommandRun *
             if ((rc = inner_text_selection_run(ctx, hdr, &r->page, &p, &data))) return rc;
             system_clipboard_write_text(ctx, data);
             JS_FreeValue(ctx, data);
+            *edits = c == EDITOR_CUT;
         }
         r->stage = CC_BEGIN;
         return 0;
@@ -155,7 +165,7 @@ int clipboard_commands_run(JSContext *ctx, JSStepHdr *hdr, ClipboardCommandRun *
             JS_FreeValue(ctx, data);
             data = document_fully_active(ctx) ? cc_selected(ctx, target) : JS_UNDEFINED;
             *edits = c == EDITOR_CUT && !JS_IsUndefined(data);
-            if (c == EDITOR_COPY && document_fully_active(ctx) && !editing_text_is(ctx, target)) {
+            if (document_fully_active(ctx) && !editing_text_is(ctx, target) && (c == EDITOR_COPY || cc_page_edits(ctx))) {
                 SelectionPoints p;
 
                 /* A copy of nothing leaves the clipboard as it is. */

@@ -36,6 +36,8 @@
 #include <stddef.h>
 #include <string.h>
 
+#include <lexbor/html/tag.h>
+
 #include "check.h"
 #include "quickjs.h"
 #include "quickjs-step.h"
@@ -325,6 +327,45 @@ void selection_enter_control(JSContext *ctx, lxb_dom_node_t *control)
     visual_update_document_changed(lxb_dom_interface_document(sel_doc(s)));
     JS_FreeValue(ctx, parent);
     JS_FreeValue(ctx, sel);
+}
+
+/* The first Text node with more than white space under `host`, or the first element that shows without one; NULL for neither. */
+static lxb_dom_node_t *first_content(lxb_dom_node_t *host)
+{
+    lxb_dom_node_t *n = host;
+
+    for (;;) {
+        if (n->first_child != NULL) {
+            n = n->first_child;
+        } else {
+            while (n != host && n->next == NULL) n = n->parent;
+            if (n == host) return NULL;
+            n = n->next;
+        }
+        if (n->type == LXB_DOM_NODE_TYPE_TEXT) {
+            const lexbor_str_t *s = &((lxb_dom_character_data_t *)n)->data;
+
+            for (size_t i = 0; i < s->length; i++)
+                if (strchr(" \t\n\r\f", s->data[i]) == NULL) return n;
+        } else if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && lxb_html_tag_is_void(n->local_name) && n->ns == LXB_NS_HTML) {
+            return n;
+        }
+    }
+}
+
+void selection_enter_editing_host(JSContext *ctx, lxb_dom_node_t *host)
+{
+    lxb_dom_node_t *doc = lxb_dom_interface_node(host->owner_document), *n;
+    SelectionPoints p;
+
+    if (selection_points(ctx, doc, &p) && node_is_inclusive_ancestor(host, p.start_node) &&
+        node_is_inclusive_ancestor(host, p.end_node))
+        return;
+    n = first_content(host);
+    p = (SelectionPoints){ host, host, 0, 0, false };
+    if (n != NULL && n->type == LXB_DOM_NODE_TYPE_TEXT) p.start_node = p.end_node = n;
+    else if (n != NULL) p = (SelectionPoints){ n->parent, n->parent, node_index(n), node_index(n), false };
+    selection_person_set(ctx, doc, &p);
 }
 
 bool selection_points(JSContext *ctx, lxb_dom_node_t *doc, SelectionPoints *out)

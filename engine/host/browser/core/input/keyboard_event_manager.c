@@ -20,6 +20,7 @@
 #include "core/idl_slots.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
+#include "core/editing/editing_text.h"
 #include "core/editing/editor.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
@@ -27,6 +28,7 @@
 #include "core/events/keyboard_event.h"
 #include "core/events/pointer_event.h"
 #include "core/html/focus.h"
+#include "core/html/global_attributes.h"
 #include "core/html/html_form.h"
 #include "core/html/input_value.h"
 #include "core/html/text_control_change.h"
@@ -331,6 +333,14 @@ static bool key_edit_begin(KeyState *s, EditorCommand c, JSValueConst text)
     return true;
 }
 
+/* Whether an Enter ends a paragraph, as in an editing host of more than plain text without Shift, or a line. */
+static bool key_ends_paragraph(JSContext *ctx, KeyState *s)
+{
+    lxb_dom_element_t *host = editing_text_is(key_realm(s->target), s->target) ? NULL : html_editing_host_of(node_of(s->target));
+
+    return host != NULL && !html_editing_host_is_plain(host) && !(key_arg_u32(ctx, s, ARG_MODIFIERS) & ENGINE_KEY_SHIFT);
+}
+
 /* The stage an Enter that broke no line goes on at in an `input`: a person's uncommitted change is committed first. */
 static int key_enter_done(JSContext *ctx, KeyState *s)
 {
@@ -404,8 +414,9 @@ static int key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_c
         s->enter = key_is(ctx, s, "Enter");
         if (!document_fully_active(ctx) || !key_target(ctx, s)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
         next = key_clicks(ctx, s, KEYBOARD_ACTIVATION_PRESS)   ? KEY_CLICK
+             : key_edit_begin(s, !s->enter ? EDITOR_INSERT_TEXT : key_ends_paragraph(ctx, s) ? EDITOR_INSERT_PARAGRAPH
+                                                                                              : EDITOR_INSERT_LINE_BREAK, key_text(s)) ? KEY_EDIT
              : key_is(ctx, s, " ") && key_scroll_begin(ctx, s) ? KEY_SCROLL
-             : key_edit_begin(s, s->enter ? EDITOR_INSERT_LINE_BREAK : EDITOR_INSERT_TEXT, key_text(s)) ? KEY_EDIT
              : s->enter ? key_enter_done(ctx, s) : -1;
         if (next < 0) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
         STEP_GOTO(s->hdr.stage, next, &s->fphase, NULL);
@@ -425,7 +436,8 @@ static int key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_c
         JSContext *realm = key_realm(s->target);
 
         if (JS_IsUndefined(s->ev)) {
-            s->ev = input_event_new_to_fire(realm, "beforeinput", "insertText", s->text, document_window_of(node_of(s->target)));
+            s->ev = input_event_new_to_fire(realm, "beforeinput", "insertText", s->text, JS_UNDEFINED, JS_NULL,
+                                            document_window_of(node_of(s->target)));
             CHECK(!JS_IsException(s->ev), "keyboard event manager: OOM building a beforeinput event");
         }
         if ((r = key_fire(ctx, s, &in, out_cb, out_argc))) return r;
