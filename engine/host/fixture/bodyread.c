@@ -20,6 +20,7 @@ static void probes_bodyread(const char *js, Probe *tab, int *n) {
     static const char *const TEXT[] = {
         "\"body\":{\"encoding\":\"text\",\"nodes\":[{\"type\":\"string\",\"spans\":[{\"text\":\"hi \"},{" BR_HOLE, NULL };
     static const char *const WIDTH[] = { "{\"name\":\"w\",\"type\":\"number\",\"spans\":[{\"text\":\"1920\",\"root\":\"screen.width\",", NULL };
+    static const char *const UNDEF[] = { "{\"name\":\"gone\",\"type\":\"unknown\",\"spans\":[{\"root\":", NULL };
     static const char *const CLONE[] = { "\"encoding\":\"bytes\",\"nodes\":[{\"type\":\"bytes\",\"spans\":[{\"length\":1,\"base64\":\"Bw==\"},"
         "{\"length\":1,\"base64\":\"gA==\",\"root\":", "},{\"length\":1,\"base64\":\"CQ==\"}]", NULL };
     static const char *const CLONED[] = { "\"name\":\"n\"", NULL };
@@ -31,6 +32,7 @@ static void probes_bodyread(const char *js, Probe *tab, int *n) {
         { "body-form-concat", "/api/br/form", FORM, "a form text is not recorded as its decoded fields" },
         { "body-text", "/api/br/text", TEXT, "a plain text is not recorded as its own bytes and its unknown" },
         { "body-example", "/api/br/width", WIDTH, "an unknown's example does not stand in the body it was put in" },
+        { "body-undefined", "/api/br/undef", UNDEF, "a member whose example is undefined states a text JSON.stringify never writes" },
         { "body-clone", "https://x.test/api/br/clone", CLONE, "a cloned request does not state which of its body's bytes are unknown" },
         { "body-clone-read", "/api/br/cloned", CLONED, "a cloned response's body was not read" },
         { "body-not-json", "/api/br/broken", BROKEN, "a text that is no JSON is not recorded as the bytes sent" },

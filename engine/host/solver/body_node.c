@@ -172,16 +172,20 @@ static void spans_of(Spans *sp, JSValueConst v, const char *spell, const unsigne
     }
 }
 
-/* The spans of `v`, a primitive or an unknown. */
-static void spans_read(JSContext *ctx, Spans *sp, JSValueConst v)
+/* The spans of `v`, a primitive or an unknown. `as_json` when the text is a JSON value's: SerializeJSONProperty
+   (ECMA-262 §25.5.4.2) writes nothing for undefined, so an unknown whose example is that has no example text. */
+static void spans_read(JSContext *ctx, Spans *sp, JSValueConst v, bool as_json)
 {
     const char *s;
 
     if (concolic_is(v)) {
         unsigned char *mask;
         char *spell = concolic_shape_spell(v, &mask);
-        JSValue exv = concolic_example_present(v) ? concolic_example_string(ctx, v) : JS_UNDEFINED;
+        JSValue exv = concolic_example_present(v) ? concolic_example(ctx, v) : JS_UNDEFINED;
+        const bool unwritten = JS_IsUndefined(exv) && as_json;
 
+        JS_FreeValue(ctx, exv);
+        exv = concolic_example_present(v) && !unwritten ? concolic_example_string(ctx, v) : JS_UNDEFINED;
         s = JS_IsUndefined(exv) ? NULL : JS_ToCString(ctx, exv);
         CHECK(spell && mask && (s || JS_IsUndefined(exv)), "body node: OOM spelling an unknown in a request body");
         spans_of(sp, v, spell, mask, s);
@@ -277,7 +281,7 @@ static const char *unknown_type(JSValueConst v)
     }
 }
 
-BodyNode *body_node_leaf(JSContext *ctx, JSValueConst v)
+static BodyNode *leaf_read(JSContext *ctx, JSValueConst v, bool as_json)
 {
     BodyNode *leaf = node_new(NODE_LEAF);
 
@@ -290,7 +294,7 @@ BodyNode *body_node_leaf(JSContext *ctx, JSValueConst v)
         if (JS_IsString(ex) || JS_IsNumber(ex) || JS_IsBool(ex) || JS_IsNull(ex)) leaf->example_type = primitive_type(ex);
         JS_FreeValue(ctx, ex);
     }
-    spans_read(ctx, &leaf->spans, v);
+    spans_read(ctx, &leaf->spans, v, as_json);
     if (concolic_is(v)) {
         const char *ident = concolic_ident_c(v);
 
@@ -316,9 +320,11 @@ BodyNode *body_node_leaf(JSContext *ctx, JSValueConst v)
     return leaf;
 }
 
+BodyNode *body_node_leaf(JSContext *ctx, JSValueConst v) { return leaf_read(ctx, v, true); }
+
 BodyNode *body_node_text(JSContext *ctx, JSValueConst v)
 {
-    BodyNode *leaf = body_node_leaf(ctx, v);
+    BodyNode *leaf = leaf_read(ctx, v, false);
 
     leaf->type = "string";
     leaf->example_type = NULL;
@@ -406,7 +412,7 @@ static Member *member_add(BodyNode *node, BodyNode *child)
 static void member_name(JSContext *ctx, Member *m, JSValueConst name)
 {
     if (concolic_is(name)) {
-        spans_read(ctx, &m->name_spans, name);
+        spans_read(ctx, &m->name_spans, name, false);
         m->name = copy_n(concolic_shape_c(name), strlen(concolic_shape_c(name)));
     } else {
         const char *s = JS_ToCString(ctx, name);
