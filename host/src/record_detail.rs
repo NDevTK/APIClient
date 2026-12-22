@@ -515,6 +515,13 @@ fn observed(l: &mut Lines, row: &ObservedRow) {
             &RequestText::observed(&row.key.method, o),
             encoding(o.body.as_ref()),
         );
+        if o.beside > 0 {
+            let others = counted(o.beside as u64, "other request");
+            l.field(
+                "batch",
+                &format!("the page sent it together with {others}; here it is alone"),
+            );
+        }
         earlier_values(l, o);
         answer(l, &o.outcome);
         l.heading("Sent by this page");

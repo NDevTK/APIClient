@@ -899,6 +899,7 @@ mod tests {
                 }],
                 headers: vec![("x-key".to_owned(), "k1".to_owned())],
                 body: None,
+                beside: 0,
                 credentialed: true,
                 cookies: vec!["session".to_owned()],
                 outcome: Outcome::Answered {
