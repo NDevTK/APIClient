@@ -1520,6 +1520,14 @@ lxb_selectors_is_scope(const lxb_selectors_t *selectors,
            && node->parent->type == LXB_DOM_NODE_TYPE_DOCUMENT;
 }
 
+/* Selectors 4 §6.6 "Class selectors" and §6.7 "ID selectors": names are matched ASCII case-insensitively in a
+   document in quirks mode and are case-sensitive in any other. */
+static bool
+lxb_selectors_names_fold(const lxb_dom_node_t *node)
+{
+    return node->owner_document->compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS;
+}
+
 static bool
 lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
                     lxb_dom_node_t *node)
@@ -1577,7 +1585,7 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
             }
 
             return lxb_selectors_match_class(host_trg, &entry->selector->name,
-                                             true);
+                                             lxb_selectors_names_fold(node));
 
         case LXB_CSS_SELECTOR_TYPE_ATTRIBUTE:
             return lxb_selectors_match_attribute(selectors, entry->selector,
@@ -1672,8 +1680,13 @@ lxb_selectors_match_id(lxb_selectors_t *selectors,
 
     src = &selector->name;
 
-    return trg->length == src->length
-           && lexbor_str_data_ncasecmp(trg->data, src->data, src->length);
+    if (trg->length != src->length) {
+        return false;
+    }
+
+    return lxb_selectors_names_fold(node)
+           ? lexbor_str_data_ncasecmp(trg->data, src->data, src->length)
+           : lexbor_str_data_ncmp(trg->data, src->data, src->length);
 }
 
 static bool
