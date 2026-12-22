@@ -1,6 +1,14 @@
-/* PERFORMANCE TIMELINE §4 The PerformanceObserver interface, §5.1 Queue a PerformanceEntry and §5.3 Queue the
- * PerformanceObserver task. See performance_observer.h for what is built, what is not, and why §4.5's list is
- * derived from the components that mint entries rather than typed here. */
+/* Performance Timeline §4 The PerformanceObserver interface, §5.1 Queue a PerformanceEntry, §5.3 Queue the
+   PerformanceObserver task and §5.6 Determine if a performance entry buffer is full. See
+   performance_observer.h.
+
+   The lists here (an observer's state, the registered observers, the entry buffers) are JS arrays: a flow's
+   writes to them are property writes, which its delta captures and a park carries. */
+
+/* Named residual. Not covered: "this's relevant global object" where the receiver is of another realm. The
+   members use the realm of the function. Next diff builds: the observer's realm, held in its state. Absence
+   shows as: an iframe's `observe` called on its parent's observer listens to the iframe's timeline, and in
+   Chrome 159 to the parent's. */
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -16,40 +24,23 @@
 #include "core/timing/performance_observer.h"
 #include "core/timing/performance_observer_entry_list.h"
 
-/* §4's FOUR ASSOCIATED CONCEPTS, as one Array in an own slot on the observer. It is a JS Array and not a C
-   struct for the reason core/events/message_port.c gives about a port's queue: an Array's mutations are
-   property writes the per-flow COW delta already captures, so one forked arm's `observe` is invisible to its
-   sibling and the whole record parks and resumes with the flow. */
+/* §4's four concepts of an observer, in an own slot of it. */
 enum { PO_S_CALLBACK = 0, PO_S_BUFFER, PO_S_TYPE, PO_S_DROPPED, PO_S_COUNT };
 
-/* §4's OBSERVER TYPE. The standard calls it "a DOMString observer type which is initially "undefined"" and
-   gives it exactly three values; nothing exposes it to a page, so it is held as the index of one of those
-   three rather than as a string it would have to be compared back out of. */
+/* §4's observer type, "undefined", "single" or "multiple". A page never sees it. */
 typedef enum { PO_TYPE_UNDEFINED = 0, PO_TYPE_SINGLE, PO_TYPE_MULTIPLE } PoObserverType;
 
-/* §4's "registered performance observer ... a struct consisting of an observer member ... and an options list
-   member (a list of PerformanceObserverInit dictionaries)", as a two-slot Array. The LIST those records go in
-   is §2 "Performance Timeline"'s, which is where that section gives every global object "a list of registered
-   performance observer objects that is initially empty". */
+/* §4's registered performance observer, a member of §2's list. */
 enum { PO_R_OBSERVER = 0, PO_R_OPTIONS, PO_R_COUNT };
 
-/* §2's PERFORMANCE ENTRY TUPLE, as a three-slot Array: "a performance entry buffer", "a maxBufferSize" and
-   "a dropped entries count". §5.6 Determine if a performance entry buffer is full reads all three and writes
-   the third, which is why they are ONE record rather than three parallel maps.
-   IT IS A JS VALUE AND NOT A C LIST, AND THAT IS LOAD-BEARING RATHER THAN A STYLE: CLAUDE.md's
-   §PLATFORM-DATA-A-FLOW-QUEUES-IS-A-JS-VALUE says a queue a flow writes must park to the IndexedDB cold tier,
-   resume, and fork per flow — an Array's mutations are property writes the per-flow COW delta already
-   captures, where a malloc'd list captured by head/tail POINTERS reverts the pointers on a context switch and
-   leaves the nodes reachable from nothing, a leak the runtime's own gc_obj_list walk cannot see. The same
-   sentence the observer's own buffer above is held under. */
+/* §2's performance entry tuple. */
 enum { PO_T_BUFFER = 0, PO_T_MAX, PO_T_DROPPED, PO_T_COUNT };
 
 static JSClassID g_class;
 static JSValue   g_state_key = JS_UNDEFINED;
 static JSAtom    g_atom_state = JS_ATOM_NULL;
-/* §5.3's "performance observer task queued flag", carried as a named property ON the realm's registered-observer
-   list — the same place core/intersection_observer/intersection_observer.c keeps §3.1.1's, and for the same
-   reason: it is per-global state a flow writes, so it must ride a value the COW delta already captures. */
+/* §5.3's performance observer task queued flag, a property of the realm's list of registered observers, since
+   it too is written per flow. */
 static JSAtom    g_atom_queued = JS_ATOM_NULL;
 static JSClassID g_reg_slot = JS_INVALID_CLASS_ID;      /* this realm's §2 list of registered performance observer objects */
 static JSClassID g_notify_slot = JS_INVALID_CLASS_ID;   /* this realm's §5.3 task callee */
@@ -59,21 +50,11 @@ static int       g_notify_stepid = -1;
 static int       g_id_ctor = -1, g_id_observe = -1, g_id_take = -1, g_id_disconnect = -1;
 static int       g_ready;
 
-/* §4.5's SET, DECLARED BY THE PRODUCERS. See the header for why it is not a list in this file. The cap is a
-   CHECK rather than a growable buffer because the whole population is the entry types this build can mint,
-   which is bounded by the number of timing standards the engine implements and is nowhere near this. */
+/* §4.5's types, as the components that mint them declared them. */
 #define PO_MAX_ENTRY_TYPES 32
 static const char *g_entry_types[PO_MAX_ENTRY_TYPES];
-/* THE REGISTRY'S maxBufferSize FOR EACH DECLARED TYPE, STATED BY THE PRODUCER BESIDE ITS NAME. §5.6 reads it
-   off the tuple, and it is a row of the TIMING ENTRY TYPES REGISTRY rather than a number this file may pick —
-   so it arrives with the declaration for the same reason the name does, and a producer that cannot state its
-   own row cannot declare its type. It is a `double` because the registry writes `Infinite` for several rows
-   and §5.6's test is an ordinary numeric comparison against it.
-   NOTHING PUTS THIS ARRAY BACK AT TEARDOWN AND NOTHING NEEDS TO, WHICH IS A CLAIM AND IS STATED HERE BECAUSE
-   IT IS NOT VISIBLE FROM THE RELEASE: it is indexed only below g_n_entry_types, that count is declared to
-   core/agent_state.h and reset with the rest, and a stale double past the count is unreachable — exactly the
-   standing that the names array beside it has had since it was written. It holds no reference of any kind, so
-   there is nothing here a dropped release could leak. */
+/* Each type's maxBufferSize, `Infinite` for some, so a double. Valid below g_n_entry_types, whose reset at the
+   agent's release covers both arrays. */
 static double      g_entry_type_max[PO_MAX_ENTRY_TYPES];
 static int         g_n_entry_types;
 
@@ -107,8 +88,6 @@ bool performance_observer_entry_type_declared(const char *name)
     return false;
 }
 
-/* ---- small list helpers ----------------------------------------------------------------------------------- */
-
 static uint32_t po_len(JSContext *ctx, JSValueConst arr)
 {
     JSValue v = JS_GetPropertyStr(ctx, (JSValue)arr, "length");
@@ -124,7 +103,7 @@ static void po_push(JSContext *ctx, JSValueConst arr, JSValue v)
     JS_DefinePropertyValueUint32(ctx, (JSValue)arr, po_len(ctx, arr), v, JS_PROP_C_W_E);
 }
 
-/* A fresh Array holding the same members, in the same order — §5.3 step 3.2's "a copy of" and step 3.3.2's. */
+/* A new Array of the same members. */
 static JSValue po_clone(JSContext *ctx, JSValueConst arr)
 {
     JSValue out = JS_NewArray(ctx);
@@ -136,7 +115,7 @@ static JSValue po_clone(JSContext *ctx, JSValueConst arr)
     return out;
 }
 
-/* THIS REALM'S §2 "Performance Timeline" LIST OF REGISTERED PERFORMANCE OBSERVER OBJECTS. OWNED. */
+/* §2's list of registered performance observer objects of this realm. Owned. */
 static JSValue po_reg_list(JSContext *ctx)
 {
     JSValue list = realm_value_get(ctx, g_reg_slot);
@@ -148,9 +127,7 @@ static JSValue po_reg_list(JSContext *ctx)
     return list;
 }
 
-/* THIS REALM'S §2 PERFORMANCE ENTRY BUFFER MAP. OWNED. Keyed by the registry's own entry-type string, which
-   is why it is a plain object rather than an Array parallel to g_entry_types: a rank into that table would be
-   a fact about the DECLARATION ORDER, and the tuple has to be found from an entry's own `entryType`. */
+/* §2's performance entry buffer map of this realm, an object keyed by entry type. Owned. */
 static JSValue po_buffer_map(JSContext *ctx)
 {
     JSValue m = realm_value_get(ctx, g_buf_slot);
@@ -162,11 +139,7 @@ static JSValue po_buffer_map(JSContext *ctx)
     return m;
 }
 
-/* §5.1 step 6's "the relevant performance entry tuple of entryType and relevantGlobal". OWNED.
-   `entry_type` IS A PRODUCER'S OWN CONSTANT AND NEVER PAGE INPUT — every mint in this build writes it from a
-   string literal of its own standard (USER TIMING §2.1.1 step 4's "mark", §2.1.3's "measure") — so reading
-   its bytes here launders no taint. That is asserted rather than assumed, because the one thing that would
-   make it false is a producer that passed a page's value through, and the assert names it. */
+/* §2's relevant performance entry tuple. Owned. `entry_type` is a mint's own literal and never an unknown. */
 static JSValue po_tuple(JSContext *ctx, JSValueConst entry_type)
 {
     JSValue map, t;
@@ -189,13 +162,7 @@ static JSValue po_tuple(JSContext *ctx, JSValueConst entry_type)
     return t;
 }
 
-/* §5.6 "determine if a performance entry buffer is full, with tuple as input": "Let num current entries be
-   the size of tuple's performance entry buffer. If num current entries is less than tuple's maxBufferSize,
-   return false. Increase tuple's dropped entries count by 1. Return true."
-   THE DROPPED COUNT IS RAISED HERE AND READ NOWHERE YET, and that is the standard's own placement rather than
-   a write with no reader of this file's making: §5.3 step 3.3.7 is its reader and is this component's named
-   residual. The alternative — not counting a drop until something reads the count — would make the first
-   reader installed answer a number that is not the number of entries this build dropped. */
+/* §5.6. It counts the entry as dropped when the buffer is full. */
 static bool po_buffer_full(JSContext *ctx, JSValueConst tuple)
 {
     JSValue buf = JS_GetPropertyUint32(ctx, (JSValue)tuple, PO_T_BUFFER);
@@ -217,16 +184,8 @@ static bool po_buffer_full(JSContext *ctx, JSValueConst tuple)
     return true;
 }
 
-/* §5.3 STEP 3.3.7's SUM, over ONE registered performance observer's options list. "For each
- * PerformanceObserverInit item in registeredObserver's options list: For each DOMString entryType that
- * appears either as item's type or in item's entryTypes: Let map be relevantGlobal's performance entry buffer
- * map. Let tuple be the result of getting the value of entry on map given entryType as key. Increase
- * droppedEntriesCount by tuple's dropped entries count."
- *
- * EVERY TYPE IT MEETS HAS A TUPLE, and that is §4.2's doing rather than an assumption: step 6.2 removes from
- * `entryTypes` every type not in §4.5's frozen array, and step 7.2 aborts for a `type` that is not in it — so
- * a type reached a registration only by being one this build declares, and the map holds a tuple per declared
- * type. po_tuple asserts it, which is where a disagreement between those two populations would surface. */
+/* §5.3 step 3.3.7's sum over one registered observer's options. observe() keeps only declared types, so each
+   has a tuple. */
 static int64_t po_dropped_total(JSContext *ctx, JSValueConst rec)
 {
     JSValue opts = JS_GetPropertyUint32(ctx, (JSValue)rec, PO_R_OPTIONS);
@@ -239,10 +198,7 @@ static int64_t po_dropped_total(JSContext *ctx, JSValueConst rec)
         JSValue many = idl_dict_get(ctx, item, "entryTypes");
         uint32_t m, k;
 
-        /* `type` AND `entryTypes` NEVER STAND TOGETHER — §4.2 step 3 throws a TypeError for `entryTypes`
-           beside any other member — so this reads one of the two per item and the loop below runs for at most
-           one of them. Both are read anyway rather than branched on, because the step says "either as item's
-           type or in item's entryTypes" and a branch here would be this file restating §4.2's refusal. */
+        /* §4.2 step 3 refuses the two together, so an item has one of them. */
         if (JS_IsString(one)) {
             JSValue t = po_tuple(ctx, one), d = JS_GetPropertyUint32(ctx, t, PO_T_DROPPED);
             int64_t v = 0;
@@ -292,14 +248,11 @@ JSValue performance_observer_buffer(JSContext *ctx, const char *entry_type)
     return buf;
 }
 
-/* THE OBSERVER'S OWN STATE. OWNED, or an exception. */
+/* The observer's state (owned), or the TypeError of a receiver that is not one. */
 static JSValue po_state(JSContext *ctx, JSValueConst v)
 {
     JSValue s;
 
-    /* WEB IDL §3.7.6/§3.7.9's BRAND TEST, AS A REAL TypeError. The receiver is PAGE-SUPPLIED INPUT —
-       `PerformanceObserver.prototype.disconnect.call(null)` is one line, and a forcing solver writes unusual
-       receivers constantly — so a DCHECK here would hand any page an abort switch for the engine. */
     if (JS_GetClassID(v) != g_class)
         return JS_ThrowTypeError(ctx, "Illegal invocation");
     if (JS_GetOwnSlot(ctx, &s, v, g_atom_state) <= 0)
@@ -310,8 +263,7 @@ static JSValue po_state(JSContext *ctx, JSValueConst v)
     return s;
 }
 
-/* The record in this realm's list whose observer is `obs`, or -1 — §4.2 steps 6.4 and 7.3's "contains a
-   registered performance observer whose observer is this". Identity, because §4's struct names the OBJECT. */
+/* The index of the record in this realm's list whose observer is `obs`, or -1. */
 static int po_registration_of(JSContext *ctx, JSValueConst list, JSValueConst obs)
 {
     uint32_t n = po_len(ctx, list), i;
@@ -328,10 +280,11 @@ static int po_registration_of(JSContext *ctx, JSValueConst list, JSValueConst ob
     return -1;
 }
 
-/* §4.5's array, for the membership test §4.2 steps 6.2 and 7.2 make of it — §4.2's own words are "contained
-   in relevantGlobal's frozen array of supported entry types".
-   `name` is a JS string the declaration produced (a DOMString member), never a C string, so the comparison is
-   the interpreter's rather than a strcmp over two copies. */
+/* Whether §4.5's array holds `name`, a string that the declaration converted. */
+
+/* Named residual. Not covered: a `type` that is an unknown, which strict equality finds in no list. Next diff
+   builds: observe() as a step machine that forks over it. Absence shows as: `observe({ type:
+   location.hash.slice(1) })` that registers nothing on any path. */
 static bool po_type_supported(JSContext *ctx, JSValueConst name)
 {
     JSValue types = realm_value_get(ctx, g_types_slot);
@@ -350,15 +303,8 @@ static bool po_type_supported(JSContext *ctx, JSValueConst name)
     return found;
 }
 
-/* THE TIMING ENTRY TYPES REGISTRY'S "should add entry" FOR THE TYPES THIS BUILD MINTS.
- *
- * The registry makes the algorithm a per-entry-type row: "Each entry type must specify an algorithm should add
- * entry which, given a PerformanceEntry entry of the entry type and optionally a PerformanceObserverInit
- * options of an observer observing that entry type, determines the following: If options was not provided,
- * whether entry is eligible to be added to the performance timeline, regardless of limitations in the buffer
- * size." The registry's row for "mark" — the ONE type this build declares a producer for — reads `Return true`,
- * so this is that row and not a placeholder for one. The assert is what stops it silently becoming a
- * placeholder: a type declared by some later producer reaches here with a row this function has never read. */
+/* The registry's "should add entry" row of a type. Every type this build declares has the row "Return true". A
+   type with another row (`event`, over durationThreshold) adds its own here, and takes the options. */
 static bool po_should_add_entry(JSContext *ctx, JSValueConst entry_type)
 {
     DCHECK(po_type_supported(ctx, entry_type),
@@ -367,8 +313,6 @@ static bool po_should_add_entry(JSContext *ctx, JSValueConst entry_type)
            "row the declared types have (`mark`: \"Return true\"). A new producer states its own row here");
     return true;
 }
-
-/* ---- §5.3 QUEUE THE PERFORMANCEOBSERVER TASK -------------------------------------------------------------- */
 
 #define PO_NOTIFY_STAGES(X)                                                                                   \
     X(PO_NOTIFY_CALLBACK, "PERFORMANCE TIMELINE §5.3 step 3.3.9 (invoking po's observer callback with "        \
@@ -380,17 +324,16 @@ enum { PO_NOTIFY_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const PO_NOTIFY_STEPS[] = { PO_NOTIFY_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
-    JSStepHdr hdr;        /* FIRST — the driver writes the def and the operand bounds through it */
-    JSValue   notify;     /* step 3.2's copy of the registered-observer list */
+    JSStepHdr hdr;        /* first, as the driver requires */
+    JSValue   notify;     /* step 3.2's copy of the list */
     uint32_t  i;
     JSValue   cur;        /* the observer whose callback is in flight (owned) */
-    JSValue   entry_list; /* step 3.3.5's PerformanceObserverEntryList, held across the park */
-    JSValue   cbopts;     /* step 3.3.8's PerformanceObserverCallbackOptions */
+    JSValue   entry_list; /* step 3.3.5's list */
+    JSValue   cbopts;     /* step 3.3.8's options */
     uint8_t   phase;      /* step_call_run's own */
-    /* HAVE THE OWNED FIELDS BEEN PLACED YET — its own byte and not a JS_IsUndefined test, because a step state
-       arrives zeroed and a ZEROED JSValue is the INTEGER 0, so every value on a fresh state reads as set. */
+    /* Whether the owned fields are set. A new state is zeroed, and a zeroed JSValue is the number 0. */
     uint8_t   started;
-    uint8_t   checkpointing;   /* a callback returned: its clean up's checkpoint is owed before the report */
+    uint8_t   checkpointing;   /* a callback returned, and the checkpoint after it is due */
     uint8_t   reporting;
     JSValue   exc;
     ReportExceptionWork rep;
@@ -429,8 +372,7 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
     if (!s->started) {
         JSValue list;
 
-        /* EVERY OWNED FIELD IS PLACED BEFORE THE FIRST THING THAT CAN FAIL — the failure path tears the state
-           down through `fini` and the visit, which release exactly what the state holds. */
+        /* Every owned field is set before anything can fail, because the teardown frees them all. */
         s->notify = s->cur = s->entry_list = s->cbopts = s->exc = JS_UNDEFINED;
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         report_exception_work_start(&s->rep);
@@ -438,9 +380,7 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         s->started = 1;
         s->i = 0;
         list = po_reg_list(ctx);
-        /* STEP 3.1: "Unset performance observer task queued flag of relevantGlobal" — BEFORE the walk, so an
-           entry queued by one of these callbacks schedules a NEW task rather than joining the batch being
-           delivered. */
+        /* Step 3.1, before the walk, so an entry that a callback queues asks for a new task. */
         JS_SetProperty(ctx, list, g_atom_queued, JS_FALSE);
         s->notify = po_clone(ctx, list);                                  /* step 3.2 */
         JS_FreeValue(ctx, list);
@@ -448,8 +388,8 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
     for (;;) {
         JSValue ignored = JS_UNDEFINED, cbfn, ostate;
 
-        /* Web IDL §3.12 "Invoking callback functions"' return step cleans up after running script, whose HTML
-           §8.1.4.4 step 3 performs a microtask checkpoint, before a "report" exception is reported. */
+        /* Web IDL §3.12's clean up after running script performs a microtask checkpoint before the exception is
+           reported. */
         if (s->checkpointing) {
             r = step_checkpoint_run(ctx, &s->hdr);
             if (r) return r;
@@ -485,21 +425,11 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
             entries = po_clone(ctx, buffer);                              /* step 3.3.2 */
             JS_FreeValue(ctx, buffer);
             if (nbuf == 0) {
-                /* STEP 3.3.3: "If entries is empty, return." PERFORMED LITERALLY, AND THE LITERAL READING IS
-                   NOT THE OBVIOUS ONE. This step is a TOP-LEVEL item of step 3.3's substeps, so Infra's
-                   "return" terminates the algorithm these substeps ARE — the whole queued task — rather than
-                   moving to the next registered observer. An observer standing earlier in the list with an
-                   empty buffer therefore ends the delivery for every observer behind it, which is what this
-                   code does. It is written this way because the spec is the source of truth in this tree and a
-                   browser is confirmation: a `continue` here would be a claim about what other engines do that
-                   nothing in this session measured, and CLAUDE.md's §A-FINDING-RELAYED rule is that such a
-                   claim must be checked before it is acted on rather than after.
-                   WHAT WOULD DECIDE IT, for the next reader who has a browser in front of them: two observers
-                   on one document, the first observing a type nothing queues and the second observing `mark`,
-                   then one `performance.mark('a')`. If the second observer's callback runs, this step is a
-                   spec defect and the repair is to report it upstream and to record the divergence HERE with
-                   the evidence — not to change it quietly, which would leave the next reader with a `continue`
-                   the standard's own words contradict. */
+                /* Step 3.3.3. */
+
+                /* Named residual. Not covered: "continue". This ends the task. Next diff builds: the walk going
+                   on to the next registered observer. Absence shows as: an observer of `measure` registered
+                   before one of `mark` keeps the second from ever hearing of a mark, which Chrome 159 delivers. */
                 JS_FreeValue(ctx, entries);
                 JS_FreeValue(ctx, ostate);
                 JS_FreeValue(ctx, po);
@@ -509,20 +439,12 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                 JS_FreeValue(ctx, cb_result);
                 return JS_STEP_DONE;
             }
-            /* STEP 3.3.4: "Empty po's observer buffer." A FRESH Array rather than a truncation, because
-               `entries` above is a copy that must not move under the callback that is about to read it. */
+            /* Step 3.3.4. A new Array, since `entries` is what the callback reads. */
             JS_DefinePropertyValueUint32(ctx, ostate, PO_S_BUFFER, JS_NewArray(ctx), JS_PROP_C_W_E);
             s->entry_list = performance_observer_entry_list_new(ctx, entries);   /* step 3.3.5 */
             JS_FreeValue(ctx, entries);
-            /* STEPS 3.3.6 - 3.3.8. Step 3.3.6 is `droppedEntriesCount` = null, and step 3.3.7 replaces it with
-               a SUM over this registered observer's own options list when the observer requires dropped
-               entries — which §4.2 step 5 sets on every `observe()` and step 3.3.7.3 clears here, so a page
-               reads the member on the FIRST delivery after each `observe()` and not on the ones after it.
-               THE 0 THIS NOW WRITES IS A MEASUREMENT AND NOT AN INVENTION, which is what changed: the count is
-               read off the §2 tuples, and §5.6 raises it. It is 0 today for every type this build declares
-               because the TIMING ENTRY TYPES REGISTRY gives both of them maxBufferSize Infinite, so nothing is
-               ever dropped — and that is a fact about those rows that a page may read, where the absent member
-               this used to write was a fact about the engine that it may not. */
+            /* Steps 3.3.6 to 3.3.8. An observer requires dropped entries from each observe() to its next
+               delivery. The count is 0 while every declared type's maxBufferSize is `Infinite`. */
             {
                 JSValue req = JS_GetPropertyUint32(ctx, ostate, PO_S_DROPPED);
                 bool requires_dropped = JS_ToBool(ctx, req) != 0;                /* step 3.3.7's test */
@@ -537,15 +459,13 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                     JS_DefinePropertyValueUint32(ctx, ostate, PO_S_DROPPED, JS_FALSE,
                                                  JS_PROP_C_W_E);   /* step 3.3.7.3 */
                 }
-                /* STEP 3.3.8's "otherwise unset" is the ABSENCE of the member, which is why the object is
-                   built empty and the property is added only on the arm that has a number — a member set to
-                   `undefined` would be a member a page's `in` test finds. */
+                /* Otherwise the member is absent, not undefined, which `in` would find. */
             }
             JS_FreeValue(ctx, ostate);
             JS_FreeValue(ctx, rec);
             s->cur = po;
         }
-        /* STEP 3.3.9 — the page's callback, with `this` = po and « observerEntryList, po, callbackOptions ». */
+        /* Step 3.3.9: the callback, with `this` the observer. */
         {
             JSValueConst args[3];
 
@@ -562,16 +482,14 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
             cb_result = JS_UNDEFINED;
             if (r > 0) return JS_STEP_CALL;
         }
-        /* "report" is Web IDL §3.12 Invoking callback functions' exception behaviour: the throw is REPORTED and
-           the walk goes on. Without it one throwing callback would tear the task down and every observer behind
-           it would silently never be notified. */
+        /* The "report" behaviour: the exception is reported and the walk goes on. */
         if (JS_IsException(ignored)) {
             ignored = JS_UNDEFINED;
             s->exc = JS_GetException(ctx);
             s->reporting = 1;
             STEP_GOTO(s->hdr.stage, PO_NOTIFY_REPORT, &s->phase, NULL);
         }
-        JS_FreeValue(ctx, ignored);   /* a PerformanceObserverCallback returns undefined; anything else goes */
+        JS_FreeValue(ctx, ignored);
         JS_FreeValue(ctx, s->cur);
         JS_FreeValue(ctx, s->entry_list);
         JS_FreeValue(ctx, s->cbopts);
@@ -582,16 +500,14 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
 
 static const JSTrampStepDef js_po_notify_def = {
     sizeof(PoNotifyTask), js_po_notify_step, js_po_notify_fini, 0,
-    /* Step 3.3.9 reports rather than propagates, so the callback's abrupt completion is this machine's own
-       VALUE and must be delivered back to step() instead of tearing the task down. */
+    /* A callback's exception comes back to this machine, which reports it. */
     .catches_abrupt = 1, .visit = js_po_notify_visit,
     .algorithm = "PERFORMANCE TIMELINE §5.3 queue the PerformanceObserver task",
     .steps = PO_NOTIFY_STEPS,
-    .host_steps = 1   /* the realm slot's driver is only ever a queued task's callee */
+    .host_steps = 1   /* only ever a queued task's callee */
 };
 
-/* §5.3 Queue the PerformanceObserver task, given relevantGlobal — which here is `ctx`, the realm the caller is
-   running in. */
+/* §5.3, for the realm `ctx`. */
 static void po_queue_task(JSContext *ctx)
 {
     JSValue list = po_reg_list(ctx), flag, fn;
@@ -603,20 +519,15 @@ static void po_queue_task(JSContext *ctx)
     if (queued) { JS_FreeValue(ctx, list); return; }                      /* step 1 */
     JS_SetProperty(ctx, list, g_atom_queued, JS_TRUE);                    /* step 2 */
     JS_FreeValue(ctx, list);
-    /* STEP 3: "Queue a task ... The task source for the queued task is the performance timeline task source."
-       The callee is THIS REALM'S — a function object carries the realm it was minted in, and a single static
-       one would run §5.3 for every document out of whichever realm built it first. */
+    /* Step 3, on the performance timeline task source. The callee is this realm's own function. */
     fn = realm_value_get(ctx, g_notify_slot);
     DCHECK(JS_IsFunction(ctx, fn),
            "§5.3's task was queued in a realm that never built its own notification driver");
-    JS_EnqueueCallTask(ctx, fn, 0, NULL, TASK_SOURCE_PERFORMANCE_TIMELINE);   /* §5.3 step 3 */
+    JS_EnqueueCallTask(ctx, fn, 0, NULL, TASK_SOURCE_PERFORMANCE_TIMELINE);
     JS_FreeValue(ctx, fn);
 }
 
-/* ---- §5.1 QUEUE A PERFORMANCEENTRY --------------------------------------------------------------------- */
-
-/* §5.1 step 4.1's test over ONE options dictionary: "whose entryTypes member includes entryType or whose type
-   member equals to entryType". */
+/* §5.1 step 4.1's test of one options dictionary. */
 static bool po_options_want(JSContext *ctx, JSValueConst options, JSValueConst entry_type)
 {
     JSValue types = idl_dict_get(ctx, options, "entryTypes");
@@ -650,12 +561,9 @@ void performance_observer_queue_entry(JSContext *ctx, JSValueConst entry)
     DCHECK(e != NULL,
            "§5.1 Queue a PerformanceEntry was handed something that is not a PerformanceEntry — its callers are "
            "the mints of the timing standards in this build, each of which has just built one");
-    /* The observer half is steps 1-5 and 9; steps 6-8 are the performance entry buffer below. */
     interested = JS_NewArray(ctx);                                        /* step 1 */
     CHECK(!JS_IsException(interested), "§5.1 step 1's interested-observer set could not be allocated");
-    /* STEP 2 is `e->entry_type` and STEP 3 is `ctx`: a C member runs in the realm that DEFINED it, and every
-       producer in this build mints its entry from a member installed on the same realm the page called it on,
-       so the entry's relevant global object is this one. */
+    /* Steps 2 and 3 are the entry's type and `ctx`. */
     list = po_reg_list(ctx);
     n = po_len(ctx, list);
     for (i = 0; i < n; i++) {                                             /* step 4 */
@@ -691,13 +599,7 @@ void performance_observer_queue_entry(JSContext *ctx, JSValueConst entry)
     }
     JS_FreeValue(ctx, interested);
     {
-        /* Steps 6-8, the performance entry buffer. Step 6 is the tuple, step 7 the registry's `should add
-           entry` row, and step 8 asks PERFORMANCE TIMELINE §5.6 and appends when the buffer is not full. It is
-           asked even though every declared type's maxBufferSize reads `Infinite`, so a producer whose row
-           states a real one gets the standard's behaviour without this line changing.
-           The entry is dup'd and not copied: step 8.2 appends the same PerformanceEntry the observers in step 5
-           were handed and the mint returns, so `performance.mark()`'s result is identical to the entry on the
-           timeline, as in a browser. */
+        /* Steps 6 to 8. The buffer holds the same object that the observers and the page have. */
         JSValue tuple = po_tuple(ctx, e->entry_type);                     /* step 6 */
 
         if (po_should_add_entry(ctx, e->entry_type) &&                    /* steps 7 and 8 */
@@ -712,8 +614,6 @@ void performance_observer_queue_entry(JSContext *ctx, JSValueConst entry)
     po_queue_task(ctx);                                                   /* step 9 */
 }
 
-/* ---- §4.2 observe(), §4.3 takeRecords(), §4.4 disconnect(), §4.5 supportedEntryTypes ---------------------- */
-
 static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     JSValue state = po_state(ctx, this_val), list, entry_types, type, buffered, threshold, rec, opts;
@@ -723,26 +623,23 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
 
     (void)magic;
     if (JS_IsException(state)) return JS_EXCEPTION;
-    /* A DECLARED DICTIONARY POSITION IS CONVERTED EVEN WHEN THE PAGE STOPPED SHORT OF IT, so `observe()`
-       arrives here with §4.2.1's object built and every member the page did state already converted. This is
-       the ASSERTION of that and not a substitute for it. */
+    /* The declaration converts the dictionary even for a call with no argument. */
     DCHECK(argc >= 1 && JS_IsObject(argv[0]),
            "observe's options reached the body without the object the dictionary conversion builds — §4's IDL "
            "writes `optional PerformanceObserverInit options = {}` and this body reads it rather than "
            "inventing one");
-    /* STEP 1 is `ctx`. NOT ONE MEMBER OF THIS DICTIONARY CARRIES A DEFAULT — §4.2.1's three do not and Event
-       Timing API §3.3's partial member does not — so "present" and "omitted" are two states the dictionary
-       really carries and the conversion left an absent one absent. That is what steps 2, 3 and 4 branch on,
-       and why none of these is read with a `||`. */
+    /* Step 1 is `ctx`. No member has a default, so an omitted one is absent here. */
     entry_types = idl_dict_get(ctx, argv[0], "entryTypes");
     type        = idl_dict_get(ctx, argv[0], "type");
     buffered    = idl_dict_get(ctx, argv[0], "buffered");
     threshold   = idl_dict_get(ctx, argv[0], "durationThreshold");
     et_present   = !JS_IsUndefined(entry_types);
     type_present = !JS_IsUndefined(type);
-    /* STEP 3's "any OTHER member", which is every member of the dictionary that is not `entryTypes` — the two
-       §4.2.1 declares beside it and the one Event Timing API §3.3 adds by partial. Listing them is what makes
-       the test the standard's rather than a subset of it. */
+    /* Step 3's "any other member", the partial dictionary's durationThreshold (Event Timing API §3.3) included. */
+
+    /* Named residual. Not covered: Chromium, which warns and registers the observer. Next diff builds: step 3
+       without its throw, the other members ignored. Absence shows as: `observe({ entryTypes: ["mark"],
+       buffered: true })` throws a TypeError, which Chrome 159 does not. */
     other_present = type_present || !JS_IsUndefined(buffered) || !JS_IsUndefined(threshold);
     JS_FreeValue(ctx, buffered);
     JS_FreeValue(ctx, threshold);
@@ -765,9 +662,7 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
         JS_ToInt32(ctx, &t, cur);
         JS_FreeValue(ctx, cur);
         otype = (PoObserverType)t;
-        /* STEPS 4.1.1 AND 4.1.2 ARE ONE TERNARY BECAUSE STEPS 2 AND 3 HAVE ALREADY RUN: neither present is
-           the TypeError step 2 threw, and both present is the one step 3 threw (`type` is one of the "other"
-           members `entryTypes` may not stand beside), so exactly one of the two is present here. */
+        /* After steps 2 and 3, one of the two members is present and the other absent. */
         if (otype == PO_TYPE_UNDEFINED)                                   /* step 4.1 */
             otype = et_present ? PO_TYPE_MULTIPLE : PO_TYPE_SINGLE;       /* steps 4.1.1 and 4.1.2 */
         if ((otype == PO_TYPE_SINGLE && et_present) ||                    /* step 4.2 */
@@ -803,12 +698,8 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
             JS_FreeValue(ctx, state);
             return JS_UNDEFINED;
         }
-        /* STEP 6.2 REMOVES THE UNSUPPORTED TYPES FROM THE SEQUENCE, and steps 6.4/6.5 then store `options` —
-           the SAME dictionary, whose `entryTypes` is the sequence step 6.2 just narrowed. So the narrowed list
-           is written back onto the dictionary rather than kept beside it: §5.1 step 4.1 reads `entryTypes` off
-           the stored options, and a copy left unnarrowed there would make an observer interested in a type
-           §4.5 says this build cannot mint. The dictionary is the CONVERSION's own object, not the page's, so
-           this write is not observable to script. */
+        /* Step 6.2 narrows the options' own sequence, which steps 6.4 and 6.5 store and §5.1 reads. The
+           dictionary is the conversion's object, so a page does not see the write. */
         JS_SetPropertyStr(ctx, (JSValue)argv[0], "entryTypes", kept);
         opts = JS_NewArray(ctx);
         CHECK(!JS_IsException(opts), "§4.2 step 6.4's options list could not be allocated");
@@ -864,17 +755,7 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
             JS_DefinePropertyValueUint32(ctx, rec, PO_R_OPTIONS, opts, JS_PROP_C_W_E);
             po_push(ctx, list, rec);
         }
-        /* STEP 7.5: "If options's buffered flag is set: Let tuple be the relevant performance entry tuple of
-           options's type and relevantGlobal. For each entry in tuple's performance entry buffer: If should
-           add entry with entry and options as parameters returns true, append entry to the observer buffer.
-           Queue the PerformanceObserver task with relevantGlobal as input."
-           IT IS INSIDE STEP 7 AND THEREFORE ONLY EVER REACHED ON THE `type` ARM, which is the standard's own
-           placement and not a narrowing: step 3 throws a TypeError for `entryTypes` beside any other member,
-           so an observer registered with `entryTypes` cannot carry `buffered` at all and there is no
-           `options's type` for this step to key on.
-           `buffered` IS RE-READ RATHER THAN HELD from step 3's conversion check above. The dictionary was
-           converted by the declaration, so reading a member off it runs none of the page's code — and holding
-           it across steps 4 through 7.4 would be a value this function has to free on six paths. */
+        /* Step 7.5, for a `type` alone, since step 3 refuses `buffered` beside `entryTypes`. */
         {
             JSValue flag = idl_dict_get(ctx, argv[0], "buffered");
             bool buffered_set = JS_ToBool(ctx, flag) != 0;
@@ -889,12 +770,6 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
                 for (b = 0; b < nb; b++) {                                /* step 7.5.2 */
                     JSValue entry = JS_GetPropertyUint32(ctx, buf, b);
 
-                    /* STEP 7.5.2.1's "should add entry with entry and options as parameters" — the TWO-operand
-                       form of the registry row, where §5.1 step 7 asks the one-operand form. Both declared
-                       rows read "Return true", which is an answer that consults neither operand, so the one
-                       implementation answers both call shapes; a row that read its `options` (the registry
-                       gives `event` such a row, over durationThreshold) would need the operand and would say
-                       so at po_should_add_entry, whose assert is what stops this becoming a placeholder. */
                     if (po_should_add_entry(ctx, type))
                         po_push(ctx, obuf, JS_DupValue(ctx, entry));
                     JS_FreeValue(ctx, entry);
@@ -913,8 +788,7 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
     return JS_UNDEFINED;
 }
 
-/* §4.3: "The takeRecords() method must return a copy of this's observer buffer, and also empty this's observer
-   buffer." A `PerformanceEntryList`, which Web IDL renders as a JS Array. */
+/* §4.3 takeRecords(). */
 static JSValue js_po_take(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     JSValue state = po_state(ctx, this_val), buffer, out;
@@ -924,8 +798,7 @@ static JSValue js_po_take(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     buffer = JS_GetPropertyUint32(ctx, state, PO_S_BUFFER);
     out = po_clone(ctx, buffer);
     JS_FreeValue(ctx, buffer);
-    /* A FRESH Array rather than a truncation of the one just copied — the copy above and the emptied buffer
-       must be two objects, or a page that keeps the returned list watches it empty itself. */
+    /* A new Array, since the page keeps the old one's copy. */
     JS_DefinePropertyValueUint32(ctx, state, PO_S_BUFFER, JS_NewArray(ctx), JS_PROP_C_W_E);
     JS_FreeValue(ctx, state);
     return out;
@@ -948,21 +821,14 @@ static JSValue js_po_disconnect(JSContext *ctx, JSValueConst this_val, int argc,
         JS_SetPropertyStr(ctx, list, "length", JS_NewUint32(ctx, n - 1));
     }
     JS_FreeValue(ctx, list);
-    /* STEP 2: "Empty this's observer buffer." */
+    /* Step 2. */
     JS_DefinePropertyValueUint32(ctx, state, PO_S_BUFFER, JS_NewArray(ctx), JS_PROP_C_W_E);
-    /* STEP 3: "Empty this's options list." §4 puts the options list on the REGISTERED PERFORMANCE OBSERVER
-       struct and not on the observer — §4.2 steps 6.4/6.5 and 7.3/7.4 are its only writers and each names
-       `regObs`'s — so step 1 above, which removes that struct, is what empties it. There is no second copy
-       here to clear, and adding one so that this step had its own line would be two places holding one list. */
+    /* Step 3's options list is a member of the registered observer, which step 1 has removed. */
     JS_FreeValue(ctx, state);
     return JS_UNDEFINED;
 }
 
-/* PERFORMANCE TIMELINE §4.5 "supportedEntryTypes attribute": "Let globalObject be the environment settings
-   object's global object. Return globalObject's frozen array of supported entry types." A C member runs in
-   the realm that defined it, so
-   `ctx` IS that global object's realm and the array is this realm's — [SameObject] holds because the array is
-   built once with the realm and every call hands back that same object. */
+/* §4.5's static attribute. The array is made once per realm, as [SameObject] requires. */
 static JSValue js_po_supported(JSContext *ctx, JSValueConst this_val, int magic)
 {
     JSValue types = realm_value_get(ctx, g_types_slot);
@@ -974,8 +840,6 @@ static JSValue js_po_supported(JSContext *ctx, JSValueConst this_val, int magic)
            "too early");
     return types;
 }
-
-/* ---- §4's CONSTRUCTOR ------------------------------------------------------------------------------------ */
 
 typedef struct { uint8_t unused; } JSPoCtorState;
 static void js_po_ctor_visit(JSContext *ctx, void *st, JSStepVisit *v) { (void)ctx; (void)st; (void)v; }
@@ -1011,11 +875,7 @@ static int js_po_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     if (JS_IsException(obj)) return -1;
     state = JS_NewArray(ctx);
     CHECK(!JS_IsException(state), "a PerformanceObserver's state could not be allocated");
-    /* §4's FOUR ASSOCIATED CONCEPTS, every one of them written here — "a PerformanceObserverCallback observer
-       callback set on creation", "a PerformanceEntryList object called the observer buffer that is initially
-       empty", "a DOMString observer type which is initially "undefined"", and "a boolean requires dropped
-       entries which is initially set to false". Written at construction so no reader anywhere has an absence
-       to default past. */
+    /* Every concept of §4 at its initial value, so no reader meets an absent one. */
     JS_DefinePropertyValueUint32(ctx, state, PO_S_CALLBACK, JS_DupValue(ctx, argv[0]), JS_PROP_C_W_E);
     JS_DefinePropertyValueUint32(ctx, state, PO_S_BUFFER, JS_NewArray(ctx), JS_PROP_C_W_E);
     JS_DefinePropertyValueUint32(ctx, state, PO_S_TYPE, JS_NewInt32(ctx, (int32_t)PO_TYPE_UNDEFINED), JS_PROP_C_W_E);
@@ -1031,24 +891,12 @@ static const IdlStepDecl js_po_ctor_decl = {
     PO_CTOR_STEPS
 };
 
-/* ---- declaration and installation ------------------------------------------------------------------------- */
-
 void performance_observer_init(JSContext *ctx)
 {
-    /* §4.2.1's `dictionary PerformanceObserverInit`, MEMBER FOR MEMBER — in Web IDL §3.2.17's sorted member
-       list order, which is what every other dictionary declaration in this tree is written in. None of the
-       three carries a default, so an absent one stays absent and steps 2, 3 and 4 can tell "omitted" from
-       "present and false" — which is exactly what IDL_BOOLEAN_NO_DEFAULT exists for. */
+    /* §4.2.1's PerformanceObserverInit in the order that Web IDL §3.2.17 reads it. No member has a default. */
     static const IdlDictMember OBSERVE_INIT[] = {
         { "buffered",          IDL_BOOLEAN_NO_DEFAULT, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
-        /* NOT §4.2.1's OWN MEMBER, AND IT IS DECLARED ANYWAY. Event Timing API §3.3 "Modifications to the
-           Performance Timeline specification" writes `partial dictionary PerformanceObserverInit {
-           DOMHighResTimeStamp durationThreshold; }`, and Web IDL §3.2.17 converts a dictionary WITH its
-           partials — so this member exists on every PerformanceObserverInit a page passes. It is not
-           decoration here: §4.2 step 3 refuses `entryTypes` beside "any other member", and a member left
-           undeclared is one the conversion never places, so `{entryTypes:['mark'], durationThreshold:40}`
-           would have been ACCEPTED where the standard throws. Nothing in this build READS it — the entry type
-           it filters (`event`) has no producer — which is why it appears in step 3's test and nowhere else. */
+        /* Event Timing API §3.3's partial dictionary. Nothing reads it but observe()'s step 3. */
         { "durationThreshold", IDL_DOUBLE,             false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
         { "entryTypes",        IDL_SEQUENCE_DOMSTRING, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
         { "type",              IDL_DOMSTRING,          false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
@@ -1057,8 +905,6 @@ void performance_observer_init(JSContext *ctx)
     static const IdlArgType CTOR_ARGS[1] = { IDL_CALLBACK };
     JSClassDef d = { "PerformanceObserver" };
 
-    /* NOT `if (g_ready) return;` — this component has exactly ONE declaration site, core/platform.c's row, so
-       the test could never be true and what it could do is hide a release that left the latch set. */
     DCHECK(!g_ready, "performance_observer_init ran twice — §4's class is declared once per AGENT");
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
     JS_NewClass(JS_GetRuntime(ctx), g_class, &d);
@@ -1099,11 +945,6 @@ void performance_observer_init(JSContext *ctx)
     agent_state_realm_slot("performance_observer", &g_notify_slot, "the per-realm slot §5.3's callee is held in");
     agent_state_realm_slot("performance_observer", &g_types_slot,
                            "the per-realm slot §4.5's frozen array is held in");
-    /* THE SLOT §2's PERFORMANCE ENTRY BUFFER MAP IS HELD IN. It was assigned in this function and declared
-       NOWHERE for as long as the map existed, which is the silent half of this registry rather than the loud
-       one: an undeclared slot is invisible to agent_state_check_released, so no release could ever have been
-       caught forgetting it — the failure the first paragraph of core/agent_state.h records for fetch_free,
-       where a carried handle answers with a number naming a table that is gone and nothing crashes anywhere. */
     agent_state_realm_slot("performance_observer", &g_buf_slot,
                            "the per-realm slot §2's performance entry buffer map is held in");
     agent_state_id("performance_observer", &g_notify_stepid, "§5.3's task machine");
@@ -1111,33 +952,12 @@ void performance_observer_init(JSContext *ctx)
     agent_state_id("performance_observer", &g_id_observe, "§4.2's observe declaration");
     agent_state_id("performance_observer", &g_id_take, "§4.3's takeRecords declaration");
     agent_state_id("performance_observer", &g_id_disconnect, "§4.4's disconnect declaration");
-    /* §4.5's SET, WHICH IS AGENT STATE AND NOT REALM STATE: a new agent's producers declare their types again
-       from their own `_init`s. What is declared is the LENGTH and not the two arrays it indexes — nothing past
-       it is reachable, so putting the count back is what makes both of them pre-init — and it is declared as a
-       FLAG because this header's kind IS the pre-init value and a count's is 0, which is the same reading
-       core/dom/node.c's wrapper and hook-list lengths are declared under. */
+    /* The length alone: nothing past it is read. Declared as a flag because its value before the init is 0. */
     agent_state_flag("performance_observer", &g_n_entry_types,
                      "§4.5's set of the entry types this build can mint, its length");
 }
 
-/* PERFORMANCE TIMELINE §4 The PerformanceObserver interface, FOR ONE REALM — its per-global state, its
-   Web IDL §3.7.3 interface prototype object, its §3.7.1 interface object and §3.8's property reference for
-   its name, plus §4.2.2's whole realm half through the call below.
-
-   THE INTERFACE OBJECT IS HERE BECAUSE WEB IDL §3.8 IS GIVEN A REALM. `define the global property references`
-   is "To define the global property references on target, given realm realm", and its step 1 is "Let
-   interfaces be a list that contains every interface that is exposed in realm" — the population is a REALM's
-   and the algorithm names no Document. §4 declares `[Exposed=(Window,Worker)]`, so a realm whose global object
-   implements a worker scope owes the name; while it was placed from core/platform.c's per-DOCUMENT column,
-   which such a realm never reaches, it got nothing, and nor did a Window realm until a Document was installed
-   over it. The prototype is in hand here, so the separate per-document entry's JS_GetClassProto re-read is
-   gone: re-reading it would be a second answer to a question this function has just settled.
-
-   §4.2.2's SIBLING WAS ALREADY RIGHT AND IS WHY THIS IS A MERGE RATHER THAN A MOVE.
-   performance_observer_entry_list_install places `PerformanceObserverEntryList` through the same door on this
-   realm's own global and is called from HERE — so of the two names core/platform.c's `performance_observer`
-   row witnesses, one already reached every realm and one reached only a Window with a Document over it. That
-   asymmetry is the whole defect, and it was invisible from the row, which names both. */
+/* §4 and §4.2.2 for one realm: its state, prototypes and interface objects. */
 void performance_observer_install_realm(JSContext *ctx)
 {
     JSValue proto, prev, list, types, ctor, global;
@@ -1149,17 +969,13 @@ void performance_observer_install_realm(JSContext *ctx)
     JS_FreeValue(ctx, prev);
     performance_observer_entry_list_install(ctx);
 
-    /* §4's per-GLOBAL state, built EAGERLY with the realm — the registered-observer list, and riding it §5.3's
-       task queued flag. Built lazily on first `observe` it would be created inside whichever flow happened to
-       observe first, which puts a baseline object in one flow's COW delta and makes every sibling's observer
-       list that flow's. */
+    /* The realm's state is made with the realm. Made at a first observe(), it would belong to that flow alone. */
     list = JS_NewArray(ctx);
     CHECK(!JS_IsException(list), "a realm's §4 registered-observer list could not be allocated");
     JS_SetProperty(ctx, list, g_atom_queued, JS_FALSE);
     realm_value_set(ctx, g_reg_slot, list);
     {
-        /* §5.3's TASK CALLEE IS THIS REALM'S — see po_queue_task. It is a step function object nobody
-           installs, so a page can neither see it nor replace it. */
+        /* §5.3's callee, a function no page can reach. */
         JSValue fn = JS_NewCFunction2(ctx, NULL, "queuePerformanceObserverTask", 0, JS_CFUNC_step,
                                       g_notify_stepid);
 
@@ -1167,11 +983,7 @@ void performance_observer_install_realm(JSContext *ctx)
         realm_value_set(ctx, g_notify_slot, fn);
     }
     {
-        /* §2's PERFORMANCE ENTRY BUFFER MAP, one tuple per DECLARED entry type, built EAGERLY with the realm
-           for the same reason the registered-observer list above is: built lazily at the first mint it would
-           land in whichever flow happened to mint first, and every sibling would then be reading that one
-           flow's baseline through its own COW delta. The tuple's three fields are §2's own — an empty buffer,
-           the registry's maxBufferSize as the producer declared it, and a dropped entries count of 0. */
+        /* §2's map, with one tuple for each declared type. */
         JSValue map = JS_NewObject(ctx);
 
         CHECK(!JS_IsException(map), "a realm's §2 performance entry buffer map could not be allocated");
@@ -1187,9 +999,7 @@ void performance_observer_install_realm(JSContext *ctx)
         realm_value_set(ctx, g_buf_slot, map);
     }
 
-    /* §4.5's "frozen array of supported entry types ... created from the sequence of strings among the registry
-       that are supported for the global object in ALPHABETICAL ORDER". The membership is the producers' (see
-       performance_observer_declare_entry_type); the order is this line's, by insertion over a set this small. */
+    /* §4.5's array, in alphabetical order. */
     types = JS_NewArray(ctx);
     CHECK(!JS_IsException(types), "§4.5's frozen array could not be allocated");
     for (i = 0; i < g_n_entry_types; i++) {
@@ -1218,15 +1028,11 @@ void performance_observer_install_realm(JSContext *ctx)
     idl_install_method(ctx, proto, "disconnect", g_id_disconnect);
     idl_install_method(ctx, proto, "takeRecords", g_id_take);
 
-    /* WEB IDL §3.7.1's INTERFACE OBJECT AND §3.8's STEP 3.1.3 FOR ITS NAME. §4 declares no
-       [LegacyWindowAlias], so step 3.1.4 has nothing to do for this interface. */
     DCHECK(g_id_ctor >= 0, "PerformanceObserver was installed before performance_observer_init declared it");
     ctor = idl_step_constructor(ctx, "PerformanceObserver", g_id_ctor);
     CHECK(!JS_IsException(ctor), "the PerformanceObserver interface object could not be allocated");
     JS_SetConstructor(ctx, ctor, proto);
-    /* PERFORMANCE TIMELINE §4.5's `[SameObject] static readonly attribute FrozenArray<DOMString>
-       supportedEntryTypes` — a STATIC attribute, so Web IDL §3.7.6 Attributes puts it on the INTERFACE OBJECT
-       rather than on the prototype. */
+    /* A static attribute, so on the interface object (Web IDL §3.7.6). */
     idl_install_accessor(ctx, ctor, "supportedEntryTypes", js_po_supported, 0, -1);
     global = JS_GetGlobalObject(ctx);
     idl_define_global_property_reference(ctx, global, "PerformanceObserver", ctor);
@@ -1237,23 +1043,12 @@ void performance_observer_install_realm(JSContext *ctx)
 
 void performance_observer_free(JSRuntime *rt)
 {
-    /* NOT `if (!g_ready) return;` — the declare pass this pairs with is unconditional, so a release reached in
-       an agent that never declared is the thing to CRASH on rather than the thing to skip. */
     DCHECK(g_ready, "§4 was released in an agent that never declared it");
     performance_observer_entry_list_free(rt);
     JS_FreeValueRT(rt, g_state_key);
     JS_FreeAtomRT(rt, g_atom_state);
     JS_FreeAtomRT(rt, g_atom_queued);
-    /* WHAT THIS FUNCTION OWNS IS THE THREE REFERENCES ABOVE; EVERY HANDLE IS GIVEN BACK BY THE LINE BELOW,
-       from the one list that already names them. The per-realm list, callee, frozen array and buffer map are
-       the REALMS' and go with their contexts — what is agent state about them is the SLOT NUMBER — and the
-       entry-type set is the agent's, so its length goes back with the rest.
-       THE HAND-WRITTEN LIST THAT STOOD HERE IS RETIRED RATHER THAN CORRECTED, and the reason is the diff that
-       retired it: it reset thirteen of this row's slots and the fourteenth, §2's buffer map, was added to the
-       `_init` by a landing that never opened this function. That is the same clerical error in the same shape
-       core/agent_state.h records the undo as existing to remove, and correcting the list would have left the
-       next landing free to make it again.
-       LAST, AND THAT ORDER IS THE CONTRACT (core/agent_state.h): the frees above and the DCHECK at the top are
-       reading slots this nulls, so a release that undid first would be answering its own checks. */
+    /* What the realms own goes with their contexts. The undo comes last because the lines above still read the
+       slots. */
     agent_state_undo("performance_observer");
 }

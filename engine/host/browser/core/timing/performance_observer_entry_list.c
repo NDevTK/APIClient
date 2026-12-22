@@ -1,6 +1,5 @@
-/* PERFORMANCE TIMELINE §4.2.2 The PerformanceObserverEntryList interface, and §5.5 Filter buffer by name and
- * type — the algorithm its three members are the whole of. See the header for why the list is a JS Array and
- * why there is no constructor. */
+/* Performance Timeline §4.2.2 The PerformanceObserverEntryList interface and §5.5 Filter buffer by name and
+   type. See performance_observer_entry_list.h. */
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -13,25 +12,19 @@
 #include "core/timing/performance_observer_entry_list.h"
 
 static JSClassID g_class;
-static JSValue   g_list_key = JS_UNDEFINED;   /* the entry-list slot's key, as a private Symbol */
+static JSValue   g_list_key = JS_UNDEFINED;   /* the entry list's slot key, a private Symbol */
 static JSAtom    g_atom_list = JS_ATOM_NULL;
 static int       g_id_get = -1, g_id_by_type = -1, g_id_by_name = -1;
 static int       g_ready;
 
-/* WHICH OF §4.2.2's THREE MEMBERS IS ASKING. All three are §5.5 with two of its three inputs decided by the
-   member rather than by the page (§4.2.2.1 passes null and null, §4.2.2.2 null and the argument, §4.2.2.3 the
-   argument and either null or the second argument), so they are ONE body under a magic and never three. */
+/* The three members, which are §5.5 with some of its inputs null. */
 typedef enum { PEL_ALL = 0, PEL_BY_TYPE, PEL_BY_NAME } PelMember;
 
-/* THE OBJECT'S §4.2.2 ENTRY LIST. OWNED. */
+/* The object's entry list (owned), or the TypeError of a receiver that is not one, which is page input. */
 static JSValue pel_list(JSContext *ctx, JSValueConst v)
 {
     JSValue list;
 
-    /* WEB IDL §3.7.6's BRAND TEST, AND IT IS A REAL TypeError RATHER THAN AN ASSERT. The receiver is
-       PAGE-SUPPLIED INPUT — `PerformanceObserverEntryList.prototype.getEntries.call(null)` is one line a
-       forcing solver writes constantly — so a DCHECK here would hand any page an abort switch for the engine.
-       core/idl_args.h states the same rule for every other brand in this tree. */
     if (JS_GetClassID(v) != g_class)
         return JS_ThrowTypeError(ctx, "Illegal invocation");
     if (JS_GetOwnSlot(ctx, &list, v, g_atom_list) <= 0)
@@ -53,48 +46,23 @@ static uint32_t pel_len(JSContext *ctx, JSValueConst arr)
     return n;
 }
 
-/* §5.5 STEP 2.1 / 2.2's "is not identical to" — over the value the entry actually holds.
- *
- * THE ENTRY'S OWN FIELDS ARE JSValues AND NOT C STRINGS (core/timing/performance_entry.h states why: a name
- * can be unknown external input and a C string would launder the taint), so the comparison is Web IDL's on the
- * values rather than a strcmp on two copies.
- *
- * NAMED RESIDUAL — AN ENTRY WHOSE `name` IS UNKNOWN EXTERNAL INPUT IS COMPARED CONCRETELY HERE.
- *   WHAT IS NOT COVERED. `performance.mark(location.hash)` stores a name this engine has not determined, and
- *     §5.5 step 2.2 then asks an identity question over it. This answers it with the interpreter's strict
- *     equality, which is FALSE for an unknown against any string — one world, chosen, where the run has
- *     observed nothing that decides it. `entryType` is not in this residual: every producer in this build
- *     mints it as a constant of its own standard (USER TIMING §2.2.1 step 4's "mark"), so step 2.1's operand
- *     is never unknown and the two steps are not the same case wearing one name.
- *   WHAT THE NEXT DIFF BUILDS. A filter that, where either operand is unknown, leaves BOTH worlds standing —
- *     the entry kept and the entry dropped — so the arm in which the page's `getEntriesByName` finds its entry
- *     is explored rather than decided here. What must exist afterward is a seam this algorithm can ASK at;
- *     there is none inside a plain C member body, which is the reason this is a residual and not an `if`.
- *   HOW ITS ABSENCE WOULD SHOW. A page that marks with an attacker-controlled name and then reads the marks
- *     back by name sees an empty list on every arm, and any endpoint it would have built out of that entry is
- *     never derived. */
+/* §5.5 step 2's "is not identical to", over the entry's own values. */
+
+/* Named residual. Not covered: an entry whose `name` is an unknown, which strict equality finds different from
+   every string. Next diff builds: these members as step machines that fork where an operand is unknown. Absence
+   shows as: a page that marks with `location.hash` and reads the mark back by name finds none on any path. */
 static bool pel_identical(JSContext *ctx, JSValueConst want, JSValueConst have)
 {
     return JS_IsStrictEqual(ctx, want, have);
 }
 
-/* §5.5's step 3: "Sort results's entries in chronological order with respect to startTime".
- *
- * INSERTION, SO IT IS STABLE, and stability is what carries the arrival order of two entries the sort cannot
- * separate. `n` here is one observer's buffer between two turns of the event loop, so the quadratic is over a
- * handful of entries and the alternative — a comparison function the page could observe running — is not one
- * a C activation may host at all.
- *
- * NAMED RESIDUAL — AN ENTRY WHOSE `startTime` IS NOT A CONCRETE NUMBER HOLDS ITS ARRIVAL POSITION.
- *   WHAT IS NOT COVERED. USER TIMING §2.2.1 step 5 takes `markOptions`'s `startTime` from the page, and
- *     CLAUDE.md §Solver-half's rule is that opacity SURVIVES numeric coercion — so a mark made with an unknown
- *     start time carries an unknown here. Two such entries, or one against a number, are not ordered.
- *   WHAT THE NEXT DIFF BUILDS. An ordering that treats an undecided comparison as a fork rather than as a tie,
- *     so both orders of the pair are explored; what must exist afterward is the same asking seam the name
- *     residual above names, reached from a sort rather than from a filter.
- *   HOW ITS ABSENCE WOULD SHOW. `performance.mark('a', {startTime: Number(location.hash.slice(1))})` followed
- *     by a concrete later mark yields one order from `getEntries()` where a browser's answer depends on the
- *     value, so a page that reads `entries[0].name` takes one arm and the other is never reached. */
+/* §5.5 step 3, sort by startTime. Insertion, so entries with equal times keep their order; linear for a buffer
+   already in order. */
+
+/* Named residual. Not covered: an entry whose startTime is an unknown, which keeps its position, and which no
+   entry passes. Next diff builds: the fork that the residual above names, at the comparison. Absence shows as:
+   `performance.mark("a", { startTime: Number(location.hash.slice(1)) })` before another mark, whose order never
+   varies. */
 static void pel_sort(JSContext *ctx, JSValueConst arr)
 {
     uint32_t n = pel_len(ctx, arr), i, j;
@@ -118,7 +86,7 @@ static void pel_sort(JSContext *ctx, JSValueConst arr)
             DCHECK(pe != NULL, "§5.5's sort met something that is not a PerformanceEntry");
             if (!JS_IsNumber(pe->start_time)) { JS_FreeValue(ctx, prev); break; }
             JS_ToFloat64(ctx, &pk, pe->start_time);
-            swap = pk > ck;   /* STRICTLY greater, so equal start times keep their arrival order */
+            swap = pk > ck;   /* equal times keep their order */
             if (!swap) { JS_FreeValue(ctx, prev); break; }
             JS_DefinePropertyValueUint32(ctx, (JSValue)arr, j, prev, JS_PROP_C_W_E);
             j--;
@@ -127,8 +95,7 @@ static void pel_sort(JSContext *ctx, JSValueConst arr)
     }
 }
 
-/* §5.5 Filter buffer by name and type, over `buffer` with `name` and `type` — each either a real value or
-   JS_NULL, which is this file's spelling of the standard's null. */
+/* §5.5. `name` and `type` are JS_NULL for the standard's null. */
 static JSValue pel_filter(JSContext *ctx, JSValueConst buffer, JSValueConst name, JSValueConst type)
 {
     JSValue result = JS_NewArray(ctx);                                   /* step 1 */
@@ -156,8 +123,6 @@ static JSValue pel_filter(JSContext *ctx, JSValueConst buffer, JSValueConst name
     return result;                                                       /* step 4 */
 }
 
-/* §4.2.2.1, §4.2.2.2 and §4.2.2.3 — one body, because all three are §5.5 with the member deciding which of its
-   inputs are null. Each returns a `PerformanceEntryList`, which Web IDL renders as a JS Array. */
 static JSValue js_pel_get(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     JSValue list = pel_list(ctx, this_val), r;
@@ -179,9 +144,7 @@ static JSValue js_pel_get(JSContext *ctx, JSValueConst this_val, int argc, JSVal
                "getEntriesByName reached its body without the `name` its declaration requires — §4.2.2.3's "
                "first argument is REQUIRED and the declaration's arity check is what refuses a bare call");
         name = argv[0];
-        /* §4.2.2.3: "type set to null if optional entryType is omitted, or set to the method's input type
-           parameter otherwise". OMITTED is the question, so it is asked of the declaration rather than of the
-           value: `getEntriesByName('a', undefined)` passed a value and §4.2.2.3 makes it the type. */
+        /* Omitted is asked of the call: an explicit undefined is a value, and becomes the type. */
         if (idl_arg_given(argc, argv, 1)) type = argv[1];
         break;
     default:
@@ -209,8 +172,7 @@ JSValue performance_observer_entry_list_new(JSContext *ctx, JSValueConst entries
     obj = JS_NewObjectProtoClass(ctx, proto, g_class);
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj)) return obj;
-    /* §4.2.2's entry list, "initialized upon construction" — DEFINED as an own property rather than assigned,
-       because an assignment is [[Set]] and would consult a prototype chain. See core/idl_slots.h. */
+    /* Defined and not assigned, since an assignment consults the prototype chain. */
     JS_DefinePropertyValue(ctx, obj, g_atom_list, JS_DupValue(ctx, entries), 0);
     return obj;
 }
@@ -221,8 +183,6 @@ void performance_observer_entry_list_init(JSContext *ctx)
     static const IdlArgType BY_NAME_ARGS[2] = { IDL_DOMSTRING, IDL_DOMSTRING };
     JSClassDef d = { "PerformanceObserverEntryList" };
 
-    /* NOT `if (g_ready) return;` — this component has exactly ONE declaration site (its owner's `_init`), so
-       the test could never be true and what it could do is hide a release that left the latch set. */
     DCHECK(!g_ready, "performance_observer_entry_list_init ran twice — §4.2.2's class is declared once per AGENT");
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
     JS_NewClass(JS_GetRuntime(ctx), g_class, &d);
@@ -238,17 +198,7 @@ void performance_observer_entry_list_init(JSContext *ctx)
     idl_optional_from(1);                /* `getEntriesByName(DOMString name, optional DOMString type)` */
     g_ready = 1;
 
-    /* EVERY SLOT THIS FILE HOLDS FOR THE AGENT, DECLARED — and it declared NONE of them until now, so
-       agent_state_check_released has never once been able to ask about §4.2.2. That is the silent half of
-       core/agent_state.h rather than the loud one: a release left with a slot still set is caught at the
-       release column, and an UNDECLARED slot is a question nothing anywhere asks, so no run of this project
-       could ever have reported one. The seven were in fact put back by hand, which is the state that reads as
-       safe and is not — it is correct only while whoever edits this function remembers, which is the shape
-       that already cost this row its §2 buffer map and cost `user_timing` four slots of one landing.
-       THE ROW IS `performance_observer` AND NOT THIS FILE, because a sub-component names the row whose
-       RELEASE reaches it: this file's `_init` is called from performance_observer_init and its `_free` from
-       performance_observer_free, and core/platform.c has no row of its own for §4.2.2. Each `what` therefore
-       names §4.2.2 itself, since it is read out of a report headed by the owner's name. */
+    /* Declared under performance_observer's row, whose release reaches this file (core/agent_state.h). */
     agent_state_class("performance_observer", &g_class,
                       "§4.2.2's PerformanceObserverEntryList class, and this file's declaration latch's twin");
     agent_state_value("performance_observer", &g_list_key, "§4.2.2's entry-list slot key");
@@ -267,7 +217,6 @@ void performance_observer_entry_list_install(JSContext *ctx)
     prev = JS_GetClassProto(ctx, g_class);
     DCHECK(JS_IsNull(prev), "performance_observer_entry_list_install ran twice in one realm");
     JS_FreeValue(ctx, prev);
-    /* §4.2.2's IDL inherits nothing, so this chains to %Object.prototype%. */
     proto = JS_NewObject(ctx);
     CHECK(!JS_IsException(proto), "PerformanceObserverEntryList.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "PerformanceObserverEntryList");
@@ -276,9 +225,6 @@ void performance_observer_entry_list_install(JSContext *ctx)
     idl_install_method(ctx, proto, "getEntriesByName", g_id_by_name);
     JS_SetClassProto(ctx, g_class, JS_DupValue(ctx, proto));
 
-    /* §3.7.1's INTERFACE OBJECT. §4.2.2 declares no constructor, so `new PerformanceObserverEntryList()` is a
-       TypeError — and the NAME's presence is what a feature-detecting bundle reads, and what
-       `entries instanceof PerformanceObserverEntryList` needs. */
     global = JS_GetGlobalObject(ctx);
     idl_define_global_property_reference(ctx, global, "PerformanceObserverEntryList",
                                          idl_interface_object(ctx, "PerformanceObserverEntryList", proto));
@@ -288,22 +234,8 @@ void performance_observer_entry_list_install(JSContext *ctx)
 
 void performance_observer_entry_list_free(JSRuntime *rt)
 {
-    /* NOT `if (!g_ready) return;` — the declare pass this pairs with is unconditional, so a release in an
-       agent that never declared is the thing to CRASH on rather than the thing to skip. */
     DCHECK(g_ready, "§4.2.2 was released in an agent that never declared it");
-    /* The prototypes and interface objects are the REALMS' and go with their contexts. What this file owns is
-       the two below; every HANDLE it holds is put back by the owner's agent_state_undo, which is why none of
-       them is assigned here any more.
-       THE RESET IS NOT MERELY DERIVED, IT HAS MOVED — and that is the point rather than a side effect. This
-       release runs in the MIDDLE of performance_observer_free's cascade, so a reset written here would put
-       §4.2.2's class id back at 0 while the rest of that release is still running; core/dom/abstract_range.c
-       and core/dom/range.c each record in their own words what that costs, which is why core/agent_state.h
-       puts the reset at the ROW's last line and nowhere else. The class id going back to 0 is unchanged and
-       its reason is unchanged — a class is registered in a RUNTIME, and JS_NewClassID returns the number it
-       is handed rather than minting a fresh one, so a carried id names a class in a runtime that is gone.
-       THE LAST LINE IS A CLAIM AND NOT A RESET: it writes no slot, which is the whole reason it can be made
-       from inside a cascade, and without it the owner's undo would put these seven back whether this release
-       ran or not — the one direction the release check is structurally blind to. */
+    /* The rest is reset by the owner's agent_state_undo, at the end of its own release. */
     JS_FreeValueRT(rt, g_list_key);
     JS_FreeAtomRT(rt, g_atom_list);
     agent_state_reached("performance_observer");
