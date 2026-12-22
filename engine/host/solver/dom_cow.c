@@ -114,6 +114,7 @@ static int g_dom_undo_n = 0, g_dom_undo_cap = 0;
 int g_dom_capture = 0;
 static JSContext *g_cow_ctx = NULL;   /* the context the change hooks run in (set at init) */
 static bool dom_node_is_flows(const lxb_dom_node_t *n);
+static lxb_dom_node_t *dom_root_of(lxb_dom_node_t *n);
 
 /* THE KEYED KINDS: an entry over a value whose whole state its unapply snapshots and its restore puts back —
    kind 0 over (element, namespace, local name), kind 3 and kind 7 over a node's bytes, kind 8 over a node's node
@@ -1060,6 +1061,13 @@ static void dom_undo_push(DomUndo u) {
        allocator that can sell a flow and nothing after it reads anything a sale can move. */
     dom_site_note();
 }
+/* Whether (ns, local) is an identity the name index reads and `el` hangs in a tree another flow reads. The index
+   then holds the value for that tree, and the tree's root was linked by a captured link whose unapply takes only
+   the values its kind-9 entries recorded, so a value written after the link needs an entry of its own. */
+static bool dom_attr_is_indexed_for_others(lxb_dom_element_t *el, const char *ns, const char *local) {
+    if (ns != NULL || (strcmp(local, "id") != 0 && strcmp(local, "name") != 0)) return false;
+    return !dom_node_is_flows(dom_root_of(lxb_dom_interface_node(el)));
+}
 /* Record (element, namespace, local name)'s BASELINE: the bytes and the Attr node serving them. The node carries
    its own concolic value, which the heap delta restores with it.
    THE PREFIX IS READ OFF THE ATTRIBUTE, NEVER TAKEN FROM THE CALLER. It is only ever consulted by a restore
@@ -1070,7 +1078,8 @@ static void dom_undo_push(DomUndo u) {
    markup said `xlink:href`.
    No entry when the write changes only the running flow's own state: the element, the attribute serving the
    identity and `incoming` (the node a list write places, or NULL) were all born after its last fork, so no other
-   flow reads them. Kind 3's capture takes the same test over its node.
+   flow reads them, and the name index holds the value for no tree another flow reads
+   (dom_attr_is_indexed_for_others). Kind 3's capture takes the first test over its node.
    A list write is never held: the node it places may leave another identity whose entry stands later in the
    head, and that entry's unapply puts the node back only if an entry after it has taken the node off this
    element first. */
@@ -1090,7 +1099,8 @@ static void dom_attr_capture(lxb_dom_element_t *el, const char *ns, const char *
     if (!g_dom_capture) return;
     a = dom_attr_get_ns(el, ns, local);
     if (dom_node_is_flows(lxb_dom_interface_node(el)) && (!a || dom_node_is_flows(lxb_dom_interface_node(a))) &&
-        (!incoming || dom_node_is_flows(lxb_dom_interface_node(incoming)))) {
+        (!incoming || dom_node_is_flows(lxb_dom_interface_node(incoming))) &&
+        !dom_attr_is_indexed_for_others(el, ns, local)) {
         DOM_KEYED_ARM(DOM_KEYED_ATTR, g_dom_keyed_own);
         return;
     }

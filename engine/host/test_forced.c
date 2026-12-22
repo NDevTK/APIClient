@@ -2382,6 +2382,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pieceslice.h"
 #include "fixture/indexgate.h"
 #include "fixture/docnamed.h"
+#include "fixture/nameinner.h"
 #include "fixture/windowname.h"
 #include "fixture/twinread.h"
 #include "fixture/requestsink.h"
@@ -3113,6 +3114,7 @@ TF_DOCS[] = {
     { "indexgatepos", HTML_INDEXGATEPOS },
     { "indexgatefrom", HTML_INDEXGATEFROM },
     { "docnamed", HTML_DOCNAMED },
+    { "nameinner", HTML_NAMEINNER },
     { "windowname", HTML_WINDOWNAME },
     { "clobber", HTML_CLOBBER },
     { "srcreach", HTML_SRCREACH },
