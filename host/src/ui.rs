@@ -78,14 +78,51 @@ pub struct Environments {
     pub ratio: f64,
 }
 
-/// The areas of one display reading, in logical pixels: the page's, the chrome's and the panel's viewports, and
-/// the client window.
+/// The page's, the chrome's and the panel's viewports on a display, in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Areas {
     page: Rect,
     chrome: Rect,
     panel: Rect,
+}
+
+/// The display's readings one viewer was stated, the page's session or a surface's thread, each numbered on its own.
+struct Viewer {
+    /// The viewport and the client window of the last.
+    viewport: Rect,
     window: Rect,
+    /// The readings that followed the one the window opened on.
+    readings: u32,
+}
+
+impl Viewer {
+    /// The reading of `viewport` on `display`, where either changed since the last. One too small to hold a whole CSS
+    /// pixel states nothing, and the viewer keeps the last until the window grows.
+    fn next(&mut self, display: &Display, viewport: Rect) -> Option<(u32, String)> {
+        let whole = |r: Rect| r.width.round() >= 1.0 && r.height.round() >= 1.0;
+        let window = display.outer;
+        if (self.viewport, self.window) == (viewport, window) || !whole(viewport) || !whole(window)
+        {
+            return None;
+        }
+        (self.viewport, self.window) = (viewport, window);
+        self.readings += 1;
+        let reading = environment::reading(self.readings, display, viewport);
+        Some((self.readings, reading))
+    }
+
+    /// Whether `frame` is of the last reading: the engine rasterizes a viewport to every pixel it touches.
+    fn drew(&self, frame: &Frame, ratio: f64) -> bool {
+        let px = |v: f64| (v.round() * ratio).ceil() as u32;
+        (frame.width(), frame.height()) == (px(self.viewport.width), px(self.viewport.height))
+    }
+}
+
+/// The window's viewers.
+struct Viewers {
+    page: Viewer,
+    chrome: Viewer,
+    panel: Viewer,
 }
 
 /// The window's end of the solver panel: its frames, the zone's word on whether it is docked, and where the
@@ -152,11 +189,9 @@ pub struct Ui {
     scale: f64,
     /// The window's inner area, in logical pixels, as the platform last reported it.
     inner: Option<Rect>,
-    /// The display as the platform last reported it, the areas the last reading stated (the page's, the
-    /// chrome's and the panel's viewports, and the client window), and how many readings followed the first.
+    /// The display as the platform last reported it, and what each viewer was stated of it, once the window opened.
     display: Option<Display>,
-    stated: Option<Areas>,
-    readings: u32,
+    viewers: Option<Viewers>,
     pointer: Pointer,
 }
 
@@ -197,8 +232,7 @@ impl Ui {
             scale: 1.0,
             inner: None,
             display: None,
-            stated: None,
-            readings: 0,
+            viewers: None,
             pointer: Pointer::default(),
         }
     }
@@ -318,6 +352,7 @@ impl Ui {
                 self.wanted_width = inner.width - (x - held);
                 self.panel_width = panel_width(inner.width, self.wanted_width);
                 self.wanted_width = self.panel_width;
+                self.state_reading();
             }
             (PointerKind::Release, Some(_)) if act.button == 0 => {
                 self.edge_let_go();
@@ -375,54 +410,46 @@ impl Ui {
                 width: self.panel_width,
                 ..below
             },
-            window: display.outer,
         }
     }
 
-    /// The display's next reading, stated to the person's world, the chrome and the panel when the areas moved
-    /// since the last one: CSSOM View §13.1's resize steps observe each viewport that changed. Areas too small to
-    /// hold a whole CSS pixel state nothing, and each document keeps the last reading until the window grows.
-    /// The panel's edge states where it was let go, and nothing while it is dragged.
+    /// The display's next reading, stated to each viewer whose viewport or window changed since its last: CSSOM View
+    /// §13.1's resize steps observe each. While the person holds the panel's edge, the page and the panel are each stated
+    /// the next once they drew the last, so both follow the edge as fast as they draw and no width waits behind another;
+    /// a viewer with no frame, which has nothing to show late, is stated each. The release states the width it left.
     fn state_reading(&mut self) {
-        let Some(display) = self.display.filter(|_| self.dragged.is_none()) else {
+        let Some(display) = self.display else {
             return;
         };
         let areas = self.areas(&display);
-        let whole = |r: &Rect| r.width.round() >= 1.0 && r.height.round() >= 1.0;
-        if self.stated == Some(areas)
-            || ![areas.page, areas.chrome, areas.panel, areas.window]
-                .iter()
-                .all(whole)
-        {
-            return;
-        }
-        self.readings += 1;
-        let call = self.readings;
+        let ratio = environment::device_ratio(&display);
+        let held = self.dragged.is_some();
+        let v = self
+            .viewers
+            .as_mut()
+            .expect("the window's display and its viewers are kept together");
+        let ready =
+            |v: &Viewer, f: &Option<Frame>| !held || f.as_ref().is_none_or(|f| v.drew(f, ratio));
+        let page = ready(&v.page, &self.page)
+            .then(|| v.page.next(&display, areas.page))
+            .flatten();
+        let panel = ready(&v.panel, &self.panel)
+            .then(|| v.panel.next(&display, areas.panel))
+            .flatten();
         // A chrome or panel thread that has ended takes nothing.
-        let _ = self
-            .chrome_acts
-            .send(ChromeInput::Resize(environment::reading(
-                call,
-                &display,
-                areas.chrome,
-            )));
-        let _ = self
-            .panel_link
-            .acts
-            .send(ChromeInput::Resize(environment::reading(
-                call,
-                &display,
-                areas.panel,
-            )));
-        self.act(PersonAct::Resize {
-            call,
-            reading: environment::reading(call, &display, areas.page),
-        });
-        self.act(PersonAct::PanelArea {
-            width: areas.panel.width.round() as u32,
-            height: areas.panel.height.floor() as u32,
-        });
-        self.stated = Some(areas);
+        if let Some((_, reading)) = v.chrome.next(&display, areas.chrome) {
+            let _ = self.chrome_acts.send(ChromeInput::Resize(reading));
+        }
+        if let Some((_, reading)) = panel {
+            let _ = self.panel_link.acts.send(ChromeInput::Resize(reading));
+            self.act(PersonAct::PanelArea {
+                width: areas.panel.width.round() as u32,
+                height: areas.panel.height.floor() as u32,
+            });
+        }
+        if let Some((call, reading)) = page {
+            self.act(PersonAct::Resize { call, reading });
+        }
     }
 
     /// The person's input while a confirmation is shown, which nothing beneath it takes: a click on its Confirm
@@ -539,7 +566,16 @@ impl Shell for Ui {
         self.inner = Some(display.inner);
         self.display = Some(display);
         let areas = self.areas(&display);
-        self.stated = Some(areas);
+        let viewer = |viewport| Viewer {
+            viewport,
+            window: display.outer,
+            readings: 0,
+        };
+        self.viewers = Some(Viewers {
+            page: viewer(areas.page),
+            chrome: viewer(areas.chrome),
+            panel: viewer(areas.panel),
+        });
         let to = self
             .environment
             .take()
@@ -690,5 +726,41 @@ mod tests {
             250.0,
             "a window too narrow for both"
         );
+    }
+
+    #[test]
+    fn a_viewer_is_stated_what_changed_and_drew_what_it_was_stated() {
+        let r = |width, height| Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
+        let mut display = Display {
+            inner: r(800.0, 600.0),
+            outer: r(800.0, 600.0),
+            monitor: r(1600.0, 900.0),
+            work_area: r(1600.0, 900.0),
+            scale_factor: 1.5,
+            depth: 24,
+        };
+        let mut v = Viewer {
+            viewport: r(401.0, 500.0),
+            window: display.outer,
+            readings: 0,
+        };
+        assert_eq!(v.next(&display, r(401.0, 500.0)), None);
+        assert_eq!(v.next(&display, r(0.2, 500.0)), None, "no whole pixel");
+        let (call, reading) = v.next(&display, r(301.0, 500.0)).expect("narrower");
+        assert_eq!(
+            (call, &*reading),
+            (1, "viewport-size 1 301,500\nwindow-rect 1 0,0,800,600\n")
+        );
+        display.outer.x = 5.0;
+        assert_eq!(v.next(&display, r(301.0, 500.0)).expect("moved").0, 2);
+        let frame =
+            |w: u32, h: u32| Frame::new(w, h, vec![0; (w * h * 4) as usize]).expect("whole");
+        assert!(v.drew(&frame(452, 750), 1.5));
+        assert!(!v.drew(&frame(602, 750), 1.5), "the width before");
     }
 }
