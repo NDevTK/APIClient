@@ -317,8 +317,6 @@ long pending_index_answered_total(void);
 long pending_index_declined_total(void);
 long pending_index_dropped_total(void);
 long pending_index_keyed_now(void);
-/* `fn` on each record a register or a written stub's bytes name, once. */
-void pending_index_records_each(void (*fn)(JSValueConst rec, void *opaque), void *opaque);
 
 /* ---- teardown -------------------------------------------------------------------------------------------- */
 

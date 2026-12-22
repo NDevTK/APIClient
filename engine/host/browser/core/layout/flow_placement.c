@@ -18,74 +18,72 @@
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
-/* The facts a record holds about a box, one row each: its name, its type and the header entry that states it. A box
-   holds the facts that were written for it and pays for no other, since a job holds an entry per box of the
-   document and most facts are about few boxes (a float, a table, a run beside a block). The writers are different
-   components at different moments, so any fact can be the first a box is given. */
+/* ONE ENTRY PER BOX AND TWO FACTS IN IT, WHICH IS ONE TABLE AND NOT TWO. The two questions a whole-tree
+   geometry walk asks about a box are keyed on the same element, go stale on the same events and live in the
+   same span, so two tables would be two probe implementations, two growth policies and two key spaces over
+   one key — and the origin's own check reads BOTH facts of a box in one lookup, which two tables would make
+   two. `has_top` and `has_origin` are separate because the two are written by DIFFERENT components at
+   DIFFERENT moments: core/layout/block_flow.c's walk reports a top for every box it places whether or not
+   anybody asks its origin, and core/layout/flow_position.c records an origin for boxes §9.4.1 never stacks. */
 typedef struct {
-    FlowPoint                at;
-    const lxb_dom_element_t *cb;   /* the containing block of CSS 2.1 §10.1's second case, NULL on every other arm */
-} FpOrigin;
-
-/* `v` is owned. `closed` is the stack having answered; `again` counts the boxes a re-derivation of the closed stack
-   (layout_job_shed's residency span) has appended again, each asserted equal to the one recorded. */
-typedef struct {
-    BlockFlowAnonBox *v;
-    size_t            n, cap, again;
-    bool              closed;
-} FpAnon;
-
-/* `v` is owned; `closed` is the search having ended. */
-typedef struct {
-    lxb_dom_element_t **v;
-    size_t              n, cap;
-    bool                closed;
-} FpFloats;
-
-typedef lxb_dom_node_t *FpNode;
-
-#define FP_FACTS(X)                                                                                              \
-    X(top, CssPx) X(origin, FpOrigin) X(bfc_entry, FlowBfcEntry) X(bfc_top, CssPx)                               \
-    X(children_style, BoxTreeChild) X(inline_context, bool) X(inline_scan, BlockFlowInlineScan)                  \
-    X(anon, FpAnon) X(run_first, FlowRunStart) X(run_after, FlowRunStart) X(run_top_first, CssPx)                \
-    X(run_top_after, CssPx) X(table_box, CssPx) X(anon_table, CssPx) X(floats, FpFloats)                         \
-    X(float_scan, FpNode) X(float_box, FlowFloatBox) X(float_avoid, FlowFloatAvoid)
-
-typedef enum {
-#define X(name, type) FP_##name,
-    FP_FACTS(X)
-#undef X
-    FP_KINDS
-} FpKind;
-
-#define FP_SIZE(type) ((sizeof(type) + FP_FACT_ALIGN - 1) / FP_FACT_ALIGN * FP_FACT_ALIGN)
-#define FP_FACT_ALIGN ((size_t)8)
-
-static const uint16_t fp_size[FP_KINDS] = {
-#define X(name, type) FP_SIZE(type),
-    FP_FACTS(X)
-#undef X
-};
-
-#define X(name, type) \
-    _Static_assert(_Alignof(type) <= FP_FACT_ALIGN, "a placement fact needs more alignment than its entry gives");
-FP_FACTS(X)
-#undef X
-
-/* One box's facts: `has` is the set of kinds present, and `v` holds them in the order of FpKind. */
-typedef struct {
-    uint32_t has;
-    uint32_t bytes;   /* of `v` */
-    uint64_t v[];
+    CssPx                    top;
+    FlowPoint                origin;
+    /* THE CONTAINING BLOCK THE ORIGIN WAS DERIVED FROM, and NULL for every other arm — which is the whole of
+       what the origin's check needs to know about how the value was produced. core/layout/flow_position.c's
+       §10.1 SECOND case is the only arm with an equation over another box's recorded origin; the root arm,
+       the out-of-flow arms and the §17.5 table arms each derive their point some other way, so a non-NULL
+       here says "this point is that equation" and a NULL says "this component has no second route to it". */
+    const lxb_dom_element_t *origin_cb;
+    /* CSS 2.2 §9.2.1.1's anonymous block boxes of this box, appended by its stack; owned. `has_anon` is the
+       stack having answered, which closes the list. `anon_again` counts the boxes a re-derivation of the closed
+       stack (layout_job_shed's residency span) has appended again, each asserted equal to the one recorded. */
+    BlockFlowAnonBox        *anon;
+    size_t                   anon_n, anon_cap, anon_again;
+    /* The stack's state at the run that starts this container's content (`run_first`, on the container's
+       entry) and at the run after this box (`run_after`, on the box's entry). */
+    FlowRunStart             run_first, run_after;
+    /* The top of the line boxes of the run this box starts or follows (flow_placement.h). */
+    CssPx                    run_top_first, run_top_after;
+    /* CSS 2.1 §17.4's table box on this table element's wrapper stack; the wrapper of the anonymous table whose
+       run this part opens, on its container's stack. */
+    CssPx                    table_box_top, anon_table_top;
+    /* CSS 2.2 §9.5's floats in the context this box establishes, in document order (owned), closed by
+       `has_floats`, and the node that search examines next while it is stopped. */
+    lxb_dom_element_t      **floats;
+    size_t                   floats_n, floats_cap;
+    lxb_dom_node_t          *float_scan;
+    /* CSS 2.2 §9.4.2's establishing condition over this block container's content, closed by
+       `has_inline_context`, and the scan's place while it is stopped. */
+    bool                     inline_context;
+    BlockFlowInlineScan      inline_scan;
+    /* §9.5.1's margin box of this float, in its context root's content-box frame. */
+    FlowFloatBox             float_box;
+    /* Where this box's block formatting context puts it, and its top content edge there (flow_placement.h). */
+    FlowBfcEntry             bfc_entry;
+    CssPx                    bfc_top;
+    /* §9.5's placement of a box beside the context's floats (flow_placement.h). */
+    FlowFloatAvoid           float_avoid;
+    bool                     has_top;
+    bool                     has_origin;
+    bool                     has_anon;
+    bool                     has_run_first, has_run_after, has_table_box, has_floats, has_float_scan;
+    bool                     has_float_box, has_bfc_entry, has_bfc_frame, has_float_avoid;
+    bool                     has_inline_context, has_inline_scan, has_anon_table;
+    /* box_tree.h's children style ask over this box: the last member it asked, the end once it asked them all. */
+    BoxTreeChild             children_style;
+    bool                     has_children_style;
+    bool                     has_run_top_first, has_run_top_after;
 } FpEntry;
-_Static_assert(FP_KINDS <= 32, "FpEntry.has is one bit per kind of fact");
 
-/* One table slot: the key, and its entry, owned by the record. `el` NULL is empty; nothing is removed, so there
-   are no tombstones. */
+/* One table slot: the key, and the entry held out of line. An entry carries several concolic lengths, each
+   with its facts inline, so the table holds pointers: a probe touches only keys, and growing the table moves
+   a pointer per box rather than every entry. `el` NULL is empty; nothing is removed, so there are no
+   tombstones. The entry is owned by the record. */
 typedef struct FpSlot {
     const lxb_dom_element_t *el;
     FpEntry                 *e;
 } FpSlot;
+
 
 STATIC_INSTRUMENT static long long g_asks;
 STATIC_INSTRUMENT static long long g_served;
@@ -159,8 +157,8 @@ static void fp_grow(FlowPlacementRecord *r)
     layout_job_commit_end(&commit);
 }
 
-/* The slot of `el`, inserted when absent (its entry NULL until its first fact); NULL when no record is held. */
-static FpSlot *fp_slot_for_write(const lxb_dom_element_t *el)
+/* The entry `el` writes to, inserted when absent; NULL when no record is held. */
+static FpEntry *fp_entry_for_write(const lxb_dom_element_t *el)
 {
     FlowPlacementRecord *r = layout_job_placement();
     size_t i;
@@ -169,65 +167,19 @@ static FpSlot *fp_slot_for_write(const lxb_dom_element_t *el)
     if (r->used * 2 >= r->cap) fp_grow(r);
     i = fp_probe(r->tab, r->cap, el);
     if (r->tab[i].el == NULL) {
+        LayoutJobCommit commit;
+        FpEntry *e;
+
+        layout_job_commit_begin(&commit, NULL, NULL);
+        e = lexbor_calloc(1, sizeof *e);
+        layout_job_commit_end(&commit);
+        CHECK(e != NULL, "flow-placement-oom: one box's placement entry could not be allocated");
         r->tab[i].el = el;
+        r->tab[i].e = e;
         r->used++;
     }
-    return &r->tab[i];
+    return r->tab[i].e;
 }
-
-/* Where fact `k` of an entry begins, or would. */
-static size_t fp_offset(const FpEntry *e, FpKind k)
-{
-    size_t at = 0;
-    uint32_t below;
-
-    for (below = e->has & ((UINT32_C(1) << k) - 1); below != 0; below &= below - 1) at += fp_size[__builtin_ctz(below)];
-    return at;
-}
-
-static bool fp_has(const FpEntry *e, FpKind k) { return e != NULL && (e->has >> k & 1) != 0; }
-
-static const void *fp_fact(const FpEntry *e, FpKind k)
-{
-    return fp_has(e, k) ? (const unsigned char *)e->v + fp_offset(e, k) : NULL;
-}
-
-/* Fact `k` of `el`, zeroed when this write is its first (`*had` false); NULL when no record is held. The pointer is
-   the caller's until the next fact written for the box, which moves the entry. */
-static void *fp_fact_for_write(const lxb_dom_element_t *el, FpKind k, bool *had)
-{
-    FpSlot *slot = fp_slot_for_write(el);
-    LayoutJobCommit commit;
-    FpEntry *e;
-    size_t at, was;
-
-    if (slot == NULL) return NULL;
-    *had = fp_has(slot->e, k);
-    if (*had) return (unsigned char *)slot->e->v + fp_offset(slot->e, k);
-    was = slot->e != NULL ? slot->e->bytes : 0;
-    layout_job_commit_begin(&commit, NULL, NULL);
-    e = lexbor_realloc(slot->e, sizeof *e + was + fp_size[k]);
-    CHECK(e != NULL, "flow-placement-oom: one box's placement fact could not be recorded");
-    if (slot->e == NULL) e->has = 0;
-    slot->e = e;
-    layout_job_commit_end(&commit);
-    at = fp_offset(e, k);
-    memmove((unsigned char *)e->v + at + fp_size[k], (unsigned char *)e->v + at, was - at);
-    memset((unsigned char *)e->v + at, 0, fp_size[k]);
-    e->has |= UINT32_C(1) << k;
-    e->bytes = (uint32_t)(was + fp_size[k]);
-    return (unsigned char *)e->v + at;
-}
-
-/* `fp_<fact>` reads a fact of an entry, NULL when it is absent; `fp_<fact>_for_write` is fp_fact_for_write. */
-#define X(name, type)                                                                          \
-    static inline const type *fp_##name(const FpEntry *e) { return fp_fact(e, FP_##name); }    \
-    static inline type *fp_##name##_for_write(const lxb_dom_element_t *el, bool *had)          \
-    {                                                                                          \
-        return fp_fact_for_write(el, FP_##name, had);                                          \
-    }
-FP_FACTS(X)
-#undef X
 
 /* The entry `el` holds, or NULL, for a fact of the box tree's structure (its floats, whether it establishes an
    inline formatting context, a scan's place), which no grid row context decides. */
@@ -253,11 +205,9 @@ void flow_placement_record_release(FlowPlacementRecord *r)
     size_t i;
 
     for (i = 0; i < r->cap; i++) {
-        const FpEntry *e = r->tab[i].e;
-
-        if (e == NULL) continue;
-        if (fp_anon(e) != NULL) free(fp_anon(e)->v);
-        if (fp_floats(e) != NULL) free(fp_floats(e)->v);
+        if (r->tab[i].el == NULL) continue;
+        free(r->tab[i].e->anon);
+        free(r->tab[i].e->floats);
         free(r->tab[i].e);
     }
     free(r->tab);
@@ -271,12 +221,9 @@ size_t flow_placement_record_bytes(const FlowPlacementRecord *r)
     size_t i, bytes = r->cap * sizeof *r->tab;
 
     for (i = 0; i < r->cap; i++) {
-        const FpEntry *e = r->tab[i].e;
-
-        if (e == NULL) continue;
-        bytes += sizeof *e + e->bytes;
-        if (fp_anon(e) != NULL) bytes += fp_anon(e)->cap * sizeof *fp_anon(e)->v;
-        if (fp_floats(e) != NULL) bytes += fp_floats(e)->cap * sizeof *fp_floats(e)->v;
+        if (r->tab[i].el == NULL) continue;
+        bytes += sizeof *r->tab[i].e + r->tab[i].e->anon_cap * sizeof *r->tab[i].e->anon +
+                 r->tab[i].e->floats_cap * sizeof *r->tab[i].e->floats;
     }
     return bytes;
 }
@@ -285,27 +232,27 @@ bool flow_placement_is_held(void) { return layout_job_placement() != NULL; }
 
 void flow_placement_record(const lxb_dom_element_t *el, CssPx top)
 {
-    CssPx *was;
-    bool had;
+    FpEntry *e;
 
     DCHECK(el != NULL, "CSS 2.1 §9.4.1's placement record was handed a position with no box to attach it to. "
                        "§9.2.1.1's anonymous block box is the one thing on that stack with no element, and "
                        "the walk skips it here rather than passing a null: an anonymous box is never asked "
                        "for by element, so a record entry for one could only ever be dead weight");
-    was = fp_top_for_write(el, &had);
-    if (was == NULL) return;
+    e = fp_entry_for_write(el);
+    if (e == NULL) return;
     /* The same box placed twice in one job is ordinary and must agree: a stack staged mid-step writes that
        step again, and the stack reads computed values and the child list and nothing else. A box may already
        hold an origin and no top: one key, facts written by two components in either order. */
-    DCHECKF(!had || fp_same_example(*was, top),
+    DCHECKF(!e->has_top || fp_same_example(e->top, top),
             "CSS 2.1 §9.4.1's walk placed one box at two different tops inside ONE pass: %g then %g. The "
             "walk reads computed values and the child list and nothing else, so two runs of it over one "
             "document answer the same number — which makes this either a document that changed under the "
             "pass (core/layout/flow_placement.h names the three places that is asserted, and one of them "
             "has let something through) or a walk whose `pass` argument moves a position",
-            was->px, top.px);
+            e->top.px, top.px);
     g_placements++;
-    *was = top;
+    e->top = top;
+    e->has_top = true;
 }
 
 /* THE LOOKUP, SHARED BY EVERY READER AND COUNTING NOTHING — see the header for why the census belongs to the
@@ -313,35 +260,34 @@ void flow_placement_record(const lxb_dom_element_t *el, CssPx top)
    the FIRST served answer after a change is what crashes rather than a picture that is already drawn. */
 bool flow_placement_peek(const lxb_dom_element_t *el, CssPx *out)
 {
-    const CssPx *v;
+    const FpEntry *e;
 
     DCHECK(el != NULL, "CSS 2.1 §9.4.1's placement record was asked about no box");
     DCHECK(out != NULL, "CSS 2.1 §9.4.1's placement record was asked with nowhere to put the answer");
-    v = fp_top(fp_fact_peek(el));
-    if (v == NULL) return false;
-    *out = *v;
+    e = fp_fact_peek(el);
+    if (e == NULL || !e->has_top) return false;
+    *out = e->top;
     return true;
 }
 
 bool flow_placement_origin_peek(const lxb_dom_element_t *el, FlowPoint *out, const lxb_dom_element_t **cb_out)
 {
-    const FpOrigin *v;
+    const FpEntry *e;
 
     DCHECK(el != NULL, "CSS 2 §8.1 \"Box dimensions\"' border-box origin record was asked about no box");
     DCHECK(out != NULL, "CSS 2 §8.1 \"Box dimensions\"' border-box origin record was asked with nowhere "
                         "to put the answer");
-    v = fp_origin(fp_fact_peek(el));
-    if (v == NULL) return false;
-    *out = v->at;
-    if (cb_out != NULL) *cb_out = v->cb;
+    e = fp_fact_peek(el);
+    if (e == NULL || !e->has_origin) return false;
+    *out = e->origin;
+    if (cb_out != NULL) *cb_out = e->origin_cb;
     return true;
 }
 
 void flow_placement_origin_record(const lxb_dom_element_t *el, FlowPoint origin,
                                   const lxb_dom_element_t *derived_from)
 {
-    FpOrigin *was;
-    bool had;
+    FpEntry *e;
 
     DCHECK(el != NULL, "CSS 2 §8.1 \"Box dimensions\"' border-box origin record was handed a point with "
                        "no box to attach it to");
@@ -349,20 +295,21 @@ void flow_placement_origin_record(const lxb_dom_element_t *el, FlowPoint origin,
        `origin_derived` counts derivations, not entries. Counting here, once per derivation, is what keeps a
        caller from recording without counting. */
     g_origin_derived++;
-    was = fp_origin_for_write(el, &had);
-    if (was == NULL) return;
+    e = fp_entry_for_write(el);
+    if (e == NULL) return;
     /* One box's origin computed twice in one pass is unreachable: core/layout/flow_position.c asks this record
        before it computes, so a second computation is a read that missed where a write had landed. The numbers
        are compared rather than the state, because a disagreement is the finding. */
-    DCHECKF(!had || (fp_same_example(was->at.x, origin.x) && fp_same_example(was->at.y, origin.y)),
+    DCHECKF(!e->has_origin || (fp_same_example(e->origin.x, origin.x) && fp_same_example(e->origin.y, origin.y)),
             "CSS 2 §8.1 \"Box dimensions\"' border-box origin was computed twice in one pass for one box and "
             "the two disagree: (%g, %g) then (%g, %g). core/layout/flow_position.c reads this record before it "
             "computes, so a second computation at all means a read missed a key a write had landed — and "
             "two different answers mean the document moved under the pass on an axis its tree version "
             "cannot see",
-            was->at.x.px, was->at.y.px, origin.x.px, origin.y.px);
-    was->at = origin;
-    was->cb = derived_from;
+            e->origin.x.px, e->origin.y.px, origin.x.px, origin.y.px);
+    e->origin = origin;
+    e->origin_cb = derived_from;
+    e->has_origin = true;
 }
 
 bool flow_placement_origin_ask(const lxb_dom_element_t *el, FlowPoint *out, const lxb_dom_element_t **cb_out)
@@ -375,14 +322,14 @@ bool flow_placement_origin_ask(const lxb_dom_element_t *el, FlowPoint *out, cons
 
 bool flow_placement_anon_peek(const lxb_dom_element_t *el, const BlockFlowAnonBox **v, size_t *n)
 {
-    const FpAnon *a;
+    const FpEntry *e;
 
     DCHECK(el != NULL && v != NULL && n != NULL,
            "CSS 2.2 §9.2.1.1's anonymous-box record was asked about no box or with nowhere to answer");
-    a = fp_anon(fp_fact_peek(el));
-    if (a == NULL || !a->closed) return false;
-    *v = a->v;
-    *n = a->n;
+    e = fp_fact_peek(el);
+    if (e == NULL || !e->has_anon) return false;
+    *v = e->anon;
+    *n = e->anon_n;
     return true;
 }
 
@@ -398,14 +345,13 @@ void flow_placement_anon_derived(void) { g_anon_derived++; }
 
 void flow_placement_anon_append(const lxb_dom_element_t *el, BlockFlowAnonBox box)
 {
-    FpAnon *a;
-    bool had;
+    FpEntry *e;
 
     DCHECK(el != NULL, "CSS 2.2 §9.2.1.1's anonymous-box record was handed a box with no container");
-    a = fp_anon_for_write(el, &had);
-    if (a == NULL) return;
-    if (a->closed) {
-        const BlockFlowAnonBox *was = a->again < a->n ? &a->v[a->again] : NULL;
+    e = fp_entry_for_write(el);
+    if (e == NULL) return;
+    if (e->has_anon) {
+        const BlockFlowAnonBox *was = e->anon_again < e->anon_n ? &e->anon[e->anon_again] : NULL;
 
         DCHECK(thread_work_residency_open(),
                "an anonymous block box was appended to a container whose stack already answered; the stack is "
@@ -415,42 +361,41 @@ void flow_placement_anon_append(const lxb_dom_element_t *el, BlockFlowAnonBox bo
                     fp_same_example(was->content_y, box.content_y) && fp_same_example(was->height, box.height),
                 "a re-derived stack appended anonymous block box %zu of a container whose stack recorded %zu, "
                 "and the two differ; a re-derivation runs the paid body over the same inputs",
-                a->again, a->n);
-        a->again++;
+                e->anon_again, e->anon_n);
+        e->anon_again++;
         return;
     }
-    if (a->n == a->cap) {
-        size_t cap = a->cap != 0 ? a->cap * 2 : 4;
+    if (e->anon_n == e->anon_cap) {
+        size_t cap = e->anon_cap != 0 ? e->anon_cap * 2 : 4;
         LayoutJobCommit commit;
         BlockFlowAnonBox *v;
 
         layout_job_commit_begin(&commit, NULL, NULL);
-        v = lexbor_realloc(a->v, cap * sizeof *v);
+        v = lexbor_realloc(e->anon, cap * sizeof *v);
         layout_job_commit_end(&commit);
         CHECK(v != NULL, "out of memory recording one container's anonymous block boxes");
-        a->v = v;
-        a->cap = cap;
+        e->anon = v;
+        e->anon_cap = cap;
     }
-    a->v[a->n++] = box;
+    e->anon[e->anon_n++] = box;
 }
 
 void flow_placement_anon_close(const lxb_dom_element_t *el)
 {
-    FpAnon *a;
-    bool had;
+    FpEntry *e;
 
     DCHECK(el != NULL, "CSS 2.2 §9.2.1.1's anonymous-box record was closed for no container");
-    a = fp_anon_for_write(el, &had);
-    if (a == NULL) return;
-    if (a->closed) {
-        DCHECKF(thread_work_residency_open() && a->again == a->n,
+    e = fp_entry_for_write(el);
+    if (e == NULL) return;
+    if (e->has_anon) {
+        DCHECKF(thread_work_residency_open() && e->anon_again == e->anon_n,
                 "a container's stack answered twice in one job with %zu anonymous block boxes against %zu "
                 "recorded; only a residency span re-derives a closed stack, and it lays out the same boxes",
-                a->again, a->n);
-        a->again = 0;
+                e->anon_again, e->anon_n);
+        e->anon_again = 0;
         return;
     }
-    a->closed = true;
+    e->has_anon = true;
 }
 
 static bool fp_same_run(FlowRunStart a, FlowRunStart b)
@@ -462,71 +407,75 @@ static bool fp_same_run(FlowRunStart a, FlowRunStart b)
 void flow_placement_run_record(const lxb_dom_element_t *container, const lxb_dom_element_t *after,
                                FlowRunStart s)
 {
-    FlowRunStart *was;
-    bool had;
+    FpEntry *e;
+    FlowRunStart *slot;
+    bool *has;
 
     DCHECK(container != NULL, "a run start was recorded for no container");
-    was = after != NULL ? fp_run_after_for_write(after, &had) : fp_run_first_for_write(container, &had);
-    if (was == NULL) return;
-    DCHECKF(!had || fp_same_run(*was, s),
+    e = fp_entry_for_write(after != NULL ? after : container);
+    if (e == NULL) return;
+    slot = after != NULL ? &e->run_after : &e->run_first;
+    has = after != NULL ? &e->has_run_after : &e->has_run_first;
+    DCHECKF(!*has || fp_same_run(*slot, s),
             "one run of CSS 2.2 §9.2.1.1 started at two different stack states in one job (position %g then %g); "
             "the stack reads only the tree and the cascade, so a resumed step writes the state it wrote before",
-            was->pos.px, s.pos.px);
-    *was = s;
+            slot->pos.px, s.pos.px);
+    *slot = s;
+    *has = true;
 }
 
 bool flow_placement_run_peek(const lxb_dom_element_t *container, const lxb_dom_element_t *after,
                              FlowRunStart *out)
 {
     const FpEntry *e;
-    const FlowRunStart *v;
 
     DCHECK(container != NULL && out != NULL, "a run start was asked for no container or with nowhere to put it");
     e = fp_fact_peek(after != NULL ? after : container);
-    v = after != NULL ? fp_run_after(e) : fp_run_first(e);
-    if (v == NULL) return false;
-    *out = *v;
+    if (e == NULL || !(after != NULL ? e->has_run_after : e->has_run_first)) return false;
+    *out = after != NULL ? e->run_after : e->run_first;
     return true;
 }
 
 void flow_placement_run_top_record(const lxb_dom_element_t *container, const lxb_dom_element_t *after, CssPx top)
 {
-    CssPx *was;
-    bool had;
+    FpEntry *e;
+    CssPx *slot;
+    bool *has;
 
     DCHECK(container != NULL, "a run's line box top was recorded for no container");
-    was = after != NULL ? fp_run_top_after_for_write(after, &had) : fp_run_top_first_for_write(container, &had);
-    if (was == NULL) return;
-    DCHECKF(!had || fp_same_example(*was, top),
-            "one run's line boxes were put at two tops in one job: %g then %g", was->px, top.px);
-    *was = top;
+    e = fp_entry_for_write(after != NULL ? after : container);
+    if (e == NULL) return;
+    slot = after != NULL ? &e->run_top_after : &e->run_top_first;
+    has = after != NULL ? &e->has_run_top_after : &e->has_run_top_first;
+    DCHECKF(!*has || fp_same_example(*slot, top),
+            "one run's line boxes were put at two tops in one job: %g then %g", slot->px, top.px);
+    *slot = top;
+    *has = true;
 }
 
 bool flow_placement_run_top_peek(const lxb_dom_element_t *container, const lxb_dom_element_t *after, CssPx *out)
 {
     const FpEntry *e;
-    const CssPx *v;
 
     DCHECK(container != NULL && out != NULL, "a run's line box top was asked for no container or nowhere");
     e = fp_fact_peek(after != NULL ? after : container);
-    v = after != NULL ? fp_run_top_after(e) : fp_run_top_first(e);
-    if (v == NULL) return false;
-    *out = *v;
+    if (e == NULL || !(after != NULL ? e->has_run_top_after : e->has_run_top_first)) return false;
+    *out = after != NULL ? e->run_top_after : e->run_top_first;
     return true;
 }
 
 void flow_placement_table_box_record(const lxb_dom_element_t *table, CssPx top)
 {
-    CssPx *was;
-    bool had;
+    FpEntry *e;
 
     DCHECK(table != NULL, "a table box position was recorded for no table");
-    was = fp_table_box_for_write(table, &had);
-    if (was == NULL) return;
-    DCHECKF(!had || fp_same_example(*was, top),
+    e = fp_entry_for_write(table);
+    if (e == NULL) return;
+    DCHECKF(!e->has_table_box || fp_same_example(e->table_box_top, top),
             "a table box was placed at two tops on its wrapper's stack in one job: %g then %g",
-            was->px, top.px);
-    *was = top;
+            e->table_box_top.px, top.px);
+    e->table_box_top = top;
+    e->has_table_box = true;
 }
 
 /* The key of anonymous table `table`: its run's first part, an element (a cell or a proper table child). */
@@ -540,285 +489,287 @@ static const lxb_dom_element_t *fp_anon_table_key(TableRef table)
 
 void flow_placement_anon_table_record(TableRef table, CssPx top)
 {
-    bool had;
-    CssPx *was = fp_anon_table_for_write(fp_anon_table_key(table), &had);
+    FpEntry *e = fp_entry_for_write(fp_anon_table_key(table));
 
-    if (was == NULL) return;
-    DCHECKF(!had || fp_same_example(*was, top),
+    if (e == NULL) return;
+    DCHECKF(!e->has_anon_table || fp_same_example(e->anon_table_top, top),
             "an anonymous table was placed at two tops on its container's stack in one job: %g then %g",
-            was->px, top.px);
-    *was = top;
+            e->anon_table_top.px, top.px);
+    e->anon_table_top = top;
+    e->has_anon_table = true;
 }
 
 void flow_placement_floats_append(const lxb_dom_element_t *root, lxb_dom_element_t *f)
 {
-    FpFloats *l;
-    bool had;
+    FpEntry *e;
 
     DCHECK(root != NULL && f != NULL, "a context's float was recorded for no context root or no float");
-    l = fp_floats_for_write(root, &had);
-    if (l == NULL) return;
-    DCHECK(!l->closed, "a float was appended to a context whose list was already closed");
-    if (l->n == l->cap) {
-        size_t cap = l->cap != 0 ? l->cap * 2 : 4;
+    e = fp_entry_for_write(root);
+    if (e == NULL) return;
+    DCHECK(!e->has_floats, "a float was appended to a context whose list was already closed");
+    if (e->floats_n == e->floats_cap) {
+        size_t cap = e->floats_cap != 0 ? e->floats_cap * 2 : 4;
         LayoutJobCommit commit;
         lxb_dom_element_t **v;
 
         layout_job_commit_begin(&commit, NULL, NULL);
-        v = lexbor_realloc(l->v, cap * sizeof *v);
+        v = lexbor_realloc(e->floats, cap * sizeof *v);
         layout_job_commit_end(&commit);
         CHECK(v != NULL, "out of memory recording one block formatting context's floats");
-        l->v = v;
-        l->cap = cap;
+        e->floats = v;
+        e->floats_cap = cap;
     }
-    l->v[l->n++] = f;
+    e->floats[e->floats_n++] = f;
 }
 
 void flow_placement_floats_close(const lxb_dom_element_t *root)
 {
-    FpFloats *l;
-    bool had;
+    FpEntry *e;
 
     DCHECK(root != NULL, "a context's float list was closed for no context root");
-    l = fp_floats_for_write(root, &had);
-    if (l == NULL) return;
-    l->closed = true;
+    e = fp_entry_for_write(root);
+    if (e == NULL) return;
+    e->has_floats = true;
 }
 
 bool flow_placement_floats_peek(const lxb_dom_element_t *root, lxb_dom_element_t *const **v, size_t *n)
 {
-    const FpFloats *l;
+    const FpEntry *e;
 
     DCHECK(root != NULL && v != NULL && n != NULL, "a context's floats were asked for no root or nowhere");
-    l = fp_floats(fp_entry_peek(root));
-    if (l == NULL || !l->closed) return false;
-    *v = l->v;
-    *n = l->n;
+    e = fp_entry_peek(root);
+    if (e == NULL || !e->has_floats) return false;
+    *v = e->floats;
+    *n = e->floats_n;
     return true;
 }
 
 void flow_placement_float_box_record(const lxb_dom_element_t *f, FlowFloatBox b)
 {
-    FlowFloatBox *was;
-    bool had;
+    FpEntry *e;
 
     DCHECK(f != NULL, "a float's placement was recorded for no float");
-    was = fp_float_box_for_write(f, &had);
-    if (was == NULL) return;
-    DCHECK(!had || (fp_same_example(was->left, b.left) && fp_same_example(was->top, b.top)),
+    e = fp_entry_for_write(f);
+    if (e == NULL) return;
+    DCHECK(!e->has_float_box || (fp_same_example(e->float_box.left, b.left) &&
+                                 fp_same_example(e->float_box.top, b.top)),
            "one float was placed at two positions in one job; §9.5.1 reads only earlier boxes");
-    *was = b;
+    e->float_box = b;
+    e->has_float_box = true;
 }
 
 bool flow_placement_float_box_peek(const lxb_dom_element_t *f, FlowFloatBox *out)
 {
-    const FlowFloatBox *v;
+    const FpEntry *e;
 
     DCHECK(f != NULL && out != NULL, "a float's placement was asked for no float or with nowhere to put it");
-    v = fp_float_box(fp_fact_peek(f));
-    if (v == NULL) return false;
-    *out = *v;
+    e = fp_fact_peek(f);
+    if (e == NULL || !e->has_float_box) return false;
+    *out = e->float_box;
     return true;
 }
 
 void flow_placement_bfc_entry_record(const lxb_dom_element_t *el, FlowBfcEntry b)
 {
-    FlowBfcEntry *was;
-    bool had;
+    FpEntry *e;
 
     DCHECK(el != NULL, "a box's place in its formatting context was recorded for no box");
-    was = fp_bfc_entry_for_write(el, &had);
-    if (was == NULL) return;
-    DCHECKF(!had || (fp_same_example(was->base, b.base) && fp_same_example(was->run_pos, b.run_pos) &&
-                      fp_same_example(was->run_neg, b.run_neg) && was->cleared == b.cleared),
+    e = fp_entry_for_write(el);
+    if (e == NULL) return;
+    DCHECKF(!e->has_bfc_entry || (fp_same_example(e->bfc_entry.base, b.base) &&
+                                  fp_same_example(e->bfc_entry.run_pos, b.run_pos) &&
+                                  fp_same_example(e->bfc_entry.run_neg, b.run_neg) &&
+                                  e->bfc_entry.cleared == b.cleared),
             "one box was put at two places in its formatting context in one job: base %g then %g",
-            was->base.px, b.base.px);
-    *was = b;
+            e->bfc_entry.base.px, b.base.px);
+    e->bfc_entry = b;
+    e->has_bfc_entry = true;
 }
 
 bool flow_placement_bfc_entry_peek(const lxb_dom_element_t *el, FlowBfcEntry *out)
 {
-    const FlowBfcEntry *v;
+    const FpEntry *e;
 
     DCHECK(el != NULL && out != NULL, "a box's place in its formatting context was asked for no box or nowhere");
-    v = fp_bfc_entry(fp_fact_peek(el));
-    if (v == NULL) return false;
-    *out = *v;
+    e = fp_fact_peek(el);
+    if (e == NULL || !e->has_bfc_entry) return false;
+    *out = e->bfc_entry;
     return true;
 }
 
 void flow_placement_bfc_frame_record(const lxb_dom_element_t *el, CssPx top)
 {
-    CssPx *was;
-    bool had;
+    FpEntry *e;
 
     DCHECK(el != NULL, "a box's content edge in its formatting context was recorded for no box");
-    was = fp_bfc_top_for_write(el, &had);
-    if (was == NULL) return;
-    DCHECKF(!had || fp_same_example(*was, top),
+    e = fp_entry_for_write(el);
+    if (e == NULL) return;
+    DCHECKF(!e->has_bfc_frame || fp_same_example(e->bfc_top, top),
             "one box's top content edge was put at two places in its formatting context in one job: %g then %g",
-            was->px, top.px);
-    *was = top;
+            e->bfc_top.px, top.px);
+    e->bfc_top = top;
+    e->has_bfc_frame = true;
 }
 
 bool flow_placement_bfc_frame_peek(const lxb_dom_element_t *el, CssPx *top)
 {
-    const CssPx *v;
+    const FpEntry *e;
 
     DCHECK(el != NULL && top != NULL, "a box's content edge in its formatting context was asked for no box or nowhere");
-    v = fp_bfc_top(fp_fact_peek(el));
-    if (v == NULL) return false;
-    *top = *v;
+    e = fp_fact_peek(el);
+    if (e == NULL || !e->has_bfc_frame) return false;
+    *top = e->bfc_top;
     return true;
 }
 
 void flow_placement_float_avoid_record(const lxb_dom_element_t *el, FlowFloatAvoid a)
 {
-    FlowFloatAvoid *was;
-    bool had;
+    FpEntry *e;
 
     DCHECK(el != NULL, "a box's placement beside floats was recorded for no box");
-    was = fp_float_avoid_for_write(el, &had);
-    if (was == NULL) return;
-    DCHECKF(!had || (fp_same_example(was->left, a.left) && fp_same_example(was->width, a.width)),
-            "one box was placed beside floats at two places in one job: left %g then %g", was->left.px,
+    e = fp_entry_for_write(el);
+    if (e == NULL) return;
+    DCHECKF(!e->has_float_avoid || (fp_same_example(e->float_avoid.left, a.left) &&
+                                    fp_same_example(e->float_avoid.width, a.width)),
+            "one box was placed beside floats at two places in one job: left %g then %g", e->float_avoid.left.px,
             a.left.px);
-    *was = a;
+    e->float_avoid = a;
+    e->has_float_avoid = true;
 }
 
 bool flow_placement_float_avoid_peek(const lxb_dom_element_t *el, FlowFloatAvoid *out)
 {
-    const FlowFloatAvoid *v;
+    const FpEntry *e;
 
     DCHECK(el != NULL && out != NULL, "a box's placement beside floats was asked for no box or nowhere");
-    v = fp_float_avoid(fp_fact_peek(el));
-    if (v == NULL) return false;
-    *out = *v;
+    e = fp_fact_peek(el);
+    if (e == NULL || !e->has_float_avoid) return false;
+    *out = e->float_avoid;
     return true;
 }
 
 void flow_placement_float_scan_hold(const lxb_dom_element_t *root, lxb_dom_node_t *next)
 {
-    lxb_dom_node_t **at;
-    bool had;
+    FpEntry *e;
 
     DCHECK(root != NULL && next != NULL, "a float search's place was held for no context or no node");
-    at = fp_float_scan_for_write(root, &had);
-    CHECK(at != NULL, "a float search stopped with no placement record to hold its place; it stops only under a "
-                      "resting drive, whose job holds one");
-    DCHECK(fp_floats(fp_entry_peek(root)) == NULL || !fp_floats(fp_entry_peek(root))->closed,
-           "a float search held its place after its context's answer was recorded");
-    *at = next;
+    e = fp_entry_for_write(root);
+    CHECK(e != NULL, "a float search stopped with no placement record to hold its place; it stops only under a "
+                     "resting drive, whose job holds one");
+    DCHECK(!e->has_floats, "a float search held its place after its context's answer was recorded");
+    e->float_scan = next;
+    e->has_float_scan = true;
 }
 
 bool flow_placement_float_scan_peek(const lxb_dom_element_t *root, lxb_dom_node_t **out)
 {
-    lxb_dom_node_t *const *v;
+    const FpEntry *e;
 
     DCHECK(root != NULL && out != NULL, "a float search's place was asked for no context or nowhere to put it");
-    v = fp_float_scan(fp_entry_peek(root));
-    if (v == NULL) return false;
-    *out = *v;
+    e = fp_entry_peek(root);
+    if (e == NULL || !e->has_float_scan) return false;
+    *out = e->float_scan;
     return true;
 }
 
 void flow_placement_inline_scan_hold(const lxb_dom_element_t *el, const BlockFlowInlineScan *at)
 {
-    BlockFlowInlineScan *v;
-    bool had;
+    FpEntry *e;
 
     DCHECK(el != NULL && at != NULL, "an inline formatting context scan's place was held for no container");
-    v = fp_inline_scan_for_write(el, &had);
-    CHECK(v != NULL, "an inline formatting context scan stopped with no placement record to hold its place; it "
+    e = fp_entry_for_write(el);
+    CHECK(e != NULL, "an inline formatting context scan stopped with no placement record to hold its place; it "
                      "stops only under a resting drive, whose job holds one");
-    DCHECK(fp_inline_context(fp_entry_peek(el)) == NULL,
+    DCHECK(!e->has_inline_context,
            "an inline formatting context scan held its place after its container's answer was recorded");
-    *v = *at;
+    e->inline_scan = *at;
+    e->has_inline_scan = true;
 }
 
 bool flow_placement_inline_scan_peek(const lxb_dom_element_t *el, BlockFlowInlineScan *out)
 {
-    const BlockFlowInlineScan *v;
+    const FpEntry *e;
 
     DCHECK(el != NULL && out != NULL, "an inline formatting context scan's place was asked for no container or "
                                       "nowhere to put it");
-    if (fp_inline_context(fp_entry_peek(el)) != NULL) return false;   /* the answer ends the hold */
-    v = fp_inline_scan(fp_entry_peek(el));
-    if (v == NULL) return false;
-    *out = *v;
+    e = fp_entry_peek(el);
+    if (e == NULL || !e->has_inline_scan) return false;
+    *out = e->inline_scan;
     return true;
 }
 
 void flow_placement_inline_context_record(const lxb_dom_element_t *el, bool establishes)
 {
-    bool *was, had;
+    FpEntry *e;
 
     DCHECK(el != NULL, "the inline formatting context condition was recorded for no container");
-    was = fp_inline_context_for_write(el, &had);
-    CHECK(was != NULL, "the inline formatting context condition was answered with no placement record held; every "
-                       "computed-value read it made needs the job that holds one");
-    DCHECKF(!had || *was == establishes,
+    e = fp_entry_for_write(el);
+    CHECK(e != NULL, "the inline formatting context condition was answered with no placement record held; every "
+                     "computed-value read it made needs the job that holds one");
+    DCHECKF(!e->has_inline_context || e->inline_context == establishes,
             "one container's inline formatting context condition was answered both ways in one job (%d then %d)",
-            (int)*was, (int)establishes);
-    *was = establishes;
+            (int)e->inline_context, (int)establishes);
+    e->inline_context = establishes;
+    e->has_inline_context = true;
+    e->has_inline_scan = false;
 }
 
 bool flow_placement_inline_context_peek(const lxb_dom_element_t *el, bool *out)
 {
-    const bool *v;
+    const FpEntry *e;
 
     DCHECK(el != NULL && out != NULL,
            "the inline formatting context condition was asked for no container or nowhere to answer");
-    v = fp_inline_context(fp_entry_peek(el));
-    if (v == NULL) return false;
-    *out = *v;
+    e = fp_entry_peek(el);
+    if (e == NULL || !e->has_inline_context) return false;
+    *out = e->inline_context;
     return true;
 }
 
 void flow_placement_children_style_hold(const lxb_dom_element_t *box, BoxTreeChild asked)
 {
-    BoxTreeChild *was;
-    bool had;
+    FpEntry *e;
 
     DCHECK(box != NULL, "a children style ask's place was held for no box");
-    was = fp_children_style_for_write(box, &had);
-    CHECK(was != NULL, "a children style ask ran under a resting drive with no placement record to hold its place; "
+    e = fp_entry_for_write(box);
+    CHECK(e != NULL, "a children style ask ran under a resting drive with no placement record to hold its place; "
                      "a resting drive's job holds one");
-    DCHECK(!had || box_tree_child_exists(*was),
+    DCHECK(!e->has_children_style || box_tree_child_exists(e->children_style),
            "a children style ask held a place after it had asked every child of its box in this job");
-    *was = asked;
+    e->children_style = asked;
+    e->has_children_style = true;
 }
 
 bool flow_placement_children_style_peek(const lxb_dom_element_t *box, BoxTreeChild *out)
 {
-    const BoxTreeChild *v;
+    const FpEntry *e;
 
     DCHECK(box != NULL && out != NULL, "a children style ask's place was asked for no box or nowhere to put it");
-    v = fp_children_style(fp_entry_peek(box));
-    if (v == NULL) return false;
-    *out = *v;
+    e = fp_entry_peek(box);
+    if (e == NULL || !e->has_children_style) return false;
+    *out = e->children_style;
     return true;
 }
 
 bool flow_placement_table_box_peek(const lxb_dom_element_t *table, CssPx *out)
 {
-    const CssPx *v;
+    const FpEntry *e;
 
     DCHECK(table != NULL && out != NULL, "a table box position was asked for no table or with nowhere to put it");
-    v = fp_table_box(fp_fact_peek(table));
-    if (v == NULL) return false;
-    *out = *v;
+    e = fp_fact_peek(table);
+    if (e == NULL || !e->has_table_box) return false;
+    *out = e->table_box_top;
     return true;
 }
 
 bool flow_placement_anon_table_peek(TableRef table, CssPx *out)
 {
-    const CssPx *v;
+    const FpEntry *e;
 
     DCHECK(out != NULL, "an anonymous table's position was asked with nowhere to put it");
-    v = fp_anon_table(fp_fact_peek(fp_anon_table_key(table)));
-    if (v == NULL) return false;
-    *out = *v;
+    e = fp_fact_peek(fp_anon_table_key(table));
+    if (e == NULL || !e->has_anon_table) return false;
+    *out = e->anon_table_top;
     return true;
 }
 

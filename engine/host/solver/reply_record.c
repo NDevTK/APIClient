@@ -299,7 +299,6 @@ void reply_record_key(const ReplyRecord *r, ReplyRecordKey *k) {
 
 struct ReplyTrailRow {
     ReplyTrailRow *up;
-    uint64_t serial;
     long refs;
     int64_t slot;
     uint64_t id;
@@ -328,7 +327,7 @@ ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, 
     row->id = id;
     row->clock = clock;
     row->due = due;
-    row->serial = (uint64_t)++g_trail_total;
+    g_trail_total++;
     g_trail_now++;
     return row;
 }
@@ -364,7 +363,6 @@ const ReplyTrailRow *reply_trail_row_of(const ReplyTrailRow *head, int64_t slot)
 }
 
 const ReplyTrailRow *reply_trail_up(const ReplyTrailRow *row) { return row->up; }
-uint64_t reply_trail_serial(const ReplyTrailRow *row)         { return row->serial; }
 int64_t  reply_trail_slot(const ReplyTrailRow *row)           { return row->slot; }
 uint64_t reply_trail_id(const ReplyTrailRow *row)             { return row->id; }
 int64_t  reply_trail_clock(const ReplyTrailRow *row)      { return row->clock; }

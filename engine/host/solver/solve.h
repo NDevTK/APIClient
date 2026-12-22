@@ -95,12 +95,8 @@ const struct Recipe *solve_refire_recipe(const struct Flow *f);
 char       *solve_refire_text(int refire, size_t *len);
 /* A park document's re-fire coming back: the one queued for `len` octets of recipe text under `marker`, or one
    queued now as solve_recipe_member queues it and standing seeded, since its members come back as the document's
-   own records; `leaner` as solve_refire_leaner answered for it. Answers its Flow.cand_refire, or 0 with `*why` naming
-   solve_recipe_member's refusal. */
-int         solve_refire_resumed(const char *text, size_t len, const char *marker, bool leaner, const char **why);
-/* Whether queued re-fire `refire` asks if a finding's proof holds with one of its acts left out: its fire is then a
-   finding's proof of its own and is stated in `securitySinks`, never in `securityRefires`. */
-bool        solve_refire_leaner(int refire);
+   own records. Answers its Flow.cand_refire, or 0 with `*why` naming solve_recipe_member's refusal. */
+int         solve_refire_resumed(const char *text, size_t len, const char *marker, const char **why);
 /* A re-fire member the cold tier rebuilt (its `cand_refire` read back, its `dec_blob` at its chain's start) answers
    its recipe's forced arms again (decide_blob_answer). */
 void        solve_refire_rebuilt(struct Flow *f);

@@ -2946,11 +2946,6 @@ QJS_EXPORT void qjs_request_park(void)
     engine_request_park();
 }
 
-/* How many bytes of this instance's park, its records and its blobs, the host's store can keep; every byte until it says.
-   A park that would pass it writes the members of most value and says how many it left (solver/cold.h's
-   cold_park_set_room). Stated again before each park, since another instance's park takes of the same store. */
-QJS_EXPORT void qjs_park_room(uint64_t bytes) { cold_park_set_room(bytes); }
-
 /* A host instrument's program, asked of every live timeline: how a driver obtains a JS value computed in the
    analysed document's realm with this engine's unknowns on their concrete examples (solver/engine.h's
    engine_request_dump states the contract). Asking is not running: this is called between steps, with the slice

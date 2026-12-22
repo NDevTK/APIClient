@@ -1029,7 +1029,7 @@ function wfqRowsMoved(a, b) {
 }
 const DROP = new Map([
   ["", new Set(["_switches", "_flows", "_candidates", "_jobsQueued", "_jobsRun", "_unitsDone",
-                "_worldSegmentsHeld", "_worldSegmentsMade", "_worldSegmentsForked", "_parkRecords", "_parkBytes", "_parkLeft",
+                "_worldSegmentsHeld", "_worldSegmentsMade", "_worldSegmentsForked", "_parkRecords", "_parkBytes",
                 "_sourceReads", "_sinkReached", "_sinkTainted", "_sinkNeedsSender", "_sinkUndeclared",
                 /* Counted once per (routed record, timeline offered it), so their sum is the number of flows
                    standing when the host routed — see the header. Zero in this gate by construction: nothing

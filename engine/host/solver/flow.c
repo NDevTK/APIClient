@@ -4543,7 +4543,7 @@ void flow_release(JSContext *ctx, Flow *f) {
            "the running flow was released — its heap delta, document writes and decision state are live rather than "
            "parked");
     /* A flow whose bulk went first is a stub, which the session's park writes down before the registry drains. */
-    DCHECK(!f->bulk_released || (f->cold && (f->paged || f->park_left)),
+    DCHECK(!f->bulk_released || (f->cold && f->paged),
            "a stub was released without being written to the park document — its work items went with its "
            "bulk and nothing replays them");
     DCHECK(f != g_sale_of, "a member was released inside its own sale");
@@ -4564,7 +4564,7 @@ void flow_release(JSContext *ctx, Flow *f) {
            engine: `engine_frontier_paged` answers for the whole session, and a partial self-park writes a tail while
            flows above it run on unwritten, so only the per-flow answer is exact. A driver that stops stepping without
            the park fires this, naming the flows it threw away. */
-        DCHECK(f->paged || f->retired || f->held || f->park_left ||
+        DCHECK(f->paged || f->retired || f->held ||
                    (!flow_holds_parks(f) && !flow_holds_frame(f) && flow_jobs_held(f) == 0 &&
                             pending_count(f->pending) == 0 && flow_deliver_pending(f) == 0 && f->join_q_n == 0),
                "a flow was released holding work (a parked continuation, a suspended frame, queued reactions, replies "

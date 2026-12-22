@@ -986,8 +986,9 @@ void    pending_restore_crossed(JSValueConst reg, const uint8_t *track, int n);
    `declined` reason is the something that says so. */
 JSValue pending_unshare(JSValueConst reg, int i);
 
-/* The census row (solver/cold.h): the bytes the records of every register and every written stub hold, each record
-   once. */
-long pending_records_bytes(void);
+/* THE CENSUS ROW (solver/cold.h): what this register would cost a pager. Now quickjs's bytes rather than the
+   host allocator's, which is the point of the conversion — the strings are shared with everything else that
+   names them. */
+long pending_bytes(JSValueConst reg);
 
 #endif
