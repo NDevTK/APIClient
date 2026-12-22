@@ -401,16 +401,17 @@ int emitted_records_prefixed(const char *js, const char *prefix, EmittedRec *out
    statement's record is in the range. It remains a substring test WITHIN this statement, so a row that can say
    WHICH PARAM carries the value says so through param_value_is instead — a claim about a value is not a claim
    about a record. */
-int emitted_record_has(const char *js, const char *url, const char *needle) {
-    EmittedRec r[EMITTED_REC_MAX];
-    size_t m = strlen(needle);
-    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i;
-    const char *p;
+/* Whether `r`, its assumptions written out (rec_stated), holds every one of `x` and `y` (NULL for none). */
+static int rec_stated_holds(const char *js, const EmittedRec *r, const char *x, const char *y) {
+    size_t m;
+    char *b = rec_stated(js, r, &m);
+    int ok = memmem(b, m, x, strlen(x)) != NULL && (!y || memmem(b, m, y, strlen(y)) != NULL);
 
-    for (i = 0; i < n; i++)
-        for (p = r[i].b; p + m <= r[i].b + r[i].n; p++)
-            if (memcmp(p, needle, m) == 0) return 1;
-    return 0;
+    free(b);
+    return ok;
+}
+int emitted_record_has(const char *js, const char *url, const char *needle) {
+    return emitted_record_has_both(js, url, needle, NULL);
 }
 
 
@@ -420,15 +421,13 @@ int emitted_record_has(const char *js, const char *url, const char *needle) {
    the same address at another grade is the defect). */
 int emitted_record_graded_has(const char *js, const char *url, const char *grade, const char *needle) {
     EmittedRec r[EMITTED_REC_MAX];
-    size_t m = strlen(needle), gm = strlen(grade), gn;
+    size_t gm = strlen(grade), gn;
     int n = emitted_records(js, url, r, EMITTED_REC_MAX), i;
-    const char *p, *g;
 
     for (i = 0; i < n; i++) {
-        g = emitted_rec_grade(&r[i], &gn);
-        if (gn != gm || memcmp(g, grade, gm) != 0) continue;
-        for (p = r[i].b; p + m <= r[i].b + r[i].n; p++)
-            if (memcmp(p, needle, m) == 0) return 1;
+        const char *g = emitted_rec_grade(&r[i], &gn);
+
+        if (gn == gm && memcmp(g, grade, gm) == 0 && rec_stated_holds(js, &r[i], needle, NULL)) return 1;
     }
     return 0;
 }
@@ -439,17 +438,10 @@ int emitted_record_graded_has(const char *js, const char *url, const char *grade
    (a value and the timeline kind that produced it), which two separate scoped tests cannot make. */
 int emitted_record_has_both(const char *js, const char *url, const char *a, const char *b) {
     EmittedRec r[EMITTED_REC_MAX];
-    size_t am = strlen(a), bm = strlen(b);
     int n = emitted_records(js, url, r, EMITTED_REC_MAX), i;
-    const char *p;
 
-    for (i = 0; i < n; i++) {
-        int ha = 0, hb = 0;
-
-        for (p = r[i].b; p + am <= r[i].b + r[i].n && !ha; p++) ha = memcmp(p, a, am) == 0;
-        for (p = r[i].b; p + bm <= r[i].b + r[i].n && !hb; p++) hb = memcmp(p, b, bm) == 0;
-        if (ha && hb) return 1;
-    }
+    for (i = 0; i < n; i++)
+        if (rec_stated_holds(js, &r[i], a, b)) return 1;
     return 0;
 }
 
