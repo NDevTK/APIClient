@@ -6415,6 +6415,16 @@ void used_value_border_radii_px(lxb_dom_element_t *el, CssPx width, CssPx height
         }
 }
 
+void used_value_inner_radii_px(lxb_dom_element_t *el, CssPx width, CssPx height, const CssPx in[4], CssPx out[4][2])
+{
+    used_value_border_radii_px(el, width, height, out);
+    for (int c = 0; c < 4; c++) {
+        out[c][0] = css_px_max(css_px_sub(out[c][0], in[c == 0 || c == 3 ? 3 : 1]), css_px(0.0));
+        out[c][1] = css_px_max(css_px_sub(out[c][1], in[c < 2 ? 0 : 2]), css_px(0.0));
+        if (out[c][0].px == 0.0 || out[c][1].px == 0.0) out[c][0] = out[c][1] = css_px(0.0);
+    }
+}
+
 CssPx used_value_leading_edge_px(lxb_dom_element_t *el, bool vertical)
 {
     UvSide s;

@@ -1494,15 +1494,30 @@ static void dlr_group_surface(const DisplayMark *m, double s, const RasterSurfac
     raster_surface_init_at(out, (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0));
 }
 
+/* Copies the pixels of `from` that `to` covers onto `to`; `to` lies within `from`. */
+static void dlr_copy_rows(const RasterSurface *from, RasterSurface *to, bool into_from)
+{
+    DCHECKF(to->x >= from->x && to->y >= from->y && to->x + to->width <= from->x + from->width &&
+            to->y + to->height <= from->y + from->height,
+            "a %dx%d clip surface at (%d, %d) is not within the %dx%d surface at (%d, %d) it clips", to->width,
+            to->height, to->x, to->y, from->width, from->height, from->x, from->y);
+    for (int y = to->y; y < to->y + to->height; y++) {
+        uint8_t *a = raster_surface_at(from, to->x, y), *b = raster_surface_at(to, to->x, y);
+
+        if (into_from) memcpy(a, b, (size_t)to->width * 4);
+        else memcpy(b, a, (size_t)to->width * 4);
+    }
+}
+
 /* A mark's clip in device pixels, within `dst`, as x, y, width and height: each edge rounded to the nearest
    device pixel, so a clip whose left and right offsets are equal shows no pixel (css-masking-1 Appendix A: "care
    should be taken that no pixels remain visible when <left> and <right> have the same value"). */
 static void dlr_clip_window(const DisplayMark *m, double s, const RasterSurface *dst, int w[4])
 {
-    double x0 = fmax(floor(m->clip[0].px * s + 0.5), (double)dst->x);
-    double y0 = fmax(floor(m->clip[1].px * s + 0.5), (double)dst->y);
-    double x1 = fmin(floor((m->clip[0].px + m->clip[2].px) * s + 0.5), (double)dst->x + dst->width);
-    double y1 = fmin(floor((m->clip[1].px + m->clip[3].px) * s + 0.5), (double)dst->y + dst->height);
+    double x0 = fmax(floor(m->clip.rect[0].px * s + 0.5), (double)dst->x);
+    double y0 = fmax(floor(m->clip.rect[1].px * s + 0.5), (double)dst->y);
+    double x1 = fmin(floor((m->clip.rect[0].px + m->clip.rect[2].px) * s + 0.5), (double)dst->x + dst->width);
+    double y1 = fmin(floor((m->clip.rect[1].px + m->clip.rect[3].px) * s + 0.5), (double)dst->y + dst->height);
 
     w[0] = (int)x0;
     w[1] = (int)y0;
@@ -1510,9 +1525,97 @@ static void dlr_clip_window(const DisplayMark *m, double s, const RasterSurface 
     w[3] = y1 > y0 ? (int)(y1 - y0) : 0;
 }
 
+static DlrRRect dlr_clip_rrect(const DisplayRRect *r, double s)
+{
+    DlrRRect b = { .x0 = r->rect[0].px * s, .y0 = r->rect[1].px * s };
+
+    b.x1 = b.x0 + r->rect[2].px * s;
+    b.y1 = b.y0 + r->rect[3].px * s;
+    for (int c = 0; c < 4; c++) {
+        b.r[c][0] = r->radii[c][0].px * s;
+        b.r[c][1] = r->radii[c][1].px * s;
+    }
+    return b;
+}
+
+/* Whether the device rectangle from (x0, y0) to (x1, y1) lies inside `b`, which is convex: whether its corners do. */
+static bool dlr_rrect_holds(const DlrRRect *b, double x0, double y0, double x1, double y1)
+{
+    const double p[4][2] = { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } };
+
+    if (x0 < b->x0 || y0 < b->y0 || x1 > b->x1 || y1 > b->y1) return false;
+    for (int c = 0; c < 4; c++) {
+        double rx = b->r[c][0], ry = b->r[c][1];
+        double dx = c == 0 || c == 3 ? b->x0 + rx - p[c][0] : p[c][0] - (b->x1 - rx);
+        double dy = c < 2 ? b->y0 + ry - p[c][1] : p[c][1] - (b->y1 - ry);
+
+        if (rx > 0.0 && dx > 0.0 && dy > 0.0 && dx * dx / (rx * rx) + dy * dy / (ry * ry) > 1.0) return false;
+    }
+    return true;
+}
+
+/* The coverage (0 to 1) each pixel of a clip window has of the rounded rectangles over it. */
+typedef struct {
+    float *v;
+    int x, y, w;
+} DlrMask;
+
+static void dlr_mask_span(void *user, int y, int x, int len, double coverage)
+{
+    DlrMask *k = user;
+
+    for (int i = 0; i < len; i++) k->v[(size_t)(y - k->y) * k->w + (x - k->x + i)] = (float)coverage;
+}
+
+/* Puts the clip window `clip`, drawn on, back onto `under`, each pixel at its coverage of every rounded rectangle of
+   `m`'s clip that cuts the window. */
+static void dlr_clip_put(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *under,
+                         RasterSurface *clip)
+{
+    size_t n = (size_t)clip->width * clip->height;
+    DlrMask one = { NULL, clip->x, clip->y, clip->width };
+    float *all = NULL;
+
+    for (uint32_t c = 0; c < m->clip.rounded_n; c++) {
+        DlrRRect b = dlr_clip_rrect(&dl->rrect[m->clip.rounded + c], s);
+        RasterPath p;
+        RasterEdges e;
+
+        if (dlr_rrect_holds(&b, clip->x, clip->y, clip->x + clip->width, clip->y + clip->height)) continue;
+        one.v = calloc(n, sizeof *one.v);
+        CHECK(one.v != NULL, "out of memory for a rounded clip's coverage");
+        raster_path_init(&p);
+        dlr_rrect_contour(&p, &b);
+        raster_edges_init(&e);
+        raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
+        raster_fill(&e, RASTER_FILL_NONZERO, clip->x, clip->y, clip->width, clip->height, dlr_mask_span, &one);
+        raster_edges_free(&e);
+        raster_path_free(&p);
+        if (all == NULL) {
+            all = one.v;
+            continue;
+        }
+        for (size_t i = 0; i < n; i++) all[i] *= one.v[i];
+        free(one.v);
+    }
+    if (all == NULL) {
+        dlr_copy_rows(under, clip, true);
+        return;
+    }
+    for (int y = 0; y < clip->height; y++) {
+        uint8_t *u = raster_surface_at(under, clip->x, clip->y + y);
+        const uint8_t *k = raster_surface_at(clip, clip->x, clip->y + y);
+        const float *a = all + (size_t)y * clip->width;
+
+        for (int i = 0; i < clip->width * 4; i++)
+            u[i] = (uint8_t)(u[i] + (k[i] - u[i]) * a[i / 4] + 0.5f);
+    }
+    free(all);
+}
+
 /* Narrows the clip window `w` to the pixels mark `m` may ink, with a group's margin around its visual rect. False where
-   the window cuts nothing off the mark, which then draws unclipped. */
-static bool dlr_clip_ink(const DisplayMark *m, double s, const RasterSurface *dst, int w[4])
+   the clip cuts nothing off the mark, which then draws unclipped. */
+static bool dlr_clip_ink(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *dst, int w[4])
 {
     double r[4], x0, y0, x1, y1;
     CssEnvSet env;
@@ -1527,7 +1630,16 @@ static bool dlr_clip_ink(const DisplayMark *m, double s, const RasterSurface *ds
     y0 = fmax(floor(r[1] * s) - DLR_GROUP_MARGIN_PX, (double)dst->y);
     x1 = fmin(ceil(r[2] * s) + DLR_GROUP_MARGIN_PX, (double)dst->x + dst->width);
     y1 = fmin(ceil(r[3] * s) + DLR_GROUP_MARGIN_PX, (double)dst->y + dst->height);
-    if (x0 >= w[0] && y0 >= w[1] && x1 <= (double)w[0] + w[2] && y1 <= (double)w[1] + w[3]) return false;
+    if (x0 >= w[0] && y0 >= w[1] && x1 <= (double)w[0] + w[2] && y1 <= (double)w[1] + w[3]) {
+        bool held = true;
+
+        for (uint32_t c = 0; c < m->clip.rounded_n && held; c++) {
+            DlrRRect b = dlr_clip_rrect(&dl->rrect[m->clip.rounded + c], s);
+
+            held = dlr_rrect_holds(&b, x0, y0, x1, y1);
+        }
+        if (held) return false;
+    }
     x0 = fmax(x0, w[0]);
     y0 = fmax(y0, w[1]);
     x1 = fmin(x1, (double)w[0] + w[2]);
@@ -1537,21 +1649,6 @@ static bool dlr_clip_ink(const DisplayMark *m, double s, const RasterSurface *ds
     w[2] = x1 > x0 ? (int)(x1 - x0) : 0;
     w[3] = y1 > y0 ? (int)(y1 - y0) : 0;
     return true;
-}
-
-/* Copies the pixels of `from` that `to` covers onto `to`; `to` lies within `from`. */
-static void dlr_copy_rows(const RasterSurface *from, RasterSurface *to, bool into_from)
-{
-    DCHECKF(to->x >= from->x && to->y >= from->y && to->x + to->width <= from->x + from->width &&
-            to->y + to->height <= from->y + from->height,
-            "a %dx%d clip surface at (%d, %d) is not within the %dx%d surface at (%d, %d) it clips", to->width,
-            to->height, to->x, to->y, from->width, from->height, from->x, from->y);
-    for (int y = to->y; y < to->y + to->height; y++) {
-        uint8_t *a = raster_surface_at(from, to->x, y), *b = raster_surface_at(to, to->x, y);
-
-        if (into_from) memcpy(a, b, (size_t)to->width * 4);
-        else memcpy(b, a, (size_t)to->width * 4);
-    }
 }
 
 void display_list_raster(const DisplayList *dl, double device_px_per_css_px, RasterSurface *surface,
@@ -1609,10 +1706,11 @@ static uint8_t *dlr_promoted_groups(const DisplayList *dl, const DisplaySurfaceS
 /* A foreign surface's layer: where its picture lands and what clips it, in device pixels, naming the child
    navigable's active document, which the zone composes. `window` is the area the mark's clip leaves
    it, NULL where nothing cuts it.
-   Named residual. Not covered: a rounded content box cut by a clip, whose curves the layer states at the cut
-   rectangle's corners. Next diff builds: the layer's clip as two rectangles, the rounded one and the cut. Its
-   absence shows as a frame's corners rounded where a scroll box cuts it. */
-static void dlr_foreign_surface(const DisplayMark *m, double s, const RasterSurface *window,
+   A layer has one rounded rectangle, which is the innermost rounded clip where the frame fills it, else the frame's own
+   content box. Named residual. Not covered: a curve at another rectangle than the layer's. Next diff builds: a layer
+   clip that is a list of rounded rectangles. Its absence shows as a frame's corners square inside a larger rounded box,
+   or rounded where a scroll box cuts them. */
+static void dlr_foreign_surface(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *window,
                                 const DisplaySurfaceSource *src, DisplayLayers *layers)
 {
     DlrRRect b = dlr_mark_rrect(m, s);
@@ -1634,6 +1732,13 @@ static void dlr_foreign_surface(const DisplayMark *m, double s, const RasterSurf
         l.clip[2] = fmin(l.clip[2], (double)window->x + window->width);
         l.clip[3] = fmin(l.clip[3], (double)window->y + window->height);
         if (!(l.clip[2] > l.clip[0] && l.clip[3] > l.clip[1])) return;
+    }
+    for (uint32_t c = 0; c < m->clip.rounded_n && dlr_rrect_is_square(&b); c++) {
+        DlrRRect r = dlr_clip_rrect(&dl->rrect[m->clip.rounded + c], s);
+
+        if (fabs(r.x0 - l.clip[0]) < 1.0 && fabs(r.y0 - l.clip[1]) < 1.0 && fabs(r.x1 - l.clip[2]) < 1.0 &&
+            fabs(r.y1 - l.clip[3]) < 1.0)
+            b = r;
     }
     memcpy(l.radii, b.r, sizeof l.radii);
     dlr_layer_push(layers, &l);
@@ -1712,11 +1817,11 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
 
         /* A clipped mark draws onto a copy of the pixels inside its clip, which go back once it is drawn: the
            fills compose with exactly the pixels they would meet unclipped, and nothing lands outside. */
-        if (m->clipped) {
+        if (m->clip.on) {
             int w[4];
 
             dlr_clip_window(m, s, dst, w);
-            clipped = dlr_clip_ink(m, s, dst, w);
+            clipped = dlr_clip_ink(dl, m, s, dst, w);
             if (w[2] == 0 || w[3] == 0) {
                 count->marks++;
                 continue;
@@ -1837,7 +1942,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
                 if (layers != NULL) {
                     DCHECKF(depth == 0, "foreign surface mark %zu lies in an offscreen group", i);
                     dlr_cut(layers, base);
-                    dlr_foreign_surface(m, s, clipped ? &clip : NULL, surfaces, layers);
+                    dlr_foreign_surface(dl, m, s, clipped ? &clip : NULL, surfaces, layers);
                 }
             } else {
                 dlr_surface(m, s, surfaces, dst, count);
@@ -1846,7 +1951,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
             break;
         }
         if (clipped) {
-            dlr_copy_rows(under, &clip, true);
+            dlr_clip_put(dl, m, s, under, &clip);
             raster_surface_free(&clip);
         }
         /* A KIND OUTSIDE THE VOCABULARY, WHICH THE DOOR ALREADY REFUSED. core/paint/display_list.c asserts

@@ -286,7 +286,7 @@ void display_list_seal(DisplayList *dl)
     DCHECK(dl != NULL, "a display list was sealed through no list");
     DCHECKF(dl->open_group == 0, "a display list was sealed with the group opened at mark %zu still open",
             dl->open_group - 1);
-    DCHECK(!dl->clipped, "a display list was sealed with a producer's clip still set");
+    DCHECK(!dl->clip.on, "a display list was sealed with a producer's clip still set");
     if (dl->n < dl->cap) {
         DisplayMark *v = dl->n ? lexbor_realloc(dl->v, dl->n * sizeof *v) : NULL;
         CHECK(v != NULL || dl->n == 0, "a display list could not give back its spare capacity");
@@ -315,6 +315,13 @@ void display_list_seal(DisplayList *dl)
         dl->path = v;
         dl->path_cap = dl->path_n;
     }
+    if (dl->rrect_n < dl->rrect_cap) {
+        DisplayRRect *v = dl->rrect_n ? lexbor_realloc(dl->rrect, dl->rrect_n * sizeof *v) : NULL;
+        CHECK(v != NULL || dl->rrect_n == 0, "a display list could not give back its spare rounded clip capacity");
+        if (dl->rrect_n == 0) free(dl->rrect);
+        dl->rrect = v;
+        dl->rrect_cap = dl->rrect_n;
+    }
 }
 
 void display_list_init(DisplayList *dl)
@@ -328,8 +335,10 @@ void display_list_init(DisplayList *dl)
     dl->path_n = dl->path_cap = 0;
     dl->grad = NULL;
     dl->grad_n = dl->grad_cap = 0;
+    dl->rrect = NULL;
+    dl->rrect_n = dl->rrect_cap = 0;
     dl->open_group = 0;
-    dl->clipped = 0;
+    dl->clip = (DisplayClip){ 0 };
 }
 
 /* RELEASES BOTH ARRAYS — the marks and the PIXELS THE LIST OWNS. display_list.h's ownership paragraph says
@@ -357,11 +366,14 @@ void display_list_free(DisplayList *dl)
     free(dl->grad);
     dl->grad = NULL;
     dl->grad_n = dl->grad_cap = 0;
+    free(dl->rrect);
+    dl->rrect = NULL;
+    dl->rrect_n = dl->rrect_cap = 0;
     free(dl->v);
     dl->v = NULL;
     dl->n = dl->cap = 0;
     dl->open_group = 0;
-    dl->clipped = 0;
+    dl->clip = (DisplayClip){ 0 };
 }
 
 uint32_t display_list_add_bitmap(DisplayList *dl, const uint8_t *rgba, uint32_t w, uint32_t h, size_t n)
@@ -670,17 +682,96 @@ static void dl_track_groups(DisplayList *dl, size_t at)
     if (unbounded) g->group_unbounded = 1;
 }
 
-void display_list_set_clip(DisplayList *dl, const DisplayPx clip[4])
+static void dl_rrect_push(DisplayList *dl, const DisplayRRect *r)
 {
-    DCHECK(dl != NULL, "a clip was set on no display list");
-    dl->clipped = clip != NULL;
-    if (clip == NULL) return;
-    for (int k = 0; k < 4; k++) {
-        DCHECKF(isfinite(clip[k].px) && (k < 2 || clip[k].px >= 0.0),
-                "a display list's clip coordinate %d is %g: a clip is a finite rectangle of non-negative extent",
-                k, clip[k].px);
-        dl->clip[k] = clip[k];
+    for (int k = 0; k < 4; k++)
+        DCHECKF(isfinite(r->rect[k].px) && (k < 2 || r->rect[k].px >= 0.0) && r->radii[k][0].px >= 0.0 &&
+                    r->radii[k][1].px >= 0.0,
+                "a rounded clip's coordinate %d is %g with radii %g and %g: a finite rectangle of non-negative extent "
+                "and radii", k, r->rect[k].px, r->radii[k][0].px, r->radii[k][1].px);
+    if (dl->rrect_n == dl->rrect_cap) {
+        size_t cap = dl->rrect_cap ? dl->rrect_cap * 2 : 4;
+        DisplayRRect *v = lexbor_realloc(dl->rrect, cap * sizeof *v);
+
+        CHECK(v != NULL, "paint: OOM growing a display list's rounded clips");
+        dl->rrect = v;
+        dl->rrect_cap = cap;
     }
+    CHECK(dl->rrect_n < UINT32_MAX, "a display list holds more rounded clips than a mark can name");
+    dl->rrect[dl->rrect_n++] = *r;
+}
+
+void display_list_set_clip(DisplayList *dl, const DisplayPx rect[4], const DisplayRRect *rounded, size_t n)
+{
+    DCHECK(dl != NULL && rect != NULL && (n == 0 || rounded != NULL), "a clip was set with an operand missing");
+    for (int k = 0; k < 4; k++) {
+        DCHECKF(isfinite(rect[k].px) && (k < 2 || rect[k].px >= 0.0),
+                "a display list's clip coordinate %d is %g: a clip is a finite rectangle of non-negative extent",
+                k, rect[k].px);
+        dl->clip.rect[k] = rect[k];
+    }
+    dl->clip.on = 1;
+    /* Offers of one box's contents set one clip after another: a set equal to the last one laid is that one. */
+    if (n > 0 && dl->rrect_n >= n && !memcmp(dl->rrect + dl->rrect_n - n, rounded, n * sizeof *rounded)) {
+        dl->clip.rounded = (uint32_t)(dl->rrect_n - n);
+        dl->clip.rounded_n = (uint32_t)n;
+        return;
+    }
+    dl->clip.rounded = (uint32_t)dl->rrect_n;
+    dl->clip.rounded_n = (uint32_t)n;
+    for (size_t i = 0; i < n; i++) dl_rrect_push(dl, &rounded[i]);
+}
+
+/* `a` (x, y, width, height) intersected with `b` in place: each edge the inner of the two, its facts both edges'
+   (a clip edge at one viewport is the other box's at another), and an empty overlap of zero extent. */
+static void dl_rect_intersect(DisplayPx a[4], const DisplayPx b[4])
+{
+    for (int k = 0; k < 2; k++) {
+        double lo = a[k].px > b[k].px ? a[k].px : b[k].px;
+        double ae = a[k].px + a[k + 2].px, be = b[k].px + b[k + 2].px, hi = ae < be ? ae : be;
+        CssEnvSet env = a[k].env | b[k].env | a[k + 2].env | b[k + 2].env;
+
+        a[k] = (DisplayPx){ lo, a[k].env | b[k].env };
+        a[k + 2] = (DisplayPx){ hi > lo ? hi - lo : 0.0, env };
+    }
+}
+
+void display_list_narrow_clip(DisplayList *dl, const DisplayRRect *edge)
+{
+    bool curved = false;
+
+    DCHECK(dl != NULL && edge != NULL, "a clip was narrowed with an operand missing");
+    if (dl->clip.on) {
+        dl_rect_intersect(dl->clip.rect, edge->rect);
+    } else {
+        dl->clip = (DisplayClip){ .on = 1 };
+        memcpy(dl->clip.rect, edge->rect, sizeof dl->clip.rect);
+    }
+    for (int c = 0; c < 4; c++) curved = curved || edge->radii[c][0].px > 0.0;
+    if (!curved) return;
+    /* A clip names one run of the list's rounded rectangles, so the ones that stand are laid again before the new. */
+    if (dl->clip.rounded + dl->clip.rounded_n != dl->rrect_n || dl->clip.rounded_n == 0) {
+        uint32_t from = dl->clip.rounded, n = dl->clip.rounded_n;
+
+        dl->clip.rounded = (uint32_t)dl->rrect_n;
+        for (uint32_t i = 0; i < n; i++) {
+            DisplayRRect r = dl->rrect[from + i];
+
+            dl_rrect_push(dl, &r);
+        }
+    }
+    dl_rrect_push(dl, edge);
+    dl->clip.rounded_n++;
+}
+
+DisplayClip display_list_clip(const DisplayList *dl) { return dl->clip; }
+
+void display_list_restore_clip(DisplayList *dl, DisplayClip clip)
+{
+    DCHECKF((size_t)clip.rounded + clip.rounded_n <= dl->rrect_n,
+            "a clip of rounded rectangles %u to %u was restored to a list that holds %zu", clip.rounded,
+            clip.rounded + clip.rounded_n, dl->rrect_n);
+    dl->clip = clip;
 }
 
 void display_list_append(DisplayList *dl, const DisplayMark *mark)
@@ -734,7 +825,7 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
             "a display mark of kind %d carries opacity %g: a group composites at an opacity in [0, 1), which "
             "css-color-4 §3.3 clamps to and an opacity of 1 forms no group, and no other kind has one",
             (int)mark->kind, mark->opacity);
-    DCHECK(!mark->clipped, "a producer laid its own clip on a mark; display_list_set_clip is the one source of it");
+    DCHECK(!mark->clip.on, "a producer laid its own clip on a mark; display_list_set_clip is the one source of it");
     DCHECK(mark->kind != DISPLAY_MARK_BORDER || dl_border_styles_are_defined(mark),
            "a border mark carries a line style outside CSS 2.1 §8.5.3 \"Border style: 'border-top-style', "
            "'border-right-style', 'border-bottom-style', 'border-left-style', and 'border-style'\"' ten. That "
@@ -828,11 +919,9 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
             mark->rect[3].px, mark->group_parent, mark->group_unbounded);
     laid = &dl->v[dl->n++];
     *laid = *mark;
-    if (dl->clipped && mark->kind != DISPLAY_MARK_GROUP_BEGIN && mark->kind != DISPLAY_MARK_GROUP_END &&
-        mark->kind != DISPLAY_MARK_FILL_CANVAS) {
-        memcpy(laid->clip, dl->clip, sizeof laid->clip);
-        laid->clipped = 1;
-    }
+    if (dl->clip.on && mark->kind != DISPLAY_MARK_GROUP_BEGIN && mark->kind != DISPLAY_MARK_GROUP_END &&
+        mark->kind != DISPLAY_MARK_FILL_CANVAS)
+        laid->clip = dl->clip;
     dl_track_groups(dl, dl->n - 1);
 }
 
@@ -861,8 +950,13 @@ CssEnvSet display_list_env(const DisplayList *dl)
            have no length but the rectangle, and `side` is a field their kind does not use, so reading it here
            would union memory no builder of theirs wrote. */
         /* A clip moves with the box it is offset from. */
-        if (dl->v[i].clipped)
-            for (k = 0; k < 4; k++) env |= dl->v[i].clip[k].env;
+        if (dl->v[i].clip.on)
+            for (k = 0; k < 4; k++) env |= dl->v[i].clip.rect[k].env;
+        for (uint32_t c = 0; c < dl->v[i].clip.rounded_n; c++) {
+            const DisplayRRect *rr = &dl->rrect[dl->v[i].clip.rounded + c];
+
+            for (k = 0; k < 4; k++) env |= rr->rect[k].env | rr->radii[k][0].env | rr->radii[k][1].env;
+        }
         switch (dl->v[i].kind) {
         case DISPLAY_MARK_FILL_RECT:
         case DISPLAY_MARK_FILL_CANVAS:

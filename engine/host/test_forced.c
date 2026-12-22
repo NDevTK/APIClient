@@ -2217,6 +2217,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cssui.h"
 #include "fixture/cssclip.h"
 #include "fixture/overflowclip.h"
+#include "fixture/roundedclip.h"
 #include "fixture/objectfit.h"
 #include "fixture/touchaction.h"
 #include "fixture/resizerender.h"
@@ -2962,6 +2963,7 @@ TF_DOCS[] = {
     { "cssui", HTML_CSSUI },
     { "cssclip", HTML_CSSCLIP },
     { "overflowclip", HTML_OVERFLOWCLIP },
+    { "roundedclip", HTML_ROUNDEDCLIP },
     { "objectfit", HTML_OBJECTFIT },
     { "touchaction", HTML_TOUCHACTION },
     { "resizerender", HTML_RESIZERENDER },

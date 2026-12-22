@@ -87,22 +87,42 @@ bool clip_chain_ask(lxb_dom_element_t *el, ClipChain which, struct LayoutJobDriv
     return true;
 }
 
-bool clip_chain_region(lxb_dom_element_t *el, ClipChain which, CssPx out[4], const char *asker)
+/* Adds the padding edge's curve of `el`, whose padding box is `r`, to `out` where any corner has one. */
+static void cc_round(ClipRegion *out, lxb_dom_element_t *el, const CssPx r[4], const char *asker)
+{
+    CssPx box[4], in[4];
+    ClipRRect rr;
+    bool curved = false;
+
+    element_view_bounding_box_served_px(el, box, asker);
+    used_value_border_widths_px(el, in);
+    used_value_inner_radii_px(el, box[2], box[3], in, rr.radii);
+    for (int c = 0; c < 4 && !curved; c++) curved = rr.radii[c][0].px > 0.0;
+    if (!curved) return;
+    memcpy(rr.rect, r, sizeof rr.rect);
+    out->rounded = realloc(out->rounded, (out->rounded_n + 1) * sizeof *out->rounded);
+    CHECK(out->rounded != NULL, "out of memory growing a clip chain's rounded clips");
+    out->rounded[out->rounded_n++] = rr;
+}
+
+bool clip_chain_region(lxb_dom_element_t *el, ClipChain which, ClipRegion *out, const char *asker)
 {
     lxb_dom_element_t *c;
     CssPx r[4];
     bool clipped = false;
 
     DCHECK(el != NULL && out != NULL && asker != NULL, "a clip chain's region was read with an operand missing");
-    out[0] = out[1] = css_px(-CLIP_CHAIN_UNBOUNDED);
-    out[2] = out[3] = css_px(2.0 * CLIP_CHAIN_UNBOUNDED);
+    *out = (ClipRegion){ 0 };
+    out->rect[0] = out->rect[1] = css_px(-CLIP_CHAIN_UNBOUNDED);
+    out->rect[2] = out->rect[3] = css_px(2.0 * CLIP_CHAIN_UNBOUNDED);
     for (c = cc_first(el, which); c != NULL; c = cc_containing_block(c)) {
         bool x = scroll_container_content_clip_axis_is(c, false), y = scroll_container_content_clip_axis_is(c, true);
 
         if (!x && !y) continue;
         element_view_overflow_clip_rect_served_px(c, r, asker);
-        if (x) cc_narrow(out, r, 0);
-        if (y) cc_narrow(out, r, 1);
+        if (x) cc_narrow(out->rect, r, 0);
+        if (y) cc_narrow(out->rect, r, 1);
+        if (x && y) cc_round(out, c, r, asker);
         clipped = true;
     }
     for (c = el; c != NULL; c = cc_next(c)) {
@@ -111,9 +131,31 @@ bool clip_chain_region(lxb_dom_element_t *el, ClipChain which, CssPx out[4], con
         if (!cc_clips(c)) continue;
         element_view_bounding_box_served_px(c, box, asker);
         if (!css_computed_clip_region(c, box, r)) continue;
-        cc_narrow(out, r, 0);
-        cc_narrow(out, r, 1);
+        cc_narrow(out->rect, r, 0);
+        cc_narrow(out->rect, r, 1);
         clipped = true;
     }
     return clipped;
+}
+
+void clip_region_free(ClipRegion *region)
+{
+    free(region->rounded);
+    region->rounded = NULL;
+    region->rounded_n = 0;
+}
+
+bool clip_rrect_contains(const ClipRRect *r, double x, double y)
+{
+    double x0 = r->rect[0].px, y0 = r->rect[1].px, x1 = x0 + r->rect[2].px, y1 = y0 + r->rect[3].px;
+
+    if (!(x >= x0 && x < x1 && y >= y0 && y < y1)) return false;
+    for (int c = 0; c < 4; c++) {
+        double rx = r->radii[c][0].px, ry = r->radii[c][1].px;
+        double dx = c == 0 || c == 3 ? x0 + rx - x : x - (x1 - rx);
+        double dy = c < 2 ? y0 + ry - y : y - (y1 - ry);
+
+        if (rx > 0.0 && dx > 0.0 && dy > 0.0 && dx * dx / (rx * rx) + dy * dy / (ry * ry) > 1.0) return false;
+    }
+    return true;
 }

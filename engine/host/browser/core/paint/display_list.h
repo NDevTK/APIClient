@@ -414,6 +414,21 @@ typedef struct {
     DisplayPx step[2];
 } DisplayGradient;
 
+/* A rectangle with rounded corners: x, y, width and height, and each corner's horizontal and vertical radius from the
+   top left clockwise. */
+typedef struct {
+    DisplayPx rect[4];
+    DisplayPx radii[4][2];
+} DisplayRRect;
+
+/* What ink is clipped to when `on`: `rect` (x, y, width and height) and, inside it, each of the list's rounded
+   rectangles from `rounded`, `rounded_n` of them. */
+typedef struct {
+    DisplayPx rect[4];
+    uint32_t  rounded, rounded_n;
+    uint8_t   on;
+} DisplayClip;
+
 /* ONE MARK. `rect` is x, y, width and height in CSSOM VIEW §6 "Extensions to the Element Interface"'s CLIENT
    COORDINATES, in that order — the same four numbers and the same order `element_view_bounding_box_px`
    answers, because that is where a box's rectangle comes from and two spellings of one rectangle is one
@@ -468,10 +483,9 @@ typedef struct {
        composited, not when painted: a navigation of the child replaces its document without the embedder
        painting again. */
     uint32_t          surface;
-    /* The clip over the mark's box (core/paint/clip_chain.h), x, y, width and height, when `clipped`: the
-       mark lays ink only inside it. Never on a group kind or the canvas kind. */
-    DisplayPx         clip[4];
-    uint8_t           clipped;
+    /* The clip over the mark's box (core/paint/clip_chain.h): the mark lays ink only inside it. Never on a group
+       kind or the canvas kind. */
+    DisplayClip       clip;
 } DisplayMark;
 
 /* A SEQUENCE OF MARKS, in the order CSS 2.1 §E.2 "Painting order" offered them. A zeroed struct is a valid
@@ -499,9 +513,12 @@ typedef struct {
     /* The index + 1 of the innermost GROUP_BEGIN not yet closed, 0 for none: the group an appended mark's
        visual rect is united into. */
     size_t         open_group;
-    /* The clip display_list_append lays on each mark that lays ink of a box, when `clipped`. */
-    DisplayPx      clip[4];
-    uint8_t        clipped;
+    /* The rounded rectangles the clips of this list name, owned here for the bitmaps' reason. */
+    DisplayRRect  *rrect;
+    size_t         rrect_n;
+    size_t         rrect_cap;
+    /* The clip display_list_append lays on each mark that lays ink of a box. */
+    DisplayClip    clip;
 } DisplayList;
 
 void display_list_init(DisplayList *dl);
@@ -521,10 +538,15 @@ void display_list_seal(DisplayList *dl);
    offscreen image by what it holds (Skia's saveLayer bounds). */
 void display_list_append(DisplayList *dl, const DisplayMark *mark);
 
-/* Sets the clip (x, y, width and height in client coordinates; NULL for none) that every later append lays on a
-   mark of a kind that lays a box's ink, the way Blink's paint controller gives each chunk its clip node. A
-   producer's mark arrives unclipped. */
-void display_list_set_clip(DisplayList *dl, const DisplayPx clip[4]);
+/* Sets the clip every later append lays on a mark of a kind that lays a box's ink, the way Blink's paint controller
+   gives each chunk its clip node: `rect` (x, y, width and height in client coordinates) and each of the `n` rounded
+   rectangles, copied. A producer's mark arrives unclipped. */
+void display_list_set_clip(DisplayList *dl, const DisplayPx rect[4], const DisplayRRect *rounded, size_t n);
+/* Narrows the clip that stands to `edge` too. */
+void display_list_narrow_clip(DisplayList *dl, const DisplayRRect *edge);
+/* The clip that stands, and one read from the same list set again. */
+DisplayClip display_list_clip(const DisplayList *dl);
+void display_list_restore_clip(DisplayList *dl, DisplayClip clip);
 
 /* A mark's visual rect (Blink's DisplayItem::VisualRect): the CSS-pixel box x0, y0, x1, y1 its ink lies in, whatever
    its clip, and the facts its lengths came from. False for a mark that inks nothing measurable; `unbounded` for the

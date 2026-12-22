@@ -1,6 +1,7 @@
 /* core/layout/hit_test.c — the hit test. See hit_test.h. */
 #include <stdbool.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
@@ -11,6 +12,7 @@
 #include "core/layout/generated_content.h"
 #include "core/layout/hit_test.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/used_value.h"
 #include "core/paint/clip_chain.h"
 #include "core/paint/stacking_order.h"
 
@@ -20,30 +22,44 @@ void hit_test_begin(HitTest *h, const lxb_dom_node_t *root, double x, double y)
     *h = (HitTest){ .x = x, .y = y, .root = root, .at = root, .front = NULL };
 }
 
-/* Whether one of `el`'s client rectangles (asked in this activation) contains the point: a rectangle holds its
-   top and left edges and not its bottom and right ones, so two abutting boxes do not both contain a point on
-   their shared edge. Decided on the rectangles' examples, as every C comparison over a CssPx is. */
+/* Whether one of `el`'s client rectangles (asked in this activation) contains the point, a box with one rectangle to
+   its border's curve (css-backgrounds-3 §4.3 "Corner Clipping": "the area outside the curve of the border edge does not
+   accept pointer events on behalf of the element"). Decided on the rectangles' examples, as every C comparison over a
+   CssPx is. */
 static bool hit_test_contains(const HitTest *h, lxb_dom_element_t *el)
 {
     CssPx (*r)[4] = NULL;
     size_t n = element_view_client_rects_px(el, &r);
     bool in = false;
 
-    for (size_t i = 0; i < n && !in; i++)
-        in = h->x >= r[i][0].px && h->x < r[i][0].px + r[i][2].px && h->y >= r[i][1].px &&
-             h->y < r[i][1].px + r[i][3].px;
+    for (size_t i = 0; i < n && !in; i++) {
+        ClipRRect box = { 0 };
+
+        memcpy(box.rect, r[i], sizeof box.rect);
+        in = clip_rrect_contains(&box, h->x, h->y);
+        if (in && n == 1) {
+            used_value_border_radii_px(el, box.rect[2], box.rect[3], box.radii);
+            in = clip_rrect_contains(&box, h->x, h->y);
+        }
+    }
     free(r);
     return in;
 }
 
-/* Whether the point is inside the clips over `el`'s box (core/paint/clip_chain.h, asked in this activation), with
-   hit_test_contains's edge rule: css-masking-1 §1.1 "Clipping": "there are no hits outside the clip region". */
+/* Whether the point is inside the clips over `el`'s box (core/paint/clip_chain.h, asked in this activation):
+   css-masking-1 §1.1 "Clipping": "there are no hits outside the clip region". */
 static bool hit_test_unclipped(const HitTest *h, lxb_dom_element_t *el)
 {
-    CssPx r[4];
+    ClipRegion region;
+    ClipRRect rect = { 0 };
+    bool in;
 
-    if (!clip_chain_region(el, CLIP_CHAIN_BOX, r, "core/layout/hit_test.c's hit_test_ask")) return true;
-    return h->x >= r[0].px && h->x < r[0].px + r[2].px && h->y >= r[1].px && h->y < r[1].px + r[3].px;
+    if (!clip_chain_region(el, CLIP_CHAIN_BOX, &region, "core/layout/hit_test.c's hit_test_ask")) return true;
+    memcpy(rect.rect, region.rect, sizeof rect.rect);
+    in = clip_rrect_contains(&rect, h->x, h->y);
+    for (size_t i = 0; i < region.rounded_n && in; i++) in = clip_rrect_contains(&region.rounded[i], h->x, h->y);
+    clip_region_free(&region);
+    return in;
 }
 
 /* The styles the walk's step over element `n` reads: its ::before and ::after generation. */

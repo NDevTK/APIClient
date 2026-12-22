@@ -4,17 +4,15 @@
  *     containing block is the viewport too, as Chrome paints and hits such a box (fixture/cssclip.h).
  *   - css-overflow-3 §3.1 "Managing Overflow: the overflow-x, overflow-y, and overflow properties"'s clip of each
  *     box on the containing block chain, to its padding edge, on each axis it clips
- *     (core/layout/scroll_container.h). A box whose containing block is above the clipping box escapes it.
+ *     (core/layout/scroll_container.h), and to that edge's curve where it clips both (css-backgrounds-3 §4.3
+ *     "Corner Clipping"). A box whose containing block is above the clipping box escapes it.
  * The region is in client coordinates, as core/dom/element_view.h answers a border box. Nothing is stored: a chain
- * is derived per ask from the running flow's cascade and layout.
- *
- * Named residual. Not covered: css-backgrounds-3 §4.3 "Corner Clipping"'s curve, to which `overflow` other than
- * `visible` clips. Next diff builds: a clip with corner radii in the display list and the hit test. Its absence
- * shows as square corners on an image inside a rounded box that hides its overflow. */
+ * is derived per ask from the running flow's cascade and layout. */
 #ifndef ENGINE_HOST_BROWSER_CORE_PAINT_CLIP_CHAIN_H
 #define ENGINE_HOST_BROWSER_CORE_PAINT_CLIP_CHAIN_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #include <lexbor/dom/dom.h>
 
@@ -33,11 +31,31 @@ typedef enum {
    job: false ("not yet") when the activation must rest. */
 bool clip_chain_ask(lxb_dom_element_t *el, ClipChain which, struct LayoutJobDrive *d);
 
-/* After clip_chain_ask answered true in this activation: the intersection of the chain's clipping regions
-   (x, y, width, height; an empty one has a zero extent) into `out`, read for `asker` (the caller's site, as
-   core/dom/element_view.h's served read names it). False where no box on the chain clips. An axis no box clips
-   spans CLIP_CHAIN_UNBOUNDED on each side. */
+/* A rectangle with rounded corners in client coordinates: x, y, width and height, and each corner's horizontal and
+   vertical radius from the top left clockwise. */
+typedef struct {
+    CssPx rect[4];
+    CssPx radii[4][2];
+} ClipRRect;
+
+/* What a chain leaves: `rect` (x, y, width, height; an empty one has a zero extent), and inside it every one of
+   `rounded`, owned. An axis no box clips spans CLIP_CHAIN_UNBOUNDED on each side. */
 #define CLIP_CHAIN_UNBOUNDED 33554431.0   /* LayoutUnit::Max, in whole CSS pixels */
-bool clip_chain_region(lxb_dom_element_t *el, ClipChain which, CssPx out[4], const char *asker);
+typedef struct {
+    CssPx rect[4];
+    ClipRRect *rounded;
+    size_t rounded_n;
+} ClipRegion;
+
+/* After clip_chain_ask answered true in this activation: the intersection of the chain's clipping regions into `out`,
+   which the caller frees (clip_region_free), read for `asker` (the caller's site, as core/dom/element_view.h's served
+   read names it). False, with nothing to free, where no box on the chain clips. */
+bool clip_chain_region(lxb_dom_element_t *el, ClipChain which, ClipRegion *out, const char *asker);
+void clip_region_free(ClipRegion *region);
+
+/* Whether the client point (x, y) is inside `r`: a rectangle holds its top and left edges and not its bottom and right
+   ones, so two abutting boxes do not both contain a point on their shared edge; a corner holds its curve. Decided on
+   the lengths' examples. */
+bool clip_rrect_contains(const ClipRRect *r, double x, double y);
 
 #endif

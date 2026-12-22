@@ -217,6 +217,9 @@ void used_value_border_widths_px(lxb_dom_element_t *el, CssPx out[4]);
    Curves" scales all eight by f = min(Li/Si) when f < 1, and §4.6 "Effect on Tables" makes them zero on a table
    or cell in the collapsing border model. */
 void used_value_border_radii_px(lxb_dom_element_t *el, CssPx width, CssPx height, CssPx out[4][2]);
+/* §4.2 "Corner Shaping"'s radii of an edge of the same box `in` (top, right, bottom, left) inside its border edge: each
+   outer radius less the thickness beside it, zero where that is negative, and a corner with one zero radius square. */
+void used_value_inner_radii_px(lxb_dom_element_t *el, CssPx width, CssPx height, const CssPx in[4], CssPx out[4][2]);
 
 /* The same side's two edges: that border width plus that side's used padding, CSS 2.1 §8.1's distance from a
    box's border edge to its content edge on the leading side of one axis. Its callers in

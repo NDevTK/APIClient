@@ -881,20 +881,6 @@ static void bp_in_flow_content_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
     *y = css_px_add(box[1], flow_content_inset(el, true));
 }
 
-/* `a` (x, y, width, height) intersected with `b` in place: each edge the inner of the two, its facts both edges'
-   (a clip edge at one viewport is the other box's at another), and an empty overlap of zero extent. */
-static void bp_clip_intersect(DisplayPx a[4], const DisplayPx b[4])
-{
-    for (int k = 0; k < 2; k++) {
-        double lo = a[k].px > b[k].px ? a[k].px : b[k].px;
-        double ae = a[k].px + a[k + 2].px, be = b[k].px + b[k + 2].px, hi = ae < be ? ae : be;
-        CssEnvSet env = a[k].env | b[k].env | a[k + 2].env | b[k + 2].env;
-
-        a[k] = (DisplayPx){ lo, a[k].env | b[k].env };
-        a[k + 2] = (DisplayPx){ hi > lo ? hi - lo : 0.0, env };
-    }
-}
-
 /* ONE BITMAP, COMPOSITED INTO `el`'s CONTENT BOX — the single place CSS 2.1 §E.2 "Painting order"'s replaced
  * content becomes ink, whatever kind of element produced the pixels.
  *
@@ -916,11 +902,12 @@ static void bp_clip_intersect(DisplayPx a[4], const DisplayPx b[4])
 static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap, uint32_t w, uint32_t h,
                           ImageOrientation orientation)
 {
+    static const char *const PAD[4] = { "padding-top", "padding-right", "padding-bottom", "padding-left" };
     bool swap = orientation >= IMAGE_ORIENTATION_LEFT_TOP;
-    DisplayPx clip[4], prior[4];
-    uint8_t prior_clipped = st->out->clipped;
+    const DisplayClip prior = display_list_clip(st->out);
+    DisplayRRect edge;
     DisplayMark m;
-    CssPx box[4], obj[4];
+    CssPx box[4], obj[4], border[4], in[4], radii[4][2];
 
     memset(&m, 0, sizeof m);
     m.kind = DISPLAY_MARK_IMAGE;
@@ -928,21 +915,26 @@ static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap, u
     box[2] = used_value_content_px(el, false);
     box[3] = used_value_content_px(el, true);
     object_fit_rect(el, box, css_px(swap ? h : w), css_px(swap ? w : h), obj);
+    /* css-backgrounds-3 §4.3 "Corner Clipping": replaced content is "always trimmed to the content edge curve". */
+    element_view_bounding_box_served_px(el, border, BP_ASKER);
+    used_value_border_widths_px(el, in);
+    for (int k = 0; k < 4; k++) in[k] = css_px_add(in[k], used_value_px(el, PAD[k]));
+    used_value_inner_radii_px(el, border[2], border[3], in, radii);
     for (int k = 0; k < 4; k++) {
         m.rect[k] = display_px(obj[k]);
-        clip[k] = display_px(box[k]);
-        prior[k] = st->out->clip[k];
+        edge.rect[k] = display_px(box[k]);
+        edge.radii[k][0] = display_px(radii[k][0]);
+        edge.radii[k][1] = display_px(radii[k][1]);
     }
-    if (prior_clipped) bp_clip_intersect(clip, prior);
     /* THE PIXELS ENTER THE LIST BEFORE THE MARK THAT NAMES THEM, which is the order core/paint/display_list.h
        forces and the only one that works: `display_list_add_bitmap` ANSWERS the index, so a mark built first
        would carry a promise about a bitmap that had not arrived, and `display_list_append` asserts against
        exactly that. */
     m.image.bitmap = bitmap;
     m.image.orientation = orientation;
-    display_list_set_clip(st->out, clip);
+    display_list_narrow_clip(st->out, &edge);
     display_list_append(st->out, &m);
-    display_list_set_clip(st->out, prior_clipped ? prior : NULL);
+    display_list_restore_clip(st->out, prior);
 }
 
 static void bp_composite_content_box(BpState *st, lxb_dom_element_t *el, const uint8_t *rgba, uint32_t w,
@@ -1509,17 +1501,28 @@ static ClipChain bp_clip_chain(PaintStep step)
    under every clip of the open one, whose clip stands again after it. */
 static bool bp_offer(PaintStep step, lxb_dom_element_t *el, BpState *st)
 {
-    DisplayPx clip[4], prior[4];
-    bool prior_clipped = st->out->clipped, ok;
-    CssPx r[4];
+    const DisplayClip prior = display_list_clip(st->out);
+    ClipRegion region;
+    bool ok;
 
-    memcpy(prior, st->out->clip, sizeof prior);
-    if (clip_chain_region(el, bp_clip_chain(step), r, BP_ASKER)) {
-        for (int k = 0; k < 4; k++) clip[k] = display_px(r[k]);
-        display_list_set_clip(st->out, clip);
+    if (clip_chain_region(el, bp_clip_chain(step), &region, BP_ASKER)) {
+        DisplayPx rect[4];
+        DisplayRRect *rounded = region.rounded_n ? calloc(region.rounded_n, sizeof *rounded) : NULL;
+
+        CHECK(rounded != NULL || region.rounded_n == 0, "out of memory laying a box's rounded clips");
+        for (int k = 0; k < 4; k++) rect[k] = display_px(region.rect[k]);
+        for (size_t i = 0; i < region.rounded_n; i++)
+            for (int k = 0; k < 4; k++) {
+                rounded[i].rect[k] = display_px(region.rounded[i].rect[k]);
+                rounded[i].radii[k][0] = display_px(region.rounded[i].radii[k][0]);
+                rounded[i].radii[k][1] = display_px(region.rounded[i].radii[k][1]);
+            }
+        display_list_set_clip(st->out, rect, rounded, region.rounded_n);
+        free(rounded);
+        clip_region_free(&region);
     }
     ok = bp_visit(step, el, st);
-    display_list_set_clip(st->out, prior_clipped ? prior : NULL);
+    display_list_restore_clip(st->out, prior);
     return ok;
 }
 
