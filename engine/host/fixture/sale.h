@@ -83,8 +83,8 @@ static const char HTML_SALEASYNC[] =
     "</body></html>";
 
 /* `sale`'s shape where, at the act, a holder outside the sold member (test_forced.c's g_tf_keep) names the
-   member's owed record, so its restore gives that record back rather than a copy of it. The owing member is still
-   in its program when the bill first lists the request, so no fork shares the record before the sale. */
+   member's owed record, so its restore gives that record back rather than a copy of it. The owing member stays
+   in its program past the act, so no fork shares the record before the sale. */
 static const char HTML_SALEKEEP[] =
     "<!doctype html><html><body>"
     "<script>"
