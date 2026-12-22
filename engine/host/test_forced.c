@@ -2872,7 +2872,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/blobunk.h"
 #include "fixture/cssescunk.h"
 #include "fixture/gencontent.h"
-#include "fixture/counters.h"
+#include "fixture/counterstyle.h"
+#include "fixture/counterscope.h"
+#include "fixture/counterauthor.h"
+#include "fixture/countercjk.h"
 #include "fixture/quotes.h"
 #include "fixture/globalcall.h"
 #include "fixture/dynfuncsink.h"
@@ -3746,7 +3749,10 @@ TF_DOCS[] = {
     { "blobunk", HTML_BLOBUNK },
     { "cssescunk", HTML_CSSESCUNK },
     { "gencontent", HTML_GENCONTENT },
-    { "counters", HTML_COUNTERS },
+    { "counterstyle", HTML_COUNTERSTYLE },
+    { "counterscope", HTML_COUNTERSCOPE },
+    { "counterauthor", HTML_COUNTERAUTHOR },
+    { "countercjk", HTML_COUNTERCJK },
     { "quotes", HTML_QUOTES },
     { "fontvariant", HTML_FONTVARIANT },
     { "multicol", HTML_MULTICOL },
