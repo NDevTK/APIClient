@@ -9348,6 +9348,42 @@ static JSValue engine_attacker_message_event(JSContext *ctx, uint64_t hash, int 
     return ev;
 }
 
+/* The realm of the document of this agent whose nodes or Window hold `fn` as a listener in the running flow's world:
+   its own document first, then the others in tree order, since a parent sets its functions on a same-origin child's
+   nodes. Its own realm where none holds it. */
+static JSContext *engine_listener_realm(JSContext *ctx, JSValueConst fn) {
+    JSContext *own = JS_GetFunctionRealm(ctx, fn), *found = NULL;
+    JSValue docs, len, held;
+    uint32_t n = 0;
+
+    DCHECK(own != NULL, "a drive's body has no realm — a take and a route hand over bytecode functions, never a "
+                        "revoked proxy");
+    held = listener_act_current_target(own, fn);
+    if (!JS_IsUndefined(held)) {
+        JS_FreeValue(ctx, held);
+        return own;
+    }
+    /* A worker's realm has no navigable, and a detached document's tree lists none that is its. */
+    if (realm_global_is_worker(own) || !document_fully_active(own)) return own;
+    docs = navigable_tree_order(own);
+    len = JS_GetPropertyStr(own, docs, "length");
+    JS_ToUint32(own, &n, len);
+    JS_FreeValue(own, len);
+    for (uint32_t i = 0; i < n && !found; i++) {
+        JSValue proxy = JS_GetPropertyUint32(own, docs, i);
+        JSContext *realm = window_proxy_is_remote(proxy) || window_proxy_destroyed(proxy) ? NULL
+                                                                                          : window_proxy_realm(own, proxy);
+
+        JS_FreeValue(own, proxy);
+        if (!realm || realm == own) continue;
+        held = listener_act_current_target(realm, fn);
+        if (!JS_IsUndefined(held)) found = realm;
+        JS_FreeValue(ctx, held);
+    }
+    JS_FreeValue(own, docs);
+    return found ? found : own;
+}
+
 /* The person types into the text control whose listener `fn` is (core/events/listener_act.h's `input` act), in
    the running flow's timeline, before the drive's first opcode. The typed text is the attacker source
    `user-input:<locator>`, with the chain position past a body's first call, as engine_orphan_call names the
@@ -9355,7 +9391,7 @@ static JSValue engine_attacker_message_event(JSContext *ctx, uint64_t hash, int 
 static bool act_is_typing(const char *act) { return act && strstr(act, "\"kind\":\"input\"") != NULL; }
 
 static void engine_orphan_type(JSContext *ctx, JSValueConst fn, uint64_t hash, int pos) {
-    JSValueConst control = listener_act_typed_control(ctx, fn);
+    JSValueConst control = listener_act_typed_control(engine_listener_realm(ctx, fn), fn);
     char src[64], event[64];
 
     DCHECK(JS_IsObject(control),
@@ -9401,7 +9437,7 @@ static JSValue engine_attacker_drop_event(JSContext *ctx, uint64_t hash, int pos
    there and the click's activation behaviour (core/input/mouse_event_manager.h), run as this flow's call, so every
    listener on the path runs in capture, target and bubble order. */
 static JSValue *engine_act_click_call(JSContext *ctx, JSValueConst fn) {
-    JSContext *realm = JS_GetFunctionRealm(ctx, fn);   /* the listener's document, where its act was read */
+    JSContext *realm = engine_listener_realm(ctx, fn);   /* where its act was read */
     JSValue view, target = listener_act_target(realm, fn, &view), click, *base;
     JSValueConst argv[2];
 
@@ -9482,7 +9518,7 @@ static JSValue *engine_orphan_call(JSContext *ctx, JSValueConst fn, int argc, ui
     if (pos > 0) snprintf(id, sizeof id, "{orphan%016llx#%d.this}", (unsigned long long)hash, pos);
     else snprintf(id, sizeof id, "{orphan%016llx.this}", (unsigned long long)hash);
     /* A listener's receiver is the object it is registered on. Any other body's is the same fact as its arguments. */
-    self = act ? listener_act_current_target(JS_GetFunctionRealm(ctx, fn), fn) : JS_UNDEFINED;
+    self = act ? listener_act_current_target(engine_listener_realm(ctx, fn), fn) : JS_UNDEFINED;
     if (JS_IsUndefined(self)) {
         self = concolic_new(ctx, id, id, CONCOLIC_WHOSE_INSTRUMENT, CONCOLIC_TYF_ALL, JS_UNDEFINED);
         ORPHAN_BINDS_OPEN(self, id);
@@ -9534,19 +9570,9 @@ static JSValue *engine_orphan_call(JSContext *ctx, JSValueConst fn, int argc, ui
 #define ORPHAN_SEED_WHY  "(a function the page never called was driven — no predicate was asked)"
 #define LISTENER_ACT_WHY "(a person or the attacker acted on a listener's target — no predicate was asked)"
 
-/* The act that runs `fn` as a listener in the running flow's world (core/events/listener_act.h), malloc'd, or NULL:
-   read in the body's own realm, since a listener of another document of this agent is held by that document's
-   tree and Window.
-   Named residual. Not covered: a function of one document registered on another document's target (a parent
-   adding its function to a same-origin child's node). Next diff builds: the act read in the document whose
-   listener list holds the function, as the act rung's walk of each document reads it. Absence shows as: such a
-   listener taken and seeded as a plain orphan with no act. */
+/* The act that runs `fn` as a listener in the running flow's world (core/events/listener_act.h), malloc'd, or NULL. */
 static char *engine_listener_act_of(JSContext *ctx, JSValueConst fn) {
-    JSContext *realm = JS_GetFunctionRealm(ctx, fn);
-
-    DCHECK(realm != NULL, "a drive's body has no realm — a take and a route hand over bytecode functions, never a "
-                          "revoked proxy");
-    return listener_act_of(realm, fn);
+    return listener_act_of(engine_listener_realm(ctx, fn), fn);
 }
 
 /* Whether `fn` is a listener some act runs in the running flow's world. */
