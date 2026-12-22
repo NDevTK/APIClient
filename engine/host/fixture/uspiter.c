@@ -75,14 +75,13 @@ static void probes_uspiter(const char *js, Probe *tab, int *n) {
     fold_row(&uv_tt, &uv_why, tf_seen_address("https://x.test/api/uspm-get", "concrete") >= 1 &&
                               tf_seen_address("https://x.test/api/uspm-get", "example") == 0,
              "the control's address, a literal of the page's text, was not shown with the address class `concrete`");
-    fold_row(&uv_tt, &uv_why, !!strstr(js, "\"validValues\":[\"https://x.test/api/uspa-ex?lang=en-US\"]"),
-             "the URL whose appended value has an example was not fetched at the address that example "
-             "serializes to: its query holds the value's display shape, or nothing");
+    fold_row(&uv_tt, &uv_why, param_value_is(js, "https://x.test/api/uspa-ex", "lang", "en-US"),
+             "the parameter whose appended value has an example is not recorded under its name with that example");
     const char *uw_why = NULL; int uw_tt = 1;
     fold_row(&uw_tt, &uw_why, !!strstr(js, "\"/api/uspa-body\""),
              "NOT REACHED: there is no /api/uspa-body record, so the list given the fragment was never sent as a "
              "body");
-    fold_row(&uw_tt, &uw_why, emitted_record_has(js, "/api/uspa-body", "URLSearchParams.toString("),
+    fold_row(&uw_tt, &uw_why, emitted_record_has(js, "/api/uspa-body", "{location.hash}.urlencode()"),
              "Fetch §5.2's URLSearchParams arm: a list holding an unknown half was extracted as known bytes, so "
              "the body is the half's display shape and not the unknown the list's serialization derives");
     /* A fetch() of a URL object whose record is unknown: the address is the unknown the URL serializes to. */

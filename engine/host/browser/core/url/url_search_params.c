@@ -501,16 +501,64 @@ static JSValue usp_list_bytes(JSContext *ctx, const UspObj *u)
     return r;
 }
 
+static char *usp_serialize_value(const char *s, size_t n);
+/* A half of a tuple as §5.2's serializer writes it: percent-encoded bytes, or for an unknown the derivation
+   `urlencode`, whose example is its example's. Owned; `half` is borrowed. */
+static JSValue usp_half_serialized(JSContext *ctx, JSValueConst half)
+{
+    JSValue of = concolic_is(half) ? concolic_example_string(ctx, half) : JS_DupValue(ctx, half), r = JS_UNDEFINED;
+
+    if (JS_IsString(of)) {
+        size_t n = 0;
+        const char *b = JS_ToCStringLen(ctx, &n, of);
+        char *q = b ? usp_serialize_value(b, n) : NULL;
+
+        CHECK(q != NULL, "urlsearchparams: OOM serializing a tuple");
+        r = JS_NewString(ctx, q);
+        CHECK(!JS_IsException(r), "urlsearchparams: OOM serializing a tuple");
+        free(q);
+        JS_FreeCString(ctx, b);
+    }
+    JS_FreeValue(ctx, of);
+    return concolic_is(half) ? concolic_new_derived(ctx, "urlencode", &half, 1, r) : r;
+}
+
+/* §5.2's serialization of a known list whose names are known and some of whose values are not: the page's bytes and
+   the unknown values in their places, so an address or a body that holds it names each parameter. Owned. */
+static JSValue usp_serialization_joined(JSContext *ctx, const UspObj *u)
+{
+    JSValue out = JS_NewString(ctx, "");
+    int n = usp_vals_n(ctx, u->vals);
+
+    for (int i = 0; i < n; i++) {
+        JSValue name = usp_half(ctx, u->vals, i, 0), value = usp_half(ctx, u->vals, i, 1);
+        JSValue part[4] = { JS_NewString(ctx, i ? "&" : ""), usp_half_serialized(ctx, name), JS_NewString(ctx, "="),
+                            usp_half_serialized(ctx, value) };
+
+        for (int k = 0; k < 4; k++) {
+            CHECK(!JS_IsException(part[k]), "urlsearchparams: OOM joining a list's serialization");
+            out = concolic_string_concat(ctx, out, part[k]);
+        }
+        JS_FreeValue(ctx, name);
+        JS_FreeValue(ctx, value);
+    }
+    return out;
+}
+
 /* §6.2's stringification behavior: §5.2's serialization of the list. It is the unknown the list derives where
-   the list was parsed from an unknown string, the unknown its halves derive where one of them is unknown, and
-   bytes otherwise; an unknown's example is usp_list_bytes. Owned. */
+   the list was parsed from an unknown string, the joined halves where a value is unknown, the unknown the halves
+   derive where a name is, which names no parameter, and bytes otherwise; a derivation's example is usp_list_bytes.
+   Owned. */
 static JSValue usp_stringification(JSContext *ctx, const UspObj *u)
 {
     JSValue d;
+    bool names = true;
 
     if (!JS_IsUndefined(u->unknown))
         return usp_derive(ctx, u, "URLSearchParams.toString", usp_list_bytes(ctx, u), 0, NULL);
     if (!url_encoded_list_has_hole(u->list)) return usp_list_bytes(ctx, u);
+    for (int i = 0; i < u->list->n && names; i++) names = !u->list->e[i].nhole;
+    if (names) return usp_serialization_joined(ctx, u);
     d = concolic_new_derived_list(ctx, "URLSearchParams.toString", u->vals, usp_list_bytes(ctx, u));
     DCHECK(concolic_is(d), "a URLSearchParams list holding an unknown half derived no unknown serialization");
     return d;
