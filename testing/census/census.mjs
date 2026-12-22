@@ -318,7 +318,7 @@ function observedOf({ head, doc, unparsable }) {
 /* The endpoints of the page's own API calls (an address a redirect chose is the server's), with how many addresses its
    other requests went to. */
 function pageApiOf(requests) {
-  const at = (r) => `${r.method} ${r.origin}${r.path}`;
+  const at = (r) => `${r.method} ${r.origin}/${r.template.join('/')}${r.operation ? ` ${r.operation}` : ''}`;
   const kinds = (k) => new Set(requests.filter((r) => r.kind === k && !r.redirected).map(at));
   const calls = kinds('call');
   return { endpoints: calls.size, calls: [...calls], pages: kinds('page').size, assets: kinds('asset').size };

@@ -22,7 +22,7 @@ typedef enum { NOVELTY_CREDIT = 0, NOVELTY_COUNTED, NOVELTY_NAME } NoveltyUse;
 /* The emission kinds. The token is the wire spelling of the kind on a set line and is part of the digested spelling. */
 #define NOVELTY_KINDS(X)                                                                                              \
     X(NOVELTY_ENDPOINT, "endpoint", NOVELTY_NAME)     /* solver/endpoint.c's record identity, scoped */               \
-    X(NOVELTY_GROUP,    "group",    NOVELTY_CREDIT)   /* an endpoint: a method and a path template */                 \
+    X(NOVELTY_GROUP,    "group",    NOVELTY_CREDIT)   /* an endpoint: a method, a path template and an operation */    \
     X(NOVELTY_PARAM,    "param",    NOVELTY_CREDIT)   /* a query or body parameter's name on one endpoint */          \
     X(NOVELTY_HEADER,   "header",   NOVELTY_CREDIT)   /* a header name on one endpoint */                             \
     X(NOVELTY_SINK,     "sink",     NOVELTY_CREDIT)   /* solver/solve.c's search identity: sink class and source */   \

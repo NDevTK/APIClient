@@ -3,7 +3,7 @@
 //! and nothing absent is defaulted. The one fact the zone adds is the URL-authority signal, computed by the
 //! egress decision's own reader of an address.
 
-use apiclient_view::endpoint::RequestKind;
+use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumed, Assumption, AttackerRoots, Body, BodyContent, Bound, Delivery,
@@ -420,6 +420,16 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
             Value::Null => None,
             v => Some(text(v, "resolved")?),
         },
+        operations: array(member(o, "operations")?, "operations")?
+            .iter()
+            .map(|v| {
+                let v = object(v, "operations")?;
+                Ok(Operation {
+                    member: str_of(v, "member")?,
+                    value: str_of(v, "value")?,
+                })
+            })
+            .collect::<Read<_>>()?,
         provenance,
         driven: bool_of(o, "driven")?,
         door: str_of(o, "door")?,

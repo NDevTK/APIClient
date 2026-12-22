@@ -7,6 +7,7 @@
 #include "solver/concolic.h"
 #include "solver/engine.h"    /* the provenance's one wire spelling; this surface prints the same three words */
 #include "solver/flow.h"
+#include "solver/operation.h"
 #include "solver/novelty.h"   /* what a mint or a header gain is worth: its identity against the product */
 #include "solver/pending.h"   /* …and PROV_*, the vocabulary those words spell */
 #include "solver/act_list.h"   /* the acts a sighting's flow performed */
@@ -213,6 +214,8 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                  /* The body's structure and encoding (solver/body_node.h), one reference, with every sighting's
                     texts merged into it; NULL while no sighting had one. */
                  BodyNode *body_node; BodyEncoding body_encoding;
+                 /* The operations its request states (solver/operation.h), part of the identity. */
+                 Operations ops;
                  Witness *wit; int nwit, witcap;
                  /* The record's identity against the product (solver/novelty.h), over exactly the fields
                     `same_identity` compares, written at the mint and asserted equal at every merge. */
@@ -2137,18 +2140,21 @@ static int param_add_val(Param *p, const char *v) {   /* merge a validValue (ded
     return 1;
 }
 
-/* An endpoint's identity is (method, path, provenance, param set); the same identity merges param values. A param's
+/* An endpoint's identity is (method, path, provenance, param set, operations); the same identity merges param values. A param's
    location is part of it: an `id` in the path and an `id` in the body are two different things to send. The
    provenance is part of it, which makes "forced replies are never merged into observed data" a property of this
    structure: a forced sighting cannot reach a record built from derived ones, so no value learned only because a
    gate was forced is published as one the app computes (endpoint.h has why the pending line folds and this does
    not). */
 static int same_identity(Endpoint *e, const char *method, const char *path, int prov, int driven,
-                         const KvBuf *kv) {
+                         const KvBuf *kv, const Operations *ops) {
     if (e->prov != prov || e->driven != driven || strcmp(e->method, method) || strcmp(e->path, path) ||
         e->np != kv->n) return 0;
     for (int i = 0; i < kv->n; i++)
         if (e->params[i].loc != kv->e[i].loc || strcmp(e->params[i].name, kv->e[i].name)) return 0;
+    if (e->ops.n != ops->n) return 0;
+    for (int i = 0; i < ops->n; i++)
+        if (strcmp(e->ops.op[i].member, ops->op[i].member) || strcmp(e->ops.op[i].value, ops->op[i].value)) return 0;
     return 1;
 }
 
@@ -2159,8 +2165,9 @@ static int same_identity(Endpoint *e, const char *method, const char *path, int 
    origin whose bases differ name two resources with one identity. Next diff builds: the record keyed by the
    address resolved against its realm's base URL, here and in `same_identity` at once. Absence shows as: one
    record, paid once, where documents at two paths of one origin each request a different resource. */
-static NoveltyId endpoint_identity(const char *method, const char *path, int prov, int driven, const KvBuf *kv) {
-    const char **f = reclaim_malloc((size_t)(4 + 2 * kv->n) * sizeof *f);
+static NoveltyId endpoint_identity(const char *method, const char *path, int prov, int driven, const KvBuf *kv,
+                                   const Operations *ops) {
+    const char **f = reclaim_malloc((size_t)(4 + 2 * kv->n + 2 * ops->n) * sizeof *f);
     NoveltyId id;
     int n = 0;
     CHECK(f, "endpoint: OOM spelling an endpoint's identity");
@@ -2171,6 +2178,7 @@ static NoveltyId endpoint_identity(const char *method, const char *path, int pro
         f[n++] = ep_loc_name[kv->e[i].loc];
         f[n++] = kv->e[i].name;
     }
+    for (int i = 0; i < ops->n; i++) { f[n++] = ops->op[i].member; f[n++] = ops->op[i].value; }
     id = novelty_id(NOVELTY_ENDPOINT, f, n);
     free(f);
     return id;
@@ -2315,33 +2323,38 @@ static char *endpoint_template(JSContext *ctx, const Endpoint *e) {
 }
 
 /* Pays the running flow what `e`'s sighting taught (docs/spec/tool-output.md "Learning is paid by the same groups"): one
-   point where its endpoint is new to the product, else one where a parameter's name or a header's is new there. A page,
+   point where its endpoint or an operation there is new to the product, else one where a parameter's name or a header's
+   is new there. A page,
    like a call, is an endpoint. An asset and an address no run determined are none and earn nothing; a script's code is
    worth what running it emits. Every identity is filed, so a later sighting anywhere is known by it. */
 static void endpoint_pay(JSContext *ctx, const Endpoint *e) {
     EndpointKind kind = endpoint_kind(e);
-    char gid[33];
     char *t;
-    NoveltyId id;
-    int novel, param = 0, params = 0, header = 0;
+    int novel = 0, param = 0, params = 0, header = 0;
 
     if (kind == EPK_ASSET || kind == EPK_UNDETERMINED) return;
     t = endpoint_template(ctx, e);
-    id = novelty_id(NOVELTY_GROUP, (const char *const[]){ e->method, t }, 2);
-    free(t);
-    novel = novelty_file(NOVELTY_GROUP, id);
-    novelty_credit(NOVELTY_GROUP, novel);
-    snprintf(gid, sizeof gid, "%016llx%016llx", (unsigned long long)id.hi, (unsigned long long)id.lo);
-    for (int j = 0; j < e->np; j++) {
-        /* The template holds the path's. */
-        if (e->params[j].loc == EP_PATH) continue;
-        params++;
-        param |= novelty_file(NOVELTY_PARAM, novelty_id(NOVELTY_PARAM, (const char *const[]){
-            gid, ep_loc_name[e->params[j].loc], e->params[j].name }, 3));
+    /* Each operation is an endpoint, and a request that states none is one. */
+    for (int o = 0; o < (e->ops.n ? e->ops.n : 1); o++) {
+        const char *member = e->ops.n ? e->ops.op[o].member : "", *value = e->ops.n ? e->ops.op[o].value : "";
+        const NoveltyId id = novelty_id(NOVELTY_GROUP, (const char *const[]){ e->method, t, member, value }, 4);
+        char gid[33];
+
+        novel |= novelty_file(NOVELTY_GROUP, id);
+        snprintf(gid, sizeof gid, "%016llx%016llx", (unsigned long long)id.hi, (unsigned long long)id.lo);
+        for (int j = 0; j < e->np; j++) {
+            /* The template holds the path's. */
+            if (e->params[j].loc == EP_PATH) continue;
+            params++;
+            param |= novelty_file(NOVELTY_PARAM, novelty_id(NOVELTY_PARAM, (const char *const[]){
+                gid, ep_loc_name[e->params[j].loc], e->params[j].name }, 3));
+        }
+        for (int j = 0; j < e->nh; j++)
+            header |= novelty_file(NOVELTY_HEADER, novelty_id(NOVELTY_HEADER, (const char *const[]){
+                gid, e->hdrs[j].name }, 2));
     }
-    for (int j = 0; j < e->nh; j++)
-        header |= novelty_file(NOVELTY_HEADER, novelty_id(NOVELTY_HEADER, (const char *const[]){
-            gid, e->hdrs[j].name }, 2));
+    free(t);
+    novelty_credit(NOVELTY_GROUP, novel);
     if (novel) return;
     if (params) novelty_credit(NOVELTY_PARAM, param);
     if (e->nh) novelty_credit(NOVELTY_HEADER, header);
@@ -3166,11 +3179,15 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     BodyNode *body_node = body_structure(ctx, body, &body_encoding);
 
     body_names(&kvb, body, body_node);
-    NoveltyId nid = endpoint_identity(method, path, prov, driven, &kvb);
+    Operations ops = operations_of_body(body_node);
+
+    for (int i = 0; i < kvb.n; i++)
+        if (kvb.e[i].loc == EP_QUERY && !kvb.e[i].has_hole) operations_of_query(&ops, kvb.e[i].name, kvb.e[i].val);
+    NoveltyId nid = endpoint_identity(method, path, prov, driven, &kvb, &ops);
     EpSite site = sighting_mechanism(door, body != NULL) == EPM_CODE ? site_now(ctx) : (EpSite){ 0, 0, 0, 0 };
 
     for (int i = 0; i < g_eps_n; i++) {                 /* merge into an existing same-identity endpoint */
-        if (same_identity(&g_eps[i], method, path, prov, driven, &kvb)) {
+        if (same_identity(&g_eps[i], method, path, prov, driven, &kvb, &ops)) {
             int changed = 0, refined = 0, gained = 0;
             unsigned seen = g_eps[i].mechanisms | sighting_mechanism(door, body != NULL);
             DCHECK(g_eps[i].id.hi == nid.hi && g_eps[i].id.lo == nid.lo,
@@ -3296,6 +3313,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
         e->np++;
     }
     body_store(e, body, body_node, body_encoding);
+    e->ops = ops; ops = (Operations){ 0 };
     {
         int refined = 0;
         (void)endpoint_merge_headers(e, hdrs, nhdrs, &refined);
@@ -3307,6 +3325,7 @@ done:
     free(disp);
     free(sent);
     free(resolved);
+    operations_free(&ops);
     /* The root this call copied and no record took: a merge that did not raise the class. Both arms that keep it
        NULL the local on the same line. */
     free(aroot);
@@ -3968,6 +3987,13 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
         body_node_json(b, e->body_encoding, e->body_node);
     }
     json_buf_raw(b, ","); json_buf_key(b, "kind"); json_buf_str(b, endpoint_kind_token(endpoint_kind(e)));
+    json_buf_raw(b, ","); json_buf_key(b, "operations"); json_buf_raw(b, "[");
+    for (int j = 0; j < e->ops.n; j++) {
+        json_buf_raw(b, j ? ",{" : "{"); json_buf_key(b, "member"); json_buf_str(b, e->ops.op[j].member);
+        json_buf_raw(b, ","); json_buf_key(b, "value"); json_buf_str(b, e->ops.op[j].value);
+        json_buf_raw(b, "}");
+    }
+    json_buf_raw(b, "]");
     json_buf_raw(b, ","); json_buf_key(b, "resolved");
     if (e->resolved) json_buf_str(b, e->resolved); else json_buf_raw(b, "null");
     json_buf_raw(b, ","); json_buf_key(b, "sites"); json_buf_raw(b, "[");
@@ -4303,6 +4329,7 @@ void endpoint_free(void) {
            an obligation at every such site, which a field added to one and not the other silently breaks. */
         body_node_free(g_eps[i].body_node);
         free(g_eps[i].body_mime); free(g_eps[i].body_b64);
+        operations_free(&g_eps[i].ops);
         free(g_eps[i].addr_root);
         spans_free(&g_eps[i].spans);
         free(g_eps[i].resolved);

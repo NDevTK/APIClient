@@ -2587,6 +2587,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttcode.h"
 #include "fixture/framing.h"
 #include "fixture/recordkind.h"
+#include "fixture/operation.h"
 #include "fixture/grouppay.h"
 #include "fixture/requestsite.h"
 #include "fixture/ttscript.h"
@@ -3379,6 +3380,7 @@ TF_DOCS[] = {
     { "ttcode", HTML_TTCODE },
     { "framing", HTML_FRAMING },
     { "recordkind", HTML_RECORDKIND },
+    { "operation", HTML_OPERATION },
     { "grouppay", HTML_GROUPPAY },
     { "requestsite", HTML_REQUESTSITE },
     { "ttscript", HTML_TTSCRIPT },
