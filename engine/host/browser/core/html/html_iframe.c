@@ -41,6 +41,10 @@
 
 /* The slot of the content navigable. Private, so no page code reads or writes it. */
 static JSAtom g_atom_navigable = JS_ATOM_NULL;
+/* The document-tree child frames of a Document as a list, each where its navigable was created: the wrappers hold
+   their neighbours and the head (document_child_frames) the two ends, NULL past an end. A wrapper on no list has
+   neither slot. Per flow, as the content navigable's slot is. */
+static JSAtom g_atom_next = JS_ATOM_NULL, g_atom_prev = JS_ATOM_NULL;
 
 /* By name, for the callers that have a node and no wrapper. */
 bool iframe_element_is(const lxb_dom_node_t *n)
@@ -70,6 +74,58 @@ JSValue iframe_navigable(JSContext *ctx, JSValueConst wrap)
     JSValue v;
     if (JS_GetOwnSlot(ctx, &v, wrap, g_atom_navigable) <= 0) return JS_UNDEFINED;
     return v;
+}
+
+static JSValue frame_neighbour(JSContext *ctx, JSValueConst at, JSAtom which)
+{
+    JSValue v;
+
+    return JS_GetOwnSlot(ctx, &v, at, which) <= 0 ? JS_UNDEFINED : v;
+}
+
+static void frame_neighbour_set(JSContext *ctx, JSValueConst at, JSAtom which, JSValueConst to)
+{
+    CHECK(JS_DefinePropertyValue(ctx, (JSValue)at, which, JS_DupValue(ctx, to), JS_PROP_C_W_E) >= 0,
+          "§7.3.1.5: OOM linking a document's frames");
+}
+
+static bool frame_in_document_tree(const lxb_dom_node_t *n)
+{
+    while (n->parent) n = n->parent;
+    return n->type == LXB_DOM_NODE_TYPE_DOCUMENT;
+}
+
+/* The frame `wrap` joins its Document's list at the end, as its navigable has just been created. */
+static void frame_list_append(JSContext *ctx, JSValueConst wrap)
+{
+    lxb_dom_node_t *n = node_of(wrap);
+    JSValue head, last;
+
+    if (!frame_in_document_tree(n)) return;
+    head = document_child_frames(document_realm_of(n));
+    last = frame_neighbour(ctx, head, g_atom_prev);
+    DCHECK(JS_IsUndefined(frame_neighbour(ctx, wrap, g_atom_prev)), "a frame was put on its Document's list twice");
+    frame_neighbour_set(ctx, wrap, g_atom_prev, JS_IsObject(last) ? last : JS_NULL);
+    frame_neighbour_set(ctx, wrap, g_atom_next, JS_NULL);
+    frame_neighbour_set(ctx, JS_IsObject(last) ? last : head, g_atom_next, wrap);
+    frame_neighbour_set(ctx, head, g_atom_prev, wrap);
+    JS_FreeValue(ctx, last);
+    JS_FreeValue(ctx, head);
+}
+
+static void frame_list_remove(JSContext *ctx, JSValueConst wrap)
+{
+    JSValue before = frame_neighbour(ctx, wrap, g_atom_prev), after = frame_neighbour(ctx, wrap, g_atom_next), head;
+
+    if (JS_IsUndefined(before)) return;   /* a shadow tree's */
+    head = document_child_frames(document_realm_of(node_of(wrap)));
+    frame_neighbour_set(ctx, JS_IsObject(before) ? before : head, g_atom_next, after);
+    frame_neighbour_set(ctx, JS_IsObject(after) ? after : head, g_atom_prev, before);
+    frame_neighbour_set(ctx, wrap, g_atom_prev, JS_UNDEFINED);
+    frame_neighbour_set(ctx, wrap, g_atom_next, JS_UNDEFINED);
+    JS_FreeValue(ctx, head);
+    JS_FreeValue(ctx, after);
+    JS_FreeValue(ctx, before);
 }
 
 bool iframe_has_navigable(JSContext *ctx, JSValueConst wrap)
@@ -226,7 +282,7 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
                                    "branch — its address needs no parse and its origin is this document's");
     /* Writable, since the removing steps clear the slot. */
     JS_DefinePropertyValue(ctx, (JSValue)wrap, g_atom_navigable, proxy, JS_PROP_WRITABLE);
-    document_child_frames(document_realm_of(node_of(wrap)), 1);
+    frame_list_append(ctx, wrap);
 }
 
 /* The shared attribute processing steps for iframe and frame elements. `*out_url` is the serialized URL (owned) and
@@ -448,7 +504,7 @@ void iframe_destroy_navigable(JSContext *ctx, JSValueConst wrap)
     /* Step 3. Cleared rather than deleted: an empty slot is a null content navigable. Per flow, so a flow that
        kept the frame still has it. */
     JS_DefinePropertyValue(ctx, (JSValue)wrap, g_atom_navigable, JS_UNDEFINED, JS_PROP_WRITABLE);
-    document_child_frames(document_realm_of(node_of(wrap)), -1);
+    frame_list_remove(ctx, wrap);
     /* Step 4, in the child's realm. A navigable with no realm has run no script, so it has nothing to abort,
        and another instance's is that instance's to inform. */
     if (window_proxy_materialized(proxy))
@@ -515,37 +571,42 @@ void iframe_document_parsed(JSContext *ctx)
     }
 }
 
-/* §7.3.1.5 "Related navigable collections"' document-tree child navigables, in tree order. The light tree, as
-   its name says: a frame in a shadow tree has a navigable and is not counted. Derived at each question from
-   this flow's tree and this flow's navigables, since an insert, a removal or a move changes the set.
+/* §7.3.1.5 "Related navigable collections"' document-tree child navigables. The light tree, as its name
+   says: a frame in a shadow tree has a navigable and is on no list. The standard lists them in tree order and Chrome
+   159.0.8154.112 in the order their navigables were created, which `window[i]` shows for a frame inserted before
+   another, and which a move of the frame does not change; this is Chrome's.
 
    A `want` below 0 counts them all, hands each to `visit` when that is not NULL until it answers true, and answers
-   JS_UNDEFINED. Otherwise answers the one at `want`, owned, or JS_UNDEFINED. The walk ends at the last element the
-   document's count of frames has, so a document with none is not walked. */
+   JS_UNDEFINED. Otherwise answers the one at `want`, owned, or JS_UNDEFINED. */
 static JSValue child_navigables(JSContext *ctx, int want, int *out_n, IframeChildVisit visit, void *ud)
 {
-    lxb_dom_node_t *root = document_root_node(ctx);
-    lxb_dom_node_t *n;
-    const int frames = document_child_frames(ctx, 0);
+    JSValue head = document_child_frames(ctx), w = frame_neighbour(ctx, head, g_atom_next), hit = JS_UNDEFINED;
     int seen = 0;
     bool done = false;
 
-    if (out_n) *out_n = 0;
-    for (n = root; n && seen < frames && !done; n = node_next_in(n, root)) {
-        if (iframe_element_is(n)) {
-            JSValue w = node_wrap(ctx, n);
-            JSValue nav = iframe_navigable(ctx, w);
-            JS_FreeValue(ctx, w);
-            if (!JS_IsUndefined(nav)) {
-                if (want == seen) { if (out_n) *out_n = seen + 1; return nav; }
-                if (visit) done = visit(ctx, nav, ud);
-                seen++;
-            }
+    JS_FreeValue(ctx, head);
+    while (JS_IsObject(w) && !done) {
+        JSValue nav = iframe_navigable(ctx, w), next = frame_neighbour(ctx, w, g_atom_next);
+
+        DCHECK(!JS_IsUndefined(nav), "a Document's list of frames holds an element with no content navigable: its "
+                                     "navigable was destroyed and the frame was left on the list");
+        /* DOM §4.2.3 remove takes a subtree out of the tree and then runs its frames' removing steps one by one, so
+           while the first one's run the others are listed and no longer in the tree. */
+        if (!frame_in_document_tree(node_of(w))) {
+            JS_FreeValue(ctx, nav);
+        } else if (want == seen++) {
+            hit = nav;
+            done = true;
+        } else {
+            if (visit) done = visit(ctx, nav, ud);
             JS_FreeValue(ctx, nav);
         }
+        JS_FreeValue(ctx, w);
+        w = next;
     }
+    JS_FreeValue(ctx, w);
     if (out_n) *out_n = seen;
-    return JS_UNDEFINED;
+    return hit;
 }
 
 void iframe_each_child_navigable(JSContext *ctx, IframeChildVisit visit, void *ud)
@@ -730,6 +791,11 @@ void iframe_init(JSContext *ctx)
     CHECK(g_atom_navigable != JS_ATOM_NULL, "the iframe navigable slot could not be interned");
     agent_state_atom("html_iframe", &g_atom_navigable,
                      "§4.8.5's navigable slot name on an iframe's wrapper, and the declaration latch");
+    g_atom_next = JS_NewPrivateAtom(ctx, "nextFrame");
+    g_atom_prev = JS_NewPrivateAtom(ctx, "previousFrame");
+    CHECK(g_atom_next != JS_ATOM_NULL && g_atom_prev != JS_ATOM_NULL, "the frame list's slots could not be interned");
+    agent_state_atom("html_iframe", &g_atom_next, "the frame list's slot name for the next frame");
+    agent_state_atom("html_iframe", &g_atom_prev, "the frame list's slot name for the previous frame");
 }
 
 /* Taken once per agent, for each realm's install. */
@@ -750,5 +816,7 @@ void iframe_install(JSContext *ctx, JSValueConst proto)
 void iframe_free(JSRuntime *rt)
 {
     JS_FreeAtomRT(rt, g_atom_navigable);
-    g_atom_navigable = JS_ATOM_NULL;
+    JS_FreeAtomRT(rt, g_atom_next);
+    JS_FreeAtomRT(rt, g_atom_prev);
+    g_atom_navigable = g_atom_next = g_atom_prev = JS_ATOM_NULL;
 }

@@ -73,16 +73,16 @@ void iframe_post_connection_steps(JSContext *ctx, lxb_dom_node_t *n);
    document_parsed_unstepped). */
 void iframe_document_parsed(JSContext *ctx);
 
-/* The document-tree child navigables, in tree order: what `window.length` counts and `window[i]` answers. The
-   one at `index` is owned, or JS_UNDEFINED. Each question walks the document's tree, so a loop over the children
-   takes one of the walks below and never an index at a time. */
+/* The document-tree child navigables, in the order they were created (html_iframe.c): what `window.length` counts and `window[i]` answers. The
+   one at `index` is owned, or JS_UNDEFINED. Each question walks the document's list of frames, so a loop over the
+   children takes one of the walks below and never an index at a time. */
 int     iframe_child_navigable_count(JSContext *ctx);
 JSValue iframe_child_navigable(JSContext *ctx, int index);
 /* The same set in one walk, ended by the visit that answers true. `nav` is borrowed for the call. */
 typedef bool (*IframeChildVisit)(JSContext *ctx, JSValueConst nav, void *ud);
 void iframe_each_child_navigable(JSContext *ctx, IframeChildVisit visit, void *ud);
 /* The children of the document of `realm` written to the array `list` (of `ctx`'s) from index `*n` on, which is moved
-   past them: in tree order, or the last first, as a stack popped from its end gives a pre-order walk. */
+   past them: in that order, or the last first, as a stack popped from its end gives a pre-order walk. */
 void iframe_child_navigables_append(JSContext *ctx, JSContext *realm, JSValueConst list, uint32_t *n, bool last_first);
 
 void iframe_free(JSRuntime *rt);
