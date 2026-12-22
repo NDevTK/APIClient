@@ -1768,14 +1768,14 @@ static int idl_conv_seq_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *w, IdlC
            "elements have no arm at all");
     if (f->phase == IDL_CONV_PULL) {
         r = iter_cursor_run(ctx, hdr, &f->cur, f->src, in, out_cb, out_argc);
-        if (r > 0) return r;          /* parked ON THIS ELEMENT, at THIS depth */
+        if (r > 0) return r;          /* parked on this element, at this depth */
         if (r < 0) return -1;
         if (f->cur.done) {
             JSValue done = f->list;
 
             f->list = JS_UNDEFINED;
             idl_conv_pop(ctx, w, frames);
-            {   /* the level below is the MEMBER that named this sequence, waiting for its value */
+            {   /* the level below is the member that named this sequence, waiting for its value */
                 IdlDictLevel *p = idl_level_at(w, frames, w->conv_sp);
 
                 DCHECK(p->mphase == 1,
@@ -3414,11 +3414,11 @@ static void idl_tree_take(JSContext *ctx, JSIdlArgsState *s)
     s->tree = s->tree ? g_tree->take_more(ctx, s->tree) : g_tree->take(ctx);
 }
 
-/* WHETHER THE MEMBER HOLDS ITS BATCH OPEN: while its body stands where the page's code must not run
-   (JSTrampStepDef.script_forbidden). A body that inserts one node per step is inside DOM §4.2.3 insert's per-node
-   loop until it leaves those stages, so after each step it runs the insertion steps of what that step inserted
-   (idl_tree_drain_open) and holds the post-connection steps, which insert runs over staticNodeList after the
-   loop, until the batch closes. */
+/* Whether the member holds its batch open: while its body stands where page code must not run
+   (JSTrampStepDef.script_forbidden). A body that inserts one node per step is inside DOM §4.2.3 insert's
+   per-node loop until it leaves those stages, so after each step it runs the insertion steps of what that step
+   inserted (idl_tree_drain_open) and holds the post-connection steps, which insert runs after the loop, until
+   the batch closes. */
 static bool idl_tree_held(const JSIdlArgsState *s)
 {
     return js_idl_args_script_forbidden(s) != NULL;
@@ -3739,9 +3739,9 @@ static int idl_create_prototype(JSContext *ctx, JSIdlArgsState *s, JSValue in, J
 }
 
 /* Step 3.3's interface prototype object in GetFunctionRealm(NewTarget), for the object `obj` the body built in
-   this realm. Per-realm class protos are built through one list every realm uses, so where the object's class
-   proto here IS its prototype, the same class's proto there is the same interface's. Owned; JS_UNDEFINED where
-   the class is shared by several interfaces and so does not name one. */
+   this realm. Per-realm class protos come from one list every realm uses, so where the class's proto here is
+   the object's prototype, the same class's proto there is the same interface's. Owned; JS_UNDEFINED where
+   several interfaces share the class. */
 static JSValue idl_create_other_realm_proto(JSContext *ctx, JSValueConst new_target, JSValueConst obj)
 {
     JSContext *target = JS_GetFunctionRealm(ctx, new_target);
@@ -6869,8 +6869,7 @@ static bool idl_global_member_refused(JSContext *ctx, JSValueConst target, const
             at_file, at_line, name, idl_realm_global_interface(ctx), name,
             idl_realm_global_interface(ctx), name, idl_realm_global_interface(ctx),
             name, idl_realm_global_interface(ctx));
-    /* AND §3.7.6's CONTINUE-STEP DOES NOT FIRE: the member is exposed in this realm and this realm's own
-       [Global] interface declares it, so §3.8 writes it onto the global and the caller builds it. */
+    /* exposed and declared here, so the caller builds it */
     return false;
 }
 
@@ -6890,20 +6889,14 @@ void idl_install_accessor_exposed_at(JSContext *ctx, JSValueConst target, const 
                                      IdlGetter getter, int getter_magic, int setter_stepid,
                                      IdlExposure exposure, const char *at_file, int at_line)
 {
-    /* §3.3.13: the member is simply NOT THERE. Nothing is minted, nothing is defined, and `name in target` is
-       false — which is what a page's feature detection reads and what makes the non-secure arm of that branch
-       a different program rather than the same one with a different value in it. */
+    /* §3.3.13 [SecureContext]: the member is not there, so `name in target` is false. */
     if (!idl_exposed(ctx, exposure)) return;
-    /* THE CALLER'S PAIR AND NOT THIS LINE'S — `idl_install_accessor` here would expand IDL_SITE and stamp
-       idl_args.c for every [Exposed] accessor in the engine, which is the shared-helper address this whole
-       mechanism exists to remove, one hop further in. */
+    /* The caller's site: idl_install_accessor here would expand IDL_SITE to this line. */
     idl_install_accessor_at(ctx, target, name, getter, getter_magic, setter_stepid, at_file, at_line);
 }
 
-/* §3.7.6's "define the attributes" step 1.5, which is the WHOLE of what an ordinary attribute and an
-   unforgeable one differ by: "Let configurable be false if attr is unforgeable and true otherwise." The
-   descriptor is otherwise identical — the same getter, the same setter, [[Enumerable]] true — so this is one
-   define with one flag decided by the member's IDL, not two installs. */
+/* §3.7.6's define the attributes, for an ordinary attribute and an unforgeable one, which differ in the
+   configurable flag. */
 static void idl_define_accessor(JSContext *ctx, JSValueConst target, const char *name,
                                 IdlGetter getter, int getter_magic, int setter_stepid, int flags,
                                 bool no_user_code, const char *at_file, int at_line)
@@ -6912,8 +6905,7 @@ static void idl_define_accessor(JSContext *ctx, JSValueConst target, const char 
     JSAtom a;
     JSValue g = JS_UNDEFINED, st = JS_UNDEFINED;
 
-    /* §3.7.6's CONTINUE-STEP — see idl_global_member_refused. This is the entry the plain, [SecureContext],
-       no-user-code and [LegacyUnforgeable] attribute forms all reach, so the four ask it once between them. */
+    /* §3.7.6's exposure step, once for the plain, [SecureContext], no-user-code and [LegacyUnforgeable] forms. */
     if (idl_global_member_refused(ctx, target, name, at_file, at_line)) return;
     IDL_NOTE_MEMBER(ctx, target, name);
     a = JS_NewAtom(ctx, name);
@@ -6924,15 +6916,10 @@ static void idl_define_accessor(JSContext *ctx, JSValueConst target, const char 
            "GETTER'S BODY reaches, and a write-only member has no body to make it about");
     if (getter) {
         g = idl_mint_plain_getter(ctx, target, name, getter, getter_magic);
-        /* THE DECLARATION RIDES THE MINTED OBJECT, which is what makes it PER MEMBER. A shared C body reached
-           through several magics (js_rule_get is one) is several function objects, so one arm of it saying this
-           says nothing about the others — the granularity a per-function-pointer exemption would not have. */
+        /* The claim is on the minted function object, so it is per member even where members share a C body. */
         if (no_user_code) {
-            /* AND A GLOBAL ATTRIBUTE'S GETTER IS NOT THAT OBJECT ANY MORE. On the realm's global the mint
-               above returns §3.7.6's opening steps wrapped around the member's body, so the claim would be
-               about window_proxy_security_check and window_proxy_this_object as well — which nothing has
-               established. No member combines the two today; the day one does, establish it for those two
-               halves and declare it on the wrapper, rather than on a body the read no longer reaches first. */
+            /* On the realm's global the mint wraps the member's body in §3.7.6's opening steps, for which the
+               claim is not established. */
             DCHECK(!idl_target_is_realm_global(ctx, target),
                    "a no-user-code declaration was made for an attribute installed on the realm's GLOBAL — its "
                    "read now runs Web IDL §3.7.6's opening steps first, so the claim is about those and not "
@@ -6940,9 +6927,7 @@ static void idl_define_accessor(JSContext *ctx, JSValueConst target, const char 
             JS_DeclareCFunctionNoUserCode(g);
         }
     }
-    /* The GETTER here is a plain C function with no pool entry (this is the form for an attribute whose read
-       runs none of the page's code), but the SETTER is a step member exactly like any other, so it is minted
-       the same way and named the same way. It was the fourth hand-written mint. */
+    /* The getter is a plain C function with no pool entry; the setter is a step member. */
     if (setter_stepid >= 0) {
         IDL_RECEIVER_IS_TARGET(ctx, target, name, setter_stepid, at_file, at_line);
         st = idl_mint_accessor(ctx, name, setter_stepid, 1);
@@ -6959,14 +6944,9 @@ void idl_install_accessor_at(JSContext *ctx, JSValueConst target, const char *na
                         JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE, /*no_user_code*/false, at_file, at_line);
 }
 
-/* THE SAME INSTALL, WITH THE MEMBER STATING THE INTERFACE ITS RECEIVER MUST IMPLEMENT — see idl_args.h for what
-   Web IDL §3.7.6 "Attributes" owes a foreign receiver and why a plain getter had nowhere to be asked it.
-
-   THE MEMBER'S OWN BODY AND MAGIC RIDE THE DECLARATION AND THE WRAPPER TAKES THEIR PLACE, so this arrives at
-   idl_define_accessor as an ordinary plain getter and inherits the whole of it: Web IDL §3.3.7 "[Exposed]"'s
-   continue-step, the ONE mint (and with it the [Global] arm's own opening steps, which then hand this test the
-   RESOLVED idlObject — the order §3.7.6 states), the setter's pool entry and §3.7.6's descriptor. Nothing about
-   where an attribute is placed differs because it stated its interface. */
+/* The same install for a member that states the interface its receiver must implement; see idl_args.h. The
+   member's body and magic go into the declaration and a wrapper takes their place, so everything else about the
+   install is the plain form's. On a global the wrapper gets the receiver already resolved. */
 void idl_install_accessor_this_at(JSContext *ctx, JSValueConst target, const char *name,
                                   IdlGetter getter, int getter_magic, int setter_stepid,
                                   IdlThisIs this_is, const char *iface,
@@ -6978,11 +6958,8 @@ void idl_install_accessor_this_at(JSContext *ctx, JSValueConst target, const cha
                         /*no_user_code*/false, at_file, at_line);
 }
 
-/* THE SAME INSTALL, WITH THE GETTER'S BODY DECLARING WHAT IT REACHES — see idl_args.h for what the claim buys
-   and what it costs. It is a separate entry point rather than a parameter on the one above for a reason that is
-   not convenience: a parameter would have to be answered at every one of the hundreds of existing installs, and
-   the answer that gets typed under those conditions is the one that makes the build go quiet. A member that
-   says nothing is undeclared, which is the safe reading and the crashing one. */
+/* The same install for a getter that declares it reaches no user code; see idl_args.h. An entry of its own, so
+   a member that says nothing stays undeclared, which is the reading that crashes. */
 void idl_install_accessor_no_user_code_at(JSContext *ctx, JSValueConst target, const char *name,
                                           IdlGetter getter, int getter_magic, int setter_stepid,
                                           const char *at_file, int at_line)
@@ -6991,16 +6968,9 @@ void idl_install_accessor_no_user_code_at(JSContext *ctx, JSValueConst target, c
                         JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE, /*no_user_code*/true, at_file, at_line);
 }
 
-/* §3.4.10's [LegacyUnforgeable] — see idl_args.h. The property is defined at the SAME moment and with the same
-   getter as any other attribute; what differs is the two things §3.7.6 and §3.4.10 state, and both are here:
-   it is defined on the object the caller passes (its INSTANCE, not its prototype) and it is NOT configurable. */
-/* WEB IDL §3.4.2 [LegacyLenientSetter] — see idl_args.h for the extended attribute and the observable, and the
-   block above idl_lenient_set for why the no-op is the standard's own arm rather than a stub.
-   IT DEFINES THE PAIR ITSELF RATHER THAN GOING THROUGH idl_define_accessor, because that entry's setter is a
-   STEP member (§3.7.6's ordinary setter, with a pool entry, a derived length and a declared receiver) and this
-   one is §3.4.2's arm, which has no steps, no argument to convert and no pool entry to derive anything from.
-   Routing it through a `setter_stepid` would have meant minting a step whose body is `return undefined` and
-   declaring an argument the section states is never read — a member in the pool that no IDL declares. */
+/* §3.4.10 [LegacyUnforgeable]: defined on the instance the caller passes, and not configurable. See idl_args.h. */
+/* §3.4.2 [LegacyLenientSetter]; see idl_args.h. It defines the pair itself, since its setter converts nothing
+   and has no pool entry, where idl_define_accessor's is a step member. */
 void idl_install_accessor_lenient_setter_at(JSContext *ctx, JSValueConst target, const char *name,
                                             IdlGetter getter, int getter_magic,
                                             IdlThisIs this_is, const char *iface,
@@ -7010,9 +6980,7 @@ void idl_install_accessor_lenient_setter_at(JSContext *ctx, JSValueConst target,
     JSAtom a;
     JSValue g, st;
 
-    /* §3.7.6's CONTINUE-STEP, asked here for the reason every other member-placing entry asks it: this form
-       places a member exactly as they do, and a form that skipped the question would be a door §3.3.7 step 1
-       cannot see. */
+    /* §3.7.6's exposure step */
     if (idl_global_member_refused(ctx, target, name, at_file, at_line)) return;
     IDL_NOTE_MEMBER(ctx, target, name);
     g = idl_mint_plain_getter(ctx, target, name, getter, getter_magic);
@@ -7022,9 +6990,7 @@ void idl_install_accessor_lenient_setter_at(JSContext *ctx, JSValueConst target,
     CHECK(!JS_IsException(st), "a Web IDL §3.4.2 [LegacyLenientSetter] setter could not be allocated");
     a = JS_NewAtom(ctx, name);
     DCHECK(a != JS_ATOM_NULL, "an IDL accessor name could not be interned");
-    /* §3.7.6's descriptor, unchanged by §3.4.2: an accessor, enumerable, configurable. What §3.4.2 changes is
-       that the setter FIELD is a function rather than undefined, which is the whole of the difference a page
-       can see and is exactly what WPT's idlharness.js asserts (`typeof desc.set === "function"`). */
+    /* The descriptor is any attribute's; a page sees only that `set` is a function. */
     JS_DefinePropertyGetSet(ctx, (JSValue)target, a, g, st, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     JS_FreeAtom(ctx, a);
 }
@@ -7040,13 +7006,8 @@ void idl_install_accessor_unforgeable_at(JSContext *ctx, JSValueConst target, co
                         /*no_user_code*/false, at_file, at_line);
 }
 
-/* §3.7.6's [Replaceable] SETTER, and its one implementation. The spec's steps are "Perform
-   ? CreateDataPropertyOrThrow(esValue, id, V)" — a DEFINE on the RECEIVER, not a store into whatever the getter
-   reads, so the accessor is gone from that object afterwards and every other realm's is untouched. THROWING is
-   part of it: a page that has already made the property non-configurable gets a TypeError from the define
-   rather than a silent no-op, which window-opener-unconfigurable.window.js reads as its last assertion.
-   The NAME rides on the function as its data. A magic index into a table would have been a second list to keep
-   in step with the first; the name is the only thing this needs and it is already a string at the call site. */
+/* §3.7.6's step for [Replaceable]: CreateDataPropertyOrThrow on the receiver, so the accessor is gone from that
+   object and every other realm's stays. The define throws where the page made the property non-configurable. */
 int idl_replace_with_value(JSContext *ctx, JSValueConst obj, const char *name, JSValueConst v)
 {
     JSAtom a = JS_NewAtom(ctx, name);
@@ -7077,20 +7038,18 @@ static JSValue idl_attribute_this(JSContext *ctx, JSValueConst this_val, const c
 {
     JSValue js;
 
-    /* §3.7.3's ARM STATES ITS OWN `target` AND IS NOT ASKING THE REALM ANYTHING, so the question below is
-       neither asked nor owed for it: a member on WorkerGlobalScope.prototype is a WorkerGlobalScope member in
-       every realm that has one, which is exactly what makes it the install's fact. */
+    /* §3.7.3's arm: the install states the interface, the same in every realm that has one. */
     if (is != NULL) {
         DCHECK(iface != NULL && *iface,
                "Web IDL §3.7.6 \"Attributes\" was given a receiver predicate and no interface identifier to "
                "name in its TypeError — §3.7.6's throw names `target`, and a brand with nothing to be called is "
                "a refusal a page cannot read");
-        js = window_proxy_this_object(ctx, this_val);   /* 1.1.2.1 / 4.5.1, written once */
-        if (window_proxy_security_check(ctx, js, name, type) < 0) {   /* 1.1.2.2 / 4.5.2 */
+        js = window_proxy_this_object(ctx, this_val);   /* steps 1.1.2.1 and 4.5.1 */
+        if (window_proxy_security_check(ctx, js, name, type) < 0) {   /* steps 1.1.2.2 and 4.5.2 */
             JS_FreeValue(ctx, js);
             return JS_EXCEPTION;
         }
-        if (is(js)) return js;                          /* 1.1.2.3 / 4.5.3 */
+        if (is(js)) return js;                          /* steps 1.1.2.3 and 4.5.3 */
         JS_FreeValue(ctx, js);
         return JS_ThrowTypeError(ctx, "'%s' called on an object that does not implement interface %s",
                                  name, iface);
@@ -7118,16 +7077,14 @@ static JSValue idl_attribute_this(JSContext *ctx, JSValueConst this_val, const c
             "§3.7.3 \"Interface prototype object\", where the declaring interface is the INSTALL's to "
             "state",
             name, idl_realm_global_interface(ctx));
-    js = window_proxy_this_object(ctx, this_val);   /* 1.1.2.1 / 4.5.1, written once */
+    js = window_proxy_this_object(ctx, this_val);   /* steps 1.1.2.1 and 4.5.1 */
 
-    /* 1.1.2.2 / 4.5.2. window_proxy_security_check's own step 1 is "If platformObject is not a Window or
-       Location object, then return", so handing it a plain object is the standard's own no-op and not a
-       widening of what gets checked. */
+    /* Steps 1.1.2.2 and 4.5.2. For an object that is no Window or Location the check returns at its own step 1. */
     if (window_proxy_security_check(ctx, js, name, type) < 0) {
         JS_FreeValue(ctx, js);
         return JS_EXCEPTION;
     }
-    if (window_proxy_implements_window(js)) return js;   /* 1.1.2.3 / 4.5.3 */
+    if (window_proxy_implements_window(js)) return js;   /* steps 1.1.2.3 and 4.5.3 */
     JS_FreeValue(ctx, js);
     return JS_ThrowTypeError(ctx, "'%s' called on an object that does not implement interface Window", name);
 }
@@ -7141,25 +7098,15 @@ static JSValue idl_attribute_this(JSContext *ctx, JSValueConst this_val, const c
    object. The wrapper's magic is the entry's index, since a function pointer may not go in a JSCFunctionType or
    a JSValue. */
 typedef struct {
-    IdlGetter   getter;   /* §3.7.6 step 1.1.3's "getter steps of attribute", run with jsValue as this */
-    int         magic;    /* the member's own magic, which the wrapper's has displaced */
-    const char *name;     /* the identifier 1.1.2.2 passes to the security check and 1.1.2.3.2's TypeError names */
+    IdlGetter   getter;   /* step 1.1.3's getter steps, run with jsValue as this */
+    int         magic;    /* the member's own, which the wrapper's displaced */
+    const char *name;     /* for the security check and the TypeError */
 } IdlGlobalAttr;
 static IdlGlobalAttr *g_gattr;
 static int            g_gattr_n, g_gattr_cap;
 
-/* THE SAME MEMBER IS INSTALLED ONCE PER REALM, so the entry is found rather than appended after the first —
-   which is what keeps the table the size of the platform's global attribute list rather than of the session's
-   realm count.
-   THE IDENTIFIER IS PART OF THE KEY AND NOT A FIELD CHECKED AGAINST IT, because TWO MEMBERS LEGITIMATELY SHARE
-   ONE BODY AND ONE MAGIC. HTML §7.2.2 The Window object's IDL declares `readonly attribute Navigator
-   navigator;` and, on the next line, `[Replaceable] readonly attribute Navigator clientInformation; // legacy
-   alias of .navigator` — two members answering out of one C body at magic 0, and they differ in their
-   extended attribute as well as their name, which is why core/frame/navigator.c installs them through two
-   different forms on consecutive lines. Keying on (getter, magic) alone
-   would have made them one entry, and then §3.7.6 step 1.1.2.2's security check would be passed the wrong
-   identifier and 1.1.2.3.2's TypeError would name the wrong member. They are DISTINCT members of the
-   interface, so they are distinct entries. */
+/* A member is installed once per realm, so its entry is found again. The identifier is part of the key because
+   two members may share a body and a magic: `navigator` and its alias `clientInformation`. */
 static int idl_global_attr_declare(IdlGetter getter, int magic, const char *name)
 {
     int i;
@@ -7180,9 +7127,7 @@ static int idl_global_attr_declare(IdlGetter getter, int magic, const char *name
         g_gattr = t;
         g_gattr_cap = cap;
     }
-    /* THE MAGIC IS 16 BITS AND THIS INDEX BECOMES ONE. JS_NewCFunction2 stores it in `u.cfunc.magic`, so an
-       index past that is a member silently answering as some other member. It is asserted at the DECLARATION,
-       where the count is, rather than at the read, where the damage would already be a wrong answer. */
+    /* The index becomes the function's magic, which is 16 bits. */
     DCHECKF(g_gattr_n < 32767,
             "the §3.7.6 global attribute table passed what a C function's magic can carry at '%s' — the index "
             "is stored in u.cfunc.magic, which is 16 bits, so the next entry would answer as an earlier member",
@@ -7209,19 +7154,12 @@ static JSValue idl_global_attribute_get(JSContext *ctx, JSValueConst this_val, i
     a = &g_gattr[magic];
     js = idl_attribute_this(ctx, this_val, a->name, WP_SEC_GETTER, NULL, NULL);
     if (JS_IsException(js)) return JS_EXCEPTION;
-    r = a->getter(ctx, js, a->magic);   /* step 1.1.3, with idlObject as this */
+    r = a->getter(ctx, js, a->magic);   /* step 1.1.3 */
     JS_FreeValue(ctx, js);
     return r;
 }
 
-/* THE ONE PLACE A PLAIN-C ATTRIBUTE GETTER IS MINTED. It was two — idl_define_accessor and
-   idl_install_replaceable each built their own JS_NewCFunction2 — and a residual in js_idl_args_step named the
-   first of them as "the one place every plain getter is created", which was true of one of the two mints and
-   therefore false of this tree: [Replaceable]'s readonly form (`parent`, `length`, `navigation`,
-   `visualViewport`, `clientInformation`, and CSSOM VIEW §4's thirteen Window members) is a plain getter on the
-   global that the other mint would have left unrouted. One mint is what makes the routing below unforgettable
-   rather than remembered twice.
-   §3.7.6's composed name and its length of 0 are the SECTION's constants and are unchanged here. */
+/* The one mint of a plain C attribute getter, so none on a global misses §3.7.6's opening steps. */
 static JSValue idl_mint_plain_getter(JSContext *ctx, JSValueConst target, const char *name,
                                      IdlGetter getter, int getter_magic)
 {
@@ -7230,8 +7168,7 @@ static JSValue idl_mint_plain_getter(JSContext *ctx, JSValueConst target, const 
     JSValue f;
 
     DCHECK(getter != NULL, "a plain-C attribute getter was minted with no getter steps");
-    /* §3.7.6's create an attribute getter: the property is keyed by the identifier and the FUNCTION carries
-       the composed name. The two differ, and only this mint knows it. */
+    /* The property is keyed by the identifier, and the function carries the composed name. */
     if (on_global)
         f = JS_NewCFunction2(ctx, (JSCFunction *)idl_global_attribute_get,
                              idl_accessor_name(nb, sizeof nb, name, IDL_ACCESSOR_GET), 0,
@@ -7252,11 +7189,11 @@ static JSValue idl_mint_plain_getter(JSContext *ctx, JSValueConst target, const 
 
    The entry is interned, so a member installed in every realm has one, and the wrapper's magic is its index. */
 typedef struct IdlThisGetter {
-    IdlGetter   getter;   /* §3.7.6 step 1.1.3's "getter steps of attribute", run once the brand has passed */
-    int         magic;    /* the member's own magic, which this wrapper's has displaced */
-    IdlThisIs   is;       /* §3.7 implementation-check step 3's "object does not implement interface" */
-    const char *iface;    /* the identifier that TypeError names; a static, per the caller */
-    const char *member;   /* the identifier §3.7.6 keys the property by, for the same message */
+    IdlGetter   getter;   /* step 1.1.3's getter steps, run once the brand has passed */
+    int         magic;    /* the member's own, which the wrapper's displaced */
+    IdlThisIs   is;       /* step 1.1.2.3's test */
+    const char *iface;    /* the identifier the TypeError names; a static of the caller */
+    const char *member;   /* the attribute's identifier, for the same message */
 } IdlThisGetter;
 static IdlThisGetter *g_tgetter;
 static int            g_tgetter_n, g_tgetter_cap;
@@ -7291,8 +7228,7 @@ static int idl_this_getter_declare(IdlGetter getter, int magic, IdlThisIs is,
         g_tgetter = t;
         g_tgetter_cap = cap;
     }
-    /* THE MAGIC IS 16 BITS AND THIS INDEX BECOMES ONE — asserted at the DECLARATION, where the count is, rather
-       than at the read, where the damage would already be one member's brand answering for another's. */
+    /* The index becomes the function's magic, which is 16 bits. */
     DCHECKF(g_tgetter_n < 32767,
             "the §3.7.6 receiver-stating attribute table passed what a C function's magic can carry at '%s' — "
             "the index is stored in u.cfunc.magic, which is 16 bits, so the next entry would brand-check as an "
@@ -7309,17 +7245,9 @@ void idl_this_getters_free(void)
     g_tgetter_n = g_tgetter_cap = 0;
 }
 
-/* §3.7.6 step 1.1.2.3's refusal and then step 1.1.3's "running the getter steps of attribute with idlObject as
-   this". A THROW AND NEVER A DCHECK: the receiver is PAGE-SUPPLIED INPUT, and
-   `Object.getOwnPropertyDescriptor(I.prototype, "m").get.call({})` is a question the standard answers with a
-   TypeError — an assert there is a page-held abort switch in dev and, where the body then dereferences what
-   the receiver was supposed to carry, a page-held segfault in release.
-   THE MESSAGE NAMES THE MEMBER AND THE INTERFACE THE DECLARATION STATED, because one shared body serves every
-   such attribute and a message written from here would name this file rather than the component that owns them
-   — the §AN-ASSERT-THAT-NAMES-A-REMEDY address problem, which the captured identifiers are what close.
-   §3.5's SECURITY CHECK IS NOT ASKED HERE, AND THAT IS THE STATE EVERY PLAIN-C GETTER ON A PROTOTYPE IS
-   ALREADY IN — see the residual idl_implementation_check's own block names, which this narrows rather than
-   retires. */
+/* §3.7.6 steps 1.1.2.3 and 1.1.3. A throw and never a DCHECK, since the receiver is the page's. The security
+   check is not asked, as for every plain C getter on a prototype: the residual at js_idl_args_step_inner's
+   receiver checks. */
 static JSValue idl_this_attribute_get(JSContext *ctx, JSValueConst this_val, int magic)
 {
     const IdlThisGetter *a;
@@ -7331,7 +7259,7 @@ static JSValue idl_this_attribute_get(JSContext *ctx, JSValueConst this_val, int
     if (!a->is(this_val))
         return JS_ThrowTypeError(ctx, "Illegal invocation: reading '%s' on an object that does not implement "
                                       "%s", a->member, a->iface);
-    return a->getter(ctx, this_val, a->magic);   /* step 1.1.3, with idlObject as this */
+    return a->getter(ctx, this_val, a->magic);   /* step 1.1.3 */
 }
 
 /* Web IDL §3.4.2 [LegacyLenientSetter]: a setter that ignores an assignment on a read-only attribute, so
@@ -7344,9 +7272,9 @@ static JSValue idl_this_attribute_get(JSContext *ctx, JSValueConst this_val, int
    the ordinary attribute preamble, called here. Absence shows as: such a member on Window or Location answering
    a cross-origin receiver. */
 typedef struct IdlLenientSetter {
-    IdlThisIs   is;                    /* §3.7 implementation-check step 3's "object does not implement" */
-    const char *iface;                 /* the identifier that TypeError names; a static, per the caller */
-    const char *member;                /* the identifier §3.7.6 keys the property by, for the same message */
+    IdlThisIs   is;                    /* the receiver test of §3.7.6 step 4.5.3 */
+    const char *iface;                 /* the identifier the TypeError names; a static of the caller */
+    const char *member;                /* the attribute's identifier, for the same message */
 } IdlLenientSetter;
 static IdlLenientSetter *g_lenient;
 static int               g_lenient_n, g_lenient_cap;
@@ -7386,9 +7314,8 @@ void idl_lenient_setters_free(void)
     g_lenient_n = g_lenient_cap = 0;
 }
 
-/* §3.7.6 Attributes' create an attribute setter, for an attribute declared [LegacyLenientSetter]: the
-   receiver test, and then the arm that returns undefined. `V` is not read at all, which is §3.4.2's whole
-   content and is why this takes no conversion — there is no IDL type to convert to. */
+/* §3.7.6's setter for a [LegacyLenientSetter] attribute: the receiver test, then undefined. V is never read, so
+   nothing is converted. */
 static JSValue idl_lenient_set(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     (void)val;
@@ -7396,15 +7323,12 @@ static JSValue idl_lenient_set(JSContext *ctx, JSValueConst this_val, JSValueCon
            "a Web IDL §3.4.2 [LegacyLenientSetter] ran with a magic no declaration in this agent's table "
            "matches — the index is minted by idl_lenient_setter_declare and is the whole of what the mint "
            "carries");
-    /* §3.7.6: "If validThis is false and attribute was not specified with the [LegacyLenientThis] extended
-       attribute, then throw a TypeError." No member of the corpus's [LegacyLenientSetter] population carries
-       [LegacyLenientThis], so the arm that would suppress this throw is unreachable and is not written as a
-       branch nobody can take. A THROW and never a DCHECK: the receiver is PAGE-SUPPLIED INPUT, and a page
-       writing `d.set.call(null, 1)` is asking a question the standard answers with a TypeError. */
+    /* Step 4.5.4. No attribute with [LegacyLenientSetter] has [LegacyLenientThis], which would suppress the
+       throw. The receiver is the page's, so this is never a DCHECK. */
     if (!g_lenient[magic].is(this_val))
         return JS_ThrowTypeError(ctx, "Illegal invocation: setting '%s' on an object that does not implement "
                                       "%s", g_lenient[magic].member, g_lenient[magic].iface);
-    return JS_UNDEFINED;   /* §3.7.6: "…then return undefined." */
+    return JS_UNDEFINED;   /* step 4.5.7 */
 }
 
 /* The brand of a [Replaceable] attribute on an interface prototype: Web IDL §3.7.6's `target` is the interface
@@ -7412,8 +7336,8 @@ static JSValue idl_lenient_set(JSContext *ctx, JSValueConst this_val, JSValueCon
    installed in every realm has one entry, whose index the setter carries. The member's identifier is the
    setter's own data[0]. `iface` is the caller's static string. */
 typedef struct IdlReplaceableTarget {
-    IdlThisIs   is;      /* §3.7.6 step 1.1.2.3's "jsValue does not implement target" */
-    const char *iface;   /* the identifier that TypeError names; a static, per the caller */
+    IdlThisIs   is;      /* step 4.5.3's test */
+    const char *iface;   /* the identifier the TypeError names; a static of the caller */
 } IdlReplaceableTarget;
 /* A registry of interned members, the same in every world: a pair is immutable once appended and a member's
    `magic` names it by its index, which every realm's install of that member finds again. */
@@ -7451,10 +7375,8 @@ void idl_replaceable_targets_free(void)
     g_rtarget_n = g_rtarget_cap = 0;
 }
 
-/* THE SETTER'S `magic` IS §3.7.6's `target`: 0 is the §3.8 [Global] arm and n is table entry n - 1. The
-   encoding is non-negative because a C-function-data closure stores its magic as uint16_t. 0 is a sentinel
-   this file mints, never a default a caller reaches by forgetting: idl_define_replaceable states one arm or
-   the other at every call, and a value outside both aborts below rather than silently meaning Window. */
+/* The setter's `magic` is §3.7.6's `target`: 0 for the realm's [Global] interface, and n for table entry n - 1.
+   It is stored as uint16_t, so it is never negative. */
 #define IDL_REPLACEABLE_TARGET_IS_REALM_GLOBAL 0
 
 static JSValue idl_replaceable_set(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
@@ -7469,15 +7391,11 @@ static JSValue idl_replaceable_set(JSContext *ctx, JSValueConst this_val, int ar
            "a Web IDL §3.7.6 [Replaceable] setter ran with a `target` no declaration in this agent's table "
            "matches — entry n is minted as n + 1 by idl_define_replaceable and 0 is the §3.8 arm, so a "
            "value outside both is one this engine computed and then lost");
-    /* §3.7.6 steps 1-2: "Let V be undefined. If any arguments were passed, then set V to the value of the
-       first argument passed." A ZERO-ARGUMENT CALL IS SPEC-LEGAL — `desc.set.call(null)` writes it — and
-       reading argv[0] is still right, because js_call_c_function_data pads arg_buf to the mint's `length` of
-       1 with JS_UNDEFINED while passing the caller's own argc through. An assert stood here demanding argc>=1
-       on the strength of "the interpreter passes undefined for a bare `x.y = `", which is true of that one
-       spelling and of no other: it aborted the engine on a call the spec defines. */
-    name = JS_ToCString(ctx, data[0]);   /* the function's own data: a string this file put there */
+    /* Steps 4.1 and 4.2. `desc.set.call(null)` passes no argument, and js_call_c_function_data pads argv to the
+       function's length of 1 with undefined. */
+    name = JS_ToCString(ctx, data[0]);   /* a string this file put there */
     if (!name) return JS_EXCEPTION;
-    js = idl_attribute_this(ctx, this_val, name, WP_SEC_SETTER,   /* §3.7.6 steps 4.5.1-4.5.4 */
+    js = idl_attribute_this(ctx, this_val, name, WP_SEC_SETTER,   /* steps 4.5.1 to 4.5.4 */
                             magic == IDL_REPLACEABLE_TARGET_IS_REALM_GLOBAL ? NULL : g_rtarget[magic - 1].is,
                             magic == IDL_REPLACEABLE_TARGET_IS_REALM_GLOBAL ? NULL : g_rtarget[magic - 1].iface);
     if (JS_IsException(js)) { JS_FreeCString(ctx, name); return JS_EXCEPTION; }
@@ -7487,16 +7405,14 @@ static JSValue idl_replaceable_set(JSContext *ctx, JSValueConst this_val, int ar
     return r < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
-/* THE GETTER FOR AN ATTRIBUTE WHOSE VALUE THE ENGINE ALREADY HOLDS — the realm's own Document, its global,
-   its one custom element registry. It reads no state and runs none of the page's code; the value rides on the
-   function as its data, which is what makes it per-REALM rather than a module static answering every realm out
-   of whichever built it first. Shared by §3.7.6's [Replaceable] form and the readonly one below, because it is
-   the same getter and there is no second thing for it to be.
-   THE RECEIVER IS RESOLVED HERE EVEN THOUGH THE ANSWER DOES NOT DEPEND ON IT, and that is not a computed value
-   with no reader: §3.7.6's brand check IS its reader. A held value answers a question about `jsValue`, so a
-   receiver that does not implement Window must throw rather than be handed this realm's Document — the two are
-   different facts and `(void)this_val` made them one.
-   data[0] is the VALUE and data[1] is the member's NAME, which the throw needs to name the member. */
+/* The getter of an attribute whose value the realm holds, such as its Document. data[0] is the value, which
+   makes it per realm, and data[1] the identifier. The receiver is resolved for its brand, though the answer
+   does not depend on it.
+
+   Named residual. Not covered: a receiver from another navigable, which the assert below refuses and release
+   answers with this realm's value. Next diff builds: getter steps for these members that read the receiver's
+   navigable, as `closed` does. Absence shows as: `Object.getOwnPropertyDescriptor(window,
+   "document").get.call(frames[0])` stopping a dev build where a browser answers the frame's document. */
 static JSValue idl_held_value_get(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                   int magic, JSValue *data)
 {
@@ -7506,7 +7422,7 @@ static JSValue idl_held_value_get(JSContext *ctx, JSValueConst this_val, int arg
     (void)argc; (void)argv; (void)magic;
     name = JS_ToCString(ctx, data[1]);
     if (!name) return JS_EXCEPTION;
-    js = idl_attribute_this(ctx, this_val, name, WP_SEC_GETTER, NULL, NULL);   /* §3.7.6 1.1.2.1-1.1.2.3 */
+    js = idl_attribute_this(ctx, this_val, name, WP_SEC_GETTER, NULL, NULL);   /* steps 1.1.2.1 to 1.1.2.3 */
     JS_FreeCString(ctx, name);
     if (JS_IsException(js)) return JS_EXCEPTION;
     DCHECK(window_proxy_receiver_is_own_realm(ctx, js),
@@ -7596,10 +7512,8 @@ static void idl_check_proto_target(JSContext *ctx, JSValueConst target, const ch
 #define IDL_CHECK_PROTO_TARGET(c, t, n, i)  ((void)0)
 #endif
 
-/* Both forms end here: an accessor with §3.7.6's shared setter, at an IDL attribute's flags.
-   `this_is`/`iface` state §3.7.6's `target` for §3.7.3's not-[Global] arm and are NULL for §3.8's, which is
-   the one thing the two arms differ by — the descriptor, the mint and the define below are identical, so the
-   arm is an ARGUMENT and not a second entry with a second copy of them. */
+/* Both forms end here: an accessor with [Replaceable]'s setter. `this_is` and `iface` state the interface of a
+   member on a prototype (§3.7.3) and are NULL for one on the realm's global (§3.8). */
 static void idl_define_replaceable(JSContext *ctx, JSValueConst target, const char *name, JSValue getter,
                                    IdlThisIs this_is, const char *iface)
 {
@@ -7615,10 +7529,8 @@ static void idl_define_replaceable(JSContext *ctx, JSValueConst target, const ch
         tgt = idl_replaceable_target_declare(this_is, iface) + 1;
     }
     DCHECK(a != JS_ATOM_NULL, "a replaceable attribute name could not be interned");
-    /* THE DATA IS THE IDENTIFIER AND THE NAME IS §3.7.6'S — the one place in this file where the distinction
-       is load-bearing for something other than a reported name. `nm` reaches idl_replaceable_set, whose steps
-       end in CreateDataPropertyOrThrow(jsValue, id, V), so composing it would make `window.self = 1` define a
-       property called "set self" and leave the accessor in place. */
+    /* The data is the bare identifier, since the setter defines a property of that name; the function carries
+       the composed one. */
     nm = JS_NewString(ctx, name);
     CHECK(!JS_IsException(nm), "a replaceable attribute's name could not be allocated");
     setter = JS_NewCFunctionData2(ctx, idl_replaceable_set,
@@ -7631,32 +7543,21 @@ static void idl_define_replaceable(JSContext *ctx, JSValueConst target, const ch
     JS_FreeAtom(ctx, a);
 }
 
-/* THE READONLY [Replaceable] FORM'S GETTER IS A PLAIN-C GETTER LIKE ANY OTHER, so it is minted by the one mint.
-   It used to have a JS_NewCFunction2 of its own, which is how CSSOM VIEW §4's thirteen Window members and
-   HTML §7.2.2.4's `parent` and `length` came to be global attributes reading an unresolved receiver while the
-   SETTER installed one line later resolved one. */
+/* The readonly [Replaceable] form over a plain C getter. */
 void idl_install_replaceable_at(JSContext *ctx, JSValueConst target, const char *name,
                                 IdlGetter getter, int getter_magic, const char *at_file, int at_line)
 {
     DCHECK(getter != NULL, "a replaceable attribute with no getter — it is READONLY, so the read is all it has");
-    /* §3.7.6's CONTINUE-STEP — see idl_global_member_refused. It is asked HERE and not inside
-       idl_define_replaceable because that entry CONSUMES a getter this line has not built yet, and the
-       cheapest correct refusal is the one that never mints. */
+    /* §3.7.6's exposure step, asked before the getter is minted. */
     if (idl_global_member_refused(ctx, target, name, at_file, at_line)) return;
     IDL_NOTE_MEMBER(ctx, target, name);
     idl_define_replaceable(ctx, target, name, idl_mint_plain_getter(ctx, target, name, getter, getter_magic),
                            NULL, NULL);
 }
 
-/* WEB IDL §3.7.3's NOT-[Global] ARM FOR THE SAME ATTRIBUTE — the same [Replaceable] member, on the interface
-   prototype object of the interface that DECLARES it, with that interface's own receiver predicate as
-   §3.7.6's `target`. See idl_args.h for when a component takes this arm rather than the one above.
-   §3.7.6's CONTINUE-STEP IS STILL ASKED, and it answers by declining to answer: idl_global_member_refused
-   tests the TARGET first and returns for anything that is not the realm's global, because
-   IDL_MEMBER_EXPOSURE holds only the members of [Global] interfaces and their ancestors and a prototype
-   member's name looked up there would be answered out of an unrelated construct's exposure set. The call is
-   kept so that every member-placing entry in this file reaches the one door, and so that widening the table
-   widens this arm with the rest rather than leaving it the one form nobody remembered. */
+/* The same attribute on the prototype of the interface that declares it (§3.7.3), with that interface's
+   receiver predicate; see idl_args.h. The exposure step is asked as in every other entry, and answers only for
+   a global's member. */
 void idl_install_replaceable_on_at(JSContext *ctx, JSValueConst target, const char *name,
                                    IdlGetter getter, int getter_magic, IdlThisIs this_is, const char *iface,
                                    const char *at_file, int at_line)
@@ -7671,25 +7572,16 @@ void idl_install_replaceable_on_at(JSContext *ctx, JSValueConst target, const ch
                            this_is, iface);
 }
 
-/* WEB IDL §3.7.3's CONDITIONAL AND §3.7.6's `target`, AS ONE CALL — the entry a component owning a MIXIN
-   member takes, so that it names its own member and nothing else.
-   IT IS ROUTING AND NOT A FALLBACK, by §C-stack's test: delete either arm and §3.7.3 still has to be asked of
-   every realm, because §2.3 Interface mixins makes the member's declaring interface the INCLUDING one and
-   HTML §8.2 states two includes whose hosts differ in [Global]. Neither arm is a narrowing of the other and
-   neither is reached by a predicate failing — the two objects exist in DIFFERENT REALMS.
-   THE QUESTION IS ASKED ONCE AND ANSWERED FROM ONE PLACE. The object comes from the generated band and the
-   brand from the same registration that supplied the object, so the two cannot disagree about which
-   interface this arm is for — which is the defect a component resolving the object itself would still have,
-   since it would then have to state a `target` belonging to an interface in another directory. */
+/* A mixin's [Replaceable] member, for a component that names the member and nothing else:
+   idl_global_member_target_at says which object it goes on in this realm, and the brand comes from the
+   registration that supplied the object. */
 void idl_install_replaceable_member_at(JSContext *ctx, JSValueConst global, const char *name,
                                        IdlGetter getter, int getter_magic,
                                        const char *at_file, int at_line)
 {
     JSValue target = idl_global_member_target_at(ctx, global, name, at_file, at_line);
 
-    /* THE ARM IS DECIDED BY WHICH OBJECT CAME BACK, never by asking the realm a second time. idl_target_is_realm_global
-       is this file's canonical spelling of that question and the resolver dups the global itself on §3.8's
-       arm, so the two agree by construction rather than by two readings of one band. */
+    /* Decided by the object that came back, and not by asking the realm again. */
     if (idl_target_is_realm_global(ctx, target))
         idl_install_replaceable_at(ctx, target, name, getter, getter_magic, at_file, at_line);
     else
@@ -7698,24 +7590,21 @@ void idl_install_replaceable_member_at(JSContext *ctx, JSValueConst global, cons
     JS_FreeValue(ctx, target);
 }
 
-/* THE HELD-VALUE GETTER'S DATA IS TWO VALUES, and the second is the member's own NAME. §3.7.6's TypeError
-   names the member a page mis-invoked, and a getter that carries only its value has nothing to name it with —
-   the same argument the [Replaceable] setter above already makes for carrying its name as data. */
+/* A held-value getter's two data values: the value, consumed, and the identifier its TypeError names. */
 static JSValue idl_held_value_getter(JSContext *ctx, const char *name, JSValue value)
 {
     JSValue d[2], g;
     char nb[IDL_ACCESSOR_NAME_MAX];
 
     d[0] = value;
-    /* d[1] IS THE IDENTIFIER, not §3.7.6's composed name: it is what the getter's TypeError names the member
-       with, and "get document does not implement interface Window" names a member no IDL declares. */
+    /* the identifier, and not the function's composed name */
     d[1] = JS_NewString(ctx, name);
     CHECK(!JS_IsException(d[1]), "a held-value attribute's name could not be allocated");
     g = JS_NewCFunctionData2(ctx, idl_held_value_get,
                              idl_accessor_name(nb, sizeof nb, name, IDL_ACCESSOR_GET), 0, 0, 2,
                              (JSValueConst *)d);
     CHECK(!JS_IsException(g), "a held-value attribute's getter could not be allocated");
-    JS_FreeValue(ctx, d[0]);   /* the getter holds its own reference to both */
+    JS_FreeValue(ctx, d[0]);   /* the getter holds its own references */
     JS_FreeValue(ctx, d[1]);
     return g;
 }
@@ -7723,33 +7612,22 @@ static JSValue idl_held_value_getter(JSContext *ctx, const char *name, JSValue v
 void idl_install_replaceable_value_at(JSContext *ctx, JSValueConst target, const char *name, JSValue value,
                                       const char *at_file, int at_line)
 {
-    /* §3.7.6's CONTINUE-STEP — see idl_global_member_refused. `value` is CONSUMED on every path, so
-       a refusal frees it — a caller that got it back would have two shapes to write instead of one, which is
-       the same argument §3.8's own door makes about the interface object it declines to define. */
+    /* §3.7.6's exposure step. `value` is consumed on every path. */
     if (idl_global_member_refused(ctx, target, name, at_file, at_line)) { JS_FreeValue(ctx, value); return; }
     IDL_NOTE_MEMBER(ctx, target, name);
     idl_define_replaceable(ctx, target, name, idl_held_value_getter(ctx, name, value), NULL, NULL);
 }
 
-/* §3.7.6's READONLY ATTRIBUTE OVER A VALUE THE REALM ALREADY HOLDS — the primitive four members needed and
-   none of them had, which is why four of them were plain data properties instead.
-   §3.7.6 defines EVERY attribute as `PropertyDescriptor{[[Getter]], [[Setter]], [[Enumerable]]: true,
-   [[Configurable]]: configurable}` and computes that last field as "false if attr is unforgeable and true
-   otherwise". Nothing in it is conditional on whether the VALUE can change — and "the value is fixed, so an
-   accessor would compute the same answer forever" is precisely the argument three independent authors reached
-   here, each writing a data property that answers getOwnPropertyDescriptor wrongly and, where it came from
-   JS_SetPropertyStr, is writable enough for a page to replace the member outright.
-   THE [Replaceable] FORM ABOVE IS THE WRONG NEIGHBOUR TO REACH FOR: it installs §3.7.6's replaceable setter,
-   and `window`, `document` and `customElements` are not [Replaceable] — HTML §7.2.2's IDL marks the first two
-   [LegacyUnforgeable] and the third plain readonly — so a page assigning to one must not replace it. This form
-   has NO setter, which is what readonly means. */
+/* A readonly attribute over a value the realm holds. It is an accessor, as §3.7.6 makes every attribute, though
+   the value never changes. It has no setter, unlike the [Replaceable] form: `document` and `customElements` are
+   not [Replaceable]. */
 void idl_install_value_attribute_at(JSContext *ctx, JSValueConst target, const char *name, JSValue value,
                                     IdlAttrForge forge, const char *at_file, int at_line)
 {
     JSValue g;
     JSAtom a;
 
-    /* §3.7.6's CONTINUE-STEP — see idl_global_member_refused. `value` is CONSUMED, as above. */
+    /* §3.7.6's exposure step. `value` is consumed on every path. */
     if (idl_global_member_refused(ctx, target, name, at_file, at_line)) { JS_FreeValue(ctx, value); return; }
     IDL_NOTE_MEMBER(ctx, target, name);
     g = idl_held_value_getter(ctx, name, value);
@@ -7761,19 +7639,8 @@ void idl_install_value_attribute_at(JSContext *ctx, JSValueConst target, const c
     JS_FreeAtom(ctx, a);
 }
 
-/* THE ONE PLACE A STEP MEMBER IS MINTED. A member is DECLARED (which builds its pool entry) before it is
-   given a name, and stepid ties the two together — so whoever mints the function is the only one who can tell
-   the pool what to call itself. There were THREE ways to mint one: this file's install helper, and a bare
-   JS_NewCFunction2(..., JS_CFUNC_step, stepid) written out at six other sites. Only the first named anything,
-   which is how a five-second member step reported itself as "(none)" and stayed anonymous through two rebuilds.
-   Six hand-written copies of one call is the same shape as one builtin answering differently depending on which
-   spelling reached it: the fix is not to name them one by one, it is for there to be one mint. */
-/* WEB IDL §3.7.1: AN INTERFACE WITH NO CONSTRUCTOR IS STILL A FUNCTION OBJECT, and calling or constructing it
-   throws a TypeError — `new MessagePort()` is a TypeError, not a way to make a port. Six interfaces built their
-   interface object with a NULL body, which is not "no constructor": it is a null function pointer, and
-   `new MessagePort()` called through it and SEGFAULTED the process. The spec's TypeError was arriving as a
-   crash. One call builds an interface object now, so a seventh interface cannot invent a seventh way to have no
-   constructor. */
+/* The body of the interface object of an interface with no constructor (Web IDL §3.7.1's construct steps, step
+   1): calling or constructing it throws a TypeError. */
 static JSValue idl_illegal_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
@@ -7816,16 +7683,12 @@ JSValue idl_interface_object(JSContext *ctx, const char *name, JSValueConst prot
     DCHECK(JS_IsObject(proto), "an interface object was built with no prototype behind it — §3.7.1 gives every "
                                "one a `prototype`, and a page brand-checks through it");
     CHECK(!JS_IsException(ctor), "an interface object could not be allocated");
-    JS_SetConstructor(ctx, ctor, proto);   /* .prototype and .constructor, both directions, one call */
+    JS_SetConstructor(ctx, ctor, proto);   /* .prototype and .constructor, both directions */
     return ctor;
 }
 
-/* §3.7 Interfaces' "corresponding property … on the realm's global object", asked through §3.3.7 [Exposed]'s
-   one gate — see idl_args.h for why the exposure is the install's argument and never a caller's `if`.
-   THE MINT IS INSIDE THE GATE. Building the interface object and then declining to install it would leave a
-   §3.7.1 function object with this realm's prototype on it, reachable from nothing and freed immediately — a
-   thing that exists in a realm the standard says it does not exist in, and the kind of half-state a later
-   reader takes for a cache. Not exposed means not built. */
+/* An interface object as a property of the realm's global, where the interface is exposed; see idl_args.h. One
+   that is not exposed is not built. */
 void idl_install_interface_object_exposed(JSContext *ctx, JSValueConst target, const char *name,
                                           JSValueConst proto, IdlExposure exposure)
 {
@@ -7833,29 +7696,18 @@ void idl_install_interface_object_exposed(JSContext *ctx, JSValueConst target, c
                                   "global's property after the interface, and there is nothing else to key it "
                                   "by");
 #if APICLIENT_DEV
-    /* THE ASK IS RECORDED BEFORE THE REFUSAL, and this is the entry where that matters: the door below records
-       its own, but a construct §3.3.7 step 2 excludes never reaches it, and a component that asked and was
-       refused by the standard is not a component that failed to ask. core/realm.h's owed-half assertion reads
-       both censuses and would otherwise fire on every [SecureContext] interface in an insecure realm. */
+    /* Recorded before the refusal: a component the standard refused did ask, and core/realm.h's assertion reads
+       what was asked. */
     realm_note_property_reference_asked(ctx, name);
 #endif
-    if (!idl_exposed(ctx, exposure)) return;   /* §3.3.13: "there will be no \"X\" property on Window" */
+    if (!idl_exposed(ctx, exposure)) return;   /* §3.3.13 */
     idl_define_global_property_reference(ctx, target, name, idl_interface_object(ctx, name, proto));
 }
 
-/* WEB IDL §3.8's `define the global property references`, for ONE identifier. See idl_args.h's
-   IDL_INTERFACE_OBJECT_PROP_FLAGS for the descriptor and the two sentences it is derived from.
-   THE WHOLE OF THIS ENTRY IS THAT IT IS A DEFINE AND NOT A SET, which is why it looks like it does nothing.
-   §3.8 says DefineMethodProperty, and JS_SetPropertyStr is [[Set]] — the two agree on `value` and disagree on
-   [[Enumerable]], so eighty-odd interface names were enumerable properties of the global in this engine and are
-   not in any browser. A [[Set]] cannot express the difference at all: its create half hardcodes JS_PROP_C_W_E,
-   so there is no argument a caller could have passed to get this right.
-   IT ASSERTS THE OBJECT AND NOT ITS KIND. §3.8 reaches this call from five steps whose arguments are an
-   interface object, a [LegacyWindowAlias] of one, a legacy factory function, a §3.11.1 legacy callback
-   interface object and a §3.13.1 namespace object — four of which are function objects and the last of which is
-   an ordinary one — so `is a function` would be an invariant this codebase's own callers legitimately violate,
-   which is §Offensive-programming's assert-that-concedes-the-case. What every step DOES share is that the
-   argument is an object, and that is what is checked. */
+/* Web IDL §3.8's define the global property references, for one identifier; see idl_args.h for the descriptor.
+   A define and not a [[Set]], since the property is not enumerable. The object may be an interface object, an
+   alias of one, a legacy factory function, a legacy callback interface object or a namespace object, which is
+   no function. */
 void idl_define_global_property_reference(JSContext *ctx, JSValueConst global, const char *id, JSValue object)
 {
     int defined;
@@ -7874,28 +7726,18 @@ void idl_define_global_property_reference(JSContext *ctx, JSValueConst global, c
        diff builds: the question asked at the component's realm install, before the prototype is built. Absence
        shows as: a worker realm allocates a Window's prototypes, which nothing can reach. */
 #if APICLIENT_DEV
-    /* THE ASK, RECORDED BEFORE STEP 1 REFUSES IT — see the note at idl_install_interface_object_exposed above
-       and core/realm.h for why the census is of what was ASKED and never of what LANDED. Every §3.8 identifier
-       passes here, an alias and a factory function and a namespace object included, so the census is a
-       superset of the interface identifiers the owed-half assertion reads out of it. */
+    /* Recorded before step 1 refuses it. Every identifier §3.8 defines passes here. */
     realm_note_property_reference_asked(ctx, id);
 #endif
     if (!idl_exposed_in_realm(ctx, id)) { JS_FreeValue(ctx, object); return; }
     defined = JS_DefinePropertyValueStr(ctx, global, id, object, IDL_INTERFACE_OBJECT_PROP_FLAGS);
-    /* CHECK rather than DCHECK: the define consumes `object` on every path, so a release build that carried on
-       past a failure would leave the interface UNREACHABLE under a name a page feature-detects, and the only
-       way this fails on a fresh global is allocation. */
+    /* A CHECK: a release build that went on would leave the interface missing under a name a page
+       feature-detects. */
     CHECK(defined >= 0, "an interface's property could not be defined on the global");
 }
 
-/* THE SAME DOOR WITH §3.3.7's CONDITIONAL-ATTRIBUTE AXIS ASKED TOO — see idl_args.h for why an interface that
-   declares a constructor and carries [SecureContext] had neither of the two entries above, and for why the
-   caller-side `if` a reader reaches for instead is the one shape that aborts the dev build.
-   THE ASK IS RECORDED BEFORE THE REFUSAL, exactly as idl_install_interface_object_exposed records its own and
-   for the identical reason: core/realm.h's owed-half assertion reads the census of what was ASKED, and a
-   component that asked and was refused BY THE STANDARD is not a component that failed to ask. The define below
-   records it again for the identifiers that reach it, which is a set membership and not a count.
-   THE OBJECT IS FREED ON THE REFUSAL, because this entry owns it on every path. */
+/* The same with [SecureContext] asked, for an interface that also declares a constructor; see idl_args.h. The
+   ask is recorded before the refusal, and `object` is consumed on every path. */
 void idl_define_global_property_reference_exposed(JSContext *ctx, JSValueConst global, const char *id,
                                                  JSValue object, IdlExposure exposure)
 {
@@ -7904,7 +7746,7 @@ void idl_define_global_property_reference_exposed(JSContext *ctx, JSValueConst g
 #if APICLIENT_DEV
     realm_note_property_reference_asked(ctx, id);
 #endif
-    if (!idl_exposed(ctx, exposure)) {   /* §3.3.13: "there will be no \"X\" property on Window" */
+    if (!idl_exposed(ctx, exposure)) {   /* §3.3.13 */
         JS_FreeValue(ctx, object);
         return;
     }
@@ -7922,17 +7764,12 @@ void idl_define_legacy_window_alias(JSContext *ctx, JSValueConst global, const c
                               "Window property after the extended attribute's own identifier, and there is "
                               "nothing else to key it by");
     DCHECK(JS_IsObject(global), "a [LegacyWindowAlias] was defined on something that is not an object");
-    /* SHARPER THAN THE DOOR'S ASSERT, AND ENTITLED TO BE. §3.8's door takes five kinds of argument and one of
-       them is an ordinary object, so it can only check `is an object`; step 3.1.4.1.1's argument is
-       `interfaceObject` and nothing else, and Web IDL §3.7.1 Interface object makes that a function object
-       (Web IDL §3.7.1 Interface object: "The interface object for a given interface is a built-in function
-       object"). The value is one this
-       codebase minted, never bytes a stranger stated. */
+    /* Step 3.1.4's argument is the interface object, which §3.7.1 makes a function. */
     DCHECK(JS_IsFunction(ctx, interface_object),
            "a [LegacyWindowAlias] was defined over something that is not a function — Web IDL §3.8 step 3.1.4.1.1 "
            "defines the alias over `interfaceObject`, the same object step 3.1.2 created, and §3.7.1 Interface "
            "object makes every one of those a built-in function object");
-    /* §3.8 STEP 3.1.4's "and target implements the Window interface". */
+    /* step 3.1.4's condition: the global implements Window */
     if (!idl_global_names_are_window(realm_global_names(ctx))) {
         DCHECKF(!idl_exposed_in_realm(ctx, id),
                 "`%s` is installed as a Web IDL §3.4.11 [LegacyWindowAlias] and browser/idl_exposure.h has no "
@@ -7945,22 +7782,12 @@ void idl_define_legacy_window_alias(JSContext *ctx, JSValueConst global, const c
         JS_FreeValue(ctx, interface_object);
         return;
     }
-    /* §3.8 STEP 3.1.4.1.1's DefineMethodProperty, through the one door — the same call, the same descriptor and
-       the same §3.3.7 step 1 gate step 3.1.3 went through one step earlier. */
+    /* step 3.1.4.1.1 */
     idl_define_global_property_reference(ctx, global, id, interface_object);
 }
 
-/* WEB IDL §3.11.1 "Legacy callback interface object". "For every callback interface that is exposed in a given
-   realm and on which constants are defined, a corresponding property exists on the realm's global object …
-   its value is an object called the legacy callback interface object", and that object is created by "Let
-   steps be the following steps: Throw a TypeError. Let F be CreateBuiltinFunction(steps, 0, id, « », realm).
-   Define the constants of interface on F". It is a FUNCTION, not an ordinary object — the section's own note
-   says `typeof` answers "function" — and it is NOT a constructor: §3.7.1's interface object is the one built
-   with [[Construct]], and `new NodeFilter()` is a TypeError either way.
-   The whole of §3.11.1 is these three lines, so there is ONE of them for the same reason there is one
-   idl_interface_object: a callback interface that hand-rolled its own would be free to build an ordinary
-   object again, which is what DOM's NodeFilter did — `typeof NodeFilter` answered "object" in this engine and
-   "function" in every browser. */
+/* Web IDL §3.11.1's legacy callback interface object: a built-in function that throws a TypeError and has no
+   [[Construct]], so `typeof NodeFilter` is "function" and `new NodeFilter()` throws. */
 static JSValue idl_callback_iface_call(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     (void)this_val; (void)argc; (void)argv;
@@ -7978,36 +7805,27 @@ JSValue idl_callback_interface_object(JSContext *ctx, const char *name)
     return f;
 }
 
-/* THE ONE MINT, and the one place §3.7.7 Operations' `length` is stated — see idl_member_length_of. A caller
-   names the member and the pool answers how long it is; there is no argument for a caller to get wrong. */
+/* The one mint of a step member. It names the pool entry, and the function's `length` is derived from the
+   declaration (idl_member_length_of). */
 static JSValue idl_mint_step(JSContext *ctx, const char *name, int stepid, JSCFunctionEnum cproto,
                              uint8_t sec_kind)
 {
     int idx = idl_member_of_step(stepid);
-    /* NAMING THE OFFENDER IS THE POINT. "some member was never declared" sends whoever hits it grepping every
-       install site; the name is right here in the argument, so the assert says it. */
+    /* the name is what says which install to look at */
     if (idx < 0)
         DFAILF("step function '%s' was minted for a member this pool never declared — a step machine that is "
                "not an args-machine member installs through idl_install_step_method", name ? name : "?");
     DCHECK(name != NULL && *name, "a step function was minted with no name — the pool has nothing to call it");
     idl_member(idx)->name = name;
-    /* THE KIND IS SET ON EVERY MINT AND MUST NOT DIFFER BETWEEN THEM. A member is minted once per REALM (each
-       realm installs its own function object over one pool entry), so this runs many times for one member and
-       writes the same value — and a stepid reaching here as an operation in one realm and as an attribute's
-       setter in another would be one entry answering §7.2.1.1 Integration with IDL's `type` two ways. */
+    /* Each realm mints its own function over one pool entry, so this writes one value many times. */
     DCHECK(idl_member(idx)->sec_kind == IDL_SEC_NONE || idl_member(idx)->sec_kind == sec_kind,
            "one pool entry was minted under two different Web IDL §3.5 Security types — the type is what "
            "HTML §7.2.1.1 Integration with IDL matches against CrossOriginProperties's [[NeedsGetter]] and "
            "[[NeedsSetter]], so a member that is an operation here and an attribute's accessor there decides "
            "a cross-origin access two ways");
     idl_member(idx)->sec_kind = sec_kind;
-    /* WEB IDL §3.7.6 Attributes' NAME STEP, ASKED FROM THE KIND THE MINT ALREADY STATES rather than from a
-       second list of which members are accessors. `sec_kind` is set one line above and is the same fact
-       §3.5 Security asks about, so the day a member is minted as an accessor it is named as one — there is no
-       parallel table to keep in step, which is what the §3.5 kind being declared at the mint buys twice.
-       §3.7.7 Operations and §3.7.1 Interface object both mint with the bare `id`, so a method and a
-       constructor fall through unprefixed, which is the whole of their rule. And the POOL entry above keeps
-       `name` BARE — see idl_accessor_name for why HTML §7.2.1.1's cross-origin match depends on that. */
+    /* §3.7.6's composed name for an accessor. Operations and constructors carry the identifier, and so does the
+       pool entry; see idl_accessor_name. */
     {
         char nb[IDL_ACCESSOR_NAME_MAX];
         const char *fn = name;
@@ -8019,18 +7837,8 @@ static JSValue idl_mint_step(JSContext *ctx, const char *name, int stepid, JSCFu
     }
 }
 
-/* AN ATTRIBUTE'S ACCESSOR, whose length is WEB IDL §3.7.6 Attributes' OWN number and not §3.7.7 Operations':
-   create-an-attribute-getter ends "Let F be CreateBuiltinFunction(steps, 0, name, « », realm)" and
-   create-an-attribute-setter ends with the same line carrying 1. Those are constants of the SECTION — every
-   attribute getter is 0 and every setter is 1, whatever it is an attribute of — so this states them, and the
-   derivation is asserted to agree rather than being trusted to: a getter is declared with no argument position
-   and a setter with exactly one, so the two numbers coincide today, and the day a declaration stops agreeing
-   is the day one of the two is wrong. Which one is then visible instead of silent.
-   THE `name` IN THAT QUOTED LINE IS NOT THE IDENTIFIER, and reading it as one is how every mint in this file
-   came to report an attribute's accessor under the member's own name. It is the value §3.7.6 binds one step
-   EARLIER — "Let name be the string \"get \" prepended to attribute's identifier", and the setter's "Let name
-   be the string \"set \" prepended to id" — so the length and the name are BOTH constants of this section and
-   only the length was being read off it. idl_accessor_name performs the prepend, at the mint below. */
+/* Mints an attribute's accessor. §3.7.6 makes a getter's length 0 and a setter's 1, whatever the attribute, and
+   the derivation is asserted to agree. */
 static JSValue idl_mint_accessor(JSContext *ctx, const char *name, int stepid, int expect)
 {
     int idx = idl_member_of_step(stepid);
@@ -8044,10 +7852,8 @@ static JSValue idl_mint_accessor(JSContext *ctx, const char *name, int stepid, i
     return idl_mint_step(ctx, name, stepid, JS_CFUNC_step, expect ? IDL_SEC_SETTER : IDL_SEC_GETTER);
 }
 
-/* MINT WITHOUT INSTALLING — for an internal door a C caller holds and calls rather than a property a page
-   reads (core/html/focus.c's two, core/frame/remote_object.c's four proxy traps, core/timing/timer.c's §8.7
-   Timers re-arm door). It carries the same derived §3.7.7 Operations length as an installed member, because it
-   is the same member: a page that reaches one of these objects reads the same `length` off it. */
+/* Mints without installing, for a function a C caller holds (core/html/focus.c, core/frame/remote_object.c,
+   core/timing/timer.c). */
 JSValue idl_step_function(JSContext *ctx, const char *name, int stepid)
 {
     return idl_mint_step(ctx, name, stepid, JS_CFUNC_step, IDL_SEC_METHOD);
@@ -8091,26 +7897,14 @@ static void idl_note_construct_mint(const char *id)
 }
 #endif
 
-/* The same mint for a member reached with `new` — Web IDL §3.7.1 Interface object's `length`, which is the
-   same sentence §3.7.7 states over the effective overload set for CONSTRUCTORS. JS_CFUNC_step_ctor differs
-   only in how the receiver slot carries new.target; the pool entry and its name are the same thing. */
-/* The mint both constructor spellings share; `constructs` is §3.7.1's default construct steps (IdlMember). */
+/* The mint of a member reached with `new`; its `length` is §3.7.1's. JS_CFUNC_step_ctor puts new.target in the
+   receiver slot. `constructs` says whether it runs §3.7.1's default construct steps (IdlMember). */
 static JSValue idl_constructor_mint(JSContext *ctx, const char *name, int stepid, bool constructs)
 {
     DCHECK(idl_member_of_step(stepid) >= 0, "a step constructor was minted for a member this pool never "
                                             "declared");
     DCHECK(name != NULL && *name, "a step constructor was minted with no name");
-    /* WEB IDL §3.5 Security HAS NO TYPE FOR A CONSTRUCTOR, and that is not an omission to paper over: §3.7.7
-       Operations' create an operation function is what performs a security check, and §3.7.1 Interface
-       object's construct steps are a different algorithm with no such step. The receiver slot of a
-       JS_CFUNC_step_ctor call carries NEW.TARGET rather than a `this` value, so asking §7.2.1.1 Integration
-       with IDL about it would be asking about the wrong object entirely. */
-    /* AND §3.7's BRAND HAS NO PLACE HERE FOR THE SAME REASON, WHICH IS WHY IT IS ASSERTED AND NOT ASSUMED. Both
-       halves of implementation-check read the receiver slot, and for a constructor that slot is new.target — so
-       a declaration that stated a receiver interface would brand-check the CONSTRUCTOR the page reached the
-       member through, and `new Iface()` would throw for a receiver §3.7.1 Interface object's construct steps
-       never look at. The pool cannot see which mint a declaration will get, so the mint is where the pair is
-       checked. */
+    /* §3.7.1's construct steps perform no security check and test no receiver. */
     DCHECK(idl_member_of_step(stepid) < 0 ||
            idl_member(idl_member_of_step(stepid))->this_is == NULL,
            "a step CONSTRUCTOR declared a receiver interface with idl_this_iface — Web IDL §3.7.1 Interface "
@@ -8118,16 +7912,13 @@ static JSValue idl_constructor_mint(JSContext *ctx, const char *name, int stepid
            "JS_CFUNC_step_ctor call carries new.target rather than a `this` value, so the brand would be "
            "asked of the wrong object");
 #if APICLIENT_DEV
-    /* THE RECORD ABOVE, WRITTEN WHERE THE DECISION IS MADE — after the checks, so a name no caller could have
-       stated cannot enter it, and before the mint, which cannot fail in a way that unmakes this. */
     idl_note_construct_mint(name);
 #endif
     if (constructs && g_atom_prototype == JS_ATOM_NULL) {
         g_atom_prototype = JS_NewAtom(ctx, "prototype");
         CHECK(g_atom_prototype != JS_ATOM_NULL, "idl: OOM interning `prototype`");
     }
-    /* Many realms mint one pool entry, so this is written many times with one value — two would be one
-       member performing §3.8's read in one realm and not in another. */
+    /* Each realm writes the same value. */
     DCHECK(!idl_member(idl_member_of_step(stepid))->ctor_minted ||
            idl_member(idl_member_of_step(stepid))->constructs == constructs,
            "one constructor member was minted with both Web IDL §3.7.1's default and overridden construct steps");
@@ -8158,13 +7949,9 @@ JSValue idl_step_constructor_overridden(JSContext *ctx, const char *name, int st
 void idl_install_method_exposed_at(JSContext *ctx, JSValueConst target, const char *name, int stepid,
                                    IdlExposure exposure, const char *at_file, int at_line)
 {
-    /* §3.3.13: the member is simply NOT THERE — the same rule an attribute's install already states, asked at
-       the same one place. A method needed it the moment an interface whose whole partial is [SecureContext]
-       arrived (File System §3's `getDirectory`), and `'getDirectory' in navigator.storage` is exactly the
-       feature detection the removal exists to answer honestly. */
+    /* §3.3.13 [SecureContext]: the member is not there, so `name in target` is false. */
     if (!idl_exposed(ctx, exposure)) return;
-    /* THE CALLER'S PAIR AND NOT THIS LINE'S — see idl_install_accessor_exposed_at for why the macro must not
-       be used here. */
+    /* The caller's site, as in idl_install_accessor_exposed_at. */
     idl_install_method_at(ctx, target, name, stepid, at_file, at_line);
 }
 
@@ -8173,12 +7960,9 @@ void idl_install_method_at(JSContext *ctx, JSValueConst target, const char *name
 {
     DCHECK(idl_declared_before_seal(stepid), name);
     DCHECK(stepid >= 0, "an IDL member was installed before it was declared");
-    /* §3.7.7's CONTINUE-STEP — see idl_global_member_refused. The [SecureContext] operation form reaches it
-       through here, so the two ask it once. */
+    /* §3.7.7's exposure step */
     if (idl_global_member_refused(ctx, target, name, at_file, at_line)) return;
     IDL_NOTE_MEMBER(ctx, target, name);
-    /* §3.7.7's `target`. The [SecureContext] form reaches this entry, so the two ask it once; the
-       [LegacyUnforgeable] form below does NOT — it is the second operation entry, not a caller of this one. */
     IDL_RECEIVER_IS_TARGET(ctx, target, name, stepid, at_file, at_line);
     /* Web IDL §3.7.7 Operations, define the operations: DefinePropertyOrThrow(target, id, desc) with a modifiable
        desc, never a [[Set]], which on a [Global] target walks the prototype chain into WindowProperties. */
@@ -8188,31 +7972,17 @@ void idl_install_method_at(JSContext *ctx, JSValueConst target, const char *name
           "idl: an operation could not be defined on its target");
 }
 
-/* §3.7.7 "Operations"'s UNFORGEABLE HALF, which is the operation twin of idl_install_accessor_unforgeable and
-   was the missing one. §3.7.7's define-the-operations reads "let modifiable be false if op is unforgeable and
-   true otherwise" and then defines {[[Value]]: method, [[Writable]]: modifiable, [[Enumerable]]: true,
-   [[Configurable]]: modifiable}, and §3.7.7's own opening sentence says WHERE: "Regular operations are exposed
-   on the interface prototype object, UNLESS the operation is unforgeable … in which case they are exposed on
-   every object that implements the interface." So it is the same two differences the attribute half already
-   states — the INSTANCE rather than the prototype, and non-configurable — plus the non-writable that only an
-   operation has, since a data property is what an operation is.
-   THE ATTRIBUTE HALF EXISTING ALONE IS WHY THIS IS NOT A CONVENIENCE. HTML §7.2.4 marks `assign`, `replace`
-   and `reload` [LegacyUnforgeable] for the same security reason it marks the attributes, and the only
-   installer available was idl_install_method — a JS_SetPropertyStr, so configurable AND writable, which is
-   precisely the forgery `[LegacyUnforgeable]` on a Location exists to prevent. A component reaching for the
-   wrong installer would not fail; it would ship a Location whose `replace` a page can overwrite. */
+/* §3.7.7 for an unforgeable operation: defined on the instance, neither writable nor configurable. HTML §7.2.4
+   marks Location's `assign`, `replace` and `reload` so. */
 void idl_install_method_unforgeable_at(JSContext *ctx, JSValueConst target, const char *name, int stepid,
                                        const char *at_file, int at_line)
 {
     DCHECK(idl_declared_before_seal(stepid), name);
     DCHECK(stepid >= 0, "an unforgeable IDL operation was installed before it was declared");
-    /* §3.7.7's CONTINUE-STEP — see idl_global_member_refused. §3.7.7 asks it of every operation it places,
-       and [LegacyUnforgeable] changes the DESCRIPTOR rather than the question. */
+    /* §3.7.7's exposure step */
     if (idl_global_member_refused(ctx, target, name, at_file, at_line)) return;
     IDL_NOTE_MEMBER(ctx, target, name);
-    /* §3.7.7's `target`, asked here as well as at the entry above: §3.7.7 puts an unforgeable operation on the
-       INSTANCE, which carries no §3.7.3 class string, so this call is normally skipped — and a component that
-       reaches for this installer with a PROTOTYPE gets the same question every other operation gets. */
+    /* An instance has no class string, so this asks only of a component that passed a prototype by mistake. */
     IDL_RECEIVER_IS_TARGET(ctx, target, name, stepid, at_file, at_line);
     JS_DefinePropertyValueStr(ctx, (JSValue)target, name,
                               idl_mint_step(ctx, name, stepid, JS_CFUNC_step, IDL_SEC_METHOD),
@@ -8233,9 +8003,7 @@ void idl_install_step_method_at(JSContext *ctx, JSValueConst target, const char 
     DCHECK(idl_member_of_step(stepid) < 0,
            "a DECLARED IDL member was installed through idl_install_step_method — it has a pool entry, so it "
            "installs through idl_install_method, which is what names it");
-    /* §3.7.7's CONTINUE-STEP — see idl_global_member_refused. A member with no pool entry is still a §3.7.7
-       operation and owes the same step; what it lacks is a derived `length`, which is a different residual
-       and is stated above. */
+    /* §3.7.7's exposure step */
     if (idl_global_member_refused(ctx, target, name, at_file, at_line)) return;
     IDL_NOTE_MEMBER(ctx, target, name);
     /* §3.7.7's define the operations: a define, never a [[Set]] (see idl_install_method_at). */
@@ -8273,18 +8041,10 @@ static int idl_chain_installs(JSContext *ctx, JSValueConst obj, JSAtom prop)
 }
 #endif
 
-/* WEB IDL SAYS THE MEMBER EXISTS; THE SPEC'S PROSE SAYS IT EXISTS ONLY UNDER A CONDITION THIS USER AGENT DOES
-   NOT MEET. Both halves are true, and neither the IDL corpus nor a reader of this prototype can tell that state
-   apart from a member nobody has written yet. §8.10.1.1's `taintEnabled()` and `oscpu` are the case: the
-   published `html.idl` carries their partial FLAT, and the condition — "if the navigator compatibility mode is
-   Gecko" — is a sentence above it. So the ENGINE states it, here, where the members would otherwise go, and
-   this call is what makes the statement CODE rather than a comment: it asserts, per realm, that the prototype
-   really does lack every name it claims to exclude. Re-add one and this fires at the origin.
-   The IDL gap auditor reads the SAME call, so a name declared here leaves its ABSENT list — and the auditor
-   checks the other direction, that each name is still a member of the interface in the current corpus, so an
-   exclusion for a member the spec has dropped is a loud error rather than a line nobody revisits. That pair is
-   the whole difference between this and an exclusion list: a list is unfalsifiable, and this is checked from
-   both sides by things that are not this file. */
+/* Declares members the IDL has and this user agent must not, by a condition in the standard's prose: HTML
+   §8.10.1.1 gives `taintEnabled()` and `oscpu` to the Gecko compatibility mode alone. It asserts in every realm
+   that the prototype lacks them. engine/idlgen.mjs reads this call, drops the names from its absent list, and
+   checks that the corpus still has them. */
 void idl_members_excluded(JSContext *ctx, JSValueConst proto, const char *iface,
                           const char *const *names, int n, const char *why)
 {
@@ -8302,7 +8062,7 @@ void idl_members_excluded(JSContext *ctx, JSValueConst proto, const char *iface,
             CHECK(a != JS_ATOM_NULL, "an excluded member's name could not be interned");
             has = idl_chain_installs(ctx, proto, a);
             JS_FreeAtom(ctx, a);
-            /* The interface INSTALLS a member it declares this user agent cannot have. */
+            /* the interface installs a member it declares it cannot have */
             DCHECK(has == 0, names[i]);
         }
     }
@@ -8311,16 +8071,9 @@ void idl_members_excluded(JSContext *ctx, JSValueConst proto, const char *iface,
 #endif
 }
 
-/* THE COLUMN A ROW-FILTERED INSTALL LOOP COVERS — see idl_args.h for why this exists and why it is the RESULT
-   that is declared rather than the filter. What is asserted here is exactly what the auditor credits: every
-   name the column holds is an OWN property of the object the loop installed onto.
-   OWN and not inherited, because the audit files a member under the interface ITS TARGET is: an inherited
-   property would answer this question with a member the base interface installed, which is the false COMPLETE
-   in a second costume. And the lookup runs NO page code — the object a realm's own install loop wrote on is one
-   the engine built, and JS_GetOwnPropertyNoUserCode aborts rather than running a trap or an undeclared exotic
-   hook in a C activation with no flow base under it.
-   The name is what the DCHECK reports, because the name is the whole finding: it is the member the gap audit
-   would have counted installed on the strength of this declaration and the page would not have found. */
+/* Declares the names an install loop with a row filter covers, for the gap audit to credit; see idl_args.h.
+   Each must be an own property of the target, since the audit files a member under the target's interface. The
+   lookup runs no page code. The DCHECK reports the name. */
 void idl_install_covers_column(JSContext *ctx, JSValueConst target, const char *const *column,
                                int n, size_t stride, const char *why)
 {
@@ -8342,17 +8095,14 @@ void idl_install_covers_column(JSContext *ctx, JSValueConst target, const char *
             const char *name;
             JSAtom a;
             int has;
-            /* the column is a FIELD of a wider row, so it is read by stride out of the row's bytes — through
-               memcpy, because a pointer read out of a byte cursor is the strict-aliasing violation that
-               passes at -O0 and segfaults a directory at -O1 */
+            /* The column is a field of a wider row, so it is read by stride, through memcpy for strict aliasing. */
             memcpy(&name, (const unsigned char *)column + (size_t)i * stride, sizeof name);
             CHECK(name != NULL, "an install-coverage declaration's column holds a NULL where a member name is");
             a = JS_NewAtom(ctx, name);
             CHECK(a != JS_ATOM_NULL, "a covered member's name could not be interned");
             has = JS_GetOwnPropertyNoUserCode(ctx, NULL, target, a);
             JS_FreeAtom(ctx, a);
-            /* The loop's row filter removed a NAME, or this column is not the one it walked: the audit credits
-               this member to the target's interface and the page cannot find it. */
+            /* the row filter removed this name, or this is not the column the loop walked */
             DCHECK(has == 1, name);
         }
     }
@@ -8390,9 +8140,7 @@ void idl_install_constructs_column(JSContext *ctx, JSValueConst target, const ch
     {
         int i, j;
 
-        /* THE REFUSALS ARE CHECKED BACK AGAINST THE COLUMN FIRST. A refusal for a name the column does not hold
-           is a claim about a loop that never sees it, and it is the shape that rots silently: the row leaves
-           the table, the exception outlives it, and the declaration goes on excusing nothing. */
+        /* A refusal for a name the column does not hold outlived its row. */
         for (j = 0; j < n_refuses; j++) {
             int found = 0;
             CHECK(refuses[j] != NULL,
@@ -8412,9 +8160,7 @@ void idl_install_constructs_column(JSContext *ctx, JSValueConst target, const ch
             JSAtom a;
             int has, refused = 0;
 
-            /* the column is a FIELD of a wider row, so it is read by stride out of the row's bytes — through
-               memcpy, because a pointer read out of a byte cursor is the strict-aliasing violation that passes
-               at -O0 and segfaults a directory at -O1 */
+            /* read by stride, as in idl_install_covers_column */
             memcpy(&name, (const unsigned char *)column + (size_t)i * stride, sizeof name);
             CHECK(name != NULL,
                   "a constructor-axis column declaration's column holds a NULL where a member name is");
@@ -8448,12 +8194,9 @@ void idl_args_free(JSContext *ctx)
 {
     int i, k;
 
-    /* NO MACHINE MAY BE LIVE WHEN THIS POOL STARTS GOING BACK. Every live step state — an IDL member's or any
-       other — names a definition this pool may own and reads it at its teardown, so "the frontier is gone"
-       (flow_registry_free asserts the same count for the same reason) is the precondition for touching the
-       pool at all, and it is the ONE ordering statement a host has to get right. It is asked of the runtime the
-       POOL's definitions were registered with rather than of the caller's realm: a host that declared no member
-       has no definition anyone can be resting against, and it may not have a realm either. */
+    /* A live step state names a definition of this pool and reads it at its teardown, so the frontier goes
+       first. Asked of the runtime the definitions were registered with, since a host that declared no member
+       may have no realm. */
     DCHECK(g_rt == NULL || JS_StepMachineCount(g_rt) == 0,
            "the IDL member pool was released with STEP MACHINES still live — a flow parked inside an IDL member "
            "reads this pool at its teardown (its definition through hdr.def, its member through hdr.arg), so the "
@@ -8465,8 +8208,7 @@ void idl_args_free(JSContext *ctx)
         idl_member(i)->dict_atoms = NULL;
         idl_member(i)->dict_n = 0;
     }
-    /* And the NESTED dictionaries' names, interned once per declaration rather than once per member — the same
-       runtime-lifetime atoms, released with the runtime. */
+    /* the nested dictionaries' names */
     for (i = 0; i < g_ndicts; i++) {
         for (k = 0; k < g_dicts[i].d->n; k++)
             JS_FreeAtom(ctx, g_dicts[i].atoms[k]);
@@ -8475,9 +8217,7 @@ void idl_args_free(JSContext *ctx)
     free(g_dicts);
     g_dicts = NULL;
     g_ndicts = 0;
-    /* And §3.3.10 [PutForwards]'s two names per carrier, interned at the declaration for the same reason the
-       dictionary members' are — a keyed request holds its atom across a suspension — and therefore given back
-       here, with a runtime still to give them back to. */
+    /* the [PutForwards] pairs' names */
     for (i = 0; i < g_pf_n; i++) {
         JS_FreeAtom(ctx, g_pf[i].attr);
         JS_FreeAtom(ctx, g_pf[i].forward);
@@ -8487,13 +8227,11 @@ void idl_args_free(JSContext *ctx)
     g_pf_n = 0;
     if (g_atom_prototype != JS_ATOM_NULL) JS_FreeAtom(ctx, g_atom_prototype);
     g_atom_prototype = JS_ATOM_NULL;
-    /* AND THE RUNTIME IS DONE WITH THIS POOL, which is the statement the block half rests on. */
+    /* the runtime is done with this pool, which the block release asserts */
     g_rt = NULL;
 }
 
-/* THE BLOCKS, AFTER JS_FreeRuntime — see above, and idl_async_iter_free, which is released beside this one for
-   exactly the same reason. The member records and their definitions go together because they are allocated
-   together and indexed identically. */
+/* Releases the blocks and every table that holds no atom, after JS_FreeRuntime. */
 void idl_args_pool_free(void)
 {
     int i;
@@ -8506,29 +8244,18 @@ void idl_args_pool_free(void)
         DCHECK(idl_member(i)->dict_atoms == NULL,
                "an IDL member still holds interned dictionary names at the pool's block release — the atoms are "
                "the runtime's half and there is no runtime left to give them back to");
-        /* The declared type list, copied at the declaration and owned for the runtime's life — the third thing
-           this pool allocates per member, and it is freed here beside the other two. */
+        /* What a member's declarations allocated. The strings, predicates and value lists in them are the
+           declaring component's statics. */
         free(idl_member(i)->types);
         idl_member(i)->types = NULL;
-        /* §3.6 steps 15.4.1 and 16.1's declared defaults — the strings themselves are the declaring
-           component's statics;
-           the array naming them is this pool's, allocated by the first default a member declared. */
         free(idl_member(i)->arg_dflts);
         idl_member(i)->arg_dflts = NULL;
-        /* §3.2.26 step 1's declared T's — the array is this pool's, allocated by the first position a member
-           stated one at, and it holds nothing but the enumerator and two flags. */
         free(idl_member(i)->arg_views);
         idl_member(i)->arg_views = NULL;
-        /* §3.2.15's per-position `I` — the predicates and the identifiers are the declaring component's, and
-           the array naming them is this pool's, allocated by the first position a member stated one at. */
         free(idl_member(i)->arg_ifaces);
         idl_member(i)->arg_ifaces = NULL;
-        /* §3.2.18's per-position value lists — the lists themselves are the declaring component's statics, and
-           the array naming them is this pool's, allocated by the first position a member stated one at. */
         free(idl_member(i)->arg_enums);
         idl_member(i)->arg_enums = NULL;
-        /* The joined stage labels — the strings themselves are statics belonging to the member and to this
-           file; the array that names them is this pool's, and it is part of the BORROWED definition. */
         free((void *)idl_member(i)->steps);
         idl_member(i)->steps = NULL;
     }
@@ -8538,33 +8265,18 @@ void idl_args_pool_free(void)
     g_chunks = NULL;
     g_nchunks = 0;
     g_n = 0;
-    /* THE STEP-ID MAP, which no release had ever named. It is malloc'd and holds no JSValue, so it was
-       invisible to both of JS_FreeRuntime's censuses and visible only to LeakSanitizer — and a next agent in
-       this process would have read the previous one's member indices out of it. */
+    /* The tables indexed by a step id or a function's magic. They hold no JSValue and no atom, and their
+       entries name this agent's members, so the next agent must not read them. */
     free(g_step2mem);
     g_step2mem = NULL;
     g_step2mem_cap = 0;
-    /* AND §3.7.6's GLOBAL ATTRIBUTE TABLE, for the same reason: it is malloc'd, holds no JSValue and no atom,
-       and its entries name a previous agent's members. It goes back HERE rather than with the atoms above,
-       because the function objects that carry indices into it are the realms', released with the runtime. */
     free(g_gattr);
     g_gattr = NULL;
     g_gattr_n = g_gattr_cap = 0;
-    /* AND §3.4.2's [LegacyLenientSetter] TABLE, which is the same kind of table for the same reason — malloc'd,
-       holding no JSValue and no atom, indexed by the `magic` of function objects the realms own. Released
-       through its own entry rather than by touching the statics from here, so the one file that owns the table
-       owns its lifetime. */
     idl_lenient_setters_free();
-    /* AND §3.7.3's [Replaceable] TARGET TABLE, which is the same kind of table for the same reason and goes
-       back through its own entry for the same one. */
     idl_replaceable_targets_free();
-    /* AND §3.7.6's RECEIVER-STATING ATTRIBUTE TABLE, which is the same kind of table for the same reason and
-       goes back through its own entry for the same one. */
     idl_this_getters_free();
 #if APICLIENT_DEV
-    /* AND THE §3.7.1 CONSTRUCTOR-MINT RECORD, which is the same kind of table again — malloc'd, holding no
-       JSValue and no atom, and its entries naming a previous agent's identifiers. The strings are COPIES this
-       file made (see idl_note_construct_mint), so they go back with it. */
     {
         int m;
         for (m = 0; m < g_ctor_minted_n; m++) free(g_ctor_minted[m]);
