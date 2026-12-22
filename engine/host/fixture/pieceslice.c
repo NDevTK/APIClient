@@ -58,7 +58,7 @@ static void probes_pieceslice(const char *js, Probe *tab, int *n) {
                  "NOT REACHED: there is no /api/cc-bis record, so cookieStore.getAll() never settled");
         fold_row(&bis_tt[b], &bis_why[b],
                  param_value_is(js, "/api/cc-bis", bis_param[b], bis_want[b] ? "true" : "false") &&
-                 !param_value_is(js, "/api/cc-bis", bis_param[b], bis_want[b] ? "false" : "true"),
+                 param_value_count_of(js, "/api/cc-bis", bis_param[b], bis_want[b] ? "false" : "true") == 0,
                  "the jar stored or ignored this cookie against RFC 6265bis-22 §5.6/§5.7");
     }
     const Probe rows[] = {

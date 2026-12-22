@@ -7,7 +7,7 @@ static void probes_dateslot(const char *js, Probe *tab, int *n) {
     fold_row(&in_tt, &in_why, param_value_is(js, "/api/ds-inst", "w", "dsDATE"),
              "NOT REACHED: no /api/ds-inst?w=dsDATE record, so a Date built over the navigator unknown was not an "
              "instance of Date on any flow");
-    fold_row(&in_tt, &in_why, !param_value_is(js, "/api/ds-inst", "w", "dsNOTDATE"),
+    fold_row(&in_tt, &in_why, param_value_count_of(js, "/api/ds-inst", "w", "dsNOTDATE") == 0,
              "a /api/ds-inst?w=dsNOTDATE record: a flow took `new Date(u) instanceof Date` false, so the constructor "
              "answered an unknown rather than a Date object");
     const char *is_why = NULL; int is_tt = 1;
@@ -23,17 +23,17 @@ static void probes_dateslot(const char *js, Probe *tab, int *n) {
                               param_value_is(js, "/api/ds-nan", "w", "dsSTRING"),
              "toISOString over a time value with no example did not run both completions of its step 4 (the "
              "RangeError arm and the String arm)");
-    fold_row(&nn_tt, &nn_why, !param_value_is(js, "/api/ds-nan", "w", "dsOTHER"),
+    fold_row(&nn_tt, &nn_why, param_value_count_of(js, "/api/ds-nan", "w", "dsOTHER") == 0,
              "a /api/ds-nan?w=dsOTHER record: toISOString over a Date built from an exampleless unknown threw "
              "something other than a RangeError, so its receiver was not a Date");
     const char *st_why = NULL; int st_tt = 1;
     fold_row(&st_tt, &st_why, param_value_is(js, "/api/ds-set", "w", "dsSET") &&
-                              !param_value_is(js, "/api/ds-set", "w", "dsTHREW"),
+                              param_value_count_of(js, "/api/ds-set", "w", "dsTHREW") == 0,
              "setHours over a Date holding the clock's unknown did not return on every flow, or the Date was not "
              "a Date after it");
     const char *js_why = NULL; int js_tt = 1;
     fold_row(&js_tt, &js_why, param_value_is(js, "/api/ds-json", "w", "dsJSON") &&
-                              !param_value_is(js, "/api/ds-json", "w", "dsTHREW"),
+                              param_value_count_of(js, "/api/ds-json", "w", "dsTHREW") == 0,
              "JSON.stringify over a Date holding the clock's unknown threw on some flow: toJSON's finite arm and "
              "the toISOString it invokes must read one answer to whether the time value is finite");
     const Probe rows[] = {

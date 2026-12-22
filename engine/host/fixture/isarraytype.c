@@ -26,14 +26,14 @@ static void probes_isarraytype(const char *js, Probe *tab, int *n) {
 
     fold_row(&mem_tt, &mem_why, emitted_record_has(js, "/api/ia-m3", "\"door\":\"fetch\""),
              "NOT REACHED: no /api/ia-m3 record, so no flow read a member of `iaRec.f` on its Boolean arm");
-    fold_row(&mem_tt, &mem_why, !param_value_is(js, "/api/ia-m3", "x", "1"),
+    fold_row(&mem_tt, &mem_why, param_value_count_of(js, "/api/ia-m3", "x", "1") == 0,
              "a /api/ia-m3 record carries x=1: a member read off a value whose example the flow's type facet "
              "contradicts took the contradicted Object's member as its example (concolic.c's record_example)");
     const char *key_why = NULL;
     int key_tt = 1;
     char key_other[64];
 
-    fold_row(&key_tt, &key_why, param_value_is(js, "/api/ia-k3", "n", "0"),
+    fold_row(&key_tt, &key_why, param_env_arm_is(js, "/api/ia-k3", "n", "0"),
              "NOT REACHED: no /api/ia-k3 record with n=0, so no flow answered Object.keys over `iaRec.f` on its "
              "Boolean arm as a Boolean's empty list");
     fold_row(&key_tt, &key_why, param_values_other(js, "/api/ia-k3", "n", "0", key_other, sizeof key_other) == 0,

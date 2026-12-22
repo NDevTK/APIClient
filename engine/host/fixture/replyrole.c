@@ -17,9 +17,9 @@ static void probes_replyrole(const char *js, Probe *tab, int *n) {
              "against the served reply");
     fold_row(&rra_tt, &rra_why, !!strstr(js, "\"/api/rradmin/audit-log\""),
              "the admin address does not carry its computed segment `audit-log`");
-    fold_row(&rra_tt, &rra_why, param_value_is(js, "/api/rradmin/audit-log", "uid", "42"),
+    fold_row(&rra_tt, &rra_why, param_env_arm_is(js, "/api/rradmin/audit-log", "uid", "42"),
              "the admin address's `uid` is not the served reply's id 42");
-    fold_row(&rra_tt, &rra_why, param_value_is(js, "/api/rradmin/audit-log", "org", "ACME"),
+    fold_row(&rra_tt, &rra_why, param_env_arm_is(js, "/api/rradmin/audit-log", "org", "ACME"),
              "the admin address's `org` is not the served reply's org through toUpperCase()");
     /* Its provenance is forced, and no record of it carries any other grade: the served reply said viewer. */
     const char *rrf_why = NULL; int rrf_tt = 1;

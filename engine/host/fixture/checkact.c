@@ -37,8 +37,8 @@ static void probes_checkact(const char *js, Probe *tab, int *n) {
     FORK_ROW(js, &tt, &why, "/api/ca/world", "h", "the handler property a click runs", "kept_first", "set_second");
     fold_row(&tt, &why, sq_witness_has(js, "/api/ca/world", "\"kind\":\"click\",\"target\":\"#caWorld\"", NULL),
              "no witness of the request states the click that runs the handler");
-    fold_row(&tt, &why, !param_value_is(js, "/api/ca/world", "h", "kept_second") &&
-                        !param_value_is(js, "/api/ca/world", "h", "set_first"),
+    fold_row(&tt, &why, param_value_count_of(js, "/api/ca/world", "h", "kept_second") == 0 &&
+                        param_value_count_of(js, "/api/ca/world", "h", "set_first") == 0,
              "a click ran the handler the other world set");
     const Probe world[] = { { "checkact-world", tt, "function caWorldSecond", SESS_EXPLORE, why } };
     probes_append(tab, n, world, 1);

@@ -30,8 +30,8 @@ static void probes_popbutton(const char *js, Probe *tab, int *n) {
 
     const char *why = NULL; int tt = 1;
     FORK_ROW(js, &tt, &why, "/api/pb/world", "s", "the popovers showing and the topmost of the top layer", "01pbQ", "11pbP");
-    fold_row(&tt, &why, !param_value_is(js, "/api/pb/world", "s", "01pbP") &&
-                        !param_value_is(js, "/api/pb/world", "s", "11pbQ"),
+    fold_row(&tt, &why, param_value_count_of(js, "/api/pb/world", "s", "01pbP") == 0 &&
+                        param_value_count_of(js, "/api/pb/world", "s", "11pbQ") == 0,
              "a world holds its own popover state and the other's top layer");
     const Probe world[] = { { "popbutton-world", tt, "/api/pb/world", SESS_EXPLORE, why } };
     probes_append(tab, n, world, 1);
@@ -58,8 +58,8 @@ static void probes_popdismiss(const char *js, Probe *tab, int *n) {
 
     const char *why = NULL; int tt = 1;
     FORK_ROW(js, &tt, &why, "/api/pd/pdOut", "w", "the popovers a click outside dismissed", "open_pdBc_pdAc", "shut");
-    fold_row(&tt, &why, !param_value_is(js, "/api/pd/pdOut", "w", "open") &&
-                        !param_value_is(js, "/api/pd/pdOut", "w", "shut_pdBc_pdAc"),
+    fold_row(&tt, &why, param_value_count_of(js, "/api/pd/pdOut", "w", "open") == 0 &&
+                        param_value_count_of(js, "/api/pd/pdOut", "w", "shut_pdBc_pdAc") == 0,
              "a click outside dismissed the other world's popovers, or none of its own");
     const Probe world[] = { { "popdismiss-world", tt, "pdWorld = 'shut'", SESS_EXPLORE, why } };
     probes_append(tab, n, world, 1);
