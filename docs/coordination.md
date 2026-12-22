@@ -3,6 +3,7 @@
 Rules for the coordinator, the agent that publishes, owns the shared checkout's builds and runs the standing tests. A lane does not publish; it reports to the coordinator.
 
 - Push to both refs: `main` and the session branch. Publish with `engine/publish.mjs <sha> --expect <n>`, which fetches, inspects the range, refuses a split correcting pair, pushes and verifies by content. A command containing `git push` contains nothing else.
+- A range built or run on another machine reaches it through the session branch: `engine/publish.mjs <sha> --expect <n> --candidate` moves that branch alone, and `main` follows when the build and its documents pass. One candidate stack stands at a time; a failure is fixed by a commit on top, never by moving the branch back.
 - A push publishes an ancestry. The publishable set is the prefix ending at the oldest commit whose lane has not reported, and never a cut between a lane's commit and a later commit of its own that corrects it. A lane's commit is published when the lane reports, not when it appears.
 - Never rewrite pushed history to fix attribution; state a mis-attribution in the next commit message and in the report. A swept-in diff that is coherent is pushed as it stands.
 - A lane's branch and worktree end when its commits are on `origin/main`: `engine/branchgc.mjs` lists the branches whose every commit is there by patch identity and deletes those no worktree holds; the coordinator removes a finished lane's worktree.
