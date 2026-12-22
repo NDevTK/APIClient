@@ -7245,7 +7245,7 @@ int engine_session_forks(void) { return g_sess_forking; }
    and overwriting would leak a decision blob and pin blob nothing names, keeping the frozen decision prefix under
    them alive. A backstop: the two ways to reach it without a consumer crash where they are born. */
 int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const char *asked, int restartable,
-                        const char *site, int assumed_slot, int env_slot, const char *priced_name) {
+                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against) {
     Flow *f = flow_running();
     FlowPathMarks marks;
     const char *pname;
@@ -7276,6 +7276,7 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
             marks.assumed_slot = assumed_slot;
             marks.env_slot = env_slot;
             marks.priced_name = pname;
+            marks.against = against;
             engine_arm_rereaches(engine_sibling_assemble(ctx, f, NULL, NULL, dec_blob, pin_blob, marks), f, false);
             return 0;
         }
@@ -7318,6 +7319,7 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
     g_fork_marks.assumed_slot = assumed_slot;
     g_fork_marks.env_slot = env_slot;
     g_fork_marks.priced_name = pname;
+    g_fork_marks.against = against;
     return 1;
 }
 

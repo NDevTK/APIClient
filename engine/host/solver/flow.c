@@ -2948,7 +2948,7 @@ int flow_path_victim_act(const Flow *f) {
 
 FlowPathMarks flow_path_marks(const Flow *f) {
     FlowPathMarks m = { flow_path_forced(f), f->forced_by, f->path_pinned, f->path_peer_driven, f->path_peer_pinned,
-                        -1, -1, NULL };
+                        -1, -1, NULL, FLOW_FORCED_NONE };
     return m;
 }
 
@@ -3895,9 +3895,10 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
        complete (flow_assembly_end); a weight term reading it would differ across the two arms of a forced branch and
        fire the equality below.
        Read at the branch (`at_branch`), not off the parent now: a snapshot fork is assembled after the parent's
-       branch has marked its own arm. */
-    sib->path_forced = at_branch.forced;
-    sib->forced_by = at_branch.forced_by;
+       branch has marked its own arm. The sibling's own arm is stated with it (`against`), so an arm its example
+       contradicts never draws on the page's own run's share, not even for the step that re-executes the branch. */
+    sib->path_forced = at_branch.forced || at_branch.against != FLOW_FORCED_NONE;
+    sib->forced_by = at_branch.forced ? at_branch.forced_by : at_branch.against;
     /* And the witness mark with it, for the same reason: a witness the parent had chosen is one the arm computes
        from too, and a sibling born clean of it would claim its addresses rest on the document's own bytes. Not in
        the equality, for `path_forced`'s reason. */
