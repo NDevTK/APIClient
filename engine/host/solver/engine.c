@@ -19993,8 +19993,8 @@ static int engine_sched_slice(void) {
         /* The seeding allocates, and an allocation at the RAM floor sells the frontier's tail, which may be the
            incumbent switched out above. A sold incumbent is a stub, out of the pick, so it is not offered. */
         if (incumbent && !cur && flow_cold(incumbent)) incumbent = NULL;
-        /* WFQ: highest value of information among the members that can still make progress; a fresh fork (UCB)
-           can preempt. The members waiting on the host are taken out of the pick only; they keep their weight,
+        /* WFQ inside the share that is due (flow_next_to_run): highest value of information among its members that can
+           still make progress; a fresh fork (UCB) can preempt. The members waiting on the host are taken out of the pick only; they keep their weight,
            place and every work item (flow.h). The flow holding the thread is passed in, which makes this a
            schedule rather than a ranking: the incumbent is displaced only by a strictly better flow, the
            comparison the preempt hook makes, so the two ends of the decision cannot disagree and a field of
