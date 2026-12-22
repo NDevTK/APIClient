@@ -2602,10 +2602,11 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                                 walks begun again because their flow ran, and the objects every walk's reach of
                                 its flow's world marked, restarts included; the constants read under reached
                                 enclosing closures that ran, and the takes that handed a body over through one
-                                (JS_OrphanNestClosure), a subset of `_orphanAskTook`. */
+                                (JS_OrphanNestClosure) or handed over a further closure of a body that ran or was
+                                taken, both subsets of `_orphanAskTook`. */
                              "\"_orphanWalksAbandoned\":%llu,\"_orphanWalksOpen\":%llu,"
                              "\"_orphanWalkReached\":%llu,"
-                             "\"_orphanWalkNestRead\":%llu,\"_orphanNestTakes\":%llu,"
+                             "\"_orphanWalkNestRead\":%llu,\"_orphanNestTakes\":%llu,\"_orphanMoreTakes\":%llu,"
                              "\"_worldAncestryAsks\":%llu,\"_worldAncestrySteps\":%llu,"
                              "\"_worldAncestryStepsMax\":%u,\"_worldDepthMax\":%u,"
                              "\"_wfq\":%s,"
@@ -2680,6 +2681,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      (unsigned long long)orphanWalk.abandoned, (unsigned long long)orphanWalk.open,
                      (unsigned long long)orphanWalk.reached,
                      (unsigned long long)orphanWalk.nest_read, (unsigned long long)orphanWalk.nest_takes,
+                     (unsigned long long)orphanWalk.more_takes,
                      (unsigned long long)ancestry.asks, (unsigned long long)ancestry.steps,
                      ancestry.steps_max, ancestry.depth_max,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
