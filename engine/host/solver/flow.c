@@ -266,7 +266,7 @@ typedef struct FlowAcct {
     double base;
     double earned;
     /* Whether the account has held the thread. While it has not, or while it is owed its first turn
-       (`first_turn`), `base` is not read and the coordinate is the frontier's virtual time (`g_vt`), re-read at
+       (`first_turn`), the coordinate is the frontier's virtual time (`g_vt`) or a larger `base`, re-read at
        every pick: this order takes the maximum and an emission raises the served account's tag, so v(t) runs away
        from waiting members, and a coordinate stamped at creation or at a first dispatch would be passed by
        whatever the incumbent earns while the account waits (stranding every arrival whose turn a fork or a park
@@ -277,7 +277,7 @@ typedef struct FlowAcct {
        cleared where it has received one quantum of service (flow_age_running). Level 2's terms are the account's
        emitted value, the fitness, the UCB bonus and the aging; the placement is none of them, so it buys the turn
        that tries the account and no standing after it. `base` is 0 throughout; a cold-tier restore writes a parked
-       coordinate into it and leaves this clear. */
+       total into it and sets this, so a resumed account is tried too. */
     unsigned char first_turn;
     /* Which silence window this account is in, bumped by every emission credited here and read only against
        `Flow.work_gen`. A member's turn is read over the family's window: `Flow.work` is written only for the flow
@@ -1018,22 +1018,15 @@ static double flow_index_key(const Flow *f);
 /* The weight with the assumption term left out, for flow_fork_inherit's equality; defined beside flow_order_key. */
 static double flow_weight_observed(const Flow *f);
 
-/* The frontier's virtual time: SFQ's v(t), stored as a scalar because it must be readable when nothing is in service
- * (the frontier persists across slices and sessions).
- *
- * It is the largest `earned` ledger of an account standing on its own ledger (acct_on_ledger), raised where such an
- * account emits and where an account's first turn ends; between those events it is constant, so a newcomer's
- * placement is a fact rather than a race with its creation instant. An account owed its first turn reads the clock,
- * so its own ledger is not a term of it. It reads ledgers and not coordinates (`base + earned`): a clock following
- * coordinates would hand each newcomer every earlier newcomer's placement, compounding into a lead no account
- * produced. A dispatch does not write it: moving it to the winner's coordinate would lift every account the pick
- * compared against above the winner (see flow_set_running). It does not follow the aging down: a member given nothing
- * owes nothing for the work of the one being served.
- *
- * Every write raises the frontier generation, since the clock is a term of every account that reads it and the
- * preempt hook's rival cache is correct only if such a move arrives through the generation. Its origin is zero, and
- * it is read-only and O(1) at every reader, because acct_family_val is called once per member per pick and inside
- * DCHECK conditions. */
+/* The frontier's virtual time: SFQ's v(t), a scalar because it must be readable when nothing is in service (the
+ * frontier persists across slices and sessions). It is the largest coordinate (`base + earned`) of an account on its
+ * own ledger (acct_on_ledger), raised where such an account emits and where a first turn ends, and constant between,
+ * so a newcomer's placement is a fact rather than a race with its creation instant. `base` is a parked total on a
+ * restored account and 0 on every other, so no newcomer's placement compounds into the clock. A dispatch does not
+ * write it (see flow_set_running), and it does not follow the aging down: a member given nothing owes nothing for the
+ * work of the one being served. Every write raises the frontier generation, since the clock is a term of every account
+ * that reads it and the preempt hook's rival cache is correct only if such a move arrives through the generation. Its
+ * origin is zero, and it is read-only and O(1) at every reader, inside DCHECK conditions included. */
 static double g_vt;
 
 static double frontier_vt(void) {
@@ -1057,7 +1050,8 @@ static int acct_on_ledger(const FlowAcct *fam) { return fam->placed && !fam->fir
 static int acct_vt_leads(void) {
     int i;
     for (i = 0; i < g_flows_n; i++)
-        if (FLOW_AT(i)->family && acct_on_ledger(FLOW_AT(i)->family) && FLOW_AT(i)->family->earned > g_vt) return 0;
+        if (FLOW_AT(i)->family && acct_on_ledger(FLOW_AT(i)->family) &&
+            FLOW_AT(i)->family->base + FLOW_AT(i)->family->earned > g_vt) return 0;
     return 1;
 }
 
@@ -1069,20 +1063,18 @@ static void frontier_vt_serve(const Flow *f) {
     DCHECK(acct_on_ledger(f->family),
            "the frontier's clock was asked to follow an account that still reads the clock — an account stands on its "
            "ledger only once its first turn is served (flow_age_running) or a park restored it");
-    /* The account's own ledger, neither the queue weight (which carries the server's aging, so a newcomer would be
-       charged for the leader's debt, and a member given nothing owes nothing) nor its coordinate (whose `base` is a
-       placement, see the banner). */
-    v = f->family->earned;
+    /* The account's coordinate and not its queue weight, which carries the server's aging: a newcomer would be charged
+       for the leader's debt. */
+    v = f->family->base + f->family->earned;
     /* And the maximum over accounts, taken incrementally: SFQ's `max(v(t), F)` computed here rather than at every
-       arrival. `earned` is a ledger nothing decreases and an emission is its only writer, which calls this, so the
-       incremental maximum is exact; a cold-tier restore writes `base` and leaves it. */
+       arrival. Nothing decreases a coordinate on its ledger, and it is written by an emission and by the end of a first
+       turn, which both call this, so the incremental maximum is exact. */
     if (v > g_vt) { g_vt = v; fam_refile_clock(); }
-    /* The definition, asserted: `g_vt` is the largest ledger any account holds. It catches a second writer of
+    /* The definition, asserted: `g_vt` is the largest coordinate on a ledger. It catches a second writer of
        `earned` that does not serve the clock. O(members) and dev-only, as flow_is_min_weight, and paid once per
        emission rather than per pick. */
-    DCHECK(acct_vt_leads(), "an account holds an `earned` ledger above the frontier's clock — the clock must be "
-                            "the largest ledger any account holds, so a site credited an account without serving "
-                            "the clock");
+    DCHECK(acct_vt_leads(), "an account on its ledger stands above the frontier's clock — the clock must be the largest "
+                            "coordinate any such account holds, so a site credited an account without serving it");
     /* And moving the clock is a rank change, raised at the writer: this value is a term of every unplaced account's
        weight, and the preempt hook's rival cache is correct only if every such move arrives through the frontier
        generation (engine.c: "the eligible set the hook ranks against is the same one the pick used"). Raised on
@@ -1109,13 +1101,11 @@ static double acct_root_val(const FlowAcct *fam) {
            "an account that has never held the thread was credited an emission — only the running flow is credited "
            "and a dispatch places its account, so a detector credited a flow not in service or an account was "
            "un-placed");
-    /* An account owed its first turn holds no stored tag: a tag frozen at its first dispatch would be passed by
-       every finding the frontier makes while the account waits out the rest of a turn a fork or a park
-       interrupted, and the turn it was placed for would never be served. */
-    DCHECK(!fam->first_turn || fam->base == 0.0,
-           "an account owed its first turn holds a stored coordinate — it reads the frontier's clock until one quantum "
-           "of service ends the turn, so a stamp here is a placement the clock can run away from");
-    return (acct_on_ledger(fam) ? fam->base : frontier_vt()) + fam->earned;
+    /* An account owed its first turn reads the clock, or its parked total where that is larger: a tag frozen at its
+       first dispatch would be passed by every finding the frontier makes while the account waits out the rest of a
+       turn a fork or a park interrupted, and the turn it was placed for would never be served. */
+    if (acct_on_ledger(fam)) return fam->base + fam->earned;
+    return (fam->base > frontier_vt() ? fam->base : frontier_vt()) + fam->earned;
 }
 
 static double acct_family_val(const Flow *f) {
@@ -1146,24 +1136,18 @@ void flow_restore_reward(Flow *f, double val) {
            "directions, so the resumed frontier's order would fall back on registry position");
     /* A resume restores a coordinate, not earnings: the parked number is where this recipe stood when its session
        ended, and crediting it as `earned` would report last session's findings on the `self_emit` row and break the
-       census's emission identity; `base + earned` is unchanged. And it is a tag, placed by the statement that
-       writes it: `base` is read only once the account is placed, so writing the parked number without placing it
-       would rank the recipe at this session's clock.
-       Named residual. Not covered: a recipe parked before its first turn was served comes back placed and should come
-       back reading: cold.c parks such an account as `%.17g` of flow_reward (this session's clock reading), and it is
-       restored here as a frozen tag, so it re-enters at a foreign clock rather than tracking the one it now belongs to.
-       Correct for a member coming back that has earned. Next diff builds: a park record carrying `base`, `earned`, the
-       placement bit and the first-turn bit apart (cold.c's format and writer), so a rebuild restores a served account
-       at its tag and one still owed its turn reading the clock. Absence shows as: a resumed session reporting
-       `valUnplaced: 0` at its first census while rebuilt recipes stand, with `valMin` pinned at a coordinate no member
-       of this session was served at. */
-    f->family->base   = val;
-    f->family->placed = 1;
+       census's emission identity. It comes back owed a first turn like any arrival, read at the clock or at its parked
+       total, whichever is larger: so the most productive resumes first, and every other resumed member is dispatched
+       once the clock has reached that one, however far behind it was parked. After its turn it stands on its total.
+       Named residual. Not covered: a recipe parked before its first turn was served comes back with this clock's
+       reading as its total: cold.c parks such an account as `%.17g` of flow_reward. Next diff builds: a park record
+       carrying `base`, `earned` and the first-turn bit apart (cold.c's format and writer). Absence shows as: a resumed
+       member that never emitted standing beside the leader after its first turn. */
+    f->family->base       = val;
+    f->family->placed     = 1;
+    f->family->first_turn = 1;
     fam_refile(f->family);
-    /* The clock reads ledgers and this writes a coordinate, so the serve leaves the clock where it is; it is
-       called for the frontier generation, which a rebuild owes, since a member coming back at its own tag changes
-       the order. */
-    frontier_vt_serve(f);
+    frontier_rank_changed();
 }
 
 /* The ranking changed, so the running flow's claim on the thread may have: the value yield fires "the moment a
@@ -3576,7 +3560,6 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
     /* The first turn ends at one quantum of the family's service, Level 1's unit of a pull: the placement
        is forgiven and the account stands on what it emitted. A rank change, so the order is told. */
     if (g_running->family->first_turn && g_running->family->fam_work >= ENGINE_QUANTUM_WORK) {
-        DCHECK(g_running->family->base == 0.0, "an account ended its first turn holding a stored coordinate");
         g_running->family->first_turn = 0;
         fam_refile(g_running->family);
         /* It now stands on its ledger, which the clock's maximum reads from here on; the serve raises the rank
@@ -7148,9 +7131,9 @@ static void ix_t_remove(FlowIxTreap **root, FlowIxTreap *x) {
    the families that could answer it. A family's coordinate is its own once it stands on its ledger (acct_on_ledger)
    and moves only where fam_refile is called. Before that it is the frontier's clock plus what the family has
    earned, and the clock moves for all of them at once. So each heap has three groups: families on their ledger;
-   families at the clock with nothing earned, whose coordinate is one number, a common addend that leaves their
-   order alone when it moves; and families at the clock with something earned, whose different sums can round
-   together, re-filed when the clock moves (fam_refile_clock). */
+   families whose coordinate is the clock itself, a common addend that leaves their order alone when it moves; and
+   families before their ledger with something earned, whose different sums can round together, or parked above the
+   clock (flow_restore_reward), re-filed when the clock moves (fam_refile_clock). */
 enum { FG_LEDGER, FG_CLOCK, FG_EARNED, FG_N };
 static FamNode *g_fam[FAM_K][FG_N];
 
@@ -7163,7 +7146,7 @@ static int fam_group(const FlowAcct *a) {
     if (acct_on_ledger(a)) return FG_LEDGER;
     DCHECK(a->fam_work < FLOW_SERVICE_WORK, "a family that reads the frontier's clock has aged a notch — its first "
                                             "turn ends at the quantum the notch is counted in");
-    return a->earned == 0.0 ? FG_CLOCK : FG_EARNED;
+    return a->earned == 0.0 && a->base <= g_vt ? FG_CLOCK : FG_EARNED;
 }
 
 static FlowIxNode *fam_top(const FlowAcct *a, int k) {
