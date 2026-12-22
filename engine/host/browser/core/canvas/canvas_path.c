@@ -581,17 +581,13 @@ static void cp_user_end(JSContext *ctx, JSValueConst path, JSValue user, const d
 void canvas_path_add_mapped(JSContext *ctx, JSValueConst dst, JSValueConst src, const double m[6])
 {
     RasterPath mapped;
-    double x, y;
 
     if (canvas_path_is_empty(ctx, src)) return;
     canvas_inputs_note(ctx, dst, canvas_inputs_of(ctx, src));
     raster_path_init(&mapped);
     canvas_path_to_raster(ctx, src, m, &mapped);
     canvas_path_append_raster(ctx, dst, &mapped);
-    x = mapped.cur_x;
-    y = mapped.cur_y;
     raster_path_free(&mapped);
-    cp_open_subpath(ctx, dst, x, y);
 }
 
 /* The corners in the order the outline meets them from (x, y), each with its two radii, `r` indexed upper left, upper

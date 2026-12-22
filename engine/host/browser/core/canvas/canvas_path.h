@@ -122,7 +122,8 @@ int canvas_path_ellipse(JSContext *ctx, JSValueConst path, double x, double y, d
                         bool counterclockwise);
 
 /* §4.12.5.1.7's "add all the subpaths of" `src` to `dst`, whose last point and subpath start are then `src`'s, and
-   addPath()'s of `src` mapped by `m`, whose last point then stands alone in a subpath of its own. */
+   addPath()'s of `src` mapped by `m`, whose last step would then open a subpath at the last point; Chrome
+   159.0.8154.112 opens none, so a lineTo goes on in the last subpath added (measured by the join's pixel). */
 int canvas_path_add_all(JSContext *ctx, JSValueConst dst, JSValueConst src);
 void canvas_path_add_mapped(JSContext *ctx, JSValueConst dst, JSValueConst src, const double m[6]);
 

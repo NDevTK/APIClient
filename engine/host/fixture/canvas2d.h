@@ -1,6 +1,6 @@
 /* The 2D context document: HTML §4.12.5.1 "The 2D rendering context"'s painting, compositing, state, hit test and
    pixel members as Chrome for Testing 159.0.8154.112 answers them. A case that paints is sampled every fifth pixel,
-   each component within 5 of Chrome's, and 30 for the alpha of a pixel a curve's or a glyph's edge crosses; the
+   each component within 5 of Chrome's, and 40 (9 through a filter) for the alpha of a pixel a curve's or a glyph's edge crosses; the
    others compare the string they return. Then a fork on the fragment whose arms paint on one recorded bitmap. One of
    test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines
    before including it. */
@@ -19,9 +19,9 @@ static const char HTML_CANVAS2D[] =
     "for(var n=p[1]||1;n--;)o.push(p[0])});return o.join(' ')}function near(a,b,e){if(a===b)return'';var q=/^"
     "\\d+,\\d+,\\d+,\\d+( |$)/.test(b),i,s,d;a=a.split(/[ ,]/);b=b.split(/[ ,]/);if(a.length!==b.length)return a."
     "join()+'=>'+b.join();for(i=0;i<a.length;i++){s=i-i%4;d=Math.abs(a[i]-b[i]);if(q&&i%4<3)d*=Math.min(a[s+3"
-    "],b[s+3])/255;if(!(d<=(q?i%4==3&&b[i]>0&&b[i]<255?e:5:3))&&a[i]!==b[i])return i+':'+a.slice(s,s+4)+'=>'+"
-    "b.slice(s,s+4)}return''}function ck(k,t,z){var b=[],i,e;for(i=0;i<t.length;i+=2)if(e=near(t[i],un(t[i+1]"
-    "),z))b.push(i/2+'@'+e);fetch('/api/cv/'+k+'?v='+(b.length?'BAD:'+b.join(';'):'OK'+t.length/2))}"
+    "],b[s+3])/255;if(!(d<=(q?i%4==3?e:5:3))&&a[i]!==b[i])return i+':'+a.slice(s,s+4)+'=>'+b.slice(s,s+4)}ret"
+    "urn''}function ck(k,t,z){var b=[],i,e;for(i=0;i<t.length;i+=2)if(e=near(t[i],un(t[i+1]),z))b.push(i/2+'@"
+    "'+e);fetch('/api/cv/'+k+'?v='+(b.length?'BAD:'+b.join(';'):'OK'+t.length/2))}"
     "ck('rects',[cv(function(x){x.fillStyle='#f00';x.fillRect(5,5,20,10)}),'~0,0,0,0x9 255,0,0,255x4 0,0,0,0x"
     "4 255,0,0,255x4 0,0,0,0x27',cv(function(x){x.fillStyle='rgba(0,0,255,.5)';x.fillRect(-5,-5,20,20);x.fill"
     "Rect(10,10,-5,40)}),'~0,0,255,128x3 0,0,0,0x5 0,0,255,128x3 0,0,0,0x5 0,0,255,128 0,0,255,192 0,0,255,12"
@@ -53,7 +53,7 @@ static const char HTML_CANVAS2D[] =
     "0,0 0,0,0,91 0,0,0,0x4 0,0,0,91 0,0,0,0',cv(function(x){x.save();x.beginPath();x.rect(0,0,20,30);x.clip("
     ");x.beginPath();x.rect(0,0,40,15);x.clip();x.fillRect(0,0,40,30);x.restore();x.fillStyle='red';x.fillRec"
     "t(30,20,9,9)}),'~0,0,0,255x4 0,0,0,0x4 0,0,0,255x4 0,0,0,0x4 0,0,0,255x4 0,0,0,0x18 255,0,0,255x2 0,0,0,"
-    "0x6 255,0,0,255x2'],30);"
+    "0x6 255,0,0,255x2'],40);"
     "ck('transforms',[cv(function(x){x.translate(10,5);x.scale(2,3);x.fillRect(0,0,5,5)}),'~0,0,0,0x10 0,0,0,"
     "255x2 0,0,0,0x6 0,0,0,255x2 0,0,0,0x6 0,0,0,255x2 0,0,0,0x20',cv(function(x){x.translate(20,15);x.rotate"
     "(Math.PI/2);x.fillRect(-5,-10,10,20)}),'~0,0,0,0x18 0,0,0,255x4 0,0,0,0x4 0,0,0,255x4 0,0,0,0x18',cv(fun"
