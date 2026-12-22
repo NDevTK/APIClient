@@ -6,12 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use apiclient_view::body::NodeValue;
-use apiclient_view::endpoint::{ObservedRequest, ObservedRow, Outcome, RequestKind};
-use apiclient_view::surface::{
-    ApiRow, Body, BodyContent, Change, EntryRow, Feed, FindingRow, ParkedRow, Performer,
-    Provenance, RecordClass, Row, RowKey,
-};
+use apiclient_view::endpoint::{GroupKey, RequestKind};
+use apiclient_view::surface::{Change, Feed, Row, RowKey};
 use apiclient_zone::record_store::RecordStore;
 
 use apiclient_window::clipboard;
@@ -20,30 +16,14 @@ use crate::panel_document::{
     self, Detail, PanelIntent, PanelState, RowRef, RowTone, RowView, Section, Sort, Tab,
 };
 use crate::person_send::Speaker;
-use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, Lines, ProofRun};
-use crate::request_text::RequestText;
+use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines, ProofRun};
+use crate::record_row::{self, Record};
 use crate::send_form::{SendForm, SendView};
 use crate::text_filter::Words;
 
 /// A row's place in the list: its section, whether it rests on a claim about the server, its sort value (its address where
 /// that sorts, and the order the product learned it in), and the row.
 type Place = (Section, bool, (String, u64), RowKey);
-
-/// What the list knows of one row.
-#[derive(Debug)]
-struct Record {
-    section: Section,
-    /// The row, its `sub` empty: that line is `said`, less what its section's heading says of every row.
-    view: RowView,
-    said: Vec<String>,
-    /// The order the product learned it in, from the fold's first sight of it.
-    learned: u64,
-    /// A finding whose attack holds only where the server sends this page at another path, which follows every one that
-    /// states no such claim.
-    server_claim: bool,
-    /// What the text filter reads, in lower case: the row's own words and the engine's.
-    text: String,
-}
 
 /// What a section's rows come to, so a state is drawn from the rows in view and no others.
 #[derive(Debug, Default)]
@@ -102,6 +82,8 @@ pub struct RecordList {
     seen: u64,
     learned: u64,
     records: HashMap<RowKey, Record>,
+    /// The endpoint each record, and each address the page itself sent to, stands in.
+    grouped: HashMap<RowKey, GroupKey>,
     words: Words,
     sort: Sort,
     /// The rows the filter passes, in list order.
@@ -112,6 +94,8 @@ pub struct RecordList {
     tallies: BTreeMap<Section, Tally>,
     first: usize,
     selected: Option<RowKey>,
+    /// The one of a selected endpoint's requests whose detail is shown.
+    member: Option<RowKey>,
     /// Whether the selected row's detail is shown in place of the list, and its first line in view.
     detail: bool,
     detail_first: usize,
@@ -128,316 +112,6 @@ pub struct RecordList {
     open: bool,
     /// The finding whose proof the person opened last, and what became of it.
     proof: Option<(RowKey, ProofRun)>,
-}
-
-/// The acts a JSON `acts` array (solver/act_list.h) states, in a few words; None where there is none.
-fn after_acts(json: &str) -> Option<String> {
-    let acts: serde_json::Value = serde_json::from_str(json).ok()?;
-    let kind = |a: &serde_json::Value| a.get("kind")?.as_str().map(str::to_owned);
-    let kinds: Vec<String> = acts.as_array()?.iter().filter_map(kind).collect();
-    match kinds.as_slice() {
-        [] => None,
-        [one] => Some(match one.as_str() {
-            "click" => "after a click".to_owned(),
-            "message" => "after a message".to_owned(),
-            k => format!("after a {k}"),
-        }),
-        more => Some(format!("after {} steps", more.len())),
-    }
-}
-
-/// The names a body holds at its top, or None where it has none: a text, an array or bytes.
-fn fields_sent(b: &Body) -> Option<String> {
-    let BodyContent::Composed(c) = &b.content else {
-        return None;
-    };
-    let top = c.nodes.iter().filter(|n| n.depth == 1);
-    let names: Vec<&str> = top
-        .filter_map(|n| n.name.as_ref())
-        .map(|n| n.text.as_str())
-        .collect();
-    (!names.is_empty()).then(|| format!("sends {}", names.join(", ")))
-}
-
-/// When the page sends `a`, what an attacker chooses of it, and whether it spends the person's session, each in a few
-/// words.
-fn when_sent(a: &ApiRow) -> Vec<String> {
-    let mut said = vec![match (a.driven, a.provenance) {
-        (true, _) => "in code this visit did not run".to_owned(),
-        (_, Provenance::Observed) => "sent on this visit".to_owned(),
-        (_, Provenance::Derived) => "sent by the page's code".to_owned(),
-        (_, Provenance::Forced) => "behind a check this visit did not pass".to_owned(),
-    }];
-    let acts = a.witnesses.iter().flatten().find_map(|w| w.acts.as_deref());
-    said.extend(acts.and_then(after_acts));
-    said.extend(a.body.as_ref().and_then(fields_sent));
-    if let Some(r) = &a.attacker {
-        let part = if r.address.is_some() {
-            "the address"
-        } else if r.body.is_empty() {
-            "a header"
-        } else {
-            "the body"
-        };
-        said.push(format!("an attacker chooses {part}"));
-    }
-    if a.credentials
-        .iter()
-        .any(|c| c.as_deref() == Some("include"))
-    {
-        said.push("with cookies".to_owned());
-    }
-    said
-}
-
-fn lower(parts: &[&str]) -> String {
-    parts.join("\n").to_lowercase()
-}
-
-/// The section a request of `kind` stands in.
-fn of_kind(kind: RequestKind) -> Section {
-    match kind {
-        RequestKind::Call => Section::Requests,
-        RequestKind::Page => Section::Pages,
-        RequestKind::Undetermined => Section::Undetermined,
-        RequestKind::Asset => Section::Assets,
-    }
-}
-
-/// The names and the values a body holds.
-fn body_words(b: &Body) -> Vec<&str> {
-    let BodyContent::Composed(c) = &b.content else {
-        return Vec::new();
-    };
-    let mut words: Vec<&str> = Vec::new();
-    for n in &c.nodes {
-        words.extend(n.name.as_ref().map(|n| n.text.as_str()));
-        if let NodeValue::Leaf(leaf) = &n.value {
-            words.extend(leaf.spans.iter().filter_map(|s| s.text.as_deref()));
-        }
-    }
-    words
-}
-
-/// What the person's page sent to an endpoint.
-fn observed(o: &ObservedRow) -> Record {
-    let mut said = vec!["sent by this page".to_owned()];
-    if o.exchanges > 1 {
-        said.push(format!("{} times", o.exchanges));
-    }
-    // What came back, each kind once.
-    let answer = |r: &ObservedRequest| match &r.outcome {
-        Outcome::Answered { status, .. } => format!("answered {status}"),
-        Outcome::NetworkError(_) => "not answered".to_owned(),
-        Outcome::Declined(_) => "held back".to_owned(),
-    };
-    let answers: BTreeSet<String> = o.requests.iter().map(answer).collect();
-    said.extend(answers);
-    let fields: BTreeSet<String> = o
-        .requests
-        .iter()
-        .filter_map(|r| fields_sent(r.body.as_ref()?))
-        .collect();
-    said.extend(fields);
-    if o.requests.iter().any(|r| !r.cookies.is_empty()) {
-        said.push("with cookies".to_owned());
-    }
-    let main = record_detail::observed_address(o);
-    let mut words: Vec<&str> = vec![&main, &o.key.origin, &o.key.method];
-    words.extend(said.iter().map(String::as_str));
-    for r in &o.requests {
-        words.extend([r.address.as_str(), &r.destination]);
-        for p in &r.params {
-            words.push(&p.name);
-            words.extend(p.examples.iter().map(|e| e.text.as_str()));
-        }
-        words.extend(r.headers.iter().flat_map(|(n, v)| [n.as_str(), v]));
-        words.extend(r.body.iter().flat_map(body_words));
-    }
-    let text = lower(&words);
-    Record {
-        section: of_kind(o.kind),
-        view: RowView {
-            key: RowRef::Row(RowKey::Observed(o.key.clone())),
-            lead: o.key.method.clone(),
-            main,
-            sub: String::new(),
-            tone: RowTone::Plain,
-        },
-        said,
-        learned: 0,
-        server_claim: false,
-        text,
-    }
-}
-
-fn api(a: &ApiRow) -> Record {
-    let r = RequestText::new(a);
-    let own = r.template.strip_prefix(&a.partition).unwrap_or(&r.template);
-    let said = when_sent(a);
-    let mut engine: Vec<&str> = vec![&a.address, &a.partition, &a.door, &r.address];
-    engine.extend(a.params.iter().map(|p| p.name.as_str()));
-    engine.extend(a.headers.iter().flat_map(|(n, v)| [n.as_str(), v]));
-    engine.extend(a.input_class.iter().flatten().map(|i| i.source.as_str()));
-    engine.extend(a.body.iter().flat_map(body_words));
-    let credentials = a
-        .credentials
-        .iter()
-        .flatten()
-        .map(|c| format!("credentials {c}"));
-    let credentials = credentials.collect::<Vec<_>>().join(" ");
-    engine.push(&credentials);
-    let view = RowView {
-        key: RowRef::Row(RowKey::Record(a.partition.clone(), a.identity)),
-        // A method the page computes from an unknown is no word of the reader's.
-        lead: if a.method.contains('{') {
-            "<method>".to_owned()
-        } else {
-            a.method.clone()
-        },
-        main: if own.is_empty() { "/" } else { own }.to_owned(),
-        sub: String::new(),
-        tone: if a.class == RecordClass::SecurityApi {
-            RowTone::Attacker
-        } else {
-            RowTone::Plain
-        },
-    };
-    engine.extend([view.lead.as_str(), &view.main]);
-    engine.extend(said.iter().map(String::as_str));
-    let text = lower(&engine);
-    Record {
-        section: of_kind(a.kind),
-        view,
-        said,
-        learned: 0,
-        server_claim: false,
-        text,
-    }
-}
-
-fn entry(e: &EntryRow) -> Record {
-    let by = match e.by {
-        Performer::Victim => "a person has to do it",
-        Performer::Attacker => "another page can do it",
-    };
-    let from: Vec<&str> = e.sources.iter().map(|s| s.name.as_str()).collect();
-    let mut said = vec![by.to_owned()];
-    if !from.is_empty() {
-        said.push(format!("hands the page {}", from.join(", ")));
-    }
-    let view = RowView {
-        key: RowRef::Row(RowKey::Record(e.partition.clone(), e.identity)),
-        lead: e.act.clone(),
-        main: record_detail::entry_sentence(e),
-        sub: String::new(),
-        tone: RowTone::Plain,
-    };
-    let handler = e.handler.as_deref().unwrap_or_default();
-    let text = lower(&[
-        &view.lead,
-        &view.main,
-        &said.join("\n"),
-        handler,
-        &e.listener,
-        &e.partition,
-    ]);
-    Record {
-        section: Section::EntryPoints,
-        view,
-        said,
-        learned: 0,
-        server_claim: false,
-        text,
-    }
-}
-
-fn finding(f: &FindingRow) -> Record {
-    let mut said = vec![];
-    if f.server_claim {
-        said.push("only if the server sends this page there".to_owned());
-    }
-    said.push(match &f.request {
-        Some(r) => format!("{} {}", r.method, r.url),
-        None => format!("through {}", f.sink),
-    });
-    said.push(if record_detail::opened_address(&f.attack).is_some() {
-        "one link proves it".to_owned()
-    } else {
-        "proven in several steps".to_owned()
-    });
-    if !f.assumes.is_empty() {
-        said.push("needs a state this visit did not have".to_owned());
-    }
-    let view = RowView {
-        key: RowRef::Row(RowKey::Record(f.partition.clone(), f.identity)),
-        lead: String::new(),
-        main: record_detail::finding_sentence(f),
-        sub: String::new(),
-        tone: RowTone::Proven,
-    };
-    let text = lower(&[
-        &view.main,
-        &said.join("\n"),
-        &f.sink,
-        &f.source,
-        &f.poc,
-        &f.fires_on,
-        &f.partition,
-        "proven",
-    ]);
-    Record {
-        section: Section::Proven,
-        view,
-        said,
-        learned: 0,
-        server_claim: f.server_claim,
-        text,
-    }
-}
-
-/// `n` `thing`s, in the singular for one.
-pub fn counted(n: u64, thing: &str) -> String {
-    format!("{n} {thing}{}", if n == 1 { "" } else { "s" })
-}
-
-fn parked(p: &ParkedRow) -> Record {
-    let sums = |(t, r), s: &apiclient_view::surface::ParkedSearch| (t + s.tried, r + s.reached);
-    let (tried, reached) = p.searches.iter().fold((0, 0), sums);
-    let mut said = vec![format!(
-        "{} tried, {reached} arrived there",
-        counted(tried, "payload")
-    )];
-    // Each directive once, however many policies and instances it refused a breakout in.
-    let blocks = p.searches.iter().flat_map(|s| &s.policy_blocks);
-    let directives: BTreeSet<&str> = blocks.map(|b| b.directive.as_str()).collect();
-    said.extend(directives.iter().map(|d| format!("blocked by {d}")));
-    if p.searches.iter().any(|s| !s.sender_demand.is_empty()) {
-        said.push("waits on a sender".to_owned());
-    }
-    let view = RowView {
-        key: RowRef::Row(RowKey::Parked(p.partition.clone(), p.search.clone())),
-        lead: String::new(),
-        main: record_detail::parked_sentence(p),
-        sub: String::new(),
-        tone: RowTone::Attacker,
-    };
-    let text = lower(&[
-        &view.main,
-        &said.join("\n"),
-        &p.search.sink,
-        &p.search.source,
-        &p.partition,
-        "not proven",
-    ]);
-    Record {
-        section: Section::Unproven,
-        view,
-        said,
-        learned: 0,
-        server_claim: false,
-        text,
-    }
 }
 
 /// The heading of `s`, which holds `n` rows the filter passes, all of which say `common`.
@@ -468,6 +142,7 @@ impl RecordList {
             seen: 0,
             learned: 0,
             records: HashMap::new(),
+            grouped: HashMap::new(),
             words: Words::default(),
             sort: Sort::Address,
             list: BTreeSet::new(),
@@ -479,6 +154,7 @@ impl RecordList {
             tallies: BTreeMap::new(),
             first: 0,
             selected: None,
+            member: None,
             detail: false,
             detail_first: 0,
             copy: None,
@@ -530,15 +206,38 @@ impl RecordList {
         }
     }
 
-    /// What the tab lists of `row`, None where another list does.
+    /// What the tab lists of `row` alone, None where another list does, or an endpoint's row says it.
     fn record(&self, row: &Row) -> Option<Record> {
         match (self.tab, row) {
-            (Tab::Api, Row::Api(a)) => Some(api(a)),
-            (Tab::Api, Row::Entry(e)) => Some(entry(e)),
-            (Tab::Api, Row::Observed(o)) => Some(observed(o)),
-            (Tab::Findings, Row::Finding(f)) => Some(finding(f)),
-            (Tab::Findings, Row::Parked(p)) => Some(parked(p)),
+            (Tab::Api, Row::Entry(e)) => Some(record_row::entry(e)),
+            (Tab::Api, Row::Observed(o)) if o.group.is_none() => Some(record_row::observed(o)),
+            (Tab::Findings, Row::Finding(f)) => Some(record_row::finding(f)),
+            (Tab::Findings, Row::Parked(p)) => Some(record_row::parked(p)),
             _ => None,
+        }
+    }
+
+    /// Which endpoint each row stands in after `change`; the one whose row it reached.
+    fn group(&mut self, change: &Change) -> Option<GroupKey> {
+        match change {
+            Change::Upsert(Row::Group(g)) => {
+                let records = g.records.iter();
+                let records = records.map(|(p, i)| RowKey::Record(p.clone(), *i));
+                let sent = g.observed.iter().cloned().map(RowKey::Observed);
+                for member in records.chain(sent) {
+                    self.grouped.insert(member, g.key.clone());
+                }
+                Some(g.key.clone())
+            }
+            Change::Upsert(Row::Observed(o)) if o.group.is_none() => {
+                self.grouped.remove(&RowKey::Observed(o.key.clone()));
+                None
+            }
+            Change::Upsert(row) => self.grouped.get(&row.key()).cloned(),
+            Change::Removed(key) => {
+                self.grouped.remove(key);
+                None
+            }
         }
     }
 
@@ -548,53 +247,80 @@ impl RecordList {
             return false;
         }
         let mut any = false;
+        // The endpoints a change reached, each composed once from its rows as they stand now.
+        let mut endpoints: BTreeSet<GroupKey> = BTreeSet::new();
         for change in feed.changes_since(self.seen) {
-            let (key, record) = match &change {
-                Change::Upsert(row) => (row.key(), self.record(row)),
-                Change::Removed(key) => (key.clone(), None),
-            };
-            let old = self.records.remove(&key);
-            if let Some(o) = &old {
-                let place = self.place(&key, o);
-                let t = self
-                    .tallies
-                    .get_mut(&o.section)
-                    .expect("a held row is tallied");
-                t.held -= 1;
-                if self.list.remove(&place) {
-                    t.list(&o.said, false);
-                }
+            if self.tab == Tab::Api {
+                endpoints.extend(self.group(&change));
             }
-            any |= old.is_some() || record.is_some();
-            match record {
-                Some(mut r) => {
-                    r.learned = old.map_or_else(
-                        || {
-                            self.learned += 1;
-                            self.learned
-                        },
-                        |o| o.learned,
-                    );
-                    let place = self.place(&key, &r);
-                    let t = self.tallies.entry(r.section).or_default();
-                    t.held += 1;
-                    if self.words.pass(&r.text) {
-                        t.list(&r.said, true);
-                        self.list.insert(place);
-                    }
-                    self.records.insert(key, r);
-                }
-                // A removed row's detail stays open, saying it has gone, until the person leaves it.
-                None if self.selected.as_ref() == Some(&key) && !self.detail => {
-                    self.selected = None;
-                }
-                None => {}
+            match &change {
+                Change::Upsert(Row::Group(_)) => {}
+                Change::Upsert(row) => any |= self.put(row.key(), self.record(row)),
+                Change::Removed(key) => any |= self.put(key.clone(), None),
             }
+        }
+        for g in endpoints {
+            let key = RowKey::Group(g);
+            // One the store removed has no row, and its removal came as a change of its own.
+            if let Some(Row::Group(g)) = feed.get(&key) {
+                any |= self.put(key, Some(record_row::endpoint(g, feed)));
+            }
+        }
+        // The request a person reads stays theirs where the zone groups it under another endpoint.
+        if let Some(g) = self.member.as_ref().and_then(|m| self.grouped.get(m)) {
+            self.selected = Some(RowKey::Group(g.clone()));
         }
         self.seen = feed.revision();
         // A shrinking list keeps its last page in view.
         self.first = self.first.min(self.total().saturating_sub(1));
         any
+    }
+
+    /// The row of `key` is `record` now, None for none; whether that is a change.
+    fn put(&mut self, key: RowKey, record: Option<Record>) -> bool {
+        let old = self.records.remove(&key);
+        if let Some(o) = &old {
+            let place = self.place(&key, o);
+            let t = self
+                .tallies
+                .get_mut(&o.section)
+                .expect("a held row is tallied");
+            t.held -= 1;
+            if self.list.remove(&place) {
+                t.list(&o.said, false);
+            }
+        }
+        let any = old.is_some() || record.is_some();
+        match record {
+            Some(mut r) => {
+                r.learned = old.map_or_else(
+                    || {
+                        self.learned += 1;
+                        self.learned
+                    },
+                    |o| o.learned,
+                );
+                let place = self.place(&key, &r);
+                let t = self.tallies.entry(r.section).or_default();
+                t.held += 1;
+                if self.words.pass(&r.text) {
+                    t.list(&r.said, true);
+                    self.list.insert(place);
+                }
+                self.records.insert(key, r);
+            }
+            // A removed row's detail stays open, saying it has gone, until the person leaves it.
+            None if self.selected.as_ref() == Some(&key) && !self.detail => {
+                self.selected = None;
+            }
+            None => {}
+        }
+        any
+    }
+
+    /// The store's row the detail, a copy and a send are of: the selected one, or the shown one of its requests.
+    fn shown(&self) -> Option<&RowKey> {
+        self.member.as_ref().or(self.selected.as_ref())
     }
 
     /// How many rows of `s` the store holds, and how many of them the filter passes.
@@ -668,20 +394,44 @@ impl RecordList {
         rows
     }
 
+    /// The other requests to the endpoint the request `shown` stands in, each a line that shows it.
+    fn members(&self, shown: &RowKey, feed: &Feed) -> Vec<DetailLine> {
+        let of = self.selected.as_ref().and_then(|k| self.records.get(k));
+        let members = of.map_or(&[][..], |r| &r.members[..]);
+        let mut l = Lines::default();
+        if let Some(at) = members.iter().position(|m| m == shown)
+            && members.len() > 1
+        {
+            l.heading(&format!("Request {} of {} here", at + 1, members.len()));
+            for (k, m) in members.iter().enumerate().filter(|(k, _)| *k != at) {
+                let (by, row) = match feed.get(m) {
+                    Some(Row::Api(a)) => ("the solver's", record_row::api(a)),
+                    Some(Row::Observed(o)) => ("the page's", record_row::observed(o)),
+                    _ => unreachable!("an endpoint's requests are records and what the page sent"),
+                };
+                let mut what = vec![row.view.main];
+                what.extend(row.said.into_iter().filter(|s| s != "sent by this page"));
+                l.member(by, &what.join(" \u{B7} "), k);
+            }
+        }
+        l.0
+    }
+
     /// The selected row's detail from `feed`, the window of it from its offset in `n` lines.
     fn detail(&self, feed: &Feed, n: usize, speakers: &[Speaker]) -> Option<Detail> {
         if !self.detail {
             return None;
         }
-        let key = self
-            .selected
-            .as_ref()
-            .expect("a detail is shown of the selected row");
+        let key = self.shown().expect("a detail is shown of the selected row");
         let row = feed.get(key);
         let lines = match &self.form {
-            None => row
-                .map(|r| record_detail::lines(r, self.engine_record, self.proof_of(key)))
-                .unwrap_or_default(),
+            None => {
+                let mut l = self.members(key, feed);
+                let own =
+                    row.map(|r| record_detail::lines(r, self.engine_record, self.proof_of(key)));
+                l.extend(own.unwrap_or_default());
+                l
+            }
             Some(form) => {
                 let mut l = Lines::default();
                 form.lines(&mut l, speakers);
@@ -812,15 +562,15 @@ impl RecordList {
     /// The Send form of the shown record, as it stands in `store`, opened where the person asked for it.
     pub fn open_form(&mut self, store: &RecordStore) {
         let Some(key) = self
-            .selected
-            .as_ref()
+            .shown()
+            .cloned()
             .filter(|_| std::mem::take(&mut self.opening))
         else {
             return;
         };
-        let form = match store.feed().get(key) {
+        let form = match store.feed().get(&key) {
             Some(Row::Api(a)) => {
-                SendForm::new(a).map(|f| SendView::new(f, store.seen_in(key).to_vec()))
+                SendForm::new(a).map(|f| SendView::new(f, store.seen_in(&key).to_vec()))
             }
             // The first of its requests, which a copy takes too.
             Some(Row::Observed(o)) => SendForm::sent(&o.key.method, &o.requests[0]).map(|f| {
@@ -838,7 +588,7 @@ impl RecordList {
 
     /// The copy the person asked for put on the clipboard, as the row stands in `feed`; whether there was one.
     pub fn copied(&mut self, feed: &Feed) -> bool {
-        let (Some(form), Some(key)) = (self.copy.take(), &self.selected) else {
+        let (Some(form), Some(key)) = (self.copy.take(), self.shown()) else {
             return false;
         };
         let text = feed.get(key).and_then(|row| record_detail::copy(row, form));
@@ -917,6 +667,14 @@ impl RecordList {
                 match (act, &mut self.form) {
                     (Some(Act::Form(a)), Some(form)) => form.act(a),
                     (Some(Act::EngineRecord), None) => self.engine_record = !self.engine_record,
+                    (Some(Act::Member(k)), None) => {
+                        let of = self.selected.as_ref().and_then(|s| self.records.get(s));
+                        let Some(m) = of.and_then(|r| r.members.get(k)) else {
+                            return Err("the endpoint no longer has that request".to_owned());
+                        };
+                        self.member = Some(m.clone());
+                        self.detail_first = 0;
+                    }
                     _ => return Err(format!("the line in slot {k} does nothing")),
                 }
             }
@@ -938,6 +696,7 @@ impl RecordList {
                     }
                     RowRef::Row(key) if self.records.contains_key(key) => {
                         self.selected = Some(key.clone());
+                        self.member = self.records[key].members.first().cloned();
                         self.detail = true;
                         self.detail_first = 0;
                     }
@@ -967,11 +726,12 @@ impl RecordList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::endpoint::{GroupKey, Part};
+    use apiclient_view::endpoint::{GroupRow, ObservedRequest, ObservedRow, Outcome, Part};
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
-        AddressRoot, Domain, Example, FindingDelivery, LeftRequest, Param, Root, Search, Segment,
-        UrlAuthority, Verification, Witness,
+        AddressRoot, ApiRow, Domain, Example, FindingDelivery, FindingRow, LeftRequest, Param,
+        ParkedRow, Provenance, RecordClass, Root, Search, Segment, UrlAuthority, Verification,
+        Witness,
     };
 
     fn api(digest: u128, address: &str) -> Row {
@@ -1017,6 +777,79 @@ mod tests {
                     .expect("the empty set"),
                 proof: None,
             }))],
+        }))
+    }
+
+    /// `row` in `feed`, a record in an endpoint of its own as the zone states it.
+    fn put(feed: &mut Feed, row: Row) {
+        if let Row::Api(a) = &row {
+            feed.upsert(Row::Group(Box::new(GroupRow {
+                key: endpoint_of(a),
+                kind: a.kind,
+                records: vec![(a.partition.clone(), a.identity)],
+                grades: [1, 0, 0],
+                security: 0,
+                params: vec![],
+                observed: vec![],
+            })));
+        }
+        feed.upsert(row);
+    }
+
+    fn endpoint_of(a: &ApiRow) -> GroupKey {
+        GroupKey {
+            origin: "https://a.test".to_owned(),
+            method: "GET".to_owned(),
+            template: vec![Part::Literal(a.identity.digest.to_string())],
+        }
+    }
+
+    /// The record `row` and its endpoint gone from `feed`.
+    fn gone(feed: &mut Feed, row: Row) {
+        let Row::Api(a) = &row else { unreachable!() };
+        feed.remove(&RowKey::Group(endpoint_of(a)));
+        feed.remove(&row.key());
+    }
+
+    /// What the page sent to `path`, three times.
+    fn sent(kind: RequestKind, path: &str) -> Row {
+        let value = |text: &str| Example {
+            text: text.to_owned(),
+            provenance: Provenance::Observed,
+        };
+        Row::Observed(Box::new(ObservedRow {
+            key: GroupKey {
+                origin: "https://a.test".to_owned(),
+                method: "GET".to_owned(),
+                template: vec![Part::Literal(path.to_owned())],
+            },
+            group: None,
+            kind,
+            exchanges: 3,
+            requests: vec![ObservedRequest {
+                kind,
+                exchanges: 3,
+                destination: String::new(),
+                redirected: false,
+                requester: Some(("https://a.test/x".to_owned(), "https://a.test".to_owned())),
+                address: format!("https://a.test/{path}"),
+                params: vec![Param {
+                    name: "q".to_owned(),
+                    location: "query".to_owned(),
+                    value_class: "concrete".to_owned(),
+                    examples: vec![value("b%20c"), value("a")],
+                    domain: Domain::default(),
+                }],
+                headers: vec![("x-key".to_owned(), "k1".to_owned())],
+                body: None,
+                credentialed: true,
+                cookies: vec!["session".to_owned()],
+                outcome: Outcome::Answered {
+                    status: 200,
+                    from_cache: false,
+                    mime: "application/json".to_owned(),
+                },
+            }],
         }))
     }
 
@@ -1081,7 +914,7 @@ mod tests {
         feed.upsert(parked_row("eval"));
         feed.upsert(finding_row(1, None, true));
         feed.upsert(finding_row(2, None, false));
-        feed.upsert(api(3, "/a"));
+        put(&mut feed, api(3, "/a"));
         l.fold(&feed);
         let v = l.view(10, &feed, &[]);
         assert_eq!(v.rows.len(), 5, "{:?}", mains(&v));
@@ -1099,15 +932,15 @@ mod tests {
     fn requests_sort_and_fold_from_the_feed() {
         let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
         for (d, a) in [(1, "/c"), (2, "/a"), (3, "/b")] {
-            feed.upsert(api(d, a));
+            put(&mut feed, api(d, a));
         }
         assert!(l.fold(&feed));
         assert!(!l.fold(&feed), "an unchanged feed is no change");
         let shown = l.view(9, &feed, &[]);
         assert_eq!(mains(&shown)[1..], ["/a", "/b", "/c"]);
         l.act(PanelIntent::Sort, &shown).unwrap();
-        feed.upsert(api(1, "/z"));
-        feed.remove(&api(2, "/a").key());
+        put(&mut feed, api(1, "/z"));
+        gone(&mut feed, api(2, "/a"));
         l.fold(&feed);
         assert_eq!(mains(&l.view(9, &feed, &[]))[1..], ["/z", "/b"]);
     }
@@ -1117,13 +950,13 @@ mod tests {
     #[test]
     fn the_filter_and_the_folds() {
         let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
-        feed.upsert(api(1, "/users"));
+        put(&mut feed, api(1, "/users"));
         let Row::Api(mut post) = api(2, "/orders") else {
             unreachable!()
         };
         post.method = "POST".to_owned();
         post.credentials = vec![None];
-        feed.upsert(Row::Api(post));
+        put(&mut feed, Row::Api(post));
         l.fold(&feed);
         for (words, left) in [
             ("ORDERS post", &["/orders"][..]),
@@ -1154,47 +987,7 @@ mod tests {
     #[test]
     fn what_the_page_sent() {
         let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
-        let sent = |kind: RequestKind, path: &str| {
-            let value = |text: &str| Example {
-                text: text.to_owned(),
-                provenance: Provenance::Observed,
-            };
-            Row::Observed(Box::new(ObservedRow {
-                key: GroupKey {
-                    origin: "https://a.test".to_owned(),
-                    method: "GET".to_owned(),
-                    template: vec![Part::Literal(path.to_owned())],
-                },
-                group: None,
-                kind,
-                exchanges: 3,
-                requests: vec![ObservedRequest {
-                    kind,
-                    exchanges: 3,
-                    destination: String::new(),
-                    redirected: false,
-                    requester: Some(("https://a.test/x".to_owned(), "https://a.test".to_owned())),
-                    address: format!("https://a.test/{path}"),
-                    params: vec![Param {
-                        name: "q".to_owned(),
-                        location: "query".to_owned(),
-                        value_class: "concrete".to_owned(),
-                        examples: vec![value("b%20c"), value("a")],
-                        domain: Domain::default(),
-                    }],
-                    headers: vec![("x-key".to_owned(), "k1".to_owned())],
-                    body: None,
-                    credentialed: true,
-                    cookies: vec!["session".to_owned()],
-                    outcome: Outcome::Answered {
-                        status: 200,
-                        from_cache: false,
-                        mime: "application/json".to_owned(),
-                    },
-                }],
-            }))
-        };
-        feed.upsert(api(1, "/orders"));
+        put(&mut feed, api(1, "/orders"));
         feed.upsert(sent(RequestKind::Call, "orders"));
         feed.upsert(sent(RequestKind::Page, "home"));
         feed.upsert(sent(RequestKind::Asset, "app.js"));
@@ -1235,6 +1028,82 @@ mod tests {
         );
     }
 
+    /// The solver's records of an endpoint and what the page itself sent there are one row that says both. Its detail opens
+    /// on the page's request, shows the others with a click, and stays on the request a person reads where the zone groups
+    /// it under another endpoint.
+    #[test]
+    fn an_endpoint_is_one_row() {
+        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let Row::Observed(mut page) = sent(RequestKind::Call, "orders") else {
+            unreachable!()
+        };
+        let group = |name: &str, records: &[u128], observed: Vec<GroupKey>| {
+            let of = |d: &u128| {
+                let kind = Kind::Endpoint;
+                ("https://a.test".to_owned(), Identity { kind, digest: *d })
+            };
+            GroupRow {
+                key: GroupKey {
+                    template: vec![Part::Literal(name.to_owned())],
+                    ..page.key.clone()
+                },
+                kind: RequestKind::Call,
+                records: records.iter().map(of).collect(),
+                grades: [0; 3],
+                security: 0,
+                params: vec![],
+                observed,
+            }
+        };
+        let one = group("orders", &[1, 2, 3], vec![page.key.clone()]);
+        page.group = Some(one.key.clone());
+        feed.upsert(Row::Observed(page.clone()));
+        feed.upsert(Row::Group(Box::new(one.clone())));
+        for (d, address) in [(1, "/orders"), (2, "/orders"), (3, "/orders/")] {
+            feed.upsert(api(d, address));
+        }
+        l.fold(&feed);
+        let shown = l.view(9, &feed, &[]);
+        assert_eq!(mains(&shown)[1..], ["/orders?q"], "a row over them all");
+        assert_eq!(l.count(Section::Requests), (1, 1));
+        assert_eq!(
+            shown.rows[1].sub,
+            "sent by this page \u{B7} 3 times \u{B7} answered 200 \u{B7} with cookies \u{B7} 3 requests",
+            "the two records that read the same are one of its requests"
+        );
+        l.act(PanelIntent::Row(1), &shown).unwrap();
+        let shown = l.view(99, &feed, &[]);
+        let d = shown.detail.clone().expect("the detail is shown");
+        assert_eq!(d.title, "GET /orders?q=b%20c");
+        assert_eq!(d.lines[0].label, "Request 1 of 3 here");
+        l.act(PanelIntent::Line(2), &shown).unwrap();
+        let d = l.view(99, &feed, &[]).detail.expect("the detail is shown");
+        assert_eq!(
+            (d.title.as_str(), d.lines[1].label.as_str()),
+            ("GET /orders/", "the page's")
+        );
+
+        feed.remove(&RowKey::Group(one.key.clone()));
+        feed.upsert(Row::Group(Box::new(group("orders ", &[3], vec![]))));
+        feed.upsert(Row::Group(Box::new(group("orders  ", &[1, 2], vec![]))));
+        page.group = None;
+        feed.upsert(Row::Observed(page));
+        l.fold(&feed);
+        let shown = l.view(9, &feed, &[]);
+        assert_eq!(
+            shown.detail.as_ref().expect("still shown").title,
+            "GET /orders/"
+        );
+        l.act(PanelIntent::List, &shown).unwrap();
+        let shown = l.view(9, &feed, &[]);
+        assert_eq!(
+            mains(&shown)[1..],
+            ["/orders", "/orders/", "/orders?q=b%20c"]
+        );
+        assert_eq!(shown.selected, Some(2), "the row that holds the request");
+        assert_eq!(l.count(Section::Requests), (3, 3));
+    }
+
     /// What names no endpoint, a page, a file or an address no run worked out, stands under a folded heading of its own and
     /// out of the count of requests; a filter looks into it, and what is folded while it is set is forgotten with it.
     #[test]
@@ -1251,7 +1120,7 @@ mod tests {
                 unreachable!()
             };
             a.kind = kind;
-            feed.upsert(Row::Api(a));
+            put(&mut feed, Row::Api(a));
         }
         l.fold(&feed);
         let shown = l.view(9, &feed, &[]);
@@ -1327,7 +1196,7 @@ mod tests {
     fn intents_against_what_was_shown() {
         let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
         for (d, a) in [(1, "/c"), (2, "/a"), (3, "/b")] {
-            feed.upsert(api(d, a));
+            put(&mut feed, api(d, a));
         }
         l.fold(&feed);
         let shown = l.view(2, &feed, &[]);
@@ -1352,7 +1221,7 @@ mod tests {
     #[test]
     fn a_records_detail() {
         let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
-        feed.upsert(api(1, "/s"));
+        put(&mut feed, api(1, "/s"));
         l.fold(&feed);
         let shown = l.view(2, &feed, &[]);
         l.act(PanelIntent::Row(1), &shown).unwrap();
@@ -1374,7 +1243,7 @@ mod tests {
         assert!(moved(&shown, 2, -1).is_none());
         l.show_from(moved(&shown, 2, 1).expect("lines stand below"));
         assert_eq!(l.view(2, &feed, &[]).detail.unwrap().first, 1);
-        feed.remove(&api(1, "/s").key());
+        gone(&mut feed, api(1, "/s"));
         l.fold(&feed);
         let shown = l.view(2, &feed, &[]);
         assert!(shown.detail.as_ref().unwrap().gone);
