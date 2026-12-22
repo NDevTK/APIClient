@@ -1168,6 +1168,7 @@ mod tests {
                     operation: None,
                 },
                 group: None,
+                split: vec![],
                 kind,
                 exchanges: 3,
                 requests: vec![ObservedRequest {
