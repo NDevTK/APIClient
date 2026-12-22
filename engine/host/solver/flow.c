@@ -2508,6 +2508,17 @@ bool flow_act_asked(const Flow *f, const char *key)
     return false;
 }
 
+void flow_act_asked_drop(Flow *f, const char *key)
+{
+    int i = 0;
+
+    while (i < f->acts_asked_n && strcmp(f->acts_asked[i], key)) i++;
+    DCHECK(i < f->acts_asked_n, "an act question was taken back that the flow was not asked");
+    if (i == f->acts_asked_n) return;
+    free(f->acts_asked[i]);
+    f->acts_asked[i] = f->acts_asked[--f->acts_asked_n];
+}
+
 void flow_acts_asked_release(Flow *f)
 {
     for (int i = 0; i < f->acts_asked_n; i++) free(f->acts_asked[i]);
