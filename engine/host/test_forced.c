@@ -2775,6 +2775,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/msghost.h"
 #include "fixture/msgjson.h"
 #include "fixture/clickhash.h"
+#include "fixture/leanacts.h"
 #include "fixture/msgchaincoop.h"
 #include "fixture/flagflow.h"
 #include "fixture/swapfn.h"
@@ -3615,6 +3616,7 @@ TF_DOCS[] = {
     { "msghost", HTML_MSGHOST },
     { "msgjson", HTML_MSGJSON },
     { "clickhash", HTML_CLICKHASH },
+    { "leanacts", HTML_LEANACTS },
     { "msgchaincoop", HTML_MSGCHAINCOOP, OPENER_POLICY_SAME_ORIGIN },
     { "flagflow", HTML_FLAGFLOW },
     { "swapfn", HTML_SWAPFN },

@@ -176,6 +176,10 @@ void    recipe_add_delivery(Recipe *r, const char *src, const char *val);
 void    recipe_add_serve(Recipe *r, const char *method, const char *url, const char *src);
 void    recipe_add_drive(Recipe *r, uint64_t locator, const char *doc, bool again);
 void    recipe_add_act(Recipe *r, const RecipeAct *a);
+/* `r` without its drive or its act `i`. An act that was due after the one left out is due where that one was, and a
+   listener's later event is its first where the one left out was. */
+void    recipe_drop_drive(Recipe *r, int i);
+void    recipe_drop_act(Recipe *r, int i);
 /* Why `a`, the `index`-th act of its sequence, is not an `A` entry this grammar states, or NULL. */
 const char *recipe_act_refusal(const RecipeAct *a, int index);
 void    recipe_set_write(Recipe *r, int frames, uint64_t path, uint32_t end);
