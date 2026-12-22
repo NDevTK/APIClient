@@ -10874,8 +10874,14 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
         uint32_t call = (uint32_t)replayed_number(doc, detail, "displayCall");
 
         JS_FreeValue(doc, detail);
-        if (!window_proxy_is_top_level(document_window_proxy(doc)) || env_record_latest(ENV_VIEWPORT_SIZE) < call)
+        if (!window_proxy_is_top_level(document_window_proxy(doc))) return STEP_UNIT_NONE;
+        if (env_record_latest(ENV_VIEWPORT_SIZE) < call) {
+            DCHECKF(!flow_in_prefix(f), "a resumed path's recorded resize shows display reading %u and the "
+                    "environment holds none past %u — a residue is resumed under the environment its session "
+                    "stated (env_record_adopt_lines)", (unsigned)call,
+                    (unsigned)env_record_latest(ENV_VIEWPORT_SIZE));
             return STEP_UNIT_NONE;
+        }
         act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
         viewport_window_resized(doc, call);
         css_cascade_input_written();
