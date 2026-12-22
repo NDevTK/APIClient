@@ -21,6 +21,8 @@ struct StyleChangeWalk {
     LayoutJob      *job;      /* owned */
     lxb_dom_node_t *root;     /* the Document; the running flow's nodes, shared by address */
     lxb_dom_node_t *cursor;   /* the element updated next; NULL once the walk is done */
+    lxb_dom_node_t *hidden;   /* the cursor's outermost ancestor displayed as `none`, or NULL: nothing under it is
+                                 rendered, whatever slot it is assigned to */
 };
 
 /* Lifetime counts over the process, read by the result document's census and by nothing that decides. */
@@ -77,6 +79,7 @@ static void walk_advance(StyleChangeWalk *w)
 
     for (; n != kept; n = n->parent) {
         DCHECK(n != NULL, "a style change walk's next element is under no inclusive ancestor of the one before it");
+        if (n == w->hidden) w->hidden = NULL;
         if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) css_cascade_pass_element_shed(lxb_dom_interface_element(n));
     }
     w->cursor = next;
@@ -97,12 +100,20 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
     layout_job_enter(w->job);
     ready = layout_job_drive_begin_resting(&d);
     while (ready && w->cursor != NULL) {
-        if (!walk_style_ask(w->cursor)) {
+        lxb_dom_element_t *el = lxb_dom_interface_element(w->cursor);
+
+        if (w->hidden == NULL && !walk_style_ask(w->cursor)) {
             break;
         }
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
-        css_animations_update(lxb_dom_interface_element(w->cursor));
-        css_transitions_update(lxb_dom_interface_element(w->cursor));
+        if (w->hidden != NULL) {
+            css_animations_update_unrendered(el);
+            css_transitions_update_unrendered(el);
+        } else {
+            css_animations_update(el);
+            css_transitions_update(el);
+            if (css_computed_display_is(el, CSS_KEYWORD_NONE)) w->hidden = w->cursor;
+        }
         g_elements++;
         walk_advance(w);
         /* A settle the update made (an animation's ready promise) can run page code on a call-root flow; a rest
