@@ -168,6 +168,20 @@ void css_cascade_record_release(CssCascadeRecord *r)
     r->stamped = false;
 }
 
+/* Releases one element's completed answers. A cascaded style borrows its match result's declarations, so it goes
+   first. */
+static void cp_element_shed(CpElement *e)
+{
+    if (e->cascaded != NULL) css_cascaded_style_free(e->cascaded);
+    if (e->style != NULL) css_computed_style_free(e->style);
+    e->cascaded = NULL;
+    e->style = NULL;
+    if (e->match != NULL && css_match_result_closed(e->match)) {
+        css_match_result_free(e->match);
+        e->match = NULL;
+    }
+}
+
 void css_cascade_record_shed(CssCascadeRecord *r)
 {
     size_t i, k = 0;
@@ -175,17 +189,7 @@ void css_cascade_record_shed(CssCascadeRecord *r)
     /* In the release order: a cascaded style borrows its match result's declarations and a sheet set's layer
        order, and a match result borrows a sheet set. A sheet set a parked match borrows is kept with it. */
     for (i = 0; i < r->elem_cap; i++) {
-        CpElement *e = &r->elem[i];
-
-        if (e->el == NULL) continue;
-        if (e->cascaded != NULL) css_cascaded_style_free(e->cascaded);
-        if (e->style != NULL) css_computed_style_free(e->style);
-        e->cascaded = NULL;
-        e->style = NULL;
-        if (e->match != NULL && css_match_result_closed(e->match)) {
-            css_match_result_free(e->match);
-            e->match = NULL;
-        }
+        if (r->elem[i].el != NULL) cp_element_shed(&r->elem[i]);
     }
     for (i = 0; i < r->author_n; i++) {
         bool borrowed = !css_author_sheets_sealed(r->author[i]);
@@ -198,6 +202,17 @@ void css_cascade_record_shed(CssCascadeRecord *r)
         else css_author_sheets_free(r->author[i]);
     }
     r->author_n = k;
+}
+
+void css_cascade_pass_element_shed(lxb_dom_element_t *el)
+{
+    CssCascadeRecord *r = cp_held();
+    CpElement *e;
+
+    DCHECK(el != NULL, "no element's cascade answers were released");
+    if (r->elem_cap == 0) return;
+    e = &r->elem[cp_probe(r->elem, r->elem_cap, el)];
+    if (e->el != NULL) cp_element_shed(e);
 }
 
 bool css_cascade_pass_author_paid(const lxb_dom_node_t *root)

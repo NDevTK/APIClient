@@ -7,6 +7,7 @@
 #include "core/animation/document_animations.h"
 #include "core/animation/css_transitions.h"
 #include "core/animation/style_change_event.h"
+#include "core/css/css_cascade_pass.h"   /* css_cascade_pass_element_shed */
 #include "core/css/css_computed_value.h"   /* css_parent_element, the chain the read walks */
 #include "core/css/css_style_declaration.h"
 #include "core/dom/document.h"
@@ -66,6 +67,21 @@ static bool walk_style_ask(lxb_dom_node_t *el)
     return true;
 }
 
+/* Moves the walk to the next element, and releases the cascade's answers for each element whose subtree it has left: an
+   element's style is computed from its own rules and its ancestors' styles, so no later element asks for them. A world
+   that rests in its walk then holds the styles of one path and not of the document. */
+static void walk_advance(StyleChangeWalk *w)
+{
+    lxb_dom_node_t *next = named_walk_successor(w->cursor, w->root), *n = w->cursor;
+    lxb_dom_node_t *kept = next != NULL ? next->parent : w->root;
+
+    for (; n != kept; n = n->parent) {
+        DCHECK(n != NULL, "a style change walk's next element is under no inclusive ancestor of the one before it");
+        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) css_cascade_pass_element_shed(lxb_dom_interface_element(n));
+    }
+    w->cursor = next;
+}
+
 /* One activation for the machine `hdr`: 0 when every element is updated, otherwise the step code the machine
    returns (a rest, or a fork's). */
 static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
@@ -88,7 +104,7 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
         css_animations_update(lxb_dom_interface_element(w->cursor));
         css_transitions_update(lxb_dom_interface_element(w->cursor));
         g_elements++;
-        w->cursor = named_walk_successor(w->cursor, w->root);
+        walk_advance(w);
         /* A settle the update made (an animation's ready promise) can run page code on a call-root flow; a rest
            it took is this step's, which yields here. */
         rested = JS_FlowStepRested();

@@ -65,6 +65,9 @@ void css_cascade_record_release(CssCascadeRecord *r);
    A parked build stays, so a resting build goes on where it stopped. What was completed stays paid: the asks
    below answer a paid one as the hit after re-deriving it in a residency span (core/timing/thread_work.h). */
 void css_cascade_record_shed(CssCascadeRecord *r);
+/* The same release of `el`'s answers alone, in the held record, by a job that has no more questions of `el`. The caller
+   holds nothing borrowed from them. */
+void css_cascade_pass_element_shed(lxb_dom_element_t *el);
 
 /* Whether the held record sealed `root`'s sheet set, closed `el`'s match result or held `el`'s cascaded style
    (the job's path paid for it), whatever a shed has released since. */
