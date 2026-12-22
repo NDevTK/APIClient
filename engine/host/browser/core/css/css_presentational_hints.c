@@ -705,6 +705,31 @@ static void hint_svg_transform(lxb_dom_element_t *el, const char *tag, size_t ta
     free(value);
 }
 
+/* HTML §15.3.7 Lists' rules over the `type` attribute of an ol, a ul and an li: a numbering keyword is matched with its case
+   (`s`) and names nothing on a ul, a bullet's without it (`i`) and names nothing on an ol. */
+static void hint_list_type(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen, CssHintSink sink, void *ud)
+{
+    static const HintKeyword NUMBER[] = {
+        { "1", "decimal" }, { "a", "lower-alpha" }, { "A", "upper-alpha" }, { "i", "lower-roman" }, { "I", "upper-roman" },
+        { NULL, NULL }
+    };
+    static const HintKeyword BULLET[] = {
+        { "none", "none" }, { "disc", "disc" }, { "circle", "circle" }, { "square", "square" }, { NULL, NULL }
+    };
+    bool ol = taglen == 2 && memcmp(tag, "ol", 2) == 0, ul = taglen == 2 && memcmp(tag, "ul", 2) == 0;
+    bool li = taglen == 2 && memcmp(tag, "li", 2) == 0;
+    size_t vlen = 0;
+    const lxb_char_t *v;
+
+    if (!ol && !ul && !li) return;
+    v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"type", 4, &vlen);
+    if (v == NULL) return;
+    for (const HintKeyword *k = NUMBER; !ul && k->keyword != NULL; k++)
+        if (strlen(k->keyword) == vlen && memcmp(k->keyword, v, vlen) == 0) sink(ud, "list-style-type", k->value);
+    for (const HintKeyword *k = BULLET; !ol && k->keyword != NULL; k++)
+        if (enumerated_attribute_keyword_match(k->keyword, (const char *)v, vlen)) sink(ud, "list-style-type", k->value);
+}
+
 void css_presentational_hints_collect(lxb_dom_element_t *el, CssHintSink sink, void *ud)
 {
     lxb_dom_node_t *node = lxb_dom_interface_node(el);
@@ -775,6 +800,7 @@ void css_presentational_hints_collect(lxb_dom_element_t *el, CssHintSink sink, v
             free(dim);
         }
     }
+    hint_list_type(el, tag, taglen, sink, ud);
     /* HTML §15.3.8 Tables' `align` HINT. */
     {
         const lxb_char_t *v;
