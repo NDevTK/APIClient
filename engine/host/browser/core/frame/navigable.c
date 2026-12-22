@@ -831,6 +831,15 @@ JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const 
     return cctx;
 }
 
+/* The top-level creation URL (HTML §8.1.3.1) of a top-level traversable's environment at `url`, whose Document takes
+   `origin` where `url` is an about: one. It decides §8.1.3.5 Secure contexts, where about:blank is always trustworthy;
+   Chrome 159.0.8154.112 asks the origin instead, so `open("")` from an http page is no secure context and has no
+   `cookieStore`, nor has a frame in it. So an about: environment states its origin. Borrowed. */
+static const char *nav_top_level_creation_url(const char *url, const Origin *origin)
+{
+    return strncmp(url, "about:", 6) == 0 && !origin_is_opaque(origin) ? origin_serialized(origin) : url;
+}
+
 /* HTML §7.4 step 14's load as a job, which is a flow of its own, because none of its callers can wait: iframe
    insertion runs in tree construction, `window.open()` returns a WindowProxy, and an activation runs inside a
    dispatch. The job asks the host for the document (`document.fetch`) and ends, since §7.4.2.2 step 24.9
@@ -1918,7 +1927,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     /* The new Document's top-level creation URL (HTML §8.1.3.1). Navigating a top-level traversable makes it
        the loaded document's address, by HTML §7.5.1 the response's. A nested navigable keeps the one it was
        created with, so an https document in an http page's frame is not a secure context. */
-    tlu = window_proxy_is_top_level(proxy) ? dest_url : window_proxy_top_level_url(proxy);
+    tlu = window_proxy_is_top_level(proxy) ? nav_top_level_creation_url(dest_url, initiator)
+                                           : window_proxy_top_level_url(proxy);
     DCHECK(tlu != NULL && *tlu,
            "a nested navigable was navigated with no top-level creation URL on its proxy — §7.4 gives every "
            "navigable one when it creates it, so a proxy without one was minted somewhere that did not");
@@ -3817,7 +3827,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
                                     `<base href>` makes different. */
                                  document_base_url(ctx),
                                  /* §8.1.3.1's top-level creation URL, taken now for the same reason. */
-                                 tlu,
+                                 is_child ? tlu : nav_top_level_creation_url(tlu, origin_agent()),
                                  /* Its top-level origin. */
                                  tlo,
                                  is_child ? document_window_proxy(ctx) : JS_UNDEFINED,
