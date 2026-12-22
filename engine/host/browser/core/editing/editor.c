@@ -11,6 +11,7 @@
 #include "core/editing/editing_text.h"
 #include "core/editing/editor.h"
 #include "core/editing/text_boundary.h"
+#include "core/editing/undo_stack.h"
 #include "core/events/input_event.h"
 #include "core/html/focus.h"
 #include "core/html/html_form.h"
@@ -27,7 +28,7 @@
 #include "solver/engine.h"
 #include "solver/rest_unit.h"
 
-enum { ED_CLIPBOARD = 0, ED_MOVE, ED_BEFOREINPUT, ED_EDIT, ED_REVEAL, ED_INPUT };
+enum { ED_CLIPBOARD = 0, ED_MOVE, ED_BEFOREINPUT, ED_EDIT, ED_FOCUS, ED_REVEAL, ED_INPUT };
 
 /* The inputType of an edit (Input Events Level 2 §5.1.2's table), NULL for a command that edits nothing. */
 static const char *ed_input_type(EditorCommand c)
@@ -40,6 +41,8 @@ static const char *ed_input_type(EditorCommand c)
     case EDITOR_DELETE_WORD_BACKWARD:        return "deleteWordBackward";
     case EDITOR_DELETE_WORD_FORWARD:         return "deleteWordForward";
     case EDITOR_DELETE_TO_BEGINNING_OF_LINE: return "deleteSoftLineBackward";
+    case EDITOR_UNDO:                        return "historyUndo";
+    case EDITOR_REDO:                        return "historyRedo";
     case EDITOR_CUT:                         return "deleteByCut";
     case EDITOR_PASTE: case EDITOR_PASTE_AND_MATCH_STYLE: return "insertFromPaste";
     default:                                 return NULL;
@@ -56,6 +59,7 @@ static bool ed_inserts(EditorCommand c)
 
 typedef struct { size_t at; bool upstream; double goal; } EdPlace;
 
+static bool ed_is_history(EditorCommand c) { return c == EDITOR_UNDO || c == EDITOR_REDO; }
 static bool ed_is_move(EditorCommand c) { return c >= EDITOR_MOVE_LEFT && c < EDITOR_SELECT_ALL; }
 static bool ed_extends(EditorCommand c) { return ((c - EDITOR_MOVE_LEFT) & 1) != 0; }
 static EditorCommand ed_move_of(EditorCommand c) { return ed_extends(c) ? c - 1 : c; }
@@ -285,6 +289,7 @@ static bool ed_edit(JSContext *ctx, EditorRun *r, EditingText *t, size_t line_st
     JS_FreeValue(ctx, r->text);
     r->text = cut;
     if (start == end && ed_string_empty(ctx, r->text)) return false;
+    undo_stack_edit(ctx, r->target, t, r->command, start, end, r->text);
     text_control_selection_user_replace(ctx, r->target, (uint32_t)start, (uint32_t)end, r->text);
     return true;
 }
@@ -353,6 +358,13 @@ bool editor_takes(JSContext *ctx, JSValueConst el, EditorCommand c)
 
     if (c == EDITOR_NONE || n == NULL || n->type != LXB_DOM_NODE_TYPE_ELEMENT) return false;
     if (clipboard_commands_is(c)) return !clipboard_commands_ignores(el, c);
+    if (ed_is_history(c)) {
+        JSValue step = undo_stack_target(ctx, n, c == EDITOR_REDO);
+        bool has = !JS_IsNull(step);
+
+        JS_FreeValue(ctx, step);
+        return has;
+    }
     if (!html_form_is_textarea(n) && !text_control_selection_has_cursor(n)) return false;
     return !html_form_control_is_disabled(ctx, el);
 }
@@ -363,7 +375,7 @@ void editor_begin(JSContext *ctx, EditorRun *r, JSValueConst el, EditorCommand c
     DCHECK(editor_takes(ctx, el, c), "an editing command began at an element that does not take it");
     JS_FreeValue(ctx, r->target);
     JS_FreeValue(ctx, r->text);
-    r->target = JS_DupValue(ctx, el);
+    r->target = ed_is_history(c) ? undo_stack_target(ctx, node_of(el), c == EDITOR_REDO) : JS_DupValue(ctx, el);
     r->text = JS_DupValue(ctx, text);
     r->command = (uint8_t)c;
     r->stage = clipboard_commands_is(c) ? ED_CLIPBOARD : ed_input_type(c) != NULL ? ED_BEFOREINPUT : ED_MOVE;
@@ -426,6 +438,16 @@ static int ed_line_place_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, const
     return 0;
 }
 
+/* Whether the step a history command is about is still its target's, which a beforeinput listener could change. */
+static bool ed_history_stands(JSContext *ctx, const EditorRun *r)
+{
+    JSValue now = undo_stack_target(ctx, node_of(r->target), r->command == EDITOR_REDO);
+    bool stands = !JS_IsNull(now) && node_of(now) == node_of(r->target);
+
+    JS_FreeValue(ctx, now);
+    return stands;
+}
+
 int editor_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, JSValue in, JSValue **out_cb, int *out_argc)
 {
     bool not_canceled = true, changed = false;
@@ -445,18 +467,41 @@ int editor_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, JSValue in, JSValue
         r->stage = ED_BEFOREINPUT;
     }
     if (r->stage == ED_BEFOREINPUT) {
-        if (r->fphase == 0 && JS_IsUndefined(r->ev) && !ed_mutable(ctx, r->target)) {
+        if (r->fphase == 0 && JS_IsUndefined(r->ev) && !ed_is_history(r->command) && !ed_mutable(ctx, r->target)) {
             JS_FreeValue(ctx, in);
             return 0;
         }
         if ((rc = ed_fire(ctx, r, "beforeinput", &in, &not_canceled, out_cb, out_argc))) return rc;
         if (!not_canceled || !document_fully_active(ctx) || !editor_takes(ctx, r->target, EDITOR_SELECT_ALL) ||
-            !ed_mutable(ctx, r->target)) {
+            !(ed_is_history(r->command) ? ed_history_stands(ctx, r) : ed_mutable(ctx, r->target))) {
             r->refused = true;
             JS_FreeValue(ctx, in);
             return 0;
         }
         r->stage = ED_EDIT;
+        if (ed_is_history(r->command)) {
+            JS_FreeValue(ctx, in);
+            in = JS_UNDEFINED;
+            if (undo_stack_apply(ctx, node_of(r->target), r->command == EDITOR_REDO, ed_mutable(ctx, r->target)))
+                ed_state_value(ctx, r->target);
+            r->stage = ED_FOCUS;
+        }
+    }
+    if (r->stage == ED_FOCUS) {
+        /* What was edited gets the focus where the person has gone on to something else. */
+        if (r->fphase != 0 || !focus_element_has_the_focus(ctx, node_of(r->target))) {
+            JSValue v = in;
+
+            in = JS_UNDEFINED;
+            rc = focus_element_run(ctx, r->target, &r->fphase, STEP_CB(r->cb), v, out_cb, out_argc);
+            if (rc > 0) return rc;
+        }
+        if (!document_fully_active(ctx) || !editor_takes(ctx, r->target, EDITOR_SELECT_ALL)) {
+            JS_FreeValue(ctx, in);
+            return 0;
+        }
+        r->edited = true;
+        r->stage = ED_REVEAL;
     }
     if (r->stage == ED_MOVE || r->stage == ED_EDIT) {
         EditorCommand c = ed_is_move(r->command) ? ed_move_of(r->command) : r->command;
@@ -474,6 +519,7 @@ int editor_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, JSValue in, JSValue
         } else if (ed_is_move(r->command) || c == EDITOR_DELETE_TO_BEGINNING_OF_LINE) {
             p = ed_place(&t, c);
         }
+        if (r->stage == ED_MOVE) undo_stack_close_typing(ctx, node_of(r->target));
         if (r->command == EDITOR_SELECT_ALL) {
             const TextControlCaret all = { 0, (uint32_t)t.n, false, false, NAN };
 
