@@ -1,8 +1,10 @@
 /* The edits a person can take back and bring again in a document, newest last: Blink's UndoStack, with TypingCommand's rule of
  * what one step holds. Both stacks are values in the document's internal slots, so they are the flow's.
- * Named residual. Not covered: a step over an editing host, and a text a script changed under a step, whose nodes Chrome still
- * edits where this leaves the text alone. Next diff builds: the steps of an editing host's DOM edits. Absence shows as:
- * Control+Z in a contenteditable doing nothing. */
+ * Named residual. Not covered: a step over an editing host. Next diff builds: the steps of its DOM edits. Absence shows as:
+ * Control+Z in a contenteditable doing nothing.
+ * Named residual. Not covered: a value a script replaced under a step, whose own text nodes Chrome 159.0.8154.112 still edits
+ * beside the new text. Next diff builds: the control's inner editor as nodes, which a step names. Absence shows as: Control+Z
+ * and Control+Shift+Z after `value=` leaving the text where Chrome writes the old one in again. */
 #ifndef ENGINE_HOST_BROWSER_CORE_EDITING_UNDO_STACK_H
 #define ENGINE_HOST_BROWSER_CORE_EDITING_UNDO_STACK_H
 
@@ -28,7 +30,9 @@ void undo_stack_forget(JSContext *ctx, lxb_dom_node_t *control);
    none. */
 JSValue undo_stack_target(JSContext *ctx, lxb_dom_node_t *n, bool redo);
 /* Takes that step back, or brings it again, with the selection that stood there: whether the text changed. It did not where
-   a script had changed it, or where the person cannot (`mutable` false), and the caret is then at its start. */
-bool undo_stack_apply(JSContext *ctx, lxb_dom_node_t *n, bool redo, bool mutable);
+   a script had changed it, or where the person cannot (`mutable` false), and the caret is then at its start. `*focuses`
+   is whether the control takes the focus with it, as in Blink where the document's selection moves: not where the edit alone
+   left the caret there. */
+bool undo_stack_apply(JSContext *ctx, lxb_dom_node_t *n, bool redo, bool mutable, bool *focuses);
 
 #endif

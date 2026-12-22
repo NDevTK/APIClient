@@ -30,7 +30,8 @@ static const char HTML_UNDOKEYS[] =
     "['x','',0,0,'a',function(){I('t').focus();I('x').remove()},Z],['i','',0,0,'a',function(){I('i').readOnly=true},Z,"
     "function(){I('i').readOnly=false}],['i','',0,0,'a',function(){ukH=function(e){e.preventDefault()}},Z,function(){ukH=null},Z],"
     "['y','',0,0,'a',function(){I('y').type='email'},Z],['i','abcdef',3,3,B,D,Z],['i','abcdef',3,3,D,B,Z,Z],"
-    "['i','abcdef',1,3,'x','Shift+ArrowLeft','y',Z,Z],['i','',0,0,'a','End','b',Z,Z]];"
+    "['i','abcdef',1,3,'x','Shift+ArrowLeft','y',Z,Z],['i','',0,0,'a','End','b',Z,Z],"
+    "['i','',0,0,'a','b',function(){I('i').blur()},Z,Y],['i','abc',3,3,B,function(){I('i').blur()},Z,Y]];"
     "'beforeinput input select focus blur'.split(' ').forEach(function(t){addEventListener(t,function(e){"
     "if(e.target.id)ukL.push(t+'@'+e.target.id+(e.inputType?'.'+e.inputType:''));if(t==='beforeinput'&&ukH)ukH(e)},true)});"
     "function ukGo(){I('h').innerHTML=ukM;var k=ukK[ukC],e=I(k[0]);e.value=k[1];e.focus();"
@@ -64,7 +65,8 @@ static const char *const UNDOKEYS_KEYS[] = {
     "Control+Shift+z", "Control+z", "1", "a", "2", "Control+z", "Control+Shift+z", "a", "b", "c", "Control+z",
     "Control+Shift+z", "a", "b", "Control+z", "a", "Control+z", "a", "Control+z", "a", "Control+z", "Control+z", "a",
     "Control+z", "Backspace", "Delete", "Control+z", "Delete", "Backspace", "Control+z", "Control+z", "x",
-    "Shift+ArrowLeft", "y", "Control+z", "Control+z", "a", "End", "b", "Control+z", "Control+z",
+    "Shift+ArrowLeft", "y", "Control+z", "Control+z", "a", "End", "b", "Control+z", "Control+z", "a", "b",
+    "Control+z", "Control+Shift+z", "Backspace", "Control+z", "Control+Shift+z",
 };
 
 #endif
