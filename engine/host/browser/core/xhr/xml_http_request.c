@@ -47,6 +47,8 @@
 #include "core/url/url.h"
 #include "core/url/url_search_params.h"
 #include "core/xhr/progress_event.h"
+#include "core/timing/event_loop.h"
+#include "core/timing/resource_timing.h"
 #include "core/xhr/xml_http_request.h"
 #include "core/timing/timer.h"
 #include "solver/c_alloc.h"
@@ -96,6 +98,7 @@ typedef struct {
     JSValue override_mime;     /* override MIME type — a JS string, or JS_NULL */
     JSValue response_headers;  /* the response's header list — an Array of [name, value] */
     JSValue status_text;       /* the response's status message — a JS string */
+    JSValue sent_at;           /* the moment send() fetched at, for the resource timing entry; undefined before one */
     JSValue response_url;      /* the response's URL — a JS string */
     JSValue received;          /* §3's received bytes, undecoded: §3.6.6 "get a text response" decodes them with
                                   the final encoding. */
@@ -164,7 +167,7 @@ static int g_run_stepid = -1;      /* the fetch/response lifecycle machine, mint
 static const uint16_t XHR_VALS[] = {
     XO(upload), XO(method), XO(url), XO(url_src), XO(author_headers), XO(request_body), XO(request_body_root),
     XO(override_mime),
-    XO(response_headers), XO(status_text), XO(response_url), XO(received), XO(response_object), XO(timeout),
+    XO(response_headers), XO(status_text), XO(sent_at), XO(response_url), XO(received), XO(response_object), XO(timeout),
 };
 static const CowRecord XHR_REC = { sizeof(XhrData), XHR_VALS, (int)(sizeof(XHR_VALS) / sizeof(XHR_VALS[0])) };
 
@@ -1855,6 +1858,15 @@ static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValu
     uint32_t hn = 0, i;
     int32_t status = 0;
 
+    if (!JS_IsUndefined(d->sent_at)) {   /* Fetch's report timing, for a request the zone was asked for */
+        JSValue now = event_loop_now(ctx);
+
+        resource_timing_mark(ctx, &(ResourceTimingReport){
+            d->url_address == FETCH_ADDRESS_UNKNOWN ? d->url_src : d->url, "xmlhttprequest", d->sent_at, now,
+            JS_IsObject(reply) ? reply : JS_NULL, false });
+        JS_FreeValue(ctx, now);
+        xhr_set(ctx, self, d, &d->sent_at, JS_UNDEFINED);
+    }
     if (!JS_IsObject(reply)) return;
     /* Fetch §2.2.4's body as a byte sequence. A null or absent one is the network error. */
     bd_v = JS_GetPropertyStr(ctx, reply, "body");
@@ -2336,6 +2348,7 @@ static int js_xhr_run_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         } else {
             char *op = xhr_request_op(ctx, d);
             if (!op) return JS_STEP_ABRUPT;
+            xhr_set(ctx, self, d, &d->sent_at, event_loop_now(ctx));
             DCHECK(d->url_address != FETCH_ADDRESS_UNPLACED,
                    "an XMLHttpRequest reached §3.5.6 send() with no address class — §3.5.1 open() states it");
             /* An address with no bytes is not fetchable: the rendezvous is refused before any host sees it. */
@@ -3082,6 +3095,7 @@ static int js_xhr_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     d->author_headers = JS_NewArray(ctx);
     d->response_headers = JS_NewArray(ctx);
     d->status_text = JS_NewString(ctx, "");
+    d->sent_at = JS_UNDEFINED;
     d->response_url = JS_NewString(ctx, "");
     d->received = JS_NewArrayBufferCopy(ctx, (const uint8_t *)"", 0);
     d->timeout = JS_NewInt32(ctx, 0);   /* §3: "timeout — an unsigned integer, initially 0" */

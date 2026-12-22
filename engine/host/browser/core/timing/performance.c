@@ -10,6 +10,7 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/timing/hr_time.h"
+#include "core/timing/navigation_timing.h"
 #include "core/timing/performance.h"
 #include <lexbor/core/base.h>   /* the engine's allocator */
 
@@ -79,8 +80,7 @@ static bool perf_brand(JSContext *ctx, JSValueConst this_val)
     return false;
 }
 
-/* The receiver's environment. The caller has checked the brand. */
-static JSContext *perf_environment(JSValueConst this_val)
+JSContext *performance_environment(JSValueConst this_val)
 {
     const Performance *p = performance_rec(this_val);
 
@@ -97,7 +97,7 @@ static JSValue js_perf_time_origin(JSContext *ctx, JSValueConst this_val, int ma
 {
     (void)magic;
     if (!perf_brand(ctx, this_val)) return JS_EXCEPTION;
-    return hr_time_origin_timestamp(perf_environment(this_val));
+    return hr_time_origin_timestamp(performance_environment(this_val));
 }
 
 /* §7.1 now(): §4's current high resolution time for the receiver's global object. The clock is
@@ -110,11 +110,11 @@ static JSValue js_perf_now(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     DCHECK(performance_is(this_val),
            "§7.1's now() ran on a receiver that is not a Performance — the declaration states Web IDL §3.7's "
            "implementation check, so reaching the body means idl_implementation_check did not run for it");
-    return hr_time_current(perf_environment(this_val));
+    return hr_time_current(performance_environment(this_val));
 }
 
-/* §7.3 toJSON(), Web IDL §3.7.7.1.1's default steps: the interface's regular attributes in order. An attribute
-   added to Performance is added here. EventTarget declares no toJSON, so nothing of it appears. */
+/* §7.3 toJSON(), Web IDL §3.7.7.1.1's default steps: the interface's regular attributes in order, Navigation Timing
+   §8.3's two among them. EventTarget declares no toJSON, so nothing of it appears. */
 static JSValue js_perf_tojson(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     JSValue out, time_origin;
@@ -130,6 +130,10 @@ static JSValue js_perf_tojson(JSContext *ctx, JSValueConst this_val, int argc, J
     time_origin = js_perf_time_origin(ctx, this_val, 0);
     if (JS_IsException(time_origin)) { JS_FreeValue(ctx, out); return JS_EXCEPTION; }
     JS_SetPropertyStr(ctx, out, "timeOrigin", time_origin);
+    if (idl_global_names_are_window(realm_global_names(performance_environment(this_val)))) {
+        JS_SetPropertyStr(ctx, out, "timing", navigation_timing_legacy(performance_environment(this_val), false));
+        JS_SetPropertyStr(ctx, out, "navigation", navigation_timing_legacy(performance_environment(this_val), true));
+    }
     return out;
 }
 
@@ -142,6 +146,11 @@ JSValue performance_proto(JSContext *ctx)
                               "be absent from that document with nothing to say so. The order is core/"
                               "platform.c's row order, which core/realm.h states IS the declaration order");
     return proto;
+}
+
+JSValue performance_object(JSContext *ctx)
+{
+    return realm_value_get(ctx, g_perf_slot);
 }
 
 JSValue performance_now_value(JSContext *ctx)

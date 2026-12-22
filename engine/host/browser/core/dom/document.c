@@ -74,6 +74,7 @@
 #include "core/frame/session_history.h"
 #include "core/dom/page_visibility.h"
 #include "core/loader/document_load_timing.h"
+#include "core/timing/navigation_timing.h"
 #include "core/dom/render_blocking.h"
 #include "core/html/autofocus.h"
 #include "core/dom/unknown_markup.h"
@@ -2709,6 +2710,7 @@ static int doc_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
 
     STEP_ARM(DOC_LOAD_FINISH);
         completely_finish_loading(ctx);                                          /* step 11.12 */
+        navigation_timing_queue(ctx);                                            /* step 11.13 */
         return JS_STEP_DONE;
 }
 

@@ -416,6 +416,8 @@ int pending_driven_compose(int kind, int path_driven);
     X(CREDENTIALS,"credentials",PEND_SHARE, JS_NULL)                                   \
     /* Fetch §2.2.5's keepalive, written by `pending_park_request` with the credentials mode */      \
     X(KEEPALIVE,  "keepalive", PEND_SHARE,  JS_FALSE)                                  \
+    /* Fetch §2.2.5's initiator type, JS_NULL for a fetch that is not reported to Resource Timing */ \
+    X(INITIATOR_TYPE, "initiatorType", PEND_SHARE, JS_NULL)                            \
     /* NO MODE STATED (Fetch §2.2.5's request mode), written by `pending_park_request` BEFORE the   \
        address, because the mode is the third half of the identity the outstanding set is keyed on */ \
     X(MODE,       "mode",      PEND_SHARE,  JS_NULL)                                   \

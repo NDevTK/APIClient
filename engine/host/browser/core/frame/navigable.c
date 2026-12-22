@@ -33,6 +33,7 @@
 #include "core/html/html_parse.h"
 #include "core/html/html_script.h"
 #include "core/html/user_activation.h"
+#include "core/timing/navigation_timing.h"
 #include "core/frame/navigation_sandboxing.h"
 #include "core/loader/document_load_decode.h"
 #include "core/loader/document_load_type.h"
@@ -673,6 +674,7 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
     /* §13.2.3.2's answer and §7.7's X-Frame-Options input onto the Document they are about, which the builder
        has just created; -1 is no response, whose encoding is DOM §4.5's utf-8 default already on the record. */
     if (encoding >= 0) document_set_encoding(cctx, encoding);
+    navigation_timing_create(cctx, url, body ? response_headers : NULL, body_len);
     xfo = response_headers ? header_list_get_decode_split(response_headers, "x-frame-options", &n_xfo) : NULL;
     document_state_x_frame_options(cctx, xfo, n_xfo);
     header_values_free(xfo, n_xfo);

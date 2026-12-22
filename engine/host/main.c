@@ -90,6 +90,7 @@
 #include "browser/core/paint/document_paint.h"   /* CSS 2.1 §E.2's ink on CSS 2.1 §2.3.1's region */
 #include "browser/core/paint/painted_frame.h"    /* the frame update the rendering step 22 last painted */
 #include "browser/core/timing/timer.h"
+#include "browser/core/timing/navigation_timing.h"
 #include "browser/core/loader/document_scripts.h"
 #include "browser/core/html/html_preload_scanner.h"   /* §13.2.8: the root's bundle id before its parse */
 #include "browser/core/loader/xml_bundle_scan.h"   /* an XML root's bundle id before its parse */
@@ -315,6 +316,8 @@ typedef struct {
     HtmlPreloadScan     *scan;   /* an HTML root's §13.2.8 scan for its bundle id; NULL otherwise */
     XmlBundleScan       *xscan;  /* an XML root's scan for its bundle id; NULL otherwise */
     MimeType             computed;
+    HeaderList           response_headers;   /* the response's, with its body's length, for its navigation timing */
+    size_t               body_n;
     char                *decoded;
     size_t               decoded_n;
     int                  encoding;
@@ -413,6 +416,7 @@ static void qjs_pending_free(QjsPendingDocument *p)
     DCHECK(p->decoded == NULL && p->scan == NULL && p->xscan == NULL,
            "a pending document was freed with its decode or a bundle scan still open");
     for (i = 0; i < sizeof owned / sizeof owned[0]; i++) free(*owned[i]);
+    header_list_free(&p->response_headers);
     navigation_params_free(&p->np);
     free(p);
 }
@@ -701,7 +705,8 @@ QJS_EXPORT int qjs_init(const char *html, unsigned html_len, const char *url, co
                                 ancestor_origins, frame_owner, creation_flags, np);
     g_pending->origin = origin;   /* taken */
     engine_parse_begin(g_pending, html, html_len, &response_headers, /*is_root*/ true);
-    header_list_free(&response_headers);
+    g_pending->response_headers = response_headers;   /* taken */
+    g_pending->body_n = html_len;
     return 0;
 }
 
@@ -829,6 +834,7 @@ static void qjs_init_install(QjsPendingDocument *p)
            moment there is anything to write it on. Without it DOM §4.5 "Interface Document"'s UTF-8 default
            stands for every response. */
         document_set_encoding(g_ctx, root_encoding);
+        navigation_timing_create(g_ctx, url, &p->response_headers, p->body_n);
         /* …and HTML §7.7's input from the same response. */
         document_state_x_frame_options(g_ctx, np->x_frame_options, np->n_x_frame_options);
         /* The person's world states its top-level traversable's document, which the oracle's Chrome half observes,
@@ -998,7 +1004,8 @@ QJS_EXPORT int qjs_join(const char *html, unsigned html_len, const char *url, co
     p->doc = doc;
     p->arrival = qjs_own(arrival);
     engine_parse_begin(p, html, html_len, &response_headers, /*is_root*/ false);
-    header_list_free(&response_headers);
+    p->response_headers = response_headers;   /* taken */
+    p->body_n = html_len;
     qjs_join_install(p);
     return 0;
 }
@@ -1065,6 +1072,7 @@ static void qjs_join_install(QjsPendingDocument *p)
                              /*about_base_url*/ NULL, /*is_iframe_srcdoc*/ false);
         /* §13.2.3.2's answer onto this document, decoded with its own encoding, for qjs_init's reason. */
         document_set_encoding(cctx, joined_encoding);
+        navigation_timing_create(cctx, url, &p->response_headers, p->body_n);
         document_state_x_frame_options(cctx, np->x_frame_options, np->n_x_frame_options);
         /* HTML §7.5's parser over the Document that now has its realm, encoding and navigable, opened on the
            baseline for every timeline, as the root's is (qjs_init_install). The decode lives as long as the agent,

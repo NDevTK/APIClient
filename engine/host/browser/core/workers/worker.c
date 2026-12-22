@@ -549,7 +549,7 @@ static int worker_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        script graph). */
     {
         FetchRequest req = {
-            .method = "GET", .url = w->url, .destination = "worker",
+            .method = "GET", .url = w->url, .destination = "worker", .initiator_type = "other",
             .headers = NULL, .body = NULL, .body_len = 0,
             .metadata = csp_request_metadata("", 0, "", 0, CSP_PARSER_METADATA_NOT_PARSER_INSERTED),
             .credentials = module ? credentials : FETCH_CREDENTIALS_SAME_ORIGIN, .initiator = NULL,

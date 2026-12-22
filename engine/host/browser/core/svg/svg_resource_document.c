@@ -333,6 +333,7 @@ SvgResourceState svg_resource_document_fetch(JSContext *ctx, lxb_dom_element_t *
     req.method = "GET";
     req.url = abs;
     req.destination = "image";
+    req.initiator_type = from == SVG_RESOURCE_FROM_USE ? "use" : "css";
     req.metadata = meta;
     req.credentials = FETCH_CREDENTIALS_SAME_ORIGIN;
     req.mode = mode;

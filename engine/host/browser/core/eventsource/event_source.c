@@ -624,6 +624,7 @@ static void es_fetch(JSContext *ctx, JSValueConst obj, const EventSourceData *d)
     req.method = "GET";
     req.url = url;
     req.destination = "";
+    req.initiator_type = "other";
     req.headers = &hl;
     req.metadata = meta;
     req.credentials = cors_potential_request_credentials(state);

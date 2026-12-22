@@ -81,6 +81,7 @@
 #include "core/frame/navigable.h"   /* HTML §7.3.1 Navigables: tree order over this agent's navigables */
 #include "core/frame/window_proxy.h" /* which realm of this agent a document name is, in the asking timeline */
 #include "core/frame/document_lifecycle.h"   /* HTML §7.4.6.1: what a navigation does to the Document it replaces */
+#include "core/timing/resource_timing.h"   /* a delivered fetch's entry */
 #include "core/timing/thread_work.h"   /* the census of thread work the clock does not see */
 #include "core/timing/event_loop.h"   /* HTML §8.1.7.3 Processing model: the clock's second mover — the work the
                                          running flow retired, which the interpreter reports and this file relays */
@@ -843,6 +844,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
        pending.h's JS_NULL is one this door never ran on. */
     pending_set(e, PEND_CREDENTIALS, JS_NewString(ctx, fetch_credentials_token(req->credentials)));
     pending_set(e, PEND_KEEPALIVE, JS_NewBool(ctx, req->keepalive));
+    if (req->initiator_type) pending_set(e, PEND_INITIATOR_TYPE, JS_NewString(ctx, req->initiator_type));
     /* What the URL is, on the record, so the join can assert that only bytes are ever listed. */
     pending_set_int(e, PEND_ADDRESS, (int)req->address);
     /* AN ADDRESS WITH NO BYTES IS NOT FETCHABLE, and nothing asks a host for it: its URL is the display shape of
@@ -1069,6 +1071,7 @@ void engine_pending_module_url(JSContext *ctx, JSValueConst settle, const char *
                          FETCH_CREDENTIALS_UNPLACED };
     /* An address resolved from a string: an unknown `src` records its shape and parks nothing. */
     req.address = FETCH_ADDRESS_CONCRETE;
+    req.initiator_type = "script";
     /* Fetch §2.2.5's metadata, which for a dynamic import is the referrer's. HostLoadImportedModule gets "the
        descendant script fetch options given originalFetchOptions, url, and settingsObject", an algorithm of
        §8.1.4.2 Fetching scripts: its step 1 copies the options, so the cryptographic nonce is the importing
@@ -1190,6 +1193,7 @@ static JSValue script_element_park(Flow *f, JSContext *ctx, int kind, const char
                          FETCH_CREDENTIALS_UNPLACED };
     /* An address resolved from a string: an unknown `src` records its shape and parks nothing. */
     req.address = FETCH_ADDRESS_CONCRETE;
+    req.initiator_type = "script";
     /* §4.12.1.1's three metadata members, off the element, so `<script nonce=x src=…>` under
        `script-src 'nonce-x'` is checked by step 7 at the park. */
     ScriptCspMeta meta;
@@ -6679,6 +6683,36 @@ static void fetch_reply_queue_program(JSContext *ctx, uint32_t sdoc, JSValueCons
  * `pending_answer_rendezvous`) meet and pend_index_sync dispatches, and the selector choosing the smallest. Absence
  * shows as: engine/solvergate.mjs's `lastreply` schedule disagreeing with `direct` on a corpus document whose
  * two concurrently answered fetches' `.then` handlers observe each other. */
+/* Fetch §4.1's fetch response handover, "report timing": Resource Timing §4 for the request `p`, whose reply `pv`
+   is (JS_NULL for a network error). It runs before the reply's own delivery, so a handler finds its entry. A
+   request of a scheme other than HTTP(S) and one that states no initiator type are not reported. */
+static void flow_report_timing(JSContext *ctx, JSValueConst p, JSValueConst pv)
+{
+    JSValue type = pending_get(p, PEND_INITIATOR_TYPE), url, start, end;
+    const char *t, *u;
+
+    if (!JS_IsString(type)) { JS_FreeValue(ctx, type); return; }
+    url = pending_get_int(p, PEND_ADDRESS) == FETCH_ADDRESS_UNKNOWN ? pending_get(p, PEND_ADDRESS_VALUE)
+                                                                    : pending_get(p, PEND_URL);
+    t = JS_ToCString(ctx, type);
+    u = JS_IsString(url) ? JS_ToCString(ctx, url) : NULL;
+    CHECK(t != NULL && (u != NULL || !JS_IsString(url)), "OOM reading what a resource timing entry names");
+    if (concolic_is(url) || (u != NULL && (!strncmp(u, "http:", 5) || !strncmp(u, "https:", 6)))) {
+        JSContext *realm = doc_realm((uint32_t)pending_get_int(p, PEND_DOC));
+
+        end = event_loop_now(ctx);
+        start = pending_get(p, PEND_ASKED_AT);
+        if (JS_IsUndefined(start)) start = JS_DupValue(ctx, end);   /* answered with no due point */
+        resource_timing_mark(realm, &(ResourceTimingReport){ url, t, start, end, pv, false });
+        JS_FreeValue(ctx, start);
+        JS_FreeValue(ctx, end);
+    }
+    if (u) JS_FreeCString(ctx, u);
+    JS_FreeCString(ctx, t);
+    JS_FreeValue(ctx, url);
+    JS_FreeValue(ctx, type);
+}
+
 static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
     int i = pending_next_deliverable(f->pending);
     if (i >= 0) {
@@ -6710,6 +6744,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
         pending_remove(&f->pending, i);
         kind = (int)pending_get_int(p, PEND_KIND);
         pv = pending_get(p, PEND_VALUE);
+        flow_report_timing(ctx, p, pv);
         /* The program kinds' failure arm: §8.1.4.2's three fetch algorithms open with the same two-item list
            ("fetch a classic script" step 5.2, "fetch a classic worker script"'s processResponseConsumeBody step 2,
            "fetch a single module script" step 13.1): `bodyBytes` "is null or failure", or "response's status is
@@ -11025,6 +11060,7 @@ static void engine_pending_docscript(Flow *f, int at, int parser_inserted) {
                          FETCH_CREDENTIALS_UNPLACED };
     /* An address resolved from a string: an unknown `src` records its shape and parks nothing. */
     req.address = FETCH_ADDRESS_CONCRETE;
+    req.initiator_type = "script";
     /* §4.12.1.1's three metadata members, off the row's own element (engine_queue_docscript_url and the seed's
        address arm both take it; flow_deliver_one_reply asserts it on the failure path). NULL is a stated answer:
        a host driving a synthesized program list has rows no `<script>` produced, and script_csp_meta answers the
