@@ -253,6 +253,10 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   /* No whole document (the root went, or the host was killed): the surface its partials stated. */
   const resultFrom = lastResult !== null ? 'whole' : partials && foldLost === null ? 'deltas' : null;
   if (resultFrom === 'deltas') lastResult = JSON.stringify(fold.document());
+  /* What the run printed is kept before anything reads it, so a reader that fails loses no visit to the site. */
+  if (lastResult !== null) writeFileSync(join(outDir, seed.id + '.result.json.gz'), gzipSync(lastResult));
+  writeFileSync(join(outDir, seed.id + '.records.jsonl.gz'),
+                gzipSync(records.map((r) => JSON.stringify(r)).join('\n') + '\n' + loose.map((l) => JSON.stringify({ loose: l })).join('\n')));
   let result = null;
   if (lastResult !== null) { try { result = JSON.parse(lastResult); } catch (e) { result = { unparsable: String(e.message) }; } }
   const terminal = stoppedByCensus ? { kind: 'census-stopped', at: `asked to stop at ${stopAskedS}s` }
@@ -300,9 +304,6 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     stderrLoose: loose.slice(-40), stdoutOther: otherStdout,
   };
   writeFileSync(join(outDir, seed.id + '.engine.json'), JSON.stringify(summary, null, 1));
-  if (lastResult !== null) writeFileSync(join(outDir, seed.id + '.result.json.gz'), gzipSync(lastResult));
-  writeFileSync(join(outDir, seed.id + '.records.jsonl.gz'),
-                gzipSync(records.map((r) => JSON.stringify(r)).join('\n') + '\n' + loose.map((l) => JSON.stringify({ loose: l })).join('\n')));
   return summary;
 }
 
@@ -318,7 +319,7 @@ function observedOf({ head, doc, unparsable }) {
 /* The endpoints of the page's own API calls (an address a redirect chose is the server's), with how many addresses its
    other requests went to. */
 function pageApiOf(requests) {
-  const at = (r) => `${r.method} ${r.origin}/${r.template.join('/')}${r.operation ? ` ${r.operation}` : ''}`;
+  const at = (r) => `${r.method} ${r.origin}/${r.template.join('/')}`;
   const kinds = (k) => new Set(requests.filter((r) => r.kind === k && !r.redirected).map(at));
   const calls = kinds('call');
   return { endpoints: calls.size, calls: [...calls], pages: kinds('page').size, assets: kinds('asset').size };

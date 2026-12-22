@@ -141,7 +141,7 @@ static void pick_header(void) {
 #undef PICK_LEDGER_RANK_COL
     pick_put(&l, "\tendWork\tendSold\tendBy\tnewSites");
     for (int k = 0; k < NOVELTY_KIND_N; k++) {
-        if (!novelty_kind_is_credit((NoveltyKind)k)) continue;
+        if (novelty_kind_is_counted((NoveltyKind)k)) continue;
         pick_put(&l, "\tpaid_%s\tlanded_%s", novelty_kind_name((NoveltyKind)k), novelty_kind_name((NoveltyKind)k));
     }
     pick_put(&l, "\n");
@@ -171,7 +171,7 @@ static void pick_emit(int64_t work, long sold, char by) {
     for (int k = 0; k < NOVELTY_KIND_N; k++) {
         NoveltyCreditLife now;
 
-        if (!novelty_kind_is_credit((NoveltyKind)k)) continue;
+        if (novelty_kind_is_counted((NoveltyKind)k)) continue;
         now = novelty_credit_life((NoveltyKind)k);
         DCHECK(now.paid >= g_row.life[k].paid && now.landed >= g_row.life[k].landed,
                "a lifetime novelty credit count fell across one pick-ledger tenure");
@@ -208,7 +208,7 @@ void pick_ledger_pick(const Flow *best, int displaced, int64_t work, long sold) 
     g_row.members = n;
     g_row.sites = (long)g_sites_n;
     for (int k = 0; k < NOVELTY_KIND_N; k++)
-        if (novelty_kind_is_credit((NoveltyKind)k)) g_row.life[k] = novelty_credit_life((NoveltyKind)k);
+        if (!novelty_kind_is_counted((NoveltyKind)k)) g_row.life[k] = novelty_credit_life((NoveltyKind)k);
     flow_pick_terms(best, &g_row.t);
     for (int r = 0; r < PICK_RANK_N; r++) mine[r] = pick_rank_value(&g_row.t, r);
     for (int s = 0; s < PICK_LEDGER_SAMPLE && n > 1; s++) {

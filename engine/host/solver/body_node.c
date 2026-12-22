@@ -374,25 +374,6 @@ const char *body_node_name(const BodyNode *node, int i)
     return (node->kind == NODE_OBJECT || node->kind == NODE_FIELDS) && i < node->n ? node->m[i].name : NULL;
 }
 
-const BodyNode *body_node_item(const BodyNode *node, int i)
-{
-    return node->kind != NODE_LEAF && i < node->n ? node->m[i].value : NULL;
-}
-
-const BodyNode *body_node_get(const BodyNode *node, const char *name)
-{
-    if (node->kind != NODE_OBJECT && node->kind != NODE_FIELDS) return NULL;
-    for (int i = node->n; i-- > 0; )
-        if (node->m[i].name_spans.n == 0 && node->m[i].name && !strcmp(node->m[i].name, name)) return node->m[i].value;
-    return NULL;
-}
-
-const char *body_node_known(const BodyNode *node)
-{
-    return node->kind == NODE_LEAF && !strcmp(node->type, "string") && node->spans.n == 1 && !node->spans.s[0].shape
-               ? node->spans.s[0].text : NULL;
-}
-
 void body_node_control(BodyNode *leaf, const BodyControl *c)
 {
     JsonBuf b = { 0 };

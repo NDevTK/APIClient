@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use apiclient_view::endpoint::{GroupKey, GroupParam, GroupRow, Operation, Part, RequestKind};
+use apiclient_view::endpoint::{GroupKey, GroupParam, GroupRow, Part, RequestKind};
 use apiclient_view::identity::Identity;
 use apiclient_view::surface::{ApiRow, Provenance, RecordClass, Root};
 use url::Url;
@@ -44,9 +44,9 @@ type Shape = (String, String, usize);
 #[derive(Debug, Default)]
 pub struct Groups {
     groups: HashMap<GroupKey, Group>,
-    of: HashMap<Member, Vec<GroupKey>>,
-    /// The groups that take more than their own key, and the page's own addresses, each by its shape.
-    open: HashMap<Shape, BTreeSet<GroupKey>>,
+    of: HashMap<Member, GroupKey>,
+    /// The groups whose template holds an unknown, and the page's own addresses, each by its shape.
+    unknown: HashMap<Shape, BTreeSet<GroupKey>>,
     addresses: HashMap<Shape, BTreeSet<GroupKey>>,
     /// Each of the page's addresses that a group takes, with that group.
     joined: HashMap<GroupKey, GroupKey>,
@@ -64,12 +64,10 @@ fn shape(k: &GroupKey) -> Shape {
     (k.origin.clone(), k.method.clone(), k.template.len())
 }
 
-/// Whether `group` takes the address `address` of its shape: its template does, and the operation is its own or one it
-/// states none of. An address whose origin no run determined is no request of the page's to one.
-fn takes(group: &GroupKey, address: &GroupKey) -> bool {
-    !group.origin.is_empty()
-        && (group.operation.is_none() || group.operation == address.operation)
-        && template::takes(&group.template, &address.template)
+fn holds_unknown(k: &GroupKey) -> bool {
+    let unknown = |p: &Part| matches!(p, Part::Param { .. });
+    // An address whose origin no run determined is no request of the page's to one.
+    !k.origin.is_empty() && k.template.iter().any(unknown)
 }
 
 /// `label` with each unknown called as `with` calls it, where `with` computed it and `label` did not.
@@ -142,22 +140,12 @@ impl Groups {
             origin,
             method: a.method.clone(),
             template,
-            operation: None,
-        };
-        let keys = if a.operations.is_empty() {
-            vec![key]
-        } else {
-            let of = |o: &Operation| GroupKey {
-                operation: Some(o.clone()),
-                ..key.clone()
-            };
-            a.operations.iter().map(of).collect()
         };
         let member = (a.partition.clone(), a.identity);
-        let was = self.of.insert(member.clone(), keys.clone());
-        let mut touched = BTreeSet::new();
+        let was = self.of.insert(member.clone(), key.clone());
+        let mut touched = BTreeSet::from([key.clone()]);
         let mut observed = Vec::new();
-        for was in was.into_iter().flatten().filter(|w| !keys.contains(w)) {
+        if let Some(was) = was.filter(|w| *w != key) {
             let g = self.groups.get_mut(&was);
             let g = g.expect("a record's group holds it");
             g.records.remove(&member);
@@ -166,22 +154,21 @@ impl Groups {
             }
             touched.insert(was);
         }
-        for key in keys {
-            if !self.groups.contains_key(&key) {
-                self.come(&key, &mut touched, &mut observed);
-            }
-            let g = self.groups.get_mut(&key);
-            let g = g.expect("the record's group was just made");
-            relabel(&mut g.label, &key);
-            let held = Held {
-                kind: a.kind,
-                provenance: a.provenance,
-                security: a.class == RecordClass::SecurityApi,
-                values: values.clone(),
-            };
-            g.records.insert(member.clone(), held);
-            touched.insert(key);
+        if !self.groups.contains_key(&key) {
+            self.come(&key, &mut touched, &mut observed);
         }
+        let g = self
+            .groups
+            .get_mut(&key)
+            .expect("the record's group was just made");
+        relabel(&mut g.label, &key);
+        let held = Held {
+            kind: a.kind,
+            provenance: a.provenance,
+            security: a.class == RecordClass::SecurityApi,
+            values,
+        };
+        g.records.insert(member, held);
         self.moved(touched, observed)
     }
 
@@ -215,24 +202,17 @@ impl Groups {
         }
     }
 
-    /// The closest group that takes `address`: its own key's, else one of its operation before one that states none, and
-    /// of those the closer template.
+    /// The closest group that takes `address`. A template of its own bytes is closer than any with an unknown.
     fn closest(&self, address: &GroupKey) -> Option<GroupKey> {
         if self.groups.contains_key(address) {
             return Some(address.clone());
         }
-        let near = self.open.get(&shape(address))?;
+        let near = self.unknown.get(&shape(address))?;
+        let takes = |k: &&GroupKey| template::takes(&k.template, &address.template);
         let order = |a: &&GroupKey, b: &&GroupKey| {
-            let own = |k: &GroupKey| k.operation.is_some();
-            own(a)
-                .cmp(&own(b))
-                .then_with(|| template::closer(&a.template, &b.template))
-                .then_with(|| b.cmp(a))
+            template::closer(&a.template, &b.template).then_with(|| b.cmp(a))
         };
-        near.iter()
-            .filter(|k| takes(k, address))
-            .max_by(order)
-            .cloned()
+        near.iter().filter(takes).max_by(order).cloned()
     }
 
     /// `address` taken by `group` from now on.
@@ -280,10 +260,18 @@ impl Groups {
                 observed: BTreeSet::new(),
             },
         );
-        let open = self.open.entry(shape(key)).or_default();
-        open.insert(key.clone());
-        let all = self.addresses.get(&shape(key)).into_iter().flatten();
-        let near: Vec<GroupKey> = all.filter(|a| takes(key, a)).cloned().collect();
+        let near = if holds_unknown(key) {
+            self.unknown
+                .entry(shape(key))
+                .or_default()
+                .insert(key.clone());
+            let all = self.addresses.get(&shape(key));
+            let taken = |a: &&GroupKey| template::takes(&key.template, &a.template);
+            all.map_or(Vec::new(), |a| a.iter().filter(taken).cloned().collect())
+        } else {
+            let own = self.addresses.get(&shape(key)).and_then(|a| a.get(key));
+            own.cloned().into_iter().collect()
+        };
         for a in near {
             self.join(&a, self.closest(&a), touched, observed);
         }
@@ -298,7 +286,7 @@ impl Groups {
     ) {
         let g = self.groups.remove(key);
         let g = g.expect("a group that lost its last record");
-        if let Some(near) = self.open.get_mut(&shape(key)) {
+        if let Some(near) = self.unknown.get_mut(&shape(key)) {
             near.remove(key);
         }
         for a in &g.observed {

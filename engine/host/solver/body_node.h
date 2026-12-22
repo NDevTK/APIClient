@@ -51,12 +51,6 @@ void body_node_bytes_add(BodyNode *leaf, const uint8_t *bytes, size_t len, const
 bool body_node_container(const BodyNode *node);
 /* The name of an object's member or a form's entry `i`, or NULL past the last and for any other node. Borrowed. */
 const char *body_node_name(const BodyNode *node, int i);
-/* What an array, an object or a form holds at `i`, or NULL past the last and for any other node. Borrowed. */
-const BodyNode *body_node_item(const BodyNode *node, int i);
-/* The value of the member or entry `name`, the last one of it as a JSON parse takes it, or NULL. Borrowed. */
-const BodyNode *body_node_get(const BodyNode *node, const char *name);
-/* The text of a string leaf the page's own bytes determine, or NULL where an unknown stands in it. Borrowed. */
-const char *body_node_known(const BodyNode *node);
 
 /* What a form control states about the value it holds (HTML §4.10.5.3 Common input element attributes), each absent where
    NULL, negative or false. Borrowed for the call. */

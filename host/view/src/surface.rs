@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::body::Composed;
-use crate::endpoint::{GroupKey, GroupRow, ObservedRow, Operation, RequestKind};
+use crate::endpoint::{GroupKey, GroupRow, ObservedRow, RequestKind};
 use crate::identity::Identity;
 
 /// How the engine came to know a value (solver/engine.h's engine_provenance_token).
@@ -343,8 +343,6 @@ pub struct ApiRow {
     /// The URL the first span reads as against its document's base; None where the address begins with an unknown or
     /// the page's bytes there are no URL.
     pub resolved: Option<String>,
-    /// The operations the request states.
-    pub operations: Vec<Operation>,
     pub provenance: Provenance,
     /// Whether the sighting was minted in a drive of a function the page never called.
     pub driven: bool,

@@ -89,15 +89,7 @@ pub fn template_text(template: &[Part]) -> String {
     template.iter().map(|p| format!("/{p}")).collect()
 }
 
-/// What a server that answers every request at one address reads to tell them apart (solver/operation.h).
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-pub struct Operation {
-    /// The member that names it: `operationName`, `query`, `sha256Hash` or `method`.
-    pub member: String,
-    pub value: String,
-}
-
-/// An endpoint: where its requests go, by what method, at which path, for which operation.
+/// An endpoint: where its requests go, by what method, at which path.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct GroupKey {
     /// The origin the request is sent to, in the URL serializer's ASCII form, and never the page's; empty where no run
@@ -106,8 +98,6 @@ pub struct GroupKey {
     pub method: String,
     /// The path's segments after its first `/`; a path that ends in `/` ends in an empty one.
     pub template: Vec<Part>,
-    /// None where its requests state none. A batch is of each operation it states.
-    pub operation: Option<Operation>,
 }
 
 /// What a request is, by who composes it and what answers it.
