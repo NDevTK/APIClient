@@ -758,6 +758,7 @@ typedef struct {
     long decisions;   /* 'x': its decision state beyond its chain (park_rec_decision), after its 'u' */
     long paid;        /* 'P': its paid parses (park_rec_paid), after its 'l', one per member that holds any */
     long trails;      /* 'T': its reply trail (park_rec_trail), after its 'P', one per member that holds one */
+    long trail_rows;  /* 'V': the rows of the members' reply trails, each row once per document (park_trail_rows) */
     long performed;   /* 'M': each operation its path took (flow.h's `op_log`), after its 'm' records */
     long joins;       /* 'J' and 'Q': each join its path took, then each it is owed (flow.h's `join_log`), after 'M' */
     long declines;    /* 'D': each refusal its path took (flow.h's `decl_slot`), after its 'J' and 'Q' records */
@@ -1100,9 +1101,9 @@ typedef struct {
     long decisions, decisions_identical, decisions_differ;
     /* The 'P' records, read with CHECK (a body by its 'y' ordinal) and rendered again identical or not. */
     long paid, paid_identical, paid_differ;
-    /* The 'T' records, read with CHECK (an id by the 'R' record that rebuilt it) and rendered again identical or
-       not. */
-    long trails, trails_identical, trails_differ;
+    /* The 'T' and 'V' records, read with CHECK (an id by the 'R' record that rebuilt it) and rendered again identical
+       or not. */
+    long trails, trail_rows, trails_identical, trails_differ;
     /* The 'M' records, each appended to the log of the flow before it. */
     long performed;
     /* The 'J' and 'Q' records, each appended to the joins of the flow before it. */
