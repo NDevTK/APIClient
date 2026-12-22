@@ -628,20 +628,10 @@ void cold_census_release(ColdCensus *out);
        park_member_shape_gaps), in proportion to its own delta; shared segments once per document.
    So a document is its distinct inputs' names plus its members' paths; a member costs no input's bytes. */
 
-/* WRITE ONE FLOW'S RECIPE INTO THE PARK DOCUMENT — the primitive, and the unit a PARTIAL self-park is made of
-   (§scheduler: "an engine self-parks its residue to the IDB cold tier under pressure"). The flow must be one
-   the scheduler is not switched into, for the same reason flow_release demands it: its decision state is live
-   in decide.c until a suspend freezes it, so its recipe would be short every arm it has taken since. It marks
-   the flow `paged`, which is what lets flow_release let go of a parked continuation, and refuses to write the
-   same flow twice — the host stores ONE value per bundle, so a flow named twice comes back as two flows on one
-   path. Writing it does NOT remove it: the caller decides whether this flow's RAM comes back now
-   (flow_release) or with the instance. A flow whose bulk went first (flow_release_bulk) is asserted to read as it
-   did before that release. */
-void cold_park_flow(Flow *f);
-
-/* The whole frontier written out through cold_park_flow, in the registry's order. `begin` opens the document (its
-   generation and the foreign segments) and `write_members` writes members until `bytes` were appended or none is
-   left, answering true once the last is written and the residue is checked against its own preview; the caller asks
+/* The whole frontier written out, a recipe per member (cold.c's cold_park_flow, which marks it `paged`), in the
+   registry's order. `begin` opens the document (its
+   generation and the foreign segments) and `write_members` writes members until `bytes` were appended, within a member
+   too where its reply records are many, or none is left, answering true once the last is written and the residue is checked against its own preview; the caller asks
    again after a false. Between the two no flow is switched in, picked, added or removed, and no record reaches a
    member (engine.c's engine_park_step asserts them). A frontier with no members writes no bytes at all, never a
    document that names no flow, which cold_resume refuses. */
