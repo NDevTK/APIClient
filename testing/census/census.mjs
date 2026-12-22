@@ -163,6 +163,16 @@ async function waitForRoom(needMiB, id) {
   }
 }
 
+/* What a partial's surface held, by the engine work retired when it was read, so two runs compare at equal work and not at
+   the stop, which depends on the box: the addresses loaded as scripts (and those a drive asked for), and the calls. */
+const SCRIPT_DOORS = new Set(['document-script', 'injected-script', 'module-import', 'script-element']);
+function growthOf(doc, atS) {
+  const rows = doc.fetchCallSites ?? [];
+  const count = (p) => new Set(rows.filter(p).map((c) => `${c.method} ${c.url}`)).size;
+  return { atS, work: doc._workRetired ?? null, scripts: count((c) => SCRIPT_DOORS.has(c.door)),
+           drivenScripts: count((c) => SCRIPT_DOORS.has(c.door) && c.driven), calls: count((c) => c.kind === 'call') };
+}
+
 /* One seed's engine run, started once the cgroup's room exceeds the cap plus 500 MiB, under a soft
    `prlimit --data` of the cap. At the wall backstop the zone is asked to stop (SIGTERM, its own park-and-print
    path) and GRACE_S later its process group is killed; each is its own terminal event, never DONE. The backstop
@@ -183,7 +193,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   let lastResult = null, partials = 0, deltaBytes = 0, parkBytes = 0, otherStdout = 0;
   const fold = resultFold();
   let foldLost = null;
-  const records = [], counts = {}, loose = [];
+  const records = [], counts = {}, loose = [], growth = [];
   const sends = [], paid = [], declined = [], logs = [], observedResults = [];
   let why = null, err = null, panic = null;
   let resultBytes = 0, resultsOverCap = 0, lastPrintedKept = false;
@@ -192,7 +202,8 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
       partials++; deltaBytes += bytes;
       if (foldLost !== null) return;
       if (!buf) { foldLost = `a delta of ${bytes} bytes, over the ${RESULT_CAP}-byte cap`; return; }
-      try { fold.apply(buf.subarray(13).toString('utf8')); } catch (e) { foldLost = String(e.message); }
+      try { fold.apply(buf.subarray(13).toString('utf8')); } catch (e) { foldLost = String(e.message); return; }
+      growth.push(growthOf(fold.document(), Math.round((Date.now() - t0) / 100) / 10));
     } else if (head.startsWith('@RESULT ')) {
       resultBytes = bytes;
       lastPrintedKept = buf !== null;
@@ -295,7 +306,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     /* The surface above is the whole `@RESULT` when it fit RESULT_CAP (`resultFrom` 'whole'), else the folded
        `@RESULTDELTA` partials ('deltas'), which `foldLost` says could not be folded. */
     resultFrom, resultPartials: partials, deltaBytes, foldLost, resultBytes, resultsOverCap, lastPrintedKept,
-    parkBytes, stderrOverCap,
+    parkBytes, stderrOverCap, growth,
     /* Each instance whose frontier was written down: what it rested on, and what was written once it was. */
     parks: records.filter((r) => r.name === '@PARKING').map((r) => ({ ...r.body,
       ...records.find((q) => q.name === '@PARKED' && q.body.instance === r.body.instance)?.body })),
