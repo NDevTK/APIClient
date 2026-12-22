@@ -2560,6 +2560,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pageselect.h"
 #include "fixture/richkeys.h"
 #include "fixture/selectionmodify.h"
+#include "fixture/listua.h"
 #include "fixture/groupedreplaced.h"
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
@@ -3403,6 +3404,7 @@ TF_DOCS[] = {
     { "pageselect", HTML_PAGESELECT },
     { "richkeys", HTML_RICHKEYS },
     { "selectionmodify", HTML_SELECTIONMODIFY },
+    { "listua", HTML_LISTUA },
     { "groupedreplaced", HTML_GROUPEDREPLACED },
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
