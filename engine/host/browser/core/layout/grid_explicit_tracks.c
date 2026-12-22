@@ -16,7 +16,8 @@
 
 bool grid_explicit_tracks_height_is_indefinite(lxb_dom_element_t *container)
 {
-    return used_value_height_behaves_as_auto(container) && !used_value_height_is_ratio_dependent(container);
+    return used_value_height_behaves_as_auto(container) && !used_value_height_is_ratio_dependent(container) &&
+           !used_value_height_is_container_sized(container);
 }
 
 /* §7.2.3.2's "definite preferred size" of the container's content box on the axis. A row's is a height that does

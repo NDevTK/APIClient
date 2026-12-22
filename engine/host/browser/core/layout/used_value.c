@@ -3167,6 +3167,19 @@ static bool uv_ratio_height_is_fixed(lxb_dom_element_t *cb)
     return uv_grid_item_stretched_by_area(cb, box) || uv_abs_height_is_solved(cb, box);
 }
 
+bool used_value_height_is_container_sized(lxb_dom_element_t *el)
+{
+    UvBox box = uv_box_kind(el);
+    lxb_dom_element_t *grid = box == UV_BOX_ITEM ? uv_grid_item_container(el) : NULL;
+
+    if (grid != NULL) {
+        layout_job_context_taint();
+        return !layout_job_grid_rows_sizing(grid) && !uv_grid_item_fits_content(el, grid, true);
+    }
+    return uv_ratio_height_is_fixed(el) ||
+           (uv_flex_item_container(el, box) != NULL && uv_item_stretches(el, box, true));
+}
+
 /* The content height a percentage resolves against in `cb`, whose height behaves as auto and which has the preferred
    aspect ratio `r`: css-sizing-4 §4.2 makes it definite. An item's is the size its container fixed, where that is
    definite: a stretched flex item's cross size, or `uv_ratio_height_is_fixed`'s.

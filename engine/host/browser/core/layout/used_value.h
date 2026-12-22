@@ -561,6 +561,12 @@ bool used_value_height_is_definite_for_ratio(lxb_dom_element_t *el);
 /* Whether that is so because a flex container of definite height stretches `el`'s `auto` height (css-flexbox-1 §9.8
    "Definite and Indefinite Sizes"' third rule). */
 bool used_value_height_is_stretched_definite(lxb_dom_element_t *el);
+/* Whether `el`'s `auto` height is one its container gives it, which its content is laid out in as a definite height:
+   CSS 2.1 §10.6.4's rule 5 over both insets, a grid area it is stretched over (css-grid-1 §11 "Grid Layout Algorithm"),
+   a `column` flex item's main size once its lines are sized, and css-flexbox-1 §9.4's step 11 ("If the flex item has
+   align-self: stretch, redo layout for its contents, treating this used size as its definite cross size"). Such a box's
+   content height is still its automatic one, which each of those is computed over. */
+bool used_value_height_is_container_sized(lxb_dom_element_t *el);
 /* The definite height as a content-box extent under `el`'s own limits. */
 CssPx used_value_ratio_source_height_px(lxb_dom_element_t *el);
 
