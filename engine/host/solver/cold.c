@@ -220,10 +220,7 @@ bool cold_census(ColdCensus *out)
            in, and the overwhelming majority of them on a document that fetches are entries the host has
            ALREADY ANSWERED and the flow has not yet delivered. cold.h states what that cost a reader and names
            the two functions that answer the debt and the rate instead.
-           ASKED OF THE REGISTER ITSELF rather than measured here — the same rule the rest of this walk keeps.
-           It is a JS Array of records now, so its bytes are quickjs's and its strings are shared with
-           everything else that names them; a `sizeof` restated here would have to know the record's shape,
-           which is exactly what drifts the next time a field is added. */
+           Its bytes here are its slots; the records it shares with its siblings are counted below the walk. */
         out->pend_count += pending_count(f->pending);
         /* Each row awaiting bytes has its park on the member's register. A written stub's register is in its
            bytes, its live one only the keyed stand-ins, so its rows are bounded by the length the sale recorded;
@@ -236,12 +233,12 @@ bool cold_census(ColdCensus *out)
                 f->bulk_released, f->sold != NULL, engine_flow_rows_awaiting(f),
                 f->bulk_released ? -1 : engine_flow_rows_unparked(f),
                 f->sold ? f->sold->track_n : pending_count(f->pending));
-        out->pend_bytes += pending_bytes(f->pending);
         /* …AND THE DEBT INSIDE THAT LENGTH, IN THE UNIT THE DELIVERY ARM CONSUMES — see cold.h. Asked of the
            register itself for the same reason its bytes are: the predicate that decides what
            flow_deliver_one_reply may take belongs beside the register's other questions and not restated here,
            where the next kind added would silently be counted as deliverable. */
-        out->pend_ready += pending_deliverable_count(f->pending);
+        const int ready = pending_deliverable_count(f->pending);
+        out->pend_ready += ready;
         /* …AND THE SAME TWO QUESTIONS IN MEMBERS RATHER THAN IN ENTRIES — the reply-delivery arm's own guard,
            asked through the very predicate that arm is guarded on (solver/flow.h's flow_stack_empty) rather
            than restated here. See cold.h for why `framed` above cannot answer the first of them and why the
@@ -250,7 +247,7 @@ bool cold_census(ColdCensus *out)
            pending_deliverable_count is a walk of its register and this walk is over every member. */
         if (flow_stack_empty(f)) {
             out->stack_empty++;
-            if (pending_ready(f->pending)) out->can_deliver++;
+            if (ready) out->can_deliver++;
         }
         /* THE PROGRAM TEXT IS NOT A PER-FLOW ROW ANY MORE — see the shared block below. What this walk used to
            add here was `strlen` over every row of every flow, which both multiplied the sharing back out and
@@ -264,12 +261,14 @@ bool cold_census(ColdCensus *out)
            two `char *` they measured. The queue is a JS Array of [record, senderOrigin, due, sent] entries now, so its
            bytes are quickjs's and its strings are shared with everything else that names them — the same
            reason the unstarted-operation queue beside it contributes nothing to this walk, and the same rule
-           the pending register keeps by asking ITSELF (pending_bytes) rather than restating its shape here.
+           the pending records are counted by (pending_records_bytes).
            THE QUEUED JOBS ARE OFF IT TOO, with the `jobcap * sizeof(FlowJob)` row that used to measure them:
            the queue is a JS Array of records now, so its bytes are quickjs's and its arguments are the same
            values everything else in the heap names. `job_count` above is unchanged and is what the pager
            actually reads. */
     }
+
+    out->pend_bytes = out->pend_count * (long)sizeof(JSValue) + pending_records_bytes();
 
     /* THE PARTITION HOLDS — asserted here, where the whole population is in hand and one member was not.
        cold.h states the three rows sum to `out_of_programs` and that identity is the entire reason a reader
