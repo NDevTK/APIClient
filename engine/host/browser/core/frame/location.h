@@ -1,15 +1,19 @@
 /* HTML §7.2.4 "The Location interface" — Blink core/frame. See location.c. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FRAME_LOCATION_H
 #define ENGINE_HOST_BROWSER_CORE_FRAME_LOCATION_H
+#include <stdbool.h>
+
 #include "quickjs.h"
 
 #include "core/frame/location_source.h"
 
-/* The address an attacker opens for a document at `address` so that its `src` component (one of the two base
-   rows above) is `read`: URL §4.5's serialization of `address` with that component replaced by the string `read`,
+/* The address an attacker opens for a document at `address` so that its `src` component (one of the three
+   base rows above) is `read`: URL §4.5's serialization of `address` with that component replaced by the string `read`,
    the empty one included (`/p?`). Owned. Asserts that URL §4.4's parse of the result reads the component back as
    `read`, so the address carries exactly what the engine's delivery answered. */
 char *location_attack_address(const char *address, const char *src, const char *read);
+/* The path of `address`, serialized (URL §4.5). Owned. */
+char *location_address_path(const char *address);
 
 /* Declared ONCE PER AGENT: the two attacker SOURCES this component owns and how a browser delivers each (a
    source's delivery is a fact about the COMPONENT, not about a document), the brand class, the per-realm slot,

@@ -70,10 +70,12 @@ bool url_parse(UrlRecord *out, const char *input, size_t len, const UrlRecord *b
    percent-encoded in its output encoding, where every other parse here is UTF-8's. For HTML §2.4.2's encoding-parse
    (core/html/parse_url.h). */
 bool url_parse_in_encoding(UrlRecord *out, const char *input, size_t len, const UrlRecord *base, int encoding);
-/* url_parse, answering in `*query_is_base` whether the record's query is `base`'s own, which §4.4's no scheme,
-   relative and file states copy (null included) where the input names no query and no path. */
-bool url_parse_query_is_base(UrlRecord *out, const char *input, size_t len, const UrlRecord *base, int encoding,
-                             bool *query_is_base);
+/* url_parse, answering in `*from_base` which components of the record are `base`'s own, whole: URL_FROM_BASE_* bits.
+   §4.4's no scheme, relative and file states copy the path where the input names none, and the query (null included)
+   where it names neither. */
+enum { URL_FROM_BASE_PATH = 1u, URL_FROM_BASE_QUERY = 2u };
+bool url_parse_from_base(UrlRecord *out, const char *input, size_t len, const UrlRecord *base, int encoding,
+                         unsigned *from_base);
 
 /* The §4.4 state the basic URL parser is in when its pointer reaches the end of `prefix` (resolved against `base`,
    with no trailing strip, since a prefix is not the input's end): the parse context of whatever bytes follow.
@@ -260,12 +262,17 @@ JSValue url_construct_unknown(JSContext *ctx, int argc, JSValueConst *argv);
    value, so its fork and a page's own `if (URL.canParse(x, base))` are one predicate. Borrowed operands;
    owned result. */
 JSValue url_can_parse_unknown(JSContext *ctx, int argc, JSValueConst *argv);
-enum { URL_SET_C0 = 0, URL_SET_FRAGMENT, URL_SET_QUERY, URL_SET_SPECIAL_QUERY, URL_SET_PATH,
+/* URL_SET_SPECIAL_PATH is a special URL's path as a reader finds it: §4.4's path state takes a `\\` for a `/`, so none
+   is left in it, and a delivery writes one as `%5C`. */
+enum { URL_SET_C0 = 0, URL_SET_FRAGMENT, URL_SET_QUERY, URL_SET_SPECIAL_QUERY, URL_SET_PATH, URL_SET_SPECIAL_PATH,
        URL_SET_USERINFO, URL_SET_COMPONENT, URL_SET_URLENCODED };
 /* The code units a component UTF-8 percent-encoded under `set` (§1.3) can hold, as sorted inclusive pairs:
    every ASCII unit the set leaves, `%` included. 128 units hold at most 64 runs. Answers how many it wrote. */
 #define URL_COMPONENT_UNIT_PAIRS 64
 int url_component_units(int set, uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS]);
+/* Whether §4.4's path state keeps `path` (what follows a serialized path's first `/`) as it is written: no segment of
+   it is a single-dot or a double-dot URL path segment, which the state removes. */
+bool url_path_kept(const char *path);
 
 /* The `application/x-www-form-urlencoded` LIST — the URL Standard's (§5 application/x-www-form-urlencoded),
    not URLSearchParams'. That interface is one view over it and `.formData()` is the other, so it lives with

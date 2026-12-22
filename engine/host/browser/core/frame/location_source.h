@@ -11,10 +11,14 @@
 #define LOCATION_HASH_SHAPE   "{" LOCATION_HASH_SRC "}"
 #define LOCATION_SEARCH_SRC   "location.search"
 #define LOCATION_SEARCH_SHAPE "{" LOCATION_SEARCH_SRC "}"
-/* The two components those getters are transforms of (URL §4.1 "URL representation": a URL's query and fragment
-   are each null or an ASCII string), declared as the base rows a delivery lands on. `location.search` and
-   `location.hash` are rows derived from them, so a record keeps naming the getter the page read while the
-   attacker's act is the URL serializer over the component. */
+#define LOCATION_PATHNAME_SRC   "location.pathname"
+#define LOCATION_PATHNAME_SHAPE "{" LOCATION_PATHNAME_SRC "}"
+/* The components those getters are transforms of (URL §4.1 "URL representation"), declared as the base rows a delivery
+   lands on: the query and the fragment, each null or an ASCII string, and the path serialized without its first `/`,
+   which every HTTP(S) URL has. The getters are rows derived from them, so a record keeps naming the getter the page
+   read while the attacker's act is the URL serializer over the component. */
+#define LOCATION_PATH_SRC      "url.path"
+#define LOCATION_PATH_SHAPE    "{" LOCATION_PATH_SRC "}"
 #define LOCATION_QUERY_SRC     "url.query"
 #define LOCATION_QUERY_SHAPE   "{" LOCATION_QUERY_SRC "}"
 #define LOCATION_FRAGMENT_SRC  "url.fragment"

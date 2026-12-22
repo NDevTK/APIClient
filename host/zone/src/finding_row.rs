@@ -72,6 +72,21 @@ fn request_left(class: RecordClass, o: &Map<String, Value>) -> Read<Option<LeftR
     }))
 }
 
+/// Whether an open step of `attack` states a `serverClaim`, whose one word is `same-document`.
+fn server_claim(attack: &Value) -> Read<bool> {
+    let Value::Array(steps) = attack else {
+        return Err("`attack` is no array".to_owned());
+    };
+    let mut claims = false;
+    for claim in steps.iter().filter_map(|s| s.get("serverClaim")) {
+        if claim != "same-document" {
+            return Err(format!("`attack` states the server claim {claim}"));
+        }
+        claims = true;
+    }
+    Ok(claims)
+}
+
 /// The class a fire of a search into `sink` files.
 pub fn class_of(sink: &str) -> RecordClass {
     if sink == REQUEST_SINK {
@@ -108,6 +123,7 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         acts: json_if("acts"),
         assumes: assumption_set(member(o, "assumes")?)?,
         input_class: input_rows(member(o, "inputClass")?)?,
+        server_claim: server_claim(member(o, "attack")?)?,
         attack: member(o, "attack")?.to_string(),
         recipe_digest: str_of(o, "recipeDigest")?,
         recipe: str_of(o, "recipe")?,

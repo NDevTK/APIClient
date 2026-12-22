@@ -51,6 +51,7 @@ use apiclient_engine::protocol::{
 };
 use apiclient_net::{Header, NetProcess};
 use apiclient_sandbox::pump::{Next, Pump};
+use apiclient_view::identity::Identity;
 use apiclient_window::{Key, Modifiers};
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{
@@ -341,6 +342,7 @@ enum Then {
         name: String,
         address: String,
         record: DocRecord,
+        claim: Option<(String, Identity)>,
     },
     /// Seats the person's top-level document in a new engine process: the seed, or a navigation of the person's
     /// traversable the window's session history began.
@@ -1016,6 +1018,9 @@ pub struct Session {
     unmade: BTreeMap<String, String>,
     /// How many route documents of each address this session has named (`route_name`).
     routes: BTreeMap<String, u64>,
+    /// The findings' claims about a server that were put to the egress decision, by origin, each with whether it was
+    /// refused. None is put to it twice, however its load ended, except a refused one after the person's next grant.
+    claims: BTreeMap<(String, Identity), bool>,
     /// The foreign world vectors each instance's park carried to its residue (engine.c's
     /// engine_notify_worlds_parked).
     parked_worlds: Vec<(InstanceId, String)>,
@@ -1439,6 +1444,7 @@ impl Session {
             trunk_prompts: BTreeMap::new(),
             unmade: BTreeMap::new(),
             routes: BTreeMap::new(),
+            claims: BTreeMap::new(),
             parked_worlds: Vec::new(),
             operations: operations::Table::default(),
             port_pairs: BTreeMap::new(),
@@ -2370,6 +2376,7 @@ impl Session {
             if v.prompts.front().is_some_and(|p| p.ask == a.ask) {
                 prompted.push(a.confirmed);
             } else if v.panel.answered(&mut self.zone, a) {
+                self.claims.retain(|_, refused| !*refused);
                 v.panel.show(feed, &self.zone);
             }
         }
@@ -3058,7 +3065,8 @@ impl Session {
                         name,
                         address,
                         record,
-                    } => self.seat_route(&name, &address, record, outcome)?,
+                        claim,
+                    } => self.seat_route(&name, &address, record, claim, outcome)?,
                 }
             }
         }
@@ -4491,9 +4499,23 @@ impl Session {
     /// it: the page changed its URL and loaded nothing, so the zone composes the request a person typing the
     /// address would send (`seed_request`) under the solving role and the tool as actor, and the egress decision
     /// records it and sends it only where the person widened the origin, or answers it from the person's
-    /// identical act. A repeat is not deduplicated: Level 1 ranks what it newly produces.
+    /// identical act. A page's repeat is not deduplicated: Level 1 ranks what it newly produces. A finding's claim is
+    /// asked of its server once, whatever it answered: the answer re-runs the same searches, and one that claims again
+    /// asks what this request answered.
     fn route_seed(&mut self, i: usize, r: RouteSeed) {
         let address = r.address.to_string();
+        let claim = r
+            .finding
+            .map(|f| (r.address.origin().ascii_serialization(), f));
+        if let Some(c) = &claim
+            && self.claims.insert(c.clone(), false).is_some()
+        {
+            declined(
+                &format!("document.seed {address}"),
+                &format!("claim-asked:{}", c.1),
+            );
+            return;
+        }
         let name = self.route_name(&address);
         // The tool reached the document, so its record is driven: none of its acts re-executes the person's world.
         let record = join(
@@ -4521,6 +4543,7 @@ impl Session {
                 name,
                 address,
                 record,
+                claim,
             },
         );
     }
@@ -4542,8 +4565,12 @@ impl Session {
         name: &str,
         address: &str,
         record: DocRecord,
+        claim: Option<(String, Identity)>,
         outcome: Outcome,
     ) -> Result<(), EngineFailure> {
+        if let (Some(c), Outcome::Declined(_)) = (claim, &outcome) {
+            self.claims.insert(c, true);
+        }
         match pay::loaded_document(address, name, record, outcome) {
             Ok(doc) => {
                 let r = doc.record.clone();

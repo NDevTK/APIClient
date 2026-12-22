@@ -529,7 +529,14 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     l.field("source", &f.source);
     l.field("payload", &f.poc);
     l.field("fires on", &f.fires_on);
-    l.field("verification", "fire-verified");
+    l.field(
+        "verification",
+        if f.server_claim {
+            "fired in this page; it holds only if the server sends this page at the PoC's path"
+        } else {
+            "fire-verified"
+        },
+    );
     l.field("origin", &f.partition);
     l.field("identity", &f.identity.to_string());
     l.field("search", &format!("{} document re-runs", f.searched));

@@ -326,10 +326,9 @@ typedef struct {
     uint8_t module_namespace;
     /* The unit every value of a URL component's getter begins with unless it is empty, the value then holding at
        least one unit more (HTML §7.2.4's and URL §6.1's search and hash getters answer "" for an empty
-       component), or, where `lead_bare`, at least none (URL §4.5's steps 6 and 7 write the delimiter before an
-       empty component). Written with its class by concolic_state_url_component; 0 states nothing. */
+       component), or as `lead_kind` says (concolic.h's UrlLead). Written with its class by concolic_state_url_component; 0 states nothing. */
     uint8_t lead;
-    uint8_t lead_bare;
+    uint8_t lead_kind;
 } Concolic;
 
 /* Whether `c` is a concatenation kept by its operands, and the page's bytes of its spelling before its first
@@ -5121,6 +5120,7 @@ static int row_units(int row, uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS])
     switch (row >= 0 ? g_srcs[row].prefix : 0) {
     case '#': return url_component_units(URL_SET_FRAGMENT, pairs);
     case '?': return url_component_units(URL_SET_SPECIAL_QUERY, pairs);
+    case '/': return url_component_units(URL_SET_SPECIAL_PATH, pairs);
     default: pairs[0] = 0x20; pairs[1] = 0x7E; return 1;
     }
 }
@@ -5209,12 +5209,20 @@ static ConcolicCompose *compose_capture(int row, const char *root, int open_tail
     const SubFacet *ts;
     char pre = g_srcs[row].prefix, *ident = base_read_ident(row);
     uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
-    LREDomain *d = domain_of(ident, pre ? (uint32_t)(unsigned char)pre : LRE_DOMAIN_NO_LEAD, open_tail, pairs,
-                             row_units(row, pairs), unread);
+    /* A path's `/` is in every value, so it is a unit the String must begin with; the other delimiters are the
+       domain's lead, which an empty component leaves out. */
+    LREDomain *d = domain_of(ident, pre && pre != '/' ? (uint32_t)(unsigned char)pre : LRE_DOMAIN_NO_LEAD, open_tail,
+                             pairs, row_units(row, pairs), unread);
     ConcolicCompose *c;
 
     free(ident);
     if (!d) return NULL;
+    if (pre == '/') {
+        const uint32_t slash = '/';
+
+        CHECK(lre_domain_add_token(d, &slash, 1, /*holds*/ 1, /*last*/ 0, /*start*/ 0, 0, 0) >= 0,
+              "concolic: OOM beginning a path's string domain");
+    }
     c = reclaim_calloc(1, sizeof *c);
     CHECK(c, "concolic: OOM capturing a composition");
     c->pre = pre;
@@ -5697,8 +5705,8 @@ int concolic_reads_source(JSValueConst v)
 
 int concolic_propose_pending(void) { return g_prop_pending != NULL; }
 
-/* For an address component the getter answers the component's prefix and value, or "" for an empty one (§7.2.4's
-   search and hash getters step 2); any other source (concolic_propose_present) answers the value itself. A
+/* For an address component the getter answers the component's prefix and value, or "" for an empty query or fragment
+   (§7.2.4's search and hash getters step 2); any other source (concolic_propose_present) answers the value itself. A
    witness the path excluded by an equality is refused: the domain holds no member for a whole value the String
    must not be, "" apart. Filing it is the engine choosing bytes, so the path is marked pinned as a pin's is. */
 int concolic_propose_step(void)
@@ -5728,8 +5736,9 @@ int concolic_propose_step(void)
         vn = strlen(val);
         got = reclaim_malloc(vn + 2);
         CHECK(got, "concolic: OOM spelling a proposal's getter read");
-        got[0] = vn ? g_srcs[row].prefix : 0;
-        memcpy(got + (vn ? 1 : 0), val, vn + 1);
+        got[0] = 0;
+        if (vn || g_srcs[row].prefix == '/') got[0] = g_srcs[row].prefix;   /* a path's `/` is never left out */
+        memcpy(got + (got[0] ? 1 : 0), val, vn + 1);
         read = base_read_ident(row);
         ex = concolic_excluded(read, &n);
         for (int i = 0; i < n; i++) excluded |= !strcmp(ex[i], got);
@@ -5866,6 +5875,10 @@ void concolic_set_candidate(const char *src, const char *root, const char *paylo
         g_cand_bytes = lead_join(lead, payload);
         row = row_chain_walk(root, &g_cand_bytes, 0);
         g_cand_bytes = head_join(head, row, g_cand_bytes);
+        if (g_cand_bytes && row >= 0 && g_srcs[row].prefix == '/' && !url_path_kept(g_cand_bytes)) {
+            free(g_cand_bytes);   /* the URL parser removes a dot segment, so no address reads back as these bytes */
+            g_cand_bytes = NULL;
+        }
         if (g_cand_bytes) {
             g_cand_at = reclaim_strdup(row >= 0 ? g_srcs[row].src : src);
             CHECK(g_cand_at != NULL, "concolic: OOM installing an @S candidate's delivery");
@@ -10058,7 +10071,8 @@ JSValue concolic_new_json_parse(JSContext *ctx, JSValueConst text, JSValue value
    tuple; a derivation of a component (`location.hash.slice(1)`, the fragment parsed without its `#`) parses to it
    through the page's own transform, which the candidate's re-run applies and its fire verifies. The fragment's own
    bytes are excluded, since their first name begins with `#`, and so is a derivation of a derived row, since a
-   keyed row's parent is a base component. A list rooted at two declaring components names no row.
+   keyed row's parent is a base component. A list rooted at two declaring components names no row, nor does one parsed
+   from the path, whose units no `&` divides.
    Named residual. Not covered: a derivation that is not the component's body after its prefix
    (`location.hash.split("?")[1]`), whose delivery needs the transform inverted. Next diff builds: the delivery
    composed through the derivation's recorded operation. Absence shows as: an @S record over such a tuple whose
@@ -10071,7 +10085,8 @@ static int tuple_base_row(JSValueConst list)
     if (!root || root_declared_count(root) > 1) return -1;
     row = root_declared_row(root);
     own = row >= 0 && psrc && !strcmp(psrc, g_srcs[row].src);
-    if (row < 0 || !psrc || g_srcs[row].deliver != SRC_DELIVER_ADDRESS || (own && g_srcs[row].prefix != '?') ||
+    if (row < 0 || !psrc || g_srcs[row].deliver != SRC_DELIVER_ADDRESS || g_srcs[row].prefix == '/' ||
+        (own && g_srcs[row].prefix != '?') ||
         (!own && g_srcs[row].parent && !g_srcs[row].getter))
         return -1;
     /* A getter's answer is its component's bytes behind the `?` §6.2's constructor strips, so the tuples ride
@@ -10360,13 +10375,13 @@ const char *concolic_name_cstr(JSContext *ctx, JSValueConst v) {
 /* The atom and the shape answer two questions: the atom is the bytes the page holds (what an enumeration hands
    back and the inverse looks up), the shape is the @H provenance a report renders. keyname_atom names the
    atom by the value's identity, since a shape may render two identities alike. `root_whose` is a column because the re-mint cannot recover it: an empty mask beside a real root
-   fails concolic_alloc's pair assert, and UNSTATED would deny a provenance this row holds. `lead`, `lead_bare` and
+   fails concolic_alloc's pair assert, and UNSTATED would deny a provenance this row holds. `lead`, `lead_kind` and
    `cls` are a URL component's facet (concolic_state_url_component), which the re-mint states again; 0 and NULL
    elsewhere. */
 typedef struct {
     char *atom, *shape, *src, *root, *ident;
     unsigned root_whose;
-    uint8_t lead, lead_bare;
+    uint8_t lead, lead_kind;
     UnitClass *cls;
 } KeyName;
 static KeyName *g_keynames; static int g_keynames_n, g_keynames_cap;
@@ -10470,7 +10485,7 @@ static void keyname_record(const char *atom, const char *shape, const char *src,
     e->ident = ident ? reclaim_strdup(ident) : NULL;
     CHECK(!ident || e->ident, "concolic: OOM copying an unknown key's identity");
     e->lead = facet ? facet->lead : 0;
-    e->lead_bare = facet ? facet->lead_bare : 0;
+    e->lead_kind = facet ? facet->lead_kind : 0;
     e->cls = e->lead ? uc_dup(facet->unit_class) : NULL;
     g_keynames_n++;
     if (g_keynames_hash_cap < g_keynames_n * 2) keyname_hash_rebuild();
@@ -10604,7 +10619,7 @@ JSValue concolic_key_value_hook(JSContext *ctx, JSValueConst name)
         if (!rc->ty) concolic_type_state(r, CTY_STRING);
         rc->unit_class = uc_dup(g_keynames[i].cls);
         rc->lead = g_keynames[i].lead;
-        rc->lead_bare = g_keynames[i].lead_bare;
+        rc->lead_kind = g_keynames[i].lead_kind;
     }
     return r;
 }
@@ -13573,8 +13588,8 @@ static int strings_differ_by_length(JSValueConst a, JSValueConst b)
 }
 
 /* Whether `a` and `b`, Strings in every world, differ in every world because one states a lead
-   (concolic_state_url_component) and the other is none of its values: a concrete String that is not empty and
-   does not begin with the lead or is the lead alone where the domain wants a unit after it, or an unknown never
+   (concolic_state_url_component) and the other is none of its values: a concrete String the lead's kind excludes
+   (not beginning with the lead, the lead alone, or empty), or an unknown never
    empty whose page-written first unit is another, or whose class holds no unit equal to the lead. §7.2.11
    SameValueNonNumber step 4 is then false. */
 static int strings_differ_by_lead(JSContext *ctx, JSValueConst a, JSValueConst b)
@@ -13593,7 +13608,8 @@ static int strings_differ_by_lead(JSContext *ctx, JSValueConst a, JSValueConst b
             if (!JS_IsString(ov)) continue;
             t = JS_ToCStringLen(ctx, &tn, ov);
             CHECK(t != NULL, "concolic: OOM reading a String compared with a URL component");
-            differ = tn > 0 && ((unsigned char)t[0] != u->lead || (tn == 1 && !u->lead_bare));
+            differ = tn == 0 ? u->lead_kind == URL_LEAD_ALWAYS
+                             : (unsigned char)t[0] != u->lead || (tn == 1 && u->lead_kind == URL_LEAD_GETTER);
             JS_FreeCString(ctx, t);
             if (differ) return 1;
             continue;
@@ -14005,7 +14021,7 @@ void concolic_string_class(JSContext *ctx, JSValueConst r, const uint32_t *pairs
 #endif
 }
 
-void concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, bool bare, const uint32_t *pairs,
+void concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, UrlLead kind, const uint32_t *pairs,
                                   int n)
 {
     Concolic *c = JS_GetConcolicRecord(v);
@@ -14021,7 +14037,7 @@ void concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, boo
     c->unit_class = uc_of_bits(b);
     free(b);
     c->lead = (uint8_t)lead;
-    c->lead_bare = bare;
+    c->lead_kind = (uint8_t)kind;
 #if APICLIENT_DEV
     APICLIENT_UNPRICED_BLOCK
     if (concolic_example_present(v)) {
@@ -14029,9 +14045,11 @@ void concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, boo
         size_t tn = 0;
         const char *e = JS_IsString(ex) ? JS_ToCStringLen(ctx, &tn, ex) : NULL;
 
-        DCHECKF(e && (tn == 0 || (tn >= (bare ? 1u : 2u) && e[0] == lead && uc_holds_all(c->unit_class, e, tn))),
-                "a URL component's example `%s` is neither empty nor `%c` and %s units its percent-encode set "
-                "leaves", e ? e : "(not a String)", lead, bare ? "zero or more" : "one or more");
+        DCHECKF(e && (tn == 0 ? kind != URL_LEAD_ALWAYS
+                              : tn >= (kind == URL_LEAD_GETTER ? 2u : 1u) && e[0] == lead &&
+                                    uc_holds_all(c->unit_class, e, tn)),
+                "a URL component's example `%s` is no value of a component of kind %d after `%c`",
+                e ? e : "(not a String)", (int)kind, lead);
         if (e) JS_FreeCString(ctx, e);
         JS_FreeValue(ctx, ex);
     }

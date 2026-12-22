@@ -422,6 +422,9 @@ pub struct FindingRow {
     pub assumes: Vec<Assumption>,
     /// The minimal input class per attacker source, sorted by source bytewise.
     pub input_class: Vec<SourceInput>,
+    /// Whether the attack's address has another path than the page's, so the finding holds only where the server
+    /// sends this page at that path (solver/attack.h's `serverClaim`).
+    pub server_claim: bool,
     /// The attack (solver/attack.h's JSON text), and the recipe it fired from in hex with its SHA-256.
     pub attack: String,
     pub recipe_digest: String,

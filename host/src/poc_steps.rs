@@ -135,7 +135,9 @@ fn attack_step(step: &Value) -> Step {
             g("body").unwrap_or_default()
         ),
         Some("open") => {
-            let address = g("address").unwrap_or_default();
+            // attack.h's `serverClaim`: the address has another path than the page the PoC fired in.
+            let claim = g("serverClaim").map_or("", |_| ", if the server sends this page there");
+            let address = g("address").unwrap_or_default() + claim;
             let page = g("referrer").map_or_else(String::new, |r| format!(" {r}"));
             let (actor, text) = match g("name") {
                 Some(n) => (
@@ -276,6 +278,15 @@ mod tests {
         assert_eq!(
             texts(&named),
             [(Attacker, "The attacker's page opens u in a window named n")]
+        );
+        let claimed =
+            r#"[{"step":"open","address":"https://v.test/x","serverClaim":"same-document"}]"#;
+        assert_eq!(
+            texts(&steps(None, Some(claimed)).unwrap()),
+            [(
+                Actor::Person,
+                "Open https://v.test/x, if the server sends this page there"
+            )]
         );
     }
 }

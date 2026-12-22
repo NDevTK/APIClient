@@ -1810,7 +1810,7 @@ void tf_notices_drain(void)
             DCHECK(dtab != NULL && wtab != NULL && itab != NULL && itab + 1 < nz + len,
                    "a route declaration carried no DRIVE MARK, WITNESS MARK or declaring document after its "
                    "provenance — solver/route_seed.c writes `document.seed<TAB><address><TAB><provenance><TAB>"
-                   "<driven><TAB><pinned><TAB><issuer>` with one snprintf");
+                   "<driven><TAB><pinned><TAB><issuer><TAB><finding>` with one snprintf");
             if (!dtab || !wtab || !itab) { nz = end ? end + 1 : nz + len; continue; }
             plen = (size_t)(dtab - (tab + 1));
             dlen = (size_t)(wtab - (dtab + 1));
@@ -2627,6 +2627,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/dataframe.h"
 #include "fixture/blankready.h"
 #include "fixture/frametree.h"
+#include "fixture/pathsrc.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -3401,6 +3402,7 @@ TF_DOCS[] = {
     { "dataframe", HTML_DATAFRAME },
     { "blankready", HTML_BLANKREADY },
     { "frametree", HTML_FRAMETREE },
+    { "pathsrc", HTML_PATHSRC },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },

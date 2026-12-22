@@ -21,6 +21,7 @@ use apiclient_zone::pending::clock_of;
 use std::collections::VecDeque;
 
 use apiclient_engine::process::EngineFailure;
+use apiclient_view::identity::{Identity, Kind};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
@@ -343,6 +344,9 @@ pub struct RouteSeed {
     pub pinned: Pinned,
     /// The zone's own record of the declaring document, never the engine's claim about it.
     pub issuer: DocumentRecord,
+    /// The finding whose attack claims the server answers `address` with the issuing document, or None for an address
+    /// the page declared.
+    pub finding: Option<Identity>,
 }
 
 /// What a notice asks of the session beyond this instance.
@@ -824,9 +828,17 @@ fn judge_route_seed(
     line: &str,
 ) -> Result<Effect, EngineFailure> {
     let bad = |what: &str| EngineFailure(format!("a document.seed notice states {what}: {line:?}"));
-    if f.len() != 6 {
-        return Err(bad(&format!("{} fields where the record has 6", f.len())));
+    if f.len() != 7 {
+        return Err(bad(&format!("{} fields where the record has 7", f.len())));
     }
+    let finding = match f[6] {
+        "" => None,
+        id => Some(
+            Identity::parse(id)
+                .filter(|i| i.kind == Kind::Finding)
+                .ok_or_else(|| bad("a claim of no finding"))?,
+        ),
+    };
     let Some(issuer) = reg.asker(at, f[5]) else {
         declined(
             &format!("document.seed {}", f[1]),
@@ -847,6 +859,7 @@ fn judge_route_seed(
         driven: driven_of(f[3]).ok_or_else(|| bad("an unknown drive mark"))?,
         pinned: pinned_of(f[4]).ok_or_else(|| bad("an unknown witness mark"))?,
         issuer: issuer.record.clone(),
+        finding,
     };
     let m = Marks {
         provenance: seed.provenance,
@@ -1901,6 +1914,7 @@ mod tests {
                 "undriven",
                 "unpinned",
                 issuer,
+                "",
             ])
         };
         let Ok(Effect::Seed(s)) = judge(
@@ -1933,6 +1947,16 @@ mod tests {
             Ok(Effect::None)
         ));
         assert!(judge(&r, InstanceId(1), &seed("https://a.test/b", "forced", "p1")).is_err());
+        let claim = |finding: &str| {
+            let l = seed("https://a.test/b", "forced", "d1");
+            judge(&r, InstanceId(2), &format!("{l}{finding}"))
+        };
+        let id = "finding 0123456789abcdef0123456789abcdef";
+        assert!(
+            matches!(claim(id), Ok(Effect::Seed(s)) if s.finding.unwrap().to_string() == id),
+            "a finding's claim names it"
+        );
+        assert!(claim("endpoint 0123456789abcdef0123456789abcdef").is_err());
         assert!(matches!(
             judge(&r, InstanceId(2), &seed("https://a.test/b", "forced", "d1")),
             Ok(Effect::Seed(_))

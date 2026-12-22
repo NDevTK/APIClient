@@ -192,6 +192,24 @@ int url_default_port(const char *scheme)
     return -1;
 }
 
+bool url_path_kept(const char *path)
+{
+    const char *at = path;
+
+    for (;;) {
+        size_t n = strcspn(at, "/");
+        char seg[8];
+
+        if (n && n < sizeof seg) {
+            memcpy(seg, at, n);
+            seg[n] = '\0';
+            if (seg_is_dot(seg) || seg_is_dotdot(seg)) return false;
+        }
+        if (!at[n]) return true;
+        at += n + 1;
+    }
+}
+
 /* ---- §1.3's percent encode sets ------------------------------------------------------------------------- */
 
 /* Each set is the previous one plus a few code points, exactly as the spec builds them. Written as the
@@ -206,10 +224,12 @@ static int in_encode_set(unsigned char c, int set)
     if (c == '#') return 1;                                                    /* query */
     if (set == URL_SET_QUERY) return 0;
     if (set == URL_SET_SPECIAL_QUERY) return c == '\'';
-    if (c == '?' || c == '^' || c == '`' || c == '{' || c == '}') return 1;    /* path */
+    /* path; Chrome 159.0.8154.112 also encodes `|` in one, in new URL and on the wire, where §1.3's set has not. */
+    if (c == '?' || c == '^' || c == '`' || c == '{' || c == '}' || c == '|') return 1;
     if (set == URL_SET_PATH) return 0;
+    if (set == URL_SET_SPECIAL_PATH) return c == '\\';
     if (c == '/' || c == ':' || c == ';' || c == '=' || c == '@' ||            /* userinfo */
-        c == '[' || c == '\\' || c == ']' || c == '|') return 1;              /* ^ is already in path */
+        c == '[' || c == '\\' || c == ']') return 1;                          /* ^ and | are already in path */
     if (set == URL_SET_USERINFO) return 0;
     if (c == '$' || c == '%' || c == '&' || c == '+' || c == ',') return 1;    /* component */
     if (set == URL_SET_COMPONENT) return 0;
@@ -873,7 +893,7 @@ static void url_put_query(UStr *t, const char *p, size_t n, int set, const char 
    instead of running on into the path. Writing the setters as field assignments instead would be eleven
    places to get `u.protocol = "https:"` wrong; this is one. */
 static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len, const UrlRecord *base,
-                           int encoding, int state_override, int *eof_state, bool *query_is_base)
+                           int encoding, int state_override, int *eof_state, unsigned *from_base)
 {
     char *input;
     size_t len = 0, i;
@@ -887,7 +907,7 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
 
     if (state_override < 0)
         url_record_init(url);
-    if (query_is_base) *query_is_base = false;
+    if (from_base) *from_base = 0;
     ustr_init(&buffer);
 
     /* §4.4 steps 1-3. The leading/trailing C0-control-or-space STRIP is step 1, which runs only "if url is not
@@ -988,7 +1008,7 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                     free(url->scheme); url->scheme = xstrdup(base->scheme);
                     free(url->opaque_path); url->opaque_path = xstrdup(base->opaque_path);
                     if (base->query) url->query = xstrdup(base->query);
-                    if (query_is_base) *query_is_base = true;
+                    if (from_base) *from_base = URL_FROM_BASE_PATH | URL_FROM_BASE_QUERY;
                     free(url->fragment); url->fragment = xstrdup("");
                     state = ST_FRAGMENT;
                 } else if (strcmp(base->scheme, "file")) {
@@ -1034,10 +1054,11 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                     for (k = 0; k < base->npath; k++) path_push(url, base->path[k], strlen(base->path[k]));
                     if (c == '?') {
                         free(url->query); url->query = xstrdup("");
+                        if (from_base) *from_base = URL_FROM_BASE_PATH;
                         state = ST_QUERY;
                     } else if (c == '#') {
                         if (base->query) url->query = xstrdup(base->query);
-                        if (query_is_base) *query_is_base = true;
+                        if (from_base) *from_base = URL_FROM_BASE_PATH | URL_FROM_BASE_QUERY;
                         free(url->fragment); url->fragment = xstrdup("");
                         state = ST_FRAGMENT;
                     } else if (c != -1) {
@@ -1047,7 +1068,7 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                         reprocess = 1;
                     } else {
                         if (base->query) url->query = xstrdup(base->query);
-                        if (query_is_base) *query_is_base = true;
+                        if (from_base) *from_base = URL_FROM_BASE_PATH | URL_FROM_BASE_QUERY;
                     }
                 }
                 break;
@@ -1205,10 +1226,11 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                     for (k = 0; k < base->npath; k++) path_push(url, base->path[k], strlen(base->path[k]));
                     if (c == '?') {
                         free(url->query); url->query = xstrdup("");
+                        if (from_base) *from_base = URL_FROM_BASE_PATH;
                         state = ST_QUERY;
                     } else if (c == '#') {
                         if (base->query) url->query = xstrdup(base->query);
-                        if (query_is_base) *query_is_base = true;
+                        if (from_base) *from_base = URL_FROM_BASE_PATH | URL_FROM_BASE_QUERY;
                         free(url->fragment); url->fragment = xstrdup("");
                         state = ST_FRAGMENT;
                     } else if (c != -1) {
@@ -1225,7 +1247,7 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                            together, and leaving the query out made `new URL("", "file:///t?q#f")` come back
                            as `file:///t`, silently dropping the query the base carried. */
                         if (base->query) url->query = xstrdup(base->query);
-                        if (query_is_base) *query_is_base = true;
+                        if (from_base) *from_base = URL_FROM_BASE_PATH | URL_FROM_BASE_QUERY;
                     }
                 } else {
                     state = ST_PATH;
@@ -1422,12 +1444,12 @@ bool url_parse_in_encoding(UrlRecord *out, const char *input, size_t len, const 
     return ok;
 }
 
-bool url_parse_query_is_base(UrlRecord *out, const char *input, size_t len, const UrlRecord *base, int encoding,
-                             bool *query_is_base)
+bool url_parse_from_base(UrlRecord *out, const char *input, size_t len, const UrlRecord *base, int encoding,
+                         unsigned *from_base)
 {
-    bool ok = url_parse_into(out, input, len, base, encoding, -1, NULL, query_is_base);
+    bool ok = url_parse_into(out, input, len, base, encoding, -1, NULL, from_base);
 
-    DCHECK(base != NULL || !*query_is_base, "a parse with no base answered that its query is the base's");
+    DCHECK(base != NULL || !*from_base, "a parse with no base answered that a component is the base's");
     solve_url_parsed(input, len, base, ok ? out : NULL);
     return ok;
 }
@@ -2250,7 +2272,7 @@ JSValue url_member_unknown(JSContext *ctx, JSValueConst unknown, int member)
         uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
 
         DCHECK(concolic_is(r), "an unknown URL record's component derived a known value");
-        concolic_state_url_component(ctx, r, member == URL_HASH ? '#' : '?', false, pairs,
+        concolic_state_url_component(ctx, r, member == URL_HASH ? '#' : '?', URL_LEAD_GETTER, pairs,
                                      url_component_units(member == URL_HASH ? URL_SET_FRAGMENT : URL_SET_QUERY, pairs));
     }
     return r;
@@ -2279,27 +2301,28 @@ JSValue url_serialize_unknown(JSContext *ctx, JSValueConst unknown, bool exclude
 
 /* The address component the query of the unknown record `rec` is parsed from in every world, or NULL: a record
    the URL constructor built from an input whose page bytes end in a path state (no pathname decided, the host
-   decided) and whose other units are a whole read of the query component, then a whole read of the fragment
-   component or known bytes beginning with `#` (a candidate's delivered fragment) or nothing. §4.4's path states
-   end at `?` and the query state at `#`, a query component's value is empty or `?` and bytes holding no `#`, and
-   a fragment's is empty or begins with `#`, so the query is that component's bytes after its `?` whatever
-   follows. */
+   decided) and whose other units are a whole read of the path component or nothing, a whole read of the query
+   component, then a whole read of the fragment component or known bytes beginning with `#` (a candidate's delivered
+   fragment) or nothing. §4.4's path states end at `?` and the query state at `#`; a path component holds neither, a
+   query component's value is empty or `?` and bytes holding no `#`, and a fragment's is empty or begins with `#`, so
+   the query is that component's bytes after its `?` whatever follows. */
 static const char *url_query_root(JSContext *ctx, JSValueConst rec)
 {
     const JSValue *ops;
-    const char *srcs[2];
-    char prefixes[2], tail = 0;
+    const char *srcs[3];
+    char prefixes[3], tail = 0;
     UrlRecord page;
     unsigned decided;
-    int n;
+    int n, q;
 
     if (concolic_kept_operands(rec, "URL", &ops) < 1 || !concolic_is(ops[0])) return NULL;
-    n = concolic_component_reads(ctx, ops[0], srcs, prefixes, 2, &tail);
-    if (n < 1 || prefixes[0] != '?' || (n == 2 && prefixes[1] != '#')) return NULL;
-    if (n == 2 ? tail != 0 : tail != 0 && tail != '#') return NULL;
+    n = concolic_component_reads(ctx, ops[0], srcs, prefixes, 3, &tail);
+    q = n > 0 && prefixes[0] == '/';
+    if (n <= q || prefixes[q] != '?' || n > q + 2 || (n == q + 2 && prefixes[q + 1] != '#')) return NULL;
+    if (n == q + 2 ? tail != 0 : tail != 0 && tail != '#') return NULL;
     decided = url_record_page_decided(ctx, rec, &page);
     url_record_free(&page);
-    return (decided & 1u << URL_HOST) && !(decided & 1u << URL_PATHNAME) ? srcs[0] : NULL;
+    return (decided & 1u << URL_HOST) && !(decided & 1u << URL_PATHNAME) ? srcs[q] : NULL;
 }
 
 /* The query of the unknown URL record `unknown`, which §6.1's searchParams initializes its list with: the

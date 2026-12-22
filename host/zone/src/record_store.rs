@@ -319,6 +319,10 @@ pub struct RecordStore {
     /// partition solved.
     parked: HashMap<(String, Search), BTreeMap<ReporterId, ParkedSearch>>,
     found: BTreeSet<(String, Search)>,
+    /// The searches with a finding that states no claim about the server, and the finding of one that has only such
+    /// a claim, under the partition.
+    proven: BTreeSet<(String, Search)>,
+    claimed: BTreeMap<(String, Search), Identity>,
     /// solver_match's two sides by its key: the API rows it joins, and the passive rows.
     api_by_request: HashMap<(String, String), BTreeSet<(String, Identity)>>,
     passive_by_request: HashMap<(String, String), Vec<u64>>,
@@ -355,6 +359,8 @@ impl RecordStore {
             gap_totals: HashMap::new(),
             parked: HashMap::new(),
             found: BTreeSet::new(),
+            proven: BTreeSet::new(),
+            claimed: BTreeMap::new(),
             api_by_request: HashMap::new(),
             passive_by_request: HashMap::new(),
         }
@@ -598,6 +604,21 @@ impl RecordStore {
             sink: row.sink.clone(),
             source: row.source.clone(),
         };
+        // The finding that rests on no claim about the server stands for the one that does (solver/solve.c's
+        // finding_identity), whichever is told first.
+        let key = (r.partition.clone(), search.clone());
+        if row.server_claim {
+            if self.proven.contains(&key) {
+                return Ok(());
+            }
+            self.claimed.insert(key, identity);
+        } else {
+            if let Some(claimed) = self.claimed.remove(&key) {
+                self.feed
+                    .remove(&RowKey::Record(r.partition.clone(), claimed));
+            }
+            self.proven.insert(key);
+        }
         self.feed.upsert(Row::Finding(Box::new(row)));
         // The search it fired out of is solved in the partition, so no instance's parked statement stands for it.
         self.found.insert((r.partition.clone(), search.clone()));
@@ -1355,6 +1376,45 @@ mod tests {
         );
     }
 
+    /// A finding whose attack states what the server answers gives way to the one its claimed page proved, whichever
+    /// arrives first, and another search's stays.
+    #[test]
+    fn a_proven_finding_replaces_the_claimed_one() {
+        let row = |id: u8, sink: &str, claims: bool| {
+            let mut open = serde_json::json!({"step": "open", "address": "https://a.test/x"});
+            if claims {
+                open["serverClaim"] = "same-document".into();
+            }
+            serde_json::json!({"identity": format!("finding {id:032x}"), "sink": sink, "source": "location.pathname",
+                               "poc": "/<img src=x>", "firesOn": "script-run", "searched": 3,
+                               "delivery": "url-path", "deliveryPrefix": "/", "assumes": [], "attack": [open],
+                               "recipeDigest": "ab", "recipe": "00", "inputClass": []})
+            .to_string()
+        };
+        for order in [[1u8, 2], [2, 1]] {
+            let dir = Scratch::new(&format!("claimed-{}", order[0]));
+            let mut s = dir.open();
+            let r = s.reporter("https://a.test");
+            for id in order {
+                s.finding(&r, &row(id, "innerHTML", id == 1)).unwrap();
+            }
+            s.finding(&r, &row(3, "eval", true)).unwrap();
+            let mut kept: Vec<(String, bool)> = s
+                .feed()
+                .rows()
+                .filter_map(|row| match row {
+                    Row::Finding(f) => Some((f.sink.clone(), f.server_claim)),
+                    _ => None,
+                })
+                .collect();
+            kept.sort();
+            assert_eq!(
+                kept,
+                [("eval".to_owned(), true), ("innerHTML".to_owned(), false)]
+            );
+        }
+    }
+
     /// A finding row is a SinkFinding, or a RequestFinding for the request class, keyed by its identity; a row
     /// whose identity is not a finding's is refused.
     #[test]
@@ -1367,7 +1427,7 @@ mod tests {
             let mut v = serde_json::json!({"identity": id, "sink": sink, "source": "location.hash",
                                "poc": "<img src=x>", "firesOn": "script-run", "searched": 3,
                                "delivery": "url-fragment", "deliveryPrefix": "#",
-                               "assumes": [], "attack": {"url": "https://a.test/#x"}, "recipeDigest": "ab",
+                               "assumes": [], "attack": [{"step": "open", "address": "https://a.test/#x"}], "recipeDigest": "ab",
                                "recipe": "00", "inputClass": []});
             if sink == "request" {
                 v["requestLeft"] = serde_json::json!({"method": "GET", "url": "https://attacker.test/x",
@@ -1717,7 +1777,7 @@ mod tests {
         let finding = serde_json::json!({"identity": "finding 0123456789abcdef0123456789abcdef",
                                          "sink": "innerHTML", "source": "location.hash",
                                          "poc": "<img src=x>", "firesOn": "script-run", "searched": 3,
-                                         "assumes": [], "attack": {}, "recipeDigest": "ab", "recipe": "00",
+                                         "assumes": [], "attack": [], "recipeDigest": "ab", "recipe": "00",
                                          "inputClass": []});
         assert!(
             s.records(&one, &format!("{FINDING_SPELLING}\n{finding}\n"))

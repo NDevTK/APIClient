@@ -38,8 +38,9 @@ enum Directed {
     Descending(Reverse<Value>),
 }
 
-/// A record's place in the list: its class's position in CLAUDE.md's order, its sort value, and the record.
-type Place = (usize, Directed, Key);
+/// A record's place in the list: its class's position in CLAUDE.md's order, whether it rests on a claim about the
+/// server, its sort value, and the record.
+type Place = (usize, bool, Directed, Key);
 
 /// What the list knows of one record.
 #[derive(Debug)]
@@ -56,6 +57,9 @@ struct Record {
     /// The best verification a sighting reached: 0 fire-verified, 1 a candidate, 2 no candidate, 3 no flow stood
     /// at any sighting.
     verification: u64,
+    /// A finding whose attack holds only where the server sends this page at another path, which follows every one of
+    /// its class that states no such claim.
+    server_claim: bool,
     /// Each facet value it holds, once.
     facets: BTreeSet<(Facet, String)>,
 }
@@ -333,6 +337,7 @@ fn api(a: &ApiRow) -> Record {
         facts: [verification == 0, credentialed, a.driven, victim, assumes],
         input,
         verification,
+        server_claim: false,
         facets,
     }
 }
@@ -381,15 +386,22 @@ fn entry(e: &EntryRow) -> Record {
         facts: [false, false, false, victim, false],
         input,
         verification: 3,
+        server_claim: false,
         facets,
     }
 }
 
 fn finding(f: &FindingRow) -> Record {
-    let mut facts = vec![
+    // What a finding holds on is the first thing its row says.
+    let mut facts = if f.server_claim {
+        vec!["only if the server sends this page there".to_owned()]
+    } else {
+        vec!["fire-verified".to_owned()]
+    };
+    facts.extend([
         format!("source {}", f.source),
         format!("fires on {}", f.fires_on),
-    ];
+    ]);
     let mut facets = BTreeSet::from([
         (Facet::Source, f.source.clone()),
         (Facet::Sink, f.sink.clone()),
@@ -422,7 +434,6 @@ fn finding(f: &FindingRow) -> Record {
     if !f.assumes.is_empty() {
         facts.push("assumes state".to_owned());
     }
-    facts.push("fire-verified".to_owned());
     let input = f
         .input_class
         .iter()
@@ -457,14 +468,15 @@ fn finding(f: &FindingRow) -> Record {
         },
         learned: 0,
         facts: [
-            true,
+            !f.server_claim,
             credentialed,
             false,
             f.acts.is_some(),
             !f.assumes.is_empty(),
         ],
         input,
-        verification: 0,
+        verification: u64::from(f.server_claim),
+        server_claim: f.server_claim,
         facets,
     }
 }
@@ -485,7 +497,7 @@ impl SurfaceList {
         } else {
             Directed::Ascending(value)
         };
-        (class_index(r.class), directed, key.clone())
+        (class_index(r.class), r.server_claim, directed, key.clone())
     }
 
     fn passes(&self, r: &Record) -> bool {
@@ -671,7 +683,7 @@ impl SurfaceList {
                 .iter()
                 .skip(self.first)
                 .take(slots)
-                .map(|(_, _, k)| self.records[k].view.clone())
+                .map(|(_, _, _, k)| self.records[k].view.clone())
                 .collect()
         };
         let selected = self
@@ -903,10 +915,32 @@ mod tests {
             acts: None,
             assumes: vec![],
             input_class: vec![],
+            server_claim: false,
             attack: "[]".to_owned(),
             recipe_digest: "ab".to_owned(),
             recipe: "00".to_owned(),
         }))
+    }
+
+    /// A finding that rests on a claim about the server follows the ones that do not, whenever it was learned, and the
+    /// fire-verified filter leaves it out.
+    #[test]
+    fn server_claims_follow() {
+        let (mut feed, mut l) = (Feed::default(), SurfaceList::default());
+        let claimed = |digest, sink: &str, claim| {
+            let Row::Finding(mut f) = finding_row(digest, None) else {
+                panic!("a finding row")
+            };
+            f.sink = sink.to_owned();
+            f.server_claim = claim;
+            Row::Finding(f)
+        };
+        feed.upsert(claimed(1, "path", true));
+        feed.upsert(claimed(2, "hash", false));
+        l.fold(&feed);
+        let rows = l.view(10, &feed);
+        assert_eq!(addresses(&rows), ["hash", "path"]);
+        assert!(rows.rows[1].facts.starts_with("only if the server sends"));
     }
 
     /// Rows stream in grouped by class, learned order within each; a replaced row keeps its place, and a

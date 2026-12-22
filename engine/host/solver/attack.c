@@ -84,23 +84,60 @@ static void attack_post(void *ud, int after, const char *route, const char *orig
     json_buf_raw(b, "}");
 }
 
-char *attack_json(JSContext *ctx, const Flow *f)
+/* Whether the attack at `to`, whose candidate carries `payload`, opens another path than the document at `from`
+   answered, so that the server must answer it with this document. The witness marker is a number each
+   session draws, so a document loaded at this attack's path with another session's marker is the attack's own. */
+static bool attack_moves_path(const char *from, const char *to, const char *payload)
+{
+    const char *marker = strstr(payload, WITNESS_HEAD);
+    char *pa = location_address_path(from), *pb = location_address_path(to);
+    const char *a = pa, *b = pb;
+    bool moves;
+
+    if (marker) marker += sizeof WITNESS_HEAD - 1;
+    while (*a) {
+        if (marker && !strncmp(b, marker, SOLVE_WITNESS_MARKER_DIGITS) &&
+            strspn(a, "0123456789") == SOLVE_WITNESS_MARKER_DIGITS) {
+            a += SOLVE_WITNESS_MARKER_DIGITS;
+            b += SOLVE_WITNESS_MARKER_DIGITS;
+            continue;
+        }
+        if (*a != *b) break;
+        a++;
+        b++;
+    }
+    moves = *a || *b;
+    free(pa);
+    free(pb);
+    return moves;
+}
+
+char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
 {
     JsonBuf b = { 0 };
     /* The navigation's address, not the document's current one: the attacker opens what the victim's navigation
        answered, and a page that rewrote its URL before the fire rewrote it after that open. */
-    AttackOpen o = { reclaim_strdup(document_creation_url(ctx)), NULL, NULL, { 0 } };
+    const char *answered = document_creation_url(ctx);
+    AttackOpen o = { reclaim_strdup(answered), NULL, NULL, { 0 } };
     char *out;
 
     CHECK(o.address != NULL, "attack: OOM composing a PoC's address");
     DCHECK(concolic_candidate_delivered(), "an attack was composed for a world whose candidate has not delivered");
     DCHECK(f == flow_running(), "an attack was composed from a flow that is not the world switched in");
     concolic_delivered_each(attack_place, &o);
+    if (claimed) *claimed = NULL;
     json_buf_raw(&b, "[");
     json_buf_splice(&b, &o.serve);
     json_buf_raw(&b, "{");
     json_buf_key(&b, "step"); json_buf_str(&b, "open");
     json_buf_raw(&b, ","); json_buf_key(&b, "address"); json_buf_str(&b, o.address);
+    if (attack_moves_path(answered, o.address, f->cand_payload)) {
+        json_buf_raw(&b, ","); json_buf_key(&b, "serverClaim"); json_buf_str(&b, "same-document");
+        if (claimed) {
+            *claimed = reclaim_strdup(o.address);
+            CHECK(*claimed != NULL, "attack: OOM keeping the address a PoC claims the server answers");
+        }
+    }
     if (o.name) { json_buf_raw(&b, ","); json_buf_key(&b, "name"); json_buf_str(&b, o.name); }
     if (o.referrer) { json_buf_raw(&b, ","); json_buf_key(&b, "referrer"); json_buf_str(&b, o.referrer); }
     json_buf_raw(&b, "}");

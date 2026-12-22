@@ -2513,7 +2513,7 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
         v->refused = no_act ? "the run that verified it called a member no person's act calls"
                    : unsolved ? "the run that verified it handed a message data it did not deliver" : NULL;
         if (!v->refused) {
-            v->attack = attack_json(ctx, flow_running());
+            v->attack = attack_json(ctx, flow_running(), NULL);
             v->recipe = solve_record_recipe(ctx, witness_verify_head(key), gsrc, gval, ngate, &v->recipe_len,
                                             v->digest);
         }

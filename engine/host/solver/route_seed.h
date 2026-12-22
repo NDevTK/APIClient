@@ -4,12 +4,13 @@
  * document's address changes without a fetch, never on a URL argument alone (§7.2.5's shared history
  * push/replace state steps, step 4, default it to the document's URL). It is a one-way notice, not a pending kind, because the seeding flow is owed nothing and §7.4.4 loads
  * nothing.
- * Record: `document.seed<TAB><address><TAB><provenance><TAB><driven><TAB><pinned><TAB><issuer>`. The address is
+ * Record: `document.seed<TAB><address><TAB><provenance><TAB><driven><TAB><pinned><TAB><issuer><TAB><finding>`. The address is
  * absolute and serialized (no re-resolution downstream) and asserted to hold no TAB, which the C0 control
  * percent-encode set already excludes. `driven` and `pinned` are engine.h's PENDING_DRIVEN_* and PENDING_PINNED_*
  * for the declaring flow; `issuer` is the declaring document's world name, whose record the trusted zone judges
  * the seed by. Provenance is `derived`, or `forced` on a contradicted arm, and never `observed`: no load of a
- * document produces a pushState. It is not composed through pending_prov_compose, whose input is a park kind.
+ * document produces a pushState. `finding` is empty, or for a finding's claimed address the finding's identity
+ * (novelty_id_spell). It is not composed through pending_prov_compose, whose input is a park kind.
  * Seeds are not deduplicated: a repeat is ranked below new work by the zone, never refused here. */
 #ifndef ENGINE_HOST_SOLVER_ROUTE_SEED_H
 #define ENGINE_HOST_SOLVER_ROUTE_SEED_H
@@ -27,5 +28,11 @@
    NOTHING IS EMITTED WHEN THE TWO ARE EQUAL. That is not a dedup — see the header above — it is the
    observation itself: an algorithm that left the address where it was declared no page. */
 void route_seed_declare(JSContext *ctx, const char *previous, const char *address);
+/* A finding's attack opens `address`, whose path the server is only claimed to answer with this document (attack.h's
+   `serverClaim`). The same notice: the zone loads it as the tool's act, where the person widened the origin, and
+   seats what the server answers as a document of its own, whose fire of the attack states no claim. The zone asks the
+   server once per `finding`, the claiming finding's identity: the document it answers re-runs the same searches, and
+   one that claims again would ask the same question of the same server. */
+void route_seed_claimed(JSContext *ctx, const char *address, const char *finding);
 
 #endif

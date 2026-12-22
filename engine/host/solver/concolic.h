@@ -1258,12 +1258,14 @@ int         concolic_string_domain(JSContext *ctx, JSValueConst v, JSValue *pref
                                    int *tail_wide);
 JSValue     concolic_string_keep_prefix(JSContext *ctx, JSValue r, JSValueConst recv, uint32_t k);
 void        concolic_string_class(JSContext *ctx, JSValueConst r, const uint32_t *pairs, int n);
-/* States that the fresh unknown `v` is a URL component as its getter answers it (HTML §7.2.4's and URL §6.1's
-   search and hash getters): a String that is empty, or `lead` followed by at least one unit, every unit lying in
-   the `n` sorted inclusive pairs (url.h's url_component_units). Where `bare`, `lead` alone is a value too, as URL
-   §4.5's steps 6 and 7 serialize an empty component. Asserts the example lies in that domain. */
-void        concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, bool bare, const uint32_t *pairs,
-                                         int n);
+/* States that the fresh unknown `v` is a URL component spelled with its delimiter `lead`: a String that is empty, or
+   `lead` followed by at least one unit, as HTML §7.2.4's and URL §6.1's search and hash getters answer it, every unit
+   lying in the `n` sorted inclusive pairs (url.h's url_component_units). With URL_LEAD_BARE `lead` alone is a value too,
+   as URL §4.5's steps 6 and 7 serialize an empty component; with URL_LEAD_ALWAYS it also is, and the empty String is
+   not, as an HTTP(S) URL's path. Asserts the example lies in that domain. */
+typedef enum { URL_LEAD_GETTER = 0, URL_LEAD_BARE, URL_LEAD_ALWAYS } UrlLead;
+void        concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, UrlLead kind,
+                                         const uint32_t *pairs, int n);
 int         concolic_string_length_reached(JSContext *ctx, JSValueConst v, JSValueConst s);
 void        concolic_string_unit_map(JSContext *ctx, JSValueConst r, JSValueConst recv, const uint32_t *pairs,
                                      int n, int unicode, JSValueConst rep);

@@ -320,7 +320,8 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
        its holes' proposals (concolic_rederive). Owned; JS_UNDEFINED where step 5 parses nothing. */
     JSValue url_val = JS_UNDEFINED;
     char *new_url = NULL;
-    bool have_target = false, query_is_base = false;
+    bool have_target = false;
+    unsigned from_base = 0;
     int magic = idl_step_magic(hdr), r;
 
     STEP_DISPATCH(HPR_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
@@ -427,7 +428,7 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
         /* "Set newURL to the result of ENCODING-PARSING A URL given url, relative to the relevant settings
            object of history" — whose API base URL is this document's address, already parsed above. As UTF-8, which
            Chrome 159.0.8154.112 parses it as in a windows-1252 document too. */
-        if (!url_parse_query_is_base(&target, url_arg, strlen(url_arg), &doc_url, encoding_utf8(), &query_is_base)) {
+        if (!url_parse_from_base(&target, url_arg, strlen(url_arg), &doc_url, encoding_utf8(), &from_base)) {
             JS_FreeCString(ctx, url_arg);
             JS_FreeValue(ctx, url_val);
             structured_with_transfer_free(ctx, &serialized);
@@ -454,10 +455,11 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
     }
     if (url_arg) JS_FreeCString(ctx, url_arg);
     /* newURL's provenance per component: step 4's default is the document's URL, whose provenance it keeps; a
-       parsed url is the page's value, except for a query the parser copied from the document's URL. */
+       parsed url is the page's value, except for a path or a query the parser copied from the document's URL. */
     s->new_url_nav = document_url_nav(ctx);
     if (have_target)
-        s->new_url_nav &= query_is_base ? DOCUMENT_URL_NAV_QUERY : 0;
+        s->new_url_nav &= (from_base & URL_FROM_BASE_PATH ? DOCUMENT_URL_NAV_PATH : 0) |
+                          (from_base & URL_FROM_BASE_QUERY ? DOCUMENT_URL_NAV_QUERY : 0);
 
     /* STEP 6: "if history's relevant global object's navigable's ALLOWED TO PERFORM A NAVIGATION OR HISTORY
        UPDATE returns blocked, then return." HTML §7.3.1 declares that algorithm IMPLEMENTATION-DEFINED, and

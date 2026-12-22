@@ -2,6 +2,7 @@
    context, inject it at the source, re-run the page's own code as a candidate flow, and prove it by firing. */
 #include "solver/solve.h"
 #include "solver/attack.h"
+#include "solver/route_seed.h"   /* a finding whose attack claims what the server answers asks for that page */
 #include "solver/solve_html.h"
 #include "solver/solve_js.h"
 #include "solver/solve_url.h"
@@ -415,7 +416,8 @@ typedef struct { char *method, *url, *destination; FetchCredentialsMode credenti
 typedef struct { int cls; char *source; char *root; char *poc; char *acts; int under_act; char *pre; char *gates;
                  char *attack; char *recipe; size_t recipe_len; char digest[65];
                  char marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; RequestLeft left; char **assumes; int nassumes;
-                 struct RouteInput *in; int nin; int first; }
+                 struct RouteInput *in; int nin; int first;
+                 int claims;   /* its attack states what the server answers (attack.h's `serverClaim`) */ }
         Finding;
 /* The request a request class fire observed leaving, held from request_parked_at to the record_sink its
    fire_observed reaches; NULL outside that call. */
@@ -1032,7 +1034,7 @@ static int refire_fired(JSContext *ctx, const Flow *f, char *acts)
     free(rf->poc); free(rf->attack); free(rf->acts);
     rf->diverged = why;
     rf->poc = concolic_candidate_poc(rf->r->root, f->cand_payload, rf->r->head, rf->r->lead);
-    rf->attack = attack_json(ctx, f);
+    rf->attack = attack_json(ctx, f, NULL);
     rf->acts = acts;
     CHECK(rf->poc && rf->attack, "solve: OOM recording a re-fire's bytes");
     return 1;
@@ -1310,6 +1312,12 @@ static const char *sink_name(int sink) { return sink_class(sink)->name; }
 static NoveltyId sink_identity(NoveltyKind kind, int sink, const char *src) {
     const char *f[2] = { sink_name(sink), concolic_source_identity(src) };
     return novelty_id(kind, f, 2);
+}
+/* A fired finding's. One that rests on a claim about the server is another finding than the one that states none,
+   so a document loaded from the claimed address finds the second new (route_seed_claimed). */
+static NoveltyId finding_identity(const Finding *f) {
+    const char *k[3] = { sink_name(f->cls), concolic_source_identity(f->source), "same-document" };
+    return novelty_id(NOVELTY_FINDING, k, f->claims ? 3 : 2);
 }
 
 /* Whether an entry other than the one at `self` of class `sink` already holds `src`'s identity: an opened search
@@ -2275,6 +2283,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
     if (g_sinks_n >= g_sinks_cap) { g_sinks_cap = g_sinks_cap ? g_sinks_cap * 2 : 8; g_sinks = realloc(g_sinks, (size_t)g_sinks_cap * sizeof(Finding)); CHECK(g_sinks, "solve: OOM @S store"); }
     Finding *f = &g_sinks[g_sinks_n++];
     int nassumes = 0, nin = 0;
+    char *claimed = NULL;
     char **assumes = flow_priced_set(flow_running(), &nassumes);
     RouteInput *in = finding_inputs_of(twin, &nin);
     /* Born whole, for sink_search's reason: `g_sinks` is realloc'd and never zeroed. Every blank here is 0 or
@@ -2288,13 +2297,21 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
         .under_act = under_act,
         .pre = fired_precondition(twin->root),
         .gates = gates_json(),
-        .attack = attack_json(ctx, flow_running()),
+        .attack = attack_json(ctx, flow_running(), &claimed),
         .left = cls == SINK_REQUEST ? request_left_of(g_request_left) : (RequestLeft){ 0 },
         .assumes = assumes,
         .nassumes = nassumes,
         .in = in,
         .nin = nin,
     };
+    f->claims = claimed != NULL;
+    if (claimed) {
+        char id[NOVELTY_ID_TEXT];
+
+        novelty_id_spell(id, sizeof id, NOVELTY_FINDING, finding_identity(f));
+        route_seed_claimed(ctx, claimed, id);
+    }
+    free(claimed);
     fired_recipe(ctx, twin, f);
     /* A half-stored finding is a corrupt one, not a lost one: `solved` strcmps the source, and solve_json_array
        writes the PoC and the root straight into the report. */
@@ -2309,7 +2326,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
        finding the product already holds is paid nothing (solver/novelty.h). */
     f->first = !identity_held_elsewhere(1, cls, f->source, f);
     novelty_credit(NOVELTY_FINDING,
-                   f->first && novelty_note(NOVELTY_FINDING, sink_identity(NOVELTY_FINDING, cls, f->source)));
+                   f->first && novelty_note(NOVELTY_FINDING, finding_identity(f)));
     /* Give back the re-injection point: the blob pins the frozen segment and every segment below it, and a
        solved search seeds nothing further. Clearing it is what closes the search, since search_seeds reads this
        NULL; the probe's other arms keep arriving after a fire and would otherwise be seeded again. */
@@ -4804,7 +4821,7 @@ static void finding_row_json(JsonBuf *b, JSContext *ctx, const Finding *f) {
     const SinkClass *sc = sink_class(f->cls);
     char id[NOVELTY_ID_TEXT];
 
-    novelty_id_spell(id, sizeof id, NOVELTY_FINDING, sink_identity(NOVELTY_FINDING, f->cls, f->source));
+    novelty_id_spell(id, sizeof id, NOVELTY_FINDING, finding_identity(f));
     json_buf_raw(b, "{"); json_buf_key(b, "identity"); json_buf_str(b, id);
     json_buf_raw(b, ","); json_buf_key(b, "sink"); json_buf_str(b, sc->name);
     json_buf_raw(b, ","); json_buf_key(b, "source"); json_buf_str(b, f->source);

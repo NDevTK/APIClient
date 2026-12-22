@@ -129,8 +129,8 @@ static const IdlArgType IDL_NSSTR_STR[2] = { IDL_DOMSTRING_NULLABLE, IDL_DOMSTRI
 
    `bytes` is its serialization, interned by doc_addr_intern and never NULL; the empty string is no address yet.
    `value` is what the bytes came from: a string, or an unknown whose example they are, so that a branch on
-   `location.pathname` still forks. It is never UNDEFINED. `nav` says which components (DOCUMENT_URL_NAV_QUERY,
-   DOCUMENT_URL_NAV_FRAGMENT) still hold the bytes of the navigation that made the document.
+   `location.pathname` still forks. It is never UNDEFINED. `nav` says which components (DOCUMENT_URL_NAV_*)
+   still hold the bytes of the navigation that made the document.
 
    One struct, so that a delta captures all three or none. It takes solver/cow.h's record arm, since a byte copy
    of a JSValue would be an uncounted reference. */
@@ -2099,9 +2099,9 @@ void document_set_url(JSContext *ctx, JSValue address, unsigned nav)
     const char *url;
 
     CHECK(!JS_IsException(address), "document: a Document's address could not be built");
-    DCHECKF(!(nav & ~(unsigned)(DOCUMENT_URL_NAV_QUERY | DOCUMENT_URL_NAV_FRAGMENT)),
-            "a Document's address was set with the provenance %#x, which names a component other than the query "
-            "and the fragment", nav);
+    DCHECKF(!(nav & ~(unsigned)DOCUMENT_URL_NAV_ALL),
+            "a Document's address was set with the provenance %#x, which names a component other than the path, "
+            "the query and the fragment", nav);
     url = document_address_example(ctx, address);
     DCHECK(url[0] != '\0',
            "a Document's URL was set to nothing — every caller of this has already parsed and serialized a URL "
@@ -4647,7 +4647,7 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
     d->addr->bytes = doc_addr_intern(d, url ? url : "");
     d->addr->value = JS_NewString(ctx, url ? url : "");
     CHECK(!JS_IsException(d->addr->value), "document: OOM naming a document's address");
-    d->addr->nav = DOCUMENT_URL_NAV_QUERY | DOCUMENT_URL_NAV_FRAGMENT;
+    d->addr->nav = DOCUMENT_URL_NAV_ALL;
     doc_addr_assert_agrees(ctx, d);
     /* §7.4's about base URL, which has no setter: the parse asks for a base URL at the first `<base>` or
        `<iframe>` it inserts. No flow can read it yet, so nothing is captured. */

@@ -441,13 +441,14 @@ void document_message_routes(JSContext *ctx, bool *frame, bool *opener);
    and clears it for one it wrote, and a traversal installs the bits its session history entry holds. */
 void document_set_url(JSContext *ctx, JSValue address, unsigned nav);
 
-/* The components of this realm's active document's address that still hold the bytes of the navigation that
-   created the Document — URL §4.1's query and fragment, which the page has not written since. A Document is born
-   with both; HTML §7.2.4's setters, §7.2.5's push/replace state and a fragment navigation clear the component they
-   write and keep the one they copy, so a read after a page's write answers the page's value and not the
-   navigation's. */
+/* The components of this realm's active document's address that still hold the bytes of the navigation that created the
+   Document: URL §4.1's path, query and fragment, which the page has not written since. A Document is born with all
+   three; HTML §7.2.4's setters, §7.2.5's push/replace state and a fragment navigation clear the component they write
+   and keep the one they copy, so a read after a page's write answers the page's value and not the navigation's. */
 #define DOCUMENT_URL_NAV_QUERY    1u
 #define DOCUMENT_URL_NAV_FRAGMENT 2u
+#define DOCUMENT_URL_NAV_PATH     4u
+#define DOCUMENT_URL_NAV_ALL      (DOCUMENT_URL_NAV_PATH | DOCUMENT_URL_NAV_QUERY | DOCUMENT_URL_NAV_FRAGMENT)
 unsigned document_url_nav(JSContext *ctx);
 
 /* THIS REALM'S ACTIVE DOCUMENT'S ADDRESS AS A VALUE — the SAME address `document_url` answers in bytes, as the
