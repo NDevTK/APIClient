@@ -12,7 +12,6 @@
 #include "core/canvas/canvas_text.h"
 #include "core/css/css_filter.h"
 #include "core/css/css_shorthand.h"
-#include "core/css/css_computed_value.h"
 #include "core/css/css_font_family.h"
 #include "core/css/css_font_shorthand.h"
 #include "core/css/css_length.h"
@@ -38,22 +37,15 @@ struct CanvasTextGlyph {
 
 /* The font-relative lengths of a `font` value are the canvas element's own font's. */
 typedef struct {
-    JSContext         *realm;
-    lxb_dom_element_t *canvas;
-    double             size;      /* a filter's: the context's own font size */
+    JSContext *realm;
+    CssPx      em;
+    double     size;      /* a filter's: the context's own font size */
 } CanvasFontBase;
-
-static CssPx cf_base_size(const CanvasFontBase *b)
-{
-    /* §4.12.5.1.5: a canvas with no computed value of 'font-size' takes 10px. */
-    if (b->canvas == NULL || !node_is_connected(lxb_dom_interface_node(b->canvas))) return css_px(10.0);
-    return css_font_size_px(b->canvas);
-}
 
 static CssPx cf_metric(void *ctx, CssFontMetric which)
 {
     const CanvasFontBase *b = ctx;
-    CssPx em = cf_base_size(b);
+    CssPx em = b->em;
 
     switch (which) {
     case CSS_FONT_METRIC_REM: return css_default_font_size(b->realm);
@@ -73,10 +65,10 @@ static double cf_size(CanvasFontBase *b, const char *value)
 
     if (!css_length_parse(b->realm, &metrics, value, CSS_KEYWORDS_FONT_SIZE, &len)) return -1;
     if (len.kind == CSS_LENGTH_ABSOLUTE) return len.px.px;
-    if (len.kind != CSS_LENGTH_KEYWORD) return css_length_resolve_pct(len, cf_base_size(b)).px;
+    if (len.kind != CSS_LENGTH_KEYWORD) return css_length_resolve_pct(len, b->em).px;
     if (len.keyword == CSS_KEYWORD_LARGER || len.keyword == CSS_KEYWORD_SMALLER)
-        return css_relative_size_px(cf_base_size(b), len.keyword == CSS_KEYWORD_LARGER).px;
-    if (len.keyword == CSS_KEYWORD_MATH) return cf_base_size(b).px;
+        return css_relative_size_px(b->em, len.keyword == CSS_KEYWORD_LARGER).px;
+    if (len.keyword == CSS_KEYWORD_MATH) return b->em.px;
     return css_font_size_for_keyword(b->realm, len.keyword, false, false).px;
 }
 
@@ -138,10 +130,24 @@ static void cf_add_families(CfText *t, const CssFontFamilyList *list)
     }
 }
 
-char *canvas_font_specified(JSContext *realm, lxb_dom_element_t *canvas, const char *value)
+bool canvas_font_reads_style(const char *value)
+{
+    char *size = css_font_shorthand_is_system_font(value) ? NULL : css_font_shorthand_component(value, "font-size"), *unit;
+    double n, px;
+    bool reads = false;
+
+    if (size != NULL) {
+        n = strtod(size, &unit);
+        reads = unit == size || !css_length_absolute_px(unit, strlen(unit), n, &px);
+        free(size);
+    }
+    return reads;
+}
+
+char *canvas_font_specified(JSContext *realm, CssPx em, const char *value)
 {
     static const char *const LONGHAND[5] = { "font-style", "font-weight", "font-variant-caps", "font-size", "font-family" };
-    CanvasFontBase base = { realm, canvas, 0 };
+    CanvasFontBase base = { realm, em, 0 };
     CssFontFamilyList families = { 0 };
     CfText t = { 0 };
     char *c[5], number[64];
@@ -190,7 +196,7 @@ static CssPx cf_filter_metric(void *ctx, CssFontMetric which)
 
 bool canvas_filter_effects(JSContext *realm, const char *value, const char *font, FilterEffect **out, uint32_t *n)
 {
-    CanvasFontBase base = { realm, NULL, 10 };
+    CanvasFontBase base = { realm, css_px(10.0), 10 };
     CssFontMetrics metrics = { cf_filter_metric, &base, NULL };
     char *specified = css_filter_specified(value), *size;
 

@@ -14,16 +14,17 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include <lexbor/dom/dom.h>
-
 #include "quickjs.h"
 #include "core/canvas/canvas_state.h"
+#include "core/css/css_length.h"
 #include "core/graphics/filter_effect.h"
 #include "core/graphics/raster_path.h"
 
-/* The string `ctx.font` answers after `value` is assigned to it on `canvas`'s context, malloc'd, or NULL for a value the
-   setter ignores: one outside CSS's `font` grammar, or a CSS-wide keyword. */
-char *canvas_font_specified(JSContext *realm, lxb_dom_element_t *canvas, const char *value);
+/* The string `ctx.font` answers after `value` is assigned to it on a canvas whose computed 'font-size' is `em`, malloc'd,
+   or NULL for a value the setter ignores: one outside CSS's `font` grammar, or a CSS-wide keyword. */
+char *canvas_font_specified(JSContext *realm, CssPx em, const char *value);
+/* Whether that string depends on `em`: the size is not an absolute length. */
+bool canvas_font_reads_style(const char *value);
 
 /* The pixels a `letterSpacing` or `wordSpacing` string is at a font size of `size`: a number and a length unit, or
    -infinity for anything else, which the setters ignore. */

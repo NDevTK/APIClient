@@ -24,12 +24,12 @@
 #include "core/canvas/canvas_radii.h"
 #include "core/canvas/canvas_rendering_context_2d.h"
 #include "core/canvas/canvas_state.h"
+#include "core/canvas/canvas_computed_style.h"
 #include "core/canvas/canvas_text.h"
 #include "core/canvas/image_data.h"
 #include "core/canvas/path_2d.h"
 #include "core/canvas/text_metrics.h"
 #include "core/css/css_color.h"
-#include "core/css/css_computed_value.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/geometry/dom_matrix.h"
@@ -42,6 +42,7 @@
 #include "core/realm.h"
 #include "core/timing/thread_work.h"
 #include "solver/concolic.h"
+#include "solver/flow.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* The interface's members, whose magic each body dispatches on. The attributes come first. */
@@ -150,6 +151,17 @@ static int32_t ctx2d_int(JSContext *ctx, JSValueConst st, const char *name)
 
     DCHECK(JS_IsNumber(v), "a 2D context state field this component alone writes is not a Number");
     JS_ToInt32(ctx, &out, v);
+    JS_FreeValue(ctx, v);
+    return out;
+}
+
+/* A path's count kept in the state, or -1 for none. */
+static double ctx2d_count(JSContext *ctx, JSValueConst st, const char *name)
+{
+    JSValue v = JS_GetPropertyStr(ctx, st, name);
+    double out = -1;
+
+    if (JS_IsNumber(v)) JS_ToFloat64(ctx, &out, v);
     JS_FreeValue(ctx, v);
     return out;
 }
@@ -568,13 +580,68 @@ static JSValue js_ctx2d_set_keyword(JSContext *ctx, JSValueConst this_val, JSVal
     return JS_UNDEFINED;
 }
 
+/* ---- what a member reads of its canvas's computed style ------------------------------------------------------- */
+
+#define CANVAS_STYLE_STAGES(X) \
+    X(CS_STYLE, "HTML §4.12.5.1.5 Text styles — the canvas element's computed style, then the member")
+enum { IDL_STEP_STAGE_BASE(CANVAS_STYLE_STAGES) CANVAS_STYLE_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const CANVAS_STYLE_STEPS[] = { CANVAS_STYLE_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+static void ctx2d_style_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    canvas_style_ask_visit(ctx, st, v);
+}
+
+/* The element of the context's canvas, held by the context. */
+static lxb_dom_element_t *ctx2d_canvas_element(JSContext *ctx, JSValueConst st)
+{
+    JSValue canvas = JS_GetPropertyStr(ctx, st, "canvas");
+    lxb_dom_element_t *el = lxb_dom_interface_element(node_of(canvas));
+
+    JS_FreeValue(ctx, canvas);
+    return el;
+}
+
+/* The canvas's computed style as canvas_style_ask_step answers it. The direction, which every text drawn under a
+   `direction` of `inherit` reads, is kept in the context's slots beside the running path's counts of the writes it can
+   change at, so a chart's labels ask the cascade once. */
+static int ctx2d_direction_step(JSContext *ctx, JSStepHdr *hdr, void *ask, JSValueConst st, bool *rtl)
+{
+    uint64_t tree = 0, inputs = 0;
+    bool kept = flow_running_tree_writes(&tree) != NULL;
+    CanvasComputedStyle style;
+    int rc;
+
+    flow_running_cascade_writes(&inputs);
+    if (kept && ctx2d_count(ctx, st, "styleTree") == (double)tree &&
+        ctx2d_count(ctx, st, "styleInputs") == (double)inputs) {
+        *rtl = ctx2d_bool(ctx, st, "styleRtl");
+        return 0;
+    }
+    rc = canvas_style_ask_step(ctx, hdr, ask, ctx2d_canvas_element(ctx, st), &style);
+    if (rc) return rc;
+    *rtl = style.rtl;
+    if (kept) {
+        /* The style change event the ask ran may have written; the counts are those the answer was read at. */
+        flow_running_tree_writes(&tree);
+        flow_running_cascade_writes(&inputs);
+        JS_SetPropertyStr(ctx, st, "styleTree", JS_NewFloat64(ctx, (double)tree));
+        JS_SetPropertyStr(ctx, st, "styleInputs", JS_NewFloat64(ctx, (double)inputs));
+        JS_SetPropertyStr(ctx, st, "styleRtl", JS_NewBool(ctx, style.rtl));
+    }
+    return 0;
+}
+
 /* §4.12.5.1.5 "Text styles"' string attributes, `font` (canvas_font_specified), `letterSpacing`, `wordSpacing` and `lang`,
    and §4.12.5.1.20 "Filters"' `filter`. A value the attribute does not take is ignored. */
-static JSValue js_ctx2d_set_text(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
+static int js_ctx2d_set_text(JSContext *ctx, JSStepHdr *hdr, void *ask, int argc, JSValueConst *argv,
+                             JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
-    JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), next, canvas, *field;
+    int magic = idl_step_magic(hdr), rc;
+    JSValue st = ctx2d_state_of(ctx, hdr->this_val, NAMES[magic]), next, *field;
+    CanvasComputedStyle style = canvas_initial_style();
     FilterEffect *effects = NULL;
-    lxb_dom_node_t *n;
+    lxb_dom_element_t *canvas;
     JSContext *realm;
     CanvasState *s;
     const char *text, *filter, *used;
@@ -583,17 +650,25 @@ static JSValue js_ctx2d_set_text(JSContext *ctx, JSValueConst this_val, JSValueC
     uint32_t count = 0;
     bool taken = true;
 
-    if (JS_IsException(st)) return JS_EXCEPTION;
-    text = ctx2d_text(ctx, val, &len);
+    (void)argc; (void)cb_result; (void)out_cb; (void)out_argc;
+    if (JS_IsException(st)) return JS_STEP_ABRUPT;
+    text = ctx2d_text(ctx, argv[0], &len);
     if (text == NULL) {
         JS_FreeValue(ctx, st);
-        return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
+        return JS_HasException(ctx) ? JS_STEP_ABRUPT : JS_STEP_DONE;
     }
-    canvas = JS_GetPropertyStr(ctx, st, "canvas");
-    n = node_of(canvas);
-    realm = document_active_realm_of(lxb_dom_interface_node(n->owner_document));
+    canvas = ctx2d_canvas_element(ctx, st);
+    if (magic == M_FONT && canvas_font_reads_style(text)) {
+        rc = canvas_style_ask_step(ctx, hdr, ask, canvas, &style);
+        if (rc) {
+            JS_FreeCString(ctx, text);
+            JS_FreeValue(ctx, st);
+            return rc;
+        }
+    }
+    realm = document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(canvas)->owner_document));
     if (magic == M_FONT) {
-        font = canvas_font_specified(realm, lxb_dom_interface_element(n), text);
+        font = canvas_font_specified(realm, style.font_size, text);
         taken = font != NULL;
     } else if (magic == M_LETTER_SPACING || magic == M_WORD_SPACING) {
         taken = isfinite(canvas_text_spacing(text, 10));
@@ -622,11 +697,16 @@ static JSValue js_ctx2d_set_text(JSContext *ctx, JSValueConst this_val, JSValueC
         JS_FreeValue(ctx, next);
     }
     free(font);
-    JS_FreeValue(ctx, canvas);
     JS_FreeCString(ctx, text);
     JS_FreeValue(ctx, st);
-    return JS_UNDEFINED;
+    *presult = JS_UNDEFINED;
+    return JS_STEP_DONE;
 }
+
+static const IdlStepDecl SET_TEXT_DECL = {
+    js_ctx2d_set_text, sizeof(CanvasStyleAsk), ctx2d_style_visit, NULL,
+    "HTML §4.12.5.1.5 CanvasTextDrawingStyles' string attributes and §4.12.5.1.20 filter", CANVAS_STYLE_STEPS
+};
 
 /* §4.12.5.1.10's fillStyle and strokeStyle setters, whose union's object arms cross as themselves, and §4.12.5.1.19's
    shadowColor. A string that is no CSS color is ignored. An sRGB colour is held at the bitmap's eight bits a component,
@@ -1337,18 +1417,21 @@ static const IdlStepDecl IMAGE_DECL = {
 
 /* fillText(text, x, y, maxWidth), strokeText of the same, and measureText(text). A text wider than `maxWidth` is squeezed
    to it. */
-static JSValue js_ctx2d_draw_text(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
+static int js_ctx2d_draw_text(JSContext *ctx, JSStepHdr *hdr, void *ask, int argc, JSValueConst *argv,
+                              JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
-    JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), canvas, d, out = JS_UNDEFINED;
+    int magic = idl_step_magic(hdr), rc = 0;
+    JSValue st = ctx2d_state_of(ctx, hdr->this_val, NAMES[magic]), d, out = JS_UNDEFINED;
     double x = 0, y = 0, most = INFINITY, squeeze = 1;
     const CanvasState *s;
     RasterPath user, device;
     const char *text;
     CanvasText t;
     size_t len;
-    bool rtl;
+    bool rtl = false;
 
-    if (JS_IsException(st)) return JS_EXCEPTION;
+    (void)cb_result; (void)out_cb; (void)out_argc;
+    if (JS_IsException(st)) return JS_STEP_ABRUPT;
     if (magic != M_MEASURE_TEXT) {
         x = ctx2d_number(ctx, argv[1]);
         y = ctx2d_number(ctx, argv[2]);
@@ -1361,13 +1444,17 @@ static JSValue js_ctx2d_draw_text(JSContext *ctx, JSValueConst this_val, int arg
     if (text == NULL || !isfinite(x) || !isfinite(y)) {
         if (text != NULL) JS_FreeCString(ctx, text);
         JS_FreeValue(ctx, st);
-        return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
+        return JS_HasException(ctx) ? JS_STEP_ABRUPT : JS_STEP_DONE;
     }
-    canvas = JS_GetPropertyStr(ctx, st, "canvas");
     d = ctx2d_drawing(ctx, st);
     s = canvas_state_of(d);
-    rtl = s->direction == CANVAS_DIRECTION_INHERIT && node_is_connected(node_of(canvas)) &&
-          css_computed_keyword_is(lxb_dom_interface_element(node_of(canvas)), "direction", CSS_KEYWORD_RTL);
+    if (s->direction == CANVAS_DIRECTION_INHERIT) rc = ctx2d_direction_step(ctx, hdr, ask, st, &rtl);
+    if (rc) {
+        JS_FreeValue(ctx, d);
+        JS_FreeCString(ctx, text);
+        JS_FreeValue(ctx, st);
+        return rc;
+    }
     canvas_text_prepare(ctx, s, text, len, rtl, &t);
     if (magic == M_MEASURE_TEXT) {
         out = text_metrics_new(ctx, &t.metrics);
@@ -1388,10 +1475,15 @@ static JSValue js_ctx2d_draw_text(JSContext *ctx, JSValueConst this_val, int arg
     canvas_text_free(&t);
     JS_FreeCString(ctx, text);
     JS_FreeValue(ctx, d);
-    JS_FreeValue(ctx, canvas);
     JS_FreeValue(ctx, st);
-    return out;
+    *presult = out;
+    return JS_IsException(out) ? JS_STEP_ABRUPT : JS_STEP_DONE;
 }
+
+static const IdlStepDecl DRAW_TEXT_DECL = {
+    js_ctx2d_draw_text, sizeof(CanvasStyleAsk), ctx2d_style_visit, NULL,
+    "HTML §4.12.5.1.12 fillText(), strokeText() and measureText()", CANVAS_STYLE_STEPS
+};
 
 /* ---- §4.12.5.1.16 "Pixel manipulation" -------------------------------------------------------------------------- */
 
@@ -1719,7 +1811,7 @@ void canvas_rendering_context_2d_init(JSContext *ctx)
     for (i = 0; i < sizeof SET_KEYWORD / sizeof SET_KEYWORD[0]; i++)
         g_id[SET_KEYWORD[i]] = idl_setter_id(ctx, IDL_DOMSTRING, false, js_ctx2d_set_keyword, SET_KEYWORD[i]);
     for (i = 0; i < sizeof SET_TEXT / sizeof SET_TEXT[0]; i++)
-        g_id[SET_TEXT[i]] = idl_setter_id(ctx, IDL_DOMSTRING, false, js_ctx2d_set_text, SET_TEXT[i]);
+        g_id[SET_TEXT[i]] = idl_setter_id_step(ctx, IDL_DOMSTRING, false, &SET_TEXT_DECL, SET_TEXT[i]);
     g_id[M_SMOOTHING] = idl_setter_id(ctx, IDL_BOOLEAN, false, js_ctx2d_set_smoothing, M_SMOOTHING);
     g_id[M_SHADOW_COLOR] = idl_setter_id(ctx, IDL_DOMSTRING, false, js_ctx2d_set_color, M_SHADOW_COLOR);
     g_id[M_STROKE_STYLE] = idl_setter_id(ctx, IDL_STRING_UNLESS_IFACE, false, js_ctx2d_set_color, M_STROKE_STYLE);
@@ -1758,11 +1850,11 @@ void canvas_rendering_context_2d_init(JSContext *ctx)
     idl_optional_from(3);
     g_id[M_CREATE_PATTERN] = idl_method_id_step(ctx, PATTERN, 2, NULL, 0, &IMAGE_DECL, M_CREATE_PATTERN);
     idl_arg_iface(0, canvas_image_source_is, "CanvasImageSource");
-    ctx2d_declare(ctx, M_FILL_TEXT, TEXT, 4, js_ctx2d_draw_text);
+    g_id[M_FILL_TEXT] = idl_method_id_step(ctx, TEXT, 4, NULL, 0, &DRAW_TEXT_DECL, M_FILL_TEXT);
     idl_optional_from(3);
-    ctx2d_declare(ctx, M_STROKE_TEXT, TEXT, 4, js_ctx2d_draw_text);
+    g_id[M_STROKE_TEXT] = idl_method_id_step(ctx, TEXT, 4, NULL, 0, &DRAW_TEXT_DECL, M_STROKE_TEXT);
     idl_optional_from(3);
-    ctx2d_declare(ctx, M_MEASURE_TEXT, TEXT, 1, js_ctx2d_draw_text);
+    g_id[M_MEASURE_TEXT] = idl_method_id_step(ctx, TEXT, 1, NULL, 0, &DRAW_TEXT_DECL, M_MEASURE_TEXT);
     ctx2d_declare(ctx, M_IS_POINT_IN_PATH, POINT, 4, js_ctx2d_is_point);
     idl_arg_iface(0, ctx2d_path_2d_is, "Path2D");
     idl_optional_from(2);

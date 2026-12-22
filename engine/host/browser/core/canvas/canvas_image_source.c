@@ -7,7 +7,6 @@
 #include "quickjs-step.h"
 #include "core/canvas/canvas_flush.h"
 #include "core/canvas/canvas_image_source.h"
-#include "core/css/css_computed_value.h"
 #include "core/dom/node.h"
 #include "core/graphics/affine.h"
 #include "core/html/html_canvas_element.h"
