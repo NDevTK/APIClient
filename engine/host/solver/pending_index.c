@@ -727,6 +727,12 @@ long pending_index_declined_total(void) { return g_declined_total; }
 long pending_index_dropped_total(void)  { return g_dropped_total; }
 long pending_index_keyed_now(void)      { return g_keyed_n; }
 
+void pending_index_records_each(void (*fn)(JSValueConst rec, void *opaque), void *opaque)
+{
+    for (uint32_t i = 0; i < g_rec_buckets; i++)
+        for (const PendIndexMember *m = g_by_rec[i]; m; m = m->hnext) fn(m->rec, opaque);
+}
+
 void pending_index_reset(JSContext *ctx)
 {
     PendIndexNode *n;
