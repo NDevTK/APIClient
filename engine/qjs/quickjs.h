@@ -5029,6 +5029,10 @@ JS_EXTERN JSValue JS_NewCFunction2(JSContext *ctx, JSCFunction *func,
    JS_IntrinsicName answers it in that realm; the definition replaces a creation name minted during the setup
    of a realm a path made. */
 JS_EXTERN void JS_SetDefName(JSContext *ctx, JSValueConst v, const char *spelling);
+/* Names builtin `fn` of `ctx`, which host code defines on `home` under the function name `name`, by that definition,
+   where JS_IntrinsicName names `home` by its class slot or as the global object; does nothing for another home, for a
+   value that is no C function, and for a function already defined elsewhere. */
+JS_EXTERN void JS_SetDefHome(JSContext *ctx, JSValueConst fn, JSValueConst home, const char *name);
 JS_EXTERN JSValue JS_NewCFunction3(JSContext *ctx, JSCFunction *func,
                                    const char *name,
                                    int length, JSCFunctionEnum cproto, int magic,
