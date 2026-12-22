@@ -10,7 +10,7 @@ static void probes_recordrank(const char *js, Probe *tab, int *n) {
                                          "\"attackerNeeds\":{\"common\":true", NULL };
     static const char *const me[] = { "\"kind\":\"absent-arm\",\"name\":\"", "__rrUser", NULL };
     static const char *const me_none[] = { "\"assumes\":[[]", NULL };
-    static const char *const acct[] = { "\"kind\":\"absent-read\",\"name\":\"", "__rrAcct", NULL };
+    static const char *const acct[] = { "\"kind\":\"absent-arm\",\"name\":\"", "__rrAcct", NULL };
     static const char *const plain[] = { "\"assumes\":[[]]", "\"attackerNeeds\":false", NULL };
     static const char *const name[] = { "\"common\":false", "\"delivery\":\"navigable-name\"",
                                         "!\"delivery\":\"address\"", NULL };
@@ -32,8 +32,8 @@ static void probes_recordrank(const char *js, Probe *tab, int *n) {
           "the absent global as present" },
         { "rr-me-not-free", "/api/rr-me", me_none, "the request behind `window.__rrUser` states a path that "
           "assumed nothing, though every path to it takes the absent global as present", 1 },
-        { "rr-acct-assumes", "/api/rr-acct", acct, "the request composed from `__rrAcct` does not state the read "
-          "past its throw" },
+        { "rr-acct-assumes", "/api/rr-acct", acct, "the request composed from `__rrAcct` does not state the arm "
+          "that took it as present" },
         { "rr-plain-free", "/api/rr-plain", plain, "the request every path sends does not state a path that "
           "assumed nothing, or is marked" },
         { "rr-name-only", "/api/rr-name", name, "the request rooted only in window.name does not state window.name "
