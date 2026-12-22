@@ -20649,7 +20649,8 @@ static int engine_sched_slice(void) {
                "answered and delivered, so its mark was laid while it still had work");
         /* A peer's queued question or record is due at a point on the member's own clock, which its clock-move
            rungs reach without the host, so a member holding one rests only inside a task (a synchronous ask) or on a
-           reply the host still owes. HTML §8.1.7.3 Processing model runs one task at a time, so it may hold one due
+           reply the host still owes, or, where the clock is paced, before a deadline that precedes the due point
+           (event_loop_paced_wait). HTML §8.1.7.3 Processing model runs one task at a time, so it may hold one due
            after its current task began; one due before was queued when step 2.1 chose that task, so a timeline
            re-executed up to its due point owes it. */
         {
@@ -20657,7 +20658,7 @@ static int engine_sched_slice(void) {
             const int queued = flow_perform_pending(m) + flow_deliver_pending(m);
             const int64_t least = engine_peer_due_least(m);
 
-            DCHECKF(flow_held(m) || flow_cold(m) || queued == 0 || flow_blocked(m) ||
+            DCHECKF(flow_held(m) || flow_cold(m) || queued == 0 || flow_blocked(m) || m->paced_until > 0.0 ||
                         pending_host_outstanding(m->pending),
                     "the frontier reported a stall while a member between tasks holds %d queued peer operation(s) "
                     "and %d routed record(s) — their due points are on its own reply clock, so a rung that moves the "

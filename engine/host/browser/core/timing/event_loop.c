@@ -813,6 +813,25 @@ static bool el_paced_holds(JSContext *ctx, JSValueConst when)
     return el_example_ms(ctx, when, &ms) && engine_paced_holds(ms);
 }
 
+/* Whether the arrival next on the running flow's reply clock is already at hand (a peer's record or operation, or an
+   answer the host has given) and due before `when`: nothing in it waits for real time, so its task comes first. */
+static bool el_arrival_at_hand_before(JSContext *ctx, JSValueConst when)
+{
+    const Flow *f = flow_running();
+    char what[EL_ARRIVAL_WHAT_MAX];
+    int64_t due = 0, reply = pending_next_due(f->pending);
+    int peer = engine_peer_arrival_ahead(f, &due, what, sizeof what);
+    double ms;
+
+    if (reply > 0 && (!peer || reply <= due)) {
+        if (pending_next_due_owed(f->pending)) return false;
+        due = reply;
+    } else if (!peer) {
+        return false;
+    }
+    return el_example_ms(ctx, when, &ms) && due - (int64_t)el_num_get(ctx, g_atom_origin) < el_unit_at_or_after(ms);
+}
+
 bool event_loop_paced_wait(JSContext *ctx)
 {
     JSValue best = JS_UNDEFINED, now;
@@ -822,7 +841,7 @@ bool event_loop_paced_wait(JSContext *ctx)
     if (!engine_clock_paced()) return false;
     if (el_earliest_deadline(ctx, &best, &name) >= 0) {
         now = event_loop_now(ctx);
-        holds = event_loop_before(ctx, now, best) && el_paced_holds(ctx, best);
+        holds = event_loop_before(ctx, now, best) && !el_arrival_at_hand_before(ctx, best) && el_paced_holds(ctx, best);
         JS_FreeValue(ctx, now);
     }
     JS_FreeValue(ctx, best);
