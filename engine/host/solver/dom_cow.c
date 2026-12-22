@@ -1465,7 +1465,9 @@ static bool dom_node_is_flows(const lxb_dom_node_t *n) { return cow_gen_is_runni
    against the links it recorded, which holds only while every later link of the node is captured as well: a
    node removed from the document and then appended to a fragment of the flow's own would otherwise be
    reinserted into the document while the fragment still lists it. Generation 0 is older than every fork, so
-   the stamp is right in every world and only ever widens what is captured. */
+   the stamp is right in every world and only ever widens what is captured. The parent of a captured link stops
+   being the flow's own with it: the entry places its node beside a sibling, so every later change of that child
+   list has to be undone before the entry is. */
 static void dom_node_leave_flows(lxb_dom_node_t *n) { n->generation = 0; }
 
 
@@ -1723,7 +1725,8 @@ static bool dom_entry_created_root(const DomUndo *u)
    Asked of the node through `node`, so the block's entries and a sold member's creation list share it. */
 static bool dom_created_root_is_owned(const lxb_dom_node_t *root)
 {
-    return dom_claim_holds(root) || (root->type == LXB_DOM_NODE_TYPE_DOCUMENT && root->generation != 0);
+    return dom_claim_holds(root) ||
+           (root->type == LXB_DOM_NODE_TYPE_DOCUMENT && (root->generation != 0 || root->claimed));
 }
 static bool dom_created_node_owned(const lxb_dom_node_t *n)
 {
@@ -1888,6 +1891,7 @@ bool dom_cow_note_created_document(lxb_html_document_t *dom)
     u.kind = 5; u.doc = dom;
     dom_undo_push(u);
     dom_capture_end();
+    lxb_dom_interface_node(dom)->claimed = true;   /* its generation goes when a captured link names it as parent */
     return true;
 }
 
@@ -2359,6 +2363,7 @@ void lxb_dom_capture_insert(lxb_dom_node_t *parent, lxb_dom_node_t *node) {
     dom_undo_push(u);
     dom_capture_end();
     dom_node_leave_flows(node);
+    dom_node_leave_flows(parent);
 }
 
 /* A kind-2 entry holds the node and the position it sat at, read off the tree before the unlink NULLs it. A node
@@ -2383,6 +2388,7 @@ void lxb_dom_capture_remove(lxb_dom_node_t *node) {
     dom_undo_push(u);
     dom_capture_end();
     dom_node_leave_flows(node);
+    dom_node_leave_flows(node->parent);
 }
 
 /* ---- HTML §13.2.6 "Tree construction"'s DOM writes, as this file's own — see dom_cow.h ---------------------
