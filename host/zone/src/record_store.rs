@@ -354,6 +354,8 @@ pub struct RecordStore {
     index: Index,
     /// The next change's sequence number.
     seq: u64,
+    /// The changes filed after the store was released, which no file holds.
+    unwritten: u64,
     reporters: ReporterId,
     /// The solver panel's rows.
     feed: Feed,
@@ -398,6 +400,7 @@ impl RecordStore {
             parts: BTreeMap::new(),
             index: Index::load(dir),
             seq: 1,
+            unwritten: 0,
             reporters: RESTORED,
             feed: Feed::default(),
             gap_totals: HashMap::new(),
@@ -415,12 +418,18 @@ impl RecordStore {
     }
 
     /// The profile's files closed and touched no more, so another host may open the store: what is filed after stays
-    /// in this session's memory, which its last results still read.
+    /// in this session's memory, which its last results still read, and is counted (`unwritten`).
     pub fn release(&mut self) {
         self.index.file = None;
         for p in self.parts.values_mut() {
             p.file = None;
         }
+    }
+
+    /// How many changes were filed after the store was released: known to this session, and to no later one unless a
+    /// park's member replays to them.
+    pub fn unwritten(&self) -> u64 {
+        self.unwritten
     }
 
     /// `partition`'s sets, read from its file at the first ask. The file's name is a digest of the partition,
@@ -556,7 +565,10 @@ impl RecordStore {
                 part.compact(&r.partition);
             }
         }
-        let (stem, plain) = (part.stem.clone(), part.plain());
+        let (stem, plain, released) = (part.stem.clone(), part.plain(), part.file.is_none());
+        if released {
+            self.unwritten += out.added as u64;
+        }
         self.index.state(&stem, plain);
         self.seq = seq;
         out
@@ -1346,6 +1358,7 @@ mod tests {
         assert_eq!(s.partition_size("https://a.test"), 2);
         assert_eq!(s.partition_size("https://b.test"), 1);
         assert_eq!(s.profile_size(), 3);
+        assert_eq!(s.unwritten(), 2, "what no file holds is counted");
         assert_eq!(d.open().profile_size(), 1, "the next host reads what stood");
     }
 
