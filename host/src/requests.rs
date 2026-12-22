@@ -223,6 +223,7 @@ impl Held {
         &mut self,
         at: InstanceId,
         d: &DocumentFetch<'_>,
+        not_before: Instant,
     ) -> Option<(&'static [u8], Paused)> {
         let r = self.redirects.get_mut(d.redirect?).filter(|r| {
             r.instance == at
@@ -237,7 +238,8 @@ impl Held {
         {
             return None;
         }
-        Some((r.reach, r.fetch.asked_by(d.provenance, d.driven, d.pinned)))
+        let marks = (d.provenance, d.driven, d.pinned);
+        Some((r.reach, r.fetch.asked_by(marks, not_before)))
     }
 
     /// Instance `at` ended, so no arm of it names its responses again.
@@ -443,7 +445,7 @@ pub fn answer(
     let doc = &seated.record;
     let reach = reach_word(doc.record.reach);
     // A load going on past a redirect the zone stopped at, whose target the instance's policies admitted.
-    if let Some((reach, fetch)) = held.follow_redirect(at, &d) {
+    if let Some((reach, fetch)) = held.follow_redirect(at, &d, not_before) {
         return Ok(Asked::Fetching(
             zone.resume(net, fetch),
             Rendezvous {
@@ -826,7 +828,7 @@ mod tests {
             format!("{doc}\t{marks}\tiframe\t\tGET\t\t-\t{token}\t{url}")
         };
         let mut follows = |at, l: String| {
-            held.follow_redirect(at, &parse_document_fetch(&l).unwrap())
+            held.follow_redirect(at, &parse_document_fetch(&l).unwrap(), Instant::now())
                 .is_some()
         };
         let (page, tool) = ("derived\tundriven\tunpinned", "forced\tdriven\tpinned");
@@ -842,7 +844,7 @@ mod tests {
         held.end(at);
         let l = line("d", page, &token, to);
         assert!(
-            held.follow_redirect(at, &parse_document_fetch(&l).unwrap())
+            held.follow_redirect(at, &parse_document_fetch(&l).unwrap(), Instant::now())
                 .is_none()
         );
     }

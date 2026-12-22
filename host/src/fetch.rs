@@ -162,13 +162,19 @@ pub struct Paused {
 }
 
 impl Paused {
-    /// The rest of the fetch, asked by a path with these marks: the egress decision reads what asks now, never what
-    /// asked first.
-    pub fn asked_by(&self, provenance: Reach, driven: Driven, pinned: Pinned) -> Paused {
+    /// The rest of the fetch, asked by a path with these marks at the moment `not_before`: the egress decision and the
+    /// moment the request leaves read what asks now, never what asked first. The page has the redirect when it asks to
+    /// go on, so that moment is no earlier than the first one.
+    pub fn asked_by(
+        &self,
+        (provenance, driven, pinned): (Reach, Driven, Pinned),
+        not_before: Instant,
+    ) -> Paused {
         let mut p = self.clone();
         p.f.r.provenance = provenance;
         p.f.r.driven = driven;
         p.f.r.pinned = pinned;
+        p.f.r.not_before = not_before;
         p
     }
 }
@@ -2267,16 +2273,21 @@ pub(crate) mod tests {
     fn a_followed_redirect_is_judged_by_who_follows() {
         let mut z = zone_fetch();
         let stopped = paused_at("https://b.test/x");
+        let later = stopped.f.r.not_before + std::time::Duration::from_secs(3600);
         let mut page = stopped
-            .asked_by(Reach::Derived, Driven::Undriven, Pinned::Unpinned)
+            .asked_by((Reach::Derived, Driven::Undriven, Pinned::Unpinned), later)
             .f;
+        assert!(page.r.not_before == later);
         let Ok((h, _)) = z.hop_facts(&mut page) else {
             panic!("the page's own act was stopped at the redirect's target");
         };
         assert!(h.refusal.is_none() && h.answerer == Answerer::Person);
 
         let mut forced = stopped
-            .asked_by(Reach::Forced, Driven::Driven, Pinned::Pinned)
+            .asked_by(
+                (Reach::Forced, Driven::Driven, Pinned::Pinned),
+                Instant::now(),
+            )
             .f;
         forced.r.role = Role::Solving;
         let Ok((h, _)) = z.hop_facts(&mut forced) else {
