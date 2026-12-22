@@ -538,8 +538,12 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
                         p.layers.is_empty(),
                         "the session shows only composed pictures"
                     );
-                    apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
-                        .expect("a picture the protocol admitted is a frame")
+                    let [r, g, b] = p.canvas;
+                    ui::Page {
+                        frame: apiclient_compositor::Frame::new(p.width, p.height, p.rgba)
+                            .expect("a picture the protocol admitted is a frame"),
+                        canvas: u32::from_be_bytes([0, r, g, b]),
+                    }
                 });
                 if to.send(f).is_ok() {
                     waker.wake();

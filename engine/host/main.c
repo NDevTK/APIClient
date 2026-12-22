@@ -192,6 +192,10 @@ static size_t               g_paint_title_n;
  * from the same standing world. */
 static int                  g_paint_loaded;
 
+/* The canvas colour of the frame the image is of (core/paint/document_paint.h's document_paint_canvas_color), white
+ * where no frame was painted. */
+static uint32_t             g_paint_canvas_color;
+
 /* The documents that joined this agent after it was rooted (`qjs_join`'s realms and trees), held because this
  * host gives them back: `qjs_teardown` frees exactly what `qjs_*` allocated. It answers no question about the
  * agent; the world registry names documents and navigable.c owns the §7.4 child realms. An unfreed joined realm is
@@ -2155,6 +2159,7 @@ static const uint8_t *paint_document(JSContext *docctx)
     frame = docctx != NULL ? painted_frame_last(docctx) : NULL;
     g_paint_framed = frame != NULL;
     g_paint_loaded = docctx != NULL && document_completely_loaded(docctx);
+    g_paint_canvas_color = frame != NULL ? document_paint_canvas_color(frame) : 0xffffffu;
     {
         size_t n = 0;
         const char *t = frame != NULL ? document_paint_title(frame, &n) : "";
@@ -2363,6 +2368,13 @@ QJS_EXPORT int qjs_paint_loaded(void)
 {
     DCHECK(g_painted, "whether a picture's document was loaded was asked before one was rendered");
     return g_paint_loaded;
+}
+
+/* The canvas colour of the frame that picture is of, 0xRRGGBB, which the window shows where it has no pixel. */
+QJS_EXPORT unsigned qjs_paint_canvas_color(void)
+{
+    DCHECK(g_painted, "a picture's canvas colour was asked before one was rendered");
+    return g_paint_canvas_color;
 }
 
 QJS_EXPORT unsigned qjs_paint_title_bytes(void)
