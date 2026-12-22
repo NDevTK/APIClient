@@ -2189,6 +2189,36 @@ mod tests {
         );
     }
 
+    /// Two addresses no run determined are one endpoint where they come from one place, and two where they do not.
+    #[test]
+    fn an_unknown_address_is_its_source_s() {
+        let dir = Scratch::new("unknown-address");
+        let mut s = dir.open();
+        let mut r = s.reporter("https://a.test");
+        for (id, from) in [(A, "{f.arg0}"), (B, "{g.arg0}")] {
+            let mut v: Value =
+                serde_json::from_str(&shaped_line(id, &[from, "/token"])).expect("a row");
+            v["resolved"] = Value::Null;
+            assert!(s.records(&mut r, &record_page(&[v.to_string()])).is_empty());
+        }
+        let groups = |s: &RecordStore| -> Vec<(String, usize)> {
+            let rows = s.feed().rows().filter_map(|r| match r {
+                Row::Group(g) => Some((g.key.origin.clone(), g.records.len())),
+                _ => None,
+            });
+            let mut v: Vec<_> = rows.collect();
+            v.sort();
+            v
+        };
+        let two = [("{f.arg0}".to_owned(), 1), ("{g.arg0}".to_owned(), 1)];
+        assert_eq!(groups(&s), two);
+        let mut v: Value =
+            serde_json::from_str(&shaped_line(B, &["{f.arg0}", "/token"])).expect("a row");
+        v["resolved"] = Value::Null;
+        assert!(s.records(&mut r, &record_page(&[v.to_string()])).is_empty());
+        assert_eq!(groups(&s), [("{f.arg0}".to_owned(), 2)]);
+    }
+
     /// A batch is of each operation it states, on both sides, and an operation the solver has no name for takes any.
     #[test]
     fn an_operation_is_an_endpoint() {
