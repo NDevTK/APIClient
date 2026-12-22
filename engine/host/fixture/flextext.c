@@ -12,7 +12,7 @@ static void probes_flextext(const char *js, Probe *tab, int *n) {
         { "flextext-inline", "/api/flextext/inline", "OK3", "an anonymous item's text is not where Chrome puts it" },
     };
     Probe rows[COUNTOF(R)];
-    char quoted[64];
+    char quoted[96];
     unsigned i;
 
     for (i = 0; i < COUNTOF(R); i++) {
@@ -21,7 +21,10 @@ static void probes_flextext(const char *js, Probe *tab, int *n) {
 
         snprintf(quoted, sizeof quoted, "\"%s\"", R[i].addr);
         fold_row(&t, &w, !!strstr(js, quoted), "NOT REACHED: there is no record of the row's address");
-        fold_row(&t, &w, param_value_is(js, R[i].addr, "v", R[i].want), R[i].why);
+        /* The unforced run's request: a comparison over an environment fact forks, and its equal arm would agree
+           whatever the value. */
+        snprintf(quoted, sizeof quoted, "https://x.test%s?v=%s", R[i].addr, R[i].want);
+        fold_row(&t, &w, tf_seen_unforced(quoted), R[i].why);
         rows[i] = (Probe){ R[i].row, t, "/api/flextext/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));
