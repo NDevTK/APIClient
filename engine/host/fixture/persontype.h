@@ -3,10 +3,11 @@
    after three characters and a Backspace, `selectionStart`, and where a character goes after a script set the value. Then a
    number field: a letter it refuses, a text that is no number yet, one that is none after all, and the step an arrow key
    makes, each with its events, the value and `badInput`. The values are Chrome 159.0.8154.112's for the same keys.
-   One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
-   defines before including it. */
+   One of test_forced.c's exploring documents (its TF_DOCS table), run as the person's world. It ends with TF_CANVAS_INK,
+   which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_PERSONTYPE_H
 #define ENGINE_HOST_FIXTURE_PERSONTYPE_H
+#include "fixture/person_keys.h"
 #ifndef TF_CANVAS_INK
 #error "a fixture document is included before TF_CANVAS_INK, the page ink every document ends with"
 #endif
@@ -21,21 +22,13 @@ static const char HTML_PERSONTYPE[] =
     "ptL.push([t.slice(0,2),e.inputType,e.data,ptN.value,ptN.validity.badInput].join('.'));"
     "if(t==='change')fetch('/api/pt-number?v='+ptL.join('_'))})});"
     "ptE.focus();"
+    TF_PERSON_KEYS_JS("pt")
+    "addEventListener('keyup',function(){setTimeout(tfNext,40)});addEventListener('load',tfNext);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
 
-/* The person's keys as the person's world states them (`person.act`'s fields), each pressed and released, after the document
-   completed, due on no reply. */
-#define TF_PERSONTYPE_EVENT(pressed, key, text) \
-    "key\t\tdocument\t{\"pressed\":" pressed ",\"repeat\":false,\"key\":\"" key "\",\"code\":\"\",\"text\":\"" text \
-    "\",\"location\":0,\"keyCode\":0,\"modifiers\":0}\tnone\tcomplete"
-#define TF_PERSONTYPE_KEY(key, text) TF_PERSONTYPE_EVENT("true", key, text), TF_PERSONTYPE_EVENT("false", key, "")
-static const char *const TF_PERSONTYPE_ACTS[] = {
-    TF_PERSONTYPE_KEY("a", "a"), TF_PERSONTYPE_KEY("b", "b"), TF_PERSONTYPE_KEY("Backspace", ""),
-    TF_PERSONTYPE_KEY("@", "@"), TF_PERSONTYPE_KEY("c", "c"), TF_PERSONTYPE_KEY("z", "z"),
-    TF_PERSONTYPE_KEY("a", "a"), TF_PERSONTYPE_KEY(".", "."), TF_PERSONTYPE_KEY("2", "2"), TF_PERSONTYPE_KEY("e", "e"),
-    TF_PERSONTYPE_KEY("Backspace", ""), TF_PERSONTYPE_KEY("ArrowUp", ""),
-};
+/* The person's keys. */
+static const char *const PERSONTYPE_KEYS[] = { "a", "b", "Backspace", "@", "c", "z", "a", ".", "2", "e", "Backspace", "ArrowUp" };
 
 #endif

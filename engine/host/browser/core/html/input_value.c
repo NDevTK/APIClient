@@ -87,6 +87,7 @@
 #include "core/html/number_text.h"
 #include "core/html/input_value.h"
 #include "core/html/number_microsyntax.h"
+#include "core/html/text_control_change.h"
 #include "core/html/text_control_selection.h"
 #include "core/idl_args.h"
 #include "core/dom/attr.h"   /* attr_value_concolic — the `value` attribute's concolic value */
@@ -930,6 +931,7 @@ void input_value_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
        value unchanged for every state that defines no algorithm, so "if one is defined" is its own switch and
        not a condition restated here. */
     iv_text_drop(ctx, el);
+    text_control_change_drop(ctx, el);
     own = iv_dirty(el);
     if (!JS_IsUninitialized(own)) {
         bool changed = false;
