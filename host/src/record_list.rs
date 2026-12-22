@@ -1064,6 +1064,27 @@ mod tests {
             "sent by this page \u{B7} 3 times \u{B7} answered 200"
         );
         assert_eq!(l.count(Section::Requests), (2, 2));
+        let Row::Observed(mut users) = sent(RequestKind::Call, "users/7") else {
+            unreachable!()
+        };
+        users.key.template = vec![
+            Part::Literal("users".to_owned()),
+            Part::Param {
+                before: String::new(),
+                behind: String::new(),
+                name: "users id".to_owned(),
+                basis: Basis::Likely,
+            },
+        ];
+        let q = &mut users.requests[0].params;
+        let mut id = q[0].clone();
+        (id.name, id.location) = ("users id".to_owned(), "path".to_owned());
+        q.insert(0, id);
+        let many = record_detail::observed_address(&users);
+        assert_eq!(many, "/users/<user id>?q=b%20c", "it held several values");
+        users.requests[0].params[0].examples.truncate(1);
+        let one = record_detail::observed_address(&users);
+        assert_eq!(one, "/users/b%20c?q=b%20c", "and here one");
         l.act(PanelIntent::Row(2), &shown).unwrap();
         let d = l
             .view(room(99), &feed, &[])
