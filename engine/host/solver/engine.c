@@ -10090,11 +10090,27 @@ static int engine_orphan_take_resume(JSContext *ctx, Flow *f) {
     return engine_orphan_take(ctx, f);
 }
 
-/* The product's name of a drive of the body whose locator is `hash` (solver/novelty.h's NOVELTY_DRIVE). */
-static NoveltyId engine_drive_identity(uint64_t hash) {
+/* The product's name of the drive `f` is, the last member of its chain (solver/novelty.h's NOVELTY_DRIVE): the body's
+   locator, folded, where a person's or the attacker's act calls the body, with the distinct bodies earlier acts of the
+   path called. An act meets the page in the state earlier ones left, so a message after a click is not the message
+   that was tried before any click, while a second click in a row is the first again.
+   A heuristic, which only orders drives: its evidence is a fixture (refireclickmsg), whose page offers both acts at
+   every tick, so that by the first message after a click the message alone had been driven 24 times. */
+static NoveltyId engine_drive_identity(const Flow *f) {
+    const int last = f->orphan_chain_n - 1;
+    uint64_t hash = f->orphan_chain[last], before = 0;
     char loc[17];
     const char *fields[1] = { loc };
 
+    DCHECK(last >= 0 && hash == f->orphan_hash, "a drive was named that is not the last member of its chain");
+    for (int i = 0; f->orphan_acts[last] && i < last; i++) {
+        int j = 0;
+
+        if (!f->orphan_acts[i] || f->orphan_chain[i] == f->orphan_chain[last]) continue;
+        while (j < i && !(f->orphan_acts[j] && f->orphan_chain[j] == f->orphan_chain[i])) j++;
+        if (j == i) before += (f->orphan_chain[i] ^ (f->orphan_chain[i] >> 29)) * 0xbf58476d1ce4e5b9ull;
+    }
+    hash += before;
     snprintf(loc, sizeof loc, "%016llx", (unsigned long long)hash);
     return novelty_id(NOVELTY_DRIVE, fields, 1);
 }
@@ -10157,7 +10173,7 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
        Written after the assembly's rank-neutral equality, because the drive is an arrival at the discoverer's
        coordinate and not a branch of its work. */
     flow_stand_at(sib, FLOW_SITE_DRIVE, JS_OrphanHash(ctx, fn), sib->pc.framed_work, sib->pc.path_work, (uint32_t)sib->pc.birth_share);
-    flow_set_orphan_seen(sib, (int64_t)novelty_drive_seen(engine_drive_identity(hash)));
+    flow_set_orphan_seen(sib, (int64_t)novelty_drive_seen(engine_drive_identity(sib)));
     /* Where it enters the queue, asserted at the one entry that manufactures its own work: a drive entering at
        virtual time zero would carry the full optimism bonus ahead of the backlog, and a bundle has thousands of
        uncalled functions. It is assembled as a sibling, so flow_fork_inherit hands it the discovering flow's
@@ -10182,7 +10198,7 @@ static void engine_drive_dispatch(JSContext *ctx, Flow *f) {
     DCHECK(flow_frame(f) == NULL, "a minted drive holds a frame before its first dispatch built its call");
     f->dispatch_due = 0;
     /* The drive's exploration starts here, so here it is counted against the next drive of its body. */
-    novelty_drive_explored(engine_drive_identity(f->orphan_hash), (unsigned)f->orphan_seen, f->visits);
+    novelty_drive_explored(engine_drive_identity(f), (unsigned)f->orphan_seen, f->visits);
     act = f->orphan_acts[f->orphan_chain_n - 1];
     flow_install_base(f, ctx, engine_orphan_call(ctx, f->fn, f->orphan_argc, f->orphan_hash, f->call_pos, act));
     if (act_is_typing(act)) engine_orphan_type(ctx, f->fn, f->orphan_hash, f->call_pos);

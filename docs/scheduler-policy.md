@@ -16,6 +16,8 @@ The thread has three claims: the page's own run a half, and of the other half a 
 
 Two members the order ranks level go by birth, the one whose path had done less work at its birth first, and then the older. The birth count alone filed everything a running path mints in one quantum ahead of what a shorter path minted a moment later, so a listener's second act waited behind every first act of a page with a timer. This too rests on a fixture (refireclickmsg) and awaits a site.
 
+A drive's optimism falls with the drives of its body already explored, and a drive an act calls counts apart for each set of acts its path took before it, so a message after a click is new when only messages alone were tried. Its evidence is the same fixture.
+
 Inside each share the current Level 2 policy is one WFQ: accumulated emitted value, the flow's search fitness, a UCB optimism bonus counting service at the code site a flow stands at on the family's account (so arms minted at one site share one count and an arm reaching unserved code outranks a crowd; a running flow stands at the code it executes, re-read at each quantum of the service it gives under a page frame, never where a slice ends), minus work aging; a flow resting on an assumption ranks behind the observed world by a price per assumption.
 
 The price is a floor under the service count of the optimism bonus: the site a priced flow stands at reads as served at least that much per assumption. It ranks such a flow by the one order every flow is ranked by, so it is no tier by construction, but the price is of the size of a minute's work and has no measured basis, so on many sites a run ends before an assumed flow is first dispatched.
