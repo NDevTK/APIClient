@@ -47,6 +47,11 @@
                                         an `img` */
 #include "core/html/image_input_type.h"   /* image_input_bitmap — an Image Button's image */
 #include "core/image/bitmap_image.h"      /* an image's decoded frame, and the decode a paint steps */
+#include "core/layout/box_baseline.h"
+#include "core/dom/pseudo_element.h"
+#include "core/graphics/raster_path.h"
+#include "core/graphics/rasterizer.h"
+#include "core/layout/list_marker.h"
 #include "core/layout/block_flow.h"  /* CSS 2.2 §9.2.1.1's TWO shapes of one inline formatting context */
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"   /* css-display-3 §2.5's spliced child sequence — the range this walk steps */
@@ -1438,6 +1443,111 @@ static bool bp_replaced_iframe(BpState *st, lxb_dom_element_t *el)
     return true;
 }
 
+/* An ellipse in the box (`x`, `y`, `w`, `h`) as four cubic curves, whose control points stand 4(√2-1)/3 of a radius out. */
+static void bp_ellipse_path(RasterPath *p, double x, double y, double w, double h)
+{
+    const double rx = w / 2, ry = h / 2, cx = x + rx, cy = y + ry, k = 0.5522847498307936;
+
+    raster_path_move_to(p, cx + rx, cy);
+    raster_path_bezier_curve_to(p, cx + rx, cy + k * ry, cx + k * rx, cy + ry, cx, cy + ry);
+    raster_path_bezier_curve_to(p, cx - k * rx, cy + ry, cx - rx, cy + k * ry, cx - rx, cy);
+    raster_path_bezier_curve_to(p, cx - rx, cy - k * ry, cx - k * rx, cy - ry, cx, cy - ry);
+    raster_path_bezier_curve_to(p, cx + k * rx, cy - ry, cx + rx, cy - k * ry, cx + rx, cy);
+    raster_path_close_path(p);
+}
+
+/* The image of ::marker record `marker` at `left`, on the baseline at `baseline`. */
+static void bp_marker_image(BpState *st, lxb_dom_element_t *marker, const ListMarkerImage *image, CssPx left, CssPx baseline)
+{
+    JSContext *realm = document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(marker)->owner_document));
+    JSValue img = style_image_bitmap(realm, image->url);
+    uint32_t w = 0, h = 0;
+    DisplayMark m;
+
+    if (!JS_IsObject(img)) {
+        bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
+    } else {
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_IMAGE;
+        m.whole_px = 1;
+        bitmap_image_size(st->ctx, img, &w, &h);
+        m.image.orientation = bitmap_image_drawn_orientation(
+            st->ctx, img, !css_computed_keyword_is(marker, "image-orientation", CSS_KEYWORD_NONE));
+        m.image.filter = bp_image_filter(marker);
+        m.rect[0] = display_px(left);
+        m.rect[1] = display_px(css_px_sub(baseline, image->height));
+        m.rect[2] = display_px(image->width);
+        m.rect[3] = display_px(image->height);
+        if (bp_style_bitmap(st, pseudo_element_from(marker)->originating, image->url, img, w, h, &m.image.bitmap))
+            display_list_append(st->out, &m);
+    }
+    JS_FreeValue(st->ctx, img);
+}
+
+/* The symbol of ::marker record `marker`, whose box runs from `left` to `right` with its text's baseline at `baseline`
+   (Blink's TextFragmentPainter::PaintSymbol and list_marker.h's symbol box): on whole pixels, in the marker's colour; a circle
+   is stroked one pixel wide, and a disclosure triangle points down or to the line's end. */
+static bool bp_marker_symbol(BpState *st, lxb_dom_element_t *marker, CssPx left, CssPx right, CssPx baseline)
+{
+    static const double DOWN[3][2] = { { 0, 0.07 }, { 0.5, 0.93 }, { 1, 0.07 } };
+    static const double ASIDE[3][2] = { { 0, 0 }, { 0.86, 0.5 }, { 0, 1 } };
+    const ListMarkerSymbol symbol = list_marker_symbol(marker);
+    const ListMarkerSymbolBox b = list_marker_symbol_box(marker);
+    const bool rtl = css_computed_keyword_is(marker, "direction", CSS_KEYWORD_RTL);
+    CssPx at = rtl ? css_px_sub(right, css_px_add(b.start, b.size)) : css_px_add(left, b.start);
+    double x = floor(at.px + 0.5), y = floor(baseline.px - b.above.px + 0.5);
+    double w = floor(at.px + b.size.px + 0.5) - x, h = floor(baseline.px - b.above.px + b.size.px + 0.5) - y;
+    DisplayPath dp;
+    DisplayMark m;
+    RasterPath p;
+
+    if (!css_computed_keyword_is(marker, "visibility", CSS_KEYWORD_VISIBLE)) {
+        bp_decline(st, BOX_PAINT_DECLINE_NO_CHARACTERS);
+        return true;
+    }
+    memset(&m, 0, sizeof m);
+    if (!css_used_color(marker, "color", &m.color)) return false;
+    m.kind = symbol == LIST_MARKER_SYMBOL_SQUARE ? DISPLAY_MARK_FILL_RECT : DISPLAY_MARK_PATH;
+    m.rect[0] = display_px(css_px(x - 1));
+    m.rect[1] = display_px(css_px(y - 1));
+    m.rect[2] = display_px(css_px(w + 2));
+    m.rect[3] = display_px(css_px(h + 2));
+    if (symbol == LIST_MARKER_SYMBOL_SQUARE) {
+        m.rect[0] = display_px(css_px(x));
+        m.rect[1] = display_px(css_px(y));
+        m.rect[2] = display_px(css_px(w));
+        m.rect[3] = display_px(css_px(h));
+        display_list_append(st->out, &m);
+        return true;
+    }
+    raster_path_init(&p);
+    if (symbol == LIST_MARKER_SYMBOL_DISC || symbol == LIST_MARKER_SYMBOL_CIRCLE) {
+        bp_ellipse_path(&p, x, y, w, h);
+    } else {
+        for (int i = 0; i < 3; i++) {
+            const double *v = symbol == LIST_MARKER_SYMBOL_DISCLOSURE_OPEN ? DOWN[i] : ASIDE[i];
+            /* Blink's GetCanonicalDisclosurePath is over the box before it is snapped to pixels. */
+            double px = at.px + b.size.px * (rtl ? 1 - v[0] : v[0]), py = baseline.px - b.above.px + b.size.px * v[1];
+
+            if (i == 0) raster_path_move_to(&p, px, py);
+            else raster_path_line_to(&p, px, py);
+        }
+        raster_path_close_path(&p);
+    }
+    memset(&dp, 0, sizeof dp);
+    dp.v = p.v;
+    dp.ops = (uint32_t)p.n;
+    dp.m[0] = dp.m[3] = 1;
+    dp.stroke = symbol == LIST_MARKER_SYMBOL_CIRCLE;
+    dp.width = 1;
+    dp.miter_limit = 4;
+    dp.fill_rule = RASTER_FILL_NONZERO;
+    m.path = display_list_add_path(st->out, &dp);
+    display_list_append(st->out, &m);
+    raster_path_free(&p);
+    return true;
+}
+
 /* CSS 2.1 §E.2 "Painting order"'s TWO "the replaced content, atomically" ITEMS, WHICH ARE ONE PRODUCER UNDER
  * TWO STEPS — its step 7.1, "If the element is a block-level replaced element, then: the replaced content,
  * atomically", and the third arm of its step 7.2.1 item 4, "For inline-level replaced elements: the replaced
@@ -1488,6 +1598,7 @@ static bool bp_replaced_iframe(BpState *st, lxb_dom_element_t *el)
 static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    CssPx rect[4];
 
     DCHECK(replaced_element_of(el).replaced,
            "CSS 2.1 §E.2 \"Painting order\"'s replaced content was asked of an element core/layout/"
@@ -1495,6 +1606,19 @@ static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
            "and both of this function's callers test it — core/paint/paint_order.c for step 7.1 and the "
            "step 7.2.1 enumeration for item 4's third arm — so an element here is those two tests and that "
            "component having come apart");
+    if (pseudo_element_from(el) != NULL) {   /* an inside marker drawn as a symbol, whose box lies on the baseline */
+        ListMarkerImage image;
+        CssPx right, bottom;
+
+        element_view_bounding_box_served_px(el, rect, BP_ASKER);
+        right = css_px_add(rect[0], rect[2]);
+        bottom = css_px_add(rect[1], rect[3]);
+        if (!list_marker_image(el, &image)) return bp_marker_symbol(st, el, rect[0], right, bottom);
+        bp_marker_image(st, el, &image,
+                        css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL) ? css_px_sub(right, image.width) : rect[0], bottom);
+        free(image.url);
+        return true;
+    }
     if (lxb_html_tree_node_is(n, LXB_TAG_IMG)) return bp_replaced_image(st, el);
     if (lxb_html_tree_node_is(n, LXB_TAG_CANVAS)) return bp_replaced_canvas(st, el);
     if (lxb_html_tree_node_is(n, LXB_TAG_INPUT)) return bp_replaced_image(st, el);
@@ -1947,10 +2071,7 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
         }
         /* css-lists-3 §3.5's outside marker box "is placed outside the principal block box", so it is not a box
            "in that line box" and step 7.2.1 lays nothing for it — the arm core/layout/line_box.c's fill takes.
-           NAMED RESIDUAL — not covered: the marker box's own marks, at the place in the painting order §3.5
-           leaves to the UA ("CSS does not specify the precise location of the marker box or its position in
-           the painting order"). Next diff: a paint offer for the marker box over §3.2's marker string, once
-           css-counter-styles-3 generates it. Absence shows as list items painting no bullet or number. */
+           Its marks are bp_outside_marker's. */
         if (box_tree_child_is_marker(member)) {
             DCHECK(block_flow_child_kind(parent, member) == BLOCK_FLOW_CHILD_OUTSIDE_MARKER,
                    "a pseudo-element member of a list item's inline formatting context was classified as "
@@ -2623,6 +2744,68 @@ static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
     return ok;
 }
 
+/* The marker of list item `el`, where it is outside: a box beside the item's border edge, whose baseline is the item's first
+   one, or whose top is the item's where it has none (Blink's UnpositionedListMarker).
+   Named residual. Not covered: a float at the item's first line, which Chrome 159 moves the marker past. Next diff: the
+   line's band (core/layout/float_placement.h) added to the marker's place. Absence shows as the bullets of a list beside a
+   left float lying over it. */
+static bool bp_outside_marker(BpState *st, lxb_dom_element_t *el)
+{
+    const BlockFlowRun whole = { NULL, NULL };
+    lxb_dom_element_t *marker;
+    const LineBoxAvailableWidth none = line_box_available_width_stated(css_px(0));
+    CssPx rect[4], baseline, width, text_baseline, unused, rise, lead, edge, out;
+    ListMarkerImage image;
+    bool rtl;
+
+    if (st->selected || !list_marker_is_outside(el)) return true;
+    marker = list_marker_pseudo_element(el);
+    if (!css_computed_keyword_is(marker, "visibility", CSS_KEYWORD_VISIBLE)) {
+        bp_decline(st, BOX_PAINT_DECLINE_NO_CHARACTERS);
+        return true;
+    }
+    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    rtl = css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL);
+    edge = rtl ? css_px_add(rect[0], rect[2]) : rect[0];
+    rise = css_font_ascent_px(marker);
+    lead = css_px_sub(css_used_line_height_px(marker), css_px_add(rise, css_font_descent_px(marker)));
+    rise = css_px_add(rise, css_px_atom("Blink CalculateLeadingSpace: floor(leading / 2)", &lead, 1, floor(lead.px / 2.0)));
+    baseline = css_px_add(rect[1], box_first_baseline(el, &baseline) ? baseline : rise);
+    if (list_marker_image(marker, &image)) {
+        out = list_marker_outside_offset(marker, image.width);
+        bp_marker_image(st, marker, &image, rtl ? css_px_add(edge, css_px_sub(out, image.width)) : css_px_sub(edge, out), baseline);
+        free(image.url);
+        return true;
+    }
+    if (list_marker_symbol(marker) != LIST_MARKER_SYMBOL_NONE) {
+        out = list_marker_outside_offset(marker, css_px(0));
+        return rtl ? bp_marker_symbol(st, marker, edge, css_px_add(edge, out), baseline)
+                   : bp_marker_symbol(st, marker, css_px_sub(edge, out), edge, baseline);
+    }
+    if (!line_box_sequence_caret(marker, whole, none, 0, false, &unused, &text_baseline)) return true;
+    /* The text is laid out in the width its box shrinks to fit. */
+    out = list_marker_outside_offset(marker, width = used_value_content_px(marker, false));
+    return bp_context_text(st, marker, whole, none, rtl ? css_px_add(edge, css_px_sub(out, width)) : css_px_sub(edge, out),
+                           css_px_sub(baseline, text_baseline));
+}
+
+/* What the painter above reads of `el`. False ("not yet") at the first that parked. */
+static bool bp_outside_marker_ask(lxb_dom_element_t *el)
+{
+    const BlockFlowRun whole = { NULL, NULL };
+    lxb_dom_element_t *marker;
+    CssPx unused;
+    bool has;
+
+    if (!list_marker_ask(el)) return false;
+    if (!list_marker_is_outside(el)) return true;
+    marker = list_marker_pseudo_element(el);
+    return box_first_baseline_ask(el, &has, &unused) &&
+           (list_marker_symbol(marker) != LIST_MARKER_SYMBOL_NONE ||
+            (used_value_content_ask(marker, false, &unused) &&
+             line_box_glyphs_ask(marker, whole, line_box_available_width_stated(css_px(0)))));
+}
+
 /* The caret of the editing host `el` where it has no content, on the line it has all the same. */
 static bool bp_empty_host_caret(BpState *st, lxb_dom_element_t *el)
 {
@@ -2749,7 +2932,8 @@ static bool bp_content(BpState *st, lxb_dom_element_t *el)
     bool ok;
 
     if (html_form_input_state(lxb_dom_interface_node(el)) == INPUT_STATE_COLOR) return bp_color_swatch(st, el);
-    if (kind == CONTROL_TEXT_NONE) return bp_line_boxes(st, el) && bp_empty_host_caret(st, el);
+    if (kind == CONTROL_TEXT_NONE)
+        return bp_outside_marker(st, el) && bp_line_boxes(st, el) && bp_empty_host_caret(st, el);
     memset(&area, 0, sizeof area);
     memset(&edge, 0, sizeof edge);
     element_view_bounding_box_served_px(el, rect, BP_ASKER);
@@ -3015,6 +3199,7 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
     size_t n = 0, i;
     bool establishes, ready = true;
 
+    if (!bp_outside_marker_ask(el)) return false;
     if (bp_is_table_part(el)) return bp_anon_cell_line_boxes_ask(el);
     if (flex_item_display_is_flex_container(css_computed_display(el))) return bp_anon_flex_line_boxes_ask(el);
     if (bp_is_grid_container(el)) return bp_anon_grid_line_boxes_ask(el);
