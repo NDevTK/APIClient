@@ -3659,6 +3659,11 @@ typedef struct JSConcolicHooks {
        §6.2.5.6 PutValue step 3.a's ToObject throw: asked by the property operators before their [[Get]] or [[Set]].
        0 where the path holds no value for it. */
     int (*base_nullish)(JSContext *ctx, JSValueConst base);
+    /* The unknown `value` a missing global name is answered with, as the running path has decided it: whether it took
+       the value as truthy, which only a bound name's is; and the path's decision that the name is unbound
+       (§6.2.5.5 GetValue step 2), after which the global object's property of that name reads as falsy. */
+    int (*global_bound)(JSContext *ctx, JSValueConst value);
+    void (*global_unbound)(JSContext *ctx, JSValueConst value);
     /* ECMAScript §21.3.2.28 Math.random ( ): the value of one call, OWNED — a Number in [+0, 1), or an unknown
        whose example is one. Derived from the asking flow's path and never from a clock, so a replay of the
        path answers the same, and distinct per call, so two calls are two unknowns. Required: the engine holds
@@ -3685,7 +3690,7 @@ typedef struct JSConcolicHooks {
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
     X(string_length_reached) X(json_parse) X(member_never_callable) X(member_get_never_throws)                  \
     X(import_namespace) X(has_property) X(to_str)                                                              \
-    X(builtin) X(predicate) X(match_program) X(lead) X(own_key_mint) X(base_nullish) X(key_owner)          \
+    X(builtin) X(predicate) X(match_program) X(lead) X(own_key_mint) X(base_nullish) X(global_bound) X(global_unbound) X(key_owner) \
     X(key_environment) X(lang_types) X(chain_holds) X(type_of) X(to_bool) X(is_array) X(add) X(cmp) X(rel)     \
     X(arith) X(key_name) X(own_keys_pred) X(key_read) X(example_held)
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
