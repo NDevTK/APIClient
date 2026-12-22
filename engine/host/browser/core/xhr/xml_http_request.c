@@ -2096,7 +2096,7 @@ static void xhr_record_endpoint(JSContext *ctx, const XhrData *d)
     uint32_t n = hl_len(ctx, d->author_headers), i;
     EndpointHeader *eh = NULL;
     const char **owned = NULL;   /* the 3n strings (name, value, root) borrowed for the call */
-    EndpointBody eb;
+    EndpointBody eb = endpoint_body(NULL, NULL, 0, EPB_UNSTATED);
     const EndpointBody *ebp = NULL;
     const char *method;
     char *body_ct = NULL;

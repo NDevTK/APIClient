@@ -41,7 +41,7 @@ static void audit_send_one(JSContext *ctx, const char *token, size_t len, const 
     static const char TYPE[] = "text/ping", BODY[] = "PING";
     EndpointHeader hdrs[4] = { { "Content-Type", TYPE, NULL }, { "Cache-Control", "max-age=0", NULL },
                                { "Ping-To", target_url, NULL } };
-    EndpointBody body = { TYPE, BODY, sizeof BODY - 1, EPB_SENT, NULL, 0, NULL };
+    EndpointBody body = endpoint_body(TYPE, BODY, sizeof BODY - 1, EPB_SENT);
     HeaderList hl = { 0 };
     FetchRequest req = { 0 };
     UrlRecord rec;

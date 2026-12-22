@@ -1343,7 +1343,7 @@ static void submit_record_unnavigated(JSContext *ctx, UrlRecord *action, int met
                                       size_t body_n)
 {
     EndpointHeader ct;
-    EndpointBody eb = { form_enctype_mime(enctype), body, body_n, EPB_SENT, NULL, 0, NULL };
+    EndpointBody eb = endpoint_body(form_enctype_mime(enctype), body, body_n, EPB_SENT);
     char *serialized;
     JSValue url;
 

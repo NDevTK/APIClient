@@ -207,7 +207,7 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
        Content-Type — because §1 states the method takes no custom request headers. */
     EndpointHeader hdrs[1];
     int nhdrs = 0;
-    EndpointBody eb = { NULL, NULL, 0 };
+    EndpointBody eb = endpoint_body(NULL, NULL, 0, EPB_UNSTATED);
     const EndpointBody *ebp = NULL;
     /* WHICH BYTES OF THE PAYLOAD THE PAGE DID NOT DETERMINE, projected out of the body state for the reason
        the header above is projected: the solver must not learn what a BodyState is. The same projection

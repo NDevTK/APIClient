@@ -2094,7 +2094,7 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         /* The surface's own form of the header list, which does not know HeaderList. */
         EndpointHeader *eh = NULL;
         int i;
-        EndpointBody eb;
+        EndpointBody eb = endpoint_body(NULL, NULL, 0, EPB_UNSTATED);
         const EndpointBody *ebp = NULL;
         EndpointBodySpan *espan = NULL;
         int nespan = 0;

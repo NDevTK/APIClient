@@ -353,7 +353,7 @@ static void navigable_record_destination(JSContext *ctx, const char *addr, JSVal
     if (post) {
         /* §7.4.5 step 6's request: method `POST`, the resource's body, and its content-type in the header list. */
         EndpointHeader ct = { "Content-Type", post->content_type, NULL };
-        EndpointBody body = { post->content_type, (const char *)post->body, post->body_len, EPB_SENT, NULL, 0, NULL };
+        EndpointBody body = endpoint_body(post->content_type, (const char *)post->body, post->body_len, EPB_SENT);
 
         endpoint_record(ctx, "POST", v, &ct, 1, &body, prov, driven, EPD_NAVIGATION, FETCH_CREDENTIALS_UNPLACED);
     } else {
