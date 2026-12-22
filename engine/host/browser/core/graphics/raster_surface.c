@@ -65,11 +65,11 @@ static double rs_clamp01(double v)
 
 uint8_t raster_surface_quantize(double v)
 {
-    double q = floor(rs_clamp01(v) * 255.0 + 0.5);
+    /* The conversion truncates, which rounds half up a number that is not negative. It is one instruction on every
+       host, where floor() is a call out of the module on an x86-64 without SSE4.1, and this runs per component. */
+    int q = (int)(rs_clamp01(v) * 255.0 + 0.5);
 
-    DCHECK(q >= 0.0 && q <= 255.0,
-           "a quantized component outside a byte — the operand is clamped to [0, 1] on the line above, so "
-           "this is this file's own arithmetic and never the number a cascade computed");
+    DCHECKF(q >= 0 && q <= 255, "a component clamped to [0, 1] quantized to %d", q);
     return (uint8_t)q;
 }
 
@@ -129,6 +129,13 @@ void raster_paint_span(void *user, int y, int x, int len, double coverage)
     if (as <= 0.0) return;      /* a fully transparent paint changes no byte, whatever the coverage */
 
     row = raster_surface_at(s, x, y);
+    if (as == 1.0) {            /* nothing of the backdrop is kept, so every pixel is the source's own */
+        const uint8_t px[4] = {raster_surface_quantize(sr), raster_surface_quantize(sg),
+                               raster_surface_quantize(sb), 255};
+
+        for (i = 0; i < len; i++) memcpy(row + (size_t)i * 4, px, 4);
+        return;
+    }
     for (i = 0; i < len; i++) {
         uint8_t *q = row + (size_t)i * 4;
         double ad = (double)q[3] / 255.0;
