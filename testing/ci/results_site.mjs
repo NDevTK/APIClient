@@ -3,7 +3,7 @@
 //   node testing/ci/results_site.mjs <ci-results checkout with its history> <out dir>
 //
 // It reads the result files the workflows publish, ci/<revision>/fixtures.md (testing/ci/fixture_table.sh) and
-// ci/<revision>/<os>-latest.md (testing/ci/report.sh), and states nothing they do not hold: a revision with no file is
+// ci/<revision>/wpt.md (testing/ci/wpt_table.sh) and ci/<revision>/<os>-latest.md (testing/ci/report.sh), and states nothing they do not hold: a revision with no file is
 // absent, and a document with no row is shown as one. Every string from a result is escaped, a page's own text among them.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -33,6 +33,16 @@ function fixtures(sha) {
   return { sha, at: when(path), run: field(text, 'run').split(' ')[0], counts, bad };
 }
 
+function wpt(sha) {
+  const path = `ci/${sha}/wpt.md`;
+  if (!existsSync(join(results, path))) return null;
+  const text = readFileSync(join(results, path), 'utf8');
+  const areas = [...text.matchAll(/^\| (\S+) \| (NO [A-Z]+|\d+) \| ?(\d*) ?\| ?(\d*) ?\| ?(\d*) ?\| ?(\d*) ?\| ?(\d*) ?\| ?(\d*) ?\|$/gm)]
+    .map(([, area, runs, pass, fail, notrun, aborted, errored]) => ({ area, runs, pass: +pass, fail: +fail, notrun: +notrun, aborted: +aborted, errored: +errored }));
+  if (!areas.length) throw new Error(`${path} holds no area`);
+  return { sha, at: when(path), run: field(text, 'run').split(' ')[0], areas };
+}
+
 function platform(sha, os) {
   const path = `ci/${sha}/${os}-latest.md`;
   if (!existsSync(join(results, path))) return null;
@@ -43,6 +53,7 @@ function platform(sha, os) {
 
 const shas = readdirSync(join(results, 'ci')).filter((d) => /^[0-9a-f]{40}$/.test(d));
 const runs = shas.map(fixtures).filter(Boolean).sort((a, b) => a.at.localeCompare(b.at));
+const wpts = shas.map(wpt).filter(Boolean).sort((a, b) => a.at.localeCompare(b.at));
 const OSES = ['ubuntu', 'windows', 'macos'];
 const matrix = shas.map((sha) => ({ sha, os: OSES.map((o) => platform(sha, o)) })).filter((m) => m.os.some(Boolean))
   .map((m) => ({ ...m, at: m.os.filter(Boolean).map((p) => p.at).sort().pop() })).sort((a, b) => b.at.localeCompare(a.at));
@@ -100,6 +111,22 @@ ${last.bad.map((b) => `<tr><td><code>${esc(b.doc)}</code></td><td>${b.mode === '
     `<td class="why">${esc(b.why)}</td></tr>`).join('\n')}
 </tbody></table></div>`;
 
+const all = (w, k) => w.areas.reduce((n, a) => n + (a[k] || 0), 0);
+const lastWpt = wpts[wpts.length - 1];
+/* The change from the run before it that holds the same area, so a run over fewer areas is not read as a loss. */
+const before = (a) => { for (const w of wpts.slice(0, -1).reverse()) { const b = w.areas.find((x) => x.area === a.area); if (b) return a.pass - b.pass; } return 0; };
+const signed = (n) => (n ? ` <span class="soft">${n > 0 ? '+' : '\u2212'}${Math.abs(n)}</span>` : '');
+const num = (n) => n.toLocaleString('en-US');
+const wptSection = !lastWpt ? '<p>No run has published them yet.</p>' : `
+<p>${link(lastWpt.sha)} ${esc(subject(lastWpt.sha))}<br>${day(utc(lastWpt.at))} · <a href="${esc(lastWpt.run)}">run</a></p>
+<div class="tiles">${tile(num(all(lastWpt, 'pass')), 'subtests pass')}${tile(num(all(lastWpt, 'fail')), 'fail', 'FAIL')}${tile(num(all(lastWpt, 'notrun')), 'not run', 'OTHER')}
+${tile(`${num(all(lastWpt, 'aborted'))} of ${num(lastWpt.areas.reduce((n, a) => n + (+a.runs || 0), 0))}`, 'test files stopped early', 'ABORT')}</div>
+<p class="soft">A test file that stopped early counts only the subtests it reached.</p>
+<div class="scroll"><table><thead><tr><th>Area</th><th>Files</th><th>Pass</th><th>Fail</th><th>Not run</th><th>Stopped early</th></tr></thead><tbody>
+${lastWpt.areas.map((a) => (/^NO/.test(a.runs) ? `<tr><td><code>${esc(a.area)}</code></td><td colspan="5"><i class="v-OTHER"></i>no result</td></tr>`
+    : `<tr><td><code>${esc(a.area)}</code></td><td class="num">${num(+a.runs)}</td><td class="num">${num(a.pass)}${signed(before(a))}</td><td class="num">${num(a.fail)}</td><td class="num">${num(a.notrun)}</td><td class="num">${num(a.aborted)}</td></tr>`)).join('\n')}
+</tbody></table></div>`;
+
 const cell = (p) => {
   if (!p) return '<td class="none">not run</td>';
   const red = p.steps.filter((s) => s.rc !== 0);
@@ -128,6 +155,7 @@ input{font:inherit;padding:4px 8px;border:1px solid var(--axis);border-radius:4p
 </style></head><body>
 <h1>APIClient test results</h1><p class="soft">Read from the runs' own result files on the ci-results branch. Built ${day(new Date().toISOString())}.</p>
 <h2>Fixture documents</h2>${fixtureSection}
+<h2>Web platform tests</h2>${wptSection}
 <h2>Host on each system</h2><p class="soft">Format, lints, the workspace's tests, the sandbox probe and the wire comparison with Chrome.</p>
 <div class="scroll"><table><thead><tr><th>Revision</th><th>Linux</th><th>Windows</th><th>macOS</th></tr></thead><tbody>
 ${matrix.slice(0, 25).map((m) => `<tr><td>${link(m.sha)} <span class="soft">${esc(subject(m.sha).slice(0, 80))}</span><br>${day(utc(m.at))}</td>${m.os.map(cell).join('')}</tr>`).join('\n')}
@@ -137,4 +165,4 @@ ${matrix.slice(0, 25).map((m) => `<tr><td>${link(m.sha)} <span class="soft">${es
 `;
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'index.html'), html);
-console.log(`${runs.length} fixture run(s), ${matrix.length} revision(s) on the systems, ${html.length} bytes`);
+console.log(`${runs.length} fixture run(s), ${wpts.length} web-platform-tests run(s), ${matrix.length} revision(s) on the systems, ${html.length} bytes`);

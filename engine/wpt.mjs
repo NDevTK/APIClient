@@ -1892,6 +1892,12 @@ const WPT_OWN_LEVEL = [
      unlisted subdirectories are mostly reftests; each is a decision for whoever takes it. */
   "css/css-grid"];
 
+/* `--areas` prints the areas a run with no argument measures, one a line. */
+if (process.argv[2] === "--areas") {
+  console.log([...WPT_PATHS.filter((p) => !WPT_PATHS.some((q) => p.startsWith(q + "/"))), ...WPT_OWN_LEVEL].join("\n"));
+  process.exit(0);
+}
+
 if (!existsSync(join(WPT_STORE, ".git"))) {
   /* No --depth 1: the corpus is pinned, and a depth-1 clone has only the tip — `git checkout bf4714d` in it
      fails with "reference is not a tree". The blob filter keeps a full-history clone cheap: it fetches commits

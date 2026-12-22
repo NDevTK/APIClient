@@ -4,7 +4,7 @@ name: pages
 
 on:
   workflow_run:
-    workflows: [fixtures, host-matrix]
+    workflows: [fixtures, host-matrix, wpt]
     types: [completed]
   workflow_dispatch:
 
