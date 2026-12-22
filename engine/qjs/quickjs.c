@@ -25718,7 +25718,8 @@ typedef struct JSArrayIterNext {
     JSValue obj;      /* the source, held across both reads (owned) */
     JSValue el;       /* the element, held across its read (owned) */
     JSValue result;   /* DONE (owned) */
-    JSValue pred;     /* a typed array's `index < len` over its unknown length (owned), held across its fork */
+    JSValue len_v;    /* the length where it is unknown (owned), JS_UNINITIALIZED where `len` is it */
+    JSValue pred;     /* `index < len_v` (owned), held across its fork */
     int64_t len, idx;
     int kind;
 } JSArrayIterNext;
@@ -84388,10 +84389,17 @@ enum { CCALL_NORMAL, CCALL_THROW };   /* the outcome fork's completions; the nor
    length forks, so the builtin's own step machine runs on every element a world has. ArraySpeciesCreate (slice,
    concat) takes IsArray false for an unknown (js_is_array tests the class) and creates an Array, which is what
    the constructor of a parsed reply's array, %Array%, creates too; concat's own IsArray is asked. */
-static bool js_concolic_call_forwards(JSValueConst fex)
+static bool js_concolic_call_forwards(JSContext *ctx, JSValueConst fex)
 {
     JSObject *fp = JS_VALUE_GET_OBJ(fex);
+    JSCFunctionType iter = { .generic_magic = js_create_array_iterator };
 
+    /* §23.1.3.5 entries, §23.1.3.19 keys and §23.1.3.38 values keep the receiver, and %ArrayIteratorPrototype%.next
+       reads it as the methods above do. */
+    if (JS_IsCFunction(ctx, fex, iter.generic, JS_ITERATOR_KIND_VALUE) ||
+        JS_IsCFunction(ctx, fex, iter.generic, JS_ITERATOR_KIND_KEY) ||
+        JS_IsCFunction(ctx, fex, iter.generic, JS_ITERATOR_KIND_KEY_AND_VALUE))
+        return true;
     if (fp->u.cfunc.cproto != JS_CFUNC_step) return false;
     return tramp_step_def_of(fex)->forwards_unknown_receiver != 0;
 }
@@ -84925,7 +84933,7 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
             }
         }
         /* An array callback method over an unknown receiver is the builtin's own call, receiver and all. */
-        if (runs && js_value_is_concolic(s->hdr.this_val) && js_concolic_call_forwards(fex)) {
+        if (runs && js_value_is_concolic(s->hdr.this_val) && js_concolic_call_forwards(ctx, fex)) {
             s->cb[0] = js_dup(s->hdr.this_val);
             for (i = 0; i < n; i++) s->cb[2 + i] = js_dup(s->hdr.argv[i]);
             s->hdr.stage = CCALL_FORWARD;
@@ -87734,6 +87742,7 @@ static int js_array_iter_next_step(JSContext *ctx, void *st, JSValue cb_result, 
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
         /* FIRST, before anything that can throw: the teardown frees exactly what the state holds. */
         s->obj = JS_UNDEFINED; s->el = JS_UNDEFINED; s->result = JS_UNDEFINED; s->pred = JS_UNINITIALIZED;
+        s->len_v = JS_UNINITIALIZED;
         s->len = 0; s->idx = 0; s->kind = JS_ITERATOR_KIND_VALUE;
         it = array_iter_reach(ctx, s->hdr.this_val, JS_CLASS_ARRAY_ITERATOR);
         if (!it) return -1;
@@ -87748,11 +87757,19 @@ static int js_array_iter_next_step(JSContext *ctx, void *st, JSValue cb_result, 
             if (is_typed_array(p->class_id)) {
                 if (typed_array_is_oob(p)) { JS_ThrowTypeErrorArrayBufferOOB(ctx); return -1; }
                 s->len = p->u.array.count;
+                s->len_v = js_dup(p->u.typed_array->length_unknown);
                 s->hdr.stage = AIN_INDEX;
             } else {
                 s->hdr.stage = AIN_LENGTH;
             }
         }
+    }
+    if (s->hdr.stage == AIN_LENGTH && s->hdr.len_phase == LEN_PH_GOT && js_value_is_concolic(cb_result)) {
+        /* An unknown length is asked against the one index this call is at, as the page's own `i < a.length` is. */
+        s->hdr.len_phase = LEN_PH_START;
+        s->len_v = cb_result;
+        cb_result = JS_UNDEFINED;
+        s->hdr.stage = AIN_INDEX;
     }
     if (s->hdr.stage == AIN_LENGTH) {
         /* LengthOfArrayLike: `? ToLength(? Get(O, "length"))`. js_get_length32 used ToUint32 instead, so a
@@ -87763,23 +87780,22 @@ static int js_array_iter_next_step(JSContext *ctx, void *st, JSValue cb_result, 
         s->hdr.stage = AIN_INDEX;
     }
     if (s->hdr.stage == AIN_INDEX) {
-        JSObject *ap = JS_VALUE_GET_OBJ(s->obj);
         int done;
 
         it = array_iter_reach(ctx, s->hdr.this_val, JS_CLASS_ARRAY_ITERATOR);
         DCHECK(it != NULL, "the array iterator lost its data across its own length read");
         s->idx = it->idx;
         done = s->idx >= s->len;
-        if (is_typed_array(ap->class_id) && !JS_IsUninitialized(ap->u.typed_array->length_unknown)) {
-            /* step 1.b.iii over a typed array whose length is an unknown: `index >= len` is a fork per
-               iteration, and the continuing arm reads past the example where the length is longer */
+        if (!JS_IsUninitialized(s->len_v)) {
+            /* step 1.b.iii over an unknown length: `index >= len` is a fork per iteration, and the continuing arm
+               reads past the example where the length is longer */
             int more;
 
             if (JS_IsUninitialized(s->pred)) {
                 JSValue sp[2];
 
                 sp[0] = js_int64(s->idx);
-                sp[1] = js_dup(ap->u.typed_array->length_unknown);
+                sp[1] = js_dup(s->len_v);
                 g_concolic.rel(ctx, sp + 2, OP_lt);
                 s->pred = sp[0];
             }
@@ -87829,6 +87845,7 @@ static void js_array_iter_next_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->result);
     v->val(ctx, &s->el);
     v->val(ctx, &s->obj);
+    v->val(ctx, &s->len_v);
     v->val(ctx, &s->pred);
 }
 
