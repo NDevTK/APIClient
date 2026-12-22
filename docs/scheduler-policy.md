@@ -12,7 +12,17 @@ Evidence for the halves (release host, twitch, 90 s backstop, one run each, 2026
 
 A search is on the half that runs it since 2026-12-22 (release host, twitch at 226507a40, 180 s, one run): 2,313 takes of uncalled bodies walked the whole heap each, 122 of 169 s of step time and no retired work, so the half that held them was never spent and the page's own run stood runnable and unserved. Most takes now read a list the path keeps of the closures it made, and a walk hands over everything it found.
 
-The thread has three claims: the page's own run a half, and of the other half a proof search one half and the explored worlds the other, each by the same stride and each given to the others while it holds nobody runnable. The proof's claim is a placeholder set on the coordinator's judgment, not on a site: once a page's own run mints worlds from its half, a search standing among them in one order was not served (the fixtures candbase and refireclickmsg fired nothing in 420 s, and in 16 s before the halves). No real-site run compares it yet; on twitch (905b398a6, release host, 180 s, one run, load 16) the proof searches spent 16.2 M of 60.0 M work and proved nothing.
+The thread has three claims: the page's own run a half, and of the other half a proof search one half and the explored worlds the other, each by the same stride and each given to the others while it holds nobody runnable. The proof's claim is a placeholder set on the coordinator's judgment, not on a site: once a page's own run mints worlds from its half, a search standing among them in one order was not served (the fixtures candbase and refireclickmsg fired nothing in 420 s, and in 16 s before the halves). What the claim cost and gave on seven sites (eb596c755, release host, one run each; work in millions):
+
+| site | proof | all | what the searches were |
+|---|---|---|---|
+| twitch | 16.5 | 62.2 | no payload: endpoint witnesses for `gql.twitch.tv/gql`, already verified, running on |
+| figma | 13.0 | 77.9 | two navigation witnesses, and one search at a `location` sink whose scheme the page decides |
+| nytimes | 3.5 | 7.5 | 22 at one `innerHTML` whose value rests on a `host` member |
+| stackblitz | 2.0 | 15.8 | one endpoint witness |
+| slack, booking, tldraw | 0 | | none opened |
+
+No payload fired. Nearly all of twitch's was a witness that had been observed and was still served, which is a fault in ending it and not in the share: a witness's runs now end when its request is observed. The totals are the shares' charges, which hold the price of a search of the heap for uncalled code beside retired work (nytimes: 1,821 searches, 3.5 of the 7.5).
 
 Two members the order ranks level go by date, the one whose path had done less work at its last fork first, and then the older. The birth count alone filed everything a running path mints in one quantum ahead of what a shorter path minted a moment later, so a listener's second act waited behind every first act of a page with a timer; and a world that kept the date of its birth went round a loop over an unknown length for as long as it stood, ahead of every shorter path (idbkpinject read 0 of 3 rows in 10,000 worlds that way). This too rests on fixtures (refireclickmsg, idbkpinject) and awaits a site.
 
