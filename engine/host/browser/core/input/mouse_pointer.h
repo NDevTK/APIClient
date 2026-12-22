@@ -22,6 +22,7 @@ typedef enum {
     MOUSE_POINTER_MOUSE_OVER,    /* the last `mouseover`'s, which follows a step after */
     MOUSE_POINTER_HOVER,         /* the element designated: `:hover` */
     MOUSE_POINTER_ACTIVE,        /* the element being activated: `:active` */
+    MOUSE_POINTER_SELECTING,     /* the text control a held press selects in (core/editing/selection_controller.h) */
     MOUSE_POINTER_SLOTS
 } MousePointerSlot;
 
@@ -29,6 +30,9 @@ typedef enum {
     MOUSE_POINTER_BUTTONS = 0,   /* UI Events §5.3's `buttons`, the buttons held */
     MOUSE_POINTER_PREVENTED,     /* Pointer Events §11's PREVENT MOUSE EVENT flag */
     MOUSE_POINTER_CLICKS,        /* the newest press's click count, 0 once its click is over */
+    MOUSE_POINTER_SELECT_UNIT,   /* what that press selects by, selection_controller.c's UNIT_*; 0 for no such press */
+    MOUSE_POINTER_SELECT_FROM,   /* the unit it began at, in the control's code units */
+    MOUSE_POINTER_SELECT_TO,
     MOUSE_POINTER_FACTS
 } MousePointerFact;
 
