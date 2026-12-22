@@ -14,7 +14,7 @@
  * Exit 0 when every scored document's replay runs pass; 1 otherwise. Each run's log is <out>/<doc>.<mode>.log
  * and the table is <out>/replaygate.md. A document's line says NOT REPLAYED where no mode resumed a parked member. */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const argv = process.argv.slice(2);
@@ -66,6 +66,17 @@ function run(doc, mode, extra) {
            events: Number([...text.matchAll(/^@HEVENTS \{"schedEvents":(\d+)/gm)].pop()?.[1] ?? 0) };
 }
 
+/* The environment a parking run stated, one `api call value` line each beside its store, as a host keeps a residue's
+   (solver/env_record.h): the arguments that resume it under that environment. */
+function environmentArgs(log, store) {
+  const text = readFileSync(log, "utf8"), at = text.lastIndexOf('"environment":[');
+  if (at < 0) throw new Error(`[replaygate] ${log} states no environment`);
+  const list = text.slice(at + '"environment":'.length);
+  const entries = JSON.parse(list.slice(0, list.indexOf("]") + 1));
+  writeFileSync(`${store}.environment`, entries.map((e) => `${e.api} ${e.call} ${e.value}\n`).join(""));
+  return ["--environment", `${store}.environment`];
+}
+
 const rows = [];
 let failed = 0;
 for (const doc of docs) {
@@ -80,7 +91,8 @@ for (const doc of docs) {
   /* A frontier with no member standing at that event writes no store: the cold half is not exercised there, which
      the table states rather than scoring it. */
   const parked = park.ok && existsSync(store);
-  const resume = parked ? run(doc, "resume", ["--cold-resume", store, "--cold-resume-other-build"])
+  const resume = parked ? run(doc, "resume", ["--cold-resume", store, "--cold-resume-other-build",
+                                                ...environmentArgs(park.log, store)])
                : park.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
                : { ok: false, rc: null, why: "not run: the park failed", log: "" };
   const sliceStore = join(out, `${doc}.slice.store`);
@@ -88,7 +100,8 @@ for (const doc of docs) {
   const slicePark = run(doc, "slice-park", ["--slice-work", SLICE_WORK, "--cold-park", sliceStore,
                                              "--park-at-events", at]);
   const slice = slicePark.ok && existsSync(sliceStore)
-    ? run(doc, "slice-resume", ["--slice-work", SLICE_WORK, "--cold-resume", sliceStore, "--cold-resume-other-build"])
+    ? run(doc, "slice-resume", ["--slice-work", SLICE_WORK, "--cold-resume", sliceStore, "--cold-resume-other-build",
+                                ...environmentArgs(slicePark.log, sliceStore)])
     : slicePark.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
     : { ...slicePark, why: `the park failed: ${slicePark.why}` };
   const scored = plain.ok;
