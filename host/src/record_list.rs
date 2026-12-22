@@ -82,8 +82,10 @@ pub struct RecordList {
     seen: u64,
     learned: u64,
     records: HashMap<RowKey, Record>,
-    /// The endpoint each record, and each address the page itself sent to, stands in.
-    grouped: HashMap<RowKey, GroupKey>,
+    /// The endpoints each record, and each address the page itself sent to, stands in: a batch is a request of several.
+    grouped: HashMap<RowKey, BTreeSet<GroupKey>>,
+    /// And the rows each endpoint holds.
+    held: HashMap<GroupKey, Vec<RowKey>>,
     words: Words,
     sort: Sort,
     /// The rows the filter passes, in list order.
@@ -108,6 +110,9 @@ pub struct RecordList {
     opening: bool,
     /// Whether the person has the engine's own record of a detail opened.
     engine_record: bool,
+    /// The guessed part of an endpoint's address the person asked to split, or to put together again: the endpoint, the
+    /// part's place in its path, and which.
+    split: Option<(GroupKey, usize, bool)>,
     /// Whether the person asked for the shown finding's address to be opened.
     open: bool,
     /// The finding whose proof the person opened last, and what became of it.
@@ -143,6 +148,7 @@ impl RecordList {
             learned: 0,
             records: HashMap::new(),
             grouped: HashMap::new(),
+            held: HashMap::new(),
             words: Words::default(),
             sort: Sort::Address,
             list: BTreeSet::new(),
@@ -163,6 +169,7 @@ impl RecordList {
             send: false,
             opening: false,
             engine_record: false,
+            split: None,
             open: false,
             proof: None,
         }
@@ -217,27 +224,39 @@ impl RecordList {
         }
     }
 
-    /// Which endpoint each row stands in after `change`; the one whose row it reached.
-    fn group(&mut self, change: &Change) -> Option<GroupKey> {
+    /// Endpoint `g` holds the rows `members` now, and none it held before.
+    fn hold(&mut self, g: &GroupKey, members: Vec<RowKey>) {
+        for m in self.held.remove(g).unwrap_or_default() {
+            let of = self.grouped.get_mut(&m).expect("a held row is grouped");
+            of.remove(g);
+            if of.is_empty() {
+                self.grouped.remove(&m);
+            }
+        }
+        for m in &members {
+            self.grouped.entry(m.clone()).or_default().insert(g.clone());
+        }
+        if !members.is_empty() {
+            self.held.insert(g.clone(), members);
+        }
+    }
+
+    /// Which endpoints each row stands in after `change`; the ones whose rows it reached.
+    fn group(&mut self, change: &Change) -> BTreeSet<GroupKey> {
         match change {
             Change::Upsert(Row::Group(g)) => {
                 let records = g.records.iter();
                 let records = records.map(|(p, i)| RowKey::Record(p.clone(), *i));
                 let sent = g.observed.iter().cloned().map(RowKey::Observed);
-                for member in records.chain(sent) {
-                    self.grouped.insert(member, g.key.clone());
-                }
-                Some(g.key.clone())
+                self.hold(&g.key, records.chain(sent).collect());
+                BTreeSet::from([g.key.clone()])
             }
-            Change::Upsert(Row::Observed(o)) if o.group.is_none() => {
-                self.grouped.remove(&RowKey::Observed(o.key.clone()));
-                None
+            Change::Upsert(row) => self.grouped.get(&row.key()).cloned().unwrap_or_default(),
+            Change::Removed(RowKey::Group(g)) => {
+                self.hold(g, Vec::new());
+                BTreeSet::new()
             }
-            Change::Upsert(row) => self.grouped.get(&row.key()).cloned(),
-            Change::Removed(key) => {
-                self.grouped.remove(key);
-                None
-            }
+            Change::Removed(_) => BTreeSet::new(),
         }
     }
 
@@ -267,8 +286,11 @@ impl RecordList {
             }
         }
         // The request a person reads stays theirs where the zone groups it under another endpoint.
-        if let Some(g) = self.member.as_ref().and_then(|m| self.grouped.get(m)) {
-            self.selected = Some(RowKey::Group(g.clone()));
+        let of = self.member.as_ref().and_then(|m| self.grouped.get(m));
+        if let Some(of) = of
+            && !matches!(&self.selected, Some(RowKey::Group(g)) if of.contains(g))
+        {
+            self.selected = of.first().cloned().map(RowKey::Group);
         }
         self.seen = feed.revision();
         // A shrinking list keeps its last page in view.
@@ -411,7 +433,7 @@ impl RecordList {
                 };
                 let mut what = vec![row.view.main];
                 what.extend(row.said.into_iter().filter(|s| s != "sent by this page"));
-                l.member(by, &what.join(" \u{B7} "), k);
+                l.link(by, &what.join(" \u{B7} "), Act::Member(k));
             }
         }
         l.0
@@ -430,6 +452,8 @@ impl RecordList {
                 let own =
                     row.map(|r| record_detail::lines(r, self.engine_record, self.proof_of(key)));
                 l.extend(own.unwrap_or_default());
+                let of = self.selected.as_ref().and_then(|k| feed.get(k));
+                l.splice(0..0, of.map(record_detail::guesses).unwrap_or_default());
                 l
             }
             Some(form) => {
@@ -438,7 +462,12 @@ impl RecordList {
                 l.0
             }
         };
-        let title = row.map_or_else(|| "It is gone".to_owned(), record_detail::title);
+        let mut title = row.map_or_else(|| "It is gone".to_owned(), record_detail::title);
+        if let Some(RowKey::Group(g) | RowKey::Observed(g)) = &self.selected
+            && let Some(o) = &g.operation
+        {
+            title = format!("{title} {}", record_row::operation(o));
+        }
         let first = self.detail_first.min(lines.len().saturating_sub(1));
         Some(Detail {
             title,
@@ -550,6 +579,11 @@ impl RecordList {
     /// Whether the person asked to send the form's request since this was last asked.
     pub fn take_send(&mut self) -> bool {
         std::mem::take(&mut self.send)
+    }
+
+    /// The split, or its undoing, the person asked for since this was last asked.
+    pub fn take_split(&mut self) -> Option<(GroupKey, usize, bool)> {
+        self.split.take()
     }
 
     /// Whether the person asked to follow the redirect the form's send stopped at, since this was last asked.
@@ -667,6 +701,15 @@ impl RecordList {
                 match (act, &mut self.form) {
                     (Some(Act::Form(a)), Some(form)) => form.act(a),
                     (Some(Act::EngineRecord), None) => self.engine_record = !self.engine_record,
+                    (Some(Act::Split(part, split)), None) => {
+                        let Some(RowKey::Group(g) | RowKey::Observed(g)) = &self.selected else {
+                            unreachable!("a part of an address is split in an endpoint's detail")
+                        };
+                        self.split = Some((g.clone(), part, split));
+                        // Its rows are other endpoints' now, which the list shows.
+                        self.detail = false;
+                        self.member = None;
+                    }
                     (Some(Act::Member(k)), None) => {
                         let of = self.selected.as_ref().and_then(|s| self.records.get(s));
                         let Some(m) = of.and_then(|r| r.members.get(k)) else {
@@ -726,7 +769,9 @@ impl RecordList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::endpoint::{GroupRow, ObservedRequest, ObservedRow, Outcome, Part};
+    use apiclient_view::endpoint::{
+        Basis, GroupParam, GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part,
+    };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
         AddressRoot, ApiRow, Domain, Example, FindingDelivery, FindingRow, LeftRequest, Param,
@@ -1108,6 +1153,86 @@ mod tests {
         );
         assert_eq!(shown.selected, Some(2), "the row that holds the request");
         assert_eq!(l.count(Section::Requests), (3, 3));
+    }
+
+    /// A part of an address taken for a value by its looks says so and is split with a click, which asks the zone and goes
+    /// back to the list; a part that was split is put together the same way, and one the page's code computed offers
+    /// neither. An operation is named beside the address it shares.
+    #[test]
+    fn a_guess_is_split_and_put_together() {
+        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let part = |name: &str, basis: Basis| Part::Param {
+            before: String::new(),
+            behind: String::new(),
+            name: name.to_owned(),
+            basis,
+        };
+        let Row::Api(a) = api(1, "/y/2024/7") else {
+            unreachable!()
+        };
+        let mut g = GroupRow {
+            key: GroupKey {
+                template: vec![
+                    Part::Literal("y".to_owned()),
+                    part("y id", Basis::Likely),
+                    part("id", Basis::Computed),
+                ],
+                operation: Some(Operation {
+                    member: "operationName".to_owned(),
+                    value: "Wins".to_owned(),
+                }),
+                ..endpoint_of(&a)
+            },
+            kind: RequestKind::Call,
+            records: vec![(a.partition.clone(), a.identity)],
+            grades: [1, 0, 0],
+            security: 0,
+            params: vec![GroupParam {
+                name: "y id".to_owned(),
+                basis: Basis::Likely,
+                distinct: 3,
+                values: vec!["2024".to_owned(), "2025".to_owned()],
+            }],
+            observed: vec![],
+            split: vec![],
+        };
+        feed.upsert(Row::Api(a));
+        feed.upsert(Row::Group(Box::new(g.clone())));
+        l.fold(&feed);
+        let shown = l.view(9, &feed, &[]);
+        assert_eq!(mains(&shown)[1..], ["/y/2024/7 Wins"]);
+        l.act(PanelIntent::Row(1), &shown).unwrap();
+        let shown = l.view(99, &feed, &[]);
+        let d = shown.detail.as_ref().expect("the detail is shown");
+        assert_eq!(d.title, "GET /y/2024/7 Wins");
+        assert!(
+            d.lines[1]
+                .value
+                .starts_with("taken for an id by its looks, like")
+        );
+        let acts = |d: &Detail| -> Vec<(usize, Option<Act>)> {
+            let acts = d.lines.iter().map(|l| l.act).enumerate();
+            acts.filter(|(_, a)| matches!(a, Some(Act::Split(..))))
+                .collect()
+        };
+        let [(at, Some(Act::Split(1, true)))] = acts(d)[..] else {
+            panic!("{d:?}")
+        };
+        l.act(PanelIntent::Line(at), &shown).unwrap();
+        assert_eq!(l.take_split(), Some((g.key.clone(), 1, true)));
+        assert_eq!(l.take_split(), None);
+
+        feed.remove(&RowKey::Group(g.key.clone()));
+        g.key.template[1] = Part::Literal("2024".to_owned());
+        g.split = vec![1];
+        feed.upsert(Row::Group(Box::new(g)));
+        l.fold(&feed);
+        let shown = l.view(9, &feed, &[]);
+        assert!(shown.detail.is_none(), "the list shows what the split made");
+        l.act(PanelIntent::Row(1), &shown).unwrap();
+        let shown = l.view(99, &feed, &[]);
+        let d = shown.detail.as_ref().expect("the detail is shown");
+        assert!(matches!(acts(d)[..], [(_, Some(Act::Split(1, false)))]));
     }
 
     /// What names no endpoint, a page, a file or an address no run worked out, stands under a folded heading of its own and
