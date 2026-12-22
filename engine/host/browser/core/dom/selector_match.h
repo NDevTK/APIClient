@@ -151,6 +151,10 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
 bool selector_match_instance(lxb_dom_node_t *node, const lxb_dom_node_t *tree_root, const lxb_css_selector_list_t *list,
                              lxb_css_selector_specificity_t *out_spec, SelectorUndet *out_undet);
 
+/* The bytes a class or id selector is compared with on `attr`: false where the running flow has not determined them, so a
+   match against them can be undetermined. `*v` is borrowed until the flow's constraint next changes. */
+bool selector_attr_value(const lxb_dom_attr_t *attr, const lxb_char_t **v, size_t *n);
+
 /* Whether the element-state pseudo-class `id` (`:focus-visible`, `:checked`, ...) matches element `node`: the
    predicate a selector's compound asks, for a reader that asks it without a selector (a UA rule written in C). */
 bool selector_match_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseudo_class_id_t id);
