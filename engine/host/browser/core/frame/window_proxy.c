@@ -181,6 +181,10 @@ typedef struct {
        byte beside it. Per flow through proxy_for_write; handed to the realm proxy_realm builds. */
     JSValue deferred_activation;
     uint8_t deferred_history;
+    /* HTML §7.2.4's Location of the active document while a peer hosts it (remote_location.h), made at the first read
+       of `location`, or JS_UNDEFINED. A document has one, so it goes with the binding. Per flow through
+       proxy_for_write, since the path that reads first makes it. */
+    JSValue remote_location;
     /* HTML §7.1.7's policy container the creator handed this navigable, taken at creation and kept in the form it
        crosses a seam in, which is what §7.1.7's "clone a policy container" is here (policy_container_clone
        re-parses these bytes). Here rather than read off whichever realm materializes the document, because a
@@ -392,7 +396,7 @@ static int g_wp_location_setter_id = -1;
 static const uint16_t PROXY_VALS[] = { WP_OFF(window), WP_OFF(parent), WP_OFF(opener),
                                        WP_OFF(sandboxed_navigator), WP_OFF(container),
                                        WP_OFF(name_val), WP_OFF(created), WP_OFF(session_shed),
-                                       WP_OFF(deferred_activation) };
+                                       WP_OFF(deferred_activation), WP_OFF(remote_location) };
 #define PROXY_N_VALS ((int)(sizeof PROXY_VALS / sizeof PROXY_VALS[0]))
 
 /* The record's cross-session form (solver/cow.h's CowRecordCross): every pointer and id field by the name its
@@ -1077,6 +1081,7 @@ void window_proxy_navigate(JSContext *ctx, JSValueConst proxy, JSContext *realm,
        §6.4.2 wrote for a Window this navigable never built goes with that Window. */
     p->deferred_history = 0;
     wp_set(ctx, proxy, p, &p->deferred_activation, JS_UNDEFINED);
+    wp_set(ctx, proxy, p, &p->remote_location, JS_UNDEFINED);
     p->doc    = doc;
     /* The old strings are not freed: a parked flow's saved bytes still name them (see proxy_of). */
     p->url    = proxy_intern(url);
@@ -1138,6 +1143,7 @@ void window_proxy_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t 
     wp_set(ctx, proxy, p, &p->window, JS_UNDEFINED);
     p->deferred_history = 0;
     wp_set(ctx, proxy, p, &p->deferred_activation, JS_UNDEFINED);
+    wp_set(ctx, proxy, p, &p->remote_location, JS_UNDEFINED);
     p->doc = doc;
     p->url = proxy_intern(url);       /* the old strings stay: a parked flow's saved bytes still name them */
     DCHECK(origin != NULL, "a navigable was navigated to a peer's document with no origin — the load computed one");
@@ -1340,6 +1346,7 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
     p->name_val = JS_UNDEFINED;
     p->session_shed = JS_UNDEFINED;
     p->deferred_activation = JS_UNDEFINED;
+    p->remote_location = JS_UNDEFINED;
     p->realm  = NULL;
     p->url    = url ? proxy_intern(url) : NULL;   /* NULL only for the self proxy, whose realm is already built */
     p->created = created;
@@ -1568,6 +1575,7 @@ static JSValue window_proxy_new_remote(JSContext *ctx, uint32_t doc, const Origi
     p->name_val = JS_UNDEFINED;
     p->session_shed = JS_UNDEFINED;
     p->deferred_activation = JS_UNDEFINED;
+    p->remote_location = JS_UNDEFINED;
     p->created = JS_UNDEFINED;   /* its environment is the peer's, which stated its own time origin */
     DCHECK(origin != NULL, "a remote navigable was minted with no origin — the peer's principal is what every "
                            "cross-origin filter over this proxy compares, and it is stated by the trusted zone");
@@ -3759,7 +3767,15 @@ static JSValue proxy_member_get(JSContext *ctx, JSValueConst this_val, int magic
                    "cross-instance read of §7.2.4's members, suspended and answered by the peer exactly as "
                    "proxy_get_step answers `length`; the filtered object below is §7.2.4.5 [[GetOwnProperty]]'s "
                    "CROSS-origin arm and would refuse reads the origins permit");
-            return remote_location_of_document(ctx, p->doc);
+            if (JS_IsUndefined(p->remote_location)) {
+                JSValue made = remote_location_new(ctx, p->doc);
+                ProxyData *w;
+
+                if (JS_IsException(made)) return made;
+                w = proxy_for_write(nav);
+                wp_set(ctx, nav, w, &w->remote_location, made);
+            }
+            return JS_DupValue(ctx, p->remote_location);
         }
         /* Read off the realm, not its global: §7.2.2 declares `location` as `[LegacyUnforgeable] readonly
            attribute Location`, a non-configurable accessor on the global, and a JS_GetPropertyStr that reaches a
@@ -4587,7 +4603,7 @@ void window_proxy_assert_surface_owned(JSContext *ctx, JSValueConst global)
 #endif
 
 /* The record's layout (quickjs.h's JSRecordLayout), by which the runtime releases and marks it and a flow graph
-   writes it: the seven values, the realm borrowed from `window`, every string as the runtime's interned copy, and
+   writes it: its values, the realm borrowed from `window`, every string as the runtime's interned copy, and
    the two origins by the agent's handle. The rest is plain data, of which `doc` and `creator` are this instance's
    ids: a cross-session graph writes them and the two origins by the names the delta's form gives them
    (PROXY_GRAPH_NAMES), so an origin the cross-session form cannot name is that write's gap. */

@@ -55,7 +55,10 @@
  * reverse) is one object with two member surfaces, which is the defect the WindowProxy's own cross-origin
  * [[OwnPropertyKeys]] still crashes rather than commit. */
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include <stdlib.h>
 
 #include "check.h"
@@ -65,7 +68,7 @@
 #include "core/frame/remote_location.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
-#include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
 
 /* HTML §7.2.1.3.1 CrossOriginProperties ( O ), the Location arm, verbatim: « { [[Property]]: "href",
    [[NeedsGetter]]: false, [[NeedsSetter]]: true }, { [[Property]]: "replace" } ». Declared in this component's
@@ -99,15 +102,6 @@ static int g_rl_href_setter = -1, g_rl_replace = -1;
 
 /* THE RECORD — see the header: one document name, written at the mint and never again. */
 typedef struct { uint32_t doc; } RemoteLocData;
-
-/* THE ONE Location PER PEER DOCUMENT. The row BORROWS, exactly as core/frame/window_proxy.c's remote-navigable
-   table does and for the same reason: an owning row would be an immortal root holding an object for every
-   peer document a forced-execution frontier ever reached, while a borrowed one exists only while something
-   else holds the object and the finalizer takes it out at the moment the collector takes the object. So the
-   table is exactly the set of live cross-origin Locations and nothing is kept alive by being named. */
-typedef struct { uint32_t doc; JSValueConst obj; } RemoteLocRow;
-static RemoteLocRow *g_rows;
-static int g_rows_n, g_rows_cap;
 
 /* ---- the record, and §3.7.6's receiver ------------------------------------------------------------------- */
 
@@ -417,80 +411,63 @@ static const JSClassExoticMethods RL_EXOTIC = {
     .get_prototype_walkable = true,   /* always null: a chain that ends */
 };
 
-/* ---- the object, its table, and its lifetime -------------------------------------------------------------- */
+/* ---- the object, and the record a flow graph writes -------------------------------------------------------- */
 
-static void rl_finalizer(JSRuntime *rt, JSValue val)
-{
-    void *d = rl_opaque(val);   /* see rl_opaque: never JS_GetOpaque against an id a release may have zeroed */
-    int i;
-
-    (void)rt;
-    /* THE ROW GOES FIRST, and unconditionally: it names this object by POINTER, so a row left behind would
-       hand the next ask for that document a freed object. */
-    for (i = 0; i < g_rows_n; i++)
-        if (JS_VALUE_GET_PTR(g_rows[i].obj) == JS_VALUE_GET_PTR(val)) {
-            g_rows[i] = g_rows[--g_rows_n];
-            break;
-        }
-    free(d);
-}
-
-static void rl_record_row(JSValueConst obj, uint32_t doc)
-{
-    int i;
-
-    DCHECK(!world_doc_hosted(doc),
-           "a cross-origin Location row was recorded for a Document whose realm this agent HOLDS — that "
-           "document's own realm answers `location` (core/frame/location.h), so a row for one is a second "
-           "answer to a question that already has one");
-    for (i = 0; i < g_rows_n; i++)
-        DCHECK(g_rows[i].doc != doc || JS_GCCondemned(g_rl_rt, g_rows[i].obj),
-               "a SECOND cross-origin Location row was recorded for one Document — the table is a map from a "
-               "peer's document to the one object that answers for it, so two rows make "
-               "`otherW.location === otherW.location` decide by which row the scan reached first");
-    if (g_rows_n == g_rows_cap) {
-        int cap = g_rows_cap ? g_rows_cap * 2 : 8;
-        RemoteLocRow *g = lexbor_realloc(g_rows, (size_t)cap * sizeof *g);
-
-        CHECK(g != NULL, "remote location: OOM recording a cross-origin Location — an unrecorded object is "
-                         "minted again on the next ask, and `otherW.location === otherW.location` is then "
-                         "false about one document");
-        g_rows = g;
-        g_rows_cap = cap;
-    }
-    g_rows[g_rows_n].doc = doc;
-    g_rows[g_rows_n].obj = obj;   /* BORROWED — rl_finalizer takes the row out */
-    g_rows_n++;
-}
-
-JSValue remote_location_of_document(JSContext *ctx, uint32_t doc)
+JSValue remote_location_new(JSContext *ctx, uint32_t doc)
 {
     RemoteLocData *d;
     JSValue obj;
-    int i;
 
     DCHECK(g_rl_rt != NULL, "a cross-origin Location was asked for before remote_location_init ran");
     DCHECK(doc != 0, "the cross-origin Location of document zero was asked for — zero is the world registry's "
                      "NONE, so the caller is holding a handle it never resolved rather than a document");
     DCHECK(!world_doc_hosted(doc),
-           "the cross-origin Location of a Document THIS AGENT HOLDS was asked for — §7.2.1.3.3 answers TRUE "
-           "for it, so §7.2.4 wants that realm's own Location (core/frame/location.h's location_object) and a "
-           "filtered object here would refuse a read the origins permit");
-    /* A row whose object a standing collection's verdict frees is as good as removed (rl_finalizer is about to
-       take it out): handing it back would take a reference on an object being freed. */
-    for (i = 0; i < g_rows_n; i++)
-        if (g_rows[i].doc == doc && !JS_GCCondemned(g_rl_rt, g_rows[i].obj))
-            return JS_DupValue(ctx, g_rows[i].obj);
-
+           "the cross-origin Location of a Document this agent holds was asked for: §7.2.1.3.3 answers true for "
+           "it, so §7.2.4 wants that realm's own Location (core/frame/location.h's location_object)");
     obj = JS_NewObjectClass(ctx, g_rl_class);
     if (JS_IsException(obj)) return obj;
     d = lexbor_calloc(1, sizeof *d);
     CHECK(d != NULL, "remote location: OOM building a cross-origin Location");
     d->doc = doc;
     JS_SetOpaque(obj, d);
-    rl_record_row(obj, doc);
     return obj;
 }
+
+/* `doc` is this process's handle, so a cross-session graph writes the document's name (solver/world.h). */
+static bool rl_graph_doc(const void *rec, const void *field, char **out)
+{
+    const RemoteLocData *d = rec;
+
+    DCHECK(field == &d->doc && d->doc != 0, "a cross-origin Location names no document");
+    *out = strdup(world_doc_name(d->doc));   /* the C library's: the write runs mid-park */
+    CHECK(*out, "remote location: OOM copying a document's name");
+    return true;
+}
+static void rl_unname_doc(JSContext *ctx, void *rec, void *field, JSValueConst name)
+{
+    RemoteLocData *d = rec;
+    size_t n;
+    const char *s;
+
+    DCHECK(field == &d->doc, "a cross-origin Location's document was read into another field");
+    CHECK(JS_IsString(name), "remote location: a cross-session record names no document");
+    s = JS_ToCStringLen(ctx, &n, name);
+    CHECK(s != NULL, "remote location: OOM reading a cross-session record");
+    CHECK(*s && strlen(s) == n, "remote location: a cross-session record's document is no name");
+    d->doc = world_doc_intern(s);
+    JS_FreeCString(ctx, s);
+}
+static const JSRecordCrossName RL_GRAPH_NAMES[] = {
+    { (uint16_t)offsetof(RemoteLocData, doc), (uint16_t)sizeof(uint32_t), rl_graph_doc, rl_unname_doc },
+};
+static bool rl_record_valid(const void *rec)
+{
+    return ((const RemoteLocData *)rec)->doc != 0;
+}
+static const JSRecordLayout RL_LAYOUT = {
+    .size = sizeof(RemoteLocData), .valid = rl_record_valid, .cross_names = RL_GRAPH_NAMES,
+    .n_cross_names = (int)(sizeof RL_GRAPH_NAMES / sizeof RL_GRAPH_NAMES[0]),
+};
 
 /* ---- the declaration and the per-realm surface ------------------------------------------------------------ */
 
@@ -520,7 +497,7 @@ static void remote_location_install_realm(JSContext *ctx)
 void remote_location_init(JSContext *ctx)
 {
     static const IdlArgType URL_ARG[] = { IDL_USVSTRING };
-    JSClassDef d = { "Location", .finalizer = rl_finalizer, .exotic = &RL_EXOTIC };
+    JSClassDef d = { "Location", .exotic = &RL_EXOTIC, .record = &RL_LAYOUT };
     JSRuntime *rt = JS_GetRuntime(ctx);
     JSValue global, sym_ctor;
     int i;
@@ -597,7 +574,6 @@ void remote_location_init(JSContext *ctx)
     for (i = 0; i < RL_FALLBACK_N; i++)
         agent_state_atom(RL_COMPONENT, &g_fallback_atom[i],
                          "one of §7.2.1.3.2 CrossOriginPropertyFallback ( P )'s names, interned");
-    agent_state_ptr(RL_COMPONENT, &g_rows, "the one cross-origin Location per PEER document of this agent");
     realm_declare_intrinsic(remote_location_install_realm);
 }
 
@@ -623,17 +599,10 @@ void remote_location_free(JSRuntime *rt)
            "against another frees atoms of a heap this component never interned into");
     for (i = 0; i < LOCATION_XO_N; i++) { JS_FreeAtomRT(rt, g_member_atom[i]); g_member_atom[i] = JS_ATOM_NULL; }
     for (i = 0; i < RL_FALLBACK_N; i++) { JS_FreeAtomRT(rt, g_fallback_atom[i]); g_fallback_atom[i] = JS_ATOM_NULL; }
-    /* THE ROWS BORROW, so this frees the TABLE and nothing in it. Emptying it here is what keeps a finalizer
-       running later in the teardown from scanning freed storage: the loop then reads n == 0 and touches
-       nothing. */
-    free(g_rows);
-    g_rows = NULL;
-    g_rows_n = g_rows_cap = 0;
     g_rl_href_setter = g_rl_replace = -1;
     /* AND THE CLASS ID, for the reason core/agent_state.h states: a class is registered in a runtime, so a
        carried id names a class that is gone and brands every object the next agent's component mints with a
-       number that runtime never gave out. rl_finalizer already reads its record through JS_GetAnyOpaque (see
-       rl_opaque), which is what makes this line safe rather than what it costs. */
+       number that runtime never gave out. */
     g_rl_class = 0;
     /* the surfaces are the REALMS' — released with their contexts */
     g_rl_rt = NULL;

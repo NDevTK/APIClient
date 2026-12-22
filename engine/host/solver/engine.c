@@ -2403,15 +2403,16 @@ static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k) {
         /* HTML §7.4.5's request, named by the fields the load job's op states after the incoming Document's name,
            which names no part of the request: `navigate` mode with credentials `include`, its referrer `client`,
            the op's referrer policy (the fifth field), its method (the sixth), its body (the eighth: `-` for null,
-           else base64) and its address (the remainder past the eighth tab, navigable.c's grammar). */
-        const char *f = strchr(op + 15, '\t'), *at[8];
+           else base64) and its address (the remainder past the ninth tab, navigable.c's grammar). The ninth, the token
+           of the redirect it follows, is one session's name and no part of the request. */
+        const char *f = strchr(op + 15, '\t'), *at[9];
 
         CHECKF(f != NULL, "a document.fetch op carries nothing after the incoming Document's name: `%.80s`", op);
         f++;
-        for (int t = 0; t < 8; t++) {
+        for (int t = 0; t < 9; t++) {
             at[t] = f;
             f = strchr(f, '\t');
-            CHECKF(f != NULL, "a document.fetch op carries fewer than nine fields: `%.80s`", op);
+            CHECKF(f != NULL, "a document.fetch op carries fewer than ten fields: `%.80s`", op);
             f++;
         }
         DCHECK(*f != '\0', "a document.fetch op names no address");
@@ -2424,7 +2425,7 @@ static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k) {
         method[at[6] - at[5] - 1] = '\0';
         memcpy(policy, at[4], (size_t)(at[5] - at[4]) - 1);
         policy[at[5] - at[4] - 1] = '\0';
-        b64_n = (size_t)(f - at[7]) - 1;
+        b64_n = (size_t)(at[8] - at[7]) - 1;
         if (!(b64_n == 1 && at[7][0] == '-')) b64 = at[7];
     } else {
         const char *rec = op + 9;

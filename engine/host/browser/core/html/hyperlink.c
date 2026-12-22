@@ -537,7 +537,7 @@ enter:
     if (create) {
         user_activation_consume(ctx);   /* step 8's third option, before it creates */
         navigable = navigable_open_create(ctx, url, target, &feat, &window_type, &at_destination, /*post*/ NULL,
-                                          referrer_policy);
+                                          referrer_policy, /*formSubmission*/ false);
     }
     *phase = LINK_CHOOSE;
     r = JS_STEP_DONE;

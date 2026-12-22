@@ -416,6 +416,7 @@ typedef struct {
     uint8_t user_involvement;
     uint8_t exceptions_enabled;
     uint8_t ua_phase;             /* user_activation_transient_run's sub-sequence */
+    uint8_t form_submission;      /* CSP's navigation type "form-submission", held across the event */
     /* The navigable's active window when the event began (owned): `navigation` is its navigation API, so the
        event fires in its realm, which is the source's only when the source navigates its own navigable. */
     JSValue target_global;
@@ -540,7 +541,7 @@ typedef enum {
    Answers the chosen navigable's WindowProxy (owned), JS_NULL when step 8's sandboxed auxiliary navigation
    option creates nothing, or JS_UNDEFINED when a noopener destination does not parse. */
 /* `post` is the POST resource a noopener destination's create navigates with (§4.10.22.3's entity body), or
-   NULL; it is read only when `*out_at_destination` is set.
+   NULL; it and `form_submission` (whether a form navigates) are read only when `*out_at_destination` is set.
    The rules are asked in the order a step machine asks them, since step 8's first option (the popup blocker)
    asks §6.4.1's transient activation, a fork, and its third consumes user activation (§6.4.2), a step machine:
    `navigable_open_choose` answers steps 2-7's navigable (owned), or JS_UNDEFINED where step 8 requests a new
@@ -555,7 +556,7 @@ void    navigable_set_popup_blocker(bool enabled);
 bool    navigable_popup_blocker(void);
 JSValue navigable_open_create(JSContext *ctx, const char *url, const char *target, const WindowFeatures *feat,
                               WindowType *out_window_type, bool *out_at_destination, const PostResource *post,
-                              const char *referrer_policy);
+                              const char *referrer_policy, bool form_submission);
 void navigable_free(JSContext *ctx);
 
 /* HOW MANY CHILD REALMS ARE LIVE — the working set child_document's OOM `CHECK` names, asked of the only
@@ -780,11 +781,12 @@ int navigable_realm_ref_sites(NavigableRealmRefSite *out, int cap, long *release
    and no content, so navigating to it produces the Document the navigable already holds — and a srcdoc
    destination is the one `about:` URL that HAS content, which is why the guard reads this argument and not
    just the scheme. */
-/* `post` is the POST resource the create's own navigate to `url` carries (navigable_navigate's), or NULL. */
+/* `post` is the POST resource the create's own navigate to `url` carries (navigable_navigate's), or NULL, and
+   `form_submission` whether that navigate is a form's, as navigation_request_check reads it. */
 JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool is_child,
                          const WindowFeatures *feat, SandboxFlags iframe_sandbox_flags,
                          JSValueConst container, const char *document_resource, const PostResource *post,
-                         const char *referrer_policy);
+                         const char *referrer_policy, bool form_submission);
 
 /* THE NAVIGABLE AN INSTANCE IS ROOTED IN — the one navigable_create above did NOT make, because it was made in
  * another instance or by the browser itself — together with HTML §7.1.4.2 "Embedder policy checks" for the

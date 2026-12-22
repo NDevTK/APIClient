@@ -1381,10 +1381,7 @@ static int g_plan_stepid = -1;
    navigate event (navigable.h's navigate record), so the task rests across the page's `navigate` listeners.
    userInvolvement is "none" for `submit()` and `requestSubmit()`, which Chrome 155 reports as `userInitiated` false,
    and "activation" for a submit button's activation behaviour, which Chrome 155.0.8059.84 reports as true even for
-   a script `click()` (measured headless: `<button>`, `<input type=submit>` and `<input type=image>` in a form).
-   Named residual. Not covered: CSP §4.2.4's navigation check, which §7.4.5 runs for a navigation whose
-   cspNavigationType is "form-submission". Next diff builds: that check at the load, with the navigation type the
-   form states. Absence shows as: a CSP `form-action` not blocking a submission. */
+   a script `click()` (measured headless: `<button>`, `<input type=submit>` and `<input type=image>` in a form). */
 #define PLAN_STAGES(X) \
     X(PLAN_NAVIGATE, "HTML §4.10.22.3 Form submission algorithm, plan to navigate step 4 (the queued element " \
                      "task: set the form's planned navigation to null and navigate targetNavigable to url)") \
@@ -2000,7 +1997,8 @@ static int submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *par
     if (create) {
         user_activation_consume(ctx);   /* step 8's third option, before it creates */
         nav = navigable_open_create(ctx, url, target, &feat, &window_type, &at_destination,
-                                        body ? &post : NULL, feat.noreferrer ? "no-referrer" : "");
+                                        body ? &post : NULL, feat.noreferrer ? "no-referrer" : "",
+                                        /*formSubmission*/ true);
     }
     free(target);
     if (rc || !window_proxy_is(nav)) {                                                 /* step 23 */

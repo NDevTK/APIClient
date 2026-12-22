@@ -24,7 +24,9 @@ use apiclient_zone::pending::{PendingLine, clock_of, forbidden_request_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use apiclient_zone::xhr_send::XhrSend;
 
-use crate::fetch::{FetchId, FetchRequest, Outcome, ZoneFetch, isomorphic, origin_of_url};
+use crate::fetch::{
+    FetchId, FetchRequest, Outcome, Paused, UNASKED_REDIRECT, ZoneFetch, isomorphic, origin_of_url,
+};
 use crate::pay::{reach_word, referrer_of};
 use crate::permissions_policy::DeclaredPolicy;
 use crate::registry::{InstanceId, Navigable, Registry, Seated, serialized_origin};
@@ -166,6 +168,28 @@ pub struct HeldResponse {
 pub struct Held {
     serial: u64,
     responses: BTreeMap<String, HeldResponse>,
+    /// The document fetches that stopped at a redirect, by the token its answer states.
+    redirects: BTreeMap<String, HeldRedirect>,
+}
+
+/// What a token of `redirects` names. It grants the redirect's own state and nothing else: the hop count and the hops
+/// before it, which the next request's `Sec-Fetch-Site`, `Origin` and SameSite cookies are computed from. Each request
+/// that goes on from it is judged as a new one, under the marks of the path that asks. The arms that share the answer
+/// each go on from it, so an arm of the tool's does not use it up, and the page's own act goes on from it once.
+///
+/// It ends with its instance. The Document it names is no end: one timeline replaces a Document that another still
+/// loads, and the zone holds no timeline. It keeps no body.
+///
+/// Tokens are one session's: a parked path can state one an earlier session minted, which names nothing here, or
+/// another load's redirect.
+struct HeldRedirect {
+    instance: InstanceId,
+    /// The Document the load's request named.
+    document: String,
+    reach: &'static [u8],
+    fetch: Paused,
+    /// The page's own act has gone on from it.
+    followed: bool,
 }
 
 impl Held {
@@ -184,13 +208,46 @@ impl Held {
             .filter(|r| r.instance == at && (r.address == address || r.url == address))
     }
 
+    fn hold_redirect(&mut self, r: HeldRedirect) -> String {
+        self.serial += 1;
+        let token = format!("r{}", self.serial);
+        self.redirects.insert(token.clone(), r);
+        token
+    }
+
+    /// The fetch that the request `d` of instance `at` goes on with, under the marks `d` states. None where its token
+    /// names no redirect of that instance, for that Document and to exactly that address, or where the page's own act
+    /// has used it: `d` is then a request of its own and gets nothing from the token. An act of the tool's does not use
+    /// it up, since the arms that share one answer each go on from it and the page's own act may be the last.
+    fn follow_redirect(
+        &mut self,
+        at: InstanceId,
+        d: &DocumentFetch<'_>,
+    ) -> Option<(&'static [u8], Paused)> {
+        let r = self.redirects.get_mut(d.redirect?).filter(|r| {
+            r.instance == at
+                && r.document == d.document
+                && r.fetch.resumable
+                && r.fetch.target == d.url
+        })?;
+        if d.provenance != Reach::Forced
+            && d.driven == Driven::Undriven
+            && d.pinned == Pinned::Unpinned
+            && std::mem::replace(&mut r.followed, true)
+        {
+            return None;
+        }
+        Some((r.reach, r.fetch.asked_by(d.provenance, d.driven, d.pinned)))
+    }
+
     /// Instance `at` ended, so no arm of it names its responses again.
     pub fn end(&mut self, at: InstanceId) {
         self.responses.retain(|_, r| r.instance != at);
+        self.redirects.retain(|_, r| r.instance != at);
     }
 }
 
-/// `document.fetch`'s ten fields after the verb, address last (core/frame/navigable.c's §7.4 step 14 request).
+/// `document.fetch`'s eleven fields after the verb, address last (core/frame/navigable.c's §7.4 step 14 request).
 struct DocumentFetch<'a> {
     /// The name of the Document the navigation creates if its response is the instance's.
     document: &'a str,
@@ -201,6 +258,8 @@ struct DocumentFetch<'a> {
     referrer_policy: ReferrerPolicy,
     /// HTML §7.4.5 step 6: None for a GET, else the POST resource's request content-type and body.
     post: Option<(&'a str, Vec<u8>)>,
+    /// The token of the redirect whose target the address is; None for a load's first request.
+    redirect: Option<&'a str>,
     url: &'a str,
 }
 
@@ -214,9 +273,12 @@ fn parse_document_fetch(args: &str) -> Result<DocumentFetch<'_>, String> {
     if document.is_empty() {
         return Err("no document name".to_owned());
     }
-    let f: Vec<&str> = args.splitn(9, '\t').collect();
-    if f.len() != 9 {
-        return Err(format!("{} fields where the record has ten", f.len() + 1));
+    let f: Vec<&str> = args.splitn(10, '\t').collect();
+    if f.len() != 10 {
+        return Err(format!(
+            "{} fields where the record has eleven",
+            f.len() + 1
+        ));
     }
     let provenance = match f[0] {
         "observed" => Reach::Observed,
@@ -258,6 +320,9 @@ fn parse_document_fetch(args: &str) -> Result<DocumentFetch<'_>, String> {
         }
     };
     if f[8].is_empty() {
+        return Err("an empty redirect token".to_owned());
+    }
+    if f[9].is_empty() {
         return Err("no address".to_owned());
     }
     Ok(DocumentFetch {
@@ -268,7 +333,8 @@ fn parse_document_fetch(args: &str) -> Result<DocumentFetch<'_>, String> {
         destination: f[3],
         referrer_policy,
         post,
-        url: f[8],
+        redirect: Some(f[8]).filter(|t| *t != "-"),
+        url: f[9],
     })
 }
 
@@ -325,6 +391,7 @@ pub fn answer(
     net: &mut NetProcess,
     zone: &mut ZoneFetch,
     reg: &Registry,
+    held: &mut Held,
     at: InstanceId,
     HostRequest { req, asker, op, .. }: HostRequest<'_>,
     not_before: Instant,
@@ -375,6 +442,18 @@ pub fn answer(
     };
     let doc = &seated.record;
     let reach = reach_word(doc.record.reach);
+    // A load going on past a redirect the zone stopped at, whose target the instance's policies admitted.
+    if let Some((reach, fetch)) = held.follow_redirect(at, &d) {
+        return Ok(Asked::Fetching(
+            zone.resume(net, fetch),
+            Rendezvous {
+                req,
+                reach,
+                url: d.url.to_owned(),
+                kind: Kind::Document(d.document.to_owned()),
+            },
+        ));
+    }
     // HTML §7.4.2.2 Beginning navigation's request: mode `navigate`, credentials `include`, its referrer the
     // issuing document (Fetch §2.2.5's `client`), its policy the record's. A top-level navigation's partition is
     // the destination's own site, a child navigable's its top-level traversable's.
@@ -416,6 +495,7 @@ pub fn answer(
             not_before,
             client: Some(doc.clone()),
             role,
+            asks_redirects: true,
         },
         top_level,
     );
@@ -485,6 +565,33 @@ pub fn answered(
             };
         }
         Outcome::Response(r) => r,
+        Outcome::Redirect(p) => {
+            let Kind::Document(document) = r.kind else {
+                unreachable!("{UNASKED_REDIRECT}");
+            };
+            say(req, verb, url, "redirect", &p.target);
+            let mut meta: serde_json::Value =
+                serde_json::from_str(&p.response.record_json()).expect("record_json writes JSON");
+            let (how, grants) = (p.response.how, p.response.grants.clone());
+            meta["redirect"] = serde_json::Value::String(p.target.clone());
+            meta["count"] = serde_json::json!(p.count);
+            let token = held.hold_redirect(HeldRedirect {
+                instance: at,
+                document,
+                reach,
+                fetch: *p,
+                followed: false,
+            });
+            meta["token"] = serde_json::Value::String(token);
+            return Owed::HostReply {
+                req,
+                how,
+                grants,
+                reach,
+                meta: meta.to_string(),
+                body: Some(Vec::new()),
+            };
+        }
     };
     say(
         req,
@@ -639,6 +746,7 @@ fn answer_xhr_send(
             not_before,
             client: Some(doc.clone()),
             role,
+            asks_redirects: false,
         },
         Some(seated.top_level_site.clone()),
     );
@@ -660,39 +768,82 @@ mod tests {
     #[test]
     fn document_fetch_grammar() {
         let d = parse_document_fetch(
-            "d1.1-0123456789abcdef\tderived\tdriven\tunpinned\tdocument\tunsafe-url\tGET\t\t-\thttps://a.test/",
+            "d1.1-0123456789abcdef\tderived\tdriven\tunpinned\tdocument\tunsafe-url\tGET\t\t-\t-\thttps://a.test/",
         )
         .unwrap();
         assert_eq!(d.document, "d1.1-0123456789abcdef");
         assert_eq!(d.url, "https://a.test/");
         assert!(d.post.is_none());
         let p = parse_document_fetch(
-            "d\tobserved\tundriven\tpinned\tiframe\t\tPOST\ttext/plain\tYQ==\thttps://a.test/x\ty",
+            "d\tobserved\tundriven\tpinned\tiframe\t\tPOST\ttext/plain\tYQ==\tr7\thttps://a.test/x\ty",
         )
         .unwrap();
         assert_eq!(p.post.unwrap().1, b"a");
         assert_eq!(p.url, "https://a.test/x\ty");
+        assert_eq!((d.redirect, p.redirect), (None, Some("r7")));
         assert!(
-            parse_document_fetch("d\tderived\tdriven\tunpinned\tdocument\t\tGET\t\t-").is_err()
+            parse_document_fetch("d\tderived\tdriven\tunpinned\tdocument\t\tGET\t\t-\t-").is_err()
         );
-        // The pre-name grammar: its provenance read as the name leaves nine fields.
+        // The pre-name grammar: its provenance read as the name leaves ten fields.
         assert!(
             parse_document_fetch(
-                "derived\tdriven\tunpinned\tdocument\t\tGET\t\t-\thttps://a.test/"
+                "derived\tdriven\tunpinned\tdocument\t\tGET\t\t-\t-\thttps://a.test/"
             )
             .is_err()
         );
         assert!(
             parse_document_fetch(
-                "d\tderived\tdriven\tunpinned\tscript\t\tGET\t\t-\thttps://a.test/"
+                "d\tderived\tdriven\tunpinned\tscript\t\tGET\t\t-\t-\thttps://a.test/"
             )
             .is_err()
         );
         assert!(
             parse_document_fetch(
-                "d\tderived\tdriven\tunpinned\tdocument\t\tGET\tx\t-\thttps://a.test/"
+                "d\tderived\tdriven\tunpinned\tdocument\t\tGET\tx\t-\t-\thttps://a.test/"
             )
             .is_err()
+        );
+    }
+
+    /// A redirect's token gives its fetch to the instance, the Document and the exact address it was answered with, to
+    /// the page's own act once, and to nothing else.
+    #[test]
+    fn a_redirect_token_names_one_continuation() {
+        let to = "https://b.test/x";
+        let (at, other) = (InstanceId(1), InstanceId(2));
+        let hold = |held: &mut Held| {
+            held.hold_redirect(HeldRedirect {
+                instance: at,
+                document: "d".to_owned(),
+                reach: b"observed",
+                fetch: crate::fetch::tests::paused_at(to),
+                followed: false,
+            })
+        };
+        let mut held = Held::default();
+        let token = hold(&mut held);
+        let line = |doc: &str, marks: &str, token: &str, url: &str| {
+            format!("{doc}\t{marks}\tiframe\t\tGET\t\t-\t{token}\t{url}")
+        };
+        let mut follows = |at, l: String| {
+            held.follow_redirect(at, &parse_document_fetch(&l).unwrap())
+                .is_some()
+        };
+        let (page, tool) = ("derived\tundriven\tunpinned", "forced\tdriven\tpinned");
+        assert!(!follows(other, line("d", page, &token, to)));
+        assert!(!follows(at, line("e", page, &token, to)));
+        assert!(!follows(at, line("d", page, &token, "https://b.test/y")));
+        assert!(!follows(at, line("d", page, "r99", to)));
+        assert!(!follows(at, line("d", page, "-", to)));
+        assert!(follows(at, line("d", tool, &token, to)));
+        assert!(follows(at, line("d", page, &token, to)));
+        assert!(!follows(at, line("d", page, &token, to)));
+        let token = hold(&mut held);
+        held.end(at);
+        let l = line("d", page, &token, to);
+        assert!(
+            held.follow_redirect(at, &parse_document_fetch(&l).unwrap())
+                .is_none()
         );
     }
 

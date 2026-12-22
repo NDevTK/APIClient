@@ -19,7 +19,9 @@ use apiclient_zone::pending::{Content, PendingLine, forbidden_request_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use fetch_metadata::Mode;
 
-use crate::fetch::{DocumentRecord, FetchId, FetchRequest, Outcome, ZoneFetch, isomorphic};
+use crate::fetch::{
+    DocumentRecord, FetchId, FetchRequest, Outcome, UNASKED_REDIRECT, ZoneFetch, isomorphic,
+};
 use crate::registry::{InstanceId, Registry};
 use crate::requests::Owed;
 
@@ -96,6 +98,7 @@ pub fn seed_request(seed: &str, cache_mode: CacheMode) -> FetchRequest {
         not_before: Instant::now(),
         client: None,
         role: Role::Person,
+        asks_redirects: false,
     }
 }
 
@@ -129,6 +132,7 @@ pub fn loaded_document(
         Outcome::NetworkError { why, .. } => {
             return Err(format!("{address} is a network error: {why}"));
         }
+        Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
     };
     let url = r
         .url_list
@@ -321,6 +325,7 @@ pub fn pay_line(
             not_before,
             client: Some(doc.clone()),
             role,
+            asks_redirects: false,
         },
         Some(seated.top_level_site.clone()),
     );
@@ -355,6 +360,7 @@ pub fn paid(m: Payment, outcome: Outcome) -> Owed {
                 body: None,
             }
         }
+        Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
         Outcome::Response(r) => {
             say(
                 &p,

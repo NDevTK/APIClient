@@ -39,6 +39,7 @@
 #include "core/html/html_script.h"
 #include "core/html/user_activation.h"
 #include "core/timing/navigation_timing.h"
+#include "core/frame/navigation_request.h"
 #include "core/frame/navigation_sandboxing.h"
 #include "core/loader/document_load_decode.h"
 #include "core/loader/document_load_type.h"
@@ -896,6 +897,9 @@ enum {
     NAV_LOAD_ARG_SANDBOX_FLAGS,                /* §7.4.2.1's targetSnapshotParams' sandboxing flags (uint32) */
     NAV_LOAD_ARG_NAVIGATION_ID,                /* §7.4.2.2's navigationId, which the navigable's ongoing
                                                   navigation (§7.4.2.5) was set to when the load was enqueued */
+    NAV_LOAD_ARG_FORM_SUBMISSION,              /* CSP's navigation type "form-submission" */
+    NAV_LOAD_ARG_FIRST_URL,                    /* the address before any redirect, or JS_NULL where NAV_LOAD_ARG_URL is it */
+    NAV_LOAD_ARG_REDIRECT,                     /* the zone's token of the redirect that led to it, or JS_NULL */
     NAV_LOAD_ARG_INCOMING_DOCUMENT,            /* the incoming Document's world name, minted when the fetch is
                                                   asked and stated on it; JS_NULL until then */
     NAV_LOAD_ARG_COUNT
@@ -940,24 +944,6 @@ static uint32_t nav_load_navigation_id(JSContext *ctx, const NavLoadState *s)
 
 static int g_nav_load_stepid = -1;
 
-/* The response task's callee: a fresh closure of this machine over the running job's captures, so the response
-   re-enters at its fetch stage with every operand the job was enqueued with. */
-static JSValue nav_load_response_closure(JSContext *ctx, const NavLoadState *s, uint32_t incoming)
-{
-    JSValueConst data[NAV_LOAD_ARG_COUNT];
-    JSValue fn, name = JS_NewString(ctx, world_doc_name(incoming));
-
-    CHECK(!JS_IsException(name), "navigable: OOM naming the incoming Document on the load's response task");
-    DCHECK(JS_IsNull(nav_load_arg(s, NAV_LOAD_ARG_INCOMING_DOCUMENT)),
-           "a document load asked its fetch twice — the job task mints the incoming Document's name once");
-    for (int i = 0; i < NAV_LOAD_ARG_COUNT; i++) data[i] = nav_load_arg(s, i);
-    data[NAV_LOAD_ARG_INCOMING_DOCUMENT] = name;
-    fn = JS_NewStepClosure(ctx, g_nav_load_stepid, 1, NAV_LOAD_ARG_COUNT, data);
-    JS_FreeValue(ctx, name);
-    CHECK(!JS_IsException(fn), "the document load's response task could not be allocated");
-    return fn;
-}
-
 /* The incoming Document the fetch named, on the response task. */
 static uint32_t nav_load_incoming(JSContext *ctx, const NavLoadState *s)
 {
@@ -970,6 +956,39 @@ static uint32_t nav_load_incoming(JSContext *ctx, const NavLoadState *s)
     doc = world_doc_intern(name);
     JS_FreeCString(ctx, name);
     return doc;
+}
+
+/* A redirect that a load goes on past: its target and the zone's token, Strings, borrowed, and whether Fetch §4.5
+   HTTP-redirect fetch makes the request a GET, for which HTML §7.4.5 clears the entry's document resource. */
+typedef struct {
+    JSValueConst target, token;
+    bool to_get;
+} NavRedirect;
+
+/* The response task's callee: a fresh closure of this machine over the running job's captures, so the response
+   re-enters at its fetch stage with every operand the job was enqueued with. */
+static JSValue nav_load_response_closure(JSContext *ctx, const NavLoadState *s, uint32_t incoming,
+                                         const NavRedirect *redirect)
+{
+    JSValueConst data[NAV_LOAD_ARG_COUNT];
+    JSValue fn, name = JS_NewString(ctx, world_doc_name(incoming));
+
+    CHECK(!JS_IsException(name), "navigable: OOM naming the incoming Document on the load's response task");
+    DCHECK(JS_IsNull(nav_load_arg(s, NAV_LOAD_ARG_INCOMING_DOCUMENT)) || nav_load_incoming(ctx, s) == incoming,
+           "a document load named its incoming Document twice — the job task mints the name once, and each redirect "
+           "keeps it");
+    for (int i = 0; i < NAV_LOAD_ARG_COUNT; i++) data[i] = nav_load_arg(s, i);
+    data[NAV_LOAD_ARG_INCOMING_DOCUMENT] = name;
+    if (redirect) {
+        data[NAV_LOAD_ARG_URL] = redirect->target;
+        if (JS_IsNull(data[NAV_LOAD_ARG_FIRST_URL])) data[NAV_LOAD_ARG_FIRST_URL] = nav_load_arg(s, NAV_LOAD_ARG_URL);
+        data[NAV_LOAD_ARG_REDIRECT] = redirect->token;
+        if (redirect->to_get) data[NAV_LOAD_ARG_DOCUMENT_RESOURCE] = JS_NULL;
+    }
+    fn = JS_NewStepClosure(ctx, g_nav_load_stepid, 1, NAV_LOAD_ARG_COUNT, data);
+    JS_FreeValue(ctx, name);
+    CHECK(!JS_IsException(fn), "the document load's response task could not be allocated");
+    return fn;
 }
 
 /* HTML §7.4.5 "Populating a session history entry"'s create navigation params by fetching: the request's
@@ -1235,7 +1254,7 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     NavigableNesting nest;
     NavigableContainer ic;
 
-    if (!strcmp(held, "-")) nav_post_resource(ctx, s, &ctype, &b64);
+    if (!strcmp(held, "-") && strncmp(addr, "data:", 5) != 0) nav_post_resource(ctx, s, &ctype, &b64);
     navigable_nesting_of(ctx, proxy, origin, &nest);
     nav_job_container(ctx, s, &ic);
     nav_stated_response(addr, srcdoc, about_base, &stated);
@@ -1262,21 +1281,24 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
    its request content-type and its request body as RFC 4648 §4 base64. `addr` is the address, or an unknown's
    display shape. */
 static char *nav_load_fetch_op(JSContext *ctx, const NavLoadState *s, JSValueConst proxy, const char *incoming,
-                               const char *addr)
+                               const char *addr, const NavRedirect *redirect)
 {
     const NavMarks m = nav_path_marks();
     char *dest = nav_request_destination(ctx, proxy);
     char *refpol = nav_request_referrer_policy(ctx, s);
     const char *ctype = NULL;
+    const char *token = redirect ? JS_ToCString(ctx, redirect->token) : NULL;
     char *b64 = NULL;
     char *op;
 
-    nav_post_resource(ctx, s, &ctype, &b64);                                           /* §7.4.5 step 6 */
-    op = lexbor_malloc(strlen(incoming) + strlen(addr) + strlen(m.provenance) + strlen(m.driven) + strlen(m.pinned) +
-                       strlen(dest) + strlen(refpol) + (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 40);
+    CHECK(redirect == NULL || token != NULL, "navigable: OOM reading a redirect's token");
+    if (redirect == NULL || !redirect->to_get) nav_post_resource(ctx, s, &ctype, &b64);   /* §7.4.5 step 6 */
+    op = lexbor_malloc((token ? strlen(token) : 1) + strlen(incoming) + strlen(addr) + strlen(m.provenance) + strlen(m.driven) + strlen(m.pinned) +
+                       strlen(dest) + strlen(refpol) + (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 41);
     CHECK(op != NULL, "navigable: OOM building §7.4 step 14's fetch request");
-    sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", incoming, m.provenance, m.driven, m.pinned,
-            dest, refpol, ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", addr);
+    sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", incoming, m.provenance, m.driven, m.pinned,
+            dest, refpol, ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", token ? token : "-", addr);
+    if (token) JS_FreeCString(ctx, token);
     free(b64);
     if (ctype) JS_FreeCString(ctx, ctype);
     free(refpol);
@@ -1309,8 +1331,8 @@ static int nav_load_fetch_unaddressed(JSContext *ctx, NavLoadState *s, JSValueCo
            "a document load to an unknown address carries a document resource — navigable_navigate_unknown "
            "states none");
     incoming = world_mint_doc(window_proxy_doc(proxy));
-    op = nav_load_fetch_op(ctx, s, proxy, world_doc_name(incoming), shape);
-    deliver = nav_load_response_closure(ctx, s, incoming);
+    op = nav_load_fetch_op(ctx, s, proxy, world_doc_name(incoming), shape, NULL);
+    deliver = nav_load_response_closure(ctx, s, incoming, NULL);
     engine_host_request_unaddressed_async(ctx, op, address, deliver);
     JS_FreeValue(ctx, deliver);
     free(op);
@@ -1322,10 +1344,9 @@ static int nav_load_fetch_unaddressed(JSContext *ctx, NavLoadState *s, JSValueCo
    attribute processing steps refuse the first such level, for the `src` attribute alone; Chrome 159.0.8154.112 loads
    one and refuses the next for `src`, `srcdoc`'s script, and each Location member and at a redirect's target, a POST
    and an `about:` URL aside. The refused frame keeps its document, gets no `load` event and delays nothing.
-   Named residual. Not covered: an ancestor whose document another instance holds, and the request a redirect back
-   to such an address makes, which the zone has sent before its answer is judged here. Next diff builds: the test in
-   the zone, over its record of each document, at each hop. Absence shows as: a page that frames another origin which
-   frames the page nesting without end. */
+   Named residual. Not covered: an ancestor whose document another instance holds. Next diff builds: the test in the
+   zone, over its record of each document, at each hop. Absence shows as: a page that frames another origin which frames
+   the page nesting without end. */
 static bool nav_load_self_referential(JSContext *ctx, JSValueConst proxy, const char *url)
 {
     UrlRecord u, a;
@@ -1376,6 +1397,61 @@ static bool nav_load_refused(JSContext *ctx, const NavLoadState *s, JSValueConst
     r = nav_load_self_referential(ctx, proxy, url);
     JS_FreeCString(ctx, url);
     return r;
+}
+
+/* The load `s` of `addr` stopped at the redirect that the zone's `answer` states, to `targetv`: it goes on to the target,
+   ends with the navigable keeping its document, or gives a frame the error document.
+   Named residual. Not covered: a load the zone makes for a peer's Document (a cross-origin child's create, a provision
+   record with no held response), whose redirects it follows unasked; and Upgrade Insecure Requests' rewrite of a target.
+   Next diff builds: such a load begun by the creating instance's job, and the rewritten target stated on the follow.
+   Absence shows as: a cross-origin frame whose address redirects to one its parent's `frame-src` refuses loads it. */
+static void nav_load_redirected(JSContext *ctx, NavLoadState *s, JSValueConst proxy, const char *addr, JSValueConst answer,
+                                JSValueConst targetv)
+{
+    JSValue container = window_proxy_container(ctx, proxy), tokenv = JS_GetPropertyStr(ctx, answer, "token");
+    JSValue countv = JS_GetPropertyStr(ctx, answer, "count");
+    JSValueConst firstv = nav_load_arg(s, NAV_LOAD_ARG_FIRST_URL);
+    const char *target = JS_ToCString(ctx, targetv);
+    const char *first = JS_IsNull(firstv) ? NULL : document_address_example(ctx, firstv);
+    const bool nested = JS_IsObject(container);
+    /* Fetch §4.5 HTTP-redirect fetch's change of method, for the methods a navigation has. */
+    const int status = fetch_reply_status(ctx, answer);
+    const bool to_get = status >= 301 && status <= 303;
+    NavigationRequestVerdict verdict;
+    int count = 0;
+
+    CHECK(target != NULL, "navigation: OOM reading a redirect");
+    DCHECK(JS_IsString(targetv) && JS_IsString(tokenv) && JS_IsNumber(countv),
+           "the zone stated a redirect without its target, token or count");
+    JS_ToInt32(ctx, &count, countv);
+    DCHECK(count > 0, "the zone stated a redirect as the load's first request");
+    verdict = navigation_request_check_redirect(ctx, container, target, first ? first : addr, count,
+                                                JS_ToBool(ctx, nav_load_arg(s, NAV_LOAD_ARG_FORM_SUBMISSION)) > 0);
+    /* Asked after the policies and before the request, as Chromium's NavigationRequest orders them. A POST that the
+       redirect does not make a GET is not asked. */
+    if (verdict == NAVIGATION_REQUEST_PROCEEDS && (to_get || !JS_IsArray(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) &&
+        nav_load_self_referential(ctx, proxy, target))
+        verdict = NAVIGATION_REQUEST_CANCELED;
+    if (verdict == NAVIGATION_REQUEST_PROCEEDS) {
+        const uint32_t incoming = nav_load_incoming(ctx, s);
+        const NavRedirect redirect = { targetv, tokenv, to_get };
+        JSValue deliver = nav_load_response_closure(ctx, s, incoming, &redirect);
+        char *op = nav_load_fetch_op(ctx, s, proxy, world_doc_name(incoming), target, &redirect);
+
+        engine_host_request_async(ctx, op, deliver);
+        free(op);
+        JS_FreeValue(ctx, deliver);
+    } else if (verdict == NAVIGATION_REQUEST_FAILED && nested) {
+        nav_load_to_peer(ctx, s, proxy, NAVIGATION_REQUEST_ERROR_URL, origin_determine(NULL, true, NULL),
+                         nav_load_sandbox_flags(ctx, s), "-", /*srcdoc*/ NULL, /*about_base*/ NULL);
+    } else {
+        window_proxy_navigation_ended(proxy, nav_load_navigation_id(ctx, s));
+    }
+    if (first) JS_FreeCString(ctx, first);
+    JS_FreeCString(ctx, target);
+    JS_FreeValue(ctx, tokenv);
+    JS_FreeValue(ctx, countv);
+    JS_FreeValue(ctx, container);
 }
 
 /* The response is `{url, body, headers}`: every fact §7.5.1 creates a Document from comes from one answer.
@@ -1543,14 +1619,12 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        navigation to the destination's renderer. So the navigable keeps its active document until the response
        arrives, and a request the zone refuses is §7.4.5's network error, which leaves it there. */
 
-    /* Named residual. Not covered: Fetch §4.1 Main fetch's steps before the send for this request (a bad port,
-       Mixed Content, CSP §4.1.2 with the destination `iframe` or `document`). Next diff builds: fetch_main_blocked
-       asked here of the initiator's policy container, a blocked load being §7.4.5's network error. Absence shows
-       as: an `<iframe src>` that the page's `frame-src` refuses is loaded and its document runs. */
+    /* What CSP, Mixed Content and Port blocking say of this request was asked when the navigation began
+       (navigation_request.h), and is asked of each redirect's target below. */
     if (fetches && !nav_load_responded(s)) {
         const uint32_t incoming = world_mint_doc(window_proxy_doc(proxy));
-        char *op = nav_load_fetch_op(ctx, s, proxy, world_doc_name(incoming), addr);
-        JSValue deliver = nav_load_response_closure(ctx, s, incoming);
+        char *op = nav_load_fetch_op(ctx, s, proxy, world_doc_name(incoming), addr, NULL);
+        JSValue deliver = nav_load_response_closure(ctx, s, incoming, NULL);
 
         /* §7.4.2.2 step 24.9's populate fetches in parallel, so this task ends here and the agent runs on. The
            answer lands at its due point as a task of this flow, which is the closure's other entry. */
@@ -1575,6 +1649,18 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         window_proxy_navigation_ended(proxy, nav_load_navigation_id(ctx, s));
         JS_FreeCString(ctx, addr);
         return JS_STEP_DONE;
+    }
+    /* The zone stops at each redirect and states its target, which is requested only when the checks admit it. */
+    if (fetches) {
+        JSValue targetv = JS_GetPropertyStr(ctx, answer, "redirect");
+        const bool redirected = !JS_IsUndefined(targetv);
+
+        if (redirected) nav_load_redirected(ctx, s, proxy, addr, answer, targetv);
+        JS_FreeValue(ctx, targetv);
+        if (redirected) {
+            JS_FreeCString(ctx, addr);
+            return JS_STEP_DONE;
+        }
     }
     /* A response of another origin never reaches this instance. The zone judges the response URL's origin, and
        for another one answers with that origin and the token of the response it holds (`peer`, `held`), which
@@ -1604,20 +1690,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             JS_FreeValue(ctx, heldv);
             JS_FreeCString(ctx, peer);
             JS_FreeValue(ctx, peerv);
-            JS_FreeCString(ctx, addr);
-            return JS_STEP_DONE;
-        }
-    }
-    /* A redirect that came back to an ancestor's address is judged as its destination is. */
-    if (fetches) {
-        char *at = fetch_reply_url(ctx, answer);
-        JSValue to = JS_NewString(ctx, at);
-        const bool refused = strcmp(at, addr) != 0 && nav_load_refused(ctx, s, proxy, to);
-
-        JS_FreeValue(ctx, to);
-        free(at);
-        if (refused) {
-            window_proxy_navigation_ended(proxy, nav_load_navigation_id(ctx, s));
             JS_FreeCString(ctx, addr);
             return JS_STEP_DONE;
         }
@@ -2116,7 +2188,7 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
                                      SerializedPolicyContainer inherit_policy, const char *about_base,
                                      const char *document_resource, JSValueConst computed_resource,
                                      const PostResource *post, const char *request_referrer_policy,
-                                     SandboxFlags target_sandbox_flags)
+                                     SandboxFlags target_sandbox_flags, bool form_submission)
 {
     /* Sized by the slot list's last member, and every slot is assigned by name (NAV_LOAD_ARG_COUNT). */
     JSValueConst argv[NAV_LOAD_ARG_COUNT];
@@ -2253,6 +2325,9 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
     argv[NAV_LOAD_ARG_INITIATOR_DOCUMENT] = initdoc;
     argv[NAV_LOAD_ARG_SANDBOX_FLAGS] = JS_NewUint32(ctx, target_sandbox_flags);
     argv[NAV_LOAD_ARG_NAVIGATION_ID] = JS_NewUint32(ctx, navigation_id);
+    argv[NAV_LOAD_ARG_FORM_SUBMISSION] = JS_NewBool(ctx, form_submission);
+    argv[NAV_LOAD_ARG_FIRST_URL] = JS_NULL;
+    argv[NAV_LOAD_ARG_REDIRECT] = JS_NULL;
     argv[NAV_LOAD_ARG_INCOMING_DOCUMENT] = JS_NULL;
     fn = JS_NewStepClosure(ctx, g_nav_load_stepid, 0, COUNTOF(argv), argv);
     CHECK(!JS_IsException(fn), "the document-load job's callee could not be allocated");
@@ -2279,7 +2354,8 @@ static void navigable_load_enqueue_computed(JSContext *ctx, JSValueConst proxy, 
                                             const NavigationComputed *computed, const Origin *origin,
                                             SerializedPolicyContainer inherit_policy, const char *about_base,
                                             const char *document_resource, const PostResource *post,
-                                            const char *request_referrer_policy, SandboxFlags target_sandbox_flags)
+                                            const char *request_referrer_policy, SandboxFlags target_sandbox_flags,
+                                            bool form_submission)
 {
     JSValue address = concolic_is(computed->url) ? JS_DupValue(ctx, computed->url) : JS_NewString(ctx, addr);
     uint64_t planned = window_proxy_planned_form_navigation(proxy);
@@ -2295,7 +2371,7 @@ static void navigable_load_enqueue_computed(JSContext *ctx, JSValueConst proxy, 
         window_proxy_set_planned_form_navigation(proxy, 0);
     }
     nav_load_enqueue_address(ctx, proxy, address, origin, inherit_policy, about_base, document_resource,
-                             computed->resource, post, request_referrer_policy, target_sandbox_flags);
+                             computed->resource, post, request_referrer_policy, target_sandbox_flags, form_submission);
     JS_FreeValue(ctx, address);
 }
 
@@ -2307,7 +2383,7 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     static const NavigationComputed NONE = NAVIGATION_COMPUTED_NONE;
 
     navigable_load_enqueue_computed(ctx, proxy, addr, &NONE, origin, inherit_policy, about_base, document_resource,
-                                    post, request_referrer_policy, target_sandbox_flags);
+                                    post, request_referrer_policy, target_sandbox_flags, /*form_submission*/ false);
 }
 
 /* The serialized destination `addr` as the value the page computed it from: `computed` where its example is that
@@ -2381,9 +2457,24 @@ static SandboxFlags nav_snapshot_sandbox_flags(JSContext *ctx, JSValueConst prox
     return sandbox_creation_flags(&embedder, 0);
 }
 
+/* The address and origin that child_address answered, after Upgrade Insecure Requests' rewrite. */
+static void nav_upgrade_address(JSContext *ctx, JSValueConst container, SandboxFlags flags, bool form_submission,
+                                char **addr, const Origin **origin)
+{
+    char *up = navigation_request_upgrade(ctx, container, *addr, form_submission);
+    bool parsed, is_javascript;
+
+    if (up == NULL) return;
+    free(*addr);
+    *addr = NULL;
+    parsed = child_address(ctx, up, flags, addr, origin, &is_javascript);
+    CHECK(parsed && !is_javascript, "navigable: an upgraded address does not parse");
+    free(up);
+}
+
 static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
                                  const NavigationComputed *computed, const PostResource *post,
-                                 const char *referrer_policy, bool initial_insertion)
+                                 const char *referrer_policy, bool initial_insertion, bool form_submission)
 {
     char *addr = NULL;
     const Origin *origin = NULL;
@@ -2414,6 +2505,15 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
         javascript_url_navigate(ctx, proxy, addr, initial_insertion);
         free(addr);
         return JS_DupValue(ctx, proxy);
+    }
+    /* Named residual. Not covered: an unknown address, which keeps its scheme. Next diff builds: the upgrade as a
+       step of the unknown's derivation. Absence shows as: a frame navigated to `"http://" + x` under
+       `upgrade-insecure-requests` recorded and loaded over http. */
+    if (!concolic_is(computed->url)) {
+        JSValue container = window_proxy_container(ctx, proxy);
+
+        nav_upgrade_address(ctx, container, target_flags, form_submission, &addr, &origin);
+        JS_FreeValue(ctx, container);
     }
     /* The destination's origin is not determined here. §7.4.2.2 only snapshots the initiator's, which the job
        carries, and §7.4.5 determines the destination's from the response's URL and flags, since a redirect or a
@@ -2451,16 +2551,37 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
     driven = engine_driven_of_running_path();
     {
         JSValue address = nav_computed_address(ctx, computed->url, addr);
-        const NavigationComputed at = { address, computed->resource };
+        NavigationComputed at = { address, computed->resource };
 
         navigable_record_destination(ctx, addr, address, post, prov, driven);
+        /* §7.4.5's request, whose refusal is the end of the navigation or a network error. */
+        {
+            JSValue container = window_proxy_container(ctx, proxy);
+            const bool nested = JS_IsObject(container);
+            const NavigationRequestVerdict verdict = navigation_request_check(ctx, container, addr, form_submission);
+
+            JS_FreeValue(ctx, container);
+            if (verdict == NAVIGATION_REQUEST_CANCELED || (verdict == NAVIGATION_REQUEST_FAILED && !nested)) {
+                JS_FreeValue(ctx, address);
+                free(addr);
+                return JS_DupValue(ctx, proxy);
+            }
+            if (verdict == NAVIGATION_REQUEST_FAILED) {
+                free(addr);
+                addr = reclaim_strdup(NAVIGATION_REQUEST_ERROR_URL);
+                CHECK(addr != NULL, "navigable: OOM naming a refused navigation's error document");
+                at = (NavigationComputed)NAVIGATION_COMPUTED_NONE;
+                post = NULL;
+                DCHECK(document_resource == NULL, "a srcdoc navigation, which makes no request, was refused");
+            }
+        }
         navigable_load_enqueue_computed(ctx, proxy, addr, &at, origin_agent(),
                                         serialized_policy_container_of(document_policy(ctx)),
                                         strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
                                         /* §7.4.2.2's `documentResource`, straight from the caller — §4.8.5's
                                            srcdoc arm is the only one that states it and every other navigation
                                            states null. */
-                                        document_resource, post, referrer_policy, target_flags);
+                                        document_resource, post, referrer_policy, target_flags, form_submission);
         JS_FreeValue(ctx, address);
     }
     free(addr);
@@ -2540,7 +2661,8 @@ static JSValue nav_navigate_unsuspended(JSContext *ctx, JSValueConst proxy, cons
            "§7.4.2.4 refused, or needs transient activation for, a navigation whose caller cannot suspend or "
            "observe a refusal. Route the caller through navigable_navigate_begin/_run, as window.open's step 16 "
            "does");
-    return nav_navigate_load(ctx, proxy, url, document_resource, computed, post, referrer_policy, initial_insertion);
+    return nav_navigate_load(ctx, proxy, url, document_resource, computed, post, referrer_policy, initial_insertion,
+                             /*formSubmission*/ false);
 }
 
 JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
@@ -2581,7 +2703,7 @@ void navigable_navigate_unknown(JSContext *ctx, JSValueConst proxy, JSValueConst
     nav_load_enqueue_address(ctx, proxy, destination, origin_agent(),
                              serialized_policy_container_of(document_policy(ctx)), /*about_base*/ NULL,
                              /*document_resource*/ NULL, JS_UNDEFINED, /*post*/ NULL, referrer_policy,
-                             nav_snapshot_sandbox_flags(ctx, proxy));
+                             nav_snapshot_sandbox_flags(ctx, proxy), /*form_submission*/ false);
 }
 
 #define NAV_NAVIGATE_STAGES(X)                                                                                  \
@@ -2598,7 +2720,7 @@ void navigable_navigate_start(NavigableNavigateWork *w)
     w->stage = NAV_NAVIGATE_EVENT;
     w->proxy = w->url = w->referrer_policy = w->resource = w->source_element = w->form_data = JS_UNDEFINED;
     w->target_global = JS_UNDEFINED;
-    w->handling_replace = w->user_involvement = w->exceptions_enabled = w->ua_phase = 0;
+    w->handling_replace = w->user_involvement = w->exceptions_enabled = w->ua_phase = w->form_submission = 0;
     navigate_event_fire_work_start(&w->fire);
 }
 
@@ -2694,6 +2816,8 @@ static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w,
     StructuredData undef = { 0 };
     JSValue state;
     JSContext *tctx = NULL;
+    /* CSP's navigation type: only a form submission's navigate carries an entry list. */
+    const bool form_submission = JS_IsObject(form_data_entry_list);
 
     if (url == NULL) {
         DCHECK(document_resource == NULL && post == NULL, "a navigation to an unknown address carries a resource");
@@ -2706,10 +2830,11 @@ static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w,
     if (tctx == NULL) {
         free(addr);
         *presult = nav_navigate_load(ctx, proxy, url, document_resource, computed, post, referrer_policy,
-                                     /*initialInsertion*/ false);
+                                     /*initialInsertion*/ false, form_submission);
         return false;
     }
     w->proxy = JS_DupValue(ctx, proxy);
+    w->form_submission = form_submission;
     w->target_global = JS_GetGlobalObject(tctx);
     w->url = nav_computed_address(ctx, computed->url, addr);
     if (JS_IsUndefined(w->url)) w->url = JS_NewString(ctx, addr);
@@ -2861,7 +2986,8 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
     {
         const NavigationComputed computed = { w->url, w->resource };
 
-        *presult = nav_navigate_load(ctx, w->proxy, url, srcdoc, &computed, post, refpol, /*initialInsertion*/ false);
+        *presult = nav_navigate_load(ctx, w->proxy, url, srcdoc, &computed, post, refpol, /*initialInsertion*/ false,
+                                     w->form_submission);
     }
     if (srcdoc != NULL) JS_FreeCString(ctx, srcdoc);
     nav_post_release(ctx, post, parts);
@@ -3076,13 +3202,21 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
            referrerPolicy that was passed to navigate?" (§7.4.2.3.2's javascript: URL navigation). */
         char *entry_policy = session_history_active_entry_request_referrer_policy(ctx);
 
+        JSValue container = window_proxy_container(ctx, proxy);
+        const NavigationRequestVerdict verdict =
+            navigation_request_check(ctx, container, addr, /*formSubmission*/ false);
+        const bool refused = verdict == NAVIGATION_REQUEST_FAILED && JS_IsObject(container);
+
+        JS_FreeValue(ctx, container);
         CHECK(!JS_IsString(entry_resource) || resource != NULL,
               "navigable: OOM taking §7.4.1.2's resource off the entry §7.4.3's reload is re-populating");
-        navigable_load_enqueue(ctx, proxy, addr, origin_agent(),
-                               serialized_policy_container_of(document_policy(ctx)),
-                               strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
-                               resource, post.content_type ? &post : NULL, entry_policy,
-                               nav_snapshot_sandbox_flags(ctx, proxy));
+        DCHECK(!refused || resource == NULL, "a srcdoc document's reload, which makes no request, was refused");
+        if (refused || verdict == NAVIGATION_REQUEST_PROCEEDS)
+            navigable_load_enqueue(ctx, proxy, refused ? NAVIGATION_REQUEST_ERROR_URL : addr, origin_agent(),
+                                   serialized_policy_container_of(document_policy(ctx)),
+                                   strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
+                                   resource, post.content_type && !refused ? &post : NULL, entry_policy,
+                                   nav_snapshot_sandbox_flags(ctx, proxy));
         free(entry_policy);
         if (resource) JS_FreeCString(ctx, resource);
         if (post.content_type) JS_FreeCString(ctx, post.content_type);
@@ -3405,7 +3539,7 @@ static char *nav_notice_base64(const char *text)
 JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool is_child,
                          const WindowFeatures *feat, SandboxFlags iframe_sandbox_flags,
                          JSValueConst container, const char *document_resource, const PostResource *post,
-                         const char *referrer_policy)
+                         const char *referrer_policy, bool form_submission)
 {
     DCHECK(post == NULL || (url != NULL && document_resource == NULL),
            "a navigable was created with a POST resource and no destination to navigate with it, or beside a "
@@ -3515,8 +3649,27 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
            "a navigable created at its destination was given a `javascript:` URL — §7.4.2.3.2 evaluates one in "
            "the target's active document, which a navigable created this way does not have yet. Create it "
            "holding its initial about:blank and navigate it (navigable_navigate's scheme branch)");
+    nav_upgrade_address(ctx, container, creation_flags, form_submission, &addr, &origin);
     /* Before the agent split, so a same-origin and a cross-origin destination are one row kind. */
     navigable_record_destination(ctx, addr, JS_UNDEFINED, post, prov, drives);
+    /* §7.4.5's request for the navigation the create folds in. One that does not happen leaves the navigable at its
+       initial about:blank, and a refused frame is created at its error document. */
+    {
+        const NavigationRequestVerdict verdict = navigation_request_check(ctx, container, addr, form_submission);
+
+        if (verdict != NAVIGATION_REQUEST_PROCEEDS) {
+            bool parsed;
+
+            DCHECK(document_resource == NULL, "a srcdoc navigation, which makes no request, was refused");
+            free(addr);
+            addr = NULL;
+            post = NULL;
+            parsed = child_address(ctx, is_child && verdict == NAVIGATION_REQUEST_FAILED ? NAVIGATION_REQUEST_ERROR_URL
+                                                                                         : NULL,
+                                   creation_flags, &addr, &origin, &destination_is_javascript);
+            CHECK(parsed && addr != NULL, "navigable: OOM naming a refused navigation's document");
+        }
+    }
     /* Named from the creating document, not the instance root, since one agent holds many documents that create
        children. */
     child = world_mint_doc(document_doc(ctx));
@@ -4045,7 +4198,7 @@ bool navigable_open_sandboxed(JSContext *ctx)
 
 JSValue navigable_open_create(JSContext *ctx, const char *url, const char *target, const WindowFeatures *feat,
                               WindowType *out_window_type, bool *out_at_destination, const PostResource *post,
-                              const char *referrer_policy)
+                              const char *referrer_policy, bool form_submission)
 {
     const char *name = target ? target : "";
     /* Step 8.3.4.1's `noopener`, on this algorithm's own copy of the features. */
@@ -4116,7 +4269,7 @@ JSValue navigable_open_create(JSContext *ctx, const char *url, const char *targe
         JSValue chosen = navigable_create(ctx, *out_at_destination ? url : NULL,
                                           target_name_is(name, "_blank") ? NULL : name, false, feat, 0, JS_NULL,
                                           /*documentResource*/ NULL, *out_at_destination ? post : NULL,
-                                          referrer_policy);
+                                          referrer_policy, form_submission);
 
         /* Step 8's otherwise arm (an opener is linked): "If sandboxingFlagSet's sandboxed navigation browsing
            context flag is set, then set chosen's active browsing context's one permitted sandboxed navigator to
@@ -4379,7 +4532,8 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     if (create) {
         user_activation_consume(ctx);   /* step 8's third option, before it creates */
         s->result = navigable_open_create(ctx, url, (target && *target) ? target : "_blank", &feat, &window_type,
-                                          &at_destination, /*post*/ NULL, feat.noreferrer ? "no-referrer" : "");
+                                          &at_destination, /*post*/ NULL, feat.noreferrer ? "no-referrer" : "",
+                                          /*formSubmission*/ false);
     }
     if (features) JS_FreeCString(ctx, features);
     DCHECK(!JS_IsUndefined(s->result), "§7.3.1.7's rules answered no navigable and no null for a URL step 4 "

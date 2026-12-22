@@ -269,12 +269,12 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
     sandbox = element_attr_get(ctx, wrap, "sandbox");
     iframe_flags = sandbox ? sandbox_parse_directive(sandbox, strlen(sandbox)) : 0;
     proxy = navigable_create(ctx, folded ? d.url : NULL, name, true, NULL, iframe_flags, wrap,
-                             folded ? d.resource : NULL, /*post*/ NULL, iframe_element_referrer_policy(wrap));
+                             folded ? d.resource : NULL, /*post*/ NULL, iframe_element_referrer_policy(wrap),
+                             /*formSubmission*/ false);
     /* The destination did not parse. The frame keeps an initial about:blank, which takes no document resource. */
     if (JS_IsUndefined(proxy))
         proxy = navigable_create(ctx, NULL, name, true, NULL, iframe_flags, wrap, /*documentResource*/ NULL,
-                                 /*post*/ NULL,
-                                 iframe_element_referrer_policy(wrap));
+                                 /*post*/ NULL, iframe_element_referrer_policy(wrap), /*formSubmission*/ false);
     iframe_destination_release(ctx, &d);
     free(name);
     free(sandbox);

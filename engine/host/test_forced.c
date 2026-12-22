@@ -2545,9 +2545,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/csp_eval.h"
 #include "fixture/cspworker.h"
 #include "fixture/jsnav.h"
+#include "fixture/navreq.h"
+#include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/wscsp.h"
 #include "fixture/cspstyle.h"
+#include "fixture/uirfork.h"
 #include "fixture/csphop.h"
 #include "fixture/cspmarkup.h"
 #include "fixture/tt_eval.h"
@@ -3297,11 +3300,17 @@ TF_DOCS[] = {
     { "jsnavttpol", HTML_JSNAVTTPOL },
     { "jsnavcsp", HTML_JSNAVCSP },
     { "jsnavfork", HTML_JSNAVFORK },
+    { "nrcsp", HTML_NRCSP },
+    { "nrport", HTML_NRPORT },
+    { "nrfork", HTML_NRFORK },
+    { "nrhop", HTML_NRHOP },
+    { "xlocfork", HTML_XLOCFORK },
     { "cspsrc", HTML_CSPSRC },
     { "cspmeta", HTML_CSPMETA },
     { "wscsp", HTML_WSCSP },
     { "cspstyle", HTML_CSPSTYLE },
     { "cspstylefork", HTML_CSPSTYLEFORK },
+    { "uirfork", HTML_UIRFORK },
     { "csphop", HTML_CSPHOP },
     { "ttmarkup", HTML_TTMARKUP },
     { "cspmarkup", HTML_CSPMARKUP },
@@ -8051,8 +8060,8 @@ static int hostreq_answer_all(JSContext *ctx)
                     "Promise.reject(1); hostRead('rj');"
                     "</script></body></html>";
                 /* `document.fetch<TAB><document><TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB>
-                   <referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><url>` — the address is the
-                   remainder, past the tenth tab. This fixture reads the fields before it nowhere: it stands in
+                   <referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` — the
+                   address is the remainder, past the eleventh tab. This fixture reads the fields before it nowhere: it stands in
                    for a trusted zone's network and has no session to spend. Skipping them is not optional —
                    the response-URL write below would make a glued token part of that Document's ORIGIN. */
                 const char *doc_end = memchr(tab + 1 + 15, '\t', (size_t)(end - (tab + 1 + 15)));
@@ -8069,13 +8078,14 @@ static int hostreq_answer_all(JSContext *ctx)
                 const char *meth_end = rp_end ? memchr(rp_end + 1, '\t', (size_t)(end - (rp_end + 1))) : NULL;
                 const char *ct_end = meth_end ? memchr(meth_end + 1, '\t', (size_t)(end - (meth_end + 1))) : NULL;
                 const char *body_end = ct_end ? memchr(ct_end + 1, '\t', (size_t)(end - (ct_end + 1))) : NULL;
-                const char *asked = body_end ? body_end + 1 : end;
+                const char *redir_end = body_end ? memchr(body_end + 1, '\t', (size_t)(end - (body_end + 1))) : NULL;
+                const char *asked = redir_end ? redir_end + 1 : end;
 
-                DCHECK(body_end != NULL && asked < end,
+                DCHECK(redir_end != NULL && asked < end,
                        "a document.fetch request carried no address after its document, provenance, two marks, "
                        "destination, referrer policy, method, content-type and body — the load job writes "
                        "`document.fetch<TAB><document><TAB><provenance><TAB><driven><TAB><pinned><TAB><destination>"
-                       "<TAB><referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><url>` "
+                       "<TAB><referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` "
                        "(core/frame/navigable.c), so a missing tab or an empty tail is that record's two ends "
                        "disagreeing rather than a page navigating to nothing");
                 if ((size_t)(end - asked) >= sizeof FIXTURE_CROSS_SITE - 1 &&
@@ -8092,6 +8102,25 @@ static int hostreq_answer_all(JSContext *ctx)
                     CHECK(addr && prov && drv && pin, "the fixture could not copy a document load's marks");
                     tf_seen_note(addr, pin, prov, drv, "document");
                     free(addr); free(prov); free(drv); free(pin);
+                }
+                /* `/nr-hop/…?<target>` redirects to its query (fixture/navreq.h), as a zone states a redirect. */
+                {
+                    static const char HOP[] = "https://x.test/nr-hop/";
+                    const char *q = memchr(asked, '?', (size_t)(end - asked));
+
+                    if ((size_t)(end - asked) > sizeof HOP - 1 && !memcmp(asked, HOP, sizeof HOP - 1) && q != NULL) {
+                        char *url = strndup(asked, (size_t)(end - asked));
+                        HeaderList none = { 0 };
+
+                        CHECK(url != NULL, "the fixture could not copy a redirected load's address");
+                        v = fetch_reply_new(ctx, 302, "Found", &none, "", 0, (const char *const *)&url, 1, "", "basic");
+                        free(url);
+                        JS_DefinePropertyValueStr(ctx, v, "redirect", JS_NewStringLen(ctx, q + 1, (size_t)(end - q - 1)),
+                                                  JS_PROP_C_W_E);
+                        JS_DefinePropertyValueStr(ctx, v, "count", JS_NewInt32(ctx, 1), JS_PROP_C_W_E);
+                        JS_DefinePropertyValueStr(ctx, v, "token", JS_NewString(ctx, "r1"), JS_PROP_C_W_E);
+                        goto answered;
+                    }
                 }
                 bool cookie_doc = false, reject_doc = false, xml_doc = false, xml_block_doc = false;
                 bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false;
@@ -8205,6 +8234,7 @@ static int hostreq_answer_all(JSContext *ctx)
                it gives is a NORMAL completion — there is no peer program here to have thrown in one. */
             /* A send's answer goes through the reply seam, which records it, under the words this host's provides
                state. */
+        answered:
             if (g_tf_host && g_tf_host->host_request) g_tf_host->host_request(tab + 1, (size_t)(end - tab - 1));
             if (!strncmp(tab + 1, "xhr.send\t", 9) || !strncmp(tab + 1, "document.fetch\t", 15))
                 n += engine_host_reply(ctx, id, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, v);

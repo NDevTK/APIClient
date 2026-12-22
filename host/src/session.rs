@@ -66,8 +66,8 @@ use crate::confirmation::{Answer, Ask, Confirmation};
 use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
-    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, PassiveOutcome, ZoneFetch, header_block,
-    origin_of_url, site_of_origin, site_of_url,
+    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, PassiveOutcome, UNASKED_REDIRECT,
+    ZoneFetch, header_block, origin_of_url, site_of_origin, site_of_url,
 };
 use crate::gap_list::GapList;
 use crate::level1::{self, Level1};
@@ -256,6 +256,7 @@ impl Load {
         match outcome {
             Outcome::Declined(token) => Load::Refused(token),
             Outcome::NetworkError { why, .. } => Load::Failed(why),
+            Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
             Outcome::Response(r) => Load::Loaded {
                 url: r
                     .url_list
@@ -317,6 +318,7 @@ fn navigation_request(
         not_before,
         client: Some(client.record.clone()),
         role,
+        asks_redirects: false,
     }
 }
 
@@ -3709,6 +3711,7 @@ impl Session {
                 &mut self.net,
                 &mut self.zone,
                 &self.reg,
+                &mut self.held,
                 at,
                 asked,
                 not_before,

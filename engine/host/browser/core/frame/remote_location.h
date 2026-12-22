@@ -60,20 +60,13 @@ bool remote_location_is(JSValueConst v);
    intrinsic list). */
 void remote_location_init(JSContext *ctx);
 /* The AGENT's half undone — a ROW on core/platform.h's third column, which is why it takes the RUNTIME: the
-   brand class, §7.2.1.3.1's and §7.2.1.3.2's interned names, the two pool entries §7.2.4's cross-origin
-   members are, and the table of live objects are all registrations in a JSRuntime, and none of them is
-   anything a realm owns. What makes the position safe is core/agent_state.h's own rule, met here rather than
-   claimed: this component's finalizer reaches its record through JS_GetAnyOpaque and the table is emptied at
-   the release, so the collection that runs afterwards frees every live object and scans nothing. */
+   brand class, §7.2.1.3.1's and §7.2.1.3.2's interned names and the two pool entries §7.2.4's cross-origin
+   members are. The class's record layout frees every live object's record without asking this component. */
 void remote_location_free(JSRuntime *rt);
 
-/* THE ONE Location FOR A PEER'S DOCUMENT — minted on the first ask and answered from a table on every ask
-   after it, exactly as core/frame/window_proxy.c answers a peer's navigable with one WindowProxy.
-   IDENTITY IS THE REASON IT IS A TABLE. `otherW.location === otherW.location` is a page-visible identity over
-   one Document, and it is false the moment two reads each mint their own object. OWNED: the caller frees.
-   `doc` is the world registry's handle for a document this agent does NOT hold — asserted, because a Document
-   this agent hosts has a Location of its own (core/frame/location.h's location_object) and a second one here
-   would be a second answer to a question that already has one. */
-JSValue remote_location_of_document(JSContext *ctx, uint32_t doc);
+/* A new Location for the document `doc` names, the world registry's handle for one this agent does not hold. Owned by
+   the caller, which is the document's WindowProxy: it keeps the one Location its document has, so
+   `otherW.location === otherW.location`. */
+JSValue remote_location_new(JSContext *ctx, uint32_t doc);
 
 #endif

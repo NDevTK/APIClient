@@ -76,6 +76,7 @@ impl Tainting {
 
 /// One request, every fact the zone judges and composes it from. `client` is the zone's record of the
 /// document it is made from, None for a navigation a person typed.
+#[derive(Clone)]
 pub struct FetchRequest {
     pub method: String,
     pub url: String,
@@ -107,9 +108,13 @@ pub struct FetchRequest {
     /// The asking instance's role, which the zone's registry stamps (Registry::role); a navigation the person
     /// typed is the person's.
     pub role: Role,
+    /// Whether a redirect ends the fetch with `Outcome::Redirect`, for its asker to judge the target before it is
+    /// requested: an instance's navigation, whose policies the instance holds.
+    pub asks_redirects: bool,
 }
 
 /// A reply the engine reads: the final response, its URL list, its filtered type and computed MIME type.
+#[derive(Clone)]
 pub struct Response {
     pub status: u16,
     pub headers: Vec<Header>,
@@ -134,6 +139,38 @@ pub enum Outcome {
         grants: String,
     },
     Response(Response),
+    /// A redirect whose target has not been requested, for a request that asks its redirects.
+    Redirect(Box<Paused>),
+}
+
+/// The invariant of a consumer that never asks for redirects.
+pub const UNASKED_REDIRECT: &str = "a fetch that does not ask its redirects ended at one";
+
+/// A fetch at a redirect: `ZoneFetch::resume` requests its target. Each arm of an instance that shares the answer resumes
+/// it for itself, as a fetch of its own.
+#[derive(Clone)]
+pub struct Paused {
+    f: Fetch,
+    /// The target, serialized. One Fetch §4.5 HTTP-redirect fetch refuses (a scheme but http or https) is stated too,
+    /// and cannot be resumed.
+    pub target: String,
+    pub resumable: bool,
+    /// Fetch §2.2.5's redirect count, this redirect included.
+    pub count: usize,
+    /// The redirect's own response, whose body is not kept.
+    pub response: Response,
+}
+
+impl Paused {
+    /// The rest of the fetch, asked by a path with these marks: the egress decision reads what asks now, never what
+    /// asked first.
+    pub fn asked_by(&self, provenance: Reach, driven: Driven, pinned: Pinned) -> Paused {
+        let mut p = self.clone();
+        p.f.r.provenance = provenance;
+        p.f.r.driven = driven;
+        p.f.r.pinned = pinned;
+        p
+    }
 }
 
 /// How a hop ends its fetch before a response: the zone's refusal, or Fetch's network error with whether the
@@ -597,6 +634,7 @@ impl FetchId {
 
 /// One hop's facts, computed at its start (Fetch §4.1 Main fetch's steps, which §4.5 HTTP-redirect fetch's
 /// recursive main fetch asks again) and held while its preflight or its actual request is out.
+#[derive(Clone)]
 struct Hop {
     index: usize,
     current: Url,
@@ -624,6 +662,7 @@ struct Hop {
 
 /// A fetch being made: Fetch §2 Infrastructure's fetch params for one request, its request's state as the algorithm
 /// mutates it across hops, and the hop that is out.
+#[derive(Clone)]
 struct Fetch {
     r: FetchRequest,
     top_level: Option<String>,
@@ -901,6 +940,17 @@ impl ZoneFetch {
             r,
         };
         self.fetches.insert(id, f);
+        self.hop(net, id);
+        id
+    }
+
+    /// Requests the target of the redirect `p` stopped at, as a fetch of its own; its outcome is one of
+    /// `take_finished`'s, as `begin`'s is. The hop is judged by the egress decision as every hop is.
+    pub fn resume(&mut self, net: &mut NetProcess, p: Paused) -> FetchId {
+        assert!(p.resumable, "a redirect to {} was resumed", p.target);
+        let id = FetchId(self.next);
+        self.next += 1;
+        self.fetches.insert(id, p.f);
         self.hop(net, id);
         id
     }
@@ -1931,7 +1981,36 @@ impl ZoneFetch {
                 if next.fragment().is_none() {
                     next.set_fragment(current.fragment());
                 }
-                if !matches!(next.scheme(), "http" | "https") || f.url_list.len() > 20 {
+                let resumable = matches!(next.scheme(), "http" | "https");
+                let paused = (f.r.asks_redirects && f.url_list.len() <= 20).then(|| Response {
+                    status: reply.status,
+                    headers: reply
+                        .headers
+                        .iter()
+                        .filter(|h| {
+                            !h.name.eq_ignore_ascii_case(b"set-cookie")
+                                && !h.name.eq_ignore_ascii_case(b"set-cookie2")
+                        })
+                        .cloned()
+                        .collect(),
+                    url_list: f.url_list.iter().map(Url::to_string).collect(),
+                    body: Vec::new(),
+                    tainting: f.tainting.word(),
+                    computed_type: String::new(),
+                    how,
+                    grants: grants.clone(),
+                });
+                let count = f.url_list.len();
+                if let (false, Some(response)) = (resumable, &paused) {
+                    return Next::Done(Outcome::Redirect(Box::new(Paused {
+                        f: f.clone(),
+                        target: next.to_string(),
+                        resumable,
+                        count,
+                        response: response.clone(),
+                    })));
+                }
+                if !resumable || f.url_list.len() > 20 {
                     return Next::Done(Outcome::NetworkError {
                         how,
                         grants,
@@ -1979,7 +2058,17 @@ impl ZoneFetch {
                 }) {
                     f.policy = p;
                 }
+                let target = next.to_string();
                 f.url_list.push(next);
+                if let Some(response) = paused {
+                    return Next::Done(Outcome::Redirect(Box::new(Paused {
+                        f: f.clone(),
+                        target,
+                        resumable,
+                        count,
+                        response,
+                    })));
+                }
                 return Next::Hop;
             }
             if locations.len() > 1 {
@@ -2096,7 +2185,7 @@ impl Response {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A zone over a grant store of its own, which holds nothing yet.
@@ -2127,6 +2216,86 @@ mod tests {
             z.grant("https://a.test", "destination", "value"),
             Grant::None("no request is refused there".to_owned())
         );
+    }
+
+    /// A navigation of the page's own act stopped at a redirect to `target`.
+    pub(crate) fn paused_at(target: &str) -> Paused {
+        let mut r = crate::pay::seed_request("https://a.test/", CacheMode::Default);
+        r.asks_redirects = true;
+        let f = Fetch {
+            top_level: None,
+            request_origin: Origin::Opaque(0),
+            doc: DocRecord {
+                reach: Reach::Observed,
+                driven: false,
+                pinned: false,
+            },
+            navigation: true,
+            url_list: vec![Url::parse(&r.url).unwrap(), Url::parse(target).unwrap()],
+            method: r.method.clone(),
+            body: None,
+            body_class: Body::None,
+            page: Vec::new(),
+            policy: r.referrer_policy,
+            tainting: Tainting::Basic,
+            how: "sent",
+            grants: BTreeSet::new(),
+            hop: None,
+            r,
+        };
+        Paused {
+            f,
+            target: target.to_owned(),
+            resumable: true,
+            count: 1,
+            response: Response {
+                status: 302,
+                headers: Vec::new(),
+                url_list: vec!["https://a.test/".to_owned()],
+                body: Vec::new(),
+                tainting: "basic",
+                computed_type: String::new(),
+                how: "sent",
+                grants: String::new(),
+            },
+        }
+    }
+
+    /// A redirect to an origin the person has not widened: the page's own act goes on to it, and a forced arm that shares
+    /// the answer has its request recorded and not sent, whatever asked for the first address.
+    #[test]
+    fn a_followed_redirect_is_judged_by_who_follows() {
+        let mut z = zone_fetch();
+        let stopped = paused_at("https://b.test/x");
+        let mut page = stopped
+            .asked_by(Reach::Derived, Driven::Undriven, Pinned::Unpinned)
+            .f;
+        let Ok((h, _)) = z.hop_facts(&mut page) else {
+            panic!("the page's own act was stopped at the redirect's target");
+        };
+        assert!(h.refusal.is_none() && h.answerer == Answerer::Person);
+
+        let mut forced = stopped
+            .asked_by(Reach::Forced, Driven::Driven, Pinned::Pinned)
+            .f;
+        forced.r.role = Role::Solving;
+        let Ok((h, _)) = z.hop_facts(&mut forced) else {
+            panic!("a forced arm's request was not recorded");
+        };
+        assert!(h.answerer == Answerer::Tool);
+        // `start` declines an exchange with a refusal before anything is issued.
+        let refusal = h
+            .refusal
+            .clone()
+            .expect("a forced arm's request to an origin nobody widened was admitted");
+        let mut x = exchange(h.answerer, None);
+        x.act.request.url = h.wire.to_string();
+        forced.hop = Some(h);
+        z.fetches.insert(FetchId(9), forced);
+        z.record_refused(FetchId(9), Leg::Actual, &x, refusal);
+        let filed: Vec<&str> = z.refused_since(0).map(|(_, r)| r.url.as_str()).collect();
+        assert_eq!(filed, ["https://b.test/x"]);
+        assert!(z.sends.is_empty());
     }
 
     /// The refusal of a solving world's GET with `provenance` and `doc` as `z`'s policy decides it.
