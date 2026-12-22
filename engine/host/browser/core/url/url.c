@@ -2811,6 +2811,23 @@ static const char *const URL_CTOR_STEPS[] = { URL_CTOR_STAGES(JS_STEP_STAGE_LABE
 
 typedef struct { int unused; } JSUrlCtorState;
 
+#define URL_CTOR_PARSED_OP "URL §6.1 URL class constructor step 2: parsedURL is not failure"
+
+/* Whether some value of the unknown operands fails the parse that made the record `rec`: not where the input is a
+   record's own href, nor where the page's bytes end the authority, past which no byte fails it (url_prefix_decided).
+   A candidate's record is its payload's. */
+static bool url_unknown_may_fail(JSContext *ctx, JSValueConst *argv, JSValueConst rec)
+{
+    const JSValue *of;
+    UrlRecord page;
+    unsigned mask;
+
+    if (!concolic_is(rec) || concolic_kept_operands(argv[0], "href", &of) == 1) return false;
+    mask = url_record_page_decided(ctx, rec, &page);
+    url_record_free(&page);
+    return !(mask & 1u << URL_HOST);
+}
+
 static void js_url_ctor_visit(JSContext *ctx, void *st, JSStepVisit *v) { (void)ctx; (void)st; (void)v; }
 
 static int js_url_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
@@ -2839,7 +2856,24 @@ static int js_url_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        The example is the real parse over the operands' own concretes, through the SAME helper §6.1's statics
        use — one algorithm, one answer, and no second copy of it to drift. */
     if (url_any_unknown(argc, argv)) {
-        *presult = url_wrap_unknown(ctx, url_construct_unknown(ctx, argc, argv));
+        JSValue rec = url_construct_unknown(ctx, argc, argv);
+        int parsed = 1;
+
+        /* Step 2's failure is an outcome of its own where some value of the operands does not parse: the page's own
+           run takes the arm its example takes, asked as `URL.canParse` over the same operands is. */
+        if (url_unknown_may_fail(ctx, argv, rec)) {
+            JSValue pred = url_can_parse_unknown(ctx, argc, argv);
+            int rc = step_tobool_run(ctx, hdr, pred, URL_CTOR_PARSED_OP, &parsed);
+
+            JS_FreeValue(ctx, pred);
+            if (rc) { JS_FreeValue(ctx, rec); return rc; }
+        }
+        if (!parsed) {
+            JS_FreeValue(ctx, rec);
+            JS_ThrowTypeError(ctx, "the string is not a valid URL");
+            return -1;
+        }
+        *presult = url_wrap_unknown(ctx, rec);
         return JS_IsException(*presult) ? -1 : 0;
     }
     in = JS_ToCStringLen(ctx, &in_len, argv[0]);
@@ -2882,9 +2916,10 @@ JSValue url_construct_unknown(JSContext *ctx, int argc, JSValueConst *argv)
            "parsed, and a derivation over it would name a value the parser can state");
     /* An unknown record's href parses back to that record: it is absolute, so the base takes no part. */
     if (concolic_kept_operands(argv[0], "href", &of) == 1) return JS_DupValue(ctx, of[0]);
-    /* Named residual. Not covered: an unknown input whose parse fails, where §6.1 throws a TypeError. Next diff
-       builds: the failure arm forked beside this one. How its absence shows: a page's catch around
-       `new URL(x)` never runs for an unknown `x`. */
+    /* The failure is the caller's: the constructor forks it. Named residual. Not covered: the other callers
+       (fetch, Request, a hyperlink, history), whose parse of an unknown input may fail too. Next diff builds: their
+       ask beside the constructor's. How its absence shows: a page's catch around `new Request(x)` never runs for an
+       unknown `x`. */
     if (url_example_parse(ctx, argv[0], argc, argv, &ex_rec) == 1) {
         real = url_wrap(ctx, &ex_rec);
         url_record_free(&ex_rec);
