@@ -22,6 +22,7 @@
 #include "core/dom/slot.h"
 #include "core/html/custom_elements.h"
 #include "core/html/html_base_element.h"
+#include "core/input/mouse_pointer.h"
 #include "core/timing/thread_work.h"
 
 void node_remove_start(JSStepHdr *hdr, NodeRemoveState *s, lxb_dom_node_t *node, bool suppress_observers,
@@ -131,6 +132,7 @@ int node_remove_run(JSContext *ctx, JSStepHdr *hdr, NodeRemoveState *s, int base
            connected tree, and none of them changes parent's connectedness. */
         s->parent_connected = node_is_connected(s->parent);                    /* STEP 12 */
         s->realm_steps = s->parent_connected && document_realm_of(s->parent) != NULL;
+        if (s->realm_steps) mouse_pointer_removed(document_realm_of(s->parent), s->node, s->parent);
         node_remove_node_steps(s, s->node);                                    /* STEPS 11 and 13 */
         s->cursor = shadow_root_next_in_shadow_including(ctx, s->node, s->node);
         hdr->stage = base + NODE_REMOVE_PHASE_DESCENDANTS;

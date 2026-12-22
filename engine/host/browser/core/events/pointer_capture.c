@@ -1,77 +1,204 @@
-/* Pointer Events 4 §4 Extensions to the Element interface: hasPointerCapture. See pointer_capture.h. */
+/* Pointer Events 4 §8 "Pointer capture". The two overrides are the document's (core/input/mouse_pointer.h), for the one
+   pointer there is, the mouse. The members write the pending one alone; the steps below make it the other before the
+   pointer's next event. Pointer Events 4 §8.4's implicit capture is a touch or pen contact's, which this user agent does
+   not have. */
+
+/* Named residual. Not covered: a pointer lock (Pointer Lock 2.0), under which setPointerCapture throws and whose start
+   releases the capture. Next diff builds: Element.requestPointerLock, with both steps. Absence shows as:
+   `document.pointerLockElement` undefined. */
 #include <stdbool.h>
+#include <string.h>
 
 #include <lexbor/dom/dom.h>
 
 #include "check.h"
-#include "quickjs.h"
-#include "core/dom/element.h"
 #include "core/events/pointer_capture.h"
+
 #include "core/agent_state.h"
+#include "core/dom/document.h"
+#include "core/dom/element.h"
+#include "core/dom/node.h"
 #include "core/idl_args.h"
+#include "core/idl_name_chain.h"
+#include "core/input/mouse_pointer.h"
+#include "solver/concolic.h"
 
-/* hasPointerCapture's declaration, once per agent */
-static int g_id_has_capture = -1;
+enum { PC_SET = 0, PC_RELEASE, PC_HAS, PC_MEMBERS };
+static int g_id[PC_MEMBERS] = { -1, -1, -1 };
 
-/* False for every pointerId, since no algorithm here sets a pending pointer capture target override (Pointer
-   Events 4 §4). The answer does not depend on the argument, so an unknown one is never made concrete.
+/* ---- the members ---- */
 
-   Named residual. Not covered: setPointerCapture and releasePointerCapture, and with them the override (Pointer
-   Events 4 §8.2, §8.3, §8.5) and its promotion by process pending pointer capture (Pointer Events 4 §3.1.3.2).
-   The person's click (core/input/mouse_event_manager.c) dispatches a pointerdown with pointerId 1, and a drag
-   library's handler calls setPointerCapture first. In Chrome 159 the mouse is an active pointer throughout:
-   setPointerCapture(1) never throws a NotFoundError and any other id does. A capture taken in pointerdown fires
-   gotpointercapture and then pointerup, mouseup, lostpointercapture and click at the capturing element. Next
-   diff builds: both members, the override in the flow's state, and those targets in the click. Absence shows
-   as: a TypeError from a pointerdown handler of a clicked element. */
-static JSValue js_pc_has_capture(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
+#define PC_PREDICATE "Pointer Events 4 §8 (pointerId is the active pointer"
+IDL_NAME_CHAIN_SPELLS(PC_PREDICATE, 1);
+#define PC_ALGORITHM "Pointer Events 4 §4 Extensions to the Element interface setPointerCapture, " \
+                     "releasePointerCapture and hasPointerCapture"
+#define PC_STAGES(X) X(PC_STEPS, PC_ALGORITHM " (the method's steps, for the active pointer that pointerId names)")
+enum { IDL_STEP_STAGE_BASE(PC_STAGES) PC_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const PC_STEP_NAMES[] = { PC_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    IdlNameChainKey key;
+} PointerCaptureCall;
+
+static void pc_visit(JSContext *ctx, void *st, JSStepVisit *v) { (void)ctx; (void)st; (void)v; }
+
+static int js_pointer_capture(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv, JSValue cb_result,
+                              JSValue *presult, JSValue **out_cb, int *out_argc)
 {
-    lxb_dom_element_t *el;
-    (void)argv;
-    (void)magic;
+    PointerCaptureCall *s = st;
+    lxb_dom_node_t *n = node_of(hdr->this_val);
+    const int member = idl_step_magic(hdr);
+    JSContext *realm;
+    JSValue pending;
+    double id = 0;
+    bool active, has;
+    int have, rc;
 
-    DCHECK(argc >= 1, "Pointer Events 4 §4 \"Extensions to the Element interface\" declares `boolean "
-                      "hasPointerCapture ( long pointerId )` — one REQUIRED position — and Web IDL §3.6 "
-                      "\"Overload resolution algorithm\" refuses a shorter call in the prologue, so this body "
-                      "is only ever entered with it");
-    el = element_of_value(this_val);
-    DCHECK(el != NULL, "hasPointerCapture ran on a receiver `element_is` admitted and `element_of_value` does "
-                       "not — one interface answered two ways about what an Element is, and the declaration's "
-                       "own brand test is the half that was supposed to have settled it");
-    (void)el;
-    return JS_FALSE;
+    (void)out_cb; (void)out_argc;
+    DCHECK(hdr->stage == PC_STEPS && argc >= 1, "a pointer capture member ran with no pointerId");
+    JS_FreeValue(ctx, cb_result);
+    *presult = member == PC_HAS ? JS_FALSE : JS_UNDEFINED;
+    DCHECK(n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT, "a pointer capture member's receiver is no Element");
+    /* Chrome 159.0.8154.112 does nothing for an element whose document no navigable presents. */
+    realm = document_active_realm_of(lxb_dom_interface_node(n->owner_document));
+    if (realm == NULL) return JS_STEP_DONE;
+    /* Step 1 of §8.2 and §8.3. An unknown pointerId is the mouse's in one world and no active pointer's in another. */
+    have = idl_number_of(ctx, IDL_LONG, argv[0], &id);
+    active = have && id == MOUSE_POINTER_ID;
+    if (concolic_is(argv[0])) {
+        rc = idl_name_chain_ask(ctx, hdr, &s->key, argv[0], PC_PREDICATE, "1", have ? active : JS_OUTCOME_REAL_UNSTATED,
+                                PC_ALGORITHM, &active);
+        if (rc) return rc;
+    }
+    if (!active) {
+        if (member == PC_HAS) return JS_STEP_DONE;
+        JS_ThrowDOMException(ctx, "NotFoundError", "No active pointer with the given id is found.");
+        return JS_STEP_ABRUPT;
+    }
+    pending = mouse_pointer_get(realm, MOUSE_POINTER_PENDING);
+    has = !JS_IsNull(pending) && node_of(pending) == n;
+    JS_FreeValue(ctx, pending);
+    if (member == PC_HAS) {
+        *presult = JS_NewBool(ctx, has);
+    } else if (member == PC_RELEASE) {
+        if (has) mouse_pointer_set(realm, MOUSE_POINTER_PENDING, JS_NULL);
+    } else {
+        if (!node_is_connected(n)) {
+            JS_ThrowDOMException(ctx, "InvalidStateError", "the element is not connected");
+            return JS_STEP_ABRUPT;
+        }
+        /* §8.2 steps 5 and 6. The record is the element's own document's, whose press is the pointer's or is none. */
+        if (mouse_pointer_pressed(realm)) mouse_pointer_set(realm, MOUSE_POINTER_PENDING, hdr->this_val);
+    }
+    return JS_STEP_DONE;
 }
+
+static const IdlStepDecl PC_DECL = {
+    js_pointer_capture, sizeof(PointerCaptureCall), pc_visit, NULL, PC_ALGORITHM, PC_STEP_NAMES, 0, NULL
+};
+
+/* ---- process pending pointer capture ---- */
+
+enum { PCR_BEGIN = 0, PCR_LOST, PCR_GOT, PCR_REMOVED };
+
+void pointer_capture_run_visit(JSContext *ctx, PointerCaptureRun *r, JSStepVisit *v)
+{
+    int k;
+
+    if (r->stage == PCR_BEGIN) return;   /* zeroed: it holds nothing */
+    v->val(ctx, &r->to);
+    v->val(ctx, &r->target);
+    v->val(ctx, &r->ev);
+    STEP_CB_FOREACH(r->cb, k) v->val(ctx, &r->cb[k]);
+}
+
+/* Begins the fire of `type` at `el`, or at its document where `el` is no longer connected. */
+static void pcr_fire(JSContext *ctx, PointerCaptureRun *r, uint8_t stage, const char *type, JSValueConst el,
+                     PointerCaptureEvent event, void *arg)
+{
+    lxb_dom_node_t *n = node_of(el);
+
+    r->stage = stage;
+    r->target = node_is_connected(n) ? JS_DupValue(ctx, el) : node_wrap(ctx, lxb_dom_interface_node(n->owner_document));
+    r->ev = event(ctx, arg, type);
+}
+
+int pointer_capture_run(JSContext *ctx, PointerCaptureRun *r, PointerCaptureEvent event, void *arg, JSValue in,
+                        JSValue **out_cb, int *out_argc)
+{
+    JSValue held;
+    bool got;
+    int rc, k;
+
+    if (r->stage == PCR_BEGIN) {
+        JS_FreeValue(ctx, in);
+        in = JS_UNDEFINED;
+        held = mouse_pointer_get(ctx, MOUSE_POINTER_CAPTURE);
+        r->to = mouse_pointer_get(ctx, MOUSE_POINTER_PENDING);
+        if (JS_VALUE_GET_TAG(held) == JS_VALUE_GET_TAG(r->to) &&
+            (JS_IsNull(held) || JS_VALUE_GET_PTR(held) == JS_VALUE_GET_PTR(r->to))) {
+            JS_FreeValue(ctx, held);
+            JS_FreeValue(ctx, r->to);
+            memset(r, 0, sizeof *r);
+            return 0;
+        }
+        r->target = r->ev = JS_UNDEFINED;
+        STEP_CB_FOREACH(r->cb, k) r->cb[k] = JS_UNDEFINED;
+        r->stage = PCR_LOST;
+        if (!JS_IsNull(held)) {
+            mouse_pointer_set(ctx, MOUSE_POINTER_CAPTURE, JS_NULL);
+            pcr_fire(ctx, r, PCR_LOST, "lostpointercapture", held, event, arg);
+        }
+        JS_FreeValue(ctx, held);
+    }
+    for (;;) {
+        if (!JS_IsUndefined(r->ev)) {
+            rc = event_target_fire_run(ctx, &r->fphase, STEP_CB(r->cb), r->target, r->ev, JS_UNDEFINED, in, NULL, out_cb,
+                                       out_argc);
+            if (rc > 0) return rc;
+            in = JS_UNDEFINED;
+            JS_FreeValue(ctx, r->ev);
+            JS_FreeValue(ctx, r->target);
+            r->ev = r->target = JS_UNDEFINED;
+        }
+        got = !JS_IsNull(r->to) && node_is_connected(node_of(r->to));
+        if (r->stage == PCR_LOST && got) {
+            mouse_pointer_set(ctx, MOUSE_POINTER_OVER, r->to);
+            pcr_fire(ctx, r, PCR_GOT, "gotpointercapture", r->to, event, arg);
+            continue;
+        }
+        if (r->stage == PCR_GOT && !got) {   /* its listener removed it */
+            pcr_fire(ctx, r, PCR_REMOVED, "lostpointercapture", r->to, event, arg);
+            continue;
+        }
+        if (r->stage == PCR_GOT) mouse_pointer_set(ctx, MOUSE_POINTER_CAPTURE, r->to);
+        JS_FreeValue(ctx, in);
+        JS_FreeValue(ctx, r->to);
+        memset(r, 0, sizeof *r);
+        return 0;
+    }
+}
+
+/* ---- the declarations ---- */
 
 void pointer_capture_init(JSContext *ctx)
 {
-    /* The conversion is Web IDL §3.2.4.5's `long`, and a value derived from unknown input reaches the body. */
-    static const IdlArgType PC_1LONG[1] = { IDL_LONG };
+    static const IdlArgType ID[1] = { IDL_LONG };
+    int i;
 
-    DCHECK(g_id_has_capture < 0,
-           "pointer_capture_init ran twice — Pointer Events 4 §4's member is declared once per AGENT, and a "
-           "second declaration would leave two ids for one member with the first's pool entry unreachable");
-    g_id_has_capture = idl_method_id(ctx, PC_1LONG, 1, js_pc_has_capture, 0);
-    /* The id indexes core/idl_args.c's member pool, which is emptied with the agent. It is declared under
-       `element`, the row whose release resets it. */
-    agent_state_id("element", &g_id_has_capture,
-                   "Pointer Events 4 §4's `hasPointerCapture` pool entry");
-    /* Web IDL §3.7.7: the receiver must be an Element. */
-    idl_this_iface(element_is, "Element");
+    for (i = 0; i < PC_MEMBERS; i++) {
+        DCHECK(g_id[i] < 0, "pointer_capture_init ran twice in one agent");
+        g_id[i] = idl_method_id_step(ctx, ID, 1, NULL, 0, &PC_DECL, i);
+        idl_this_iface(element_is, "Element");
+        agent_state_id("element", &g_id[i], "a pointer capture member of Element (core/events/pointer_capture.c)");
+    }
 }
 
 void pointer_capture_install(JSContext *ctx, JSValueConst proto)
 {
-    DCHECK(g_id_has_capture >= 0,
-           "Pointer Events 4 §4's member was installed in a realm before pointer_capture_init declared it — "
-           "the component declares once per agent and installs from the cached id");
-    idl_install_method(ctx, proto, "hasPointerCapture", g_id_has_capture);
-    /* The other two members are left out until they are built (js_pc_has_capture's residual): a page tests for
-       them by name. */
+    idl_install_method(ctx, (JSValue)proto, "setPointerCapture", g_id[PC_SET]);
+    idl_install_method(ctx, (JSValue)proto, "releasePointerCapture", g_id[PC_RELEASE]);
+    idl_install_method(ctx, (JSValue)proto, "hasPointerCapture", g_id[PC_HAS]);
 }
 
-/* Frees nothing: element_free resets the slot. It claims that the release reached this file, which
-   agent_state_undo asks of every file that declares under the row (core/agent_state.h). */
-void pointer_capture_free(void)
-{
-    agent_state_reached("element");
-}
+void pointer_capture_free(void) { agent_state_reached("element"); }

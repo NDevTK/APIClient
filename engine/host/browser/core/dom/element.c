@@ -40,6 +40,7 @@
 #include "core/realm.h"
 #include "core/events/event_target.h"
 #include "core/events/pointer_capture.h"
+#include "core/input/mouse_pointer.h"
 #include "core/html/autofocus.h"
 #include "core/html/html_element.h"
 #include "core/svg/svg_element.h"   /* SVG 2 §4.4.1 */
@@ -2593,6 +2594,7 @@ void element_init(JSContext *ctx)
     realm_declare_intrinsic(element_install_proto);
     element_view_init(ctx);   /* CSSOM View §6 */
     /* Pointer Events 4 §4 "Extensions to the Element interface" */
+    mouse_pointer_init(ctx);
     pointer_capture_init(ctx);
     custom_elements_init(ctx);
     html_script_init(ctx);    /* the already started slot, which the fragment parser writes */
@@ -2716,6 +2718,7 @@ void element_free(JSRuntime *rt)
     tree_steps_scratch_release();
     view_state_free();   /* in the reverse of element_init */
     pointer_capture_free();
+    mouse_pointer_free();
     element_view_free();
     svg_element_free(rt);    /* before the HTML half */
     html_element_free(rt);

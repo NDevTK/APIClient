@@ -7,11 +7,12 @@
  * and height 1, isPrimary true except on click; button 0; buttons 1 on the presses, else 0; detail 1 on
  * mousedown, mouseup and click, else 0; all bubble, cancel and compose. pressure is Pointer Events' 0.5 while
  * a button is down, else 0 (CDP's force of 0 is the harness's, not a mouse's).
- * Named residual. Not covered: press and release as two tasks, the move onto the target (over/enter/move
- * events), a hit test per event, and a listener act's coordinates (all 0). Next diff builds: press and release
- * as acts at successive task boundaries, the move as the press's first events, and a listener act's point from
- * its target's layout box. Absence shows as: a coordinate or hover listener reaching a value no person's click
- * gives it, or a task a pointerdown listener queued running after the click it precedes in Chrome. */
+ * Named residual. Not covered: press and release as two tasks, the move onto the target and off it, a capture's
+ * included (over, out, enter, leave and move events), a hit test per event, and a listener act's coordinates (all
+ * 0). Next diff builds: press and release as acts at successive task boundaries, the move as the press's first
+ * events, and a listener act's point from its target's layout box. Absence shows as: a coordinate or hover
+ * listener reaching a value no person's click gives it, or a task a pointerdown listener queued running after the
+ * click it precedes in Chrome. */
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -28,11 +29,13 @@
 #include "core/dom/node.h"
 #include "core/events/event_target.h"
 #include "core/events/mouse_event.h"
+#include "core/events/pointer_capture.h"
 #include "core/events/pointer_event.h"
 #include "core/html/focus.h"
 #include "core/html/popover_light_dismiss.h"
 #include "core/html/user_activation.h"
 #include "core/input/mouse_event_manager.h"
+#include "core/input/mouse_pointer.h"
 #include "core/frame/viewport.h"
 #include "core/layout/hit_test.h"
 #include "core/layout/layout_job.h"
@@ -49,9 +52,13 @@
                          "EVENT is set, after HTML §6.4.2's activation notification)") \
     X(CLICK_FOCUS,       "Pointer Events handle native mouse down (run HTML §6.6.4's focusing steps at a click " \
                          "focusable target, else at its document's viewport)") \
+    X(CLICK_CAPTURE,     "Pointer Events process pending pointer capture before pointerup (fire " \
+                         "gotpointercapture)") \
     X(CLICK_POINTERUP,   "Pointer Events handle native mouse up (maybe send pointerup)") \
     X(CLICK_MOUSEUP,     "Pointer Events handle native mouse up (dispatch mouseup unless PREVENT MOUSE EVENT is " \
                          "set)") \
+    X(CLICK_UNCAPTURE,   "Pointer Events implicit release of pointer capture (clear the pending override, then " \
+                         "process pending pointer capture: fire lostpointercapture)") \
     X(CLICK_DISMISS,     "HTML §6.12.2 light dismiss open popovers for the release (hide popovers until)") \
     X(CLICK_CLICK,       "Pointer Events handle native mouse click (send click event; DOM §2.9 runs the " \
                          "activation behaviour)")
@@ -69,6 +76,9 @@ typedef struct {
     JSValue     ev;             /* the event of the stage's dispatch (owned), JS_UNDEFINED before it is built */
     EventFireCb cb;             /* the request buffer, wide enough for a fire and for the focusing steps */
     JSValue     target, view;   /* the element the pointer is over and its node document's Window (owned) */
+    JSValue     to;             /* the element of the stage's event, which a capture or a removal makes another (owned) */
+    JSValue     captured;       /* the element that held the capture as mouseup ended, or null (owned) */
+    PointerCaptureRun capture;
     double      client_x, client_y, screen_x, screen_y;   /* the point every event carries, in CSS pixels */
     LayoutJob  *job;            /* the hit test's, owned through layout_job_step_ops; NULL outside CLICK_HIT */
     PopoverHideUntilRun *dismiss;   /* the light dismiss in flight; NULL outside CLICK_DISMISS */
@@ -100,6 +110,9 @@ static void click_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->ev);
     v->val(ctx, &s->target);
     v->val(ctx, &s->view);
+    v->val(ctx, &s->to);
+    v->val(ctx, &s->captured);
+    pointer_capture_run_visit(ctx, &s->capture, v);
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
     v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
     popover_hide_popovers_until_visit(ctx, &s->dismiss, v);
@@ -128,13 +141,14 @@ static JSValue click_init(JSContext *ctx, const ClickState *s, int buttons, int 
 }
 
 static JSValue click_pointer_event(JSContext *ctx, const ClickState *s, const char *type, int buttons, int detail,
-                                   bool primary)
+                                   bool primary, bool cancelable)
 {
     JSValue init = click_init(ctx, s, buttons, detail), ev;
     JSValue pt = JS_NewString(ctx, "mouse");
 
     CHECK(!JS_IsException(pt), "mouse event manager: OOM naming a pointer type");
-    JS_SetPropertyStr(ctx, init, "pointerId", JS_NewInt32(ctx, 1));
+    JS_SetPropertyStr(ctx, init, "cancelable", JS_NewBool(ctx, cancelable));
+    JS_SetPropertyStr(ctx, init, "pointerId", JS_NewInt32(ctx, MOUSE_POINTER_ID));
     JS_SetPropertyStr(ctx, init, "width", JS_NewFloat64(ctx, 1));
     JS_SetPropertyStr(ctx, init, "height", JS_NewFloat64(ctx, 1));
     JS_SetPropertyStr(ctx, init, "pressure", JS_NewFloat64(ctx, buttons ? 0.5 : 0));
@@ -156,6 +170,36 @@ static JSValue click_mouse_event(JSContext *ctx, const ClickState *s, const char
     JS_FreeValue(ctx, init);
     CHECK(!JS_IsException(ev), "mouse event manager: OOM building a click's mouse event");
     return ev;
+}
+
+/* The two capture events: pointerup's attributes, and not cancelable, as Chrome 159.0.8154.112 fires them. */
+static JSValue click_capture_event(JSContext *ctx, void *arg, const char *type)
+{
+    return click_pointer_event(ctx, arg, type, 0, 0, true, false);
+}
+
+/* s->to is the element that the pointer is over now. */
+static void click_to_over(JSContext *ctx, ClickState *s)
+{
+    JS_FreeValue(ctx, s->to);
+    s->to = mouse_pointer_get(ctx, MOUSE_POINTER_OVER);
+}
+
+/* The click's target, given the element released on and s->captured: the capturing element, else the nearest common
+   flat tree ancestor of the pressed element and the released one. NULL, and there is no click, where the pressed
+   element has been removed since or the two have none (Blink's MouseEventManager::DispatchMouseClickIfNeeded). */
+static lxb_dom_node_t *click_target(JSContext *ctx, const ClickState *s)
+{
+    JSValue pressed = mouse_pointer_get(ctx, MOUSE_POINTER_DOWN);
+    lxb_dom_node_t *down = JS_IsNull(pressed) ? NULL : node_of(pressed), *a, *b;
+
+    JS_FreeValue(ctx, pressed);
+    if (down == NULL || JS_IsNull(s->to)) return NULL;
+    if (!JS_IsNull(s->captured)) return node_of(s->captured);
+    for (a = node_of(s->to); a; a = flat_tree_parent(a))
+        for (b = down; b; b = flat_tree_parent(b))
+            if (a == b && a->type == LXB_DOM_NODE_TYPE_ELEMENT) return a;
+    return NULL;
 }
 
 /* Dispatches the stage's event at `target`: a request while the listeners run, then 0 with s->not_canceled set
@@ -232,6 +276,7 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
 {
     ClickState *s = st;
     JSValueConst target;
+    lxb_dom_node_t *clicked;
     JSValue in = cb_result;
     bool none;
     int r;
@@ -242,6 +287,7 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
     if (!s->started) {
         s->started = true;
         s->ev = JS_UNDEFINED;
+        s->to = s->captured = JS_NULL;
         s->job = NULL;
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         if (s->hdr.def == &person_click_def) {
@@ -303,23 +349,25 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
     if (s->hdr.stage == CLICK_POINTERDOWN) {
         if (JS_IsUndefined(s->ev)) {
             user_activation_notify(ctx);   /* pointerdown with pointerType "mouse" triggers activation */
-            s->ev = click_pointer_event(ctx, s, "pointerdown", 1, 0, true);
+            mouse_pointer_press(ctx, target);
+            s->ev = click_pointer_event(ctx, s, "pointerdown", 1, 0, true, true);
         }
         if ((r = click_fire(ctx, s, target, &in, out_cb, out_argc))) return r;
         s->prevent_mouse = !s->not_canceled;
         if (document_fully_active(ctx)) popover_light_dismiss_press(ctx, target);
+        click_to_over(ctx, s);
         STEP_GOTO(s->hdr.stage, CLICK_MOUSEDOWN, &s->fphase, NULL);
         if (!document_fully_active(ctx)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
     }
     if (s->hdr.stage == CLICK_MOUSEDOWN) {
-        if (s->prevent_mouse) {
+        if (s->prevent_mouse || JS_IsNull(s->to)) {
             s->focus = true;   /* no mousedown was dispatched, so none was canceled */
         } else {
             if (JS_IsUndefined(s->ev)) {
                 user_activation_notify(ctx);   /* mousedown triggers activation */
                 s->ev = click_mouse_event(ctx, s, "mousedown", 1);
             }
-            if ((r = click_fire(ctx, s, target, &in, out_cb, out_argc))) return r;
+            if ((r = click_fire(ctx, s, s->to, &in, out_cb, out_argc))) return r;
             s->focus = s->not_canceled;
         }
         STEP_GOTO(s->hdr.stage, CLICK_FOCUS, &s->fphase, NULL);
@@ -361,27 +409,57 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
             if (r > 0) return r;
             DCHECK(r == 0, "HTML §6.6.4's focusing steps answered a click with neither a park nor a completion");
         }
-        STEP_GOTO(s->hdr.stage, CLICK_POINTERUP, &s->fphase, NULL);
+        STEP_GOTO(s->hdr.stage, CLICK_CAPTURE, &s->fphase, NULL);
         if (!document_fully_active(ctx)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
     }
+    if (s->hdr.stage == CLICK_CAPTURE) {
+        if (s->capture.stage == 0) {
+            /* A pending capture stands for the release's hit test, so its element is the pointer's even where a listener
+               of gotpointercapture removes it. The button is up before that listener runs. */
+            mouse_pointer_release(ctx);
+            JS_FreeValue(ctx, s->to);
+            s->to = mouse_pointer_get(ctx, MOUSE_POINTER_PENDING);
+            if (JS_IsNull(s->to)) click_to_over(ctx, s);
+        }
+        r = pointer_capture_run(ctx, &s->capture, click_capture_event, s, in, out_cb, out_argc);
+        if (r) return r;
+        in = JS_UNDEFINED;
+        if (!JS_IsNull(s->to)) mouse_pointer_set(ctx, MOUSE_POINTER_OVER, s->to);
+        STEP_GOTO(s->hdr.stage, CLICK_POINTERUP, &s->fphase, NULL);
+        if (!document_fully_active(ctx)) return JS_STEP_DONE;
+    }
     if (s->hdr.stage == CLICK_POINTERUP) {
-        if (JS_IsUndefined(s->ev)) s->ev = click_pointer_event(ctx, s, "pointerup", 0, 0, true);
-        if ((r = click_fire(ctx, s, target, &in, out_cb, out_argc))) return r;
+        if (!JS_IsNull(s->to)) {
+            if (JS_IsUndefined(s->ev)) s->ev = click_pointer_event(ctx, s, "pointerup", 0, 0, true, true);
+            if ((r = click_fire(ctx, s, s->to, &in, out_cb, out_argc))) return r;
+        }
+        click_to_over(ctx, s);
         STEP_GOTO(s->hdr.stage, CLICK_MOUSEUP, &s->fphase, NULL);
         if (!document_fully_active(ctx)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
     }
     if (s->hdr.stage == CLICK_MOUSEUP) {
-        if (!s->prevent_mouse) {
+        if (!s->prevent_mouse && !JS_IsNull(s->to)) {
             if (JS_IsUndefined(s->ev)) s->ev = click_mouse_event(ctx, s, "mouseup", 0);
-            if ((r = click_fire(ctx, s, target, &in, out_cb, out_argc))) return r;
+            if ((r = click_fire(ctx, s, s->to, &in, out_cb, out_argc))) return r;
         }
         s->prevent_mouse = false;   /* pointerup clears the flag */
-        STEP_GOTO(s->hdr.stage, CLICK_DISMISS, &s->fphase, NULL);
+        JS_FreeValue(ctx, s->captured);
+        s->captured = mouse_pointer_get(ctx, MOUSE_POINTER_CAPTURE);
+        mouse_pointer_set(ctx, MOUSE_POINTER_PENDING, JS_NULL);
+        STEP_GOTO(s->hdr.stage, CLICK_UNCAPTURE, &s->fphase, NULL);
         if (!document_fully_active(ctx)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
+    }
+    /* Chrome releases after mouseup, where §8.5 is stated for pointerup. */
+    if (s->hdr.stage == CLICK_UNCAPTURE) {
+        r = pointer_capture_run(ctx, &s->capture, click_capture_event, s, in, out_cb, out_argc);
+        if (r) return r;
+        in = JS_UNDEFINED;
+        STEP_GOTO(s->hdr.stage, CLICK_DISMISS, &s->fphase, NULL);
+        if (!document_fully_active(ctx)) return JS_STEP_DONE;
     }
     /* Chrome 159.0.8154.112 hides the popovers after `mouseup`, where §6.12.2 is stated for `pointerup`. */
     if (s->hdr.stage == CLICK_DISMISS) {
-        r = popover_light_dismiss_release_run(ctx, &s->dismiss, target, in, out_cb, out_argc);
+        r = popover_light_dismiss_release_run(ctx, &s->dismiss, JS_IsNull(s->to) ? target : s->to, in, out_cb, out_argc);
         in = JS_UNDEFINED;
         if (r > 0) return r;
         DCHECK(r == 0, "a light dismiss threw, where a listener's exception is reported");
@@ -389,8 +467,18 @@ static int click_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
         if (!document_fully_active(ctx)) return JS_STEP_DONE;
     }
     DCHECK(s->hdr.stage == CLICK_CLICK, "a person's click resumed at a stage CLICK_STAGES does not name");
-    if (JS_IsUndefined(s->ev)) s->ev = click_pointer_event(ctx, s, "click", 0, 1, false);
-    if ((r = click_fire(ctx, s, target, &in, out_cb, out_argc))) return r;
+    if (JS_IsUndefined(s->ev)) {
+        clicked = click_target(ctx, s);
+        mouse_pointer_end(ctx);
+        if (clicked == NULL) {
+            JS_FreeValue(ctx, in);
+            return JS_STEP_DONE;
+        }
+        JS_FreeValue(ctx, s->to);
+        s->to = node_wrap(ctx, clicked);
+        s->ev = click_pointer_event(ctx, s, "click", 0, 1, false, true);
+    }
+    if ((r = click_fire(ctx, s, s->to, &in, out_cb, out_argc))) return r;
     JS_FreeValue(ctx, in);
     return JS_STEP_DONE;
 }
