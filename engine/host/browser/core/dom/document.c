@@ -2447,8 +2447,7 @@ void document_page_showing_set(JSContext *ctx, bool showing)
 /* HTML §7.5.8 "Finishing the loading process"' completely finish loading: this is where the `load` of an
    `iframe` comes from. */
 /* Step 2's time is the engine's one current time value (core/timing/hr_time.h); the host's tab reads whether it
- * is set (document_completely_loaded). §7.2.4's location-object navigate reads it too, and core/frame/location.c
- * answers that from the session history's initial-about:blank test.
+ * is set (document_completely_loaded), as §7.2.4's Location-object navigate does.
  * This is the load event steps' caller for a document a navigation produced, and only that. §4.8.5's other caller,
  * "process the iframe attributes" with initialInsertion true over an about:blank url, is core/html/html_iframe.c's;
  * the arm below reads §7.4.4's "is initial about:blank" and returns, so a frame gets its `load` from exactly one.

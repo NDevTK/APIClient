@@ -33,6 +33,7 @@
 #include "core/html/script_blocking_style_sheet.h"   /* HTML §4.2.7 */
 #include "core/url/url.h"        /* HTML §4.12.1.1's "encoding-parsing a URL given src, relative to el's node document" */
 #include "core/loader/data_block.h"
+#include "core/html/parse_url.h"
 #include "core/html/document_open.h"
 #include "core/loader/document_scripts.h"   /* HTML §4.12.1.1's type-string steps, asked ONCE for both halves */
 #include "core/html/html_script.h"
@@ -1860,17 +1861,5 @@ load:
    caller. It used to be three identical private copies, one per way a `<script src>` reaches a loader. */
 char *script_src_absolute(JSContext *ctx, const char *src, size_t src_len)
 {
-    UrlRecord base, rec;
-    const char *base_url = document_base_url(ctx);
-    bool have_base;
-    char *abs_url = NULL;
-
-    url_record_init(&base);
-    have_base = base_url && url_parse(&base, base_url, strlen(base_url), NULL);
-    url_record_init(&rec);
-    if (url_parse(&rec, src, src_len, have_base ? &base : NULL))
-        abs_url = url_serialize(&rec, false);
-    url_record_free(&rec);
-    url_record_free(&base);
-    return abs_url;
+    return html_encoding_parse_and_serialize_url(ctx, src, src_len);
 }

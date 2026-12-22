@@ -47,6 +47,7 @@
 #include "quickjs.h"
 #include "core/agent_state.h"
 #include "core/dom/document.h"
+#include "core/encoding/encoding.h"
 #include "core/frame/history.h"
 #include "core/frame/navigable.h"
 #include "core/frame/navigate_event_fire.h"
@@ -423,8 +424,9 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
        sibling flow standing on the unchanged address. */
     if (url_arg && *url_arg) {
         /* "Set newURL to the result of ENCODING-PARSING A URL given url, relative to the relevant settings
-           object of history" — whose API base URL is this document's address, already parsed above. */
-        if (!url_parse_query_is_base(&target, url_arg, strlen(url_arg), &doc_url, &query_is_base)) {
+           object of history" — whose API base URL is this document's address, already parsed above. As UTF-8, which
+           Chrome 159.0.8154.112 parses it as in a windows-1252 document too. */
+        if (!url_parse_query_is_base(&target, url_arg, strlen(url_arg), &doc_url, encoding_utf8(), &query_is_base)) {
             JS_FreeCString(ctx, url_arg);
             JS_FreeValue(ctx, url_val);
             structured_with_transfer_free(ctx, &serialized);

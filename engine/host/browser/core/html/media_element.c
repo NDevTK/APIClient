@@ -57,6 +57,7 @@
 #include "core/html/cors_settings_attribute.h"
 #include "core/html/lazy_loading_attribute.h"
 #include "core/html/media_element.h"
+#include "core/html/parse_url.h"
 #include "core/idl_args.h"
 #include "core/idl_slots.h"
 #include "core/mime/mime_type.h"
@@ -917,17 +918,16 @@ static JSValue media_value_pred(JSContext *ctx, JSValueConst v, const char *op,
    succeeded. An unknown `v` gives the values that `URL.canParse(v, base)` and `new URL(v, base).href` give, so
    a page's own check asks the same question (owned).
 
-   Named residual. Not covered: the document's encoding, which decides how the query is percent-encoded, and the
-   document the element was in when its `src` was last written. Next diff builds: the encoding passed
-   to url_parse, and that document recorded by the attribute change steps. Absence shows as: a `currentSrc` with
-   a UTF-8 query in a windows-1252 page. */
+   Named residual. Not covered: the document the element was in when its `src` was last written. Next diff builds:
+   that document recorded by the attribute change steps. Absence shows as: an element moved to a document with
+   another base URL before its resource selection runs loading from the new base. */
 static JSValue media_url_parse(JSContext *ctx, const lxb_dom_node_t *node, JSValueConst v, bool serialize)
 {
     const char *base = document_base_url_of(node->owner_document);
-    UrlRecord u, b;
+    UrlRecord u;
     const char *c;
     size_t len = 0;
-    bool have_base, parsed;
+    bool parsed;
     JSValue r;
 
     if (concolic_is(v)) {
@@ -958,10 +958,7 @@ static JSValue media_url_parse(JSContext *ctx, const lxb_dom_node_t *node, JSVal
                            "decided before the parse, by attribute mode's mode choice and process candidate");
     c = JS_ToCStringLen(ctx, &len, v);
     CHECK(c != NULL, "§4.8.11.5: OOM reading a src attribute's bytes");
-    url_record_init(&u);
-    url_record_init(&b);
-    have_base = base && *base && url_parse(&b, base, strlen(base), NULL);
-    parsed = url_parse(&u, c, len, have_base ? &b : NULL);
+    parsed = html_encoding_parse_url_of(node->owner_document, c, len, &u);
     JS_FreeCString(ctx, c);
     if (serialize) {
         char *ser;
@@ -976,7 +973,6 @@ static JSValue media_url_parse(JSContext *ctx, const lxb_dom_node_t *node, JSVal
         r = JS_NewBool(ctx, parsed);
     }
     url_record_free(&u);   /* a failed parse leaves a partial record */
-    url_record_free(&b);
     return r;
 }
 

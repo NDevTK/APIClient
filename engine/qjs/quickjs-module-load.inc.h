@@ -43,6 +43,39 @@ JSContext *JS_GetActiveScriptRealm(JSContext *ctx)
     return NULL;
 }
 
+/* Whether `func` is a member or a task of the host's, as opposed to an ECMAScript built-in, among the step machines. */
+static bool step_func_is_host(JSRuntime *rt, JSValueConst func)
+{
+    const JSTrampStepDef *def = tramp_step_def_of(func);
+
+    if (def == NULL)
+        def = tramp_step_ctor_def_of(func);
+    for (int i = 0; def != NULL && i < rt->host_step_def_count; i++)
+        if (rt->host_step_defs[i] == def)
+            return true;
+    return false;
+}
+
+JSContext *JS_GetEntryScriptRealm(JSContext *ctx)
+{
+    JSContext *entry = NULL;
+
+    for (JSStackFrame *sf = ctx->rt->current_stack_frame; sf; sf = sf->prev_frame) {
+        JSObject *p;
+
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(sf->cur_func)) || sf->is_call_root)
+            continue;
+        p = JS_VALUE_GET_OBJ(sf->cur_func);
+        if (!js_class_has_bytecode(p->class_id))
+            continue;
+        entry = p->u.func.function_bytecode->realm;
+        /* An event listener, a timer's handler: what the host member that called it was itself called from is below. */
+        if (step_func_is_host(ctx->rt, sf->step_func))
+            break;
+    }
+    return entry;
+}
+
 JSAtom JS_GetModuleName(JSContext *ctx, JSModuleDef *m)
 {
     return JS_DupAtom(ctx, m->module_name);

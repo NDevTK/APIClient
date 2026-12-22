@@ -565,12 +565,7 @@ static JSValue js_loc_to_string(JSContext *ctx, JSValueConst this_val, int argc,
    and HTML §7.4.2.2 "Beginning navigation" does the rest, in one of two arms. A URL that differs from the
    active session history entry's only in its fragment is navigated to in place (§7.4.2.3.3 "Fragment
    navigations"), so `location.hash = "#/route"` leaves the router that runs it alive. Any other loads a new
-   document. Which arm it is, session_history_is_fragment_navigation says.
-
-   Named residual. Not covered: step 3, which replaces the entry when the document is not completely loaded and
-   the incumbent has no transient activation. Next diff builds: that test in loc_navigate_begin, from
-   document_completely_loaded, before navigable_history_handling. Absence shows as: history.length growing after
-   a script in the head sets `location.href`. */
+   document. Which arm it is, session_history_is_fragment_navigation says. */
 
 
 /* How far loc_navigate_begin got: the navigation is over; it is a fragment's; it is a fragment's and still owes
@@ -585,6 +580,8 @@ typedef struct {
     /* How many of the value's holes have been asked for a proposal (document_address_propose).
        loc_navigate_start keeps it, since the stage is entered again to read them. */
     unsigned proposed;
+    /* Step 3 has been answered (loc_step3_owed), and its answer is to replace. Both kept as `proposed` is. */
+    bool step3_done, replace;
 } LocNavigate;
 
 static void loc_navigate_start(LocNavigate *w)
@@ -638,6 +635,27 @@ static int loc_fragment_sandbox_run(JSContext *ctx, JSStepHdr *hdr, LocNavigate 
     JS_ThrowDOMException(ctx, "SecurityError", "the navigating document is not allowed by sandboxing to navigate "
                                                "this Location's navigable");
     return JS_STEP_ABRUPT;
+}
+
+/* Step 3: "If location's relevant Document is not yet completely loaded, and the incumbent global object does not
+   have transient activation, then set historyHandling to `replace`". True while the question of activation is to be
+   asked, in the LOC_NAV_ACTIVATION stage, which comes back to the one that called this. */
+static bool loc_step3_owed(JSContext *ctx, LocNavigate *w)
+{
+    if (w->step3_done) return false;
+    w->step3_done = document_completely_loaded(ctx);
+    return !w->step3_done;
+}
+
+static int loc_step3_run(JSContext *ctx, JSStepHdr *hdr, LocNavigate *w)
+{
+    bool activated = false;
+    int r = user_activation_transient_run(loc_incumbent(ctx), hdr, &w->ua_phase, &activated);
+
+    if (r != 0) return r;
+    w->step3_done = true;
+    w->replace = !activated;
+    return 0;
 }
 
 /* The cross-document arm of the Location-object navigate, to `addr`, or to an unknown `dest` with no bytes where
@@ -803,31 +821,27 @@ static JSValue loc_destination(JSContext *ctx, JSValueConst val, int magic, cons
 }
 
 /* HTML §2.4.2 "Parsing URLs", encoding-parse a URL relative to the entry settings object, for href, assign and
-   replace. The base is the document base URL, which `<base href>` changes, and not the address. False when it
-   does not parse, for the caller's SyntaxError. `*nav` says which components came with this document's own
-   navigation.
-
-   Named residual. Not covered: the entry settings object, where this takes the base of the member's own
-   document. Next diff builds: the entry realm from the bottom of the script stack, as loc_incumbent finds the
-   incumbent's. Absence shows as: `parent.location.href = "x.html"` from a frame in another directory resolving
-   against the parent's URL. */
-
-/* Named residual. Not covered: the document's character encoding for the query; the parse is UTF-8. Next diff
-   builds: an encoding parameter on url_parse, which the search setter's assert asks for too. Absence shows as:
-   `location.href = "?q=ß"` in a windows-1252 document asking for `%C3%9F` and not `%DF`, and `location.search =
-   "?q"` there failing the assert. */
+   replace: the document whose script or callback runs, which need not be this Location's. The base is its document
+   base URL, which `<base href>` changes, and not the address. False when it does not parse, for the caller's
+   SyntaxError. `*nav` says which components came with this document's own navigation. */
 static bool loc_encoding_parse(JSContext *ctx, const char *v, size_t vlen, UrlRecord *out, unsigned *nav)
 {
     UrlRecord base;
-    const char *api_base = document_base_url(ctx);
+    JSContext *entry = JS_GetEntryScriptRealm(ctx);
+    const char *api_base;
     bool ok, query_is_base = false;
+
+    DCHECK(entry != NULL, "a Location member parsed a URL with no script on the stack, so there is no entry settings "
+                          "object to parse it relative to");
+    if (entry == NULL) entry = ctx;
+    api_base = document_base_url(entry);
 
     url_record_init(&base);
     CHECK(url_parse(&base, api_base, strlen(api_base), NULL),
           "§7.2.2.6's API base URL of this realm is not a URL — §2.4.3 resolves a document base URL out of the "
           "document's address and a `<base href>`, both of which parsed, so an unparseable result is that "
           "resolution's bug and not this caller's");
-    ok = url_parse_query_is_base(out, v, vlen, &base, &query_is_base);
+    ok = url_parse_query_is_base(out, v, vlen, &base, document_encoding(entry), &query_is_base);
     url_record_free(&base);
     /* A query that the parser took from the base is still this document's when the base is its address. */
     *nav = query_is_base && !strcmp(api_base, document_url(ctx)) ? document_url_nav(ctx) & DOCUMENT_URL_NAV_QUERY
@@ -839,7 +853,8 @@ static bool loc_encoding_parse(JSContext *ctx, const char *v, size_t vlen, UrlRe
    parse from the state its step names, and navigate to the copy.
 
    They are not URL §6.1's setters. `protocol` throws when the parse fails, and does nothing for a scheme that
-   is not HTTP(S). `search` parses in the document's encoding. `hash` does not treat the empty string specially,
+   is not HTTP(S). `search` parses as UTF-8 where §7.2.4 has the document's encoding, because Chrome does:
+   `location.search = "?y=ß"` in a windows-1252 page of Chrome 159.0.8154.112 asks for `%C3%9F`. `hash` does not treat the empty string specially,
    and does nothing when the fragment stays the same.
 
    It is a step machine because the navigation runs page code: the `navigate` event, and for a fragment also
@@ -848,6 +863,8 @@ static bool loc_encoding_parse(JSContext *ctx, const char *v, size_t vlen, UrlRe
     X(LOC_NAV_COMPUTE,  "HTML §7.2.4's attribute setters and its `assign`/`replace` (the relevant-Document "   \
                         "and same origin-domain checks, and the one write into a copy of this Location's "     \
                         "url that the member is), ending at §7.2.4's Location-object navigate step 4")         \
+    X(LOC_NAV_ACTIVATION, "HTML §7.2.4's Location-object navigate step 3 (whether the incumbent global object has " \
+                        "transient activation, §6.4.1, while the relevant Document is not completely loaded)")  \
     X(LOC_NAV_FRAGMENT_SANDBOX, "HTML §7.4.2.2 beginning navigation step 6 for a fragment destination (§7.4.2.4 " \
                         "steps 3.2-3.3: does the source snapshot params' has transient activation hold, §6.4.1)") \
     X(LOC_NAV_FRAGMENT, "HTML §7.4.2.2 beginning navigation step 15 (navigate to a fragment given navigable, " \
@@ -949,6 +966,10 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
     /* An unknown without an example asks its string domains to propose one, and the stage is entered again to
        read it. The hash setter does without. */
     if (magic != LOC_HASH && document_address_propose(val, &w->proposed)) return JS_STEP_YIELD;
+    if (loc_step3_owed(ctx, w)) {
+        STEP_GOTO(hdr->stage, LOC_NAV_ACTIVATION, &w->ua_phase, NULL);
+        return JS_STEP_YIELD;
+    }
     if (loc_announce_url_sink(ctx, val, magic == LOC_HREF)) return JS_STEP_DONE;
     /* Named residual. Not covered: what a component setter does with a value it cannot use (`protocol` and an
        opaque path return without navigating), and `protocol` with one that is no scheme, which throws. Next diff
@@ -957,7 +978,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
     if (magic != LOC_HASH && loc_value_unaddressed(ctx, val)) {
         JSValue dest = loc_destination(ctx, val, magic, NULL);
 
-        arm = loc_navigate_document(ctx, w, NULL, dest, "auto");
+        arm = loc_navigate_document(ctx, w, NULL, dest, w->replace ? "replace" : "auto");
         JS_FreeValue(ctx, dest);
         if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
         if (arm == LOC_ARM_THREW) return JS_STEP_ABRUPT;
@@ -982,7 +1003,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
         }
         JS_FreeCString(ctx, v);
         dest = loc_destination(ctx, val, magic, &target);
-        arm = loc_navigate_begin(ctx, w, &target, dest, nav, "auto");
+        arm = loc_navigate_begin(ctx, w, &target, dest, nav, w->replace ? "replace" : "auto");
         JS_FreeValue(ctx, dest);
         url_record_free(&target);
         if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
@@ -1059,13 +1080,6 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
             const char *in = v[0] == '?' ? v + 1 : v;
             size_t n = v[0] == '?' ? vlen - 1 : vlen;
 
-            DCHECK(document_encoding(ctx) == encoding_utf8(),
-                   "§7.2.4's search setter must parse its query in the RELEVANT DOCUMENT'S CHARACTER ENCODING "
-                   "and this document's is not UTF-8 — §4.4's `encoding` parameter is the one argument of the "
-                   "basic URL parser core/url/url.h does not carry, so what would be written is a UTF-8 "
-                   "percent-encoding of bytes the document says are something else (`?x=ß` is `%DF` under "
-                   "windows-1252 and `%C3%9F` under UTF-8). Give url_parse_override the encoding argument and "
-                   "hand it document_encoding");
             free(copy.query);
             copy.query = reclaim_strdup("");
             CHECK(copy.query != NULL, "location: OOM emptying the query before the search setter's parse");
@@ -1116,7 +1130,7 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
                                                  : magic == LOC_HASH ? DOCUMENT_URL_NAV_FRAGMENT : 0u);
         JSValue dest = loc_destination(ctx, val, magic, &copy);
 
-        arm = loc_navigate_begin(ctx, w, &copy, dest, nav, "auto");
+        arm = loc_navigate_begin(ctx, w, &copy, dest, nav, w->replace ? "replace" : "auto");
         JS_FreeValue(ctx, dest);
     }
     url_record_free(&copy);
@@ -1126,6 +1140,12 @@ static int js_loc_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
     if (arm == LOC_ARM_DOCUMENT) STEP_GOTO(hdr->stage, LOC_NAV_DOCUMENT, NULL);
     else if (arm == LOC_ARM_FRAGMENT_SANDBOX) STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT_SANDBOX, &w->ua_phase, NULL);
     else STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
+    return JS_STEP_YIELD;
+
+    STEP_ARM(LOC_NAV_ACTIVATION);
+    r = loc_step3_run(ctx, hdr, w);
+    if (r != 0) return r;
+    STEP_GOTO(hdr->stage, LOC_NAV_COMPUTE, NULL);
     return JS_STEP_YIELD;
 
     STEP_ARM(LOC_NAV_FRAGMENT_SANDBOX);
@@ -1195,10 +1215,14 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
 
     /* As in the setters. */
     if (document_address_propose(argv[0], &w->proposed)) return JS_STEP_YIELD;
+    if (magic == LOC_ASSIGN && loc_step3_owed(ctx, w)) {
+        STEP_GOTO(hdr->stage, LOC_NAV_ACTIVATION, &w->ua_phase, NULL);
+        return JS_STEP_YIELD;
+    }
     if (loc_announce_url_sink(ctx, argv[0], true)) return JS_STEP_DONE;
     if (loc_value_unaddressed(ctx, argv[0])) {
         dest = loc_whole_destination(ctx, argv[0], LOC_ASSIGN_OP[magic], NULL);
-        arm = loc_navigate_document(ctx, w, NULL, dest, magic == LOC_ASSIGN ? "auto" : "replace");
+        arm = loc_navigate_document(ctx, w, NULL, dest, magic == LOC_ASSIGN && !w->replace ? "auto" : "replace");
         JS_FreeValue(ctx, dest);
         if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
         if (arm == LOC_ARM_THREW) return JS_STEP_ABRUPT;
@@ -1217,7 +1241,7 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     }
     JS_FreeCString(ctx, v);
     dest = loc_whole_destination(ctx, argv[0], LOC_ASSIGN_OP[magic], &target);
-    arm = loc_navigate_begin(ctx, w, &target, dest, nav, magic == LOC_ASSIGN ? "auto" : "replace");
+    arm = loc_navigate_begin(ctx, w, &target, dest, nav, magic == LOC_ASSIGN && !w->replace ? "auto" : "replace");
     JS_FreeValue(ctx, dest);
     url_record_free(&target);
     if (arm == LOC_ARM_NONE) return JS_STEP_DONE;
@@ -1225,6 +1249,12 @@ static int js_loc_assign_replace(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     if (arm == LOC_ARM_DOCUMENT) STEP_GOTO(hdr->stage, LOC_NAV_DOCUMENT, NULL);
     else if (arm == LOC_ARM_FRAGMENT_SANDBOX) STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT_SANDBOX, &w->ua_phase, NULL);
     else STEP_GOTO(hdr->stage, LOC_NAV_FRAGMENT, NULL);
+    return JS_STEP_YIELD;
+
+    STEP_ARM(LOC_NAV_ACTIVATION);
+    r = loc_step3_run(ctx, hdr, w);
+    if (r != 0) return r;
+    STEP_GOTO(hdr->stage, LOC_NAV_COMPUTE, NULL);
     return JS_STEP_YIELD;
 
     STEP_ARM(LOC_NAV_FRAGMENT_SANDBOX);

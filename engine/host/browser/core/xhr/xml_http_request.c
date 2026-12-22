@@ -34,6 +34,7 @@
 #include "core/fetch/body.h"
 #include "core/fetch/scheme_fetch.h"
 #include "core/fetch/fetch.h"
+#include "core/html/parse_url.h"   /* XHR §3.5.1 step 5 encoding-parses the URL, as Chrome does */
 #include "core/fetch/headers.h"
 #include "core/fetch/port_blocking.h"
 #include "core/fetch/reply_source.h"   /* the spelling of a reply's source identity, shared with Fetch */
@@ -884,7 +885,7 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                 const char *eu = JS_ToCString(ctx, ex);
 
                 CHECK(eu != NULL, "XMLHttpRequest: OOM reading an address's example for §3.5.1 step 7");
-                if (fetch_parse_url(ctx, &rec, eu, strlen(eu))) {
+                if (html_encoding_parse_url(ctx, eu, strlen(eu), &rec)) {
                     url_address = FETCH_ADDRESS_EXAMPLE;
                 } else {
                     url_record_free(&rec);
@@ -894,7 +895,7 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             }
             JS_FreeValue(ctx, ex);
         }
-        ok = url_address == FETCH_ADDRESS_EXAMPLE || fetch_parse_url(ctx, &rec, u, strlen(u));
+        ok = url_address == FETCH_ADDRESS_EXAMPLE || html_encoding_parse_url(ctx, u, strlen(u), &rec);
         JS_FreeCString(ctx, u);
         if (!ok) {
             JS_FreeValue(ctx, mval);

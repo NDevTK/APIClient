@@ -847,13 +847,33 @@ static bool url_includes_credentials(const UrlRecord *u)
     return (u->username && *u->username) || (u->password && *u->password);
 }
 
+/* The query state's percent-encode after encoding of the buffer `p[0 .. n)`, UTF-8, with `set`. The state sets the
+   encoding to UTF-8 for a URL that is not special and for ws and wss. */
+static void url_put_query(UStr *t, const char *p, size_t n, int set, const char *scheme, int encoding)
+{
+    int out = encoding_output_encoding(encoding);
+    char *scalar, *bytes;
+    size_t sn, bn;
+
+    if (out == encoding_utf8() || set != URL_SET_SPECIAL_QUERY || !strcmp(scheme, "ws") || !strcmp(scheme, "wss")) {
+        ustr_put_encoded(t, p, n, set);
+        return;
+    }
+    scalar = encoding_scalar_value_string(p, n, &sn);
+    CHECK(scalar != NULL, "url: OOM reading a query to encode");
+    bytes = encoding_encode(out, scalar, sn, ENCODE_PERCENT_REFERENCE, &bn);
+    ustr_put_encoded(t, bytes, bn, set);
+    free(bytes);
+    free(scalar);
+}
+
 /* §4.4 WITH A STATE OVERRIDE is the same algorithm entered part-way through, and every setter is one call to
    it. The override also changes what several states DO — a scheme that would change specialness is refused
    rather than applied, and the host, port and hostname states return the moment they have their answer
    instead of running on into the path. Writing the setters as field assignments instead would be eleven
    places to get `u.protocol = "https:"` wrong; this is one. */
 static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len, const UrlRecord *base,
-                           int state_override, int *eof_state, bool *query_is_base)
+                           int encoding, int state_override, int *eof_state, bool *query_is_base)
 {
     char *input;
     size_t len = 0, i;
@@ -1346,7 +1366,7 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
                     int set = url_scheme_is_special(url->scheme) ? URL_SET_SPECIAL_QUERY : URL_SET_QUERY;
                     ustr_init(&t);
                     ustr_puts(&t, url->query ? url->query : "");
-                    ustr_put_encoded(&t, buffer.p ? buffer.p : "", buffer.n, set);
+                    url_put_query(&t, buffer.p ? buffer.p : "", buffer.n, set, url->scheme, encoding);
                     free(url->query);
                     url->query = ustr_take(&t);
                     ustr_free(&buffer);
@@ -1388,16 +1408,24 @@ fail:
    a getter that parses and serializes them, and the sink's breakout is derived where they first entered a parse. */
 bool url_parse(UrlRecord *out, const char *input, size_t len, const UrlRecord *base)
 {
-    bool ok = url_parse_into(out, input, len, base, -1, NULL, NULL);
+    bool ok = url_parse_into(out, input, len, base, encoding_utf8(), -1, NULL, NULL);
 
     solve_url_parsed(input, len, base, ok ? out : NULL);
     return ok;
 }
 
-bool url_parse_query_is_base(UrlRecord *out, const char *input, size_t len, const UrlRecord *base,
+bool url_parse_in_encoding(UrlRecord *out, const char *input, size_t len, const UrlRecord *base, int encoding)
+{
+    bool ok = url_parse_into(out, input, len, base, encoding, -1, NULL, NULL);
+
+    solve_url_parsed(input, len, base, ok ? out : NULL);
+    return ok;
+}
+
+bool url_parse_query_is_base(UrlRecord *out, const char *input, size_t len, const UrlRecord *base, int encoding,
                              bool *query_is_base)
 {
-    bool ok = url_parse_into(out, input, len, base, -1, NULL, query_is_base);
+    bool ok = url_parse_into(out, input, len, base, encoding, -1, NULL, query_is_base);
 
     DCHECK(base != NULL || !*query_is_base, "a parse with no base answered that its query is the base's");
     solve_url_parsed(input, len, base, ok ? out : NULL);
@@ -1409,7 +1437,7 @@ static UrlPrefixState url_prefix_parse(const char *prefix, size_t len, const Url
 {
     int st = -1;
 
-    (void)url_parse_into(out, prefix, len, base, -1, &st, NULL);
+    (void)url_parse_into(out, prefix, len, base, encoding_utf8(), -1, &st, NULL);
     switch (st) {
     case -1:                                  return URL_PREFIX_FAILED;
     case ST_SCHEME_START:                     return URL_PREFIX_SCHEME_START;
@@ -1489,7 +1517,7 @@ bool url_parse_override(UrlRecord *url, const char *input, size_t len, UrlStateO
     }
     /* §4.4's `base` is not passed with a state override and never can be: every one of the seven states above
        is reached with the record ALREADY built, and a base is what a state before them would have consumed. */
-    return url_parse_into(url, input, len, NULL, st, NULL, NULL);
+    return url_parse_into(url, input, len, NULL, encoding_utf8(), st, NULL, NULL);
 }
 
 

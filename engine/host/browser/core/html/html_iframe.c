@@ -17,6 +17,7 @@
 #include "quickjs.h"
 #include "core/agent_state.h"
 #include "core/html/html_iframe.h"
+#include "core/html/parse_url.h"
 #include "core/html/referrer_policy_attribute.h"
 #include "core/dom/element.h"
 #include "core/dom/node.h"
@@ -180,17 +181,11 @@ bool iframe_destination_propose(JSContext *ctx, lxb_dom_node_t *n, unsigned *ask
 /* Whether `src` parses, relative to this document, to a `javascript:` URL. */
 static bool iframe_src_is_javascript(JSContext *ctx, const char *src)
 {
-    const char *base_url = document_base_url(ctx);
-    UrlRecord base, rec;
-    bool have_base, js;
+    UrlRecord rec;
+    bool js = html_encoding_parse_url(ctx, src, strlen(src), &rec) && *src && rec.scheme &&
+              !strcmp(rec.scheme, "javascript");
 
-    url_record_init(&base);
-    url_record_init(&rec);
-    have_base = base_url && *base_url && url_parse(&base, base_url, strlen(base_url), NULL);
-    js = *src && url_parse(&rec, src, strlen(src), have_base ? &base : NULL) && rec.scheme &&
-         !strcmp(rec.scheme, "javascript");
     url_record_free(&rec);
-    url_record_free(&base);
     return js;
 }
 
@@ -243,19 +238,12 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
    where Chrome 159.0.8154.112 answers `about:blank?foo`. */
 static bool iframe_shared_attribute_steps(JSContext *ctx, const char *src, char **out_url, bool *out_blank)
 {
-    UrlRecord base, rec;
-    const char *base_url;
-    bool have_base, parsed = false;
+    UrlRecord rec;
+    bool parsed = false;
     JSValue nav, up;
 
     url_record_init(&rec);
-    if (src && *src) {                                                                        /* step 2 */
-        base_url = document_base_url(ctx);
-        url_record_init(&base);
-        have_base = base_url && *base_url && url_parse(&base, base_url, strlen(base_url), NULL);
-        parsed = url_parse(&rec, src, strlen(src), have_base ? &base : NULL);
-        url_record_free(&base);
-    }
+    if (src && *src) parsed = html_encoding_parse_url(ctx, src, strlen(src), &rec);           /* step 2 */
     if (!parsed) {                                                                            /* step 1 */
         url_record_free(&rec);
         *out_url = strdup("about:blank");

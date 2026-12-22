@@ -2566,6 +2566,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/datablock.h"
 #include "fixture/ifrunk.h"
 #include "fixture/locunk.h"
+#include "fixture/locentry.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -3288,6 +3289,7 @@ TF_DOCS[] = {
     { "datablock", HTML_DATABLOCK },
     { "ifrunk", HTML_IFRUNK },
     { "locunk", HTML_LOCUNK },
+    { "locentry", HTML_LOCENTRY },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },
@@ -8007,7 +8009,7 @@ static int hostreq_answer_all(JSContext *ctx)
                     free(addr); free(prov); free(drv); free(pin);
                 }
                 bool cookie_doc = false, reject_doc = false, xml_doc = false, xml_block_doc = false;
-                bool fpaint_a = false, fpaint_b = false, ifrunk = false;
+                bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false;
                 size_t ask_len = (size_t)(end - asked), ak;
                 bool own_doc = tf_own_document_at(asked, ask_len);
                 for (ak = 0; ak + 11 <= ask_len && !cookie_doc; ak++)
@@ -8024,6 +8026,7 @@ static int hostreq_answer_all(JSContext *ctx)
                     fpaint_b = !memcmp(asked + ak, "/framepaint-b", 13);
                 }
                 for (ak = 0; ak + 8 <= ask_len && !ifrunk; ak++) ifrunk = !memcmp(asked + ak, "/ifrunk/", 8);
+                for (ak = 0; ak + 8 <= ask_len && !locenc; ak++) locenc = !memcmp(asked + ak, "/locenc/", 8);
                 /* Fetch §2.2.6's response record (fetch_reply_new), as the trusted zone answers a same-origin load:
                    status 200, no headers (the bytes come out of a string literal), the document's bytes, and a URL
                    list of the address asked, since this fixture follows no redirect. */
@@ -8031,12 +8034,12 @@ static int hostreq_answer_all(JSContext *ctx)
                     const char *docb = own_doc ? g_doc : cookie_doc ? DOC_COOKIE : reject_doc ? DOC_REJECT
                                      : xml_doc ? PARSECHECKPOINT_XML : xml_block_doc ? PARSEBLOCK_XML
                                      : fpaint_a ? FRAMEPAINT_A : fpaint_b ? FRAMEPAINT_B
-                                     : ifrunk ? IFRUNK_CHILD : DOC;
+                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD : DOC;
                     size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
                                 : reject_doc ? sizeof DOC_REJECT - 1 : xml_doc ? sizeof PARSECHECKPOINT_XML - 1
                                 : xml_block_doc ? sizeof PARSEBLOCK_XML - 1 : fpaint_a ? sizeof FRAMEPAINT_A - 1
                                 : fpaint_b ? sizeof FRAMEPAINT_B - 1 : ifrunk ? sizeof IFRUNK_CHILD - 1
-                                : sizeof DOC - 1;
+                                : locenc ? sizeof LOCENC_CHILD - 1 : sizeof DOC - 1;
                     char *url = strndup(asked, (size_t)(end - asked));
                     HeaderList none = { 0 };
 

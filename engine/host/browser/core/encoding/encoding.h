@@ -162,8 +162,10 @@ void encoding_hook_run_free(EncHookRun *run);
    point becomes `&#N;` encoded by the same encoder. ENCODE_OR_FAIL is the "encode or fail" loop URL §1.3
    "percent-encode after encoding" runs, one encoder instance across errors, with each error's `&#N;` written
    between the encoder's outputs and not through it: percent-encoding those bytes with a set holding `&`, `#`
-   and `;` gives that loop's `%26%23N%3B`. Malloc'd; `*out_n` is its length. Charged as encode work by `n`. */
-typedef enum { ENCODE_HTML, ENCODE_OR_FAIL } EncodeErrorMode;
+   and `;` gives that loop's `%26%23N%3B`. ENCODE_PERCENT_REFERENCE is the same loop for a set without those three,
+   URL §4.4's query state's: each error is written `%26%23N%3B`. Malloc'd; `*out_n` is its length. Charged as encode
+   work by `n`. */
+typedef enum { ENCODE_HTML, ENCODE_OR_FAIL, ENCODE_PERCENT_REFERENCE } EncodeErrorMode;
 char *encoding_encode(int enc, const char *p, size_t n, EncodeErrorMode mode, size_t *out_n);
 
 /* Infra's "scalar value string" — a string whose code points are all scalar values — over the UTF-8 BYTES a C

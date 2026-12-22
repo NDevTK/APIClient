@@ -46,6 +46,7 @@
 #include "core/html/cors_settings_attribute.h" /* the request's mode and credentials mode */
 #include "core/html/image_source_set.h" /* the source an `as=image` preload selects */
 #include "core/html/html_link.h"
+#include "core/html/parse_url.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc, the allocator that reports a refusal to the engine */
 
 static int      g_ready;
@@ -426,19 +427,7 @@ static bool link_media_matches(JSContext *ctx, lxb_dom_element_t *el)
    `href` resolved against the document base URL. malloc'd, or NULL when it does not parse. */
 static char *link_url_absolute(JSContext *ctx, const char *href, size_t href_n)
 {
-    UrlRecord base, rec;
-    const char *base_url = document_base_url(ctx);
-    bool have_base;
-    char *abs_url = NULL;
-
-    url_record_init(&base);
-    have_base = base_url && url_parse(&base, base_url, strlen(base_url), NULL);
-    url_record_init(&rec);
-    if (url_parse(&rec, href, href_n, have_base ? &base : NULL))
-        abs_url = url_serialize(&rec, /*exclude_fragment*/ false);
-    url_record_free(&rec);
-    url_record_free(&base);
-    return abs_url;
+    return html_encoding_parse_and_serialize_url(ctx, href, href_n);
 }
 
 /* Makes a link's request and parks it: what is common to the three link types. The caller states what its own

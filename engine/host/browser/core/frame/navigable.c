@@ -22,6 +22,7 @@
 #include "core/frame/secure_context.h"
 #include "core/frame/session_history.h"
 #include "core/fetch/headers.h"
+#include "core/html/parse_url.h"
 #include "core/dom/document.h"
 #include "core/dom/unknown_markup.h"
 #include "core/html/fragment_parser.h"   /* an unknown markup's bytes */
@@ -311,7 +312,7 @@ static bool child_address(JSContext *ctx, const char *url, SandboxFlags sandbox_
     url_record_init(&base);
     have_base = base_url && url_parse(&base, base_url, strlen(base_url), NULL);
     url_record_init(&rec);
-    if (url_parse(&rec, url, strlen(url), have_base ? &base : NULL)) {
+    if (url_parse_in_encoding(&rec, url, strlen(url), have_base ? &base : NULL, document_encoding(ctx))) {
         *out_url = url_serialize(&rec, false);
         ok = *out_url != NULL;
         if (ok && strncmp(*out_url, "javascript:", sizeof "javascript:" - 1) == 0) {
@@ -4148,7 +4149,24 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         url_v = concolic_rederive(ctx, argv[0]);
         if (concolic_is(url_v)) computed.url = url_v;
         unaddressed = nav_computed_unaddressed(url_v);
-        if (!unaddressed) url = document_address_example(ctx, url_v);
+        if (!unaddressed) {
+            /* Step 3's encoding-parse is relative to the entry settings object, the document whose script or
+               callback runs, which need not be this Window's; what follows is given the URL and not the string. */
+            JSContext *entry = JS_GetEntryScriptRealm(ctx);
+            char *abs;
+
+            url = document_address_example(ctx, url_v);
+            abs = *url ? html_encoding_parse_and_serialize_url(entry ? entry : ctx, url, strlen(url)) : NULL;
+            if (abs != NULL) {
+                JSValue parsed = JS_NewString(ctx, abs);
+
+                JS_FreeCString(ctx, url);
+                url = JS_ToCString(ctx, parsed);
+                CHECK(url != NULL, "window.open: OOM spelling its parsed URL");
+                JS_FreeValue(ctx, parsed);
+                free(abs);
+            }
+        }
     }
     /* The target is a navigable's name and not a sink. §7.3.1.7 compares it for equality with every name in the
        group, which no string made from an unknown can answer. */

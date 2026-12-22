@@ -1632,10 +1632,15 @@ char *encoding_encode(int enc, const char *p, size_t n, EncodeErrorMode mode, si
     lxb_encoding_encode_init_single(&e, data);
     while (s < end) {
         uint32_t err = enc_encode_item(&e, &o, lxb_encoding_decode_valid_utf_8_single(&s, end));
-        char ncr[16];
+        char ncr[24];
         int k;
 
         if (err == 0) continue;
+        if (mode == ENCODE_PERCENT_REFERENCE) {
+            k = snprintf(ncr, sizeof ncr, "%%26%%23%u%%3B", (unsigned)err);
+            enc_put_bytes(&o, ncr, (size_t)k);
+            continue;
+        }
         k = snprintf(ncr, sizeof ncr, "&#%u;", (unsigned)err);
         if (mode == ENCODE_OR_FAIL) { enc_put_bytes(&o, ncr, (size_t)k); continue; }
         /* §4.1 process an item, "html" mode: the reference is prepended to the queue, so it is encoded too. */

@@ -53,6 +53,7 @@
 #include "core/html/html_base_element.h"   /* §4.2.3's get an element's target, which step 18 runs */
 #include "core/html/html_dialog.h"
 #include "core/html/html_form.h"
+#include "core/html/parse_url.h"
 #include "core/html/html_form_named.h"
 #include "core/html/hyperlink.h"   /* §4.6.5's get an element's noopener, which step 21 runs */
 #include "core/html/html_option.h"   /* §4.10.10's SELECTEDNESS, which §4.10.7's algorithm below is the writer of */
@@ -2126,9 +2127,9 @@ static int submit_request(JSContext *ctx, JSSubmitState *s)
     const char *base = document_base_url(ctx);
     const char *action;
     size_t alen = 0;
-    UrlRecord parsed, baserec;
+    UrlRecord parsed;
     int method, enctype, cell, r;
-    bool have_base, ok;
+    bool ok;
 
     method = form_method_state(ctx, s->submitter, form);            /* step 10 */
     if (method == FORM_METHOD_DIALOG) {                             /* step 11 */
@@ -2181,11 +2182,7 @@ static int submit_request(JSContext *ctx, JSSubmitState *s)
     /* Step 14: ENCODING-PARSE the action relative to the submitter's node document, which is this realm's — one
        component owns what this document's URL is. Step 15: a failure returns, which is what an action nothing
        can resolve (a relative one in a document with no address) produces. */
-    url_record_init(&baserec);
-    have_base = base && *base && url_parse(&baserec, base, strlen(base), NULL);
-    url_record_init(&parsed);
-    ok = alen != 0 && url_parse(&parsed, action, alen, have_base ? &baserec : NULL);
-    url_record_free(&baserec);
+    ok = html_encoding_parse_url(ctx, action ? action : "", alen, &parsed) && alen != 0;
     if (!ok) {
         url_record_free(&parsed);
         return JS_STEP_DONE;                                        /* step 15 */

@@ -4603,6 +4603,10 @@ JS_EXTERN JSContext *JS_NextRealm(JSRuntime *rt, JSContext *prev);
 /* The realm of ECMA-262 §9.4.1 GetActiveScriptOrModule ( )'s answer: the realm of the topmost execution
    context running a script or module's code, or NULL when no such context is on the stack. Borrowed. */
 JS_EXTERN JSContext *JS_GetActiveScriptRealm(JSContext *ctx);
+/* The realm of HTML §8.1.3.3.1 "Entry"'s entry execution context: the most recent one that running a script or a
+   callback pushed, so the first script code under the innermost callback a host member or task invoked. A function
+   that script calls, in whatever realm, does not change it. NULL when no such context is on the stack. Borrowed. */
+JS_EXTERN JSContext *JS_GetEntryScriptRealm(JSContext *ctx);
 JS_EXTERN bool JS_AgentCanBlock(const JSAgentRecord *agent);
 /* A host's per-agent values: JS_NewAgentSlot mints a slot every agent of `rt` has, JS_SetAgentSlot stores an
    agent's value once (consumed), JS_GetAgentSlot reads it (borrowed; JS_UNDEFINED before it is set) and

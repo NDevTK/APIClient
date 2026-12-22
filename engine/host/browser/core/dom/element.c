@@ -26,6 +26,7 @@
 #include "core/agent_state.h"
 #include "core/dom/element.h"
 #include "core/dom/element_reference.h"
+#include "core/html/parse_url.h"
 #include "core/dom/aria_mixin.h"
 #include "core/dom/element_scroll_position.h"
 #include "core/dom/name_intern.h"   /* stores an element's three names as given */
@@ -1218,12 +1219,11 @@ static int       g_reflect_n;
 JSValue element_reflect_url_get(JSContext *ctx, lxb_dom_element_t *el, JSValue raw, const char *member)
 {
     JSValue concrete = concolic_is(raw) ? concolic_example(ctx, raw) : JS_DupValue(ctx, raw);
-    const char *base = document_base_url_of(lxb_dom_interface_node(el)->owner_document);
-    UrlRecord u, b;
+    UrlRecord u;
     const char *s;
     size_t len = 0;
     char *ser = NULL;
-    bool have_base, parsed;
+    bool parsed;
     JSValue out;
 
     /* An unknown with no example has nothing to parse. */
@@ -1232,10 +1232,7 @@ JSValue element_reflect_url_get(JSContext *ctx, lxb_dom_element_t *el, JSValue r
     JS_FreeValue(ctx, concrete);
     if (!s) { JS_FreeValue(ctx, raw); return JS_EXCEPTION; }
 
-    url_record_init(&u);
-    url_record_init(&b);
-    have_base = base && *base && url_parse(&b, base, strlen(base), NULL);
-    parsed = url_parse(&u, s, len, have_base ? &b : NULL);
+    parsed = html_encoding_parse_url_of(lxb_dom_interface_node(el)->owner_document, s, len, &u);
     if (parsed) {
         ser = url_serialize(&u, false);
         CHECK(ser != NULL, "§2.6.1: a parsed URL could not be serialized — an allocation failure, and a "
@@ -1243,7 +1240,6 @@ JSValue element_reflect_url_get(JSContext *ctx, lxb_dom_element_t *el, JSValue r
                            "the absolute one the page is about to fetch");
     }
     url_record_free(&u);   /* a failed parse leaves a partial record */
-    url_record_free(&b);
     JS_FreeCString(ctx, s);
 
     /* Step 3. An unknown is returned as it is. */

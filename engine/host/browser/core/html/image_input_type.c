@@ -27,6 +27,7 @@
 #include "core/frame/policy_container.h"
 #include "core/html/html_form.h"
 #include "core/html/image_input_type.h"
+#include "core/html/parse_url.h"
 #include "core/image/bitmap_image.h"
 #include "core/image/image_decoder.h"
 
@@ -122,18 +123,7 @@ static JSValue ii_src(JSContext *ctx, lxb_dom_element_t *el)
 /* HTML §2.4.2 "Parsing URLs"' encoding-parse a URL relative to `doc`, serialized; NULL is failure. Owned. */
 static char *ii_url(const lxb_dom_document_t *doc, const char *src, size_t n)
 {
-    UrlRecord base, rec;
-    const char *base_url = document_base_url_of(doc);
-    bool have_base;
-    char *abs = NULL;
-
-    url_record_init(&base);
-    have_base = base_url && url_parse(&base, base_url, strlen(base_url), NULL);
-    url_record_init(&rec);
-    if (url_parse(&rec, src, n, have_base ? &base : NULL)) abs = url_serialize(&rec, false);
-    url_record_free(&rec);
-    url_record_free(&base);
-    return abs;
+    return html_encoding_parse_and_serialize_url_of(doc, src, n);
 }
 
 /* processResponseEndOfBody's two arms, for the fetch `gen` names, once the reply's header has decoded to `hdr`

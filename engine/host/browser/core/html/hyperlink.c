@@ -18,6 +18,7 @@
 #include "core/html/hyperlink.h"
 #include "core/html/hyperlink_audit.h"
 #include "core/html/hyperlink_download.h"
+#include "core/html/parse_url.h"
 #include "core/html/referrer_policy_attribute.h"
 #include "core/html/html_base_element.h"
 #include "core/dom/element.h"
@@ -49,18 +50,15 @@ static bool hyperlink_url(JSContext *ctx, JSValueConst el, UrlRecord *out, JSVal
     JSValue href = element_attr_get_value(ctx, el, "href");
     lxb_dom_node_t *node = node_of(el);
     JSValue concrete;
-    const char *base_url;
     const char *s;
     size_t len = 0;
-    UrlRecord base;
-    bool have_base, ok = false;
+    bool ok = false;
 
     url_record_init(out);
     DCHECK(node != NULL && node->owner_document != NULL,
            "§4.6.3's reinitialize url ran for something that is not a node, or a node with no node document — "
            "the members are installed on HTMLAnchorElement/HTMLAreaElement prototypes, so a receiver that is "
            "neither reached them through a path that did not brand it");
-    base_url = document_base_url_of(node->owner_document);
     if (JS_IsNull(href) || JS_IsException(href)) goto done;
 
     concrete = concolic_is(href) ? concolic_example(ctx, href) : JS_DupValue(ctx, href);
@@ -69,10 +67,7 @@ static bool hyperlink_url(JSContext *ctx, JSValueConst el, UrlRecord *out, JSVal
     JS_FreeValue(ctx, concrete);
     if (!s) goto done;
 
-    url_record_init(&base);
-    have_base = base_url && *base_url && url_parse(&base, base_url, strlen(base_url), NULL);
-    ok = url_parse(out, s, len, have_base ? &base : NULL);
-    url_record_free(&base);
+    ok = html_encoding_parse_url_of(node->owner_document, s, len, out);
     JS_FreeCString(ctx, s);
     if (!ok) url_record_free(out);
 
@@ -377,21 +372,7 @@ enum { LINK_CHOOSE = 0, LINK_ACTIVATION, LINK_FRAGMENT, LINK_DOCUMENT, LINK_DOWN
    parse. Owned. */
 static char *link_url_string(JSContext *ctx, const char *href)
 {
-    const char *base_url = document_base_url(ctx);
-    UrlRecord base, rec;
-    char *out = NULL;
-
-    url_record_init(&base);
-    url_record_init(&rec);
-    CHECK(base_url && url_parse(&base, base_url, strlen(base_url), NULL),
-          "§4.6.5 step 4: this document's base URL is not a URL — §2.4.3 resolves it out of a parsed address");
-    if (url_parse(&rec, href, strlen(href), &base)) {
-        out = url_serialize(&rec, /*exclude_fragment*/ false);
-        CHECK(out != NULL, "§4.6.5 step 9: OOM serializing a hyperlink's url");
-    }
-    url_record_free(&rec);
-    url_record_free(&base);
-    return out;
+    return html_encoding_parse_and_serialize_url(ctx, href, strlen(href));
 }
 
 /* §4.6.5 step 4's OPERAND as bytes: unknown input's are its example, a concatenation holding none derived again over
