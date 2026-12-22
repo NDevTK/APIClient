@@ -1,14 +1,16 @@
 # native fixture documents
 revision: 3b3b971087ded51cf8bda11d1288ed57f068bc94
-run: https://github.com/NDevTK/APIClient/actions/runs/51101955388 attempt 1
+run: https://github.com/NDevTK/APIClient/actions/runs/51101968330 attempt 1
 
-- plain PASS: 8
+- plain PASS: 5
+- plain TIMEOUT: 1
 - replay FAIL: 1
-- replay PASS: 5
+- replay PASS: 2
 
 | mode | document | verdict | s | why |
 |---|---|---|---|---|
-| replay | fileparse-text | FAIL | 16 | FAIL — ram OK; park OK; resume FAIL (@WHY {"phase":"assert","cond":"!flow_running()    flow_running()->cand_payload == NULL","at":"engine/host/solver/decide.c:2169","reason":"a candidate's delivery made the page ask `6:branch96:1:?3:===7); slice OK |
+| plain | requestsink | TIMEOUT | 420 | @H rq-to-found=1 rq-to-no-record=1 rq-to-fired=1 rq-go-fired-with-act=1 rq-to-left-stated=1 rq-go-left-stated=1 rq-to-assumes-none=1 rq-to-input=1 rq-go-record-same-origin=1 rq-id-marked=1 rq-other-marked=1 rq-pinned-marked=1 rq-click-marked=1 rq-forge-marked=1 rq-orphan-reached=1 rq-orphan-plain=1 rq-storage-reached=0 rq-storage-plain=1 => INCOMPLETE |
+| replay | linktwice | FAIL | 130 | FAIL — ram OK; park OK; resume FAIL (exit null); slice OK |
 
 passes, with seconds:
-plain:fileparse-fetch(3) plain:closurekinds(4) replay:fileparse-worker-copy(18) replay:repost(20) plain:messaging@2000(3) plain:handparam(4) replay:personresize(13) replay:handparam(21) plain:repost(2) plain:fileparse-text(3) replay:closurekinds(21) plain:fileparse-worker-copy(3) plain:uasticky(3) 
+plain:assumeloop(4) plain:recordrank(31) plain:linktwice(8) replay:statesinks(151) plain:envmix(3) plain:writeloop(5) replay:storedxss(300) 
