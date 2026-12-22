@@ -6301,6 +6301,7 @@ uint64_t flow_jobs_parked_check(JSContext *ctx, JSValueConst q) {
     int n;
 
     if (JS_IsUndefined(q)) return 0;
+    job_fns_seed();   /* a resume checks a queue before this session has queued a job */
     CHECK(JS_IsArray(q), "cold: a parked member's queue is neither absent nor an Array");
     n = job_queue_len(q);
     CHECK(n > 0, "cold: a parked member's queue is an empty Array, which a park writes as absent");
