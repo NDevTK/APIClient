@@ -6979,6 +6979,31 @@ static int flow_residency_cmp(const FlowOrderKey *a, const FlowOrderKey *b) {
     return flow_order_cmp(a, b);
 }
 
+static FlowTieSample g_tie_sample;
+FlowTieSample flow_tie_sample(void) { return g_tie_sample; }
+
+void flow_tie_sample_take(const Flow *best) {
+    const FlowOrderKey k = flow_order_key(best);
+    const long cost = best->delta ? cow_install_cost(best->delta) : 0;
+    long least = cost;
+    int level = 0;
+
+    for (int i = 0; i < g_flows_n; i++) {
+        const Flow *m = FLOW_AT(i);
+        FlowOrderKey o;
+
+        if (m == best || !m->ix_in || m->cold || m->delta == NULL || m->at->share != best->at->share) continue;
+        o = flow_order_key(m);
+        if (flow_order_cmp_level(&o, &k) != 0) continue;
+        level = 1;
+        if (cow_install_cost(m->delta) < least) least = cow_install_cost(m->delta);
+    }
+    g_tie_sample.picks++;
+    g_tie_sample.level += level;
+    g_tie_sample.cost += cost;
+    g_tie_sample.least += least;
+}
+
 static int flow_order_above(const Flow *a, const Flow *b) {
     FlowOrderKey ka = flow_order_key(a), kb = flow_order_key(b);
     return flow_order_cmp(&ka, &kb) > 0;
