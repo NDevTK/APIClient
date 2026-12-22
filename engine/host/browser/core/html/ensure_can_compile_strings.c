@@ -1,12 +1,6 @@
 /* HTML §8.1.6.2 HostEnsureCanCompileStrings over CSP §4.4.1 EnsureCSPDoesNotBlockStringCompilation — see
  * ensure_can_compile_strings.h.
- *
- * NAMED RESIDUAL. Not covered: HTML §8.1.6.3 HostGetCodeForEval, Dynamic Code Brand Checks' other hook, so
- * PerformEval returns a TrustedScript argument unevaluated and the Function constructors read one through its
- * toString. Next diff builds: the hook in quickjs's js_eval_program_source, answering a TrustedScript's data,
- * which also makes CSP §4.4.1 step 2's isTrusted reachable from an eval. How its absence shows: under
- * `require-trusted-types-for 'script'` an `eval(policy.createScript(s))` answers the object instead of running
- * the program. */
+ * HTML §8.1.6.3 HostGetCodeForEval is here too: a TrustedScript is its data. */
 #include <stdint.h>
 
 #include "check.h"
@@ -81,22 +75,11 @@ static void ecs_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->source);
 }
 
-/* Step 2.3: isTrusted — bodyArg and every one of parameterArgs implement TrustedScript. The spec's asserts that
-   each string equals its object's data hold only while the page leaves TrustedScript's toString alone, since
-   that is how this engine's CreateDynamicFunction read them (see the residual above), so they are not asserted. */
-static bool ecs_is_trusted(JSContext *ctx, JSValueConst param_args, JSValueConst body_arg)
+/* Step 2.3: isTrusted — bodyArg and every one of parameterArgs implement TrustedScript. As in Chrome 159.0.8154.112, a
+   Function constructor's never are: under `require-trusted-types-for 'script'` its source is always a String to it. */
+static bool ecs_is_trusted(int type, JSValueConst body_arg)
 {
-    int64_t n = 0, i;
-    bool trusted = trusted_type_is(body_arg, TRUSTED_TYPE_SCRIPT);
-
-    CHECK(JS_GetLength(ctx, param_args, &n) == 0, "HostEnsureCanCompileStrings's parameterArgs has no length");
-    for (i = 0; trusted && i < n; i++) {
-        JSValue arg = JS_GetPropertyInt64(ctx, param_args, i);
-
-        trusted = trusted_type_is(arg, TRUSTED_TYPE_SCRIPT);
-        JS_FreeValue(ctx, arg);
-    }
-    return trusted;
+    return type != JS_COMPILATION_FUNCTION && trusted_type_is(body_arg, TRUSTED_TYPE_SCRIPT);
 }
 
 static int ecs_body(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv, JSValue cb_result,
@@ -122,7 +105,7 @@ static int ecs_body(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueC
             trusted_types_compliant_run_init(&s->tt);
             s->source = JS_UNDEFINED;
             /* Steps 1 and 2.3: sourceString is codeString unless step 2.4 replaces it. */
-            if (ecs_is_trusted(ctx, argv[ECS_PARAM_ARGS], argv[ECS_BODY_ARG])) {
+            if (ecs_is_trusted(type, argv[ECS_BODY_ARG])) {
                 JS_FreeValue(ctx, cb_result);
                 s->source = JS_DupValue(ctx, argv[ECS_CODE_STRING]);
                 STEP_GOTO(hdr->stage, ECS_POLICIES, &s->tt.phase, NULL);
@@ -179,6 +162,13 @@ static const IdlStepDecl ECS_DECL = {
     .catches_abrupt = 1,
 };
 
+/* HTML §8.1.6.3 HostGetCodeForEval(argument). */
+static JSValue code_for_eval(JSContext *ctx, JSValueConst argument)
+{
+    return trusted_type_is(argument, TRUSTED_TYPE_SCRIPT) ? trusted_type_data(ctx, argument, TRUSTED_TYPE_SCRIPT)
+                                                          : JS_UNDEFINED;
+}
+
 static void ensure_can_compile_strings_install_realm(JSContext *ctx)
 {
     JSValue fn = idl_step_function(ctx, "HostEnsureCanCompileStrings", g_id);
@@ -196,10 +186,12 @@ void ensure_can_compile_strings_init(JSContext *ctx)
     g_id = idl_method_id_step(ctx, ARGS, ECS_ARGC, NULL, 0, &ECS_DECL, 0);
     agent_state_id("compile_strings", &g_id, "HTML §8.1.6.2 HostEnsureCanCompileStrings's machine");
     realm_declare_intrinsic(ensure_can_compile_strings_install_realm);
+    JS_SetHostGetCodeForEval(code_for_eval);
 }
 
 void ensure_can_compile_strings_free(JSRuntime *rt)
 {
     (void)rt;
     g_id = -1;
+    JS_SetHostGetCodeForEval(NULL);
 }

@@ -8708,16 +8708,32 @@ static _Thread_local JSEvalSinkFunc *g_eval_sink;
    without performing the hook again. */
 static _Thread_local bool g_eval_sink_announced;
 
+/* The host's HostGetCodeForEval (JS_SetHostGetCodeForEval). */
+static _Thread_local JSCodeForEvalFunc *g_code_for_eval;
+
+/* The source text `v` stands for where it is a code-like object, owned, else JS_UNDEFINED. */
+static JSValue js_code_for_eval(JSContext *ctx, JSValueConst v)
+{
+    if (g_code_for_eval == NULL || !JS_IsObject(v) || js_value_is_concolic(v))
+        return JS_UNDEFINED;
+    return g_code_for_eval(ctx, v);
+}
+
 /* ECMA-262 §19.2.1.1 PerformEval steps 1-2, for every algorithm that evaluates a page's source: announces the
    source to the eval sink, then returns its text (owned), or JS_UNINITIALIZED for a value that is not a String.
    The two are one operation because the announcement asserts that a compile follows.
 
    Every source is announced, since an unknown is found in the non-string arm and a candidate's payload in the
    string arm, and a program is then run as well. An unknown with a String example is a source and its example
-   is compiled: a fetched chunk passed to eval is the application's program. */
-static JSValue js_eval_program_source(JSContext *ctx, JSValueConst src)
+   is compiled: a fetched chunk passed to eval is the application's program.
+
+   A code-like object is its source text (js_code_for_eval). Named residual. Not covered: one whose text is an unknown
+   with no example, for which the caller's completion is the object. Next diff builds: this operand handed back beside the
+   text. Absence shows as: `eval(policy.createScript(unknown))` answering a TrustedScript. */
+static JSValue js_eval_program_source(JSContext *ctx, JSValueConst operand)
 {
-    JSValue text = JS_UNINITIALIZED;
+    JSValue text = JS_UNINITIALIZED, code = js_code_for_eval(ctx, operand);
+    JSValueConst src = JS_IsUndefined(code) ? operand : code;
 
     if (g_eval_sink)
         g_eval_sink(ctx, src);
@@ -8739,6 +8755,7 @@ static JSValue js_eval_program_source(JSContext *ctx, JSValueConst src)
         else
             JS_FreeValue(ctx, ex);
     }
+    JS_FreeValue(ctx, code);
     g_eval_sink_announced = !JS_IsUninitialized(text);
     return text;
 }
@@ -28298,6 +28315,12 @@ void JS_SetEvalSinkHook(JSEvalSinkFunc *cb)
 {
     js_hook_install_check("JS_SetEvalSinkHook");
     g_eval_sink = cb;
+}
+
+void JS_SetHostGetCodeForEval(JSCodeForEvalFunc *cb)
+{
+    js_hook_install_check("JS_SetHostGetCodeForEval");
+    g_code_for_eval = cb;
 }
 
 void JS_SetHostEnsureCanCompileStrings(JSContext *realm, JSValueConst hook)

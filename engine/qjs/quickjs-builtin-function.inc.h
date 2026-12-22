@@ -206,8 +206,11 @@ static int js_dynfunc_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
     if (s->hdr.stage == DYNF_STRS) {
         JSValue src;
         while (s->nstrs < s->hdr.argc) {
-            JSValue str;
-            if (js_value_is_concolic(step_arg(&s->hdr, s->nstrs))) {
+            /* Dynamic Code Brand Checks: a code-like argument is its source text, and its toString is not called. */
+            JSValue str = js_code_for_eval(ctx, step_arg(&s->hdr, s->nstrs));
+            if (!JS_IsUndefined(str)) {
+                DCHECK(JS_IsUndefined(cb_result), "a code-like argument was handed the answer to a request it never made");
+            } else if (js_value_is_concolic(step_arg(&s->hdr, s->nstrs))) {
                 /* §7.1.19 ToString over unknown input has no String to give, and these strings exist only to
                    be concatenated (steps 12-16), so the unknown is kept as its own piece of that
                    concatenation rather than completing the constructor as one unknown value. */

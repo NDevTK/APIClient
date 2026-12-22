@@ -3770,6 +3770,11 @@ typedef enum JSCompilationType {
     JS_COMPILATION_FUNCTION,
 } JSCompilationType;
 JS_EXTERN void JS_SetHostEnsureCanCompileStrings(JSContext *realm, JSValueConst hook);
+/* Dynamic Code Brand Checks' HostGetCodeForEval(argument) for an Object: the source text a code-like object stands for,
+ * owned (a String, or an unknown), or JS_UNDEFINED for any other object. PerformEval and CreateDynamicFunction ask it
+ * before they look at the argument's type. It runs no page code. NULL is a host with no code-like objects. */
+typedef JSValue JSCodeForEvalFunc(JSContext *ctx, JSValueConst argument);
+JS_EXTERN void JS_SetHostGetCodeForEval(JSCodeForEvalFunc *cb);
 
 /* Forced-execution FLOW API — the host CALLS these to create / drive / snapshot / free flows. (The preempt
    CALLBACK that parks a running flow lives in JSFlowControlHooks above; these are the host-driven counterpart.)

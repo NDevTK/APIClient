@@ -23,6 +23,7 @@
 #include "core/frame/navigable.h"
 #include "core/frame/window_proxy.h"
 #include "core/html/ensure_can_compile_strings.h"   /* §8.7 step 1.5 (CSP §4.4.1) */
+#include "core/html/trusted_type.h"    /* a TimerHandler's TrustedScript */
 #include "core/html/trusted_types.h"   /* §8.7 step 1.4 */
 #include "core/idl_args.h"
 #include "core/idl_name_chain.h"   /* the clearers' elimination chain over an unknown `id` */
@@ -1562,6 +1563,12 @@ static void timer_host_timeout_job(JSContext *realm, JSValueConst job, double mi
     JS_FreeValue(realm, step);
 }
 
+static bool timer_handler_is_trusted_script(JSContext *ctx, JSValueConst v)
+{
+    (void)ctx;
+    return trusted_type_is(v, TRUSTED_TYPE_SCRIPT);
+}
+
 void timer_init(JSContext *ctx)
 {
     static const IdlArgType SET_TIMER[3] = { IDL_STRING_UNLESS_CALLABLE, IDL_LONG, IDL_ANY };
@@ -1573,15 +1580,18 @@ void timer_init(JSContext *ctx)
     DCHECK(!g_ready, "timer_init ran twice — §8.7 Timers's members are declared once per agent");
     /* HTML §8.2's `optional long timeout = 0` and `any... arguments`. */
     g_id_set_timeout = idl_method_id_step(ctx, SET_TIMER, 3, NULL, 0, &TI_DECL, TI_MAGIC_TIMEOUT);
+    idl_arg_iface(0, timer_handler_is_trusted_script, "TrustedScript");
     idl_optional_from(1);
     idl_arg_default(1, IDL_DEFAULT_ZERO, NULL);
     idl_variadic();
     g_id_set_interval = idl_method_id_step(ctx, SET_TIMER, 3, NULL, 0, &TI_DECL, TI_MAGIC_INTERVAL);
+    idl_arg_iface(0, timer_handler_is_trusted_script, "TrustedScript");
     idl_optional_from(1);
     idl_arg_default(1, IDL_DEFAULT_ZERO, NULL);
     idl_variadic();
     /* Never installed on a global. js_timer_task_step reaches it through idl_step_function. */
     g_id_rearm = idl_method_id_step(ctx, REARM_TIMER, 4, NULL, 0, &TI_DECL, TI_MAGIC_REARM);
+    idl_arg_iface(0, timer_handler_is_trusted_script, "TrustedScript");
     idl_variadic();
     g_id_clear_timeout = idl_method_id_step(ctx, CLEAR_TIMER, 1, NULL, 0, &CT_DECL, 0);
     idl_optional_from(0);

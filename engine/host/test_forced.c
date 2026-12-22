@@ -2555,6 +2555,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/jsnav.h"
 #include "fixture/jsresult.h"
 #include "fixture/ttattr.h"
+#include "fixture/ttcode.h"
 #include "fixture/navreq.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
@@ -3324,6 +3325,7 @@ TF_DOCS[] = {
     { "jsnavfork", HTML_JSNAVFORK },
     { "jsresult", HTML_JSRESULT },
     { "ttattr", HTML_TTATTR },
+    { "ttcode", HTML_TTCODE },
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
     { "nrfork", HTML_NRFORK },

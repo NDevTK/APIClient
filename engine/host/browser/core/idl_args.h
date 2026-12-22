@@ -104,8 +104,8 @@ typedef enum {
        string for an IDL_ENUM member and an unconverted unknown for an IDL_ENUM_NULLABLE member of the same
        unknown (`new NavigateEvent(t, {navigationType: cfg.k})`). */
     IDL_ENUM_NULLABLE,
-    /* `(DOMString or Function)`, which is TimerHandler: a callable crosses as itself, anything else is a
-       DOMString. Named for the rule, not the member. */
+    /* `(I or DOMString or Function)`, I an interface, which is TimerHandler: a callable and a value implementing I cross
+       as themselves, anything else is a DOMString. The interface is declared beside the type. */
     IDL_STRING_UNLESS_CALLABLE,
     /* `boolean` — Web IDL §3.2.3 boolean: ToBoolean, which runs none of the page's code (the read before it
        may). Over unknown external input it forks at the branch seam rather than crossing, because a concolic
@@ -583,6 +583,7 @@ static inline bool idl_type_brands_interface(IdlArgType t)
     case IDL_SEQUENCE_INTERFACE_NULLABLE:
     /* The union's arm is the brand test, so without a brand no arm can be chosen. */
     case IDL_STRING_UNLESS_IFACE:
+    case IDL_STRING_UNLESS_CALLABLE:
     /* Likewise: without a brand every value, the CSSNumericValue included, would take the numeric arm. */
     case IDL_DOUBLE_UNLESS_IFACE:
     case IDL_UNRESTRICTED_DOUBLE_UNLESS_IFACE:
