@@ -200,6 +200,10 @@ pub struct Detail {
     pub grant: Option<RowRef>,
     /// The forms its request can be copied in; none hides the row of buttons.
     pub copies: Vec<CopyForm>,
+    /// The Send button's word; None hides it.
+    pub send: Option<&'static str>,
+    /// Whether the detail shows the Send form, which goes back to the request.
+    pub form: bool,
     /// What the last copy did, or empty.
     pub said: String,
 }
@@ -252,6 +256,10 @@ pub enum PanelIntent {
     Grant,
     /// The shown record's request put on the clipboard.
     Copy(CopyForm),
+    /// The Send form opened, or its request sent.
+    Send,
+    /// The act of a detail's line, by its slot.
+    Line(usize),
     /// The facets' values shown in place of the records, to choose filters from.
     Where,
     /// Every chosen value filter dropped.
@@ -276,6 +284,7 @@ border-bottom: 1px solid #dadce0; }\
 .chips { height: 26px; display: flex; align-items: center; padding: 0 6px; }\
 .chip { height: 20px; line-height: 20px; margin-right: 4px; padding: 0 7px; border-radius: 10px; \
 font-size: 11px; white-space: nowrap; color: #5f6368; border: 1px solid #dadce0; }\
+.chip.go { color: #ffffff; background: #1a73e8; border-color: #1a73e8; }\
 .chip.on { color: #041e49; background: #d3e3fd; border-color: #d3e3fd; }\
 .chip.off, #picker-head.off { display: none; }\
 #where-text { flex-grow: 1; overflow: hidden; white-space: nowrap; font-size: 11px; color: #041e49; \
@@ -297,6 +306,9 @@ background: #1a73e8; border-radius: 4px; }\
 .dl { height: 16px; line-height: 16px; display: flex; white-space: nowrap; padding: 0 8px; }\
 .dl.unknown .dk, .dl.unknown .dv { color: #5f6368; }.dl.unknown .dv { background: #f1f3f4; }\
 .dl.attacker .dv { color: #b06000; }\
+.dl.input .dv { background: #f8f9fa; box-shadow: inset 0 -1px #80868b; }\
+.dl.input.editing .dv { background: #ffffff; box-shadow: inset 0 0 0 1px #1a73e8; }\
+.dl.link .dv { color: #1a73e8; }\
 #copies-label { margin: 0 6px 0 2px; font-size: 11px; color: #5f6368; }\
 #copies-said { flex-grow: 1; overflow: hidden; white-space: nowrap; font-size: 11px; color: #188038; }\
 .dl.heading { font-weight: bold; color: #1a73e8; }\
@@ -375,10 +387,12 @@ pub fn document(slots: usize) -> String {
             "<div id=\"copy-{k}\" class=\"chip off\" data-intent=\"copy-{k}\">{word}</div>"
         ));
     }
-    rows.push_str("<div id=\"copies-said\"></div></div>");
+    rows.push_str(
+        "<div id=\"copies-said\"></div><div id=\"send\" class=\"chip off\" data-intent=\"send\"></div></div>",
+    );
     for k in 0..lines(slots) {
         rows.push_str(&format!(
-            "<div id=\"d{k}\" class=\"dl off\"><div id=\"d{k}-k\" class=\"dk\"></div>\
+            "<div id=\"d{k}\" class=\"dl off\" data-intent=\"line-{k}\"><div id=\"d{k}-k\" class=\"dk\"></div>\
              <div id=\"d{k}-v\" class=\"dv\"></div></div>"
         ));
     }
@@ -560,6 +574,10 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         Tab::Gaps => "Gaps",
         Tab::Parked => "Unsolved",
     };
+    let back = match &state.detail {
+        Some(d) if d.form => "Request",
+        _ => back,
+    };
     r.push(("to-list".to_owned(), "#text", format!("\u{2190} {back}")));
     let grant = state
         .detail
@@ -571,10 +589,31 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         if grant { "" } else { "off" }.to_owned(),
     ));
     let copies = state.detail.as_ref().map_or(&[][..], |d| &d.copies[..]);
+    let send = state.detail.as_ref().and_then(|d| d.send);
+    r.push((
+        "copies-label".to_owned(),
+        "#text",
+        if copies.is_empty() { "" } else { "Copy" }.to_owned(),
+    ));
+    r.push((
+        "send".to_owned(),
+        "class",
+        if send.is_some() {
+            "chip go"
+        } else {
+            "chip off"
+        }
+        .to_owned(),
+    ));
+    r.push((
+        "send".to_owned(),
+        "#text",
+        send.unwrap_or_default().to_owned(),
+    ));
     r.push((
         "copies".to_owned(),
         "class",
-        if copies.is_empty() {
+        if copies.is_empty() && send.is_none() {
             "chips off"
         } else {
             "chips"
@@ -600,6 +639,9 @@ pub fn records(state: &PanelState, slots: usize) -> String {
                     Tone::Plain => "dl",
                     Tone::Attacker => "dl attacker",
                     Tone::Unknown => "dl unknown",
+                    Tone::Input => "dl input",
+                    Tone::Editing => "dl input editing",
+                    Tone::Link => "dl link",
                 },
                 field(&l.label),
                 field(&l.value),
@@ -731,6 +773,7 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
         "tab-parked" => PanelIntent::Tab(Tab::Parked),
         "list" => PanelIntent::List,
         "grant" => PanelIntent::Grant,
+        "send" => PanelIntent::Send,
         "where" => PanelIntent::Where,
         "where-clear" => PanelIntent::WhereClear,
         "page-up" => PanelIntent::PageUp,
@@ -742,6 +785,8 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
                 PanelIntent::Fact(FACTS.iter().find(|(_, x, _)| *x == w)?.0)
             } else if let Some(w) = named("sort-") {
                 PanelIntent::Sort(SORTS.iter().find(|(_, x, _)| *x == w)?.0)
+            } else if let Some(n) = named("line-") {
+                PanelIntent::Line(slot_number(n)?)
             } else if let Some(n) = named("copy-") {
                 PanelIntent::Copy(COPY_FORMS.get(slot_number(n)?)?.0)
             } else {
@@ -832,7 +877,7 @@ mod tests {
             .collect();
         assert_eq!(
             words.len(),
-            4 + 1 + 4 + 5 + 2 + 6 + 3 + 1 + 1 + 1 + COPY_FORMS.len() + 2
+            4 + 1 + 4 + 5 + 2 + 6 + 3 + 1 + 1 + 1 + COPY_FORMS.len() + 1 + lines(3) + 2
         );
         for w in &words {
             assert!(intent(w.as_bytes()).is_some(), "{w}");

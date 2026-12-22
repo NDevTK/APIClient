@@ -15,6 +15,7 @@ use apiclient_view::surface::{
     ApiRow, Change, EntryRow, Feed, FindingRow, InputClass, Performer, Provenance, RecordClass,
     Row, RowKey, Verification,
 };
+use apiclient_zone::record_store::RecordStore;
 
 use apiclient_window::clipboard;
 
@@ -22,7 +23,9 @@ use crate::panel_document::{
     self, CLASSES, Detail, FACTS, Facet, Fact, PanelIntent, PanelState, RowRef, RowView, SORTS,
     Sort, Tab, facet_words,
 };
-use crate::record_detail::{self, COPY_FORMS, CopyForm};
+use crate::person_send::Speaker;
+use crate::record_detail::{self, COPY_FORMS, CopyForm, Lines};
+use crate::send_form::{SendForm, SendView};
 
 type Key = (String, Identity);
 
@@ -140,6 +143,10 @@ pub struct SurfaceList {
     /// The copy of the shown record the person asked for, and what the last one did.
     copy: Option<CopyForm>,
     said: String,
+    /// The Send form of the shown record, where the person opened it, and whether they asked to send it.
+    form: Option<SendView>,
+    send: bool,
+    opening: bool,
 }
 
 impl Default for SurfaceList {
@@ -164,6 +171,9 @@ impl Default for SurfaceList {
             detail_first: 0,
             copy: None,
             said: String::new(),
+            form: None,
+            send: false,
+            opening: false,
         }
     }
 }
@@ -655,7 +665,7 @@ impl SurfaceList {
     }
 
     /// The selected record's detail from its row in `feed`, the window of it from its offset in `n` lines.
-    fn detail(&self, feed: &Feed, n: usize) -> Option<Detail> {
+    fn detail(&self, feed: &Feed, n: usize, speakers: &[Speaker]) -> Option<Detail> {
         if !self.detail {
             return None;
         }
@@ -664,7 +674,18 @@ impl SurfaceList {
             .as_ref()
             .expect("a detail is shown of the selected record");
         let row = feed.get(&RowKey::Record(p.clone(), *i));
-        let lines = row.map(record_detail::lines).unwrap_or_default();
+        let lines = match &self.form {
+            None => row.map(record_detail::lines).unwrap_or_default(),
+            Some(form) => {
+                let s = form.speakers.get(form.speaker).map(|s| &speakers[*s]);
+                let mut l = Lines::default();
+                form.lines(
+                    &mut l,
+                    s.map(|s| (s.record.url.as_str(), s.top_level_site.as_str())),
+                );
+                l.0
+            }
+        };
         // The list may not have folded the feed's latest change yet; the identity titles the detail meanwhile.
         let title = self.records.get(&(p.clone(), *i)).map_or_else(
             || i.to_string(),
@@ -678,8 +699,14 @@ impl SurfaceList {
             first,
             gone: row.is_none(),
             grant: None,
+            send: match (&self.form, row) {
+                (Some(_), _) => Some("Send"),
+                (None, Some(Row::Api(a))) => SendForm::new(a).map(|_| "Send\u{2026}"),
+                (None, _) => None,
+            },
+            form: self.form.is_some(),
             copies: row
-                .filter(|_| clipboard::AVAILABLE)
+                .filter(|_| clipboard::AVAILABLE && self.form.is_none())
                 .map(|r| {
                     COPY_FORMS
                         .iter()
@@ -693,7 +720,7 @@ impl SurfaceList {
     }
 
     /// The panel's state with `slots` row slots, a selected record's detail read from `feed`.
-    pub fn view(&self, slots: usize, feed: &Feed) -> PanelState {
+    pub fn view(&self, slots: usize, feed: &Feed, speakers: &[Speaker]) -> PanelState {
         let rows: Vec<RowView> = if self.picker {
             self.value_rows(slots)
         } else {
@@ -737,13 +764,58 @@ impl SurfaceList {
             } else {
                 self.list.len()
             },
-            detail: self.detail(feed, panel_document::lines(slots)),
+            detail: self.detail(feed, panel_document::lines(slots), speakers),
             picker: self.picker,
             chosen: self
                 .chosen
                 .iter()
                 .map(|(f, vs)| (*f, vs.iter().cloned().collect()))
                 .collect(),
+        }
+    }
+
+    /// The person went on outside the panel: what they typed is the field's.
+    pub fn leave_field(&mut self) {
+        if let Some(f) = &mut self.form {
+            f.commit();
+        }
+    }
+
+    /// Whether a field of the Send form takes the person's keys.
+    pub fn typing(&self) -> bool {
+        self.form.as_ref().is_some_and(|f| f.editing.is_some())
+    }
+
+    pub fn key(&mut self, k: &apiclient_window::Key) {
+        if let Some(f) = &mut self.form {
+            f.key(k);
+        }
+    }
+
+    pub fn form_mut(&mut self) -> Option<&mut SendView> {
+        self.form.as_mut()
+    }
+
+    /// Whether the person asked to send the form's request since this was last asked.
+    pub fn take_send(&mut self) -> bool {
+        std::mem::take(&mut self.send)
+    }
+
+    /// The Send form of the shown record, as it stands in `store`, opened where the person asked for it.
+    pub fn open_form(&mut self, store: &RecordStore) {
+        let Some((p, i)) = self
+            .selected
+            .as_ref()
+            .filter(|_| std::mem::take(&mut self.opening))
+        else {
+            return;
+        };
+        let key = RowKey::Record(p.clone(), *i);
+        if let Some(Row::Api(a)) = store.feed().get(&key)
+            && let Some(form) = SendForm::new(a)
+        {
+            self.form = Some(SendView::new(form, store.seen_in(&key).to_vec()));
+            self.detail_first = 0;
         }
     }
 
@@ -821,7 +893,29 @@ impl SurfaceList {
             PanelIntent::List if list_shown => {
                 return Err("the panel showed the list".to_owned());
             }
+            PanelIntent::List if self.form.is_some() => {
+                self.form = None;
+                self.detail_first = 0;
+            }
             PanelIntent::List => self.detail = false,
+            PanelIntent::Send => {
+                let offered = seen.detail.as_ref().map(|d| (d.send, d.form));
+                match offered {
+                    Some((Some(_), form)) if form == self.form.is_some() => {
+                        self.send = form;
+                        self.opening = !form;
+                    }
+                    _ => return Err("the panel offered no send".to_owned()),
+                }
+            }
+            PanelIntent::Line(k) => {
+                let line = seen.detail.as_ref().and_then(|d| d.lines.get(k));
+                let act = line.and_then(|l| l.act);
+                let (Some(act), Some(form)) = (act, &mut self.form) else {
+                    return Err(format!("the line in slot {k} does nothing"));
+                };
+                form.act(act);
+            }
             PanelIntent::Where => {
                 self.picker = true;
                 self.picker_first = 0;
@@ -985,7 +1079,7 @@ mod tests {
         feed.upsert(claimed(1, "path", true));
         feed.upsert(claimed(2, "hash", false));
         l.fold(&feed);
-        let rows = l.view(10, &feed);
+        let rows = l.view(10, &feed, &[]);
         assert_eq!(addresses(&rows), ["hash", "path"]);
         assert!(rows.rows[1].facts.starts_with("only if the server sends"));
     }
@@ -1000,13 +1094,13 @@ mod tests {
         feed.upsert(api(3, RecordClass::PlainApi, "/a"));
         assert!(l.fold(&feed));
         assert!(!l.fold(&feed), "an unchanged feed is no change");
-        assert_eq!(addresses(&l.view(10, &feed)), ["/b", "/a", "/s"]);
+        assert_eq!(addresses(&l.view(10, &feed, &[])), ["/b", "/a", "/s"]);
         assert_eq!(l.counts(), (3, 0));
         feed.upsert(api(2, RecordClass::PlainApi, "/z"));
         feed.remove(&api(3, RecordClass::PlainApi, "/a").key());
         l.fold(&feed);
-        assert_eq!(addresses(&l.view(10, &feed)), ["/z", "/s"]);
-        assert_eq!(l.view(10, &feed).classes[0], (true, 1));
+        assert_eq!(addresses(&l.view(10, &feed, &[])), ["/z", "/s"]);
+        assert_eq!(l.view(10, &feed, &[]).classes[0], (true, 1));
     }
 
     /// The person's filters and sort, validated against what the panel showed.
@@ -1017,12 +1111,12 @@ mod tests {
             feed.upsert(api(d, RecordClass::PlainApi, a));
         }
         l.fold(&feed);
-        let shown = l.view(2, &feed);
+        let shown = l.view(2, &feed, &[]);
         assert_eq!(l.act(PanelIntent::Sort(Sort::Address), &shown, 2), Ok(()));
-        assert_eq!(addresses(&l.view(3, &feed)), ["/a", "/b", "/c"]);
+        assert_eq!(addresses(&l.view(3, &feed, &[])), ["/a", "/b", "/c"]);
         l.act(PanelIntent::Sort(Sort::Address), &shown, 2).unwrap();
-        assert_eq!(addresses(&l.view(3, &feed)), ["/c", "/b", "/a"]);
-        let shown = l.view(2, &feed);
+        assert_eq!(addresses(&l.view(3, &feed, &[])), ["/c", "/b", "/a"]);
+        let shown = l.view(2, &feed, &[]);
         assert!(l.act(PanelIntent::PageUp, &shown, 2).is_err());
         assert!(
             l.act(PanelIntent::Row(2), &shown, 2).is_err(),
@@ -1030,19 +1124,19 @@ mod tests {
         );
         assert!(l.act(PanelIntent::List, &shown, 2).is_err());
         l.act(PanelIntent::PageDown, &shown, 2).unwrap();
-        let shown = l.view(2, &feed);
+        let shown = l.view(2, &feed, &[]);
         assert_eq!((addresses(&shown), shown.first), (vec!["/a"], 2));
         assert!(l.act(PanelIntent::PageDown, &shown, 2).is_err());
         // The verified filter passes none: every witness is a candidate.
         l.act(PanelIntent::Fact(Fact::Verified), &shown, 2).unwrap();
-        assert_eq!(l.view(2, &feed).total, 0);
+        assert_eq!(l.view(2, &feed, &[]).total, 0);
         l.act(PanelIntent::Fact(Fact::Verified), &shown, 2).unwrap();
         l.act(PanelIntent::Fact(Fact::Credentialed), &shown, 2)
             .unwrap();
-        assert_eq!(l.view(2, &feed).total, 3);
+        assert_eq!(l.view(2, &feed, &[]).total, 3);
         l.act(PanelIntent::Class(RecordClass::PlainApi), &shown, 2)
             .unwrap();
-        assert_eq!(l.view(2, &feed).total, 0);
+        assert_eq!(l.view(2, &feed, &[]).total, 0);
     }
 
     /// The picker lists each facet value the records hold with its count; choosing values filters the list to
@@ -1059,13 +1153,13 @@ mod tests {
         post.credentials = vec![None];
         feed.upsert(Row::Api(post));
         l.fold(&feed);
-        let shown = l.view(10, &feed);
+        let shown = l.view(10, &feed, &[]);
         assert!(
             l.act(PanelIntent::WhereClear, &shown, 10).is_err(),
             "nothing was chosen"
         );
         l.act(PanelIntent::Where, &shown, 10).unwrap();
-        let picked = l.view(10, &feed);
+        let picked = l.view(10, &feed, &[]);
         let values: Vec<(&str, &str, &str)> = picked
             .rows
             .iter()
@@ -1083,10 +1177,10 @@ mod tests {
         assert!(l.act(PanelIntent::Sort(Sort::Method), &picked, 10).is_err());
         l.act(PanelIntent::Row(1), &picked, 10).unwrap();
         l.act(PanelIntent::Row(2), &picked, 10).unwrap();
-        let both = l.view(10, &feed);
+        let both = l.view(10, &feed, &[]);
         assert!(both.rows[1].chosen && both.rows[2].chosen && !both.rows[0].chosen);
         l.act(PanelIntent::List, &both, 10).unwrap();
-        let shown = l.view(10, &feed);
+        let shown = l.view(10, &feed, &[]);
         assert_eq!(
             shown.chosen,
             [
@@ -1102,7 +1196,7 @@ mod tests {
             "no record states an unstated credentials mode now"
         );
         l.act(PanelIntent::WhereClear, &shown, 10).unwrap();
-        assert_eq!(addresses(&l.view(10, &feed)), ["/a"]);
+        assert_eq!(addresses(&l.view(10, &feed, &[])), ["/a"]);
     }
 
     /// A slot opens its record's detail in place of the list; the detail pages, refuses the list's intents, says
@@ -1112,13 +1206,13 @@ mod tests {
         let (mut feed, mut l) = (Feed::default(), SurfaceList::default());
         feed.upsert(api(1, RecordClass::SecurityApi, "/s"));
         l.fold(&feed);
-        let shown = l.view(1, &feed);
+        let shown = l.view(1, &feed, &[]);
         l.act(PanelIntent::Row(0), &shown, 1).unwrap();
-        let shown = l.view(1, &feed);
+        let shown = l.view(1, &feed, &[]);
         let d = shown.detail.clone().expect("the detail is shown");
         assert_eq!((d.title.as_str(), d.first, d.gone), ("GET /s", 0, false));
         assert!(d.total > d.lines.len(), "one slot's area pages the detail");
-        let whole = l.view(40, &feed).detail.unwrap();
+        let whole = l.view(40, &feed, &[]).detail.unwrap();
         assert!(
             whole
                 .lines
@@ -1128,13 +1222,13 @@ mod tests {
         assert!(l.act(PanelIntent::Sort(Sort::Method), &shown, 1).is_err());
         assert!(l.act(PanelIntent::PageUp, &shown, 1).is_err());
         l.act(PanelIntent::PageDown, &shown, 1).unwrap();
-        assert_eq!(l.view(1, &feed).detail.unwrap().first, d.lines.len());
+        assert_eq!(l.view(1, &feed, &[]).detail.unwrap().first, d.lines.len());
         feed.remove(&api(1, RecordClass::SecurityApi, "/s").key());
         l.fold(&feed);
-        let shown = l.view(1, &feed);
+        let shown = l.view(1, &feed, &[]);
         assert!(shown.detail.as_ref().unwrap().gone);
         l.act(PanelIntent::List, &shown, 1).unwrap();
-        assert_eq!(l.view(1, &feed).detail, None);
+        assert_eq!(l.view(1, &feed, &[]).detail, None);
     }
 
     /// A request finding lists as the request that left, and its egress signals are facets and facts a filter
@@ -1164,7 +1258,7 @@ mod tests {
         }];
         feed.upsert(Row::Finding(sink));
         l.fold(&feed);
-        let shown = l.view(10, &feed);
+        let shown = l.view(10, &feed, &[]);
         let rows: Vec<(&str, &str)> = shown
             .rows
             .iter()
@@ -1177,7 +1271,7 @@ mod tests {
         assert!(shown.rows[0].facts.contains("credentials include"));
         assert!(shown.rows[0].facts.contains("authority in URL: token"));
         l.act(PanelIntent::Where, &shown, 10).unwrap();
-        let picked = l.view(10, &feed);
+        let picked = l.view(10, &feed, &[]);
         let values: Vec<(&str, &str)> = picked
             .rows
             .iter()
@@ -1194,15 +1288,18 @@ mod tests {
             ]
         );
         l.act(PanelIntent::List, &picked, 10).unwrap();
-        let shown = l.view(10, &feed);
+        let shown = l.view(10, &feed, &[]);
         l.act(PanelIntent::Fact(Fact::Credentialed), &shown, 10)
             .unwrap();
-        assert_eq!(addresses(&l.view(10, &feed)), ["https://attacker.test/x"]);
+        assert_eq!(
+            addresses(&l.view(10, &feed, &[])),
+            ["https://attacker.test/x"]
+        );
         // The assumes-state filter passes the finding whose fired path assumed state, and only it.
-        let shown = l.view(10, &feed);
+        let shown = l.view(10, &feed, &[]);
         l.act(PanelIntent::Fact(Fact::Credentialed), &shown, 10)
             .unwrap();
         l.act(PanelIntent::Fact(Fact::Assumes), &shown, 10).unwrap();
-        assert_eq!(addresses(&l.view(10, &feed)), ["html"]);
+        assert_eq!(addresses(&l.view(10, &feed, &[])), ["html"]);
     }
 }

@@ -9,6 +9,7 @@
 //! the fixtures' rows cover.
 
 use crate::chrome::Shown;
+use crate::text_edit::TextEdit;
 
 /// The chrome's height in CSS pixels: the strip's 34, the bar's 40 and its 1px bottom border.
 pub const HEIGHT: u32 = 75;
@@ -29,8 +30,8 @@ pub struct ChromeState {
     pub can_back: bool,
     /// Whether the session history has an entry after the current one.
     pub can_forward: bool,
-    /// The omnibox's edit: its text and the caret's position in it, in chars; None while not editing.
-    pub editing: Option<(String, usize)>,
+    /// The omnibox's edit; None while not editing.
+    pub editing: Option<TextEdit>,
     /// Whether the solver panel is open, and the record store's count of records and of findings and the DFAIL
     /// constructs runs crossed, which its toggle shows as they land.
     pub panel_open: bool,
@@ -142,14 +143,9 @@ pub fn records(state: &ChromeState) -> String {
     let button = |enabled: bool| if enabled { "button" } else { "button off" };
     let (omnibox, before, caret, after) = match &state.editing {
         None => ("", field(&state.address), "off", String::new()),
-        Some((t, at)) => {
-            assert!(
-                *at <= t.chars().count(),
-                "the omnibox's caret is at {at}, past its {} chars",
-                t.chars().count()
-            );
-            let split = t.char_indices().nth(*at).map_or(t.len(), |(i, _)| i);
-            ("editing", field(&t[..split]), "", field(&t[split..]))
+        Some(e) => {
+            let (before, after) = e.halves();
+            ("editing", field(before), "", field(after))
         }
     };
     [
@@ -280,7 +276,10 @@ mod tests {
     #[test]
     fn the_caret_splits_the_edit() {
         let mut s = idle();
-        s.editing = Some(("héllo".to_owned(), 2));
+        s.editing = Some(TextEdit {
+            text: "héllo".to_owned(),
+            caret: 2,
+        });
         let r = records(&s);
         assert!(r.contains("omnibox\tclass\tediting\naddress\t#text\thé\ncaret\tclass\t\naddress-after\t#text\tllo\n"));
     }

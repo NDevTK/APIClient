@@ -16,6 +16,7 @@ use crate::panel_document;
 use crate::plain_words;
 use crate::poc_steps::{self, Actor};
 use crate::request_text::{Input, Mark, RequestText};
+use crate::send_form::LineAct;
 
 /// The advance of the face a label and a value are drawn in, in 2048ths of a CSS pixel: the engine's monospace
 /// face (DejaVu Sans Mono, fonts/font_matching.c) advances 1233/2048 em, 6.62 pixels at the detail's 11px. Both
@@ -44,6 +45,8 @@ pub struct DetailLine {
     pub label: String,
     pub value: String,
     pub tone: Tone,
+    /// What a click on it does.
+    pub act: Option<LineAct>,
 }
 
 /// What a line's colour says beside its words.
@@ -55,6 +58,12 @@ pub enum Tone {
     Attacker,
     /// Nothing the run saw says what it is.
     Unknown,
+    /// The person can type another value.
+    Input,
+    /// The person is typing it.
+    Editing,
+    /// A click changes it.
+    Link,
 }
 
 /// The columns `c` takes: two for an East Asian wide or fullwidth character, which the engine's CJK fallback
@@ -140,6 +149,7 @@ impl Lines {
             label: h.to_owned(),
             value: String::new(),
             tone: Tone::Plain,
+            act: None,
         });
     }
 
@@ -151,6 +161,11 @@ impl Lines {
 
     /// The same with `value` in a format that has its own escapes, whose control characters alone are escaped.
     fn toned(&mut self, label: &str, value: &str, tone: Tone) {
+        self.acting(label, value, tone, None);
+    }
+
+    /// The same, each of whose lines does `act` when it is clicked.
+    pub fn acting(&mut self, label: &str, value: &str, tone: Tone, act: Option<LineAct>) {
         let value: String = value
             .chars()
             .map(|c| match c {
@@ -169,6 +184,7 @@ impl Lines {
                 label,
                 value,
                 tone,
+                act,
             });
         }
     }

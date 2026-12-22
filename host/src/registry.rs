@@ -394,6 +394,14 @@ impl Registry {
         }
     }
 
+    /// The documents seated in instance `id`.
+    pub fn documents(&self, id: InstanceId) -> impl Iterator<Item = &Seated> {
+        self.instances
+            .get(&id)
+            .into_iter()
+            .flat_map(|i| &i.documents)
+    }
+
     /// The name of instance `id`'s first document, the one its qjs_paint paints.
     pub fn first_document(&self, id: InstanceId) -> Option<&str> {
         let i = self.instances.get(&id)?;

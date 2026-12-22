@@ -1,0 +1,739 @@
+//! The solver panel's Send form: a recorded request's parts as fields a person fills in and sends as one request. The form
+//! holds the record as it stood when it was opened, so what the person reads does not change under them; each field starts
+//! as the value the record holds, or empty where the run saw none, and the request is composed of what the fields hold by
+//! the one composer the detail and its copies use (request_text.rs).
+//!
+//! Named residual. Not covered: a field the page computes from another (a token's header, a signature) keeps the example it
+//! was recorded with when that other is changed, and no field names the request its value was learned from as one to repeat
+//! first. Next diff: the record's recipe re-executed with the person's inputs in its sources, the page's own code
+//! composing the request. Its absence shows as a server refusing a signed request whose body the person changed.
+
+use apiclient_view::body::{Leaf, LeafKind, NodeValue, Span};
+use apiclient_view::surface::{ApiRow, BodyContent, Example, Param, Root, Segment};
+
+use apiclient_window::Key;
+
+use crate::fetch::FetchRequest;
+use crate::person_send::{self, Speaker};
+use crate::plain_words;
+use crate::record_detail::{Lines, Tone};
+use crate::request_text::{Payload, RequestText};
+use crate::text_edit::TextEdit;
+
+/// Where a field's value stands in the record.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Place {
+    /// A param of the address.
+    Param(usize),
+    Header(usize),
+    /// A leaf of the body, by its node.
+    Body(usize),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Field {
+    place: Place,
+    /// `path`, `query`, `header` or `body`.
+    pub part: &'static str,
+    pub name: String,
+    /// None until a value is known or typed: a request holding one is not sent.
+    pub value: Option<String>,
+    /// Where the value it started as comes from.
+    pub from: String,
+    pub attacker: bool,
+    /// Every other value the runs saw here.
+    pub others: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SendForm {
+    row: ApiRow,
+    pub fields: Vec<Field>,
+}
+
+/// A request a form states, ready to be judged.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Filled {
+    pub method: String,
+    pub address: String,
+    pub headers: Vec<(String, String)>,
+    /// The bytes sent.
+    pub body: Option<Vec<u8>>,
+}
+
+const FIXED: &str = "written in the page's code";
+
+/// Where the first unknown of `spans` comes from, and whether an attacker chooses it.
+fn origin_of(spans: &[Span], origin: &str) -> (String, bool) {
+    spans
+        .iter()
+        .find_map(|s| s.unknown.as_ref())
+        .map_or((FIXED.to_owned(), false), |u| {
+            let attacker = matches!(u.root, Root::Attacker(_));
+            (plain_words::source(&u.shape, origin), attacker)
+        })
+}
+
+fn decoded(b: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.decode(b).ok()
+}
+
+/// A leaf's text, None where a part of it is an unknown with no example.
+fn known(spans: &[Span]) -> Option<String> {
+    spans.iter().map(|s| s.text.as_deref()).collect()
+}
+
+/// What `value` typed for a leaf that is not known to be a string is: JSON's own number, `true`, `false`, `null` or quoted
+/// string, else a string of what was typed.
+fn typed_kind(value: String) -> (LeafKind, String) {
+    match serde_json::from_str::<serde_json::Value>(&value) {
+        Ok(serde_json::Value::Number(_)) => (LeafKind::Number, value),
+        Ok(serde_json::Value::Bool(_)) => (LeafKind::Boolean, value),
+        Ok(serde_json::Value::Null) => (LeafKind::Null, value),
+        Ok(serde_json::Value::String(s)) => (LeafKind::String, s),
+        Ok(_) | Err(_) => (LeafKind::String, value),
+    }
+}
+
+impl SendForm {
+    /// The form of `row`, or None where its request cannot be composed: a body that holds a file, whose bytes no record
+    /// keeps, a buffer with a part nobody wrote, or bytes whose base64 the engine did not spell.
+    pub fn new(row: &ApiRow) -> Option<SendForm> {
+        if let Some(BodyContent::Sent(b)) = row.body.as_ref().map(|b| &b.content) {
+            decoded(b)?;
+        }
+        let origin = row.partition.as_str();
+        let mut fields = Vec::new();
+        for (k, p) in row.params.iter().enumerate() {
+            let span = row.address_spans.iter().find(|s| {
+                p.location == "path" && s.text.trim_matches(['{', '}']) == p.name.as_str()
+            });
+            let (from, attacker) = match span.map(|s| (&s.root, &s.text)) {
+                Some((Root::Attacker(r), _)) => (plain_words::source(r, origin), true),
+                Some((Root::Other(r), _)) => (plain_words::source(r, origin), false),
+                Some((_, text)) => (plain_words::source(text, origin), false),
+                None if p.value_class == "unknown" => {
+                    ("computed by the page's code".to_owned(), false)
+                }
+                None => (FIXED.to_owned(), false),
+            };
+            let mut examples = p.examples.iter().map(|e| e.text.clone());
+            fields.push(Field {
+                place: Place::Param(k),
+                part: if p.location == "path" {
+                    "path"
+                } else {
+                    "query"
+                },
+                name: p.name.clone(),
+                value: examples.next(),
+                from,
+                attacker,
+                others: examples.collect(),
+            });
+        }
+        for (k, (name, value)) in row.headers.iter().enumerate() {
+            // A header states its value or the engine's spelling of an unknown, which is no value to send.
+            let unknown = value.contains('{') && value.contains('}');
+            fields.push(Field {
+                place: Place::Header(k),
+                part: "header",
+                name: name.clone(),
+                value: (!unknown).then(|| value.clone()),
+                from: if unknown {
+                    plain_words::source(value, origin)
+                } else {
+                    FIXED.to_owned()
+                },
+                attacker: false,
+                others: Vec::new(),
+            });
+        }
+        if let Some(BodyContent::Composed(c)) = row.body.as_ref().map(|b| &b.content) {
+            // The name a leaf is shown under: its own, or that of the nearest member above it.
+            let mut path: Vec<(usize, String)> = Vec::new();
+            for (k, n) in c.nodes.iter().enumerate() {
+                while path.last().is_some_and(|(d, _)| *d >= n.depth) {
+                    path.pop();
+                }
+                let own = n.name.as_ref().map(|m| m.text.clone());
+                let leaf = match &n.value {
+                    NodeValue::Leaf(leaf) => leaf,
+                    NodeValue::Bytes(spans)
+                        if spans
+                            .iter()
+                            .any(|s| s.base64.as_deref().and_then(decoded).is_none()) =>
+                    {
+                        return None;
+                    }
+                    NodeValue::Bytes(_) => continue,
+                    _ => {
+                        path.push((n.depth, own.unwrap_or_default()));
+                        continue;
+                    }
+                };
+                if leaf.kind == LeafKind::File {
+                    return None;
+                }
+                let above = path.iter().map(|(_, m)| m.as_str());
+                let name: Vec<&str> = above
+                    .chain(own.as_deref())
+                    .filter(|m| !m.is_empty())
+                    .collect();
+                let (from, attacker) = origin_of(&leaf.spans, origin);
+                fields.push(Field {
+                    place: Place::Body(k),
+                    part: "body",
+                    name: if name.is_empty() {
+                        "body".to_owned()
+                    } else {
+                        name.join(".")
+                    },
+                    value: known(&leaf.spans),
+                    from,
+                    attacker,
+                    others: leaf.others.clone(),
+                });
+            }
+        }
+        Some(SendForm {
+            row: row.clone(),
+            fields,
+        })
+    }
+
+    /// The names of the fields that hold no value yet.
+    pub fn missing(&self) -> Vec<&str> {
+        self.fields
+            .iter()
+            .filter(|f| f.value.is_none())
+            .map(|f| f.name.as_str())
+            .collect()
+    }
+
+    /// The record with every field's value in its place.
+    fn edited(&self) -> Option<ApiRow> {
+        let mut row = self.row.clone();
+        for f in &self.fields {
+            let value = f.value.clone()?;
+            match f.place {
+                Place::Param(k) => fill_param(&mut row, k, value),
+                Place::Header(k) => row.headers[k].1 = value,
+                Place::Body(k) => {
+                    let Some(BodyContent::Composed(c)) = row.body.as_mut().map(|b| &mut b.content)
+                    else {
+                        unreachable!(
+                            "a field of a body's node stands in a record with no structure"
+                        )
+                    };
+                    let NodeValue::Leaf(leaf) = &mut c.nodes[k].value else {
+                        unreachable!("a body field stands on a node that is no leaf")
+                    };
+                    fill_leaf(leaf, value);
+                }
+            }
+        }
+        Some(row)
+    }
+
+    /// The request the fields state, or None while one of them holds no value.
+    pub fn filled(&self) -> Option<Filled> {
+        let r = RequestText::new(&self.edited()?);
+        debug_assert!(
+            r.inputs.is_empty(),
+            "a form with a value in every field still states a placeholder"
+        );
+        Some(Filled {
+            method: r.method,
+            address: r.address,
+            headers: r.headers,
+            body: r.body.map(|b| match b {
+                Payload::Text(t) => t.into_bytes(),
+                Payload::Bytes(b) => {
+                    decoded(&b).expect("a form opened over a body whose bytes decode")
+                }
+            }),
+        })
+    }
+}
+
+fn fill_param(row: &mut ApiRow, k: usize, value: String) {
+    let p: &mut Param = &mut row.params[k];
+    if p.location == "path" {
+        // The hole's span becomes the value's own bytes.
+        for s in &mut row.address_spans {
+            if s.root != Root::Literal && s.text.trim_matches(['{', '}']) == p.name {
+                *s = Segment {
+                    text: value.clone(),
+                    provenance: s.provenance,
+                    root: Root::Literal,
+                };
+            }
+        }
+    }
+    p.value_class = "concrete".to_owned();
+    p.examples = vec![Example {
+        text: value,
+        provenance: row.provenance,
+    }];
+}
+
+fn fill_leaf(leaf: &mut Leaf, value: String) {
+    let (kind, value) = match leaf.kind {
+        LeafKind::String | LeafKind::File => (leaf.kind, value),
+        _ => typed_kind(value),
+    };
+    leaf.kind = kind;
+    leaf.spans = vec![Span {
+        text: Some(value),
+        unknown: None,
+    }];
+}
+
+/// What a line of the form does when the person clicks it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LineAct {
+    /// Field `0` edited.
+    Edit(usize),
+    /// Field `0` given its other value `1`.
+    Use(usize, usize),
+    /// Field `0`, which holds nothing yet, given the empty text.
+    Empty(usize),
+    /// The next document the request can speak as.
+    Speaker,
+    /// The cookies sent, or not.
+    Cookies,
+}
+
+/// A send's reply, as the zone read it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Reply {
+    pub status: u16,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// Where the form's request stands.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Sent {
+    /// Nothing was sent; the text says why the last click sent nothing, or is empty.
+    No(String),
+    /// The person is asked to confirm it.
+    Asked,
+    /// It left, by the number the session gave it.
+    Out(u64),
+    Replied(Reply),
+    /// It ended with no reply.
+    Failed(String),
+}
+
+/// The form as the person has it open.
+#[derive(Clone, Debug)]
+pub struct SendView {
+    pub form: SendForm,
+    /// The documents it can speak as, by the session's index, and which of them it does.
+    pub speakers: Vec<usize>,
+    pub speaker: usize,
+    pub cookies: bool,
+    /// The field being typed into.
+    pub editing: Option<(usize, TextEdit)>,
+    pub sent: Sent,
+}
+
+impl SendView {
+    pub fn new(form: SendForm, speakers: Vec<usize>) -> SendView {
+        SendView {
+            form,
+            speakers,
+            speaker: 0,
+            cookies: false,
+            editing: None,
+            sent: Sent::No(String::new()),
+        }
+    }
+
+    /// The request the form states, spoken by its document of `speakers`, and the partition it goes in. Err says what it
+    /// lacks.
+    pub fn request(&mut self, speakers: &[Speaker]) -> Result<(FetchRequest, String), String> {
+        self.commit();
+        let Some(&s) = self.speakers.get(self.speaker) else {
+            return Err("no document of this record is known to speak as".to_owned());
+        };
+        let Some(filled) = self.form.filled() else {
+            return Err(format!("fill in {}", self.form.missing().join(", ")));
+        };
+        let s = &speakers[s];
+        Ok((
+            person_send::request(&filled, s, self.cookies)?,
+            s.top_level_site.clone(),
+        ))
+    }
+
+    /// The typed text becomes its field's value; a field that held none and was left empty still holds none. A changed
+    /// request is no longer the one the last reply answers.
+    pub fn commit(&mut self) {
+        let Some((k, e)) = self.editing.take() else {
+            return;
+        };
+        let held = &mut self.form.fields[k].value;
+        if held.as_deref().unwrap_or_default() != e.text {
+            *held = Some(e.text);
+            self.sent = Sent::No(String::new());
+        }
+    }
+
+    /// The person's press of `k` while a field is typed into: Enter and Tab keep the text, Tab goes on to the next field,
+    /// and Escape drops it.
+    pub fn key(&mut self, k: &Key) {
+        let Some((at, e)) = &mut self.editing else {
+            return;
+        };
+        if e.key(k) {
+            return;
+        }
+        let at = *at;
+        match k.key.as_str() {
+            "Escape" => self.editing = None,
+            "Enter" => self.commit(),
+            "Tab" => {
+                self.commit();
+                let n = self.form.fields.len();
+                self.edit(
+                    if k.modifiers.shift {
+                        at + n - 1
+                    } else {
+                        at + 1
+                    } % n,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn edit(&mut self, k: usize) {
+        let held = self.form.fields[k].value.as_deref().unwrap_or_default();
+        self.editing = Some((k, TextEdit::of(held)));
+    }
+
+    /// The person's click on a line that does `act`.
+    pub fn act(&mut self, act: LineAct) {
+        match act {
+            LineAct::Edit(k) if self.editing.as_ref().is_some_and(|(at, _)| *at == k) => return,
+            LineAct::Edit(k) => {
+                self.commit();
+                self.edit(k);
+                return;
+            }
+            LineAct::Use(k, other) => {
+                self.commit();
+                let f = &mut self.form.fields[k];
+                let chosen = f.others[other].clone();
+                if let Some(held) = f.value.replace(chosen.clone()) {
+                    f.others[other] = held;
+                } else {
+                    f.others.remove(other);
+                }
+            }
+            LineAct::Empty(k) => {
+                self.commit();
+                self.form.fields[k].value.get_or_insert_default();
+            }
+            LineAct::Speaker => self.speaker = (self.speaker + 1) % self.speakers.len().max(1),
+            LineAct::Cookies => self.cookies = !self.cookies,
+        }
+        self.sent = Sent::No(String::new());
+    }
+
+    /// The form's lines, speaking as the document at `document` under the top-level site `site`.
+    pub fn lines(&self, l: &mut Lines, speaker: Option<(&str, &str)>) {
+        l.heading("Send this request");
+        match speaker {
+            None => l.field("speaks as", "no document of this record is known"),
+            Some((document, site)) => {
+                let more = self.speakers.len();
+                l.acting(
+                    "speaks as",
+                    document,
+                    Tone::Plain,
+                    (more > 1).then_some(LineAct::Speaker),
+                );
+                let place = if more > 1 {
+                    format!("{site}, {} of {more}: click for the next", self.speaker + 1)
+                } else {
+                    site.to_owned()
+                };
+                l.acting(
+                    "  under",
+                    &place,
+                    Tone::Plain,
+                    (more > 1).then_some(LineAct::Speaker),
+                );
+            }
+        }
+        let cookies = if self.cookies {
+            "sent, as this document would send them"
+        } else {
+            "not sent"
+        };
+        l.acting("cookies", cookies, Tone::Link, Some(LineAct::Cookies));
+        let mut part = "";
+        for (k, f) in self.form.fields.iter().enumerate() {
+            if f.part != part {
+                part = f.part;
+                l.heading(match part {
+                    "path" => "In the path",
+                    "query" => "In the query",
+                    "header" => "Headers",
+                    _ => "Body",
+                });
+            }
+            let act = Some(LineAct::Edit(k));
+            match (&self.editing, &f.value) {
+                (Some((at, e)), _) if *at == k => {
+                    let (before, after) = e.halves();
+                    l.acting(
+                        &f.name,
+                        &format!("{before}\u{2502}{after}"),
+                        Tone::Editing,
+                        act,
+                    );
+                }
+                (_, Some(v)) => l.acting(&f.name, v, Tone::Input, act),
+                (_, None) => l.acting(&f.name, "<fill in>", Tone::Unknown, act),
+            }
+            l.field("  from", &f.from);
+            if f.value.is_none() {
+                l.acting(
+                    "  or use",
+                    "an empty text",
+                    Tone::Link,
+                    Some(LineAct::Empty(k)),
+                );
+            }
+            for (o, other) in f.others.iter().enumerate() {
+                l.acting("  or use", other, Tone::Link, Some(LineAct::Use(k, o)));
+            }
+        }
+        if let Some(r) = self.form.filled() {
+            l.heading("What it says");
+            l.field(&r.method, &r.address);
+            if let Some(b) = &r.body {
+                body_lines(l, b);
+            }
+        }
+        self.outcome(l);
+    }
+
+    fn outcome(&self, l: &mut Lines) {
+        match &self.sent {
+            Sent::No(why) if why.is_empty() => {}
+            Sent::No(why) => {
+                l.heading("Not sent");
+                l.field("", why);
+            }
+            Sent::Asked => {
+                l.heading("Waiting for your answer");
+                l.field("", "the window asks whether to send it");
+            }
+            Sent::Out(_) => l.heading("Sent, waiting for the reply"),
+            Sent::Failed(why) => {
+                l.heading("No reply");
+                l.field("", why);
+            }
+            Sent::Replied(r) => {
+                l.heading(&format!("Reply {}", r.status));
+                l.field("from", &r.url);
+                for (n, v) in &r.headers {
+                    l.field(n, v);
+                }
+                l.heading(&format!("Reply body, {} bytes", r.body.len()));
+                body_lines(l, &r.body);
+            }
+        }
+    }
+}
+
+/// `t` with each member and element of the JSON it is on a line of its own, its tokens untouched, or `t` where it is none.
+fn indented(t: &str) -> std::borrow::Cow<'_, str> {
+    if serde_json::from_str::<serde_json::Value>(t).is_err() {
+        return t.into();
+    }
+    let (mut out, mut depth, mut quoted, mut escaped) = (String::new(), 0usize, false, false);
+    let line = |out: &mut String, depth: usize| {
+        out.push('\n');
+        out.extend(std::iter::repeat_n("  ", depth));
+    };
+    for c in t.chars() {
+        if quoted {
+            out.push(c);
+            quoted = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+            continue;
+        }
+        match c {
+            ' ' | '\t' | '\r' | '\n' => {}
+            '{' | '[' => {
+                out.push(c);
+                depth += 1;
+                line(&mut out, depth);
+            }
+            '}' | ']' => {
+                depth -= 1;
+                if out.trim_end().ends_with(if c == '}' { '{' } else { '[' }) {
+                    out.truncate(out.trim_end().len());
+                } else {
+                    line(&mut out, depth);
+                }
+                out.push(c);
+            }
+            ',' => {
+                out.push(c);
+                line(&mut out, depth);
+            }
+            ':' => out.push_str(": "),
+            _ => {
+                quoted = c == '"';
+                out.push(c);
+            }
+        }
+    }
+    out.into()
+}
+
+/// Bytes as the lines of their text, or as what they are where they are none.
+fn body_lines(l: &mut Lines, bytes: &[u8]) {
+    match std::str::from_utf8(bytes) {
+        Ok(t) => {
+            for line in indented(t).lines() {
+                l.acting("", line, Tone::Plain, None);
+            }
+        }
+        Err(_) => l.field("", "bytes that are no text"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apiclient_view::body::{Composed, Encoding, Name, Node, Unknown};
+    use apiclient_view::surface::Body;
+
+    /// `POST https://a.test/api/users/{id}` with the body `{"role": <unknown>, "page": 1}`.
+    fn record() -> ApiRow {
+        let mut a = crate::record_detail::tests_row();
+        a.method = "POST".to_owned();
+        a.address_spans
+            .retain(|s| s.text != "{t}" && s.text != "{u}");
+        a.address_spans.truncate(2);
+        a.params = vec![Param {
+            name: "id".to_owned(),
+            location: "path".to_owned(),
+            value_class: "unknown".to_owned(),
+            examples: vec!["42", "7"]
+                .into_iter()
+                .map(|t| Example {
+                    text: t.to_owned(),
+                    provenance: a.provenance,
+                })
+                .collect(),
+            domain: Default::default(),
+        }];
+        let node = |depth, name: Option<&str>, value| Node {
+            depth,
+            name: name.map(|n| Name {
+                text: n.to_owned(),
+                spans: Vec::new(),
+            }),
+            value,
+            submitter: false,
+            filename: None,
+            content_type: None,
+        };
+        let leaf = |kind, text: Option<&str>, from: Option<&str>| {
+            NodeValue::Leaf(Box::new(Leaf {
+                kind,
+                example_kind: None,
+                spans: vec![Span {
+                    text: text.map(str::to_owned),
+                    unknown: from.map(|f| Unknown {
+                        root: Root::Other(f.to_owned()),
+                        shape: f.to_owned(),
+                    }),
+                }],
+                domain: Default::default(),
+                others: Vec::new(),
+            }))
+        };
+        a.body = Some(Body {
+            mime: Some("application/json".to_owned()),
+            content: BodyContent::Composed(Composed {
+                encoding: Encoding::Json,
+                nodes: vec![
+                    node(0, None, NodeValue::Object(2)),
+                    node(
+                        1,
+                        Some("role"),
+                        leaf(LeafKind::Unknown, None, Some("{cfg}.role")),
+                    ),
+                    node(1, Some("page"), leaf(LeafKind::Number, Some("1"), None)),
+                ],
+            }),
+        });
+        a
+    }
+
+    fn typed(v: &mut SendView, field: usize, text: &str) {
+        v.act(LineAct::Edit(field));
+        v.editing = Some((field, TextEdit::of(text)));
+        v.commit();
+    }
+
+    /// A field no run saw a value of starts empty and keeps the request from being stated; a filled one stands in its
+    /// place, a text as a JSON string and a number as a number, and no field changes the others.
+    #[test]
+    fn a_form_states_its_request_once_filled() {
+        let mut v = SendView::new(SendForm::new(&record()).expect("a form"), vec![]);
+        assert_eq!(v.form.missing(), ["role"]);
+        typed(&mut v, 1, "");
+        assert!(
+            v.form.filled().is_none(),
+            "a field passed through is not filled"
+        );
+        typed(&mut v, 1, "ad\"min");
+        let r = v.form.filled().expect("every field holds a value");
+        assert_eq!(r.address, "https://a.test/api/users/42");
+        assert_eq!(
+            r.body.as_deref(),
+            Some(&b"{\n  \"role\": \"ad\\\"min\",\n  \"page\": 1\n}"[..])
+        );
+        typed(&mut v, 1, "\"3\"");
+        let r = v.form.filled().expect("every field holds a value");
+        assert!(r.body.expect("a body").starts_with(b"{\n  \"role\": \"3\""));
+        typed(&mut v, 1, "3");
+        v.act(LineAct::Use(0, 0));
+        let r = v.form.filled().expect("every field holds a value");
+        assert_eq!(r.address, "https://a.test/api/users/7");
+        assert!(r.body.expect("a body").starts_with(b"{\n  \"role\": 3"));
+        assert_eq!(v.form.fields[0].others, ["42"]);
+    }
+
+    /// A reply's JSON is laid out with its tokens untouched, and any other text stands as it came.
+    #[test]
+    fn json_is_laid_out() {
+        assert_eq!(
+            indented(r#"{"a":[1,{}, []],"b":"{\"x\",:\\"}"#),
+            "{\n  \"a\": [\n    1,\n    {},\n    []\n  ],\n  \"b\": \"{\\\"x\\\",:\\\\\"\n}"
+        );
+        assert_eq!(indented("{a: 1}"), "{a: 1}");
+    }
+
+    /// A send names no document where the zone knows none, whatever the record states.
+    #[test]
+    fn a_form_with_no_document_sends_nothing() {
+        let mut v = SendView::new(SendForm::new(&record()).expect("a form"), vec![]);
+        typed(&mut v, 1, "x");
+        assert!(v.request(&[]).is_err());
+    }
+}

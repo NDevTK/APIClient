@@ -67,8 +67,9 @@ use crate::confirmation::{Answer, Ask, Confirmation};
 use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
-    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, PassiveOutcome, UNASKED_REDIRECT,
-    ZoneFetch, header_block, origin_of_url, site_of_origin, site_of_url,
+    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, PassiveOutcome, Preview,
+    UNASKED_REDIRECT, ZoneFetch, header_block, isomorphic, origin_of_url, site_of_origin,
+    site_of_url,
 };
 use crate::gap_list::GapList;
 use crate::level1::{self, Level1};
@@ -85,13 +86,16 @@ use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::parked_list::ParkedList;
 use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
+use crate::person_send::Speaker;
 use crate::registry::{
     AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, name_parent,
     requests_oac, serialized_origin,
 };
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
 use crate::result_delta;
+use crate::send_form::{Reply, Sent};
 use crate::surface_list::SurfaceList;
+use crate::text_edit::TextEdit;
 use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
@@ -323,6 +327,42 @@ fn navigation_request(
     }
 }
 
+/// What a send is asked about with: every byte of its head but the cookies' values.
+fn sent_lines(p: &Preview) -> Vec<String> {
+    let mut l = vec![format!("{} {}", p.method(), p.url())];
+    l.extend(p.headers().iter().map(|(n, v)| format!("{n}: {v}")));
+    l.push(if p.cookies.is_empty() {
+        "No cookies".to_owned()
+    } else {
+        let named = |c: &String| match c.as_str() {
+            "" => "(one with no name)".to_owned(),
+            c => c.to_owned(),
+        };
+        let names: Vec<String> = p.cookies.iter().map(named).collect();
+        format!("Cookies: {}", names.join(", "))
+    });
+    l
+}
+
+/// How a send's fetch ended, as the form shows it.
+fn sent_outcome(o: Outcome) -> Sent {
+    match o {
+        Outcome::Declined(why) => Sent::Failed(why),
+        Outcome::NetworkError { why, .. } => Sent::Failed(why),
+        Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
+        Outcome::Response(r) => Sent::Replied(Reply {
+            status: r.status,
+            url: r.url_list.last().cloned().unwrap_or_default(),
+            headers: r
+                .headers
+                .iter()
+                .map(|h| (isomorphic(&h.name), isomorphic(&h.value)))
+                .collect(),
+            body: r.body,
+        }),
+    }
+}
+
 /// What the session does with the outcome of one of the zone's fetches.
 enum Then {
     /// Answers instance `at`'s pending line.
@@ -344,6 +384,8 @@ enum Then {
         record: DocRecord,
         claim: Option<(String, Identity)>,
     },
+    /// Shows the reply of the person's send of this number in the solver panel's form.
+    PersonSend(u64),
     /// Seats the person's top-level document in a new engine process: the seed, or a navigation of the person's
     /// traversable the window's session history began.
     Seed {
@@ -757,9 +799,94 @@ struct PanelView {
     /// The asks made so far, and the one shown.
     asks: u64,
     asked: Option<GrantAsk>,
+    /// The send the person is asked to confirm, by its ask, as it was shown; and the ones they made that the zone has not
+    /// begun.
+    asked_send: Option<(u64, PendingSend)>,
+    sends: Vec<PendingSend>,
+    /// How many were made, which numbers them.
+    sent: u64,
+}
+
+/// A send from the panel's form as the zone composed it: its request, the partition it goes in, and what the person was
+/// shown of it.
+struct PendingSend {
+    request: FetchRequest,
+    top_level_site: String,
+    shown: Preview,
+    /// Its number, which the reply answers the form by.
+    n: u64,
 }
 
 impl PanelView {
+    /// The Send form's request composed as its document would speak it: sent, or shown to the person on the window's own
+    /// surface first where it spends their session or may change something.
+    fn ask_send(&mut self, zone: &mut ZoneFetch, speakers: &[Speaker]) {
+        let Some(form) = self.list.form_mut() else {
+            return;
+        };
+        self.sent += 1;
+        let n = self.sent;
+        let composed = form
+            .request(speakers)
+            .and_then(|(request, top_level_site)| {
+                let shown = zone.preview(request.clone(), top_level_site.clone())?;
+                Ok(PendingSend {
+                    request,
+                    top_level_site,
+                    shown,
+                    n,
+                })
+            });
+        let send = match composed {
+            Ok(s) => s,
+            Err(why) => {
+                form.sent = Sent::No(why);
+                return;
+            }
+        };
+        if !send.shown.confirmed_first() {
+            form.sent = Sent::Out(n);
+            self.sends.push(send);
+            return;
+        }
+        form.sent = Sent::Asked;
+        self.asks += 1;
+        let c = Confirmation {
+            ask: self.asks,
+            kind: Ask::Send {
+                head: sent_lines(&send.shown),
+                body: send.shown.body().unwrap_or_default().to_vec(),
+            },
+        };
+        self.asked_send = Some((self.asks, send));
+        (self.link.confirm)(Some(c));
+    }
+
+    /// The person's answer `a` to a send they were asked about, or false where it answers another ask. What leaves is what
+    /// was shown: one the zone would compose otherwise by now is asked about again.
+    fn answered_send(&mut self, zone: &mut ZoneFetch, speakers: &[Speaker], a: Answer) -> bool {
+        let Some((_, send)) = self.asked_send.take_if(|(ask, _)| *ask == a.ask) else {
+            return false;
+        };
+        let sent = if !a.confirmed {
+            Sent::No("you cancelled it".to_owned())
+        } else if zone
+            .preview(send.request.clone(), send.top_level_site.clone())
+            .is_ok_and(|now| now == send.shown)
+        {
+            let n = send.n;
+            self.sends.push(send);
+            Sent::Out(n)
+        } else {
+            self.ask_send(zone, speakers);
+            return true;
+        };
+        if let Some(form) = self.list.form_mut() {
+            form.sent = sent;
+        }
+        true
+    }
+
     /// The grant that releases group `g`'s requests, computed now, handed to the window's surface for the person
     /// to confirm; where none does any longer, the ask is refused.
     fn ask_grant(&mut self, zone: &ZoneFetch, g: Group) {
@@ -825,11 +952,11 @@ impl PanelView {
 
     /// The shown tab's state, a detail read from `feed` and a refusal group's release from `zone`'s policy,
     /// handed to the panel thread while the panel is open.
-    fn show(&self, feed: &Feed, zone: &ZoneFetch) {
+    fn show(&self, feed: &Feed, zone: &ZoneFetch, speakers: &[Speaker]) {
         if self.open {
             let slots = self.link.slots;
             let mut state = match self.tab {
-                Tab::Surface => self.list.view(slots, feed),
+                Tab::Surface => self.list.view(slots, feed, speakers),
                 Tab::Egress => self.egress.view(slots, &|o, s, v| zone.grant(o, s, v)),
                 Tab::Gaps => self.gaps.view(slots),
                 Tab::Parked => self.parked.view(slots),
@@ -914,11 +1041,11 @@ impl PageView {
 
     /// The solver panel opened or closed: the window docks it, the toolbar's toggle shows it, and an opened panel
     /// is handed the list.
-    fn toggle_panel(&mut self, feed: &Feed, zone: &ZoneFetch) {
+    fn toggle_panel(&mut self, feed: &Feed, zone: &ZoneFetch, speakers: &[Speaker]) {
         let p = &mut self.panel;
         p.open = !p.open;
         (p.link.layout)(p.open);
-        p.show(feed, zone);
+        p.show(feed, zone, speakers);
         self.shown.panel_open = p.open;
         self.show_state();
     }
@@ -939,42 +1066,20 @@ impl PageView {
 
     /// The person's key press while the omnibox is edited, applied to the edit; the address it names once
     /// `Enter` is pressed and the zone's omnibox reads one.
-    fn edit(&mut self, act: &PersonAct) -> Option<String> {
-        let Some((text, caret)) = &mut self.shown.editing else {
-            return None;
-        };
-        let at = |t: &str, c: usize| t.char_indices().nth(c).map_or(t.len(), |(i, _)| i);
-        let PersonAct::Key(k) = act else {
-            unreachable!("a click or a resize is the page's, never the omnibox's")
-        };
-        match k.key.as_str() {
-            "Backspace" if *caret > 0 => {
-                let i = at(text, *caret - 1);
-                text.remove(i);
-                *caret -= 1;
+    fn edit(&mut self, k: &Key) -> Option<String> {
+        let e = self.shown.editing.as_mut()?;
+        if !e.key(k) {
+            match k.key.as_str() {
+                "Escape" => self.shown.editing = None,
+                "Enter" => match omnibox::classify(&e.text) {
+                    Typed::Navigate(u) => return Some(u.to_string()),
+                    Typed::Refused(why) => eprintln!(
+                        "[host] @OMNIBOXREFUSED {}",
+                        serde_json::json!({"text": e.text, "why": why})
+                    ),
+                },
+                _ => return None,
             }
-            "Delete" if *caret < text.chars().count() => {
-                let i = at(text, *caret);
-                text.remove(i);
-            }
-            "ArrowLeft" => *caret = caret.saturating_sub(1),
-            "ArrowRight" => *caret = (*caret + 1).min(text.chars().count()),
-            "Home" => *caret = 0,
-            "End" => *caret = text.chars().count(),
-            "Escape" => self.shown.editing = None,
-            "Enter" => match omnibox::classify(text) {
-                Typed::Navigate(u) => return Some(u.to_string()),
-                Typed::Refused(why) => eprintln!(
-                    "[host] @OMNIBOXREFUSED {}",
-                    serde_json::json!({"text": text, "why": why})
-                ),
-            },
-            _ if !k.text.is_empty() => {
-                let i = at(text, *caret);
-                text.insert_str(i, &k.text);
-                *caret += k.text.chars().count();
-            }
-            _ => return None,
         }
         self.show_state();
         None
@@ -996,6 +1101,8 @@ pub struct Session {
     /// The profile's park documents, which a solving root resumes from and its park is kept in; none for a run
     /// with no profile's residues (keep_parks).
     parks: Option<ParkStore>,
+    /// The documents a record was seen in, each once: the zone's own records, which a person's send speaks as.
+    speakers: Vec<Speaker>,
     /// How many of the zone's passive records (ZoneFetch::passive_since) the store holds.
     passive_seen: usize,
     /// The zone's revision of its refused requests (ZoneFetch::refused_since) the store holds.
@@ -1433,6 +1540,7 @@ impl Session {
             reg: Registry::new(),
             store,
             parks: None,
+            speakers: Vec::new(),
             passive_seen: 0,
             refused_seen: 0,
             level1: Level1::default(),
@@ -1649,6 +1757,9 @@ impl Session {
                 parked: ParkedList::default(),
                 asks: 0,
                 asked: None,
+                asked_send: None,
+                sent: 0,
+                sends: Vec::new(),
             },
             last: None,
             surfaces: BTreeMap::new(),
@@ -2261,6 +2372,7 @@ impl Session {
             match act {
                 // Routed as the person saw the page: over the pictures composed when the click arrived.
                 PersonAct::Click { client, screen } => {
+                    v.panel.list.leave_field();
                     let (doc, client) = match (&root, &v.last) {
                         (Some(root), Some(last)) => {
                             let (doc, at) = click_target(root, last, &v.surfaces, v.ratio, client);
@@ -2327,13 +2439,20 @@ impl Session {
                 // the solver panel stands where the developer tools dock.
                 PersonAct::Key(ref k) if k.key == "F12" => {
                     if k.pressed {
-                        v.toggle_panel(self.store.feed(), &self.zone)
+                        v.toggle_panel(self.store.feed(), &self.zone, &self.speakers)
                     }
                 }
                 // While the omnibox is edited its edit takes the presses, and the releases reach nothing.
                 PersonAct::Key(ref k) if v.shown.editing.is_some() => {
                     if k.pressed {
-                        typed = v.edit(&act).or(typed)
+                        typed = v.edit(k).or(typed)
+                    }
+                }
+                // So does a field of the solver panel's Send form.
+                PersonAct::Key(ref k) if v.panel.open && v.panel.list.typing() => {
+                    if k.pressed {
+                        v.panel.list.key(k);
+                        v.panel.show(self.store.feed(), &self.zone, &self.speakers);
                     }
                 }
                 PersonAct::Key(_) => v.owed.push_back((None, act)),
@@ -2350,14 +2469,14 @@ impl Session {
         for (intent, _, seen) in panel {
             let acted = match intent {
                 PanelIntent::Close if v.panel.open => {
-                    v.toggle_panel(feed, &self.zone);
+                    v.toggle_panel(feed, &self.zone, &self.speakers);
                     Ok(())
                 }
                 PanelIntent::Close => Err("the panel is closed".to_owned()),
                 _ => v
                     .panel
                     .act(intent, &seen)
-                    .map(|()| v.panel.show(feed, &self.zone)),
+                    .map(|()| v.panel.show(feed, &self.zone, &self.speakers)),
             };
             match acted {
                 Ok(()) => {}
@@ -2367,8 +2486,13 @@ impl Session {
                 ),
             }
         }
+        v.panel.list.open_form(&self.store);
+        if v.panel.list.take_send() {
+            v.panel.ask_send(&mut self.zone, &self.speakers);
+            v.panel.show(feed, &self.zone, &self.speakers);
+        }
         if v.panel.list.copied(feed) {
-            v.panel.show(feed, &self.zone);
+            v.panel.show(feed, &self.zone, &self.speakers);
         }
         if let Some(g) = v.panel.egress.take_asked() {
             v.panel.ask_grant(&self.zone, g);
@@ -2378,9 +2502,11 @@ impl Session {
         for a in answers {
             if v.prompts.front().is_some_and(|p| p.ask == a.ask) {
                 prompted.push(a.confirmed);
+            } else if v.panel.answered_send(&mut self.zone, &self.speakers, a) {
+                v.panel.show(feed, &self.zone, &self.speakers);
             } else if v.panel.answered(&mut self.zone, a) {
                 self.claims.retain(|_, refused| !*refused);
-                v.panel.show(feed, &self.zone);
+                v.panel.show(feed, &self.zone, &self.speakers);
             }
         }
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
@@ -2394,7 +2520,14 @@ impl Session {
                 (v.shown.records, v.shown.findings, v.shown.gaps) = counts;
                 v.show_state();
             }
-            v.panel.show(feed, &self.zone);
+            v.panel.show(feed, &self.zone, &self.speakers);
+        }
+        for mut send in std::mem::take(&mut v.panel.sends) {
+            send.request.not_before = Instant::now();
+            let id = self
+                .zone
+                .begin(&mut self.net, send.request, Some(send.top_level_site));
+            self.waiting.insert(id, Then::PersonSend(send.n));
         }
         for confirmed in prompted {
             self.prompt_answered(confirmed);
@@ -2568,12 +2701,11 @@ impl Session {
             Intent::Address => {
                 if v.shown.editing.is_none() {
                     let a = v.shown.address.clone();
-                    let n = a.chars().count();
-                    v.shown.editing = Some((a, n));
+                    v.shown.editing = Some(TextEdit::of(&a));
                     v.show_state();
                 }
             }
-            Intent::Panel => v.toggle_panel(self.store.feed(), &self.zone),
+            Intent::Panel => v.toggle_panel(self.store.feed(), &self.zone, &self.speakers),
             Intent::Reload if v.shown.loading => refused("the traversable is loading"),
             // Chromium's reload button reloads bypassing the cache when Shift or Control is held
             // (chrome/browser/ui/views/toolbar/reload_button.cc, 159.0.8154.112), and validates otherwise.
@@ -2986,7 +3118,7 @@ impl Session {
             .all(|x| !x.observed || (x.state != State::Running && !x.waits_for_time()))
             && !self.waiting.values().any(|t| match t {
                 Then::Seed { .. } | Then::Provision(_) | Then::TopLevel(_) => true,
-                Then::Route { .. } => false,
+                Then::Route { .. } | Then::PersonSend(_) => false,
                 Then::Pay { at, .. } | Then::Rendezvous { at, .. } => observed(at),
             })
     }
@@ -3007,7 +3139,7 @@ impl Session {
         let exiting = self.stopping();
         let person = |at: &InstanceId| self.instances[self.index_of(*at)].observed;
         self.waiting.iter().any(|(&id, t)| match t {
-            Then::Seed { .. } => !exiting,
+            Then::Seed { .. } | Then::PersonSend(_) => !exiting,
             Then::Provision(p) => !(exiting && person(&p.at)),
             Then::TopLevel(t) => !(exiting && person(&t.at)),
             Then::Route { .. } => true,
@@ -3055,6 +3187,17 @@ impl Session {
                     }
                     Then::Provision(p) => self.provisioned(*p, Load::of(outcome))?,
                     Then::TopLevel(t) => self.top_level_loaded(*t, Load::of(outcome))?,
+                    Then::PersonSend(n) => {
+                        if let Some(v) = &mut self.view {
+                            // A form the person closed or changed meanwhile asks for no reply.
+                            if let Some(form) = v.panel.list.form_mut()
+                                && form.sent == Sent::Out(n)
+                            {
+                                form.sent = sent_outcome(outcome);
+                            }
+                            v.panel.show(self.store.feed(), &self.zone, &self.speakers);
+                        }
+                    }
                     Then::Seed { seed, navigation } => {
                         // The document is seated once the left document's check answered.
                         match self.view.as_mut().and_then(|v| v.check.as_mut()) {
@@ -3726,6 +3869,7 @@ impl Session {
         }
         me.writing = false;
         if !me.observed {
+            speak(&mut self.speakers, &self.reg, me);
             absorb(&mut self.store, me)?;
             let account = level1::Account::parse(&me.process.qjs_level1_account()?)
                 .map_err(|why| EngineFailure(format!("qjs_level1_account: {why}")))?;
@@ -5912,6 +6056,23 @@ fn fold_passive(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut usize) {
         });
         *seen += 1;
     }
+}
+
+/// The documents of instance `x` as the registry holds them, stated to its account as the ones its next records are seen
+/// in: the zone's records of them, which no row can name another of.
+fn speak(speakers: &mut Vec<Speaker>, reg: &Registry, x: &mut Instance) {
+    let of = |d: &Seated| Speaker {
+        record: d.record.clone(),
+        top_level_site: d.top_level_site.clone(),
+    };
+    let now = reg.documents(x.id).map(of).map(|s| {
+        speakers.iter().position(|k| k.same(&s)).unwrap_or_else(|| {
+            speakers.push(s);
+            speakers.len() - 1
+        })
+    });
+    let now = now.collect();
+    x.reporter.speak(now);
 }
 
 /// What solving instance `x` filed since its last take folded into `store` through its account, and the surface

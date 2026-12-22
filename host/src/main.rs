@@ -35,6 +35,7 @@ mod park_store;
 mod parked_list;
 mod pay;
 mod permissions_policy;
+mod person_send;
 mod plain_words;
 mod poc_steps;
 mod profile;
@@ -43,8 +44,10 @@ mod registry;
 mod request_text;
 mod requests;
 mod result_delta;
+mod send_form;
 mod session;
 mod surface_list;
+mod text_edit;
 mod ui;
 mod web_test;
 

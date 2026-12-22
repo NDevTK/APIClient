@@ -148,6 +148,8 @@ impl GapList {
                 gone: !self.constructs.contains_key(c),
                 grant: None,
                 copies: Vec::new(),
+                send: None,
+                form: false,
                 said: String::new(),
             }
         });
@@ -196,8 +198,11 @@ impl GapList {
             PanelIntent::Row(_) | PanelIntent::List => {
                 return Err("the panel showed the other view".to_owned());
             }
-            PanelIntent::Grant | PanelIntent::Copy(_) => {
-                return Err("a gap's detail offers no grant and no copy".to_owned());
+            PanelIntent::Grant
+            | PanelIntent::Copy(_)
+            | PanelIntent::Send
+            | PanelIntent::Line(_) => {
+                return Err("a gap's detail offers no such act".to_owned());
             }
             PanelIntent::Class(_)
             | PanelIntent::Fact(_)

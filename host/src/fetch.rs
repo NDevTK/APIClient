@@ -36,8 +36,7 @@ use apiclient_zone::cors::{
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
     ALL_SIGNALS, Actor, Admission, Answerer, Asker, Body, Bytes, Decision, DocRecord, Driven,
-    Facts, Pinned, Reach, Role, Signal, Vector, Zone, signal_name, signal_usable,
-    signal_value_name,
+    Facts, Pinned, Reach, Signal, Vector, Zone, signal_name, signal_usable, signal_value_name,
 };
 use apiclient_zone::egress_url::widenable;
 
@@ -372,6 +371,42 @@ pub struct Act {
     credentialed: bool,
 }
 
+/// A person's send before it leaves: its act, and the names of the cookies the store answers it now,
+/// an empty one a cookie with no name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preview {
+    act: Act,
+    pub cookies: Vec<String>,
+}
+
+impl Preview {
+    pub fn method(&self) -> &str {
+        &self.act.request.method
+    }
+
+    pub fn url(&self) -> &str {
+        &self.act.request.url
+    }
+
+    /// The header fields in the order sent, `Cookie` aside.
+    pub fn headers(&self) -> Vec<(String, String)> {
+        let fields = self.act.request.headers.iter();
+        fields
+            .map(|h| (isomorphic(&h.name), isomorphic(&h.value)))
+            .collect()
+    }
+
+    pub fn body(&self) -> Option<&[u8]> {
+        self.act.request.body.as_deref()
+    }
+
+    /// Whether the person is asked before it leaves: it spends their session, or its method may change something (RFC
+    /// 9110 §9.2.1 Safe Methods).
+    pub fn confirmed_first(&self) -> bool {
+        !self.cookies.is_empty() || !matches!(self.method(), "GET" | "HEAD" | "OPTIONS")
+    }
+}
+
 /// One exchange of a hop: its act, who answers it (the egress decision's answerer), the decision's refusal or the
 /// grant it admitted the act by, the HTTP cache key and the network partition it is sent in.
 struct Exchange {
@@ -667,6 +702,17 @@ struct Hop {
     preflight_answerer: Option<Answerer>,
 }
 
+impl Hop {
+    /// How the cookie store is asked for this hop's cookies (RFC 6265bis-22 §5.8.3 Retrieval Algorithm).
+    fn retrieval(&self) -> Retrieval {
+        Retrieval::Http {
+            same_site: self.same_site,
+            safe_method: self.safe_method,
+            top_level_navigation: self.top_level_navigation,
+        }
+    }
+}
+
 /// A fetch being made: Fetch §2 Infrastructure's fetch params for one request, its request's state as the algorithm
 /// mutates it across hops, and the hop that is out.
 #[derive(Clone)]
@@ -693,6 +739,64 @@ struct Fetch {
 }
 
 impl Fetch {
+    /// `r`, whose URL is `first`, before its first hop.
+    fn new(r: FetchRequest, top_level: Option<String>, first: Url) -> Fetch {
+        let navigation = matches!(
+            r.destination.as_str(),
+            "document" | "embed" | "frame" | "iframe" | "object"
+        );
+        let request_origin = r
+            .client
+            .as_ref()
+            .map_or(Origin::Opaque(0), |c| c.origin.clone());
+        let doc = r.client.as_ref().map_or(
+            DocRecord {
+                reach: Reach::Observed,
+                driven: false,
+                pinned: false,
+            },
+            |c| c.record,
+        );
+        Fetch {
+            top_level,
+            request_origin,
+            doc,
+            navigation,
+            url_list: vec![first],
+            method: r.method.clone(),
+            body: r.body.clone(),
+            body_class: r.body_class,
+            page: r.page_headers.clone(),
+            policy: r.referrer_policy,
+            tainting: Tainting::Basic,
+            how: "answered-locally",
+            grants: BTreeSet::new(),
+            hop: None,
+            r,
+        }
+    }
+
+    /// The act of the hop's actual request.
+    fn act(&self) -> Act {
+        let composed = self.composed(None, &[]);
+        let h = self.hop();
+        Act {
+            request: Request {
+                method: self.method.clone(),
+                url: h.wire.to_string(),
+                headers: composed
+                    .headers
+                    .into_iter()
+                    .map(|(name, value)| Header { name, value })
+                    .collect(),
+                body: self.body.clone(),
+                priority: composed.priority,
+                priority_incremental: composed.priority_incremental,
+            },
+            credentialed: h.include_credentials,
+        }
+    }
+
     /// solver/recipe.h's grants text: its grant lines in byte order, joined by `\n`; empty for none.
     fn grants_text(&self) -> String {
         self.grants.iter().cloned().collect::<Vec<_>>().join("\n")
@@ -721,18 +825,17 @@ impl Fetch {
     fn send_cookie(&self, jar: &mut Jar) -> Option<Vec<u8>> {
         let h = self.hop();
         h.include_credentials
-            .then(|| {
-                jar.cookie_string(
-                    jar_uri(&h.current),
-                    Retrieval::Http {
-                        same_site: h.same_site,
-                        safe_method: h.safe_method,
-                        top_level_navigation: h.top_level_navigation,
-                    },
-                    now(),
-                )
-            })
+            .then(|| jar.cookie_string(jar_uri(&h.current), h.retrieval(), now()))
             .filter(|c| !c.is_empty())
+    }
+
+    /// The names of the cookies `send_cookie` answers from `jar` now.
+    fn cookie_names(&self, jar: &mut Jar) -> Vec<Vec<u8>> {
+        let h = self.hop();
+        if !h.include_credentials {
+            return Vec::new();
+        }
+        jar.cookie_names(jar_uri(&h.current), h.retrieval(), now())
     }
 
     fn composed(&self, cookie: Option<&[u8]>, validators: &[Field]) -> Composed {
@@ -913,42 +1016,38 @@ impl ZoneFetch {
             ));
             return id;
         }
-        let navigation = matches!(
-            r.destination.as_str(),
-            "document" | "embed" | "frame" | "iframe" | "object"
-        );
-        let request_origin = r
-            .client
-            .as_ref()
-            .map_or(Origin::Opaque(0), |c| c.origin.clone());
-        let doc = r.client.as_ref().map_or(
-            DocRecord {
-                reach: Reach::Observed,
-                driven: false,
-                pinned: false,
-            },
-            |c| c.record,
-        );
-        let f = Fetch {
-            top_level,
-            request_origin,
-            doc,
-            navigation,
-            url_list: vec![first],
-            method: r.method.clone(),
-            body: r.body.clone(),
-            body_class: r.body_class,
-            page: r.page_headers.clone(),
-            policy: r.referrer_policy,
-            tainting: Tainting::Basic,
-            how: "answered-locally",
-            grants: BTreeSet::new(),
-            hop: None,
-            r,
-        };
+        let f = Fetch::new(r, top_level, first);
         self.fetches.insert(id, f);
         self.hop(net, id);
         id
+    }
+
+    /// What `begin` would send first for the person's send `r`, with nothing sent: Err says why nothing would leave.
+    pub fn preview(&mut self, r: FetchRequest, top_level: String) -> Result<Preview, String> {
+        assert!(
+            r.asker == Asker::PersonSend,
+            "a request nobody is shown was previewed"
+        );
+        let first = Url::parse(&r.url).map_err(|e| format!("{} is no address: {e}", r.url))?;
+        if !matches!(first.scheme(), "http" | "https") {
+            return Err(format!("nothing is sent to a {}: address", first.scheme()));
+        }
+        let mut f = Fetch::new(r, Some(top_level), first);
+        let (hop, preflight) = self.hop_facts(&mut f).map_err(|s| match s {
+            Stop::Declined(t) => t,
+            Stop::NetworkError { why, .. } => why,
+        })?;
+        debug_assert!(preflight.is_none(), "the person's send asks a preflight");
+        if let Some(refusal) = &hop.refusal {
+            return Err(refusal.token());
+        }
+        f.hop = Some(hop);
+        let cookies = f.cookie_names(&mut self.jar);
+        let cookies = cookies.iter().map(|n| isomorphic(n)).collect();
+        Ok(Preview {
+            act: f.act(),
+            cookies,
+        })
     }
 
     /// Requests the target of the redirect `p` stopped at, as a fetch of its own; its outcome is one of
@@ -1626,23 +1725,8 @@ impl ZoneFetch {
             .get(&id)
             .expect("an actual request is made for a fetch being made");
         let h = f.hop();
-        let composed = f.composed(None, &[]);
         let x = Exchange {
-            act: Act {
-                request: Request {
-                    method: f.method.clone(),
-                    url: h.wire.to_string(),
-                    headers: composed
-                        .headers
-                        .into_iter()
-                        .map(|(name, value)| Header { name, value })
-                        .collect(),
-                    body: f.body.clone(),
-                    priority: composed.priority,
-                    priority_incremental: composed.priority_incremental,
-                },
-                credentialed: h.include_credentials,
-            },
+            act: f.act(),
             answerer: h.answerer,
             refusal: h.refusal.clone(),
             grant: h.grant.clone(),
@@ -2202,6 +2286,7 @@ impl Response {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use apiclient_zone::egress_policy::Role;
 
     /// A zone over a grant store of its own, which holds nothing yet.
     fn zone_fetch() -> ZoneFetch {
@@ -2344,6 +2429,69 @@ pub(crate) mod tests {
         };
         assert!(h.refusal.is_none() && h.answerer == Answerer::Send && h.grant.is_none());
         assert!(preflight.is_none());
+    }
+
+    /// What a send shows is what it would send: the origin, the referrer and the cookies are the speaking document's and
+    /// the store's, and the names of the cookies stand without their values.
+    #[test]
+    fn a_send_is_shown_as_it_leaves() {
+        let mut z = zone_fetch();
+        let at = Url::parse("https://api.app.test/x").expect("a URL");
+        let store = |z: &mut ZoneFetch, c: &[u8]| {
+            let from = Source::Http {
+                same_site: true,
+                top_level_navigation: true,
+            };
+            let _ = z.jar.receive(jar_uri(&at), c, from, now());
+        };
+        store(&mut z, b"strict=s1; SameSite=Strict; Secure");
+        store(&mut z, b"open=o1; SameSite=None; Secure");
+        store(&mut z, b"nameless; SameSite=Lax; Secure");
+        let mut r = crate::pay::seed_request(at.as_str(), CacheMode::Default);
+        r.destination = String::new();
+        r.mode = Mode::Cors;
+        r.method = "DELETE".to_owned();
+        r.asker = Asker::PersonSend;
+        let mut sent_by = |url: &str, credentials: &str, site: &str| {
+            let u = Url::parse(url).expect("a URL");
+            let mut r = r.clone();
+            r.credentials = credentials.to_owned();
+            r.referrer = url.to_owned();
+            r.client = Some(DocumentRecord {
+                name: "d1".to_owned(),
+                url: url.to_owned(),
+                origin: origin_of_url(&u),
+                record: DocRecord {
+                    reach: Reach::Observed,
+                    driven: false,
+                    pinned: false,
+                },
+            });
+            z.preview(r, site.to_owned()).expect("it would leave")
+        };
+        let own = sent_by("https://app.test/a", "include", "https://app.test");
+        assert_eq!(own.cookies, ["strict", "open", ""]);
+        assert!(own.confirmed_first());
+        let has = |p: &Preview, n: &str, v: &str| {
+            p.headers()
+                .iter()
+                .any(|(k, x)| k.eq_ignore_ascii_case(n) && x == v)
+        };
+        assert!(has(&own, "Origin", "https://app.test"));
+        assert!(
+            own.headers()
+                .iter()
+                .all(|(n, _)| !n.eq_ignore_ascii_case("cookie"))
+        );
+        let other = sent_by("https://evil.test/", "include", "https://evil.test");
+        assert_eq!(other.cookies, ["open"]);
+        assert!(has(&other, "Origin", "https://evil.test"));
+        assert!(has(&other, "Sec-Fetch-Site", "cross-site"));
+        assert!(
+            sent_by("https://app.test/a", "omit", "https://app.test")
+                .cookies
+                .is_empty()
+        );
     }
 
     /// The refusal of a solving world's GET with `provenance` and `doc` as `z`'s policy decides it.

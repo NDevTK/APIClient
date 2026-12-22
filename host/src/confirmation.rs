@@ -40,6 +40,9 @@ pub enum Ask {
     /// is the user agent's, never the page's ("the actual value of the returnValue attribute is ignored"):
     /// Chrome 155's tab-modal dialog's, laid out at the top of the page's area, Leave its default control.
     Leave,
+    /// The person's send from the solver panel: one request, whose method, address, header fields and cookies' names are
+    /// the lines before the body.
+    Send { head: Vec<String>, body: Vec<u8> },
 }
 
 /// The person's answer to ask `ask`.
@@ -167,6 +170,56 @@ fn grant_lines(
     (lines, true)
 }
 
+/// `s` in the bitmap font's printable ASCII, every other character as its escape.
+fn printable(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\\' => "\\\\".to_owned(),
+            ' '..='~' => c.to_string(),
+            c => c.escape_default().to_string(),
+        })
+        .collect()
+}
+
+/// A send's lines for `cols` glyphs and `room` lines, and whether they show everything but the body's end whole.
+fn send_lines(head: &[String], body: &[u8], cols: u32, room: u32) -> (Vec<String>, bool) {
+    let mut lines = vec!["Send this request?".to_owned(), String::new()];
+    for h in head {
+        wrap(&printable(h), cols as usize, 2, &mut lines);
+    }
+    let foot = [
+        String::new(),
+        "One request leaves, once, as shown. No grant changes.".to_owned(),
+    ];
+    let min_body = if body.is_empty() { 0 } else { 3 };
+    if cols < 24 || lines.len() + min_body + foot.len() >= room as usize {
+        return (
+            vec!["The window is too small to show this request.".to_owned()],
+            false,
+        );
+    }
+    if !body.is_empty() {
+        lines.push(String::new());
+        let mut shown = Vec::new();
+        let text = String::from_utf8_lossy(body);
+        for l in text.split('\n') {
+            wrap(&printable(l), cols as usize, 2, &mut shown);
+        }
+        let left = room as usize - lines.len() - foot.len();
+        if shown.len() > left {
+            let hidden = shown.len() - (left - 1);
+            shown.truncate(left - 1);
+            shown.push(format!(
+                "  and {hidden} more lines of a body of {} bytes",
+                body.len()
+            ));
+        }
+        lines.extend(shown);
+    }
+    lines.extend(foot);
+    (lines, true)
+}
+
 /// `c` laid out on a window `width` by `height` whose page area starts `top` pixels down: a grant centred on the
 /// window, the unload prompt at the top of the page's area, as Chrome's tab-modal dialog is.
 fn layout(c: &Confirmation, width: u32, height: u32, top: u32, scale: f64) -> Layout {
@@ -190,6 +243,10 @@ fn layout(c: &Confirmation, width: u32, height: u32, top: u32, scale: f64) -> La
             let (lines, fits) = grant_lines(origin, permits, released, cols, room);
             (lines, fits, ("Confirm", "Cancel"))
         }
+        Ask::Send { head, body } => {
+            let (lines, fits) = send_lines(head, body, cols, room);
+            (lines, fits, ("Send", "Cancel"))
+        }
         Ask::Leave => {
             let mut lines = Vec::new();
             wrap("Leave site?", cols as usize, 0, &mut lines);
@@ -206,7 +263,7 @@ fn layout(c: &Confirmation, width: u32, height: u32, top: u32, scale: f64) -> La
     let frame_w = (inner.max(2 * button.width + cell) + 2 * pad).min(width);
     let frame_h = (lines.len() as u32 * line + line + button.height + 2 * pad).min(height);
     let y = match c.kind {
-        Ask::Grant { .. } => (height - frame_h) / 2,
+        Ask::Grant { .. } | Ask::Send { .. } => (height - frame_h) / 2,
         Ask::Leave => top.min(height - frame_h),
     };
     let frame = Rect {
@@ -389,6 +446,28 @@ mod tests {
                     .collect(),
             },
         }
+    }
+
+    /// A send shows its head whole or offers no Send; a body past the room says how much of it is not shown, and the
+    /// page's bytes reach the surface as printable text alone.
+    #[test]
+    fn a_send_is_shown_whole() {
+        let head = vec![
+            "POST https://a.test/x".to_owned(),
+            "X-A: \u{e9}\u{1b}".to_owned(),
+        ];
+        let (lines, fits) = send_lines(&head, b"one\ntwo", 40, 20);
+        assert!(fits && lines.contains(&"X-A: \\u{e9}\\u{1b}".to_owned()));
+        assert!(lines.contains(&"two".to_owned()));
+        let long = "x\n".repeat(100);
+        let (lines, fits) = send_lines(&head, long.as_bytes(), 40, 20);
+        assert!(fits && lines.len() <= 20);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("more lines of a body of 200 bytes"))
+        );
+        assert!(!send_lines(&head, b"", 40, 5).1);
     }
 
     /// Every permitted value is drawn and Confirm offered where they fit; where they do not, only Cancel is.

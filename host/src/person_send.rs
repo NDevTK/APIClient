@@ -1,0 +1,161 @@
+//! The person's send from the solver panel: one request the zone composes from a form's fields and the document it is to
+//! speak as, which is the zone's own record of a document the record was seen in. Nothing an engine stated decides whom it
+//! speaks as: an instance's row names no document, and a header only the user agent sets is refused in a field.
+
+use std::time::Instant;
+
+use apiclient_zone::chrome_request::CacheMode;
+use apiclient_zone::egress_policy::{Actor, Asker, Body, Bytes, Driven, Pinned, Reach};
+use apiclient_zone::pending::forbidden_request_header;
+use apiclient_zone::request_referrer::ReferrerPolicy;
+use fetch_metadata::Mode;
+
+use crate::fetch::{DocumentRecord, FetchRequest};
+use crate::send_form::Filled;
+
+/// A document a send can speak as: the zone's record of it, and its top-level traversable's site, which keys the cookies'
+/// and the connections' partition.
+#[derive(Clone, Debug)]
+pub struct Speaker {
+    pub record: DocumentRecord,
+    pub top_level_site: String,
+}
+
+impl Speaker {
+    /// Whether two documents make one request the same: a referrer holds no fragment (Referrer Policy §8.4 Strip url for
+    /// use as a referrer).
+    pub fn same(&self, other: &Speaker) -> bool {
+        let sent = |u: &str| u.split('#').next().unwrap_or_default().to_owned();
+        sent(&self.record.url) == sent(&other.record.url)
+            && self.record.origin == other.record.origin
+            && self.top_level_site == other.top_level_site
+    }
+}
+
+/// The request `f` states, spoken by `s`, with the cookies the store answers it where `cookies`. Err says which part no
+/// send can carry.
+pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, String> {
+    let token = |n: &str| {
+        !n.is_empty()
+            && n.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c))
+    };
+    // Fetch §2.2.1 Methods: a method is a token, and CONNECT, TRACE and TRACK are forbidden.
+    if !token(&f.method)
+        || ["CONNECT", "TRACE", "TRACK"]
+            .iter()
+            .any(|m| f.method.eq_ignore_ascii_case(m))
+    {
+        return Err(format!("`{}` is no method a page can send", f.method));
+    }
+    let mut page_headers = Vec::new();
+    for (name, value) in &f.headers {
+        let value = value.trim_matches([' ', '\t', '\r', '\n']);
+        if !token(name) || value.contains(['\0', '\r', '\n']) {
+            return Err(format!("`{name}` and its value are no header"));
+        }
+        if forbidden_request_header(name.as_bytes(), value.as_bytes()) {
+            return Err(format!("the browser sets `{name}`, not the page"));
+        }
+        // Fetch §2.2.2: a value is bytes, each code point of the text one of them.
+        let bytes: Option<Vec<u8>> = value.chars().map(|c| u8::try_from(c).ok()).collect();
+        let bytes =
+            bytes.ok_or_else(|| format!("`{name}` holds a character a header cannot carry"))?;
+        page_headers.push((name.clone().into_bytes(), bytes, Bytes::Concrete));
+    }
+    if f.body.is_some() && matches!(f.method.as_str(), "GET" | "HEAD") {
+        return Err(format!("a {} request has no body", f.method));
+    }
+    Ok(FetchRequest {
+        method: f.method.clone(),
+        url: f.address.clone(),
+        destination: String::new(),
+        mode: Mode::Cors,
+        credentials: if cookies { "include" } else { "omit" }.to_owned(),
+        referrer: s.record.url.clone(),
+        referrer_policy: ReferrerPolicy::StrictOriginWhenCrossOrigin,
+        page_headers,
+        body_class: if f.body.is_some() {
+            Body::Concrete
+        } else {
+            Body::None
+        },
+        body: f.body.clone(),
+        provenance: Reach::Derived,
+        pinned: Pinned::Unpinned,
+        driven: Driven::Undriven,
+        address: Bytes::Concrete,
+        actor: Actor::Tool,
+        unsafe_request: false,
+        use_cors_preflight: false,
+        cache_mode: CacheMode::Default,
+        not_before: Instant::now(),
+        client: Some(s.record.clone()),
+        asker: Asker::PersonSend,
+        asks_redirects: false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apiclient_zone::egress_policy::DocRecord;
+
+    pub fn speaker(url: &str, site: &str) -> Speaker {
+        let u = url::Url::parse(url).expect("a URL");
+        Speaker {
+            record: DocumentRecord {
+                name: "d1".to_owned(),
+                url: url.to_owned(),
+                origin: crate::fetch::origin_of_url(&u),
+                record: DocRecord {
+                    reach: Reach::Observed,
+                    driven: false,
+                    pinned: false,
+                },
+            },
+            top_level_site: site.to_owned(),
+        }
+    }
+
+    fn filled(headers: &[(&str, &str)]) -> Filled {
+        Filled {
+            method: "POST".to_owned(),
+            address: "https://api.test/x".to_owned(),
+            headers: headers
+                .iter()
+                .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+                .collect(),
+            body: Some(b"{}".to_vec()),
+        }
+    }
+
+    /// Whom a send speaks as is the zone's record alone: a field that states an origin, a referrer, a cookie or Fetch
+    /// Metadata, which a page chose the text of, is refused and changes nothing.
+    #[test]
+    fn a_field_speaks_as_nobody() {
+        let s = speaker("https://app.test/a", "https://app.test");
+        for (name, value) in [
+            ("Origin", "https://bank.test"),
+            ("referer", "https://bank.test/"),
+            ("COOKIE", "session=1"),
+            ("Sec-Fetch-Site", "same-origin"),
+            ("Host", "bank.test"),
+            ("X-A", "1\r\nOrigin: https://bank.test"),
+            ("X-A\r\nOrigin", "https://bank.test"),
+        ] {
+            assert!(
+                request(&filled(&[(name, value)]), &s, true).is_err(),
+                "{name}"
+            );
+        }
+        let r = request(&filled(&[("X-Key", "k")]), &s, false).expect("a request");
+        assert_eq!(r.credentials, "omit");
+        assert_eq!(r.referrer, "https://app.test/a");
+        assert_eq!(r.asker, Asker::PersonSend);
+        assert_eq!(
+            r.client.expect("a document").origin,
+            crate::fetch::origin_of_url(&url::Url::parse("https://app.test/").expect("a URL"))
+        );
+    }
+}
