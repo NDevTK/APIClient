@@ -11,6 +11,7 @@
 #include "core/css/css_computed_value.h"   /* css_parent_element, the chain the read walks */
 #include "core/css/css_font_selector.h"
 #include "core/css/css_style_declaration.h"
+#include "core/css/style_image.h"
 #include "core/dom/document.h"
 #include "core/dom/named_walk.h"
 #include "core/layout/layout_job.h"
@@ -112,6 +113,7 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
             w->cursor = NULL;
             break;
         }
+        if (w->resolves && !style_image_load_pending(el)) break;
         if (w->loads && !css_font_selector_load_text(el, &w->text)) break;
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
         if (w->resolves) {

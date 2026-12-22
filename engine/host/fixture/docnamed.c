@@ -77,7 +77,7 @@ static void probes_docnamed(const char *js, Probe *tab, int *n) {
         snprintf(quoted, sizeof quoted, "\"%s\"", R[i].addr);
         fold_row(&tt, &why, !!strstr(js, quoted), "NOT REACHED: there is no record of the row's address");
         fold_row(&tt, &why, param_value_is(js, R[i].addr, R[i].param, R[i].want) &&
-                            !param_value_is(js, R[i].addr, R[i].param, R[i].other), R[i].what);
+                            param_value_count_of(js, R[i].addr, R[i].param, R[i].other) == 0, R[i].what);
         rows[i] = (Probe){ R[i].row, tt, R[i].addr, SESS_EXPLORE, why };
     }
     probes_append(tab, n, rows, (int)(sizeof R / sizeof R[0]));

@@ -1,5 +1,7 @@
 #include "core/paint/display_list.h"
 
+#include <limits.h>
+
 #include "check.h"
 #include "core/graphics/raster_surface.h"
 #include "core/paint/display_list_raster.h"
@@ -47,12 +49,15 @@ static void display_image_mark_selftest(void)
        engine, so none of them can become concolic and silently never be written, which is the one way a
        witness fails exactly when the thing it witnesses is working. */
     size_t img_pixels = 0, img_spans = 0, clip_pixels = 0;
-    /* x, destination width, and the source column the sample must land in. The 3-wide row is the
-       discriminating one; the other two agree under both spellings and are here as the ordinary cases. */
-    static const struct { int dw, x, want; } SAMPLE[] = {
-        { 2, 0, 0 }, { 2, 1, 1 },
-        { 3, 0, 0 }, { 3, 1, 1 }, { 3, 2, 1 },
-        { 4, 0, 0 }, { 4, 1, 0 }, { 4, 2, 1 }, { 4, 3, 1 }
+    /* The top row's pixel at `x` of the red, green / blue, white image drawn `dw` by `dh` under each filter: the
+       nearest of 3 columns takes the earlier pixel at the tie, the linear weights of 4 are quarters, and one pixel is the
+       mean of all four. */
+    static const struct { DisplayImageFilter filter; int dw, dh, x; uint8_t want[3]; } SAMPLE[] = {
+        { DISPLAY_IMAGE_FILTER_MIPMAP, 2, 2, 0, { 255, 0, 0 } },  { DISPLAY_IMAGE_FILTER_MIPMAP, 2, 2, 1, { 0, 255, 0 } },
+        { DISPLAY_IMAGE_FILTER_NEAREST, 3, 2, 0, { 255, 0, 0 } }, { DISPLAY_IMAGE_FILTER_NEAREST, 3, 2, 1, { 255, 0, 0 } },
+        { DISPLAY_IMAGE_FILTER_NEAREST, 3, 2, 2, { 0, 255, 0 } }, { DISPLAY_IMAGE_FILTER_NEAREST, 4, 2, 1, { 255, 0, 0 } },
+        { DISPLAY_IMAGE_FILTER_LINEAR, 4, 2, 0, { 255, 0, 0 } },  { DISPLAY_IMAGE_FILTER_LINEAR, 4, 2, 1, { 191, 64, 0 } },
+        { DISPLAY_IMAGE_FILTER_LINEAR, 4, 2, 2, { 64, 191, 0 } }, { DISPLAY_IMAGE_FILTER_MIPMAP, 1, 1, 0, { 128, 128, 128 } }
     };
 
     {
@@ -82,9 +87,7 @@ static void display_image_mark_selftest(void)
           "a display list's copy of an image did not survive its decoder being freed, which is the one thing "
           "the copy exists for");
 
-    /* EVERY DESTINATION WIDTH IN ONE LOOP, so the three scales are one statement rather than three. */
     for (i = 0; i < (int)(sizeof SAMPLE / sizeof SAMPLE[0]); i++) {
-        static const uint8_t WANT[2][3] = { { 0xff, 0x00, 0x00 }, { 0x00, 0xff, 0x00 } };
         DisplayList one;
 
         display_list_init(&one);
@@ -93,29 +96,22 @@ static void display_image_mark_selftest(void)
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_IMAGE;
         m.image.orientation = IMAGE_ORIENTATION_TOP_LEFT;
+        m.image.filter = SAMPLE[i].filter;
         m.rect[2].px = SAMPLE[i].dw;
-        /* THE DESTINATION IS TWO ROWS TALL AND NOT ONE, which is not a detail: a 1-row destination makes the
-           vertical sample `(0 + 0.5) * 2 / 1`, which is 1 and reads the source's SECOND row — so a fixture
-           written a row shorter would compare row 0's colours against row 1's pixels and fail a correct
-           sampler. Two rows put the sample at 0.5, which floors into row 0. */
-        m.rect[3].px = 2;
+        m.rect[3].px = SAMPLE[i].dh;
         display_list_append(&one, &m);
-        raster_surface_init(&surf, SAMPLE[i].dw, 2);
+        raster_surface_init(&surf, SAMPLE[i].dw, SAMPLE[i].dh);
         cnt.marks = 0; cnt.spans = 0; cnt.pixels = 0;
         display_list_raster(&one, 1.0, &surf, &cnt);
-        CHECKF(cnt.marks == 1 && cnt.pixels == (size_t)SAMPLE[i].dw * 2,
-               "@IMGMARK composited %zu pixels into a %dx2 destination", cnt.pixels, SAMPLE[i].dw);
+        CHECKF(cnt.marks == 1 && cnt.pixels == (size_t)SAMPLE[i].dw * (size_t)SAMPLE[i].dh,
+               "@IMGMARK composited %zu pixels into a %dx%d destination", cnt.pixels, SAMPLE[i].dw, SAMPLE[i].dh);
         img_pixels += cnt.pixels;
         img_spans += cnt.spans;
         raster_surface_get(&surf, SAMPLE[i].x, 0, q);
-        CHECKF(q[0] == WANT[SAMPLE[i].want][0] && q[1] == WANT[SAMPLE[i].want][1]
-               && q[2] == WANT[SAMPLE[i].want][2] && q[3] == 0xff,
-               "@IMGMARK: 2 source pixels into a %d-wide destination put %02x%02x%02x at column %d where "
-               "source column %d says %02x%02x%02x. A whole row shifted toward the origin is the HALF-PIXEL "
-               "SAMPLE OFFSET missing from core/paint/display_list_raster.c's sampler — it is invisible at "
-               "1:1 and at any integer scale, so the 3-wide row above is the one that catches it",
-               SAMPLE[i].dw, q[0], q[1], q[2], SAMPLE[i].x, SAMPLE[i].want,
-               WANT[SAMPLE[i].want][0], WANT[SAMPLE[i].want][1], WANT[SAMPLE[i].want][2]);
+        CHECKF(!memcmp(q, SAMPLE[i].want, 3) && q[3] == 0xff,
+               "@IMGMARK: filter %d of 2x2 source pixels into %dx%d put %02x%02x%02x at column %d, not %02x%02x%02x "
+               "(core/paint/display_list_raster.c's dlr_image_sample)", (int)SAMPLE[i].filter, SAMPLE[i].dw, SAMPLE[i].dh,
+               q[0], q[1], q[2], SAMPLE[i].x, SAMPLE[i].want[0], SAMPLE[i].want[1], SAMPLE[i].want[2]);
         raster_surface_free(&surf);
         display_list_free(&one);
         CHECK(one.img == NULL && one.img_n == 0 && one.v == NULL,
@@ -139,6 +135,7 @@ static void display_image_mark_selftest(void)
             memset(&m, 0, sizeof m);
             m.kind = DISPLAY_MARK_IMAGE;
             m.image.orientation = (ImageOrientation)(i + 1);
+            m.image.filter = DISPLAY_IMAGE_FILTER_MIPMAP;
             m.rect[2].px = 2;
             m.rect[3].px = 2;
             display_list_append(&one, &m);
@@ -169,6 +166,7 @@ static void display_image_mark_selftest(void)
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_IMAGE;
         m.image.orientation = IMAGE_ORIENTATION_TOP_LEFT;
+        m.image.filter = DISPLAY_IMAGE_FILTER_MIPMAP;
         m.rect[0].px = 2; m.rect[1].px = 2; m.rect[2].px = 2; m.rect[3].px = 2;
         display_list_append(&off, &m);
         raster_surface_init(&surf, 6, 6);
@@ -209,3 +207,123 @@ static void display_image_mark_selftest(void)
 }
 
 TF_SELFTEST(display_image_mark_selftest);
+
+/* A SHADOW mark's green channel over white, at pixels of Chrome for Testing 159.0.8154.112's screenshot of the same boxes:
+   an outer shadow of a square box, one of a box with 30px corners at half alpha, and an inset one with an offset and a
+   spread, whose opening and padding box are given as the painter gives them, and one of a small blur. */
+static void display_shadow_mark_selftest(void)
+{
+    static const struct {
+        double area[5], box[5], blur, color[4];     /* x, y, width, height and radius */
+        int inset, at[7][3];
+    } T[] = {
+        { { 60, 60, 100, 60, 0 }, { 60, 60, 100, 60, 0 }, 20, { 0, 0, 0, 1 }, 0,
+          { { 110, 40, 251 }, { 110, 50, 213 }, { 110, 59, 133 }, { 110, 60, 255 }, { 50, 50, 248 }, { 0, 0, 255 }, { 219, 179, 255 } } },
+        { { 60, 70, 100, 60, 30 }, { 60, 60, 100, 60, 30 }, 40, { 0, 0, 0, 0.5 }, 0,
+          { { 110, 65, 255 }, { 110, 130, 194 }, { 70, 125, 212 }, { 50, 115, 232 }, { 110, 119, 255 }, { 0, 0, 255 }, { 219, 0, 255 } } },
+        { { 63, 63, 94, 54, 9 }, { 68, 70, 90, 50, 7 }, 10, { 1, 0, 0, 1 }, 1,
+          { { 110, 64, 30 }, { 110, 68, 96 }, { 110, 72, 179 }, { 110, 115, 213 }, { 65, 90, 76 }, { 155, 90, 179 }, { 70, 69, 65 } } },
+        { { 60, 60, 100, 60, 9 }, { 60, 60, 100, 60, 9 }, 2, { 0, 0, 0, 1 }, 0,
+          { { 110, 59, 188 }, { 110, 58, 242 }, { 110, 57, 255 }, { 59, 90, 188 }, { 110, 120, 188 }, { 110, 121, 242 }, { 110, 60, 255 } } },
+    };
+
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        DisplayListRasterCount count = { 0 };
+        RasterSurface surf;
+        DisplayRRect box;
+        DisplayList dl;
+        DisplayMark m;
+        uint8_t q[4];
+
+        memset(&m, 0, sizeof m);
+        memset(&box, 0, sizeof box);
+        display_list_init(&dl);
+        for (int k = 0; k < 4; k++) {
+            m.rect[k].px = T[i].area[k];
+            box.rect[k].px = T[i].box[k];
+            m.radii[k][0].px = m.radii[k][1].px = T[i].area[4];
+            box.radii[k][0].px = box.radii[k][1].px = T[i].box[4];
+        }
+        m.kind = DISPLAY_MARK_SHADOW;
+        m.shadow_inset = (uint8_t)T[i].inset;
+        m.whole_px = 1;
+        m.blur.px = T[i].blur;
+        m.color = css_color_make(CSS_COLOR_SPACE_SRGB, T[i].color[0], T[i].color[1], T[i].color[2], T[i].color[3], 0, true);
+        m.shadow_box = display_list_add_shadow_box(&dl, &box);
+        display_list_append(&dl, &m);
+        raster_surface_init(&surf, 220, 180);
+        memset(surf.px, 255, raster_surface_bytes(&surf));
+        display_list_raster(&dl, 1.0, &surf, &count);
+        for (int k = 0; k < 7; k++) {
+            raster_surface_get(&surf, T[i].at[k][0], T[i].at[k][1], q);
+            CHECKF(abs(q[1] - T[i].at[k][2]) <= 1, "shadow %zu is %u at (%d, %d), where Chrome 159 paints %d", i, q[1],
+                   T[i].at[k][0], T[i].at[k][1], T[i].at[k][2]);
+        }
+        raster_surface_free(&surf);
+        display_list_free(&dl);
+    }
+}
+
+TF_SELFTEST(display_shadow_mark_selftest);
+
+/* Where a box's edges are drawn: the first and one past the last inked column and row of Chrome for Testing
+   159.0.8154.112's screenshot of a background, a border and a shadow of hard edges at fractional positions. */
+static void display_whole_px_selftest(void)
+{
+    static const struct { DisplayMarkKind kind; double rect[4]; int want[4]; } T[] = {
+        { DISPLAY_MARK_FILL_RECT, { 10.5, 10.25, 40.296875, 20.390625 }, { 11, 10, 51, 31 } },
+        { DISPLAY_MARK_BORDER, { 70.390625, 10.59375, 40, 20 }, { 70, 11, 110, 31 } },
+        { DISPLAY_MARK_SHADOW, { 70.5, 50.5, 40.5, 20.5 }, { 74, 54, 114, 74 } },
+        { DISPLAY_MARK_FILL_RECT, { 10.4, 10.4, 0.2, 0.05 }, { 10, 0, 11, 0 } },
+    };
+
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        DisplayListRasterCount count = { 0 };
+        int got[4] = { INT_MAX, INT_MAX, 0, 0 };
+        RasterSurface surf;
+        DisplayRRect box;
+        DisplayList dl;
+        DisplayMark m;
+
+        memset(&m, 0, sizeof m);
+        memset(&box, 0, sizeof box);
+        display_list_init(&dl);
+        for (int k = 0; k < 4; k++) m.rect[k].px = box.rect[k].px = T[i].rect[k];
+        m.kind = T[i].kind;
+        m.whole_px = 1;
+        m.color = css_color_make(CSS_COLOR_SPACE_SRGB, 0, 0, 0, 1, 0, true);
+        for (int k = 0; k < 4; k++) {
+            m.side[k].color = m.color;
+            m.side[k].style = DISPLAY_BORDER_STYLE_SOLID;
+            m.side[k].width.px = 2;
+        }
+        if (m.kind == DISPLAY_MARK_SHADOW) {
+            m.rect[0].px += 3;
+            m.rect[1].px += 3;
+            m.shadow_box = display_list_add_shadow_box(&dl, &box);
+        }
+        display_list_append(&dl, &m);
+        raster_surface_init(&surf, 130, 90);
+        display_list_raster(&dl, 1.0, &surf, &count);
+        for (int y = 0; y < 90; y++)
+            for (int x = 0; x < 130; x++) {
+                uint8_t q[4];
+
+                raster_surface_get(&surf, x, y, q);
+                if (q[3] == 0) continue;
+                CHECKF(q[3] == 255, "box %zu's pixel (%d, %d) is partly covered, %u", i, x, y, q[3]);
+                if (x < got[0]) got[0] = x;
+                if (y < got[1]) got[1] = y;
+                if (x >= got[2]) got[2] = x + 1;
+                if (y >= got[3]) got[3] = y + 1;
+            }
+        if (got[2] == 0) got[0] = got[1] = 0;
+        if (T[i].want[1] == T[i].want[3]) CHECKF(got[2] == 0, "box %zu has no height and drew to row %d", i, got[3]);
+        else CHECKF(!memcmp(got, T[i].want, sizeof got), "box %zu covers (%d, %d) to (%d, %d), where Chrome 159 covers (%d, %d) "
+                    "to (%d, %d)", i, got[0], got[1], got[2], got[3], T[i].want[0], T[i].want[1], T[i].want[2], T[i].want[3]);
+        raster_surface_free(&surf);
+        display_list_free(&dl);
+    }
+}
+
+TF_SELFTEST(display_whole_px_selftest);

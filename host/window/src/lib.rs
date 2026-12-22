@@ -114,8 +114,11 @@ pub enum Input {
     PointerMoved {
         x: f64,
         y: f64,
+        modifiers: Modifiers,
     },
-    PointerLeft,
+    PointerLeft {
+        modifiers: Modifiers,
+    },
     PointerButton {
         button: Button,
         pressed: bool,
@@ -287,8 +290,11 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
             WindowEvent::CursorMoved { position, .. } => Input::PointerMoved {
                 x: position.x,
                 y: position.y,
+                modifiers: self.modifiers,
             },
-            WindowEvent::CursorLeft { .. } => Input::PointerLeft,
+            WindowEvent::CursorLeft { .. } => Input::PointerLeft {
+                modifiers: self.modifiers,
+            },
             WindowEvent::ModifiersChanged(m) => {
                 let s = m.state();
                 self.modifiers = Modifiers {
@@ -331,8 +337,13 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
             WindowEvent::KeyboardInput { event, .. } => Input::Key(key_of(&event, self.modifiers)),
             _ => return,
         };
+        // The window draws nothing of its own for a pointer that only moves; the page's next frame wakes it.
+        let moves = matches!(
+            input,
+            Input::PointerMoved { .. } | Input::PointerLeft { .. }
+        );
         self.shell.input(input);
-        if let Some(o) = &self.open {
+        if let Some(o) = self.open.as_ref().filter(|_| !moves) {
             o.window.request_redraw();
         }
     }

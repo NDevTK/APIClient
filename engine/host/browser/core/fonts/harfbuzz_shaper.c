@@ -36,17 +36,19 @@ typedef struct {
 
 /* Blink's glyph advance on Linux: Skia's FreeType scaler sets the face to SkScalarToFDot6 of the text size
    (`(SkFDot6)(x * 64)`, truncated; SkFontHost_FreeType.cpp and SkFDot6.h at Chromium 155.0.8059.84's Skia
-   29ed1e87a), so an unhinted advance is the design advance at that 26.6 size, and HarfBuzzFontData hands it to
-   HarfBuzz through SkiaScalarToHarfBuzzPosition. */
+   29ed1e87a), and reads the unhinted advance FreeType leaves in `linearHoriAdvance`: the design advance times
+   FT_DivFix(size, units_per_EM), in 16.16 pixels, each step rounded. That is the position HarfBuzz takes. */
 static hb_position_t hbs_h_advance(hb_font_t *font, void *data, hb_codepoint_t glyph, void *user)
 {
     const HbsAdvanceScale *k = data;
     hb_font_t *parent = hb_font_get_parent(font);
-    double units = (double)hb_font_get_glyph_h_advance(parent, glyph);
-    double upem = (double)hb_face_get_upem(hb_font_get_face(parent));
+    int64_t units = hb_font_get_glyph_h_advance(parent, glyph), upem = hb_face_get_upem(hb_font_get_face(parent));
+    int64_t x_scale = (((int64_t)k->size_fdot6 << 16) + upem / 2) / upem;   /* FT_DivFix */
+    int64_t advance = (units * x_scale + 32) / 64;                          /* FT_MulDiv */
 
     (void)user;
-    return hbs_position(units * (double)k->size_fdot6 / (64.0 * upem));
+    DCHECK(units >= 0 && upem > 0, "a face's horizontal advance is negative, which 'hmtx' cannot state");
+    return advance > INT_MAX ? INT_MAX : (hb_position_t)advance;
 }
 
 void harfbuzz_shaper_init(void)
@@ -59,24 +61,30 @@ void harfbuzz_shaper_init(void)
     hb_font_funcs_make_immutable(g_funcs);
     CHECK(g_funcs != hb_font_funcs_get_empty(), "out of memory making HarfBuzz's shape font funcs");
     for (f = 0; f < INSTALLED_FONT_COUNT; f++) {
-        const OpenTypeMetrics *m = installed_font_metrics((InstalledFont)f);
-        hb_blob_t *blob = hb_blob_create((const char *)m->sfnt, (unsigned)m->len, HB_MEMORY_MODE_READONLY, NULL,
-                                         NULL);
-        hb_face_t *face = hb_face_create(blob, installed_font_face_index((InstalledFont)f));
-
-        hb_blob_destroy(blob);
-        CHECKF(hb_face_get_glyph_count(face) == m->num_glyphs && hb_face_get_upem(face) == m->units_per_em,
-               "HarfBuzz read installed font %s as %u glyphs at %u units per em where its own parse read %u at "
-               "%u; the two readers of one face's bytes disagree", installed_font_family((InstalledFont)f),
-               hb_face_get_glyph_count(face), hb_face_get_upem(face), (unsigned)m->num_glyphs,
-               (unsigned)m->units_per_em);
-        g_fonts[f] = hb_font_create(face);
-        hb_face_destroy(face);
-        hb_font_make_immutable(g_fonts[f]);
+        g_fonts[f] = harfbuzz_shaper_font_new(installed_font_metrics((InstalledFont)f),
+                                              installed_font_face_index((InstalledFont)f));
+        CHECKF(g_fonts[f] != NULL, "HarfBuzz read installed font %s otherwise than its own parse did; the two readers of "
+               "one face's bytes disagree", installed_font_family((InstalledFont)f));
     }
 }
 
-hb_font_t *harfbuzz_shaper_font(InstalledFont face)
+hb_font_t *harfbuzz_shaper_font_new(const OpenTypeMetrics *m, unsigned index)
+{
+    hb_blob_t *blob = hb_blob_create((const char *)m->sfnt, (unsigned)m->len, HB_MEMORY_MODE_READONLY, NULL, NULL);
+    hb_face_t *face = hb_face_create(blob, index);
+    hb_font_t *font = NULL;
+
+    DCHECK(m->sfnt != NULL && m->len <= UINT_MAX, "a HarfBuzz font was asked for no face");
+    hb_blob_destroy(blob);
+    if (hb_face_get_glyph_count(face) == m->num_glyphs && hb_face_get_upem(face) == m->units_per_em) {
+        font = hb_font_create(face);
+        hb_font_make_immutable(font);
+    }
+    hb_face_destroy(face);
+    return font;
+}
+
+hb_font_t *harfbuzz_shaper_installed_font(InstalledFont face)
 {
     DCHECK((unsigned)face < (unsigned)INSTALLED_FONT_COUNT && g_fonts[face] != NULL,
            "a HarfBuzz font was asked for no installed face, or before harfbuzz_shaper_init");
@@ -119,8 +127,6 @@ size_t harfbuzz_shaper_shape(const HarfBuzzShapeRequest *r, const uint32_t *text
     DCHECK(r != NULL && text != NULL && out != NULL, "a shape was asked with no request, text or answer");
     DCHECKF(len > 0 && start + len <= text_len && text_len <= UINT_MAX,
             "a shape of [%zu, %zu) was asked over a text of %zu code points", start, start + len, text_len);
-    DCHECK((unsigned)r->face < (unsigned)INSTALLED_FONT_COUNT && g_fonts[r->face] != NULL,
-           "a shape named no installed face, or ran before harfbuzz_shaper_init");
     DCHECK(r->font_size_px >= 0.0 && isfinite(r->font_size_px),
            "a shape was asked at a font size that is not a finite non-negative length; a used `font-size` is one");
     for (i = 0; i < text_len; i++)
@@ -128,7 +134,7 @@ size_t harfbuzz_shaper_shape(const HarfBuzzShapeRequest *r, const uint32_t *text
                 "code point %u of a shaped text is U+%04X, not a Unicode scalar value", i, (unsigned)text[i]);
     scale = hbs_position(r->font_size_px);
     advance_scale.size_fdot6 = (int32_t)((float)r->font_size_px * 64.0f);
-    font = hb_font_create_sub_font(g_fonts[r->face]);
+    font = hb_font_create_sub_font(font_data_harfbuzz(r->face));
     hb_font_set_scale(font, scale, scale);
     hb_font_set_funcs(font, g_funcs, &advance_scale, NULL);
     buf = hb_buffer_create();

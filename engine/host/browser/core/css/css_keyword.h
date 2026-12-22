@@ -184,7 +184,10 @@
     X(VISIBLEFILL,        "visiblefill") \
     X(VISIBLESTROKE,      "visiblestroke") \
     X(PAINTED,            "painted") \
-    X(STROKE,             "stroke")
+    X(STROKE,             "stroke") \
+    X(PIXELATED,          "pixelated") \
+    X(CRISP_EDGES,        "crisp-edges") \
+    X(WEBKIT_OPTIMIZE_CONTRAST, "-webkit-optimize-contrast")
 
 /* INVALID is zero so a zeroed value that is not a keyword holds no keyword. */
 typedef enum {
@@ -256,6 +259,7 @@ typedef enum {
     CSS_KEYWORDS_MIX_BLEND_MODE,
     CSS_KEYWORDS_ISOLATION,
     CSS_KEYWORDS_IMAGE_ORIENTATION,
+    CSS_KEYWORDS_IMAGE_RENDERING,
     CSS_KEYWORDS_OBJECT_FIT,
     CSS_KEYWORDS_SCROLLBAR_WIDTH,
     CSS_KEYWORDS_RESIZE,

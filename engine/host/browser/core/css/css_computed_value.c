@@ -12,6 +12,7 @@
 #include <lexbor/html/html.h>
 
 #include "check.h"
+#include "core/html/html_form.h"   /* html_form_input_state, for a control's box */
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_color.h"
 #include "core/css/css_color_scheme.h"
@@ -30,6 +31,7 @@
 #include "core/css/css_shadow.h"
 #include "core/css/css_filter.h"
 #include "core/css/css_font_family.h"
+#include "core/css/css_font_selector.h"
 #include "core/css/css_font_face_descriptors.h"
 #include "core/css/css_font_variant.h"
 #include "core/css/css_gradient.h"
@@ -52,6 +54,7 @@
 #include "core/css/css_touch_action.h"
 #include "core/css/css_value_parse.h"
 #include "core/css/css_serialize.h"
+#include "core/css/css_image_set.h"
 #include "core/css/css_syntax_match.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_individual_transform.h"
@@ -733,15 +736,37 @@ static void cv_display_fill(lxb_dom_element_t *el)
     cv_chain_free(&c);
 }
 
-CssDisplay css_computed_display(lxb_dom_element_t *el)
+/* The value itself, which getComputedStyle serializes. */
+static CssDisplay cv_display_of(lxb_dom_element_t *el)
 {
-    CssComputedValue v;
-
     DCHECK(el != NULL, "a computed `display` was asked of no element");
     css_computed_style_require_record();
     cv_display_fill(el);
-    v = css_computed_style_held(el, CSS_PROPERTY_DISPLAY);
-    return v.display;
+    return css_computed_style_held(el, CSS_PROPERTY_DISPLAY).display;
+}
+
+/* Whether `el` is a control whose box is its own whatever container its `display` names: a checkbox and a radio button are
+   no such control, since their content under `appearance: none` is what the author generates in it. */
+static bool cv_control_owns_its_box(lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    HtmlInputState st;
+
+    if (n->ns != LXB_NS_HTML) return false;
+    if (n->local_name == LXB_TAG_SELECT || n->local_name == LXB_TAG_TEXTAREA) return true;
+    if (n->local_name != LXB_TAG_INPUT) return false;
+    st = html_form_input_state(n);
+    return st != INPUT_STATE_CHECKBOX && st != INPUT_STATE_RADIO;
+}
+
+CssDisplay css_computed_display(lxb_dom_element_t *el)
+{
+    CssDisplay d = cv_display_of(el);
+
+    if (d.kind == CSS_DISPLAY_PAIR && (d.inner == CSS_KEYWORD_FLEX || d.inner == CSS_KEYWORD_GRID) &&
+        cv_control_owns_its_box(el))
+        d.inner = CSS_KEYWORD_FLOW_ROOT;
+    return d;
 }
 
 bool css_computed_display_is(lxb_dom_element_t *el, CssKeyword k)
@@ -1115,14 +1140,18 @@ void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out)
     lang = element_style_locale(el, &lang_len);
     font_matching_resolve(family, lang, lang_len, css_computed_font_weight(el), out);
     free(family);
+    css_font_selector_add_loaded_faces(el, out);
 }
 
-InstalledFont css_first_available_font(lxb_dom_element_t *el)
+FontId css_first_available_font(lxb_dom_element_t *el)
 {
     FontFallbackList l;
+    FontId first;
 
     css_font_fallback_list(el, &l);
-    return font_matching_first_available(&l);
+    first = font_matching_first_available(&l);
+    font_fallback_list_free(&l);
+    return first;
 }
 
 void css_initial_font_fallback_list(FontFallbackList *out)
@@ -1159,7 +1188,7 @@ static void css_cv_metric_faces(lxb_dom_element_t *el, FontFallbackList *out)
    (`CSS_ENV_DEFAULT_FONT_SIZE` through the `em` chain), while whether the FACE is itself a picked fact — and
    how many facts one face is — is a change to css_length.h's vocabulary that font_metrics.h states it owns.
    Inventing one here would answer that question from the wrong file. */
-CssPx css_font_advance_measure_px(lxb_dom_element_t *el, InstalledFont face, uint32_t codepoint)
+CssPx css_font_advance_measure_px(lxb_dom_element_t *el, FontId face, uint32_t codepoint)
 {
     DCHECK(el != NULL, "css-values-4 §6.1.1's advance measure was asked for with no element. The section states "
                        "it over \"the element on which it is used\" — both the glyph's orientation and the size "
@@ -1171,11 +1200,13 @@ CssPx css_font_advance_measure_px(lxb_dom_element_t *el, InstalledFont face, uin
 CssPx css_font_ch_px(lxb_dom_element_t *el)
 {
     FontFallbackList faces;
+    FontId zero;
 
     css_font_fallback_list(el, &faces);
-    return css_px_scale(css_font_size_px(el), font_metrics_typical_advance_measure_em(
-                                                  font_matching_font_for_character(&faces, 0x0030, NULL), 0x0030,
-                                                  css_cv_advance_direction(el, 0x0030)));
+    zero = font_matching_font_for_character(&faces, 0x0030, NULL);
+    font_fallback_list_free(&faces);
+    return css_px_scale(css_font_size_px(el),
+                        font_metrics_typical_advance_measure_em(zero, 0x0030, css_cv_advance_direction(el, 0x0030)));
 }
 
 /* §6.1.1's "THE COMPUTED METRICS CORRESPONDING TO THE INITIAL VALUES of the font and line-height properties",
@@ -1277,6 +1308,7 @@ static CssPx css_cv_font_metric(void *p, CssFontMetric which)
         CssPx base = css_cv_font_size_base(f, root_relative);
         lxb_dom_element_t *on, *metrics_el;
         FontFallbackList faces;
+        FontId face;
         uint32_t codepoint;
 
         /* THE FACE IS THE ONE OF THE ELEMENT WHOSE `font-size` THE BASE ABOVE WAS, by the same two rules: the
@@ -1289,7 +1321,11 @@ static CssPx css_cv_font_metric(void *p, CssFontMetric which)
                              ? NULL : lxb_dom_interface_element(root);
         else
             metrics_el = f->affecting ? css_parent_element(f->el) : f->el;
+        codepoint = which == CSS_FONT_METRIC_IC || which == CSS_FONT_METRIC_RIC ? 0x6C34 : 0x0030;
         css_cv_metric_faces(metrics_el, &faces);
+        face = which == CSS_FONT_METRIC_CAP || which == CSS_FONT_METRIC_RCAP
+                   ? font_matching_first_available(&faces) : font_matching_font_for_character(&faces, codepoint, NULL);
+        font_fallback_list_free(&faces);
 
         /* §6.1.1's `cap` IS THE ONE THAT IS NOT A SPEC RATIO, so it leaves through its own component entry
            rather than through the table below: "in the cases where it is impossible or impractical to
@@ -1297,22 +1333,16 @@ static CssPx css_cv_font_metric(void *p, CssFontMetric which)
            modelled face rather than a number §6.1.1 fixes. core/css/font_metrics.h forms the product so the
            reader's font size and this user agent's face are unioned there and not here. */
         if (which == CSS_FONT_METRIC_CAP || which == CSS_FONT_METRIC_RCAP)
-            return font_metrics_ascent_px(css_cv_realm(f->el), font_matching_first_available(&faces), base);
+            return font_metrics_ascent_px(css_cv_realm(f->el), face, base);
         /* §6.1.1's `ex` IS NOT AN ADVANCE MEASURE and leaves before the pair below: "the used x-height of the
            first available font" is a HEIGHT of the face, so no orientation selects between two numbers for it
            and there is no element to ask. */
         if (which == CSS_FONT_METRIC_EX || which == CSS_FONT_METRIC_REX)
             return css_px_scale(base, font_metrics_x_height_em());
-        switch (which) {
-        case CSS_FONT_METRIC_IC:
-        case CSS_FONT_METRIC_RIC: codepoint = 0x6C34; break;  /* §6.1.1's "水" (CJK water ideograph, U+6C34) */
-        default:
-            DCHECK(which == CSS_FONT_METRIC_CH || which == CSS_FONT_METRIC_RCH,
-                   "css_length.h's font-metric enumeration named a unit this component answers no arm for — "
-                   "the two are one list and have come apart");
-            codepoint = 0x0030;                               /* §6.1.1's "0" (ZERO, U+0030) */
-            break;
-        }
+        DCHECK(which == CSS_FONT_METRIC_IC || which == CSS_FONT_METRIC_RIC || which == CSS_FONT_METRIC_CH ||
+                   which == CSS_FONT_METRIC_RCH,
+               "css_length.h's font-metric enumeration named a unit this component answers no arm for — "
+               "the two are one list and have come apart");
         /* §6.1.1's `rch` is "the value of the ch unit ON THE ROOT ELEMENT" and its `ric` is the same sentence
            for `ic`, so for both the whole computation moves there — the orientation included. A document with
            no root element takes §6.1.1's own clause for that case and the initial values with it, which
@@ -1323,9 +1353,8 @@ static CssPx css_cv_font_metric(void *p, CssFontMetric which)
            fixes what `ch` and `ic` are worth when the face cannot supply the glyph's measure, and a face that
            does not cover "水" — most Latin faces, this user agent's included — is that case; measuring
            .notdef there would report the width of a tofu box as the typical advance of a CJK letter. */
-        return css_px_scale(base, font_metrics_typical_advance_measure_em(
-                                      font_matching_font_for_character(&faces, codepoint, NULL), codepoint,
-                                      css_cv_advance_direction(on, codepoint)));
+        return css_px_scale(base, font_metrics_typical_advance_measure_em(face, codepoint,
+                                                                         css_cv_advance_direction(on, codepoint)));
     }
     DCHECK(which == CSS_FONT_METRIC_EM || which == CSS_FONT_METRIC_REM,
            "css_length.h's font-metric enumeration named a metric this component answers no arm for — the two "
@@ -3509,6 +3538,34 @@ bool css_computed_length_text_on(lxb_dom_element_t *el, const char *text, CssLen
     return css_length_parse(css_cv_realm(el), &font, text, CSS_KEYWORDS_NONE, out);
 }
 
+/* css-values-4 §4.5.1 "Relative URLs": the computed value of a relative URL is "the resolved absolute URL", a fragment-only
+   one stays as written (§4.5.2 "Fragment URLs"), and one "that the UA cannot resolve to an absolute URL is the specified
+   value". An inherited value is the parent's computed one, absolute already. */
+static void cv_image_url(lxb_dom_element_t *el, const char *property, const char *item, size_t len, JsonBuf *b)
+{
+    char *url = css_image_url(item, len), *abs = NULL, *text;
+    const char *base = cssom_cascaded_base(el, property);
+    UrlRecord br, r;
+
+    if (url == NULL) {
+        json_buf_raw_n(b, item, len);
+        return;
+    }
+    if (url[0] != '\0' && url[0] != '#') {
+        url_record_init(&br);
+        url_record_init(&r);
+        if (base != NULL && url_parse(&br, base, strlen(base), NULL) && url_parse(&r, url, strlen(url), &br))
+            abs = url_serialize(&r, /*exclude_fragment*/ false);
+        url_record_free(&r);
+        url_record_free(&br);
+    }
+    text = css_serialize_url(abs != NULL ? abs : url, strlen(abs != NULL ? abs : url));
+    json_buf_raw(b, text);
+    free(text);
+    free(abs);
+    free(url);
+}
+
 static void computed_image_item(lxb_dom_element_t *el, const char *property, const char *item, size_t len, JsonBuf *b)
 {
     CssGradient g;
@@ -3516,7 +3573,7 @@ static void computed_image_item(lxb_dom_element_t *el, const char *property, con
 
     switch (css_image_kind(item, len)) {
     case CSS_IMAGE_URL:
-        json_buf_raw_n(b, item, len);
+        cv_image_url(el, property, item, len, b);
         return;
     case CSS_IMAGE_GRADIENT:
         if (css_computed_gradient(el, property, item, len, &g)) {
@@ -3531,6 +3588,31 @@ static void computed_image_item(lxb_dom_element_t *el, const char *property, con
         DFAILF("`%s: %.*s`: a gradient whose colours or lengths do not resolve is invalid at computed-value time "
                "(css-variables-1 §3.1); BUILD the unset fallback for an image list", property, (int)len, item);
         break;
+    /* css-images-4 §2.4: each option's image computed, its resolution in dppx (§7.4's canonical unit) and its type. */
+    case CSS_IMAGE_SET: {
+        CssImageSet set;
+        bool ok = css_image_set_parse(item, len, &set);
+
+        DCHECK(ok, "an image-set() css_image_kind read does not read again");
+        json_buf_raw(b, "image-set(");
+        for (size_t i = 0; ok && i < set.n; i++) {
+            if (i > 0) json_buf_raw(b, ", ");
+            computed_image_item(el, property, set.v[i].image, strlen(set.v[i].image), b);
+            text = css_length_serialize_number_in(set.v[i].dppx, "dppx", LXB_CSS_NUMBER_FORM_CSSOM);
+            json_buf_raw(b, " ");
+            json_buf_raw(b, text);
+            free(text);
+            if (set.v[i].type == NULL) continue;
+            text = css_serialize_string(set.v[i].type, strlen(set.v[i].type));
+            json_buf_raw(b, " type(");
+            json_buf_raw(b, text);
+            json_buf_raw(b, ")");
+            free(text);
+        }
+        json_buf_raw(b, ")");
+        if (ok) css_image_set_free(&set);
+        return;
+    }
     case CSS_IMAGE_NOT_AN_IMAGE:
         /* A guard: core/css/css_shorthand.c admits a non-`none` value of these properties only through
            `css_image_is_image`, so a cascaded value outside the grammar came from a write that bypassed it. */
@@ -4473,7 +4555,7 @@ static JSValue css_resolved_computed(JSContext *ctx, lxb_dom_element_t *el, cons
     /* CSSOM §6.7.2 "Serializing CSS Values": a keyword serializes as its lowercase spelling. */
     if (css_computed_models_keyword(name)) return JS_NewString(ctx, css_keyword_name(css_computed_keyword(el, name)));
     if (strcmp(name, "display") == 0) {
-        char *d = css_display_serialize(css_computed_display(el));
+        char *d = css_display_serialize(cv_display_of(el));
 
         out = JS_NewString(ctx, d);
         free(d);
