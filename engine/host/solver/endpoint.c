@@ -216,6 +216,8 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                  BodyNode *body_node; BodyEncoding body_encoding;
                  /* The operations its request states (solver/operation.h), part of the identity. */
                  Operations ops;
+                 /* The documents its sightings were asked by, each once: a worker's realm is its owner's. */
+                 uint32_t *docs; int ndocs;
                  Witness *wit; int nwit, witcap;
                  /* The record's identity against the product (solver/novelty.h), over exactly the fields
                     `same_identity` compares, written at the mint and asserted equal at every merge. */
@@ -2412,6 +2414,17 @@ static void endpoint_pay(JSContext *ctx, const Endpoint *e) {
     if (e->nh) novelty_credit(NOVELTY_HEADER, header);
 }
 
+/* Files the document of the realm a sighting was asked in on `e`; whether it is a further one. */
+static int endpoint_document_add(JSContext *ctx, Endpoint *e) {
+    const uint32_t doc = document_environment_doc(ctx);
+
+    for (int i = 0; i < e->ndocs; i++) if (e->docs[i] == doc) return 0;
+    e->docs = reclaim_realloc(e->docs, (size_t)(e->ndocs + 1) * sizeof *e->docs);
+    CHECK(e->docs, "endpoint: OOM filing the document a request was asked by");
+    e->docs[e->ndocs++] = doc;
+    return 1;
+}
+
 typedef struct { const char *want; int hit; } RootHas;
 
 static void root_has_visit(void *ud, const char *p, size_t n) {
@@ -3239,7 +3252,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                something: structure, bounded by the code, where a param's value is data and earns nothing. */
             changed |= body_store(&g_eps[i], body, body_node, body_encoding);
             gained = seen != g_eps[i].mechanisms;
-            changed |= gained;
+            changed |= gained | endpoint_document_add(ctx, &g_eps[i]);
             g_eps[i].mechanisms = seen;
             /* The record-level merge of the address class, the only field on the record with one (`door` and
                `pre_program` are properties of the mint; see the struct). A max over the ordered list, the union's
@@ -3341,6 +3354,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     }
     body_store(e, body, body_node, body_encoding);
     e->ops = ops; ops = (Operations){ 0 };
+    (void)endpoint_document_add(ctx, e);
     {
         int refined = 0;
         (void)endpoint_merge_headers(e, hdrs, nhdrs, &refined);
@@ -4022,6 +4036,12 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e, int whole) {
         json_buf_raw(b, "}");
     }
     json_buf_raw(b, "]");
+    json_buf_raw(b, ","); json_buf_key(b, "documents"); json_buf_raw(b, "[");
+    for (int j = 0; j < e->ndocs; j++) {
+        if (j) json_buf_raw(b, ",");
+        json_buf_str(b, world_doc_name(e->docs[j]));
+    }
+    json_buf_raw(b, "]");
     json_buf_raw(b, ","); json_buf_key(b, "resolved");
     if (e->resolved) json_buf_str(b, e->resolved); else json_buf_raw(b, "null");
     /* And what this record is evidence of, always, in the three words the pending line spells, through
@@ -4388,6 +4408,7 @@ void endpoint_free(void) {
         free(g_eps[i].addr_root);
         spans_free(&g_eps[i].spans);
         free(g_eps[i].resolved);
+        free(g_eps[i].docs);
         free(g_eps[i].atk_addr_root);
         for (int j = 0; j < g_eps[i].natk_body; j++) free(g_eps[i].atk_body_roots[j]);
         free(g_eps[i].atk_body_roots);

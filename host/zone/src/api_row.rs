@@ -423,6 +423,11 @@ fn text_root(v: &Value) -> Read<String> {
     text(v, "addressSpans.root")
 }
 
+/// The names of the documents the record `o` states asked for it.
+pub fn documents(o: &Map<String, Value>) -> Read<Vec<String>> {
+    texts(member(o, "documents")?, "documents")
+}
+
 /// The record `o` stated, in `partition`; its identity is an endpoint's.
 pub fn read(
     partition: &str,
