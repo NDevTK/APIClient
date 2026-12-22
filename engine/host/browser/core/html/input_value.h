@@ -44,6 +44,20 @@ JSValue input_value_get(JSContext *ctx, JSValueConst wrap);
 JSValue input_value_current(JSContext *ctx, lxb_dom_element_t *el);
 JSValue input_value_set(JSContext *ctx, JSValueConst wrap, JSValueConst val);
 
+/* The text such an `input` shows: its value, except in a number field a person left a text in that is not its value (`5.`,
+   `1e`). Owned. */
+JSValue input_value_shown(JSContext *ctx, lxb_dom_element_t *el);
+/* Whether the number field `el` shows a text that stands for no number (§4.10.21.1's suffering from bad input). */
+bool input_value_is_bad_input(JSContext *ctx, lxb_dom_element_t *el);
+/* A person's edit leaves `wrap` showing `text`: its value is what the text stands for, and its dirty value flag is set. */
+void input_value_set_shown(JSContext *ctx, JSValueConst wrap, JSValueConst text);
+/* What of `typed` (a string) goes into `wrap`'s text in place of [`start`, `end`): all of it, and in a number field the
+   characters of a number (core/html/number_text.h). Owned. */
+JSValue input_value_admitted_text(JSContext *ctx, JSValueConst wrap, uint32_t start, uint32_t end, JSValueConst typed);
+/* The value an arrow key steps the number field `wrap` to, Blink's InputType::StepUpFromLayoutObject: false for none.
+   `*text` is owned; `*asks` is whether a beforeinput is asked first, which it is not for a value brought to its limit. */
+bool input_value_spin(JSContext *ctx, JSValueConst wrap, bool up, JSValue *text, bool *asks);
+
 /* SET THE ELEMENT'S VALUE, AND WITH IT THE DIRTY VALUE FLAG, AND NOTHING ELSE — §4.10.20's `setRangeText()`,
    whose own steps are "Set this element's dirty value flag to true" and then a splice of the relevant value.
    IT IS NOT THE `value` IDL SETTER and the difference is two of that setter's five steps: setRangeText does
@@ -58,6 +72,8 @@ void input_value_set_relevant(JSContext *ctx, JSValueConst wrap, JSValueConst va
    §4.10.5.1.6 (Text, Search, Telephone, URL, Email, Password), which is mutable (§4.10.5 "If the element is
    mutable, its value should be editable by the user"). */
 bool input_value_user_types(JSContext *ctx, JSValueConst wrap);
+/* Whether the person's keys edit `wrap`'s text: the states above, and Number. */
+bool input_value_person_types(JSContext *ctx, JSValueConst wrap);
 
 /* The person types text into `wrap`, which input_value_user_types answers true for. The typed text is the attacker
    source `src` (delivery `user-input`), declared by this component on first sight as one event of the typing
