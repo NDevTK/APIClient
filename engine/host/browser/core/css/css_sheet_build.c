@@ -100,7 +100,7 @@ static bool css_sheet_build_unit(JSContext *ctx, CssSheetBuild *b, JSValueConst 
     if (more) return true;
     css_sheet_build_run_destroy(ctx, b->pc);
     b->pc = NULL;
-    css_style_sheet_content_set(sheet, css_style_sheet_content_digest(0, "text", 0, b->text, b->text_n));
+    css_style_sheet_content_set(sheet, css_style_sheet_content_digest(CSS_SHEET_CONTENT_NONE, "text", 0, b->text, b->text_n));
     return false;
 }
 

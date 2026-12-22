@@ -78,7 +78,7 @@ typedef struct CssStyleSheetData {
        gives reduce to §4.4's create a MediaList object with a string — the creator hands over that string and
        the mint below is where the object is made. */
     JSValue media;               /* (OWNED) */
-    uint64_t content;            /* css_style_sheet_content's name of the rules */
+    CssSheetContent content;     /* css_style_sheet_content's name of the rules */
     bool    disabled;            /* §6.1 "disabled flag" */
     /* §6.1 "constructed flag". A POD latch and NOT a JSValue, so it is not in SHEET_VALS — the layout names the
        record's owned JSValues, and this is the same kind of field `disabled` is. It is written once, by §6.1's
@@ -148,7 +148,7 @@ static CssStyleSheetData *sheet_for_write(JSValueConst v)
     return s;
 }
 
-uint64_t css_style_sheet_content(JSValueConst sheet)
+CssSheetContent css_style_sheet_content(JSValueConst sheet)
 {
     const CssStyleSheetData *s = sheet_of(sheet);
 
@@ -156,28 +156,28 @@ uint64_t css_style_sheet_content(JSValueConst sheet)
     return s->content;
 }
 
-void css_style_sheet_content_set(JSValueConst sheet, uint64_t content)
+void css_style_sheet_content_set(JSValueConst sheet, CssSheetContent content)
 {
     const CssStyleSheetData *s = sheet_of(sheet);
 
     DCHECK(s != NULL, "something that is not a CSS style sheet was given a content");
-    if (s->content != content) sheet_for_write(sheet)->content = content;
+    if (!css_sheet_content_same(&s->content, &content)) sheet_for_write(sheet)->content = content;
 }
 
-uint64_t css_style_sheet_content_digest(uint64_t before, const char *op, uint32_t index, const char *text, size_t len)
+CssSheetContent css_style_sheet_content_digest(CssSheetContent before, const char *op, uint32_t index, const char *text,
+                                               size_t len)
 {
-    const uint64_t head[3] = { before, index, len };
-    uint8_t d[32];
-    uint64_t out;
+    const uint64_t head[2] = { index, len };
+    CssSheetContent out;
     SecureHash h;
 
     secure_hash_init(&h, SECURE_HASH_SHA256);
+    secure_hash_update(&h, before.sha256, sizeof before.sha256);
     secure_hash_update(&h, (const uint8_t *)op, strlen(op) + 1);
     secure_hash_update(&h, (const uint8_t *)head, sizeof head);
     if (len > 0) secure_hash_update(&h, (const uint8_t *)text, len);
-    secure_hash_finish(&h, d, sizeof d);
-    memcpy(&out, d, sizeof out);
-    return out != 0 ? out : 1;
+    secure_hash_finish(&h, out.sha256, sizeof out.sha256);
+    return out;
 }
 
 /* The document whose rendering this sheet takes part in: the node document of its outermost parent CSS style
@@ -349,12 +349,9 @@ static JSValue js_sheet_get(JSContext *ctx, JSValueConst this_val, int magic)
    disabled flag otherwise." The value arrives already converted — `boolean` is the declaration's work. */
 static JSValue js_sheet_set_disabled(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
-    CssStyleSheetData *s;
-
     (void)magic;
     if (!sheet_here(ctx, this_val)) return JS_EXCEPTION;
-    s = sheet_for_write(this_val);
-    s->disabled = JS_ToBool(ctx, val) != 0;
+    css_style_sheet_set_disabled(this_val, JS_ToBool(ctx, val) != 0);
     return JS_UNDEFINED;
 }
 
@@ -656,7 +653,7 @@ static JSValue js_sheet_insert_rule(JSContext *ctx, JSValueConst this_val, int a
     const CssStyleSheetData *s = sheet_readable(ctx, this_val);
     const char *text;
     uint32_t index = 0;
-    uint64_t before;
+    CssSheetContent before;
     JSValue out;
 
     (void)magic;
@@ -674,7 +671,7 @@ static JSValue js_sheet_insert_rule(JSContext *ctx, JSValueConst this_val, int a
     /* A rule at a SHEET's top level has no enclosing rule, which is §6.4.2's parent CSS rule being null. */
     before = s->content;
     out = css_rule_list_insert(ctx, s->rules, this_val, JS_NULL, index, text, /*nested*/ false);
-    css_style_sheet_content_set(this_val, before == 0 || JS_IsException(out)
+    css_style_sheet_content_set(this_val, !css_sheet_content_named(&before) || JS_IsException(out)
                                               ? before : css_style_sheet_content_digest(before, "insert", index, text, strlen(text)));
     JS_FreeCString(ctx, text);
     return out;
@@ -713,7 +710,7 @@ static int js_sheet_delete_rule(JSContext *ctx, JSStepHdr *hdr, void *state, int
     IdlIndexChain *c = state;
     const CssStyleSheetData *s;
     uint32_t index = 0;
-    uint64_t before;
+    CssSheetContent before;
     JSValue out;
     int rc;
 
@@ -758,8 +755,8 @@ static int js_sheet_delete_rule(JSContext *ctx, JSStepHdr *hdr, void *state, int
         index = idl_index_arg_known(ctx, argv[0], CSS_RULE_REMOVE_INDEX_ALGORITHM);
     }
     before = s->content;
-    out = css_rule_list_delete(ctx, s->rules, index);
-    css_style_sheet_content_set(hdr->this_val, before == 0 || JS_IsException(out)
+    out = css_rule_list_delete(ctx, s->rules, hdr->this_val, index);
+    css_style_sheet_content_set(hdr->this_val, !css_sheet_content_named(&before) || JS_IsException(out)
                                                    ? before : css_style_sheet_content_digest(before, "delete", index, NULL, 0));
     if (JS_IsException(out))
         return JS_STEP_ABRUPT;
@@ -841,7 +838,7 @@ static JSValue js_sheet_replace_sync(JSContext *ctx, JSValueConst this_val, int 
     size_t len = 0;
     JSValue rules;
     uint32_t i, n, removed = 0;
-    uint64_t content;
+    CssSheetContent content;
 
     (void)magic;
     if (!s) return JS_EXCEPTION;
@@ -868,7 +865,7 @@ static JSValue js_sheet_replace_sync(JSContext *ctx, JSValueConst this_val, int 
     rules = JS_NewArray(ctx);
     CHECK(!JS_IsException(rules), "cssom: §6.1.2's replaceSync could not allocate the list its parse fills");
     css_rule_build_sheet(ctx, rules, this_val, text, len);
-    content = css_style_sheet_content_digest(0, "replace", 0, text, strlen(text));
+    content = css_style_sheet_content_digest(CSS_SHEET_CONTENT_NONE, "replace", 0, text, len);
     JS_FreeCString(ctx, text);
     /* STEP 3 — "If rules contains one or more @import rules, remove those rules from rules", whose "remove
        those rules" is §6.4's REMOVE A CSS RULE. Tail-first so an index is never invalidated under the walk.
@@ -883,7 +880,7 @@ static JSValue js_sheet_replace_sync(JSContext *ctx, JSValueConst this_val, int 
         JS_FreeValue(ctx, rule);
         if (!is_import) continue;
         removed++;
-        out = css_rule_list_delete(ctx, rules, i);
+        out = css_rule_list_delete(ctx, rules, this_val, i);
         if (JS_IsException(out)) {
             /* A DFAIL AND THEN THE THROW, never a swallow: in dev this names the arm that cannot be reached,
                and in release the DOMException §6.4 already put on `ctx` is the defined answer rather than a
