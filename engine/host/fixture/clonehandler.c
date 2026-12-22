@@ -16,7 +16,7 @@ static void probes_clonehandler(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, world, 1);
 
     why = NULL; tt = 1;
-    fold_row(&tt, &why, rr_has(js, "https://x.test/p?q=v", (const char *const[]){ "\"door\":\"navigation\"", NULL }),
+    fold_row(&tt, &why, param_value_is(js, "https://x.test/p", "q", "v"),
              "a form with no action was not submitted to its document's address");
     const Probe form[] = { { "clonehandler-form", tt, "id='chF'", SESS_EXPLORE, why } };
     probes_append(tab, n, form, 1);
