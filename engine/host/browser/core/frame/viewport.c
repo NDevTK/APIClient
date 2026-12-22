@@ -933,7 +933,7 @@ static void vp_state_peer_child(JSContext *ctx, uint32_t container, uint32_t chi
     CHECK(notice != NULL, "viewport: OOM stating a peer child's size — a dropped one leaves a cross-origin frame "
                           "laid out at its previous size");
     snprintf(notice, cap, "%s\t%s\t%s\t%s", head, self, size, clock);
-    engine_host_notify(ctx, notice);
+    engine_routed_notify(ctx, notice);
     lexbor_free(notice);
     free(head);
 }

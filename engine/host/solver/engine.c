@@ -4070,16 +4070,28 @@ static void flow_marks_token(const Flow *f, char *buf, size_t cap)
 
 /* The vector a record `f` sends names its world (world_serialize), and the record is emitted at the flow's reply
    clock. A peer reads that point against the coordinate at which a descendant's chain left the world, so a world
-   emits only at or after the branch that minted it (world.h's WORLD_AT_NONE). */
+   emits only at or after the branch that minted it (world.h's WORLD_AT_NONE). A replay below its coordinate names
+   the ancestor its path held there, as its first run did. */
 static void flow_world_vector(const Flow *f, char *dst, size_t cap)
 {
-    /* The world a record names is the one its flow held at the record's point (world_at). */
-    DCHECKF(world_eq(world_at(f->world, engine_reply_clock(f)), f->world),
+    const WorldId held = world_at(f->world, engine_reply_clock(f));
+
+    DCHECKF(world_eq(held, f->world) || flow_in_prefix(f),
             "a flow emitted a record at reply clock %lld from a world entered at %lld — every arm stands at its "
             "branch or later, so a step re-ran an emission its parent made before the fork",
             (long long)engine_reply_clock(f), (long long)world_branch_at(f->world));
     /* world_serialize crashes on truncation rather than sending a prefix. */
-    world_serialize(f->world, dst, cap);
+    world_serialize(held, dst, cap);
+}
+
+void engine_routed_notify(JSContext *ctx, const char *op)
+{
+    const Flow *f = flow_running();
+
+    DCHECK(f != NULL, "a routed record was sent outside a flow, so it names no world");
+    /* The step may begin below the coordinate and pass it, so the record's own point is read too. */
+    if (f->rebuilt && flow_in_prefix(f) && engine_clock_coord() <= f->resume_pc.path_work) return;
+    engine_host_notify(ctx, op);
 }
 
 char *engine_record_head(const char *op, const char *doc, const Flow *f)

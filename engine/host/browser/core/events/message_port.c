@@ -582,7 +582,7 @@ static void port_send_remote(JSContext *ctx, const PortData *d, const Structured
     notice = lexbor_malloc(cap);
     CHECK(notice != NULL, "message port: OOM building a cross-instance port message");
     snprintf(notice, cap, "%s\t%s\t%s\t%s", head, pair, b64, clock);
-    engine_host_notify(ctx, notice);
+    engine_routed_notify(ctx, notice);
     free(notice);
     free(b64);
     free(head);
@@ -795,7 +795,7 @@ static void port_disentangle_remote(JSContext *ctx, JSValueConst port)
     notice = lexbor_malloc(cap);
     CHECK(notice != NULL, "message port: OOM building a cross-instance disentangle record");
     snprintf(notice, cap, "%s\t%s\t%s", head, pair, clock);
-    engine_host_notify(ctx, notice);
+    engine_routed_notify(ctx, notice);
     free(notice);
     free(head);
     JS_SetPropertyStr(ctx, g_remote_ports, pair, JS_NULL);
