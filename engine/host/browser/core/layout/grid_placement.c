@@ -11,30 +11,36 @@
 #include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
-lxb_dom_element_t *grid_item_of(lxb_dom_element_t *container, BoxTreeChild c)
+lxb_dom_element_t *grid_item_element(lxb_dom_node_t *item)
+{
+    DCHECK(item != NULL, "a grid item's element was asked of no item");
+    return item->type == LXB_DOM_NODE_TYPE_ELEMENT ? lxb_dom_interface_element(item) : NULL;
+}
+
+/* css-grid-1 §6 "Grid Items" states css-flexbox-1 §4's rule word for word — "Each in-flow child of a grid container
+   becomes a grid item, and each child text sequence is wrapped in an anonymous block container grid item", a
+   white-space-only sequence not rendered — and §9 takes an absolutely positioned child out of the grid's layout, as
+   §4.1 does a flex container's, so §4's classification answers for a grid. */
+lxb_dom_node_t *grid_item_next(lxb_dom_element_t *container, BoxTreeChild *c)
 {
     char buf[160];
 
-    /* css-grid-1 §6 "Grid Items" states css-flexbox-1 §4's rule word for word — "Each in-flow child of a grid
-       container becomes a grid item, and each child text sequence is wrapped in an anonymous block container
-       grid item", a white-space-only sequence not rendered — and §9 takes an absolutely positioned child out of
-       the grid's layout, as §4.1 does a flex container's, so §4's classification answers for a grid. */
-    if (box_tree_child_is_generated(c))
-        DFAILF("%s has a ::marker or text-sequence child box, which css-grid-1 §6 \"Grid Items\" makes a grid "
-               "item. BUILD it as an item of the track sizing",
-               box_subject(container, buf, sizeof buf));
-    switch (flex_item_child_kind(container, c.node)) {
-    case FLEX_ITEM_CHILD_NONE:
-        return NULL;
-    case FLEX_ITEM_CHILD_TEXT:
-        DFAILF("%s has a child text sequence, which css-grid-1 §6 wraps in an anonymous block container grid "
-               "item. BUILD that item's contributions (core/layout/intrinsic_size.h's run sizes)",
-               box_subject(container, buf, sizeof buf));
-        return NULL;
-    case FLEX_ITEM_CHILD_ELEMENT:
-        break;
+    while (box_tree_child_exists(*c)) {
+        lxb_dom_node_t *n = c->node;
+        FlexItemChildKind kind;
+
+        if (box_tree_child_is_generated(*c))
+            DFAILF("%s has a ::marker or text-sequence child box, which css-grid-1 §6 \"Grid Items\" makes a grid "
+                   "item. BUILD it as an item of the track sizing",
+                   box_subject(container, buf, sizeof buf));
+        kind = flex_item_child_kind(container, n);
+        if (kind == FLEX_ITEM_CHILD_TEXT)
+            *c = box_tree_child_of_node(flex_item_text_sequence_end(container, n));
+        else
+            *c = box_tree_next_sibling(container, *c);
+        if (kind != FLEX_ITEM_CHILD_NONE) return n;
     }
-    return lxb_dom_interface_element(c.node);
+    return NULL;
 }
 
 /* The start and end `<grid-line>`s of one axis of `el`: §8.3's longhands, which the cascade has already set
@@ -154,7 +160,7 @@ static long gp_span_from(const GpAxis *ax, const CssGridLine *l, long from, bool
    line is equal to the end line, remove the end line. If the placement contains two spans, remove the one
    contributed by the end grid-placement property. If the placement contains only a span for a named line,
    replace it with a span of 1." A missing span is 1 (§8.5: "if they're not explicitly specified, they default
-   to 1"). */
+   to 1"). An anonymous item (`el` NULL) has §8.3's initial `auto` on every side. */
 static bool gp_axis_resolve(lxb_dom_element_t *el, const GpAxis *ax, size_t *track, size_t *span)
 {
     CssGridLine s, e;
@@ -162,6 +168,11 @@ static bool gp_axis_resolve(lxb_dom_element_t *el, const GpAxis *ax, size_t *tra
     bool definite = true;
     char buf[160];
 
+    if (el == NULL) {
+        *track = 0;
+        *span = 1;
+        return false;
+    }
     gp_axis_lines(el, ax->rows, &s, &e);
     if (s.kind == CSS_GRID_LINE_SPAN && e.kind == CSS_GRID_LINE_SPAN) css_grid_line_free(&e);
     if (s.kind == CSS_GRID_LINE_LINE && e.kind == CSS_GRID_LINE_LINE) {
@@ -296,7 +307,7 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     LayoutJobHold held_areas, held_tracks;
     size_t n = 0, cap = 0, i, explicit_columns, explicit_rows, minors, majors;
     size_t cursor_major = 0, cursor_minor = 0, *lock_cursor = NULL, lock_cursors = 0;
-    lxb_dom_element_t **items = NULL;
+    lxb_dom_node_t **items = NULL, *item;
     GpItem *it;
     GpOccupancy o = { NULL, 0, 0 };
 
@@ -317,18 +328,15 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     row_axis.explicit_tracks = explicit_rows;
     col_axis.explicit_tracks = explicit_columns;
     /* An empty run's sequence is not read, as its styles were not asked (grid_track_question_run). */
-    for (c = as_if_empty ? box_tree_child_of_node(NULL) : box_tree_first_child(container); box_tree_child_exists(c);
-         c = box_tree_next_sibling(container, c)) {
-        lxb_dom_element_t *e = grid_item_of(container, c);
-
-        if (e == NULL) continue;
+    c = as_if_empty ? box_tree_child_of_node(NULL) : box_tree_first_child(container);
+    while ((item = grid_item_next(container, &c)) != NULL) {
         if (n == cap) {
-            lxb_dom_element_t **grown = layout_job_scratch_realloc(items, (cap = cap ? 2 * cap : 8) * sizeof *grown);
+            lxb_dom_node_t **grown = layout_job_scratch_realloc(items, (cap = cap ? 2 * cap : 8) * sizeof *grown);
 
             CHECK(grown != NULL, "css-grid-1 §8.5: out of memory listing grid items");
             items = grown;
         }
-        items[n++] = e;
+        items[n++] = item;
     }
     out->cells = layout_job_scratch_calloc(n ? n : 1, sizeof *out->cells);
     it = layout_job_scratch_calloc(n ? n : 1, sizeof *it);
@@ -337,8 +345,8 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
         bool row_def, col_def;
         size_t row_at, col_at, rs, cs;
 
-        row_def = gp_axis_resolve(items[i], &row_axis, &row_at, &rs);
-        col_def = gp_axis_resolve(items[i], &col_axis, &col_at, &cs);
+        row_def = gp_axis_resolve(grid_item_element(items[i]), &row_axis, &row_at, &rs);
+        col_def = gp_axis_resolve(grid_item_element(items[i]), &col_axis, &col_at, &cs);
         it[i].major_def = flow.column ? col_def : row_def;
         it[i].minor_def = flow.column ? row_def : col_def;
         it[i].major = flow.column ? col_at : row_at;

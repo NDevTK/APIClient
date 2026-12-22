@@ -21,6 +21,8 @@
 #include "core/layout/flex_line.h"
 #include "core/layout/flex_position.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/grid_anonymous_item.h"
+#include "core/layout/grid_placement.h"
 #include "core/layout/line_box.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
@@ -392,6 +394,30 @@ static bool sa_anon_flex_items_fold(lxb_dom_element_t *c, bool vertical, bool en
     return ready;
 }
 
+static bool sa_is_grid_container(lxb_dom_element_t *el)
+{
+    return css_computed_display_is(el, CSS_KEYWORD_GRID) || css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID);
+}
+
+/* css-grid-1 §6's anonymous grid items of `c` folded in, the same way. */
+static bool sa_anon_grid_items_fold(lxb_dom_element_t *c, bool vertical, bool ending_at_hi, CssPx *best)
+{
+    BoxTreeChild at = box_tree_first_child(c);
+    lxb_dom_node_t *item;
+    CssPx origin, x, y, w, h, lo;
+
+    while ((item = grid_item_next(c, &at)) != NULL) {
+        if (grid_item_element(item) != NULL) continue;
+        if (!sa_content_origin(c, vertical, &origin) || !grid_anonymous_item_box_ask(c, item, &x, &y, &w, &h)) return false;
+        lo = css_px_add(origin, vertical ? y : x);
+        *best = ending_at_hi ? css_px_max(*best, css_px_add(lo, vertical ? h : w)) : css_px_min(*best, lo);
+        if (!sa_fold_span(c, flex_item_text_sequence_run(c, item), line_box_available_width_stated(w), lo, vertical,
+                          ending_at_hi, best))
+            return false;
+    }
+    return true;
+}
+
 /* THE EXTREME OVER EVERY DESCENDANT'S BOX, in tree order. WHICH NODES HAVE A BOX IS TWO QUESTIONS AND NOT ONE,
    which is css-display-3 §2.5 "Box Generation: the none and contents keywords"' own split and is what decides
    where this walk stops. `none` is stated over a SUBTREE — "the element and its descendants generate no boxes
@@ -545,6 +571,9 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
                     if (flex_item_display_is_flex_container(css_computed_display(d)) &&
                         !sa_anon_flex_items_fold(d, w->vertical, w->ending_at_hi, &w->best))
                         return false;
+                    if (sa_is_grid_container(d) &&
+                        !sa_anon_grid_items_fold(d, w->vertical, w->ending_at_hi, &w->best))
+                        return false;
                     w->stage = SA_STAGE_ANON;
                     w->anon = 0;
                     if (context) return true;
@@ -573,63 +602,16 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
            forcing is what makes the sentence true of a container holding both, by wrapping each maximal
            run of inline-level children in a box of its own. So the parent being a block container IS the
            guarantee — the run is either on the element's own context or inside one of its anonymous block
-           boxes, and both were folded when the walk reached it. A flex container's run is in one of its
-           anonymous flex items, folded at the container (sa_anon_flex_items_fold). */
+           boxes, and both were folded when the walk reached it. A flex or grid container's run is in one of
+           its anonymous items, folded at the container (sa_anon_flex_items_fold, sa_anon_grid_items_fold). */
         if (block_flow_text_child_generates_box(n) && !sa_is_block_container(parent) &&
-            !sa_is_non_replaced_inline(parent) &&
+            !sa_is_non_replaced_inline(parent) && !sa_is_grid_container(parent) &&
             !flex_item_display_is_flex_container(css_computed_display(parent)))
-            DFAILF("text run's parent %s, walk root %s: "
-                  "CSSOM VIEW §2's scrolling area takes the extreme over \"all of the element's "
-                  "descendants' boxes\", and one of them is the ANONYMOUS INLINE BOX (CSS 2.2 §9.2.2.1 "
-                  "\"Anonymous inline boxes\") holding this text run — but the element this run is a child "
-                  "of is NEITHER A BLOCK CONTAINER BOX NOR A NON-REPLACED INLINE BOX, so neither of the "
-                  "two shapes CSS 2.2 §9.2.1 \"Block-level elements and block boxes\" gives an inline "
-                  "formatting context is here to be asked, and the run has not been folded in. "
-                  "A NON-REPLACED INLINE PARENT IS NOT ONE OF THESE AND USED TO BE, and what it was "
-                  "waiting on is built: §9.2.2.1's own sentence is that \"any text that is DIRECTLY "
-                  "contained inside a block container element (not inside an inline element) must be "
-                  "treated as an anonymous inline element\", so a `<div>a<span>b</span></div>`'s run is on "
-                  "the lines of the nearest block container ANCESTOR and was always folded there — what "
-                  "was missing was the `span`'s OWN margin edge, which `sa_inline_box_edge` above now "
-                  "takes over §9.4.2's fragments. THREE THINGS ARE KNOWN TO REACH THIS LINE AND EACH NAMES A "
-                  "DIFFERENT MISSING BOX. (1) A `display: contents` parent, whose children css-display-3 "
-                  "§2.5 \"Box "
-                  "Generation: the none and contents keywords\" splices into the grandparent's box list — "
-                  "\"the element must be treated as if it had been replaced in the element tree by its "
-                  "contents\" — so this run's context is the grandparent's and the splice is what is "
-                  "missing; core/layout/block_flow.c's own child walk names the same absence. (2) A GRID "
-                  "container parent, whose text is not §9.2.1.1's box at all: css-grid-2 §6 \"Grid Items\" "
-                  "wraps each child text sequence in an anonymous grid item, as css-flexbox-1 §4 \"Flex "
-                  "Items\" does for a flex container, whose items sa_anon_flex_items_fold folds; build the "
-                  "grid item's placement and fold it the same way. (3) A TABLE BOX or a table-internal parent, whose text is not CSS 2.2 §9.2.1.1 "
-                  "Anonymous block boxes' business but CSS 2.1 §17.2.1 Anonymous table objects': \"If a "
-                  "child C of a 'table' or "
-                  "'inline-table' box is not a proper table child, then generate an anonymous 'table-row' "
-                  "box around C and all consecutive siblings of C that are not proper table children\", and "
-                  "then the NEXT RULE OF THAT SAME SECOND STAGE — not its THIRD stage, which is about a "
-                  "MISPARENTED box outside a table and generates the table itself — wraps that row's "
-                  "non-cell children: \"If a child C of a 'table-row' box is not a 'table-cell', then "
-                  "generate an anonymous 'table-cell' box around C and all consecutive siblings of C that "
-                  "are not 'table-cell' boxes.\" THAT CELL IS GENERATED NOW and this line used to say it "
-                  "was not: core/layout/table_box.h answers §17.2.1's first two stages and reports the "
-                  "anonymous cell as a range of siblings. What the run inside it still lacks is the cell's "
-                  "USED WIDTH, AND §17.5.2 Table width algorithms: the 'table-layout' property IS NO "
-                  "LONGER WHAT IT WAITS ON — that section is built (core/layout/table_width.h) and reports "
-                  "a used width PER GRID COLUMN beside the table's own. What is missing is the step from a "
-                  "column to a CELL: §17.5.2.2 Automatic table layout's final rules are written over \"the "
-                  "'table' or 'inline-table' element\" and state no cell's width at all, and "
-                  "core/layout/used_value.c names that step at its own table-internal arms — wire the arm "
-                  "to the table box above the element and index the column core/layout/table_grid.h "
-                  "assigned it. Until then the cell's line boxes have no available width to be filled "
-                  "into. "
-                  "WHICH OF THE THREE THIS IS, THE PARENT'S COMPUTED `display` NAMED ABOVE ALREADY SAYS, and "
-                  "it says it ALONE: `contents` is (1); `grid` and `inline-grid` are "
-                  "(2); and `table`, `inline-table`, `table-row`, a row "
-                  "group or `table-column`/`table-column-group` is (3). A REPLACED parent cannot be one: "
-                  "the walk does not descend into a replaced element (CSS 2.2 §3.1), so an `inline` parent "
-                  "here is non-replaced and was answered above. A SPELLING IN NONE OF THOSE THREE "
-                  "GROUPS IS ITSELF THE FINDING — this list is what has been reasoned about, not a proof "
-                  "that nothing else reaches here, and a fourth arrival is a fourth missing box to name",
+            DFAILF("text run's parent %s, walk root %s: CSSOM View §2's scrolling area takes the extreme over \"all of "
+                   "the element's descendants' boxes\", and this run's box is on the line boxes of a context not folded: "
+                   "a `contents` parent's run is on its box parent's (css-display-3 §2.5's splice), and a table part's is "
+                   "in CSS 2.1 §17.2.1's anonymous cell. BUILD the fold of that context where the walk reaches the box "
+                   "that establishes it",
                   box_subject(parent, pbuf, sizeof pbuf), box_subject(w->root, wbuf, sizeof wbuf));
     }
     /* The box tree's pre-order, so a ::before or ::after box folds in where css-pseudo-4 §4.1 generates it. Its

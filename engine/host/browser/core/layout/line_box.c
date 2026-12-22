@@ -22,6 +22,8 @@
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
 #include "core/layout/flex_position.h"
+#include "core/layout/grid_anonymous_item.h"
+#include "core/layout/grid_placement.h"
 #include "core/layout/float_placement.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/flow_position.h"
@@ -3169,37 +3171,74 @@ static bool lb_anonymous_cell_context(lxb_dom_element_t *part, lxb_dom_node_t *c
     return true;
 }
 
+/* Whether `text` is in the child text sequence of `container` that `first` begins. */
+static bool lb_text_sequence_holds(lxb_dom_element_t *container, lxb_dom_node_t *first, const lxb_dom_node_t *text)
+{
+    lxb_dom_node_t *end = flex_item_text_sequence_end(container, first);
+    BoxTreeChild c;
+
+    for (c = box_tree_child_of_node(first); box_tree_child_exists(c) && box_tree_child_node(c) != end;
+         c = box_tree_next_sibling(container, c))
+        if (box_tree_child_is_node(c, text)) return true;
+    return false;
+}
+
+/* Fills `ctx` with the one context of the anonymous item `first` names, at (`x`, `y`) and `w` wide. */
+static void lb_anonymous_item_box(lxb_dom_element_t *container, lxb_dom_node_t *first, CssPx x, CssPx y, CssPx w,
+                                  LbContext *ctx)
+{
+    ctx->box = layout_job_scratch_alloc(sizeof *ctx->box);
+    CHECK(ctx->box != NULL, "out of memory naming one anonymous item's inline formatting context");
+    ctx->box[0].run = flex_item_text_sequence_run(container, first);
+    ctx->box[0].origin_x = x;
+    ctx->box[0].origin_y = y;
+    ctx->box[0].avail = line_box_available_width_stated(w);
+    ctx->n = 1;
+}
+
+static bool lb_anonymous_grid_item_context(lxb_dom_element_t *container, lxb_dom_node_t *text, LbContext *ctx)
+{
+    BoxTreeChild c;
+    lxb_dom_node_t *item;
+    CssPx x, y, w, h;
+
+    if (!box_tree_children_style_ask(container)) return false;
+    ctx->style = container;
+    ctx->box = NULL;
+    ctx->n = 0;
+    c = box_tree_first_child(container);
+    while ((item = grid_item_next(container, &c)) != NULL) {
+        if (grid_item_element(item) != NULL || !lb_text_sequence_holds(container, item, text)) continue;
+        if (!grid_anonymous_item_box_ask(container, item, &x, &y, &w, &h)) return false;
+        lb_anonymous_item_box(container, item, x, y, w, ctx);
+        break;
+    }
+    return true;
+}
+
 /* The context of css-flexbox-1 §4's anonymous flex item of `container` whose child text sequence holds `text`: "each
    child text sequence is wrapped in an anonymous block container flex item", placed and as wide as core/layout/
    flex_position.h answers and styled by the container. A sequence of white space alone "is instead not rendered", so
    its nodes are on no line. False ("not yet") with `ctx` unwritten. */
-static bool lb_anonymous_flex_item_context(lxb_dom_element_t *container, lxb_dom_node_t *text, LbContext *ctx)
+static bool lb_anonymous_item_context(lxb_dom_element_t *container, lxb_dom_node_t *text, LbContext *ctx)
 {
     FlexLineMember *m = NULL;
     size_t n = 0, i;
     CssPx x, y, w, h;
     bool in = false;
 
+    /* css-grid-1 §6 "Grid Items" wraps one the same way, at grid_anonymous_item.h's place. */
+    if (!flex_item_display_is_flex_container(css_computed_display(container)))
+        return lb_anonymous_grid_item_context(container, text, ctx);
     if (!flex_position_operands_ask(container) || !flex_line_members_ask(container, &m, &n)) return false;
     ctx->style = container;
     ctx->box = NULL;
     ctx->n = 0;
     for (i = 0; i < n && !in; i++) {
-        BoxTreeChild c = box_tree_child_of_node(m[i].first);
-
-        if (!m[i].anonymous) continue;
-        for (; !in && box_tree_child_exists(c) && box_tree_child_node(c) != m[i].end;
-             c = box_tree_next_sibling(container, c))
-            in = box_tree_child_is_node(c, text);
-        if (!in) continue;
+        if (!m[i].anonymous || !lb_text_sequence_holds(container, m[i].first, text)) continue;
+        in = true;
         flex_position_anonymous_box(container, m[i].first, &x, &y, &w, &h);
-        ctx->box = layout_job_scratch_alloc(sizeof *ctx->box);
-        CHECK(ctx->box != NULL, "out of memory naming one anonymous flex item's inline formatting context");
-        ctx->box[0].run = flex_item_text_sequence_run(container, m[i].first);
-        ctx->box[0].origin_x = x;
-        ctx->box[0].origin_y = y;
-        ctx->box[0].avail = line_box_available_width_stated(w);
-        ctx->n = 1;
+        lb_anonymous_item_box(container, m[i].first, x, y, w, ctx);
     }
     layout_job_scratch_free(m);
     return true;
@@ -3244,8 +3283,10 @@ static bool lb_establishing_context(lxb_dom_node_t *subject, LbContext *out)
             *out = ctx;
             return true;
         }
-        if (subject->type == LXB_DOM_NODE_TYPE_TEXT && flex_item_display_is_flex_container(d)) {
-            if (!lb_anonymous_flex_item_context(anc, child, &ctx)) return false;
+        if (subject->type == LXB_DOM_NODE_TYPE_TEXT &&
+            (flex_item_display_is_flex_container(d) || css_display_spells(d, CSS_KEYWORD_GRID) ||
+             css_display_spells(d, CSS_KEYWORD_INLINE_GRID))) {
+            if (!lb_anonymous_item_context(anc, child, &ctx)) return false;
             *out = ctx;
             return true;
         }

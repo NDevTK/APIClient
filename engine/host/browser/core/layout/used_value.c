@@ -2062,7 +2062,7 @@ static CssPx uv_cb_width_compute(lxb_dom_element_t *el)
     /* css-grid-1 §3.3 "Grid Areas": "A grid item's grid area forms the containing block into which it is laid
        out", so its width is the area's (core/layout/grid_track.h), not §10.1's walk, which refuses a grid
        container as an ancestor. */
-    if (grid != NULL) return grid_item_area_inline_size(grid, el);
+    if (grid != NULL) return grid_item_area_inline_size(grid, lxb_dom_interface_node(el));
     cb = uv_cb(el);
     DCHECK(cb.box != UV_CB_GRID_AREA, "a grid item's containing-block width reached §10.1's walk past its arm");
 
@@ -2493,7 +2493,7 @@ static bool uv_cb_height_compute(lxb_dom_element_t *el, CssPx *out)
     if (cb.box == UV_CB_GRID_AREA) {
         layout_job_context_taint();
         if (layout_job_grid_rows_sizing(cb.element)) return false;
-        *out = grid_item_area_block_size(cb.element, el);
+        *out = grid_item_area_block_size(cb.element, lxb_dom_interface_node(el));
         return true;
     }
     /* §17.4's WRAPPER IS NEVER EXPLICITLY SPECIFIED, so the sentence's antecedent holds for it without a

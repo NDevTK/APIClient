@@ -592,8 +592,9 @@ static bool fp_grid_item_origin(lxb_dom_element_t *el, FlowPoint *out)
     FlowPoint o;
     CssPx ax, ay, aw, ah, dx, dy, ml, mt;
 
-    if (!flow_content_origin_ask(container, &o) || !grid_item_area_origin_ask(container, el, &ax, &ay) ||
-        !grid_item_area_extents_ask(container, el, &aw, &ah) ||
+    if (!flow_content_origin_ask(container, &o) ||
+        !grid_item_area_origin_ask(container, lxb_dom_interface_node(el), &ax, &ay) ||
+        !grid_item_area_extents_ask(container, lxb_dom_interface_node(el), &aw, &ah) ||
         !grid_item_self_alignment_offset_ask(container, el, aw, false, &dx) ||
         !grid_item_self_alignment_offset_ask(container, el, ah, true, &dy) ||
         !used_value_px_ask(el, "margin-left", &ml) || !used_value_px_ask(el, "margin-top", &mt))

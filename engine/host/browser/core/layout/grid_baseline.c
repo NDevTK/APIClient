@@ -5,6 +5,7 @@
 #include "core/layout/box_baseline.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
+#include "core/layout/grid_anonymous_item.h"
 #include "core/layout/grid_baseline.h"
 #include "core/layout/grid_placement.h"
 #include "core/layout/grid_track.h"
@@ -14,23 +15,25 @@
 /* §10.6's steps 1 and 2 ask whether any item in the track participates in baseline alignment. */
 static void gb_require_no_baseline_alignment(lxb_dom_element_t *container, lxb_dom_element_t *item)
 {
-    CssAlign self = css_computed_align(item, "align-self");
+    CssAlign self;
     char buf[160];
 
-    if (self.value == CSS_KEYWORD_AUTO) self = css_computed_align(container, "align-items");
+    if (item != NULL) self = css_computed_align(item, "align-self");
+    if (item == NULL || self.value == CSS_KEYWORD_AUTO) self = css_computed_align(container, "align-items");
     if (self.value == CSS_KEYWORD_BASELINE)
         DFAILF("%s is a grid item in baseline alignment, whose shared alignment baseline css-grid-1 §10.6 "
                "\"Grid Container Baselines\"' first two steps take. BUILD baseline self-alignment of grid items",
-               box_subject(item, buf, sizeof buf));
+               box_subject(item != NULL ? item : container, buf, sizeof buf));
 }
 
 bool grid_container_first_baseline_run(lxb_dom_element_t *container, bool *has, CssPx *out)
 {
     GridPlacement p;
     BoxTreeChild c;
-    lxb_dom_element_t *first = NULL, *item;
+    lxb_dom_node_t *first = NULL, *item;
+    lxb_dom_element_t *el;
     size_t k = 0, row = 0, col = 0;
-    CssPx x, y, top, inner;
+    CssPx x, y, top, inner, w, h;
     bool inner_has;
 
     DCHECK(container != NULL && has != NULL && out != NULL,
@@ -47,9 +50,8 @@ bool grid_container_first_baseline_run(lxb_dom_element_t *container, bool *has, 
     grid_track_placement(container, &p);
     /* The first (block-start-most) non-empty row, and its first item in grid order: the traversal of the grid's
        cells, which with one item per cell is the smallest column. */
-    for (c = box_tree_first_child(container); box_tree_child_exists(c); c = box_tree_next_sibling(container, c)) {
-        item = grid_item_of(container, c);
-        if (item == NULL) continue;
+    c = box_tree_first_child(container);
+    while ((item = grid_item_next(container, &c)) != NULL) {
         DCHECK(k < p.n, "a grid container's baseline walk met more items than its placement placed");
         if (first == NULL || p.cells[k].row < row || (p.cells[k].row == row && p.cells[k].col < col)) {
             first = item;
@@ -58,18 +60,22 @@ bool grid_container_first_baseline_run(lxb_dom_element_t *container, bool *has, 
         }
         k++;
     }
-    k = 0;
-    for (c = box_tree_first_child(container); box_tree_child_exists(c); c = box_tree_next_sibling(container, c)) {
-        item = grid_item_of(container, c);
-        if (item == NULL) continue;
-        if (p.cells[k].row == row) gb_require_no_baseline_alignment(container, item);
-        k++;
-    }
+    c = box_tree_first_child(container);
+    for (k = 0; (item = grid_item_next(container, &c)) != NULL; k++)
+        if (p.cells[k].row == row) gb_require_no_baseline_alignment(container, grid_item_element(item));
     grid_placement_free(&p);
     *has = first != NULL;
     if (first == NULL) return true;
+    el = grid_item_element(first);
+    if (el == NULL) {
+        if (!grid_anonymous_item_box_ask(container, first, &x, &y, &w, &h) ||
+            !grid_anonymous_item_first_baseline_ask(container, first, &inner))
+            return false;
+        *out = css_px_add(y, inner);
+        return true;
+    }
     /* The item's border-box top, in the container's content box. */
-    if (!grid_item_area_origin_ask(container, first, &x, &y) || !used_value_px_ask(first, "margin-top", &top))
+    if (!grid_item_area_origin_ask(container, first, &x, &y) || !used_value_px_ask(el, "margin-top", &top))
         return false;
     top = css_px_add(y, top);
     /* §10.6's third step takes "the baseline set from the first such grid item in grid order" among the items
@@ -78,8 +84,8 @@ bool grid_container_first_baseline_run(lxb_dom_element_t *container, bool *has, 
        a first row of an empty item then an item with text puts the container's baseline at the empty item's
        border-box bottom in that browser. Grid items synthesize from their border edges (css-align-3 §9.1
        "Determining the Baselines of a Box"), the alphabetic baseline from the line-under edge. */
-    if (!box_first_baseline_ask(first, &inner_has, &inner)) return false;
-    if (!inner_has && !used_value_border_edge_ask(first, true, &inner)) return false;
+    if (!box_first_baseline_ask(el, &inner_has, &inner)) return false;
+    if (!inner_has && !used_value_border_edge_ask(el, true, &inner)) return false;
     *out = css_px_add(top, inner);
     return true;
 }

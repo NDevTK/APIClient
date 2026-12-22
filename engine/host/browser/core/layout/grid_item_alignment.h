@@ -20,4 +20,9 @@ bool grid_item_self_alignment_offset_ask(lxb_dom_element_t *container, lxb_dom_e
    ignored as css-position-3 §3.5.1 says. */
 double grid_item_static_share(lxb_dom_element_t *container, lxb_dom_element_t *child, bool vertical);
 
+/* The same for css-grid-1 §6's anonymous item of `container`, whose `justify-self` and `align-self` are the initial
+   `auto`, with a margin box of extent `extent` on the axis; and whether that alignment stretches it to its area. */
+CssPx grid_anonymous_item_alignment_offset(lxb_dom_element_t *container, CssPx area, CssPx extent, bool vertical);
+bool grid_anonymous_item_stretches(lxb_dom_element_t *container, bool vertical);
+
 #endif

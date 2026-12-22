@@ -32,9 +32,13 @@ typedef struct {
     size_t    n, columns, rows;
 } GridPlacement;
 
-/* The grid item box-tree child `c` of `container` is, or NULL for a child that is none (css-grid-1 §6 "Grid
-   Items"). Refuses, by name, a pseudo-element or text item. */
-lxb_dom_element_t *grid_item_of(lxb_dom_element_t *container, BoxTreeChild c);
+/* The next grid item of `container` from box-tree child `*c` on, moving `*c` past it, or NULL at the end (css-grid-1 §6
+   "Grid Items"). An item is named by its element, or, for the anonymous block container item wrapping a child text
+   sequence, by the sequence's first text node, as core/layout/flex_line.h names a flex item. Refuses, by name, a
+   marker. */
+lxb_dom_node_t *grid_item_next(lxb_dom_element_t *container, BoxTreeChild *c);
+/* The element of the item `item` names, or NULL for an anonymous one. */
+lxb_dom_element_t *grid_item_element(lxb_dom_node_t *item);
 
 /* §8.5 over `container`'s grid items, in its explicit grid (core/layout/grid_explicit_tracks.h, whose
    `intrinsic` this passes on). A grid with no items and no explicit tracks has none. `as_if_empty` places no

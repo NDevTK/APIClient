@@ -10,6 +10,7 @@
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"   /* the style ask placement makes of the items before it reads them */
+#include "core/layout/grid_anonymous_item.h"
 #include "core/layout/grid_explicit_tracks.h"
 #include "core/layout/grid_placement.h"
 #include "core/layout/grid_track.h"
@@ -37,15 +38,12 @@ static const CssGridTrackSize *gt_track_size_of(const GridExplicitTracks *ex, co
 /* `item`'s number among `container`'s grid items, in order-modified document order. */
 static size_t gt_item_index(lxb_dom_element_t *container, lxb_dom_element_t *item)
 {
-    BoxTreeChild c;
+    BoxTreeChild c = box_tree_first_child(container);
+    lxb_dom_node_t *it;
     size_t k = 0;
 
-    for (c = box_tree_first_child(container); box_tree_child_exists(c); c = box_tree_next_sibling(container, c)) {
-        lxb_dom_element_t *it = grid_item_of(container, c);
-
-        if (it == item) return k;
-        if (it != NULL) k++;
-    }
+    for (; (it = grid_item_next(container, &c)) != NULL; k++)
+        if (it == lxb_dom_interface_node(item)) return k;
     DFAIL("a grid item's placement was asked for an element the container's grid items do not include");
     return 0;
 }
@@ -466,16 +464,35 @@ static bool gt_span_limited(const GridAxisSizing *g, size_t start, size_t span)
     return true;
 }
 
-static bool gt_contributions_ask(const GridAxisSizing *g, lxb_dom_element_t *item, GridContribution *out)
+static bool gt_contributions_ask(const GridAxisSizing *g, lxb_dom_node_t *named, GridContribution *out)
 {
     IntrinsicInlineSizes c;
+    lxb_dom_element_t *item = grid_item_element(named);
     CssPx area_max;
     char buf[160], cbuf[160];
 
     DCHECKF(!g->vertical || layout_job_grid_rows_sizing(g->container),
             "%s's row contribution was asked outside %s's grid row context, so a percentage cyclic through its "
             "grid area would resolve against the rows being sized",
-            box_subject(item, buf, sizeof buf), box_subject(g->container, cbuf, sizeof cbuf));
+            box_subject_node(named, buf, sizeof buf), box_subject(g->container, cbuf, sizeof cbuf));
+    if (item == NULL) {
+        /* §6's anonymous item: no edges, `auto` sizes and visible overflow, so its contributions are its own sizes
+           and §11.5's minimum one is §6.6's content size suggestion. */
+        if (g->vertical) {
+            if (!grid_anonymous_item_height_ask(g->container, named, &out->minimum)) return false;
+            out->min_content = out->max_content = out->minimum;
+            return true;
+        }
+        if (!grid_anonymous_item_inline_sizes_ask(g->container, named, &c)) return false;
+        out->min_content = out->minimum = c.min_content;
+        out->max_content = c.max_content;
+        if (g->constraint == GRID_SIZING_AVAILABLE || gt_span_limited(g, out->start, out->span)) {
+            if (!gt_auto_minimum_applies(g, out->start, out->span)) out->minimum = css_px(0.0);
+            else if (gt_area_fixed_max(g, out->start, out->span, &area_max))
+                out->minimum = css_px_min(out->minimum, area_max);
+        }
+        return true;
+    }
     if (g->vertical) {
         if (!gt_row_contribution_ask(item, &out->minimum)) return false;
         out->min_content = out->max_content = out->minimum;
@@ -1018,19 +1035,19 @@ static void gt_size(GridAxisSizing *g)
 
 bool grid_axis_sizing_step(GridAxisSizing *g)
 {
-    lxb_dom_element_t *item;
+    lxb_dom_node_t *item;
+    BoxTreeChild next;
 
     DCHECK(g != NULL && g->container != NULL && !g->sized, "css-grid-1 §11.3 was stepped after it ended");
     if (g->items_done) {
         gt_size(g);
         return true;
     }
-    if (!box_tree_child_exists(g->cursor)) {
+    next = g->cursor;
+    item = grid_item_next(g->container, &next);
+    if (item == NULL) {
         g->items_done = true;
-        return true;
-    }
-    item = grid_item_of(g->container, g->cursor);
-    if (item != NULL) {
+    } else {
         GridCell cell;
         GridContribution rec;
         size_t t;
@@ -1060,7 +1077,7 @@ bool grid_axis_sizing_step(GridAxisSizing *g)
         }
         g->items++;
     }
-    g->cursor = box_tree_next_sibling(g->container, g->cursor);
+    g->cursor = next;
     return true;
 }
 
@@ -1153,14 +1170,14 @@ static void gt_alignment(const GridAxisSizing *g, CssPx *lead, CssPx *between)
 
 /* What LAYOUT_Q_GRID_AXIS answers (core/layout/layout_job.h): one axis of a container sized, as its readers
    take it. `offset[t]` is track `t`'s start from the grid's start, with §10.5's leading space and the widened
-   gutters before it; `base[t]` its used size; `sum` §5.2's tracks and gutters. `items` are the grid items in
-   the order §8.5 placed them, each spanning `span[k]` tracks from `start[k]`. One block of the job's answer
+   gutters before it; `base[t]` its used size; `sum` §5.2's tracks and gutters. `items` are the grid items' nodes
+   (core/layout/grid_placement.h) in the order §8.5 placed them, each spanning `span[k]` tracks from `start[k]`. One block of the job's answer
    storage, laid out in the order the fields name. */
 struct GridAxisAnswer {
     size_t                    ntracks, nitems;
     CssPx                     sum;
     const CssPx              *base, *offset;
-    lxb_dom_element_t *const *items;
+    lxb_dom_node_t *const    *items;
     const size_t             *start, *span;
 };
 
@@ -1174,10 +1191,10 @@ static unsigned gt_code(bool vertical, GridSizingConstraint constraint, bool as_
 static const struct GridAxisAnswer *gt_answer_of(const GridAxisSizing *g)
 {
     size_t bytes = sizeof(struct GridAxisAnswer) + 2 * g->ntracks * sizeof(CssPx) +
-                   g->placement.n * (sizeof(lxb_dom_element_t *) + 2 * sizeof(size_t));
+                   g->placement.n * (sizeof(lxb_dom_node_t *) + 2 * sizeof(size_t));
     struct GridAxisAnswer *a = layout_job_answer_storage(bytes);
     CssPx *base = (CssPx *)(a + 1), *offset = base + g->ntracks, lead, between, o;
-    lxb_dom_element_t **items = (lxb_dom_element_t **)(offset + g->ntracks);
+    lxb_dom_node_t **items = (lxb_dom_node_t **)(offset + g->ntracks), *it;
     size_t *start = (size_t *)(items + g->placement.n), *span = start + g->placement.n, t, k = 0;
     BoxTreeChild c;
 
@@ -1191,12 +1208,10 @@ static const struct GridAxisAnswer *gt_answer_of(const GridAxisSizing *g)
         if (!g->tracks[t].collapsed) o = css_px_add(o, css_px_add(g->gap, between));
     }
     /* The steps' own walk, so item `k` is placement cell `k`; an empty run placed none and reads no sequence. */
-    for (c = g->as_if_empty ? box_tree_child_of_node(NULL) : box_tree_first_child(g->container);
-         box_tree_child_exists(c); c = box_tree_next_sibling(g->container, c)) {
-        lxb_dom_element_t *it = grid_item_of(g->container, c);
+    c = g->as_if_empty ? box_tree_child_of_node(NULL) : box_tree_first_child(g->container);
+    while ((it = grid_item_next(g->container, &c)) != NULL) {
         const GridCell *cell;
 
-        if (it == NULL) continue;
         DCHECKF(k < g->placement.n, "a grid axis met more items than its placement placed (%zu)", g->placement.n);
         cell = &g->placement.cells[k];
         items[k] = it;
@@ -1291,25 +1306,25 @@ static const struct GridAxisAnswer *gt_axis(lxb_dom_element_t *container, bool v
 }
 
 /* `item`'s number among the answer's items. */
-static size_t gt_answer_item(const struct GridAxisAnswer *a, const lxb_dom_element_t *item)
+static size_t gt_answer_item(const struct GridAxisAnswer *a, const lxb_dom_node_t *item)
 {
     size_t k;
 
     for (k = 0; k < a->nitems; k++)
         if (a->items[k] == item) return k;
-    CHECK_FAIL("a grid area was read for an element that is not one of the grid container's items");
+    CHECK_FAIL("a grid area was read for a node that names none of the grid container's items");
     return 0;
 }
 
 /* `item`'s area's start, and its extent from its first track's start to its last track's end, so the gutters
    between them carry §10.5's distributed space ("the spanning item's grid area is increased to accommodate
    the extra space assigned to the gutters due to alignment"). Both are zero in a grid with no tracks. */
-static CssPx gt_area_start(const struct GridAxisAnswer *a, const lxb_dom_element_t *item)
+static CssPx gt_area_start(const struct GridAxisAnswer *a, const lxb_dom_node_t *item)
 {
     return a->nitems == 0 ? css_px(0.0) : a->offset[a->start[gt_answer_item(a, item)]];
 }
 
-static CssPx gt_area_extent(const struct GridAxisAnswer *a, const lxb_dom_element_t *item)
+static CssPx gt_area_extent(const struct GridAxisAnswer *a, const lxb_dom_node_t *item)
 {
     size_t k, last;
 
@@ -1332,13 +1347,13 @@ bool grid_track_columns_ask(lxb_dom_element_t *container)
     return gt_axis_ask(container, false, GRID_SIZING_AVAILABLE, false, &a);
 }
 
-CssPx grid_item_area_inline_size(lxb_dom_element_t *container, lxb_dom_element_t *item)
+CssPx grid_item_area_inline_size(lxb_dom_element_t *container, lxb_dom_node_t *item)
 {
     DCHECK(item != NULL, "a grid area's inline size was asked for no item");
     return gt_area_extent(gt_axis(container, false), item);
 }
 
-CssPx grid_item_area_block_size(lxb_dom_element_t *container, lxb_dom_element_t *item)
+CssPx grid_item_area_block_size(lxb_dom_element_t *container, lxb_dom_node_t *item)
 {
     char buf[160], cbuf[160];
 
@@ -1347,11 +1362,11 @@ CssPx grid_item_area_block_size(lxb_dom_element_t *container, lxb_dom_element_t 
             "%s's grid area block size was asked while %s's rows are being sized, which is the size those rows "
             "compute; css-sizing-3 §5.2.1 makes a percentage cyclic through it behave as auto there, which "
             "used_value.c's grid area arms answer before asking",
-            box_subject(item, buf, sizeof buf), box_subject(container, cbuf, sizeof cbuf));
+            box_subject_node(item, buf, sizeof buf), box_subject(container, cbuf, sizeof cbuf));
     return gt_area_extent(gt_axis(container, true), item);
 }
 
-bool grid_item_area_origin_ask(lxb_dom_element_t *container, lxb_dom_element_t *item, CssPx *x, CssPx *y)
+bool grid_item_area_origin_ask(lxb_dom_element_t *container, lxb_dom_node_t *item, CssPx *x, CssPx *y)
 {
     const struct GridAxisAnswer *c, *r;
 
@@ -1363,7 +1378,7 @@ bool grid_item_area_origin_ask(lxb_dom_element_t *container, lxb_dom_element_t *
     return true;
 }
 
-bool grid_item_area_extents_ask(lxb_dom_element_t *container, lxb_dom_element_t *item, CssPx *w, CssPx *h)
+bool grid_item_area_extents_ask(lxb_dom_element_t *container, lxb_dom_node_t *item, CssPx *w, CssPx *h)
 {
     const struct GridAxisAnswer *c, *r;
 

@@ -113,17 +113,17 @@ void grid_track_placement(lxb_dom_element_t *container, GridPlacement *out);
    the question suspended. */
 bool grid_track_columns_ask(lxb_dom_element_t *container);
 /* The inline size of `item`'s grid area in `container`, a content-box extent in CSS pixels: the sum of the
-   used sizes of the columns it spans. `item` must be a grid item of `container` (checked). A drive over the
+   used sizes of the columns it spans. `item` must name a grid item of `container` (grid_placement.h, checked). A drive over the
    columns' ask: under a resting job the ask must have been answered first, since its drive may take no body. */
-CssPx grid_item_area_inline_size(lxb_dom_element_t *container, lxb_dom_element_t *item);
+CssPx grid_item_area_inline_size(lxb_dom_element_t *container, lxb_dom_node_t *item);
 /* The block size of `item`'s grid area: the sum of the rows it spans. Same contract. */
-CssPx grid_item_area_block_size(lxb_dom_element_t *container, lxb_dom_element_t *item);
+CssPx grid_item_area_block_size(lxb_dom_element_t *container, lxb_dom_node_t *item);
 /* The offset of `item`'s grid area from `container`'s content-box origin, in CSS pixels on each axis. False
    is "not yet". Refuses, by name, a content alignment (css-grid-1 §10.5 "Aligning the Grid") that would move
    a track. */
-bool grid_item_area_origin_ask(lxb_dom_element_t *container, lxb_dom_element_t *item, CssPx *x, CssPx *y);
+bool grid_item_area_origin_ask(lxb_dom_element_t *container, lxb_dom_node_t *item, CssPx *x, CssPx *y);
 /* The two area extents above, asked under a step machine's resting drive: false is "not yet". */
-bool grid_item_area_extents_ask(lxb_dom_element_t *container, lxb_dom_element_t *item, CssPx *w, CssPx *h);
+bool grid_item_area_extents_ask(lxb_dom_element_t *container, lxb_dom_node_t *item, CssPx *w, CssPx *h);
 /* css-grid-1 §5.2 "Sizing Grid Containers"' max-content block size of `container`, a content-box extent: the
    sum of its row sizes under a max-content constraint. False is "not yet". `as_if_empty` is css-contain-2 §3.1
    "Size Containment"'s sizing as if empty: the explicit rows and gutters, no items. */

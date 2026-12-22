@@ -44,6 +44,8 @@
 #include "core/layout/flex_line.h"
 #include "core/layout/flex_position.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/grid_anonymous_item.h"
+#include "core/layout/grid_placement.h"
 #include "core/layout/object_fit.h"
 #include "core/layout/line_box.h"    /* line_box_glyphs — CSS 2.1 §E.2 step 7.2.1's "the text", placed */
 #include "core/layout/table_box.h"
@@ -2050,6 +2052,47 @@ static bool bp_anon_flex_line_boxes(BpState *st, lxb_dom_element_t *el)
     return ok;
 }
 
+static bool bp_is_grid_container(lxb_dom_element_t *el)
+{
+    return css_computed_display_is(el, CSS_KEYWORD_GRID) || css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID);
+}
+
+/* css-grid-1 §6 "Grid Items"' anonymous items of grid container `el`, the same way, at the place core/layout/
+   grid_anonymous_item.h gives each. */
+static bool bp_anon_grid_line_boxes_ask(lxb_dom_element_t *el)
+{
+    BoxTreeChild c = box_tree_first_child(el);
+    lxb_dom_node_t *item;
+    CssPx x, y, w, h;
+
+    while ((item = grid_item_next(el, &c)) != NULL)
+        if (grid_item_element(item) == NULL &&
+            (!grid_anonymous_item_box_ask(el, item, &x, &y, &w, &h) ||
+             !line_box_glyphs_ask(el, flex_item_text_sequence_run(el, item), line_box_available_width_stated(w))))
+            return false;
+    return true;
+}
+
+static bool bp_anon_grid_line_boxes(BpState *st, lxb_dom_element_t *el)
+{
+    BoxTreeChild c = box_tree_first_child(el);
+    lxb_dom_node_t *item;
+    CssPx x0, y0, x, y, w, h;
+    bool ok = true, any = false;
+
+    LAYOUT_READ(bp_anon_grid_line_boxes_ask(el));
+    bp_scrolled_content_origin(el, &x0, &y0);
+    while (ok && (item = grid_item_next(el, &c)) != NULL) {
+        if (grid_item_element(item) != NULL) continue;
+        any = true;
+        LAYOUT_READ(grid_anonymous_item_box_ask(el, item, &x, &y, &w, &h));
+        ok = bp_context_step_7_2_1(st, el, flex_item_text_sequence_run(el, item), line_box_available_width_stated(w),
+                                   css_px_add(x0, x), css_px_add(y0, y));
+    }
+    if (!any) bp_decline(st, BOX_PAINT_DECLINE_NO_INLINE_CONTEXT);
+    return ok;
+}
+
 static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
 {
     BlockFlowAnonBox *v;
@@ -2059,6 +2102,7 @@ static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
 
     if (bp_is_table_part(el)) return bp_anon_cell_line_boxes(st, el);
     if (flex_item_display_is_flex_container(css_computed_display(el))) return bp_anon_flex_line_boxes(st, el);
+    if (bp_is_grid_container(el)) return bp_anon_grid_line_boxes(st, el);
 
     if (block_flow_establishes_inline_context_served(el, "core/paint/box_paint.c's box_paint_ready")) {
         BlockFlowRun whole;
@@ -2337,6 +2381,7 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
 
     if (bp_is_table_part(el)) return bp_anon_cell_line_boxes_ask(el);
     if (flex_item_display_is_flex_container(css_computed_display(el))) return bp_anon_flex_line_boxes_ask(el);
+    if (bp_is_grid_container(el)) return bp_anon_grid_line_boxes_ask(el);
 
     if (!block_flow_establishes_inline_context_ask(el, &establishes)) return false;
     if (establishes) {

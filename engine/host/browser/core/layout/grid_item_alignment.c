@@ -11,12 +11,16 @@
 #include "core/layout/used_value.h"
 
 /* css-align-3 §6.1's `auto`: "It behaves as the computed justify-items value of the parent box (minus any
-   legacy keywords) otherwise", and `align-self`'s twin over `align-items`; a bare `legacy` is `normal`. */
+   legacy keywords) otherwise", and `align-self`'s twin over `align-items`; a bare `legacy` is `normal`. An anonymous item (`item` NULL) has the initial
+   `auto`. */
 static CssAlign gia_self(lxb_dom_element_t *container, lxb_dom_element_t *item, bool vertical)
 {
-    CssAlign a = css_computed_align(item, vertical ? "align-self" : "justify-self");
+    CssAlign a;
 
-    if (a.value != CSS_KEYWORD_AUTO) return a;
+    if (item != NULL) {
+        a = css_computed_align(item, vertical ? "align-self" : "justify-self");
+        if (a.value != CSS_KEYWORD_AUTO) return a;
+    }
     a = css_computed_align(container, vertical ? "align-items" : "justify-items");
     if (a.value == CSS_KEYWORD_LEGACY && !a.legacy) a.value = CSS_KEYWORD_NORMAL;
     return a;
@@ -77,6 +81,38 @@ static double gia_share(lxb_dom_element_t *container, lxb_dom_element_t *item, C
     return share;
 }
 
+/* The offset of a margin box of extent `extent` in an area of extent `area`, by the share `share` its alignment `a` gives
+   it. css-align-3 §4.4's `safe`: an overflowing subject is aligned "as if the alignment mode were flow-start", which is
+   `start` here. */
+static CssPx gia_offset(CssAlign a, double share, bool ltr, CssPx area, CssPx extent)
+{
+    CssPx free_space = css_px_sub(area, extent);
+
+    if (a.overflow == CSS_KEYWORD_SAFE && free_space.px < 0.0) share = ltr ? 0.0 : 1.0;
+    return css_px_scale(free_space, share);
+}
+
+bool grid_anonymous_item_stretches(lxb_dom_element_t *container, bool vertical)
+{
+    CssKeyword k = gia_self(container, NULL, vertical).value;
+
+    return k == CSS_KEYWORD_NORMAL || k == CSS_KEYWORD_STRETCH;
+}
+
+CssPx grid_anonymous_item_alignment_offset(lxb_dom_element_t *container, CssPx area, CssPx extent, bool vertical)
+{
+    CssAlign a = gia_self(container, NULL, vertical);
+    bool ltr = vertical || css_computed_keyword_is(container, "direction", CSS_KEYWORD_LTR);
+    char buf[160];
+
+    if (a.value == CSS_KEYWORD_BASELINE)
+        DFAILF("%s has an anonymous grid item in baseline self-alignment, which css-grid-1 §10.3 and §10.4 hand to "
+               "css-align-3 §9.3's baseline-sharing groups. BUILD them over the grid's rows and columns",
+               box_subject(container, buf, sizeof buf));
+    /* It inherits its container's writing mode and direction, so its own start side is the container's. */
+    return gia_offset(a, gia_share(container, container, a, vertical, ltr), ltr, area, extent);
+}
+
 /* Named residual: css-align-3 §4.4.1.3 "All Other Alignment"'s second rule — an overflowing subject that would
    extend into its nearest scroll container's unscrollable region has that overflow biased to the other side —
    is not covered; the default overflow alignment is taken as unsafe, as core/layout/flex_position.c takes it.
@@ -87,7 +123,7 @@ bool grid_item_self_alignment_offset_ask(lxb_dom_element_t *container, lxb_dom_e
                                          bool vertical, CssPx *out)
 {
     CssAlign a = gia_self(container, item, vertical);
-    CssPx margin_box, free_space;
+    CssPx margin_box;
     bool ltr = vertical || css_computed_keyword_is(container, "direction", CSS_KEYWORD_LTR);
     double share;
     char buf[160];
@@ -105,11 +141,7 @@ bool grid_item_self_alignment_offset_ask(lxb_dom_element_t *container, lxb_dom_e
     if (!used_value_margin_edge_ask(item, vertical, &margin_box) || !item_edges_wrapper_extent_ask(item)) return false;
     /* A table item's wrapper holds its captions outside the table box (core/layout/item_edges.h). */
     margin_box = css_px_add(margin_box, item_edges_wrapper_extent(item, vertical));
-    free_space = css_px_sub(area, margin_box);
-    /* css-align-3 §4.4's `safe`: an overflowing subject is aligned "as if the alignment mode were flow-start",
-       which is `start` here. */
-    if (a.overflow == CSS_KEYWORD_SAFE && free_space.px < 0.0) share = ltr ? 0.0 : 1.0;
-    *out = css_px_scale(free_space, share);
+    *out = gia_offset(a, share, ltr, area, margin_box);
     return true;
 }
 
