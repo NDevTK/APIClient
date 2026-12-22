@@ -427,12 +427,16 @@ void engine_person_fragment(const char *url);
 void engine_person_resize(uint32_t display_call);
 /* A key the person pressed or released in the presented window, in UI Events §3.5.1 Interface KeyboardEvent's
    terms: the key and code values, the §3.5.2 location constant, the §7.3.1 legacy keyCode, the ENGINE_KEY_*
-   modifiers held, whether it repeats, and the text the press enters ("" for a release and for a press that enters
-   none). The strings are NUL-terminated and borrowed. */
-#define ENGINE_KEY_SHIFT   1u
-#define ENGINE_KEY_CONTROL 2u
-#define ENGINE_KEY_ALT     4u
-#define ENGINE_KEY_META    8u
+   modifiers held and locks on, whether it repeats, and the text the press enters ("" for a release and for a press
+   that enters none). The strings are NUL-terminated and borrowed. */
+#define ENGINE_KEY_SHIFT     1u
+#define ENGINE_KEY_CONTROL   2u
+#define ENGINE_KEY_ALT       4u
+#define ENGINE_KEY_META      8u
+#define ENGINE_KEY_ALT_GRAPH 16u
+#define ENGINE_KEY_CAPS_LOCK 32u
+#define ENGINE_KEY_NUM_LOCK  64u
+#define ENGINE_KEY_ALL       127u
 typedef struct {
     bool        pressed, repeat;
     const char *key, *code, *text;

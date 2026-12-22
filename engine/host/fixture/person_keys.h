@@ -26,18 +26,22 @@ static inline void person_keys_event(bool pressed, const char *key, const char *
 }
 
 /* The mouse's act `name`, "MouseDown 30,12,2" (its click count, 1 where left out), "MouseMove 40,20" or "MouseUp 40,20", of
-   the first button with `modifiers` held. False for another name. */
+   the first button with `modifiers` held, and "MiddleDown 30,12" or "RightDown 30,12" of the others. False for another name. */
 static inline bool person_keys_mouse(uint32_t doc, const char *name, uint32_t modifiers)
 {
-    static int clicks;
+    static const char *const BUTTONS[] = { "Mouse", "Middle", "Right" };
+    static int clicks, button;
     static uint32_t act;
     static double was_x, was_y;
     EnginePointer p = { .modifiers = modifiers };
-    int x, y;
+    const char *what;
+    int x, y, b;
 
-    if (strncmp(name, "Mouse", 5) != 0) return false;
-    p.kind = name[5] == 'D' ? ENGINE_POINTER_PRESS : name[5] == 'U' ? ENGINE_POINTER_RELEASE : ENGINE_POINTER_MOVE;
-    if (p.kind == ENGINE_POINTER_PRESS) clicks = 1;
+    for (b = 0; b < 3 && strncmp(name, BUTTONS[b], strlen(BUTTONS[b])) != 0; b++) {}
+    if (b == 3) return false;
+    what = name + strlen(BUTTONS[b]);
+    p.kind = *what == 'D' ? ENGINE_POINTER_PRESS : *what == 'U' ? ENGINE_POINTER_RELEASE : ENGINE_POINTER_MOVE;
+    if (p.kind == ENGINE_POINTER_PRESS) clicks = 1, button = b;
     CHECK(sscanf(strchr(name, ' '), " %d,%d,%d", &x, &y, &clicks) >= 2, "a fixture's mouse act names no point");
     p.client_x = p.screen_x = x;
     p.client_y = p.screen_y = y;
@@ -47,7 +51,8 @@ static inline bool person_keys_mouse(uint32_t doc, const char *name, uint32_t mo
     }
     was_x = x;
     was_y = y;
-    p.buttons = p.kind != ENGINE_POINTER_RELEASE && clicks > 0;
+    p.button = p.kind == ENGINE_POINTER_MOVE ? 0 : button;
+    p.buttons = p.kind != ENGINE_POINTER_RELEASE && clicks > 0 ? button == 0 ? 1 : button == 1 ? 4 : 2 : 0;
     p.clicks = p.kind == ENGINE_POINTER_MOVE ? 0 : clicks;
     p.act = ++act;
     if (p.kind == ENGINE_POINTER_RELEASE) clicks = 0;

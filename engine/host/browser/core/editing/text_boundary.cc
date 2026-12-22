@@ -34,6 +34,11 @@ icu::BreakIterator *Words(const uint16_t *s, size_t n) {
   return IteratorOver(icu::BreakIterator::createWordInstance, &held, s, n);
 }
 
+icu::BreakIterator *Sentences(const uint16_t *s, size_t n) {
+  static icu::BreakIterator *held;
+  return IteratorOver(icu::BreakIterator::createSentenceInstance, &held, s, n);
+}
+
 bool IsLineBreak(UChar c) { return c == '\n' || c == '\r'; }
 bool IsWhitespace(UChar c) { return c == 0x00A0 || c == ' ' || c == '\n' || c == '\t'; }
 // position_units_word.cc's IsWordBreak and IsWordBoundary.
@@ -156,6 +161,18 @@ size_t text_boundary_previous_word(const uint16_t *s, size_t n, size_t at) {
     if (IsWordBreak(s[to])) return to;
   }
   return 0;
+}
+
+size_t text_boundary_next_sentence(const uint16_t *s, size_t n, size_t at) {
+  if (at == n) return n;
+  int32_t to = Sentences(s, n)->following(static_cast<int32_t>(at));
+  return to == icu::BreakIterator::DONE ? n : static_cast<size_t>(to);
+}
+
+size_t text_boundary_previous_sentence(const uint16_t *s, size_t n, size_t at) {
+  if (at == 0) return 0;
+  int32_t to = Sentences(s, n)->preceding(static_cast<int32_t>(at));
+  return to == icu::BreakIterator::DONE ? 0 : static_cast<size_t>(to);
 }
 
 void text_boundary_word_around(const uint16_t *s, size_t n, size_t at, int before, size_t *start, size_t *end) {

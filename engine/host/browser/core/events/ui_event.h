@@ -55,6 +55,9 @@ bool    ui_event_modifier_state(JSContext *ctx, JSValueConst ev, const char *nam
 /* Writes `ev`'s `detail` and key modifier state onto `init`, a converted dictionary (idl_slots_new), as the members
    that initialize them. */
 void    ui_event_state_to_init(JSContext *ctx, JSValueConst ev, JSValueConst init);
+/* Writes the held modifiers and locks of a person's act (`held`, ENGINE_KEY_* bits) onto `init`, a converted
+   dictionary, as the EventModifierInit members that initialize them. */
+void    ui_event_init_held(JSContext *ctx, JSValueConst init, uint32_t held);
 JSValue ui_event_get_modifier_state(JSContext *ctx, JSValueConst ev, JSValueConst key_arg);
 
 /* The two shared levels of the dictionaries, spliced into each derived list in Web IDL §3.2.17's read order: a
