@@ -1578,6 +1578,11 @@ typedef struct {
 } EngineLadderTaskCensus;
 void engine_ladder_task_census(EngineLadderTaskCensus *out);
 
+/* The switches by what became of the member the thread left: it ended, it waits, or it could run on and a member that
+   ranks above it took the thread, apart where it had forked since it was dispatched. Lifetime. */
+typedef struct { long ended, waiting, unseated, unseated_forked; } EngineSwitchCensus;
+EngineSwitchCensus engine_switch_census(void);
+
 /* The frontier's own numbers as one reading, filled in one call so no caller assembles them from two instants;
  * solver/result.c renders it onto the result document, so every host sees it, not only run_scheduler's line.
  * Rows are lifetime counts of this instance unless stated. Deliberately absent: the orphan drive count
@@ -1665,6 +1670,7 @@ typedef struct {
     long host_answered;      /* …and the one delivery that settled each: `answered <= asked` is asserted */
     long answer_standbys;    /* standbys left before a peer answer was taken (flow_answer_standby) */
     long answer_standbys_retired; /* flows retired on a peer's exhaustion (engine_host_exhausted) */
+    long drive_rows_retired;      /* drive rows retired with every choice made (flow.h's `row`) */
     long cands_contradicted;      /* candidates retired because their delivery contradicted a recorded arm */
     long cands_measured;          /* candidates retired once they emitted their search's measurement */
     long cuts_shed;               /* held snapshots released (engine_shed_standby, solver/source_cut.h) */

@@ -240,6 +240,11 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
    candidate's own writes said, its visits and address parks, its first agent's work, its drive's claim, call and product count (its chain is
    the 'o' records) and its page epoch. A Flow scalar a same-build restore installs and no other record writes is a line here;
    the bounds are the values the field takes, so a record outside them is refused. */
+/* What a drive row (Flow's `row`) still holds: the acts of the listeners its world holds, the uncalled bodies born
+   since its path last left a row, every uncalled body, whether its next choice is a body where both stand, and
+   whether the row is a flow with nothing else to run, which ends after its last choice. */
+enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_NEXT = 8, FLOW_ROW_ENDS = 16,
+       FLOW_ROW_ALL = 31 };
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
     X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, in_compile, 0, 1) \
@@ -254,7 +259,10 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
     X(int, route_slots_end, 0, INT32_MAX) \
     X(int, orphan_claim_at, 0, INT32_MAX) X(int, orphan_want, 0, 1) X(int, orphan_seated, 0, 1) \
     X(int, orphan_argc, 0, INT32_MAX) X(int, dispatch_due, 0, 1) X(int, call_pos, 0, INT32_MAX) \
-    X(int64_t, orphan_seen, 0, INT64_MAX) X(int64_t, page_epoch, 0, INT64_MAX - 1)
+    X(int64_t, orphan_seen, 0, INT64_MAX) X(int64_t, page_epoch, 0, INT64_MAX - 1) \
+    X(int, row, 0, FLOW_ROW_ALL) X(int64_t, row_acts_at, 0, INT64_MAX) X(int64_t, row_seeds_at, 0, INT64_MAX) \
+    X(int64_t, row_since, 0, INT64_MAX) X(int64_t, row_act_seen, 0, INT64_MAX) X(int64_t, row_seed_seen, 0, INT64_MAX) \
+    X(int64_t, rows_left, 0, INT64_MAX)
 
 /* Every field and handle cold_park_flow reads off a flow, as its pointers and counts, zero-filled before
    assignment so two compare with memcmp. flow_release_bulk records it, and the sale asserts the flow still reads
@@ -611,14 +619,15 @@ typedef struct Flow {
     JSValue orphan_claim_fn;
     /* The closures born on this flow's path whose body had not entered in its timeline, the first of each body
        (engine.c's engine_orphan_hold): a nested declaration's closure dies with its enclosing call's frame, and
-       holding it lets a take hand it over with the cells that call computed. A list of immutable [closure, next]
-       Arrays, JS_UNDEFINED when empty, shared by a fork's arms and rebuilt without bodies that have since entered
+       holding it lets a take hand it over with the cells that call computed. A list of immutable [closure, next,
+       page epoch at its birth] Arrays, JS_UNDEFINED when empty, shared by a fork's arms and rebuilt without bodies that have since entered
        (engine_orphan_held_prune). Owned. */
     JSValue orphan_held;
     /* Those closures in the order a take hands them over (quickjs.h's JS_OrphanListExtend), read from the cells at an
        ask and extended by the cells born since; shared by a fork's arms. `orphan_taker` is this path's place in it. An
        ask makes either again from the cells alone, so a write drops both. Owned. */
     JSOrphanList *orphan_list;
+    JSOrphanList *orphan_fresh;   /* a drive row's bodies born since its path last left one (`row_since`), likewise */
     JSOrphanTaker *orphan_taker;
     /* How many drives of this body's identity (solver/novelty.h's NOVELTY_DRIVE: quickjs's content locator)
        were explored when this drive was seeded: the product's, from every other document and session of this
@@ -706,6 +715,18 @@ typedef struct Flow {
        is handed over once per task boundary, and again at a later one once that code has written state the body
        may read, as an act is offered again (`acts_asked`). */
     int64_t page_epoch;
+    /* A drive row: the world as it stood at one task boundary, kept to make the drives that boundary offers, one each
+       time the order picks it (FLOW_ROW_*, 0 for a world that runs). The world that left it goes on without them, so
+       a page's own run waits for no drive, and a drive exists only once it is to run. A row runs no page code and
+       lands no answer. Its two kinds of choice take turns while it holds both, which is a function of its path. It
+       ranks as the better of its kinds, each taken to be worth what the last drive it made was and one more explored
+       (`row_act_seen`, `row_seed_seen`, read as `orphan_seen`), so a drive it made is served before it. Before its
+       first, a row counts the drives its path called where bodies were born since the last row, and otherwise the rows
+       its path left (`rows_left`): a later row of one path offers what the earlier ones did in a later state.
+       `row_acts_at` and `row_seeds_at`: the page epoch, plus one, whose acts and whose bodies this path left to a
+       row last, 0 for none; `row_since`: the `row_seeds_at` before a row's own, which its fresh bodies are born past. */
+    int row;
+    int64_t row_acts_at, row_seeds_at, row_since, row_act_seen, row_seed_seen, rows_left;
 
     /* Has this flow's recipe been written to the park document? A per-flow fact because a partial self-park
        writes and releases the lowest-value tail while the engine keeps running. flow_release reads it (a
@@ -2224,6 +2245,12 @@ int64_t flow_picks_lifetime(void);
 int flow_in_index(const Flow *f);
 /* Lifetime arrival and departure counts for this instance; see the census rows for the reading and identity. */
 int64_t flow_arrivals(void);
+/* One dispatch in 1024 read for what a nearer member of equal rank would have cost: `level` counts those whose
+   order ranks some other member level with the one picked, its date apart; `cost` is the entries their switches
+   touch (cow_install_cost) and `least` the fewest a switch to a level member touches. */
+typedef struct { long picks, level, cost, least; } FlowTieSample;
+FlowTieSample flow_tie_sample(void);
+void flow_tie_sample_take(const Flow *best);
 int64_t flow_departures(void);
 /* The third arm of the departure total: members still standing when this instance's registry went down. The
    other arms (`finished`, `sold`) are engine.c's, so the partition is asserted in the frontier census, where a
@@ -2434,6 +2461,8 @@ void     flow_paid_at(const Flow *f, int i, FlowPaidKind *kind, uint64_t *key, u
 void     flow_paid_put(Flow *f, FlowPaidKind kind, uint64_t key, uint64_t len, uint64_t amount);
 /* A just-seeded drive's product count (flow.h's `orphan_seen`), re-keyed and raised as a rank change. */
 void  flow_set_orphan_seen(Flow *f, int64_t seen);
+/* Ranks the drive row `f` as its next choice (Flow's `row`), after either kind's count or its turn moved. */
+void flow_row_rank(Flow *f);
 /* …and a drive count a cold restore installed (cold.c's park_member_keep), re-keyed the same way. */
 void  flow_orphan_seen_restored(Flow *f);
 /* The member stands at a code site (FlowSite's identity): a code position named by quickjs's JS_RunningSiteHash
