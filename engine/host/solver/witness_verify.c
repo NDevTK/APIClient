@@ -117,7 +117,7 @@ static Verify *append(const char *key, const char *src, const char *payload, con
     v->head = head ? reclaim_strdup(head) : NULL;
     v->gsrc = v->gval = v->ghead = NULL;
     v->ng = v->gcap = 0;
-    v->seeded = 0;
+    v->seeded = v->observed = 0;
     v->composed = 1;
     v->vc = NULL;
     v->observe = v->dident = NULL;
