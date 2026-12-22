@@ -32,7 +32,9 @@ static void probes_innertext(const char *js, Probe *tab, int *n) {
 
         snprintf(quoted, sizeof quoted, "\"%s\"", R[i].addr);
         fold_row(&t, &w, !!strstr(js, quoted), "NOT REACHED: there is no record of the row's address");
-        fold_row(&t, &w, param_value_is(js, R[i].addr, "v", R[i].want), R[i].why);
+        /* A row of the fork is an arm's own. */
+        fold_row(&t, &w, strstr(R[i].addr, "/api/itG/") ? param_value_is(js, R[i].addr, "v", R[i].want)
+                         : param_unforced_is(js, R[i].addr, "v", R[i].want), R[i].why);
         /* The key is a literal of the document, which computes the last segment of the fork's two addresses. */
         rows[i] = (Probe){ R[i].row, t, strncmp(R[i].addr, "/api/itG/", 9) ? R[i].addr : "/api/itG/",
                            SESS_EXPLORE, w };

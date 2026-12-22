@@ -30,7 +30,7 @@ static void probes_inputparts(const char *js, Probe *tab, int *n) {
           "a control's size or baseline is not Chrome's" },
     };
     Probe rows[COUNTOF(R)];
-    char quoted[384];
+    char quoted[64];
     unsigned i;
 
     for (i = 0; i < COUNTOF(R); i++) {
@@ -39,9 +39,7 @@ static void probes_inputparts(const char *js, Probe *tab, int *n) {
 
         snprintf(quoted, sizeof quoted, "\"%s\"", R[i].addr);
         fold_row(&t, &w, !!strstr(js, quoted), "NOT REACHED: there is no record of the row's address");
-        /* The unforced run's request, whose address holds each environment fact's example. */
-        snprintf(quoted, sizeof quoted, "https://x.test%s?v=%s", R[i].addr, R[i].want);
-        fold_row(&t, &w, tf_seen_unforced(quoted), R[i].why);
+        fold_row(&t, &w, param_unforced_is(js, R[i].addr, "v", R[i].want), R[i].why);
         rows[i] = (Probe){ R[i].row, t, "/api/ipart/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));

@@ -23,7 +23,9 @@ static void probes_texttransform(const char *js, Probe *tab, int *n) {
 
         snprintf(quoted, sizeof quoted, "\"%s\"", R[i].addr);
         fold_row(&t, &w, !!strstr(js, quoted), "NOT REACHED: there is no record of the row's address");
-        fold_row(&t, &w, param_value_is(js, R[i].addr, "v", R[i].want), R[i].why);
+        /* A row of the fork is an arm's own. */
+        fold_row(&t, &w, strstr(R[i].addr, "/api/ttFork/") ? param_value_is(js, R[i].addr, "v", R[i].want)
+                         : param_unforced_is(js, R[i].addr, "v", R[i].want), R[i].why);
         if (i < 6) fold_row(&t, &w, !strstr(js, "\"BAD:"), "a group disagreed with Chrome in some world; its `BAD:` value names where");
         rows[i] = (Probe){ R[i].row, t, i < 6 ? "/api/tt/" : "/api/ttFork/", SESS_EXPLORE, w };
     }

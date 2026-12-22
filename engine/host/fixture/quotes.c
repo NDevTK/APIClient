@@ -7,22 +7,22 @@ static void probes_quotes(const char *js, Probe *tab, int *n) {
     int depth_tt = 1, auto_tt = 1, ua_tt = 1, contain_tt = 1;
     fold_row(&depth_tt, &depth_why, !!strstr(js, "\"/api/qtdepth"),
              "NOT REACHED: there is no /api/qtdepth record, so the page's script did not run to its readings");
-    fold_row(&depth_tt, &depth_why, param_value_is(js, "/api/qtdepth", "v", "QTDEPTHOK"),
+    fold_row(&depth_tt, &depth_why, param_unforced_is(js, "/api/qtdepth", "v", "QTDEPTHOK"),
              "a quote item did not insert the mark of its depth, or did not move the depth, as Chrome 155 does (the "
              "record carries QTDEPTHBAD: with the widths that answered)");
     fold_row(&auto_tt, &auto_why, !!strstr(js, "\"/api/qtauto"),
              "NOT REACHED: there is no /api/qtauto record, so the page's script did not run to its readings");
-    fold_row(&auto_tt, &auto_why, param_value_is(js, "/api/qtauto", "v", "QTAUTOOK"),
+    fold_row(&auto_tt, &auto_why, param_unforced_is(js, "/api/qtauto", "v", "QTAUTOOK"),
              "`quotes: auto` did not choose a content language's marks, or their font, as Chrome 155 does (the "
              "record carries QTAUTOBAD: with the widths that answered)");
     fold_row(&contain_tt, &contain_why, !!strstr(js, "\"/api/qtcontain"),
              "NOT REACHED: there is no /api/qtcontain record, so the page's script did not run to its readings");
-    fold_row(&contain_tt, &contain_why, param_value_is(js, "/api/qtcontain", "v", "QTCONTAINOK"),
+    fold_row(&contain_tt, &contain_why, param_unforced_is(js, "/api/qtcontain", "v", "QTCONTAINOK"),
              "a `contain: style` element did not scope the quote depth or the counters below it as Chrome 155 "
              "does (the record carries QTCONTAINBAD: with the widths that answered)");
     fold_row(&ua_tt, &ua_why, !!strstr(js, "\"/api/qtua"),
              "NOT REACHED: there is no /api/qtua record, so the page's script did not run to its readings");
-    fold_row(&ua_tt, &ua_why, param_value_is(js, "/api/qtua", "v", "QTUAOK"),
+    fold_row(&ua_tt, &ua_why, param_unforced_is(js, "/api/qtua", "v", "QTUAOK"),
              "a `q` element's UA ::before or ::after rule, or `quotes`, did not compute as Chrome 155's does (the "
              "record carries QTUABAD: with the values that answered)");
     const Probe rows[] = {

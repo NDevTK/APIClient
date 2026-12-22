@@ -24,7 +24,7 @@ static void probes_imagebutton(const char *js, Probe *tab, int *n) {
 
         snprintf(quoted, sizeof quoted, "\"%s\"", R[i].addr);
         fold_row(&tt, &why, !!strstr(js, quoted), "NOT REACHED: there is no record of the row's address");
-        fold_row(&tt, &why, param_value_is(js, R[i].addr, "v", R[i].want), R[i].why);
+        fold_row(&tt, &why, param_unforced_is(js, R[i].addr, "v", R[i].want), R[i].why);
         rows[i] = (Probe){ R[i].row, tt, R[i].addr, SESS_EXPLORE, why };
     }
     fold_row(&src_tt, &src_why, emitted_record_has(js, "https://x.test/api/ibsrc.png", "\"door\":\"image-input\""),

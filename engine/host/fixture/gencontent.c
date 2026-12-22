@@ -7,12 +7,12 @@ static void probes_gencontent(const char *js, Probe *tab, int *n) {
     int box_tt = 1, text_tt = 1;
     fold_row(&box_tt, &box_why, !!strstr(js, "\"/api/gcbox"),
              "NOT REACHED: there is no /api/gcbox record, so the page's script did not run to its readings");
-    fold_row(&box_tt, &box_why, param_value_is(js, "/api/gcbox", "v", "GCBOXOK"),
+    fold_row(&box_tt, &box_why, param_unforced_is(js, "/api/gcbox", "v", "GCBOXOK"),
              "a ::before or ::after box was not generated, placed or sized as Chrome 155 does (the record carries "
              "GCBOXBAD: with the readings that answered)");
     fold_row(&text_tt, &text_why, !!strstr(js, "\"/api/gctext"),
              "NOT REACHED: there is no /api/gctext record, so the page's script did not run to its readings");
-    fold_row(&text_tt, &text_why, param_value_is(js, "/api/gctext", "v", "GCTEXTOK"),
+    fold_row(&text_tt, &text_why, param_unforced_is(js, "/api/gctext", "v", "GCTEXTOK"),
              "a ::before or ::after box's `content` text did not measure as Chrome 155's does (the record carries "
              "GCTEXTBAD: with the readings that answered)");
     const Probe rows[] = {

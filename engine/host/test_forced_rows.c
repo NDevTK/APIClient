@@ -53,11 +53,14 @@ int tf_seen_driven(const char *prefix, const char *driven) {
     return 0;
 }
 
+static int seen_is_unforced(const TfSeenLine *l) {
+    return !strcmp(l->driven, PENDING_DRIVEN_NO) && !strcmp(l->pinned, PENDING_PINNED_NO) &&
+           strcmp(l->prov, PENDING_PROVENANCE_FORCED) != 0;
+}
+
 int tf_seen_unforced(const char *prefix) {
     for (int i = 0; i < g_tf_seen_n; i++)
-        if (!strncmp(g_tf_seen[i].url, prefix, strlen(prefix)) && !strcmp(g_tf_seen[i].driven, PENDING_DRIVEN_NO) &&
-            !strcmp(g_tf_seen[i].pinned, PENDING_PINNED_NO) && strcmp(g_tf_seen[i].prov, PENDING_PROVENANCE_FORCED))
-            return 1;
+        if (!strncmp(g_tf_seen[i].url, prefix, strlen(prefix)) && seen_is_unforced(&g_tf_seen[i])) return 1;
     return 0;
 }
 
@@ -597,8 +600,121 @@ int body_field_is(const char *js, const char *url, const char *name, const char 
     return emitted_record_has(js, url, member) || emitted_record_has(js, url, known);
 }
 
+/* Whether `r`'s param `pname` has `val` among its values. */
+static int rec_holds(const EmittedRec *r, const char *pname, const char *val) {
+    const char *v = param_values_in(r, pname), *b;
+    size_t n, m = strlen(val);
+
+    while (v && (v = param_value_next(v, &b, &n)) != NULL)
+        if (n == m && memcmp(b, val, m) == 0) return 1;
+    return 0;
+}
+
+typedef enum { REC_ASSUMES_NOTHING, REC_ASSUMES_ENVIRONMENT, REC_ASSUMES_OTHER } RecAssumes;
+
+/* What the worlds of `r` assume, from its `assumes`, a list of one set of assumptions a world: nothing where some set is
+   empty, an environment fact where every set names one. */
+static RecAssumes rec_assumes(const EmittedRec *r) {
+    static const char key[] = "\"assumes\":[", env[] = "\"kind\":\"environment-arm\"";
+    const char *p = strstr(r->b, key), *end = r->b + r->n, *set = NULL;
+    int depth = 1, quoted = 0, all = 1;
+
+    CHECK(p != NULL && p < end, "an endpoint record carries no `assumes`, which endpoint_json_array writes for each");
+    for (p += sizeof key - 1; p < end && depth > 0; p++) {
+        if (quoted) {
+            if (*p == '\\') p++;
+            else if (*p == '"') quoted = 0;
+        } else if (*p == '"') {
+            quoted = 1;
+        } else if (*p == '[' && ++depth == 2) {
+            set = p;
+        } else if (*p == ']' && --depth == 1) {
+            const char *e = strstr(set, env);
+
+            if (p == set + 1) return REC_ASSUMES_NOTHING;
+            if (e == NULL || e >= p) all = 0;
+        }
+    }
+    CHECK(depth == 0, "an endpoint record's `assumes` does not end inside the record");
+    return all && set != NULL ? REC_ASSUMES_ENVIRONMENT : REC_ASSUMES_OTHER;
+}
+
+static char g_refusal[512];
+static int g_refused;
+
+const char *tf_refusal(void) { return g_refused ? g_refusal : NULL; }
+void tf_refusal_clear(void) { g_refused = 0; }
+
 int param_value_is(const char *js, const char *url, const char *pname, const char *val) {
+    EmittedRec r[EMITTED_REC_MAX];
+    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i, env = 0;
+
+    if (param_value_count_of(js, url, pname, val) == 0) return 0;
+    for (i = 0; i < n; i++) {
+        if (!rec_holds(&r[i], pname, val)) continue;
+        if (rec_assumes(&r[i]) != REC_ASSUMES_ENVIRONMENT) return 1;
+        env = 1;
+    }
+    DCHECK(env, "a value was counted in a statement none of whose records holds it");
+    if (!g_refused)
+        snprintf(g_refusal, sizeof g_refusal, "REFUSED: only a world that assumes an environment fact sent `%s=%s` to %s, so "
+                 "this says nothing of what the engine computed. Read it with param_unforced_is, or with "
+                 "param_env_arm_is where the row is about that arm", pname, val, url);
+    g_refused = 1;
+    return 1;
+}
+
+int param_env_arm_is(const char *js, const char *url, const char *pname, const char *val) {
     return param_value_count_of(js, url, pname, val) > 0;
+}
+
+static int hex_digit(char c) {
+    return c >= '0' && c <= '9' ? c - '0' : (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (c | 0x20) - 'a' + 10 : -1;
+}
+
+/* Whether the `n` bytes at `q`, a query's value, are `val`, as they stand or percent-decoded. */
+static int query_value_is(const char *q, size_t n, const char *val) {
+    size_t i, m = strlen(val), k = 0;
+
+    if (n == m && memcmp(q, val, n) == 0) return 1;
+    for (i = 0; i < n; i++, k++) {
+        int c = (unsigned char)q[i];
+
+        if (c == '%' && i + 2 < n && hex_digit(q[i + 1]) >= 0 && hex_digit(q[i + 2]) >= 0) {
+            c = hex_digit(q[i + 1]) * 16 + hex_digit(q[i + 2]);
+            i += 2;
+        }
+        if (k >= m || (unsigned char)val[k] != c) return 0;
+    }
+    return k == m;
+}
+
+int param_unforced_is(const char *js, const char *url, const char *pname, const char *val) {
+    EmittedRec r[EMITTED_REC_MAX];
+    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i;
+    size_t m = strlen(pname), gn;
+
+    for (i = 0; i < n; i++) {
+        const char *g = emitted_rec_grade(&r[i], &gn);
+
+        if ((gn != 6 || memcmp(g, "forced", 6) != 0) && rec_assumes(&r[i]) == REC_ASSUMES_NOTHING &&
+            rec_holds(&r[i], pname, val))
+            return 1;
+    }
+    for (i = 0; i < g_tf_seen_n; i++) {
+        const char *u = g_tf_seen[i].url, *path = strstr(u, "://"), *q;
+
+        path = path != NULL && url[0] == '/' ? strchr(path + 3, '/') : u;
+        if (path == NULL || strncmp(path, url, strlen(url)) != 0 || path[strlen(url)] != '?' ||
+            !seen_is_unforced(&g_tf_seen[i]))
+            continue;
+        for (q = path + strlen(url); *q == '?' || *q == '&'; q += strcspn(q, "&#")) {
+            q++;
+            if (strncmp(q, pname, m) == 0 && q[m] == '=' && query_value_is(q + m + 1, strcspn(q + m + 1, "&#"), val))
+                return 1;
+        }
+    }
+    return 0;
 }
 
 

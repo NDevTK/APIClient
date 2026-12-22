@@ -8,11 +8,11 @@ static void probes_histframe(const char *js, Probe *tab, int *n) {
     fold_value_only(&tt, &why, js, "/api/hf-pushed", "s", "c.b.k1", "a push changed the other's state or address");
     fold_value_only(&tt, &why, js, "/api/hf-pushed", "e", "3.2.1", "a Navigation does not list its own entries alone");
     fold_row(&ft, &fwhy, param_value_is(js, "/api/hf-back", "s", "a.null.h.tf"), "going back two from the page is wrong");
-    fold_row(&ft, &fwhy, param_value_is(js, "/api/hf-back", "s", "null.null.h.tf"),
+    fold_row(&ft, &fwhy, param_env_arm_is(js, "/api/hf-back", "s", "null.null.h.tf"),
              "going back three from the frame is wrong");
     fold_row(&ft, &fwhy, param_value_is(js, "/api/hf-after", "n", "3.3.a.d.k9"),
              "a push two steps back did not clear what was ahead");
-    fold_row(&ft, &fwhy, param_value_is(js, "/api/hf-after", "n", "2.2.null.d.k9"),
+    fold_row(&ft, &fwhy, param_env_arm_is(js, "/api/hf-after", "n", "2.2.null.d.k9"),
              "a push three steps back did not clear what was ahead");
     const Probe rows[] = { { "histframe-push", tt, "/api/hf-pushed", SESS_EXPLORE, why },
                            { "histframe-back", ft, "/api/hf-back", SESS_EXPLORE, fwhy } };

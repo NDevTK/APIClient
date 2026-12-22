@@ -27,7 +27,9 @@ static void probes_fontvariant(const char *js, Probe *tab, int *n) {
 
         snprintf(quoted, sizeof quoted, "\"%s\"", R[i].addr);
         fold_row(&t, &w, !!strstr(js, quoted), "NOT REACHED: there is no record of the row's address");
-        fold_row(&t, &w, param_value_is(js, R[i].addr, "v", R[i].want), R[i].why);
+        /* A row of the fork is an arm's own. */
+        fold_row(&t, &w, strstr(R[i].addr, "/api/fvFork/") ? param_value_is(js, R[i].addr, "v", R[i].want)
+                         : param_unforced_is(js, R[i].addr, "v", R[i].want), R[i].why);
         rows[i] = (Probe){ R[i].row, t, i < 8 ? "/api/fv/" : i < 10 ? R[i].addr : "/api/fvFork/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));

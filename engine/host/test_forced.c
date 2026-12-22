@@ -11106,6 +11106,17 @@ unsigned long g_probe_frontier_gen;
 long g_tf_walk_at_run = -1;
 
 
+/* Answers 0 for `row`, whose function read a value `param_value_is` refuses. The table keeps the text for its sample. */
+static void refuse_row(Probe *row) {
+    static char why[32][512];
+    static unsigned at;
+    char *text = why[at++ % COUNTOF(why)];
+
+    snprintf(text, sizeof why[0], "%s", tf_refusal());
+    row->ok = 0;
+    row->why = text;
+}
+
 /* Fill `out` with the rows this invocation carries and answer how many. Every row's `ok` is computed by the
    functions above from the same bytes, so the mid-run report and the final one are the same function of
    them. */
@@ -11133,7 +11144,9 @@ static int probes_eval(const char *js, Probe *out, int cap) {
         int from_ = np;                                                                      \
         DCHECK(full || k < sel.n, "a sample reached a probe function the full pass did not count"); \
         DCHECK(k < USHRT_MAX, "the probe table has more functions than a row's owner can name");   \
+        tf_refusal_clear();                                                                  \
         if (full || sel.keep[k]) fn(js, probes, &np);                                        \
+        for (int r_ = from_; tf_refusal() != NULL && r_ < np; r_++) refuse_row(&probes[r_]); \
         for (int r_ = from_; r_ < np; r_++) owner[r_] = (unsigned short)k;                   \
         k++;                                                                                 \
     } while (0)

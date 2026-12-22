@@ -33,7 +33,9 @@ static void probes_canvas2d(const char *js, Probe *tab, int *n) {
 
         snprintf(quoted, sizeof quoted, "\"%s\"", R[i].addr);
         fold_row(&t, &w, !!strstr(js, quoted), "NOT REACHED: there is no record of the row's address");
-        fold_row(&t, &w, param_value_is(js, R[i].addr, "v", R[i].want), R[i].why);
+        /* A row of the forks is an arm's own. */
+        fold_row(&t, &w, !strstr(R[i].addr, "/api/cv/") ? param_value_is(js, R[i].addr, "v", R[i].want)
+                         : param_unforced_is(js, R[i].addr, "v", R[i].want), R[i].why);
         rows[i] = (Probe){ R[i].row, t, i < COUNTOF(R) - 9 ? "/api/cv/" : i < COUNTOF(R) - 7 ? "/api/cvFork/" : "/api/cvInk/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));
