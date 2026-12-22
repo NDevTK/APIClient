@@ -65,7 +65,7 @@ pub enum Payload {
 pub struct RequestText {
     pub method: String,
     pub address: String,
-    /// The address with every part the page does not fix by its name, an example or not.
+    /// The address as a list labels it, every part the page does not fix by a name (`unnamed_part`), an example or not.
     pub template: String,
     /// The mark of each address part a param is, with its name.
     pub address_values: Vec<(String, String, Mark)>,
@@ -97,6 +97,27 @@ fn form_encoded(s: &str) -> String {
 
 fn as_it_is(s: &str) -> String {
     s.to_owned()
+}
+
+/// What a reader calls the part of an address after `part`, which the page's code names nothing: one of them by its
+/// identifier where `part` reads as a plural. A guess about the page, so a label and never a request's text.
+fn unnamed_part(part: &str) -> String {
+    let one = if let Some(stem) = part.strip_suffix("ies") {
+        Some(format!("{stem}y"))
+    } else if ["sses", "xes", "ches", "shes"]
+        .iter()
+        .any(|e| part.ends_with(e))
+    {
+        part.strip_suffix("es").map(str::to_owned)
+    } else if ["ss", "us", "is"].iter().any(|e| part.ends_with(e)) {
+        None
+    } else {
+        part.strip_suffix('s').map(str::to_owned)
+    };
+    match one.filter(|o| o.len() > 1) {
+        Some(one) => format!("{one} id"),
+        None => format!("{part} value"),
+    }
 }
 
 /// The last member a source's spelling names, or None: `{state}.user.id` ends in `id`.
@@ -490,15 +511,15 @@ impl RequestText {
             let hole = s.text.trim_start_matches('{').trim_end_matches('}');
             // A hole is called by the member its source names, or else after the part of the path before it.
             let argument = spelling.contains("orphan");
-            let wanted = last_member(spelling)
-                .filter(|_| !argument)
-                .unwrap_or_else(|| format!("{part}-value"));
+            let member = last_member(spelling).filter(|_| !argument);
+            let label = member.clone().unwrap_or_else(|| unnamed_part(part));
+            let wanted = member.unwrap_or_else(|| format!("{part}-value"));
             let of = |p: &&Param| p.location == "path" && p.name == hole;
             let (text, mark) = match a.params.iter().find(of) {
                 Some(p) => self.param(p, &wanted, spelling, attacker),
                 None => (format!("<{wanted}>"), Mark::Unknown),
             };
-            let _ = write!(template, "<{wanted}>");
+            let _ = write!(template, "<{label}>");
             self.address_values.push((wanted, text.clone(), mark));
             out.push_str(&text);
         }
@@ -858,6 +879,22 @@ mod tests {
             "{http}"
         );
         assert!(r.curl().contains("-H 'X-Empty;'"));
+    }
+
+    /// A part no code names is labelled by the plural before it, which is a label alone: the address that is copied and
+    /// sent keeps a placeholder of its own.
+    #[test]
+    fn an_unnamed_part_of_an_address() {
+        for (part, label) in [
+            ("alerts", "alert id"),
+            ("companies", "company id"),
+            ("boxes", "box id"),
+            ("status", "status value"),
+            ("address", "address value"),
+            ("me", "me value"),
+        ] {
+            assert_eq!(unnamed_part(part), label);
+        }
     }
 
     /// The query joins the address, each param's example in place, and a path hole is called by its member.
