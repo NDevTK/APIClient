@@ -1057,10 +1057,11 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/rk/pixel", "image/gif", "GIF89a" },
     { "https://x.test/rk/style", "text/css", "a{}" },
     { "https://x.test/rk/code", "text/javascript", "1" },
-    { "https://x.test/rk/rows?of=7&cb=rkTake", "text/javascript", "rkTake({n:5});" },
-    { "https://x.test/rk/more?cb=rkIn.go", "text/javascript", "/**/rkIn.go([1]);" },
-    { "https://x.test/rk/lib?onload=rkReady", "text/javascript", "(function(){ rkReady(1); })();" },
-    { "https://x.test/rk/plain?v=rkMissing", "text/javascript", "rkReady(2); fetch('/rk/ran');" },
+    /* fixture/namedcb.h's scripts. */
+    { "https://x.test/nc/rows?of=7&cb=ncTake", "text/javascript", "ncTake({n:5});" },
+    { "https://x.test/nc/more?cb=ncIn.go", "text/javascript", "/**/ncIn.go([1]);" },
+    { "https://x.test/nc/lib?onload=ncReady", "text/javascript", "(function(){ ncReady(1); })();" },
+    { "https://x.test/nc/plain?v=ncMissing", "text/javascript", "ncReady(2);" },
     /* fixture/csphop.h's requests, each answered over one redirect. */
     { "https://x.test/rr/f", "application/json", "{}", .to = "https://other.test/rr/f" },
     { "https://x.test/rr/x", "application/json", "{}", .to = "https://other.test/rr/x" },
@@ -2609,6 +2610,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttcode.h"
 #include "fixture/framing.h"
 #include "fixture/recordkind.h"
+#include "fixture/namedcb.h"
 #include "fixture/operation.h"
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
@@ -3418,6 +3420,7 @@ TF_DOCS[] = {
     { "ttcode", HTML_TTCODE },
     { "framing", HTML_FRAMING },
     { "recordkind", HTML_RECORDKIND },
+    { "namedcb", HTML_NAMEDCB },
     { "operation", HTML_OPERATION },
     { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
