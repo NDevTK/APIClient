@@ -987,7 +987,8 @@ static void park_rec_scalars(const Flow *f)
 static unsigned char *g_park_refires;
 static int g_park_refires_n;
 
-/* A re-fire a member's 'c' record names, once per document (cold.h's 'F'): `F<marker>,<hex recipe text>`. */
+/* A re-fire a member's 'c' record names, once per document (cold.h's 'F'): `F<marker>,<leaner>,<hex recipe text>`,
+   `leaner` 1 or 0 (solve_refire_leaner). */
 static void park_rec_refire(int refire)
 {
     const char *digest, *marker;
@@ -1007,7 +1008,7 @@ static void park_rec_refire(int refire)
     park_open_rec();
     park_str("F");
     park_str(marker);
-    park_str(",");
+    park_str(solve_refire_leaner(refire) ? ",1," : ",0,");
     park_hex(text);
     free(text);
     g_park_refires[refire - 1] = 1;
@@ -6474,10 +6475,12 @@ static void park_refire_read(const char *p, const char *end, ParkRefires *in, Co
     e = &in->r[in->n++];
     memcpy(e->marker, q, SOLVE_WITNESS_MARKER_DIGITS);
     e->marker[SOLVE_WITNESS_MARKER_DIGITS] = 0;
-    text = park_unhex(comma + 1, end);
-    len = (size_t)(end - comma - 1) / 2;
+    CHECK(end - comma > 3 && (comma[1] == '0' || comma[1] == '1') && comma[2] == ',',
+          "cold: an 'F' record does not say whether it leaves an act out");
+    text = park_unhex(comma + 3, end);
+    len = (size_t)(end - comma - 3) / 2;
     recipe_digest_hex(text, len, e->digest);
-    e->refire = solve_refire_resumed(text, len, e->marker, &why);
+    e->refire = solve_refire_resumed(text, len, e->marker, comma[1] == '1', &why);
     free(text);
     c->refires++;
     if (!e->refire) c->refires_refused++;
