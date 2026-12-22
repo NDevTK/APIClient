@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "solver/bookkeeping.h"   /* what a switch walks, in dev builds */
+#include "solver/cow_audit.h"   /* a write no delta takes, told to an audited turn */
 
 /* ONE CAPTURED SLOT IS TWO STATES OF IT, AND A STATE IS A PAIR: does the slot EXIST, and — only then — what
    DESCRIPTOR does it hold. The baseline's pair is (existed, base), read once at capture and restored by unapply;
@@ -1219,9 +1220,21 @@ const char *cow_composing_capture_row(uint32_t i, long *n)
 
 uint32_t cow_composing_capture_rows(void) { return g_composing_cap; }
 
+/* A write inside cow_engine_write_begin's bracket is one every world shares by design, so an audited turn is told
+   which object it reached and reports no difference there. */
+static void cow_note_engine_write(JSValueConst obj)
+{
+#if APICLIENT_DEV
+    if (g_engine_write_depth && cow_audit_on() && !cow_hooks_off()) cow_audit_engine_wrote(JS_VALUE_GET_PTR(obj));
+#else
+    (void)obj;
+#endif
+}
+
 void cow_capture_hook(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     COW_REFUSE_RELEASE_WRITE("a property slot");
     COW_CHECK_COMPILE_STINT(obj, "a property slot");
+    cow_note_engine_write(obj);
     /* The engine's cow_capture routes a typed array's index to the buffer's byte entry before this hook, so a
        slot entry here would name storage that entry owns. */
     DCHECK(!(JS_GetTypedArrayType(obj) >= 0 && JS_AtomIsIndexName(atom)),
@@ -1284,6 +1297,7 @@ void cow_capture_hook(JSContext *ctx, JSValueConst obj, JSAtom atom) {
 void cow_capture_arr_append(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     COW_REFUSE_RELEASE_WRITE("an array element");
     COW_CHECK_COMPILE_STINT(obj, "an array element");
+    cow_note_engine_write(obj);
     if (cow_hooks_off() || !g_current) return;
     CowDelta *d = g_current;
     if (JS_ObjFlowGen(obj) > d->fork_gen) return;
@@ -1305,6 +1319,7 @@ void cow_capture_arr_append(JSContext *ctx, JSValueConst obj, JSAtom atom) {
    leaves both UNDEFINED, for the reason the CowEntry comment gives. Unapply deletes, apply re-adds. */
 void cow_capture_map_add(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val) {
     COW_CHECK_COMPILE_STINT(obj, "a collection entry");
+    cow_note_engine_write(obj);
     if (cow_hooks_off() || !g_current) return;
     CowDelta *d = g_current;
     if (JS_ObjFlowGen(obj) > d->fork_gen) return;   /* flow-private skip — the O(shared-state) invariant */
@@ -1336,6 +1351,7 @@ void cow_capture_map_add(JSContext *ctx, JSValueConst obj, JSValueConst key, JSV
    weak one holds them in a cell instead. Flow-private collections are skipped. */
 void cow_capture_map_mutate(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst old_val, JSValueConst val, int op, int pos) {
     COW_CHECK_COMPILE_STINT(obj, "a collection entry");
+    cow_note_engine_write(obj);
     if (cow_hooks_off() || !g_current) return;
     CowDelta *d = g_current;
     if (JS_ObjFlowGen(obj) > d->fork_gen) return;   /* flow-private skip */

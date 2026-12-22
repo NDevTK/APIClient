@@ -196,6 +196,7 @@
 #include "solver/witness_verify.h"   /* `strdomrest`'s act and rows: a composing verification sold and resumed */
 #include "solver/delivery_compose.h"  /* …and the compositions' census */
 #include "solver/fire_target.h"
+#include "solver/cow_audit.h"
 #include <lexbor/html/html.h>
 #include <lexbor/dom/dom.h>
 #include <math.h>     /* css-values-4 §10.9.2's signed zero and infinity, which only `signbit`/`isinf` can see */
@@ -21523,6 +21524,12 @@ int main(int argc, char **argv) {
        and the host's writer record both name another digest, so every member replays from its recipe. A residue
        another binary parked reads so without it. */
     int resume_other_build = arg_has(argc, argv, "--cold-resume-other-build");
+    /* Every flow's turn audited for a write to shared state no delta holds (solver/cow_audit.h). */
+    int audit_cow = arg_has(argc, argv, "--audit-cow");
+
+#if APICLIENT_DEV
+    if (audit_cow) cow_audit_enable();
+#endif
     int cold_doc = !doc_name && (cold_park_path || cold_resume_path || cold_whole_path);
     char *cold_residue = NULL;
     /* ONE OF THE TWO PER INVOCATION. The product's steady state is a session that resumes a residue AND
@@ -22155,6 +22162,11 @@ int main(int argc, char **argv) {
         }
     }
 
+#if APICLIENT_DEV
+    long leaks = audit_cow ? cow_audit_report(ctx) : 0;
+#else
+    long leaks = 0;
+#endif
     /* What the zone was shown of a named document's requests, each distinct address with the marks it is judged by
        once: engine/replaygate.mjs holds a resumed session's to the uninterrupted one's. */
     if (doc_name)
@@ -22551,5 +22563,7 @@ int main(int argc, char **argv) {
        "to null"), so a parameter for one would be a fact this call could only state wrongly. */
     tf_selftest_run_str("second_agent_selftest", TF_ORIGIN);
     /* `h_ok` is the conjunction over the rows this run could ask, so an unaskable row still exits 1. */
-    return (h_ok && !unasked[0] && !rs_unrunnable) ? 0 : 1;
+    if (leaks)
+        printf("[test-forced] the copy-on-write audit met %ld kinds of write no delta holds (@COWLEAK above)\n", leaks);
+    return (h_ok && !unasked[0] && !rs_unrunnable && !leaks) ? 0 : 1;
 }
