@@ -1999,6 +1999,11 @@ const ConcolicPred *concolic_strpred_read(const char *ident, int *n);
    test. Next diff builds: the receiver's string domain (domain_of) with the test as a member, asked whether each arm
    admits a String. Absence shows as: `p === 'a'` forking after `p.startsWith('b')` held. */
 int         concolic_strpred_outcome(JSValueConst cond);
+/* An ordering of a one-term affine value against a number is a question about that term's interval: what the
+   orderings this path took of the same term leave of it (1, 0, or -1 for both arms), and the arm taken, filed on the
+   term. Both in the terms of the predicate the branch asks. */
+int         concolic_ordinal_outcome(JSValueConst cond);
+void        concolic_ordinal_file(JSValueConst cond, int arm);
 /* THE OTHER HALF OF THE PATH CONSTRAINT. A predicate that pins nothing still narrows: taking the true arm of
    `if (cfg.admin)` says the value is truthy FOR THIS FLOW, and a bundle tests the same flag over and over. The
    branch records its outcome under `key` — which decide.c composes from the IDENTITY of the value the branch
