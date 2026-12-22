@@ -2239,6 +2239,12 @@ int64_t flow_picks_lifetime(void);
 int flow_in_index(const Flow *f);
 /* Lifetime arrival and departure counts for this instance; see the census rows for the reading and identity. */
 int64_t flow_arrivals(void);
+/* One dispatch in 1024 read for what a nearer member of equal rank would have cost: `level` counts those whose
+   order ranks some other member level with the one picked, its date apart; `cost` is the entries their switches
+   touch (cow_install_cost) and `least` the fewest a switch to a level member touches. */
+typedef struct { long picks, level, cost, least; } FlowTieSample;
+FlowTieSample flow_tie_sample(void);
+void flow_tie_sample_take(const Flow *best);
 int64_t flow_departures(void);
 /* The third arm of the departure total: members still standing when this instance's registry went down. The
    other arms (`finished`, `sold`) are engine.c's, so the partition is asserted in the frontier census, where a
