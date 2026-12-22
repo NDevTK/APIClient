@@ -1962,7 +1962,7 @@ static void cand_learn_path(Cand *e) {
        path's search facets shape and the other bases it filed facets on, captured while the facets are this
        flow's and composed by the route's first candidate (`compose`). */
     if (e->root) {
-        ConcolicCompose *head = concolic_compose_head(e->root);
+        ConcolicCompose *head = concolic_compose_head(e->root, e->src);
         HeadsTaken h = { 0 };
 
         concolic_path_gates(e->root, gate_learn, e);
