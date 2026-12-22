@@ -16,7 +16,7 @@ int64_t ms_body_bytes(const char *html) {
    world's stints have run part or all of its compile, which the paid work witnesses (`compile_paid_work`: a world
    charged compile work another world ran), and the compile is the body's: the tokenizer consumes the body once
    whichever worlds ran its stints, no world parses bytes another has parsed, and every world that reached the row
-   starts its program. The requests carry what the regular expression literal, the template object and the
+   starts its program but a verification's run that ended. The requests carry what the regular expression literal, the template object and the
    computed class keys of the shared parse evaluate to. */
 static void probes_compilejoin(const char *js, Probe *tab, int *n) {
     const char *h_why = NULL, *p_why = NULL, *s_why = NULL, *v_why = NULL, *ch_why = NULL, *ca_why = NULL,
@@ -24,7 +24,7 @@ static void probes_compilejoin(const char *js, Probe *tab, int *n) {
     int h_tt = 1, p_tt = 1, s_tt = 1, v_tt = 1, ch_tt = 1, ca_tt = 1, cv_tt = 1;
     static char h_buf[256], p_buf[256], s_buf[256], ca_buf[256];
     long reached = engine_module_rows_reached();
-    long starts = engine_module_starts();
+    long starts = engine_module_starts(), ended = tf_census_row(js, "_cold", "candsMeasured");
     int64_t consumed = engine_module_parse_bytes(), one = ms_body_bytes(HTML_COMPILEJOIN);
     EngineStepUnitRuns runs;
 
@@ -39,9 +39,11 @@ static void probes_compilejoin(const char *js, Probe *tab, int *n) {
              (long long)one);
     fold_row(&p_tt, &p_why, paid > 0, h_buf);
     fold_row(&p_tt, &p_why, consumed == one, p_buf);
-    snprintf(s_buf, sizeof s_buf, "%ld world(s) reached the module row and %ld started the module: a world that "
-             "stood inside the compile did not complete it, or fewer than two reached it", reached, starts);
-    fold_row(&s_tt, &s_why, reached >= 2 && starts == reached, s_buf);
+    /* A verification's run ends once its request is observed (solver/witness_verify.h), inside the compile too. */
+    snprintf(s_buf, sizeof s_buf, "%ld world(s) reached the module row, %ld started the module and %ld run(s) of a "
+             "verification ended early: a world that stood inside the compile did not complete it, or fewer than two "
+             "started it", reached, starts, ended);
+    fold_row(&s_tt, &s_why, starts >= 2 && starts <= reached && reached - starts <= ended, s_buf);
     fold_row(&v_tt, &v_why,
              param_value_is(js, "/api/cj-mod", "rx", "bbb") && param_value_is(js, "/api/cj-mod", "t", "x-y-z2") &&
                  param_value_is(js, "/api/cj-mod", "c", "10"),
