@@ -243,6 +243,22 @@ void mouse_event_state_to_init(JSContext *ctx, JSValueConst ev, JSValueConst ini
     ui_event_state_to_init(ctx, ev, init);
 }
 
+/* The client coordinate `which` (MD_CLIENT_X or MD_CLIENT_Y) of a MouseEvent. The sums over it run in C, on a number the
+   declaration converted; see the residual in md_init_slots. */
+static double md_client_px(JSContext *ctx, JSValueConst ev, int which)
+{
+    JSValue slots = md_slots(ctx, ev), v = JS_GetPropertyStr(ctx, slots, MD_SLOT[which]);
+    double client = 0.0;
+
+    JS_FreeValue(ctx, slots);
+    DCHECK(JS_IsNumber(v),
+           "a MouseEvent's client coordinate slot holds something that is not a number — a value carrying a domain "
+           "would be collapsed to its example by the C sum");
+    JS_ToFloat64(ctx, &client, v);
+    JS_FreeValue(ctx, v);
+    return client;
+}
+
 /* CSSOM View §10's pageX and pageY: the client coordinate plus the scroll offset of the event's Window. The
    branch on the dispatch flag states the same number, since clientX is relative to the viewport and scrollX is
    the viewport's place in the initial containing block. `magic` is the client coordinate of the axis. offsetX
@@ -253,30 +269,18 @@ void mouse_event_state_to_init(JSContext *ctx, JSValueConst ev, JSValueConst ini
    shows as: a listener that scrolls by 200 and then reads a pageY 200 larger. */
 static bool md_page_coord(JSContext *ctx, JSValueConst this_val, int magic, double *out)
 {
-    JSValue slots = md_slots(ctx, this_val), v;
     JSContext *view;
-    double client = 0.0, offset;
+    double offset;
 
     DCHECK(magic == MD_CLIENT_X || magic == MD_CLIENT_Y,
            "a §10 page coordinate was declared over a slot that is not one of the two client coordinates its "
            "steps add the scroll offset to");
-    if (!JS_IsObject(slots)) {
-        JS_FreeValue(ctx, slots);
-        return false;
-    }
-    v = JS_GetPropertyStr(ctx, slots, MD_SLOT[magic]);
-    JS_FreeValue(ctx, slots);
-    /* The sum runs in C on a number the declaration converted; see the residual in md_init_slots. */
-    DCHECK(JS_IsNumber(v),
-           "a MouseEvent's client coordinate slot holds something that is not a number — CSSOM VIEW §10's page "
-           "coordinate sums it in C, so a value carrying a domain would be collapsed to its example here");
-    JS_ToFloat64(ctx, &client, v);
-    JS_FreeValue(ctx, v);
+    if (!mouse_event_is(ctx, this_val)) return false;
     /* "if there is one, or zero otherwise": the event's `view`. A Window whose document is no longer presented
        is a different absence, which viewport_window_scroll answers. */
     view = ui_event_view_realm(ctx, this_val);
     offset = view ? viewport_window_scroll(view, /*vertical*/ magic == MD_CLIENT_Y) : 0.0;
-    *out = offset + client;
+    *out = offset + md_client_px(ctx, this_val, magic);
     return true;
 }
 
@@ -290,17 +294,12 @@ static JSValue js_md_get_page(JSContext *ctx, JSValueConst this_val, int magic)
 }
 
 /* CSSOM View §10's offsetX and offsetY. While the event is dispatched, the coordinate is relative to the
-   padding edge of the target, not the current target; otherwise it is pageX. The layout question rests between
-   activations on the state's own job.
+   padding edge of the target, not the current target; otherwise it is pageX. As in Chrome 159.0.8154.112 the point is
+   the client one, mapped into the target through the scroll positions and the transforms over it, which §10 ignores.
+   The layout question rests between activations on the state's own job.
 
    A target with no box (a Window, a Document, a Text node, `display: none`) has no padding edge and §10 says
    nothing for it; pageX is the answer, as in Chrome 159. */
-
-/* Named residual. Not covered: a target in a scrolled box or under a transform. core/layout/flow_position.h
-   answers every box unscrolled and untransformed; Chrome 159 maps the event's viewport position through both,
-   though §10 ignores transforms. The same position is missing for an event with no `view` on a scrolled page.
-   Next diff builds: clientX mapped into the target through its ancestors' scroll positions and the inverse of
-   its transforms. Absence shows as: a click in a list scrolled by 300 reading an offsetY 300 too small. */
 
 /* Named residual. Not covered: an inline target as Chrome 159 measures it, from the border box of the block
    that contains it, less the inline's own border. This takes the inline's first fragment. Next diff builds:
@@ -333,7 +332,7 @@ static int js_md_offset_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     LayoutJobDrive d;
     FlowPoint origin;
     JSValue target;
-    CssPx off;
+    CssPx off, at[2];
     double page;
 
     (void)argc; (void)argv; (void)cb_result; (void)out_cb; (void)out_argc;
@@ -371,9 +370,13 @@ static int js_md_offset_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         done = true;
     } else if (matched) {
         boxed = true;
-        if (flow_padding_box_origin_ask(lxb_dom_interface_element(n), &origin))
+        if (element_view_layout_point_ask(lxb_dom_interface_element(n)) &&
+            flow_padding_box_origin_ask(lxb_dom_interface_element(n), &origin)) {
             done = true;
-        else
+            element_view_layout_point_px(lxb_dom_interface_element(n),
+                                         css_px(md_client_px(ctx, hdr->this_val, MD_CLIENT_X)),
+                                         css_px(md_client_px(ctx, hdr->this_val, MD_CLIENT_Y)), at);
+        } else
             DCHECK(layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
                    "CSSOM VIEW §10's offset coordinate answered \"not yet\" with no question suspended and no "
                    "allowance spent, so its next activation would ask the same thing over the same state for ever");
@@ -395,8 +398,8 @@ static int js_md_offset_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         return JS_STEP_DONE;
     }
     /* In CssPx, so that a padding edge which depends on the viewport's size makes offsetX a function of it too.
-       The page coordinate carries no such fact. */
-    off = css_px_sub(css_px(page), magic == MD_CLIENT_Y ? origin.y : origin.x);
+       The client coordinate carries no such fact. */
+    off = magic == MD_CLIENT_Y ? css_px_sub(at[1], origin.y) : css_px_sub(at[0], origin.x);
     *presult = viewport_env_derived(off, VIEWPORT_LENGTH_NUMBER, idl_member_types("MouseEvent", "offsetX"),
                                     JS_NewFloat64(ctx, off.px));
     return JS_STEP_DONE;

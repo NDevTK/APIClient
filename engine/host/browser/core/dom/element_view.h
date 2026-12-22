@@ -293,6 +293,12 @@ void element_view_bounding_box_px(lxb_dom_element_t *el, CssPx out[4]);
    (core/layout/layout_job.h's LayoutJobServed). */
 void element_view_bounding_box_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker);
 
+/* The client point (x, y) in the space `el` is laid out in, the initial containing block's with no scroll position and
+   no transform: the inverse of what maps `el`'s client rectangles. It is the point itself where a transform on the way
+   has no inverse. `ask` asks the layout it reads, as element_view_client_rects_ask does. */
+bool element_view_layout_point_ask(lxb_dom_element_t *el);
+void element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx out[2]);
+
 /* The rectangle `el`'s content clip clips to (CSSOM View's content clip, css-overflow-3 §3.1), in client
    coordinates as the entry above answers, x, y, width and height into `out`: the padding box, which
    Intersection Observer §2.2 names the padding area. A table's is Chrome 155's (element_view.c).

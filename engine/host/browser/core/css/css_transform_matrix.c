@@ -103,6 +103,31 @@ void css_transform_matrix_map(CssTransformMatrix m, CssPx x, CssPx y, CssPx *out
     *out_y = css_px_div(*out_y, w);
 }
 
+static CssPx css_tm_det2(CssPx a, CssPx b, CssPx c, CssPx d)
+{
+    return css_px_sub(css_tm_mul(a, d), css_tm_mul(b, c));
+}
+
+bool css_transform_matrix_unmap(CssTransformMatrix m, CssPx x, CssPx y, CssPx *out_x, CssPx *out_y)
+{
+    CssPx r[3][3], p[3];
+    int i, j, k;
+
+    css_tm_rows(&m, r);
+    /* The adjugate times (x, y, 1), whose third coordinate divides the determinant out. */
+    for (i = 0; i < 3; i++) {
+        j = (i + 1) % 3;
+        k = (i + 2) % 3;
+        p[i] = css_tm_add(css_tm_add(css_tm_mul(css_tm_det2(r[1][j], r[1][k], r[2][j], r[2][k]), x),
+                                     css_tm_mul(css_tm_det2(r[2][j], r[2][k], r[0][j], r[0][k]), y)),
+                          css_tm_det2(r[0][j], r[0][k], r[1][j], r[1][k]));
+    }
+    if (!isnormal(p[2].px)) return false;
+    *out_x = css_tm_is(p[2], 1.0) ? p[0] : css_px_div(p[0], p[2]);
+    *out_y = css_tm_is(p[2], 1.0) ? p[1] : css_px_div(p[1], p[2]);
+    return true;
+}
+
 /* css-transforms-1 §5 "Transform reference box: the transform-box property"'s reference box of `el` on one axis,
    its width or (`vertical`) its height: "For elements with associated CSS layout box, the used value for
    fill-box is content-box and for stroke-box and view-box is border-box". */

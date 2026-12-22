@@ -1401,6 +1401,26 @@ static void ev_client_rect_px(const EvTarget *t, lxb_dom_element_t *el, const Cs
     out[3] = h;
 }
 
+bool element_view_layout_point_ask(lxb_dom_element_t *el) { return css_transform_matrix_current_ask(el); }
+
+/* ev_client_rect_px's three steps undone, last first. */
+void element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx out[2])
+{
+    EvTarget t;
+    double dx, dy;
+
+    ev_target_of_element(el, &t);
+    x = css_px_add(x, css_px(viewport_window_scroll(t.dctx, false)));
+    y = css_px_add(y, css_px(viewport_window_scroll(t.dctx, true)));
+    if (!css_transform_matrix_unmap(css_transform_matrix_current(el), x, y, &out[0], &out[1])) {
+        out[0] = x;
+        out[1] = y;
+    }
+    element_scroll_position_displacement(el, &dx, &dy);
+    out[0] = css_px_add(out[0], css_px(dx));
+    out[1] = css_px_add(out[1], css_px(dy));
+}
+
 /* §6's step 2's own question — "if the element HAS AN ASSOCIATED SVG LAYOUT BOX". The OUTERMOST `svg` element
    does not: it is a replaced element the CSS box model lays out, which is why every user agent answers its
    `getBoundingClientRect` out of a CSS border box. Its descendants do, and they have no margins, borders or

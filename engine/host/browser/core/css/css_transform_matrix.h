@@ -84,6 +84,9 @@ CssTransformMatrix css_transform_matrix_multiply(CssTransformMatrix outer, CssTr
    area derived from the initial containing block is one function of that block and not two numbers. The
    projective divide is Chromium's for a client rectangle: by w only where w is normal and not 1. */
 void css_transform_matrix_map(CssTransformMatrix m, CssPx x, CssPx y, CssPx *out_x, CssPx *out_y);
+/* The point of the element's own plane that `m` maps to (x, y). False, with the point unwritten, where there is none:
+   a matrix that is singular, or a point on the plane's horizon. */
+bool css_transform_matrix_unmap(CssTransformMatrix m, CssPx x, CssPx y, CssPx *out_x, CssPx *out_y);
 
 /* §2's matrix of `list` with no reference box, every function post-multiplied left to right: Geometry Interfaces
    §6.2's "Transform all <transform-function>s to 4x4 abstract matrices". Every length must be absolute (asserted;
