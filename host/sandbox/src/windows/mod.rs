@@ -10,6 +10,7 @@
 mod appcontainer;
 mod desktop;
 mod handle_closer;
+pub(crate) mod local_socket;
 mod mitigations;
 pub(crate) mod platform;
 mod policy;

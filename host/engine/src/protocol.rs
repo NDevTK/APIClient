@@ -94,6 +94,8 @@ pub enum Call {
     /// qjs_request_park: the frontier is written down from the next step boundary, a quantum a step, each answering
     /// PARKING until the last answers DONE.
     RequestPark,
+    /// qjs_park_room: how many bytes the park store can keep of this instance's park, stated before a park begins.
+    ParkRoom(u64),
     /// The answer to the process's `SpillWrite`: the blob's key, 0 for a write the zone refused.
     SpillWritten(u64),
     /// The answer to the process's `SpillRead`: the bytes asked for, None for a read the zone refused.
@@ -388,7 +390,8 @@ impl Call {
             | Call::PersonQuit
             | Call::ApplyViewState(_)
             | Call::ParkBlobPut(_)
-            | Call::RequestPark => AnswerType::Unit,
+            | Call::RequestPark
+            | Call::ParkRoom(_) => AnswerType::Unit,
             Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
         })
     }
@@ -635,6 +638,7 @@ const PAINT_SERIAL: u8 = 66;
 const PERSON_FRAGMENT: u8 = 67;
 const WATCH_PROOF: u8 = 68;
 const PERSON_MOVE_WAITING: u8 = 69;
+const PARK_ROOM: u8 = 70;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -857,6 +861,11 @@ impl Call {
             Call::ParkNext => bare(PARK_NEXT),
             Call::Teardown => bare(TEARDOWN),
             Call::RequestPark => bare(REQUEST_PARK),
+            Call::ParkRoom(bytes) => {
+                let mut w = Writer::new(PARK_ROOM);
+                w.u64(*bytes);
+                w.frame()
+            }
             Call::Paint => bare(PAINT),
             Call::PaintDocument(b) => one(PAINT_DOCUMENT, b),
             Call::PaintSerial(b) => one(PAINT_SERIAL, b),
@@ -1159,6 +1168,7 @@ impl Call {
             PARK_NEXT => Call::ParkNext,
             TEARDOWN => Call::Teardown,
             REQUEST_PARK => Call::RequestPark,
+            PARK_ROOM => Call::ParkRoom(r.u64()?),
             PAINT => Call::Paint,
             PAINT_DOCUMENT => Call::PaintDocument(r.bytes()?),
             PAINT_SERIAL => Call::PaintSerial(r.bytes()?),
@@ -1652,6 +1662,7 @@ mod tests {
             Call::Level1Account,
             Call::NoveltyLearn(b"novelty/2\nendpoint 3f3cd10f7581604d87d28e192080bc3b\n".to_vec()),
             Call::RequestPark,
+            Call::ParkRoom(1 << 40),
             Call::SpillWritten(9),
             Call::SpillBytes(None),
             Call::SpillBytes(Some(b"blob".to_vec())),

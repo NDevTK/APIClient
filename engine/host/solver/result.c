@@ -2661,7 +2661,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"served\":%ld,\"heldPeak\":%ld,\"holdsMet\":%ld},"
                              "\"_firstFireWork\":%lld,\"_workRetired\":%lld,"
                              "\"_novelty\":%s,"
-                             "\"_quantum\":%s,\"_parkRecords\":%ld,\"_parkBytes\":%lld,\"_parkBlocksSpilled\":%ld,"
+                             "\"_quantum\":%s,\"_parkRecords\":%ld,\"_parkBytes\":%lld,\"_parkLeft\":%ld,\"_parkMembers\":%ld,\"_parkBlocksSpilled\":%ld,"
                              "\"_parkFunded\":%ld,\"_parkUnfunded\":%ld,\"_parkWhy\":\"%s\"}",
                      JSON_BUF_PIECE, JSON_BUF_PIECE,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
@@ -2697,7 +2697,8 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      cuts.taken, cuts.unparked, cuts.shed, cuts.arms, cuts.served, cuts.held_peak, cuts.holds_met,
                      (long long)solve_first_fire_work(), (long long)engine_work_retired(),
                      JSON_BUF_PIECE,
-                     JSON_BUF_PIECE, cold_park_records(), (long long)cold_park_bytes(), cold_park_blocks_spilled(),
+                     JSON_BUF_PIECE, cold_park_records(), (long long)cold_park_bytes(), cold_park_left(),
+                     cold_park_members(), cold_park_blocks_spilled(),
                      parkFunded, parkUnfunded, engine_park_why());
         }
         json_buf_free(&scensus);

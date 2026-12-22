@@ -434,7 +434,9 @@ typedef struct { int cls, search; char *source; char *root; char *poc; char *act
                  char *attack; char *recipe; size_t recipe_len; char digest[65];
                  char marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; RequestLeft left; char **assumes; int nassumes;
                  struct RouteInput *in; int nin; int first;
-                 int claims;   /* its attack states what the server answers (attack.h's `serverClaim`) */ }
+                 int claims;   /* its attack states what the server answers (attack.h's `serverClaim`) */
+                 int relies;   /* how many things its proof relies on (world_relies_on, and its claim) */
+                 int taken;    /* whether the zone's take has stated it as it stands */ }
         Finding;
 /* The request a request class fire observed leaving, held from request_parked_at to the record_sink its
    fire_observed reaches; NULL outside that call. */
@@ -447,8 +449,8 @@ typedef struct { char *reply, *address; } ReplyAddress;
 static ReplyAddress *g_reply_addr = NULL;
 static int g_reply_addr_n = 0;
 static Finding *g_sinks = NULL; static int g_sinks_n = 0, g_sinks_cap = 0;
-/* The findings the zone's take has passed (solve_take), and its last page, owned until the next take. Findings
-   are stored whole and never change, so the take is the stored list's suffix. */
+/* The findings the zone's take has passed (solve_take), and its last page, owned until the next take. A finding
+   changes only where a proof that relies on less replaces it (record_sink), which moves the take back to it. */
 static int g_sinks_taken;
 static char *g_take_page;
 
@@ -721,17 +723,18 @@ static int witness_marker_is(const char *marker)
 }
 
 /* A re-fire: a recipe seeded as one frontier member under a session's marker (solve_recipe_member). `r` is the
-   recipe read back from its text and `digest` that text's SHA-256; `gsrc`/`gval` and `co` are its `G` and `C`
-   entries as concolic_set_gates and concolic_set_cosources read them, and `payload` its payload filled with
+   recipe read back from its text and `digest` that text's SHA-256, and `payload` its payload filled with
    `marker`. Once its member fired, `poc`, `attack` and `acts` are that session's record, all owned, and
    `diverged` names the divergence rule's reason (solver/recipe.h) where the fire is not the recipe's re-fire.
    `left` is the verdict a re-fire that never fired reaches: the reason its last member on the recipe's path left
-   it or ended, the moment that happens (refire_path_left). */
+   it or ended, the moment that happens (refire_path_left).
+   `leaner`: the recipe is a finding's with one act left out (finding_leaner), so its fire is no re-fire of that
+   recipe but a proof of its own, which record_sink takes in the finding's place, and nothing else of it is stated. */
 typedef struct {
     Recipe *r;
     char digest[65], marker[SOLVE_WITNESS_MARKER_DIGITS + 1];
-    int cls, seeded;
-    char **gsrc, **gval, **co, *payload;
+    int cls, seeded, leaner;
+    char *payload;
     char *poc, *attack, *acts;
     const char *diverged, *left;
 } Refire;
@@ -1045,7 +1048,7 @@ static int refire_fired(JSContext *ctx, const Flow *f, char *acts)
     Refire *rf = refire_of(f);
     const char *why;
 
-    if (!rf) return 0;
+    if (!rf || rf->leaner) return 0;
     DCHECK(f == flow_running(), "a re-fire's fire was recorded for a flow that is not switched in");
     if (rf->left || (rf->poc && !rf->diverged)) { free(acts); return 1; }
     why = refire_divergence(ctx, rf, f);
@@ -2453,6 +2456,80 @@ static void search_close(Cand *e) {
     e->route_on_drive = 0;
 }
 
+static void finding_free(Finding *f) {
+    free(f->source); free(f->root); free(f->poc); free(f->acts);
+    free(f->pre); free(f->gates); free(f->attack);
+    free(f->recipe);
+    free(f->left.method); free(f->left.url); free(f->left.destination);
+    for (int k = 0; k < f->nassumes; k++) free(f->assumes[k]);
+    free(f->assumes);
+    for (int k = 0; k < f->nin; k++) free(f->in[k].src);
+    free(f->in);
+}
+
+/* How many things the running world's fire relies on beside a claim about the server: the state its path assumed, the
+   acts it performed, the sources delivered beside the root, and a precondition. The zone counts a stated finding by the
+   same rule (finding_row.rs's relies_on). */
+static int world_relies_on(const char *root) {
+    int n = 0;
+    char **assumes = flow_priced_set(flow_running(), &n);
+    char *pre = fired_precondition(root);
+
+    for (int i = 0; i < n; i++) free(assumes[i]);
+    free(assumes);
+    n += act_list_n(flow_running()) + concolic_gates_each(NULL, NULL) + (pre != NULL);
+    free(pre);
+    return n;
+}
+
+/* `fd`'s recipe with one act left out, for each act and each drive it states, each queued as a member that performs the
+   others: one that fires proves the act was not needed (record_sink). An activation is no act of the envelope's own: it
+   follows from the act that caused it. */
+static int g_leaner_n;
+static Recipe *finding_recipe(const Finding *fd) {
+    const char *why = NULL;
+    Recipe *r = recipe_read(fd->recipe, fd->recipe_len, &why);
+
+    CHECKF(r != NULL, "solve: a fired recipe this engine wrote does not read back: %s", why);
+    return r;
+}
+static void finding_leaner(const Finding *fd) {
+    Recipe *whole = finding_recipe(fd);
+
+    for (int k = 0; k < whole->ndrive + whole->nact; k++) {
+        const unsigned long long low = 100000000000000ull;   /* the least marker of the witness class */
+        char marker[SOLVE_WITNESS_MARKER_DIGITS + 1], digest[65], *text;
+        const char *why = NULL;
+        Recipe *r;
+        size_t len;
+        int asked = 0;
+
+        if (k >= whole->ndrive && !strcmp(whole->act[k - whole->ndrive].kind, "activation")) continue;
+        r = finding_recipe(fd);
+        if (k < whole->ndrive) recipe_drop_drive(r, k);
+        else recipe_drop_act(r, k - whole->ndrive);
+        text = recipe_write(r, &len);
+        recipe_free(r);
+        recipe_digest_hex(text, len, digest);
+        for (int i = 0; !asked && i < g_refires_n; i++)
+            asked = g_refires[i].leaner && !strcmp(g_refires[i].digest, digest);
+        if (!asked) {
+            int queued;
+
+            snprintf(marker, sizeof marker, "%llu",
+                     low + (strtoull(g_witness_marker, NULL, 10) - low + (unsigned long long)++g_leaner_n) % (9 * low));
+            queued = solve_recipe_member(text, len, marker, &why);
+            DCHECKF(queued, "a finding's recipe with one act left out was refused: %s", why);
+            if (queued) g_refires[g_refires_n - 1].leaner = 1;
+        }
+        free(text);
+    }
+    recipe_free(whole);
+}
+
+/* The running candidate world's fire, a proof of (`cls`, `source`). A finding is one record, the proof that relies on
+   the fewest things: the first is stored and closes its search, and a later one takes its place where it relies on
+   strictly less. */
 static void record_sink(JSContext *ctx, int cls, const char *source, const char *poc, char *acts, int under_act) {
     /* A finding is a pending search that solved, so the two lists are one list in two states: the parked emit
        subtracts findings by (class, source), and a finding with no pending twin would report as both fired and
@@ -2507,10 +2584,13 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
            "finding with one — request_parked_at holds it across the one fire_observed it calls");
     DCHECK(!under_act || acts != NULL, "a fire verified under an engine drive was stored with no act stated — "
                                        "js_x9 refuses a drive with no user act before it records");
-    for (int i = 0; i < g_sinks_n; i++)
-        if (g_sinks[i].cls == cls && !strcmp(g_sinks[i].source, source)) { free(acts); return; }
+    int held = -1;
+    const int relies = world_relies_on(twin->root);
+    for (int i = 0; held < 0 && i < g_sinks_n; i++)
+        if (g_sinks[i].cls == cls && !strcmp(g_sinks[i].source, source)) held = i;
+    if (held >= 0 && relies >= g_sinks[held].relies) { free(acts); return; }
     if (g_sinks_n >= g_sinks_cap) { g_sinks_cap = g_sinks_cap ? g_sinks_cap * 2 : 8; g_sinks = realloc(g_sinks, (size_t)g_sinks_cap * sizeof(Finding)); CHECK(g_sinks, "solve: OOM @S store"); }
-    Finding *f = &g_sinks[g_sinks_n++];
+    Finding fresh, *f = &fresh;
     int nassumes = 0, nin = 0;
     char *claimed = NULL;
     char **assumes = flow_priced_set(flow_running(), &nassumes);
@@ -2535,6 +2615,12 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
         .nin = nin,
     };
     f->claims = claimed != NULL;
+    f->relies = relies + f->claims;
+    if (held >= 0 && f->relies >= g_sinks[held].relies) {
+        free(claimed);
+        finding_free(f);
+        return;
+    }
     if (claimed) {
         char id[NOVELTY_ID_TEXT];
 
@@ -2551,6 +2637,17 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
           "every later read of the report rather than losing it. The delivery ROOT is part of that proof: §S(d) "
           "requires every emitted PoC to carry its reproduction envelope, and a finding that lost its root "
           "reports as one no navigation reaches");
+    if (held >= 0) {
+        fresh.first = g_sinks[held].first;
+        finding_free(&g_sinks[held]);
+        g_sinks[held] = fresh;
+        if (g_sinks_taken > held) g_sinks_taken = held;
+        finding_leaner(&g_sinks[held]);
+        return;
+    }
+    f = &g_sinks[g_sinks_n++];
+    *f = fresh;
+    finding_leaner(f);
     /* The flow that proved the exploit is paid for it, as add_pending pays the detection. A candidate flow
        records no endpoints (endpoint_suppress), so without this its reward would rest on the optimism term. A
        finding the product already holds is paid nothing (solver/novelty.h). */
@@ -4027,12 +4124,6 @@ int solve_recipe_member(const char *text, size_t len, const char *marker, const 
     *rf = (Refire){ .r = r, .cls = cls };
     memcpy(rf->digest, digest, sizeof digest);
     memcpy(rf->marker, marker, SOLVE_WITNESS_MARKER_DIGITS + 1);
-    rf->gsrc = reclaim_malloc((size_t)(r->ngate + 1) * sizeof *rf->gsrc);
-    rf->gval = reclaim_malloc((size_t)(r->ngate + 1) * sizeof *rf->gval);
-    rf->co = reclaim_malloc((size_t)(r->ncosrc + 1) * sizeof *rf->co);
-    CHECK(rf->gsrc && rf->gval && rf->co, "solve: OOM queueing a re-fire");
-    for (int i = 0; i < r->ngate; i++) { rf->gsrc[i] = r->gate[i].src; rf->gval[i] = r->gate[i].val; }
-    for (int i = 0; i < r->ncosrc; i++) rf->co[i] = r->cosrc[i];
     rf->payload = recipe_pieced_fill(&r->payload, marker);
     return 1;
 }
@@ -4093,7 +4184,13 @@ char *solve_refire_text(int refire, size_t *len)
     return text;
 }
 
-int solve_refire_resumed(const char *text, size_t len, const char *marker, const char **why)
+bool solve_refire_leaner(int refire)
+{
+    DCHECKF(refire >= 1 && refire <= g_refires_n, "re-fire %d of the %d queued was asked about", refire, g_refires_n);
+    return g_refires[refire - 1].leaner;
+}
+
+int solve_refire_resumed(const char *text, size_t len, const char *marker, bool leaner, const char **why)
 {
     char digest[65];
     int k;
@@ -4103,6 +4200,7 @@ int solve_refire_resumed(const char *text, size_t len, const char *marker, const
     if ((k = solve_refire_named(digest, marker)) != 0) return k;
     if (!solve_recipe_member(text, len, marker, why)) return 0;
     g_refires[g_refires_n - 1].seeded = 1;
+    g_refires[g_refires_n - 1].leaner = leaner;
     refire_search(&g_refires[g_refires_n - 1]);
     return g_refires_n;
 }
@@ -4134,6 +4232,15 @@ static void refire_seed(JSContext *ctx, Refire *rf)
     CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a re-fire");
     fire_target_sink_set(&f->fire, sink_name(rf->cls));
     f->cand_write = (FlowCandWrite){ r->write.frames, r->write.path, e->route, r->write.end, (int)(e - g_pending) + 1 };
+    /* Its delivery is the recipe's, fixed on it as any candidate's is (cand_delivery_fix), whatever its search has
+       learned since. */
+    for (int i = 0; i < r->ngate; i++) flow_gate_add(f, r->gate[i].src, r->gate[i].val);
+    for (int i = 0; i < r->ncosrc; i++) flow_cosource_add(f, r->cosrc[i]);
+    f->cand_lead = r->lead;
+    if (r->head) {
+        f->cand_head = reclaim_strdup(r->head);
+        CHECK(f->cand_head, "solve: OOM fixing a re-fire's head");
+    }
     /* The payload rides the flow, not a row of the search's list, as a cold-resumed candidate's does. */
     f->cand_resumed = 1;
     f->cand_refire = (int)(rf - g_refires) + 1;
@@ -4664,7 +4771,6 @@ static void observe_runway(Cand *e, const Flow *f) {
 static void cand_install(Flow *f) {
     const char *root = NULL, *head = NULL;
     const Cand *rc = NULL;
-    const Refire *rf = NULL;
     char *const *gsrc = NULL, *const *gval = NULL, *const *ghead = NULL;
     int ngate = 0, lead = 0;
 
@@ -4690,14 +4796,6 @@ static void cand_install(Flow *f) {
         gsrc = f->cand_gsrc;
         gval = f->cand_gval;
         ngate = f->cand_gn;
-        /* A re-fire's member is delivered as its recipe states, whatever its search has learned since. */
-        if ((rf = refire_of(f))) {
-            head = rf->r->head;
-            lead = rf->r->lead;
-            gsrc = rf->gsrc;
-            gval = rf->gval;
-            ngate = rf->r->ngate;
-        }
     } else if (f && f->cand_src && f->fire.kind == FIRE_REQUEST) {
         root = f->cand_src;
         head = witness_verify_head(fire_target_key(&f->fire));
@@ -4708,8 +4806,7 @@ static void cand_install(Flow *f) {
     concolic_set_deliveries(f && !composing ? f->cand_dsrc : NULL, f && !composing ? f->cand_dval : NULL,
                             f && !composing ? f->cand_dn : 0);
     concolic_set_gates(gsrc, gval, ghead, ngate);
-    if (rf) concolic_set_cosources(rf->co, rf->r->ncosrc);
-    else concolic_set_cosources(rc ? f->cand_co : NULL, rc ? f->cand_con : 0);
+    concolic_set_cosources(rc ? f->cand_co : NULL, rc ? f->cand_con : 0);
     endpoint_suppress(f && f->cand_src ? 1 : 0);
 }
 
@@ -5105,7 +5202,7 @@ int solve_refires_json(JsonBuf *b) {
     for (int i = 0; i < g_refires_n; i++) {
         const Refire *rf = &g_refires[i];
 
-        if (!rf->poc && !rf->left) continue;
+        if (rf->leaner || (!rf->poc && !rf->left)) continue;
         DCHECK(!(rf->poc && rf->left), "a re-fire states both a fire and that its path was left without one");
         json_buf_raw(b, m++ ? ",{" : "{");
         json_buf_key(b, "marker"); json_buf_str(b, rf->marker);
@@ -5223,13 +5320,14 @@ const char *solve_take(JSContext *ctx) {
 
     free(g_take_page);
     g_take_page = NULL;
-    while (g_sinks_taken < g_sinks_n && !g_sinks[g_sinks_taken].first) g_sinks_taken++;
+    while (g_sinks_taken < g_sinks_n && (g_sinks[g_sinks_taken].taken || !g_sinks[g_sinks_taken].first)) g_sinks_taken++;
     if (g_sinks_taken == g_sinks_n) return "";
     json_buf_raw(&page, SOLVE_TAKE_SPELLING "\n");
     while (g_sinks_taken < g_sinks_n && (page.n < SOLVE_TAKE_PAGE || rows == 0)) {
-        const Finding *f = &g_sinks[g_sinks_taken++];
+        Finding *f = &g_sinks[g_sinks_taken++];
 
-        if (!f->first) continue;
+        if (f->taken || !f->first) continue;
+        f->taken = 1;
         finding_row_json(&page, ctx, f);
         json_buf_raw(&page, "\n");
         rows++;
@@ -5667,18 +5765,9 @@ void solve_free(void) {
     }
     free(g_pending); g_pending = NULL; g_pending_n = g_pending_cap = 0;
     free(g_shapes); g_shapes = NULL; g_shapes_n = g_shapes_cap = 0;
-    for (int i = 0; i < g_sinks_n; i++) {
-        free(g_sinks[i].source); free(g_sinks[i].root); free(g_sinks[i].poc); free(g_sinks[i].acts);
-        free(g_sinks[i].pre); free(g_sinks[i].gates); free(g_sinks[i].attack);
-        free(g_sinks[i].recipe);
-        free(g_sinks[i].left.method); free(g_sinks[i].left.url); free(g_sinks[i].left.destination);
-        for (int k = 0; k < g_sinks[i].nassumes; k++) free(g_sinks[i].assumes[k]);
-        free(g_sinks[i].assumes);
-        for (int k = 0; k < g_sinks[i].nin; k++) free(g_sinks[i].in[k].src);
-        free(g_sinks[i].in);
-    }
+    for (int i = 0; i < g_sinks_n; i++) finding_free(&g_sinks[i]);
     free(g_sinks); g_sinks = NULL; g_sinks_n = g_sinks_cap = 0;
-    g_sinks_taken = 0;
+    g_sinks_taken = g_leaner_n = 0;
     free(g_take_page); g_take_page = NULL;
     for (int i = 0; i < g_reply_addr_n; i++) { free(g_reply_addr[i].reply); free(g_reply_addr[i].address); }
     free(g_reply_addr); g_reply_addr = NULL; g_reply_addr_n = 0;
@@ -5686,7 +5775,7 @@ void solve_free(void) {
         Refire *rf = &g_refires[i];
 
         recipe_free(rf->r);
-        free(rf->gsrc); free(rf->gval); free(rf->co); free(rf->payload);
+        free(rf->payload);
         free(rf->poc); free(rf->attack); free(rf->acts);
     }
     free(g_refires); g_refires = NULL; g_refires_n = 0;

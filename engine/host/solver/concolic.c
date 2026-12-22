@@ -7132,6 +7132,24 @@ static int concolic_base_nullish_hook(JSContext *ctx, JSValueConst base)
     return nullish;
 }
 
+/* JSConcolicHooks.global_bound and global_unbound (quickjs.h). */
+static int concolic_global_bound_hook(JSContext *ctx, JSValueConst value)
+{
+    (void)ctx;
+    return concolic_value_truth(concolic_branch_ident_c(value)) == 1;
+}
+
+static void concolic_global_unbound_hook(JSContext *ctx, JSValueConst value)
+{
+    const char *f[1] = { concolic_branch_ident_c(value) };
+    char *key = concolic_ident_compose("branch", f, 1);
+
+    DCHECK(concolic_is(value) && !concolic_branch_neg(value), "an unbound global's value is a negation");
+    CHECK(key, "concolic: OOM composing an unbound global's branch key");
+    concolic_constrain_branch(key, 0, concolic_base_nullish_hook(ctx, value));
+    free(key);
+}
+
 /* THE MEMBER STRUCTURE OF A ROOT: which member path of which declared root each member read is, by its `src` and
    its identity. It is a fact about naming, not about a world: a member read's `src` and identity are a pure
    function of its parent's and the field, so one session-wide table answers every flow, and nothing reads a
@@ -15044,6 +15062,8 @@ static JSConcolicHooks g_hooks = {
     .string_length_reached = concolic_string_length_reached,
     .string_keep_prefix = concolic_string_keep_prefix,
     .base_nullish = concolic_base_nullish_hook,
+    .global_bound = concolic_global_bound_hook,
+    .global_unbound = concolic_global_unbound_hook,
     .key_name = census_key_name,
     /* …and the inverse, which is not optional beside it: `key_name` is the only mechanism turning an unknown
        into bytes, so a host without this would hand an enumerating page a real string where its model says an

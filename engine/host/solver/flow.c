@@ -3906,7 +3906,18 @@ void flow_assembly_begin(Flow *f) {
     g_flows_assembling++;
 }
 
-void flow_assembly_end(Flow *f) {
+/* The member's date (FlowBirth) becomes `path`, its path's work at the fork it just made. */
+static void flow_redate(Flow *f, int64_t path) {
+    const int in = f->ix_in;
+
+    DCHECKF((FlowBirth)path << 64 >= (f->ix_t.seq >> 64) << 64,
+            "a member forked at path work %lld, behind the fork it was last dated at", (long long)path);
+    if (in) flow_ix_remove(f);
+    f->ix_t.seq = (FlowBirth)path << 64 | (uint64_t)f->ix_t.seq;
+    if (in) flow_ix_insert(f);
+}
+
+void flow_assembly_end(Flow *f, Flow *parent) {
     DCHECK(f != NULL && f->assembling && !f->ix_in && !flow_host_owed(f),
            "a sibling's assembly ended on a flow that was not being assembled, or one something indexed or marked "
            "host-owed mid-assembly");
@@ -3916,6 +3927,7 @@ void flow_assembly_end(Flow *f) {
     f->ix_t.seq |= (FlowBirth)f->pc.path_work << 64;
     flow_observed_class_moved(f);   /* what the assembly copied after the site: the marks, a drive, a payload, the acts */
     flow_ix_insert(f);
+    flow_redate(parent, f->pc.path_work);
 }
 
 int flow_assembling(void) { return g_flows_assembling; }
@@ -4532,7 +4544,7 @@ void flow_release(JSContext *ctx, Flow *f) {
            "the running flow was released — its heap delta, document writes and decision state are live rather than "
            "parked");
     /* A flow whose bulk went first is a stub, which the session's park writes down before the registry drains. */
-    DCHECK(!f->bulk_released || (f->cold && f->paged),
+    DCHECK(!f->bulk_released || (f->cold && (f->paged || f->park_left)),
            "a stub was released without being written to the park document — its work items went with its "
            "bulk and nothing replays them");
     DCHECK(f != g_sale_of, "a member was released inside its own sale");
@@ -4553,7 +4565,7 @@ void flow_release(JSContext *ctx, Flow *f) {
            engine: `engine_frontier_paged` answers for the whole session, and a partial self-park writes a tail while
            flows above it run on unwritten, so only the per-flow answer is exact. A driver that stops stepping without
            the park fires this, naming the flows it threw away. */
-        DCHECK(f->paged || f->retired || f->held ||
+        DCHECK(f->paged || f->retired || f->held || f->park_left ||
                    (!flow_holds_parks(f) && !flow_holds_frame(f) && flow_jobs_held(f) == 0 &&
                             pending_count(f->pending) == 0 && flow_deliver_pending(f) == 0 && f->join_q_n == 0),
                "a flow was released holding work (a parked continuation, a suspended frame, queued reactions, replies "
@@ -6784,7 +6796,7 @@ static double flow_family_coord(const Flow *f) {
    site's optimism weighted by the member's key (site_key). The partial values are kept, because rounding can make
    two members with unequal operands weigh one double: a tie in the weight goes to the larger site-relative `x`, then
    the larger key, then the lesser turn (flow_service_notch), and only an exact tie in all four goes to the member of
-   the earlier birth (FlowBirth), the shortest path first. */
+   the earlier date (FlowBirth), the shortest path first. */
 typedef struct {
     double w, x, ikey;
     int64_t turn;

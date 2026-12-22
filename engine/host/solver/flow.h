@@ -90,10 +90,11 @@ typedef struct {
     int site_kind;                  /* the kind of that code site (FLOW_SITE_*, 0 keyless); no term reads it */
 } FlowWeightOperands;
 
-/* When a member was born, as the order's last word reads it: its path's work at its birth above, and the count of
-   births below, which makes it one member's. So of two members the order ranks level the one a shorter path reaches
-   goes first, whichever share ran its parent sooner: the count alone would file what a deep path mints in one quantum
-   ahead of every world a shallow one mints after it. */
+/* A member's date, as the order's last word reads it: its path's work at the last fork that made it or that it made
+   above, and the count of births below, which makes it one member's. So of two members the order ranks level the one a
+   shorter path reaches goes first, whichever share ran its parent sooner, and the two arms of a fork are dated alike:
+   a loop over an unknown length forks at every pass, and the arm that goes round again would otherwise keep the date
+   it entered the loop at and run every pass before a shorter path's first step. */
 __extension__ typedef unsigned __int128 FlowBirth __attribute__((aligned(8)));
 
 /* A node of one of the order's leftist max-heaps (flow.c's flow_ix_* banner), embedded in the record it orders so
@@ -711,6 +712,8 @@ typedef struct Flow {
        continuation on a written flow is replayed next session; one on an unwritten flow is dropped), and
        cold_park_flow sets it and refuses a flow that already carries it. */
     int paged;
+    /* Did the session's park leave this member out, for the store's room (cold_park_set_room)? */
+    bool park_left;
     /* Has flow_release_bulk run? Set once, by the pager's sale or by flow_release, which then releases only the
        remainder. */
     int bulk_released;
@@ -742,7 +745,7 @@ typedef struct Flow {
        its next step retires it by the FLOW_STEP_RETIRED arm. Never copied to a sibling, since it forks no more. */
     int delivery_contradicted;
     /* Has this candidate emitted the measurement its search asked of it at its own write (solve.c's
-       candidate_measured)? That output proves it done: the preempt policy parks it and its next step retires it
+       candidate_measured), or has a run of its verification observed the request (witness_verify_over)? That output proves it done: the preempt policy parks it and its next step retires it
        by the FLOW_STEP_RETIRED arm. Never copied to a sibling, since it forks no more. */
     int cand_measured;
 
@@ -2839,10 +2842,11 @@ int   flow_cold(const Flow *f);
 int   flow_cold_count(void);
 int64_t flow_cold_departed(void);
 /* A sibling's assembly: begin takes the just-added flow out of the order's index, so no sale can pick it while the
-   fork writes its fields with the refusal edge armed; end puts it in once it is complete. One at a time, asserted.
+   fork writes its fields with the refusal edge armed; end puts it in once it is complete, and dates it and the
+   `parent` it was forked from at the fork (FlowBirth). One at a time, asserted.
    flow_assembling answers how many stand between the two (0 or 1). */
 void  flow_assembly_begin(Flow *f);
-void  flow_assembly_end(Flow *f);
+void  flow_assembly_end(Flow *f, Flow *parent);
 int   flow_assembling(void);
 /* Does `f` read, for a park record, as it did when its bulk was released? Defined in dev builds, where the
    snapshot is kept; named only inside DCHECK conditions. */

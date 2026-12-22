@@ -2790,6 +2790,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/msghost.h"
 #include "fixture/msgjson.h"
 #include "fixture/clickhash.h"
+#include "fixture/leanacts.h"
 #include "fixture/msgchaincoop.h"
 #include "fixture/flagflow.h"
 #include "fixture/swapfn.h"
@@ -3645,6 +3646,7 @@ TF_DOCS[] = {
     { "msghost", HTML_MSGHOST },
     { "msgjson", HTML_MSGJSON },
     { "clickhash", HTML_CLICKHASH },
+    { "leanacts", HTML_LEANACTS },
     { "msgchaincoop", HTML_MSGCHAINCOOP, OPENER_POLICY_SAME_ORIGIN },
     { "flagflow", HTML_FLAGFLOW },
     { "swapfn", HTML_SWAPFN },
@@ -21316,6 +21318,15 @@ int main(int argc, char **argv) {
         g_park_at_events = strtol(park_at, &end, 10);
         CHECK(*park_at != '\0' && *end == '\0' && g_park_at_events > 0 && doc_name && cold_park_path,
               "--park-at-events takes a positive count of scheduler events, with --doc and --cold-park");
+    }
+    /* The store's room for that park (cold_park_set_room): the members past it are left out of the residue. */
+    const char *park_room = arg_val(argc, argv, "--park-room");
+    if (park_room) {
+        char *end;
+        const unsigned long long room = strtoull(park_room, &end, 10);
+
+        CHECK(*park_room != '\0' && *end == '\0' && park_at, "--park-room takes a count of bytes, with --park-at-events");
+        cold_park_set_room(room);
     }
     /* Under `--cold-resume-other-build` the resume reads a residue this binary parked as another binary's: its claim
        and the host's writer record both name another digest, so every member replays from its recipe. A residue

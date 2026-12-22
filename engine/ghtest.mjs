@@ -12,6 +12,7 @@
  * commit with <rev>'s tree and both as parents, and <rev> itself is what is tested. The table is ci/<rev>/fixtures.md on
  * ci-results, and engine/getbuild.mjs fetches the programs. */
 import { execFileSync, spawnSync } from "node:child_process";
+import { docTable } from "./fixturepick.mjs";
 
 const die = (...m) => { console.error("[ghtest] " + m.join("\n[ghtest] ")); process.exit(2); };
 const git = (...a) => execFileSync("git", a, { encoding: "utf8" }).trim();
@@ -36,6 +37,12 @@ if (!landing && (named.includes("all") || named.length > LANE_DOCS))
   die(`${named.length} documents: a lane's run names at most ${LANE_DOCS}, the ones its change reaches; the landing run reads every one`);
 
 const sha = git("rev-parse", "--verify", `${rev}^{commit}`);
+/* The documents <rev> holds: test_forced.c's TF_DOCS table. A name it does not hold aborts the program at once, which the
+   run would count as one document's row. */
+const table = execFileSync("git", ["show", `${sha}:engine/host/test_forced.c`], { encoding: "utf8", maxBuffer: 1 << 26 });
+const held = new Set(docTable(table).map((d) => d.name));
+const unknown = landing ? [] : named.filter((d) => !held.has(d.split("@")[0]));
+if (unknown.length) die(`${sha.slice(0, 9)} holds no document named ${unknown.join(" ")}; names are separated by spaces`);
 const listed = spawnSync("gh", ["api", "repos/{owner}/{repo}/actions/runs?per_page=100", "--jq",
                                 `.workflow_runs[]|select(.status!="completed" and (.path|IN(${["fixtures", "wpt", "test262", "host-matrix"].map((w) => `".github/workflows/${w}.yml"`).join(",")})))|.display_title`],
                          { encoding: "utf8" });
