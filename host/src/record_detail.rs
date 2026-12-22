@@ -6,6 +6,8 @@
 //! request that left with its egress signals, its delivery and its steps. Values are the engine's statements, so
 //! a JSON text that does not parse is shown as its text, never asserted.
 
+use std::collections::BTreeSet;
+
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
 use apiclient_view::endpoint::{Basis, ObservedRequest, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
@@ -17,7 +19,7 @@ use apiclient_view::surface::{
 use crate::plain_words;
 use crate::poc_steps::{self, Actor};
 use crate::record_row::counted;
-use crate::request_text::{Input, Mark, RequestText};
+use crate::request_text::{Input, Mark, RequestText, unnamed_part};
 use crate::send_form::LineAct;
 
 /// The advance of the face a label and a value are drawn in, in 2048ths of a CSS pixel: the engine's monospace
@@ -854,23 +856,48 @@ pub fn title(row: &Row) -> String {
     }
 }
 
-/// The address of what the person's page sent, less the origin where it is the page's own, and with the query where every
-/// request to it carries the same names.
+/// The address of what the person's page sent, less the origin where it is the page's own: a part that held several values
+/// by its label, any other by its bytes, and with the query where every request to it carries the same names.
 pub fn observed_address(row: &ObservedRow) -> String {
     let [first, more @ ..] = &row.requests[..] else {
         unreachable!("an endpoint of the person's page holds a request");
     };
-    let address = if more.is_empty() {
-        RequestText::observed(&row.key.method, first).address
+    let own = |(_, origin): &(String, String)| *origin == row.key.origin;
+    let mut address = if first.requester.as_ref().is_some_and(own) {
+        String::new()
     } else {
-        first.address.clone()
+        row.key.origin.clone()
     };
-    let own = first
-        .requester
-        .as_ref()
-        .and_then(|(_, origin)| address.strip_prefix(origin.as_str()))
-        .filter(|path| path.starts_with('/'));
-    own.unwrap_or(&address).to_owned()
+    for part in &row.key.template {
+        address.push('/');
+        match part {
+            Part::Literal(s) => address.push_str(s),
+            Part::Param {
+                before,
+                behind,
+                name,
+                ..
+            } => {
+                let sent = row.requests.iter().flat_map(|r| &r.params);
+                let sent = sent.filter(|p| p.location == "path" && p.name == *name);
+                let values: BTreeSet<&str> = sent
+                    .flat_map(|p| p.examples.iter().map(|e| e.text.as_str()))
+                    .collect();
+                match (values.first(), values.len()) {
+                    (Some(one), 1) => address.push_str(one),
+                    _ => {
+                        let after = name.strip_suffix(" id").unwrap_or(name);
+                        address.push_str(&format!("{before}<{}>{behind}", unnamed_part(after)));
+                    }
+                }
+            }
+        }
+    }
+    let whole = RequestText::observed(&row.key.method, first).address;
+    if let Some((_, query)) = whole.split_once('?').filter(|_| more.is_empty()) {
+        address = format!("{address}?{query}");
+    }
+    address
 }
 
 /// A finding's title.

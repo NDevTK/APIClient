@@ -102,7 +102,7 @@ fn as_it_is(s: &str) -> String {
 
 /// What a reader calls the part of an address after `part`, which the page's code names nothing: one of them by its
 /// identifier where `part` reads as a plural. A guess about the page, so a label and never a request's text.
-fn unnamed_part(part: &str) -> String {
+pub fn unnamed_part(part: &str) -> String {
     let one = if let Some(stem) = part.strip_suffix("ies") {
         Some(format!("{stem}y"))
     } else if ["sses", "xes", "ches", "shes"]
