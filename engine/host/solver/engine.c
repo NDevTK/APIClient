@@ -7951,6 +7951,8 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     /* And the joined documents, owed or taken, by the same reading, and the refusals the path took. */
     join_fork(sib, parent);
     decline_log_fork(sib, parent);
+    /* And the person's acts the path performed. */
+    act_replay_path_share(&sib->person, &parent->person, parent->person.done);
     /* The arm now holds every question its parent held, queued or started, without engine_perform attaching it
        there; counted, so the park's holder count is bounded by attaches plus inheritances. Asked after both
        copies (the row tokens above, the queue on the line before). */
@@ -10774,7 +10776,7 @@ static bool replayed_scroll_other(void *arg, lxb_dom_element_t *t) { return t !=
    model's activation notification steps, performed at the first read of its Window's activation state where its
    due point holds (core/html/user_activation.c's ua_flag_run), as the path it was recorded on took it there, so its
    entry waits for that read. Answers the step unit of the act taken, or STEP_UNIT_NONE. */
-static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
+static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
     int k = act_replay_next(f), at;
     const RecipeAct *a;
     JSContext *doc;
@@ -10787,8 +10789,9 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
        the person's world took after more tasks of its own (its parse's fills, a timer) is performed before them,
        or wherever this path stands when the zone relays it. Next diff builds: the person's world's reply clock at
        the act carried in its `person.act` record, the act due once this path's clock reaches it. Absence shows
-       as: a relayed close of a loading document firing none of the listeners its first script registered. */
-    if (k < 0 || !act_replay_input_consumed(ctx, f, k)) return STEP_UNIT_NONE;
+       as: a relayed close of a loading document firing none of the listeners its first script registered.
+       Where a path took it is logged (act_replay_took), so a re-execution of the path takes it there. */
+    if (k < 0 || !act_replay_point_reached(f, k, resting) || !act_replay_input_consumed(ctx, f, k)) return STEP_UNIT_NONE;
     a = act_replay_at(f, k);
     tool = !strcmp(a->by, "tool");
     attacker = !strcmp(a->by, "attacker");
@@ -11129,7 +11132,7 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
     DCHECK(!engine_orphan_take_parked(f), "a flow resting inside an orphan take reached the boundary's acts — "
                                           "flow_step resumes the take before any rung");
     if (!g_sess_forking) return STEP_UNIT_NONE;
-    if ((unit = engine_replayed_act(ctx, f)) != STEP_UNIT_NONE) return unit;
+    if ((unit = engine_replayed_act(ctx, f, false)) != STEP_UNIT_NONE) return unit;
     if (!(doc = engine_act_realm(ctx))) return STEP_UNIT_NONE;
     /* A listener act in every document of this agent the timeline holds, in HTML §8.1.7.3 Processing model's list
        order (navigable_tree_order): a popup the page opened holds listeners a person or the attacker reaches.
@@ -15425,7 +15428,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 }
                 /* The person's act is taken before either wait, since a document a peer references (an embedder of a
                    cross-agent frame, or that frame) is also one the person clicks. */
-                if (engine_person_act(ctx, f) || (g_sess_forking && engine_replayed_act(ctx, f) != STEP_UNIT_NONE)) {
+                if (engine_person_act(ctx, f) || (g_sess_forking && engine_replayed_act(ctx, f, true) != STEP_UNIT_NONE)) {
                     g_step_unit = STEP_UNIT_ACT_AT_REST;
                     return 0;
                 }

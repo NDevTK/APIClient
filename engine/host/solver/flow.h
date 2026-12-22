@@ -293,6 +293,12 @@ typedef enum {
                               answers at completion, under a re-ask's token or to nobody */
 } FlowOpState;
 
+/* What a path performed of the person's acts it re-executes (solver/act_replay.c): the list they are of (0 for the one
+   relayed to this instance, else a resumed park's), the points it took them at, shared with every path that took the
+   same ones, `n` of them this path's, and how many this run has performed. A rebuild by re-execution sets `done` to 0
+   and performs each at its point. */
+typedef struct PersonPath { struct ActTakes *takes; int n, list, done; } PersonPath;
+
 /* The write a sink candidate's route ends at (solve.c's Cand): its search's write by the call path the page stood on
    there (solve.h's SolveWriteSite), its search's ordinal among those of one source, class and call path, and `end`,
    the path's sink writes before the write its route was frozen at. The candidate reads every write of its search's
@@ -651,6 +657,8 @@ typedef struct Flow {
        rebuild drops them, since its replay records each again at the rung it re-reaches. */
     struct FlowAct *recipe_acts;
     int             recipe_acts_n;
+    /* The person's acts this path performs as recorded inputs (solver/act_replay.h). */
+    PersonPath person;
     /* solver/act_replay.c's reading of this path's reply trail for relayed act `act_seen_for - 1` (0 for none): the
        trail head it read last, the record id it read last, and the observed replies matching the act's due input
        it counted. A cache over the path: zero in a new flow and reset by a rebuild, whose trail is read afresh. */

@@ -16,6 +16,7 @@
 #include "solver/world.h"    /* …and whether two sending timelines it committed to can both be true */
 #include "solver/source_cut.h" /* …and the time-travel points its history holds */
 #include "solver/pick_ledger.h" /* the observer told when a code site is first served */
+#include "solver/act_replay.h" /* where a path performed the person's acts, released with it */
 #include "solver/pending.h"   /* a host-owed member's register, read at a wake */
 #include "solver/c_alloc.h"   /* a member's own blocks and the largest block the census asks */
 #include "solver/buckets.h"   /* the ledgers' and the identities' paged chained tables */
@@ -4193,6 +4194,7 @@ void flow_rebuild_begin(Flow *f) {
     free(f->arrival_key); f->arrival_key = NULL;
     free(f->arrival_ex); f->arrival_ex = NULL; f->arrival_n = 0;
     f->join_done = 0;   /* and re-takes every join, where its path took it */
+    f->person.done = 0;   /* and performs the person's acts, where its path did */
     f->spin_row = 0; f->last_compiled = -1;
     f->orphan_walk_gen = 0; f->orphan_walk_coord = 0;
     free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names); free(f->assumed_read_at);
@@ -4565,6 +4567,7 @@ void flow_release(JSContext *ctx, Flow *f) {
     free(f->join_log); f->join_log = NULL;
     free(f->join_at); f->join_at = NULL;
     f->join_log_n = f->join_done = 0;
+    act_replay_path_release(&f->person);
     /* And the refusals its path took, which are its recipe's. */
     for (int i = 0; i < f->decl_log_n; i++) { free(f->decl_req[i]); free(f->decl_why[i]); }
     free(f->decl_slot); free(f->decl_req); free(f->decl_why);
