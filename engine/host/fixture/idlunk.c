@@ -2,11 +2,6 @@
 
 /* The rows of the `idlunk` document (fixture/idlunk.h). */
 static void probes_idlunk(const char *js, Probe *tab, int *n) {
-    const char *jwk_why = NULL; int jwk_tt = 1;
-
-    FORK_ROW(js, &jwk_tt, &jwk_why, "/api/iu-jwk", "r",
-             "importKey's (BufferSource or JsonWebKey) over a member of a reply: a dictionary whose key importKey "
-             "refuses, and a primitive the union refuses", "DataError", "TypeError");
     const char *ret_why = NULL; int ret_tt = 1;
 
     FORK_ROW(js, &ret_tt, &ret_why, "/api/iu-ret", "d",
@@ -36,7 +31,6 @@ static void probes_idlunk(const char *js, Probe *tab, int *n) {
         probes_append(tab, n, row, 1);
     }
     const Probe rows[] = {
-        { "idlunk-jwk", jwk_tt, "/api/iu-jwk", SESS_EXPLORE, jwk_why },
         { "idlunk-done", done_tt, "/api/iu-done", SESS_EXPLORE, done_why },
         { "idlunk-ret", ret_tt, "/api/iu-ret", SESS_EXPLORE, ret_why },
     };

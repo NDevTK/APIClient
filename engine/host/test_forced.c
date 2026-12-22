@@ -1371,7 +1371,7 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/api/arrlenrec", "application/json", "{\"list\":[1,2,3]}" },
     /* HTML_SEQENUMREC's record: a member the document passes as importKey's keyUsages. */
     { "https://x.test/api/seqenumrec", "application/json", "{\"usages\":[\"verify\",\"sign\"]}" },
-    /* HTML_IDLUNK's record: members the document passes as Web IDL arguments. */
+    /* HTML_IDLUNK's and HTML_IDLJWK's record: members the document passes as Web IDL arguments. */
     { "https://x.test/api/idlunk", "application/json",
       "{\"jwk\":{\"kty\":\"oct\",\"k\":\"AQIDBA\"},\"proto\":\"chat\",\"text\":\"hello\",\"attr\":\"title\"}" },
     /* HTML_PERFTL's record: the member its marks fork on. */
@@ -2621,6 +2621,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/portmove.h"
 #include "fixture/seqenumrec.h"
 #include "fixture/idlunk.h"
+#include "fixture/idljwk.h"
 #include "fixture/idlconv.h"
 #include "fixture/perftl.h"
 #include "fixture/forinrec.h"
@@ -3365,6 +3366,7 @@ TF_DOCS[] = {
     { "portmove", HTML_PORTMOVE },
     { "seqenumrec", HTML_SEQENUMREC },
     { "idlunk", HTML_IDLUNK },
+    { "idljwk", HTML_IDLJWK },
     { "idlconv", HTML_IDLCONV },
     { "perftl", HTML_PERFTL },
     { "forinrec", HTML_FORINREC },
