@@ -1,8 +1,5 @@
-/* WEB IDL'S `sequence<T>` CONVERSION, as a cursor — see idl_iter.h.
- *
- * It was inside core/fetch/headers.c, which is where it was first needed and not where it belongs: nothing in
- * it is about a header, and the second consumer (URLSearchParams' `sequence<sequence<USVString>>` arm) would
- * otherwise have copied it. Web IDL states this protocol once; so does the engine. */
+/* Web IDL's conversions that iterate a page's object (§3.2.21 sequences, §3.2.23 records), as cursors a step
+   machine drives, and §3.7.9.1's default iterator objects. The contracts are in idl_iter.h. */
 #include <string.h>
 
 #include "check.h"
@@ -13,7 +10,7 @@
 
 enum { IT_GET_ITERFN = 0, IT_CALL_ITERFN, IT_GET_NEXT, IT_CALL_NEXT, IT_GET_DONE, IT_GET_VALUE };
 
-/* See idl_iter.h. GetMethod's steps 2 to 4, over the answer its step 1 already obtained. */
+/* ECMA-262 §7.3.10 GetMethod steps 2-4, over the value its step 1 read. */
 int idl_get_method(JSContext *ctx, JSValueConst method, const char *what)
 {
     if (JS_IsUndefined(method) || JS_IsNull(method)) return 0;   /* step 2 */
@@ -24,7 +21,6 @@ int idl_get_method(JSContext *ctx, JSValueConst method, const char *what)
     return 1;                                                    /* step 4 */
 }
 
-/* See idl_iter.h — call this through `iter_cursor_init`, which is what asserts the slot is clear. */
 void iter_cursor_plant(IterCursor *c)
 {
     memset(c, 0, sizeof *c);
@@ -32,10 +28,8 @@ void iter_cursor_plant(IterCursor *c)
     c->cb[0] = c->cb[1] = JS_UNDEFINED;
 }
 
-/* See idl_iter.h. Asked over the SLOTS and not over the phase, because the phase is a proxy for this and the
-   two disagree at the one state that matters: a cursor that has answered `done` rests at IT_CALL_NEXT holding
-   nothing, and a phase test would refuse to re-plant it while a walk that stopped early at IT_GET_VALUE — the
-   one that really is still holding — passes IT_GET_ITERFN's test at no phase at all. */
+/* Asked of the slots, since the phase does not say it: a cursor that answered `done` rests at IT_CALL_NEXT
+   holding nothing, and one abandoned between elements rests there holding its iterator. */
 bool iter_cursor_empty(const IterCursor *c)
 {
     return !JS_VALUE_HAS_REF_COUNT(c->iterfn) && !JS_VALUE_HAS_REF_COUNT(c->iter) &&
@@ -44,16 +38,13 @@ bool iter_cursor_empty(const IterCursor *c)
            !JS_VALUE_HAS_REF_COUNT(c->cb[0]) && !JS_VALUE_HAS_REF_COUNT(c->cb[1]);
 }
 
-/* See idl_iter.h. The one difference from the plant above is WHERE the cursor starts: the @@iterator read has
-   already happened, in the union algorithm that chose this arm, so re-running it here would be the page's
-   getter called twice for one conversion. */
 void iter_cursor_init_from_method(JSContext *ctx, IterCursor *c, JSValue method)
 {
     DCHECK(JS_IsFunction(ctx, method),
            "an iterable cursor was planted with an @@iterator that is not callable — ECMAScript's GetMethod "
            "answers undefined for null and undefined and throws a TypeError for anything else, so the caller "
            "has already decided this and there is nothing here to fall back to");
-    iter_cursor_init(c);   /* MEMSETS, and states the empty-slot invariant at this line */
+    iter_cursor_init(c);   /* asserts the empty slot */
     c->iterfn = method;
     c->phase = IT_CALL_ITERFN;
 }
@@ -66,9 +57,8 @@ void iter_cursor_visit(JSContext *ctx, IterCursor *c, JSStepVisit *v)
     for (k = 0; k < 2; k++) v->val(ctx, &c->cb[k]);
 }
 
-/* The declaration above discharged, and nothing restated. §6.2's own conversion releases a cursor MID-walk (the
-   previous pair's iterator, before the next pair's), which is why this stays a function; a machine whose `visit`
-   names a cursor must not call it at a teardown, because the teardown discharges the same declaration. */
+/* For a cursor its owner gives up mid-walk. A machine whose visit names the cursor leaves the teardown to that
+   visit. */
 void iter_cursor_release(JSContext *ctx, IterCursor *c)
 {
     iter_cursor_visit(ctx, c, JS_StepFreeVisitor());
@@ -79,10 +69,7 @@ int iter_cursor_run(JSContext *ctx, JSStepHdr *h, IterCursor *c, JSValueConst sr
 {
     int r;
 
-    /* A CURSOR THAT ANSWERED `done` IS FINISHED AND HOLDS NOTHING, so re-running it would call an UNDEFINED
-       `next`. Web IDL §3.2.21.1 Creating a sequence from an iterable step 3.2 RETURNS on done, so no caller has
-       a reason to; this is the assert that says so rather than a phase that lets it through. `done` is 0 at
-       every park (it is written only where the loop either continues or ends), so a resume reaches this. */
+    /* `done` is written only where the loop continues or ends, so it is 0 at every park and a resume passes here. */
     DCHECK(!c->done,
            "an iterable cursor was re-run after it answered `done` — Web IDL §3.2.21.1 Creating a sequence from "
            "an iterable step 3.2 returns there, so the iterator record is dead and this cursor released what it "
@@ -93,9 +80,8 @@ int iter_cursor_run(JSContext *ctx, JSStepHdr *h, IterCursor *c, JSValueConst sr
         if (r > 0) return r;
         if (r < 0) return -1;
         in = JS_UNDEFINED;
-        /* GetIterator step 1.b is a SECOND step past GetMethod, and only here: this cursor iterates
-           unconditionally, so an ABSENT @@iterator is its own TypeError, while §3.2.25's union reads the same
-           0 as "take the other arm". The cursor keeps `iterfn` on either throw — its `visit` names it. */
+        /* §3.2.21 step 3: a sequence with no @@iterator is a TypeError, where §3.2.25's union reads the same 0
+           as its next arm. On either throw `iterfn` stays in the cursor, whose visit names it. */
         r = idl_get_method(ctx, c->iterfn, "the value's @@iterator");
         if (r < 0) return -1;
         if (r == 0) {
@@ -148,20 +134,9 @@ int iter_cursor_run(JSContext *ctx, JSStepHdr *h, IterCursor *c, JSValueConst sr
         c->done = JS_ToBool(ctx, d);
         JS_FreeValue(ctx, d);
         if (c->done) {
-            /* THE WALK IS OVER, SO WHAT DROVE IT IS RELEASED HERE — at the one place `done` is decided, and not
-               left for the owner. Web IDL §3.2.21.1 Creating a sequence from an iterable step 3.2 is "If next
-               is done, then return an IDL sequence value of type sequence<T> of length i", whose tail names
-               the elements already collected: it RETURNS, so from this step on the algorithm cannot observe the
-               iterator record, the `next` method, the last iterator result or the last element pulled, and a
-               cursor that goes on holding them is holding five references nothing will ever ask for.
-               LEAVING THEM FOR THE OWNER WAS THE LEAK, and the reason it was invisible is that the owner is
-               usually right: a step machine's `visit` names the cursor, so a teardown frees it. What no owner
-               survives is being REUSED — a completed argument-position sequence followed by the DICTIONARY at
-               the next declared position, whose §3.2.17 walk plants the same cursor and memsets what was left
-               on it. Released here, there is nothing for any reuse to drop, and the plant's own assert then
-               covers the only remaining loaded state, which is a walk that stopped EARLY.
-               `done` and the phase are not values and survive this — the release names slots only, so the
-               caller's `if (cursor.done)` still reads 1. */
+            /* §3.2.21.1 step 3.2 returns here, so nothing reads the iterator record again and the cursor gives
+               it up. A finished cursor can then be planted again, which iter_cursor_init asserts. `done` and
+               the phase are not values and survive. */
             iter_cursor_release(ctx, c);
             c->phase = IT_CALL_NEXT;
             return 0;
@@ -178,18 +153,14 @@ int iter_cursor_run(JSContext *ctx, JSStepHdr *h, IterCursor *c, JSValueConst sr
         if (r > 0) return r;
         if (r < 0) return -1;
     }
-    c->phase = IT_CALL_NEXT;   /* the next call resumes the loop, not the setup */
+    c->phase = IT_CALL_NEXT;   /* the next call pulls the next element */
     return 0;
 }
 
 
 
-/* ---- §3.2.23 "Records — record<K, V>"'s *convert a JavaScript value to record* --------------------------
- *
- * THE SECTION HOLDS TWO SIBLING TOP-LEVEL LISTS and the standard NAMES them — *convert a JavaScript value to
- * record* and *convert a record to a JavaScript value* — so a bare "step N" here would be ambiguous between
- * two different algorithms rather than merely imprecise. Every citation below names the algorithm. Steps were
- * counted off the fetched text with LIST DEPTH TRACKED: five top-level steps, the loop being step 4. */
+/* Web IDL §3.2.23 Records, the conversion of a JavaScript value to a record. The section also holds the
+   conversion back; every step number below is the first algorithm's, whose loop is step 4. */
 
 enum { RC_KEYS_ASKED = 0, RC_DESC_ASKED, RC_KEY_CONVERT, RC_VALUE_ASKED, RC_NEXT_KEY };
 
@@ -217,7 +188,7 @@ int record_cursor_run(JSContext *ctx, JSStepHdr *h, RecordCursor *c, JSValueCons
         if (r > 0) return r;
         if (r < 0) return -1;
         in = JS_UNDEFINED;
-        lv = JS_GetPropertyStr(ctx, c->keys, "length");   /* the engine's own array; nothing of the page's */
+        lv = JS_GetPropertyStr(ctx, c->keys, "length");   /* the engine's own array */
         JS_ToUint32(ctx, &n, lv);
         JS_FreeValue(ctx, lv);
         c->n = (int)n;
@@ -242,13 +213,8 @@ int record_cursor_run(JSContext *ctx, JSStepHdr *h, RecordCursor *c, JSValueCons
             if (r > 0) return r;
             if (r < 0) return -1;
             in = JS_UNDEFINED;
-            /* *convert a JavaScript value to record* step 4.2: present AND enumerable, or the key is not
-               part of the record. The descriptor is the engine's own object, so reading it reaches nothing
-               of the page's.
-               THE NUMBER HERE WAS 5.2 AND THE HEADER'S WAS 4.2.1 — one sentence about one algorithm, written
-               twice, disagreeing. §3.2.23's JavaScript-to-record list has FIVE top-level steps and the loop
-               is step 4, so the header was right; and the section holds TWO sibling algorithms, which is why
-               the citation now NAMES the one it means rather than trusting a bare number to pick. */
+            /* Step 4.2: the key is in the record when its descriptor is present and enumerable. The descriptor
+               is the engine's own object, so this read runs none of the page's code. */
             keep = JS_IsObject(desc);
             if (keep) {
                 JSValue en = JS_GetPropertyStr(ctx, desc, "enumerable");
@@ -285,7 +251,7 @@ int record_cursor_run(JSContext *ctx, JSStepHdr *h, RecordCursor *c, JSValueCons
             c->value = JS_UNDEFINED;
             r = step_getprop_run(ctx, h, src, a, in, &c->value, out_cb, out_argc);
             JS_FreeAtom(ctx, a);
-            if (r > 0) return r;            /* parked ON THIS KEY; the resume comes back to it */
+            if (r > 0) return r;            /* parked on this key */
             if (r < 0) return -1;
         }
         c->i++;
@@ -294,7 +260,7 @@ int record_cursor_run(JSContext *ctx, JSStepHdr *h, RecordCursor *c, JSValueCons
     }
 }
 
-/* ---- §3.7.9.1's default iterator object ------------------------------------------------------------------- */
+/* Web IDL §3.7.9.1 Default iterator objects. */
 
 #include "core/idl_args.h"
 #include "core/idl_name_chain.h"
@@ -304,90 +270,55 @@ int record_cursor_run(JSContext *ctx, JSStepHdr *h, RecordCursor *c, JSValueCons
 
 enum { PAIR_KEYS = 0, PAIR_VALUES, PAIR_ENTRIES };
 
-/* One declared interface. There are as many as there are `iterable<>` interfaces, which is a handful, so the
-   table is fixed and full is a DCHECK rather than a growth path nobody exercises. */
+/* One declared interface. The table is fixed because the platform's interfaces with an `iterable`, `setlike` or
+   `maplike` declaration are; a full one is an assert. */
 #define IDL_PAIR_ITER_MAX 8
 typedef struct {
     const IdlPairIterOps *ops;
-    /* core/platform.c's ROW that gives this interface's state back, kept so idl_pair_iter_release names the
-       same row the declaration did rather than one its caller spells a second time. */
+    /* core/platform.c's row that gives this interface's state back, named once by the declaration. */
     const char *component;
-    /* THE DECLARATION'S `what`, HELD HERE BECAUSE core/agent_state.h STORES THE POINTER AND NEVER THE TEXT,
-       and it is read at the release column — long after any buffer the declaration had on its stack. It
-       names the STANDARD as well as the state, which is what that header asks of a SUB-COMPONENT: this file
-       has no row, so the report a reader meets is headed by somebody else's. It is NOT put back by the
-       release: the registry still points at it while agent_state_check_released runs. */
+    /* The text agent_state_class is given. It is stored here because core/agent_state.h keeps the pointer and
+       reads it at the release column. */
     char      what[144];
     JSClassID class_id;
     int       foreach_stepid;
-    /* §3.7.9's THREE OPERATIONS (its step 2.1-2.3 `entries`, `keys` and `values`), declared with the interface rather than minted at each install. A pool entry
-       is an AGENT registration and the pool is SEALED once the agent's realms start building: minting here per
-       realm aborted the second realm with the member's name ("keys"), which is the seal doing its job. */
+    /* §3.7.9 step 2's operations, declared with the interface: a member id is an agent registration, and the
+       pool is sealed before the second realm is built. */
     int       id_keys, id_values, id_entries;
-    int       id_next;   /* §3.7.9.2's `next`, a step member over the same pool */
+    int       id_next;   /* §3.7.9.2's `next` */
 } IdlPairIface;
 
 static IdlPairIface g_pair[IDL_PAIR_ITER_MAX];
 static int g_pair_n;
-/* HOW MANY OF THE g_pair_n DECLARED INTERFACES HAVE GIVEN THEIR DECLARATION BACK. The table is reset by the
-   LAST of them and not by each, because a release that reset the count would leave every handle a LATER
-   release still holds pointing past the end, and idl_pair_iter_release's own bounds check would then fire on a
-   correct teardown. It needs no declaration of its own: it returns to 0 in the same line that resets the
-   count, and a teardown that drops one row's release leaves that row's CLASS ID set for
-   agent_state_check_released to find, which is the forcing function this must not stand in front of. */
+/* How many of the declared interfaces have been given back. The last one resets the table: an earlier reset
+   would leave the later releases' handles out of bounds. */
 static int g_pair_released;
 
-/* §3.7.9.1's iterator object: the TARGET and an INDEX, not a snapshot, so a list mutated between steps is seen.
-   `target` IS THIS RECORD'S ONE OWNED VALUE, AND IDL_PAIR_ITER_VALS BELOW IS THE ONE STATEMENT OF THAT rather
-   than a note on a field — solver/cow.h's `val_off`, which it is, names THREE consumers here and this record
-   has all three: idl_pair_iter_finalizer FREES it, idl_pair_iter_gc_mark WALKS it, and idl_pair_iter_of's
-   capture DUPS it into the flow's delta. cow.h names a FOURTH, the WRITE, which this record has none of, and
-   that is VERIFIED at this record rather than inherited from that paragraph: `target` is assigned at exactly
-   one line, in js_idl_pair_make, and that line stands ahead of the same function's JS_SetOpaque — which is
-   precisely the INITIALIZATION cow.h's cow_record_set paragraph excludes, since before JS_SetOpaque the
-   collector cannot reach the record and there is no previous value to release. An assignment added anywhere
-   else is owed cow_record_set. So a second JSValue added here is owed all four, and the MARK is the one it is
-   likeliest to be denied — the dup and the free are each one line from the field's own use, while the mark is
-   the only reading whose absence nothing in this component reports. */
+/* §3.7.9.1's default iterator object. It holds its target and an index and never a copy, so each step reads the
+   pairs as they are. `target` is the one value it owns: IDL_PAIR_ITER_VALS names it for the captures, and the
+   finalizer and the mark each handle it. It is written only before JS_SetOpaque; a later write is owed
+   cow_record_set. */
+
+/* Named residual. Not covered: a set or map iterator (§3.7.12.2, §3.7.11.2), which walks the entries
+   themselves; this index skips an entry when an earlier one is deleted during the walk. Next diff builds: a
+   position the collection keeps for each live iterator, as ECMA-262's Map does. Absence shows as: `for (const s
+   of states)` over five states, deleting the first at the second, yielding four where Chrome 159 yields five. */
 typedef struct {
-    JSValue target;   /* §3.7.9.1's "target" — the object this iterator iterates (OWNED) */
-    int index;        /* §3.7.9.1's "index" — PER-FLOW state; see the layout and idl_pair_iter_of below */
-    int kind;         /* PAIR_KEYS / PAIR_VALUES / PAIR_ENTRIES */
-    int iface;        /* the g_pair handle of the interface this iterator was minted for */
+    JSValue target;   /* §3.7.9.1's target (owned) */
+    int index;        /* §3.7.9.1's index, per flow */
+    int kind;         /* §3.7.9.1's kind: PAIR_KEYS, PAIR_VALUES or PAIR_ENTRIES */
+    int iface;        /* the g_pair handle of its interface */
 } IdlPairIter;
 
-/* `val_off` IS A REFERENCE-COUNT CONTRACT AND NOT THE CAPTURE'S EXTENT, which is the one thing a reader of
-   this record has to get right, because the two answers differ here and the wrong one looks like a gap:
-   cow_state_save memcpy's `rec->size` BYTES and only then dups each named value, so `index` — the per-flow
-   cursor this record time-travels FOR — rides the byte copy and is fully covered by a layout naming `target`
-   alone. Reaching for cow_capture_host_state to "also" cover it would be the POD-LATCH primitive on a record
-   that holds a JSValue, whose memcpy makes a reference it does not count, and a second capture of this same
-   entry besides. RETIREMENT: this note goes when cow.h's own type states the captured extent separately from
-   the owned list, because the mistake is then unspellable rather than merely warned against. */
+/* The capture copies the record's `size` bytes, `index` with them, and then counts the values these offsets
+   name, so `index` needs no entry here. */
 #define IDL_PAIR_ITER_OFF(f) (uint16_t)offsetof(IdlPairIter, f)
 static const uint16_t IDL_PAIR_ITER_VALS[] = { IDL_PAIR_ITER_OFF(target) };
 static const CowRecord IDL_PAIR_ITER_REC = { sizeof(IdlPairIter), IDL_PAIR_ITER_VALS,
                                              (int)(sizeof IDL_PAIR_ITER_VALS / sizeof *IDL_PAIR_ITER_VALS) };
 
-/* THE RECORD IS REACHED WITHOUT READING THIS FILE'S TABLE, and that is the whole of why this is not the loop
-   it was. core/agent_state.h states the rule by name — a finalizer reads NO static its own release resets, and
-   reaches its record with JS_GetAnyOpaque, because the collector dispatched HERE THROUGH THE CLASS, so the id
-   is a fact it already has and must not look up. The loop looked every class id up in `g_pair`, so the day
-   those ids become declared agent state (they are minted here and declared to nobody — see the mint below)
-   the owning row's `agent_state_undo` zeroes them, `JS_GetOpaque(val, 0)` answers NULL for every entry, and
-   this function returns having freed NOTHING: every live iterator's target and its malloc'd record leak, in a
-   teardown where the undos have already run and JS_FreeRuntime has not. That order is not a hazard to argue
-   about — engine/host/main.c runs platform_agent_free (every undo) and only then JS_RunGC and JS_FreeRuntime
-   (every mark and every finalizer: JS_RunGC IS the mark phase, so the ids are as gone for one as for the other).
-   `g_pair_n` IS NOT CONSULTED EITHER, WHICH MATTERS FOR THE SAME REASON ONE LEVEL OUT: a table reset would
-   make the loop walk zero entries and free nothing, so the count was a second static this function's answer
-   depended on. It now depends on none.
-   IT IS NOT THE BRAND CHECK AND MUST NOT BE READ AS ONE. idl_pair_iter_of below keeps the class-id comparison
-   deliberately: its operand is a `this_val` the PAGE chose, so JS_GetAnyOpaque there would hand back a
-   stranger's opaque as an IdlPairIter. Here every object that arrives is one this file minted, because
-   idl_pair_iter_finalizer and idl_pair_iter_gc_mark are installed on no other class. A NULL opaque is still
-   possible and still answered: js_idl_pair_make builds the object before it allocates the record, so an OOM
-   between the two leaves one finalizable with nothing in it. */
+/* The record is reached through the class the collector dispatched on: at the final collection the releases
+   have already reset g_pair and its class ids. A NULL opaque is an object js_idl_pair_make had not finished. */
 static void idl_pair_iter_finalizer(JSRuntime *rt, JSValue val)
 {
     JSClassID cid;
@@ -396,20 +327,8 @@ static void idl_pair_iter_finalizer(JSRuntime *rt, JSValue val)
     if (it) { JS_FreeValueRT(rt, it->target); c_free_record(it); }
 }
 
-/* THE OTHER READING OF THE SAME OWNERSHIP, AND THE ONE WHOSE ABSENCE IS SILENT. `target` is a COUNTED
-   reference that lives nowhere the collector can see — not a property, not a slot, only the malloc'd record
-   behind the class opaque — so a class declaring the free and not the walk does not merely under-report: an
-   unmarked child keeps the internal reference gc_decref exists to subtract, gc_scan then reads the target as
-   rooted from OUTSIDE the heap, and NEITHER object is ever collected. A page builds the cycle in one line,
-   because §3.7.9's iterator is reachable from the very object it holds: `h.it = h.entries()`. The failure
-   cannot surface here, which is the whole reason it needs saying at the entry rather than at the leak —
-   idl_pair_iter_finalizer is exactly the entry that stops running, so the component that owns the defect is
-   the one component guaranteed to stay quiet about it, and what names it is run-test262's gc_obj_list walk in
-   JS_FreeRuntime, a whole run later and pointing at no component at all.
-   Everything the banner over idl_pair_iter_finalizer establishes is established for this entry by the same
-   sentences and is not restated: the record is reached with JS_GetAnyOpaque because the collector dispatched
-   here THROUGH the class, no static this file's release resets is consulted, and the NULL is the same NULL
-   from the same OOM window and is answered rather than asserted. */
+/* `target` is a counted reference the collector sees nowhere else, and a page closes the cycle with `h.it =
+   h.entries()`; without this mark neither object is ever collected. Reached as the finalizer reaches it. */
 static void idl_pair_iter_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
 {
     JSClassID cid;
@@ -418,7 +337,7 @@ static void idl_pair_iter_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *
     if (it) JS_MarkValue(rt, it->target, mark_func);
 }
 
-/* The declared interface whose instance `v` is, or NULL. */
+/* The declared interface `v` is an instance of, or NULL. */
 static const IdlPairIface *idl_pair_iface_of(JSContext *ctx, JSValueConst v)
 {
     int i;
@@ -427,10 +346,15 @@ static const IdlPairIface *idl_pair_iface_of(JSContext *ctx, JSValueConst v)
     return NULL;
 }
 
-/* The record's write accessor, and its only accessor. `index` is per-flow state behind a class opaque, so its
-   write is seen by no property hook; two arms of a fork sharing one iterator would step one cursor and each see a
-   proper subset of the pairs. js_idl_pair_next is the only caller and holds the only write to `index`, so it
-   captures the record before answering it; the finalizer and the gc_mark reach theirs with JS_GetAnyOpaque. */
+/* The record for writing, or NULL for what is no iterator. `index` is per-flow state no property hook sees, so
+   the record is captured before it is handed out; without that, two arms of a fork would step one iterator and
+   each see part of the pairs. */
+
+/* Named residual. Not covered: §3.7.9.2 nextSteps step 5's brand, which is an iterator of the interface whose
+   `next` this is, and §3.7.9 forEach step 3's; both accept any declared interface's. Next diff builds: the
+   interface as the member's own declaration, which `id_next` carries and the one forEach definition does not.
+   Absence shows as: `headers.keys().next.call(params.keys())` and `headers.forEach.call(params, f)` answering
+   where a browser throws a TypeError. */
 static IdlPairIter *idl_pair_iter_of_for_write(JSValueConst v)
 {
     int i;
@@ -441,10 +365,10 @@ static IdlPairIter *idl_pair_iter_of_for_write(JSValueConst v)
     return NULL;
 }
 
-/* THE QUESTION next AND forEach BOTH ASK OF A TARGET WHOSE PAIRS ARE UNKNOWN: §3.7.9.2's nextSteps step 10 and
-   §3.7.9 forEach's loop compare an index with the length of the value pairs to iterate over, and that length is
-   a fact about the unknown. One predicate for both, so an answer recorded in one replays in the other. Outcome
-   0 is "no pair there", so the ordinary completion ends the iteration rather than asserting a pair. */
+/* The question `next` and `forEach` ask of a target whose pairs are unknown: §3.7.9.2 nextSteps step 10 and
+   §3.7.9 forEach's loop compare an index with the pairs' length, which is then a fact about the unknown. One
+   predicate for both, so an answer one records the other replays. Outcome 0 is "no pair there", so the ordinary
+   completion ends the iteration. */
 #define IDL_PAIR_ITER_PREDICATE "Web IDL §2.5.9 Iterable declarations (value pairs to iterate over longer than"
 IDL_NAME_CHAIN_SPELLS(IDL_PAIR_ITER_PREDICATE, IDL_NAME_CHAIN_U32_BYTES);
 
@@ -507,7 +431,7 @@ static int js_idl_pair_next(JSContext *ctx, JSStepHdr *hdr, void *state, int arg
     bool more;
 
     (void)argc; (void)argv; (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);   /* this machine makes no request that delivers a value */
+    JS_FreeValue(ctx, cb_result);   /* nothing this machine asks delivers a value */
     *presult = JS_UNDEFINED;
     DCHECK(hdr->stage == PAIR_NEXT_READ, "§3.7.9.2's nextSteps resumed at a stage it does not have");
     it = idl_pair_iter_of_for_write(hdr->this_val);
@@ -562,7 +486,8 @@ static const IdlStepDecl PAIR_NEXT_DECL = {
     .plain_rest = 1
 };
 
-/* magic packs the interface handle and the kind, because one C function serves every declared interface. */
+/* Mints an iterator of this realm. `magic` packs the interface's handle and the kind, since one C function
+   serves every declared interface. */
 static JSValue js_idl_pair_make(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     int iface = magic >> 2, kind = magic & 3;
@@ -574,9 +499,7 @@ static JSValue js_idl_pair_make(JSContext *ctx, JSValueConst this_val, int argc,
     if (f->ops->count(ctx, this_val) < 0)
         return JS_ThrowTypeError(ctx, "not a %s", f->ops->iface);
     {
-        /* §3.7.9.2's ITERATOR PROTOTYPE OBJECT IS THIS REALM'S — it inherits %IteratorPrototype%, which is a
-           per-realm intrinsic, so one shared object would give a child document's `h.entries()` the parent's
-           iterator helpers and answer `instanceof` across a boundary. */
+        /* §3.7.9.2's iterator prototype object is per realm: it inherits the realm's own %Iterator.prototype%. */
         JSValue iproto = JS_GetClassProto(ctx, f->class_id);
         DCHECK(!JS_IsNull(iproto), "an iterable<>'s iterator was minted in a realm that never ran its install");
         obj = JS_NewObjectProtoClass(ctx, iproto, f->class_id);
@@ -584,7 +507,7 @@ static JSValue js_idl_pair_make(JSContext *ctx, JSValueConst this_val, int argc,
     }
     if (JS_IsException(obj))
         return obj;
-    it = c_alloc_record(sizeof *it);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
+    it = c_alloc_record(sizeof *it);   /* a record a flow's write captures (solver/c_alloc.h) */
     it->target = JS_DupValue(ctx, this_val);
     it->kind = kind;
     it->iface = iface;
@@ -592,16 +515,13 @@ static JSValue js_idl_pair_make(JSContext *ctx, JSValueConst this_val, int argc,
     return obj;
 }
 
-/* §3.7.9 forEach(callback, thisArg): the callback is the PAGE'S CODE, called once per pair with
-   (value, key, this) — so this is a step machine with a call request, exactly like an event dispatch. Running
-   it from a C loop is the drive-to-completion the engine aborts on. The pairs are recomputed at each step, so
-   a callback that appends is seen by the steps after it. */
+/* §3.7.9 step 2.4's forEach(callback, thisArg): one call of the page's callback per pair, so a machine whose rest
+   point is that call. The pairs are read again at each step (step 8.3), so one the callback appends is visited. */
 typedef struct {
     JSStepHdr hdr;
     uint8_t   cphase;   /* the call request's own phase */
-    int       i;        /* THE RESUME POINT: the pair being handed to the callback */
-    /* 2 + argc, which the call request states and which is NOT the argument count: [this, callback] and then
-       the three the spec passes (value, key, target). */
+    int       i;        /* the pair being handed to the callback */
+    /* [this, callback], then the three arguments (value, key, target) */
     JSValue   cb[5];
     IdlNameChainKey key;   /* the ask's constraint key over unknown pairs (an inline array; no value to visit) */
 } IdlPairForEachState;
@@ -616,14 +536,8 @@ static void js_idl_pair_foreach_visit(JSContext *ctx, void *st, JSStepVisit *v)
         v->val(ctx, &s->cb[k]);
 }
 
-/* WHERE THIS MACHINE RESTS. §3.7.9's forEach is EIGHT steps whose last is a While loop of four, and only one
-   of those four can suspend — step 8.2's invocation of the callback — so the whole walk is that one stage,
-   with `i` as its cursor. Step 8.3's re-read of the pairs is why `count` is asked again on every entry rather
-   than once.
-   THE SUB-NUMBERS ARE THE While's, counted off the fetched text with list depth tracked: the loop is step 8
-   and holds exactly one list, so 8.1-8.4 name one thing each. They read 4.1-4.4 here until a depth-tracked
-   count was run against the spec — a flat `<li>` count promotes the four sub-items to peers and shifts every
-   number after them. */
+/* Step 8's loop is the machine's one stage, with `i` as its cursor: of its four steps only 8.2, the callback's
+   invocation, can suspend. */
 #define PAIR_FOREACH_STAGES(X) \
     X(PAIR_FOREACH_INVOKE, \
       "Web IDL §3.7.9 forEach(callback, thisArg) steps 8.1-8.4 (invoke callback with the pair's value, its " \
@@ -634,10 +548,7 @@ static const char *const PAIR_FOREACH_STEPS[] = { PAIR_FOREACH_STAGES(JS_STEP_ST
 static int js_idl_pair_foreach_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     IdlPairForEachState *s = st;
-    /* WHICH INTERFACE THE RECEIVER BELONGS TO comes from the RECEIVER. One static def serves every interface,
-       so its `arg` is the same for all of them — reading the interface off it made URLSearchParams.forEach
-       run as Headers.forEach and throw "not a Headers". This is the same defect the body readers had, and it
-       has the same fix: ask the value, not the definition. */
+    /* One definition serves every interface, so the interface is read off the receiver. */
     const IdlPairIface *f = idl_pair_iface_of(ctx, s->hdr.this_val);
     JSValueConst fn = step_arg(&s->hdr, 0), this_arg = step_arg(&s->hdr, 1);
     JSValue ignored;
@@ -646,7 +557,7 @@ static int js_idl_pair_foreach_step(JSContext *ctx, void *st, JSValue cb_result,
     DCHECK(s->hdr.stage == PAIR_FOREACH_INVOKE,
            "an iterable<>'s forEach resumed at a stage §3.7.9 does not have");
     if (s->cphase == 0 && s->i == 0)
-        for (k = 0; k < PAIR_FOREACH_CB_SLOTS; k++) s->cb[k] = JS_UNDEFINED;   /* a zeroed state reads as INTEGER 0 */
+        for (k = 0; k < PAIR_FOREACH_CB_SLOTS; k++) s->cb[k] = JS_UNDEFINED;   /* zeroed slots are integer 0 */
     if (!f) {
         JS_FreeValue(ctx, cb_result);
         JS_ThrowTypeError(ctx, "forEach was called on something that is not an iterable interface");
@@ -675,7 +586,7 @@ static int js_idl_pair_foreach_step(JSContext *ctx, void *st, JSValue cb_result,
             if (!more) { JS_FreeValue(ctx, cb_result); return JS_STEP_DONE; }
         }
         if (s->cphase == 0) {
-            /* the operands are built fresh each entry; step_call_run dups them into its own buffer */
+            /* built for each call; step_call_run dups them into its own buffer */
             if (!JS_IsUndefined(unk)) f->ops->unknown_pair(ctx, s->hdr.this_val, s->i, &key, &value);
             else                      f->ops->pair(ctx, s->hdr.this_val, s->i, &key, &value);
             args[0] = value; args[1] = key; args[2] = s->hdr.this_val;
@@ -684,17 +595,15 @@ static int js_idl_pair_foreach_step(JSContext *ctx, void *st, JSValue cb_result,
             JS_FreeValue(ctx, key);
             JS_FreeValue(ctx, value);
         } else {
-            /* THE ARGC MUST MATCH ON RESUME. step_call_run's buffer is 2 + argc slots and the resume half reads
-               it back at that width, so handing it 0 here left the call half-built and the machine parked for
-               ever — visible only as a runtime that would not tear down, because a parked flow holds its
-               receiver. The operands are already in the buffer; NULL says "do not rebuild them". */
+            /* The operands are already in the buffer, whose width the same argument count gives; NULL says not
+               to rebuild them. */
             r = step_call_run(ctx, &s->cphase, STEP_CB(s->cb), fn, this_arg, 3, NULL, cb_result, &ignored,
                               out_cb, out_argc);
         }
         cb_result = JS_UNDEFINED;
-        if (r > 0) return r;          /* parked ON THIS PAIR; the callback's own body suspends and resumes */
+        if (r > 0) return r;          /* parked on this pair */
         if (r < 0) return JS_STEP_ABRUPT;
-        JS_FreeValue(ctx, ignored);   /* §3.7.9 forEach step 8.2 discards the callback's return value */
+        JS_FreeValue(ctx, ignored);   /* step 8.2 discards the callback's return value */
         s->i++;
     }
 }
@@ -730,46 +639,16 @@ int idl_pair_iter_declare(JSContext *ctx, const char *component, const IdlPairIt
     def.finalizer = idl_pair_iter_finalizer;
     def.gc_mark = idl_pair_iter_gc_mark;
     JS_NewClassID(rt, &f->class_id);
-    /* THE RETURN IS READ, AND A `CHECK` IS WHAT IT IS READ WITH. JS_NewClass answers -1 on three states and
-       every one of them is fatal in production: an id past the 16-bit class space, an OOM in any of the three
-       reallocs JS_NewClass1 makes, and — the one this file can actually reach — AN ID THIS RUNTIME HAS ALREADY
-       REGISTERED. That last arm is why it is not a DCHECK. `JS_NewClassID` mints only when the slot it is
-       handed reads 0 and otherwise RETURNS THE NUMBER IT WAS GIVEN, and nothing in this file ever puts
-       `f->class_id` back, so a second agent in one process arrives here with the FIRST agent's id — a number
-       the new runtime's allocator, which restarts at JS_CLASS_INIT_COUNT, is going to hand to somebody else.
-       Ignored, the two outcomes are a silent -1 leaving `f->class_id` naming a class this file did not declare
-       (its finalizer is another component's, so `JS_GetOpaque` answers with that component's record and
-       `JS_SetClassProto` overwrites that component's per-realm prototype), or a success that makes the LATER
-       claimant of the same number the one that fails. Both are type confusion across a component boundary,
-       which is core/check.h's data-integrity entry rather than a should-never-happen about this engine's own
-       logic — so it must not be compiled out.
-       IT IS ALSO THE SPELLING THE SIBLING ALREADY USES for the identical call, which is what makes this a
-       route to a canonical answer rather than a second correct one: core/idl_async_iter.c checks this return
-       on both of its class registrations.
-       IT CANNOT FIRE ON THE FIRST AGENT OF A PROCESS, which is every host today: the slot starts at 0, the id
-       is minted fresh, and a fresh id is by construction one no runtime has registered. So this is not a
-       behaviour change for anything that runs now — it is what makes the SECOND agent loud instead of
-       silently branded. */
+    /* Fatal in release too: JS_NewClassID returns a nonzero id as it is, so an id a release did not give back
+       would name another component's class in this runtime, and every brand check on it would answer for that
+       component's records. */
     CHECK(JS_NewClass(rt, f->class_id, &def) == 0,
           "an iterable<>'s iterator class could not be declared — if this is the second agent of one process, "
           "the id is the FIRST agent's: the declaration below is what gives it back, so reaching this with a "
           "carried id means that row's release ran without idl_pair_iter_release (core/agent_state.h, and "
           "core/idl_async_iter.c for the shape)");
-    /* THE MINT IS DECLARED ON THE LINE THAT MAKES IT, and under the INTERFACE'S row rather than any of this
-       file's: core/platform.c calls no entry here, so this is a sub-component in core/agent_state.h's sense
-       and the name is the row whose release reaches it. `what` names the standard because the report a reader
-       meets is headed by that row, which does not lead here.
-       IT IS agent_state_class AND NOT agent_state_zeroed OVER THE RECORD, though this record is a static
-       aggregate with no initialiser and that entry was written for exactly such a table. Only SLOT_CLASS and
-       SLOT_REALM are summed by agent_state_class_id_count, and that sum is the left-hand side of the identity
-       core/platform.c brackets this column with against JS_ClassIDsMinted — so a zeroed declaration would be
-       reset and checked like any other and would still leave that identity short by one per interface, which
-       is the one reading it exists to get right. */
-    /* IT NAMES BOTH ROLES, AND §3.7.9.1 FIRST, BECAUSE THE CLASS IS THE OBJECT'S AND NOT THE PROTOTYPE'S.
-       §3.7.9.2 is `Iterator prototype object` and this id merely CARRIES one, in the per-context slot
-       JS_SetClassProto fills; what it BRANDS is §3.7.9.1's `Default iterator objects`, which is what every
-       JS_GetOpaque against it is asking about. Naming the prototype alone would have aimed the one sentence a
-       teardown report shows at the half of the id that is not the reason it exists. */
+    /* Declared under the interface's row, since core/platform.c calls no entry here, and as a class id: that is
+       what core/platform.c counts against the ids minted. */
     snprintf(f->what, sizeof f->what,
              "Web IDL §3.7.9.1's %s default iterator object class — its brand, and §3.7.9.2's per-realm "
              "iterator prototype slot", ops->iface);
@@ -785,34 +664,15 @@ int idl_pair_iter_declare(JSContext *ctx, const char *component, const IdlPairIt
         f->id_next    = idl_method_id_step(ctx, NONE, 0, NULL, 0, &PAIR_NEXT_DECL, handle);
     }
     g_pair_n++;
-    /* ONE ENTRY IN core/realm.h's LIST FOR EVERY iterable<>, declared with the first of them — the list is run
-       after all the declarations are in, so the one install below builds every declared interface's iterator
-       prototype and a component added later needs no entry of its own. */
+    /* One entry in core/realm.h's list serves every interface: the list runs after all of them are declared. */
     if (handle == 0)
         realm_declare_intrinsic(idl_pair_iter_install_protos);
     return handle;
 }
 
-/* THE DECLARATION GIVEN BACK — the claim that the owning row's cascade reached THIS file, plus the one piece
- * of bookkeeping that is this file's own.
- *
- * IT MAKES THE CLAIM AND RESETS NO SLOT, which is core/agent_state.h's contract for agent_state_reached: the
- * undo is the one reset, computed from the registry that already holds this slot's address and kind, and a
- * reset here as well would be the second resetter that header exists to stop being kept by hand.
- * core/html/element_internals.c's release says the same thing in its own words for the same reason.
- *
- * AND IT HAS TO LIVE HERE RATHER THAN IN THE FOUR CALLERS, which is not a convenience: agent_state_reached
- * matches a slot by the DECLARING FILE recorded at the declaration, so the claim is about the file the macro
- * is EXPANDED IN. Spelled in core/fetch/headers.c it would set `reached` on headers.c's own slots — which are
- * exempt anyway, being declared in the file the undo stands in — and would leave the slot above untouched, so
- * `headers`'s undo would refuse to put it back and name this file as the one that had not spoken. The four
- * callers therefore call this, and this calls agent_state_reached.
- *
- * THE COUNT, AND WHY IT IS RESET BY THE LAST RELEASE. `g_pair_n` is one object shared by every declared
- * interface, so no row may declare it (see idl_iter.h's residual) and no row's undo can put it back. Resetting
- * it at each release would leave a handle a later release still holds pointing past the end and the bounds
- * check below would fire on a correct teardown; resetting it at none leaves a second agent's first interface
- * handed a handle the first agent's declarations already used. */
+/* The claim that the owning row's release reached this file, which agent_state_reached records by the file it
+   is spelled in; the row's own undo resets the class id. The table is this file's, and the last release resets
+   it (see the residual at its declaration). */
 void idl_pair_iter_release(int handle)
 {
     DCHECK(handle >= 0 && handle < g_pair_n,
@@ -825,39 +685,25 @@ void idl_pair_iter_release(int handle)
         g_pair_n = g_pair_released = 0;
 }
 
-/* §3.7.9.2's ITERATOR PROTOTYPE OBJECTS, FOR ONE REALM — one per declared iterable<>, and §3.7.11.2's for a
- * declared maplike<>.
- *
- * THE TWO SECTIONS NAME DIFFERENT INTRINSICS AND DIFFERENT TAGS, which is the whole of what `ops->maplike`
- * decides and is not a detail: §3.7.9.2 "Iterator prototype object" says "The [[Prototype]] internal slot of an
- * iterator prototype object must be %Iterator.prototype%" and gives the object a @@toStringTag of the interface
- * name plus " Iterator", while §3.7.11.2 "%Symbol.iterator%" builds the iterator with
- * `CreateIteratorFromClosure(closure, "%MapIteratorPrototype%", %MapIteratorPrototype%)` — so a maplike's
- * iterator is a MAP ITERATOR, tagged `Map Iterator` by that intrinsic itself, and nothing here re-declares it.
- *
- * A MAPLIKE'S `next` IS STILL THIS FILE'S, and that is a fact about the ENGINE rather than about the spec.
- * ECMAScript states %MapIteratorPrototype%.next over a generator brand; this engine implements a map iterator
- * natively (JS_CLASS_MAP_ITERATOR, `u.map_iterator_data`), so the inherited `next` refuses an object that is not
- * one of its own. The per-interface prototype below therefore chains TO the intrinsic and defines a `next` that
- * resumes this file's cursor — which is what makes the object a Map Iterator to every observation a page can
- * make of it while keeping the resumption the interface's.
- * THE RESIDUAL THAT LEAVES: `Object.getPrototypeOf(m.entries())` is this per-interface object and not
- * %MapIteratorPrototype% itself, where §3.7.11.2's CreateIteratorFromClosure names the intrinsic directly. The
- * next diff closes it by giving quickjs a map-iterator whose resumption a host can supply, so the shim is not
- * needed at all; its absence shows as a page comparing that prototype against
- * `Object.getPrototypeOf(new Map().entries())` and getting false where a browser answers true, and as
- * `Object.getOwnPropertyNames` of it holding `next`. What is NOT affected is the tag or the helper surface,
- * both of which are inherited. */
+/* Builds each declared interface's iterator prototype object (Web IDL §3.7.9.2) in one realm. A maplike's
+   inherits %MapIteratorPrototype% (§3.7.11.2). The standard hands out an iterator whose prototype is that
+   intrinsic itself; Chrome 159 puts an object of the interface's own under it, with its own `next`, as this
+   does. The engine's %MapIteratorPrototype%.next refuses an object that is not its own map iterator, so the
+   `next` here is needed too. */
+
+/* Named residual. Not covered: a setlike's prototype, which inherits %SetIteratorPrototype% (§3.7.12.2) and
+   here %Iterator.prototype%, and a maplike's class string, which Chrome 159 gives as the interface's name and "
+   Iterator". Next diff builds: a JS_GetSetIteratorPrototype beside the map one, and the tag below for every
+   interface. Absence shows as: `String(rule.styleset.entries())` reading `[object Map Iterator]` where Chrome
+   reads `[object CSSFontFeatureValuesMap Iterator]`. */
 void idl_pair_iter_install_protos(JSContext *ctx)
 {
     int i;
 
     for (i = 0; i < g_pair_n; i++) {
         IdlPairIface *f = &g_pair[i];
-        /* §3.7.9.2: the ITERATOR PROTOTYPE OBJECT inherits from %IteratorPrototype%. That is where `@@iterator`
-           returning `this` comes from (so `for (const e of h.entries())` works) and where the ES2025 iterator
-           helpers come from, so none of that is re-declared here. A maplike takes §3.7.11.2's intrinsic
-           instead, which inherits %IteratorPrototype% in turn and so carries the same surface. */
+        /* %Iterator.prototype% is where @@iterator returning `this` and the iterator helpers come from;
+           %MapIteratorPrototype% inherits it. */
         JSValue intrinsic = f->ops->maplike ? JS_GetMapIteratorPrototype(ctx) : JS_GetIteratorPrototype(ctx);
         JSValue proto = JS_NewObjectProto(ctx, intrinsic);
         char name[64];
@@ -865,11 +711,9 @@ void idl_pair_iter_install_protos(JSContext *ctx)
         JS_FreeValue(ctx, intrinsic);
         CHECK(!JS_IsException(proto), "an iterator prototype object could not be allocated");
         snprintf(name, sizeof name, "%s Iterator", f->ops->iface);
-        /* §3.7.9.2 gives `next` all three attributes — ENUMERABLE included, unlike an interface prototype's. */
+        /* §3.7.9.2: writable, enumerable and configurable */
         idl_install_method(ctx, proto, "next", f->id_next);
-        /* §3.7.11.2 DECLARES NO TAG OF ITS OWN, because %MapIteratorPrototype% already carries `Map Iterator`
-           and the iterator INHERITS it. Defining the interface's name here would shadow the intrinsic's and
-           make `String(m.entries())` read a string no browser produces. */
+        /* A maplike inherits %MapIteratorPrototype%'s `Map Iterator`; see the residual above. */
         if (!f->ops->maplike)
             JS_DefinePropertyValue(ctx, proto, JS_DupAtom(ctx, JS_WellKnownSymbolAtom(JS_WKS_TO_STRING_TAG)),
                                    JS_NewString(ctx, name), JS_PROP_CONFIGURABLE);
@@ -885,11 +729,9 @@ void idl_pair_iter_install(JSContext *ctx, JSValueConst proto, int handle)
     idl_install_method(ctx, proto, "keys", g_pair[handle].id_keys);
     idl_install_method(ctx, proto, "values", g_pair[handle].id_values);
     idl_install_method(ctx, proto, "entries", g_pair[handle].id_entries);
-    /* ONE forEach def serves every interface; `arg` is which one, read off the header by the step. */
     idl_install_step_method(ctx, proto, "forEach", 1, g_pair[handle].foreach_stepid);
-    /* §3.7.9 step 2.1 and §3.7.12.2: @@iterator on the interface IS `entries` for an `iterable<K, V>` and `values` for a
-       `setlike<V>` — the SAME function object either way, so `h[Symbol.iterator] === h.entries` (or
-       `=== s.values`) the way the spec states it. Which one comes off the declaration, not off the caller. */
+    /* §3.7.9 step 2.1 and §3.7.12.2: @@iterator is the same function object as `entries`, or as `values` for a
+       setlike. */
     entries = JS_GetPropertyStr(ctx, proto, g_pair[handle].ops->setlike ? "values" : "entries");
     JS_DefinePropertyValue(ctx, (JSValue)proto, JS_DupAtom(ctx, JS_WellKnownSymbolAtom(JS_WKS_ITERATOR)),
                            entries, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);

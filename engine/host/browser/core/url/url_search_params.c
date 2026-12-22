@@ -1400,9 +1400,13 @@ static int js_usp_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                              out_cb, out_argc);
         if (r > 0) return r;
         if (r < 0) return -1;
-        /* §6.2's init is a union with a sequence member, so Web IDL §3.2.25 step 11.2 chooses the arm and it is
-           `? GetMethod(V, %Symbol.iterator%)` — a PRESENT non-callable is a TypeError there, never the record
-           arm. `new URLSearchParams({[Symbol.iterator]: 1})` reached that arm and serialized an empty query. */
+        /* Web IDL §3.2.25 step 11.2 chooses the sequence arm by ? GetMethod(V, %Symbol.iterator%), so a present
+           @@iterator that is not callable is a TypeError and not the record arm.
+
+           Named residual. Not covered: the sequence built from the method read here (§3.2.21.1); the outer
+           cursor reads @@iterator again. Next diff builds: iter_cursor_init_from_method on `outer`, which takes
+           `itf`, as headers.c has. Absence shows as: an init whose @@iterator is a getter having it called
+           twice where Chrome 159 calls it once. */
         r = idl_get_method(ctx, itf, "a URLSearchParams init's @@iterator");
         JS_FreeValue(ctx, itf);
         if (r < 0) return -1;
@@ -1421,9 +1425,12 @@ static int js_usp_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         UC_GOTO(hdr, s, UC_DONE);
         return JS_STEP_YIELD;
     }
-    /* The previous pair's cursor released itself when it answered `done` (idl_iter.c's IT_GET_DONE) and
-       UC_SEQ_ITEM is the only way back here, so this plants on a clear slot; the release that used to stand in
-       front of it named a state this arm cannot be in. */
+    /* The previous pair's cursor released itself when it answered `done`, and UC_SEQ_ITEM's end is the only way
+       back here, so the slot is clear.
+
+       Named residual. Not covered: §3.2.21 step 1 for the inner sequence, whose TypeError a pair that is no
+       Object takes. Next diff builds: a JS_IsObject test of the outer cursor's value here, as headers.c has.
+       Absence shows as: `new URLSearchParams(["ab"])` giving `a=b` where Chrome 159 throws. */
     iter_cursor_init(&s->inner);
     JS_FreeValue(ctx, s->item[0]); JS_FreeValue(ctx, s->item[1]);
     s->item[0] = s->item[1] = JS_UNDEFINED;
