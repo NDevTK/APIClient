@@ -1973,7 +1973,7 @@ mod tests {
                 "number from 1",
             ),
             (
-                serde_json::json!({"fact": 9, "kind": "environment-arm", "name": "k"}),
+                serde_json::json!({"fact": 9, "kind": "absent-read", "name": "k"}),
                 "where fact 3 is due",
             ),
             (

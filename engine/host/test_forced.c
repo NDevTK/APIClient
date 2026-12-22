@@ -1052,8 +1052,6 @@ static const char MSGIMGLOAD_PREVIEW_PNG[] =
     "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"hand\" width=\"20\" height=\"20\" fill=\"#0000ff\"/>"  \
     "<linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff00ff\"/>"                                  \
     "<stop offset=\"1\" stop-color=\"#ff00ff\"/></linearGradient></svg>"
-/* fixture/ownrun.h's scripts: about a quantum of work each. */
-#define OWNRUN_WORK "for (var orj = 0; orj < 6000; orj++) orn += orj % 3;"
 static const TfServed TF_SERVED[] = {
     /* fixture/recordkind.h's replies whose bytes are files. */
     { "https://x.test/rk/pixel", "image/gif", "GIF89a" },
@@ -1135,10 +1133,6 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/sheet/lsmissing.css", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/sheet/ls4.css", "text/css", "html { color: red }" },
     { "https://x.test/sheet/ls5.css", "text/css", "html { color: red }" },
-    { "https://x.test/sheet/or.css", "text/css", "html { color: rgb(1, 2, 3) }" },
-    { "https://x.test/chunk/or1.js", "text/javascript", OWNRUN_WORK },
-    { "https://x.test/chunk/or2.js", "text/javascript", OWNRUN_WORK },
-    { "https://x.test/chunk/or3.js", "text/javascript", OWNRUN_WORK },
     /* The sheets and scripts of fixture/sheetblock.h's documents. */
     { "https://x.test/pl/missing.js", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/pl/missing.css", "text/plain", "Not Found", 0, 404 },
@@ -2475,7 +2469,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/persontype.h"
 #include "fixture/assumeloop.h"
 #include "fixture/closurekinds.h"
-#include "fixture/orphanlist.h"
 #include "fixture/handparam.h"
 #include "fixture/enterkey.h"
 #include "fixture/caretkeys.h"
@@ -2845,9 +2838,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/mediasrc.h"
 #include "fixture/tasetunk.h"
 #include "fixture/cellref.h"
-#include "fixture/ownrun.h"
-#include "fixture/looplen.h"
-#include "fixture/ownsplit.h"
 #if !APICLIENT_DEV
 #include "fixture/gapsite.h"   /* crosses DFAIL constructs, which abort a dev build */
 #endif
@@ -2972,9 +2962,6 @@ TF_DOCS[] = {
     { "modload", HTML_MODLOAD },
     { "scripterr", HTML_SCRIPTERR },
     { "dwspin", HTML_DWSPIN },
-    { "ownrun", HTML_OWNRUN },
-    { "looplen", HTML_LOOPLEN },
-    { "ownsplit", HTML_OWNSPLIT, .cookie = "ossrv=s1; Path=/p" },
     { "sheetblock", HTML_SHEETBLOCK },
     { "sheetfork", HTML_SHEETFORK },
     { "dwpause", HTML_DWPAUSE },
@@ -3286,7 +3273,6 @@ TF_DOCS[] = {
     { "persontype", HTML_PERSONTYPE },
     { "assumeloop", HTML_ASSUMELOOP },
     { "closurekinds", HTML_CLOSUREKINDS },
-    { "orphanlist", HTML_ORPHANLIST },
     { "handparam", HTML_HANDPARAM },
     { "enterkey", HTML_ENTERKEY },
     { "caretkeys", HTML_CARETKEYS },
@@ -8503,12 +8489,10 @@ TfErrEdges g_tf_err_edges[] = {
     { "saBOOMsaCK",  0, 0, 0, 0 },
     /* HTML_HOSTARM's two throws, the example's world after its paint and the priced world at once;
        `host-example-first` reads their order. */
-    { "haBOOMhaOWN", 0, 0, 0, 0 },
     { "haBOOMhaOBS", 0, 0, 0, 0 },
     { "haBOOMhaLS",  0, 0, 0, 0 },
     /* HTML_FRESHRUN's two throws, the example's world after its run and the priced world at once;
        `observed-fresh-code` reads their order. */
-    { "frBOOMfrOWN", 0, 0, 0, 0 },
     { "frBOOMfrOBS", 0, 0, 0, 0 },
     { "frBOOMfrLS",  0, 0, 0, 0 },
     { "ssBOOMssEND", 0, 0, 0, 0 },

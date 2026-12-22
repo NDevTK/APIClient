@@ -26,6 +26,7 @@
 #include "core/events/input_event.h"
 #include "core/events/keyboard_event.h"
 #include "core/events/pointer_event.h"
+#include "core/events/ui_event.h"
 #include "core/html/focus.h"
 #include "core/html/html_form.h"
 #include "core/html/input_value.h"

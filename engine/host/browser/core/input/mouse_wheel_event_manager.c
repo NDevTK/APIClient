@@ -19,6 +19,7 @@
 #include "core/dom/node.h"
 #include "core/events/event_target.h"
 #include "core/events/wheel_event.h"
+#include "core/events/ui_event.h"
 #include "core/frame/viewport.h"
 #include "core/input/input_hit_test.h"
 #include "core/input/mouse_wheel_event_manager.h"

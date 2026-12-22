@@ -1636,8 +1636,6 @@ static int js_instanceof_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
                 s->result = JS_FALSE;
                 return 0;
             }
-            if (js_unknown_not_object(ctx, s->val, s->ctor, "7.3.21 OrdinaryHasInstance step 3", &s->result))
-                return JS_IsException(s->result) ? -1 : 0;
             s->hdr.stage = IO_PROTO_GOT;                     /* step 4: Get(C, "prototype") */
             s->hdr.cb_coerce[0] = s->ctor;
             *out_cb = s->hdr.cb_coerce; *out_argc = (int)JS_ATOM_prototype;
