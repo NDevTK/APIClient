@@ -8088,7 +8088,7 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     /* The suspension's other home, the parked continuations, beside the frame: both are the arm's from here. */
     DCHECK(sib->parked == NULL, "a freshly assembled arm already holds parked continuations");
     sib->parked = parked;
-    flow_assembly_end(sib);   /* the sibling is fully assembled: it may be paged like any other member */
+    flow_assembly_end(sib, parent);   /* the sibling is fully assembled: it may be paged like any other member */
     DCHECK(g_genfork_n == 0,
            "a fork finished with generator-state swaps still stashed — the sibling's cloned gen_data was never "
            "recorded on its delta");
