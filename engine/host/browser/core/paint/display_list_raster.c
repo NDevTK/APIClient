@@ -948,19 +948,27 @@ typedef struct {
 } DlrImagePaint;
 
 
-/* Straight-alpha source-over of `src`, its alpha scaled by `coverage`, onto the pixel `q`. */
-static void dlr_over(uint8_t *q, const uint8_t *src, double coverage)
+/* Straight-alpha source-over of the colour `c` at alpha `as` onto the pixel `q`. */
+static void dlr_over_straight(uint8_t *q, const double c[3], double as)
 {
-    double as = ((double)src[3] / 255.0) * coverage, keep, ao;
+    double keep, ao;
 
-    if (as <= 0.0) return;    /* a fully transparent source pixel changes no byte, whatever the coverage */
+    if (as <= 0.0) return;    /* a fully transparent source changes no byte */
     keep = ((double)q[3] / 255.0) * (1.0 - as);
     ao = as + keep;
     if (ao <= 0.0) { q[0] = q[1] = q[2] = q[3] = 0; return; }
-    q[0] = raster_surface_quantize((((double)src[0] / 255.0) * as + ((double)q[0] / 255.0) * keep) / ao);
-    q[1] = raster_surface_quantize((((double)src[1] / 255.0) * as + ((double)q[1] / 255.0) * keep) / ao);
-    q[2] = raster_surface_quantize((((double)src[2] / 255.0) * as + ((double)q[2] / 255.0) * keep) / ao);
+    q[0] = raster_surface_quantize((c[0] * as + ((double)q[0] / 255.0) * keep) / ao);
+    q[1] = raster_surface_quantize((c[1] * as + ((double)q[1] / 255.0) * keep) / ao);
+    q[2] = raster_surface_quantize((c[2] * as + ((double)q[2] / 255.0) * keep) / ao);
     q[3] = raster_surface_quantize(ao);
+}
+
+/* The same of the straight bytes `src`, their alpha scaled by `coverage`. */
+static void dlr_over(uint8_t *q, const uint8_t *src, double coverage)
+{
+    const double c[3] = { (double)src[0] / 255.0, (double)src[1] / 255.0, (double)src[2] / 255.0 };
+
+    dlr_over_straight(q, c, ((double)src[3] / 255.0) * coverage);
 }
 
 /* ONE RUN OF AN IMAGE, COMPOSITED. This is `raster_paint_span`'s job with a PER-PIXEL source instead of one
@@ -1372,6 +1380,163 @@ static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, 
             paint.spans);
     raster_edges_free(&e);
     raster_path_free(&p);
+    count->spans += paint.spans;
+    count->pixels += paint.pixels;
+}
+
+/* A run of rows of a shadow's shape whose two edges stand still, and the share of the open pixel row it blurs into. */
+typedef struct { double weight, x0, x1; } DlrShadowRun;
+
+/* One shadow mark's sampler. `reach` is the width of each of the three boxes its blur runs, in device pixels, zero for a
+   hard edge (dlr_blur_reach). */
+typedef struct {
+    DlrRRect shape;
+    double reach;
+    bool inset;
+    const CssColor *color;
+    RasterSurface *surface;
+    DlrShadowRun *run;
+    size_t n, cap;
+    int row;
+    bool open;
+    size_t spans, pixels;
+} DlrShadowPaint;
+
+/* css-backgrounds-3 §6.1.2 "Blurring Shadow Edges" asks for a Gaussian whose standard deviation is half the
+   blur radius, within 5%. Chrome 159 runs filter-effects-1 §9.14's three box blurs, whose width this is; below
+   2 pixels, where it runs the Gaussian, boxes of that Gaussian's own variance. */
+static double dlr_blur_reach(double sigma)
+{
+    double w = floor(sigma * 3.0 * sqrt(2.0 * M_PI) / 4.0 + 0.5);
+
+    if (sigma < 2.0) return 2.0 * sigma;
+    return fmod(w, 2.0) != 0.0 ? w : w + 1.0 / 3.0;    /* an even width runs one box of the next one */
+}
+
+/* The share of a blurred edge's filled side at `t` pixels inside it: three boxes `reach` wide in a row, integrated. A hard
+   edge gives the share of the pixel centred at `t`. */
+static double dlr_blur_share(double t, double reach)
+{
+    double u, q;
+
+    if (reach <= 0.0) return fmin(1.0, fmax(0.0, t + 0.5));
+    u = t / reach;
+    if (u >= 1.5) return 1.0;
+    if (u <= -1.5) return 0.0;
+    if (fabs(u) <= 0.5) return 0.5 + 0.75 * u - u * u * u / 3.0;
+    q = 1.5 - fabs(u);
+    q = q * q * q / 6.0;
+    return u > 0.0 ? 1.0 - q : q;
+}
+
+static void dlr_shadow_run(DlrShadowPaint *p, double cy, double y0, double y1, double x0, double x1)
+{
+    double w = dlr_blur_share(cy - y0, p->reach) - dlr_blur_share(cy - y1, p->reach);
+
+    if (!(w > 0.0) || !(x1 > x0)) return;
+    if (p->n == p->cap) {
+        p->cap = p->cap ? p->cap * 2 : 32;
+        p->run = realloc(p->run, p->cap * sizeof *p->run);
+        CHECK(p->run != NULL, "out of memory reading a shadow's rows");
+    }
+    p->run[p->n++] = (DlrShadowRun){ w, x0, x1 };
+}
+
+/* How far a corner of radii `h` by `v` cuts its edge in, `d` below the end of its curve's straight side. */
+static double dlr_corner_cut(double h, double v, double d)
+{
+    double t = v > 0.0 && d > 0.0 ? fmin(1.0, d / v) : 0.0;
+
+    return h * (1.0 - sqrt(1.0 - t * t));
+}
+
+/* The runs of the shape's rows that reach pixel row `y`: the rows between the corners as one, and the corners' in steps an
+   eighth of `reach`, so their count is bounded whatever the radii and the blur are. */
+static void dlr_shadow_open_row(DlrShadowPaint *p, int y)
+{
+    const DlrRRect *b = &p->shape;
+    double cy = (double)y + 0.5, span = p->reach > 0.0 ? 1.5 * p->reach : 0.5;
+    double step = p->reach > 0.0 ? p->reach / 8.0 : 1.0 / 16.0;
+    double top = b->y0 + fmax(b->r[0][1], b->r[1][1]), bottom = b->y1 - fmax(b->r[2][1], b->r[3][1]);
+
+    p->row = y;
+    p->open = true;
+    p->n = 0;
+    bottom = fmax(bottom, top);
+    dlr_shadow_run(p, cy, top, bottom, b->x0, b->x1);
+    for (int half = 0; half < 2; half++) {
+        double from = fmax(half ? bottom : b->y0, cy - span), to = fmin(half ? b->y1 : top, cy + span);
+
+        for (double v = from; v < to; v += step) {
+            double e = fmin(v + step, to), mid = (v + e) * 0.5, l, r;
+
+            if (half) {
+                l = dlr_corner_cut(b->r[3][0], b->r[3][1], mid - (b->y1 - b->r[3][1]));
+                r = dlr_corner_cut(b->r[2][0], b->r[2][1], mid - (b->y1 - b->r[2][1]));
+            } else {
+                l = dlr_corner_cut(b->r[0][0], b->r[0][1], b->y0 + b->r[0][1] - mid);
+                r = dlr_corner_cut(b->r[1][0], b->r[1][1], b->y0 + b->r[1][1] - mid);
+            }
+            dlr_shadow_run(p, cy, v, e, b->x0 + l, b->x1 - r);
+        }
+    }
+}
+
+static void dlr_shadow_span(void *user, int y, int x, int len, double coverage)
+{
+    DlrShadowPaint *p = user;
+    const RasterSurface *s = p->surface;
+
+    CHECKF(y >= s->y && y - s->y < s->height && x >= s->x && len >= 1 && x - s->x <= s->width - len,
+           "a shadow span outside its surface: row %d, columns %d..%d of %dx%d at (%d, %d)", y, x, x + len - 1, s->width,
+           s->height, s->x, s->y);
+    DCHECKF(coverage > 0.0 && coverage <= 1.0, "a shadow span of coverage %g", coverage);
+    p->spans++;
+    p->pixels += (size_t)len;
+    if (s->px == NULL) return;
+    if (!p->open || p->row != y) dlr_shadow_open_row(p, y);
+    for (int i = 0; i < len; i++) {
+        double cx = (double)(x + i) + 0.5, a = 0.0;
+
+        for (size_t k = 0; k < p->n; k++)
+            a += p->run[k].weight * (dlr_blur_share(cx - p->run[k].x0, p->reach) - dlr_blur_share(cx - p->run[k].x1, p->reach));
+        a = fmin(1.0, fmax(0.0, a));
+        dlr_over_straight(raster_surface_at(s, x + i, y), p->color->c, p->color->a * (p->inset ? 1.0 - a : a) * coverage);
+    }
+}
+
+static DlrRRect dlr_clip_rrect(const DisplayRRect *r, double s);
+
+/* One shadow mark (css-backgrounds-3 §6.1.1 "Shadow Shape, Spread, and Knockout"): an outer one is its blurred shape
+   "clipped inside the border-box of the element", an inset one what lies round its blurred opening, "clipped outside the
+   padding box". */
+static void dlr_shadow(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
+                       DisplayListRasterCount *count)
+{
+    DlrRRect area = dlr_mark_rrect(m, s), box = dlr_clip_rrect(&dl->rrect[m->shadow_box - 1], s);
+    DlrShadowPaint paint = { .shape = m->shadow_inset ? box : area, .reach = dlr_blur_reach(m->blur.px * s * 0.5),
+                             .inset = m->shadow_inset, .color = &m->color, .surface = surface };
+    double out = DISPLAY_SHADOW_REACH * m->blur.px * s + 1.0;
+    size_t nspans;
+    RasterPath p;
+    RasterEdges e;
+
+    raster_path_init(&p);
+    if (m->shadow_inset) {
+        dlr_rrect_contour(&p, &area);
+    } else {
+        raster_path_rect(&p, area.x0 - out, area.y0 - out, area.x1 - area.x0 + 2.0 * out, area.y1 - area.y0 + 2.0 * out);
+        dlr_rrect_contour(&p, &box);
+    }
+    raster_edges_init(&e);
+    raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
+    /* Even-odd cuts the border box out of the shadow's reach; where it stands beyond that reach the shadow is nothing. */
+    nspans = raster_fill(&e, RASTER_FILL_EVENODD, surface->x, surface->y, surface->width, surface->height, dlr_shadow_span,
+                         &paint);
+    DCHECKF(nspans == paint.spans, "a shadow's fill emitted %zu runs and the sampler received %zu", nspans, paint.spans);
+    raster_edges_free(&e);
+    raster_path_free(&p);
+    free(paint.run);
     count->spans += paint.spans;
     count->pixels += paint.pixels;
 }
@@ -1930,6 +2095,10 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
             break;
         case DISPLAY_MARK_GRADIENT:
             dlr_gradient(m, dl, s, dst, count);
+            count->marks++;
+            break;
+        case DISPLAY_MARK_SHADOW:
+            dlr_shadow(m, dl, s, dst, count);
             count->marks++;
             break;
         case DISPLAY_MARK_SURFACE:

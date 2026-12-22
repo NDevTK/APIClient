@@ -18,6 +18,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_image.h"
 #include "core/css/css_length.h"
+#include "core/css/css_shadow.h"
 #include "core/css/font_metrics.h"   /* a face's underline position, from its 'post' table */
 #include "core/fonts/installed_font.h"
 #include "core/fonts/open_type_metrics.h"
@@ -667,6 +668,92 @@ static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_el
 /* The offer's element's client rectangles are asked by box_paint_ready before its step reads them. */
 #define BP_ASKER "core/paint/box_paint.c's box_paint_ready"
 
+/* css-borders-4 §3 "Corners"' adjusted radius dimension: a radius under an outset, sharper the smaller it is. */
+static double bp_outset_radius(double coverage, double radius, double outset)
+{
+    double k;
+
+    if (radius <= 0.0) return 0.0;
+    if (radius > outset || coverage > 1.0) return radius + outset;
+    k = 1.0 - radius / outset;
+    return radius + outset * (1.0 - k * k * k * (1.0 - coverage * coverage * coverage));
+}
+
+/* `r`, whose radii are used ones, moved by (`dx`, `dy`) and grown `by` on every side, a negative growth flooring its
+   extents and radii at zero. */
+static void bp_rrect_grow(DisplayRRect *r, double dx, double dy, double by)
+{
+    double w = r->rect[2].px, h = r->rect[3].px, nw = w + 2.0 * by, nh = h + 2.0 * by;
+
+    for (int c = 0; c < 4; c++) {
+        double rx = r->radii[c][0].px, ry = r->radii[c][1].px;
+        double coverage = w > 0.0 && h > 0.0 ? 2.0 * fmin(rx / w, ry / h) : 0.0;
+
+        r->radii[c][0].px = by > 0.0 ? bp_outset_radius(coverage, rx, by) : fmax(0.0, rx + by);
+        r->radii[c][1].px = by > 0.0 ? bp_outset_radius(coverage, ry, by) : fmax(0.0, ry + by);
+        if (r->radii[c][0].px == 0.0 || r->radii[c][1].px == 0.0) r->radii[c][0].px = r->radii[c][1].px = 0.0;
+    }
+    r->rect[0].px += dx - by + (nw < 0.0 ? nw * 0.5 : 0.0);
+    r->rect[1].px += dy - by + (nh < 0.0 ? nh * 0.5 : 0.0);
+    r->rect[2].px = fmax(nw, 0.0);
+    r->rect[3].px = fmax(nh, 0.0);
+}
+
+/* The outer or the inset shadows of the box whose border box is `rect` (css-backgrounds-3 §6.1.1 "Shadow Shape, Spread,
+   and Knockout"), the last of the list first: "the first shadow is on top" (§6.1.3). A shape with no area casts nothing;
+   an inset one's opening with none leaves the whole padding box in shadow.
+   Named residual. Not covered: an inline box broken across lines, each fragment of which casts and is cut out alone where
+   css-break-4 §5.4's `slice` gives the unbroken box one shadow. Next: the fragments' sides from core/layout/line_box.h.
+   Absence shows as: a shadow between two lines' pieces of one inline box, at the ends they were cut at. */
+static bool bp_shadows(BpState *st, lxb_dom_element_t *el, const CssPx rect[4], bool inset)
+{
+    char *text = css_computed_value(el, "box-shadow");
+    CssShadow *v = NULL;
+    CssColor current;
+    size_t n = 0;
+    /* §6.1.3: "Outer shadows have no effect on internal table elements in the collapsing border model." */
+    bool none = !inset && css_computed_keyword_is(el, "border-collapse", CSS_KEYWORD_COLLAPSE) &&
+                css_display_spells(css_computed_display(el), CSS_KEYWORD_TABLE_CELL);
+
+    DCHECK(text != NULL, "box-shadow came back as no value; css-backgrounds-3 §6.1 gives it an initial one");
+    if (!none && !css_shadow_is_none(text)) {
+        if (!css_used_color(el, "color", &current)) {
+            free(text);
+            return false;
+        }
+        n = css_shadow_used(text, CSS_SHADOW_BOX, &current, &v);
+    }
+    free(text);
+    while (n > 0) {
+        const CssShadow *s = &v[--n];
+        DisplayMark mark;
+        DisplayRRect box, shape;
+
+        if (s->inset != inset || s->color.a == 0.0) continue;
+        memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
+        for (int i = 0; i < 4; i++) mark.rect[i] = display_px(rect[i]);
+        bp_radii(el, rect, &mark);
+        if (inset) bp_clip_to_area(el, rect, 1, &mark);
+        memcpy(box.rect, mark.rect, sizeof box.rect);
+        memcpy(box.radii, mark.radii, sizeof box.radii);
+        shape = box;
+        bp_rrect_grow(&shape, s->x, s->y, inset ? -s->spread : s->spread);
+        if (box.rect[2].px <= 0.0 || box.rect[3].px <= 0.0 ||
+            (!inset && (shape.rect[2].px <= 0.0 || shape.rect[3].px <= 0.0)))
+            continue;
+        mark.kind = DISPLAY_MARK_SHADOW;
+        mark.color = s->color;
+        mark.blur = (DisplayPx){ s->blur, mark.rect[2].env };
+        mark.shadow_inset = inset;
+        memcpy(mark.rect, inset ? box.rect : shape.rect, sizeof mark.rect);
+        memcpy(mark.radii, inset ? box.radii : shape.radii, sizeof mark.radii);
+        mark.shadow_box = display_list_add_shadow_box(st->out, inset ? &shape : &box);
+        display_list_append(st->out, &mark);
+    }
+    free(v);
+    return true;
+}
+
 /* THE SAME MARK AT THE BOX'S OWN BORDER BOX, which is every block-level caller's rectangle. It is a second
    ENTRY and emphatically not a second MARK: an inline box is laid at a FRAGMENT rectangle instead (see
    `bp_inline_box_marks`), and CSS 2.1 §E.2's step 7.2.1 item 1 and its step 2 and step 4 item 1 are one item
@@ -676,10 +763,12 @@ static bool bp_background_color(BpState *st, lxb_dom_element_t *el)
     CssPx rect[4];
 
     element_view_bounding_box_served_px(el, rect, BP_ASKER);
-    if (!bp_background_color_at(st, el, rect, true)) return false;
+    /* css-backgrounds-3 §6.1.3: "the outer box-shadows of an element are drawn immediately below the background of that
+       element, and the inner shadows of an element are drawn immediately above the background". */
+    if (!bp_shadows(st, el, rect, false) || !bp_background_color_at(st, el, rect, true)) return false;
     /* §2.11.2: a body whose background the canvas took paints no image layers of its own either. */
-    if (bp_background_propagates_to_canvas(st->ctx, el)) return true;
-    return bp_background_images(st, el, el, rect, NULL);
+    if (!bp_background_propagates_to_canvas(st->ctx, el) && !bp_background_images(st, el, el, rect, NULL)) return false;
+    return bp_shadows(st, el, rect, true);
 }
 
 /* css-backgrounds-3 §3.2 "Line Patterns: the border-style properties"' computed keyword for one side, as the
@@ -917,6 +1006,9 @@ static bool bp_box_decoration(BpState *st, lxb_dom_element_t *el)
     element_view_bounding_box_served_px(el, rect, BP_ASKER);
     s = bp_theme_state(st, el);
     if (rect[2].px < 1 || rect[3].px < 1) bp_decline(st, BOX_PAINT_DECLINE_NO_BORDER_AREA);
+    /* The theme's part stands for the background and border, over the shadow; the two appearances above laid their own. */
+    if (appearance != LAYOUT_THEME_APPEARANCE_SLIDER_HORIZONTAL && appearance != LAYOUT_THEME_APPEARANCE_MENULIST_BUTTON &&
+        !bp_shadows(st, el, rect, false)) return false;
     switch (appearance) {
     case LAYOUT_THEME_APPEARANCE_CHECKBOX:
         s.checked = html_form_input_checkedness(el);
@@ -1331,6 +1423,7 @@ static bool bp_inline_box_marks(BpState *st, lxb_dom_element_t *el)
     lxb_dom_element_t *establishing = NULL;
     LineBoxFragment *frag = NULL;
     CssColor color;
+    char *shadow;
     CssPx width[4], ox, oy;
     size_t n, i;
     int side;
@@ -1343,6 +1436,9 @@ static bool bp_inline_box_marks(BpState *st, lxb_dom_element_t *el)
     }
     if (!css_used_color(el, "background-color", &color)) return false;
     if (color.a != 0.0) ink = true;
+    shadow = css_computed_value(el, "box-shadow");
+    if (!css_shadow_is_none(shadow)) ink = true;
+    free(shadow);
     used_value_border_widths_px(el, width);
     for (side = 0; side < 4; side++)
         if (width[side].px != 0.0) ink = true;
@@ -1370,7 +1466,8 @@ static bool bp_inline_box_marks(BpState *st, lxb_dom_element_t *el)
         rect[1] = css_px_add(oy, frag[i].block_start);
         rect[2] = css_px_sub(frag[i].inline_end, frag[i].inline_start);
         rect[3] = css_px_sub(frag[i].block_end, frag[i].block_start);
-        ok = bp_background_color_at(st, el, rect, false) && bp_border_at(st, el, rect);
+        ok = bp_shadows(st, el, rect, false) && bp_background_color_at(st, el, rect, false) &&
+             bp_shadows(st, el, rect, true) && bp_border_at(st, el, rect);
     }
     layout_job_scratch_free(frag);
     return ok;
@@ -2369,6 +2466,7 @@ static bool bp_offer_done(BpState *st, PaintStep step, size_t marks_before, bool
 static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
 {
     BpState *st = user;
+    CssPx root_box[4];
     size_t before;
 
     DCHECK(st != NULL, "CSS 2.1 §E.2's walk offered a box to this painter with no state behind it");
@@ -2409,7 +2507,9 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
            reader who cannot see it is left to read the suppression as a transparent box. */
         if (bp_is_root_element(el)) {
             bp_decline(st, BOX_PAINT_DECLINE_ROOT_BACKGROUND);
-            return bp_offer_done(st, step, before, bp_border(st, el));
+            element_view_bounding_box_served_px(el, root_box, BP_ASKER);
+            return bp_offer_done(st, step, before, bp_shadows(st, el, root_box, false) &&
+                                                   bp_shadows(st, el, root_box, true) && bp_border(st, el));
         }
         return bp_offer_done(st, step, before, bp_box_decoration(st, el));
     /* CSS 2.1 §E.2's step 2 TABLE arm item 1, which carries the clause on the item itself — "table
