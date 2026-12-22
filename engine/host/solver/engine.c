@@ -398,30 +398,40 @@ static void decline_log_fork(Flow *sib, const Flow *parent)
     DCHECK(sib->decl_log_n == 0, "a fork's arm already held a log of refusals taken");
     for (int i = 0; i < parent->decl_log_n; i++)
         decline_log_push(sib, parent->decl_slot[i], parent->decl_req[i], parent->decl_why[i]);
+    sib->decl_foreign = parent->decl_foreign;
 }
 
 /* See engine.h. */
-void engine_decline_rebuilt(Flow *f, int64_t slot, const char *req, const char *why)
+void engine_decline_rebuilt(Flow *f, int64_t slot, const char *req, const char *why, bool foreign)
 {
     DCHECK(f != NULL, "a parked refusal names no flow");
+    f->decl_foreign = foreign;
     decline_log_push(f, slot, req, why);
 }
 
 /* The park `e` just made on `f` is one its path made and the zone refused, when `f`'s log names its slot: the logged
    reason answers it, so the re-made request is never shown to the zone and the refusal lands at the park's due
    point, where the recorded one landed. A logged slot is at most the parked coordinate's park count, so only a
-   replay below that coordinate parks one again. */
+   replay below that coordinate parks one again.
+   Named residual. Not covered: a refusal another build's run took is answered only where this build counts the same
+   parks before it, since a slot counts parks; elsewhere the park is a new request. Next diff builds: the refusal
+   named by its request and that request's ordinal among the path's parks of it. Absence shows as: a member resumed
+   under another build leaves its record at decide.c's dec_leave_path after a refused request. */
 static void decline_log_answer(JSContext *ctx, Flow *f, JSValueConst e)
 {
     int i = decline_log_find(f, pending_get_int(e, PEND_SLOT));
     char *req;
 
     if (i < 0) return;
-    DCHECKF(flow_in_prefix(f),
+    req = decline_req_name(ctx, e);
+    if (f->decl_foreign && strcmp(req, f->decl_req[i])) {
+        free(req);
+        return;
+    }
+    DCHECKF(flow_in_prefix(f) || f->decl_foreign,
             "a park at slot %lld, which this path's log of refusals names, was made by a flow not replaying below "
             "its parked coordinate — slots only climb on a path, so the logged park is already behind it",
             (long long)f->decl_slot[i]);
-    req = decline_req_name(ctx, e);
     DCHECKF(!strcmp(req, f->decl_req[i]),
             "a replay's park at slot %lld asks `%s` where its path's refused park asked `%s` — the replay below its "
             "parked coordinate re-executes the recorded path, so the same slot names the same request",

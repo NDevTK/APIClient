@@ -1107,8 +1107,8 @@ typedef struct {
     long performed;
     /* The 'J' and 'Q' records, each appended to the joins of the flow before it. */
     long joins;
-    /* The 'D' records: under the same build each appended to the refusals of the flow before it, else skipped. */
-    long declines, declines_skipped;
+    /* The 'D' records, each appended to the refusals of the flow before it. */
+    long declines;
     /* The 'L' and 'A' records, each act of a resumed list and each member's path over one. */
     long acts;
     /* The 'R' records: under the same build, each added to this session's store and its reply written again
