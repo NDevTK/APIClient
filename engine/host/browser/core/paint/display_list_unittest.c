@@ -49,12 +49,15 @@ static void display_image_mark_selftest(void)
        engine, so none of them can become concolic and silently never be written, which is the one way a
        witness fails exactly when the thing it witnesses is working. */
     size_t img_pixels = 0, img_spans = 0, clip_pixels = 0;
-    /* x, destination width, and the source column the sample must land in. The 3-wide row is the
-       discriminating one; the other two agree under both spellings and are here as the ordinary cases. */
-    static const struct { int dw, x, want; } SAMPLE[] = {
-        { 2, 0, 0 }, { 2, 1, 1 },
-        { 3, 0, 0 }, { 3, 1, 1 }, { 3, 2, 1 },
-        { 4, 0, 0 }, { 4, 1, 0 }, { 4, 2, 1 }, { 4, 3, 1 }
+    /* The top row's pixel at `x` of the red, green / blue, white image drawn `dw` by `dh` under each filter: the
+       nearest of 3 columns takes the earlier pixel at the tie, the linear weights of 4 are quarters, and one pixel is the
+       mean of all four. */
+    static const struct { DisplayImageFilter filter; int dw, dh, x; uint8_t want[3]; } SAMPLE[] = {
+        { DISPLAY_IMAGE_FILTER_MIPMAP, 2, 2, 0, { 255, 0, 0 } },  { DISPLAY_IMAGE_FILTER_MIPMAP, 2, 2, 1, { 0, 255, 0 } },
+        { DISPLAY_IMAGE_FILTER_NEAREST, 3, 2, 0, { 255, 0, 0 } }, { DISPLAY_IMAGE_FILTER_NEAREST, 3, 2, 1, { 255, 0, 0 } },
+        { DISPLAY_IMAGE_FILTER_NEAREST, 3, 2, 2, { 0, 255, 0 } }, { DISPLAY_IMAGE_FILTER_NEAREST, 4, 2, 1, { 255, 0, 0 } },
+        { DISPLAY_IMAGE_FILTER_LINEAR, 4, 2, 0, { 255, 0, 0 } },  { DISPLAY_IMAGE_FILTER_LINEAR, 4, 2, 1, { 191, 64, 0 } },
+        { DISPLAY_IMAGE_FILTER_LINEAR, 4, 2, 2, { 64, 191, 0 } }, { DISPLAY_IMAGE_FILTER_MIPMAP, 1, 1, 0, { 128, 128, 128 } }
     };
 
     {
@@ -84,9 +87,7 @@ static void display_image_mark_selftest(void)
           "a display list's copy of an image did not survive its decoder being freed, which is the one thing "
           "the copy exists for");
 
-    /* EVERY DESTINATION WIDTH IN ONE LOOP, so the three scales are one statement rather than three. */
     for (i = 0; i < (int)(sizeof SAMPLE / sizeof SAMPLE[0]); i++) {
-        static const uint8_t WANT[2][3] = { { 0xff, 0x00, 0x00 }, { 0x00, 0xff, 0x00 } };
         DisplayList one;
 
         display_list_init(&one);
@@ -95,29 +96,22 @@ static void display_image_mark_selftest(void)
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_IMAGE;
         m.image.orientation = IMAGE_ORIENTATION_TOP_LEFT;
+        m.image.filter = SAMPLE[i].filter;
         m.rect[2].px = SAMPLE[i].dw;
-        /* THE DESTINATION IS TWO ROWS TALL AND NOT ONE, which is not a detail: a 1-row destination makes the
-           vertical sample `(0 + 0.5) * 2 / 1`, which is 1 and reads the source's SECOND row — so a fixture
-           written a row shorter would compare row 0's colours against row 1's pixels and fail a correct
-           sampler. Two rows put the sample at 0.5, which floors into row 0. */
-        m.rect[3].px = 2;
+        m.rect[3].px = SAMPLE[i].dh;
         display_list_append(&one, &m);
-        raster_surface_init(&surf, SAMPLE[i].dw, 2);
+        raster_surface_init(&surf, SAMPLE[i].dw, SAMPLE[i].dh);
         cnt.marks = 0; cnt.spans = 0; cnt.pixels = 0;
         display_list_raster(&one, 1.0, &surf, &cnt);
-        CHECKF(cnt.marks == 1 && cnt.pixels == (size_t)SAMPLE[i].dw * 2,
-               "@IMGMARK composited %zu pixels into a %dx2 destination", cnt.pixels, SAMPLE[i].dw);
+        CHECKF(cnt.marks == 1 && cnt.pixels == (size_t)SAMPLE[i].dw * (size_t)SAMPLE[i].dh,
+               "@IMGMARK composited %zu pixels into a %dx%d destination", cnt.pixels, SAMPLE[i].dw, SAMPLE[i].dh);
         img_pixels += cnt.pixels;
         img_spans += cnt.spans;
         raster_surface_get(&surf, SAMPLE[i].x, 0, q);
-        CHECKF(q[0] == WANT[SAMPLE[i].want][0] && q[1] == WANT[SAMPLE[i].want][1]
-               && q[2] == WANT[SAMPLE[i].want][2] && q[3] == 0xff,
-               "@IMGMARK: 2 source pixels into a %d-wide destination put %02x%02x%02x at column %d where "
-               "source column %d says %02x%02x%02x. A whole row shifted toward the origin is the HALF-PIXEL "
-               "SAMPLE OFFSET missing from core/paint/display_list_raster.c's sampler — it is invisible at "
-               "1:1 and at any integer scale, so the 3-wide row above is the one that catches it",
-               SAMPLE[i].dw, q[0], q[1], q[2], SAMPLE[i].x, SAMPLE[i].want,
-               WANT[SAMPLE[i].want][0], WANT[SAMPLE[i].want][1], WANT[SAMPLE[i].want][2]);
+        CHECKF(!memcmp(q, SAMPLE[i].want, 3) && q[3] == 0xff,
+               "@IMGMARK: filter %d of 2x2 source pixels into %dx%d put %02x%02x%02x at column %d, not %02x%02x%02x "
+               "(core/paint/display_list_raster.c's dlr_image_sample)", (int)SAMPLE[i].filter, SAMPLE[i].dw, SAMPLE[i].dh,
+               q[0], q[1], q[2], SAMPLE[i].x, SAMPLE[i].want[0], SAMPLE[i].want[1], SAMPLE[i].want[2]);
         raster_surface_free(&surf);
         display_list_free(&one);
         CHECK(one.img == NULL && one.img_n == 0 && one.v == NULL,
@@ -141,6 +135,7 @@ static void display_image_mark_selftest(void)
             memset(&m, 0, sizeof m);
             m.kind = DISPLAY_MARK_IMAGE;
             m.image.orientation = (ImageOrientation)(i + 1);
+            m.image.filter = DISPLAY_IMAGE_FILTER_MIPMAP;
             m.rect[2].px = 2;
             m.rect[3].px = 2;
             display_list_append(&one, &m);
@@ -171,6 +166,7 @@ static void display_image_mark_selftest(void)
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_IMAGE;
         m.image.orientation = IMAGE_ORIENTATION_TOP_LEFT;
+        m.image.filter = DISPLAY_IMAGE_FILTER_MIPMAP;
         m.rect[0].px = 2; m.rect[1].px = 2; m.rect[2].px = 2; m.rect[3].px = 2;
         display_list_append(&off, &m);
         raster_surface_init(&surf, 6, 6);
