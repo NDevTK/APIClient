@@ -3768,11 +3768,50 @@ const char *solve_candidate_root(const Flow *f) {
     return e->root;
 }
 
+char *solve_candidate_inputs(const Flow *f) {
+    const Cand *e = flow_search(f);
+    size_t cap = 2, n = 1;
+    char *out;
+
+    DCHECK(e != NULL, "the input classes of a candidate whose search this session does not hold were asked for");
+    if (!e || !e->route_in_asked) return NULL;
+    for (int i = 0; i < e->route_nin; i++) cap += strlen(e->route_in[i].src) + 28;
+    out = reclaim_malloc(cap);
+    CHECK(out, "solve: OOM spelling a route's input classes");
+    out[0] = 'i';   /* a route that constrained no source is a text too */
+    out[1] = 0;
+    for (int i = 0; i < e->route_nin; i++)
+        n += (size_t)snprintf(out + n, cap - n, "%d%zu:%s", (int)e->route_in[i].cls, strlen(e->route_in[i].src),
+                              e->route_in[i].src);
+    return out;
+}
+
+/* solve_candidate_inputs' text read onto a search no exploring flow has reached in this session. */
+static void route_inputs_read(Cand *e, const char *text) {
+    const char *p = text;
+
+    CHECK(*p++ == 'i', "solve: a parked route's input classes are not a text this engine wrote");
+    while (*p) {
+        const int cls = *p++ - '0';
+        char *end, *src;
+        size_t n = strtoul(p, &end, 10);
+
+        CHECK(cls >= CONCOLIC_INPUT_ANY && cls <= CONCOLIC_INPUT_EXACT && end > p && *end == ':' && n > 0 &&
+                  strlen(end + 1) >= n, "solve: a parked route's input class does not read back");
+        src = reclaim_strndup(end + 1, n);
+        CHECK(src, "solve: OOM reading a parked route's input classes");
+        route_input_add(e, src, (ConcolicInputClass)cls);
+        free(src);
+        p = end + 1 + n;
+    }
+    e->route_in_asked = 1;
+}
+
 /* A parked candidate coming back: rebind its sink class by name, raise the search's bookkeeping, and refuse a
    payload this build's carrier contradicts, as one call (solve.h says why). Answers this table's own name
    pointer for the class, or NULL for a withdrawn record. */
 const char *solve_resume_candidate(const char *src, const char *root, const char *sink_name,
-                                   const char *payload, FlowCandWrite *w) {
+                                   const char *payload, FlowCandWrite *w, const char *inputs) {
     int i, cls = -1;
 
     /* The root is part of the identity that crosses: a resumed candidate opens its search here rather than at a
@@ -3803,6 +3842,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
         /* The root goes on before the entry is visible to any reader. On a later record for the same sink this
            is cand_learn_root's equality assert, the one check that a park document's records agree. */
         cand_learn_root(e, root);
+        if (inputs && !e->route_in_asked) route_inputs_read(e, inputs);
         /* And the payload is refused here, at the first instant it can be asked. The bytes were derived under an
            earlier session's measurement, so what falsifies them is a run of this search measuring one of them as
            not arriving (solve_delivered_refuted); a byte still awaiting this session's probe does not. It is
