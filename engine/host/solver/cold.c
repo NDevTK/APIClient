@@ -1317,7 +1317,7 @@ static const void **g_walk; static long g_walk_n, g_walk_cap;
    them and a segment costs its own slots, never its depth. */
 #define PARK_PATH_EMPTY 1469598103934665603ull
 PAGED_DEFINE(ParkPathHashes, uint64_t)
-static ParkPathHashes g_park_paths = { PAGED_INIT(uint64_t, calloc) };
+static ParkPathHashes g_park_paths = { PAGED_INIT(uint64_t, reclaim_calloc) };
 
 static uint64_t park_path_step(uint64_t h, signed char arm, uint32_t key, uint32_t root)
 {
@@ -1923,81 +1923,117 @@ static void park_cross_kind(ParkCrossKinds *k, const char *name)
    slot entry's index stands. The heap shows the baseline while they are written (cow_baseline_shown), so a shared
    object's body is the one every member's entries apply over. */
 enum { PARK_SLOT_ROOTS = 13 };
-typedef struct { const void **k; uint32_t *v; size_t cap, n; } ParkPtrMap;
+/* A map from a pointer or a serial to a name, in blocks of a page: a park names every shared thing its members stand on
+   at the session's memory limit, where a page can still be had (engine_park_move) and a table of twice the size cannot.
+   Its buckets grow one at a time by linear hashing, so no growth rebuilds it. An entry and a bucket name an entry by
+   its index + 1, 0 for none; a deleted entry waits in `spare`. */
+typedef struct { const void *k; uint32_t v, next; } ParkMapEntry;
+PAGED_DEFINE(ParkMapEntries, ParkMapEntry)
+PAGED_DEFINE(ParkMapBuckets, uint32_t)
+typedef struct { ParkMapEntries e; ParkMapBuckets b; uint32_t made, buckets, spare, n; } ParkPtrMap;
+static uint32_t *park_map_bucket(const ParkPtrMap *m, const void *k, uint32_t buckets)
+{
+    const uint32_t h = (uint32_t)(((uintptr_t)k * 0x9E3779B97F4A7C15ull) >> 32);
+    const uint32_t round = buckets > 1 ? 1u << (32 - __builtin_clz(buckets - 1)) : 1;
+
+    return ParkMapBuckets_at(&m->b, (h & (round - 1)) < buckets ? h & (round - 1) : h & (round / 2 - 1));
+}
 static uint32_t park_map_get(const ParkPtrMap *m, const void *k)
 {
-    if (!m->cap) return 0;
-    for (size_t h = ((uintptr_t)k * 0x9E3779B97F4A7C15ull >> 17) & (m->cap - 1); m->k[h];
-         h = (h + 1) & (m->cap - 1))
-        if (m->k[h] == k) return m->v[h];
+    if (!m->buckets) return 0;
+    for (uint32_t i = *park_map_bucket(m, k, m->buckets); i;) {
+        const ParkMapEntry *e = ParkMapEntries_at(&m->e, i - 1);
+
+        if (e->k == k) return e->v;
+        i = e->next;
+    }
     return 0;
 }
 static void park_map_put(ParkPtrMap *m, const void *k, uint32_t v)
 {
-    size_t h;
+    ParkMapEntry *e;
+    uint32_t *head, i;
 
     DCHECK(k != NULL && v != 0, "the cold tier's pointer map was handed a null key or a zero name");
-    if ((m->n + 1) * 2 > m->cap) {
-        ParkPtrMap g = { NULL, NULL, m->cap ? m->cap * 2 : 256, 0 };
+    DCHECK(park_map_get(m, k) == 0, "the cold tier named one pointer twice");
+    if (!m->e.p.elem) {
+        m->e = (ParkMapEntries){ PAGED_INIT(ParkMapEntry, reclaim_calloc) };
+        m->b = (ParkMapBuckets){ PAGED_INIT(uint32_t, reclaim_calloc) };
+    }
+    CHECK(m->made < UINT32_MAX / 2, "the cold tier's pointer map holds more names than its index spells");
+    /* Both growths before any change: a refused page is answered by moving a member's bytes, which may delete here. */
+    if (!ParkMapEntries_grow(&m->e, (size_t)m->made + 1) || !ParkMapBuckets_grow(&m->b, (size_t)m->buckets + 1)) {
         RamSizes rs = { 0 };
         RamLimit lim = { 0 };
 
-        g.k = calloc(g.cap, sizeof *g.k);
-        g.v = calloc(g.cap, sizeof *g.v);
-        if (!g.k || !g.v) {
-            ram_sizes_read(&rs);
-            ram_limit_read(&lim, c_alloc_footprint());
-        }
-        CHECKF(g.k && g.v,
-               "the cold tier could not grow a pointer map of %zu names from %zu to %zu slots (%zu bytes beside the "
-               "%zu it holds), with %ld of %d members written to the park; the memory maps %llu bytes against a "
-               "limit of %llu stated by %s",
-               m->n, m->cap, g.cap, g.cap * (sizeof *g.k + sizeof *g.v), m->cap * (sizeof *g.k + sizeof *g.v),
-               g_parked_census.flows + g_parked_census.cands, flow_count(), (unsigned long long)rs.mapped,
-               (unsigned long long)lim.bytes, ram_limit_source_json(lim.source));
-        for (size_t i = 0; i < m->cap; i++) if (m->k[i]) park_map_put(&g, m->k[i], m->v[i]);
-        free(m->k); free(m->v);
-        *m = g;
+        ram_sizes_read(&rs);
+        ram_limit_read(&lim, c_alloc_footprint());
+        CHECK_FAILF("the cold tier could not add a page to a pointer map of %u names, with %ld of %d members written to "
+                    "the park; the memory maps %llu bytes against a limit of %llu stated by %s",
+                    m->n, g_parked_census.flows + g_parked_census.cands, flow_count(), (unsigned long long)rs.mapped,
+                    (unsigned long long)lim.bytes, ram_limit_source_json(lim.source));
     }
-    for (h = ((uintptr_t)k * 0x9E3779B97F4A7C15ull >> 17) & (m->cap - 1); m->k[h]; h = (h + 1) & (m->cap - 1))
-        DCHECK(m->k[h] != k, "the cold tier named one pointer twice");
-    m->k[h] = k; m->v[h] = v; m->n++;
+    if (m->n >= m->buckets) {
+        /* One bucket more: the entries of the one it splits, each to where the grown map looks for it. */
+        const uint32_t round = m->buckets ? 1u << (31 - __builtin_clz(m->buckets)) : 0;
+        uint32_t *split;
+
+        split = ParkMapBuckets_at(&m->b, m->buckets - round);
+        i = *split;
+        *split = 0;
+        m->buckets++;
+        while (i) {
+            const uint32_t next = (e = ParkMapEntries_at(&m->e, i - 1))->next;
+
+            head = park_map_bucket(m, e->k, m->buckets);
+            e->next = *head;
+            *head = i;
+            i = next;
+        }
+    }
+    if ((i = m->spare) != 0) m->spare = ParkMapEntries_at(&m->e, i - 1)->next;
+    else i = ++m->made;
+    head = park_map_bucket(m, k, m->buckets);
+    *ParkMapEntries_at(&m->e, i - 1) = (ParkMapEntry){ k, v, *head };
+    *head = i;
+    m->n++;
 }
-/* Removes `k`, by backward shift, so no probe chain breaks; a key the map does not hold is left alone. */
+/* Removes `k`; a key the map does not hold is left alone. */
 static void park_map_del(ParkPtrMap *m, const void *k)
 {
-    size_t h, j;
+    if (!m->buckets) return;
+    for (uint32_t *at = park_map_bucket(m, k, m->buckets); *at;) {
+        const uint32_t i = *at;
+        ParkMapEntry *e = ParkMapEntries_at(&m->e, i - 1);
 
-    if (!m->cap) return;
-    for (h = ((uintptr_t)k * 0x9E3779B97F4A7C15ull >> 17) & (m->cap - 1); m->k[h] && m->k[h] != k;
-         h = (h + 1) & (m->cap - 1)) {}
-    if (!m->k[h]) return;
-    m->k[h] = NULL;
-    m->n--;
-    for (j = (h + 1) & (m->cap - 1); m->k[j]; j = (j + 1) & (m->cap - 1)) {
-        size_t home = ((uintptr_t)m->k[j] * 0x9E3779B97F4A7C15ull >> 17) & (m->cap - 1);
-
-        /* An entry stays when its home lies cyclically in (h, j]; otherwise it moves into the hole. */
-        if (h <= j ? (h < home && home <= j) : (h < home || home <= j)) continue;
-        m->k[h] = m->k[j];
-        m->v[h] = m->v[j];
-        m->k[j] = NULL;
-        h = j;
+        if (e->k != k) { at = &e->next; continue; }
+        *at = e->next;
+        *e = (ParkMapEntry){ NULL, 0, m->spare };
+        m->spare = i;
+        m->n--;
+        return;
     }
 }
-static void park_map_free(ParkPtrMap *m) { free(m->k); free(m->v); memset(m, 0, sizeof *m); }
+static void park_map_free(ParkPtrMap *m)
+{
+    ParkMapEntries_free(&m->e);
+    ParkMapBuckets_free(&m->b);
+    *m = (ParkPtrMap){ 0 };
+}
 #define PARK_SERIAL_KEY(serial) ((const void *)(uintptr_t)(serial))
 
 /* The born table of one end of the round trip: the objects by ordinal (one counted reference each) and, at the
    writer, by pointer, and the closed cells the same way in their own ordinals. `limit` and `cell_limit` hide
    ordinals above them from the names, so a record's own objects and cells are not names while its bytes are
    written again. */
+PAGED_DEFINE(ParkBornObjs, JSValue)
+PAGED_DEFINE(ParkBornCells, void *)
 typedef struct {
-    JSValue *objs;
-    uint32_t n, cap, limit;
+    ParkBornObjs objs;
+    uint32_t n, limit;
     ParkPtrMap map;
-    void **cells;
-    uint32_t n_cells, cap_cells, cell_limit;
+    ParkBornCells cells;
+    uint32_t n_cells, cell_limit;
     ParkPtrMap cell_map;
 } ParkBorn;
 static ParkBorn g_park_born;
@@ -2023,19 +2059,16 @@ static JSValue park_born_value(uint32_t name, void *opaque)
     ParkBorn *b = opaque;
 
     PARK_BORN_CHECK(b);
-    return name >= 1 && name <= b->limit ? JS_DupValue(pending_ctx(), b->objs[name - 1]) : JS_UNDEFINED;
+    return name >= 1 && name <= b->limit ? JS_DupValue(pending_ctx(), *ParkBornObjs_at(&b->objs, name - 1)) : JS_UNDEFINED;
 }
 static void park_born_built(JSValueConst obj, void *opaque)
 {
     ParkBorn *b = opaque;
 
     PARK_BORN_CHECK(b);
-    if (b->n == b->cap) {
-        b->cap = b->cap ? b->cap * 2 : 64;
-        b->objs = realloc(b->objs, sizeof *b->objs * b->cap);
-        CHECK(b->objs != NULL, "the cold tier could not grow its born-object table");
-    }
-    b->objs[b->n++] = JS_DupValue(pending_ctx(), obj);
+    if (!b->objs.p.elem) b->objs = (ParkBornObjs){ PAGED_INIT(JSValue, reclaim_calloc) };
+    CHECK(ParkBornObjs_grow(&b->objs, (size_t)b->n + 1), "the cold tier could not grow its born-object table");
+    *ParkBornObjs_at(&b->objs, b->n++) = JS_DupValue(pending_ctx(), obj);
     park_map_put(&b->map, JS_VALUE_GET_PTR(obj), b->n);
     b->limit = b->n;
 }
@@ -2054,30 +2087,27 @@ static void *park_born_cell(uint32_t name, void *opaque)
 
     PARK_BORN_CHECK(b);
     if (name < 1 || name > b->cell_limit) return NULL;
-    JS_VarRefRef(b->cells[name - 1]);
-    return b->cells[name - 1];
+    JS_VarRefRef(*ParkBornCells_at(&b->cells, name - 1));
+    return *ParkBornCells_at(&b->cells, name - 1);
 }
 static void park_born_cell_built(void *cell, void *opaque)
 {
     ParkBorn *b = opaque;
 
     PARK_BORN_CHECK(b);
-    if (b->n_cells == b->cap_cells) {
-        b->cap_cells = b->cap_cells ? b->cap_cells * 2 : 16;
-        b->cells = realloc(b->cells, sizeof *b->cells * b->cap_cells);
-        CHECK(b->cells != NULL, "the cold tier could not grow its born-cell table");
-    }
+    if (!b->cells.p.elem) b->cells = (ParkBornCells){ PAGED_INIT(void *, reclaim_calloc) };
+    CHECK(ParkBornCells_grow(&b->cells, (size_t)b->n_cells + 1), "the cold tier could not grow its born-cell table");
     JS_VarRefRef(cell);
-    b->cells[b->n_cells++] = cell;
+    *ParkBornCells_at(&b->cells, b->n_cells++) = cell;
     park_map_put(&b->cell_map, cell, b->n_cells);
     b->cell_limit = b->n_cells;
 }
 static void park_born_free(ParkBorn *b)
 {
-    for (uint32_t i = 0; i < b->n; i++) JS_FreeValue(pending_ctx(), b->objs[i]);
-    for (uint32_t i = 0; i < b->n_cells; i++) JS_VarRefUnref(pending_ctx(), b->cells[i]);
-    free(b->objs);
-    free(b->cells);
+    for (uint32_t i = 0; i < b->n; i++) JS_FreeValue(pending_ctx(), *ParkBornObjs_at(&b->objs, i));
+    for (uint32_t i = 0; i < b->n_cells; i++) JS_VarRefUnref(pending_ctx(), *ParkBornCells_at(&b->cells, i));
+    ParkBornObjs_free(&b->objs);
+    ParkBornCells_free(&b->cells);
     park_map_free(&b->map);
     park_map_free(&b->cell_map);
     memset(b, 0, sizeof *b);
@@ -2536,7 +2566,9 @@ static uint8_t *park_slot_bytes(const ParkVals *pv, uint32_t floor, const char *
 /* What a segment and its chain below it could not write: the gap kinds, owned, of every unwritten segment from
    it down (index + 1 in g_park_chain_gaps; 0 for a chain written whole). */
 static ParkPtrMap g_park_chain_fail;
-static ParkCrossKinds *g_park_chain_gaps;
+PAGED_DEFINE(ParkChainGaps, ParkCrossKinds)
+#define PARK_CHAIN_GAPS_EMPTY { PAGED_INIT(ParkCrossKinds, reclaim_calloc) }
+static ParkChainGaps g_park_chain_gaps = PARK_CHAIN_GAPS_EMPTY;
 static uint32_t g_park_chain_gaps_n;
 /* See cold.h. A freed segment can be named by no later record, and its address can be a new segment's. */
 void cold_heap_seg_freed(const void *seg)
@@ -2549,6 +2581,19 @@ static void park_kinds_merge(ParkCrossKinds *into, const ParkCrossKinds *from)
 {
     for (int i = 0; i < from->n; i++) park_cross_kind(into, from->kinds[i]);
     if (from->more) into->more = 1;
+}
+/* The unwritten segment `s` named in `fail` with what it (`own`) and the chain below it (`below`, its index + 1 here, 0
+   for one written whole) could not write. */
+static void park_chain_gap(ParkPtrMap *fail, const void *s, const ParkCrossKinds *own, uint32_t below)
+{
+    ParkCrossKinds *k;
+
+    CHECK(ParkChainGaps_grow(&g_park_chain_gaps, (size_t)g_park_chain_gaps_n + 1),
+          "the cold tier could not note an unwritten segment's gaps");
+    k = ParkChainGaps_at(&g_park_chain_gaps, g_park_chain_gaps_n);
+    park_kinds_merge(k, own);
+    if (below) park_kinds_merge(k, ParkChainGaps_at(&g_park_chain_gaps, below - 1));
+    park_map_put(fail, s, ++g_park_chain_gaps_n);
 }
 static void park_kinds_free(ParkCrossKinds *k)
 {
@@ -2610,22 +2655,15 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
             park_map_put(&g_park_heap_segs, s, PARK_SEG_UNWRITABLE);
         }
         if (own.n || own.more || bfail) {
-            ParkCrossKinds *grown = realloc(g_park_chain_gaps, sizeof *grown * (g_park_chain_gaps_n + 1));
-
-            CHECK(grown != NULL, "the cold tier could not grow its heap chain gap table");
-            g_park_chain_gaps = grown;
-            g_park_chain_gaps[g_park_chain_gaps_n] = (ParkCrossKinds){ .n = 0 };
             if (!b) park_cross_kind(&own, "heap slot segment");
-            park_kinds_merge(&g_park_chain_gaps[g_park_chain_gaps_n], &own);
-            if (bfail) park_kinds_merge(&g_park_chain_gaps[g_park_chain_gaps_n], &g_park_chain_gaps[bfail - 1]);
-            park_map_put(&g_park_chain_fail, s, ++g_park_chain_gaps_n);
+            park_chain_gap(&g_park_chain_fail, s, &own, bfail);
         }
         park_kinds_free(&own);
     }
     free(walk);
     id = park_map_get(&g_park_heap_segs, seg);
     fail = park_map_get(&g_park_chain_fail, seg);
-    if (fail) park_kinds_merge(k, &g_park_chain_gaps[fail - 1]);
+    if (fail) park_kinds_merge(k, ParkChainGaps_at(&g_park_chain_gaps, fail - 1));
     return id == PARK_SEG_UNWRITABLE ? 0 : id;
 }
 
@@ -2757,21 +2795,14 @@ static uint32_t park_dom_chain(const void *seg, ParkCrossKinds *k)
 
         park_map_put(&g_park_dom_segs, s, id >= 0 ? (uint32_t)id + 1 : PARK_SEG_UNWRITABLE);
         if (own.n || own.more || bfail || id < 0) {
-            ParkCrossKinds *grown = realloc(g_park_chain_gaps, sizeof *grown * (g_park_chain_gaps_n + 1));
-
-            CHECK(grown != NULL, "the cold tier could not grow its DOM chain gap table");
-            g_park_chain_gaps = grown;
-            g_park_chain_gaps[g_park_chain_gaps_n] = (ParkCrossKinds){ .n = 0 };
             if (id < 0 && bid != PARK_SEG_UNWRITABLE) park_cross_kind(&own, "dom segment");
-            park_kinds_merge(&g_park_chain_gaps[g_park_chain_gaps_n], &own);
-            if (bfail) park_kinds_merge(&g_park_chain_gaps[g_park_chain_gaps_n], &g_park_chain_gaps[bfail - 1]);
-            park_map_put(&g_park_dom_fail, s, ++g_park_chain_gaps_n);
+            park_chain_gap(&g_park_dom_fail, s, &own, bfail);
         }
         park_kinds_free(&own);
     }
     free(walk);
     fail = seg ? park_map_get(&g_park_dom_fail, seg) : 0;
-    if (fail) park_kinds_merge(k, &g_park_chain_gaps[fail - 1]);
+    if (fail) park_kinds_merge(k, ParkChainGaps_at(&g_park_chain_gaps, fail - 1));
     return seg ? park_map_get(&g_park_dom_segs, seg) : 0;
 }
 
@@ -3506,7 +3537,7 @@ long cold_park_born_count(bool (*is)(JSValueConst v))
 {
     long n = 0;
 
-    for (uint32_t i = 0; i < g_park_born.n; i++) n += is(g_park_born.objs[i]);
+    for (uint32_t i = 0; i < g_park_born.n; i++) n += is(*ParkBornObjs_at(&g_park_born.objs, i));
     return n;
 }
 
@@ -3583,7 +3614,7 @@ static void park_parts_free(ParkParts *p)
 typedef struct {
     ParkBorn born;
     ParkPtrMap heap_segs, chain_fail, replies, bodies, cuts;
-    ParkCrossKinds *chain_gaps;
+    ParkChainGaps chain_gaps;
     uint32_t chain_gaps_n, body_n, cut_n, scripts_n;
     long heap_seg_n;
     uint64_t reply_hi;
@@ -3598,14 +3629,13 @@ typedef struct {
 } ParkNames;
 static ParkPtrMap park_map_copy(const ParkPtrMap *m)
 {
-    ParkPtrMap c = *m;
+    ParkPtrMap c = { 0 };
 
-    if (!m->cap) return c;
-    c.k = malloc(sizeof *c.k * m->cap);
-    c.v = malloc(sizeof *c.v * m->cap);
-    CHECK(c.k && c.v, "cold: OOM copying a park document's names");
-    memcpy(c.k, m->k, sizeof *c.k * m->cap);
-    memcpy(c.v, m->v, sizeof *c.v * m->cap);
+    for (uint32_t i = 0; i < m->made; i++) {
+        const ParkMapEntry *e = ParkMapEntries_at(&m->e, i);
+
+        if (e->k) park_map_put(&c, e->k, e->v);
+    }
     return c;
 }
 static void park_names_aside(ParkNames *s)
@@ -3617,15 +3647,18 @@ static void park_names_aside(ParkNames *s)
                       g_park_heap_seg_n, g_park_reply_hi, g_parked_census, g_park_dom_segs, g_park_dom_fail,
                       g_park_dom_block_n, dom_seal_born_count(), g_park_blobs, g_park_blob_n, g_park_trail_rows,
                       g_park_trail_row_n };
-    g_park_born.objs = s->born.cap ? malloc(sizeof *g_park_born.objs * s->born.cap) : NULL;
-    CHECK(!s->born.cap || g_park_born.objs, "cold: OOM copying a park document's born objects");
-    for (uint32_t i = 0; i < s->born.n; i++) g_park_born.objs[i] = JS_DupValue(ctx, s->born.objs[i]);
+    g_park_born.objs = (ParkBornObjs){ PAGED_INIT(JSValue, reclaim_calloc) };
+    CHECK(ParkBornObjs_grow(&g_park_born.objs, s->born.n), "cold: OOM copying a park document's born objects");
+    for (uint32_t i = 0; i < s->born.n; i++)
+        *ParkBornObjs_at(&g_park_born.objs, i) = JS_DupValue(ctx, *ParkBornObjs_at(&s->born.objs, i));
     g_park_born.map = park_map_copy(&s->born.map);
-    g_park_born.cells = s->born.cap_cells ? malloc(sizeof *g_park_born.cells * s->born.cap_cells) : NULL;
-    CHECK(!s->born.cap_cells || g_park_born.cells, "cold: OOM copying a park document's born cells");
+    g_park_born.cells = (ParkBornCells){ PAGED_INIT(void *, reclaim_calloc) };
+    CHECK(ParkBornCells_grow(&g_park_born.cells, s->born.n_cells), "cold: OOM copying a park document's born cells");
     for (uint32_t i = 0; i < s->born.n_cells; i++) {
-        JS_VarRefRef(s->born.cells[i]);
-        g_park_born.cells[i] = s->born.cells[i];
+        void *cell = *ParkBornCells_at(&s->born.cells, i);
+
+        JS_VarRefRef(cell);
+        *ParkBornCells_at(&g_park_born.cells, i) = cell;
     }
     g_park_born.cell_map = park_map_copy(&s->born.cell_map);
     g_park_heap_segs = park_map_copy(&s->heap_segs);
@@ -3637,9 +3670,16 @@ static void park_names_aside(ParkNames *s)
     g_park_cuts = park_map_copy(&s->cuts);
     g_park_blobs = park_map_copy(&s->blobs);
     g_park_trail_rows = park_map_copy(&s->trail_rows);
-    g_park_chain_gaps = s->chain_gaps_n ? calloc(s->chain_gaps_n, sizeof *g_park_chain_gaps) : NULL;
-    CHECK(!s->chain_gaps_n || g_park_chain_gaps, "cold: OOM copying a park document's chain gaps");
-    for (uint32_t i = 0; i < s->chain_gaps_n; i++) park_kinds_merge(&g_park_chain_gaps[i], &s->chain_gaps[i]);
+    g_park_chain_gaps = (ParkChainGaps)PARK_CHAIN_GAPS_EMPTY;
+    CHECK(ParkChainGaps_grow(&g_park_chain_gaps, s->chain_gaps_n), "cold: OOM copying a park document's chain gaps");
+    for (uint32_t i = 0; i < s->chain_gaps_n; i++)
+        park_kinds_merge(ParkChainGaps_at(&g_park_chain_gaps, i), ParkChainGaps_at(&s->chain_gaps, i));
+}
+static void park_chain_gaps_free(void)
+{
+    for (uint32_t i = 0; i < g_park_chain_gaps_n; i++) park_kinds_free(ParkChainGaps_at(&g_park_chain_gaps, i));
+    ParkChainGaps_free(&g_park_chain_gaps);
+    g_park_chain_gaps_n = 0;
 }
 static void park_names_back(ParkNames *s)
 {
@@ -3653,8 +3693,7 @@ static void park_names_back(ParkNames *s)
     park_map_free(&g_park_cuts);
     park_map_free(&g_park_blobs);
     park_map_free(&g_park_trail_rows);
-    for (uint32_t i = 0; i < g_park_chain_gaps_n; i++) park_kinds_free(&g_park_chain_gaps[i]);
-    free(g_park_chain_gaps);
+    park_chain_gaps_free();
     g_park_born = s->born;
     g_park_heap_segs = s->heap_segs;
     g_park_dom_segs = s->dom_segs;
@@ -7758,8 +7797,7 @@ void cold_free(void)
     park_map_free(&g_park_pin_segs);
     g_park_pin_seg_n = 0;
     park_map_free(&g_park_chain_fail);
-    for (uint32_t i = 0; i < g_park_chain_gaps_n; i++) park_kinds_free(&g_park_chain_gaps[i]);
-    free(g_park_chain_gaps); g_park_chain_gaps = NULL; g_park_chain_gaps_n = 0;
+    park_chain_gaps_free();
     memset(&g_parked_census, 0, sizeof g_parked_census);   /* the census is OF the document; it dies with it */
     /* …AND SO IS THE ASK CENSUS BESIDE IT: the preview walks THIS document's frontier, so how often a host
        asked about it is a fact about the document and not about the process. The result document is
