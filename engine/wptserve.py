@@ -7,17 +7,16 @@ they were reported as a gate limitation, which was honest about the number but w
 handlers are right here and their dependencies are vendored in tools/third_party. So the server runs.
 
 It is wptserve's OWN handlers, not a reimplementation. The routes below are the ones tools/serve/serve.py
-installs for plain HTTP; using them rather than writing a file server means the corpus is served exactly as it
+installs; using them rather than writing a file server means the corpus is served exactly as it
 is written to be served — including the rewrites (/resources/WebIDLParser.js is the webidl2 library under its
 historical name) that engine/wpt.mjs previously carried as a hand-copied table.
 
 Usage:  python3 engine/wptserve.py <wpt-root> <port>
-It prints `READY <http-port> <http-origin> <https-port> <https-origin>` on stdout once bound, and serves until
+It prints `READY <http-port> <http-origin> <https-port> <https-origin> <CA certificate>` on stdout once bound, and serves until
 killed. Each PAIR is (where a client CONNECTS, what the corpus is SERVED AS) — the second being
 `{{host}}:{{ports[<scheme>][0]}}`, the authority every `.sub` document asserts its own URLs against. Those are
 two different facts and both are decided here. There are two pairs because WPT decides per TEST which one a
-file belongs to, by the `.https` flag in its name; see the third listener below for what this server does and
-does not provide for that scheme.
+file belongs to, by the `.https` flag in its name. The certificate is the CA that signed the https origin's.
 """
 import sys
 import logging
@@ -191,29 +190,14 @@ with stash.StashServer(_stash_addr, authkey=str(uuid.uuid4())), _cfg as cfg:
                                  rewrites=rewrites,
                                  config=cfg, use_ssl=False, key_file=None, certificate=None)
     httpd2.start()
-    # AND `{{ports[https][0]}}` ANSWERS, OVER CLEARTEXT, WHICH IS THE ONE FICTION IN THIS FILE AND IS STATED
-    # RATHER THAN IMPLIED. A WPT test whose name carries the `.https` feature flag is, in WPT's own words,
-    # "loaded over HTTPS" (web-platform-tests.org/writing-tests/file-names.html, "Test Features"), and the rule
-    # is machine-readable: tools/manifest/item.py's `https` property is true when "https" is among the
-    # dot-separated flags of the file name, and tools/wptrunner/wptrunner/wpttest.py's `server_protocol` returns
-    # "https" for exactly those. That flag is not decoration — Web IDL §3.3.7 [Exposed]'s step 2 removes every
-    # [SecureContext] member from a realm whose settings object is not a secure context, so a `.https.` test run
-    # at an `http://` address is asking the engine a question about a surface the engine has correctly deleted.
-    # Measured: 123 of WebCryptoAPI's 125 test documents are `.https.`, every one of them begins
-    # `var subtle = crypto.subtle`, and the whole family read "cannot read property 'importKey' of undefined".
-    #
-    # WHAT IS REAL HERE AND WHAT IS NOT. The PORT is real — this listener binds `cfg.ports["https"][0]`, the
-    # very number the `sub` pipe substitutes into `{{ports[https][0]}}`, so a document hosted here and a
-    # `get-host-info.sub.js` that names HTTPS_ORIGIN agree about the authority instead of straddling two. The
-    # HOST is real. The SCHEME the runner is told is the scheme WPT's own rule assigns the file. What is NOT
-    # real is TLS: these bytes are cleartext.
-    # Named residual. Not covered: TLS on this listener, so the native host, whose network process does TLS,
-    # fails to connect to every `https://` address and a `.https.` test reports nothing. Next diff:
-    # `use_ssl=True` with `cfg.ssl_config`'s generated key and certificate, the generated CA handed to the host
-    # as its `--additional-trust-anchors`. Its absence shows as every `.https.` run ending with no @WPTDONE.
+    # The https origin, over TLS with the certificate the config generated for its domains. A test whose name carries
+    # the `.https` flag is loaded here (tools/manifest/item.py's `https` property), because Web IDL §3.3.7 [Exposed]
+    # removes every [SecureContext] member from a page at an http origin. The CA that signed the certificate is named
+    # on the READY line, and the driver hands it to the host as an additional trust anchor.
     httpd3 = server.WebTestHttpd(host="127.0.0.1", port=cfg.ports["https"][0], doc_root=root, routes=routes,
                                  rewrites=rewrites,
-                                 config=cfg, use_ssl=False, key_file=None, certificate=None)
+                                 config=cfg, use_ssl=True, key_file=cfg.ssl_config["key_path"],
+                                 certificate=cfg.ssl_config["cert_path"])
     httpd3.start()
     # THE ORIGIN THE CORPUS IS SERVED *AS*, WHICH THE ADDRESS ABOVE DOES NOT STATE. A client connects to a
     # loopback socket; a `.sub` document asserts its own URLs against `{{host}}:{{ports[http][0]}}`, and
@@ -236,9 +220,9 @@ with stash.StashServer(_stash_addr, authkey=str(uuid.uuid4())), _cfg as cfg:
     # ports inside each pair are the same number by construction (each listener binds the port its own origin
     # names), so the authority a test resolves against and the listener the host's resolver rule reaches on
     # that port are one server.
-    sys.stdout.write("READY %d http://%s:%d %d https://%s:%d\n"
+    sys.stdout.write("READY %d http://%s:%d %d https://%s:%d %s\n"
                      % (httpd.port, cfg.browser_host, cfg.ports["http"][0],
-                        httpd3.port, cfg.browser_host, cfg.ports["https"][0]))
+                        httpd3.port, cfg.browser_host, cfg.ports["https"][0], cfg.ssl_config["ca_cert_path"]))
     sys.stdout.flush()
 # WebTestHttpd.start() runs the server on its own thread and returns, so this one blocks until it is killed.
 # There is no join to call — `start`, `get_url` and `stop` are the whole of its surface.

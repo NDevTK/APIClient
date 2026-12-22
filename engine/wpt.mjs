@@ -2698,11 +2698,11 @@ const ready = await new Promise((resolve, reject) => {
        scheme is a second pair rather than a second field, and `testIsHttps` below for who chooses between
        them. A pattern that matched only the http pair would resolve the instant the line was written and
        silently leave every `.https.` test at an http address, which is the state this pair replaces. */
-    const m = /READY (\d+) (\S+) (\d+) (\S+)\n/.exec(readFileSync(SERVER_LOG, "utf8"));
+    const m = /READY (\d+) (\S+) (\d+) (\S+) (\S+)\n/.exec(readFileSync(SERVER_LOG, "utf8"));
     if (m) {
       clearTimeout(fail); clearInterval(poll);
       resolve({ http:  { addr: "127.0.0.1:" + m[1], origin: m[2] },
-                https: { addr: "127.0.0.1:" + m[3], origin: m[4] } });
+                https: { addr: "127.0.0.1:" + m[3], origin: m[4] }, ca: m[5] });
     }
   }, 50);
 }).catch((e) => { console.error("[wpt] " + e.message); process.exit(1); });
@@ -2713,8 +2713,7 @@ const ready = await new Promise((resolve, reject) => {
    different question, asked per test at the spawn. */
 const serverAddr = ready.http.addr, serverOrigin = ready.http.origin;
 const serverHttps = ready.https;
-console.log(`[wpt] wptserve on ${serverAddr}, serving the corpus as ${serverOrigin} and — over cleartext, ` +
-            `which engine/wptserve.py names as its one fiction — as ${serverHttps.origin} on ` +
+console.log(`[wpt] wptserve on ${serverAddr}, serving the corpus as ${serverOrigin} and as ${serverHttps.origin} on ` +
             `${serverHttps.addr}; its log: ${SERVER_LOG}`);
 process.on("exit", () => server.kill());
 
@@ -3597,7 +3596,7 @@ for (const { file: f, kind, variant } of runs) {
     const r = spawnSync("/bin/sh",
                         ["-c", `ulimit -H -t ${CPU_BUDGET_S + 10} 2>/dev/null; ulimit -S -t ${CPU_BUDGET_S}; exec "$@"`, "sh", HOST,
                          "--run-web-tests", "--engine-native", ENGINE_BIN, "--user-data-dir", profile, "--net-process", NET,
-                         "--host-resolver-rules", "MAP * 127.0.0.1",
+                         "--host-resolver-rules", "MAP * 127.0.0.1", "--additional-trust-anchors", ready.ca,
                          "--seed", `${hosted.origin}/${served}${variant}`],
                         { encoding: "utf8", maxBuffer: 1 << 28, timeout: WALL_BACKSTOP_MS, env: HOST_ENV });
     const cpuUsed = childCpuDelta(cpu0, childCpuSeconds());
