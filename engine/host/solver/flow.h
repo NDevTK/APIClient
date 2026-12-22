@@ -2615,6 +2615,8 @@ const char *flow_priced_token(FlowPricedKind kind);
 /* `f`'s priced decisions as one assumption set: entries `token \x1f name` (flow_priced_token's spelling), sorted
    bytewise, each once, `*n` of them; malloc'd, the caller frees each entry and the array; NULL for none. */
 char **flow_priced_set(const Flow *f, int *n);
+/* The same decisions as a set of the assumption log (solver/assumption_log.h), in the order the path took them. */
+int    flow_priced_log(const Flow *f);
 /* Visits each of `f`'s priced decisions, reads first and then each slot list in slot order, with its kind and
    name (borrowed, agent-lifetime); answers how many, which equals flow_assumed(f) + flow_against_env(f). */
 int   flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const char *name, void *ud), void *ud);
