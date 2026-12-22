@@ -78,7 +78,9 @@ use crate::fetch::{
 };
 use crate::gap_list::GapList;
 use crate::level1::{self, Level1};
-use crate::navigation_controller::{Applied, NavigationController, NavigationId, Traversal};
+use crate::navigation_controller::{
+    Application, Applied, NavigationController, NavigationId, Traversal,
+};
 use crate::notice::{
     self, Child, Create, Effect, HandedAct, Local, Open, PersonActNotice, Provision, RouteSeed,
     SANDBOXED_ORIGIN, attest_person_act, declined, navigable_identity, sandbox_word,
@@ -742,6 +744,15 @@ impl Instance {
     }
 }
 
+/// The picture the window shows: `document` of instance `at`, whose next one may be the page already, so an act on what
+/// the person sees is the document's they see it of or nobody's.
+#[derive(PartialEq)]
+struct Last {
+    at: InstanceId,
+    document: String,
+    picture: Picture,
+}
+
 /// Where the person's world is shown: the window's sink for its pictures, and the instance holding the
 /// person's top-level document once one is seated.
 struct PageView {
@@ -751,6 +762,9 @@ struct PageView {
     close: Option<Box<dyn FnOnce()>>,
     raise: Box<dyn Fn()>,
     root: Option<InstanceId>,
+    /// The document the person's top-level traversable shows, by name: the root's first, or the one a navigation of the
+    /// page's own made since.
+    page: Option<String>,
     /// The instance whose document the person navigated away from, until the navigation's document is seated:
     /// HTML §7.4.6.1 unloads the displayed document when the new one is applied, and a navigation that is not
     /// applied leaves it in place.
@@ -782,9 +796,10 @@ struct PageView {
     /// The session history of the person's top-level traversable.
     history: NavigationController,
     panel: PanelView,
-    /// The last whole picture of the person's top-level document, and the last picture of each child document
-    /// another of the person's instances paints, which the zone composes into it (`composed`).
-    last: Option<Picture>,
+    /// The last whole picture of the person's top-level document, which stays until the page's next document has one, and
+    /// the last picture of each child document another of the person's
+    /// instances paints, which the zone composes into it (`composed`).
+    last: Option<Last>,
     surfaces: BTreeMap<String, Picture>,
     /// Device pixels per CSS pixel, the scale of every picture the zone composes (environment.rs).
     ratio: f64,
@@ -1520,12 +1535,18 @@ impl PageView {
         (self.panel.link.confirm)(c);
     }
 
+    /// The document the person sees and its picture, while its instance presents the page still.
+    fn seen(&self) -> Option<(&str, &Picture)> {
+        let last = self.last.as_ref().filter(|l| self.root == Some(l.at))?;
+        Some((&last.document, &last.picture))
+    }
+
     /// Owes the pointer act `p` of the page's area to the documents it concerns: the one under it, or the one a press in
     /// progress began in. A document the pointer left is told first, the innermost before those embedding it, and each
     /// that embeds the one it entered is told of the move, whose hit test finds its frame element. An act on a page that
     /// shows nothing yet is on nothing.
-    fn route_pointer(&mut self, root: Option<&str>, p: PointerInput) {
-        let (Some(root), Some(last)) = (root, &self.last) else {
+    fn route_pointer(&mut self, p: PointerInput) {
+        let Some((root, last)) = self.seen() else {
             return;
         };
         let place = |doc: &str| {
@@ -2428,6 +2449,7 @@ impl Session {
             close: Some(window.close),
             raise: window.raise,
             root: None,
+            page: None,
             leaving: None,
             check: None,
             proof: None,
@@ -2616,6 +2638,7 @@ impl Session {
             && observed
         {
             v.root = Some(id);
+            v.page = Some(seated.record.name.clone());
             // Seated in the turn that spawned it, under the session's environment as it stood.
             v.root_call = v.display_call;
             left = v.leaving.take();
@@ -2764,6 +2787,7 @@ impl Session {
             let v = self.view.as_mut().expect("tested above");
             if v.root == Some(at) || v.leaving == Some(at) {
                 v.root = None;
+                v.page = None;
                 v.leaving = None;
                 v.owed.clear();
                 v.check = None;
@@ -3133,7 +3157,6 @@ impl Session {
     /// person's answer to the wait. The instance states each act it performs as `person.act`, at its target and
     /// due point, which `relay_person_act` hands the solving instance re-executing that world.
     fn hand_person_acts(&mut self, out: &BTreeMap<u64, usize>) {
-        let root = self.root_document();
         let Some(v) = &mut self.view else {
             return;
         };
@@ -3149,7 +3172,7 @@ impl Session {
                         v.panel.leave_field();
                         v.panel.focused = false;
                     }
-                    v.route_pointer(root.as_deref(), p);
+                    v.route_pointer(p);
                 }
                 // Routed to the document it is over. One that waits behind another over the same document adds to it, as
                 // Chromium's MouseWheelEventQueue coalesces the wheels a busy renderer has not taken.
@@ -3159,14 +3182,14 @@ impl Session {
                     delta,
                     modifiers,
                 } => {
-                    let (doc, client) = match (&root, &v.last) {
-                        (Some(root), Some(last)) => {
+                    let (doc, client) = match v.seen() {
+                        Some((root, last)) => {
                             let (doc, at) = documents_at(root, last, &v.surfaces, v.ratio, client)
                                 .pop()
                                 .expect("the top-level document is under every point");
                             (Some(doc), at)
                         }
-                        _ => (None, client),
+                        None => continue,
                     };
                     if let Some((
                         waiting,
@@ -3434,10 +3457,6 @@ impl Session {
                     }
                 }
             }
-            // The window's own page is under the pointer by the name its instance was seated with, and the act goes to
-            // the document that page's navigable shows once it is performed, which a link followed inside the
-            // instance has replaced; a child frame's is the document its embedder's picture names.
-            let over = (root.as_ref() != Some(&doc)).then(|| doc.clone());
             let handed = self.named(i, |s| {
                 match act {
                     PersonAct::Pointer(p) => {
@@ -3463,7 +3482,7 @@ impl Session {
                             "screenX": act.screen.0, "screenY": act.screen.1, "movementX": act.movement.0,
                             "movementY": act.movement.1, "button": act.button, "buttons": act.buttons,
                             "modifiers": act.modifiers, "clicks": act.clicks, "act": number});
-                        s.handed_act(i, kind, over, detail, number);
+                        s.handed_act(i, kind, Some(doc.clone()), detail, number);
                     }
                     PersonAct::Wheel {
                         client,
@@ -3484,7 +3503,7 @@ impl Session {
                         let detail = serde_json::json!({"clientX": client.0, "clientY": client.1,
                             "screenX": screen.0, "screenY": screen.1, "deltaX": delta.0, "deltaY": delta.1,
                             "modifiers": modifiers});
-                        s.handed_person(i, "wheel", over, detail);
+                        s.handed_person(i, "wheel", Some(doc.clone()), detail);
                     }
                     PersonAct::Resize { call, reading } => {
                         let v = s.view.as_mut().expect("tested above");
@@ -3542,16 +3561,9 @@ impl Session {
         }
     }
 
-    /// The name of the document the person's top-level traversable shows, once one is seated: its root
-    /// instance's first.
+    /// The name of the document the person's top-level traversable shows, once one is seated.
     fn root_document(&self) -> Option<String> {
-        let r = self.view.as_ref()?.root?;
-        Some(
-            self.reg
-                .first_document(r)
-                .expect("the person's root instance was seated with its document")
-                .to_owned(),
-        )
+        self.view.as_ref()?.page.clone()
     }
 
     /// The intent of the chrome's element the person clicked, validated against the state the zone showed: an
@@ -3780,6 +3792,7 @@ impl Session {
             .as_mut()
             .expect("the person navigates a traversable a window shows");
         if let Some(root) = v.root.take() {
+            v.page = None;
             v.leaving = Some(root);
         }
         v.owed.clear();
@@ -4094,6 +4107,55 @@ impl Session {
             .to_owned();
         v.shown.can_back = v.history.can_go_back();
         v.shown.can_forward = v.history.can_go_forward();
+        v.show_state();
+        Ok(())
+    }
+
+    /// A navigation of the presented page's own, a link followed or a form sent, made `document` of its instance `i` the
+    /// traversable's: the omnibox and the session history go on to it, and the window shows the last document's picture
+    /// until this one has its own. Its URL is one the instance's origin can have, whatever the instance states.
+    fn page_loaded(
+        &mut self,
+        i: usize,
+        handling: Application,
+        document: String,
+        url: &str,
+    ) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        refuse_unless(
+            self.instances[i].observed,
+            "a history.load from an instance no window presents".to_owned(),
+        )?;
+        let parsed = Url::parse(url).expect("notice.rs judged the URL");
+        let of_the_instance = self.reg.origin(at).map(serialized_origin)
+            == Some(serialized_origin(&origin_of_url(&parsed)));
+        refuse_unless(
+            of_the_instance || parsed.scheme() == "about",
+            format!("history.load states {url}, which is not of the instance's origin"),
+        )?;
+        let v = self
+            .view
+            .as_mut()
+            .expect("an observed instance runs under a window");
+        if v.root != Some(at) {
+            eprintln!(
+                "[host] @HISTORYLOADDROPPED {}",
+                serde_json::json!({"url": url, "why": "the instance no longer holds the traversable's document"})
+            );
+            return Ok(());
+        }
+        v.history
+            .loaded(handling, url)
+            .map_err(|why| EngineFailure(format!("history.load: {why}")))?;
+        eprintln!(
+            "[host] @PAGE {}",
+            serde_json::json!({"document": document, "handling": format!("{handling:?}"), "instance": at.0, "url": url})
+        );
+        v.page = Some(document);
+        v.shown.address = url.to_owned();
+        v.shown.can_back = v.history.can_go_back();
+        v.shown.can_forward = v.history.can_go_forward();
+        v.shown.loading = true;
         v.show_state();
         Ok(())
     }
@@ -5061,15 +5123,20 @@ impl Session {
                     p.grade != Grade::Forced,
                     "the person's own instance painted a forced world".to_owned(),
                 )?;
-                let root = self
-                    .reg
-                    .first_document(at)
-                    .expect("the person's root instance was seated with its document");
-                surfaces_of(&self.reg, &self.creating, at, &p, root)?;
+                let page = v
+                    .page
+                    .clone()
+                    .expect("the presented instance's page is named");
+                surfaces_of(&self.reg, &self.creating, at, &p, &page)?;
                 if p.framed && p.complete {
                     let title = Some(std::mem::take(&mut p.title)).filter(|t| !t.is_empty());
-                    if v.last.as_ref() != Some(&p) {
-                        v.last = Some(p);
+                    let last = Some(Last {
+                        at,
+                        document: page,
+                        picture: p,
+                    });
+                    if v.last != last {
+                        v.last = last;
                         recompose = true;
                     }
                     // The tab shows the document's title, or its address where it has none.
@@ -5082,7 +5149,7 @@ impl Session {
             }
         }
         if recompose && let Some(last) = &v.last {
-            let p = composed(last, &v.surfaces);
+            let p = composed(&last.picture, &v.surfaces);
             (v.show)(Some(p));
         }
         Ok(())
@@ -5408,6 +5475,11 @@ impl Session {
                 Ok(())
             }
             Effect::HistoryStep { step, delta, url } => self.history_step(i, step, delta, &url),
+            Effect::HistoryLoad {
+                handling,
+                document,
+                url,
+            } => self.page_loaded(i, handling, document, &url),
             Effect::UnloadChecked { canceled } => self.unload_checked(i, canceled),
             Effect::NavigationRestart => self.restart_navigation(i),
             Effect::ProofRan => self.proof_ran(i),

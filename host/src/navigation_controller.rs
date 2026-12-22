@@ -8,10 +8,10 @@
 //! replaces; `entries` is empty then.
 //!
 //! Named residual. Not covered: entries the active document's instance does not hold (its document state's entries
-//! from before a traversal or reload repopulated it), the page's own cross-document navigations of the
-//! traversable, and its traversals to another document's entry. Next diff hands an instance its document state's
-//! entries when it is seated, and takes its cross-document steps as navigations of the traversable. How its absence
-//! would show: Back to such an entry loading the document anew where Chrome fires `popstate`.
+//! from before a traversal or reload repopulated it), and the page's own traversals to another document's entry. Next
+//! diff hands an instance its document state's entries when it is seated, and takes such a traversal as the
+//! traversable's. How its absence would show: Back to such an entry loading the document anew where Chrome fires
+//! `popstate`, and a page's own `history.back()` to one doing nothing.
 
 /// A navigation of the traversable (§7.4.2.1's navigation ID), which the zone mints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +155,22 @@ impl NavigationController {
             panic!("a navigation finalized with none ongoing");
         };
         assert_eq!(ongoing, id, "a superseded navigation was finalized");
+        self.apply(application, url);
+    }
+
+    /// A navigation of the page's own made a document at `url` the traversable's active one, as `finalize` does the
+    /// person's; an ongoing one of theirs goes on.
+    pub fn loaded(&mut self, handling: Application, url: &str) -> Result<(), String> {
+        if self.current.is_none() || matches!(handling, Application::Traverse(_)) {
+            return Err(format!(
+                "a {handling:?} of a traversable's document that has none"
+            ));
+        }
+        self.apply(handling, url);
+        Ok(())
+    }
+
+    fn apply(&mut self, application: Application, url: &str) {
         self.minted += 1;
         let fresh = Entry {
             url: url.to_owned(),
@@ -351,6 +367,32 @@ mod tests {
         let r = h.reload();
         h.finalize(r, "https://a.test/home");
         assert_eq!(h.current, Some(0));
+    }
+
+    #[test]
+    fn a_pages_own_load_is_an_entry_of_its_own() {
+        let mut h = NavigationController::new();
+        assert!(h.loaded(Application::Push, "https://a.test/").is_err());
+        go(&mut h, "https://a.test/");
+        h.applied(Applied::Push, 1, "https://a.test/#b")
+            .expect("a push");
+        // A person's navigation under way is of the document the page leads to meanwhile.
+        let typed = h.navigate("https://c.test/");
+        h.loaded(Application::Push, "https://a.test/linked")
+            .expect("a link followed");
+        assert!(h.is_ongoing(typed));
+        h.loaded(Application::Replace, "https://a.test/moved")
+            .expect("location.replace");
+        assert_eq!(
+            urls(&h),
+            [
+                "https://a.test/",
+                "https://a.test/#b",
+                "https://a.test/moved"
+            ]
+        );
+        // The instance holds none of the entries of the document it left.
+        assert_eq!(back_across(&mut h, -1), "https://a.test/#b");
     }
 
     #[test]

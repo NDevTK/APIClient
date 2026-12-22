@@ -86,6 +86,11 @@ void session_history_install_document(JSContext *ctx);
  * for one its navigable presents from creation, and the navigation that built it, after it presents it, for the rest. Not
  * reached through sh_update_document_for_history_step, whose Documents already have a latest entry. */
 void session_history_new_document_activated(JSContext *ctx);
+/* HTML §7.4.2.3.1 "Finalize a cross-document navigation", for the traversable a window presents, whose entries the zone
+ * keeps: `ctx`'s Document, which its navigation has just made that traversable's active one, stated to the zone by name
+ * with the navigation's `handling` ("push", "replace", or "reload" for §7.4.3's) as `history.load`. Any other
+ * navigable's states nothing. */
+void session_history_document_navigated(JSContext *ctx, const char *handling);
 
 /* HTML §7.4.4's URL AND HISTORY UPDATE STEPS, given this realm's Document and a new URL — IN TWO HALVES,
  * because step 11 runs the page's code.

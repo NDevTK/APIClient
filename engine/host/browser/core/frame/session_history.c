@@ -1244,7 +1244,7 @@ static void sh_apply_history_step_done(JSContext *ctx, const char *navigation_ty
     rec_set_uint(ctx, trec, SH_R_STEP, step);
     JS_FreeValue(ctx, trec);
     sh_set_length_and_index(ctx, step);
-    if (engine_presented()) sh_notify_applied(ctx, navigation_type, begin, step);
+    if (engine_presents(sh_traversable_realm(ctx))) sh_notify_applied(ctx, navigation_type, begin, step);
 }
 
 static int sh_apply_history_step_finish(JSContext *ctx, JSStepHdr *hdr, SessionHistoryApply *a, JSValue in,
@@ -2877,6 +2877,17 @@ void session_history_new_document_activated(JSContext *ctx)
     navigation_initialize_entries(ctx, for_nav, active);
     JS_FreeValue(ctx, active);
     JS_FreeValue(ctx, for_nav);
+}
+
+void session_history_document_navigated(JSContext *ctx, const char *handling)
+{
+    const char *const fields[] = { handling, world_doc_name(document_doc(ctx)), document_url(ctx) };
+    char *op;
+
+    if (!engine_presents(ctx)) return;
+    op = engine_notice_build("history.load", fields, sizeof fields / sizeof fields[0]);
+    engine_host_notify(ctx, op);
+    free(op);
 }
 
 void session_history_init(JSContext *ctx)
