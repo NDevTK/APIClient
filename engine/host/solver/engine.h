@@ -1048,6 +1048,7 @@ void engine_drive_restored(const struct Flow *f);
    records, or its body's (JS_OrphanHash), which a listener's act does, since a listener is found again by its target
    and its body and not by how many closures the path made. */
 bool engine_drive_named(JSContext *ctx, JSValueConst fn, uint64_t hash);
+void engine_nest_ran(JSContext *ctx);
 
 /* Inbound: a cross-agent operation (core/frame/remote_op.h) another instance's flow is parked on, routed here
    because this instance holds the document it names. It is attached to every live timeline, because one
