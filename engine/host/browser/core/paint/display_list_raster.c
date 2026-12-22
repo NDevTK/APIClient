@@ -962,6 +962,9 @@ typedef struct {
     double               dx, dy, dw, dh;   /* the drawn image, or a background layer's first tile, in device pixels */
     double               sx, sy;           /* a background layer's steps between tiles, 0 where it does not repeat */
     bool                 tiled;
+    bool                 filtered;         /* linear: the image is drawn at another size than its own, or off the pixel grid */
+    bool                 wrap[2];          /* a background layer's tiles touch, so a sample past one's edge is the next's */
+    uint32_t             block;            /* the image pixels a side of one pixel of the level the samples read */
     size_t               spans;
     size_t               pixels;
 } DlrImagePaint;
@@ -992,6 +995,58 @@ static void dlr_over(uint8_t *q, const uint8_t *src, double coverage)
     dlr_over_straight(q, c, ((double)src[3] / 255.0) * coverage);
 }
 
+/* Pixel (x, y) of the image's level: the mean of the `block` by `block` pixels it stands for, premultiplied, in the drawn
+   orientation. A coordinate past an edge is the nearest pixel, or the other edge's where the axis wraps. */
+static void dlr_level_pixel(const DlrImagePaint *p, long x, long y, double c[4])
+{
+    long w = (long)(p->ow / p->block), h = (long)(p->oh / p->block);
+
+    w = w > 0 ? w : 1;
+    h = h > 0 ? h : 1;
+    x = p->wrap[0] ? (x % w + w) % w : x < 0 ? 0 : x >= w ? w - 1 : x;
+    y = p->wrap[1] ? (y % h + h) % h : y < 0 ? 0 : y >= h ? h - 1 : y;
+    c[0] = c[1] = c[2] = c[3] = 0.0;
+    for (uint32_t j = 0; j < p->block; j++)
+        for (uint32_t i = 0; i < p->block; i++) {
+            uint32_t sx = (uint32_t)x * p->block + i, sy = (uint32_t)y * p->block + j, ex, ey;
+            const uint8_t *q;
+
+            if (sx >= p->ow) sx = p->ow - 1;
+            if (sy >= p->oh) sy = p->oh - 1;
+            image_orientation_source_pixel(p->orientation, p->bm->w, p->bm->h, sx, sy, &ex, &ey);
+            q = p->bm->rgba + ((size_t)ey * (size_t)p->bm->w + (size_t)ex) * 4;
+            for (int k = 0; k < 3; k++) c[k] += (double)q[k] * (double)q[3];
+            c[3] += (double)q[3];
+        }
+    for (int k = 0; k < 3; k++) c[k] /= 255.0 * 255.0 * (double)p->block * (double)p->block;
+    c[3] /= 255.0 * (double)p->block * (double)p->block;
+}
+
+/* The straight colour of the drawn image at (x, y), in its own pixels, by its mark's filter: the pixel there (the earlier
+   one for a point between two), or linear between the four nearest pixels of the level, at the sixteenth Skia's sampler
+   rounds a weight down to. */
+static void dlr_image_sample(const DlrImagePaint *p, double x, double y, double c[4])
+{
+    double n[4][4], fx, fy;
+    long x0, y0;
+
+    if (!p->filtered) {
+        dlr_level_pixel(p, (long)floor(x - 1.0 / 8192.0), (long)floor(y - 1.0 / 8192.0), c);
+    } else {
+        x = x / p->block - 0.5;
+        y = y / p->block - 0.5;
+        x0 = (long)floor(x);
+        y0 = (long)floor(y);
+        fx = floor((x - (double)x0) * 16.0) / 16.0;
+        fy = floor((y - (double)y0) * 16.0) / 16.0;
+        for (int k = 0; k < 4; k++) dlr_level_pixel(p, x0 + (k & 1), y0 + (k >> 1), n[k]);
+        for (int k = 0; k < 4; k++)
+            c[k] = (n[0][k] * (1.0 - fx) + n[1][k] * fx) * (1.0 - fy) + (n[2][k] * (1.0 - fx) + n[3][k] * fx) * fy;
+    }
+    if (c[3] > 0.0)
+        for (int k = 0; k < 3; k++) c[k] /= c[3];
+}
+
 /* ONE RUN OF AN IMAGE, COMPOSITED. This is `raster_paint_span`'s job with a PER-PIXEL source instead of one
  * colour, and it is a second sink rather than a parameter on that one for the reason core/graphics/
  * raster_surface.h gives about keeping its own counters: a sink that sometimes read a colour and sometimes
@@ -1007,30 +1062,17 @@ static void dlr_over(uint8_t *q, const uint8_t *src, double coverage)
  * SOURCE-OVER ON STRAIGHT ALPHA, which is the operator core/graphics/raster_surface.c states and which
  * core/image/image_decoder.h's output is already in — "non-premultiplied RGBA8" in its own words — so there is no
  * un-premultiply here and there must not be one: a divide by a zero alpha is how a fully transparent source
- * pixel becomes a NaN colour.
- *
- * NAMED RESIDUAL — THE RESAMPLING IS NEAREST-NEIGHBOUR. WHAT IS NOT COVERED: css-images-3 §5.2 "Determining
- * How To Scale an Image: the image-rendering property" gives `auto` the latitude that a user agent "may use
- * any algorithm", so nearest-neighbour is CONFORMANT and this is a quality residual rather than a spec gap —
- * but that property's `smooth` and `high-quality` values ask for a filter this has none of, and `pixelated`
- * asks for exactly this one, so the three cannot be told apart today. WHAT THE NEXT DIFF BUILDS: the
- * `image-rendering` computed value read here, with a bilinear arm for `smooth`/`high-quality` and this
- * sampler kept as the `pixelated` and `crisp-edges` arm. HOW ITS ABSENCE WOULD SHOW: an image composited into
- * a rectangle that is not its natural size has hard stair-stepped edges inside it — visible on any document
- * that gives an `img` a `width` its file does not have — while its OUTER edge stays smooth, because that one
- * is the rasterizer's coverage and not this sampler's. */
+ * pixel becomes a NaN colour. */
 static void dlr_image_span(void *user, int y, int x, int len, double coverage)
 {
     DlrImagePaint *p = (DlrImagePaint *)user;
     const RasterSurface *s;
-    const DisplayBitmap *bm;
     double tx = 0.0, ty = (double)y + 0.5 - p->dy;
     uint8_t *row;
     int i;
 
     DCHECK(p != NULL && p->surface != NULL, "an image span with no surface under it");
     s = p->surface;
-    bm = p->bm;
     if (p->tiled && !dlr_tile_axis((double)y + 0.5, p->dy, p->dh, p->sy, &ty)) ty = -1.0;
     /* THE SAME TWO ASSERTIONS core/graphics/raster_surface.c MAKES AND FOR THE SAME REASONS, which is this
        sink discharging that file's contract rather than restating it: the bounds are a `CHECK` because the
@@ -1053,39 +1095,13 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
     row = raster_surface_at(s, x, y);
     for (i = 0; i < len; i++) {
         uint8_t *q = row + (size_t)i * 4;
-        const uint8_t *src;
-        long sx, sy;
-        uint32_t ex, ey;
+        double c[4];
 
-        /* THE SAMPLE IS TAKEN AT THE PIXEL'S CENTRE — the `+ 0.5` — which is what makes this sampler pick the
-           source pixel the destination pixel's MIDDLE lands in rather than the one its LEFT EDGE lands in.
-           WHERE IT MATTERS IS NARROWER THAN IT LOOKS, AND THE NARROW STATEMENT IS THE TRUE ONE: at a 1:1
-           composite and at any INTEGER scale the two spellings agree exactly, because the offset is then
-           smaller than one source pixel's worth of destination and floors to the same index — 2 source pixels
-           into a 2- or 40-wide destination give an identical answer with and without it. It bites at a
-           NON-INTEGER scale, where dropping it biases every sample toward the source's origin: 2 source
-           pixels into a 3-wide destination map to 0,1,1 with the offset and 0,0,1 without, so the second
-           source pixel loses a third of its area to the first. That is a half-destination-pixel shift of the
-           whole image toward the top-left, and it is a real defect rather than a rounding taste — it is also
-           exactly why a probe that only composites at 1:1 and at 20x cannot see it. */
         tx = (double)x + (double)i + 0.5 - p->dx;
         /* A pixel between a background layer's tiles is none of theirs. */
         if (p->tiled && (ty < 0.0 || !dlr_tile_axis((double)x + (double)i + 0.5, p->dx, p->dw, p->sx, &tx))) continue;
-        sx = (long)(tx * (double)p->ow / p->dw);
-        sy = (long)(ty * (double)p->oh / p->dh);
-        /* A SAMPLE OFF THE EDGE IS CLAMPED AND NOT SKIPPED. The rasterizer hands this sink only pixels the
-           destination rectangle covers, so a coordinate outside the source can only be the last pixel of a
-           row rounding outward by one — clamping keeps the run's colour and skipping would leave a
-           transparent seam along two edges of every scaled image. */
-        if (sx < 0) sx = 0;
-        if (sx >= (long)p->ow) sx = (long)p->ow - 1;
-        if (sy < 0) sy = 0;
-        if (sy >= (long)p->oh) sy = (long)p->oh - 1;
-        /* The sample is taken in the drawn image and read from the encoded pixel drawn there. */
-        image_orientation_source_pixel(p->orientation, bm->w, bm->h, (uint32_t)sx, (uint32_t)sy, &ex, &ey);
-        src = bm->rgba + ((size_t)ey * (size_t)bm->w + (size_t)ex) * 4;
-
-        dlr_over(q, src, coverage);
+        dlr_image_sample(p, tx * (double)p->ow / p->dw, ty * (double)p->oh / p->dh, c);
+        dlr_over_straight(q, c, c[3] * coverage);
     }
 }
 
@@ -1282,6 +1298,7 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
     RasterPath p;
     RasterEdges e;
     size_t nspans;
+    bool one;
 
     paint.bm = display_list_bitmap(dl, m->image.bitmap);
     paint.orientation = m->image.orientation;
@@ -1308,6 +1325,17 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
     paint.spans = 0;
     paint.pixels = 0;
     if (!(paint.dw > 0.0) || !(paint.dh > 0.0)) return;
+    paint.filtered = m->image.filter != DISPLAY_IMAGE_FILTER_NEAREST &&
+                     (paint.dw != (double)paint.ow || paint.dh != (double)paint.oh || paint.dx != floor(paint.dx) ||
+                      paint.dy != floor(paint.dy));
+    /* A layer one tile covers is that image drawn once, whose edges repeat nothing. */
+    one = box.x0 >= paint.dx && box.x1 <= paint.dx + paint.dw && box.y0 >= paint.dy && box.y1 <= paint.dy + paint.dh;
+    paint.wrap[0] = paint.tiled && !one && paint.sx == paint.dw;
+    paint.wrap[1] = paint.tiled && !one && paint.sy == paint.dh;
+    paint.block = 1;
+    while (paint.filtered && m->image.filter == DISPLAY_IMAGE_FILTER_MIPMAP &&
+           (double)(paint.ow / (paint.block * 2)) >= paint.dw && (double)(paint.oh / (paint.block * 2)) >= paint.dh)
+        paint.block *= 2;
     /* A slot whose image's decoder produced no frame (display_list_reserve_bitmap) composites nothing. */
     if (paint.bm->rgba == NULL) return;
 

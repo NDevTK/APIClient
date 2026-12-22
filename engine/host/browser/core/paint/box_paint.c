@@ -693,6 +693,17 @@ static bool bp_layer_attach(lxb_dom_element_t *box, const char *attach, double a
     return true;
 }
 
+/* css-images-3 §5.2 "Determining How To Scale an Image: the image-rendering property" over `el`'s images. Chrome
+   159.0.8154.112 draws `crisp-edges` as `pixelated`, and a canvas element's bitmap from no smaller copy of it. */
+static DisplayImageFilter bp_image_filter(lxb_dom_element_t *el)
+{
+    CssKeyword k = css_computed_keyword(el, "image-rendering");
+
+    if (k == CSS_KEYWORD_PIXELATED || k == CSS_KEYWORD_CRISP_EDGES) return DISPLAY_IMAGE_FILTER_NEAREST;
+    return lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_CANVAS) ? DISPLAY_IMAGE_FILTER_LINEAR
+                                                                             : DISPLAY_IMAGE_FILTER_MIPMAP;
+}
+
 /* css-backgrounds-3 §2's image layers of `src`, bottom layer first, positioned in the boxes of `box` (whose
    border box is `rect`) and painted inside each layer's background-clip area, or over `canvas` where it is
    non-NULL (§2.11.2: the root's background covers the canvas and is positioned against the root element). An image that is
@@ -812,6 +823,7 @@ static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_el
             for (k = 0; k < 2; k++) t.step[k] = display_px(css_px(step[k]));
             mark.kind = DISPLAY_MARK_IMAGE;
             mark.image.orientation = orientation;
+            mark.image.filter = bp_image_filter(src);
             if (bp_style_bitmap(st, src, url, img, nw, nh, &mark.image.bitmap)) {
                 mark.tile = display_list_add_tile(st->out, &t);
                 display_list_append(st->out, &mark);
@@ -1300,6 +1312,7 @@ static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap, u
        exactly that. */
     m.image.bitmap = bitmap;
     m.image.orientation = orientation;
+    m.image.filter = bp_image_filter(el);
     display_list_narrow_clip(st->out, &edge);
     display_list_append(st->out, &m);
     display_list_restore_clip(st->out, prior);

@@ -964,6 +964,9 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
     DCHECKF(mark->kind != DISPLAY_MARK_IMAGE || image_orientation_is_valid((int)mark->image.orientation),
             "an image mark carries orientation %d; box_paint.c copies the image record's, one of EXIF's eight",
             (int)mark->image.orientation);
+    DCHECK(mark->kind != DISPLAY_MARK_IMAGE || (mark->image.filter >= DISPLAY_IMAGE_FILTER_MIPMAP &&
+                                                mark->image.filter <= DISPLAY_IMAGE_FILTER_NEAREST),
+           "an image mark names no filter; box_paint.c's bp_image_filter answers its element's");
     if (dl->n == dl->cap) {
         size_t cap = dl->cap ? dl->cap * 2 : 8;
         DisplayMark *v = lexbor_realloc(dl->v, cap * sizeof *v);
