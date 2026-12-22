@@ -268,52 +268,72 @@ static void tf_census_block_act(JSContext *ctx, const char *urls) {
     }
 }
 
-/* The sale documents' act: the sale (tf_sale_at) at the payment whose bill first lists one of their owed requests,
-   after `salemany`'s and `salebig`'s. `salekeep`'s holder is taken once the sale's floor is placed. */
+/* The act sells the page's own run too, so it waits for a payment at which that one is switched out (TF_SALE_OTHER). */
+#define TF_SALE_OWN 8u
+/* The documents' owed requests, each with how its sale is taken. */
+static const struct { const char *url; unsigned how; } OWED[] = {
+    { "/api/sl-forced-owed", TF_SALE_OWN },
+    { "/api/sl-own-owed", 0 },
+    { "/api/sl-floor-owed", TF_SALE_FLOOR },
+    { "/api/sl-async-owed", 0 },
+    { "/api/sl-keep-owed", 0 },
+    { "/api/sl-ctor-owed", TF_SALE_OWN },
+    { "/api/sl-catch-owed", 0 },
+    { "/api/sl-pexec-owed", TF_SALE_OWN },
+    { "/api/sl-asyncfn-owed", TF_SALE_OWN },
+    { "/api/sl-root-owed", TF_SALE_OWN },
+    { "/api/sl-apply-owed", TF_SALE_OWN },
+    { "/api/sl-asyncres-owed", TF_SALE_OWN },
+    { "/api/sl-find-owed", TF_SALE_OWN },
+    { "/api/sl-cell-owed", TF_SALE_OWN },
+    { "/api/sl-swap-owed", TF_SALE_OWN },
+    { "/api/sl-dispatch-owed", TF_SALE_OWN },
+    { "/api/sl-usp-owed", 0 },
+    { "/api/sl-spread-owed", TF_SALE_OWN },
+    { "/api/sl-cdp-owed", 0 },
+    { "/api/sl-rf-owed", TF_SALE_OWN },
+    { "/api/sl-store-owed", 0 },
+    { "/api/sl-take-owed", 0 },
+    { "/api/sl-await-owed", 0 },
+    { "/api/sl-indexof-owed", 0 },
+    { "/api/sl-pairs-owed", 0 },
+    { "/api/sl-pairsof-owed", 0 },
+    { "/api/sl-wide-owed", TF_SALE_FLOOR | TF_SALE_WIDE },
+    { "/api/sl-dom-owed", 0 },
+    { "/api/sl-tokens-owed", 0 },
+    { "/api/sl-mark-owed", 0 },
+    { "/api/sl-awaitrej-owed", 0 },
+    { "/api/sl-drive-owed", 0 },
+    { "/api/sl-wproxy-owed", 0 },
+    { "/api/sl-unfunded-owed", TF_SALE_FLOOR | TF_SALE_UNFUNDED },
+};
 static TfSaleState g_tf_sale;
-static const char *tf_sale_act(const char *urls) {
-    static const struct { const char *url; unsigned how; } OWED[] = {
-        { "/api/sl-forced-owed", 0 },
-        { "/api/sl-own-owed", 0 },
-        { "/api/sl-floor-owed", TF_SALE_FLOOR },
-        { "/api/sl-async-owed", 0 },
-        { "/api/sl-keep-owed", 0 },
-        { "/api/sl-ctor-owed", 0 },
-        { "/api/sl-catch-owed", 0 },
-        { "/api/sl-pexec-owed", 0 },
-        { "/api/sl-asyncfn-owed", 0 },
-        { "/api/sl-root-owed", 0 },
-        { "/api/sl-apply-owed", 0 },
-        { "/api/sl-asyncres-owed", 0 },
-        { "/api/sl-find-owed", 0 },
-        { "/api/sl-cell-owed", 0 },
-        { "/api/sl-swap-owed", 0 },
-        { "/api/sl-dispatch-owed", 0 },
-        { "/api/sl-usp-owed", 0 },
-        { "/api/sl-spread-owed", 0 },
-        { "/api/sl-cdp-owed", 0 },
-        { "/api/sl-rf-owed", 0 },
-        { "/api/sl-store-owed", 0 },
-        { "/api/sl-take-owed", 0 },
-        { "/api/sl-await-owed", 0 },
-        { "/api/sl-indexof-owed", 0 },
-        { "/api/sl-pairs-owed", 0 },
-        { "/api/sl-pairsof-owed", 0 },
-        { "/api/sl-wide-owed", TF_SALE_FLOOR | TF_SALE_WIDE },
-        { "/api/sl-dom-owed", 0 },
-        { "/api/sl-tokens-owed", 0 },
-        { "/api/sl-mark-owed", 0 },
-        { "/api/sl-awaitrej-owed", 0 },
-        { "/api/sl-drive-owed", 0 },
-        { "/api/sl-wproxy-owed", 0 },
-        { "/api/sl-unfunded-owed", TF_SALE_FLOOR | TF_SALE_UNFUNDED },
-    };
 
+/* Whether the page's own run stands resident and switched out, with work done. */
+static bool tf_sale_own_ready(void) {
+    for (int i = 0; flow_at(i); i++) {
+        const Flow *f = flow_at(i);
+
+        if (flow_observed(f) && f != flow_running() && !flow_cold(f) && !flow_held(f) && f->picks > 0) return true;
+    }
+    return false;
+}
+
+/* Whether the act of row `i` waits for a later payment, its request owed until then. */
+static bool tf_sale_waits(size_t i) {
+    return OWED[i].how & TF_SALE_OWN ? !tf_sale_own_ready()
+                                     : !strcmp(OWED[i].url, "/api/sl-keep-owed") && !tf_keep_ready();
+}
+
+/* The sale documents' act: the sale (tf_sale_at) at the first payment whose bill lists one of their owed requests and
+   which its document's sale does not wait past, after `salemany`'s and `salebig`'s. `salekeep`'s holder is taken once
+   the sale's floor is placed. */
+static const char *tf_sale_act(const char *urls) {
     urls = tf_sale_big_act(tf_sale_many_act(urls));
     if (g_tf_pressure_none) return urls;
     for (size_t i = 0; !g_tf_sale.listed && i < COUNTOF(OWED); i++)
-        if (strstr(urls, OWED[i].url) && (strcmp(OWED[i].url, "/api/sl-keep-owed") || tf_keep_ready()))
-            urls = tf_sale_at(&g_tf_sale, OWED[i].url, OWED[i].how,
+        if (strstr(urls, OWED[i].url) && !tf_sale_waits(i))
+            urls = tf_sale_at(&g_tf_sale, OWED[i].url, OWED[i].how & ~TF_SALE_OWN,
                               !strcmp(OWED[i].url, "/api/sl-keep-owed") ? tf_keep_take : NULL);
     return urls;
 }
@@ -326,11 +346,13 @@ static void sale_act(JSContext *ctx) {
     tf_keep_watch();
 }
 
-/* `salekeep`'s host owes its reply until the act has sold: the payment that first lists the request can find its
-   member the one switched in, which is not sold, and a reply served then leaves the act nothing to hold. `line` is
-   the request's address or its line of the bill. */
+/* The host owes the reply of a document whose act waits until the act has sold: served at the payment that first lists
+   the request, it would leave the act nothing owed to sell. `line` is the request's address or its line of the bill. */
 static int sale_holds(const char *line) {
-    return !g_tf_pressure_none && !g_tf_sale.listed && strstr(line, "/api/sl-keep-owed") != NULL;
+    if (g_tf_pressure_none || g_tf_sale.listed) return 0;
+    for (size_t i = 0; i < COUNTOF(OWED); i++)
+        if (strstr(line, OWED[i].url)) return OWED[i].how & TF_SALE_OWN || !strcmp(OWED[i].url, "/api/sl-keep-owed");
+    return 0;
 }
 static int sale_hold(const TfAsk *a) { return sale_holds(a->abs); }
 
