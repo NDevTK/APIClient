@@ -58,10 +58,11 @@ typedef enum {
        `source` (the payload when it is the finding's own base). A re-fire answers that request from this entry
        and sends nothing; it is the attacker's act, where an `R` entry is a reply another party sent. */
     RECIPE_SERVE = 'S',
-    /* O locator document: a drive the fired path called, in call order — a function the page never called, or a
+    /* O locator document again: a drive the fired path called, in call order — a function the page never called, or a
        listener the person's act reaches — by its cross-session name (16 lower-case hex digits of quickjs's
        JS_OrphanHash locator) and the document its body belongs to, by its creation path below the session's seed
-       document (solver/world.h's world_doc_seed_path; empty for the seed itself). */
+       document (solver/world.h's world_doc_seed_path; empty for the seed itself). `again` is `later` for a
+       listener's later event, whose body an earlier drive called, else `first`. */
     RECIPE_DRIVE = 'O',
     /* A by kind document target detail after readiness: an act a person performed in the window presenting the session
        (`by` is `person`), one the tool performed for the victim (`tool`: a scroll, a close request, an activation,
@@ -122,7 +123,7 @@ typedef struct { RecipePiece *p; int n; } RecipePieced;
 typedef struct { char *src, *val; } RecipeGate;
 typedef struct { char *src; RecipePieced val; } RecipeDelivery;
 typedef struct { char *method, *url, *src; } RecipeServe;
-typedef struct { uint64_t locator; char *doc; } RecipeDrive;
+typedef struct { uint64_t locator; char *doc; bool again; } RecipeDrive;
 typedef struct { char *by, *kind, *doc, *target, *detail, *after, *readiness; } RecipeAct;
 /* The act kinds an `A` entry names, space-separated. */
 #define RECIPE_ACT_KINDS                                                                                        \
@@ -173,7 +174,7 @@ void    recipe_add_gate(Recipe *r, const char *src, const char *val);
 void    recipe_add_cosource(Recipe *r, const char *src);
 void    recipe_add_delivery(Recipe *r, const char *src, const char *val);
 void    recipe_add_serve(Recipe *r, const char *method, const char *url, const char *src);
-void    recipe_add_drive(Recipe *r, uint64_t locator, const char *doc);
+void    recipe_add_drive(Recipe *r, uint64_t locator, const char *doc, bool again);
 void    recipe_add_act(Recipe *r, const RecipeAct *a);
 /* Why `a`, the `index`-th act of its sequence, is not an `A` entry this grammar states, or NULL. */
 const char *recipe_act_refusal(const RecipeAct *a, int index);

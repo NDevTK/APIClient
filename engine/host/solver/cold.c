@@ -1109,9 +1109,9 @@ static void park_rec_assumed(const Flow *f)
 }
 
 /* One 'o' record per member of `f`'s chain of drives, oldest first, which is the order a resumed claimant builds
-   their calls in: `o<locator>,<r or t>,<document name hex>,<act hex, or - for none>` (flow.h's `orphan_chain`,
-   `orphan_seat_n`, `orphan_chain_doc`, `orphan_acts`), `r` for a member a seat opened, which a route handed the
-   recording, and `t` for one a take minted. A replay reads the act from the body it is handed; a restore keeps it. */
+   their calls in: `o<locator>,<r or t><, or +><document name hex>,<act hex, or - for none>` (flow.h's
+   `orphan_chain`, `orphan_seat_n`, `orphan_again`, `orphan_chain_doc`, `orphan_acts`), `r` for a member a seat
+   opened, which a route handed the recording, `t` for one a take minted, and `+` for a listener's later event. A replay reads the act from the body it is handed; a restore keeps it. */
 static void park_rec_orphan(const Flow *f)
 {
     char rec[17];
@@ -1129,7 +1129,8 @@ static void park_rec_orphan(const Flow *f)
         park_open_rec();
         park_str("o");
         park_str(rec);
-        park_str(k < f->orphan_seat_n ? ",r," : ",t,");
+        park_str(k < f->orphan_seat_n ? ",r" : ",t");
+        park_str(f->orphan_again[k] ? "+" : ",");
         park_hex(world_doc_name(f->orphan_chain_doc[k]));   /* the document the member's body belongs to */
         park_str(",");
         if (f->orphan_acts[k]) park_hex(f->orphan_acts[k]);   /* the act that calls it, which a restore keeps */
@@ -1571,6 +1572,8 @@ static int park_recipe_cmp(const void *pa, const void *pb)
         int c = memcmp(a->orphan_chain, b->orphan_chain, (size_t)a->orphan_chain_n * sizeof *a->orphan_chain);
         if (c) return c;
         c = memcmp(a->orphan_chain_doc, b->orphan_chain_doc, (size_t)a->orphan_chain_n * sizeof *a->orphan_chain_doc);
+        if (c) return c;
+        c = memcmp(a->orphan_again, b->orphan_again, (size_t)a->orphan_chain_n * sizeof *a->orphan_again);
         if (c) return c;
     }
     return ca < cb ? -1 : ca > cb;
@@ -6945,7 +6948,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             uint32_t doc;
             bool seat;
 
-            DCHECK(end - q > 19 && q[16] == ',' && (q[17] == 'r' || q[17] == 't') && q[18] == ',',
+            DCHECK(end - q > 19 && q[16] == ',' && (q[17] == 'r' || q[17] == 't') && (q[18] == ',' || q[18] == '+'),
                    "a parked orphan locator is not sixteen hex digits, how the member was handed and a document "
                    "name — the name is fixed width so a short one cannot be read as a valid name, so this document "
                    "was not written by this engine's park, or by a build whose 'o' record stated no hand-over; drop "
@@ -6989,7 +6992,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             DCHECK(!seat || last_flow->orphan_seat_n == last_flow->orphan_chain_n,
                    "a parked chain member a seat opened follows one a take minted — a seat opens a chain before "
                    "any take extends it, and park_rec_orphan writes the chain oldest first");
-            flow_orphan_chain_push(last_flow, hash, act, doc, 1);
+            flow_orphan_chain_push(last_flow, hash, act, doc, q[18] == '+');
             last_flow->orphan_seat_n += seat;
             c->orphans++;
         } else if (kind == 'j') {

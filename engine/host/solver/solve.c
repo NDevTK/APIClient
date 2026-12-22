@@ -366,7 +366,7 @@ typedef struct {
        the document ordinal it was called in), frozen with `reinject` because the decisions replayed are those of
        a run that called these bodies in this order. Each candidate is seated on them (engine_orphan_wait_seat).
        Released with `reinject`; `chain_n` 0 for a detection outside any drive. */
-    uint64_t *chain; uint32_t *chain_doc; int chain_n;
+    uint64_t *chain; uint32_t *chain_doc; unsigned char *chain_again; int chain_n;
     /* Whether the flow standing at this sink was a drive (Flow.orphan), taken with `reinject`: its path stands on
        the drive, called or not yet calling another, whatever `chain_n` says. */
     int route_on_drive;
@@ -404,7 +404,7 @@ static int              sink_class_of_name(const char *name);
 /* Declared here for the fire marker, which solve_init installs above the store's definition. */
 static void record_sink(JSContext *ctx, int cls, const char *source, const char *poc, char *acts, int under_act);
 static int  refire_fired(JSContext *ctx, const Flow *f, char *acts);
-static int  chain_take(const Flow *f, uint64_t **chain, uint32_t **doc);
+static int  chain_take(const Flow *f, uint64_t **chain, uint32_t **doc, unsigned char **again);
 static Cand *flow_search(const Flow *f);
 static void candidate_measured(void);
 
@@ -954,15 +954,17 @@ static const char *refire_divergence(JSContext *ctx, Refire *rf, const Flow *f)
     const char *why = NULL;
     uint64_t *chain;
     uint32_t *doc;
+    unsigned char *again;
     int called;
 
     if (decide_answers_unmet()) why = "a forced arm the recipe states was never asked, or was decided on the other arm";
-    called = chain_take(f, &chain, &doc);
+    called = chain_take(f, &chain, &doc, &again);
     if (!why && called != r->ndrive) why = "a drive the recipe states was never called";
     for (int i = 0; !why && i < called; i++)
-        if (chain[i] != r->drive[i].locator || strcmp(world_doc_seed_path(doc[i]), r->drive[i].doc))
+        if (chain[i] != r->drive[i].locator || strcmp(world_doc_seed_path(doc[i]), r->drive[i].doc) ||
+            again[i] != r->drive[i].again)
             why = "a drive the recipe states was never called";
-    free(chain); free(doc);
+    free(chain); free(doc); free(again);
     trail_replies(ctx, f, now, NULL);
     for (int i = 0; !why && i < r->nreply; i++) {
         const RecipeReply *a = &r->reply[i];
@@ -1763,8 +1765,8 @@ static void cand_route_release(Cand *e) {
     if (e->cut) { source_cut_drop(e->cut); e->cut = NULL; }
     source_cut_log_free(e->deliv_log); e->deliv_log = NULL;
     cand_route_logs_free(e);
-    free(e->chain); free(e->chain_doc);
-    e->chain = NULL; e->chain_doc = NULL; e->chain_n = 0;
+    free(e->chain); free(e->chain_doc); free(e->chain_again);
+    e->chain = NULL; e->chain_doc = NULL; e->chain_again = NULL; e->chain_n = 0;
     e->route_on_drive = 0;
     e->route_no_act = 0;
     e->pg_demand = PG_UNEXAMINED;
@@ -1781,16 +1783,18 @@ static void cand_route_release(Cand *e) {
     e->seeded = 0; e->seeded_var = 0; e->vf_seeded = 0;
 }
 
-/* The drives `f` has called (its chain's called members: each body's locator and its document's handle) into owned
-   copies at `*chain` and `*doc`, answering their count; both NULL for 0. */
-static int chain_take(const Flow *f, uint64_t **chain, uint32_t **doc) {
+/* The drives `f` has called (its chain's called members: each body's locator, its document's handle and its
+   `orphan_again`) into owned copies at `*chain`, `*doc` and `*again`, answering their count; all NULL for 0. */
+static int chain_take(const Flow *f, uint64_t **chain, uint32_t **doc, unsigned char **again) {
     int called = f && f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
 
-    *chain = NULL; *doc = NULL;
+    *chain = NULL; *doc = NULL; *again = NULL;
     if (called <= 0) return 0;
     *chain = reclaim_malloc((size_t)called * sizeof **chain);
     *doc = reclaim_malloc((size_t)called * sizeof **doc);
-    CHECK(*chain && *doc, "solve: OOM freezing a chain of drives");
+    *again = reclaim_malloc((size_t)called * sizeof **again);
+    CHECK(*chain && *doc && *again, "solve: OOM freezing a chain of drives");
+    memcpy(*again, f->orphan_again, (size_t)called * sizeof **again);
     memcpy(*chain, f->orphan_chain, (size_t)called * sizeof **chain);
     memcpy(*doc, f->orphan_chain_doc, (size_t)called * sizeof **doc);
     return called;
@@ -1944,7 +1948,7 @@ static void cand_learn_path(Cand *e) {
     e->route_on_drive = f && f->orphan;
     DCHECK(e->chain == NULL && e->chain_doc == NULL && e->chain_n == 0,
            "a search's chain of drives was frozen twice for one route — it is taken with the path capture above");
-    e->chain_n = chain_take(f, &e->chain, &e->chain_doc);
+    e->chain_n = chain_take(f, &e->chain, &e->chain_doc, &e->chain_again);
     /* And what that path demanded of an attacker's principal, taken now because the registry name and the
        constraint rows are borrowed from this flow. It runs past the capture's two returns, so a search that
        already holds a path already holds that path's demands. */
@@ -2232,13 +2236,14 @@ static void recipe_of_world(JSContext *ctx, const Flow *f, Recipe *r)
 {
     uint64_t *chain;
     uint32_t *doc;
+    unsigned char *again;
     int called, *at = NULL;
 
     recipe_pieced_of(&r->payload, f->cand_payload);
     for (int i = 0; i < f->cand_dn; i++) recipe_add_delivery(r, f->cand_dsrc[i], f->cand_dval[i]);
-    called = chain_take(f, &chain, &doc);
-    for (int i = 0; i < called; i++) recipe_add_drive(r, chain[i], world_doc_seed_path(doc[i]));
-    free(chain); free(doc);
+    called = chain_take(f, &chain, &doc, &again);
+    for (int i = 0; i < called; i++) recipe_add_drive(r, chain[i], world_doc_seed_path(doc[i]), again[i]);
+    free(chain); free(doc); free(again);
     {
         int nentailed;
         FiredEntailed *entailed = fired_entailed_of(f, &nentailed);
@@ -2369,8 +2374,8 @@ static void search_close(Cand *e) {
     if (e->cut) { source_cut_drop(e->cut); e->cut = NULL; }
     source_cut_log_free(e->deliv_log); e->deliv_log = NULL;
     cand_route_logs_free(e);
-    free(e->chain); free(e->chain_doc);
-    e->chain = NULL; e->chain_doc = NULL; e->chain_n = 0;
+    free(e->chain); free(e->chain_doc); free(e->chain_again);
+    e->chain = NULL; e->chain_doc = NULL; e->chain_again = NULL; e->chain_n = 0;
     e->route_on_drive = 0;
 }
 
@@ -4039,13 +4044,16 @@ static void refire_seed(JSContext *ctx, Refire *rf)
         uint64_t *loc = reclaim_malloc((size_t)r->ndrive * sizeof *loc);
         uint32_t *doc = reclaim_malloc((size_t)r->ndrive * sizeof *doc);
 
-        CHECK(loc && doc, "solve: OOM seating a re-fire's drives");
+        unsigned char *again = reclaim_malloc((size_t)r->ndrive * sizeof *again);
+
+        CHECK(loc && doc && again, "solve: OOM seating a re-fire's drives");
         for (int i = 0; i < r->ndrive; i++) {
             loc[i] = r->drive[i].locator;
             doc[i] = world_doc_of_seed_path(r->drive[i].doc);
+            again[i] = r->drive[i].again;
         }
-        engine_orphan_wait_seat(f, loc, doc, r->ndrive);
-        free(loc); free(doc);
+        engine_orphan_wait_seat(f, loc, doc, again, r->ndrive);
+        free(loc); free(doc); free(again);
     }
     rf->seeded = 1;
 }
@@ -4280,7 +4288,8 @@ static uint32_t cand_compose_first(Flow *f, const DeliveryCompose *tmpl)
 }
 
 static Flow *seed_from_baseline(JSContext *ctx, Cand *e, void *path, FlowAcct *acct, const uint64_t *chain,
-                                const uint32_t *chain_doc, int chain_n, const char *payload) {
+                                const uint32_t *chain_doc, const unsigned char *chain_again, int chain_n,
+                                const char *payload) {
     Flow *f;
 
     /* A from-baseline candidate is this tool's act from its first park, so it is named before its seed grades the
@@ -4320,7 +4329,7 @@ static Flow *seed_from_baseline(JSContext *ctx, Cand *e, void *path, FlowAcct *a
     }
     /* …and on the drives that path called, which a candidate re-taking bodies on its own would call in whatever
        order its takes found them, so its fire would state another path's acts. */
-    if (chain_n) engine_orphan_wait_seat(f, chain, chain_doc, chain_n);
+    if (chain_n) engine_orphan_wait_seat(f, chain, chain_doc, chain_again, chain_n);
     return f;
 }
 
@@ -4361,7 +4370,8 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
         return f;
     }
     e->cut_why = why;
-    f = seed_from_baseline(ctx, e, e->reinject, e->route_acct, e->chain, e->chain_doc, e->chain_n, payload);
+    f = seed_from_baseline(ctx, e, e->reinject, e->route_acct, e->chain, e->chain_doc, e->chain_again, e->chain_n,
+                           payload);
     engine_perform_route_owed(f, e->op_log, e->op_at, e->op_sent, e->op_n);
     engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
     act_replay_route_owed(f, &e->person);
@@ -5504,6 +5514,7 @@ void solve_free(void) {
         cand_route_logs_free(&g_pending[i]);
         free(g_pending[i].chain);
         free(g_pending[i].chain_doc);
+        free(g_pending[i].chain_again);
         free(g_pending[i].refused_acts);
         free(g_pending[i].composition_refused);
         for (int k = 0; k < g_pending[i].nvf; k++) {

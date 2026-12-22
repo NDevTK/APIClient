@@ -2090,20 +2090,24 @@ int flow_credit_emit(double v) {
 /* Append `hash` to `f`'s chain of drives (flow.h's `orphan_chain`). A member names a body in a document, and one
    body of one document is not driven twice in the chain: a take hands a body over once per timeline, and every
    document that compiles the script builds a body of that locator of its own. */
-void flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, uint32_t doc, int repeat)
+bool flow_orphan_chain_holds(const Flow *f, uint64_t hash, uint32_t doc)
+{
+    for (int i = 0; i < f->orphan_chain_n; i++)
+        if (f->orphan_chain_doc[i] == doc && f->orphan_chain[i] == hash) return true;
+    return false;
+}
+
+void flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, uint32_t doc, int again)
 {
     uint64_t *grown;
     uint32_t *docs;
+    unsigned char *agains;
     char **acts;
-    int i;
 
     DCHECK(hash != 0, "a drive was added to a chain with the locator that means 'not a drive'");
     DCHECK(doc != 0, "a drive was added to a chain with no document — the member names its body's document");
-    for (i = 0; i < f->orphan_chain_n && !repeat; i++)
-        DCHECK(f->orphan_chain_doc[i] != doc || f->orphan_chain[i] != hash,
-               "a body was added to a chain of drives that already holds that document's body — a take hands a "
-               "body over once per timeline, so the walk handed over an entered body or a document compiled one "
-               "script twice and its two bodies share one locator");
+    DCHECK(!again || flow_orphan_chain_holds(f, hash, doc),
+           "a drive was added to a chain as a listener's later event, and no earlier member calls its body");
     grown = realloc(f->orphan_chain, (size_t)(f->orphan_chain_n + 1) * sizeof *grown);
     CHECK(grown, "engine: OOM extending a flow's chain of drives");
     f->orphan_chain = grown;
@@ -2111,6 +2115,10 @@ void flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, uint32_t doc, int
     CHECK(docs, "engine: OOM extending a flow's chain of drives");
     f->orphan_chain_doc = docs;
     f->orphan_chain_doc[f->orphan_chain_n] = doc;
+    agains = realloc(f->orphan_again, (size_t)(f->orphan_chain_n + 1) * sizeof *agains);
+    CHECK(agains, "engine: OOM extending a flow's chain of drives");
+    f->orphan_again = agains;
+    f->orphan_again[f->orphan_chain_n] = again != 0;
     acts = realloc(f->orphan_acts, (size_t)(f->orphan_chain_n + 1) * sizeof *acts);
     CHECK(acts, "engine: OOM extending a flow's chain of drives");
     f->orphan_acts = acts;
@@ -2127,7 +2135,7 @@ void flow_orphan_chain_copy(Flow *dst, const Flow *src, int n)
         char *act = src->orphan_acts[i] ? reclaim_strdup(src->orphan_acts[i]) : NULL;
 
         CHECK(act || !src->orphan_acts[i], "engine: OOM copying a drive's act");
-        flow_orphan_chain_push(dst, src->orphan_chain[i], act, src->orphan_chain_doc[i], 1);
+        flow_orphan_chain_push(dst, src->orphan_chain[i], act, src->orphan_chain_doc[i], src->orphan_again[i]);
     }
     dst->orphan_seat_n = n < src->orphan_seat_n ? n : src->orphan_seat_n;
 }
@@ -4792,6 +4800,7 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
     acc->other += c_alloc_block(f->nested) +
                   flow_strv_blocks(f->src_read, f->src_read_n) + flow_strv_blocks(f->cut_due, f->cut_due_n) +
                   c_alloc_block(f->cuts) + c_alloc_block(f->orphan_chain) + c_alloc_block(f->orphan_chain_doc) +
+                  c_alloc_block(f->orphan_again) +
                   (f->orphan_acts ? flow_strv_blocks(f->orphan_acts, f->orphan_chain_n) : 0) +
                   flow_strv_blocks(f->user_acts, f->user_acts_n) + c_alloc_block(f->user_act_at) +
                   c_alloc_block(f->user_act_attacker) + flow_strv_blocks(f->acts_asked, f->acts_asked_n) +
@@ -9923,6 +9932,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         free(f->orphan_acts);
         free(f->orphan_chain);
         free(f->orphan_chain_doc);
+        free(f->orphan_again);
         for (int k = 0; k < f->user_acts_n; k++) free(f->user_acts[k]);
         free(f->user_acts);
         free(f->user_act_at);
