@@ -8554,9 +8554,13 @@ static int flow_fork_homes_open(JSContext *ctx, const Flow *f, int one_home) {
     return !f->in_compile && !(one_home && in_program && in_job);
 }
 
+/* The arrival slot of a not-ok reply's success arm (flow_reply_success_fork). */
+static const char REPLY_NOT_OK[] = "(a reply's status was not ok — the arm takes a reply no server sent)";
+
 /* The first reply whose success arm is owed (a `fetch()` answered, observed, not opaque, with a status that is not
-   ok, and neither arm taken yet), or -1 when there is none or the suspension cannot be cloned now. A read. A
-   session that does not fork owes none: it is the person's own world, which keeps the reply the server sent. */
+   ok, and neither arm taken yet), or -1 when there is none, the suspension cannot be cloned now, or a replay's record
+   takes the arm later: the zone may answer sooner than it did in the recording session. A session that does not
+   fork owes none: it is the person's own world, which keeps the reply the server sent. A read. */
 static int flow_reply_success_fork_at(JSContext *ctx, const Flow *f) {
     int n = pending_count(f->pending), i;
 
@@ -8571,7 +8575,7 @@ static int flow_reply_success_fork_at(JSContext *ctx, const Flow *f) {
               fetch_reply_type(ctx, v) != FETCH_REPLY_OPAQUE && !script_fetch_status_ok(fetch_reply_status(ctx, v));
         JS_FreeValue(ctx, v);
         JS_FreeValue(ctx, e);
-        if (ask) return i;
+        if (ask) return decide_completion_ahead(REPLY_NOT_OK, JS_UNDEFINED) ? -1 : i;
     }
     return -1;
 }
@@ -8587,9 +8591,7 @@ static void flow_reply_success_fork(JSContext *ctx, Flow *f, int i) {
                                    "or where its flow waits on a synchronous answer (flow_mid_task)");
     in_program = flow_frame(f) != NULL;
     in_job = JS_HasParkedFlow(JS_GetRuntime(ctx));
-    flow_success_arm(ctx, f, i, in_program, in_job,
-                     "(a reply's status was not ok — the arm takes a reply no server sent)", PEND_SUCCESS_TAKEN,
-                     /*cross*/ -1);
+    flow_success_arm(ctx, f, i, in_program, in_job, REPLY_NOT_OK, PEND_SUCCESS_TAKEN, /*cross*/ -1);
     /* This flow's own copy, so the register's arm is never forked twice, whichever arm this flow took. */
     pe = pending_unshare(f->pending, i);
     pending_set_int(pe, PEND_SUCCESS_TAKEN, 1);
