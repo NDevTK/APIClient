@@ -646,6 +646,11 @@ void cold_park_flow(Flow *f);
    member (engine.c's engine_park_step asserts them). A frontier with no members writes no bytes at all, never a
    document that names no flow, which cold_resume refuses. */
 void cold_park_begin(void);
+/* How many bytes the host's store can keep of a park, records and blobs, UINT64_MAX until it is stated. Under a stated
+   room the members are written in the order of their value, and those after the last that fits are left out of the
+   document, each marked `park_left` (flow.h); cold_park_left is how many. */
+void cold_park_set_room(uint64_t bytes);
+long cold_park_left(void);
 bool cold_park_write_members(size_t bytes);
 
 /* THE PARK DOCUMENT AS THIS FILE HOLDS IT — the ';'-joined records, which is exactly the string cold_resume
