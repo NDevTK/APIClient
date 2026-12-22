@@ -37,6 +37,7 @@
 #include <process.h>
 #else
 #include <dirent.h>
+#include <signal.h>
 #include <unistd.h>
 #include <math.h>
 #include <sys/stat.h>
@@ -271,6 +272,8 @@ FILE *error_out;
 int update_errors;
 int slow_test_threshold;
 int start_index, stop_index;
+/* `--shard k/n`: this run takes every nth test of the sorted list from the kth, and counts no other. */
+int shard_index, shard_count = 1;
 int test_excluded;
 _Atomic int test_count, test_failed, test_skipped;
 _Atomic int new_errors, changed_errors, fixed_errors;
@@ -2712,6 +2715,25 @@ int include_exclude_or_skip(int i) // naming is hard...
     return INCLUDE;
 }
 
+/* The test each thread is in, for the CPU budget's signal: a test that never ends names itself. */
+static const char *volatile running_test[countof(threads)];
+
+#ifndef _WIN32
+static void cpu_budget_spent(int sig)
+{
+    /* Async-signal-safe: write(2) of bytes that stand, then the signal's own default. */
+    for (size_t i = 0; i < countof(running_test); i++) {
+        const char *p = running_test[i];
+
+        if (p && write(STDERR_FILENO, "[running] ", 10) == 10 && write(STDERR_FILENO, p, strlen(p)) > 0 &&
+            write(STDERR_FILENO, "\n", 1) == 1)
+            continue;
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+#endif
+
 void run_test_dir_list(void *arg)
 {
     ThreadLocalStorage tls_s, *tls = &tls_s;
@@ -2720,12 +2742,14 @@ void run_test_dir_list(void *arg)
 
     init_thread_local_storage(tls);
 
-    for (i = (uintptr_t)arg; i < test_list.count; i += nthreads) {
+    for (i = shard_index + (int)(uintptr_t)arg * shard_count; i < test_list.count; i += (int)nthreads * shard_count) {
         if (INCLUDE != include_exclude_or_skip(i))
             continue;
         p = test_list.array[i];
         msec = 0;
+        running_test[(uintptr_t)arg] = p;
         run_test(tls, p, &msec);
+        running_test[(uintptr_t)arg] = NULL;
         if (verbose > 1 || (slow_test_threshold && msec >= slow_test_threshold))
             fprintf(stderr, "%s (%d ms)\n", p, msec);
     }
@@ -2739,6 +2763,7 @@ void help(void)
            "-a             run tests in strict and nostrict modes\n"
            "-m             print memory usage summary\n"
            "-N             run test prepared by test262-harness+eshost\n"
+           "--shard k/n    run every nth test of the sorted list from the kth\n"
            "-s             run tests in strict mode, skip @nostrict tests\n"
            "-E             only run tests from the error file\n"
            "-u             update error file\n"
@@ -2870,6 +2895,10 @@ int main(int argc, char **argv)
             slow_test_threshold = atoi(get_opt_arg(arg, argv[optind++]));
         } else if (str_equal(arg, "-t")) {
             nthreads = atoi(get_opt_arg(arg, argv[optind++]));
+        } else if (str_equal(arg, "--shard")) {
+            if (sscanf(get_opt_arg(arg, argv[optind++]), "%d/%d", &shard_index, &shard_count) != 2 ||
+                shard_index < 0 || shard_index >= shard_count)
+                fatal(1, "--shard takes <k>/<n>, with 0 <= k < n");
         } else if (str_equal(arg, "-N")) {
             is_test262_harness = true;
         } else if (str_equal(arg, "--module")) {
@@ -2933,7 +2962,7 @@ int main(int argc, char **argv)
         // exclude_dir_list has already been sorted by update_exclude_dirs()
         namelist_sort(&test_list);
         namelist_sort(&exclude_list);
-        for (i = 0; i < test_list.count; i++) {
+        for (i = shard_index; i < test_list.count; i += shard_count) {
             switch (include_exclude_or_skip(i)) {
             case EXCLUDE:
                 test_excluded++;
@@ -2943,6 +2972,9 @@ int main(int argc, char **argv)
                 break;
             }
         }
+#ifndef _WIN32
+        signal(SIGXCPU, cpu_budget_spent);
+#endif
         js_cond_init(&progress_cond);
         js_mutex_init(&progress_mutex);
         if (enable_progress) {

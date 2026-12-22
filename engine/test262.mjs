@@ -1,22 +1,10 @@
-/* FEATURE test262 harness — the project's baseline testing system.
+/* The test262 runner of the JavaScript engine (engine/qjs/run-test262.c). Every collected file runs through the
+ * flow machinery under forced time travel, with no plain mode beside it: the product never runs without it, and a
+ * test's own asserts are its oracle, so an error is the engine's. test262.conf states what is excluded or skipped.
  *
- * WHY THIS SHAPE: the project is NEVER run without its features (time-travel forced execution), so a plain
- * conformance pass tests something that never runs — there is NO non-feature mode to compare against, and a
- * fallback to plain JS_Eval is BANNED (it hides feature gaps). test262 is SELF-VALIDATING: every file carries
- * its own oracle (its assert.* calls + `negative:` metadata), so a `run-test262` "error" already means the
- * FEATURE engine got the spec-WRONG answer. So the harness is ONE run: every stock file driven through the
- * flow machinery under FORCED time-travel (preempt every loop back-edge => thousands of heap-frame
- * suspend/rebuild cycles; async through the async path; NO module/async carve-out — an unsupported construct
- * FAILS LOUD, an honest gap to build at the root, never papered over).
- *
- * An error is a BUG — browser-half or solver, doesn't matter, it runs the one way the project runs. Localise
- * the root with `git bisect run` between HEAD and the upstream fork-base `d0c2272` (remote `upstream`): a
- * browser-half regression bisects to a trampoline/Context-model commit, a time-travel bug to a scheduler
- * commit. Leaks are surfaced by the gc_obj_list walk in JS_FreeRuntime (built NDEBUG so a leak LOGS+COUNTS as
- * a failure line, never a silent abort). Default runs the WHOLE corpus — cherry-picking a clean subdir and
- * calling a category "supported" is the banned self-deception.
- *
- * Usage:  node engine/test262.mjs [subdir]     e.g. node engine/test262.mjs built-ins/Array
+ *   node engine/test262.mjs                     the whole corpus
+ *   node engine/test262.mjs <subdir or .js>     e.g. built-ins/Array
+ *   node engine/test262.mjs --shard <k>/<n>     every nth test of the whole corpus from the kth
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
@@ -32,8 +20,10 @@ const CORPUS = join(QJS, "test262", "test");
    three separate mis-identifications are in this file's history. run-test262 takes `-f <file>` for exactly
    this; it just had no way through from here, so the only tool available was the one that misleads.
    A path ending in .js becomes -f; anything else is -d; extra argv goes to the binary verbatim. */
-const sub = process.argv[2] || "";
-const passthru = process.argv.slice(3);
+const shard = process.argv[2] === "--shard" ? process.argv[3] : null;
+if (shard !== null && !/^\d+\/\d+$/.test(shard)) throw new Error("--shard takes <k>/<n>");
+const sub = shard === null ? process.argv[2] || "" : "";
+const passthru = shard === null ? process.argv.slice(3) : ["--shard", shard];
 /* THE PATH MUST BE SPELLED THE WAY test262.conf SPELLS IT. Excludes are matched by string — a directory by
    prefix, a file by equality — against the paths run-test262 enumerated, so passing an ABSOLUTE -d made every
    exclusion in the conf silently inapplicable. The conf's own comment claimed a by-hand staging run honoured
@@ -122,7 +112,7 @@ const cc = spawnSync("clang", ["-O1", "-Wno-unknown-warning-option", "-Wno-unuse
   "-DAPICLIENT_DEV=1", "-DENABLE_DUMPS", "-I.", ...SRCS, "-o", bin, "-lm", "-lpthread"], { cwd: QJS, encoding: "utf8" });
 if (cc.status !== 0) { console.error("[test262] build FAILED\n" + (cc.stderr || "")); process.exit(1); }
 
-console.log(`[test262] FEATURE run (forced time-travel, no fallback) on ${sub || "WHOLE CORPUS"}…`);
+console.log(`[test262] FEATURE run (forced time-travel, no fallback) on ${shard ? `part ${shard} of the corpus` : sub || "WHOLE CORPUS"}…`);
 /* NAMING A DIRECTORY IS ASKING FOR IT. The config excludes whole trees from the GATE — staging/sm asserts
    SpiderMonkey extensions no spec pins — but they are still worth running by hand, which is the reason the
    exclusion comment gives for keeping them. So a run that names a subdirectory re-includes it (-I) while every
@@ -143,7 +133,8 @@ const args = ["-c", "test262.conf",
    summary below can name which one fired instead of collapsing both into a crash. The hard limit is set above
    the soft one because dash makes them equal when given a single value, and the first notification is then the
    kill itself; SIGKILL is read as the CPU cause too. */
-const CPU_BUDGET_S = 3600;
+/* A part of the corpus (--shard) is ended sooner: the whole one takes under half an hour of CPU. */
+const CPU_BUDGET_S = shard === null ? 3600 : 900;
 const WALL_BACKSTOP_MS = 7_200_000;
 /* THE CPU THE CHILD ACTUALLY CONSUMED, MEASURED — because the summary below asserted things about it while
    holding no measurement at all: it called every SIGKILL "the corpus genuinely needs more than this" when
