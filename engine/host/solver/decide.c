@@ -113,6 +113,8 @@ static ForkRow g_fork_keys[DECIDE_FORK_KEYS];
 #define DECIDE_SPLIT_SHAPE_MAX 240   /* bytes of a display a row keeps */
 #define DECIDE_SPLIT_GAP " ... "     /* what a row writes for the bytes it leaves out */
 static ForkRow g_split_shapes[DECIDE_FORK_KEYS];
+static ForkRow g_left_shapes[DECIDE_FORK_KEYS];   /* decide_note_observed_left's rows */
+static const char *g_left_over;                   /* the display of the decision being marked, borrowed; NULL for none */
 static struct { char *key; long n; } *g_fork_mech;   /* grows: bounded by this tree, never by a document */
 static int  g_fork_mech_n, g_fork_mech_cap;
 static long g_fork_total;
@@ -595,6 +597,8 @@ void decide_free(void) {
         g_fork_keys[i].key = NULL; g_fork_keys[i].n = g_fork_keys[i].err = 0;
         free(g_split_shapes[i].key);
         g_split_shapes[i].key = NULL; g_split_shapes[i].n = g_split_shapes[i].err = 0;
+        free(g_left_shapes[i].key);
+        g_left_shapes[i].key = NULL; g_left_shapes[i].n = g_left_shapes[i].err = 0;
     }
     for (i = 0; i < g_fork_mech_n; i++) free(g_fork_mech[i].key);
     free(g_fork_mech); g_fork_mech = NULL; g_fork_mech_n = g_fork_mech_cap = 0;
@@ -1964,10 +1968,9 @@ static unsigned dec_subject_over(JSValueConst v) {
 
 /* Files the display of `subject` as a value the running flow's own run split over: its source is at the start and the
    operation that lost the example at the end, so a long one keeps both, cut at character boundaries. */
-static void decide_note_observed_split(JSValueConst subject)
+static void split_shape_admit(ForkRow *rows, const char *why, const char *shape)
 {
-    const char *shape = concolic_shape_c(subject);
-    char cut[DECIDE_SPLIT_SHAPE_MAX + sizeof DECIDE_SPLIT_GAP];
+    char cut[DECIDE_SPLIT_SHAPE_MAX + sizeof DECIDE_SPLIT_GAP + 64];
     size_t n = shape ? strlen(shape) : 0, head = n, tail = n;
 
     if (n > DECIDE_SPLIT_SHAPE_MAX) {
@@ -1976,26 +1979,39 @@ static void decide_note_observed_split(JSValueConst subject)
         while (head && ((unsigned char)shape[head] & 0xC0) == 0x80) head--;
         while (tail < n && ((unsigned char)shape[tail] & 0xC0) == 0x80) tail++;
     }
-    snprintf(cut, sizeof cut, "%.*s%s%s", (int)head, shape ? shape : "", tail < n ? DECIDE_SPLIT_GAP : "",
-             tail < n ? shape + tail : "");
-    ss_admit(g_split_shapes, DECIDE_FORK_KEYS, cut);
+    snprintf(cut, sizeof cut, "%s%s%.*s%s%s", why, *why && n ? ": " : "", (int)head, shape ? shape : "",
+             tail < n ? DECIDE_SPLIT_GAP : "", tail < n ? shape + tail : "");
+    ss_admit(rows, DECIDE_FORK_KEYS, cut);
 }
 
-/* {display: at least this many forks}, for the rows of g_split_shapes. */
-int decide_observed_splits_json(JsonBuf *b)
+static void decide_note_observed_split(JSValueConst subject)
+{
+    split_shape_admit(g_split_shapes, "", concolic_shape_c(subject));
+}
+
+void decide_note_observed_left(const char *why)
+{
+    split_shape_admit(g_left_shapes, why, g_left_over);
+}
+
+/* {display: at least this many}, for the rows of one table. */
+static int split_shapes_json(JsonBuf *b, const ForkRow *rows)
 {
     int members = 0;
 
     json_buf_raw(b, "{");
     for (int i = 0; i < DECIDE_FORK_KEYS; i++) {
-        if (!g_split_shapes[i].key) continue;
+        if (!rows[i].key) continue;
         if (members++) json_buf_raw(b, ",");
-        json_buf_str(b, g_split_shapes[i].key);
-        json_buf_printf(b, ":%ld", g_split_shapes[i].n - g_split_shapes[i].err);
+        json_buf_str(b, rows[i].key);
+        json_buf_printf(b, ":%ld", rows[i].n - rows[i].err);
     }
     json_buf_raw(b, "}");
     return !b->lost;
 }
+
+int decide_observed_splits_json(JsonBuf *b) { return split_shapes_json(b, g_split_shapes); }
+int decide_observed_left_json(JsonBuf *b) { return split_shapes_json(b, g_left_shapes); }
 
 static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, uint32_t asked,
                         int restartable, int real_arm, int *forked, const char *site) {
@@ -2331,7 +2347,9 @@ static int decide_note_forced_arm(JSValueConst v, int real_arm, int arm) {
            "an arm that is neither taken nor not-taken was compared against an example — the contradiction is "
            "between TWO booleans, so a third value here is a decision seam that answered something else");
     if (real_arm == REAL_ARM_UNOBSERVED || arm == real_arm) return 0;
+    g_left_over = concolic_shape_c(v);
     flow_mark_forced_arm(decide_forced_root(v));
+    g_left_over = NULL;
     ident = concolic_ident_c(v);
     if (ident) concolic_contradict_example(ident);
     ident = concolic_cmp_subject_ident(v);

@@ -292,6 +292,11 @@ int decide_fork_json(JsonBuf *b);
 /* The `_observedSplits` object: the display of each value with no example that the page's own run forked over, with
    the forks its row can prove. Both arms of such a fork stay in the observed class, so these are what divides it. */
 int decide_observed_splits_json(JsonBuf *b);
+/* The running member left the observed class for the reason `why`: filed with the value the decision being made is
+   about, where one is. `_observedLeft` publishes the rows as `_observedSplits` does. A fork's sibling is assembled
+   outside the class and files nothing, so a row is a place where the page's own run went on in no world of its own. */
+void decide_note_observed_left(const char *why);
+int decide_observed_left_json(JsonBuf *b);
 long  decide_fork_total(void);
 
 /* THE REPLAY LEDGER — WHAT A REPLAY DID WITH THE PATH IT WAS HANDED. §Time-travel-resume's claim is that a
