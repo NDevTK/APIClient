@@ -3648,9 +3648,9 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin,
         /* A held snapshot stands at an instant before this arrival and never steps, so the record waits on its
            queue for the arms forked off it later (engine_cut_arm forks the queue with the commitments), each of
            which admits or refuses it at its own delivery step, once its replay reaches where the path it replays
-           delivered it (flow_deliver_head_ready). Arms already forked are live and take it below. */
+           delivered it (flow_deliver_ready). Arms already forked are live and take it below. */
         if (flow_held(f)) {
-            flow_deliver_push(ctx, f, record, sender_origin, due, sent);
+            flow_deliver_push(ctx, f, record, sender_origin, flow_arrival_now(f, due, sent));
             continue;
         }
         /* Appended, because two messages from one world are sequential: HTML §9.3.3 Posting messages ends the
@@ -3660,7 +3660,7 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin,
            scheduler steps and can neither fork nor read a timeline, so each timeline decides at its own delivery
            step (flow_deliver) which arm is its own and mints the sibling that takes the other, reading what it
            has received off the timeline (flow.h's `deliver_world_q`). */
-        flow_deliver_push(ctx, f, record, sender_origin, due, sent);
+        flow_deliver_push(ctx, f, record, sender_origin, flow_arrival_now(f, due, sent));
         /* And it is askable again: a host-owed flow is out of the pick until the host does something for it,
            and this record is that (flow.h). A delivery attached to a flow the scheduler will not pick is a
            message the document never receives. */
@@ -3671,7 +3671,7 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin,
 /* The cold tier's half of that; engine.h says why registration and push are one entry. The order is
    engine_route's, for engine_route's reason. */
 void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, const char *sender_origin,
-                           int64_t due, int64_t sent)
+                           FlowArrival at)
 {
     DCHECK(f != NULL, "a parked routed delivery was rebuilt onto no flow — an 'm' record belongs to the flow written "
                       "immediately before it");
@@ -3679,7 +3679,7 @@ void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, c
            "a parked routed delivery was rebuilt missing its record or its stamped sender origin — both cross the "
            "tier as text, and the reader may not invent either");
     routed_rec_arrived(record);
-    flow_deliver_push(ctx, (Flow *)f, record, sender_origin, due, sent);
+    flow_deliver_push(ctx, (Flow *)f, record, sender_origin, at);
 }
 
 /* Which realm of this agent answers for a document a peer names. An instance is an origin-keyed agent cluster
@@ -4144,18 +4144,18 @@ static void deliver_take_marks(Flow *f, EngineArrival m)
     flow_take_peer_marks(f, arrival_marks(m));
 }
 
-/* Whether the earliest-due routed record on `f` (switched in) may be delivered now: once the flow's reply clock has reached
+/* Whether entry `i` of the routed records on `f` (switched in), the earliest-due that has come, may be delivered now: once the flow's reply clock has reached
    its due point (engine_route), as a network answer lands, and a replaying flow's record has reached where it took
    the delivery; on an arm of a snapshot, once its replay has reached where its frozen path delivered it, which that
    path did at or past the due point. Both halves of the record's say are source_cut_delivery_ready's. */
-static int flow_deliver_head_ready(JSContext *ctx, const Flow *f)
+static int flow_deliver_ready(JSContext *ctx, const Flow *f, int i)
 {
     JSValue entry, rv, ov;
     const char *record, *origin;
     int ready;
 
-    if (!f->hold_on && flow_deliver_due(f, 0) > engine_reply_clock(f)) return 0;
-    entry = flow_deliver_entry(f, 0);
+    if (!f->hold_on && flow_deliver_due(f, i) > engine_reply_clock(f)) return 0;
+    entry = flow_deliver_entry(f, i);
     rv = JS_GetPropertyUint32(ctx, entry, 0);
     ov = JS_GetPropertyUint32(ctx, entry, 1);
     record = JS_ToCString(ctx, rv);
@@ -4186,15 +4186,20 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     CowDelta *seg;
     JSContext *rctx;
     EngineArrival marks;
-    int64_t due, sent;
+    FlowArrival came;
+    int64_t sent;
+    /* The earliest-due record that has come. A path that left the recording with nothing else to run takes the
+       earliest due of those that never came: it still receives them. */
+    int i = flow_deliver_here(f);
 
+    if (i < 0) i = 0;
     /* Asserted before the queue is touched, because the take mutates: an abort after it would consume a peer's
        message and leave the residue missing the work item the crash is about. */
     DCHECK(flow_running() == f, "a routed delivery was made while another flow was switched in — it would run "
                                 "against that flow's delta and its task would land on that flow's queue");
     /* Whose timeline the oldest record belongs to is decided before it is taken, because two of the three
        answers are not a delivery: read, decide, then consume. */
-    entry = flow_deliver_entry(f, 0);
+    entry = flow_deliver_entry(f, i);
     rv = JS_GetPropertyUint32(ctx, entry, 0);
     record = JS_ToCString(ctx, rv);
     CHECK(record != NULL, "engine: OOM reading a routed delivery's record — a record that cannot be read is a "
@@ -4216,7 +4221,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
            every live flow; a fork hands the arm its own Array naming the same entries). deliver_admits asserts
            that side exists. Consuming it is the whole of the work: §9.3.3's ordering is per receiving timeline. */
         free(vec);
-        entry = flow_deliver_take(ctx, f);
+        entry = flow_deliver_take(ctx, f, i);
         JS_FreeValue(ctx, entry);
         /* Counted, because "declined" and "never offered" are the two readings of a low delivery count and
            take opposite actions (engine.h). One counter for both refusal kinds, because `_routedRefused` pairs
@@ -4232,7 +4237,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     {
         FlowCommitArm arm;
 
-        entry = flow_deliver_entry(f, 0);
+        entry = flow_deliver_entry(f, i);
         rv = JS_GetPropertyUint32(ctx, entry, 0);
         record = JS_ToCString(ctx, rv);
         CHECK(record != NULL, "engine: OOM reading a routed delivery's path marks");
@@ -4250,8 +4255,8 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     /* The earliest-due unmade delivery, taken from the front and owned here. One per step: the record becomes a task
        at the receiving Window (window_message_route), so two posts from one sender enqueue two tasks in post
        order, as §9.3.3's task source guarantees. */
-    due = flow_deliver_due(f, 0);
-    entry = flow_deliver_take(ctx, f);
+    entry = flow_deliver_take(ctx, f, i);
+    came = flow_deliver_entry_at(entry);
     rv = JS_GetPropertyUint32(ctx, entry, 0);
     ov = JS_GetPropertyUint32(ctx, entry, 1);
     record = JS_ToCString(ctx, rv);
@@ -4261,9 +4266,9 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
           "message this document never receives");
     /* A held replay delivers where its recorded path did, which took it at or past its due point: a path that
        waited for it there moved its reply clock to the point (the ROUTED_CLOCK_MOVE rung), so the replay does. */
-    if (f->hold_on && due > engine_reply_clock(f)) engine_reply_wait(f, due - engine_reply_clock(f));
+    if (f->hold_on && came.due > engine_reply_clock(f)) engine_reply_wait(f, came.due - engine_reply_clock(f));
     /* Where this timeline's path took it, which an arm replaying the path waits for (solver/source_cut.h). */
-    source_cut_note_delivery(record, origin, due, sent);
+    source_cut_note_delivery(record, origin, came);
     dup = reclaim_strdup(record);
     CHECK(dup != NULL, "engine: OOM splitting a routed delivery's transport fields");
     doc = strchr(dup, '\t');    *doc++ = 0;
@@ -4497,14 +4502,21 @@ static int64_t perform_head_due(const Flow *f)
     return due;
 }
 
+/* The due point of the earliest-due routed record that has reached `f`'s path, INT64_MAX for none. */
+static int64_t routed_due(const Flow *f)
+{
+    const int i = flow_deliver_here(f);
+
+    return i < 0 ? INT64_MAX : flow_deliver_due(f, i);
+}
+
 /* The earliest due point among `f`'s queued peer operations and routed records, INT64_MAX for none. Both queues are
-   ordered by due point (flow_queue_insert_due), so each head is its queue's earliest. */
+   ordered by due point (flow_queue_insert_due). */
 static int64_t engine_peer_due_least(const Flow *f)
 {
-    int64_t least = perform_head_due(f);
+    const int64_t op = perform_head_due(f), rec = routed_due(f);
 
-    if (flow_deliver_pending(f) && flow_deliver_due(f, 0) < least) least = flow_deliver_due(f, 0);
-    return least;
+    return op < rec ? op : rec;
 }
 
 /* The arrival slot an operation's take lands in (decide_arrival_landed), keyed by its record's text: the member
@@ -4542,8 +4554,8 @@ int engine_peer_arrival_ahead(const Flow *f, int64_t *due, char *name, size_t ca
         JS_FreeValue(pending_ctx(), rv);
         JS_FreeValue(pending_ctx(), e);
     }
-    if (flow_deliver_pending(f) && (at = flow_deliver_due(f, 0)) > now && at < best) {
-        JSValue e = flow_deliver_entry(f, 0);
+    if ((at = routed_due(f)) != INT64_MAX && at > now && at < best) {
+        JSValue e = flow_deliver_entry(f, flow_deliver_here(f));
         JSValue rv = JS_GetPropertyUint32(pending_ctx(), e, 0), ov = JS_GetPropertyUint32(pending_ctx(), e, 1);
         const char *record = JS_ToCString(pending_ctx(), rv), *origin = JS_ToCString(pending_ctx(), ov);
 
@@ -4804,7 +4816,7 @@ static int flow_perform_clock_owed(const Flow *f)
     at = f->op_at[f->op_done];
     return at > engine_reply_clock(f) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
-           (!flow_deliver_pending(f) || f->hold_on || flow_deliver_due(f, 0) > at) &&
+           (f->hold_on || routed_due(f) > at) &&
            (join_point(f) < 0 || join_point(f) > at) && perform_head_due(f) > at &&
            !decide_arrival_ahead(PERFORM_TAKEN, perform_what(f->op_log[f->op_done]));
 }
@@ -4819,7 +4831,7 @@ static int flow_perform_head_clock_owed(const Flow *f)
     return at != INT64_MAX && at > engine_reply_clock(f) && !flow_in_prefix(f) &&
            (f->op_done >= f->op_log_n || f->op_at[f->op_done] > at) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
-           (!flow_deliver_pending(f) || f->hold_on || flow_deliver_due(f, 0) > at) &&
+           (f->hold_on || routed_due(f) > at) &&
            (join_point(f) < 0 || join_point(f) > at);
 }
 
@@ -11705,7 +11717,7 @@ static int flow_join_clock_owed(const Flow *f)
     if (!doc || !join_seed_of(doc)) return 0;
     return at > engine_reply_clock(f) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
-           (!flow_deliver_pending(f) || f->hold_on || flow_deliver_due(f, 0) > at) &&
+           (f->hold_on || routed_due(f) > at) &&
            !decide_arrival_ahead(JOIN_TAKEN, join_what(doc));
 }
 
@@ -14224,9 +14236,10 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
         if (f->module_run == FLOW_MODULE_RUN_RETURNED) { nu.arm = NEXT_MODULE_LOAD; return nu; }
     }
     if (!task_done && flow_join_due(f)) { nu.arm = NEXT_DOCUMENT_JOIN; return nu; }
-    if (!task_done && flow_deliver_pending(f) && flow_deliver_head_ready(ctx, f)) {
-        nu.arm = NEXT_ROUTED_DELIVERY;
-        return nu;
+    if (!task_done) {
+        const int i = flow_deliver_here(f);
+
+        if (i >= 0 && flow_deliver_ready(ctx, f, i)) { nu.arm = NEXT_ROUTED_DELIVERY; return nu; }
     }
     if (!task_done && flow_perform_due(ctx, f)) { nu.arm = NEXT_CROSS_AGENT_OP; return nu; }
     if (flow_checkpoint_due(f)) {
@@ -14449,7 +14462,7 @@ static int engine_owed_move_resume(JSContext *ctx, Flow *f) {
             "a member resumes at the clock move into due point %lld at reply clock %lld, with %lld its register's next "
             "due point — nothing runs while it rests, so the move it rested before is still the next one",
             (long long)due, (long long)now, (long long)pending_next_due(f->pending));
-    if ((flow_deliver_pending(f) && flow_deliver_due(f, 0) <= due) || flow_perform_due(ctx, f) ||
+    if (routed_due(f) <= due || flow_perform_due(ctx, f) ||
         perform_head_due(f) <= due || flow_join_due(f) || (join_point(f) >= 0 && join_point(f) <= due)) {
         f->pc.owed_move_due = 0;
         return -1;
@@ -15262,7 +15275,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
             /* A routed record due ahead of the flow's reply clock and ahead of every answer it waits for, and
                nothing else to run: the flow waits for the record as for an answer, its clock moving to the
                record's due point, after which the delivery rung takes it. A replaying arm delivers where its
-               frozen path did instead (flow_deliver_head_ready). */
+               frozen path did instead (flow_deliver_ready). */
             /* An operation the replay owes, whose take point is ahead of the clock and of every other due point,
                and nothing else to run: the flow waits for the peer's question as for an answer, its clock moving to
                the point (flow_perform_due). A rebuild waits here where its path waited for the question's due
@@ -15273,10 +15286,12 @@ static int flow_step(JSContext *ctx, Flow *f) {
                clock move below would pass it, and whether one does would turn on whether the host had answered the
                request it waits for. */
             else if (flow_perform_due(ctx, f) || flow_join_due(f) ||
-                     (flow_deliver_pending(f) && flow_deliver_head_ready(ctx, f))) {
-                DCHECKF(engine_step_ran() > 0, "a source was due at reply clock %lld with nothing run since the "
-                        "step's selection, which takes a due source ahead of this ladder — the two disagree about "
-                        "whether it is due", (long long)engine_reply_clock(f));
+                     (flow_deliver_here(f) >= 0 && flow_deliver_ready(ctx, f, flow_deliver_here(f)))) {
+                /* A replayed record may come at a decision this step's asks consumed, which retires no work. */
+                DCHECKF(engine_step_ran() > 0 || flow_deliver_here(f) >= 0,
+                        "a source was due at reply clock %lld with nothing run since the step's selection, which takes "
+                        "a due source ahead of this ladder — the two disagree about whether it is due",
+                        (long long)engine_reply_clock(f));
                 g_step_unit = STEP_UNIT_SOURCE_DUE_NOW; return 0; }
             else if (flow_perform_clock_owed(f)) {
                 engine_reply_wait(f, f->op_at[f->op_done] - engine_reply_clock(f));
@@ -15299,10 +15314,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_JOIN_CLOCK_MOVE;
                 return 0;
             }
-            else if (flow_deliver_pending(f) && !f->hold_on &&
-                     flow_deliver_due(f, 0) > engine_reply_clock(f) &&
-                     (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > flow_deliver_due(f, 0))) {
-                engine_reply_wait(f, flow_deliver_due(f, 0) - engine_reply_clock(f));
+            else if (!f->hold_on && routed_due(f) != INT64_MAX && routed_due(f) > engine_reply_clock(f) &&
+                     (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > routed_due(f))) {
+                engine_reply_wait(f, routed_due(f) - engine_reply_clock(f));
                 g_step_unit = STEP_UNIT_ROUTED_CLOCK_MOVE;
                 return 0;
             }
@@ -15385,7 +15399,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    nothing left to run is not being done while a peer can still ask this timeline something: it
                    waits on the host for the next operation, which is what OWED means. The flow keeps its snapshot,
                    delta and rank and is out of the pick until the host has something for it. */
-                /* A record an arm held for its replay to reach (flow_deliver_head_ready) is delivered once nothing
+                /* A record an arm held for its replay to reach (flow_deliver_ready) is delivered once nothing
                    else is left to run: the replay has gone off the path it was waiting on, and the record is a
                    message this timeline still receives. */
                 if (flow_deliver_pending(f)) {
@@ -18545,30 +18559,29 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
 /* The messages a rebuilt stub's history delivered (source_cut_rebuild_hold), queued on it again ahead of the ones
    it had not delivered, in delivery order: HTML §9.3.3 Posting messages queues each on the posted message task
    source, whose order §8.1.7.1 Definitions keeps. Each arrives on the ledger as a peer's message does
-   (routed_rec_arrived), because the replay's delivery admits it again. */
+   (routed_rec_arrived), because the replay's delivery admits it again, and comes where it came to the recorded path
+   (flow_deliver_here).
+   Named residual. Not covered: an arm of a snapshot (engine_cut_arm), whose queue holds a record from the snapshot
+   on though its route was handed it later. Next diff builds: the arm's entries given the points of its route's log.
+   Absence shows as: an arm asking a deadline race its route's path does not hold. */
 static void engine_deliveries_requeue(JSContext *ctx, Flow *f, const struct SourceCutLog *log) {
     int n = flow_deliver_pending(f), k = source_cut_log_n(log);
     JSValue *queued = n ? reclaim_malloc((size_t)n * sizeof *queued) : NULL;
 
     CHECK(n == 0 || queued != NULL, "engine: OOM holding a rebuilt stub's undelivered messages");
-    int64_t *due = n ? reclaim_malloc((size_t)n * sizeof *due) : NULL;
-
-    CHECK(n == 0 || due != NULL, "engine: OOM holding a rebuilt stub's undelivered messages");
-    for (int i = 0; i < n; i++) {
-        due[i] = flow_deliver_due(f, 0);
-        queued[i] = flow_deliver_take(ctx, f);
-    }
+    for (int i = 0; i < n; i++) queued[i] = flow_deliver_take(ctx, f, 0);
     for (int i = 0; i < k; i++) {
-        routed_rec_arrived(source_cut_log_rec(log, i));
-        flow_deliver_push(ctx, f, source_cut_log_rec(log, i), source_cut_log_org(log, i), source_cut_log_due(log, i),
-                          source_cut_log_sent(log, i));
+        const PathDelivery *r = source_cut_log_at(log, i);
+
+        routed_rec_arrived(r->rec);
+        flow_deliver_push(ctx, f, r->rec, r->org, r->at);
     }
     for (int i = 0; i < n; i++) {
         JSValue rv = JS_GetPropertyUint32(ctx, queued[i], 0), ov = JS_GetPropertyUint32(ctx, queued[i], 1);
         const char *record = JS_ToCString(ctx, rv), *origin = JS_ToCString(ctx, ov);
 
         CHECK(record != NULL && origin != NULL, "engine: OOM reading a rebuilt stub's undelivered message");
-        flow_deliver_push(ctx, f, record, origin, due[i], flow_queue_entry_sent(queued[i]));
+        flow_deliver_push(ctx, f, record, origin, flow_deliver_entry_at(queued[i]));
         JS_FreeCString(ctx, record);
         JS_FreeCString(ctx, origin);
         JS_FreeValue(ctx, rv);
@@ -18576,7 +18589,6 @@ static void engine_deliveries_requeue(JSContext *ctx, Flow *f, const struct Sour
         JS_FreeValue(ctx, queued[i]);
     }
     free(queued);
-    free(due);
     DCHECK(flow_deliver_pending(f) == n + k,
            "a rebuilt stub's message queue is not its history's deliveries followed by its undelivered messages");
 }
