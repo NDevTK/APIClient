@@ -147,9 +147,11 @@ static void rs_unit(double ax, double ay, double bx, double by, double *dx, doub
 /* The outline at vertex P between a chord in direction d1 and one in d2 (units). The side the path turns away
    from is the outer one and takes §13.5.5's join: `round` for a path-segment boundary under that value and for
    every vertex inside a flattened curve, whose offset curve is the limit of round joins between its chords. The
-   inner side goes through P itself, so the overlap of the two chords' bodies stays inside the outline. */
+   inner side goes through P itself, so the overlap of the two chords' bodies stays inside the outline; inside a curve it
+   is the point the two offsets meet at where both chords, the shorter of them `room` long, reach it, since an overlap at
+   every chord would be counted twice in each pixel the edge crosses. */
 static void rs_join(RsStroker *k, double px, double py, double d1x, double d1y, double d2x, double d2y,
-                    bool boundary)
+                    double room, bool boundary)
 {
     double hw = k->hw;
     double n1x = -d1y * hw, n1y = d1x * hw, n2x = -d2y * hw, n2y = d2x * hw;
@@ -167,9 +169,15 @@ static void rs_join(RsStroker *k, double px, double py, double d1x, double d1y, 
         rs_pts_push(&k->right, px - n2x, py - n2y);
         return;
     }
-    rs_pts_push(inner, px - o1x, py - o1y);
-    rs_pts_push(inner, px, py);
-    rs_pts_push(inner, px - o2x, py - o2y);
+    if (!boundary && hw * tan(phi / 2) < room) {
+        double f = 1.0 / (1.0 + cos(phi));
+
+        rs_pts_push(inner, px - (o1x + o2x) * f, py - (o1y + o2y) * f);
+    } else {
+        rs_pts_push(inner, px - o1x, py - o1y);
+        rs_pts_push(inner, px, py);
+        rs_pts_push(inner, px - o2x, py - o2y);
+    }
     rs_pts_push(outer, px + o1x, py + o1y);
     switch (join) {
     case RASTER_LINE_JOIN_ROUND:
@@ -193,6 +201,12 @@ static void rs_join(RsStroker *k, double px, double py, double d1x, double d1y, 
     rs_pts_push(outer, px + o2x, py + o2y);
 }
 
+/* The length of the shorter chord at `b`. */
+static double rs_room(const RsVertex *a, const RsVertex *b, const RsVertex *c)
+{
+    return fmin(hypot(b->x - a->x, b->y - a->y), hypot(c->x - b->x, c->y - b->y));
+}
+
 /* The outline of an open run of vertices p[0..n-1] (n ≥ 2, no zero-length chord): the left side forward, the end
    cap, the right side back, the start cap. */
 static void rs_open(RsStroker *k, const RsVertex *p, size_t n)
@@ -205,7 +219,7 @@ static void rs_open(RsStroker *k, const RsVertex *p, size_t n)
     rs_pts_push(&k->right, p[0].x + dy * hw, p[0].y - dx * hw);
     for (size_t j = 1; j + 1 < n; j++) {
         rs_unit(p[j].x, p[j].y, p[j + 1].x, p[j + 1].y, &ex, &ey);
-        rs_join(k, p[j].x, p[j].y, dx, dy, ex, ey, p[j].join);
+        rs_join(k, p[j].x, p[j].y, dx, dy, ex, ey, rs_room(&p[j - 1], &p[j], &p[j + 1]), p[j].join);
         dx = ex;
         dy = ey;
     }
@@ -244,7 +258,7 @@ static void rs_closed(RsStroker *k, const RsVertex *p, size_t m)
 
         rs_unit(a->x, a->y, b->x, b->y, &dx, &dy);
         rs_unit(b->x, b->y, c->x, c->y, &ex, &ey);
-        rs_join(k, b->x, b->y, dx, dy, ex, ey, j == 0 || b->join);
+        rs_join(k, b->x, b->y, dx, dy, ex, ey, rs_room(a, b, c), j == 0 || b->join);
     }
     rs_emit(k, k->left.v, k->left.n);
     for (size_t i = 0, j = k->right.n; i < --j; i++) {
