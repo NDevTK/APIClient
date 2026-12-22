@@ -11,6 +11,7 @@
 #include "core/canvas/canvas_raster.h"
 #include "core/canvas/canvas_state.h"
 #include "core/graphics/affine.h"
+#include "core/graphics/filter_effect.h"
 #include "core/graphics/raster_stroke.h"
 #include "core/timing/thread_work.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
@@ -19,6 +20,7 @@
 #define FLUSH_BAND_PIXELS 4096
 
 typedef enum { FLUSH_CLIP, FLUSH_SHAPE, FLUSH_SHADOW_ALPHA, FLUSH_BLUR_ROWS, FLUSH_BLUR_COLUMNS, FLUSH_SHADOW, FLUSH_MARK,
+               FLUSH_LAYER, FLUSH_EFFECT, FLUSH_EFFECT_ROWS, FLUSH_EFFECT_COLUMNS, FLUSH_EFFECT_UNDER, FLUSH_COMPOSITE,
                FLUSH_NEXT } FlushStage;
 
 struct CanvasFlush {
@@ -38,9 +40,12 @@ struct CanvasFlush {
     RasterEdges      edges;        /* the current operation's shape */
     CanvasMark       mark;
     CanvasRegion     region;       /* the pixels it changes */
-    bool             has_shadow;
     CanvasRegion     shadow;       /* the pixels `alpha` holds, blurred through `other` */
     uint8_t         *alpha, *other;
+    /* A filtered operation's image: the pixels of `shadow`, premultiplied, and the effect applied to it now, which a
+       blur convolves through `other` and a drop shadow through both of them. */
+    uint8_t         *layer;
+    uint32_t         effect;
     float           *kernel;
     int              radius;
 };
@@ -60,7 +65,8 @@ static void flush_shape_end(CanvasFlush *f)
     lexbor_free(f->alpha);
     lexbor_free(f->other);
     lexbor_free(f->kernel);
-    f->alpha = f->other = NULL;
+    lexbor_free(f->layer);
+    f->alpha = f->other = f->layer = NULL;
     f->kernel = NULL;
 }
 
@@ -216,13 +222,11 @@ static bool flush_paint(JSContext *ctx, const CanvasOp *o, const CanvasState *s,
    with a Gaussian of half shadowBlur's standard deviation over every pixel that reaches the bitmap. */
 static bool flush_shadow_begin(CanvasFlush *f, const CanvasState *s)
 {
-    double sigma = s->shadow_blur / 2, sum = 0;
     CanvasRegion within;
     size_t i, n;
-    int k;
 
     if (s->shadow_color.a <= 0 || (s->shadow_blur == 0 && s->shadow_x == 0 && s->shadow_y == 0)) return false;
-    f->radius = (int)ceil(fmin(3 * sigma, 4096));
+    f->kernel = filter_effect_blur_kernel(s->shadow_blur / 2, &f->radius);
     within = (CanvasRegion){ -f->radius, -f->radius, f->out.width + f->radius, f->out.height + f->radius };
     for (i = 0; i < f->edges.n; i++) {
         f->edges.v[i].x0 += s->shadow_x;
@@ -237,10 +241,6 @@ static bool flush_shadow_begin(CanvasFlush *f, const CanvasState *s)
     n = (size_t)(f->shadow.x1 - f->shadow.x0) * (size_t)(f->shadow.y1 - f->shadow.y0);
     f->alpha = flush_alloc(n, 1);
     f->other = flush_alloc(n, 1);
-    f->kernel = flush_alloc((size_t)f->radius + 1, sizeof(float));
-    for (k = 0; k <= f->radius; k++) sum += (k ? 2 : 1) * (sigma > 0 ? exp(-(double)k * k / (2 * sigma * sigma)) : 1);
-    for (k = 0; k <= f->radius; k++)
-        f->kernel[k] = (float)((sigma > 0 ? exp(-(double)k * k / (2 * sigma * sigma)) : 1) / sum);
     return true;
 }
 
@@ -254,6 +254,182 @@ static CanvasMark flush_shadow_mark(const CanvasFlush *f, const CanvasState *s)
     return m;
 }
 
+/* The next rows of `r` a step takes, at least one, and the pixels in them charged at `weight` pixels each. */
+static CanvasRegion flush_band(CanvasFlush *f, CanvasRegion r, uint64_t weight)
+{
+    int width = r.x1 - r.x0, rows = (int)(FLUSH_BAND_PIXELS / ((uint64_t)(width > 0 ? width : 1) * weight));
+
+    if (rows < 1) rows = 1;
+    r.y0 = f->line;
+    if (r.y1 - r.y0 > rows) r.y1 = r.y0 + rows;
+    f->line = r.y1;
+    thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)width * (uint64_t)(r.y1 - r.y0) * weight);
+    return r;
+}
+
+/* ---- §4.12.5.1.20 "Filters" ---- */
+
+/* The effect at `i` of a filtered operation: the filter's own in order and then the drawing's shadow, which step 4 of
+   §4.12.5.1.22 "Drawing model" has the filtered image cast. False past the last one.
+   Named residual. Not covered: an operator other than source-over composites the shadow and the image as one here and one
+   after the other in the standard. Next diff builds: the shadow composited from the filtered layer's alpha. Absence shows
+   as: a filtered shape with a shadow under `xor` keeping the shadow where the two overlap. */
+static bool flush_effect_at(const CanvasState *s, uint32_t i, FilterEffect *out)
+{
+    if (i < s->effects_n) {
+        *out = s->effects[i];
+        return true;
+    }
+    if (i > s->effects_n || s->shadow_color.a <= 0 || (s->shadow_blur == 0 && s->shadow_x == 0 && s->shadow_y == 0))
+        return false;
+    memset(out, 0, sizeof *out);
+    out->kind = FILTER_EFFECT_SHADOW;
+    out->sigma = s->shadow_blur / 2;
+    out->dx = s->shadow_x;
+    out->dy = s->shadow_y;
+    out->color = s->shadow_color;
+    return true;
+}
+
+/* The operation's image is painted in a layer of its own that holds every pixel the effects can carry into the bitmap: the
+   shape's, and as many around it as they reach together. */
+static void flush_filter_begin(CanvasFlush *f, const CanvasState *s)
+{
+    const double inf = 1 << 20;
+    double reach = 0;
+    FilterEffect e;
+    CanvasRegion r;
+    uint32_t i;
+    size_t k;
+    int out;
+
+    for (i = 0; flush_effect_at(s, i, &e); i++) reach += ceil(3 * e.sigma) + 1 + fmax(fabs(e.dx), fabs(e.dy));
+    out = (int)ceil(fmin(reach, inf));
+    r = flush_bounds(&f->edges, (CanvasRegion){ -out, -out, f->out.width + out, f->out.height + out });
+    if (r.x1 <= r.x0) r = (CanvasRegion){ 0, 0, 1, 1 };   /* a shape elsewhere: a clear layer */
+    f->shadow.x0 = r.x0 - out > -out ? r.x0 - out : -out;
+    f->shadow.y0 = r.y0 - out > -out ? r.y0 - out : -out;
+    f->shadow.x1 = r.x1 + out < f->out.width + out ? r.x1 + out : f->out.width + out;
+    f->shadow.y1 = r.y1 + out < f->out.height + out ? r.y1 + out : f->out.height + out;
+    f->layer = flush_alloc((size_t)(f->shadow.x1 - f->shadow.x0) * (size_t)(f->shadow.y1 - f->shadow.y0), 4);
+    for (k = 0; k < f->edges.n; k++) {
+        f->edges.v[k].x0 -= f->shadow.x0;
+        f->edges.v[k].x1 -= f->shadow.x0;
+        f->edges.v[k].y0 -= f->shadow.y0;
+        f->edges.v[k].y1 -= f->shadow.y0;
+    }
+    if (!composite_operator_is_unbounded(f->mark.op)) {
+        f->region.x0 = f->shadow.x0 > 0 ? f->shadow.x0 : 0;
+        f->region.y0 = f->shadow.y0 > 0 ? f->shadow.y0 : 0;
+        f->region.x1 = f->shadow.x1 < f->out.width ? f->shadow.x1 : f->out.width;
+        f->region.y1 = f->shadow.y1 < f->out.height ? f->shadow.y1 : f->out.height;
+    }
+    f->effect = 0;
+    f->stage = FLUSH_LAYER;
+}
+
+/* One step of a filtered operation's stages. */
+static void flush_filter_run(CanvasFlush *f, const CanvasState *s)
+{
+    int w = f->shadow.x1 - f->shadow.x0, h = f->shadow.y1 - f->shadow.y0, x, y, sx, sy;
+    CanvasRegion whole = { 0, 0, w, h }, r;
+    size_t row = (size_t)w * 4;
+    CanvasPixels layer = { f->layer, w, h };
+    CompositeSource paint;
+    FilterEffect e;
+
+    switch (f->stage) {
+    case FLUSH_LAYER: {
+        const double back[6] = { 1, 0, 0, 1, f->shadow.x0, f->shadow.y0 };
+        CanvasMark m = f->mark;
+
+        affine_multiply(m.paint.inverse, m.paint.inverse, back);
+        m.clip = NULL;
+        m.op = COMPOSITE_SOURCE_OVER;
+        canvas_raster_mark(&layer, &m, flush_band(f, whole, 1));
+        if (f->line < h) return;
+        break;
+    }
+    case FLUSH_EFFECT:
+        if (!flush_effect_at(s, f->effect, &e)) {
+            f->line = f->region.y0;
+            f->stage = f->region.x1 > f->region.x0 ? FLUSH_COMPOSITE : FLUSH_NEXT;
+            return;
+        }
+        r = flush_band(f, whole, 1);
+        if (e.kind == FILTER_EFFECT_MATRIX) {
+            filter_effect_matrix_row(&e, f->layer + (size_t)r.y0 * row, (size_t)w * (size_t)(r.y1 - r.y0));
+            if (f->line < h) return;
+            f->effect++;
+            break;
+        }
+        if (f->other == NULL) f->other = flush_alloc((size_t)h, row);
+        if (e.kind == FILTER_EFFECT_SHADOW) {
+            CssColor c = e.color;
+
+            /* The alpha of the image in the shadow's colour, moved by whole pixels. */
+            if (f->alpha == NULL) f->alpha = flush_alloc((size_t)h, row);
+            css_color_convert(&c, CSS_COLOR_SPACE_SRGB);
+            for (y = r.y0; y < r.y1; y++) {
+                for (x = 0; x < w; x++) {
+                    uint8_t *q = f->alpha + (size_t)y * row + (size_t)x * 4;
+
+                    sx = x - (int)lrint(e.dx);
+                    sy = y - (int)lrint(e.dy);
+                    memset(q, 0, 4);
+                    if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+                    paint = composite_source_of_color(c.c[0], c.c[1], c.c[2],
+                                                      c.a * f->layer[(size_t)sy * row + (size_t)sx * 4 + 3] / 255.0);
+                    memcpy(q, paint.b, 4);
+                }
+            }
+            if (f->line < h) return;
+        }
+        lexbor_free(f->kernel);
+        f->kernel = filter_effect_blur_kernel(e.sigma, &f->radius);
+        f->line = 0;
+        f->stage = f->radius > 0 ? FLUSH_EFFECT_ROWS : e.kind == FILTER_EFFECT_SHADOW ? FLUSH_EFFECT_UNDER : FLUSH_EFFECT;
+        if (f->stage == FLUSH_EFFECT) f->effect++;
+        return;
+    case FLUSH_EFFECT_ROWS:
+    case FLUSH_EFFECT_COLUMNS: {
+        bool down = f->stage == FLUSH_EFFECT_COLUMNS, shadow;
+        uint8_t *image;
+
+        flush_effect_at(s, f->effect, &e);
+        shadow = e.kind == FILTER_EFFECT_SHADOW;
+        image = shadow ? f->alpha : f->layer;
+        filter_effect_blur_line(down ? image : f->other, down ? f->other : image, w, h, 4, f->kernel, f->radius, down,
+                                f->line++);
+        thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)(down ? h : w) * (uint64_t)(f->radius + 1));
+        if (f->line < (down ? w : h)) return;
+        f->line = 0;
+        f->stage = !down ? FLUSH_EFFECT_COLUMNS : shadow ? FLUSH_EFFECT_UNDER : FLUSH_EFFECT;
+        if (f->stage == FLUSH_EFFECT) f->effect++;
+        return;
+    }
+    case FLUSH_EFFECT_UNDER:   /* the image over its shadow */
+        r = flush_band(f, whole, 1);
+        for (y = r.y0; y < r.y1; y++) {
+            for (x = 0; x < w; x++) {
+                size_t at = (size_t)y * row + (size_t)x * 4;
+
+                paint = composite_source_of_bytes(f->layer + at);
+                memcpy(f->layer + at, f->alpha + at, 4);
+                composite_pixel(COMPOSITE_SOURCE_OVER, f->layer + at, &paint, 255);
+            }
+        }
+        if (f->line < h) return;
+        f->effect++;
+        break;
+    default:
+        DFAIL("a filtered operation is at a stage that is not one of its own");
+        return;
+    }
+    f->line = 0;
+    f->stage = FLUSH_EFFECT;
+}
+
 static void flush_shape(JSContext *ctx, CanvasFlush *f)
 {
     const CanvasOp *o = f->ops[f->at];
@@ -261,7 +437,6 @@ static void flush_shape(JSContext *ctx, CanvasFlush *f)
 
     f->stage = FLUSH_NEXT;
     f->line = 0;
-    f->has_shadow = false;
     if (o->kind == CANVAS_OP_PUT) {
         f->region = (CanvasRegion){ o->x, o->y, o->x + o->width, o->y + o->height };
         f->line = f->region.y0;
@@ -276,8 +451,11 @@ static void flush_shape(JSContext *ctx, CanvasFlush *f)
         f->mark = (CanvasMark){ &f->edges, (RasterFillRule)o->rule, f->clip, { 0 }, (CompositeOperator)s->op };
         if (!flush_paint(ctx, o, s, &f->mark.paint)) return;
         if (composite_operator_is_unbounded(f->mark.op)) f->region = whole;
-        f->has_shadow = flush_shadow_begin(f, s);
-        if (f->has_shadow) {
+        if (s->effects_n) {
+            flush_filter_begin(f, s);
+            return;
+        }
+        if (flush_shadow_begin(f, s)) {
             f->stage = FLUSH_SHADOW_ALPHA;
             f->line = f->shadow.y0;
             return;
@@ -289,19 +467,6 @@ static void flush_shape(JSContext *ctx, CanvasFlush *f)
 }
 
 /* ---- the stages --------------------------------------------------------------------------------------------- */
-
-/* The next rows of `r` a step takes, at least one, and the pixels in them charged at `weight` pixels each. */
-static CanvasRegion flush_band(CanvasFlush *f, CanvasRegion r, uint64_t weight)
-{
-    int width = r.x1 - r.x0, rows = (int)(FLUSH_BAND_PIXELS / ((uint64_t)(width > 0 ? width : 1) * weight));
-
-    if (rows < 1) rows = 1;
-    r.y0 = f->line;
-    if (r.y1 - r.y0 > rows) r.y1 = r.y0 + rows;
-    f->line = r.y1;
-    thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)width * (uint64_t)(r.y1 - r.y0) * weight);
-    return r;
-}
 
 /* The current operation's clipping region: held from the operation before it, built a band of a CLIP at a time. */
 static void flush_clip(CanvasFlush *f)
@@ -395,14 +560,14 @@ static void flush_run(JSContext *ctx, CanvasFlush *f, bool opaque)
         break;
     }
     case FLUSH_BLUR_ROWS:
-        canvas_raster_blur(f->other, f->alpha, sw, sh, f->kernel, f->radius, false, f->line++);
+        filter_effect_blur_line(f->other, f->alpha, sw, sh, 1, f->kernel, f->radius, false, f->line++);
         thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)sw * (uint64_t)(f->radius / 4 + 1));
         if (f->line < sh) return;
         f->line = 0;
         f->stage = FLUSH_BLUR_COLUMNS;
         return;
     case FLUSH_BLUR_COLUMNS:
-        canvas_raster_blur(f->alpha, f->other, sw, sh, f->kernel, f->radius, true, f->line++);
+        filter_effect_blur_line(f->alpha, f->other, sw, sh, 1, f->kernel, f->radius, true, f->line++);
         thread_work_charge(THREAD_WORK_CANVAS_RASTER, (uint64_t)sh * (uint64_t)(f->radius / 4 + 1));
         if (f->line < sw) return;
         f->line = 0;
@@ -436,9 +601,18 @@ static void flush_run(JSContext *ctx, CanvasFlush *f, bool opaque)
         f->stage = f->region.x1 > f->region.x0 ? FLUSH_MARK : FLUSH_NEXT;
         return;
     }
+    case FLUSH_LAYER:
+    case FLUSH_EFFECT:
+    case FLUSH_EFFECT_ROWS:
+    case FLUSH_EFFECT_COLUMNS:
+    case FLUSH_EFFECT_UNDER:
+        flush_filter_run(f, s);
+        return;
+    case FLUSH_COMPOSITE:
     case FLUSH_MARK:
         r = flush_band(f, f->region, 1);
-        if (o->kind == CANVAS_OP_PUT) flush_put(ctx, f, o, r);
+        if (f->stage == FLUSH_COMPOSITE) canvas_raster_layer(&f->out, f->layer, f->shadow, f->clip, f->mark.op, r);
+        else if (o->kind == CANVAS_OP_PUT) flush_put(ctx, f, o, r);
         else if (o->kind == CANVAS_OP_CLEAR) canvas_raster_clear(&f->out, &f->edges, f->clip, r);
         else canvas_raster_mark(&f->out, &f->mark, r);
         /* §4.12.5.1.2 "The canvas settings": a context whose alpha is false keeps every pixel's at 1.0. */

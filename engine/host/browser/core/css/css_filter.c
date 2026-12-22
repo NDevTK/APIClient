@@ -1,5 +1,6 @@
 /* filter-effects-1 §5 and §6's grammar and computed value. See css_filter.h. */
 #include <ctype.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -337,6 +338,85 @@ char *css_filter_computed(JSContext *realm, const CssFontMetrics *font, const ch
     free(w);
     free(wl);
     return out.s;
+}
+
+/* A `<number>`, `<percentage>` or `<angle>` argument as filter_effect_color takes it. */
+static double fl_scalar(JSContext *realm, const CssFontMetrics *font, FlArgs kind, const char *w, size_t n,
+                        double omitted)
+{
+    size_t u = n;
+    double d = omitted;
+    char *copy;
+
+    if (css_shorthand_number(w, n, &d)) return d;
+    if (kind == FL_AMOUNT && w[n - 1] == '%' && css_shorthand_number(w, n - 1, &d)) return d / 100;
+    while (kind == FL_ANGLE && u > 0 && isalpha((unsigned char)w[u - 1])) u--;
+    if (u > 0 && u < n && css_shorthand_number(w, u, &d) && css_angle_deg(w + u, n - u, d, &d)) return d;
+    copy = fl_dupn(w, n);
+    if (kind != FL_AMOUNT || !css_length_math_number(realm, font, copy, &d)) d = omitted;
+    free(copy);
+    return d < 0 && kind == FL_AMOUNT ? 0 : d;
+}
+
+static double fl_px(JSContext *realm, const CssFontMetrics *font, const char *w, size_t n)
+{
+    char *copy = fl_dupn(w, n);
+    CssLength len;
+    bool ok = css_length_parse(realm, font, copy, CSS_KEYWORDS_NONE, &len);
+
+    free(copy);
+    return ok && len.kind == CSS_LENGTH_ABSOLUTE ? len.px.px : 0;
+}
+
+FilterEffect *css_filter_effects(JSContext *realm, const CssFontMetrics *font, const char *specified, uint32_t *n)
+{
+    size_t len = strlen(specified), args_n, al[FL_SHADOW_PARTS + 1], *wl;
+    const char *args, *a[FL_SHADOW_PARTS + 1], **w;
+    FilterEffect *out;
+    int count, k;
+    char *inner;
+
+    *n = 0;
+    if (len == 0 || css_filter_is_none(specified)) return NULL;
+    w = lexbor_malloc(sizeof *w * len);
+    wl = lexbor_malloc(sizeof *wl * len);
+    CHECK(w != NULL && wl != NULL, "a filter value could not be split");
+    count = css_shorthand_components(specified, w, wl, (int)len);
+    out = lexbor_calloc(count > 0 ? (size_t)count : 1, sizeof *out);
+    CHECK(out != NULL, "a filter's effects could not be allocated");
+    for (k = 0; k < count; k++) {
+        int row = fl_function(w[k], wl[k], &args, &args_n), m, color, first;
+        FilterEffect *e = &out[*n];
+        FlArgs kind;
+
+        DCHECK(row >= 0, "a filter's effects were asked of a value the grammar did not admit");
+        kind = FL_FUNCTIONS[row].args;
+        if (kind == FL_URL) continue;
+        m = fl_split(args, args_n, &inner, a, al, FL_SHADOW_PARTS + 1);
+        if (kind == FL_SHADOW && fl_shadow(a, al, m, &color)) {
+            first = color == 0 ? 1 : 0;
+            e->kind = FILTER_EFFECT_SHADOW;
+            e->dx = fl_px(realm, font, a[first], al[first]);
+            e->dy = fl_px(realm, font, a[first + 1], al[first + 1]);
+            if (m - (color >= 0) == 3) e->sigma = fmax(fl_px(realm, font, a[first + 2], al[first + 2]), 0);
+            /* `currentcolor`, the omitted colour, is black where no element's `color` is asked. */
+            if (color < 0 || !css_color_parse(a[color], al[color], &e->color))
+                css_color_parse("#000000", 7, &e->color);
+        } else if (kind == FL_LENGTH) {
+            e->kind = FILTER_EFFECT_BLUR;
+            e->sigma = m == 0 ? 0 : fmax(fl_px(realm, font, a[0], al[0]), 0);
+        } else {
+            double omitted = kind == FL_ANGLE ? 0 : 1;
+
+            filter_effect_color(FL_FUNCTIONS[row].name,
+                                m == 0 ? omitted : fl_scalar(realm, font, kind, a[0], al[0], omitted), e);
+        }
+        ++*n;
+        free(inner);
+    }
+    free(w);
+    free(wl);
+    return out;
 }
 
 bool css_filter_is_none(const char *computed)

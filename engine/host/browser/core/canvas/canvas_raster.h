@@ -57,13 +57,14 @@ void canvas_raster_clip(uint8_t *mask, int width, const uint8_t *prev, const Ras
 /* The alpha of `mark`'s image over `r`, which may lie outside the bitmap, a byte per pixel into `alpha`, whose rows are
    `r`'s width apart. */
 void canvas_raster_alpha(uint8_t *alpha, const CanvasMark *mark, CanvasRegion r);
-/* Row or column `line` of the `width` by `height` bytes at `src`, convolved with the `radius` + 1 weights of one half of a
-   kernel and written to `dst`; a byte outside is 0. */
-void canvas_raster_blur(uint8_t *dst, const uint8_t *src, int width, int height, const float *kernel, int radius,
-                        bool vertical, int line);
 /* `alpha`, whose pixels are those of `at` (rows `at`'s width apart), in `color` onto the bytes of `r`; an unbounded
    operator composites the whole of `r`. */
 void canvas_raster_shadow(const CanvasPixels *dst, const uint8_t *alpha, CanvasRegion at, const CssColor *color,
                           const uint8_t *clip, CompositeOperator op, CanvasRegion r);
+
+/* The premultiplied pixels at `layer`, which are those of `at`, onto the bytes of `r`; an unbounded operator composites the
+   whole of `r`. */
+void canvas_raster_layer(const CanvasPixels *dst, const uint8_t *layer, CanvasRegion at, const uint8_t *clip,
+                         CompositeOperator op, CanvasRegion r);
 
 #endif

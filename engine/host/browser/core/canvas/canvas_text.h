@@ -1,4 +1,4 @@
-/* HTML §4.12.5.1.4 "Text styles" and §4.12.5.1.14 "Drawing text to the bitmap": a context's font and the text
+/* HTML §4.12.5.1.5 "Text styles" and §4.12.5.1.12 "Drawing text to the bitmap": a context's font and the text
  * preparation algorithm, as Chromium's canvas does them (third_party/blink/renderer/modules/canvas/canvas2d).
  *
  * A context holds its font as the string its getter answers, whose size is absolute, and every use reads it back.
@@ -18,6 +18,7 @@
 
 #include "quickjs.h"
 #include "core/canvas/canvas_state.h"
+#include "core/graphics/filter_effect.h"
 #include "core/graphics/raster_path.h"
 
 /* The string `ctx.font` answers after `value` is assigned to it on `canvas`'s context, malloc'd, or NULL for a value the
@@ -28,7 +29,11 @@ char *canvas_font_specified(JSContext *realm, lxb_dom_element_t *canvas, const c
    -infinity for anything else, which the setters ignore. */
 double canvas_text_spacing(const char *value, double size);
 
-/* §4.12.5.1.14's measureText members, from the text's own anchor point. */
+/* The effects of the `filter` string `value` (§4.12.5.1.20 "Filters"), its font-relative lengths against the context's
+   `font`, or false for a value the setter ignores. `*out` is lexbor_malloc'd, `*n` of them. */
+bool canvas_filter_effects(JSContext *realm, const char *value, const char *font, FilterEffect **out, uint32_t *n);
+
+/* §4.12.5.1.12's measureText members, from the text's own anchor point. */
 typedef struct {
     double width;
     double left, right, ascent, descent;            /* actualBoundingBox* */

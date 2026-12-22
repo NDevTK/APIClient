@@ -201,23 +201,6 @@ void canvas_raster_alpha(uint8_t *alpha, const CanvasMark *mark, CanvasRegion r)
     free(cov);
 }
 
-void canvas_raster_blur(uint8_t *dst, const uint8_t *src, int width, int height, const float *kernel, int radius,
-                        bool vertical, int line)
-{
-    size_t step = vertical ? (size_t)width : 1, start = vertical ? (size_t)line : (size_t)line * (size_t)width;
-    int n = vertical ? height : width, i, k;
-
-    for (i = 0; i < n; i++) {
-        float sum = kernel[0] * src[start + (size_t)i * step];
-
-        for (k = 1; k <= radius; k++) {
-            if (i - k >= 0) sum += kernel[k] * src[start + (size_t)(i - k) * step];
-            if (i + k < n) sum += kernel[k] * src[start + (size_t)(i + k) * step];
-        }
-        dst[start + (size_t)i * step] = (uint8_t)lrintf(fminf(sum, 255));
-    }
-}
-
 void canvas_raster_shadow(const CanvasPixels *dst, const uint8_t *alpha, CanvasRegion at, const CssColor *color,
                           const uint8_t *clip, CompositeOperator op, CanvasRegion r)
 {
@@ -235,6 +218,28 @@ void canvas_raster_shadow(const CanvasPixels *dst, const uint8_t *alpha, CanvasR
 
             if (a == 0 && !unbounded) continue;
             s = source_scaled(full, a);
+            composite_pixel(op, q, &s, clip ? clip[(size_t)y * (size_t)dst->width + (size_t)x] : 255);
+        }
+    }
+}
+
+void canvas_raster_layer(const CanvasPixels *dst, const uint8_t *layer, CanvasRegion at, const uint8_t *clip,
+                         CompositeOperator op, CanvasRegion r)
+{
+    static const uint8_t CLEAR[4] = { 0, 0, 0, 0 };
+    bool unbounded = composite_operator_is_unbounded(op);
+    int x, y;
+
+    for (y = r.y0; y < r.y1; y++) {
+        uint8_t *q = dst->px + ((size_t)y * (size_t)dst->width + (size_t)r.x0) * 4;
+
+        for (x = r.x0; x < r.x1; x++, q += 4) {
+            bool in = x >= at.x0 && x < at.x1 && y >= at.y0 && y < at.y1;
+            const uint8_t *p = in ? layer + ((size_t)(y - at.y0) * (size_t)(at.x1 - at.x0) + (size_t)(x - at.x0)) * 4 : CLEAR;
+            CompositeSource s;
+
+            if (p[3] == 0 && !unbounded) continue;
+            s = composite_source_of_bytes(p);
             composite_pixel(op, q, &s, clip ? clip[(size_t)y * (size_t)dst->width + (size_t)x] : 255);
         }
     }

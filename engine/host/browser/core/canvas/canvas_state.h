@@ -12,6 +12,7 @@
 #include "quickjs.h"
 #include "core/css/css_color.h"
 #include "core/graphics/composite_operator.h"
+#include "core/graphics/filter_effect.h"
 #include "core/graphics/raster_stroke.h"
 
 /* §4.12.5.1.10 "Fill and stroke styles": a colour, or the CanvasGradient or CanvasPattern object in place of it. */
@@ -20,7 +21,7 @@ typedef struct {
     CssColor color;
 } CanvasStyle;
 
-/* §4.12.5.1.4 "Text styles"' enumerations, in their IDL order. */
+/* §4.12.5.1.5 "Text styles"' enumerations, in their IDL order. */
 typedef enum { CANVAS_ALIGN_START, CANVAS_ALIGN_END, CANVAS_ALIGN_LEFT, CANVAS_ALIGN_RIGHT,
                CANVAS_ALIGN_CENTER } CanvasTextAlign;
 typedef enum { CANVAS_BASELINE_TOP, CANVAS_BASELINE_HANGING, CANVAS_BASELINE_MIDDLE, CANVAS_BASELINE_ALPHABETIC,
@@ -41,6 +42,8 @@ typedef struct {
     double      line_width, miter_limit, dash_offset;
     double     *dash;                  /* the dash list, `dash_n` of them, of even length; owned */
     uint32_t    dash_n;
+    FilterEffect *effects;             /* what `filter_text` applies, `effects_n` of them; owned */
+    uint32_t    effects_n;
     uint8_t     op;                    /* CompositeOperator */
     uint8_t     cap, join;             /* RasterLineCap, RasterLineJoin */
     uint8_t     align, baseline, direction;

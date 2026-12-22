@@ -2,10 +2,7 @@
    `getContext("2d")`, the canvas state, and the members that paint on the bitmap and read it.
 
    A painting member records an operation on the canvas's bitmap (core/canvas/canvas_op.h) and getImageData paints what is
-   recorded (core/html/html_canvas_element.h's canvas_bitmap_paint_step).
-
-   Named residual. Not covered: §4.12.5.1.18's `filter`. Next diff builds: the filter functions of core/css/css_filter.h over
-   an operation's layer. Absence shows as: `ctx.filter` being undefined, which pages test for. */
+   recorded (core/html/html_canvas_element.h's canvas_bitmap_paint_step). */
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -75,7 +72,8 @@
     X(FONT_STRETCH, "fontStretch")                                     \
     X(FONT_VARIANT_CAPS, "fontVariantCaps")                            \
     X(TEXT_RENDERING, "textRendering")                                 \
-    X(WORD_SPACING, "wordSpacing")
+    X(WORD_SPACING, "wordSpacing")                                     \
+    X(FILTER, "filter")
 #define CTX2D_METHODS(X)                                               \
     X(GET_CONTEXT_ATTRIBUTES, "getContextAttributes")                  \
     X(SAVE, "save") X(RESTORE, "restore") X(RESET, "reset")            \
@@ -447,7 +445,7 @@ static JSValue js_ctx2d_get(JSContext *ctx, JSValueConst this_val, int magic)
     CanvasState copy;
     uint8_t *field;
 
-    DCHECK(magic >= 0 && magic <= M_WORD_SPACING, "a 2D context's attribute getter ran for a method");
+    DCHECK(magic >= 0 && magic <= M_FILTER, "a 2D context's attribute getter ran for a method");
     st = ctx2d_state_of(ctx, this_val, NAMES[magic]);
     if (JS_IsException(st)) return JS_EXCEPTION;
     d = ctx2d_drawing(ctx, st);
@@ -475,6 +473,7 @@ static JSValue js_ctx2d_get(JSContext *ctx, JSValueConst this_val, int magic)
     case M_LANG: out = JS_DupValue(ctx, s->lang); break;
     case M_LETTER_SPACING: out = JS_DupValue(ctx, s->letter_spacing); break;
     case M_WORD_SPACING: out = JS_DupValue(ctx, s->word_spacing); break;
+    case M_FILTER: out = JS_DupValue(ctx, s->filter_text); break;
     default:
         copy = *s;
         names = ctx2d_keywords(&copy, magic, &field);
@@ -569,15 +568,19 @@ static JSValue js_ctx2d_set_keyword(JSContext *ctx, JSValueConst this_val, JSVal
     return JS_UNDEFINED;
 }
 
-/* §4.12.5.1.4's string attributes: `font` (canvas_font_specified), `letterSpacing`, `wordSpacing` and `lang`. A value the
-   attribute does not take is ignored. */
+/* §4.12.5.1.5 "Text styles"' string attributes, `font` (canvas_font_specified), `letterSpacing`, `wordSpacing` and `lang`,
+   and §4.12.5.1.20 "Filters"' `filter`. A value the attribute does not take is ignored. */
 static JSValue js_ctx2d_set_text(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     JSValue st = ctx2d_state_of(ctx, this_val, NAMES[magic]), next, canvas, *field;
+    FilterEffect *effects = NULL;
+    lxb_dom_node_t *n;
+    JSContext *realm;
     CanvasState *s;
-    const char *text;
+    const char *text, *filter, *used;
     char *font = NULL;
     size_t len;
+    uint32_t count = 0;
     bool taken = true;
 
     if (JS_IsException(st)) return JS_EXCEPTION;
@@ -586,27 +589,40 @@ static JSValue js_ctx2d_set_text(JSContext *ctx, JSValueConst this_val, JSValueC
         JS_FreeValue(ctx, st);
         return JS_HasException(ctx) ? JS_EXCEPTION : JS_UNDEFINED;
     }
+    canvas = JS_GetPropertyStr(ctx, st, "canvas");
+    n = node_of(canvas);
+    realm = document_active_realm_of(lxb_dom_interface_node(n->owner_document));
     if (magic == M_FONT) {
-        lxb_dom_node_t *n;
-
-        canvas = JS_GetPropertyStr(ctx, st, "canvas");
-        n = node_of(canvas);
-        font = canvas_font_specified(document_active_realm_of(lxb_dom_interface_node(n->owner_document)),
-                                     lxb_dom_interface_element(n), text);
-        JS_FreeValue(ctx, canvas);
+        font = canvas_font_specified(realm, lxb_dom_interface_element(n), text);
         taken = font != NULL;
-    } else if (magic != M_LANG) {
+    } else if (magic == M_LETTER_SPACING || magic == M_WORD_SPACING) {
         taken = isfinite(canvas_text_spacing(text, 10));
     }
+    next = ctx2d_drawing_edit(ctx, st, &s);
+    /* The filter's lengths are against the font, so either's change resolves them again. */
+    if (taken && (magic == M_FILTER || (magic == M_FONT && s->effects_n))) {
+        filter = magic == M_FILTER ? text : JS_ToCString(ctx, s->filter_text);
+        used = magic == M_FONT ? font : JS_ToCString(ctx, s->font);
+        CHECK(filter != NULL && used != NULL, "a context's font or filter could not be read back");
+        taken = canvas_filter_effects(realm, filter, used, &effects, &count);
+        JS_FreeCString(ctx, magic == M_FONT ? filter : used);
+        if (taken) {
+            free(s->effects);
+            s->effects = effects;
+            s->effects_n = count;
+        }
+    }
     if (taken) {
-        next = ctx2d_drawing_edit(ctx, st, &s);
-        field = magic == M_FONT ? &s->font : magic == M_LANG ? &s->lang
+        field = magic == M_FONT ? &s->font : magic == M_LANG ? &s->lang : magic == M_FILTER ? &s->filter_text
                 : magic == M_LETTER_SPACING ? &s->letter_spacing : &s->word_spacing;
         JS_FreeValue(ctx, *field);
         *field = font != NULL ? JS_NewString(ctx, font) : JS_NewStringLen(ctx, text, len);
         ctx2d_drawing_set(ctx, st, next);
+    } else {
+        JS_FreeValue(ctx, next);
     }
     free(font);
+    JS_FreeValue(ctx, canvas);
     JS_FreeCString(ctx, text);
     JS_FreeValue(ctx, st);
     return JS_UNDEFINED;
@@ -704,7 +720,7 @@ static JSValue js_ctx2d_transform(JSContext *ctx, JSValueConst this_val, int arg
     return JS_UNDEFINED;
 }
 
-/* §4.12.5.1.12 "Line styles"'s setLineDash(segments): a list holding an infinite, NaN or negative value is ignored, and
+/* §4.12.5.1.4 "Line styles"'s setLineDash(segments): a list holding an infinite, NaN or negative value is ignored, and
    an odd number of segments is repeated. */
 static void ctx2d_set_line_dash(JSContext *ctx, JSValueConst st, JSValueConst segments)
 {
@@ -1317,7 +1333,7 @@ static const IdlStepDecl IMAGE_DECL = {
     "HTML §4.12.5.1.15 CanvasRenderingContext2D's drawImage() and §4.12.5.1.10's createPattern()", DRAW_IMAGE_STEPS
 };
 
-/* ---- §4.12.5.1.14 "Drawing text to the bitmap" ---------------------------------------------------------------- */
+/* ---- §4.12.5.1.12 "Drawing text to the bitmap" ---------------------------------------------------------------- */
 
 /* fillText(text, x, y, maxWidth), strokeText of the same, and measureText(text). A text wider than `maxWidth` is squeezed
    to it. */
@@ -1676,7 +1692,7 @@ void canvas_rendering_context_2d_init(JSContext *ctx)
                                          IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE,
                                          IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE };
     static const IdlArgType PATTERN[2] = { IDL_INTERFACE, IDL_DOMSTRING_NULLABLE };
-    static const int SET_TEXT[] = { M_FONT, M_LANG, M_LETTER_SPACING, M_WORD_SPACING };
+    static const int SET_TEXT[] = { M_FONT, M_LANG, M_LETTER_SPACING, M_WORD_SPACING, M_FILTER };
     static const IdlArgType TEXT[4] = { IDL_DOMSTRING, IDL_UNRESTRICTED_DOUBLE, IDL_UNRESTRICTED_DOUBLE,
                                         IDL_UNRESTRICTED_DOUBLE };
     static const int STATE[] = { M_GET_CONTEXT_ATTRIBUTES, M_SAVE, M_RESTORE, M_RESET, M_IS_CONTEXT_LOST, M_GET_TRANSFORM,
@@ -1863,6 +1879,7 @@ void canvas_rendering_context_2d_install_realm(JSContext *ctx)
     idl_install_accessor(ctx, proto, "fontVariantCaps", js_ctx2d_get, M_FONT_VARIANT_CAPS, g_id[M_FONT_VARIANT_CAPS]);
     idl_install_accessor(ctx, proto, "textRendering", js_ctx2d_get, M_TEXT_RENDERING, g_id[M_TEXT_RENDERING]);
     idl_install_accessor(ctx, proto, "wordSpacing", js_ctx2d_get, M_WORD_SPACING, g_id[M_WORD_SPACING]);
+    idl_install_accessor(ctx, proto, "filter", js_ctx2d_get, M_FILTER, g_id[M_FILTER]);
     idl_install_method(ctx, proto, "closePath", g_id_path[CANVAS_PATH_M_CLOSE_PATH]);
     idl_install_method(ctx, proto, "moveTo", g_id_path[CANVAS_PATH_M_MOVE_TO]);
     idl_install_method(ctx, proto, "lineTo", g_id_path[CANVAS_PATH_M_LINE_TO]);

@@ -10,6 +10,8 @@
 
 #include "check.h"
 #include "core/canvas/canvas_text.h"
+#include "core/css/css_filter.h"
+#include "core/css/css_shorthand.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_font_family.h"
 #include "core/css/css_font_shorthand.h"
@@ -38,11 +40,12 @@ struct CanvasTextGlyph {
 typedef struct {
     JSContext         *realm;
     lxb_dom_element_t *canvas;
+    double             size;      /* a filter's: the context's own font size */
 } CanvasFontBase;
 
 static CssPx cf_base_size(const CanvasFontBase *b)
 {
-    /* §4.12.5.1.4: a canvas with no computed value of 'font-size' takes 10px. */
+    /* §4.12.5.1.5: a canvas with no computed value of 'font-size' takes 10px. */
     if (b->canvas == NULL || !node_is_connected(lxb_dom_interface_node(b->canvas))) return css_px(10.0);
     return css_font_size_px(b->canvas);
 }
@@ -80,10 +83,12 @@ static double cf_size(CanvasFontBase *b, const char *value)
 /* A computed weight: `bolder` and `lighter` are against the canvas's own, normal. */
 static double cf_weight(const char *value)
 {
+    double weight;
+
     if (strcmp(value, "normal") == 0) return 400;
     if (strcmp(value, "bold") == 0 || strcmp(value, "bolder") == 0) return 700;
     if (strcmp(value, "lighter") == 0) return 100;
-    return strtod(value, NULL);
+    return css_shorthand_number(value, strlen(value), &weight) ? weight : 400;
 }
 
 static bool cf_is_identifier(const char *s)
@@ -136,7 +141,7 @@ static void cf_add_families(CfText *t, const CssFontFamilyList *list)
 char *canvas_font_specified(JSContext *realm, lxb_dom_element_t *canvas, const char *value)
 {
     static const char *const LONGHAND[5] = { "font-style", "font-weight", "font-variant-caps", "font-size", "font-family" };
-    CanvasFontBase base = { realm, canvas };
+    CanvasFontBase base = { realm, canvas, 0 };
     CssFontFamilyList families = { 0 };
     CfText t = { 0 };
     char *c[5], number[64];
@@ -166,6 +171,37 @@ char *canvas_font_specified(JSContext *realm, lxb_dom_element_t *canvas, const c
     css_font_family_list_free(&families);
     for (i = 0; i < 5; i++) free(c[i]);
     return t.s;
+}
+
+/* The font-relative lengths of a filter are the context's font's, whose size is the pixels before its families. */
+static CssPx cf_filter_metric(void *ctx, CssFontMetric which)
+{
+    const CanvasFontBase *b = ctx;
+
+    switch (which) {
+    case CSS_FONT_METRIC_REM: return css_default_font_size(b->realm);
+    case CSS_FONT_METRIC_EX:
+    case CSS_FONT_METRIC_REX: return css_px(b->size * font_metrics_x_height_em());
+    case CSS_FONT_METRIC_CH:
+    case CSS_FONT_METRIC_RCH: return css_px(b->size * 0.5);
+    default: return css_px(b->size);
+    }
+}
+
+bool canvas_filter_effects(JSContext *realm, const char *value, const char *font, FilterEffect **out, uint32_t *n)
+{
+    CanvasFontBase base = { realm, NULL, 10 };
+    CssFontMetrics metrics = { cf_filter_metric, &base, NULL };
+    char *specified = css_filter_specified(value), *size;
+
+    if (specified == NULL) return false;
+    size = css_font_shorthand_component(font, "font-size");
+    DCHECK(size != NULL, "a context's font is no `font` value");
+    base.size = cf_size(&base, size);
+    free(size);
+    *out = css_filter_effects(realm, &metrics, specified, n);
+    free(specified);
+    return true;
 }
 
 /* ---- the text -------------------------------------------------------------------------------------------------- */
@@ -438,7 +474,7 @@ void canvas_text_prepare(JSContext *ctx, const CanvasState *s, const char *text,
     }
     lexbor_free(cps);
 
-    /* The anchor point: §4.12.5.1.14's textAlign and textBaseline. */
+    /* The anchor point: §4.12.5.1.12's textAlign and textBaseline. */
     m->font_ascent = round(font_metrics_ascent_em(font_matching_first_available(&faces)) * out->size);
     m->font_descent = round(font_metrics_descent_em(font_matching_first_available(&faces)) * out->size);
     ct_em_box(font_matching_first_available(&faces), out->size, &em_ascent, &em_descent);

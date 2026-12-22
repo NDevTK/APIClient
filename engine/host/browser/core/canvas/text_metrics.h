@@ -1,4 +1,4 @@
-/* HTML §4.12.5.1.14 "Drawing text to the bitmap"'s TextMetrics: what measureText() answers. Its members are the ones
+/* HTML §4.12.5.1.12 "Drawing text to the bitmap"'s TextMetrics: what measureText() answers. Its members are the ones
  * Chrome 159.0.8154.112 exposes; the em height and the text cluster members are behind a flag there. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CANVAS_TEXT_METRICS_H
 #define ENGINE_HOST_BROWSER_CORE_CANVAS_TEXT_METRICS_H

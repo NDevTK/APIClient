@@ -14,6 +14,11 @@ static uint32_t cs_dash_count(const void *rec)
     return ((const CanvasState *)rec)->dash_n;
 }
 
+static uint32_t cs_effect_count(const void *rec)
+{
+    return ((const CanvasState *)rec)->effects_n;
+}
+
 /* A rebuilt record's enumerations are inside their lists. */
 static bool cs_valid(const void *rec)
 {
@@ -32,9 +37,10 @@ static const uint16_t CS_VALUES[] = {
 };
 static const JSRecordField CS_FIELDS[] = {
     { offsetof(CanvasState, dash), JS_REC_POD_ARRAY, sizeof(double), cs_dash_count },
+    { offsetof(CanvasState, effects), JS_REC_POD_ARRAY, sizeof(FilterEffect), cs_effect_count },
 };
 enum { CS_N_VALUES = sizeof CS_VALUES / sizeof CS_VALUES[0] };
-static const JSRecordLayout CS_LAYOUT = { sizeof(CanvasState), CS_VALUES, CS_N_VALUES, CS_FIELDS, 1, NULL,
+static const JSRecordLayout CS_LAYOUT = { sizeof(CanvasState), CS_VALUES, CS_N_VALUES, CS_FIELDS, 2, NULL,
                                           .valid = cs_valid };
 
 void canvas_state_init(JSContext *ctx)
@@ -112,6 +118,11 @@ JSValue canvas_state_edit(JSContext *ctx, JSValueConst state, CanvasState **out)
         s->dash = malloc(sizeof(double) * from->dash_n);
         CHECK(s->dash != NULL, "a dash list could not be allocated");
         memcpy(s->dash, from->dash, sizeof(double) * from->dash_n);
+    }
+    if (from->effects_n) {
+        s->effects = malloc(sizeof *s->effects * from->effects_n);
+        CHECK(s->effects != NULL, "a filter's effects could not be allocated");
+        memcpy(s->effects, from->effects, sizeof *s->effects * from->effects_n);
     }
     *out = s;
     return cs_object(ctx, s);
