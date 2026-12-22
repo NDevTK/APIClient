@@ -11,7 +11,9 @@
 #include "quickjs.h"
 #include "core/agent_state.h"
 #include "core/dom/document.h"
+#include "core/dom/element.h"        /* element_of_value: a child navigable's container */
 #include "core/dom/element_scrolling.h"
+#include "core/dom/element_view.h"   /* whether a container is being rendered */
 #include "core/dom/perform_scroll.h"
 #include "core/frame/display.h"
 #include "core/css/font_metrics.h"
@@ -24,7 +26,6 @@
 #include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
 #include "core/idl_args.h"
-#include "core/paint/document_paint.h"
 #include "core/realm.h"
 #include "solver/concolic.h"
 #include "solver/engine.h"
@@ -41,7 +42,7 @@
    rendered, the navigable is expected to have a viewport with zero width and zero height". The size is the
    embedder's layout's, as Chromium's LocalFrameView takes its frame rect from its parent's layout and a RemoteFrame's
    process is sent it (FrameVisualProperties): what the embedder's last update the rendering laid out
-   (viewport_size_children), held on the child's navigable, zero until then. Chrome 155.0.8059.84 measured a
+   (viewport_size_child), held on the child's navigable, zero until then. Chrome 155.0.8059.84 measured a
    cross-origin frame's first script reading innerWidth 0 and innerHeight 0, then `resize` with the frame's size
    (headless).
    Named residual. Not covered: a read in a same-instance child between its parent's change to the container and
@@ -938,30 +939,36 @@ static void vp_state_peer_child(JSContext *ctx, uint32_t container, uint32_t chi
     free(head);
 }
 
-/* One child navigable of the document `frame` was painted for: its container's surface mark there, or zero where
-   the frame laid none. Chrome 155.0.8059.84 sizes a frame at its content box rounded to the nearest CSS pixel,
-   halves up, wherever it sits (640.5 by 100.4 reads innerWidth 641 and innerHeight 100, and its media queries
-   and clientWidth agree; measured headless), so §4's `long` members are exact. */
-static bool vp_size_child(JSContext *docctx, JSValueConst nav, void *ud)
+/* Chrome 155.0.8059.84 sizes a frame at its content box rounded to the nearest CSS pixel, halves up, wherever it sits
+   (640.5 by 100.4 reads innerWidth 641 and innerHeight 100, and its media queries and clientWidth agree; measured
+   headless), so §4's `long` members are exact. */
+bool viewport_size_child(JSContext *docctx, JSValueConst nav)
 {
-    const DocumentPaintFrame *frame = ud;
-    double box[2] = { 0.0, 0.0 };
+    JSValue container = window_proxy_container(docctx, nav);
+    lxb_dom_element_t *el = element_of_value(container);
+    LayoutJobDrive d;
+    CssPx w = css_px(0.0), h = css_px(0.0);
+    double box[2];
     uint32_t doc;
+    bool ready, shown = false;
 
-    if (document_paint_child_box(frame, window_proxy_navigable_document(nav), box)) {
-        box[0] = floor(box[0] + 0.5);
-        box[1] = floor(box[1] + 0.5);
+    DCHECK(el != NULL, "a document-tree child navigable has no container element in its embedder's heap");
+    ready = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el));
+    if (ready && element_view_has_box(lxb_dom_interface_node(el))) {
+        shown = true;
+        ready = used_value_content_ask(el, false, &w) && used_value_content_ask(el, true, &h);
     }
-    if (!window_proxy_set_container_box(nav, box)) return false;
+    layout_job_drive_end(&d);
+    JS_FreeValue(docctx, container);
+    if (!ready) return false;
+    if (!shown) return true;
+    box[0] = floor(w.px + 0.5);
+    box[1] = floor(h.px + 0.5);
+    if (!window_proxy_set_container_box(nav, box)) return true;
     doc = window_proxy_doc(nav);
     if (window_proxy_document_state(doc) == WP_DOC_REMOTE)
         vp_state_peer_child(docctx, document_doc(docctx), doc, box);
-    return false;
-}
-
-void viewport_size_children(JSContext *docctx, const DocumentPaintFrame *frame)
-{
-    iframe_each_child_navigable(docctx, vp_size_child, (void *)frame);
+    return true;
 }
 
 void viewport_peer_child_committed(JSContext *ctx, JSValueConst nav)

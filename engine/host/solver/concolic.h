@@ -1042,6 +1042,8 @@ int         concolic_member_delivered(const char *p, size_t n);
 /* Does any member of `root` name a precondition row whose value the observed world does not hold, so that an arm
    over it may take state as present the victim lacks? 0 for NULL. */
 int         concolic_root_assumable_any(const char *root);
+/* Does any member of `root` name a reply's bytes (concolic_declare_observed_precondition)? 0 for NULL. */
+int         concolic_root_reply_any(const char *root);
 /* Does any member of `root` name a source declared with a browser delivery? 0 for NULL. The quantifier a record
    asks to learn whether an attacker source roots it at all, so two declaring members answer 1 rather than
    crashing as concolic_source_delivery does, which must name one member's envelope. */
@@ -1997,6 +1999,11 @@ const ConcolicPred *concolic_strpred_read(const char *ident, int *n);
    test. Next diff builds: the receiver's string domain (domain_of) with the test as a member, asked whether each arm
    admits a String. Absence shows as: `p === 'a'` forking after `p.startsWith('b')` held. */
 int         concolic_strpred_outcome(JSValueConst cond);
+/* An ordering of a one-term affine value against a number is a question about that term's interval: what the
+   orderings this path took of the same term leave of it (1, 0, or -1 for both arms), and the arm taken, filed on the
+   term. Both in the terms of the predicate the branch asks. */
+int         concolic_ordinal_outcome(JSValueConst cond);
+void        concolic_ordinal_file(JSValueConst cond, int arm);
 /* THE OTHER HALF OF THE PATH CONSTRAINT. A predicate that pins nothing still narrows: taking the true arm of
    `if (cfg.admin)` says the value is truthy FOR THIS FLOW, and a bundle tests the same flag over and over. The
    branch records its outcome under `key` — which decide.c composes from the IDENTITY of the value the branch

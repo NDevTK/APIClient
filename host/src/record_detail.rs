@@ -17,7 +17,7 @@ use apiclient_view::surface::{
 use crate::panel_document;
 use crate::plain_words;
 use crate::poc_steps::{self, Actor};
-use crate::record_list::counted;
+use crate::record_row::counted;
 use crate::request_text::{Input, Mark, RequestText};
 use crate::send_form::LineAct;
 
@@ -59,6 +59,8 @@ pub enum Act {
     Form(LineAct),
     /// The engine's own record of what is shown, folded or opened.
     EngineRecord,
+    /// Another of an endpoint's requests shown, by its place among them.
+    Member(usize),
 }
 
 /// What a line's colour says beside its words.
@@ -169,7 +171,7 @@ impl Lines {
     /// is folded until they open it (`folded`).
     pub fn engine_record(&mut self) {
         debug_assert!(
-            self.0.iter().all(|l| l.act.is_none()),
+            self.0.iter().all(|l| l.act != Some(Act::EngineRecord)),
             "a detail states two engine records"
         );
         self.heading("Engine record");
@@ -224,6 +226,15 @@ impl Lines {
                 tone,
                 act: act.map(Act::Form),
             });
+        }
+    }
+
+    /// One of an endpoint's requests, which a click shows, by its place `at` among them.
+    pub fn member(&mut self, label: &str, value: &str, at: usize) {
+        let from = self.0.len();
+        self.toned(label, value, Tone::Link);
+        for l in &mut self.0[from..] {
+            l.act = Some(Act::Member(at));
         }
     }
 
@@ -887,9 +898,9 @@ pub fn parked_sentence(p: &ParkedRow) -> String {
     }
 }
 
-/// The senders one path needs together, by the origin each must have. An origin compared after a computation is named
-/// with what was compared, since the sender's own may be spelled otherwise.
-fn senders(together: &[SenderPin]) -> String {
+/// The messages one path needs together, by the origin each sender must have. An origin compared after a computation is
+/// named with what was compared, since the sender's own may be spelled otherwise.
+pub fn senders(together: &[SenderPin]) -> String {
     let one = |p: &SenderPin| match &p.subject {
         Some(s) if *s == p.principal => p.equals.clone(),
         Some(s) => format!("a sender whose {s} is {}", p.equals),
@@ -900,8 +911,8 @@ fn senders(together: &[SenderPin]) -> String {
     };
     let v: Vec<String> = together.iter().map(one).collect();
     match &v[..] {
-        [one] => one.clone(),
-        all => format!("{}, all in one visit", all.join(" and ")),
+        [one] => format!("a message from {one}"),
+        all => format!("messages from {}", all.join(" and ")),
     }
 }
 
@@ -927,12 +938,7 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
         );
         l.opt("stopped by", &s.no_breakout);
         for (k, together) in s.sender_demand.iter().enumerate() {
-            let label = if k == 0 {
-                "waits for a message from"
-            } else {
-                "or from"
-            };
-            l.field(label, &senders(together));
+            l.field(if k == 0 { "needs" } else { "or" }, &senders(together));
         }
         for b in &s.policy_blocks {
             l.heading("Blocked by the page's policy");
@@ -1228,10 +1234,13 @@ mod tests {
             subject: subject.map(str::to_owned),
         };
         let a = pin("https://a.example", Some("message origin"));
-        assert_eq!(senders(std::slice::from_ref(&a)), "https://a.example");
+        assert_eq!(
+            senders(std::slice::from_ref(&a)),
+            "a message from https://a.example"
+        );
         assert_eq!(
             senders(&[a, pin("b.example", Some("message origin.host"))]),
-            "https://a.example and a sender whose message origin.host is b.example, all in one visit"
+            "messages from https://a.example and a sender whose message origin.host is b.example"
         );
     }
 

@@ -26,6 +26,8 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_FONT_SELECTOR_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_FONT_SELECTOR_H
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <lexbor/dom/dom.h>
@@ -49,5 +51,25 @@ void css_font_selector_walk_free(CssFontSelectorWalk *w);
    the load of the first `@font-face` face whose unicode-range includes `cp`, unless an earlier installed
    family covers it. `cp` is a Unicode scalar value (asserted). Requires a running flow when it loads. */
 void css_font_selector_walk_character(CssFontSelectorWalk *w, uint32_t cp);
+
+/* Does the document `root` declare an `@font-face` rule, asked where its author sheets are. */
+bool css_font_selector_declared(lxb_dom_node_t *root);
+
+/* Where a walk over an element's own text stands: the Text child read next and the byte it reads there; NULL before the
+   first. Zeroed for a new element. */
+typedef struct {
+    lxb_dom_node_t *text;
+    size_t at;
+} CssFontTextPlace;
+
+/* Starts the loads the text `el` holds itself needs, its Text children's, its control's and its ::before and ::after's, as a
+   frame's layout does in Chrome, so that a document no one paints asks for its fonts too (core/animation/
+   style_change_event.h's walk for such a frame is the caller). Nothing for an element that is not
+   rendered. Asked under a resting drive on a job where `el`'s style and its ancestors' are answered: false where it must be
+   asked again, from `place`.
+   Named residual. Not covered: a character `text-transform` makes, and a list marker's text. Next diff builds: the walk over
+   the box tree's text sequences. Absence shows as: a face whose unicode-range holds only the capitals of a text written in
+   small letters asked for when the text is first laid out and not at the frame. */
+bool css_font_selector_load_text(lxb_dom_element_t *el, CssFontTextPlace *place);
 
 #endif

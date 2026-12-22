@@ -627,41 +627,60 @@ void css_transitions_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_
     JS_FreeValue(ctx, rec);
 }
 
+/* Level 2 §3: an element not rendered runs no transition and has no before-change style for the next event. */
+void css_transitions_update_unrendered(lxb_dom_element_t *el)
+{
+    JSValueConst wrap = node_wrap_peek(lxb_dom_interface_node(el));
+    JSContext *ctx;
+    JSValue rec, running, keys, len;
+    uint32_t n = 0, i;
+
+    if (!JS_IsObject(wrap)) return;
+    ctx = ct_realm(el);
+    ct_style_hold(ctx, wrap, NULL);
+    rec = ct_record(ctx, wrap, false);
+    if (!JS_IsObject(rec)) return;
+    running = ct_get(ctx, rec, "running");
+    keys = ct_keys(ctx, running);
+    len = JS_GetPropertyStr(ctx, keys, "length");
+    JS_ToUint32(ctx, &n, len);
+    for (i = 0; i < n; i++) {
+        JSValue k = JS_GetPropertyUint32(ctx, keys, i);
+        const char *p = JS_ToCString(ctx, k);
+
+        ct_cancel(ctx, running, p);
+        JS_FreeCString(ctx, p);
+        JS_FreeValue(ctx, k);
+    }
+    JS_SetPropertyStr(ctx, rec, "completed", JS_NewObjectProto(ctx, JS_NULL));
+    JS_FreeValue(ctx, len);
+    JS_FreeValue(ctx, keys);
+    JS_FreeValue(ctx, running);
+    JS_FreeValue(ctx, rec);
+}
+
 /* Named residual. Not covered: an element removed from the document keeps its running transitions and its
    completed set, which Level 1 §3 says "implementations must cancel" and remove. Next diff: that cancellation in
    css_transitions_removing_steps. Its absence shows as a removed element's CSSTransition still `running`. */
 void css_transitions_update(lxb_dom_element_t *el)
 {
     JSContext *ctx = ct_realm(el);
-    JSValue wrap = node_wrap(ctx, lxb_dom_interface_node(el)), rec = ct_record(ctx, wrap, false), match;
-    JSValue keys = JS_UNDEFINED, len = JS_UNDEFINED, running = JS_UNDEFINED;
-    const char *held = ct_style_held(ctx, wrap);
-    char *style = NULL;
+    JSValue wrap, rec, match, keys = JS_UNDEFINED, len = JS_UNDEFINED, running = JS_UNDEFINED;
+    const char *held;
+    char *style;
     CtLists l;
     uint32_t n = 0, i;
 
     DCHECK(g_rt != NULL, "an element's CSS transitions were updated before CSSTransition was declared");
     DCHECK(!css_cascade_pass_transitions_apply(), "an element's CSS transitions were updated from a cascade that "
                                                   "applies them; Level 1 §3's after-change style excludes them");
-    /* Level 2 §3: an element not rendered runs no transition and has no before-change style for the next event. */
     if (ct_not_rendered(el)) {
-        if (held != NULL) ct_style_hold(ctx, wrap, NULL);
-        if (!JS_IsObject(rec)) goto out;
-        running = ct_get(ctx, rec, "running");
-        keys = ct_keys(ctx, running);
-        len = JS_GetPropertyStr(ctx, keys, "length");
-        JS_ToUint32(ctx, &n, len);
-        for (i = 0; i < n; i++) {
-            JSValue k = JS_GetPropertyUint32(ctx, keys, i);
-            const char *p = JS_ToCString(ctx, k);
-
-            ct_cancel(ctx, running, p);
-            JS_FreeCString(ctx, p);
-            JS_FreeValue(ctx, k);
-        }
-        JS_SetPropertyStr(ctx, rec, "completed", JS_NewObjectProto(ctx, JS_NULL));
-        goto out;
+        css_transitions_update_unrendered(el);
+        return;
     }
+    wrap = node_wrap(ctx, lxb_dom_interface_node(el));
+    rec = ct_record(ctx, wrap, false);
+    held = ct_style_held(ctx, wrap);
     style = ct_style_text(el);
     css_computed_list(el, "transition-property", &l.property);
     css_computed_list(el, "transition-duration", &l.duration);

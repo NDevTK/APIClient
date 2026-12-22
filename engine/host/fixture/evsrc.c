@@ -7,7 +7,7 @@ static void probes_evsrc(const char *js, Probe *tab, int *n) {
     fold_row(&cl_tt, &cl_why, param_value_is(js, "/api/es-class", "w", "esCLASS"),
              "no /api/es-class?w=esCLASS record: `class X extends EventSource` did not evaluate to a subclass of an "
              "interface object with HTML §9.2.2's constants");
-    fold_row(&cl_tt, &cl_why, !param_value_is(js, "/api/es-class", "w", "esREF"),
+    fold_row(&cl_tt, &cl_why, param_value_count_of(js, "/api/es-class", "w", "esREF") == 0,
              "a /api/es-class?w=esREF record: EventSource is not defined on some flow");
     const char *st_why = NULL; int st_tt = 1;
     fold_row(&st_tt, &st_why, param_value_is(js, "/api/es-ctor", "w", "0") &&

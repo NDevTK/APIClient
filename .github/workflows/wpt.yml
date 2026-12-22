@@ -1,5 +1,5 @@
 # The web-platform-tests areas engine/wpt.mjs measures, run by the native dev host over many runners. The table is
-# ci/<sha>/wpt.md on the ci-results branch. The daily run ends at once where main's commit already has one.
+# ci/<sha>/wpt.md on the ci-results branch.
 name: wpt
 
 on:
@@ -13,15 +13,12 @@ on:
       areas:
         description: "Areas, separated by spaces; empty for every one"
         default: ""
-      lane:
-        description: "Who asked (engine/lanepush.mjs --lane)"
-        default: main
 
 concurrency:
   group: wpt-${{ github.event_name == 'schedule' && github.ref || github.run_id }}
   cancel-in-progress: false
 
-run-name: "wpt ${{ inputs.lane || 'daily' }} ${{ inputs.ref || github.sha }}"
+run-name: "wpt ${{ inputs.ref || github.sha }}"
 
 permissions:
   contents: read
@@ -36,20 +33,13 @@ jobs:
     outputs:
       run: ${{ steps.ask.outputs.run }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - id: ask
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
         run: |
-          run=true
-          if [ "$EVENT" = schedule ]; then
-            code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/ci/$GITHUB_SHA/wpt.md?ref=ci-results")
-            case $code in 200) run=false ;; 404) ;; *) echo "the results branch answered $code"; exit 1 ;; esac
-          fi
-          echo "$GITHUB_SHA: run=$run"
-          echo "run=$run" >> "$GITHUB_OUTPUT"
+          bash testing/ci/once_a_day.sh wpt.md engine host "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
 
   build:
     needs: new
@@ -83,10 +73,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: engine/.work/obj
-          key: obj-dev-host-main-${{ github.run_id }}
-          restore-keys: |
-            obj-dev-host-main-
-            obj-dev-host-
+          key: obj-dev-host-${{ github.run_id }}
+          restore-keys: obj-dev-host-
       - name: Build
         shell: bash
         run: |

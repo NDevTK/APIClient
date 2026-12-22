@@ -401,16 +401,17 @@ int emitted_records_prefixed(const char *js, const char *prefix, EmittedRec *out
    statement's record is in the range. It remains a substring test WITHIN this statement, so a row that can say
    WHICH PARAM carries the value says so through param_value_is instead — a claim about a value is not a claim
    about a record. */
-int emitted_record_has(const char *js, const char *url, const char *needle) {
-    EmittedRec r[EMITTED_REC_MAX];
-    size_t m = strlen(needle);
-    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i;
-    const char *p;
+/* Whether `r`, its assumptions written out (rec_stated), holds every one of `x` and `y` (NULL for none). */
+static int rec_stated_holds(const char *js, const EmittedRec *r, const char *x, const char *y) {
+    size_t m;
+    char *b = rec_stated(js, r, &m);
+    int ok = memmem(b, m, x, strlen(x)) != NULL && (!y || memmem(b, m, y, strlen(y)) != NULL);
 
-    for (i = 0; i < n; i++)
-        for (p = r[i].b; p + m <= r[i].b + r[i].n; p++)
-            if (memcmp(p, needle, m) == 0) return 1;
-    return 0;
+    free(b);
+    return ok;
+}
+int emitted_record_has(const char *js, const char *url, const char *needle) {
+    return emitted_record_has_both(js, url, needle, NULL);
 }
 
 
@@ -420,15 +421,13 @@ int emitted_record_has(const char *js, const char *url, const char *needle) {
    the same address at another grade is the defect). */
 int emitted_record_graded_has(const char *js, const char *url, const char *grade, const char *needle) {
     EmittedRec r[EMITTED_REC_MAX];
-    size_t m = strlen(needle), gm = strlen(grade), gn;
+    size_t gm = strlen(grade), gn;
     int n = emitted_records(js, url, r, EMITTED_REC_MAX), i;
-    const char *p, *g;
 
     for (i = 0; i < n; i++) {
-        g = emitted_rec_grade(&r[i], &gn);
-        if (gn != gm || memcmp(g, grade, gm) != 0) continue;
-        for (p = r[i].b; p + m <= r[i].b + r[i].n; p++)
-            if (memcmp(p, needle, m) == 0) return 1;
+        const char *g = emitted_rec_grade(&r[i], &gn);
+
+        if (gn == gm && memcmp(g, grade, gm) == 0 && rec_stated_holds(js, &r[i], needle, NULL)) return 1;
     }
     return 0;
 }
@@ -439,17 +438,10 @@ int emitted_record_graded_has(const char *js, const char *url, const char *grade
    (a value and the timeline kind that produced it), which two separate scoped tests cannot make. */
 int emitted_record_has_both(const char *js, const char *url, const char *a, const char *b) {
     EmittedRec r[EMITTED_REC_MAX];
-    size_t am = strlen(a), bm = strlen(b);
     int n = emitted_records(js, url, r, EMITTED_REC_MAX), i;
-    const char *p;
 
-    for (i = 0; i < n; i++) {
-        int ha = 0, hb = 0;
-
-        for (p = r[i].b; p + am <= r[i].b + r[i].n && !ha; p++) ha = memcmp(p, a, am) == 0;
-        for (p = r[i].b; p + bm <= r[i].b + r[i].n && !hb; p++) hb = memcmp(p, b, bm) == 0;
-        if (ha && hb) return 1;
-    }
+    for (i = 0; i < n; i++)
+        if (rec_stated_holds(js, &r[i], a, b)) return 1;
     return 0;
 }
 
@@ -662,29 +654,37 @@ static RecAssumes rec_assumes(const char *js, const EmittedRec *r) {
     return all && any ? REC_ASSUMES_ENVIRONMENT : REC_ASSUMES_OTHER;
 }
 
-static char g_refusal[512];
-static int g_refused;
+/* States a refused value once a process, on the line a red row's reader looks for beside it. */
+static void refused(const char *url, const char *pname, const char *val) {
+    static char **seen;
+    static size_t n, cap;
+    char line[512];
 
-const char *tf_refusal(void) { return g_refused ? g_refusal : NULL; }
-void tf_refusal_clear(void) { g_refused = 0; }
+    snprintf(line, sizeof line, "%s %s=%s", url, pname, val);
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(seen[i], line)) return;
+    if (n == cap) {
+        cap = cap ? cap * 2 : 16;
+        seen = realloc(seen, cap * sizeof *seen);
+        CHECK(seen != NULL, "out of memory recording a refused value");
+    }
+    seen[n] = strdup(line);
+    CHECK(seen[n] != NULL, "out of memory recording a refused value");
+    n++;
+    printf("@REFUSED %s: only a world that assumes an environment fact sent it so far. A row about what the engine computed "
+           "reads param_unforced_is, one about that arm param_env_arm_is\n", line);
+    fflush(stdout);
+}
 
 int param_value_is(const char *js, const char *url, const char *pname, const char *val) {
     EmittedRec r[EMITTED_REC_MAX];
-    int n = emitted_records(js, url, r, EMITTED_REC_MAX), i, env = 0;
+    int n = emitted_records(js, url, r, EMITTED_REC_MAX);
 
     if (param_value_count_of(js, url, pname, val) == 0) return 0;
-    for (i = 0; i < n; i++) {
-        if (!rec_holds(&r[i], pname, val)) continue;
-        if (rec_assumes(js, &r[i]) != REC_ASSUMES_ENVIRONMENT) return 1;
-        env = 1;
-    }
-    DCHECK(env, "a value was counted in a statement none of whose records holds it");
-    if (!g_refused)
-        snprintf(g_refusal, sizeof g_refusal, "REFUSED: only a world that assumes an environment fact sent `%s=%s` to %s, so "
-                 "this says nothing of what the engine computed. Read it with param_unforced_is, or with "
-                 "param_env_arm_is where the row is about that arm", pname, val, url);
-    g_refused = 1;
-    return 1;
+    for (int i = 0; i < n; i++)
+        if (rec_holds(&r[i], pname, val) && rec_assumes(js, &r[i]) != REC_ASSUMES_ENVIRONMENT) return 1;
+    refused(url, pname, val);
+    return 0;
 }
 
 int param_env_arm_is(const char *js, const char *url, const char *pname, const char *val) {
@@ -890,7 +890,7 @@ void fork_row_impl(const char *js, int *row, const char **why,
         return;
     }
     for (i = 0; i < nworlds; i++) {
-        if (param_value_is(js, url, pname, worlds[i])) continue;
+        if (param_env_arm_is(js, url, pname, worlds[i])) continue;
         *row = 0;
         if (!*why) {
             /* The same assert, for the same reason, over the message whose last clause is the SUBJECT itself:
@@ -1765,7 +1765,7 @@ void cowkeyorder_rows(const char *js, Probe *tab, int *n, const char *url, const
     Probe rows[1];
 
     for (i = 0; i < 3; i++) outside += param_values_outside(js, url, pn[i], ok[i], 2, &nv);
-    fold_row(&tt, &why, param_value_is(js, url, "o", "a-b") && param_value_is(js, url, "o", "b"),
+    fold_row(&tt, &why, param_env_arm_is(js, url, "o", "a-b") && param_env_arm_is(js, url, "o", "b"),
              "NOT REACHED: the two worlds did not both read o");
     fold_row(&tt, &why, outside == 0, "a world read a shared object's keys in an order its own writes did not make");
     rows[0] = (Probe){ name, tt, url, SESS_EXPLORE, why };
@@ -1781,7 +1781,7 @@ void domundo_rows(const char *js, Probe *tab, int *n, const char *url, const cha
     static const char *const pn[6] = { "a", "t", "l", "d", "m", "n" };
     static const char *const ok[6][2] = { { "t0", "v4999" }, { "x", "w4999" }, { "en", "l4999" },
                                           { "none", "u4999" }, { "m0", "null" }, { "null", "m0" } };
-    const int reached = param_value_is(js, url, "a", "t0") && param_value_is(js, url, "a", "v4999");
+    const int reached = param_env_arm_is(js, url, "a", "t0") && param_env_arm_is(js, url, "a", "v4999");
     const char *iso_why = NULL, *held_why = NULL, *own_why = NULL;
     int iso_tt = 1, held_tt = 1, own_tt = 1, i, nv, outside = 0;
 
@@ -1857,7 +1857,7 @@ void tf_compile_rest_row(const char *js, Probe *tab, int *n, const char *row, co
 
     snprintf(reach, sizeof reach, "\"%s\"", url);
     fold_row(&tt, &why, !!strstr(js, reach), "NOT REACHED: the eval's record is absent");
-    fold_row(&tt, &why, param_value_is(js, url, key, val),
+    fold_row(&tt, &why, param_unforced_is(js, url, key, val),
              "the eval's answer is not the program's: the compile did not finish with the source it began");
     fold_row(&tt, &why, gap >= 0, "the result document carries no `sliceOverrunGapWork`");
     fold_row(&tt, &why, gap >= 0 && gap < ENGINE_QUANTUM_WORK, gapwhy);
@@ -1924,7 +1924,7 @@ void tf_cut_source_rows(const char *js, Probe *tab, int *n, const char *src, con
 void tf_nest_fold(const char *js, const TfNestWant *w, size_t nw, int *tt, const char **why) {
     DCHECK(nw > 0, "a nested layout row was folded with no value to read");
     fold_row(tt, why, tf_result_has_string(js, w[0].addr), "NOT REACHED: there is no record of the document's address, so it aborted before its fetch");
-    for (size_t i = 0; i < nw; i++) fold_row(tt, why, param_value_is(js, w[i].addr, w[i].key, w[i].want), w[i].why);
+    for (size_t i = 0; i < nw; i++) fold_row(tt, why, param_unforced_is(js, w[i].addr, w[i].key, w[i].want), w[i].why);
 }
 
 /* The result document parsed (RFC 8259): one tree per text, rebuilt when the text a reader is handed differs from
