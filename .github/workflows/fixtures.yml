@@ -118,9 +118,12 @@ jobs:
         with:
           path: .ci
           sparse-checkout: testing/ci
+      # A core goes to a file, whose size limit the witnesses that abort by design set; Ubuntu pipes it to a program, which
+      # dumped each one's whole address space and held every document of a revision before a6b6a8dc5 to its limit.
       - name: Run
         shell: bash
         run: |
+          sudo sysctl -q kernel.core_pattern=core
           chmod +x engine/host/out/qjs-native-none
           ROOT="$PWD" bash .ci/testing/ci/fixture_shard.sh engine/host/out/qjs-native-none ${{ matrix.shard }} "$SHARDS" \
             "$RUNNER_TEMP/rows/${{ matrix.shard }}.tsv" engine/host/out/docs engine/host/out/replay
