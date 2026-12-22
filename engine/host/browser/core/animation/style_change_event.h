@@ -1,6 +1,6 @@
 /* The style change event's walk: the elements whose CSS animations core/animation/css_animations.h and CSS
- * transitions core/animation/css_transitions.h update when their style is resolved, as a resting step that a step
- * machine owns.
+ * transitions core/animation/css_transitions.h update when their style is resolved, and whose images
+ * core/css/style_image.h fetches then, as a resting step that a step machine owns.
  *
  * The walk holds a layout job of its own and updates elements under a resting drive, charged as a DOM walk; it
  * rests where the drive's allowance is spent or an element's author match parks, and forks the owning machine

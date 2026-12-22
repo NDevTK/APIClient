@@ -2541,6 +2541,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/svgres.h"
 #include "fixture/menulist.h"
 #include "fixture/controlstyled.h"
+#include "fixture/bgimage.h"
 #include "fixture/fitcontrol.h"
 #include "fixture/inputparts.h"
 #include "fixture/gridfill.h"
@@ -3331,6 +3332,7 @@ TF_DOCS[] = {
     { "svgres", HTML_SVGRES },
     { "menulist", HTML_MENULIST },
     { "controlstyled", HTML_CONTROLSTYLED },
+    { "bgimage", HTML_BGIMAGE },
     { "fitcontrol", HTML_FITCONTROL },
     { "inputparts", HTML_INPUTPARTS },
     { "gridfill", HTML_GRIDFILL },

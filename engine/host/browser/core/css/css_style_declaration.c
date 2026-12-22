@@ -4863,9 +4863,14 @@ char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
     return v != NULL ? cssd_strdup(v) : NULL;
 }
 
+const char *cssom_cascaded_sheet(lxb_dom_element_t *el, const char *name)
+{
+    return css_cascaded_style_base(cssd_cascaded_style_of(el), name);
+}
+
 const char *cssom_cascaded_base(lxb_dom_element_t *el, const char *name)
 {
-    const char *base = css_cascaded_style_base(cssd_cascaded_style_of(el), name);
+    const char *base = cssom_cascaded_sheet(el, name);
 
     return base != NULL ? base : document_base_url_of(lxb_dom_interface_node(el)->owner_document);
 }
