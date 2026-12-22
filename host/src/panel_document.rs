@@ -63,6 +63,8 @@ pub enum Section {
     Unproven,
     Requests,
     EntryPoints,
+    Pages,
+    Assets,
 }
 
 /// A section's name and what it holds.
@@ -78,6 +80,8 @@ pub fn section_words(s: Section) -> (&'static str, &'static str) {
             "Ways in",
             "events the page listens for that someone else can cause",
         ),
+        Section::Pages => ("Pages", "documents the page was or can be taken to"),
+        Section::Assets => ("Files", "scripts, styles, images and fonts the page loads"),
     }
 }
 
