@@ -19,7 +19,10 @@ typedef struct {
     TextControlCaret at;
 } EditingText;
 
-/* The text of `el`, an element editor_takes answers for, held until the close. */
+/* Whether `el` is a text control the person selects in: an `input` with a text entry cursor position or a `textarea` that is not
+   disabled. */
+bool editing_text_is(JSContext *ctx, JSValueConst el);
+/* The text of `el`, one of them, held until the close. */
 void editing_text_open(JSContext *ctx, JSValueConst el, EditingText *t);
 void editing_text_close(JSContext *ctx, EditingText *t);
 /* The end of the selection a command moves. */
