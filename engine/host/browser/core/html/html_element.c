@@ -7,11 +7,10 @@
    owns the steps installs it on the prototype it is handed here. */
 
 /* Named residual. Not covered: the members engine/idlgen.mjs lists as absent on these interfaces. Next diff
-   builds, in this order: innerText; HTMLSelectElement's value, options, selectedIndex, selectedOptions, type
-   and add(); the constraint validation members on the controls and the form, over constraint_validation.c; and
-   HTMLTableElement's rows, tBodies and insertRow(). Absence shows as: `el.innerText = "x"` leaving the
-   element's text as it was, and a TypeError from `select.options[select.selectedIndex]`, `form.checkValidity()`
-   and `table.rows.length`. */
+   builds, in this order: HTMLSelectElement's value, options, selectedIndex, selectedOptions, type and add();
+   the constraint validation members on the controls and the form, over constraint_validation.c; and
+   HTMLTableElement's rows, tBodies and insertRow(). Absence shows as: a TypeError from
+   `select.options[select.selectedIndex]`, `form.checkValidity()` and `table.rows.length`. */
 #include <string.h>
 
 #include <lexbor/html/html.h>   /* <template>'s content */
@@ -65,6 +64,7 @@
 #include "core/html/referrer_policy_attribute.h"   /* `referrerpolicy` */
 #include "core/html/directionality.h"              /* `dir` */
 #include "core/html/html_element_view.h"
+#include "core/html/inner_text.h"
 #include "core/html/declarative_shadow.h"
 
 static JSClassID g_html_class;      /* HTMLElement, whose slot in each realm holds the prototype */
@@ -763,6 +763,7 @@ void html_element_init(JSContext *ctx)
     g_dataset_key = JS_NewPrivateAtom(ctx, "datasetSlot");
     CHECK(g_dataset_key != JS_ATOM_NULL, "the dataset slot key could not be interned");
     html_element_view_init(ctx);
+    inner_text_declare(ctx);
     g_html_ready = 1;
     /* Both ask what only this file's table knows. html_element_free takes them back. */
     event_target_set_handler_terms(&EH_TERMS);
@@ -810,6 +811,7 @@ void html_element_install_protos(JSContext *ctx)
     element_internals_install_html_members(ctx, html_p);
     html_or_svg_or_mathml_element_install(ctx, html_p);
     html_element_view_install(ctx, html_p);
+    inner_text_install(ctx, html_p);
     popover_install(ctx, html_p);
     JS_SetClassProto(ctx, g_html_class, JS_DupValue(ctx, html_p));
 
@@ -849,8 +851,10 @@ void html_element_install_protos(JSContext *ctx)
             iframe_install(ctx, p);
         if (!strcmp(HTML_IFACE[i].iface, "HTMLStyleElement"))
             html_style_element_install(ctx, p);
-        if (!strcmp(HTML_IFACE[i].iface, "HTMLScriptElement"))
+        if (!strcmp(HTML_IFACE[i].iface, "HTMLScriptElement")) {
             html_script_install(ctx, p);
+            inner_text_install_script(ctx, p);
+        }
         if (!strcmp(HTML_IFACE[i].iface, "HTMLImageElement"))
             html_image_install(ctx, p);
         if (!strcmp(HTML_IFACE[i].iface, "HTMLBaseElement"))
@@ -1067,6 +1071,7 @@ void html_element_free(JSRuntime *rt)
     autofill_free();
     global_attributes_free();
     html_element_view_free();
+    inner_text_free();
     declarative_shadow_free();
     html_form_free(rt);
     html_dialog_free(rt);

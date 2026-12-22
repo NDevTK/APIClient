@@ -1175,6 +1175,7 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                       `resources` row does not.
                       NOTHING IS PREDICTED HERE ABOUT WHAT ANY OF THE 267 SCORES. */
                    "html/semantics/forms/the-input-element", "html/semantics/forms/the-select-element",
+                   "html/dom/elements/the-innertext-and-outertext-properties",
                    "html/semantics/forms/form-submission-0",
                    /* HTML §7.1.4 "Cross-origin embedder policies", SHIPPED END TO END AND JUDGED BY
                       NOTHING. This engine reads `Cross-Origin-Embedder-Policy` and its report-only sibling
@@ -1822,6 +1823,9 @@ const WPT_OWN_LEVEL = [
   /* `interfaces.html` and `rellist-feature-detection.html`. Naming the standard instead collects 3970 files
      across forms, embedded content and tabular data. */
   "html/semantics",
+  /* The reflection-*.html files, which hold every reflected attribute against its type, and the ARIA reflection
+     ones, on disk because elements/the-innertext-and-outertext-properties is listed above. */
+  "html/dom",
   /* The twelve files at back-forward-cache's own level, on disk because their own `resources` is listed above —
      five files under IndexedDB, fs and webmessaging name its helpers. Its unlisted sibling directories are
      broadcastchannel/ and eligibility/. */

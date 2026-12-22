@@ -62,6 +62,10 @@ bool html_option_selectedness(const lxb_dom_element_t *opt);
    option per read of a state nobody changed. */
 void html_option_set_selectedness(JSContext *ctx, lxb_dom_element_t *opt, bool on);
 
+/* §4.10.10's `text`: the option's collected text (core/html/html_form.h's HtmlOptionText), or the unknown the option
+   was assigned as its text (core/dom/node.h's "textContent" slot). OWNED. */
+JSValue html_option_text(JSContext *ctx, lxb_dom_element_t *opt);
+
 /* §4.10.10's DIRTINESS — "a boolean state, initially false. It controls whether adding or removing the selected
    content attribute has any effect." Set by the `selected` setter and by nothing else in this build; §4.10.7's
    `select.value` and `select.selectedIndex` setters and the user's "pick an option" are its other three writers

@@ -94,6 +94,27 @@ bool html_option_dirtiness(const lxb_dom_element_t *opt)
     return opt_slot(opt, OPT_DIRTINESS, &slot) && slot;
 }
 
+/* Named residual. Not covered: an unknown whose text ASCII white space processing changes, which crosses unprocessed.
+   Next diff builds: core/html/inner_text.c's derivation of an unknown's processed text, over this processing. Absence
+   shows as: `option.text` of an unknown with white space at its ends keeping it. */
+JSValue html_option_text(JSContext *ctx, lxb_dom_element_t *opt)
+{
+    JSValue slot = node_internal_slot(lxb_dom_interface_node(opt), "textContent"), out;
+    HtmlOptionText t;
+    const char *s;
+    size_t n;
+
+    if (concolic_is(slot)) return slot;
+    JS_FreeValue(ctx, slot);
+    html_option_text_begin(&t, lxb_dom_interface_node(opt));
+    while (!html_option_text_done(&t)) html_option_text_step(&t);
+    s = html_option_text_result(&t, &n);
+    out = JS_NewStringLen(ctx, s, n);
+    CHECK(!JS_IsException(out), "an option's text could not be allocated");
+    html_option_text_release(&t);
+    return out;
+}
+
 static void option_set_dirtiness(JSContext *ctx, lxb_dom_element_t *opt)
 {
     if (html_option_dirtiness(opt)) return;

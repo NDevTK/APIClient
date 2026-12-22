@@ -88,6 +88,9 @@
    one question, differing on SVG the first time either changed. */
 bool html_script_is(const lxb_dom_node_t *n);
 
+/* Whether a value is a `script` element's wrapper: the implementation test HTMLScriptElement's members declare. */
+bool html_script_value_is(JSValueConst v);
+
 /* The slot key. Once per runtime, beside the other per-element slot declarations, and released with them —
    the key is a Symbol and its atom is an interned reference, so an agent torn down without this leaves both
    for the runtime's own leak walk to count. */

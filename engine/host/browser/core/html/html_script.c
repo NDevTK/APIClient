@@ -67,7 +67,6 @@ static int     g_load_stepid = -1;   /* script_load_def's id in this agent's run
 /* §4.12.1's `async` SETTER STEPS, declared here because the declaration is the agent's and the init below is
    where an agent's one-per-runtime state is minted; the steps themselves are beside the getter. */
 static JSValue js_script_set_async(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic);
-static bool script_value_is(JSValueConst v);
 static const IdlStepDecl SCRIPT_TEXT_SET_STEP;
 
 static void script_children_changed(JSContext *ctx, lxb_dom_node_t *parent);
@@ -313,10 +312,10 @@ void html_script_init(JSContext *ctx)
     g_id_set_async = idl_setter_id(ctx, IDL_BOOLEAN, false, js_script_set_async, 0);
     /* `attribute (TrustedScript or DOMString) text`. */
     g_id_text_get = node_child_text_getter_id(ctx);
-    idl_this_iface(script_value_is, "HTMLScriptElement");
+    idl_this_iface(html_script_value_is, "HTMLScriptElement");
     g_id_text_set = idl_setter_id_step(ctx, IDL_STRING_UNLESS_IFACE, false, &SCRIPT_TEXT_SET_STEP, 0);
     idl_iface_brand(trusted_type_class(TRUSTED_TYPE_SCRIPT));
-    idl_this_iface(script_value_is, "HTMLScriptElement");
+    idl_this_iface(html_script_value_is, "HTMLScriptElement");
     /* HTML §4.12.1.1 "Processing model"'s children changed steps FOR `script` ELEMENTS — the family is DOM
        §4.2.3 "Mutation algorithms"'s and this standard states this element's — the third of the three doors
        into `prepare`. See
@@ -630,7 +629,7 @@ static const IdlStepDecl SCRIPT_TEXT_SET_STEP = {
     .script_forbidden = script_text_set_script_forbidden
 };
 
-static bool script_value_is(JSValueConst v)
+bool html_script_value_is(JSValueConst v)
 {
     return html_script_is(node_of(v));
 }

@@ -461,21 +461,6 @@ void html_option_text_release(HtmlOptionText *t)
     memset(t, 0, sizeof *t);
 }
 
-static JSValue option_collect_text(JSContext *ctx, lxb_dom_node_t *root)
-{
-    HtmlOptionText t;
-    const char *s;
-    size_t n;
-    JSValue r;
-
-    html_option_text_begin(&t, root);
-    while (!html_option_text_done(&t)) html_option_text_step(&t);
-    s = html_option_text_result(&t, &n);
-    r = JS_NewStringLen(ctx, s, n);
-    html_option_text_release(&t);
-    return r;
-}
-
 /* §4.10.10 The option element's `label` GETTER STEPS, which are NOT a reflection and were a `REFLECT_STRING`
  * row: "Let attribute be this's label attribute. If attribute is null, then return this's label. Return
  * attribute's value." — over the section's own definition of the noun: "The label of an option element is the
@@ -513,7 +498,7 @@ static JSValue js_option_label(JSContext *ctx, JSValueConst this_val, int magic)
     /* Step 2: "If attribute is null, then return this's label" — and with no attribute at all, the definition's
        first arm cannot apply, so its "otherwise" is the whole of the answer. */
     JS_FreeValue(ctx, attribute);
-    return option_collect_text(ctx, n);
+    return html_option_text(ctx, lxb_dom_interface_element(n));
 }
 
 /* §2.6.2's `[ReflectSetter]` half: the setter reflects and writes the content attribute. */
@@ -643,7 +628,7 @@ static JSValue js_ctrl_get_value(JSContext *ctx, JSValueConst this_val, int magi
     /* §4.10.10: "The value of an option element is the value of the `value` content attribute, if there is one,
        or, if there is not, the result of COLLECT OPTION TEXT given this and false." */
     if (magic == CTRL_OPTION && !has_attr(el, "value"))
-        return option_collect_text(ctx, lxb_dom_interface_node(el));
+        return html_option_text(ctx, el);
     a = attr_of(el, "value", &len);
     return a ? JS_NewStringLen(ctx, a, len) : JS_NewStringLen(ctx, "", 0);
 }

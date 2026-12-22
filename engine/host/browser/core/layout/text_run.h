@@ -73,6 +73,7 @@
 #include "core/fonts/harfbuzz_shaper.h"
 #include "core/fonts/run_segmenter.h"
 #include "core/layout/line_break.h"
+#include "core/layout/white_space.h"
 
 /* The run is a sequence of items, four kinds of which only one is text.
  *
@@ -128,23 +129,6 @@ typedef enum {
     TEXT_RUN_SIZE_MIN_CONTENT = 0,
     TEXT_RUN_SIZE_MAX_CONTENT = 1,
 } TextRunSizeBasis;
-
-/* What css-text-3 §4.1 makes of a white space character (a space or a tab; a segment break is a forced break or
-   a space by then), which decides how it meets a line's two ends in §4.1.2:
-     COLLAPSIBLE  §4.1.1's surviving space of a collapsed run: removed at the beginning and at the end of a line.
-     PRESERVED    `pre`: content like any other character.
-     HANGS        `pre-wrap`: kept at the beginning of a line; at the end it hangs, so it keeps its advance and
-                  is left out of the line's size (its fit, and min-content). §4.1.2 hangs it conditionally before
-                  a forced break, which counts it in max-content.
-     BREAKS       `break-spaces`: "cannot hang nor have their advance width collapsed", and there is a soft wrap
-                  opportunity after each one. */
-typedef enum {
-    TEXT_RUN_SPACE_NONE = 0,
-    TEXT_RUN_SPACE_COLLAPSIBLE,
-    TEXT_RUN_SPACE_PRESERVED,
-    TEXT_RUN_SPACE_HANGS,
-    TEXT_RUN_SPACE_BREAKS,
-} TextRunSpace;
 
 /* One item of the collected run. Its element travels with it because the run crosses elements and both
    properties read are per-element: css-values-4 §6.1.1's advance measure is over "the element on which it is
@@ -310,8 +294,7 @@ void text_run_measure_init(TextRunMeasure *m);
 typedef struct {
     lxb_dom_element_t *style;
     const lxb_char_t *p, *end;              /* the node's bytes still to decode */
-    bool preserve_breaks, wraps;            /* css-text-3 §3's `white-space`, read once per node */
-    TextRunSpace space;                     /* what that value makes of this node's spaces and tabs */
+    WhiteSpaceRules rules;                  /* css-text-3 §3's `white-space`, read once per node */
     const lxb_dom_node_t *src;              /* the Text node, or NULL for supplied characters */
     uint32_t units;                         /* DOM code units of `src` decoded before `p` */
 } TextRunText;

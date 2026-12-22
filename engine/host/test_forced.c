@@ -2300,6 +2300,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/valignline.h"
 #include "fixture/imgpending.h"
 #include "fixture/imagebutton.h"
+#include "fixture/innertext.h"
 #include "fixture/scrollarea.h"
 #include "fixture/formchain.h"
 #include "fixture/flexwide.h"
@@ -2998,6 +2999,7 @@ TF_DOCS[] = {
     { "valignline", HTML_VALIGNLINE },
     { "imgpending", HTML_IMGPENDING },
     { "imagebutton", HTML_IMAGEBUTTON },
+    { "innertext", HTML_INNERTEXT },
     { "scrollarea", HTML_SCROLLAREA },
     { "formchain", HTML_FORMCHAIN },
     { "flexwide", HTML_FLEXWIDE },
