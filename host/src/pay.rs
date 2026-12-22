@@ -4,6 +4,8 @@
 //! stderr as one `@SEND` JSON line (fetch.rs writes them) and every answer as one `@PAID` line, so a run states
 //! its own egress.
 
+use std::time::Instant;
+
 use url::Url;
 
 use apiclient_engine::abi::RequestIdentity;
@@ -91,6 +93,7 @@ pub fn seed_request(seed: &str, cache_mode: CacheMode) -> FetchRequest {
         unsafe_request: false,
         use_cors_preflight: false,
         cache_mode,
+        not_before: Instant::now(),
         client: None,
         role: Role::Person,
     }
@@ -211,7 +214,7 @@ fn say(p: &PendingLine, verdict: &str, detail: &str) {
     );
 }
 
-/// One `qjs_pending` line of instance `at`, parsed, judged and fetched for. An answer the engine is owed is
+/// One `qjs_pending` line of instance `at`, parsed, judged and fetched for; it leaves no sooner than `not_before`. An answer the engine is owed is
 /// always given (a reply, a network error or a refusal); an Err is a statement outside the engine's grammar,
 /// which ends the session.
 pub fn pay_line(
@@ -220,6 +223,7 @@ pub fn pay_line(
     zone: &mut ZoneFetch,
     reg: &Registry,
     at: InstanceId,
+    not_before: Instant,
     p: PendingLine,
 ) -> Result<Paying, EngineFailure> {
     let line = p.line.clone();
@@ -314,6 +318,7 @@ pub fn pay_line(
             unsafe_request: p.destination.is_empty() && mode != Mode::Websocket,
             use_cors_preflight: false,
             cache_mode: CacheMode::Default,
+            not_before,
             client: Some(doc.clone()),
             role,
         },

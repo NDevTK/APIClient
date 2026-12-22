@@ -7,7 +7,7 @@ use base64::engine::general_purpose::STANDARD;
 
 use crate::egress_policy::{Body, Bytes, Driven, Pinned, Reach};
 
-/// The seventeen fields of one line, in the engine's order. `line` is the line verbatim, which `qjs_decline`
+/// The eighteen fields of one line, in the engine's order. `line` is the line verbatim, which `qjs_decline`
 /// answers and whose identity fields `qjs_provide` hands back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingLine {
@@ -34,6 +34,8 @@ pub struct PendingLine {
     /// Fetch §2.2.5 Requests' keepalive, true when any request the line folds has it: the send may outlive its
     /// asking documents (Fetch §2.4 Fetch groups).
     pub keepalive: bool,
+    /// The asking flow's reply clock at the ask (solver/engine.h's engine_loop_clock), the earliest of the folded.
+    pub asked: u64,
     /// The asking documents, by world name.
     pub askers: Vec<String>,
     pub url: String,
@@ -103,6 +105,13 @@ fn occurrence_word(w: &str) -> bool {
         && w.parse::<i32>().is_ok()
 }
 
+/// A reply clock as the engine states one (solver/engine.h's engine_notice_clock): a decimal count with no leading zero.
+pub fn clock_of(w: &str) -> Option<u64> {
+    (w == "0" || (!w.starts_with('0') && w.bytes().all(|b| b.is_ascii_digit())))
+        .then(|| w.parse().ok())
+        .flatten()
+}
+
 fn digest_word(w: &str) -> bool {
     w == "-"
         || (w.len() == 64
@@ -113,10 +122,10 @@ fn digest_word(w: &str) -> bool {
 impl PendingLine {
     /// One line without its newline, or the clause that refuses it.
     pub fn parse(line: &str) -> Result<PendingLine, String> {
-        let f: Vec<&str> = line.splitn(17, '\t').collect();
-        if f.len() != 17 {
+        let f: Vec<&str> = line.splitn(18, '\t').collect();
+        if f.len() != 18 {
             return Err(format!(
-                "a pending line carries {} fields where the grammar has 17",
+                "a pending line carries {} fields where the grammar has 18",
                 f.len()
             ));
         }
@@ -183,9 +192,12 @@ impl PendingLine {
             "-" => false,
             v => return bad("keepalive", v),
         };
-        let askers: Vec<String> = f[15].split(',').map(str::to_owned).collect();
+        let Some(asked) = clock_of(f[15]) else {
+            return bad("asking clock", f[15]);
+        };
+        let askers: Vec<String> = f[16].split(',').map(str::to_owned).collect();
         if askers.iter().any(String::is_empty) {
-            return bad("asking documents", f[15]);
+            return bad("asking documents", f[16]);
         }
         Ok(PendingLine {
             line: line.to_owned(),
@@ -204,8 +216,9 @@ impl PendingLine {
             occurrence: f[12].to_owned(),
             address,
             keepalive,
+            asked,
             askers,
-            url: f[16].to_owned(),
+            url: f[17].to_owned(),
         })
     }
 
@@ -357,7 +370,7 @@ mod tests {
     use super::*;
 
     const LINE: &str = "GET\tscript\tparser\tobserved\tunpinned\tundriven\tsame-origin\tno-cors\t\
-                        strict-origin-when-cross-origin\thttps://a.test/\t-\t-\t0\tconcrete\t-\td1\thttps://a.test/x.js";
+                        strict-origin-when-cross-origin\thttps://a.test/\t-\t-\t0\tconcrete\t-\t250\td1\thttps://a.test/x.js";
 
     #[test]
     fn a_line_and_its_refusals() {
@@ -366,11 +379,11 @@ mod tests {
         assert_eq!(p.askers, ["d1"]);
         assert!(!p.keepalive);
         assert!(
-            PendingLine::parse(&LINE.replace("\t-\td1", "\tkeepalive\td1"))
+            PendingLine::parse(&LINE.replace("\t-\t250", "\tkeepalive\t250"))
                 .unwrap()
                 .keepalive
         );
-        assert!(PendingLine::parse(&LINE.replace("\t-\td1", "\tyes\td1")).is_err());
+        assert!(PendingLine::parse(&LINE.replace("\t-\t250", "\tyes\t250")).is_err());
         assert!(!p.has_content());
         assert!(PendingLine::parse(&LINE.replace("parser", "script")).is_err());
         assert!(PendingLine::parse(&LINE.replace("no-cors", "nope")).is_err());

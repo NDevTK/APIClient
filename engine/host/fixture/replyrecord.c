@@ -47,13 +47,13 @@ static int tf_rt_hold(const char *abs, const char *const pair[8]) {
 
 static int tf_rt_holds(const char *line) {
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
+    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *asked, *askers;
     char *one = strdup(line);
     int held = 0;
 
     CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
     engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
+                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &asked, &askers, &url);
     for (int i = 0; i < g_tf_rt.n && !held; i++) held = tf_rt_same(i, method, occurrence, url);
     free(one);
     return held;
@@ -105,13 +105,13 @@ static int tf_rw_hold(const char *abs, const char *const pair[8]) {
 
 static int tf_rw_holds(const char *line) {
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
+    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *asked, *askers;
     char *one = strdup(line);
     int held;
 
     CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
     engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
+                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &asked, &askers, &url);
     held = g_tf_rw.pair[0] != NULL && !strcmp(method, g_tf_rw.pair[0]) && !strcmp(occurrence, g_tf_rw.pair[6]) &&
            !strcmp(url, g_tf_rw.pair[7]);
     free(one);

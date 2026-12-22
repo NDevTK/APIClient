@@ -199,8 +199,8 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, residue, arriv
     return [p, u8.length];
   };
   /* KEYED ON THE REQUEST: `qjs_pending` answers `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>
-     CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>KEEPALIVE<TAB>ASKERS<TAB>
-     URL` lines and the delivery matches the identity (`id`: method, mode, referrer policy, referrer, headers, body,
+     CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>KEEPALIVE<TAB>ASKED<TAB>
+     ASKERS<TAB>URL` lines and the delivery matches the identity (`id`: method, mode, referrer policy, referrer, headers, body,
      occurrence, url), so a GET and a POST to one address are two questions with two replies. */
   const provide = (id, reply, body) => {
     const [p, n] = bs(body);
@@ -441,10 +441,10 @@ async function service(e) {
   if (r === STEP_PARKING) return { step: r };
   for (const line of e.str('qjs_pending').split('\n').filter(Boolean)) {
     const t = line.split('\t');
-    if (t.length !== 17 || t.some((x, i) => i !== 1 && i !== 8 && x === ''))
+    if (t.length !== 18 || t.some((x, i) => i !== 1 && i !== 8 && x === ''))
       fail('a pending line is not `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>' +
            'DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>' +
-           `ADDRESS<TAB>KEEPALIVE<TAB>ASKERS<TAB>URL\`: ${line} — ` +
+           `ADDRESS<TAB>KEEPALIVE<TAB>ASKED<TAB>ASKERS<TAB>URL\`: ${line} — ` +
            'the empty DESTINATION is Fetch §2.2.5\'s own default and the empty REFERRER POLICY is Referrer ' +
            'Policy §3\'s, and they are the fields that may be empty');
     /* THE DESTINATION IS NOT NAMED HERE, AND THAT IS A STATEMENT. It is the CORB class — whether a reply may
@@ -461,7 +461,7 @@ async function service(e) {
     /* THE ASKERS are skipped for the pinned mark's reason: they name the documents a firing policy judges the
        request by, and this driver fires nothing. */
     const [method, , initiator, provenance, pinned, driven, , mode, referrerPolicy, referrer, headersKey, bodyKey,
-           occurrence, , , , u] = t;
+           occurrence, , , , , u] = t;
     /* THIS DRIVER ANSWERS EVERY PARK WHATEVER IT SAYS ABOUT ITSELF — its fixtures' fetches are named `/hold`,
        `/resume`, `/got` and `/closed` and the reply is `{}` served out of a literal, so there is no network
        here for a firing policy to be about. The vocabularies are checked because a driver that read a field it
@@ -510,17 +510,14 @@ async function service(e) {
      `navigable.create` came to be answered with "not created". An unanswered one keeps being reported, which is
      visible in a way a wrong answer is not. */
   for (const l of e.str('qjs_host_requests').split('\n').filter(Boolean)) {
-    /* `id<TAB>asker<TAB>op`; the asker is a firing policy's input and this driver fires nothing. */
-    const t1 = l.indexOf('\t'), t2 = t1 > 0 ? l.indexOf('\t', t1 + 1) : -1;
-    if (t2 <= t1 + 1)
-      fail(`a host request line is not \`id<TAB>asker<TAB>op\`: ${l} — engine_host_requests names the asking ` +
-           'document on every record');
-    /* A cross-agent operation's listing ends in the asking flow's clock (engine.c's host_request_ask), which this
+    /* `id<TAB>asker<TAB>clock<TAB>op`; the asker is a firing policy's input and this driver fires nothing. */
+    const t1 = l.indexOf('\t'), t2 = t1 > 0 ? l.indexOf('\t', t1 + 1) : -1, t3 = t2 > 0 ? l.indexOf('\t', t2 + 1) : -1;
+    if (t2 <= t1 + 1 || !/^[0-9]+$/.test(l.slice(t2 + 1, t3)))
+      fail(`a host request line is not \`id<TAB>asker<TAB>clock<TAB>op\`: ${l} — engine_host_requests names the ` +
+           'asking document and its clock on every record');
+    /* `sent` is the asking flow's clock, the point its world vector is read at (qjs_perform's `sent`), which this
        driver does not place on the performer's path: each is performed due at 0, as each post is routed. */
-    const listed = l.slice(t2 + 1), timed = listed.startsWith('windowproxy.') || listed.startsWith('object.');
-    const id = +l.slice(0, t1), op = timed ? listed.slice(0, listed.lastIndexOf('\t')) : listed;
-    /* The asking flow's clock, the point its world vector is read at (qjs_perform's `sent`). */
-    const sent = timed ? listed.slice(listed.lastIndexOf('\t') + 1) : '';
+    const id = +l.slice(0, t1), sent = l.slice(t2 + 1, t3), op = l.slice(t3 + 1);
     /* A CROSS-AGENT OPERATION IS RECORDED THE FIRST TIME IT IS ASKED and never answered here, because there is
        nothing in the ABI to ask the peer WITH. It is not skipped silently: leaving it out of the accounting is
        how a seam whose read half has never run reports OK. */

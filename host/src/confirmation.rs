@@ -140,6 +140,7 @@ fn grant_lines(
     let foot = [
         String::new(),
         "Later requests there holding only permitted values leave too.".to_owned(),
+        "Each leaves no sooner than a browser would send it.".to_owned(),
     ];
     let fits = cols >= 24 && required.len() + foot.len() < room as usize;
     if !fits {

@@ -1,4 +1,4 @@
-//! Answering what the engine asks the zone by rendezvous (qjs_host_requests): each `id<TAB>asker<TAB>op` line is
+//! Answering what the engine asks the zone by rendezvous (qjs_host_requests): each `id<TAB>asker<TAB>clock<TAB>op` line is
 //! read as untrusted input, judged against the zone's record of its asking document in the asking instance, and
 //! answered with qjs_host_reply or refused with qjs_host_decline in the zone's own words. A line the zone
 //! refuses is answered at once; one it fetches for is answered when the fetch ends (`answered`), written into
@@ -7,6 +7,7 @@
 //! (session.rs's ask_operation) and never reaches this file.
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -19,7 +20,7 @@ use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{
     Actor, Body, Bytes, Driven, Marks, Pinned, Reach, Role, Stated, marks_contract,
 };
-use apiclient_zone::pending::{PendingLine, forbidden_request_header};
+use apiclient_zone::pending::{PendingLine, clock_of, forbidden_request_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use apiclient_zone::xhr_send::XhrSend;
 
@@ -285,13 +286,24 @@ fn decline(req: u32, reason: &str) -> Owed {
     }
 }
 
-/// A qjs_host_requests line split as its rendezvous id, asking document and op; an Err is a line outside the
-/// engine's grammar.
-pub fn split_line(line: &str) -> Result<(u32, &str, &str), EngineFailure> {
-    let mut f = line.splitn(3, '\t');
-    let (Some(id), Some(asker), Some(op)) = (f.next(), f.next(), f.next()) else {
+/// A qjs_host_requests line, `id<TAB>asker<TAB>clock<TAB>op`: its rendezvous id, the asking document, the asking flow's
+/// reply clock and what is asked.
+#[derive(Clone, Copy)]
+pub struct HostRequest<'a> {
+    pub req: u32,
+    pub asker: &'a str,
+    pub clock: u64,
+    pub op: &'a str,
+}
+
+/// `line` split; an Err is a line outside the engine's grammar.
+pub fn split_line(line: &str) -> Result<HostRequest<'_>, EngineFailure> {
+    let mut f = line.splitn(4, '\t');
+    let (Some(id), Some(asker), Some(clock), Some(op)) =
+        (f.next(), f.next(), f.next().and_then(clock_of), f.next())
+    else {
         return Err(EngineFailure(format!(
-            "a host request line is not `id<TAB>asker<TAB>op`: {line:?}"
+            "a host request line is not `id<TAB>asker<TAB>clock<TAB>op`: {line:?}"
         )));
     };
     let req: u32 = id
@@ -299,17 +311,23 @@ pub fn split_line(line: &str) -> Result<(u32, &str, &str), EngineFailure> {
         .ok()
         .filter(|&r| r != 0)
         .ok_or_else(|| EngineFailure(format!("a host request names the id `{id}`")))?;
-    Ok((req, asker, op))
+    Ok(HostRequest {
+        req,
+        asker,
+        clock,
+        op,
+    })
 }
 
-/// Rendezvous `req` of instance `at`'s document `asker`, `op` its request, judged; an Err is a record outside
-/// the engine's grammar.
+/// Rendezvous `req` of instance `at`'s document `asker`, `op` its request, judged, which leaves no sooner than
+/// `not_before`; an Err is a record outside the engine's grammar.
 pub fn answer(
     net: &mut NetProcess,
     zone: &mut ZoneFetch,
     reg: &Registry,
     at: InstanceId,
-    (req, asker, op): (u32, &str, &str),
+    HostRequest { req, asker, op, .. }: HostRequest<'_>,
+    not_before: Instant,
 ) -> Result<Asked, EngineFailure> {
     let verb = op.split('\t').next().unwrap_or(op);
     // A rendezvous speaks as its asking document, which must be one this zone seated in the asking instance or
@@ -333,7 +351,7 @@ pub fn answer(
     if let Some(record) = op.strip_prefix("xhr.send\t") {
         let x = XhrSend::parse(record).map_err(|e| EngineFailure(format!("{e}: {op:?}")))?;
         contract(x.provenance, x.driven, x.pinned)?;
-        return answer_xhr_send(net, zone, seated, req, x, role);
+        return answer_xhr_send(net, zone, seated, req, x, role, not_before);
     }
     let Some(args) = op.strip_prefix("document.fetch\t") else {
         apiclient_check::dfail!(&format!(
@@ -395,6 +413,7 @@ pub fn answer(
             unsafe_request: false,
             use_cors_preflight: false,
             cache_mode: CacheMode::Default,
+            not_before,
             client: Some(doc.clone()),
             role,
         },
@@ -563,6 +582,7 @@ fn answer_xhr_send(
     req: u32,
     x: XhrSend,
     role: Role,
+    not_before: Instant,
 ) -> Result<Asked, EngineFailure> {
     if let Some(h) = x
         .content
@@ -616,6 +636,7 @@ fn answer_xhr_send(
             unsafe_request: true,
             use_cors_preflight: x.use_cors_preflight,
             cache_mode: CacheMode::Default,
+            not_before,
             client: Some(doc.clone()),
             role,
         },

@@ -144,6 +144,9 @@ pub const ENGINE_STEP_YIELD: i32 = 2;
 pub const ENGINE_STEP_STALLED: i32 = 3;
 pub const ENGINE_STEP_PARKING: i32 = 4;
 
+/// The units of work one millisecond of an instance's clock stands for (engine/host/browser/core/timing/event_loop.h).
+pub const EVENT_LOOP_WORK_PER_MS: f64 = 100_000.0;
+
 fn i32_of(v: &Val) -> i32 {
     match v {
         Val::I32(x) => *x,

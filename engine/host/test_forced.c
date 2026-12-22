@@ -1567,7 +1567,7 @@ int tf_payments(void) { return g_tf_payments; }
 
 
 int tf_line_same_request(const char *a, const char *b) {
-    const char *f[2][17];
+    const char *f[2][18];
     char *c[2] = { strdup(a), strdup(b) };
     int same = 1;
 
@@ -1575,10 +1575,10 @@ int tf_line_same_request(const char *a, const char *b) {
     for (int k = 0; k < 2; k++)
         engine_pending_split(c[k], &f[k][0], &f[k][1], &f[k][2], &f[k][3], &f[k][4], &f[k][5], &f[k][6],
                              &f[k][7], &f[k][8], &f[k][9], &f[k][10], &f[k][11], &f[k][12], &f[k][13], &f[k][14],
-                             &f[k][15], &f[k][16]);
+                             &f[k][15], &f[k][16], &f[k][17]);
     /* METHOD, MODE, REFERRER_POLICY, REFERRER, HEADERS, BODY, OCCURRENCE, URL. */
     for (int i = 0; i < 8 && same; i++) {
-        static const int at[8] = { 0, 7, 8, 9, 10, 11, 12, 16 };
+        static const int at[8] = { 0, 7, 8, 9, 10, 11, 12, 17 };
         same = !strcmp(f[0][at[i]], f[1][at[i]]);
     }
     free(c[0]);
@@ -1873,7 +1873,7 @@ static int fixture_provide(JSContext *ctx) {
         size_t len = nl ? (size_t)(nl - urls) : strlen(urls);
         char *one = malloc(len + 1), *whole;
         const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-        const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
+        const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *asked, *askers;
         PendRequestKey key;
         UrlRecord rec;
         TfAsk ask;
@@ -1886,7 +1886,7 @@ static int fixture_provide(JSContext *ctx) {
         whole = strndup(urls, len);
         CHECK(whole, "the fixture could not keep the line it is answering");
         /* The line is `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>
-           MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>KEEPALIVE<TAB>ASKERS<TAB>URL` and it
+           MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>KEEPALIVE<TAB>ASKED<TAB>ASKERS<TAB>URL` and it
            is split by the
            engine's own splitter — the reply seam is keyed on the pair, so a fixture that answered the whole
            line as an address would match nothing. THIS FIXTURE ANSWERS EVERY PARK WHATEVER IT SAYS ABOUT
@@ -1895,7 +1895,7 @@ static int fixture_provide(JSContext *ctx) {
            what a fixture is for; the DESTINATION's is asserted inside the splitter against Fetch §2.2.5's own
            enumeration, which is too long to restate at each host and is one table for that reason. */
         engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                             &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
+                             &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &asked, &askers, &url);
         key = (PendRequestKey){ method, mode, referrer_policy, referrer, headers_key, body_key, occurrence, url };
         DCHECK(!strcmp(driven, PENDING_DRIVEN_YES) || !strcmp(driven, PENDING_DRIVEN_NO),
                "the pending join stated a drive mark that is neither token engine.h declares");
@@ -7924,11 +7924,12 @@ static int tf_xhr_declined(const char *op, size_t len) {
 
 
 /* The provider's statement of which host requests it holds (engine_set_provider_host_holds), over one
-   `id<TAB>asker<TAB>op` record. */
+   `id<TAB>asker<TAB>clock<TAB>op` record. */
 static int tf_host_holds(const char *record) {
     const char *t1 = strchr(record, '\t'), *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
 
-    DCHECK(t2 != NULL, "an outstanding host request did not arrive as `id<TAB>asker<TAB>op`");
+    if (t2) t2 = strchr(t2 + 1, '\t');
+    DCHECK(t2 != NULL, "an outstanding host request did not arrive as `id<TAB>asker<TAB>clock<TAB>op`");
     return t2 != NULL && g_tf_host && g_tf_host->holds_host_request && g_tf_host->holds_host_request(t2 + 1);
 }
 
@@ -7942,9 +7943,11 @@ static int hostreq_answer_all(JSContext *ctx)
     tf_notices_drain();
 
     while (*p) {
-        /* `tab` is the TAB before the operation, past the asking document, which this fixture judges nothing by. */
+        /* `tab` is the TAB before the operation, past the asking document and its clock, which this fixture judges
+           nothing by. */
         const char *idtab = strchr(p, '\t');
-        const char *tab = idtab ? strchr(idtab + 1, '\t') : NULL;
+        const char *asktab = idtab ? strchr(idtab + 1, '\t') : NULL;
+        const char *tab = asktab ? strchr(asktab + 1, '\t') : NULL;
         const char *end = strchr(p, '\n');
         uint32_t id;
         /* A RECORD THIS LOOP CANNOT PARSE IS NOT A REASON TO STOP ANSWERING THE REST OF THEM. This was a bare
@@ -7952,11 +7955,11 @@ static int hostreq_answer_all(JSContext *ctx)
            exactly the symptom that has no symptom: those flows stay blocked at the call site that asked, the
            census reports them under `blocked` like any flow that is merely waiting, and nothing anywhere
            distinguishes "the host has not answered yet" from "the host walked past this one and never will".
-           engine_host_requests writes `id<TAB>asker<TAB>op<NL>` and nothing else, so a record without all three
+           engine_host_requests writes `id<TAB>asker<TAB>clock<TAB>op<NL>` and nothing else, so a record without all four
            is a join this host cannot read — an op carrying a newline is how that happens — and it is a defect in the
            record, not a condition to tolerate. */
-        DCHECK(tab != NULL && end != NULL && tab > idtab + 1 && tab < end,
-               "an outstanding host request did not arrive as `id<TAB>asker<TAB>op<NL>` — every record after it "
+        DCHECK(tab != NULL && end != NULL && tab > asktab + 1 && tab < end,
+               "an outstanding host request did not arrive as `id<TAB>asker<TAB>clock<TAB>op<NL>` — every record after it "
                "in this join goes unanswered, and each of those is a flow suspended mid-frame at the read that asked, "
                "with nothing but a `blocked` count to say it is never coming back");
         if (!tab || !end) break;
@@ -7980,20 +7983,17 @@ static int hostreq_answer_all(JSContext *ctx)
                 /* THE PEER'S HALF of §7.2.5.1's cross-instance [[Get]]. A real host routes this to the
                    instance holding that document and answers under the named world; this fixture stands in for
                    that peer exactly as it stands in for the network, so the SUSPEND/RESUME path is exercised
-                   end to end without a second instance. The member is the field before the asking clock,
-                   which ends every listed operation (engine.c's host_request_ask): a `windowproxy.get` is
+                   end to end without a second instance. The member is the last field: a `windowproxy.get` is
                    `<verb> <doc> <world> <marks> <addressee> <member>` and nothing follows the member, which is a
                    property of THIS verb (`object.apply` ends in a variadic argument list). */
-                /* BOUNDED TO THIS RECORD. The joined buffer is `id<TAB>asker<TAB>op<NL>` repeated, so it is NOT
+                /* Bounded to this record: the joined buffer is `id<TAB>asker<TAB>clock<TAB>op<NL>` repeated, so it is NOT
                    NUL-terminated at the newline — an strrchr from the op start finds the last tab in every
                    record that follows, and the member read was a field of some later request. Scan back from
                    this record's end instead. */
-                const char *last = end, *mend;
+                const char *last = end;
                 size_t mlen;
                 while (last > tab && last[-1] != '\t') last--;
-                mend = last - 1;
-                for (last = mend; last > tab && last[-1] != '\t'; ) last--;
-                mlen = (size_t)(mend - last);
+                mlen = (size_t)(end - last);
                 v = (mlen == 6 && !memcmp(last, "closed", 6)) ? JS_FALSE
                   : (mlen == 6 && !memcmp(last, "length", 6)) ? JS_NewInt32(ctx, 0)
                                                               : JS_NULL;
@@ -10804,14 +10804,14 @@ TfColdLate g_tf_late;
 int tf_cold_late_answer(JSContext *ctx, char *line, const char *abs) {
     static const char rbody[] = "{\"region\":\"us-west-2\"}";
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
+    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *asked, *askers;
     HeaderList eh = { 0 };
     PendRequestKey key;
     JSValue reply;
     int filled;
 
     engine_pending_split(line, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials, &mode,
-                         &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
+                         &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &asked, &askers, &url);
     key = (PendRequestKey){ method, mode, referrer_policy, referrer, headers_key, body_key, occurrence, url };
     header_list_append(&eh, "x-echo-method", method);
     reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), &abs, 1, "application/json", "basic");
@@ -18844,13 +18844,13 @@ static void abi_say_fetches(const char *s, const char *stop)
 
         if (l) {
             const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-            const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
+            const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *asked, *askers;
             char *one = strndup(s, l), *b64 = NULL;
 
             CHECK(one != NULL, "OOM reading a pending line for its request's content");
             engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven,
                                  &credentials, &mode, &referrer_policy, &referrer, &headers_key, &body_key,
-                                 &occurrence, &address, &keepalive, &askers, &url);
+                                 &occurrence, &address, &keepalive, &asked, &askers, &url);
             if (strcmp(headers_key, "-") || strcmp(body_key, "-")) {
                 const char *text = qjs_request(method, mode, referrer_policy, referrer, headers_key, body_key,
                                                occurrence, url);

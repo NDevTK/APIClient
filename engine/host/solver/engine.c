@@ -850,6 +850,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
        pending.h's JS_NULL is one this door never ran on. */
     pending_set(e, PEND_CREDENTIALS, JS_NewString(ctx, fetch_credentials_token(req->credentials)));
     pending_set(e, PEND_KEEPALIVE, JS_NewBool(ctx, req->keepalive));
+    pending_set_int(e, PEND_ASKED, engine_loop_clock());
     if (req->initiator_type) {
         JSValue named = JS_NewString(ctx, use_url);
 
@@ -1800,21 +1801,8 @@ static uint32_t host_request_ask(JSContext *ctx, const char *op) {
     /* A synchronous cross-agent read names a request id and no markup. */
     e = pending_push(&f->pending, FLOW_PENDING_HOSTREQ, flow_path_forced(f), flow_path_pinned(f), flow_path_driven(f),
                      /*parser_inserted*/0, flow_work_seq_next(), flow_entry_next(f));
-    /* A cross-agent operation ends in the asking flow's reply clock, as a post's notice does (engine_notice_clock):
-       the zone places the question's due point on the performer's line from it and strips it before routing. */
-    if (remote_op_names_operation(op)) {
-        char clock[ENGINE_CLOCK_TOKEN_CAP];
-        char *timed;
-
-        engine_notice_clock(clock);
-        timed = reclaim_malloc(strlen(op) + strlen(clock) + 2);
-        CHECK(timed != NULL, "engine: OOM stating a cross-agent operation's asking moment");
-        sprintf(timed, "%s\t%s", op, clock);
-        pending_set(e, PEND_OP, JS_NewString(ctx, timed));
-        free(timed);
-    } else {
-        pending_set(e, PEND_OP, JS_NewString(ctx, op));
-    }
+    pending_set(e, PEND_OP, JS_NewString(ctx, op));
+    pending_set_int(e, PEND_ASKED, engine_loop_clock());
     /* Which document asked: the realm the operation was entered with. The trusted zone judges the request
        against that document's record (engine_host_requests). */
     pending_set_int(e, PEND_DOC, (int)document_environment_doc(ctx));
@@ -2145,7 +2133,7 @@ static const char *engine_asker_name(JSValueConst p);
    by engine_host_requests, under the host name and asker it was shown with, until the zone answers or refuses
    it, and that answer reaches no flow. Host-side scheduler state beside the outstanding set: no delta captures
    it, and it ends with the session. */
-typedef struct { uint32_t id; char *asker; char *op; } HandedSend;
+typedef struct { uint32_t id; char *asker; char *op; int64_t asked; } HandedSend;
 static HandedSend *g_handed;
 static int g_handed_n, g_handed_cap;
 
@@ -2206,6 +2194,7 @@ static void host_send_hand(JSContext *ctx, const Flow *f, JSValueConst e) {
         g_handed[g_handed_n].id = id;
         g_handed[g_handed_n].asker = strdup(engine_asker_name(e));
         g_handed[g_handed_n].op = strdup(op);
+        g_handed[g_handed_n].asked = pending_get_int(e, PEND_ASKED);
         CHECK(g_handed[g_handed_n].asker && g_handed[g_handed_n].op, "engine: OOM keeping a handed send");
         g_handed_n++;
     }
@@ -2839,8 +2828,9 @@ static int listed_add(uint32_t id) {
     return 1;
 }
 
-/* What the host still owes, as `id\tasker\top\n` records, `asker` being the asking document's name
-   (engine_asker_name). Pulled each step like the pending URLs. Two identical cross-agent questions from two
+/* What the host still owes, as `id\tasker\tclock\top\n` records, `asker` being the asking document's name
+   (engine_asker_name) and `clock` the asking flow's reply clock at the ask: the zone places a cross-agent question's
+   due point on the performer's line by it, and sends no network request before real time reaches it. Pulled each step like the pending URLs. Two identical cross-agent questions from two
    flows are two questions, each answered under its own world; a network send a fork shared is one question its
    registers all name, listed once. */
 const char *engine_host_requests(void) {
@@ -2866,8 +2856,8 @@ const char *engine_host_requests(void) {
             JSValue o;
             const char *s, *asker;
             size_t ol = 0, al;
-            char idbuf[24];
-            int idlen;
+            char idbuf[24], clock[ENGINE_CLOCK_TOKEN_CAP];
+            int idlen, cl;
             /* "Can the host still be asked" (host_entry_askable), not "is this flow still waiting": a refused
                rendezvous is also unanswered, and re-joined it would be declined again and abort at
                engine_host_decline's `!pending_entry_declined`; one its trail answers would be sent again. */
@@ -2891,16 +2881,19 @@ const char *engine_host_requests(void) {
             idlen = snprintf(idbuf, sizeof idbuf, "%u\t", (uint32_t)pending_get_int(p, PEND_REQ_HOST));
             asker = engine_asker_name(p);
             al = strlen(asker);
+            cl = snprintf(clock, sizeof clock, "%lld", (long long)pending_get_int(p, PEND_ASKED));
             o = pending_get(p, PEND_OP);
             s = JS_ToCStringLen(pending_ctx(), &ol, o);
             DCHECK(s != NULL, "an outstanding host request has no text — the host routes on it");
-            while (n_out + (size_t)idlen + al + ol + 3 > cap) {
+            while (n_out + (size_t)idlen + al + (size_t)cl + ol + 4 > cap) {
                 cap *= 2;
                 join = realloc(join, cap);
                 CHECK(join, "engine: OOM growing the outstanding-request join");
             }
             memcpy(join + n_out, idbuf, (size_t)idlen); n_out += (size_t)idlen;
             memcpy(join + n_out, asker, al); n_out += al;
+            join[n_out++] = '\t';
+            memcpy(join + n_out, clock, (size_t)cl); n_out += (size_t)cl;
             join[n_out++] = '\t';
             memcpy(join + n_out, s, ol); n_out += ol;
             join[n_out++] = '\n';
@@ -2912,14 +2905,15 @@ const char *engine_host_requests(void) {
     }
     /* And the sends every register let go of, which the zone was handed at their park (host_send_hand). */
     for (int i = 0; i < g_handed_n; i++) {
-        int need = snprintf(NULL, 0, "%u\t%s\t%s\n", g_handed[i].id, g_handed[i].asker, g_handed[i].op);
+        int need = snprintf(NULL, 0, "%u\t%s\t%lld\t%s\n", g_handed[i].id, g_handed[i].asker,
+                            (long long)g_handed[i].asked, g_handed[i].op);
         while (n_out + (size_t)need + 1 > cap) {
             cap *= 2;
             join = realloc(join, cap);
             CHECK(join, "engine: OOM growing the outstanding-request join");
         }
-        n_out += (size_t)snprintf(join + n_out, cap - n_out, "%u\t%s\t%s\n", g_handed[i].id, g_handed[i].asker,
-                                  g_handed[i].op);
+        n_out += (size_t)snprintf(join + n_out, cap - n_out, "%u\t%s\t%lld\t%s\n", g_handed[i].id, g_handed[i].asker,
+                                  (long long)g_handed[i].asked, g_handed[i].op);
     }
     return join;
 }
@@ -5339,6 +5333,7 @@ typedef struct {
     FetchAddressClass address;
     FetchCredentialsMode cred;
     int keepalive;
+    int64_t asked;   /* the earliest member's: one send answers them all */
 } PendLineFold;
 
 /* Folds the park `pe` into `s`, or starts the fold from it when `first`. The member's half of the park's
@@ -5357,6 +5352,7 @@ static void pend_line_fold(PendLineFold *s, int first, JSValueConst pe) {
     int m_driven = (int)pending_get_int(pe, PEND_DRIVEN);
     FetchAddressClass m_address = (FetchAddressClass)pending_get_int(pe, PEND_ADDRESS);
     int m_keepalive = pending_get_int(pe, PEND_KEEPALIVE) != 0;
+    int64_t m_asked = pending_get_int(pe, PEND_ASKED);
     FetchCredentialsMode m_cred;
 
     /* Only bytes are listed (pending_park_request declines an address with none), a synchronous host request
@@ -5383,7 +5379,7 @@ static void pend_line_fold(PendLineFold *s, int first, JSValueConst pe) {
     if (first) {
         memcpy(s->dst, md, mdl); s->dl = mdl;
         s->parser = m_parser; s->prov = m_prov; s->pinned = m_pinned; s->driven = m_driven; s->cred = m_cred;
-        s->address = m_address; s->keepalive = m_keepalive;
+        s->address = m_address; s->keepalive = m_keepalive; s->asked = m_asked;
     } else {
         /* The (provenance, witness, drive) vector folds as one, taking one member's whole, so the line never
            states a vector no member held: folding each by its own extremum gave (derived, unpinned, undriven)
@@ -5420,6 +5416,7 @@ static void pend_line_fold(PendLineFold *s, int first, JSValueConst pe) {
         /* One send answers every member, and it outlives its client if any member's request may (Fetch §2.4
            Fetch groups), so the line is keepalive if any member is. */
         s->keepalive = s->keepalive || m_keepalive;
+        if (m_asked < s->asked) s->asked = m_asked;
     }
     if (md) JS_FreeCString(pending_ctx(), md);
     if (c) JS_FreeCString(pending_ctx(), c);
@@ -5427,7 +5424,7 @@ static void pend_line_fold(PendLineFold *s, int first, JSValueConst pe) {
     JS_FreeValue(pending_ctx(), dv);
 }
 
-/* The fold a line states, read back off its own fields: the words are the join's, through the mappings that own
+/* The judgement a line states (its asking moment is no part of it), read back off its own fields: the words are the join's, through the mappings that own
    them, so a word the join cannot have written is fatal. */
 static void pend_line_fold_of_line(PendLineFold *s, const char *destination, const char *initiator,
                                    const char *provenance, const char *pinned, const char *driven,
@@ -5459,10 +5456,11 @@ static void pend_line_fold_of_line(PendLineFold *s, const char *destination, con
     CHECKF(!strcmp(keepalive, PENDING_KEEPALIVE_YES) || !strcmp(keepalive, PENDING_KEEPALIVE_NO),
            "engine: a judged line states the keepalive word `%s`, which the join does not write", keepalive);
     s->keepalive = !strcmp(keepalive, PENDING_KEEPALIVE_YES);
+    s->asked = 0;
 }
 
 /* Whether the line `judged`, with the asker set `askers`, absorbs the park `pe`: folding the park in leaves the
-   line as it is, so the line composed with this park among its members is the line the zone judged. Every park
+   line as it is but for its asking moment, so the line composed with this park among its members is the line the zone judged. Every park
    folded into a line is absorbed by it. */
 static int pend_line_absorbs(const PendLineFold *judged, const char *askers, JSValueConst pe) {
     PendLineFold t = *judged;
@@ -5485,8 +5483,9 @@ static int pend_line_absorbs(const PendLineFold *judged, const char *askers, JSV
    outstanding requests and not every register entry of every flow, and the identity's strings are the
    node's own copies, parsed once at the park. The buffer is this function's, valid until the next call. Each
    line is `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>
-   REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>KEEPALIVE<TAB>ASKERS<TAB>URL`, HEADERS
-   and BODY being the key's digest words, OCCURRENCE its occurrence word, KEEPALIVE the folded keepalive, and ASKERS the comma-joined names of the documents whose parks the line folds
+   REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>KEEPALIVE<TAB>ASKED<TAB>ASKERS<TAB>
+   URL`, HEADERS and BODY being the key's digest words, OCCURRENCE its occurrence word, KEEPALIVE the folded keepalive,
+   ASKED the earliest member's reply clock at its ask, and ASKERS the comma-joined names of the documents whose parks the line folds
    (engine_asker_name), each once. `awaits` selects the requests awaited from an earlier session's send
    (pending_index_node_awaited) instead of those to be sent; the two lists partition the keyed records. */
 typedef struct { char *join, *askers; size_t cap, acap; } PendJoin;
@@ -5568,14 +5567,17 @@ static const char *pending_join(PendJoin *pj, bool awaits) {
         {
             size_t at = n_out;
             const char *ini = fold.parser ? PENDING_INITIATOR_PARSER : PENDING_INITIATOR_SCRIPT;
-            const char *f[16];
+            const char *f[17];
+            char asked[ENGINE_CLOCK_TOKEN_CAP];
+            snprintf(asked, sizeof asked, "%lld", (long long)fold.asked);
             f[0] = m; f[1] = NULL; f[2] = ini; f[3] = engine_provenance_token(fold.prov);
             f[4] = engine_pinned_token(fold.pinned); f[5] = engine_driven_token(fold.driven);
             f[6] = fetch_credentials_token(fold.cred); f[7] = o; f[8] = rp; f[9] = r;
             f[10] = nk.headers; f[11] = nk.body; f[12] = nk.occurrence;
             f[13] = fetch_address_token(fold.address);
-            f[14] = fold.keepalive ? PENDING_KEEPALIVE_YES : PENDING_KEEPALIVE_NO; f[15] = pj->askers;
-            for (int k = 0; k < 16; k++) {
+            f[14] = fold.keepalive ? PENDING_KEEPALIVE_YES : PENDING_KEEPALIVE_NO; f[15] = asked;
+            f[16] = pj->askers;
+            for (int k = 0; k < 17; k++) {
                 if (k == 1) join_put(&pj->join, &n_out, &pj->cap, fold.dst, fold.dl);
                 else        join_put(&pj->join, &n_out, &pj->cap, f[k], strlen(f[k]));
                 join_put(&pj->join, &n_out, &pj->cap, "\t", 1);
@@ -5618,14 +5620,15 @@ void engine_pending_split(char *line, const char **method, const char **destinat
                           const char **credentials, const char **mode, const char **referrer_policy,
                           const char **referrer, const char **headers, const char **body,
                           const char **occurrence, const char **address, const char **keepalive,
-                          const char **askers, const char **url) {
+                          const char **asked, const char **askers, const char **url) {
     const char **field[] = { method, destination, initiator, provenance, pinned, driven, credentials, mode,
-                             referrer_policy, referrer, headers, body, occurrence, address, keepalive, askers, url };
+                             referrer_policy, referrer, headers, body, occurrence, address, keepalive, asked, askers,
+                             url };
     enum { NFIELDS = sizeof field / sizeof field[0] };
     char *at = line;
 
     DCHECK(line && method && destination && initiator && provenance && pinned && driven && credentials && mode &&
-           referrer_policy && referrer && headers && body && occurrence && address && keepalive && askers && url,
+           referrer_policy && referrer && headers && body && occurrence && address && keepalive && asked && askers && url,
            "a pending line was split with nowhere to put its fields");
     /* A CHECK per TAB, not a DCHECK: release has no defined answer, because the fields key the delivery and
        decide what fires, and a line not in this engine's grammar would decide them from the wrong field. A URL
@@ -5636,7 +5639,7 @@ void engine_pending_split(char *line, const char **method, const char **destinat
                "engine: a host split a pending line carrying %d TABs where engine_pending_fetches writes %d "
                "(`METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>"
                "MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>ADDRESS<TAB>KEEPALIVE<TAB>"
-               "ASKERS<TAB>URL`) "
+               "ASKED<TAB>ASKERS<TAB>URL`) "
                "— the host is "
                "reading another grammar, "
                "and field %d would be decided from the wrong bytes", k, NFIELDS - 1, k + 1);
@@ -6149,7 +6152,7 @@ char *engine_pending_request(JSContext *ctx, const PendRequestKey *key) {
  * written here. Every flow parked on a refused record is askable again, or its fork would never be taken. */
 int engine_decline(JSContext *ctx, const char *line, const char *reason) {
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers, *body, *occurrence, *address, *keepalive, *askers;
+    const char *referrer_policy, *referrer, *headers, *body, *occurrence, *address, *keepalive, *asked, *askers;
     char *one;
     PendRequestKey key;
     PendLineFold judged;
@@ -6172,7 +6175,7 @@ int engine_decline(JSContext *ctx, const char *line, const char *reason) {
     CHECK(one != NULL, "engine: OOM reading a refused line");
     engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
                          &mode, &referrer_policy, &referrer, &headers, &body, &occurrence, &address, &keepalive,
-                         &askers, &url);
+                         &asked, &askers, &url);
     DCHECK(method_is_token(method),
            "a refusal names a method that is not a token (Fetch §2.2.1, RFC 9110 §5.6.2) — the host's operands are "
            "shifted by one");

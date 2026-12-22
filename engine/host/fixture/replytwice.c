@@ -42,13 +42,13 @@ static int replytwice_hold(const TfAsk *a) { return tf_replytwice_hold(a->abs, a
 /* The provider's statement of what it holds (engine_set_provider): a bill line naming the owed pair. */
 static int tf_replytwice_holds(const char *line) {
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
+    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *asked, *askers;
     char *one = strdup(line);
     int held;
 
     CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
     engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
+                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &asked, &askers, &url);
     held = g_tf_r2.owed_at >= 0 && !strcmp(method, g_tf_r2.pair[0]) && !strcmp(mode, g_tf_r2.pair[1]) &&
            !strcmp(referrer_policy, g_tf_r2.pair[2]) && !strcmp(referrer, g_tf_r2.pair[3]) &&
            !strcmp(headers_key, g_tf_r2.pair[4]) && !strcmp(body_key, g_tf_r2.pair[5]) &&

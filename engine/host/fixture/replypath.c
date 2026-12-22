@@ -32,13 +32,13 @@ static int replypath_hold(const TfAsk *a) { return tf_rp_hold(a->abs, a->key); }
 
 static int tf_rp_holds(const char *line) {
     const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
-    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *askers;
+    const char *referrer_policy, *referrer, *headers_key, *body_key, *occurrence, *address, *keepalive, *asked, *askers;
     char *one = strdup(line);
     int held;
 
     CHECK(one != NULL, "the fixture could not read a bill line it was asked about");
     engine_pending_split(one, &method, &destination, &initiator, &provenance, &pinned, &driven, &credentials,
-                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &askers, &url);
+                         &mode, &referrer_policy, &referrer, &headers_key, &body_key, &occurrence, &address, &keepalive, &asked, &askers, &url);
     held = g_tf_rp.pair[0] != NULL && !strcmp(method, g_tf_rp.pair[0]) && !strcmp(occurrence, g_tf_rp.pair[6]) &&
            !strcmp(url, g_tf_rp.pair[7]);
     free(one);

@@ -16,6 +16,7 @@
 use apiclient_zone::egress_policy::{
     DocRecord, Driven, Marks, Pinned, Reach, Stated, marks_contract,
 };
+use apiclient_zone::pending::clock_of;
 
 use std::collections::VecDeque;
 
@@ -444,13 +445,6 @@ fn pinned_of(w: &str) -> Option<Pinned> {
         "unpinned" => Pinned::Unpinned,
         _ => return None,
     })
-}
-
-/// solver/engine.h's engine_notice_clock: a decimal count with no leading zero.
-pub(crate) fn clock_of(w: &str) -> Option<u64> {
-    (!w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()) && (w == "0" || !w.starts_with('0')))
-        .then(|| w.parse().ok())
-        .flatten()
 }
 
 /// The typed contract over marks instance `at` stated about its own act of `act`'s kind (egress_policy.rs's

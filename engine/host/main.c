@@ -2411,7 +2411,7 @@ QJS_EXPORT void qjs_teardown(void)
 
 /* What the trusted zone still owes the frontier, as `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>
    PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>OCCURRENCE<TAB>
-   ADDRESS<TAB>KEEPALIVE<TAB>ASKERS<TAB>URL` lines; engine_pending_split is the authority on the grammar. The method, the mode, the
+   ADDRESS<TAB>KEEPALIVE<TAB>ASKED<TAB>ASKERS<TAB>URL` lines; engine_pending_split is the authority on the grammar. The method, the mode, the
    referrer pair, the header list's and body's digest words and the occurrence are part of the request's identity
    (solver/engine.h), so a GET and a POST to one address are two requests, and so are two outstanding fetches of
    one path; the zone issues each line as it names it and hands (method, mode, referrer policy, referrer, headers,
@@ -2521,7 +2521,7 @@ QJS_EXPORT void qjs_decline(const char *line, const char *reason)
     engine_decline(g_ctx, line, reason);
 }
 
-/* What only the trusted zone can answer, as `id<TAB>asker<TAB>op` lines (`asker` the asking document): a
+/* What only the trusted zone can answer, as `id<TAB>asker<TAB>clock<TAB>op` lines (engine_host_requests): a
    cross-document operation (creating a navigable, reading through a WindowProxy) is answered by the instance holding that document, which only the offscreen
    knows. The asking flow is suspended until qjs_host_answer lands, so this is pulled every step beside
    qjs_pending, and an unanswered request parks that flow while its siblings run. */

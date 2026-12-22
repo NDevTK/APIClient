@@ -416,6 +416,8 @@ int pending_driven_compose(int kind, int path_driven);
     X(CREDENTIALS,"credentials",PEND_SHARE, JS_NULL)                                   \
     /* Fetch §2.2.5's keepalive, written by `pending_park_request` with the credentials mode */      \
     X(KEEPALIVE,  "keepalive", PEND_SHARE,  JS_FALSE)                                  \
+    /* the asking flow's reply clock at the ask (engine.h's engine_loop_clock), which the host sends no sooner than */ \
+    X(ASKED,      "asked",     PEND_SHARE,  JS_NewInt64(pend_ctx(), 0))                \
     /* Fetch §2.2.5's initiator type, JS_NULL for a fetch that is not reported to Resource Timing */ \
     X(INITIATOR_TYPE, "initiatorType", PEND_SHARE, JS_NULL)                            \
     /* the URL that entry is named by, a String or an unknown; JS_NULL where the type is        */ \

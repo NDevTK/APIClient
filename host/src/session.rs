@@ -41,7 +41,8 @@ use url::Url;
 
 use apiclient_compositor::{Frame, Ink, flatten, surface_at};
 use apiclient_engine::abi::{
-    ENGINE_STEP_DONE, ENGINE_STEP_PARKING, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD, InitFacts,
+    ENGINE_STEP_DONE, ENGINE_STEP_PARKING, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD,
+    EVENT_LOOP_WORK_PER_MS, InitFacts,
 };
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits, engine_text};
 use apiclient_engine::protocol::{
@@ -270,7 +271,8 @@ impl Load {
 
 /// HTML §7.4.2.2 Beginning navigation's request of `address` for `destination`, made from `client`'s document:
 /// mode `navigate`, credentials `include`, its referrer that document, and a body only for §7.4.5 step 6's POST
-/// resource; `marks` are the notice's provenance, drive mark and witness mark, and `role` the asking instance's.
+/// resource; `marks` are the notice's provenance, drive mark and witness mark, `role` the asking instance's,
+/// and `not_before` when real time reaches the notice's clock.
 fn navigation_request(
     address: &str,
     destination: &str,
@@ -278,7 +280,7 @@ fn navigation_request(
     referrer_policy: ReferrerPolicy,
     post: &Option<(String, Vec<u8>)>,
     (provenance, driven, pinned): (Reach, Driven, Pinned),
-    role: Role,
+    (role, not_before): (Role, Instant),
 ) -> FetchRequest {
     let (page_headers, body, body_class, method) = match post {
         None => (Vec::new(), None, Body::None, "GET"),
@@ -312,6 +314,7 @@ fn navigation_request(
         unsafe_request: false,
         use_cors_preflight: false,
         cache_mode: CacheMode::Default,
+        not_before,
         client: Some(client.record.clone()),
         role,
     }
@@ -533,6 +536,8 @@ struct Instance {
     /// Its worlds a peer may hold a segment of: each field of a world vector its posts, operations and answers
     /// carried that names one of its own documents, less those it announced gone (`world.gone`).
     crossed: BTreeSet<String>,
+    /// When it was seated, the instant its clock's 0 stands for while nothing paces it.
+    seated: Instant,
     /// How its clock keeps real time; None for a solving instance, whose clock is work alone.
     pace: Option<Pace>,
     /// The person's acts the zone handed it that it has not yet stated performed, where a solving instance
@@ -574,6 +579,18 @@ impl Pace {
 }
 
 impl Instance {
+    /// When real time reaches the moment `clock` of its clock, before which nothing its worlds asked then leaves
+    /// (fetch.rs's FetchRequest::not_before).
+    /// Named residual. Not covered: a solving session resumed from a park, whose timelines' moments are counted from its
+    /// new seating, so a request asked late in the page's life waits that long again. Next diff builds: the real time
+    /// the earlier sessions reached, kept with the park. Its absence shows as a granted request of a resumed session
+    /// that leaves later than its page's own clock says.
+    fn asked_at(&self, clock: u64) -> Instant {
+        let ms = clock as f64 / EVENT_LOOP_WORK_PER_MS;
+        let (at, base) = self.pace.as_ref().map_or((self.seated, 0.0), |p| p.from);
+        at + Duration::from_secs_f64((ms - base).max(0.0) / 1000.0)
+    }
+
     /// When its owed partial is read: PARTIAL_EVERY after its last one.
     fn partial_at(&self) -> Instant {
         self.last_partial + PARTIAL_EVERY
@@ -1163,34 +1180,6 @@ fn flat(p: &Picture, surfaces: &BTreeMap<String, Picture>) -> Frame {
 /// An engine's answer is input: one outside what the ABI states is the engine failing, never a zone assert.
 pub fn refuse_unless(ok: bool, why: String) -> Result<(), EngineFailure> {
     if ok { Ok(()) } else { Err(EngineFailure(why)) }
-}
-
-/// A qjs_host_requests line split as `id<TAB>asker<TAB>op<TAB>clock` when its op is a cross-agent operation, with
-/// the asking flow's reply clock (engine.c's host_request_ask) taken off the record, or None.
-fn operation_line(line: &str) -> Result<Option<(u32, &str, &str, u64)>, EngineFailure> {
-    let mut f = line.splitn(3, '\t');
-    let (Some(id), Some(asker), Some(op)) = (f.next(), f.next(), f.next()) else {
-        return Err(EngineFailure(format!(
-            "a host request line is not `id<TAB>asker<TAB>op`: {line:?}"
-        )));
-    };
-    if !operations::is_operation(op) {
-        return Ok(None);
-    }
-    let req: u32 = id
-        .parse()
-        .ok()
-        .filter(|&r| r != 0)
-        .ok_or_else(|| EngineFailure(format!("a host request names the id `{id}`")))?;
-    let Some((op, clock)) = op
-        .rsplit_once('\t')
-        .and_then(|(o, c)| Some((o, notice::clock_of(c)?)))
-    else {
-        return Err(EngineFailure(format!(
-            "a cross-agent operation's host request does not end in its asking clock: {line:?}"
-        )));
-    };
-    Ok(Some((req, asker, op, clock)))
 }
 
 /// The test_forced.c abi_main order (init, load to completion, the peer reference and arrival, begin), with the
@@ -1844,6 +1833,7 @@ impl Session {
             close: Close::NotHanded,
             after_unload: None,
             crossed: BTreeSet::new(),
+            seated: Instant::now(),
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
             handed: VecDeque::new(),
         });
@@ -1981,6 +1971,7 @@ impl Session {
             }
             let partial_due = self.pay_partials(&out, &pick_of);
             let paced_due = self.pay_waits();
+            let early_due = self.zone.start_due(&mut self.net, Instant::now());
             self.hand_person_acts(&out);
             self.unload_check_progress()?;
             // A navigation the person's act began may have ended at once, answered with no send (the HTTP cache):
@@ -2089,7 +2080,11 @@ impl Session {
             }
             // With no process left (the network process too has ended), a window still takes the person's acts
             // and stop; a session no window shows has returned above.
-            let due = partial_due.into_iter().chain(paced_due).min();
+            let due = partial_due
+                .into_iter()
+                .chain(paced_due)
+                .chain(early_due)
+                .min();
             let next = self.pump.next_any(due).unwrap_or_else(|| {
                 assert!(
                     out.is_empty() && self.view.is_some(),
@@ -2107,7 +2102,7 @@ impl Session {
                     self.net.connected();
                     continue;
                 }
-                // An owed partial, or a paced instance's wait, which the loop's head pays.
+                // An owed partial, a paced instance's wait or a request's asking moment, which the loop's head pays.
                 Next::Due => continue,
                 Next::Peer(peer, ev) => (peer, ev),
             };
@@ -2898,6 +2893,14 @@ impl Session {
             })
     }
 
+    /// Who asks for a navigation instance `at` stated at `clock` of its clock, and when real time reaches that moment.
+    fn asker(&self, at: InstanceId, clock: u64) -> (Role, Instant) {
+        (
+            self.reg.role(at),
+            self.instances[self.index_of(at)].asked_at(clock),
+        )
+    }
+
     /// Whether the person's world rests: none of its instances runs or waits for a timer and nothing is owed to one, so it asks
     /// nothing more until the person acts. A seed, provision or top-level load out may be the person's.
     fn person_rests(&self) -> bool {
@@ -2917,7 +2920,8 @@ impl Session {
     /// false", so a keepalive send stays owed after its instance ends, until the network process answers it. The
     /// person's stop is the browser's exit, which waits on no server: Chrome 155.0.8059.84 exits within 0.4 s with
     /// a pagehide beacon's TLS handshake or a navigation's response held by its server. So after the stop a
-    /// keepalive send is owed only until the network process states its request written, and a load for the
+    /// keepalive send is owed only until the network process states its request written, one whose asking moment real
+    /// time has not reached is owed nothing, and a load for the
     /// person's world (the seed's, a navigation's, one its instances asked) is owed nothing.
     /// Named residual. Not covered: a send whose request waits on its peer (a held handshake, a full window),
     /// which Chrome's exit abandons. Next diff: the network process states a send that waits on its peer's bytes,
@@ -2932,7 +2936,8 @@ impl Session {
             Then::TopLevel(t) => !(exiting && person(&t.at)),
             Then::Route { .. } => true,
             Then::Pay { at, payment, .. } => {
-                (payment.keepalive() && !(exiting && self.zone.written(&self.net, id)))
+                (payment.keepalive()
+                    && !(exiting && (self.zone.early(id) || self.zone.written(&self.net, id))))
                     || !self.instances[self.index_of(*at)].state.ended()
             }
             Then::Rendezvous { at, .. } => !self.instances[self.index_of(*at)].state.ended(),
@@ -3682,30 +3687,38 @@ impl Session {
         let mut lines: Vec<&str> = asked.split('\n').filter(|l| !l.is_empty()).collect();
         lines.sort_by_key(|l| l.split('\t').next().and_then(|id| id.parse::<u32>().ok()));
         for line in lines {
-            if let Some((req, asker, op, clock)) = operation_line(line)? {
-                answered |= self.ask_operation(i, req, asker, op, clock)?;
+            let asked = requests::split_line(line)?;
+            if operations::is_operation(asked.op) {
+                answered |= self.ask_operation(i, asked.req, asked.asker, asked.op, asked.clock)?;
                 continue;
             }
-            let split = requests::split_line(line)?;
-            if self.owed_reqs.contains(&(at, split.0)) {
+            if self.owed_reqs.contains(&(at, asked.req)) {
                 continue;
             }
-            if split.2 == "unload.prompt" {
-                answered |= self.unload_prompt(i, split.0)?;
+            if asked.op == "unload.prompt" {
+                answered |= self.unload_prompt(i, asked.req)?;
                 continue;
             }
-            if let Some(p) = notice::provision_record(split.2)? {
-                self.owed_reqs.insert((at, split.0));
-                self.provision_top_level(i, split.0, split.1, p)?;
+            if let Some(p) = notice::provision_record(asked.op)? {
+                self.owed_reqs.insert((at, asked.req));
+                self.provision_top_level(i, asked.req, asked.asker, p)?;
                 continue;
             }
-            match requests::answer(&mut self.net, &mut self.zone, &self.reg, at, split)? {
+            let not_before = self.instances[i].asked_at(asked.clock);
+            match requests::answer(
+                &mut self.net,
+                &mut self.zone,
+                &self.reg,
+                at,
+                asked,
+                not_before,
+            )? {
                 Asked::Now(owed) => {
                     owed.write(&mut self.instances[i].process)?;
                     answered = true;
                 }
                 Asked::Fetching(id, r) => {
-                    self.owed_reqs.insert((at, split.0));
+                    self.owed_reqs.insert((at, asked.req));
                     self.waiting.insert(id, Then::Rendezvous { at, r });
                 }
             }
@@ -3719,12 +3732,14 @@ impl Session {
             if self.owed_lines.contains(&(at, key.clone())) {
                 continue;
             }
+            let not_before = self.instances[i].asked_at(p.asked);
             match pay::pay_line(
                 &mut self.instances[i].process,
                 &mut self.net,
                 &mut self.zone,
                 &self.reg,
                 at,
+                not_before,
                 p,
             )? {
                 Paying::Now(owed) => {
@@ -4640,7 +4655,7 @@ impl Session {
             policy,
             &c.post,
             marks,
-            self.reg.role(at),
+            self.asker(at, c.clock),
         );
         let id = self
             .zone
@@ -4719,7 +4734,7 @@ impl Session {
             policy,
             &c.post,
             marks,
-            self.reg.role(at),
+            self.asker(at, c.clock),
         );
         // A top-level traversable's partition is its destination's own site.
         let id = self.zone.begin(&mut self.net, request, None);
@@ -4915,7 +4930,7 @@ impl Session {
                 ReferrerPolicy::StrictOriginWhenCrossOrigin,
                 &p.post,
                 (p.provenance, p.driven, p.pinned),
-                self.reg.role(at),
+                self.asker(at, p.clock),
             );
             let id = self.zone.begin(&mut self.net, request, None);
             self.waiting.insert(id, Then::TopLevel(Box::new(t)));
@@ -5046,7 +5061,7 @@ impl Session {
                     .unwrap_or(ReferrerPolicy::StrictOriginWhenCrossOrigin),
                 &prov.c.post,
                 (p.provenance, p.driven, p.pinned),
-                self.reg.role(at),
+                self.asker(at, p.clock),
             );
             let id = self.zone.begin(
                 &mut self.net,
@@ -5481,6 +5496,7 @@ impl Session {
             close: Close::NotHanded,
             after_unload: None,
             crossed: BTreeSet::new(),
+            seated: Instant::now(),
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
             handed: VecDeque::new(),
         });

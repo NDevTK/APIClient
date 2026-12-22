@@ -120,18 +120,18 @@ static int tf_dk_pay(JSContext *ctx) {
     if (g_tf_dk.replied && g_tf_dk.rev_pre_at >= 0 && tf_dkrev_joined()) {
         static const char rbody[] = "{\"region\":\"us-west-2\"}";
         const char *const list[1] = { TF_DKREV_URL };
-        const char *f[17];
+        const char *f[18];
         char *one = g_tf_dk.replied;
         HeaderList eh = { 0 };
         JSValue reply;
 
         engine_pending_split(one, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7], &f[8], &f[9], &f[10],
-                             &f[11], &f[12], &f[13], &f[14], &f[15], &f[16]);
+                             &f[11], &f[12], &f[13], &f[14], &f[15], &f[16], &f[17]);
         header_list_append(&eh, "x-echo-method", f[0]);
         reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), list, 1, "application/json", "basic");
         header_list_free(&eh);
         {
-            PendRequestKey key = { f[0], f[7], f[8], f[9], f[10], f[11], f[12], f[16] };
+            PendRequestKey key = { f[0], f[7], f[8], f[9], f[10], f[11], f[12], f[17] };
 
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
         }

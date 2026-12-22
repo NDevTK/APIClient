@@ -18,7 +18,7 @@
 //! ReadableStream body sent unpreflighted, and `statusText` empty on an HTTP/1.1 reply.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use url::Url;
 
@@ -100,6 +100,9 @@ pub struct FetchRequest {
     pub use_cors_preflight: bool,
     /// Fetch §2.2.5's cache mode: "default" but for the person's reload (chrome_request.rs's CacheMode).
     pub cache_mode: CacheMode,
+    /// When real time reaches the moment its asking world's clock stood at (session.rs's Instance::asked_at): it
+    /// leaves no sooner.
+    pub not_before: Instant,
     pub client: Option<DocumentRecord>,
     /// The asking instance's role, which the zone's registry stamps (Registry::role); a navigation the person
     /// typed is the person's.
@@ -768,6 +771,9 @@ pub struct ZoneFetch {
     behind_send: Vec<Parked>,
     /// Re-executions of observed-world acts the person's instance has not performed yet.
     awaiting_observed: Vec<Parked>,
+    /// Exchanges whose request real time has not reached the asking moment of, by when it does and the order they came.
+    early: BTreeMap<(Instant, u64), Parked>,
+    early_next: u64,
     /// Fetches that ended since `take_finished`.
     finished: Vec<(FetchId, Outcome)>,
 }
@@ -795,6 +801,8 @@ impl ZoneFetch {
             by_key: HashMap::new(),
             behind_send: Vec::new(),
             awaiting_observed: Vec::new(),
+            early: BTreeMap::new(),
+            early_next: 0,
             finished: Vec::new(),
         }
     }
@@ -1288,12 +1296,33 @@ impl ZoneFetch {
         !self.awaiting_observed.is_empty()
     }
 
+    /// Starts each exchange whose asking moment real time reached by `now`, the earliest first, and answers when the
+    /// next one's is.
+    pub fn start_due(&mut self, net: &mut NetProcess, now: Instant) -> Option<Instant> {
+        while let Some(e) = self.early.first_entry() {
+            let at = e.key().0;
+            if at > now {
+                return Some(at);
+            }
+            let p = e.remove();
+            self.start(net, p.fetch, p.leg, p.x);
+        }
+        None
+    }
+
+    /// Whether fetch `id` waits for real time to reach its asking moment.
+    pub fn early(&self, id: FetchId) -> bool {
+        self.early.values().any(|p| p.fetch == id)
+    }
+
     /// One exchange started, as its answerer says. An act identical to one already answered is never sent
     /// again: the tool's is answered from that answer's record, the person's or the tool's own, or once an
     /// identical send that is out is answered; a re-execution is answered only from the person's record, and
     /// otherwise waits for the person's instance to perform it. The person's own act goes by Fetch §4.6 HTTP-network-or-cache fetch, its
     /// fields composed with the HTTP cache's validators, and is recorded; the tool's admitted act by the network
-    /// alone, the observed world's cache neither read nor written.
+    /// alone, the observed world's cache neither read nor written. Whoever asks, an admitted act waits here until real
+    /// time reaches the moment its world's clock asked for it, so no server receives a page's requests faster than a
+    /// browser would send them; one identical to it answered meanwhile answers it.
     fn start(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, x: Exchange) {
         if x.answerer != Answerer::Person {
             if let Some((a, grant)) = self.recorded_for(&x) {
@@ -1326,6 +1355,18 @@ impl ZoneFetch {
                 self.record_refused(id, leg, &x, refusal);
             }
             return self.answered(net, id, leg, Err(Stop::Declined(token)));
+        }
+        let at = self
+            .fetches
+            .get(&id)
+            .expect("an exchange starts on a fetch being made")
+            .r
+            .not_before;
+        if at > Instant::now() {
+            self.early
+                .insert((at, self.early_next), Parked { fetch: id, leg, x });
+            self.early_next += 1;
+            return;
         }
         // The request that leaves: the act with the `Cookie` the store answers now, where it includes credentials.
         // A preflight's act is its request, since it includes none.
