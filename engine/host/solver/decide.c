@@ -108,6 +108,11 @@ static int g_running = 0;
    0. */
 typedef struct { char *key; long n, err; } ForkRow;
 static ForkRow g_fork_keys[DECIDE_FORK_KEYS];
+/* The displays of the values the page's own run (flow_observed) forked over with no example, so neither arm is forced
+   and both stay its own: admitted as the predicates are, and published by decide_observed_splits_json. */
+#define DECIDE_SPLIT_SHAPE_MAX 240   /* bytes of a display a row keeps */
+#define DECIDE_SPLIT_GAP " ... "     /* what a row writes for the bytes it leaves out */
+static ForkRow g_split_shapes[DECIDE_FORK_KEYS];
 static struct { char *key; long n; } *g_fork_mech;   /* grows: bounded by this tree, never by a document */
 static int  g_fork_mech_n, g_fork_mech_cap;
 static long g_fork_total;
@@ -572,6 +577,8 @@ void decide_free(void) {
     for (i = 0; i < DECIDE_FORK_KEYS; i++) {
         free(g_fork_keys[i].key);
         g_fork_keys[i].key = NULL; g_fork_keys[i].n = g_fork_keys[i].err = 0;
+        free(g_split_shapes[i].key);
+        g_split_shapes[i].key = NULL; g_split_shapes[i].n = g_split_shapes[i].err = 0;
     }
     for (i = 0; i < g_fork_mech_n; i++) free(g_fork_mech[i].key);
     free(g_fork_mech); g_fork_mech = NULL; g_fork_mech_n = g_fork_mech_cap = 0;
@@ -1918,6 +1925,41 @@ static unsigned dec_subject_over(JSValueConst v) {
     return over;
 }
 
+/* Files the display of `subject` as a value the running flow's own run split over: its source is at the start and the
+   operation that lost the example at the end, so a long one keeps both, cut at character boundaries. */
+static void decide_note_observed_split(JSValueConst subject)
+{
+    const char *shape = concolic_shape_c(subject);
+    char cut[DECIDE_SPLIT_SHAPE_MAX + sizeof DECIDE_SPLIT_GAP];
+    size_t n = shape ? strlen(shape) : 0, head = n, tail = n;
+
+    if (n > DECIDE_SPLIT_SHAPE_MAX) {
+        head = DECIDE_SPLIT_SHAPE_MAX / 3;
+        tail = n - (DECIDE_SPLIT_SHAPE_MAX - head);
+        while (head && ((unsigned char)shape[head] & 0xC0) == 0x80) head--;
+        while (tail < n && ((unsigned char)shape[tail] & 0xC0) == 0x80) tail++;
+    }
+    snprintf(cut, sizeof cut, "%.*s%s%s", (int)head, shape ? shape : "", tail < n ? DECIDE_SPLIT_GAP : "",
+             tail < n ? shape + tail : "");
+    ss_admit(g_split_shapes, DECIDE_FORK_KEYS, cut);
+}
+
+/* {display: at least this many forks}, for the rows of g_split_shapes. */
+int decide_observed_splits_json(JsonBuf *b)
+{
+    int members = 0;
+
+    json_buf_raw(b, "{");
+    for (int i = 0; i < DECIDE_FORK_KEYS; i++) {
+        if (!g_split_shapes[i].key) continue;
+        if (members++) json_buf_raw(b, ",");
+        json_buf_str(b, g_split_shapes[i].key);
+        json_buf_printf(b, ":%ld", g_split_shapes[i].n - g_split_shapes[i].err);
+    }
+    json_buf_raw(b, "}");
+    return !b->lost;
+}
+
 static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, uint32_t asked,
                         int restartable, int real_arm, int *forked, const char *site) {
     int take = real_arm < 0 ? 1 : real_arm;
@@ -1935,6 +1977,8 @@ static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, 
     DCHECK(key != NULL && asked == dec_key_hash(key),
            "a fork was asked over no key, or under a question hash that is not its key's — decide_arm forks "
            "only a question with a key, and records its slot under that key's hash");
+    if (real_arm == REAL_ARM_UNOBSERVED && flow_running() && flow_observed(flow_running()))
+        decide_note_observed_split(subject);
     if (real_arm == REAL_ARM_UNOBSERVED) g_fork_unobserved++;
     else                                 g_fork_observed++;
     dblob = decide_fork_blob(g_c, !take, asked, concolic_root_sig(subject));
