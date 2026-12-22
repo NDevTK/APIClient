@@ -2990,9 +2990,39 @@ static FlowShare flow_share_of(const Flow *f) {
     return flow_observed_class(f) ? FLOW_SHARE_OBSERVED : FLOW_SHARE_REST;
 }
 
+const char *flow_forced_by_name(FlowForcedBy by) {
+    static const char *const NAME[FLOW_FORCED_BY_N] = {
+        [FLOW_FORCED_NONE] = "none", [FLOW_FORCED_BRANCH_ATTACKER] = "an arm over an attacker source",
+        [FLOW_FORCED_BRANCH_HELD] = "an arm over held state", [FLOW_FORCED_BRANCH_ENV] = "an arm over an environment value",
+        [FLOW_FORCED_BRANCH_ABSENT] = "an arm over absent state", [FLOW_FORCED_BRANCH_SERVED] = "an arm over a served value",
+        [FLOW_FORCED_BRANCH_ROOTLESS] = "an arm over a value with no root",
+        [FLOW_FORCED_UNSENT_REPLY] = "a reply no server sent", [FLOW_FORCED_DECLINE] = "a declined request's failure",
+        [FLOW_FORCED_ABSENT_READ] = "an unbound identifier read past its throw", [FLOW_FORCED_DELIVERY] = "a delivery",
+        [FLOW_FORCED_PEER] = "a forced peer",
+    };
+
+    DCHECK((int)by >= 0 && by < FLOW_FORCED_BY_N && NAME[by], "a forced mark's producer has no name");
+    return NAME[by];
+}
+
+/* Why the running member is no longer of the observed class: the first of flow_observed_class's facts that says so. */
+static const char *flow_observed_left_why(const Flow *f) {
+    if (flow_path_forced(f)) return flow_forced_by_name((FlowForcedBy)f->forced_by);
+    if (flow_priced(f)) return "a priced decision";
+    if (f->orphan) return "a drive";
+    if (f->cand_src) return "an @S candidate";
+    if (f->user_acts_n) return "an act this tool performs";
+    if (f->path_peer_driven) return "a peer's drive";
+    return "a resume";
+}
+
 void flow_observed_class_moved(Flow *f) {
+    const FlowShare to = flow_share_of(f);
+
     DCHECK(f != NULL && flow_is_member(f), "a class fact was reported written on a flow outside the frontier");
-    if (f->at->share != flow_share_of(f)) flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
+    if (f->at->share == to) return;
+    if (to == FLOW_SHARE_REST && f == g_running) decide_note_observed_left(flow_observed_left_why(f));
+    flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
 }
 
 /* The two shares' clock. While both hold a member that can run, each receives half of the work the instance retires,
