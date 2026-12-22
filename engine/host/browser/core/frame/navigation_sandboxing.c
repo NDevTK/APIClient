@@ -29,11 +29,17 @@ static bool is_ancestor_of(JSContext *ctx, JSValueConst maybe_ancestor, JSValueC
 
 NavigationSandboxing navigation_sandboxing_allowed(JSContext *ctx, JSValueConst target)
 {
-    JSValueConst source = document_window_proxy(ctx);
-    SandboxFlags flags = document_active_sandbox_flags(ctx);
+    return navigation_sandboxing_allowed_from(ctx, document_window_proxy(ctx), document_active_sandbox_flags(ctx),
+                                              target);
+}
+
+NavigationSandboxing navigation_sandboxing_allowed_from(JSContext *ctx, JSValueConst source, SandboxFlags flags,
+                                                        JSValueConst target)
+{
     bool with_activation, without_activation;
 
-    DCHECK(window_proxy_is(target), "§7.4.2.4 was asked about a target that is not a navigable's WindowProxy");
+    DCHECK(window_proxy_is(source) && window_proxy_is(target),
+           "§7.4.2.4 was asked about a source or a target that is not a navigable's WindowProxy");
     if (JS_VALUE_GET_PTR(source) == JS_VALUE_GET_PTR(target)) return NAVIGATION_SANDBOXING_ALLOWED;   /* step 1 */
     if (is_ancestor_of(ctx, source, target)) return NAVIGATION_SANDBOXING_ALLOWED;                   /* step 2 */
     if (is_ancestor_of(ctx, target, source)) {                                                       /* step 3 */
@@ -58,7 +64,11 @@ NavigationSandboxing navigation_sandboxing_allowed(JSContext *ctx, JSValueConst 
 
 bool navigation_sandboxing_allowed_given_activation(JSContext *ctx, bool has_transient_activation)
 {
-    SandboxFlags flags = document_active_sandbox_flags(ctx);
+    return navigation_sandboxing_flags_allow(document_active_sandbox_flags(ctx), has_transient_activation);
+}
+
+bool navigation_sandboxing_flags_allow(SandboxFlags flags, bool has_transient_activation)
+{
     bool with_activation = (flags & SANDBOX_TOP_LEVEL_NAVIGATION_WITH_USER_ACTIVATION) != 0;
     bool without_activation = (flags & SANDBOX_TOP_LEVEL_NAVIGATION_WITHOUT_USER_ACTIVATION) != 0;
 

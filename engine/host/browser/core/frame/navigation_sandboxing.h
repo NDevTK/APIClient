@@ -13,6 +13,7 @@
 #include <stdbool.h>
 
 #include "quickjs.h"
+#include "core/frame/sandboxing.h"
 
 typedef enum {
     NAVIGATION_SANDBOXING_ALLOWED,
@@ -26,5 +27,11 @@ typedef enum {
 NavigationSandboxing navigation_sandboxing_allowed(JSContext *ctx, JSValueConst target);
 /* Steps 3.2-3.4 once the snapshot's has transient activation is known; only after an ASK_ACTIVATION answer. */
 bool navigation_sandboxing_allowed_given_activation(JSContext *ctx, bool has_transient_activation);
+
+/* The same two over a snapshot a queued algorithm carries: the source navigable's WindowProxy (borrowed) and its
+   document's sandboxing flags when the snapshot was taken. */
+NavigationSandboxing navigation_sandboxing_allowed_from(JSContext *ctx, JSValueConst source, SandboxFlags flags,
+                                                        JSValueConst target);
+bool navigation_sandboxing_flags_allow(SandboxFlags flags, bool has_transient_activation);
 
 #endif

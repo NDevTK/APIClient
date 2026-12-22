@@ -53,6 +53,7 @@
 #include "core/frame/navigate_event_fire.h"
 #include "core/frame/session_history.h"
 #include "core/idl_args.h"
+#include "core/html/user_activation.h"
 #include "core/realm.h"
 #include "core/structured_clone.h"
 #include "core/url/url.h"
@@ -614,22 +615,32 @@ enum { HIST_TRAVERSE_GO = 0, HIST_TRAVERSE_BACK, HIST_TRAVERSE_FORWARD };
 #define HTR_STAGES(X)                                                                                         \
     X(HTR_TRAVERSE, "HTML §7.2.5 The History interface's delta traverse steps 1-5 (the fully-active check, "   \
                     "the delta, and step 5's traversal or step 4's reload of the document's node navigable)") \
+    X(HTR_ACTIVATION, "HTML §7.4.3 Reloading and traversing's traverse the history by a delta step 1 (the source " \
+                    "snapshot params' has transient activation, asked where §7.4.2.4 turns on it)")           \
     X(HTR_RELOAD,   "HTML §7.4.3 Reloading and traversing's reload a navigable (its navigate event and "       \
                     "everything past it, whose own rest points its work record names)")
 enum { IDL_STEP_STAGE_BASE(HTR_STAGES) HTR_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const HTR_STEPS[] = { HTR_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* The reload's work record is the whole of what the member holds, so its ownership is §7.4.3's. */
+/* `delta` and the activation question's phase are held for HTR_ACTIVATION alone. */
+typedef struct {
+    NavigableReloadWork reload;
+    int32_t             delta;
+    uint8_t             ua_phase;
+} HistTraverse;
+
 static void hist_traverse_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
-    navigable_reload_visit(ctx, st, v);
+    navigable_reload_visit(ctx, &((HistTraverse *)st)->reload, v);
 }
 
 static int js_hist_delta_traverse(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                                   JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
-    NavigableReloadWork *w = st;
+    HistTraverse *t = st;
+    NavigableReloadWork *w = &t->reload;
     int32_t delta = 0;
+    bool activated = false;
     int r;
 
     STEP_DISPATCH(HTR_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
@@ -723,7 +734,20 @@ static int js_hist_delta_traverse(JSContext *ctx, JSStepHdr *hdr, void *st, int 
     /* STEP 5: "TRAVERSE THE HISTORY BY A DELTA given document's node navigable's traversable navigable, delta,
        and with sourceDocument set to document." It SCHEDULES the traversal — §7.4.3's steps are appended to the
        traversable — so this member returns `undefined` with the page's own `popstate` listener not yet run. */
-    session_history_traverse_by_delta(ctx, delta);
+    if (session_history_traverse_sandboxing(ctx) != NAVIGATION_SANDBOXING_ASK_ACTIVATION) {
+        session_history_traverse_by_delta(ctx, delta, false);
+        return JS_STEP_DONE;
+    }
+    t->delta = delta;
+    STEP_GOTO(hdr->stage, HTR_ACTIVATION, &t->ua_phase, NULL);
+    return JS_STEP_YIELD;
+
+    STEP_ARM(HTR_ACTIVATION);
+    JS_FreeValue(ctx, cb_result);
+    r = user_activation_transient_run(ctx, hdr, &t->ua_phase, &activated);
+    if (r != 0) return r;
+    session_history_traverse_by_delta(ctx, t->delta, activated);
+    *presult = JS_UNDEFINED;
     return JS_STEP_DONE;
 
     STEP_ARM(HTR_RELOAD);
@@ -736,7 +760,7 @@ static int js_hist_delta_traverse(JSContext *ctx, JSStepHdr *hdr, void *st, int 
 }
 
 static const IdlStepDecl HTR_DECL = {
-    js_hist_delta_traverse, sizeof(NavigableReloadWork), hist_traverse_visit, NULL,
+    js_hist_delta_traverse, sizeof(HistTraverse), hist_traverse_visit, NULL,
     "HTML §7.2.5 The History interface's delta traverse", HTR_STEPS
 };
 

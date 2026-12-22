@@ -57,10 +57,7 @@ int document_abort_run(JSContext *realm, uint32_t doc, DocumentAbortRun *a, JSVa
                                             out_argc);   /* steps 4.1-4.2 */
 }
 
-/* The descendant navigables of `realm`'s Document whose active document this agent holds and has materialized,
-   in tree order, as an Array (owned). An unmaterialized navigable's initial about:blank has run no code and has
-   no child navigables, so it has nothing to abort. */
-static JSValue descendants_held(JSContext *ctx, JSContext *realm)
+JSValue document_descendant_navigables(JSContext *ctx, JSContext *realm)
 {
     JSValue out = JS_NewArray(ctx), stack = JS_NewArray(ctx);
     uint32_t nout = 0, ntop = 0;
@@ -180,7 +177,7 @@ int document_abort_and_descendants_run(JSContext *ctx, JSValueConst proxy, Docum
                "§7.5.11 abort a document and its descendants was given a navigable with no active document");
         a->queued = 1;
         /* Steps 2 and 3, in tree order (the standard asks "in what order?"). */
-        kids = descendants_held(ctx, realm);
+        kids = document_descendant_navigables(ctx, realm);
         len = JS_GetPropertyStr(ctx, kids, "length");
         JS_ToUint32(ctx, &n, len);
         JS_FreeValue(ctx, len);

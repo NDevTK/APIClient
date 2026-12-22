@@ -701,9 +701,9 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
             flow_abort_document_load(flow_running(), window_proxy_doc(nav_proxy));
         window_proxy_navigate(ctx, nav_proxy, cctx, doc, url, top_level_url, top_level_origin, origin,
                               opener_policy);
-        /* …whose step 7.5.3 initializes a top-level Document's navigation API entries now that the navigable
-           presents it: at the install it was not yet active, so its entries and events were disabled. */
-        if (window_proxy_is_top_level(nav_proxy)) session_history_new_document_activated(cctx);
+        /* …whose step 7.5.3 initializes the Document's navigation API entries now that the navigable presents it: at
+           the install it was not yet active, so its entries and events were disabled. */
+        session_history_new_document_activated(cctx);
     }
     *out_dom = dom;
     *out_entity = NULL;
@@ -2827,7 +2827,7 @@ void navigable_reload_begin(JSContext *ctx, NavigableReloadWork *w)
    written, because only apply-the-history-step reads it. */
 
 /* Named residual. Not covered: the entry a reload repopulates. The new Document's realm starts its session
-   history at step 0, which is right only while the active entry is step 0, as asserted below. Next diff builds:
+   history with one entry, which is right only while the outgoing one has no other, as asserted below. Next diff builds:
    §7.4.6.1's cross-document arm in core/frame/session_history.c, with the reload appended to it. Absence shows
    as: a page that called `pushState` and then reloads loses its entries. */
 static void nav_reload_enqueue(JSContext *ctx, const char *addr)
@@ -2846,17 +2846,10 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
            "holds the navigable, so this is a host route and not a load this agent can perform");
     /* §7.4.6.1's "let targetSnapshotParams be the result of snapshotting target snapshot params given
        navigable" is taken at the enqueue below (nav_snapshot_sandbox_flags), as navigable_navigate takes it. */
-    DCHECK(session_history_active_entry_step(ctx) == 0,
-           "§7.4.3's reload re-populates the navigable's EXISTING session history entry and keeps its document "
-           "state — so `history.length`, `history.state` and every entry a page pushed survive it — and this "
-           "build populates by installing a NEW Document in a NEW realm, whose "
-           "session_history_install_document starts a fresh ONE-ENTRY list at step 0 and asserts one Document "
-           "per realm. The active entry is past step 0, so those entries are about to be discarded and "
-           "`history.length` will answer 1. BUILD THE CARRY: the entries are ordinary JS objects in one heap, "
-           "so the load job can hand the incoming Document's install the list and the active entry it is "
-           "re-populating instead of letting that install mint a first entry — which is the same diff that "
-           "makes a cross-document NAVIGATION stop resetting the history, and the diff §7.4.6.1's "
-           "cross-document apply-the-history-step needs under it");
+    DCHECK(session_history_entry_count(ctx) == 1,
+           "§7.4.3's reload keeps the navigable's entries, and the Document this one loads starts a list of one, so the "
+           "entries a page pushed are about to be discarded. Build the carry: the outgoing entries and the active one "
+           "handed to session_history_install_document, as a cross-document navigation needs too");
     /* §7.4.5's initiator base URL and §7.1.7's initiator container are this document's own, because §7.4.6.1
        treats the navigable as navigating itself. Read at the enqueue, before the document is replaced. The
        provenance is the running path's, since a reload is the page's own act. */

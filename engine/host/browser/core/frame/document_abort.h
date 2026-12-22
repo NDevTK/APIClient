@@ -42,4 +42,9 @@ int document_abort_and_descendants_run(JSContext *ctx, JSValueConst proxy, Docum
 void document_abort_init_agent(JSContext *ctx);
 void document_abort_agent_free(void);
 
+/* The WindowProxies of the descendant navigables of `realm`'s Document whose active document this agent holds and has
+   materialized, in tree order, as an Array (owned). An unmaterialized navigable's initial about:blank has run no code
+   and has no child navigables. */
+JSValue document_descendant_navigables(JSContext *ctx, JSContext *realm);
+
 #endif /* ENGINE_HOST_BROWSER_CORE_FRAME_DOCUMENT_ABORT_H */

@@ -15,6 +15,7 @@
 #include "core/events/hash_change_event.h"
 #include "core/events/pop_state_event.h"
 #include "core/fetch/fetch.h"   /* Referrer Policy §3's policies, for §7.4.1.2's request referrer policy */
+#include "core/frame/document_abort.h"   /* the descendant navigables this agent holds */
 #include "core/frame/navigation.h"
 #include "core/frame/session_history.h"
 #include "core/frame/viewport.h"
@@ -105,20 +106,17 @@ static JSClassID g_slot = JS_INVALID_CLASS_ID;
    §7.4.5 fetches this entry's document with, which §7.4.3's reload re-populates the entry under. */
 #define SH_D_REQUEST_REFERRER_POLICY "requestReferrerPolicy"
 
-/* ---- the per-realm record ------------------------------------------------------------------------------------
+/* ---- the per-realm record: one navigable's session history ----------------------------------------------------
  *
- * TWO OWNERS, ONE RECORD, AND THE SPLIT IS THE STANDARD'S. `entries` and `step` belong to the TRAVERSABLE —
- * §7.4.1's session history is the traversable's, and every navigable under it reads its length and its current
- * step from there. `active`, `latest`, `state`, `length` and `index` belong to THIS navigable's Document: the
- * active session history entry is the navigable's (§7.4.6's activate-history-entry writes it), the latest entry
- * is the Document's (§7.4.1.1's last paragraph), and the other three are the History object's own fields
- * (§7.2.5: "Each History object has state / a length / an index").
- *
- * They share one record because they share one lifetime and one realm, and because a traversable's realm needs
- * both halves; the accessors below say which half they are reaching for, and reaching for the traversable's
- * half goes through sh_traversable_record so that a nested navigable cannot read its own empty `entries`. */
+ * `entries` is this navigable's session history entries (§7.4.1.4): a traversable's own, or a child navigable's
+ * nested history (§7.4.1.2), held here and not in its parent entry's document state. `active`, `current`, `latest`,
+ * `state`, `length` and `index` are this navigable's and its Document's. `step` and `steps` are the traversable's and
+ * are read off its record alone (sh_traversable_record). */
 #define SH_R_ENTRIES "entries"
-#define SH_R_STEP    "step"
+#define SH_R_STEP    "step"    /* the current session history step */
+/* How many steps the traversable has: §7.4.1.4's used history steps are 0 to one less. The section collects them from
+   the entries of every navigable; in Chrome 159.0.8154.112 a step stays when the frame that pushed it is removed. */
+#define SH_R_STEPS   "steps"
 #define SH_R_ACTIVE  "active"
 /* §7.4.6.1's "set navigable's CURRENT session history entry to targetEntry" — a SECOND entry beside the active
    one, and the two are different things whenever a traversal is in flight. The standard's own worked example
@@ -139,6 +137,8 @@ static JSClassID g_slot = JS_INVALID_CLASS_ID;
    is: a static is one number for the whole agent, so two arms of a fork minting an entry at the same source
    line would get DIFFERENT keys, which is precisely what the determinism exists to prevent. */
 #define SH_R_UUID    "uuidCounter"
+
+static void sh_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v);
 
 static JSValue sh_record(JSContext *ctx)
 {
@@ -185,62 +185,65 @@ static void rec_set_uint(JSContext *ctx, JSValueConst rec, const char *name, uin
     JS_SetPropertyStr(ctx, rec, name, JS_NewUint32(ctx, n));
 }
 
-/* ---- §7.4.1.4's "get session history entries of a navigable" -------------------------------------------------
- *
- * The standard's algorithm is a walk: if the navigable IS the traversable, the answer is the traversable's own
- * entries; otherwise it searches every entry's document state's NESTED HISTORIES for the one whose id is this
- * navigable's, descending through the document states it finds on the way.
- *
- * A NESTED HISTORY IS CREATED BY §7.4's CREATE A NEW NAVIGABLE, NOT BY THIS FILE, which is why the second half
- * is a DFAIL naming that step rather than a walk over a list that is empty by construction. §7.4's create a new
- * navigable appends a new nested history — with the child's id and a fresh entries list — to the PARENT ENTRY's
- * document state, and until core/frame/navigable.c does that, every child navigable's entries list is one
- * nobody ever built. Answering the traversable's list for a child instead would put an iframe's pushState into
- * its parent's history, which is a wrong answer and not a partial one. */
-/* The TRAVERSABLE's record — where `entries` and the current session history step live. OWNED.
- *
- * A NAVIGABLE THAT IS ITS OWN TRAVERSABLE IS THE ONLY ONE THIS ANSWERS FOR, and the assertion names the two
- * different builds the two other cases need. It does NOT walk to the top navigable and read that realm's
- * record: for a SAME-INSTANCE child the answer would be the parent's entries list, which is the wrong list
- * rather than a missing one, and for a CROSS-ORIGIN child the top navigable's realm is a peer's and reading it
- * from here would be a cross-instance read answered out of the wrong heap. */
-static void sh_assert_is_traversable(JSContext *ctx)
+/* ---- the traversable, and the navigables under it --------------------------------------------------------------- */
+
+/* The realm of the active Document of this realm's navigable's traversable (§7.3.1.2), climbing while the parent is a
+   navigable this agent holds.
+   Named residual. Not covered: a navigable whose parent another instance holds, which is taken for the traversable
+   here. Next diff builds: a push, a replace and a traversal routed to the traversable's instance, whose answer sets
+   the length and index. Absence shows as: `history.length` in a cross-origin frame counting its own entries alone. */
+static JSContext *sh_traversable_realm(JSContext *ctx)
 {
-    DCHECK(window_proxy_is_top_level(document_window_proxy(ctx)),
-           "HTML §7.4.1.4 \"Low-level operations on session history\"'s get-session-history-entries reached a "
-           "navigable that is not its own traversable. There are two builds behind this, and which one depends "
-           "on where the traversable is. SAME INSTANCE: this navigable's entries live in a NESTED HISTORY "
-           "inside its parent entry's document state (§7.4.1.2 \"Document state\" gives every document state a "
-           "NESTED HISTORIES list, initially empty), and nothing has built one. HTML §7.3.1.3 \"Child "
-           "navigables\"' CREATE A NEW CHILD NAVIGABLE is the algorithm — there is no \"create a new "
-           "navigable\" in the standard, and this crash named one — and its append is NOT of an empty list: "
-           "\"let nestedHistory be a new nested history whose id is navigable's id and entries list is « "
-           "historyEntry »\", where historyEntry is the child's own first entry, which the same algorithm has "
-           "just built and given a step. A nested history appended EMPTY would leave a child navigable with "
-           "zero session history entries, so `history.length` inside a fresh frame would read 0 where every "
-           "browser reads 1. Do the append in core/frame/navigable.c's navigable_create, where the child's id "
-           "is minted and its first entry is available, and §7.4.1.4's walk over document states then finds it "
-           "by id. THAT WALK IS THE OTHER HALF AND IT LANDS WITH THE APPEND: this engine keeps a session "
-           "history record PER REALM (session_history_install_document builds one at step 0 for every "
-           "Document), so a child's entries are in that record and not in its parent's document state — "
-           "appending a nested history nothing reads would be a computed writer with no reader, which is the "
-           "one shape this file must not grow. ANOTHER INSTANCE (a cross-origin frame): the entries, the "
-           "current session history step and every step assignment belong to the traversable's instance, so a "
-           "push or a replace here is a cross-instance operation that SUSPENDS the asking flow (SECURITY.md's "
-           "closed set) — build it in core/frame/window_proxy.c beside the other cross-instance requests, "
-           "carrying the entry as TEXT the way every other cross-instance answer does");
+    JSValue nav = JS_DupValue(ctx, document_window_proxy(ctx));
+    JSContext *realm = ctx;
+
+    while (window_proxy_is(nav) && !window_proxy_parent_is_peer(nav)) {
+        JSValue up = window_proxy_parent_navigable(ctx, nav);
+
+        JS_FreeValue(ctx, nav);
+        nav = up;
+        if (!window_proxy_is(nav) || window_proxy_is_remote(nav) || !window_proxy_materialized(nav)) break;
+        realm = window_proxy_realm(ctx, nav);
+    }
+    JS_FreeValue(ctx, nav);
+    return realm;
 }
 
-static JSValue sh_traversable_record(JSContext *ctx)
+/* The traversable's record. Owned. */
+static JSValue sh_traversable_record(JSContext *ctx) { return sh_record(sh_traversable_realm(ctx)); }
+
+/* The WindowProxies of the navigables one history step changes, as an Array (owned): the traversable's, then its
+   descendants' whose active Document this agent holds, in tree order. One no read has materialized holds its initial
+   about:blank, whose one entry no step changes. */
+static JSValue sh_navigables(JSContext *ctx)
 {
-    sh_assert_is_traversable(ctx);
-    return sh_record(ctx);
+    JSContext *top = sh_traversable_realm(ctx);
+    JSValue out = JS_NewArray(ctx), kids = document_descendant_navigables(ctx, top);
+    uint32_t n = list_len(ctx, kids), i;
+
+    CHECK(!JS_IsException(out), "session history: OOM listing a traversable's navigables");
+    sh_list_put(ctx, out, 0, JS_DupValue(ctx, document_window_proxy(top)));
+    for (i = 0; i < n; i++) sh_list_put(ctx, out, i + 1, JS_GetPropertyUint32(ctx, kids, i));
+    JS_FreeValue(ctx, kids);
+    return out;
 }
 
-/* §7.4.1.4's GET SESSION HISTORY ENTRIES, for THIS realm's navigable. OWNED. */
+/* Navigable `i` of that list as its active Document's realm. */
+static JSContext *sh_navigable_at(JSContext *ctx, JSValueConst navigables, uint32_t i)
+{
+    JSValue nav = JS_GetPropertyUint32(ctx, navigables, i);
+    JSContext *realm;
+
+    DCHECK(window_proxy_is(nav), "a traversable's navigables hold something that is no WindowProxy");
+    realm = window_proxy_realm(ctx, nav);
+    JS_FreeValue(ctx, nav);
+    return realm;
+}
+
+/* §7.4.1.4's get session history entries, for this realm's navigable. Owned. */
 static JSValue sh_entries(JSContext *ctx)
 {
-    JSValue rec = sh_traversable_record(ctx), list = JS_GetPropertyStr(ctx, rec, SH_R_ENTRIES);
+    JSValue rec = sh_record(ctx), list = JS_GetPropertyStr(ctx, rec, SH_R_ENTRIES);
 
     JS_FreeValue(ctx, rec);
     DCHECK(JS_IsArray(list), "§7.4.1.1 \"Session history entries\"' list held something that is not a list");
@@ -418,74 +421,90 @@ static bool sh_entry_is_this_document(JSContext *ctx, JSValueConst e)
    and read by §7.4.6.1's activate-history-entry assertion above it. */
 static bool sh_is_initial_about_blank(JSContext *ctx);
 
-/* ---- §7.4.1.4's low-level operations -------------------------------------------------------------------------
- *
- * THE ENTRIES OF A TRAVERSABLE WITH NO CHILD NAVIGABLES ARE SORTED AND DISTINCT BY CONSTRUCTION, and that is
- * asserted rather than assumed: §7.4.2.3.3 appends at current-step + 1 after clearing the forward history, or
- * replaces in place keeping the replaced entry's step, so the list is the run 0..n-1 in order. §7.4.1.4's "get
- * all used history steps" collects the steps of every entry of every nested history and SORTS them precisely
- * because a nested history breaks that; when nested histories arrive (see sh_entries) this becomes that
- * collection, and the assertion is what will fire on the first entry that no longer fits. */
-static void sh_assert_steps_are_the_run(JSContext *ctx, JSValueConst entries)
-{
-    uint32_t n = list_len(ctx, entries), i;
+/* ---- §7.4.1.4's low-level operations -------------------------------------------------------------------------- */
 
-    for (i = 0; i < n; i++) {
-        JSValue e = JS_GetPropertyUint32(ctx, entries, i);
+/* The index in `entries` of the entry with the greatest step at most `step`, or -1. A navigable's entries are in the
+   order of their steps: a push appends one past the current step, once later ones are cleared, and a replace keeps
+   the step. */
+static int64_t sh_target_index(JSContext *ctx, JSValueConst entries, uint32_t step)
+{
+    int64_t i = (int64_t)list_len(ctx, entries), at = -1;
+    uint32_t after = UINT32_MAX;
+
+    while (--i >= 0) {
+        JSValue e = JS_GetPropertyUint32(ctx, entries, (uint32_t)i);
         uint32_t s = sh_entry_step(ctx, e);
 
         JS_FreeValue(ctx, e);
-        DCHECK(s == i, "HTML §7.4.1.4's used history steps are no longer the run 0..n-1 — the only writers of "
-                       "an entry's step are §7.4.2.3.3's append (current step + 1, after the forward history "
-                       "is cleared) and its replace (the replaced entry's step), so a gap means a nested "
-                       "history's entries have joined the list and getting all used history steps must become "
-                       "the SORTED COLLECTION over nested histories that §7.4.1.4 states");
-        (void)s;
+        DCHECKF(s < after, "a navigable's session history entries are out of the order of their steps: step %u stands "
+                           "before step %u", s, after);
+        after = s;
+        if (at < 0 && s <= step) at = i;
+#if !APICLIENT_DEV
+        if (at >= 0) break;
+#endif
     }
+    return at;
 }
 
-/* §7.4.1.4's CLEAR THE FORWARD SESSION HISTORY: "remove every session history entry from entryList that has a
-   step greater than step". Over the run above, that is a truncation to step + 1 entries. */
-static void sh_clear_forward(JSContext *ctx, JSValueConst entries, uint32_t step)
+/* Clear the forward session history: every entry of every navigable whose step is past `step`. A navigable created past
+   it (sh_target_history_entry) keeps the entry it shows, which is at `step` from then on.
+   Named residual. Not covered: the Navigation of a navigable other than the one that pushed, which keeps the wrappers
+   of the entries it lost. Next diff builds: §7.2.6.4's update for each such navigable, with its `dispose` events.
+   Absence shows as: `navigation.entries()` in a page whose frame pushed after a traversal back counting entries the
+   traversable no longer has, where Chrome 159.0.8154.112 drops them. */
+static void sh_clear_forward(JSContext *ctx, uint32_t step)
 {
-    uint32_t n = list_len(ctx, entries);
+    JSValue navigables = sh_navigables(ctx);
+    uint32_t n = list_len(ctx, navigables), i;
 
-    sh_assert_steps_are_the_run(ctx, entries);
-    DCHECK(step < n, "§7.4.1.4's clear-the-forward-session-history ran with a current step past the end of the "
-                     "entries — the current step always names an entry that exists");
-    if (n > step + 1) list_truncate(ctx, entries, step + 1);
+    for (i = 0; i < n; i++) {
+        JSContext *realm = sh_navigable_at(ctx, navigables, i);
+        JSValue entries = sh_entries(realm);
+        int64_t at = sh_target_index(ctx, entries, step);
+
+        list_truncate(ctx, entries, (uint32_t)(at + 1));
+        if (at < 0) {
+            JSValue shown = sh_active_entry(realm);
+
+            JS_SetPropertyStr(ctx, shown, SH_E_STEP, JS_NewUint32(ctx, step));
+            sh_list_put(ctx, entries, 0, shown);   /* consumes it */
+        }
+        JS_FreeValue(ctx, entries);
+    }
+    JS_FreeValue(ctx, navigables);
 }
 
-/* §7.4.6.1's GET THE HISTORY OBJECT LENGTH AND INDEX, over the same run: the length is the number of used
-   steps and the index is where `step` sits among them. */
-static void sh_length_and_index(JSContext *ctx, JSValueConst entries, uint32_t step,
-                               uint32_t *plength, uint32_t *pindex)
+/* Get the target history entry of this realm's navigable for `step`, owned, or null for a navigable created past that
+   step, which has none: Chrome 159.0.8154.112 leaves such a frame as it is. */
+static JSValue sh_target_history_entry(JSContext *ctx, uint32_t step)
 {
-    uint32_t n = list_len(ctx, entries);
+    JSValue entries = sh_entries(ctx), e;
+    int64_t at = sh_target_index(ctx, entries, step);
 
-    sh_assert_steps_are_the_run(ctx, entries);
-    DCHECK(step < n, "§7.4.6.1's get-the-history-object-length-and-index asserts that the used steps contain "
-                     "the step it was given, and this one names no entry");
-    *plength = n;
-    *pindex = step;
-}
-
-/* §7.4.6.1 Updating the traversable's GET THE TARGET HISTORY ENTRY given a navigable and a step: "return the
-   item in entries that has the GREATEST STEP LESS THAN OR EQUAL TO step". The "less than or equal to" is not
-   slack — the standard's own Jake diagram shows a child navigable whose entries stop at step 1 answering step 3
-   with its step-1 entry — and over this traversable's run 0..n-1 it collapses to entries[step], which is
-   asserted rather than assumed. OWNED. */
-static JSValue sh_target_history_entry(JSContext *ctx, JSValueConst entries, uint32_t step)
-{
-    JSValue e;
-
-    sh_assert_steps_are_the_run(ctx, entries);
-    DCHECK(step < list_len(ctx, entries),
-           "§7.4.1.4's get-the-target-history-entry was given a step past the end of a run of entries — over a "
-           "run there is no entry with a smaller step to fall back to, so the answer would be nothing at all");
-    e = JS_GetPropertyUint32(ctx, entries, step);
-    DCHECK(JS_IsObject(e), "§7.4.1.4's get-the-target-history-entry found something that is not an entry");
+    e = at < 0 ? JS_NULL : JS_GetPropertyUint32(ctx, entries, (uint32_t)at);
+    JS_FreeValue(ctx, entries);
     return e;
+}
+
+/* §7.4.6.1's get the history object length and index at the traversable's step `step`, set on the History object of
+   every navigable under it. */
+static void sh_set_length_and_index(JSContext *ctx, uint32_t step)
+{
+    JSValue trec = sh_traversable_record(ctx), navigables = sh_navigables(ctx);
+    uint32_t length = rec_uint(ctx, trec, SH_R_STEPS), n = list_len(ctx, navigables), i;
+
+    JS_FreeValue(ctx, trec);
+    DCHECKF(step < length, "a traversable of %u steps stands at step %u", length, step);
+    for (i = 0; i < n; i++) {
+        JSContext *realm = sh_navigable_at(ctx, navigables, i);
+        JSValue rec = sh_record(realm);
+
+        rec_set_uint(realm, rec, SH_R_LENGTH, length);
+        rec_set_uint(realm, rec, SH_R_INDEX, step);
+        JS_FreeValue(realm, rec);
+    }
+    JS_FreeValue(ctx, navigables);
 }
 
 /* ---- §7.4.1.4's GET SESSION HISTORY ENTRIES FOR THE NAVIGATION API ------------------------------------------
@@ -544,27 +563,23 @@ JSValue session_history_entries_for_navigation_api(JSContext *ctx)
     JSValue entries = sh_entries(ctx), trec = sh_traversable_record(ctx), out = JS_NewArray(ctx);
     JSValue start;
     uint32_t target_step, n, k = 0;
+    int64_t from;
     const Origin *start_origin;
     int64_t i;
 
     CHECK(!JS_IsException(out), "session history: §7.4.1.4's navigation API entry list could not be allocated");
     target_step = rec_uint(ctx, trec, SH_R_STEP);
     JS_FreeValue(ctx, trec);
-    sh_assert_steps_are_the_run(ctx, entries);
     n = list_len(ctx, entries);
-    DCHECK(target_step < n, "§7.4.1.4's get-session-history-entries-for-the-navigation-API was given a step "
-                            "past the end of a run of entries — over a run every step in range is used, so a "
-                            "starting index outside it names no entry to start from");
-    /* "Let startingIndex be the index of the session history entry in rawEntries who has the GREATEST STEP LESS
-       THAN OR EQUAL TO targetStep" — over the run 0..n-1 that is targetStep itself, which the assertion above
-       keeps true. */
-    start = JS_GetPropertyUint32(ctx, entries, target_step);
+    from = sh_target_index(ctx, entries, target_step);
+    CHECK(from >= 0, "a Document's navigable has no session history entry at or before its traversable's step");
+    start = JS_GetPropertyUint32(ctx, entries, (uint32_t)from);
     start_origin = sh_entry_origin(ctx, start);
     sh_list_put(ctx, out, k++, start);   /* CONSUMES start */
     /* The BACKWARD walk. The standard's condition is `while i > 0`, so the entry at index 0 is reached by the
        body when i is 1 and index 0 itself is never tested — written here as the same bound rather than as
        `i >= 0`, because the difference is one entry and it is the FIRST one. */
-    for (i = (int64_t)target_step - 1; i > 0; i--) {
+    for (i = from - 1; i > 0; i--) {
         JSValue e = JS_GetPropertyUint32(ctx, entries, (uint32_t)i);
         /* §7.1.1's SAME ORIGIN over two document states, decided on the RECORD — so two entries that share one
            opaque origin (an about:blank document and the document that created it) stay in one run, which a
@@ -582,7 +597,7 @@ JSValue session_history_entries_for_navigation_api(JSContext *ctx)
         k++;
     }
     /* The FORWARD walk. */
-    for (i = (int64_t)target_step + 1; i < (int64_t)n; i++) {
+    for (i = from + 1; i < (int64_t)n; i++) {
         JSValue e = JS_GetPropertyUint32(ctx, entries, (uint32_t)i);
         bool same = origin_same(sh_entry_origin(ctx, e), start_origin);
 
@@ -593,26 +608,16 @@ JSValue session_history_entries_for_navigation_api(JSContext *ctx)
     return out;
 }
 
-/* §7.4.3 steps 4.1-4.4: "let allSteps be the result of GETTING ALL USED HISTORY STEPS for traversable; let
-   currentStepIndex be the INDEX OF traversable's current session history step WITHIN allSteps; let
-   targetStepIndex be currentStepIndex plus delta; if allSteps[targetStepIndex] does not exist, then ABORT THESE
-   STEPS."
-   Over the run 0..n-1 the used steps ARE their own indices, so the current step is its own index and the target
-   step is its own too — which is why this is index arithmetic and not two searches. The delta is SIGNED and the
-   step is not, so the sum is computed in int64 and the existence test is the range check on it; a `uint32_t`
-   sum would make `history.go(-5)` from step 0 an enormous forward step rather than the standard's abort.
-   Returns false for the standard's abort. */
+/* §7.4.3 steps 4.1 to 4.4: the step `delta` from the traversable's current one; false where there is none, which aborts
+   the traversal. */
 static bool sh_resolve_delta(JSContext *ctx, int32_t delta, uint32_t *ptarget_step)
 {
-    JSValue entries = sh_entries(ctx), trec = sh_traversable_record(ctx);
+    JSValue trec = sh_traversable_record(ctx);
     int64_t target = (int64_t)rec_uint(ctx, trec, SH_R_STEP) + (int64_t)delta;
-    uint32_t n;
+    int64_t n = rec_uint(ctx, trec, SH_R_STEPS);
 
-    sh_assert_steps_are_the_run(ctx, entries);
-    n = list_len(ctx, entries);
     JS_FreeValue(ctx, trec);
-    JS_FreeValue(ctx, entries);
-    if (target < 0 || target >= (int64_t)n) return false;
+    if (target < 0 || target >= n) return false;
     *ptarget_step = (uint32_t)target;
     return true;
 }
@@ -1125,7 +1130,7 @@ activation_branch:
 
 static void sh_apply_history_step_begin(JSContext *ctx, SessionHistoryApply *a, uint32_t step, const char *nav_type)
 {
-    JSValue entries = sh_entries(ctx), trec = sh_traversable_record(ctx);
+    JSValue trec = sh_traversable_record(ctx);
     int k;
 
     DCHECK(nav_type != NULL && (!strcmp(nav_type, "push") || !strcmp(nav_type, "replace") ||
@@ -1142,30 +1147,15 @@ static void sh_apply_history_step_begin(JSContext *ctx, SessionHistoryApply *a, 
     a->restore_job = NULL;
     a->begin_step = rec_uint(ctx, trec, SH_R_STEP);
 
-    /* STEP 2: "let targetStep be the result of GETTING THE USED STEP given traversable and step" — the greatest
-       used step less than or equal to `step`, which caters for a step whose entry a destroyed navigable removed.
-       Over a run of entries every step in range is used, so the used step is the step; the assertion that keeps
-       that true is sh_assert_steps_are_the_run, which sh_target_history_entry makes. */
+    /* Step 2's used step is the step: every step of a traversable is used (SH_R_STEPS). */
     a->target_step = step;
-    a->target_entry = sh_target_history_entry(ctx, entries, a->target_step);
-    /* STEP 3 is the INITIATOR SANDBOXING check, skipped because initiatorToCheck is null for both entry points:
-       apply-the-push/replace-history-step "never passes source snapshot params or an initiator navigable … this
-       is because those checks are done earlier in the navigation algorithm", and §7.4.3's delta traverse passes
-       one only for a traversal initiated by a document that is not this navigable's own — which is the
-       cross-navigable case sh_entries already asserts against.
-       STEP 5's CHECKING IF UNLOADING IS CANCELED IS NOT SKIPPED FOR THE SAME REASON, AND THIS SAID IT WAS. The
-       claim was that it is "reached only for a navigable that goes CROSS-DOCUMENT, and there are none", which
-       is true of the LIST it is handed (navigablesCrossingDocuments, empty for a same-document traversal) and
-       false of the ALGORITHM: check-if-unloading-is-canceled takes that list AND the TRAVERSABLE, and its
-       traverse-navigate-event branch is guarded by "if traversable was given" — which apply-the-history-step
-       always does, whatever the list holds. So a `history.back()` on a top-level traversable takes that branch
-       with an EMPTY beforeunload list and fires a TRAVERSE NAVIGATE EVENT the page can cancel. That is the
-       third time in this file's neighbourhood a guard has been right about the case it was written for and
-       wrong about the case that arrived, and it is the same shape as the two STEP_DISPATCH now makes
-       unwritable — the difference being that this one was a claim in prose, which no macro can refuse.
-       WHICH ENTRY POINT REACHES IT IS `checkForCancelation`, and the two differ: apply-the-push/replace-history
-       -step passes FALSE and apply-the-traverse-history-step passes TRUE. So the assertion for it belongs to
-       the TRAVERSAL machine rather than here, where both entry points meet — see js_sh_traverse_step. */
+    a->length = rec_uint(ctx, trec, SH_R_STEPS);
+    a->index = step;
+    JS_FreeValue(ctx, trec);
+    a->target_entry = sh_target_history_entry(ctx, step);
+    CHECK(JS_IsObject(a->target_entry), "a history step was applied to a navigable that has no entry at or before it");
+    /* Step 3's sandboxing check of the initiator and step 5's check if unloading is canceled are the traversal
+       machine's (js_sh_traverse_step): a push or a replace passes neither an initiator nor checkForCancelation. */
     /* §7.4.6.1's "for each navigable of changingNavigables: SET NAVIGABLE'S CURRENT SESSION HISTORY ENTRY to
        targetEntry". It is set for BOTH exits — the update-only test below is about the ACTIVE entry, not this
        one — which is what makes §7.4.1.4's get-all-navigables-whose-current-entry-will-change answer correctly
@@ -1209,67 +1199,55 @@ static void sh_apply_history_step_begin(JSContext *ctx, SessionHistoryApply *a, 
                "history entry's document IN PARALLEL, then §7.4.6.1's DEACTIVATE (pageswap, unload-a-document-"
                "and-its-descendants, pagehide), then activate-history-entry over the new Document. Build it in "
                "this file beside the same-document path, driven from the same machine");
-        /* "If navigable is NOT TRAVERSABLE, and targetEntry is not navigable's current session history entry,
-           and oldOrigin is the same as … then FIRE A TRAVERSE NAVIGATE EVENT" — §7.2.6.10.4's, and the FIRST
-           CONJUNCT IS FALSE here for the reason sh_entries states: this navigable IS its own traversable. So
-           the branch is not taken, and that is a fact about this build rather than a gap in it — the branch
-           exists to let a NESTED navigable's traversal be canceled from its own document.
-           THIS SITE CARRIED THE ASSERTION FOR THE TRAVERSE NAVIGATE EVENT AND IT WAS THE WRONG SITE. Its own
-           text said the top-level fire "would fire it here", and it would not: §7.4.6.1 step 12.7.2 is where
-           the NESTED fire lives (step 12's per-navigable job, its step 7's not-a-traversable conjunction, its
-           step 2), and the one a traversable performs for ITSELF is step 5's CHECK IF UNLOADING IS CANCELED,
-           whose own step 4.3 fires it — see sh_apply_history_step_begin, whose step-5 comment made the
-           matching mistake. Step 8 is the per-navigable job that NULLS the ongoing navigate event, which is
-           the opposite of a fire and is what the old number named. An
-           assertion at a branch that is never taken is an assertion that never fires, which is why the
-           misplacement was invisible. */
-        sh_assert_is_traversable(ctx);
     }
-    /* "Let (scriptHistoryLength, scriptHistoryIndex) be the result of GETTING THE HISTORY OBJECT LENGTH AND
-       INDEX given traversable and targetStep." */
-    sh_length_and_index(ctx, entries, a->target_step, &a->length, &a->index);
-    JS_FreeValue(ctx, trec);
-    JS_FreeValue(ctx, entries);
 }
 
 /* ---- §7.4.6.1's APPLY THE HISTORY STEP, second half -------------------------------------------------------- */
 
-/* The history step `a` applied to the presented traversable, stated to the zone, which keeps the traversable's
-   entries across instances (`history.step`, its navigation type, the step's distance from the current step, the
-   target entry's URL). The person's world forks nothing, so the steps reach the zone in the order applied. */
-static void sh_notify_applied(JSContext *ctx, const SessionHistoryApply *a)
+/* The history step from `begin` to `step` applied to the presented traversable, stated to the zone, which keeps the
+   traversable's entries across instances (`history.step`, its navigation type, the distance between the steps, the
+   traversable's target entry's URL). The person's world forks nothing, so the steps reach the zone in the order
+   applied. */
+static void sh_notify_applied(JSContext *ctx, const char *navigation_type, uint32_t begin, uint32_t step)
 {
+    JSContext *top = sh_traversable_realm(ctx);
+    JSValue target = sh_target_history_entry(top, step);
     char delta[16];
-    const char *url = sh_entry_url(ctx, a->target_entry);
+    const char *url = sh_entry_url(top, target);
     char *op;
 
     CHECK(url != NULL, "session history: OOM serializing an applied entry's URL for the zone");
-    snprintf(delta, sizeof delta, "%lld", (long long)a->target_step - (long long)a->begin_step);
+    snprintf(delta, sizeof delta, "%lld", (long long)step - (long long)begin);
     {
-        const char *const fields[] = { a->navigation_type, delta, url };
+        const char *const fields[] = { navigation_type, delta, url };
 
         op = engine_notice_build("history.step", fields, sizeof fields / sizeof fields[0]);
     }
     engine_host_notify(ctx, op);
     free(op);
     JS_FreeCString(ctx, url);
+    JS_FreeValue(ctx, target);
+}
+
+/* §7.4.6.1's last steps, once every changing navigable is updated: the length and index of the navigables under the
+   traversable, and its current step. */
+static void sh_apply_history_step_done(JSContext *ctx, const char *navigation_type, uint32_t begin, uint32_t step)
+{
+    JSValue trec = sh_traversable_record(ctx);
+
+    DCHECKF(rec_uint(ctx, trec, SH_R_STEP) == begin,
+            "a history step from %u was applied while the traversable moved to %u — a listener it called pushed or "
+            "traversed; build §7.4.1.3's session history traversal queue, which orders the two", begin,
+            rec_uint(ctx, trec, SH_R_STEP));
+    rec_set_uint(ctx, trec, SH_R_STEP, step);
+    JS_FreeValue(ctx, trec);
+    sh_set_length_and_index(ctx, step);
+    if (engine_presented()) sh_notify_applied(ctx, navigation_type, begin, step);
 }
 
 static int sh_apply_history_step_finish(JSContext *ctx, JSStepHdr *hdr, SessionHistoryApply *a, JSValue in,
                                         JSValue **out_cb, int *out_argc)
 {
-    JSValue trec;
-    int r;
-
-    /* THE DISPATCH IS THE DECLARATION'S, AND THAT IS WHY THIS HALF IS SAFE TO ADD A STAGE TO. It was
-       `if (a->stage != SH_APPLY_POPSTATE)` — "anything but the last stage" — while there were two rest points,
-       and the moment §7.4.6.2 gained a third (step 6.4.2's navigation API update) that spelling started
-       re-running activate-history-entry on every resume through it. The afterPotentialUnloads assertion below
-       would then have reported a SECOND history step applied across this one and sent its reader to build
-       §7.4.1.3's traversal queue for a race that never happened. A resume guard written as a negation is wrong
-       for every stage added after it, and a positive one that names only some of them is wrong for the arm it
-       does not name — so neither is written here: quickjs-step.h's STEP_DISPATCH generates the arms from
-       SH_APPLY_STAGES, and a fourth stage added to that list does not compile until it has a body. */
     STEP_DISPATCH(SH_APPLY_STAGES, a->stage, SH_APPLY_ALGORITHM, JS_STEP_ABRUPT);
 
     /* The traversal machine rests at these two on its own header, before this record is begun. */
@@ -1314,28 +1292,7 @@ static int sh_apply_history_step_finish(JSContext *ctx, JSStepHdr *hdr, SessionH
     STEP_ARM(SH_APPLY_POPSTATE);
     STEP_ARM(SH_APPLY_RESTORE_OPEN);
     STEP_ARM(SH_APPLY_RESTORE_AREA);
-    r = sh_update_document_for_history_step(ctx, hdr, a, in, out_cb, out_argc);
-    /* JS_STEP_CALL to park on the dispatch, JS_STEP_ABRUPT if the event could not be minted — either way the
-       algorithm has not reached its last step, and only 0 means it has. A `> 0` test here would swallow the
-       throw AND run the trailing step on a half-applied history step. */
-    if (r != 0) return r;
-    /* "Let totalNonchangingJobs be the size of nonchangingNavigablesThatStillNeedUpdates" — the navigables whose
-       target entry IS already their current entry, which for a traversable with no child navigables is the empty
-       list whenever the traversable itself changed, and is the traversable itself when it did not. Either way
-       the job's body (set the document's history object index and length) is what §7.4.6.2 above has already
-       done for this one navigable, so there is nothing left to run.
-       "SET TRAVERSABLE'S CURRENT SESSION HISTORY STEP TO targetStep" — the last step of the algorithm. */
-    trec = sh_traversable_record(ctx);
-    DCHECK(rec_uint(ctx, trec, SH_R_STEP) == a->begin_step,
-           "§7.4.6.1's final step was about to overwrite a CURRENT SESSION HISTORY STEP that moved while this "
-           "application was running — a nested synchronous navigation (a pushState from a popstate listener) "
-           "reached the traversable. §7.4.6.1 orders that with its running-nested-apply-history-step flag and "
-           "its navigablesThatMustWaitBeforeHandlingSyncNavigation set, which §7.4.1.3's traversal queue owns "
-           "and which has to be built for the two to interleave");
-    rec_set_uint(ctx, trec, SH_R_STEP, a->target_step);
-    JS_FreeValue(ctx, trec);
-    if (engine_presented()) sh_notify_applied(ctx, a);
-    return 0;
+    return sh_update_document_for_history_step(ctx, hdr, a, in, out_cb, out_argc);
 }
 
 /* §7.4.6.1's APPLY THE PUSH/REPLACE HISTORY STEP: "return the result of applying the history step step to
@@ -1374,6 +1331,7 @@ static void sh_apply_push_replace_history_step(JSContext *ctx, uint32_t target_s
            "for a push (which §7.4.4 step 10 forbids), or this call has to become a queued job on §7.4.1.3's "
            "SESSION HISTORY TRAVERSAL QUEUE like the traversal below");
     sh_apply_free(ctx, &a);
+    sh_apply_history_step_done(ctx, history_handling, a.begin_step, target_step);
 }
 
 /* ---- §7.4.2.3.3's FINALIZE A SAME-DOCUMENT NAVIGATION ---------------------------------------------------------
@@ -1385,10 +1343,8 @@ static void sh_apply_push_replace_history_step(JSContext *ctx, uint32_t target_s
  * event loops" — and its step 2 ("if targetNavigable's active session history entry is not targetEntry, then
  * return") is how a queued finalize discovers that a later synchronous navigation overtook it.
  *
- * HERE THE NAVIGABLE AND ITS TRAVERSABLE ARE ONE EVENT LOOP, so there is no second writer for the queue to
- * order against and the finalize runs in the turn that made it — which is the degenerate case of the standard's
- * own algorithm and not a shortcut past it. That is only true while every navigable using this file IS its own
- * traversable, which is exactly what sh_entries asserts: the case the queue is for is the case that crashes. */
+ * Here the navigable and the traversable it is taken for (sh_traversable_realm) are one event loop, so no second
+ * writer exists for the queue to order against and the finalize runs in the turn that made it. */
 static void sh_finalize_same_document_navigation(JSContext *ctx, JSValueConst target_entry,
                                                  JSValueConst entry_to_replace, const char *history_handling)
 {
@@ -1408,14 +1364,14 @@ static void sh_finalize_same_document_navigation(JSContext *ctx, JSValueConst ta
     current = rec_uint(ctx, trec, SH_R_STEP);
     if (JS_IsNull(entry_to_replace)) {
         /* STEP 5's FIRST BRANCH — a PUSH. Clearing the forward history first is what makes a push after a
-           traversal discard the entries the page went back past. */
-        sh_clear_forward(ctx, entries, current);
+           traversal discard the entries the page went back past, those of the other navigables included. */
+        sh_clear_forward(ctx, current);
         target_step = current + 1;
+        rec_set_uint(ctx, trec, SH_R_STEPS, target_step + 1);
         JS_SetPropertyStr(ctx, (JSValue)target_entry, SH_E_STEP, JS_NewUint32(ctx, target_step));
         sh_list_put(ctx, entries, list_len(ctx, entries), JS_DupValue(ctx, target_entry));
     } else {
-        /* STEP 5's SECOND BRANCH — a REPLACE. The new entry takes the replaced one's place AND its step, so
-           the run stays contiguous and the current step still names it. */
+        /* STEP 5's second branch, a replace: the new entry takes the replaced one's place and its step. */
         uint32_t n = list_len(ctx, entries), i, at = n;
 
         for (i = 0; i < n; i++) {
@@ -1560,15 +1516,6 @@ JSValue session_history_active_entry_navigation_state(JSContext *ctx)
            "§7.4.1.1's navigation API state held something that is not the SERIALIZED bytes — every writer of "
            "the field is in this file and every one writes an ArrayBuffer");
     return buf;
-}
-
-uint32_t session_history_active_entry_step(JSContext *ctx)
-{
-    JSValue e = sh_active_entry(ctx);
-    uint32_t step = sh_entry_step(ctx, e);
-
-    JS_FreeValue(ctx, e);
-    return step;
 }
 
 void session_history_set_active_entry_address(JSContext *ctx)
@@ -2134,7 +2081,7 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
         /* STEP 14's ARGUMENTS, ONTO §7.4.6.1's CONTINUATION STATE: "update document for history step
            application given navigable's active document, historyEntry, TRUE, scriptHistoryIndex,
            scriptHistoryLength, and historyHandling". The third argument is doNotReactivate, which is the field
-           §7.4.6.1 calls update-only; the Document is this realm's, so it is not a field (sh_entries asserts
+           §7.4.6.1 calls update-only; the Document is this realm's, so it is not a field (sh_traversable_realm
            the one place a second navigable would matter).
            `displayed_entry` IS THE ENTRY THIS ALGORITHM JUST REPLACED, because §7.4.6.2 step 7 is the only
            reader and what it wants is previousEntryForActivation. Reading the ACTIVE entry here would answer
@@ -2194,7 +2141,7 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
        in the list, and it is the same one §7.4.4 step 13 reaches — one implementation, so a fragment route and
        a `pushState` cannot disagree about what a push after a traversal discards.
        IT RUNS IN THIS TURN, which is the degenerate case of the standard's queue and not a shortcut past it:
-       the navigable and its traversable are one event loop here (sh_entries asserts it), so there is no second
+       the navigable and the traversable it is taken for are one event loop here (sh_traversable_realm), so there is no second
        writer for the queue to order against, and its step 2 — "if targetNavigable's active session history
        entry is not targetEntry, then return" — is the assertion inside the finalize rather than a return.
        There is no WebDriver BiDi in this build at all; it is a remote-control protocol for a browser under
@@ -2337,6 +2284,9 @@ int session_history_fragment_nav_call(JSContext *ctx, uint8_t *phase, JSValue *c
 typedef struct {
     JSStepHdr           hdr;   /* FIRST — the driver writes the def and the operand bounds through it */
     SessionHistoryApply apply;
+    JSValue             navigables;    /* the traversable's (sh_navigables), once its delta is resolved (owned) */
+    uint32_t            at;            /* the one being updated */
+    uint32_t            begin;         /* the traversable's step as this began */
     /* §7.4.6.1 step 5's traverse navigate event, and the step it asks about, held across its dispatch. */
     NavigateEventFireWork fire;
     uint32_t            target;
@@ -2348,16 +2298,80 @@ static void js_sh_traverse_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     SHTraverseState *s = st;
 
+    v->val(ctx, &s->navigables);
     sh_apply_visit(ctx, &s->apply, v);
     navigate_event_fire_work_visit(ctx, &s->fire, v);
 }
 
+/* Whether the traversal's step changes navigable `nav`, whose realm is `*prealm` then: its target entry is not its active
+   one. False for one this agent no longer holds, and for one with no entry at that step (sh_target_history_entry). */
+static bool sh_traverse_changes(JSContext *ctx, JSValueConst nav, uint32_t step, JSContext **prealm)
+{
+    JSValue target, active;
+    bool changes;
+
+    if (window_proxy_destroyed(nav) || window_proxy_is_remote(nav) || !window_proxy_materialized(nav)) return false;
+    *prealm = window_proxy_realm(ctx, nav);
+    target = sh_target_history_entry(*prealm, step);
+    active = sh_active_entry(*prealm);
+    changes = JS_IsObject(target) && JS_VALUE_GET_PTR(target) != JS_VALUE_GET_PTR(active);
+    JS_FreeValue(*prealm, active);
+    JS_FreeValue(*prealm, target);
+    return changes;
+}
+
+/* §7.4.6.1 step 3: whether the initiator may navigate every navigable the step changes. A script's traversal carries its
+   document's source snapshot params as the job's last three arguments (sh_traverse_callee), the browser UI's none. */
+static bool sh_traverse_initiator_allowed(JSContext *ctx, const SHTraverseState *s)
+{
+    JSValueConst source = step_arg(&s->hdr, 2);
+    uint32_t flags, n = list_len(ctx, s->navigables), i;
+    bool allowed = true;
+
+    if (JS_IsNull(source)) return true;
+    JS_ToUint32(ctx, &flags, step_arg(&s->hdr, 3));
+    for (i = 0; i < n && allowed; i++) {
+        JSValue nav = JS_GetPropertyUint32(ctx, s->navigables, i);
+        JSContext *realm;
+
+        if (sh_traverse_changes(ctx, nav, s->target, &realm)) {
+            switch (navigation_sandboxing_allowed_from(ctx, source, (SandboxFlags)flags, nav)) {
+            case NAVIGATION_SANDBOXING_ALLOWED: break;
+            case NAVIGATION_SANDBOXING_DISALLOWED: allowed = false; break;
+            case NAVIGATION_SANDBOXING_ASK_ACTIVATION:
+                allowed = navigation_sandboxing_flags_allow((SandboxFlags)flags, JS_ToBool(ctx, step_arg(&s->hdr, 4)));
+                break;
+            }
+        }
+        JS_FreeValue(ctx, nav);
+    }
+    return allowed;
+}
+
+/* The realm of the next navigable whose current entry this traversal changes, or NULL past the last. In tree order, so
+   the traversable is updated before its descendants, as in Chrome 159.0.8154.112. A frame a listener has removed or
+   navigated since the list was made is asked as it is now. */
+static JSContext *sh_traverse_next(JSContext *ctx, SHTraverseState *s)
+{
+    for (uint32_t n = list_len(ctx, s->navigables); s->at < n; s->at++) {
+        JSValue nav = JS_GetPropertyUint32(ctx, s->navigables, s->at);
+        JSContext *realm;
+        bool changes = sh_traverse_changes(ctx, nav, s->target, &realm);
+
+        JS_FreeValue(ctx, nav);
+        if (changes) return realm;
+    }
+    return NULL;
+}
+
+/* `ctx` is the traversable's realm; each navigable's steps run in its own. */
 static int js_sh_traverse_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     SHTraverseState *s = st;
     uint32_t target = 0;
     int32_t delta = 0;
     bool proceed = false;
+    JSContext *realm;
     int r;
 
     STEP_DISPATCH(SH_APPLY_STAGES, s->hdr.stage, SH_APPLY_ALGORITHM, JS_STEP_ABRUPT);
@@ -2386,6 +2400,17 @@ static int js_sh_traverse_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
             return JS_STEP_DONE;
         }
         s->target = target;
+        s->navigables = sh_navigables(ctx);
+        if (!sh_traverse_initiator_allowed(ctx, s)) {   /* "initiator-disallowed" */
+            JS_FreeValue(ctx, cb_result);
+            return JS_STEP_DONE;
+        }
+        {
+            JSValue trec = sh_traversable_record(ctx);
+
+            s->begin = rec_uint(ctx, trec, SH_R_STEP);
+            JS_FreeValue(ctx, trec);
+        }
         JS_FreeValue(ctx, cb_result);
         STEP_GOTO(s->hdr.stage, SH_APPLY_ACTIVATION, &s->ua_phase, NULL);
         return JS_STEP_YIELD;
@@ -2395,63 +2420,75 @@ static int js_sh_traverse_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
     {
         bool history_action = false;
 
+        realm = sh_traverse_next(ctx, s);
+        if (realm == NULL) {
+            JS_FreeValue(ctx, cb_result);
+            sh_apply_history_step_done(ctx, "traverse", s->begin, s->target);
+            return JS_STEP_DONE;
+        }
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
         /* §7.2.6.10.4 inner step 8's history-action activation, asked where that step asks it: a browser UI
            traversal of a top-level traversable to a same-document entry, inner step 1 not having returned. No
            step between here and step 8 runs the page's code (the traverse wrapper has no abort loop). */
         if (s->involvement == USER_NAVIGATION_INVOLVEMENT_BROWSER_UI &&
-            window_proxy_is_top_level(document_window_proxy(ctx)) && !navigation_entries_and_events_disabled(ctx)) {
-            r = user_activation_history_action_run(ctx, &s->hdr, &s->ua_phase, &history_action);
+            window_proxy_is_top_level(document_window_proxy(realm)) &&
+            !navigation_entries_and_events_disabled(realm)) {
+            r = user_activation_history_action_run(realm, &s->hdr, &s->ua_phase, &history_action);
             if (r) return r;
         }
-        /* STEP 4.5: "APPLY THE TRAVERSE HISTORY STEP allSteps[targetStepIndex] to traversable" — §7.4.6.1's
-           apply-the-history-step "given TRUE, sourceSnapshotParams, initiatorToCheck, userInvolvement, and
-           \"traverse\"". The first argument is checkForCancelation, so its step 5 runs: check if unloading is
-           canceled, whose branch for a given traversable "fire[s] a traverse navigate event at navigation given
-           targetEntry and userInvolvementForNavigateEvent", and a false answer is "canceled-by-navigate", which
-           applies nothing. The entry's document is this one: this machine traverses same-document entries only
-           (sh_apply_history_step_begin asserts it). */
+        /* The traverse navigate event: the traversable's is §7.4.6.1 step 5's check if unloading is canceled, which a
+           listener may cancel, and a descendant's is step 12.7.2's, which none can. The entry's document is the
+           navigable's own (sh_apply_history_step_begin asserts it). */
         {
-            JSValue entries = sh_entries(ctx), she = sh_target_history_entry(ctx, entries, s->target);
-            JSValue url = JS_GetPropertyStr(ctx, she, SH_E_URL);
-            JSValue state = JS_GetPropertyStr(ctx, she, SH_E_NAV_STATE);
-            JSValue nhe = navigation_entry_of(ctx, she);
+            JSValue she = sh_target_history_entry(realm, s->target);
+            JSValue url = JS_GetPropertyStr(realm, she, SH_E_URL);
+            JSValue state = JS_GetPropertyStr(realm, she, SH_E_NAV_STATE);
+            JSValue nhe = navigation_entry_of(realm, she);
 
             navigate_event_fire_work_start(&s->fire);
-            navigate_event_fire_traverse_begin(ctx, &s->fire, url, nhe, state, /*is_same_document*/ true,
+            navigate_event_fire_traverse_begin(realm, &s->fire, url, nhe, state, /*is_same_document*/ true,
                                                (UserNavigationInvolvement)s->involvement, history_action);
-            JS_FreeValue(ctx, nhe);
-            JS_FreeValue(ctx, state);
-            JS_FreeValue(ctx, url);
-            JS_FreeValue(ctx, she);
-            JS_FreeValue(ctx, entries);
+            JS_FreeValue(realm, nhe);
+            JS_FreeValue(realm, state);
+            JS_FreeValue(realm, url);
+            JS_FreeValue(realm, she);
         }
         STEP_GOTO(s->hdr.stage, SH_APPLY_NAVIGATE, &s->ua_phase, NULL);
         return JS_STEP_YIELD;
     }
 
     STEP_ARM(SH_APPLY_NAVIGATE);
-    r = navigate_event_fire_run(ctx, &s->fire, cb_result, out_cb, out_argc, &proceed);
+    realm = sh_navigable_at(ctx, s->navigables, s->at);
+    r = navigate_event_fire_run(realm, &s->fire, cb_result, out_cb, out_argc, &proceed);
     if (r) return r;   /* parked on the page's `navigate` listeners, at a rest point of its own, or thrown */
-    navigate_event_fire_work_release(ctx, &s->fire);
+    navigate_event_fire_work_release(realm, &s->fire);
     /* §7.4.6.1 step 5's "canceled-by-navigate": the traversable's current step stays where it was. */
-    if (!proceed) return JS_STEP_DONE;
+    if (!proceed && s->at == 0) return JS_STEP_DONE;
     cb_result = JS_UNDEFINED;   /* the dispatch's answer was consumed by the inner algorithm */
-    sh_apply_history_step_begin(ctx, &s->apply, s->target, "traverse");
+    /* The listener may have removed or navigated the frame it ran in. */
+    if (sh_traverse_next(ctx, s) != realm) {
+        STEP_GOTO(s->hdr.stage, SH_APPLY_ACTIVATION, &s->ua_phase, NULL);
+        return JS_STEP_YIELD;
+    }
+    sh_apply_history_step_begin(realm, &s->apply, s->target, "traverse");
     /* THE SAME SHARED TAIL AS THE HALF IT DRIVES, for the same reason: §7.4.6.1's second half owns all three
        stages, so a resume at either of the later two re-enters it and nothing above runs again. */
     STEP_ARM(SH_APPLY_NAV);
     STEP_ARM(SH_APPLY_POPSTATE);
     STEP_ARM(SH_APPLY_RESTORE_OPEN);
     STEP_ARM(SH_APPLY_RESTORE_AREA);
-    r = sh_apply_history_step_finish(ctx, &s->hdr, &s->apply, cb_result, out_cb, out_argc);
+    realm = sh_navigable_at(ctx, s->navigables, s->at);
+    r = sh_apply_history_step_finish(realm, &s->hdr, &s->apply, cb_result, out_cb, out_argc);
     /* THE MACHINE'S REST POINT IS THE ALGORITHM'S — one declaration (SH_APPLY_STAGES), copied rather than
        restated, so a parked traversal names the spec step it is parked at and cannot name a different one from
        the algorithm that parked it. */
     s->hdr.stage = s->apply.stage;
     if (r != 0) return r;   /* JS_STEP_CALL: parked on the popstate dispatch. JS_STEP_ABRUPT: it threw. */
-    return JS_STEP_DONE;
+    sh_apply_free(realm, &s->apply);
+    s->at++;
+    s->hdr.stage = SH_APPLY_ACTIVATION;
+    return JS_STEP_YIELD;
 }
 
 static const JSTrampStepDef js_sh_traverse_def = {
@@ -2462,11 +2499,12 @@ static const JSTrampStepDef js_sh_traverse_def = {
 };
 static int g_traverse_stepid = -1;
 
-/* The traversal job's callee and its two arguments (§7.4.3's delta, and steps 1-3's userInvolvement), minted in
-   this realm: a C function runs in the realm that defined it, and every step of the job reads THIS document's
-   session history off `ctx`. */
+/* The traversal job's callee, minted in the traversable's realm `ctx`, and its arguments: §7.4.3's delta, steps 1 to 3's
+   userInvolvement, and the source snapshot params of the document that asked: its navigable (null for the browser UI),
+   its sandboxing flags and whether its Window has transient activation. */
+#define SH_TRAVERSE_ARGS 5
 static JSValue sh_traverse_callee(JSContext *ctx, int32_t delta, UserNavigationInvolvement involvement,
-                                  JSValue argv[2])
+                                  JSContext *source, bool activated, JSValue argv[SH_TRAVERSE_ARGS])
 {
     JSValue fn;
 
@@ -2474,44 +2512,41 @@ static JSValue sh_traverse_callee(JSContext *ctx, int32_t delta, UserNavigationI
            "§7.4.3's traversal ran before session_history_init declared the record and registered its machine");
     DCHECK(delta != 0, "§7.4.3 was reached with a delta of 0 — §7.2.5's delta traverse step 4 turns that into a "
                        "RELOAD of the document's node navigable, and the browser UI's reload is its own act");
-    fn = JS_NewCFunction2(ctx, NULL, "traverse", 2, JS_CFUNC_step, g_traverse_stepid);
+    fn = JS_NewCFunction2(ctx, NULL, "traverse", SH_TRAVERSE_ARGS, JS_CFUNC_step, g_traverse_stepid);
     CHECK(!JS_IsException(fn), "the history traversal job's callee could not be allocated");
     argv[0] = JS_NewInt32(ctx, delta);
     argv[1] = JS_NewUint32(ctx, (uint32_t)involvement);
+    argv[2] = source ? JS_DupValue(ctx, document_window_proxy(source)) : JS_NULL;
+    argv[3] = JS_NewUint32(ctx, source ? (uint32_t)document_active_sandbox_flags(source) : 0);
+    argv[4] = JS_NewBool(ctx, activated);
     return fn;
 }
 
-void session_history_traverse_by_delta(JSContext *ctx, int32_t delta)
+NavigationSandboxing session_history_traverse_sandboxing(JSContext *ctx)
 {
-    JSValue argv[2], fn;
+    return navigation_sandboxing_allowed(ctx, document_window_proxy(sh_traversable_realm(ctx)));
+}
 
-    /* STEPS 1-3 are the SOURCE SNAPSHOT PARAMS and the INITIATOR TO CHECK, both of which exist to let §7.4.6.1
-       step 3 refuse a traversal a SANDBOXED initiator is not allowed to perform on another navigable. The
-       initiator here is always this navigable's own document — a cross-navigable `otherFrame.history.back()`
-       reaches another instance's History and is the case sh_entries asserts against — so there is no second
-       party for the check to be about, and §7.4.6.1 step 3 is skipped for a null initiatorToCheck. Step 2's
-       user navigation involvement is "none": a script initiated this, not the browser UI. */
-    fn = sh_traverse_callee(ctx, delta, USER_NAVIGATION_INVOLVEMENT_NONE, argv);
-    /* IT IS NOT A MICROTASK, AND THE SPEC DOES NOT LEAVE THAT OPEN. §7.4.3 step 4 is "APPEND THE FOLLOWING
-       SESSION HISTORY TRAVERSAL STEPS TO TRAVERSABLE", and §7.4.1.3 defines that queue as a session history
-       traversal PARALLEL QUEUE — "very similar to a parallel queue", run in parallel — whose every observable
-       effect is then queued back onto the event loop as a global task on the navigation and traversal task
-       source (§7.4.6.1's apply the history step). This engine collapses the parallel queue and the tasks it
-       posts into the one work item below, so the position that item must hold is the TASK one: as a microtask
-       it ran inside the calling script's own checkpoint, so `history.back()` fired `popstate` before a timer
-       that had already expired and before a message already delivered — a traversal completing inside the
-       turn that requested it, which no browser does and which §8.1.7's two queues exist to forbid. */
-    JS_EnqueueCallTask(ctx, fn, 2, (JSValueConst *)argv,
-                       TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.1.3's traversal queue, whose
-                                                                   observable effects §7.4.6.1 queues on
-                                                                   this source */
-    JS_FreeValue(ctx, fn);
+/* §7.4.3's steps after the third are session history traversal steps appended to the traversable (§7.4.1.3), whose
+   observable effects are global tasks on the navigation and traversal task source; both are the one task below. So
+   `history.back()` never completes inside the script that asked. The work is the traversable's, and outlives a frame
+   that asks and is then removed. */
+void session_history_traverse_by_delta(JSContext *ctx, int32_t delta, bool has_transient_activation)
+{
+    JSContext *top = sh_traversable_realm(ctx);
+    JSValue argv[SH_TRAVERSE_ARGS],
+            fn = sh_traverse_callee(top, delta, USER_NAVIGATION_INVOLVEMENT_NONE, ctx, has_transient_activation, argv);
+
+    JS_EnqueueCallTask(top, fn, SH_TRAVERSE_ARGS, (JSValueConst *)argv, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);
+    JS_FreeValue(top, argv[2]);
+    JS_FreeValue(top, fn);
 }
 
 JSValue *session_history_traverse_flow(JSContext *ctx, int32_t delta)
 {
-    JSValue argv[2], fn = sh_traverse_callee(ctx, delta, USER_NAVIGATION_INVOLVEMENT_BROWSER_UI, argv);
-    JSValue *base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 2, (JSValueConst *)argv, false);
+    JSValue argv[SH_TRAVERSE_ARGS],
+            fn = sh_traverse_callee(ctx, delta, USER_NAVIGATION_INVOLVEMENT_BROWSER_UI, NULL, false, argv);
+    JSValue *base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, SH_TRAVERSE_ARGS, (JSValueConst *)argv, false);
 
     JS_FreeValue(ctx, fn);
     CHECK(base != NULL, "the browser UI's history traversal frame could not be allocated");
@@ -2520,15 +2555,19 @@ JSValue *session_history_traverse_flow(JSContext *ctx, int32_t delta)
 
 /* ---- what §7.2.5's members read ------------------------------------------------------------------------------ */
 
+uint32_t session_history_entry_count(JSContext *ctx)
+{
+    JSValue entries = sh_entries(ctx);
+    uint32_t n = list_len(ctx, entries);
+
+    JS_FreeValue(ctx, entries);
+    return n;
+}
+
 uint32_t session_history_length(JSContext *ctx)
 {
     JSValue rec;
 
-    /* §7.2.5's length is "the number of overall session history entries for the current TRAVERSABLE navigable",
-       and the field this reads is written by §7.4.6.1's apply-the-history-step — which runs for the traversable.
-       A child navigable's field was therefore never written, so the question is asked here rather than the
-       record's initial 0 being answered as though it were a count. */
-    sh_assert_is_traversable(ctx);
     rec = sh_record(ctx);
     uint32_t n = rec_uint(ctx, rec, SH_R_LENGTH);
 
@@ -2679,6 +2718,7 @@ static void session_history_install_realm(JSContext *ctx)
     CHECK(!JS_IsException(entries), "session history: this realm's §7.4.1 entries list could not be allocated");
     JS_SetPropertyStr(ctx, rec, SH_R_ENTRIES, entries);
     JS_SetPropertyStr(ctx, rec, SH_R_STEP, JS_NewUint32(ctx, 0));
+    JS_SetPropertyStr(ctx, rec, SH_R_STEPS, JS_NewUint32(ctx, 1));
     JS_SetPropertyStr(ctx, rec, SH_R_ACTIVE, JS_NULL);
     JS_SetPropertyStr(ctx, rec, SH_R_CURRENT, JS_NULL);
     JS_SetPropertyStr(ctx, rec, SH_R_LATEST, JS_NULL);
@@ -2690,6 +2730,45 @@ static void session_history_install_realm(JSContext *ctx)
     JS_SetPropertyStr(ctx, rec, SH_R_INDEX, JS_NewUint32(ctx, 0));
     JS_SetPropertyStr(ctx, rec, SH_R_UUID, JS_NewUint32(ctx, 0));
     realm_value_set(ctx, g_slot, rec);
+}
+
+/* The step of a Document's first entry. A traversable's is 0; a child navigable's is its parent's target entry's
+   (§7.3.1.3 "Child navigables"' create a new child navigable), and a Document that replaces another in one takes that
+   one's active entry's. Never past the traversable's step: one created past it is shown at it.
+   Named residual. Not covered: a navigation of a navigable that has a Document, which is a push of a new step and
+   keeps the entries before it. Next diff builds: the outgoing entries and the history handling handed to this install
+   with §7.4.6.1's cross-document arm, which a traversal back to them needs. Absence shows as: `history.length` not
+   growing when a page or a frame of it navigates. */
+static uint32_t sh_first_entry_step(JSContext *ctx)
+{
+    JSValueConst nav = document_window_proxy(ctx);
+    JSContext *from;
+    JSValue e, trec;
+    uint32_t step, now;
+
+    if (window_proxy_is_top_level(nav) || window_proxy_parent_is_peer(nav)) return 0;
+    {
+        JSValue up = window_proxy_parent_navigable(ctx, nav);
+
+        if (!window_proxy_is(up) || window_proxy_is_remote(up) || !window_proxy_materialized(up)) {
+            JS_FreeValue(ctx, up);
+            return 0;
+        }
+        from = window_proxy_realm(ctx, up);
+        JS_FreeValue(ctx, up);
+    }
+    trec = sh_traversable_record(from);
+    now = rec_uint(from, trec, SH_R_STEP);
+    JS_FreeValue(from, trec);
+    if (window_proxy_materialized(nav) && window_proxy_realm(ctx, nav) != ctx) {
+        e = sh_active_entry(window_proxy_realm(ctx, nav));
+    } else {
+        e = sh_target_history_entry(from, now);
+        if (!JS_IsObject(e)) return now;   /* the parent itself was created past the step */
+    }
+    step = sh_entry_step(from, e);
+    JS_FreeValue(from, e);
+    return step < now ? step : now;
 }
 
 void session_history_install_document(JSContext *ctx)
@@ -2717,10 +2796,7 @@ void session_history_install_document(JSContext *ctx)
                          JS_UNDEFINED, sh_state_buffer(ctx, &undef), JS_UNDEFINED, "auto");
     structured_data_free(ctx, &undef);
     structured_data_free(ctx, &nul);
-    /* THE FIRST ENTRY IS STEP 0 and the traversable's current step is 0 — the state §7.4.6's apply-the-history
-       -step leaves a freshly loaded document in, reached here directly because the load is what built the
-       document rather than something this engine can be inside of. */
-    JS_SetPropertyStr(ctx, entry, SH_E_STEP, JS_NewUint32(ctx, 0));
+    JS_SetPropertyStr(ctx, entry, SH_E_STEP, JS_NewUint32(ctx, sh_first_entry_step(ctx)));
     JS_SetPropertyStr(ctx, rec, SH_R_ACTIVE, JS_DupValue(ctx, entry));
     /* THE CURRENT SESSION HISTORY ENTRY IS THE SAME ONE while nothing is traversing — they diverge only between
        §7.4.6.1 setting the current entry and activate-history-entry making it active, which is the window a
@@ -2729,38 +2805,23 @@ void session_history_install_document(JSContext *ctx)
        field with no value would make that read `undefined`. */
     JS_SetPropertyStr(ctx, rec, SH_R_CURRENT, JS_DupValue(ctx, entry));
     JS_SetPropertyStr(ctx, rec, SH_R_LATEST, JS_DupValue(ctx, entry));
-    /* THE ENTRY GOES IN THE TRAVERSABLE'S OWN LIST, AND ONLY THE TRAVERSABLE HAS ONE HERE. A navigable that is
-       not its own traversable keeps its ACTIVE ENTRY — which is all §7.2.5's `state` and `scrollRestoration`
-       read, so an iframe answers both correctly — and gets no entries list, because its list is a NESTED
-       HISTORY inside its parent entry's document state and nothing builds one (sh_assert_is_traversable names
-       the build). The crash is therefore where the missing capability is USED — an iframe's `pushState`,
-       `replaceState` or `length` — and not at the install of every framed document, which would take down
-       pages that never touch session history at all. */
-    if (window_proxy_is_top_level(document_window_proxy(ctx))) {
-        /* §7.2.5's length is 1 and its index 0 for a traversable with one entry — the values §7.4.6.1's
-           get-the-history-object-length-and-index computes over a one-entry run. */
-        rec_set_uint(ctx, rec, SH_R_LENGTH, 1);
-        rec_set_uint(ctx, rec, SH_R_INDEX, 0);
-        entries = sh_entries(ctx);
-        DCHECK(list_len(ctx, entries) == 0,
-               "a traversable's session history entries were not empty when its first Document was installed — "
-               "a realm is installed once, so a non-empty list means a second document reached this install");
-        sh_list_put(ctx, entries, 0, entry);   /* CONSUMES entry */
-        JS_FreeValue(ctx, entries);
-        /* A Document whose navigable already presents this realm (the boot document) is active now; a navigated
-           one is presented by the navigation that built it, which runs this after window_proxy_navigate. Until
-           then the navigable answers for the outgoing Document, so §7.2.6.4 step 3 would read the wrong one. An
-           initial about:blank skips nothing, since its entries and events are disabled. */
-        if (window_proxy_realm_of_document(document_doc(ctx)) == ctx)
-            session_history_new_document_activated(ctx);
-    } else {
-        /* A CHILD NAVIGABLE GETS NO ENTRY LIST AND NO NAVIGATION API ENTRIES, for the one reason above: its
-           §7.4.1 entries live in a nested history nothing builds, and §7.4.1.4's walk over them is what
-           sh_assert_is_traversable names. Its Navigation therefore keeps §7.2.6.3's initial current entry index
-           of −1, and the crash is at the first member that needs an entry — which is where the missing
-           capability is USED, exactly as `pushState` is. */
-        JS_FreeValue(ctx, entry);
+    {
+        /* An initial about:blank is not activated below, and its History answers the traversable's length too. */
+        JSValue trec = sh_traversable_record(ctx);
+
+        rec_set_uint(ctx, rec, SH_R_LENGTH, rec_uint(ctx, trec, SH_R_STEPS));
+        rec_set_uint(ctx, rec, SH_R_INDEX, rec_uint(ctx, trec, SH_R_STEP));
+        JS_FreeValue(ctx, trec);
     }
+    entries = sh_entries(ctx);
+    DCHECK(list_len(ctx, entries) == 0, "a realm's session history entries were not empty when its Document was "
+                                        "installed — a realm is installed once");
+    sh_list_put(ctx, entries, 0, entry);   /* consumes it */
+    JS_FreeValue(ctx, entries);
+    /* A Document its navigable already presents is active now; a navigated one is presented by the navigation that
+       built it, which runs this after window_proxy_navigate. Until then the navigable answers for the outgoing
+       Document. */
+    if (window_proxy_realm_of_document(document_doc(ctx)) == ctx) session_history_new_document_activated(ctx);
     JS_FreeValue(ctx, rec);
 }
 
@@ -2768,11 +2829,16 @@ void session_history_new_document_activated(JSContext *ctx)
 {
     JSValue for_nav, active;
 
-    DCHECK(window_proxy_is_top_level(document_window_proxy(ctx)) &&
-               window_proxy_realm_of_document(document_doc(ctx)) == ctx,
-           "§7.4.6.2's new-document arm ran for a Document that is not the active document of a top-level "
-           "traversable — a child navigable's entries are a nested history nothing builds, and a Document its "
-           "navigable does not yet present has entries and events disabled, so §7.2.6.4 would leave it at −1");
+    DCHECK(window_proxy_realm_of_document(document_doc(ctx)) == ctx,
+           "a Document its navigable does not yet present was activated — its entries and events are disabled, so "
+           "§7.2.6.4 would leave its current entry index at −1");
+    {
+        JSValue trec = sh_traversable_record(ctx);
+        uint32_t step = rec_uint(ctx, trec, SH_R_STEP);
+
+        JS_FreeValue(ctx, trec);
+        sh_set_length_and_index(ctx, step);   /* §7.4.6.1's update for navigable creation/destruction */
+    }
     /* After the entry is in the list: §7.4.1.4's get-session-history-entries-for-the-navigation-API reads that
        list, and §7.2.6.4 step 5 looks the initial entry up inside it. */
     for_nav = session_history_entries_for_navigation_api(ctx);

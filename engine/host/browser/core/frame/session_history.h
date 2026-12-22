@@ -58,6 +58,7 @@
 #include "quickjs-step.h"
 #include "core/events/event_target.h"   /* EventFireCb — the width of §7.4.6.2 step 6.4.3's popstate fire */
 #include "core/frame/navigate_event_fire.h" /* §7.4.2.3.3 step 4's push/replace/reload navigate event */
+#include "core/frame/navigation_sandboxing.h"   /* §7.4.6.1 step 3, asked of a traversal's initiator */
 #include "core/frame/navigation.h"      /* NavigationUpdateWork — §7.4.4 step 11 is a request */
 #include "core/structured_clone.h"
 #include "core/dom/element_scrolling.h"   /* ElementScrollingMeasure — §7.4.6.5's restore measures the viewport */
@@ -80,9 +81,9 @@ void session_history_free(void);
  * that describes it is created and made active. */
 void session_history_install_document(JSContext *ctx);
 /* HTML §7.4.6.2 "Updating the document" step 7.5.3, the arm where documentIsNew is true: initialize the navigation
- * API entries for a new document, given the traversable's entries and the active one. Runs once the Document is
- * its top-level traversable's active document (asserted): session_history_install_document for a Document its
- * navigable presents from creation, and the navigation that built it, after it presents it, for the rest. Not
+ * API entries for a new document, given its navigable's entries and the active one, with the length and index of its
+ * History object. Runs once the Document is its navigable's active document (asserted): session_history_install_document
+ * for one its navigable presents from creation, and the navigation that built it, after it presents it, for the rest. Not
  * reached through sh_update_document_for_history_step, whose Documents already have a latest entry. */
 void session_history_new_document_activated(JSContext *ctx);
 
@@ -149,10 +150,9 @@ int  session_history_url_update_run(JSContext *ctx, SessionHistoryUrlUpdate *w, 
  * "A struct with: displayed document, target entry, navigable, update only" — plus the four values §7.4.6.1's
  * second half is handed alongside it (the history object length and index, the previous entry, and the
  * navigation type) and §7.4.6.2's own oldURL.
- * THE NAVIGABLE IS NOT A FIELD because there is exactly one and it is the realm's: session_history.c's
- * sh_entries asserts that at the one place a second one would matter. The DISPLAYED DOCUMENT is not one either,
- * for the same reason — §7.4.6.1 compares it against targetEntry's document to decide whether the traversal
- * unloads anything, and that comparison is made against the entry's document state's id.
+ * The navigable is not a field: it is the one of the realm the steps run in. The displayed document is not one either:
+ * §7.4.6.1 compares it against targetEntry's document, and that comparison is made against the entry's document state's
+ * id.
  *
  * IT IS DECLARED HERE RATHER THAN IN session_history.c BECAUSE `stage` IS A REST POINT SOMEBODY ELSE HOSTS.
  * §7.4.6.2's three rest points (the navigation API update, the popstate dispatch, and the traversal's own
@@ -267,12 +267,19 @@ int session_history_fragment_nav_call(JSContext *ctx, uint8_t *phase, JSValue *c
  * RESOLVED WHEN THE JOB RUNS, which is what makes `history.back(); history.back();` go back two.
  * `delta` is NEVER 0: §7.2.5's delta traverse step 4 answers a zero delta with a RELOAD of the navigable and
  * returns, which is a different algorithm and core/frame/history.c's to reach. Asserted here. */
-void session_history_traverse_by_delta(JSContext *ctx, int32_t delta);
+/* The asking document is the traversal's initiator: §7.4.6.1 step 3 applies nothing where its sandboxing lets it not
+ * navigate one of the navigables the step changes. `has_transient_activation` is the source snapshot params', which a
+ * caller asks for only where session_history_traverse_sandboxing answers that it decides. */
+void session_history_traverse_by_delta(JSContext *ctx, int32_t delta, bool has_transient_activation);
+/* Whether this realm's document may navigate its traversable (§7.4.2.4). */
+NavigationSandboxing session_history_traverse_sandboxing(JSContext *ctx);
 /* The same traversal from the browser UI (§7.4.3 with no sourceDocument, so userInvolvement "browser UI"): the
    person's back or forward button, which the zone hands the presented instance for an entry of this document. A
    call frame a flow installs at a task boundary (solver/engine.c's presented act); owned by the caller. */
 JSValue *session_history_traverse_flow(JSContext *ctx, int32_t delta);
 
+/* How many entries this realm's navigable has of its own, for a reload, which starts them again. */
+uint32_t session_history_entry_count(JSContext *ctx);
 /* §7.2.5's `length` — "the number of overall session history entries for the current traversable navigable",
    which the History object holds as its own `length` and which §7.4.6 keeps in step with the traversable. */
 uint32_t session_history_length(JSContext *ctx);
@@ -347,7 +354,6 @@ bool    session_history_is_initial_about_blank(JSContext *ctx);
  * collapsed populate — core/frame/navigable.c states what the two disagree about. */
 JSValue  session_history_active_entry_url(JSContext *ctx);              /* OWNED string */
 JSValue  session_history_active_entry_navigation_state(JSContext *ctx); /* OWNED ArrayBuffer */
-uint32_t session_history_active_entry_step(JSContext *ctx);
 
 /* §7.4.1.2 "Document state"'s RESOURCE of the active entry's document state — "a resource, a string, POST
  * resource or null, initially null", whose note says what the string arm is for: "a string is treated as HTML.
