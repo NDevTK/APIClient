@@ -55,8 +55,10 @@ QJS_EXPORT void qjs_paced_reached(double ms);
 QJS_EXPORT void qjs_set_presented(void);
 /* The person clicked the document of this instance named `doc` (the zone's hit test over its composed surfaces
    found it); between steps (main.c). */
-QJS_EXPORT void qjs_person_click(const char *doc, double client_x, double client_y, double screen_x,
-                                 double screen_y);
+QJS_EXPORT void qjs_person_pointer(const char *doc, int kind, double client_x, double client_y, double screen_x,
+                                   double screen_y, double movement_x, double movement_y, int button, int buttons,
+                                   int modifiers, int clicks, unsigned act);
+QJS_EXPORT int qjs_person_move_waiting(void);
 /* The person turned a mouse wheel over that document (main.c). */
 QJS_EXPORT void qjs_person_wheel(const char *doc, double client_x, double client_y, double screen_x,
                                  double screen_y, double delta_x, double delta_y, int modifiers);
@@ -226,6 +228,8 @@ QJS_EXPORT void qjs_set_spill_store(void);
 /* The renderer measures the platform's room, stated once at boot (main.c). */
 QJS_EXPORT void qjs_set_platform_room(void);
 QJS_EXPORT void qjs_request_park(void);
+/* How many bytes of this instance's park the host's store can keep, stated before a park begins (main.c). */
+QJS_EXPORT void qjs_park_room(uint64_t bytes);
 QJS_EXPORT void qjs_emit_partial(int whole);
 /* The same line at a census instant, over the census objects the host just printed (solver/result.h's
    ResultCensus, which stays the caller's): a native line-stream host's form, so one sample walks the frontier

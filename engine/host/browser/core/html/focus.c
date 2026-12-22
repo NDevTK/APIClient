@@ -31,6 +31,7 @@
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
 #include "core/dom/slot.h"
+#include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/events/focus_event.h"
 #include "core/frame/navigation.h"
@@ -44,7 +45,9 @@
 #include "core/html/html_iframe.h"
 #include "core/html/html_select.h"
 #include "core/html/integer_microsyntax.h"
+#include "core/html/text_control_change.h"
 #include "core/html/user_activation.h"
+#include "core/input/keyboard_activation.h"
 #include "core/layout/layout_job.h"
 #include "solver/rest_unit.h"
 
@@ -1282,14 +1285,33 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
         }
 
         case FOC_CHANGE: {
-            /* Step 2.1.
+            /* Step 2.1, for a textarea too, as Chrome 159.0.8154.112 fires it. */
+            JSValue entry;
 
-               Named residual. Not covered: this step, so an edit of a text field never fires `change`. Next
-               diff builds: the uncommitted edit as a fact of the control, set where
-               core/input/keyboard_event_manager.c edits its value, and the user validity write and the fire
-               here. Absence shows as: a `change` listener on a text field that does not run when the person
-               types in it and tabs away. */
             if (s->i >= s->old_n) { STEP_GOTO(hdr->stage, FOC_FOCUS, &s->fphase, &s->ua_phase, NULL); continue; }
+            entry = chain_value(ctx, s->old_chain, s->i);
+            if (JS_IsUndefined(s->ev) && chain_kind(ctx, s->old_chain, s->i) == FA_ELEMENT) {
+                JSContext *realm = document_realm_of(node_of(entry));
+
+                keyboard_activation_release(realm, entry);
+                if (text_control_change_commit(realm, entry)) {
+                    JSValue type = JS_NewString(realm, "change");
+
+                    s->ev = event_new_derived(realm, event_proto(realm), type, /*bubbles*/ true, /*cancelable*/ false,
+                                              /*composed*/ false, /*trusted*/ true);
+                    JS_FreeValue(realm, type);
+                    CHECK(!JS_IsException(s->ev), "focus: OOM building a change event");
+                }
+            }
+            if (!JS_IsUndefined(s->ev)) {
+                r = event_target_fire_run(ctx, &s->fphase, STEP_CB(s->cb), entry, s->ev, JS_UNDEFINED, cb_result,
+                                          NULL, out_cb, out_argc);
+                cb_result = JS_UNDEFINED;
+                if (r != 0) { JS_FreeValue(ctx, entry); return r > 0 ? r : -1; }
+                JS_FreeValue(ctx, s->ev);
+                s->ev = JS_UNDEFINED;
+            }
+            JS_FreeValue(ctx, entry);
             STEP_GOTO(hdr->stage, FOC_BLUR, &s->fphase, &s->ua_phase, NULL);
             continue;
         }

@@ -689,6 +689,8 @@ typedef struct Flow {
        continuation on a written flow is replayed next session; one on an unwritten flow is dropped), and
        cold_park_flow sets it and refuses a flow that already carries it. */
     int paged;
+    /* Did the session's park leave this member out, for the store's room (cold_park_set_room)? */
+    bool park_left;
     /* Has flow_release_bulk run? Set once, by the pager's sale or by flow_release, which then releases only the
        remainder. */
     int bulk_released;

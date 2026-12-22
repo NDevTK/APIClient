@@ -412,7 +412,15 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
            example, which is a Document whose address this run does not know — crashes by name for all three
            of the arrivals that make a computed value an address. */
         url_val = concolic_rederive(ctx, argv[2]);
-        url_arg = document_address_example(ctx, url_val);
+        if (!document_address_unstated(ctx, url_val))
+            url_arg = document_address_example(ctx, url_val);
+        else
+            /* The release arm is step 5's for the empty string: the state is pushed and the address stays, since a
+               Document holds no address without bytes. */
+            DFAILF("%s was passed an unknown address, `%s`, that holds no example once its sources' domains proposed. "
+                   "BUILD the proposal at that derivation's source, so the page's own operations derive the address "
+                   "from the proposed read", magic == HIST_PUSH ? "pushState" : "replaceState",
+                   concolic_shape_c(url_val) ? concolic_shape_c(url_val) : "{}");
     }
     /* STEP 5's EMPTINESS TEST IS DECIDED BY THE EXAMPLE, WHICH IS NARROWER THAN THE SPEC AND IS NOT WRONG.
        This is the engine running the real predicate on the real concrete, which is how every example in this

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use wasmtime::{Func, Instance, Store, Val};
 
 use super::instance::{EngineInstance, guest_address, spell, to_guest_i64};
-use super::protocol::{Grade, PaintLayer, PersonKey, PersonWheel, Picture};
+use super::protocol::{Grade, PaintLayer, PersonKey, PersonPointer, PersonWheel, Picture};
 
 /// Every export the host calls, with its type.
 pub const EXPORTS: &[(&str, &str)] = &[
@@ -66,6 +66,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_set_spill_store", "()"),
     ("qjs_teardown", "()"),
     ("qjs_request_park", "()"),
+    ("qjs_park_room", "(i64)"),
     ("qjs_paint", "i64()"),
     ("qjs_paint_document", "i64(i64)"),
     ("qjs_paint_serial", "i64(i64)"),
@@ -88,7 +89,11 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_paced_wait", "i64()"),
     ("qjs_paced_reached", "(f64)"),
     ("qjs_set_popups_allowed", "()"),
-    ("qjs_person_click", "(i64,f64,f64,f64,f64)"),
+    (
+        "qjs_person_pointer",
+        "(i64,i32,f64,f64,f64,f64,f64,f64,i32,i32,i32,i32,i32)",
+    ),
+    ("qjs_person_move_waiting", "i32()"),
     ("qjs_person_wheel", "(i64,f64,f64,f64,f64,f64,f64,i32)"),
     ("qjs_person_traverse", "(i32)"),
     ("qjs_person_fragment", "(i64)"),
@@ -635,6 +640,11 @@ impl EngineInstance {
         self.call("qjs_request_park", &[], &mut []);
     }
 
+    /// main.c's qjs_park_room: how many bytes of this instance's park the store can keep.
+    pub fn qjs_park_room(&mut self, bytes: u64) {
+        self.call("qjs_park_room", &[Val::I64(to_guest_i64(bytes))], &mut []);
+    }
+
     pub fn qjs_teardown(&mut self) {
         self.call("qjs_teardown", &[], &mut []);
     }
@@ -670,26 +680,34 @@ impl EngineInstance {
         self.call("qjs_set_popups_allowed", &[], &mut []);
     }
 
-    /// qjs_person_click: the person clicked the document named `doc` at a client point of its viewport, in CSS
-    /// pixels, which is the given screen point.
-    pub fn qjs_person_click(
-        &mut self,
-        doc: &[u8],
-        client_x: f64,
-        client_y: f64,
-        screen_x: f64,
-        screen_y: f64,
-    ) {
+    /// qjs_person_pointer: the person's mouse acted over the document named `doc`.
+    pub fn qjs_person_pointer(&mut self, doc: &[u8], p: &PersonPointer) {
         let name = self.str_arg(doc);
+        let f = |v: f64| Val::F64(v.to_bits());
         let a = [
             name,
-            Val::F64(client_x.to_bits()),
-            Val::F64(client_y.to_bits()),
-            Val::F64(screen_x.to_bits()),
-            Val::F64(screen_y.to_bits()),
+            Val::I32(p.kind as i32),
+            f(p.client.0),
+            f(p.client.1),
+            f(p.screen.0),
+            f(p.screen.1),
+            f(p.movement.0),
+            f(p.movement.1),
+            Val::I32(p.button as i32),
+            Val::I32(p.buttons as i32),
+            Val::I32(p.modifiers as i32),
+            Val::I32(p.clicks as i32),
+            Val::I32(p.act as i32),
         ];
-        self.call("qjs_person_click", &a, &mut []);
+        self.call("qjs_person_pointer", &a, &mut []);
         self.release_args(&[name]);
+    }
+
+    /// qjs_person_move_waiting: whether a move handed waits for its document's next task.
+    pub fn qjs_person_move_waiting(&mut self) -> i32 {
+        let mut r = [Val::I32(0)];
+        self.call("qjs_person_move_waiting", &[], &mut r);
+        i32_of(&r[0])
     }
 
     /// qjs_person_wheel: the person turned a mouse wheel over the document named `doc`.
