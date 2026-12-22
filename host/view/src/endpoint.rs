@@ -27,8 +27,33 @@ pub enum RequestKind {
     Call,
     /// A document's address: a navigation that sends no body.
     Page,
+    /// A call whose address no run determined, which names no endpoint.
+    Undetermined,
     /// A script, style, image, font or media element's load, or a reply whose bytes are such a file.
     Asset,
+}
+
+impl RequestKind {
+    /// The kind's word, solver/endpoint.h's ENDPOINT_KINDS.
+    pub fn token(self) -> &'static str {
+        match self {
+            RequestKind::Call => "call",
+            RequestKind::Page => "page",
+            RequestKind::Undetermined => "undetermined",
+            RequestKind::Asset => "asset",
+        }
+    }
+
+    pub fn of_token(t: &str) -> Option<RequestKind> {
+        [
+            RequestKind::Call,
+            RequestKind::Page,
+            RequestKind::Undetermined,
+            RequestKind::Asset,
+        ]
+        .into_iter()
+        .find(|k| k.token() == t)
+    }
 }
 
 /// How the zone answered a request of the person's world.

@@ -820,6 +820,7 @@ mod tests {
                 digest,
             },
             class: RecordClass::PlainApi,
+            kind: apiclient_view::endpoint::RequestKind::Call,
             method: "GET".to_owned(),
             address: address.to_owned(),
             address_spans: vec![Segment {

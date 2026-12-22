@@ -3,9 +3,9 @@
    EngineFrontierCensus admits no gauge (solver/engine.h), so its rows are lifetime counts, maxima or seed
    constants; ColdPreviewCensus only accumulates; ColdResumed is the session's at most one rebuild, so
    constant. `owed` is its own walk (a gauge), and `orphanClaims` comes from the rebuild while
-   `orphanClaimsMet`/`Unmet` accumulate. `epEmitted = epMinted - epAssets` falls with nothing wrong, since
-   endpoint_mark_asset marks a record already held when its reply lands, so it, `epPreProgram` and the
-   histograms partitioning it are gauges while `epMinted` and `epAssets` are lifetime. Histograms carry kinds
+   `orphanClaimsMet`/`Unmet` accumulate. `epAssets` moves both ways, since a
+   record is an asset once its reply's bytes are a file and no longer one once the page's code asks for its
+   address, so it, `epEmitted`, `epPreProgram` and the histograms partitioning it are gauges. Histograms carry kinds
    like scalars. The engine.c, pending_index.c and event_loop.c counters are never reset, so they span the
    process; the rest end with the agent. The comments state readings that span rows. */
 /* `live` is the frontier's current size; the created total is `_flows` on the document. A
@@ -826,14 +826,8 @@ METRIC(programs_ahead, "programsAhead", GAUGE, "member", AGENT, "solver/cold.c",
    delta (the bytes it changed); solver/engine.c's sale census states the estimate. Lifetime sums and log2
    histograms over the sold set; the live-heap birth split is a gauge read at the sample. */
 METRIC(sale_census, "saleCensus", LIFETIME, "member", AGENT, "solver/engine.c", OBJECT)
-/* The @H surface's own denominator — endpoint.h states why its length is three states: small
-   `epEmitted` with large `epAssets` learned little because the addresses were files.
-   `epAssets` counts the flag `endpoint_mark_asset` set, an outcome over a classifier with a
-   declining arm, so 0 under a large `epMinted` is: no reply reached the classifier; one
-   arrived with an empty `computedType` (the chokepoint's refusal record); or the type was good
-   and `is_asset` answered false (e.g. a `.woff2` served `application/octet-stream` with
-   `nosniff`), the design working. Widening the predicate by URL suffix would be matching, not
-   running.
+/* The @H surface: `epEmitted` records, of which `epAssets` are of the asset kind (endpoint.h's ENDPOINT_KINDS), so
+   small `epEmitted - epAssets` learned little because the addresses were files.
    Named residual. Not covered: the ask — replies reaching the classifier with a type that
    parsed — so the first state cannot be told from the others (`hostAsked`/`hostAnswered` only
    bound it). Next diff: that count, raised in solver/reply_decode.c where the type parses,
@@ -844,8 +838,7 @@ METRIC(sale_census, "saleCensus", LIFETIME, "member", AGENT, "solver/engine.c", 
    markup did not state (a surface can be the `<head>`'s own `<script src>` and `<link>` rows
    counted back). endpoint.h holds the contract, the ceiling reading and the resumed-timeline
    residual. */
-METRIC(ep_minted, "epMinted", LIFETIME, "address", AGENT, "solver/endpoint.c", INT)
-METRIC(ep_assets, "epAssets", LIFETIME, "address", AGENT, "solver/endpoint.c", INT)
+METRIC(ep_assets, "epAssets", GAUGE, "address", AGENT, "solver/endpoint.c", INT)
 METRIC(ep_emitted, "epEmitted", GAUGE, "address", AGENT, "solver/endpoint.c", INT)
 METRIC(ep_pre_program, "epPreProgram", GAUGE, "address", AGENT, "solver/endpoint.c", INT)
 /* …and which mechanism composed each emitted address: a partition of `epEmitted`, asserted at the
