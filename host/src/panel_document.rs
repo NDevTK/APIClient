@@ -35,6 +35,11 @@ pub fn lines(slots: usize) -> usize {
     ((slots as u32 * ROW + FILTER).saturating_sub(DETAIL_HEAD + COPY) / LINE).max(1) as usize
 }
 
+/// The height of what the panel's view moves by: a detail's line, or a row.
+pub fn step(detail: bool) -> u32 {
+    if detail { LINE } else { ROW }
+}
+
 /// Which list the panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
