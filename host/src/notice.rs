@@ -919,8 +919,8 @@ fn is_pointer(kind: &str) -> bool {
 }
 
 /// An act of the person's the zone handed a person's instance: its `person.act` kind, the document it went to (a
-/// pointer act's, as the zone's hit test routed it; None for an act on the instance's active document, which the
-/// instance names), and its detail as the zone composes it from what it handed (a pointer act's point, a key's fields).
+/// pointer act's or a wheel's over a child frame, as the zone's hit test routed it; None for an act on the document the
+/// instance's own page shows once it performs the act, which the instance names), and its detail as the zone composes it from what it handed (a pointer act's point, a key's fields).
 #[derive(Debug)]
 pub struct HandedAct {
     pub kind: &'static str,
@@ -2133,6 +2133,21 @@ mod tests {
         let got = attest_person_act(&mut handed, "p", |_| false, &notice("move", "", "parse#4"));
         assert_eq!(got.unwrap(), "move\t\tparse#4\t{\"act\":2}\tnone\tcomplete");
         assert_eq!(handed.len(), 1, "the move before it was observed by nobody");
+    }
+
+    /// A move over the window's page is performed by the document a link followed there has shown since.
+    #[test]
+    fn a_move_over_the_page_is_its_next_documents() {
+        let mut handed = VecDeque::from([HandedAct {
+            kind: "move",
+            doc: None,
+            detail: "{}".to_owned(),
+            act: 2,
+        }]);
+        let n = notice("move", ".1-ab", "parse#4");
+        assert!(attest_person_act(&mut handed, "p", |_| false, &n).is_err());
+        let got = attest_person_act(&mut handed, "p", |d| d == "p.1-ab", &n);
+        assert_eq!(got.unwrap(), "move\t.1-ab\tparse#4\t{}\tnone\tcomplete");
     }
 
     #[test]
