@@ -1059,6 +1059,10 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/rk/pixel", "image/gif", "GIF89a" },
     { "https://x.test/rk/style", "text/css", "a{}" },
     { "https://x.test/rk/code", "text/javascript", "1" },
+    /* fixture/grouppay.h's one script at three addresses. */
+    { "https://x.test/gpay/s.js", "text/javascript", "var gpS = 1;" },
+    { "https://x.test/gpay/s.js?v=2", "text/javascript", "var gpS = 1;" },
+    { "https://x.test/gpay/same.js", "text/javascript", "var gpS = 1;" },
     /* fixture/csphop.h's requests, each answered over one redirect. */
     { "https://x.test/rr/f", "application/json", "{}", .to = "https://other.test/rr/f" },
     { "https://x.test/rr/x", "application/json", "{}", .to = "https://other.test/rr/x" },

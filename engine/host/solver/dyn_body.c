@@ -443,6 +443,8 @@ const char *dyn_body_text(const DynBody *b)
     return b->text;
 }
 
+uint64_t dyn_body_digest_of(const char *text, size_t len) { return dyn_body_fold(text, len); }
+
 uint64_t dyn_body_digest(const DynBody *b)
 {
     DCHECK(b != NULL && b->refs > 0, "a program's digest was asked of no body, or after its last holder released it");

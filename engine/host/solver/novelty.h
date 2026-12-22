@@ -25,7 +25,7 @@ typedef enum { NOVELTY_CREDIT = 0, NOVELTY_COUNTED, NOVELTY_NAME } NoveltyUse;
     X(NOVELTY_GROUP,    "group",    NOVELTY_CREDIT)   /* an endpoint: a method, a path template and an operation */    \
     X(NOVELTY_PARAM,    "param",    NOVELTY_CREDIT)   /* a query or body parameter's name on one endpoint */          \
     X(NOVELTY_HEADER,   "header",   NOVELTY_CREDIT)   /* a header name on one endpoint */                             \
-    X(NOVELTY_SCRIPT,   "script",   NOVELTY_CREDIT)   /* a program the page loads, by its address's template */       \
+    X(NOVELTY_SCRIPT,   "script",   NOVELTY_CREDIT)   /* a loaded program's text, and its address */       \
     X(NOVELTY_SINK,     "sink",     NOVELTY_CREDIT)   /* solver/solve.c's search identity: sink class and source */   \
     X(NOVELTY_FINDING,  "finding",  NOVELTY_CREDIT)   /* a fire-verified PoC for that same (class, source) */         \
     X(NOVELTY_SENDER,   "sender",   NOVELTY_CREDIT)   /* a sender row a pinned detection demands of that search */    \
