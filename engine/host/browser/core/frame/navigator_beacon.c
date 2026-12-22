@@ -176,7 +176,6 @@ static void beacon_fetch(JSContext *ctx, JSContext *env, JSValueConst url_arg, c
     req.method = "POST";
     req.url = address == FETCH_ADDRESS_CONCRETE ? url_owned : ex_url;
     req.destination = "";
-    req.initiator_type = "beacon";
     req.headers = &hl;
     req.metadata = csp_request_metadata_unstated();
     req.credentials = FETCH_CREDENTIALS_INCLUDE;

@@ -146,12 +146,9 @@
 #include "core/infra_json.h"
 #include "core/timing/event_loop.h"
 #include "core/timing/hr_time.h"
-#include "core/timing/navigation_timing.h"
 #include "core/timing/performance.h"
 #include "core/timing/performance_entry.h"
 #include "core/timing/performance_observer.h"
-#include "core/timing/performance_timeline.h"
-#include "core/timing/resource_timing.h"
 #include "core/timing/user_timing.h"
 #include "core/timing/timer.h"
 #include "core/url/origin.h"
@@ -268,9 +265,6 @@ static void d_hr_time(JSContext *c, const PlatformAgent *a) { (void)a; hr_time_i
 static void d_performance(JSContext *c, const PlatformAgent *a) { (void)a; performance_init(c); }
 static void d_performance_entry(JSContext *c, const PlatformAgent *a) { (void)a; performance_entry_init(c); }
 static void d_performance_observer(JSContext *c, const PlatformAgent *a) { (void)a; performance_observer_init(c); }
-static void d_performance_timeline(JSContext *c, const PlatformAgent *a) { (void)a; performance_timeline_init(c); }
-static void d_resource_timing(JSContext *c, const PlatformAgent *a) { (void)a; resource_timing_init(c); }
-static void d_navigation_timing(JSContext *c, const PlatformAgent *a) { (void)a; navigation_timing_init(c); }
 static void d_user_timing(JSContext *c, const PlatformAgent *a) { (void)a; user_timing_init(c); }
 static void d_input_device_capabilities(JSContext *c, const PlatformAgent *a)
 { (void)a; input_device_capabilities_init(c); }
@@ -377,9 +371,6 @@ static void r_infra_json(JSRuntime *rt) { (void)rt; infra_json_free(); }
 static void r_performance(JSRuntime *rt) { (void)rt; performance_free(); }
 static void r_performance_entry(JSRuntime *rt) { (void)rt; performance_entry_free(); }
 static void r_performance_observer(JSRuntime *rt) { performance_observer_free(rt); }
-static void r_performance_timeline(JSRuntime *rt) { (void)rt; performance_timeline_free(); }
-static void r_resource_timing(JSRuntime *rt) { (void)rt; resource_timing_free(); }
-static void r_navigation_timing(JSRuntime *rt) { (void)rt; navigation_timing_free(); }
 static void r_user_timing(JSRuntime *rt) { (void)rt; user_timing_free(); }
 static void r_cookie_jar(JSRuntime *rt) { (void)rt; cookie_jar_free(); }
 static void r_cookie_store(JSRuntime *rt) { (void)rt; cookie_store_free(); }
@@ -822,9 +813,6 @@ static const PlatformComponent PLATFORM[] = {
        declares `mark` as a §4.5 supported entry type, so `user_timing` follows this. Its prototype chains to
        %Object.prototype%, so it adds no constraint of its own. */
     { "performance_observer", d_performance_observer, NULL,      r_performance_observer },
-    { "performance_timeline", d_performance_timeline, NULL,      r_performance_timeline },
-    { "resource_timing",     d_resource_timing,     NULL,        r_resource_timing },
-    { "navigation_timing",   d_navigation_timing,   NULL,        r_navigation_timing },
     { "user_timing",         d_user_timing,         NULL,        r_user_timing },
     /* HTML §7.2.6.5's NavigationHistoryEntry: its prototype chains to §2.7's, and its class is what §7.2.7.1's
        `required NavigationHistoryEntry from` brands against, so it is declared before `event`, where every Event
@@ -1251,8 +1239,6 @@ static const struct { const char *name, *component; IdlExposure exposure; } PLAT
        ReferenceError on the arm's first line. */
     { "PerformanceObserver",   "performance_observer" },
     { "PerformanceObserverEntryList", "performance_observer" },
-    { "PerformanceResourceTiming",   "resource_timing" },
-    { "PerformanceNavigationTiming", "navigation_timing" },
     { "PerformanceMark",       "user_timing" },
     /* User Timing §2.3's interface object, beside §2.2's. A name with no row here is a missing witness, not an abort, so the
        list reports clean over it. A realm without `PerformanceMeasure` is one where `performance.measure(...)`

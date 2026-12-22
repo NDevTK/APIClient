@@ -95,7 +95,8 @@ static void pel_sort(JSContext *ctx, JSValueConst arr)
     }
 }
 
-JSValue performance_filter_buffer(JSContext *ctx, JSValueConst buffer, JSValueConst name, JSValueConst type)
+/* §5.5. `name` and `type` are JS_NULL for the standard's null. */
+static JSValue pel_filter(JSContext *ctx, JSValueConst buffer, JSValueConst name, JSValueConst type)
 {
     JSValue result = JS_NewArray(ctx);                                   /* step 1 */
     uint32_t n, i, out = 0;
@@ -152,7 +153,7 @@ static JSValue js_pel_get(JSContext *ctx, JSValueConst this_val, int argc, JSVal
               "IS the member, so an unknown one means a name was installed with no arm to answer it");
         return JS_UNDEFINED;
     }
-    r = performance_filter_buffer(ctx, list, name, type);
+    r = pel_filter(ctx, list, name, type);
     JS_FreeValue(ctx, list);
     return r;
 }

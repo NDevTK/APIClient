@@ -424,12 +424,20 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
             nbuf = po_len(ctx, buffer);
             entries = po_clone(ctx, buffer);                              /* step 3.3.2 */
             JS_FreeValue(ctx, buffer);
-            if (nbuf == 0) {                                              /* step 3.3.3 */
+            if (nbuf == 0) {
+                /* Step 3.3.3. */
+
+                /* Named residual. Not covered: "continue". This ends the task. Next diff builds: the walk going
+                   on to the next registered observer. Absence shows as: an observer of `measure` registered
+                   before one of `mark` keeps the second from ever hearing of a mark, which Chrome 159 delivers. */
                 JS_FreeValue(ctx, entries);
                 JS_FreeValue(ctx, ostate);
                 JS_FreeValue(ctx, po);
                 JS_FreeValue(ctx, rec);
-                continue;
+                JS_FreeValue(ctx, s->notify);
+                s->notify = JS_UNDEFINED;
+                JS_FreeValue(ctx, cb_result);
+                return JS_STEP_DONE;
             }
             /* Step 3.3.4. A new Array, since `entries` is what the callback reads. */
             JS_DefinePropertyValueUint32(ctx, ostate, PO_S_BUFFER, JS_NewArray(ctx), JS_PROP_C_W_E);
@@ -544,8 +552,7 @@ static bool po_options_want(JSContext *ctx, JSValueConst options, JSValueConst e
     return want;
 }
 
-/* §5.1 steps 1 to 5 and 9: the interested observers hear of `entry`. */
-void performance_observer_notify_entry(JSContext *ctx, JSValueConst entry)
+void performance_observer_queue_entry(JSContext *ctx, JSValueConst entry)
 {
     const PerfEntry *e = performance_entry_of(entry);
     JSValue list, interested;
@@ -591,59 +598,25 @@ void performance_observer_notify_entry(JSContext *ctx, JSValueConst entry)
         JS_FreeValue(ctx, po);
     }
     JS_FreeValue(ctx, interested);
+    {
+        /* Steps 6 to 8. The buffer holds the same object that the observers and the page have. */
+        JSValue tuple = po_tuple(ctx, e->entry_type);                     /* step 6 */
+
+        if (po_should_add_entry(ctx, e->entry_type) &&                    /* steps 7 and 8 */
+            !po_buffer_full(ctx, tuple)) {                                /* step 8.1 */
+            JSValue buf = JS_GetPropertyUint32(ctx, tuple, PO_T_BUFFER);
+
+            po_push(ctx, buf, JS_DupValue(ctx, entry));                   /* step 8.2 */
+            JS_FreeValue(ctx, buf);
+        }
+        JS_FreeValue(ctx, tuple);
+    }
     po_queue_task(ctx);                                                   /* step 9 */
-}
-
-void performance_observer_add_entry(JSContext *ctx, JSValueConst entry)
-{
-    const PerfEntry *e = performance_entry_of(entry);
-    JSValue tuple = po_tuple(ctx, e->entry_type);                         /* step 6 */
-
-    if (po_should_add_entry(ctx, e->entry_type) &&                        /* steps 7 and 8 */
-        !po_buffer_full(ctx, tuple)) {                                    /* step 8.1 */
-        JSValue buf = JS_GetPropertyUint32(ctx, tuple, PO_T_BUFFER);
-
-        po_push(ctx, buf, JS_DupValue(ctx, entry));                       /* step 8.2 */
-        JS_FreeValue(ctx, buf);
-    }
-    JS_FreeValue(ctx, tuple);
-}
-
-void performance_observer_queue_entry(JSContext *ctx, JSValueConst entry)
-{
-    /* Step 9's task is queued before steps 6 to 8, and no task runs between the two. */
-    performance_observer_notify_entry(ctx, entry);
-    performance_observer_add_entry(ctx, entry);
-}
-
-JSValue performance_observer_entries(JSContext *ctx, JSContext *realm, JSValueConst name, JSValueConst type)
-{
-    JSValue all, map = po_buffer_map(realm), out;
-    int i;
-
-    /* §5.4 steps 3 to 5. Every declared type is available from the timeline; a type that is not (`event`,
-       `longtask`) is skipped here, by a flag of its declaration. Filtering the joined buffers and sorting once is
-       step 5 and step 6 together, since step 5.3's own sort is of a part of the same list. */
-    all = JS_NewArray(ctx);
-    CHECK(!JS_IsException(all), "§5.4's joined buffers could not be allocated");
-    for (i = 0; i < g_n_entry_types; i++) {
-        JSValue t = JS_GetPropertyStr(ctx, map, g_entry_types[i]);
-        JSValue buf = JS_GetPropertyUint32(ctx, t, PO_T_BUFFER);
-        uint32_t n = po_len(ctx, buf), k;
-
-        for (k = 0; k < n; k++) po_push(ctx, all, JS_GetPropertyUint32(ctx, buf, k));
-        JS_FreeValue(ctx, buf);
-        JS_FreeValue(ctx, t);
-    }
-    JS_FreeValue(ctx, map);
-    out = performance_filter_buffer(ctx, all, name, type);
-    JS_FreeValue(ctx, all);
-    return out;
 }
 
 static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
-    JSValue state = po_state(ctx, this_val), list, entry_types, type, rec, opts;
+    JSValue state = po_state(ctx, this_val), list, entry_types, type, buffered, threshold, rec, opts;
     bool et_present, type_present, other_present;
     PoObserverType otype;
     int at;
@@ -658,11 +631,18 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
     /* Step 1 is `ctx`. No member has a default, so an omitted one is absent here. */
     entry_types = idl_dict_get(ctx, argv[0], "entryTypes");
     type        = idl_dict_get(ctx, argv[0], "type");
+    buffered    = idl_dict_get(ctx, argv[0], "buffered");
+    threshold   = idl_dict_get(ctx, argv[0], "durationThreshold");
     et_present   = !JS_IsUndefined(entry_types);
     type_present = !JS_IsUndefined(type);
-    /* Step 3 throws for any member beside entryTypes. Chrome 159 throws for `type` alone: with `buffered` or
-       Event Timing's durationThreshold it registers the observer and ignores the member, as step 6 does. */
-    other_present = type_present;
+    /* Step 3's "any other member", the partial dictionary's durationThreshold (Event Timing API §3.3) included. */
+
+    /* Named residual. Not covered: Chromium, which warns and registers the observer. Next diff builds: step 3
+       without its throw, the other members ignored. Absence shows as: `observe({ entryTypes: ["mark"],
+       buffered: true })` throws a TypeError, which Chrome 159 does not. */
+    other_present = type_present || !JS_IsUndefined(buffered) || !JS_IsUndefined(threshold);
+    JS_FreeValue(ctx, buffered);
+    JS_FreeValue(ctx, threshold);
     if (!et_present && !type_present) {                                   /* step 2 */
         JS_FreeValue(ctx, entry_types);
         JS_FreeValue(ctx, type);
@@ -673,7 +653,7 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
         JS_FreeValue(ctx, entry_types);
         JS_FreeValue(ctx, type);
         JS_FreeValue(ctx, state);
-        return JS_ThrowTypeError(ctx, "entryTypes cannot be used together with type");
+        return JS_ThrowTypeError(ctx, "entryTypes cannot be used together with any other member");
     }
     {                                                                     /* step 4 */
         JSValue cur = JS_GetPropertyUint32(ctx, state, PO_S_TYPE);
@@ -784,7 +764,7 @@ static JSValue js_po_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
             JS_DefinePropertyValueUint32(ctx, rec, PO_R_OPTIONS, opts, JS_PROP_C_W_E);
             po_push(ctx, list, rec);
         }
-        /* Step 7.5. */
+        /* Step 7.5, for a `type` alone, since step 3 refuses `buffered` beside `entryTypes`. */
         {
             JSValue flag = idl_dict_get(ctx, argv[0], "buffered");
             bool buffered_set = JS_ToBool(ctx, flag) != 0;
@@ -925,7 +905,7 @@ void performance_observer_init(JSContext *ctx)
     /* §4.2.1's PerformanceObserverInit in the order that Web IDL §3.2.17 reads it. No member has a default. */
     static const IdlDictMember OBSERVE_INIT[] = {
         { "buffered",          IDL_BOOLEAN_NO_DEFAULT, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
-        /* Event Timing API §3.3's partial dictionary, for a type this build does not mint. */
+        /* Event Timing API §3.3's partial dictionary. Nothing reads it but observe()'s step 3. */
         { "durationThreshold", IDL_DOUBLE,             false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
         { "entryTypes",        IDL_SEQUENCE_DOMSTRING, false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },
         { "type",              IDL_DOMSTRING,          false, NULL, 0, NULL, IDL_DEFAULT_NONE, NULL },

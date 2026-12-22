@@ -1644,7 +1644,6 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
             /* The parsed URL, or an unknown's shape. */
             req.url = abs ? abs : u;
             req.destination = m_dest;
-            req.initiator_type = "fetch";
             req.credentials = fetch_credentials_of_token(m_cred);
             req.mode = req_mode;
             /* The record holds what §5.4's getter answers: "" for "no-referrer" and "about:client" for "client". */

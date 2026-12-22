@@ -20,17 +20,11 @@
 /* A derived interface's half of an entry. The deriving component states a struct whose first member is a
    PerfEntry, and this record of it, a static of its own. An entry's `cls` is also its brand: every entry has
    the base's one class id, so the pointer is what tells a mark from a measure. */
-struct PerfEntry;
 typedef struct PerfEntryClass {
     const char      *name;   /* the derived interface's identifier */
     /* The derived struct's whole layout: its size, every owned JSValue, §3's three included, and the borrowed `cls`
        (PERF_ENTRY_CLASS_FIELD). The runtime releases and marks an entry by it, and a flow graph is written by it. */
     const JSRecordLayout *rec;
-    /* The end time of an entry whose standard reads it when asked (a navigation's load event end), owned: a
-       Number, or an unknown. NULL where `end_time` is the entry's. */
-    JSValue (*end)(JSContext *ctx, const struct PerfEntry *e);
-    /* The interface it derives from where that is not PerformanceEntry, whose struct its own begins with. */
-    const struct PerfEntryClass *base;
 } PerfEntryClass;
 
 /* The `cls` field, which a flow graph names by the interface's identifier. */
@@ -66,13 +60,9 @@ JSValue performance_entry_new(JSContext *ctx, JSValueConst proto, const PerfEntr
 
 /* The base of an entry, or NULL for another value. Written once, at its mint, so it is const and never captured. */
 const PerfEntry *performance_entry_of(JSValueConst v);
-/* Whether `v` is an entry, and whether it is one of the interface `cls` or of one derived from it. */
+/* Whether `v` is an entry, and whether it is one of the interface `cls`. */
 bool performance_entry_is(JSValueConst v);
 bool performance_entry_is_a(JSValueConst v, const PerfEntryClass *cls);
-
-/* §3's toJSON() result over `v`, an entry: a new object with the five attributes. An interface whose own toJSON()
-   runs the default steps (Resource Timing §3.4) adds its attributes to it. */
-JSValue performance_entry_json(JSContext *ctx, JSValueConst v);
 
 /* This realm's PerformanceEntry.prototype. Owned by the caller. */
 JSValue performance_entry_proto(JSContext *ctx);

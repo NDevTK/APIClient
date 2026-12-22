@@ -176,7 +176,6 @@ static bool sel_fetch(JSContext *ctx, const char *url, const char *name, const c
     req.method = "GET";
     req.url = abs;
     req.destination = "font";
-    req.initiator_type = "css";
     req.metadata = meta;
     req.credentials = FETCH_CREDENTIALS_SAME_ORIGIN;
     req.mode = FETCH_MODE_CORS;

@@ -154,9 +154,6 @@ typedef struct {
     bool referrer_unknown;
     /* §2.2.5's keepalive: the request may outlive its client, and its body counts against the quota below. */
     bool keepalive;
-    /* Fetch §2.2.5's initiator type, for Resource Timing's `initiatorType`: "script", "fetch" and so on, a literal.
-       NULL where the creating algorithm states none, and the fetch is then not reported (a WebSocket's). */
-    const char *initiator_type;
 } FetchRequest;
 
 /* Fetch §4.6 HTTP-network-or-cache fetch's limit on the bodies of keepalive requests in flight. Beacon §3

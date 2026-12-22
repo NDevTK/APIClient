@@ -10,7 +10,6 @@
 #include "core/crypto/crypto.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
-#include "core/timing/hr_time.h"
 #include "core/timing/performance_entry.h"
 #include "solver/concolic.h"   /* an entry's name and startTime may be unknown */
 #include "solver/cow.h"
@@ -40,9 +39,7 @@ bool performance_entry_is_a(JSValueConst v, const PerfEntryClass *cls)
                         "named — the class record is the deriving component's own static and is the only "
                         "thing on an entry a page cannot forge");
     e = g_entry_class ? JS_GetOpaque(v, g_entry_class) : NULL;
-    for (const PerfEntryClass *c = e ? e->cls : NULL; c != NULL; c = c->base)
-        if (c == cls) return true;
-    return false;
+    return e != NULL && e->cls == cls;
 }
 
 JSValue performance_entry_proto(JSContext *ctx)
@@ -235,16 +232,6 @@ static JSValue js_entry_get_duration(JSContext *ctx, JSValueConst this_val, int 
 
     (void)magic;
     if (!e) return JS_EXCEPTION;
-    if (e->cls->end != NULL) {
-        JSValue end = e->cls->end(ctx, e);
-        double d = 0;
-
-        if (JS_IsNumber(end)) {
-            JS_ToFloat64(ctx, &d, end);
-            if (d == 0) return end;
-        }
-        return hr_time_duration(ctx, JS_DupValue(ctx, e->start_time), end);
-    }
     if (e->end_time == 0) return JS_NewFloat64(ctx, 0);
     /* measure() resolves both ends to numbers before it mints. */
     DCHECK(JS_IsNumber(e->start_time),
@@ -255,8 +242,9 @@ static JSValue js_entry_get_duration(JSContext *ctx, JSValueConst this_val, int 
     return JS_NewFloat64(ctx, e->end_time - start);
 }
 
-/* §3's toJSON(), Web IDL §3.7.7.1.1's default steps: §3's five attributes in order, by their getters. */
-JSValue performance_entry_json(JSContext *ctx, JSValueConst this_val)
+/* §3's toJSON(), Web IDL §3.7.7.1.1's default steps: §3's five attributes in order, by their getters. A derived
+   interface declares no toJSON of its own, so its members do not appear. */
+static JSValue js_entry_tojson(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     static const struct { const char *key; IdlGetter get; int magic; } J[] = {
         { "name",      js_entry_get,          PE_NAME },
@@ -268,6 +256,7 @@ JSValue performance_entry_json(JSContext *ctx, JSValueConst this_val)
     JSValue out;
     size_t i;
 
+    (void)argc; (void)argv; (void)magic;
     DCHECK(performance_entry_is(this_val),
            "§3's toJSON() ran on a receiver that is not a PerformanceEntry — the declaration states Web IDL "
            "§3.7 Interfaces' implementation check, so reaching the body means idl_implementation_check did "
@@ -281,12 +270,6 @@ JSValue performance_entry_json(JSContext *ctx, JSValueConst this_val)
         JS_SetPropertyStr(ctx, out, J[i].key, v);
     }
     return out;
-}
-
-static JSValue js_entry_tojson(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
-{
-    (void)argc; (void)argv; (void)magic;
-    return performance_entry_json(ctx, this_val);
 }
 
 static void performance_entry_install(JSContext *ctx)

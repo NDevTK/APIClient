@@ -249,7 +249,7 @@ static JSValue hr_time_unsafe_shared_current(JSContext *ctx)
  * derivation named for one clause: two environments subtracting two different origins from one coarsened moment
  * must not compose one key. The hook's stack effect is the interpreter's — both operands freed, the result
  * placed in sp[-2] — so both are handed over here. BOTH ARGUMENTS ARE CONSUMED either way. */
-JSValue hr_time_duration(JSContext *ctx, JSValue from, JSValue to)
+static JSValue hr_duration(JSContext *ctx, JSValue from, JSValue to)
 {
     JSValue sp[2];
 
@@ -293,7 +293,7 @@ JSValue hr_time_origin_timestamp(JSContext *ctx)
            "realm_install_intrinsics");
     env_record_note_read(ENV_WALL_CLOCK);
     /* §4 step 3: "Return the duration from the estimated monotonic time of the Unix epoch to timeOrigin." */
-    return hr_time_duration(ctx, JS_NewFloat64(ctx, hr_epoch_estimate_ms()), origin);   /* consumes both */
+    return hr_duration(ctx, JS_NewFloat64(ctx, hr_epoch_estimate_ms()), origin);   /* consumes both */
 }
 
 JSValue hr_time_relative(JSContext *ctx, JSValueConst unsafe_moment)
@@ -339,7 +339,7 @@ JSValue hr_time_relative(JSContext *ctx, JSValueConst unsafe_moment)
            "HR-TIME §4's relative high resolution time is NEGATIVE — this environment was asked about a moment "
            "earlier than its own TIME ORIGIN — a creator stated a moment later than the environment's creation "
            "(HTML §7.3.2.1's unsafeContextCreationTime, §10.2.4's unsafeWorkerCreationTime)");
-    return hr_time_duration(ctx, origin, coarse);
+    return hr_duration(ctx, origin, coarse);
 }
 
 JSValue hr_time_wall_now(JSContext *ctx)
@@ -348,7 +348,7 @@ JSValue hr_time_wall_now(JSContext *ctx)
     double wall_ms = hr_wall_ms();
 
     env_record_note_read(ENV_WALL_CLOCK);
-    elapsed = hr_time_duration(ctx, JS_NewFloat64(ctx, g_session_moment_ms), hr_time_unsafe_shared_current(ctx));
+    elapsed = hr_duration(ctx, JS_NewFloat64(ctx, g_session_moment_ms), hr_time_unsafe_shared_current(ctx));
     /* §21.4.1.1 Time Values and Time Range: millisecond precision, so the elapsed part is floored. */
     if (!concolic_is(elapsed)) {
         double e = 0;

@@ -67,7 +67,6 @@
 #include "core/frame/navigable.h"
 #include "core/permissions_policy/permissions_policy.h"   /* a framed document's §9.5 statement */
 #include "core/timing/timer.h"
-#include "core/timing/navigation_timing.h"
 #include "core/frame/window.h"
 #include "core/frame/window_proxy.h"
 #include "core/frame/remote_location.h"
@@ -1364,8 +1363,6 @@ static const TfServed TF_SERVED[] = {
     /* HTML_IDLUNK's record: members the document passes as Web IDL arguments. */
     { "https://x.test/api/idlunk", "application/json",
       "{\"jwk\":{\"kty\":\"oct\",\"k\":\"AQIDBA\"},\"proto\":\"chat\",\"text\":\"hello\",\"attr\":\"title\"}" },
-    /* HTML_PERFTL's record: the member its marks fork on. */
-    { "https://x.test/api/perftl", "application/json", "{\"flag\":\"on\"}" },
     /* HTML_FORINREC's record: three members the document enumerates with for-in, deleting one mid-walk. */
     { "https://x.test/api/forinrec", "application/json", "{\"a\":1,\"b\":2,\"c\":3}" },
     /* HTML_INSLOTREC's record: one member; the document writes another and asks `in` of both. */
@@ -2595,7 +2592,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/seqenumrec.h"
 #include "fixture/idlunk.h"
 #include "fixture/idlconv.h"
-#include "fixture/perftl.h"
 #include "fixture/forinrec.h"
 #include "fixture/inslotrec.h"
 #include "fixture/forkenum.h"
@@ -3320,7 +3316,6 @@ TF_DOCS[] = {
     { "seqenumrec", HTML_SEQENUMREC },
     { "idlunk", HTML_IDLUNK },
     { "idlconv", HTML_IDLCONV },
-    { "perftl", HTML_PERFTL },
     { "forinrec", HTML_FORINREC },
     { "inslotrec", HTML_INSLOTREC },
     { "forkenum", HTML_FORKENUM },
@@ -21160,7 +21155,6 @@ int main(int argc, char **argv) {
                             stated outright rather than left to a default, for the same reason the row above
                             it is. */
                          /*is_iframe_srcdoc*/ false);
-        navigation_timing_create(ctx, tf_doc_address(doc_name), NULL, 0);
         /* HTML §7.7's input: the member's stated `X-Frame-Options`, else none, since no response carried one. */
         {
             char *xfo = (char *)tf_doc_xfo(doc_name);
