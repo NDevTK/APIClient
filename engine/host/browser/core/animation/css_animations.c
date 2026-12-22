@@ -359,7 +359,8 @@ static const char *const LONGHAND_ORDER[] = {
     "animation-direction", "animation-fill-mode", "animation-play-state",
 };
 
-void css_animations_update(lxb_dom_element_t *el)
+/* `rendered`: whether `el` is displayed, and inside nothing displayed as `none`. */
+static void ca_update(lxb_dom_element_t *el, bool rendered)
 {
     JSContext *ctx = ca_realm(el);
     lxb_dom_node_t *node = lxb_dom_interface_node(el);
@@ -370,7 +371,7 @@ void css_animations_update(lxb_dom_element_t *el)
     uint32_t k, m;
 
     DCHECK(g_rt != NULL, "an element's CSS animations were updated before CSSAnimation was declared");
-    if (!ca_display_none(el)) ca_longhand(el, "animation-name", &names);
+    if (rendered) ca_longhand(el, "animation-name", &names);
     /* Most elements name none and hold none, and an update of them writes nothing. */
     if (!ca_names_any(&names) && !css_animations_any(el)) {
         ca_list_free(&names);
@@ -471,6 +472,10 @@ void css_animations_update(lxb_dom_element_t *el)
     for (j = 0; j < nl; j++) ca_list_free(&lists[j]);
     ca_list_free(&names);
 }
+
+void css_animations_update(lxb_dom_element_t *el) { ca_update(el, !ca_display_none(el)); }
+
+void css_animations_update_unrendered(lxb_dom_element_t *el) { ca_update(el, false); }
 
 /* ---- CSS Animations Level 2 §2.2 composite order ------------------------------------------------------------- */
 
