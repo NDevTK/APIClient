@@ -24,4 +24,11 @@ bool data_transfer_is(JSContext *ctx, JSValueConst v);
 JSValue data_transfer_new_for_drag(JSContext *ctx, JSValueConst files, DragDataStoreMode mode,
                                    const char *drop_effect, const char *effect_allowed);
 
+/* The DataTransfer of a clipboard event (Clipboard API §8 Clipboard Actions): for a paste its store holds `text`, or
+   nothing for JS_NULL, read only, and for a copy or a cut, `text` JS_UNDEFINED, it is empty and the page writes it. Owned. */
+JSValue data_transfer_new_for_clipboard(JSContext *ctx, JSValueConst text);
+/* The event is over: `dt` is dissociated from its store. Whether that held anything, and `*text` its text/plain data (owned),
+   JS_UNDEFINED for none. */
+bool data_transfer_close(JSContext *ctx, JSValueConst dt, JSValue *text);
+
 #endif

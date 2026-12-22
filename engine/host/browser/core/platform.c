@@ -1330,6 +1330,7 @@ static const struct { const char *name, *component; IdlExposure exposure; } PLAT
        core/events/event.c's event_init declares both. */
     { "MessageEvent",          "event" },
     { "DragEvent",             "event" },
+    { "ClipboardEvent",        "event" },
     { "ErrorEvent",            "event" },
     { "MessageChannel",        "message_port" },
     { "Worker",                "worker" },
