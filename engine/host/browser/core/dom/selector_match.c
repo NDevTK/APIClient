@@ -19,6 +19,7 @@
 #include "core/html/html_option.h"
 #include "core/html/input_checkedness.h"
 #include "core/html/popover.h"
+#include "core/input/mouse_pointer.h"
 #include "core/dom/attr.h"   /* attr_value_concolic — the value the attribute holds */
 #include "solver/concolic.h"
 #include "solver/decide.h"
@@ -105,18 +106,11 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
     if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_VISIBLE) {
         /* `:focus`: an element that has the focus (focus.c states the definition). Focus is a fully active
            document's, so an element of a document with no active realm has none.
-           Selectors 4 §9.4 `:focus-visible` matches a focused element the UA indicates focus on, by heuristics
-           it chooses. Every focus move this engine makes is a script's (focus.c's focus trigger is "other" at
-           every site), and WPT's tests of that expect it to indicate: css/selectors/
-           focus-visible-script-focus-001.html (script focus with no prior user interaction) and
-           focus-visible-005.html (programmatic focus).
-           Named residual. Not covered: focus the victim's pointer act moves, which those tests expect not to
-           indicate on an element that does not support keyboard input (focus-visible-script-focus-008.html).
-           Next diff: the focus trigger the pointer act passes, recorded per document beside the focused area,
-           with this arm reading it. Absence shows as: `:focus-visible` matching a button the victim clicked. */
+           Selectors 4 §9.4 `:focus-visible`: such an element, where the UA indicates the focus (focus.c). */
         realm = node->owner_document != NULL
                     ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
-        return realm != NULL && focus_element_has_the_focus(realm, node);
+        return realm != NULL && focus_element_has_the_focus(realm, node) &&
+               (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS || focus_is_indicated(realm));
     }
     if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_WITHIN) {
         /* Selectors 4 §9.5 `:focus-within`: an element `:focus` applies to, or one "whose descendant in the flat
@@ -137,14 +131,8 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
         return within;
     }
     if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_ACTIVE) {
-        /* `:hover` matches "while the user designates an element with a pointing device", and `:active` while
-           it is "being activated by the user" (HTML §4.16.3 Pseudo-classes). This engine moves no pointing
-           device, so nothing is designated or activated. Named residual. Not covered: the element the victim's
-           pointer act designates (a click's target and its flat-tree ancestors while the act runs). Next diff: a
-           per-document designated element the pointer acts write at their task boundary. Absent, a page that
-           branches on `el.matches(":hover")` inside its own click listener takes the not-hovered arm in every
-           world. */
-        return false;
+        return mouse_pointer_designates(id == LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER ? MOUSE_POINTER_HOVER
+                                                                                  : MOUSE_POINTER_ACTIVE, node);
     }
     DCHECK(id == LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL ||
                id == LXB_CSS_SELECTOR_PSEUDO_CLASS_OPEN,

@@ -10,6 +10,7 @@
    timer changes to a character of its face's range: Chrome 159.0.8154.112 then requests fl-data.
    Chrome 153.0.8010.12 loading this markup requests fl-used, fl-comp-latin, fl-fmt.ttf, fl-ext, fl-paint,
    fl-w-400, fl-b-700, fl-i-italic, fl-o-second, fl-v-range, fl-s-condensed and fl-a-700 and no other font.
+   The fixture's replies are no fonts, so each load fails, and Chrome 159 then requests fl-o-first after fl-o-second.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_FONTLOAD_H

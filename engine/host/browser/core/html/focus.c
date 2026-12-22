@@ -31,6 +31,7 @@
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
 #include "core/dom/slot.h"
+#include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/events/focus_event.h"
 #include "core/frame/navigation.h"
@@ -42,8 +43,11 @@
 #include "core/html/html_element.h"
 #include "core/html/html_form.h"
 #include "core/html/html_iframe.h"
+#include "core/html/html_select.h"
 #include "core/html/integer_microsyntax.h"
+#include "core/html/text_control_change.h"
 #include "core/html/user_activation.h"
+#include "core/input/keyboard_activation.h"
 #include "core/layout/layout_job.h"
 #include "solver/rest_unit.h"
 
@@ -78,25 +82,102 @@ static JSValue focused_area_of(JSContext *realm, int *pkind)
     return JS_DupValue(realm, document_object(realm));
 }
 
-/* Designate the focused area. `el` is an element, or JS_NULL for the viewport.
+/* What focus(options)' `focusVisible` said of a focus move, or that nothing did. */
+typedef enum { FOCUS_VISIBLE_UNSTATED = 0, FOCUS_VISIBLE_FALSE, FOCUS_VISIBLE_TRUE } FocusVisible;
+
+/* A flag of a realm's focus record: `pointer`, whether the person's pointer made the last focus move that no key press
+   followed, and `indicated`, whether `:focus-visible` matches the focused element. */
+static bool focus_record_bool(JSContext *realm, JSValueConst rec, const char *name)
+{
+    JSValue v = JS_GetPropertyStr(realm, rec, name);
+    bool on;
+
+    DCHECKF(JS_IsBool(v), "a focus record's `%s` is not the boolean focus_install_document_members set", name);
+    on = JS_ToBool(realm, v);
+    JS_FreeValue(realm, v);
+    return on;
+}
+
+/* Whether Chrome indicates `n`'s focus even after a click, since the keyboard writes or chooses in it: a text or date
+   field, a textarea, a select, an editing host. NULL, the viewport, is none. */
+static bool focus_takes_text(const lxb_dom_node_t *n)
+{
+    if (n == NULL) return false;
+    if (html_form_is_textarea(n) || html_select_is(n)) return true;
+    switch (html_form_input_state(n)) {
+    case INPUT_STATE_TEXT: case INPUT_STATE_SEARCH: case INPUT_STATE_TEL: case INPUT_STATE_URL: case INPUT_STATE_EMAIL:
+    case INPUT_STATE_PASSWORD: case INPUT_STATE_DATE: case INPUT_STATE_MONTH: case INPUT_STATE_WEEK: case INPUT_STATE_TIME:
+    case INPUT_STATE_DATETIME_LOCAL: case INPUT_STATE_NUMBER:
+        return true;
+    default:
+        return html_element_is_editing_host(lxb_dom_interface_element((lxb_dom_node_t *)n));
+    }
+}
+
+/* Designate the focused area. `el` is an element, or JS_NULL for the viewport. Selectors 4 §9.4 "The Focus-Indicated
+   Pseudo-class: :focus-visible" leaves to the user agent whether a move is indicated, where `visible` states nothing:
+   Chrome 159.0.8154.112 indicates one the person's pointer did not begin, and one to a control the keyboard writes in.
 
    Named residual. Not covered: step 2 of §2.1.4's removing steps, which designates the viewport as soon as the
    focused element leaves the tree. Next diff builds: that step, a call here and one that clears §7.2.6.8's
    flag, from element_removing_steps. Absence shows as: `document.activeElement` null from the removal until the
    next rendering update, whose focus fixup then fires `blur`. Chrome 159.0.8154.112 answers the body at once,
    and its `blur` comes with the removal. */
-static void focused_area_designate(JSContext *realm, JSValueConst el)
+static void focused_area_designate(JSContext *realm, JSValueConst el, FocusVisible visible)
 {
     JSValue rec = realm_value_get(realm, g_focus_slot), was;
+    lxb_dom_node_t *from, *to = node_of(el);
 
     DCHECK(JS_IsObject(rec), "a realm was asked to designate a focused area it has no record for");
     was = JS_GetPropertyStr(realm, rec, "el");
-    /* `:focus` and `:focus-within` change at both, and what shows the focus with them, the caret among it. */
-    if (JS_IsObject(was)) css_cascade_element_state_written(node_of(was));
-    if (JS_IsObject(el)) css_cascade_element_state_written(node_of(el));
+    from = node_of(was);
+    if (from != to) {
+        JS_SetPropertyStr(realm, rec, "el", JS_DupValue(realm, el));
+        JS_SetPropertyStr(realm, rec, "indicated",
+                          JS_NewBool(realm, visible == FOCUS_VISIBLE_UNSTATED
+                                                ? !focus_record_bool(realm, rec, "pointer") || focus_takes_text(to)
+                                                : visible == FOCUS_VISIBLE_TRUE));
+        /* `:focus` and `:focus-visible` match other elements. */
+        css_cascade_element_state_written(to != NULL ? to : from);
+    }
     JS_FreeValue(realm, was);
-    JS_SetPropertyStr(realm, rec, "el", JS_DupValue(realm, el));
     JS_FreeValue(realm, rec);
+}
+
+bool focus_is_indicated(JSContext *docctx)
+{
+    JSValue rec = realm_value_get(docctx, g_focus_slot);
+    bool indicated = focus_record_bool(docctx, rec, "indicated");
+
+    JS_FreeValue(docctx, rec);
+    return indicated;
+}
+
+void focus_moves_by_pointer(JSContext *docctx, JSValueConst area)
+{
+    int kind;
+    JSValue was = focused_area_of(docctx, &kind), rec;
+
+    if (node_of(area) != (kind == FA_ELEMENT ? node_of(was) : NULL)) {
+        rec = realm_value_get(docctx, g_focus_slot);
+        JS_SetPropertyStr(docctx, rec, "pointer", JS_TRUE);
+        JS_FreeValue(docctx, rec);
+    }
+    JS_FreeValue(docctx, was);
+}
+
+void focus_key_pressed(JSContext *docctx)
+{
+    int kind;
+    JSValue el = focused_area_of(docctx, &kind), rec = realm_value_get(docctx, g_focus_slot);
+
+    if (focus_record_bool(docctx, rec, "pointer")) JS_SetPropertyStr(docctx, rec, "pointer", JS_FALSE);
+    if (kind == FA_ELEMENT && !focus_record_bool(docctx, rec, "indicated")) {
+        JS_SetPropertyStr(docctx, rec, "indicated", JS_TRUE);
+        css_cascade_element_state_written(node_of(el));
+    }
+    JS_FreeValue(docctx, rec);
+    JS_FreeValue(docctx, el);
 }
 
 /* ---- the navigable tree ---- */
@@ -835,6 +916,7 @@ typedef struct {
     /* The fire's buffer. */
     EventFireCb cb;
     bool     scroll;                 /* whether focus(options) step 4 runs */
+    FocusVisible visible;            /* …and what its step 3 reads */
     LayoutJob *job;                  /* step 4's layout job, owned */
     ElementScrollingIntoView walk;   /* step 4's walk; DOM nodes, which a fork shares by address */
 } FocusState;
@@ -1023,8 +1105,15 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
                    "the focus machine was declared with a magic that is none of its entry points — every "
                    "algorithm that enters §6.6.4 declares one here, and a new one arrives with the branch that "
                    "sets up its focus target");
-            /* Step 3 is not run: `:focus-visible` matches every element that has the focus (selector_match.c).
-               Step 4 runs in FOC_SCROLL, however the focusing steps end. */
+            /* Step 3, applied where the focused area is designated. */
+            {
+                JSValue v = argc > 0 && JS_IsObject(argv[0]) ? JS_GetPropertyStr(ctx, argv[0], "focusVisible") : JS_UNDEFINED;
+
+                DCHECK(JS_IsUndefined(v) || JS_IsBool(v), "FocusOptions' `focusVisible` reached focus() unconverted");
+                s->visible = JS_IsUndefined(v) ? FOCUS_VISIBLE_UNSTATED : JS_ToBool(ctx, v) ? FOCUS_VISIBLE_TRUE : FOCUS_VISIBLE_FALSE;
+                JS_FreeValue(ctx, v);
+            }
+            /* Step 4 runs in FOC_SCROLL, however the focusing steps end. */
             s->scroll = !idl_dict_bool(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, "preventScroll");
             /* Step 1 is given the element's node document. One that no navigable holds is refused. */
             doc = n->owner_document ? document_active_realm_of(lxb_dom_interface_node(n->owner_document)) : NULL;
@@ -1196,14 +1285,33 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
         }
 
         case FOC_CHANGE: {
-            /* Step 2.1.
+            /* Step 2.1, for a textarea too, as Chrome 159.0.8154.112 fires it. */
+            JSValue entry;
 
-               Named residual. Not covered: this step, so an edit of a text field never fires `change`. Next
-               diff builds: the uncommitted edit as a fact of the control, set where
-               core/input/keyboard_event_manager.c edits its value, and the user validity write and the fire
-               here. Absence shows as: a `change` listener on a text field that does not run when the person
-               types in it and tabs away. */
             if (s->i >= s->old_n) { STEP_GOTO(hdr->stage, FOC_FOCUS, &s->fphase, &s->ua_phase, NULL); continue; }
+            entry = chain_value(ctx, s->old_chain, s->i);
+            if (JS_IsUndefined(s->ev) && chain_kind(ctx, s->old_chain, s->i) == FA_ELEMENT) {
+                JSContext *realm = document_realm_of(node_of(entry));
+
+                keyboard_activation_release(realm, entry);
+                if (text_control_change_commit(realm, entry)) {
+                    JSValue type = JS_NewString(realm, "change");
+
+                    s->ev = event_new_derived(realm, event_proto(realm), type, /*bubbles*/ true, /*cancelable*/ false,
+                                              /*composed*/ false, /*trusted*/ true);
+                    JS_FreeValue(realm, type);
+                    CHECK(!JS_IsException(s->ev), "focus: OOM building a change event");
+                }
+            }
+            if (!JS_IsUndefined(s->ev)) {
+                r = event_target_fire_run(ctx, &s->fphase, STEP_CB(s->cb), entry, s->ev, JS_UNDEFINED, cb_result,
+                                          NULL, out_cb, out_argc);
+                cb_result = JS_UNDEFINED;
+                if (r != 0) { JS_FreeValue(ctx, entry); return r > 0 ? r : -1; }
+                JS_FreeValue(ctx, s->ev);
+                s->ev = JS_UNDEFINED;
+            }
+            JS_FreeValue(ctx, entry);
             STEP_GOTO(hdr->stage, FOC_BLUR, &s->fphase, &s->ua_phase, NULL);
             continue;
         }
@@ -1286,7 +1394,7 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
                        an intercepted navigation that leaves the focus alone after a script focused what a
                        frame's document already had focused. */
                     navigation_set_focus_changed(realm, true);
-                    focused_area_designate(realm, kind == FA_VIEWPORT ? JS_NULL : entry);
+                    focused_area_designate(realm, kind == FA_VIEWPORT ? JS_NULL : entry, s->visible);
                 }
             }
             /* Where the chain left this agent, this entry stands for the container's designation in the parent,
@@ -2032,6 +2140,8 @@ void focus_install_document_members(JSContext *ctx, JSValueConst proto)
     CHECK(!JS_IsException(rec), "focus: this realm's §6.6.2 focused-area record could not be allocated");
     JS_SetPropertyStr(ctx, rec, "el", JS_NULL);
     JS_SetPropertyStr(ctx, rec, "entered", JS_FALSE);
+    JS_SetPropertyStr(ctx, rec, "pointer", JS_FALSE);
+    JS_SetPropertyStr(ctx, rec, "indicated", JS_FALSE);
     realm_value_set(ctx, g_focus_slot, rec);
 
     idl_install_accessor(ctx, proto, "activeElement", js_active_element, 0, -1);

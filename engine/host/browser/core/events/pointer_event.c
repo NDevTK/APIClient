@@ -27,6 +27,7 @@
 #include "core/agent_state.h"
 #include "core/events/input_device_capabilities.h"
 #include "core/events/event.h"
+#include "core/events/keyboard_event.h"
 #include "core/events/mouse_event.h"
 #include "core/events/pointer_event.h"
 #include "core/events/ui_event.h"
@@ -328,7 +329,8 @@ static JSValue pointer_event_new_derived(JSContext *ctx, JSValue proto, JSValueC
     return ev;
 }
 
-/* `underlying` is the MouseEvent whose position, detail and modifiers the event copies, or JS_UNDEFINED. */
+/* `underlying` is the event whose detail and modifiers, and as a MouseEvent whose position, the event copies, or
+   JS_UNDEFINED. */
 static JSValue pe_new_synthetic(JSContext *ctx, const char *type, JSValueConst view, bool not_trusted,
                                 JSValueConst underlying)
 {
@@ -356,7 +358,8 @@ static JSValue pe_new_synthetic(JSContext *ctx, const char *type, JSValueConst v
     JS_SetPropertyStr(ctx, init, "composed", JS_TRUE);             /* step 4 */
     JS_SetPropertyStr(ctx, init, "view", JS_DupValue(ctx, view));  /* step 7 */
     JS_SetPropertyStr(ctx, init, "pointerId", JS_NewInt32(ctx, -1));
-    if (!JS_IsUndefined(underlying)) mouse_event_state_to_init(ctx, underlying, init);
+    if (mouse_event_is(ctx, underlying)) mouse_event_state_to_init(ctx, underlying, init);
+    else if (!JS_IsUndefined(underlying)) ui_event_state_to_init(ctx, underlying, init);
     t = JS_NewString(ctx, type);                                   /* step 2 */
     if (JS_IsException(t)) {
         JS_FreeValue(ctx, init);
@@ -376,7 +379,8 @@ JSValue pointer_event_new_synthetic(JSContext *ctx, const char *type, JSValueCon
 
 JSValue pointer_event_new_simulated_click(JSContext *ctx, JSValueConst view, JSValueConst underlying)
 {
-    DCHECK(mouse_event_is(ctx, underlying), "a label's click copies the click that activated the label");
+    DCHECK(mouse_event_is(ctx, underlying) || keyboard_event_is(ctx, underlying),
+           "a simulated click copies the click or the key press that made it");
     return pe_new_synthetic(ctx, "click", view, !event_is_trusted(ctx, underlying), underlying);
 }
 

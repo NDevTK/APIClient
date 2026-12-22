@@ -15,6 +15,7 @@
 #include "core/events/event_target.h"
 #include "core/html/html_form.h"
 #include "core/html/input_value.h"
+#include "core/html/text_control_change.h"
 #include "core/html/text_control_selection.h"
 #include "core/idl_args.h"
 #include "core/rendering/visual_update.h"
@@ -60,10 +61,8 @@ enum { TCS_M_SELECT = 0, TCS_M_START, TCS_M_END, TCS_M_DIRECTION, TCS_M_SET_RANG
  * predicate would answer one of those two wrongly for eight states. */
 
 /* The states whose control holds text the person types, so "a text entry cursor position": every state the five offset
-   members apply to, and Email, where Chrome 159.0.8154.112 types at the cursor while `selectionStart` is null.
-   Named residual. Not covered: Number, whose control holds text its value sanitization may refuse (`1e`). Next diff builds:
-   the field's own text beside the value, which input_value_user_types then answers for. Absence shows as: a key pressed in a
-   number field changing nothing. */
+   members apply to, and Email and Number, where Chrome 159.0.8154.112 types at the cursor while `selectionStart` is
+   null. */
 static bool tcs_has_cursor(HtmlInputState st);
 
 /* §4.10.20's `selectionStart`, `selectionEnd`, `selectionDirection`, `setRangeText()` and `setSelectionRange()`
@@ -130,7 +129,7 @@ static bool tcs_has_selectable_text(HtmlInputState st)
 
 static bool tcs_has_cursor(HtmlInputState st)
 {
-    return st == INPUT_STATE_EMAIL || tcs_offsets_apply(st);
+    return st == INPUT_STATE_EMAIL || st == INPUT_STATE_NUMBER || tcs_offsets_apply(st);
 }
 
 bool text_control_selection_has_cursor(const lxb_dom_node_t *n)
@@ -178,7 +177,9 @@ static bool tcs_receiver(JSContext *ctx, JSValueConst wrap, int magic, const cha
    "replaced\nB" over the raw one. OWNED. */
 static JSValue tcs_relevant_value(JSContext *ctx, JSValueConst wrap, const TcsControl *c)
 {
-    return c->is_textarea ? html_form_textarea_api_value(ctx, wrap) : input_value_get(ctx, wrap);
+    if (c->is_textarea) return html_form_textarea_api_value(ctx, wrap);
+    /* A number field's cursor stands in the text it shows. */
+    return c->st == INPUT_STATE_NUMBER ? input_value_shown(ctx, c->el) : input_value_get(ctx, wrap);
 }
 
 /* THE LENGTH OF THE RELEVANT VALUE IN UTF-16 CODE UNITS, which is the unit §4.10.20 measures every offset in:
@@ -771,7 +772,7 @@ static JSValue tcs_splice(JSContext *ctx, JSValueConst value, uint32_t start, ui
 static void tcs_set_relevant_value(JSContext *ctx, JSValueConst wrap, const TcsControl *c, JSValueConst v)
 {
     if (c->is_textarea) html_form_textarea_set_raw_value(ctx, wrap, v);
-    else                input_value_set_relevant(ctx, wrap, v);
+    else                input_value_set_shown(ctx, wrap, v);
 }
 
 /* §4.10.20's `setRangeText(replacement [, start, end [, selectionMode ] ])`, in full. */
@@ -893,12 +894,18 @@ void text_control_selection_edit_range(JSContext *ctx, JSValueConst wrap, TcsEdi
     s = tcs_slot_offset(ctx, c.el, TCS_START);
     e = tcs_slot_offset(ctx, c.el, TCS_END);
     len = tcs_relevant_length(ctx, wrap, &c);
-    DCHECK(s <= e && e <= len, "a text control's stored selection is outside its relevant value — every write of "
-                               "the value clamps it");
+    v = tcs_relevant_value(ctx, wrap, &c);
+    DCHECK(s <= e && (e <= len || concolic_is(v)), "a text control's stored selection is outside its relevant value — "
+                                                   "every write of the value clamps it");
+    /* An unknown value's length is its example's, which the path's later answers about it may shorten. */
+    if (e > len) e = len;
+    if (s > e) s = e;
     *start = s;
     *end = e;
-    if (s != e || edit == TCS_EDIT_INSERT) return;
-    v = tcs_relevant_value(ctx, wrap, &c);
+    if (s != e || edit == TCS_EDIT_INSERT) {
+        JS_FreeValue(ctx, v);
+        return;
+    }
     text = concolic_is(v) ? concolic_example(ctx, v) : JS_DupValue(ctx, v);
     JS_FreeValue(ctx, v);
     if (JS_IsString(text)) {
@@ -923,21 +930,20 @@ void text_control_selection_user_replace(JSContext *ctx, JSValueConst wrap, uint
                                          JSValueConst text)
 {
     TcsControl c;
-    uint32_t new_len, at;
+    uint32_t new_len;
     JSValue value, spliced, none;
 
     CHECK(tcs_control_of(wrap, &c), "a person's edit was applied to an element with no text entry cursor position");
     DCHECK(JS_IsString(text), "a person's edit inserts a string");
+    text_control_change_begins(ctx, wrap);
     value = tcs_relevant_value(ctx, wrap, &c);
     spliced = tcs_splice(ctx, value, start, end, text, &new_len);
     JS_FreeValue(ctx, value);
     tcs_set_relevant_value(ctx, wrap, &c, spliced);
     JS_FreeValue(ctx, spliced);
-    /* A text spliced into an unknown value with no example measures as the empty one. */
-    at = tcs_relevant_length(ctx, wrap, &c);
-    if (at > start + new_len) at = start + new_len;
-    tcs_store_offset(ctx, c.el, TCS_START, at);
-    tcs_store_offset(ctx, c.el, TCS_END, at);
+    text_control_change_made(ctx, wrap);
+    tcs_store_offset(ctx, c.el, TCS_START, start + new_len);
+    tcs_store_offset(ctx, c.el, TCS_END, start + new_len);
     none = JS_NewString(ctx, TCS_DIR_NONE);
     CHECK(!JS_IsException(none), "text control selection: the `none` direction could not be allocated");
     node_internal_slot_set(ctx, lxb_dom_interface_node(c.el), TCS_DIR, none);

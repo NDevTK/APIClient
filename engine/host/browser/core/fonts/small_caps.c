@@ -13,9 +13,9 @@
 /* Whether a shape of `script` in `face` would find the substitution feature `tag`: the one its GSUB lists in the
    default language system of the script HarfBuzz selects for `script`, as the shaper itself selects it. No installed
    face is an AAT one. */
-static bool sc_face_has(InstalledFont face, UScriptCode script, hb_tag_t tag)
+static bool sc_face_has(FontId face, UScriptCode script, hb_tag_t tag)
 {
-    hb_face_t *f = hb_font_get_face(harfbuzz_shaper_font(face));
+    hb_face_t *f = hb_font_get_face(font_data_harfbuzz(face));
     hb_tag_t tags[HB_OT_MAX_TAGS_PER_SCRIPT], listed[32];
     unsigned ntags = HB_OT_MAX_TAGS_PER_SCRIPT, chosen, from = 0, n, i;
 
@@ -38,7 +38,7 @@ bool small_caps_has_upper(uint32_t cp, bool before)
     return u_hasBinaryProperty((UChar32)cp, UCHAR_CHANGES_WHEN_UPPERCASED);
 }
 
-SmallCapsRun small_caps_run(InstalledFont face, UScriptCode script, CssKeyword caps, bool synthesis, bool has_upper)
+SmallCapsRun small_caps_run(FontId face, UScriptCode script, CssKeyword caps, bool synthesis, bool has_upper)
 {
     SmallCapsRun run = { CSS_KEYWORD_NORMAL, SMALL_CAPS_KEEP_CASE, false };
     bool smcp = sc_face_has(face, script, HB_TAG('s', 'm', 'c', 'p'));

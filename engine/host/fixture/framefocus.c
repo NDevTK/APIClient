@@ -16,7 +16,7 @@ static void framefocus_consult(JSContext *ctx) {
     for (size_t i = 0; i < COUNTOF(acts); i++) {
         const char *why = engine_person_act_relayed(acts[i]);
 
-        DCHECKF(why == NULL, "the fixture's relayed click %zu was refused: %s", i, why ? why : "");
+        DCHECKF(why == NULL, "the fixture's relayed act %zu was refused: %s", i, why ? why : "");
     }
     engine_person_world_ended();
     g_ff_relayed = 1;
