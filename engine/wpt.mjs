@@ -1380,7 +1380,7 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                       listener at all, which is what shows the matcher can see one.
                       RETIREMENT: these paragraphs go when a run of these rows has been scored, because the
                       count is then a statement about a run rather than about the corpus. */
-                   "content-security-policy", "trusted-types",
+                   "content-security-policy", "trusted-types", "mixed-content",
                    /* AND THE ONE HELPER THOSE ROWS NAME THAT IS NOT UNDER EITHER OF THEM.
                       `reporting/resources/report-helper.js` is declared by TEN of the files above -- nine
                       under `content-security-policy/report-hash` and one under

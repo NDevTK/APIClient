@@ -326,6 +326,9 @@ void document_replace_selection(JSContext *ctx, JSValueConst doc);
    Document with no browsing context is answered by §7.2.4's FIRST step (the Location's own empty list) and
    never reaches this. */
 JSValue document_ancestor_origins(JSContext *ctx);
+/* Whether an ancestor navigable's document has a potentially trustworthy origin (Mixed Content §4.3 step 2), as far as
+   §3.1.3's list states the ancestors: one that a `referrerpolicy` hides from it is not counted. */
+bool document_has_trustworthy_ancestor(JSContext *ctx);
 
 /* HTML §3.1.3 "Ancestor origins"' INTERNAL ANCESTOR ORIGIN OBJECTS LIST IN THE FORM IT CROSSES AN INSTANCE
  * BOUNDARY, which is the only form it can cross one in: §Security makes what crosses TEXT, and this list is
@@ -699,6 +702,12 @@ PolicyContainer *document_policy_new(const char *csp, const char *csp_report_onl
    than on demand because §7.4 clones it for an about:blank child at the moment that child is created, which
    may be before anything else has asked. BORROWED. */
 const PolicyContainer *document_policy(JSContext *ctx);
+/* Upgrade Insecure Requests §3.1's insecure requests policy of the realm's global: its policies' directive, or the one
+   its embedder had when this Document was created, which a frame inherits whatever its own policies say.
+   Named residual. Not covered: an embedder another instance holds. Next diff builds: its answer as a field of the
+   notices that ask for a nested navigable's instance. Absence shows as: a cross-origin frame's http request blocked as
+   mixed content on a page whose policy upgrades it. */
+bool document_upgrades_insecure_requests(JSContext *ctx);
 /* THE SAME CONTAINER AS A FACT ABOUT ONE DOCUMENT, which is how CSP states every question over it ("let CSP
    list be DOCUMENT's global object's csp list"). §4.2.3's freeze runs for an element whose node document is
    routinely not the running realm's active one. BORROWED; NULL for a document with no browsing context. */

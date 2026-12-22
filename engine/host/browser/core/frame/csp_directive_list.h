@@ -49,6 +49,9 @@ typedef struct CspPolicy {
     CspDirective  *directives;    /* in delivery order (owned) */
     size_t         n_directives;
     CspDisposition disposition;
+    /* The text it was parsed from without its surrounding whitespace, which Chrome 159.0.8154.112 gives as a violation's
+       `originalPolicy`. No bytes once a directive was removed. */
+    CspToken       text;
 } CspPolicy;
 
 /* §2.2's CSP list. Its policies are enforced independently, so each question states its own quantifier: content
@@ -101,7 +104,7 @@ void csp_policy_free(CspPolicy *policy);
 /* Removes every directive named `name`, which must be ASCII lowercase, for HTML §4.2.5.3 step 4. */
 void csp_policy_remove_directive(CspPolicy *policy, const char *name);
 
-/* The inverse of csp_policy_parse: the directives in delivery order, joined by "; ". NULL for a policy with no
+/* The inverse of csp_policy_parse: its text, or after a removal the directives in delivery order, joined by "; ". NULL for a policy with no
    directives, which is no policy. The caller frees the string. */
 char *csp_policy_serialize(const CspPolicy *policy);
 

@@ -279,6 +279,12 @@ char *fetch_main_upgrade(JSContext *ctx, const char *url, const char *destinatio
            "is a "
            "membership test over it and decides this step's whole answer, so a request without one would be "
            "compared against a pointer nobody wrote");
+    /* Step 5, Upgrade Insecure Requests' own. */
+    if (document_upgrades_insecure_requests(ctx)) {
+        char *up = insecure_request_upgrade_url(url);
+
+        if (up) return up;
+    }
     return mixed_content_upgrade_url(ctx, url, destination, initiator);
 }
 
@@ -296,6 +302,20 @@ void fetch_main_report_csp(JSContext *ctx, const char *url, const char *destinat
         policy_report_violations_for_request(csp_reporter(ctx), document_policy(ctx), &rec, destination,
                                              metadata, /*redirect count*/ 0);
     url_record_free(&rec);
+}
+
+/* CSP §4.1.2 alone, over a serialized address. */
+static bool fetch_policy_blocked(JSContext *ctx, const char *url, const char *destination, CspRequestMetadata metadata)
+{
+    UrlRecord rec;
+    bool blocked;
+
+    url_record_init(&rec);
+    blocked = url_parse(&rec, url, strlen(url), NULL) &&
+              policy_should_block_request(csp_reporter(ctx), document_policy(ctx), &rec, destination, metadata,
+                                          /*redirect count*/ 0) == CSP_REQUEST_BLOCKED;
+    url_record_free(&rec);
+    return blocked;
 }
 
 int fetch_main_blocked(JSContext *ctx, const char *url, const char *destination,
@@ -329,8 +349,10 @@ int fetch_main_blocked(JSContext *ctx, const char *url, const char *destination,
     blocked = url_parse(&rec, url, strlen(url), NULL) &&
               (fetch_block_bad_port(&rec) == FETCH_PORT_BLOCKED ||
                mixed_content_should_block_fetching(ctx, &rec, destination, has_parent) ||
-               policy_should_block_request(csp_reporter(ctx), document_policy(ctx), &rec, destination,
-                                           metadata, /*redirect count*/ 0) == CSP_REQUEST_BLOCKED ||
+               /* A socket's policy was asked of the socket's own URL (core/websockets/web_socket.c). */
+               (mode != FETCH_MODE_WEBSOCKET &&
+                policy_should_block_request(csp_reporter(ctx), document_policy(ctx), &rec, destination,
+                                            metadata, /*redirect count*/ 0) == CSP_REQUEST_BLOCKED) ||
                integrity_policy_should_block_request(
                    ctx, policy_container_integrity_policy(document_policy(ctx)), &rec, destination,
                    metadata.integrity, metadata.integrity_len, metadata.integrity_unknown,
@@ -1370,6 +1392,46 @@ char *fetch_reply_status_text(JSContext *ctx, JSValueConst reply)
     return out;
 }
 
+bool fetch_reply_redirect_refused(JSContext *ctx, JSValueConst reply, const char *destination,
+                                  CspRequestMetadata metadata)
+{
+    JSValue list;
+    const char *first = NULL;
+    int64_t n = 0;
+    bool refused = false;
+
+    DCHECK(JS_IsObject(reply), "a network error was asked for its redirects");
+    list = JS_GetPropertyStr(ctx, reply, "urlList");
+    CHECK(!JS_IsException(list) && JS_GetLength(ctx, list, &n) == 0, "fetch: OOM reading a reply's URL list");
+    for (int64_t i = 0; i < n && !refused; i++) {
+        JSValue v = JS_GetPropertyInt64(ctx, list, i);
+        const char *s = JS_ToCString(ctx, v);
+        UrlRecord rec;
+
+        CHECK(s != NULL, "fetch: OOM reading a reply's URL");
+        JS_FreeValue(ctx, v);
+        if (i == 0) {
+            first = s;
+            continue;
+        }
+        metadata.first_url = first;
+        url_record_init(&rec);
+        if (url_parse(&rec, s, strlen(s), NULL)) {
+            policy_report_violations_for_request(csp_reporter(ctx), document_policy(ctx), &rec, destination, metadata,
+                                                 (int)i);
+            refused = policy_should_block_request(csp_reporter(ctx), document_policy(ctx), &rec, destination, metadata,
+                                                  (int)i) == CSP_REQUEST_BLOCKED ||
+                      (strcmp(destination, "image") != 0 &&
+                       mixed_content_should_block_fetching(ctx, &rec, destination, /*has_parent*/ false));
+        }
+        url_record_free(&rec);
+        JS_FreeCString(ctx, s);
+    }
+    if (first) JS_FreeCString(ctx, first);
+    JS_FreeValue(ctx, list);
+    return refused;
+}
+
 char *fetch_reply_url(JSContext *ctx, JSValueConst reply)
 {
     JSValue ul, last;
@@ -1580,7 +1642,7 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
         scheme = fetch_parse_url(ctx, &rec, src, strlen(src)) ? rec.scheme : NULL;
         /* A shape can parse, and is still not the address that the request goes to, so no algorithm below reads
            it as the request's URL. */
-        bool url_is_real = address != FETCH_ADDRESS_UNKNOWN;
+        bool url_is_real = address != FETCH_ADDRESS_UNKNOWN, refused = false;
 
         DCHECK(scheme != NULL || !url_is_real,
                "a concrete fetch() URL reached Fetch §4.3's scheme switch and the URL parser refused it. It is "
@@ -1590,22 +1652,19 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
         /* §4.1 Main fetch steps 4, 6 and 7, before §4.3's scheme fetch. A blocked request is a network error,
            which rejects the promise, and never becomes a park. An unknown address is not blocked: no check can
            answer for it. */
-        if (url_is_real) {
-            char *up;
+        char *up = NULL;
 
+        if (url_is_real) {
             fetch_main_report_csp(ctx, src, /*destination*/ "", csp_meta);   /* §4.1 step 4 */
             up = fetch_main_upgrade(ctx, src, /*destination*/ "", /*initiator*/ NULL);
-            DCHECK(up == NULL,
-                   "Mixed Content §4.1 upgraded a fetch()'s address — its step 1.4 ends the algorithm for a "
-                   "destination that is not `image`, `audio` or `video`, and Fetch §5.4 \"Request class\" "
-                   "gives a request built here the EMPTY destination (§2.2.5's \"unless stated otherwise\"), "
-                   "so an upgrade means this entry's destination has come apart from the one it states below");
-            free(up);
+            /* Chrome 159.0.8154.112 asks a fetch()'s policy of the address before its upgrade as well. */
+            refused = up != NULL && fetch_policy_blocked(ctx, src, /*destination*/ "", csp_meta);
         }
-        if (url_is_real && fetch_main_blocked(ctx, src, /*destination*/ "", csp_meta,
-                                              req_mode)) {
+        if (url_is_real && (refused || fetch_main_blocked(ctx, up ? up : src, /*destination*/ "", csp_meta,
+                                                          req_mode))) {
             JSValue value;
 
+            free(up);
             JS_ThrowTypeError(ctx, "Failed to fetch");
             value = JS_GetException(ctx);
             url_record_free(&rec);
@@ -1614,6 +1673,7 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
             JS_FreeCString(ctx, u);
             goto done;
         }
+        free(up);   /* the park upgrades the address it is given */
         /* The host is given the parsed URL, since the page's string may be relative. A shape is kept as it is:
            serialized, its braces would be escaped. */
         if (url_is_real)

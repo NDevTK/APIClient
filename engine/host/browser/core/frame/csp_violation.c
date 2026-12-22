@@ -63,8 +63,9 @@ static char *csp_strip_url_for_reports(const UrlRecord *url)
     DCHECK(url != NULL && url->scheme != NULL,
            "CSP §5.4 was run over a URL with no scheme — §4.1's URL record gives every URL one, so a record "
            "without it is zero-filled rather than parsed");
-    /* Step 1: of a `data:` or `blob:` URL, whose text is the content, a report says the scheme only. */
-    if (!url_scheme_is_http_s(url->scheme)) {
+    /* Step 1: of a `data:` or `blob:` URL, whose text is the content, a report says the scheme only. Chrome
+       159.0.8154.112 reports a socket's address whole. */
+    if (!url_scheme_is_http_s(url->scheme) && strcmp(url->scheme, "ws") && strcmp(url->scheme, "wss")) {
         out = lexbor_malloc(strlen(url->scheme) + 1);
         if (out) strcpy(out, url->scheme);
         return out;
@@ -335,10 +336,6 @@ unsigned long csp_violation_reports(void) { return g_csp_violation_reports; }
 
 /* §5.5 for a violation whose fields are all known: `blocked_uri` is §5.2's answer and `sample` is already cut. */
 
-/* Named residual. Not covered: `originalPolicy` as delivered. The policy is serialized from its parse; Chrome
-   159 gives the header's text with its ends trimmed, so extra spaces, empty and unknown directives stay. Next
-   diff builds: each policy's own slice of the delivered text in CspPolicy. Absence shows as: `script-src
-   'none';;` is read back with one space and no ";;". */
 static void csp_fire_violation(JSContext *ctx, const CspPolicy *policy, const char *effective_directive,
                                const char *blocked_uri, const char *sample, size_t sample_len,
                                const lxb_dom_element_t *element)

@@ -363,6 +363,8 @@ int pending_driven_compose(int kind, int path_driven);
     X(STANDBY_LEFT, "standbyLeft", PEND_SHARE, JS_FALSE)                               \
     X(ANSWER_EXHAUSTED, "answerExhausted", PEND_SHARE, JS_FALSE)                       \
     X(URL,        "url",       PEND_SHARE,  JS_NULL)                                   \
+    /* Fetch §2.2.5's metadata CSP reads, [nonce, integrity, parser metadata], for its redirects */ \
+    X(METADATA,   "metadata",  PEND_SHARE,  JS_NULL)                                   \
     X(HAVE_VALUE, "haveValue", PEND_SHARE,  JS_FALSE)                                  \
     X(KIND,       "kind",      PEND_SHARE,  JS_NewInt32(pend_ctx(), kind))             \
     /* WHETHER A PARSER INSERTED THIS PARK'S ELEMENT (HTML §4.12.1.1's `parser document`), STATED BY \

@@ -83,6 +83,7 @@
 #include "core/dom/attr.h"
 #include "core/dom/document_fragment.h"
 #include "core/idl_indexed.h"
+#include "core/css/style_attribute.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_rule.h"
 #include "core/css/css_font_feature_values.h"
@@ -1861,6 +1862,7 @@ void element_insertion_steps(lxb_dom_node_t *n)
         /* HTML §4.2.5.3 "Pragma directives", Content security policy. First, because the fetches below are
            judged by the CSP list it adds to. */
         document_meta_csp_process(el);
+        style_attribute_inserted(ctx, el);
         /* HTML §4.2.5.1 "Standard metadata names", `referrer`. */
         document_meta_referrer_changed(el);
         html_meta_default_style_changed(el);   /* HTML §4.2.5.3 "Pragma directives" */
@@ -2465,6 +2467,7 @@ static void element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const ch
         html_meta_default_style_changed(el);
     }
     html_style_element_attr_changed(el, ns, local);
+    style_attribute_changed(rctx, el, ns, local, old_val, old_len, val, val_len);
     /* HTML §4.6.8's appropriate times to fetch a link. */
     html_link_attr_changed(rctx, el, ns, local, old_val, old_len, val, val_len);
     /* HTML §4.12.1.1: adding `async` sets force async to false. */

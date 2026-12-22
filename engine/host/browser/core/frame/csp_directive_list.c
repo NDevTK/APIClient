@@ -115,6 +115,10 @@ void csp_policy_parse(CspPolicy *out, const char *text, size_t len, CspDispositi
            "\"report\", and a policy without one cannot answer any consumer's per-policy step");
     out->disposition = disposition;
     if (!text || !len) return;
+    out->text.p = text;
+    out->text.n = len;
+    while (out->text.n && csp_ws(out->text.p[0])) { out->text.p++; out->text.n--; }
+    while (out->text.n && csp_ws(out->text.p[out->text.n - 1])) out->text.n--;
 
     /* The tokens of a strict split on U+003B, where an empty one is discarded below. */
     for (;;) {
@@ -249,6 +253,7 @@ void csp_policy_remove_directive(CspPolicy *policy, const char *name)
             memmove(&policy->directives[i], &policy->directives[i + 1],
                     (policy->n_directives - i - 1) * sizeof *policy->directives);
             policy->n_directives--;
+            policy->text.n = 0;
             continue;   /* `i` now holds the next directive */
         }
         i++;
@@ -262,6 +267,13 @@ char *csp_policy_serialize(const CspPolicy *policy)
 
     DCHECK(policy != NULL, "a policy that does not exist was serialized");
     if (!policy->n_directives) return NULL;
+    if (policy->text.n) {
+        out = lexbor_malloc(policy->text.n + 1);
+        CHECK(out != NULL, "CSP: OOM serializing a policy");
+        memcpy(out, policy->text.p, policy->text.n);
+        out[policy->text.n] = '\0';
+        return out;
+    }
     for (i = 0; i < policy->n_directives; i++) {
         DCHECK(policy->directives[i].name.n != 0,
                "a policy holds a directive with an EMPTY name — §2.3 makes a directive name \"a non-empty "

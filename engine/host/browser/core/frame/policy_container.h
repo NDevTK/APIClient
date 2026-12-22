@@ -54,6 +54,8 @@ const char *policy_container_csp_report_only(const PolicyContainer *p);
 /* The parsed CSP list, which every directive question is asked of. Borrowed. NULL only for no container, which
    answers as a list of no policies does. */
 const CspList *policy_container_csp_list(const PolicyContainer *p);
+/* Whether an enforced policy has the `upgrade-insecure-requests` directive. False for no container. */
+bool policy_upgrades_insecure_requests(const PolicyContainer *p);
 /* The CSP list's self-origin, for a caller that passes the container on. NULL only for no container. */
 const Origin *policy_container_self_origin(const PolicyContainer *p);
 /* §7.1.4's embedder policy, which §7.1.4.2's check reads off a child navigable's container document. Borrowed.
@@ -177,6 +179,8 @@ typedef struct {
     /* The integrity metadata is an unknown with no example (Fetch §5.4's init["integrity"]). `integrity` is
        then "" and says nothing. */
     bool        integrity_unknown;
+    /* The request's first URL, serialized and borrowed, which §2.4.2 reports; NULL where the URL asked about is it. */
+    const char *first_url;
 } CspRequestMetadata;
 
 /* All three fields stated. Neither pointer may be NULL. */
@@ -204,7 +208,7 @@ void policy_report_violations_for_request(CspReporter reporter, const PolicyCont
 /* CSP §6.4.1.1 form-action Pre-Navigation Check over the policies of the form's document, true for "Allowed". `url` is
    the submission's address, and `redirect_count` how many redirects led to it. Each policy that refuses reports. */
 bool policy_allows_form_action(CspReporter reporter, const PolicyContainer *p, const UrlRecord *url,
-                               int redirect_count);
+                               const char *reported_url, int redirect_count);
 
 /* CSP §4.1.2's answer alone: nothing is reported. `*governing` is the §6.8.4 directive of the first enforced
    policy that refuses, or NULL when the answer is Allowed. `governing` may not be NULL. */

@@ -432,10 +432,6 @@ static SolveDoor policy_inline_door(CspInlineType type)
 
 /* CSP §4.2.3. The walk goes on past a refusal, because each policy that refuses reports its own violation. */
 
-/* Named residual. Not covered: a `style` attribute ("style attribute"), which CSSOM §7.1's block and
-   core/css/css_style_declaration.c's cascade read unasked. Next diff builds: this question at the attribute's change
-   steps. Absence shows as: `style="..."` applied, and no securitypolicyviolation event, under `style-src 'none'`,
-   which Chrome 159 blocks. */
 bool policy_allows_inline(CspReporter reporter, const PolicyContainer *p, CspInlineType type,
                           const lxb_dom_element_t *element, const char *nonce, const char *source, size_t source_len)
 {
@@ -461,6 +457,17 @@ bool policy_allows_inline(CspReporter reporter, const PolicyContainer *p, CspInl
             }
         }
     return allowed;
+}
+
+bool policy_upgrades_insecure_requests(const PolicyContainer *p)
+{
+    size_t i;
+
+    for (i = 0; p && i < p->csp->list.n_policies; i++)
+        if (csp_policy_is_enforced(&p->csp->list.policies[i]) &&
+            csp_policy_directive(&p->csp->list.policies[i], "upgrade-insecure-requests"))
+            return true;
+    return false;
 }
 
 /* CSP §4.4.1's walk. It too goes on past a refusal, and the caller throws the EvalError after it. */
@@ -562,6 +569,7 @@ CspRequestMetadata csp_request_metadata(const char *nonce, size_t nonce_len,
     m.integrity_len = integrity_len;
     m.parser = parser;
     m.integrity_unknown = false;
+    m.first_url = NULL;
     return m;
 }
 
@@ -605,12 +613,6 @@ CspRequestVerdict policy_should_block_request(CspReporter reporter, const Policy
     if (!effective)
         return CSP_REQUEST_ALLOWED;
     /* CSP §4.1.2 step 3. The walk goes on past a violation, because each policy violated reports its own. */
-
-    /* Named residual. Not covered: a redirect. The host follows one itself (host/src/fetch.rs), where Fetch
-       §4.5 HTTP-redirect fetch runs Main fetch, and so this check, again for the new URL with a redirect count
-       of 1 or more. Next diff builds: each hop asked of the engine before it is sent, with the request's first
-       URL carried beside its current one, since §2.4.2 reports the first. Absence shows as: a reply delivered
-       from a host that the page's `connect-src` refuses, reached through a redirect. */
     for (i = 0; i < p->csp->list.n_policies; i++)
         if (csp_policy_is_enforced(&p->csp->list.policies[i]) &&
             policy_blocks_request(&p->csp->list.policies[i], url, effective, destination, metadata,
@@ -622,7 +624,8 @@ CspRequestVerdict policy_should_block_request(CspReporter reporter, const Policy
                       "§2.4.2's resource could not be serialized — an allocation failure while composing a "
                       "violation for a request this walk has already refused");
             }
-            csp_report_violation_for_url(reporter, &p->csp->list.policies[i], effective, serialized);
+            csp_report_violation_for_url(reporter, &p->csp->list.policies[i], effective,
+                                         metadata.first_url ? metadata.first_url : serialized);
             result = CSP_REQUEST_BLOCKED;
         }
     free(serialized);
@@ -657,7 +660,8 @@ void policy_report_violations_for_request(CspReporter reporter, const PolicyCont
             CHECK(serialized != NULL, "§2.4.2's resource could not be serialized — an allocation failure while "
                                       "composing a report-only violation");
         }
-        csp_report_violation_for_url(reporter, &p->csp->list.policies[i], effective, serialized);
+        csp_report_violation_for_url(reporter, &p->csp->list.policies[i], effective,
+                                         metadata.first_url ? metadata.first_url : serialized);
     }
     free(serialized);
 }
@@ -690,7 +694,7 @@ CspRequestVerdict policy_request_verdict(const PolicyContainer *p, const UrlReco
 /* CSP §6.4.1.1 form-action Pre-Navigation Check, over every policy. A directive with no fallback: a policy without
    it says nothing. */
 bool policy_allows_form_action(CspReporter reporter, const PolicyContainer *p, const UrlRecord *url,
-                               int redirect_count)
+                               const char *reported_url, int redirect_count)
 {
     bool allowed = true;
     size_t i;
@@ -699,14 +703,10 @@ bool policy_allows_form_action(CspReporter reporter, const PolicyContainer *p, c
     for (i = 0; i < p->csp->list.n_policies; i++) {
         const CspPolicy *policy = &p->csp->list.policies[i];
         const CspDirective *d = csp_policy_directive(policy, "form-action");
-        char *serialized;
 
         if (!d || csp_source_list_match_url(d, url, p->csp->list.self_origin, redirect_count) == CSP_MATCHES)
             continue;
-        serialized = url_serialize(url, /*exclude_fragment*/ false);
-        CHECK(serialized != NULL, "CSP §6.4.1.1's violation could not be given its URL");
-        csp_report_violation_for_url(reporter, policy, "form-action", serialized);
-        free(serialized);
+        csp_report_violation_for_url(reporter, policy, "form-action", reported_url);
         if (csp_policy_is_enforced(policy)) allowed = false;
     }
     return allowed;

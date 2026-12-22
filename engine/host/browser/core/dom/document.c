@@ -72,6 +72,7 @@
 #include "core/html/document_open.h"   /* §13.2.7's premise: a script-created parser stands per timeline */
 #include "solver/world.h"
 #include "core/frame/location.h"      /* §4.5's URL of the active Document is §7.2.4's href */
+#include "core/frame/secure_context.h"
 #include "core/frame/window_proxy.h"
 #include "core/frame/navigable.h"
 #include "core/frame/location.h"
@@ -174,6 +175,7 @@ typedef struct Document {
     PermissionsPolicy   *report_only_permissions_policy;
     /* HTML §7.1.5's active sandboxing flag set. Written once, by document_install, so it is not captured. */
     SandboxFlags         sandbox_flags;
+    bool                 embedder_upgrades_insecure;   /* document_upgrades_insecure_requests' inherited half */
     JSValue              doc_obj;   /* the `document` object: held, released by document_free */
     JSValue              win_obj;   /* this document's Window: held, UNDEFINED with no browsing context */
     /* The navigable's one WindowProxy (HTML §7.2.3), held; UNDEFINED with no browsing context. The realm
@@ -3728,6 +3730,13 @@ const PolicyContainer *document_policy(JSContext *ctx)
                                                             record */
 }
 
+bool document_upgrades_insecure_requests(JSContext *ctx)
+{
+    const Document *d = doc_of(ctx);
+
+    return (d && d->embedder_upgrades_insecure) || policy_upgrades_insecure_requests(document_policy(ctx));
+}
+
 /* The container of any Document. NULL with no browsing context, which has no policies. */
 const PolicyContainer *document_policy_of(const lxb_dom_document_t *dom)
 {
@@ -3934,6 +3943,29 @@ static void doc_create_ancestor_origins(JSContext *ctx, Document *d, JSValueCons
     d->ancestor_origin_strings = out;
     /* The public list, of the same strings. */
     d->ancestor_origins = dom_string_list_new(ctx, JS_DupValue(ctx, out));
+}
+
+bool document_has_trustworthy_ancestor(JSContext *ctx)
+{
+    const Document *d = doc_here(ctx);
+    uint32_t n = 0;
+    bool found = false;
+    JSValue len;
+
+    if (!JS_IsArray(d->ancestor_origin_strings)) return false;   /* no browsing context */
+    len = JS_GetPropertyStr(ctx, d->ancestor_origin_strings, "length");
+    JS_ToUint32(ctx, &n, len);
+    JS_FreeValue(ctx, len);
+    for (uint32_t i = 0; i < n && !found; i++) {
+        JSValue v = JS_GetPropertyUint32(ctx, d->ancestor_origin_strings, i);
+        const char *s = JS_ToCString(ctx, v);
+
+        CHECK(s != NULL, "§3.1.3: OOM reading an ancestor's origin");
+        found = strcmp(s, "null") != 0 && secure_context_url_potentially_trustworthy(s);
+        JS_FreeCString(ctx, s);
+        JS_FreeValue(ctx, v);
+    }
+    return found;
 }
 
 /* The list that `location.ancestorOrigins` returns, [SameObject]. */
@@ -5022,6 +5054,14 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
                                     policy.embedder, policy.integrity_policy, policy.referrer_policy);
     /* §7.1.5's flags, as the creating operation decided them. The container gives only the CSP `sandbox` directive. */
     d->sandbox_flags = sandbox_flags;
+    {
+        JSValue container = window_proxy_container(ctx, nav_proxy);
+
+        if (JS_IsObject(container))
+            d->embedder_upgrades_insecure =
+                document_upgrades_insecure_requests(document_realm_of(node_of(container)));
+        JS_FreeValue(ctx, container);
+    }
     /* The realm's active document from here on. */
     JS_SetContextOpaque(ctx, d);
     /* window_proxy_realm_of_document answers which realm a document has, from the navigable and for the

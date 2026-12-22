@@ -62,6 +62,7 @@
 #include "core/html/html_script.h"
 #include "core/html/input_checkedness.h"
 #include "core/html/input_value.h"
+#include "core/css/style_attribute.h"
 #include "core/html/nonce_attribute.h"   /* HTML §3.2.6.6's cloning steps for a nonce */
 #include "solver/engine.h"
 #include "core/events/event.h"
@@ -2928,6 +2929,8 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
         /* HTML §2.5.6's cloning steps, whatever `subtree` is. The nonce is copied from the slot, which the
            attribute no longer matches once the document is connected. */
         nonce_attribute_cloned(ctx, s->src, s->cnode);
+        if (s->cnode->type == LXB_DOM_NODE_TYPE_ELEMENT)
+            style_attribute_cloned(ctx, lxb_dom_interface_element(s->cnode));
         event_handler_attribute_cloned(ctx, s->cnode);
         /* HTML §4.10.5's cloning steps for `input` and §4.10.11's for `textarea`. */
         input_value_cloned(ctx, s->src, s->cnode);

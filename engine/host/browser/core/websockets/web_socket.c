@@ -21,9 +21,11 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/agent_state.h"
+#include "core/dom/document.h"
 #include "core/events/close_event.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
+#include "core/fetch/mixed_content.h"
 #include "core/fetch/fetch.h"
 #include "core/fetch/headers.h"
 #include "core/file/blob.h"
@@ -165,7 +167,7 @@ static void ws_list_remove(JSContext *rctx, JSValueConst sock)
 /* ---- WebSockets §4 "Feedback from the protocol": the tasks ------------------------------------------- */
 
 /* Which of WebSockets §4's tasks a queued call is; its second argument. */
-enum { WS_TASK_CLOSED = 0 };
+enum { WS_TASK_CLOSED = 0, WS_TASK_REFUSED };
 
 #define WS_TASK_STAGES(X) \
     X(WT_STATE,      "WebSockets §4 the task's ready-state change") \
@@ -220,7 +222,15 @@ static int js_ws_task_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         DCHECK(d != NULL, "a WebSocket task was queued for something that is not a WebSocket");
         rctx = d->realm;
         CHECK(JS_ToInt32(ctx, &kind, step_arg(&s->hdr, 1)) == 0, "WebSocket: a task's kind could not be read");
-        DCHECK(kind == WS_TASK_CLOSED, "a WebSocket task was queued with a kind WebSockets §4 does not have");
+        DCHECK(kind == WS_TASK_CLOSED || kind == WS_TASK_REFUSED,
+               "a WebSocket task was queued with a kind this component does not have");
+        if (kind == WS_TASK_REFUSED) {
+            DCHECK(d->ready_state == WS_CLOSED, "a socket Content Security Policy refused is not CLOSED");
+            s->ev = event_new(rctx, "error", /*bubbles*/ false, /*cancelable*/ false);
+            if (JS_IsException(s->ev)) { s->ev = JS_UNDEFINED; return JS_STEP_ABRUPT; }
+            STEP_GOTO(s->hdr.stage, WT_FIRE_ERROR, &s->fphase, NULL);
+            return JS_STEP_YIELD;
+        }
         /* The closed task, step 1. */
         DCHECK(d->closed_queued && d->ready_state != WS_CLOSED,
                "WebSockets §4's closed task ran for a socket that never queued it, or ran twice");
@@ -246,6 +256,8 @@ static int js_ws_task_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
     if (r > 0) return r;
     if (r < 0) return JS_STEP_ABRUPT;
     JS_FreeValue(rctx, s->ev);
+    s->ev = JS_UNDEFINED;
+    if (!d->closed_queued) return JS_STEP_DONE;   /* WS_TASK_REFUSED, whose socket had no connection to close */
     s->ev = ws_task_close_event(rctx, &s->hdr);
     if (JS_IsException(s->ev)) { s->ev = JS_UNDEFINED; return JS_STEP_ABRUPT; }
     STEP_GOTO(s->hdr.stage, WT_FIRE_CLOSE, &s->fphase, NULL);
@@ -298,6 +310,18 @@ static void ws_queue_closed(WebSocketData *d, JSValueConst sock, bool was_clean,
     CHECK(!JS_IsException(args[4]), "WebSocket: OOM keeping a close reason for its task");
     JS_EnqueueCallTask(rctx, g_task_fn, 5, (JSValueConst *)args, TASK_SOURCE_WEBSOCKET);
     for (i = 0; i < 5; i++) JS_FreeValue(rctx, args[i]);
+}
+
+/* The task of a socket whose construction Content Security Policy refused: `error` and no `close`. */
+static void ws_queue_refused(WebSocketData *d, JSValueConst sock)
+{
+    JSContext *rctx = d->realm;
+    JSValue args[2];
+
+    args[0] = JS_DupValue(rctx, sock);
+    args[1] = JS_NewInt32(rctx, WS_TASK_REFUSED);
+    JS_EnqueueCallTask(rctx, g_task_fn, 2, (JSValueConst *)args, TASK_SOURCE_WEBSOCKET);
+    JS_FreeValue(rctx, args[0]);
 }
 
 /* RFC 6455 §7.1.7 "Fail the WebSocket Connection", for a connection with no transport yet: it is closed
@@ -440,47 +464,63 @@ static bool ws_protocols(JSContext *ctx, int argc, JSValueConst *argv, JSValue *
     return true;
 }
 
-/* WebSockets §2.2 "Opening handshake" steps 1, 2, 8 and 11 for the socket `sock`, whose parsed url is `rec`
-   (scheme "ws" or "wss"): the handshake request, recorded on the endpoint surface at the socket's own
-   address and parked on the running flow. `address` says whether the URL is bytes; `src` is the page's
+/* The socket on the endpoint surface, at its own address `url`; `src` is the page's argument, recorded instead where
+   it is an unknown. Asked before any policy is, as a fetch is recorded. */
+static void ws_record(JSContext *ctx, JSValueConst src, const char *url, const char *protocols)
+{
+    EndpointHeader eh = { "Sec-WebSocket-Protocol", protocols, NULL };
+    JSValue v = concolic_is(src) ? JS_DupValue(ctx, src) : JS_NewString(ctx, url);
+
+    CHECK(!JS_IsException(v), "WebSocket: OOM recording a socket's address");
+    endpoint_record(ctx, "GET", v, protocols ? &eh : NULL, protocols ? 1 : 0, NULL, engine_prov_of_running_path(),
+                    engine_driven_of_running_path(), EPD_WEBSOCKET, FETCH_CREDENTIALS_INCLUDE);
+    JS_FreeValue(ctx, v);
+}
+
+/* Fetch §4.1 Main fetch step 4 and CSP §4.1.2's part of its step 7 for the socket's request, over the socket's own
+   URL, as Chrome 159.0.8154.112 asks them: `connect-src https:` refuses a `wss:` socket and `*` admits it. */
+static bool ws_csp_refused(JSContext *ctx, const UrlRecord *rec)
+{
+    const CspRequestMetadata meta = csp_request_metadata_unstated();
+
+    policy_report_violations_for_request(csp_reporter(ctx), document_policy(ctx), rec, "", meta, /*redirect count*/ 0);
+    return policy_should_block_request(csp_reporter(ctx), document_policy(ctx), rec, "", meta,
+                                       /*redirect count*/ 0) == CSP_REQUEST_BLOCKED;
+}
+
+/* WebSockets §2.2 "Opening handshake" step 1: "Let requestURL be a copy of url, with its scheme set to "http", if
+   url's scheme is "ws"; otherwise to "https"." `rec` is the constructor's own, whose socket URL is serialized. */
+static void ws_request_url(UrlRecord *rec)
+{
+    const bool secure = strcmp(rec->scheme, "wss") == 0;
+
+    DCHECK(secure || strcmp(rec->scheme, "ws") == 0,
+           "a WebSocket connection was asked for over a scheme WebSockets §3.1's `new WebSocket(url, "
+           "protocols)` step 6 refuses");
+    free(rec->scheme);
+    rec->scheme = reclaim_strdup(secure ? "https" : "http");
+    CHECK(rec->scheme != NULL, "WebSocket: OOM naming the handshake request's scheme");
+}
+
+/* WebSockets §2.2 "Opening handshake" steps 2, 8 and 11 for the socket `sock`, whose request URL is `rec`: the
+   handshake request, parked on the running flow. `address` says whether the URL is bytes; `src` is the page's
    argument, the unknown the address stands for where it is one. */
 static void ws_establish(JSContext *ctx, JSValueConst sock, WebSocketData *d, UrlRecord *rec, const char *protocols,
                          FetchAddressClass address, JSValueConst src)
 {
     CspRequestMetadata meta = csp_request_metadata_unstated();
     HeaderList hl = { 0 };
-    EndpointHeader eh = { "Sec-WebSocket-Protocol", protocols, NULL };
     FetchRequest req = { 0 };
     JSValueConst data[1];
     JSValue deliver;
     char *request_url;
-    bool secure = strcmp(rec->scheme, "wss") == 0;
 
-    DCHECK(secure || strcmp(rec->scheme, "ws") == 0,
-           "a WebSocket connection was asked for over a scheme WebSockets §3.1's `new WebSocket(url, "
-           "protocols)` step 6 refuses");
-    /* The endpoint is the socket's own address; the request below is to its http(s) form. */
-    endpoint_record(ctx, "GET", concolic_is(src) ? src : d->url, protocols ? &eh : NULL, protocols ? 1 : 0, NULL,
-                    engine_prov_of_running_path(), engine_driven_of_running_path(), EPD_WEBSOCKET,
-                    FETCH_CREDENTIALS_INCLUDE);
-    /* Step 1: "Let requestURL be a copy of url, with its scheme set to "http", if url's scheme is "ws";
-       otherwise to "https"." The record is the constructor's own and is not read again. */
-    free(rec->scheme);
-    rec->scheme = reclaim_strdup(secure ? "https" : "http");
-    CHECK(rec->scheme != NULL, "WebSocket: OOM naming the handshake request's scheme");
     request_url = url_serialize(rec, /*exclude_fragment*/ false);
     CHECK(request_url != NULL, "WebSocket: OOM serializing the handshake request's URL");
     if (protocols) header_list_append(&hl, "Sec-WebSocket-Protocol", protocols);
     data[0] = sock;
     deliver = JS_NewCFunctionData(ctx, ws_handshake_deliver, 1, 0, 1, data);
     CHECK(!JS_IsException(deliver), "WebSocket: OOM allocating the handshake's processResponse steps");
-    /* Fetch §4.1 Main fetch step 4; the park runs steps 6 and 7. */
-
-    /* Named residual. Not covered: Chrome 159 asks CSP about the socket's own URL, where `connect-src https:`,
-       and a host with no scheme on an https page, refuse a `wss:` one and `*` admits it. Next diff builds: the
-       `ws:` or `wss:` URL carried beside the request's for CSP §4.1.1 and §4.1.2. Absence shows as: a socket
-       opened that Chrome refuses, and a violation whose `blockedURI` begins with `https:`. */
-    fetch_main_report_csp(ctx, request_url, "", meta);
     /* Step 2: the request. Its service-workers mode, cache mode and redirect mode are the zone's to honor:
        it follows no redirect of a handshake and stores none. */
     req.method = "GET";
@@ -514,7 +554,7 @@ static JSValue js_ws_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
     const char *u;
     char *combined = NULL, *ser;
     size_t ulen = 0;
-    bool ok;
+    bool ok, refused;
 
     (void)magic;
     if (argc < 1)
@@ -552,10 +592,43 @@ static JSValue js_ws_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
         url_record_free(&rec);
         return JS_ThrowDOMException(ctx, "SyntaxError", "the WebSocket URL has a fragment");
     }
+    ser = url_serialize(&rec, /*exclude_fragment*/ false);
+    CHECK(ser != NULL, "WebSocket: OOM serializing a socket's URL");
+    /* Upgrade Insecure Requests' upgrade, which Chrome 159.0.8154.112 makes of the socket's own URL. */
+    if (address != FETCH_ADDRESS_UNKNOWN && document_upgrades_insecure_requests(ctx)) {
+        char *up = insecure_request_upgrade_url(ser);
+
+        if (up) {
+            free(ser);
+            ser = up;
+            url_record_free(&rec);
+            url_record_init(&rec);
+            ok = url_parse(&rec, ser, strlen(ser), NULL);
+            CHECK(ok, "WebSocket: an upgraded socket URL does not parse");
+        }
+    }
+    /* Chrome 159.0.8154.112 asks Content Security Policy here, before the subprotocols are validated: a refused
+       socket is constructed CLOSED, and its task fires `error` and no `close`. */
+    refused = address != FETCH_ADDRESS_UNKNOWN && ws_csp_refused(ctx, &rec);
     /* Steps 8-9. */
-    if (!ws_protocols(ctx, argc, argv, &protocols, &combined)) {
+    if (refused) {
+        protocols = JS_NewArray(ctx);
+        CHECK(!JS_IsException(protocols), "WebSocket: OOM listing no subprotocols");
+    } else if (!ws_protocols(ctx, argc, argv, &protocols, &combined)) {
+        free(ser);
         url_record_free(&rec);
         return JS_EXCEPTION;
+    }
+    ws_record(ctx, argv[0], ser, combined);
+    ws_request_url(&rec);
+    /* Mixed Content §4.4 fails the connection; Chrome 159.0.8154.112 throws, as WebSockets once required. */
+    if (!refused && address != FETCH_ADDRESS_UNKNOWN &&
+        mixed_content_should_block_fetching(ctx, &rec, "", /*has_parent*/ false)) {
+        JS_FreeValue(ctx, protocols);
+        free(combined); free(ser);
+        url_record_free(&rec);
+        return JS_ThrowDOMException(ctx, "SecurityError",
+                                    "an insecure WebSocket connection was asked for by a page loaded over HTTPS");
     }
     /* Over this realm's WebSocket.prototype: NewTarget's prototype is placed by the IDL member machine
        (idl_step_constructor). */
@@ -563,8 +636,6 @@ static JSValue js_ws_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
     DCHECK(!JS_IsNull(proto), "a WebSocket was constructed in a realm that never ran its install");
     obj = JS_NewObjectProtoClass(ctx, proto, g_ws_class);
     JS_FreeValue(ctx, proto);
-    ser = url_serialize(&rec, /*exclude_fragment*/ false);
-    CHECK(ser != NULL, "WebSocket: OOM serializing a socket's URL");
     if (JS_IsException(obj)) {
         JS_FreeValue(ctx, protocols);
         free(combined); free(ser);
@@ -578,11 +649,17 @@ static JSValue js_ws_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
     d->protocol = JS_NewString(ctx, "");
     d->extensions = JS_NewString(ctx, "");
     d->handshake = JS_UNDEFINED;
-    d->ready_state = WS_CONNECTING;
+    d->ready_state = refused ? WS_CLOSED : WS_CONNECTING;
     free(ser);
     CHECK(!JS_IsException(d->url) && !JS_IsException(d->protocol) && !JS_IsException(d->extensions),
           "WebSocket: OOM building a WebSocket's strings");
     JS_SetOpaque(obj, d);
+    if (refused) {
+        ws_queue_refused(d, obj);
+        free(combined);
+        url_record_free(&rec);
+        return obj;
+    }
     list = ws_list(ctx);
     JS_DefinePropertyValueUint32(ctx, list, ws_list_len(ctx, list), JS_DupValue(ctx, obj), JS_PROP_C_W_E);
     JS_FreeValue(ctx, list);

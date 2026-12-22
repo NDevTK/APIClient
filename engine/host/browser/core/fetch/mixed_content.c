@@ -4,6 +4,7 @@
 
 #include "check.h"
 #include "quickjs.h"
+#include "core/dom/document.h"
 #include "core/fetch/mixed_content.h"
 #include "core/frame/secure_context.h"
 #include "core/realm.h"
@@ -18,9 +19,8 @@ bool mixed_content_settings_prohibit(JSContext *ctx)
        frame of an http page. */
     if (secure_context_origin_record_potentially_trustworthy(origin_agent())) return true;
 
-    (void)realm_global_is_worker;   /* step 2 would guard the ancestor walk, which is mixed_content.h's residual */
-
-    return false;
+    /* Step 2, for a document. */
+    return !realm_global_is_worker(ctx) && document_has_trustworthy_ancestor(ctx);
 }
 
 bool mixed_content_should_block_fetching(JSContext *ctx, const UrlRecord *url, const char *destination,
@@ -53,6 +53,37 @@ bool mixed_content_should_block_fetching(JSContext *ctx, const UrlRecord *url, c
     if (!strcmp(destination, "document") && !has_parent) return false;
 
     return true;
+}
+
+char *insecure_request_upgrade_url(const char *url)
+{
+    UrlRecord u;
+    char *out = NULL;
+
+    url_record_init(&u);
+    if (url_parse(&u, url, strlen(url), NULL) && u.scheme && (!strcmp(u.scheme, "http") || !strcmp(u.scheme, "ws"))) {
+        const bool socket = !strcmp(u.scheme, "ws");
+        char *http = NULL;
+
+        /* Secure Contexts §3.2 is stated over the http form. */
+        if (socket) {
+            free(u.scheme);
+            u.scheme = reclaim_strdup("http");
+            CHECK(u.scheme != NULL, "Upgrade Insecure Requests: OOM naming a socket's request scheme");
+        }
+        http = url_serialize(&u, /*exclude_fragment*/ false);
+        CHECK(http != NULL, "Upgrade Insecure Requests: OOM serializing a request's URL");
+        if (!secure_context_url_potentially_trustworthy(http)) {
+            free(u.scheme);
+            u.scheme = reclaim_strdup(socket ? "wss" : "https");
+            CHECK(u.scheme != NULL, "Upgrade Insecure Requests: OOM upgrading a request's scheme");
+            out = url_serialize(&u, /*exclude_fragment*/ false);
+            CHECK(out != NULL, "Upgrade Insecure Requests: OOM serializing an upgraded request's URL");
+        }
+        free(http);
+    }
+    url_record_free(&u);
+    return out;
 }
 
 char *mixed_content_upgrade_url(JSContext *ctx, const char *url, const char *destination,

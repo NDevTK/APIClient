@@ -1862,7 +1862,11 @@ static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValu
     if (!JS_IsObject(reply)) return;
     /* Fetch §2.2.4's body as a byte sequence. A null or absent one is the network error. */
     bd_v = JS_GetPropertyStr(ctx, reply, "body");
-    if (JS_IsNull(bd_v) || JS_IsUndefined(bd_v)) { JS_FreeValue(ctx, bd_v); return; }
+    if (JS_IsNull(bd_v) || JS_IsUndefined(bd_v) ||
+        fetch_reply_redirect_refused(ctx, reply, /*destination*/ "", csp_request_metadata_unstated())) {
+        JS_FreeValue(ctx, bd_v);
+        return;
+    }
     DCHECK(JS_IsArrayBuffer(bd_v),
            "an XMLHttpRequest's reply carried a body that is not a byte sequence — the host answers §3.5.6's "
            "fetch with the reply record fetch_reply_new builds, whose body is an ArrayBuffer, and a STRING "
@@ -2185,7 +2189,7 @@ static bool xhr_main_fetch_local(JSContext *ctx, JSValueConst self, XhrData *d)
     UrlRecord rec;
     FetchRequest req = {0};
     JSValue reply = JS_UNDEFINED;
-    bool parsed, local;
+    bool parsed, local, refused;
 
     /* An unknown method has no bytes for either consumer, scheme fetch's `blob` arm and the zone's send, so the
        request ends as a network error. The endpoint is already recorded. Forking on RFC 9110 §9.2.1's safe
@@ -2205,26 +2209,27 @@ static bool xhr_main_fetch_local(JSContext *ctx, JSValueConst self, XhrData *d)
     DCHECK(parsed, "XMLHttpRequest: the URL XHR §3.5.1 The open() method stored will not parse back — its "
                    "step 5 parses the URL and its step 11.3 sets the request URL to that record, whose "
                    "serialization is what this component holds, and every item of that form is absolute");
-    /* Step 6 answers NULL for the empty destination this request has. It runs so that every request site runs
-       the same steps. */
     /* Step 4, with the metadata step 7 takes below. */
     if (parsed) fetch_main_report_csp(ctx, u, /*destination*/ "", csp_request_metadata_unstated());
     {
+        /* Steps 5 and 6, whose rewrite is the request's URL from here on, `responseURL` included. */
         char *up = fetch_main_upgrade(ctx, u, /*destination*/ "", /*initiator*/ NULL);
-        DCHECK(up == NULL,
-               "Mixed Content §4.1 upgraded an XMLHttpRequest's address — its step 1.4 ends the algorithm for "
-               "a destination that is not `image`, `audio` or `video`, and XHR §3.5.6 \"The send() method\" "
-               "creates its request with the EMPTY destination, so an upgrade here means this site's "
-               "destination and the one it passes to step 7 below have come apart");
+
+        /* §3.5.6 sets no nonce, integrity or parser metadata, so each is the initial empty string; the mode is the
+           literal `cors` of its step 6's list. */
+        refused = parsed && fetch_main_blocked(ctx, up ? up : u, /*destination*/ "", csp_request_metadata_unstated(),
+                                               FETCH_MODE_CORS);
+        if (up && !refused) {
+            JS_FreeCString(ctx, u);
+            url_record_free(&rec);
+            xhr_set(ctx, self, d, &d->url, JS_NewString(ctx, up));
+            u = JS_ToCString(ctx, d->url);
+            CHECK(u != NULL, "XMLHttpRequest: OOM upgrading the request URL");
+            url_record_init(&rec);
+        }
         free(up);
     }
-    if (parsed &&
-        fetch_main_blocked(ctx, u, /*destination*/ "",
-                           /* §3.5.6 sets no nonce, integrity or parser metadata, so each is the initial empty
-                              string. */
-                           csp_request_metadata_unstated(),
-                           /* the literal `cors` of §3.5.6 step 6's list */
-                           FETCH_MODE_CORS)) {
+    if (refused) {
         url_record_free(&rec);
         JS_FreeCString(ctx, u);
         return true;

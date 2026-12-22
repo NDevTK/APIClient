@@ -668,6 +668,18 @@ size_t engine_keepalive_inflight_bytes(JSContext *client, JSValueConst except)
     return sum;
 }
 
+/* PEND_METADATA's value for a request's metadata. Owned. */
+static JSValue request_metadata_hold(JSContext *ctx, const CspRequestMetadata *m)
+{
+    JSValue out = JS_NewArray(ctx);
+
+    CHECK(!JS_IsException(out), "engine: OOM keeping a request's metadata");
+    JS_DefinePropertyValueUint32(ctx, out, 0, JS_NewStringLen(ctx, m->nonce, m->nonce_len), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, out, 1, JS_NewStringLen(ctx, m->integrity, m->integrity_len), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, out, 2, JS_NewInt32(ctx, (int)m->parser), JS_PROP_C_W_E);
+    return out;
+}
+
 static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const FetchRequest *req)
 {
     JSValue reply = JS_UNDEFINED;
@@ -845,6 +857,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
        absence shows: a fetch() whose method is an unknown's example is sent with `bytes` graded `concrete`. */
     pending_set_int(e, PEND_METHOD_CLASS, (int)req->method_class);
     pending_set(e, PEND_DESTINATION, JS_NewString(ctx, req->destination));
+    pending_set(e, PEND_METADATA, request_metadata_hold(ctx, &req->metadata));
     /* `fetch_credentials_token` owns the one wire spelling (core/fetch/fetch.h) and is fatal on the unplaced
        zero, the release backstop under the DCHECK above. Written unconditionally, so a record still carrying
        pending.h's JS_NULL is one this door never ran on. */
@@ -6709,6 +6722,42 @@ static void flow_report_timing(JSContext *ctx, const Flow *f, JSValueConst p, JS
     JS_FreeValue(ctx, type);
 }
 
+/* Whether a redirect ended the request `p` whose reply is `pv` (fetch_reply_redirect_refused). A synchronous rendezvous
+   is its asker's to judge. */
+static bool reply_redirect_refused(JSContext *ctx, JSValueConst p, JSValueConst pv)
+{
+    JSValue md = pending_get(p, PEND_METADATA), dv, nv, iv, prv;
+    const char *dest, *nonce, *integrity;
+    size_t nonce_n, integrity_n;
+    int parser = 0;
+    bool refused;
+
+    if (!JS_IsArray(md) || !JS_IsObject(pv)) {
+        JS_FreeValue(ctx, md);
+        return false;
+    }
+    dv = pending_get(p, PEND_DESTINATION);
+    nv = JS_GetPropertyUint32(ctx, md, 0);
+    iv = JS_GetPropertyUint32(ctx, md, 1);
+    prv = JS_GetPropertyUint32(ctx, md, 2);
+    dest = JS_ToCString(ctx, dv);
+    nonce = JS_ToCStringLen(ctx, &nonce_n, nv);
+    integrity = JS_ToCStringLen(ctx, &integrity_n, iv);
+    CHECK(dest && nonce && integrity && JS_ToInt32(ctx, &parser, prv) == 0, "engine: OOM reading a request's metadata");
+    refused = fetch_reply_redirect_refused(doc_realm((uint32_t)pending_get_int(p, PEND_DOC)), pv, dest,
+                                           csp_request_metadata(nonce, nonce_n, integrity, integrity_n,
+                                                                (CspParserMetadata)parser));
+    JS_FreeCString(ctx, dest);
+    JS_FreeCString(ctx, nonce);
+    JS_FreeCString(ctx, integrity);
+    JS_FreeValue(ctx, dv);
+    JS_FreeValue(ctx, nv);
+    JS_FreeValue(ctx, iv);
+    JS_FreeValue(ctx, prv);
+    JS_FreeValue(ctx, md);
+    return refused;
+}
+
 static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
     int i = pending_next_deliverable(f->pending);
     if (i >= 0) {
@@ -6740,6 +6789,10 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
         pending_remove(&f->pending, i);
         kind = (int)pending_get_int(p, PEND_KIND);
         pv = pending_get(p, PEND_VALUE);
+        if (reply_redirect_refused(ctx, p, pv)) {
+            JS_FreeValue(ctx, pv);
+            pv = JS_NULL;
+        }
         flow_report_timing(ctx, f, p, pv);
         /* The program kinds' failure arm: §8.1.4.2's three fetch algorithms open with the same two-item list
            ("fetch a classic script" step 5.2, "fetch a classic worker script"'s processResponseConsumeBody step 2,

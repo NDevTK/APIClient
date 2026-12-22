@@ -1050,6 +1050,12 @@ static const char MSGIMGLOAD_PREVIEW_PNG[] =
     "<linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff00ff\"/>"                                  \
     "<stop offset=\"1\" stop-color=\"#ff00ff\"/></linearGradient></svg>"
 static const TfServed TF_SERVED[] = {
+    /* fixture/csphop.h's requests, each answered over one redirect. */
+    { "https://x.test/rr/f", "application/json", "{}", .to = "https://other.test/rr/f" },
+    { "https://x.test/rr/x", "application/json", "{}", .to = "https://other.test/rr/x" },
+    { "https://x.test/rr/a.js", "text/javascript", "1", .to = "https://other.test/rr/a.js" },
+    { "https://x.test/rr/b.js", "text/javascript", "1", .to = "https://other.test/rr/b.js" },
+    { "https://x.test/rr/m.js", "text/javascript", "1", .to = "http://other.test/rr/m.js" },
     /* HTML_PARSEBLOCK's scripts (fixture/parseblock.h): the deferred one, the parsing-blocking one, which records
        what it saw of the parse, the XML page's parsing-blocking one, and the one answered 404. */
     { "https://x.test/chunk/pbdefer.js", "text/javascript", "pbo.push('D');" },
@@ -2540,6 +2546,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cspworker.h"
 #include "fixture/jsnav.h"
 #include "fixture/cspsrc.h"
+#include "fixture/wscsp.h"
+#include "fixture/cspstyle.h"
+#include "fixture/csphop.h"
 #include "fixture/cspmarkup.h"
 #include "fixture/tt_eval.h"
 #include "fixture/fileparsefetch.h"
@@ -3290,6 +3299,10 @@ TF_DOCS[] = {
     { "jsnavfork", HTML_JSNAVFORK },
     { "cspsrc", HTML_CSPSRC },
     { "cspmeta", HTML_CSPMETA },
+    { "wscsp", HTML_WSCSP },
+    { "cspstyle", HTML_CSPSTYLE },
+    { "cspstylefork", HTML_CSPSTYLEFORK },
+    { "csphop", HTML_CSPHOP },
     { "ttmarkup", HTML_TTMARKUP },
     { "cspmarkup", HTML_CSPMARKUP },
     { "tt-eval", HTML_TT_EVAL },

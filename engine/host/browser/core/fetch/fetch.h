@@ -177,15 +177,14 @@ typedef struct {
 int fetch_main_blocked(JSContext *ctx, const char *url, const char *destination,
                       CspRequestMetadata metadata, FetchMode mode);
 
-/* Fetch §4.1 Main fetch step 6, which is Mixed Content §4.1's upgrade. Returns the upgraded address, owned, or
+/* Fetch §4.1 Main fetch steps 5 and 6: Upgrade Insecure Requests' upgrade, then Mixed Content §4.1's. Returns the upgraded address, owned, or
    NULL to leave the request as it is. Call it before fetch_main_blocked, and ask that of the address it
    returned; a second call answers NULL. `initiator` is NULL for none. */
 
-/* Named residual. Not covered: `upgrade-insecure-requests`, the step before it (Upgrade Insecure Requests'
-   upgrade of any request of the page), which nothing in the tree reads. Next diff builds: that directive read
-   off the document's CSP list, and the rewrite here for every destination, for a navigation and for a
-   WebSocket. Absence shows as: a page served over https with the directive loses its `<script src="http://…">`,
-   blocked as mixed content, where Chrome 159 loads it over https. */
+/* Named residual. Not covered: a fetch()'s Response states the upgraded address in `url`, where Chrome 159.0.8154.112
+   states the page's own unless the reply was redirected. Next diff builds: the address before step 5 on the pending
+   record, given back as the first of the reply's URL list. Absence shows as: `r.url` beginning with `https:` for
+   `fetch("http://a/")` under `upgrade-insecure-requests`. */
 char *fetch_main_upgrade(JSContext *ctx, const char *url, const char *destination, const char *initiator);
 
 /* Fetch §4.1 Main fetch step 4 (CSP §4.1.1): reports what the document's report-only policies refuse. Called
@@ -323,6 +322,16 @@ int fetch_status_is_null_body(int status);
 /* The reply's status message, owned, asserted present. "" is what every HTTP/2 reply has, and NULL a network
    error. For a request that the zone refused it is the reason. */
 char *fetch_reply_status_text(JSContext *ctx, JSValueConst reply);
+
+/* Whether a redirect of the reply `reply` led to an address that Content Security Policy, asked with the redirect count,
+   or Mixed Content §4.4 refuses `ctx`'s document, so that the request is a network error. Every refusal is reported, a
+   report-only policy's too.
+   Named residual. Not covered: the request to that address, which the zone has made before its reply is judged here, and
+   an image's, which Mixed Content §4.1 upgrades at a redirect too. Next diff builds: a subresource request that stops at
+   each redirect as a navigation's does (host/src/fetch.rs). Absence shows as: a request to a host that `connect-src`
+   refuses, for a `fetch()` whose allowed address redirects there. */
+bool fetch_reply_redirect_refused(JSContext *ctx, JSValueConst reply, const char *destination,
+                                  CspRequestMetadata metadata);
 
 /* The reply's URL, the last of its URL list, owned. NULL is a network error. */
 char *fetch_reply_url(JSContext *ctx, JSValueConst reply);

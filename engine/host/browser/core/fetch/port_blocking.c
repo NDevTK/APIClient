@@ -1,15 +1,13 @@
 /* Fetch §2.9 Port blocking: the table of bad ports and the algorithm that reads it. */
 
-/* Named residual. Not covered: Chrome 159's table, which has neither 4190 nor 6679. Next diff builds: those two
-   rows taken out, with the measurement cited. Absence shows as: `fetch("http://h:4190/")` rejected before it is
-   sent, where Chrome connects. */
 #include <stdint.h>
 #include <string.h>
 
 #include "check.h"
 #include "core/fetch/port_blocking.h"
 
-/* §2.9's table in its own order, with its "Typical service" column. The search asserts that it ascends. */
+/* §2.9's table in its own order, with its "Typical service" column, but for 4190 (sieve) and 6679 (osaut), to which
+   Chrome 159.0.8154.112 connects. The search asserts that it ascends. */
 static const uint16_t k_bad_ports[] = {
     0,      /* (none)       */
     1,      /* tcpmux       */
@@ -81,7 +79,6 @@ static const uint16_t k_bad_ports[] = {
     2049,   /* nfs          */
     3659,   /* apple-sasl   */
     4045,   /* npp          */
-    4190,   /* sieve        */
     5060,   /* sip          */
     5061,   /* sips         */
     6000,   /* x11          */
@@ -91,7 +88,6 @@ static const uint16_t k_bad_ports[] = {
     6667,   /* ircu         */
     6668,   /* ircu         */
     6669,   /* ircu         */
-    6679,   /* osaut        */
     6697,   /* ircs-u       */
     10080,  /* amanda       */
 };

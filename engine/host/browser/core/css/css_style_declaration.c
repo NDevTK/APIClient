@@ -106,6 +106,7 @@
 #include "core/html/directionality.h"
 #include "core/html/html_form.h"   /* html_form_input_state, for §15.3.5's plaintext rows */   /* HTML §3.2.6's directionality, which `:dir()` matches */
 #include "core/html/integer_microsyntax.h"   /* §4.3.11.1's `headingoffset` runs §2.3.4.2's rules for parsing non-negative integers */
+#include "core/css/style_attribute.h"
 #include "core/css/css_author_sheets.h"   /* css-cascade-5 §6.2's author origin, one set per root */
 #include "core/css/container_query.h"
 #include "core/css/container_selector.h"
@@ -1531,13 +1532,6 @@ static void cssd_decls_from_text(const char *text, size_t len, CssDecls *out)
     if (mem) lxb_css_memory_destroy(mem, true);
 }
 
-/* The element's inline `style` attribute, as text. BORROWED from Lexbor's own storage. */
-static const char *cssd_inline_text(lxb_dom_element_t *el, size_t *plen)
-{
-    const lxb_char_t *v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"style", 5, plen);
-    return (const char *)v;
-}
-
 /* THE VALUE A DECLARATION BLOCK'S TEXT GIVES ONE PROPERTY, and whether that declaration carries `!important`.
    NULL when the block declares it nowhere. `name` is a property in its own right — a longhand or a shorthand
    the table does not record — because a recorded shorthand is not IN the declarations and is answered from its
@@ -1714,7 +1708,7 @@ static void cssd_inline_collect(lxb_dom_element_t *el, CssCascadedStyle *s, CssL
                                 uint32_t seq)
 {
     size_t len = 0;
-    const char *text = cssd_inline_text(el, &len);
+    const char *held, *text = style_attribute_text(el, &len, &held);
     JSContext *ctx = document_realm_of(lxb_dom_interface_node(el));
     JSValue block = ctx != NULL ? cssd_inline_block_peek(ctx, el) : JS_UNDEFINED;
     CssDecls d = { 0 };
@@ -1728,6 +1722,7 @@ static void cssd_inline_collect(lxb_dom_element_t *el, CssCascadedStyle *s, CssL
             css_cascaded_style_add(s, d.v[j].name, CSS_ORIGIN_AUTHOR, d.v[j].important, true,
                                    css_layer_order_root(order), 0, seq, j, d.v[j].exact);
     cssd_decls_free(&d);
+    if (held) JS_FreeCString(ctx, held);
 }
 
 /* THE AUTHOR ORIGIN's declarations, collected from THE SHEET OBJECTS of the element's root.
@@ -4857,7 +4852,7 @@ static char *cssd_declarations_text(JSContext *ctx, JSValueConst block, size_t *
 {
     JSValue rule = cssd_parent_rule(ctx, block);
     lxb_dom_element_t *el;
-    const char *text;
+    const char *text, *held;
     size_t len = 0;
     char *out;
 
@@ -4878,12 +4873,16 @@ static char *cssd_declarations_text(JSContext *ctx, JSValueConst block, size_t *
     DCHECK(el != NULL,
            "a CSS declaration block has neither an owner node nor a parent CSS rule, so its declarations are "
            "kept nowhere — every creator sets exactly one of the two");
-    text = cssd_inline_text(el, &len);
-    if (!text || !len) return NULL;
+    text = style_attribute_text(el, &len, &held);
+    if (!text || !len) {
+        if (held) JS_FreeCString(ctx, held);
+        return NULL;
+    }
     out = lexbor_malloc(len + 1);
     CHECK(out != NULL, "cssom: OOM copying a declaration block's text");
     memcpy(out, text, len);
     out[len] = '\0';
+    if (held) JS_FreeCString(ctx, held);
     *plen = len;
     return out;
 }
@@ -4908,7 +4907,7 @@ static void cssd_declarations_write(JSContext *ctx, JSValueConst block, const ch
     JS_FreeValue(ctx, rule);
     el = cssd_owner_element(ctx, block);
     DCHECK(el != NULL, "a CSS declaration block with no backing at all was written");
-    dom_cow_set_attribute(el, "style", text, len, JS_UNDEFINED);
+    style_attribute_write(ctx, el, text, len);
 }
 
 /* ---- §6.6's DECLARATIONS AS VALUES: the block's own store, over the text the two backings keep -------------

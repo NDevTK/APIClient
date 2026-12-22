@@ -9,6 +9,7 @@
  * captured entry is replayed by a context switch over the tree it was recorded against, and a flow switched in
  * mid-insert sees its own tree and its own index. Nothing here runs the page's code: step 7.7.3 enqueues its
  * reactions, and steps 11-12 are the member's drain, over the batch step 8's stage records. */
+#include "core/css/style_attribute.h"
 #include "core/dom/node_insert.h"
 
 #include <string.h>
@@ -313,6 +314,7 @@ void node_parser_insertion_steps(lxb_dom_node_t *node)
             /* HTML §4.2.5.3 "Pragma directives"' content security policy state, then HTML §4.2.5.1's `referrer`,
                both run "when the meta element is inserted": a later element's fetch is judged under them. */
             document_meta_csp_process(lxb_dom_interface_element(n));
+            style_attribute_inserted(ctx, lxb_dom_interface_element(n));
             document_meta_referrer_changed(lxb_dom_interface_element(n));
             html_meta_default_style_changed(lxb_dom_interface_element(n));   /* §4.2.5.3 */
             /* HTML §4.6.8.20's "becomes browsing-context connected" time for a `<link>`, whose options read the
