@@ -62,6 +62,11 @@ JSValueConst listener_act_typed_control(JSContext *ctx, JSValueConst fn);
    reference). */
 JSValue listener_act_target(JSContext *ctx, JSValueConst fn, JSValue *view);
 
+/* The object whose listener list holds `fn`, which a call of `fn` has as its `this` (DOM §2.9's inner
+   invoke): a node of this realm's document, or its Window's proxy. A new reference, JS_UNDEFINED where neither
+   holds it. */
+JSValue listener_act_current_target(JSContext *ctx, JSValueConst fn);
+
 /* An act's `target` locator for element `n` of this realm's document — `#id` for a unique identifier, otherwise
    a tag path from the document element — or NULL where neither names it. malloc'd. */
 char *listener_act_target_locator(JSContext *ctx, lxb_dom_node_t *n);

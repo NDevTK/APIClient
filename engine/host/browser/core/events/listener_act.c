@@ -16,6 +16,7 @@
 #include "core/dom/shadow_root.h"
 #include "core/events/event_target.h"
 #include "core/events/listener_act.h"
+#include "core/frame/window_proxy.h"
 #include "core/html/html_form.h"
 #include "core/html/input_checkedness.h"
 #include "core/html/input_value.h"
@@ -588,6 +589,28 @@ JSValueConst listener_act_typed_control(JSContext *ctx, JSValueConst fn)
     control = typed_control_read(ctx, fn);
     thread_work_analysis_end(&span);
     return control;
+}
+
+JSValue listener_act_current_target(JSContext *ctx, JSValueConst fn)
+{
+    ThreadWorkAnalysis span;
+    lxb_dom_document_t *d = document_associated(ctx);
+    JSValue target = JS_UNDEFINED;
+    lxb_dom_node_t *u;
+    JSValueConst win;
+    char *type;
+
+    thread_work_analysis_begin(&span);
+    if ((u = listener_holder(ctx, fn, &type)) != NULL) {
+        target = JS_DupValue(ctx, node_wrap_peek(u));
+    } else {
+        win = d ? document_window_of(lxb_dom_interface_node(d)) : JS_NULL;
+        type = JS_IsObject(win) ? event_target_listener_type_of(ctx, win, fn) : NULL;
+        if (type) target = JS_DupValue(ctx, window_proxy_script_value(ctx, win));
+    }
+    thread_work_analysis_end(&span);
+    free(type);
+    return target;
 }
 
 JSValue listener_act_target(JSContext *ctx, JSValueConst fn, JSValue *view)

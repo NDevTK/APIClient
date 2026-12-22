@@ -20,7 +20,7 @@ static void probes_inlineact(const char *js, Probe *tab, int *n) {
     why = NULL; tt = 1;
     fold_row(&tt, &why, strstr(js, "\"handler\":\"iaBuy(this.value)\"") != NULL,
              "no act states the text of the inline handler it runs");
-    fold_row(&tt, &why, strstr(js, "/api/ia/error") == NULL,
+    fold_row(&tt, &why, !rr_has(js, "/api/ia/error", (const char *const[]){ "\"driven\":false", NULL }),
              "a handler that does not parse was reported in a world where nothing reached it");
     const Probe act[] = { { "inlineact-act", tt, "id='iaBad'", SESS_EXPLORE, why } };
     probes_append(tab, n, act, 1);

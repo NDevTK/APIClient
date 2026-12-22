@@ -9,7 +9,7 @@
 #endif
 
 /* Two buttons share one handler text, so only their targets tell them apart. The handler that does not parse is
-   reported by the click that reaches it, and no click of it is driven, so nothing asks for `/api/ia/error`. */
+   reported by the click that reaches it, so no undriven world asks for `/api/ia/error`. */
 static const char HTML_INLINEACT[] =
     "<!doctype html><html><body>"
     "<script>"

@@ -9414,9 +9414,12 @@ static JSValue *engine_orphan_call(JSContext *ctx, JSValueConst fn, int argc, ui
     }
     if (pos > 0) snprintf(id, sizeof id, "{orphan%016llx#%d.this}", (unsigned long long)hash, pos);
     else snprintf(id, sizeof id, "{orphan%016llx.this}", (unsigned long long)hash);
-    /* The receiver is the same fact. */
-    self = concolic_new(ctx, id, id, CONCOLIC_WHOSE_INSTRUMENT, CONCOLIC_TYF_ALL, JS_UNDEFINED);
-    ORPHAN_BINDS_OPEN(self, id);
+    /* A listener's receiver is the object it is registered on. Any other body's is the same fact as its arguments. */
+    self = act ? listener_act_current_target(JS_GetFunctionRealm(ctx, fn), fn) : JS_UNDEFINED;
+    if (JS_IsUndefined(self)) {
+        self = concolic_new(ctx, id, id, CONCOLIC_WHOSE_INSTRUMENT, CONCOLIC_TYF_ALL, JS_UNDEFINED);
+        ORPHAN_BINDS_OPEN(self, id);
+    }
 #undef ORPHAN_BINDS_OPEN
 
     /* Named residual. Not covered: a drive cannot read a module-level binding its own timeline never initialized.
