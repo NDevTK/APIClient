@@ -145,7 +145,7 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                     the shape's hole mask and the string has none. */
                  char **disps; int ndisp, dispcap;
                  /* Each distinct place of the page's code a sighting's request was composed at (EpSite). */
-                 struct EpSite *sites; int nsites, sitescap;
+                 struct EpSite *sites; int nsites, sitescap; int last_literal;
                  /* `driven` is whose act the sighting was (solver/engine.h's PENDING_DRIVEN_*), part of the
                     identity beside `prov`: a drive's values are offered as examples marked driven, so they may
                     not merge into the page's own record. */
@@ -3171,6 +3171,11 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     /* And which mechanism composed it, decided here and never re-armed, for `pre_program`'s reason: a re-armed door
        would say a `<head>`'s own `<link>` was composed by a `fetch()` that merely asked for it again. */
     e->door = door;
+    { extern int JS_SourceHoldsToken(JSContext *ctx, const char *t, size_t n);
+      size_t pn = strcspn(path, "?#"); const char *l = path + pn;
+      while (l > path && l[-1] == '/') { l--; pn--; }
+      while (l > path && l[-1] != '/') l--;
+      e->last_literal = site.frames && path + pn > l ? JS_SourceHoldsToken(ctx, l, (size_t)(path + pn - l)) : -1; }
     e->mechanisms = sighting_mechanism(door, body != NULL);
     /* And whether the run had determined the address, written unconditionally rather than relying on the `memset`:
        a first sighting's class is the record's, and later ones can only raise it. */
@@ -3892,6 +3897,7 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
     json_buf_raw(b, ","); json_buf_key(b, "kind"); json_buf_str(b, endpoint_kind_token(endpoint_kind(e)));
     json_buf_raw(b, ","); json_buf_key(b, "resolved");
     if (e->resolved) json_buf_str(b, e->resolved); else json_buf_raw(b, "null");
+    json_buf_raw(b, e->last_literal < 0 ? ",\"lastLiteral\":null" : e->last_literal ? ",\"lastLiteral\":true" : ",\"lastLiteral\":false");
     json_buf_raw(b, ","); json_buf_key(b, "sites"); json_buf_raw(b, "[");
     for (int j = 0; j < e->nsites; j++) {
         char t[128];
