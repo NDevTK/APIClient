@@ -5,6 +5,7 @@
 
 #include "check.h"
 #include "quickjs-step.h"
+#include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/dom/selection_change.h"
 #include "core/events/event.h"
@@ -106,14 +107,21 @@ void selection_change_schedule(JSContext *ctx, lxb_dom_node_t *target)
     JS_FreeValue(ctx, fn);
 }
 
+bool selection_change_in_control(lxb_dom_node_t *control)
+{
+    JSValue in = node_internal_slot(lxb_dom_interface_node(control->owner_document), SC_CONTROL);
+    bool there = !JS_IsUninitialized(in) && node_of(in) == control;
+
+    JS_FreeValue(document_realm_of(control), in);
+    return there;
+}
+
 void selection_change_enter_control(JSContext *ctx, lxb_dom_node_t *control)
 {
     lxb_dom_node_t *doc = lxb_dom_interface_node(control->owner_document);
-    JSValue in = node_internal_slot(doc, SC_CONTROL), wrap;
-    bool there = !JS_IsUninitialized(in) && node_of(in) == control;
+    JSValue wrap;
 
-    JS_FreeValue(ctx, in);
-    if (there) return;
+    if (selection_change_in_control(control)) return;
     wrap = node_wrap(ctx, control);
     CHECK(!JS_IsException(wrap), "the control a document's selection entered could not be wrapped");
     node_internal_slot_set(ctx, doc, SC_CONTROL, wrap);

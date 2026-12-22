@@ -144,6 +144,13 @@ static void probes_undokeys(const char *js, Probe *tab, int *n) {
         "ab.2-2f.beforeinput%40i.insertText.input%40i.insertText_"
         "a.1-1f.beforeinput%40i.historyUndo.input%40i.historyUndo_"
         ".0-0f.beforeinput%40i.historyUndo.input%40i.historyUndo",
+        "i%3Aa.1-1f.beforeinput%40i.insertText.input%40i.insertText_"
+        "ab.2-2f.beforeinput%40i.insertText.input%40i.insertText_"
+        "%3Aundefined..beforeinput%40i.historyUndo.input%40i.historyUndo_"
+        "i%3Aab.2-2f.beforeinput%40i.historyRedo.focus%40i.input%40i.historyRedo",
+        "i%3Aab.2-2f.beforeinput%40i.deleteContentBackward.input%40i.deleteContentBackward_"
+        "abc.3-3f.beforeinput%40i.historyUndo.focus%40i.input%40i.historyUndo_"
+        "ab.2-2f.beforeinput%40i.historyRedo.input%40i.historyRedo",
     };
     static char name[COUNTOF(R)][24], addr[COUNTOF(R)][24];
     Probe rows[COUNTOF(R)];

@@ -450,7 +450,7 @@ static bool ed_history_stands(JSContext *ctx, const EditorRun *r)
 
 int editor_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, JSValue in, JSValue **out_cb, int *out_argc)
 {
-    bool not_canceled = true, changed = false;
+    bool not_canceled = true, changed = false, focuses = false;
     EditingText t;
     int rc;
 
@@ -482,9 +482,10 @@ int editor_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, JSValue in, JSValue
         if (ed_is_history(r->command)) {
             JS_FreeValue(ctx, in);
             in = JS_UNDEFINED;
-            if (undo_stack_apply(ctx, node_of(r->target), r->command == EDITOR_REDO, ed_mutable(ctx, r->target)))
+            if (undo_stack_apply(ctx, node_of(r->target), r->command == EDITOR_REDO, ed_mutable(ctx, r->target), &focuses))
                 ed_state_value(ctx, r->target);
-            r->stage = ED_FOCUS;
+            r->edited = true;
+            r->stage = focuses ? ED_FOCUS : ED_REVEAL;
         }
     }
     if (r->stage == ED_FOCUS) {
