@@ -13,8 +13,8 @@ static void probes_grouppay(const char *js, Probe *tab, int *n) {
              "a parameter's name on a known endpoint did not earn one point at its first sighting alone");
     fold_row(&ok, &why, strstr(js, "\"kind\":\"header\",\"asks\":2,\"paid\":1,") != NULL,
              "a header's name on a known endpoint did not earn one point at its first sighting alone");
-    fold_row(&ok, &why, strstr(js, "\"kind\":\"script\",\"asks\":1,\"paid\":1,") != NULL,
-             "a program the page loads did not earn one point");
+    fold_row(&ok, &why, strstr(js, "\"kind\":\"script\",\"asks\":3,\"paid\":1,") != NULL,
+             "one script served at three addresses did not earn one point");
     const Probe rows[] = { { "group-pay", ok, "/gpay/", SESS_EXPLORE, why } };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

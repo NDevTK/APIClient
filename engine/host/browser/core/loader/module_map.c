@@ -12,6 +12,8 @@
 #include "core/mime/mime_type.h"
 #include "core/loader/script_fetch.h"
 #include "core/loader/module_map.h"
+#include "solver/dyn_body.h"    /* dyn_body_digest_of */
+#include "solver/endpoint.h"    /* endpoint_program_begun */
 
 /* The per-realm record: a null-prototype object whose property `<module type> <url>` is an entry. An in-flight
    entry is a null-prototype object { promise, resolve, reject } of one capability; a module script is its source
@@ -167,6 +169,7 @@ void module_map_settle(JSContext *ctx, JSValueConst fetch, JSValueConst reply)
     } else {
         JSValue sv = JS_NewStringLen(ctx, src, src_n);
 
+        endpoint_program_begun(url, dyn_body_digest_of(src, src_n), src_n);
         free(src);
         CHECK(!JS_IsException(sv), "module map: OOM holding a module script's source text");
         mm_set(ctx, rec, key, JS_DupValue(ctx, sv));

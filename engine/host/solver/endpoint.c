@@ -2381,20 +2381,15 @@ static char *endpoint_template(JSContext *ctx, const Endpoint *e) {
 /* Pays the running flow what `e`'s sighting taught (docs/spec/tool-output.md "Learning is paid by the same groups"): one
    point where its endpoint or an operation there is new to the product, else one where a parameter's name or a header's
    is new there. A page, like a call, is an endpoint. An asset and an address no run determined are none and earn
-   nothing, but a program does: its code is what the flow that loads it goes on to run. Every identity is filed, so a
+   nothing here: what a loaded script is worth is paid as it runs (endpoint_program_begun). Every identity is filed, so a
    later sighting anywhere is known by it. */
 static void endpoint_pay(JSContext *ctx, const Endpoint *e) {
     EndpointKind kind = endpoint_kind(e);
     char *t;
     int novel = 0, param = 0, params = 0, header = 0;
 
-    if (kind == EPK_UNDETERMINED || (kind == EPK_ASSET && !(e->mechanisms & EPM_PROGRAM))) return;
+    if (kind == EPK_ASSET || kind == EPK_UNDETERMINED) return;
     t = endpoint_template(ctx, e);
-    if (kind == EPK_ASSET) {
-        novelty_credit(NOVELTY_SCRIPT, novelty_file(NOVELTY_SCRIPT, novelty_id(NOVELTY_SCRIPT, (const char *const[]){ t }, 1)));
-        free(t);
-        return;
-    }
     /* Each operation is an endpoint, and a request that states none is one. */
     for (int o = 0; o < (e->ops.n ? e->ops.n : 1); o++) {
         const char *member = e->ops.n ? e->ops.op[o].member : "", *value = e->ops.n ? e->ops.op[o].value : "";
@@ -2419,6 +2414,20 @@ static void endpoint_pay(JSContext *ctx, const Endpoint *e) {
     if (novel) return;
     if (params) novelty_credit(NOVELTY_PARAM, param);
     if (e->nh) novelty_credit(NOVELTY_HEADER, header);
+}
+
+void endpoint_program_begun(const char *url, uint64_t digest, size_t len) {
+    char text[48], *path;
+    int code, address;
+
+    if (g_suppress) return;   /* a candidate's program is the attacker's */
+    snprintf(text, sizeof text, "%016llx %zu", (unsigned long long)digest, len);
+    path = reclaim_strndup(url, strcspn(url, "?#"));
+    CHECK(path, "endpoint: OOM naming a program's address");
+    code = novelty_file(NOVELTY_SCRIPT, novelty_id(NOVELTY_SCRIPT, (const char *const[]){ "text", text }, 2));
+    address = novelty_file(NOVELTY_SCRIPT, novelty_id(NOVELTY_SCRIPT, (const char *const[]){ "address", path }, 2));
+    free(path);
+    novelty_credit(NOVELTY_SCRIPT, code && address);
 }
 
 /* Files the document of the realm a sighting was asked in on `e`; whether it is a further one. */
@@ -3260,7 +3269,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     for (int i = 0; i < kvb.n; i++)
         if (kvb.e[i].loc == EP_QUERY && !kvb.e[i].has_hole) operations_of_query(&ops, kvb.e[i].name, kvb.e[i].val);
     NoveltyId nid = endpoint_identity(method, path, prov, driven, &kvb, &ops);
-    EpSite site = !(sighting_mechanism(door, body != NULL) & (EPM_LOAD | EPM_PROGRAM)) ? site_now(ctx) : (EpSite){ 0, 0, 0, 0 };
+    EpSite site = sighting_mechanism(door, body != NULL) != EPM_LOAD ? site_now(ctx) : (EpSite){ 0, 0, 0, 0 };
 
     for (int i = 0; i < g_eps_n; i++) {                 /* merge into an existing same-identity endpoint */
         if (same_identity(&g_eps[i], method, path, prov, driven, &kvb, &ops)) {

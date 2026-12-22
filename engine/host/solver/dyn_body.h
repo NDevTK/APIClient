@@ -76,6 +76,8 @@ typedef struct DynBody DynBody;
    sentinel, but that terminator is a guard and never the length. NULL only if the allocation failed — the
    callers CHECK, because a program that cannot be stored is a program the sequence silently would not run. */
 DynBody *dyn_body_new(const char *text, size_t len);
+/* The digest a body over `text[0 .. len)` has (dyn_body_digest). */
+uint64_t dyn_body_digest_of(const char *text, size_t len);
 /* The stored body over `text[0 .. len)` for programs compiled in the realm whose serial is `scope`
    (JS_GetContextSerial): a live body this entry made over equal bytes under `scope` for which `held(b, arg)`
    answers 0, with one more reference, or else a new one, stored. The compile is a function of the bytes and its

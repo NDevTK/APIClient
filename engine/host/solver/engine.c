@@ -14472,12 +14472,14 @@ static void engine_stand_unit(Flow *f, const FlowNextUnit *nu) {
 
 /* The running member's compile of a body (its row's, or a nested run's) has given it a program, so it moves from the
    compile's site to the program's entry (FLOW_SITE_CODE, the same digest): the compile's work is banked where it is
-   ranked, and the entry's service is the program's own. At one point of the path whichever stint ended the compile. */
-static void engine_stand_entry(Flow *f, const DynBody *pb) {
+   ranked, and the entry's service is the program's own. At one point of the path whichever stint ended the compile.
+   `loaded` is the address the program came from, NULL for one written in its document. */
+static void engine_stand_entry(Flow *f, const DynBody *pb, const char *loaded) {
     DCHECK(f == flow_running() && flow_stands_at(f, FLOW_SITE_COMPILE, dyn_body_digest(pb)),
            "a program's entry was stood at by a member that was not standing at that body's compile — the start "
            "rung or the nested run stands it at the compile's site, and nothing runs between that and the compile");
     engine_stand_running(f, FLOW_SITE_CODE, dyn_body_digest(pb));
+    if (loaded) endpoint_program_begun(loaded, dyn_body_digest(pb), dyn_body_len(pb));
     DCHECKF(flow_compile_site_work_lifetime() + flow_prefix_compile_site_work_lifetime() >= engine_row_compile_work(),
             "the compile sites were charged %lld units, re-execution below a recorded coordinate compiled %lld, and "
             "the row compiles ran %lld — a row's compile ran while its member stood away from the compile's site",
@@ -14512,7 +14514,7 @@ int engine_classic_script_compile(JSContext *ctx, DynBody *b, JSValue *prog) {
     r = classic_compile(b, ctx, name, flags, &stint, &rest, prog);
     if (r == 0) return 0;
     flow_hold_nested_body(f, b);
-    if (r > 0) engine_stand_entry(f, b);
+    if (r > 0) engine_stand_entry(f, b, flags & JS_EVAL_FLAG_INLINE_SCRIPT ? NULL : name);
     return r;
 }
 
@@ -15808,7 +15810,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 }
                 if (have && !mapped && external) JS_ModuleMapSet(prog_ctx, rec);
                 f->in_compile = 0;
-                if (have) engine_stand_entry(f, pb);
+                if (have) engine_stand_entry(f, pb, flow_dyn_url(f));
                 /* The evaluation folds an abrupt completion into its status, so `started` is one answer. */
                 started = have && JS_FlowEvalModuleRecord(prog_ctx, rec, &ev) > 0;
                 if (started) g_module_starts++;
@@ -15850,7 +15852,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 }
                 f->in_compile = 0;
                 started = (flow_frame(f) != NULL);
-                if (started) engine_stand_entry(f, pb);
+                if (started) engine_stand_entry(f, pb, flow_dyn_url(f));
                 /* §4.12.1.1's classic arm, steps 1-2, here rather than around a call: the arm's third step ("run
                    the classic script") is JS_FlowNew plus every JS_FlowResume after it, spread over any number of
                    scheduler steps with sibling flows running between. A C save/restore bracket would set the slot
