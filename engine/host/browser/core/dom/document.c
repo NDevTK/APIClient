@@ -2054,6 +2054,16 @@ const char *document_address_example(JSContext *ctx, JSValueConst address)
     return bytes;
 }
 
+bool document_address_unstated(JSContext *ctx, JSValueConst address)
+{
+    char *page;
+
+    if (!concolic_is(address) || concolic_example_present(address)) return false;
+    page = url_unknown_in_fragment_alone(ctx, address);
+    free(page);
+    return page == NULL;
+}
+
 /* See document.h. The proposal is made at the source, so every later read on this path gives the same bytes. */
 
 /* Named residual. Not covered: the questions an arrival asks of the address (§7.2.2.1 step 3's empty string, a
