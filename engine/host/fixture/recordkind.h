@@ -17,6 +17,7 @@ static const char HTML_RECORDKIND[] =
     "fetch('/rk/both.png');\n"
     "function rkWhole(u) { return fetch(u + '?rkw=1'); }\n"
     "function rkPart(u) { return fetch('/rk/user/' + u + '?rkp=1'); }\n"
+    "fetch('/rk/two'); document.body.appendChild(document.createElement('iframe')).contentWindow.fetch('/rk/two');\n"
     "history.pushState(null, '', '/rk/route/7'); history.replaceState(1, '');\n"
     "document.getElementById('rkG').requestSubmit();\n"
     "setTimeout(function () { document.getElementById('rkP').requestSubmit(); }, 0);\n"
