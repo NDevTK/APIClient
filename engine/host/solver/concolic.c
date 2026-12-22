@@ -8533,6 +8533,12 @@ static int strings_differ_by_class(JSContext *ctx, JSValueConst a, JSValueConst 
 static int strings_differ_by_affix(JSContext *ctx, JSValueConst a, JSValueConst b);
 static int strings_differ_by_length(JSValueConst a, JSValueConst b);
 static int strings_differ_by_lead(JSContext *ctx, JSValueConst a, JSValueConst b);
+/* Whether every value of the type set `ty` (CTY_* bits) is a String, a Boolean, null or undefined; no for one nobody
+   stated. */
+static bool types_equal_themselves(unsigned ty)
+{
+    return ty && !(ty & ~(unsigned)(CTY_STRING | CTY_BOOLEAN | CTY_NULL | CTY_UNDEFINED));
+}
 void concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op) {
     JSValue a = sp[-2], b = sp[-1];
     int ca = concolic_is(a), cb = concolic_is(b);
@@ -8618,6 +8624,20 @@ void concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp o
            "an equality's other operand was spelled as a pin token with NO predicate identity beside it — the "
            "two come from one classification, so a token the identity speller cannot name is a pin filed under "
            "a key no branch over that source will ever look up");
+    /* One identity is one value, so a primitive but a Number equals itself in every world: §7.2.11
+       SameValueNonNumber. A Number may be NaN, and one identity may stand for two Objects or two Symbols. */
+    if (ca && cb && iu && io && !strcmp(iu, io) &&
+        types_equal_themselves(cty_of_operand(a)) && types_equal_themselves(cty_of_operand(b))) {
+        JSValue ex = cmp_example(ctx, a, b, ca, cb, 0, op);
+
+        DCHECKF(JS_IsUndefined(ex) || JS_ToBool(ctx, ex), "two reads of `%s`, which is one value, hold examples that "
+                "differ: the source changed between them and its identity does not say so", iu);
+        JS_FreeValue(ctx, ex);
+        free(iu); free(io);
+        JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
+        sp[-2] = JS_NewBool(ctx, is_neq == 0);
+        return;
+    }
     if (ca && cb && iu && io && strcmp(iu, io) > 0) { char *t = iu; iu = io; io = t; }
     /* The operand's identity, which its domain rows are filed under. Minted only with a token: they are one
        observation. */
