@@ -1985,7 +1985,8 @@ void        concolic_strpred_file(const char *ident, const char *method, int tes
    statement (no call over this value was branched on along the path that built this request). */
 const ConcolicPred *concolic_strpred_read(const char *ident, int *n);
 /* Whether the String test `cond` records (startsWith, endsWith or includes, with no position) holds, as far as the tests
-   this path took on the same receiver decide it: 1 or 0, or -1 where both arms stay open. Runs no page code.
+   this path took on the same receiver decide it: 1 or 0, or -1 where both arms stay open, which a test over a principal
+   always leaves: two messages may come from two senders. Runs no page code.
    Named residual. Not covered: an equality, a regular expression or an occurrence index over the receiver beside such a
    test. Next diff builds: the receiver's string domain (domain_of) with the test as a member, asked whether each arm
    admits a String. Absence shows as: `p === 'a'` forking after `p.startsWith('b')` held. */

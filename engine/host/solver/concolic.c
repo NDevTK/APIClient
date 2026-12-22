@@ -6539,21 +6539,26 @@ void concolic_principal_tokens_each(const char *src, void (*cb)(void *ud, const 
     for (int i = 0; i < c->nptok; i++) cb(ud, c->ptok[i]);
 }
 
-void concolic_note_principal_branch(JSValueConst cond) {
-    const char *root = concolic_root_c(cond), *p;
+/* Whether a declared principal's bytes reach `v`. */
+static bool root_names_principal(JSValueConst v)
+{
+    const char *root = concolic_root_c(v), *p;
     size_t n;
 
-    for (int i = 0; root_member(root, i, &p, &n); i++) {
-        if (src_principal(p, n)) {
-            const char *f[1] = { "" };
-            char *key = concolic_ident_compose(PRINCIPAL_DECIDED_TAG, f, 1);
+    for (int i = 0; root_member(root, i, &p, &n); i++)
+        if (src_principal(p, n)) return true;
+    return false;
+}
 
-            CHECK(key, "concolic: OOM naming a principal decision");
-            cons_entry(key)->truth = 1;
-            free(key);
-            return;
-        }
-    }
+void concolic_note_principal_branch(JSValueConst cond) {
+    const char *f[1] = { "" };
+    char *key;
+
+    if (!root_names_principal(cond)) return;
+    key = concolic_ident_compose(PRINCIPAL_DECIDED_TAG, f, 1);
+    CHECK(key, "concolic: OOM naming a principal decision");
+    cons_entry(key)->truth = 1;
+    free(key);
 }
 
 int concolic_principal_decided(void) {
@@ -8440,7 +8445,8 @@ int concolic_strpred_outcome(JSValueConst cond)
     const ConcolicPred *r;
     int n;
 
-    if (!concolic_strpred(cond, &q) || q.test == JS_STRING_TEST_NONE || q.nargs != 1 || holds_surrogate(q.args[0]))
+    if (!concolic_strpred(cond, &q) || q.test == JS_STRING_TEST_NONE || q.nargs != 1 || holds_surrogate(q.args[0]) ||
+        root_names_principal(cond))
         return -1;
     r = concolic_strpred_read(q.subject, &n);
     for (int i = 0; i < n; i++) {
@@ -8668,8 +8674,9 @@ void concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp o
            "two come from one classification, so a token the identity speller cannot name is a pin filed under "
            "a key no branch over that source will ever look up");
     /* One identity is one value, so a primitive but a Number equals itself in every world: §7.2.11
-       SameValueNonNumber. A Number may be NaN, and one identity may stand for two Objects or two Symbols. */
-    if (ca && cb && iu && io && !strcmp(iu, io) &&
+       SameValueNonNumber. A Number may be NaN, one identity may stand for two Objects or two Symbols, and the messages of
+       one modelled sender share an origin where an attacker may post them from two windows. */
+    if (ca && cb && iu && io && !strcmp(iu, io) && !root_names_principal(a) &&
         types_equal_themselves(cty_of_operand(a)) && types_equal_themselves(cty_of_operand(b))) {
         JSValue ex = cmp_example(ctx, a, b, ca, cb, 0, op);
 

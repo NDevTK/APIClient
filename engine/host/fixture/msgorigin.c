@@ -74,7 +74,11 @@ static void probes_msgorigin(const char *js, Probe *tab, int *n) {
     fold_row(&mt_tt, &mt_why, !s_fired_with(js, "innerHTML", TWIN, 1),
              "a fired innerHTML record states moTwin's chain: its two messages need origins ending in "
              "`alpha.example` and in `beta.example`, which no one window presents");
+    const char *mk_why = NULL; int mk_tt = 1;
+    fold_row(&mk_tt, &mk_why, strstr(js, "\"/api/mo-same\"") && strstr(js, "\"/api/mo-other\""),
+             "a second message's origin compared with the first's did not run both arms: two windows present two origins");
     const Probe rows[] = {
+        { "mo-kept-origin", mk_tt, "function moFirst", SESS_EXPLORE, mk_why },
         { "mo-sub-poc", ms_tt, "function moSub", SESS_EXPLORE, ms_why },
         { "mo-suffix-poc", mf_tt, "function moSuffix", SESS_EXPLORE, mf_why },
         { "mo-dotsuffix-nopoc", md_tt, "function moDotSuffix", SESS_EXPLORE, md_why },

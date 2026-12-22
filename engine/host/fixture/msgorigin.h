@@ -1,11 +1,12 @@
-/* THE MESSAGE-ORIGIN DOCUMENT: four `message` listeners, each writing `e.data.markup` into its own element when
+/* The message-origin document: `message` listeners, each writing `e.data.markup` into its own element when
    the data's `kind` is 'show', behind an origin check. An attacker meets moSub's `indexOf('trusted.example')`
    with a subdomain of its own site carrying the string, and moSuffix's `endsWith('trusted.example')` with a
    registrable domain of its own ending in it; no origin it owns meets moDotSuffix's
    `endsWith('.trusted.example')` (a subdomain of another site) or moExact's `https://trusted.example`. moTwin
    arms on a message from an origin ending in `alpha.example` and writes on a later one from an origin ending in
-   `beta.example`: no one origin ends in both, so no one window delivers the chain. Each listener reports its
-   entry before its check. Nothing in the page posts a message.
+   `beta.example`: no one origin ends in both, so no one window delivers the chain. moFirst keeps its first message's
+   origin and compares the next one's with it, which two windows can make differ. The first five report their
+   entry before their check. Nothing in the page posts a message.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_MSGORIGIN_H
@@ -46,6 +47,11 @@ static const char HTML_MSGORIGIN[] =
     "  fetch('/api/mo-twin-armed');"
     "  if (!e.origin.endsWith('beta.example')) return;"
     "  if (e.data && e.data.twin === 'show') document.getElementById('moE').innerHTML = e.data.twinMarkup;"
+    "});"
+    "var moKept;"
+    "window.addEventListener('message', function moFirst(e) {"
+    "  if (moKept === undefined) { moKept = e.origin; return; }"
+    "  fetch(e.origin === moKept ? '/api/mo-same' : '/api/mo-other');"
     "});"
     "</script>"
     TF_CANVAS_INK
