@@ -37,7 +37,10 @@ fn get(nodes: &[Node], at: usize, name: &str) -> Option<usize> {
 
 fn text<'a>(nodes: &'a [Node], at: usize, name: &str) -> Option<&'a str> {
     match &nodes[get(nodes, at, name)?].value {
-        NodeValue::Leaf(l) if l.kind == LeafKind::String => l.spans[0].text.as_deref(),
+        NodeValue::Leaf(l) => match (l.kind, &l.spans[..]) {
+            (LeafKind::String, [one]) => one.text.as_deref(),
+            _ => None,
+        },
         _ => None,
     }
     .filter(|s| !s.is_empty())
