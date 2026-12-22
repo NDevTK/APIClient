@@ -1,0 +1,33 @@
+/* One face's data, whatever its bytes came from: an installed face or a web font's. Blink's SimpleFontData, whose tables
+ * and HarfBuzz font every reader of glyphs and metrics takes through the face's id. See font_data.c. */
+#ifndef ENGINE_HOST_BROWSER_CORE_FONTS_FONT_DATA_H
+#define ENGINE_HOST_BROWSER_CORE_FONTS_FONT_DATA_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <harfbuzz/hb.h>
+
+#include "core/fonts/open_type_metrics.h"
+
+/* An installed face (core/fonts/installed_font.h) by its own number, and a web font's face above those. An id names one
+   face for the process's life and is compared for equality only: which number a web face has depends on the order the
+   process met them in, so it is neither stored in a path's state nor shown. */
+typedef uint32_t FontId;
+#define FONT_ID_NONE UINT32_MAX
+
+bool font_data_is_installed(FontId f);
+/* The face's OpenType tables, and its immutable HarfBuzz font at its default scale (unitsPerEm). */
+const OpenTypeMetrics *font_data_metrics(FontId f);
+hb_font_t *font_data_harfbuzz(FontId f);
+/* What a message calls the face. */
+const char *font_data_name(FontId f);
+
+/* The face whose OpenType file has the SHA-256 `key`, hexadecimal, or FONT_ID_NONE. */
+FontId font_data_web(const char *key);
+/* The same, made from the file `sfnt[0, len)`, which it takes (lexbor_free), where there is none yet. FONT_ID_NONE where
+   the file holds no face this engine can lay text out with. */
+FontId font_data_web_add(const char *key, uint8_t *sfnt, size_t len);
+
+#endif

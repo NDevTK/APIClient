@@ -222,6 +222,7 @@
 #include "core/css/css_color.h"
 #include "core/css/css_length.h"
 #include "core/css/css_gradient.h"
+#include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 #include "core/image/image_orientation.h"
 #include "core/paint/svg_paint_server.h"
@@ -329,7 +330,7 @@ typedef struct {
    drawn is the one measured. */
 typedef struct {
     uint16_t glyph;              /* the glyph id in `face` HarfBuzz shaped the run to */
-    InstalledFont face;          /* the face css-fonts-4 §5.2 renders it with */
+    FontId face;          /* the face css-fonts-4 §5.2 renders it with */
     bool synthetic_bold;         /* drawn with Chrome's synthetic bold (core/fonts/font_matching.h) */
     DisplayPx origin_x, origin_y; /* the PEN POSITION; `origin_y` is the BASELINE */
     DisplayPx em;                 /* css-values-4 §6.1.1's em — the used `font-size` this glyph is scaled to */

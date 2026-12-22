@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <lexbor/core/base.h>
+
 #include "check.h"
 #include "core/css/css_code_point.h"
 #include "core/css/css_font_family.h"
@@ -240,6 +242,8 @@ void font_matching_resolve(const char *computed_family, const char *lang, size_t
     DCHECKF(weight >= 1.0 && weight <= 1000.0, "a computed font-weight %g is outside css-fonts-4 §2.2's [1, 1000]",
             weight);
     out->n = 0;
+    out->web = NULL;
+    out->nweb = 0;
     out->weight = weight;
     out->standard = INSTALLED_FONT_COUNT;
     fm_language(out, lang, lang_len);
@@ -262,15 +266,63 @@ void font_matching_resolve(const char *computed_family, const char *lang, size_t
     css_font_family_list_free(&list);
     /* §5.2's "user agent's default font if none are available": a list that matched nothing renders with the
        default font, its characters included, before the installed font fallback is asked. */
-    if (out->n == 0) out->face[out->n++] = fm_family_face(FONT_MATCHING_DEFAULT, weight);
+    out->named = out->n != 0;
+    if (!out->named) out->face[out->n++] = fm_family_face(FONT_MATCHING_DEFAULT, weight);
 }
 
-InstalledFont font_matching_first_available(const FontFallbackList *l)
+void font_fallback_list_free(FontFallbackList *l)
 {
+    size_t i;
+
+    for (i = 0; i < l->nweb; i++) css_unicode_range_free(&l->web[i].range);
+    lexbor_free(l->web);
+    l->web = NULL;
+    l->nweb = 0;
+    l->n = 0;
+}
+
+void font_matching_add_web_face(FontFallbackList *l, FontId id, unsigned before, bool synthetic_bold,
+                                CssUnicodeRangeSet *range)
+{
+    FontFallbackWebFace *grown = lexbor_realloc(l->web, (l->nweb + 1) * sizeof *grown), *f;
+
+    CHECK(grown != NULL, "out of memory holding a fallback list's web faces");
+    DCHECK(before <= l->n && (l->nweb == 0 || grown[l->nweb - 1].before <= before),
+           "a web face was added ahead of one already in the list; the families are walked in the list's order");
+    l->web = grown;
+    f = &grown[l->nweb++];
+    *f = (FontFallbackWebFace){ .id = id, .before = before, .synthetic_bold = synthetic_bold, .all = range == NULL };
+    if (range != NULL) {
+        f->range = *range;
+        *range = (CssUnicodeRangeSet){ 0 };
+    }
+}
+
+static bool fm_web_has(const FontFallbackWebFace *f, uint32_t cp)
+{
+    return f->all || css_unicode_range_includes(&f->range, cp);
+}
+
+/* The web face that is `l`'s first available font, or NULL where an installed one is. */
+static const FontFallbackWebFace *fm_first_web(const FontFallbackList *l)
+{
+    size_t i;
+
+    /* A list of web faces alone has the default font at its end, after every one of them. */
+    for (i = 0; i < l->nweb && (l->web[i].before == 0 || !l->named); i++)
+        if (fm_web_has(&l->web[i], 0x20)) return &l->web[i];
+    return NULL;
+}
+
+FontId font_matching_first_available(const FontFallbackList *l)
+{
+    const FontFallbackWebFace *w;
+
     DCHECK(l != NULL && l->n > 0 && l->n <= INSTALLED_FONT_COUNT,
            "a fallback list holds no face, or more than are installed — font_matching_resolve gives a list that "
            "matched nothing the default font");
-    return l->face[0];
+    w = fm_first_web(l);
+    return w != NULL ? w->id : l->face[0];
 }
 
 /* `face` answered by the family walk: synthetic bold where its weight is more than 200 below the element's. */
@@ -287,15 +339,22 @@ static InstalledFont fm_fallback_answer(const FontFallbackList *l, InstalledFont
     return face;
 }
 
-InstalledFont font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, bool *synthetic_bold)
+FontId font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, bool *synthetic_bold)
 {
     unsigned i;
+    size_t w = 0;
 
     DCHECK(cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF),
            "css-fonts-4 §5.2 was asked for a face for something that is not a Unicode scalar value");
-    for (i = 0; i < l->n; i++)
-        if (open_type_metrics_covers(installed_font_metrics(l->face[i]), cp))
+    for (i = 0; i <= l->n; i++) {
+        for (; w < l->nweb && (l->web[w].before <= i || !l->named); w++)
+            if (fm_web_has(&l->web[w], cp) && open_type_metrics_covers(font_data_metrics(l->web[w].id), cp)) {
+                if (synthetic_bold != NULL) *synthetic_bold = l->web[w].synthetic_bold;
+                return l->web[w].id;
+            }
+        if (i < l->n && open_type_metrics_covers(installed_font_metrics(l->face[i]), cp))
             return fm_family_answer(l, l->face[i], synthetic_bold);
+    }
     /* Blink's FallbackOnStandardFontStyle: the first family at the normal weight, for a bold one. */
     if (l->weight >= FONT_MATCHING_BOLD_THRESHOLD && l->standard != INSTALLED_FONT_COUNT &&
         open_type_metrics_covers(installed_font_metrics(l->standard), cp))
@@ -311,5 +370,7 @@ InstalledFont font_matching_font_for_character(const FontFallbackList *l, uint32
     if (open_type_metrics_covers(installed_font_metrics(l->cjk), cp))
         return fm_fallback_answer(l, l->cjk, synthetic_bold);
     /* No face has it: the primary font draws its .notdef. */
-    return fm_family_answer(l, font_matching_first_available(l), synthetic_bold);
+    if (fm_first_web(l) == NULL) return fm_family_answer(l, l->face[0], synthetic_bold);
+    if (synthetic_bold != NULL) *synthetic_bold = fm_first_web(l)->synthetic_bold;
+    return fm_first_web(l)->id;
 }
