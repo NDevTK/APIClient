@@ -588,6 +588,23 @@ fn refusal_of(d: &Decision, hop: usize, facts: &Facts<'_>) -> Option<Refusal> {
     }
 }
 
+/// A document that made a request of the person's world, as the zone recorded it when it asked.
+#[derive(Clone, Debug)]
+pub struct SentBy {
+    pub record: DocumentRecord,
+    /// Its top-level traversable's site; None for a request that loads one, which is keyed by its own.
+    pub top_level_site: Option<String>,
+}
+
+/// One request of the person's world and its answer: Passive discovery, shown beside the solver's rows and never merged
+/// into them.
+#[derive(Clone, Debug)]
+pub struct PassiveSend {
+    pub exchange: observed::Exchange,
+    /// None for a navigation the person typed.
+    pub sender: Option<SentBy>,
+}
+
 /// A request solving worlds asked that the egress decision refused, recorded and not sent, once per identity:
 /// its act (the zone's one request identity, by which an identical observed act's record answers a forced
 /// world's request) and the refusing signal value. A repeat adds a sighting, and a witness only where it was
@@ -878,7 +895,7 @@ pub struct ZoneFetch {
     /// person's instance asked, with its answer.
     pub record: AnswerRecord,
     /// Every exchange of the observed world, answered or not, in the order it ended.
-    passive: Vec<observed::Exchange>,
+    passive: Vec<PassiveSend>,
     /// Every request solving worlds asked that the egress decision refused, one per identity, in the order each
     /// was first refused.
     refused: Vec<RefusedRequest>,
@@ -1067,7 +1084,7 @@ impl ZoneFetch {
     }
 
     /// The observed world's exchanges after the first `n` it recorded, in the order they ended.
-    pub fn take_passive(&mut self) -> Vec<observed::Exchange> {
+    pub fn take_passive(&mut self) -> Vec<PassiveSend> {
         std::mem::take(&mut self.passive)
     }
 
@@ -2250,9 +2267,9 @@ fn computed_type(headers: &[Header], body: &[u8]) -> String {
 }
 
 /// The actual request of fetch `f`'s hop, answered by `outcome` with the cookies named `cookies`.
-fn passive_send(f: &Fetch, cookies: Vec<String>, outcome: ObservedOutcome) -> observed::Exchange {
+fn passive_send(f: &Fetch, cookies: Vec<String>, outcome: ObservedOutcome) -> PassiveSend {
     let h = f.hop();
-    observed::Exchange {
+    let exchange = observed::Exchange {
         method: f.method.clone(),
         url: h.wire.to_string(),
         destination: f.r.destination.clone(),
@@ -2271,6 +2288,13 @@ fn passive_send(f: &Fetch, cookies: Vec<String>, outcome: ObservedOutcome) -> ob
         credentialed: h.include_credentials,
         cookies,
         outcome,
+    };
+    PassiveSend {
+        exchange,
+        sender: f.r.client.clone().map(|record| SentBy {
+            record,
+            top_level_site: f.top_level.clone(),
+        }),
     }
 }
 
@@ -2471,6 +2495,9 @@ pub(crate) mod tests {
         let [sent, unsent] = &z.take_passive()[..] else {
             panic!("two requests of the page")
         };
+        let sender = sent.sender.as_ref().expect("the document that asked");
+        assert_eq!(sender.record.name, "d1");
+        let (sent, unsent) = (&sent.exchange, &unsent.exchange);
         assert_eq!(
             (sent.method.as_str(), sent.url.as_str()),
             ("POST", "https://b.test/x?q=1")
