@@ -4092,7 +4092,8 @@ static void flow_world_vector(const Flow *f, char *dst, size_t cap)
             "branch or later, so a step re-ran an emission its parent made before the fork",
             (long long)engine_reply_clock(f), (long long)world_branch_at(f->world));
     /* world_serialize crashes on truncation rather than sending a prefix. */
-    world_serialize(held, dst, cap);
+    if (world_eq(held, f->world)) world_serialize(held, dst, cap);
+    else world_serialize_left(held, dst, cap);
 }
 
 void engine_routed_notify(JSContext *ctx, const char *op)
