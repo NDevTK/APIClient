@@ -519,18 +519,27 @@ static void flush_clip(CanvasFlush *f)
     f->stage = FLUSH_SHAPE;
 }
 
-/* putImageData's rows: the straight bytes at their place, premultiplied. */
-static void flush_put(JSContext *ctx, CanvasFlush *f, const CanvasOp *o, CanvasRegion r)
+/* putImageData's rows: the straight bytes at their place, premultiplied, or on an opaque bitmap their colours as they are,
+   since §4.12.5.1.2 "The canvas settings" has it "effectively ignore every fourth byte in its input".
+   Named residual. Not covered: Chrome 159 keeps those fourth bytes, which getImageData answers until something else is
+   painted there. Next diff builds: an opaque bitmap's bytes held straight, each painter reading them as opaque. Absence
+   shows as: `getImageData` on an `{alpha: false}` context answering 255 for an alpha of 0 that was put. */
+static void flush_put(JSContext *ctx, CanvasFlush *f, const CanvasOp *o, CanvasRegion r, bool opaque)
 {
     size_t len = 0;
     const uint8_t *src = JS_GetArrayBuffer(ctx, &len, o->pixels);
     int x, y;
 
     CHECK(src != NULL && len == (size_t)o->width * (size_t)o->height * 4, "putImageData's pixels are not its size");
-    for (y = r.y0; y < r.y1; y++)
-        for (x = r.x0; x < r.x1; x++)
-            composite_premultiply(f->out.px + ((size_t)y * (size_t)f->out.width + (size_t)x) * 4,
-                                  src + ((size_t)(y - o->y) * (size_t)o->width + (size_t)(x - o->x)) * 4);
+    for (y = r.y0; y < r.y1; y++) {
+        for (x = r.x0; x < r.x1; x++) {
+            uint8_t *q = f->out.px + ((size_t)y * (size_t)f->out.width + (size_t)x) * 4;
+            const uint8_t *p = src + ((size_t)(y - o->y) * (size_t)o->width + (size_t)(x - o->x)) * 4;
+
+            if (opaque) memcpy(q, p, 4);   /* the caller makes the fourth 255 */
+            else composite_premultiply(q, p);
+        }
+    }
 }
 
 static void flush_run(JSContext *ctx, CanvasFlush *f, bool opaque)
@@ -612,7 +621,7 @@ static void flush_run(JSContext *ctx, CanvasFlush *f, bool opaque)
     case FLUSH_MARK:
         r = flush_band(f, f->region, 1);
         if (f->stage == FLUSH_COMPOSITE) canvas_raster_layer(&f->out, f->layer, f->shadow, f->clip, f->mark.op, r);
-        else if (o->kind == CANVAS_OP_PUT) flush_put(ctx, f, o, r);
+        else if (o->kind == CANVAS_OP_PUT) flush_put(ctx, f, o, r, opaque);
         else if (o->kind == CANVAS_OP_CLEAR) canvas_raster_clear(&f->out, &f->edges, f->clip, r);
         else canvas_raster_mark(&f->out, &f->mark, r);
         /* §4.12.5.1.2 "The canvas settings": a context whose alpha is false keeps every pixel's at 1.0. */
