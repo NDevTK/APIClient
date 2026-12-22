@@ -823,6 +823,7 @@ mod tests {
             kind: apiclient_view::endpoint::RequestKind::Call,
             method: "GET".to_owned(),
             address: address.to_owned(),
+            resolved: None,
             address_spans: vec![Segment {
                 text: address.to_owned(),
                 provenance: Provenance::Observed,

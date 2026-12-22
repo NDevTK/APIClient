@@ -177,6 +177,9 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                     each re-spelled hole with the root of the unknowns it spells (concolic_shape_root). Written
                     with `addr_root`, by the same sighting, so the two agree. Owned. */
                  EpSpans spans;
+                 /* The URL the address's first span, page bytes, reads as (request_address), owned and written with
+                    `spans`; NULL where the address begins with a hole or that is no URL. */
+                 char *resolved;
                  /* What makes the record security-relevant, per piece: the delivery root of the first sighting
                     whose address or a header (by name) an attacker source roots on a path an attacker reaches,
                     and every distinct root the body's pieces (its shape unknown, its spans) carry; NULL, or no
@@ -3035,6 +3038,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     char *disp = NULL;
     EpSpans spans = { 0 };
     char *path = address_scan(ctx, url, &kvb, &disp, &spans);
+    char *resolved = spans.n && !spans.s[0].hole ? request_address(ctx, spans.s[0].text) : NULL;
     char *sent = acls == EPA_CONCRETE ? request_address(ctx, disp) : NULL;
     BodyEncoding body_encoding;
     BodyNode *body_node = body_structure(ctx, body, &body_encoding);
@@ -3094,6 +3098,9 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                 spans_free(&g_eps[i].spans);
                 g_eps[i].spans = spans;
                 spans = (EpSpans){ 0 };
+                free(g_eps[i].resolved);
+                g_eps[i].resolved = resolved;
+                resolved = NULL;
             }
             /* The same max over the witness, ordered by how much is claimed: a sighting that could ask outranks one
                that could not, and a path that had chosen a witness is not taken back by one that had not.
@@ -3145,6 +3152,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     endpoint_sight_merge(e, &sight);
     e->addr_root = aroot; aroot = NULL;
     e->spans = spans; spans = (EpSpans){ 0 };
+    e->resolved = resolved; resolved = NULL;
     /* And what the composing path had chosen, written unconditionally: the max's identity element only because
        `EPW_UNASKED` happens to be zero, and the list's order is a later diff's to change. */
     e->witness_class = wcls;
@@ -3189,6 +3197,7 @@ done:
     free(path);
     free(disp);
     free(sent);
+    free(resolved);
     /* The root this call copied and no record took: a merge that did not raise the class. Both arms that keep it
        NULL the local on the same line. */
     free(aroot);
@@ -3850,6 +3859,8 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e) {
         body_node_json(b, e->body_encoding, e->body_node);
     }
     json_buf_raw(b, ","); json_buf_key(b, "kind"); json_buf_str(b, endpoint_kind_token(endpoint_kind(e)));
+    json_buf_raw(b, ","); json_buf_key(b, "resolved");
+    if (e->resolved) json_buf_str(b, e->resolved); else json_buf_raw(b, "null");
     /* And what this record is evidence of, always, in the three words the pending line spells, through
        solver/engine.h's `engine_provenance_token`, so a zone reading both about one app meets one vocabulary.
        No absence-is-the-statement here, unlike `excludes` and `bounds`: the three words cover every way this
@@ -4174,6 +4185,7 @@ void endpoint_free(void) {
         free(g_eps[i].body_mime); free(g_eps[i].body_b64);
         free(g_eps[i].addr_root);
         spans_free(&g_eps[i].spans);
+        free(g_eps[i].resolved);
         free(g_eps[i].atk_addr_root);
         for (int j = 0; j < g_eps[i].natk_body; j++) free(g_eps[i].atk_body_roots[j]);
         free(g_eps[i].atk_body_roots);
