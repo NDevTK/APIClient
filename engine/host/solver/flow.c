@@ -3017,6 +3017,8 @@ static int flow_observed_class(const Flow *f) {
            !f->path_peer_driven && !f->resume_stub;
 }
 
+int flow_observed(const Flow *f) { return flow_observed_class(f); }
+
 static FlowShare flow_share_of(const Flow *f) {
     return flow_observed_class(f) ? FLOW_SHARE_OBSERVED : FLOW_SHARE_REST;
 }
