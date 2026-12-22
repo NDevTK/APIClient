@@ -933,6 +933,19 @@ impl EngineProcess {
         self.unit_call(Call::PersonTraverse(delta))
     }
 
+    /// The person entered `url`, which differs from the presented document's in its fragment alone: its document navigates
+    /// there (HTML §7.4.2.3.3), or states `navigation.restart` where its entry moved meanwhile. Between steps, after
+    /// `qjs_begin`.
+    pub fn qjs_person_fragment(&mut self, url: &str) -> Result<(), EngineFailure> {
+        self.unit_call(Call::PersonFragment(url.as_bytes().to_vec()))
+    }
+
+    /// The person opened a finding's proof, whose witness carries `marker`, in this instance: it states `proof.ran` when
+    /// the page receives it. After `qjs_init` and before `qjs_begin`.
+    pub fn qjs_watch_proof(&mut self, marker: &str) -> Result<(), EngineFailure> {
+        self.unit_call(Call::WatchProof(marker.as_bytes().to_vec()))
+    }
+
     /// The `data-intent` the person's last click hit, empty for none: the element of the zone's chrome document
     /// the person acted on. The instance states it, so the caller checks it against the intents it wrote.
     pub fn qjs_person_hit_intent(&mut self) -> Result<Vec<u8>, EngineFailure> {

@@ -321,6 +321,7 @@ static int js_window_deliver_step(JSContext *ctx, void *st, JSValue cb_result, J
         swt.data.len = blen;
         DCHECK(swt.data.buf != NULL, "a queued window message held something that is not the bytes it stored");
         data = structured_deserialize_transfer(tctx, &swt, &ports);
+        if (!JS_IsException(data)) solve_message_delivered(tctx, target, data);
         JS_FreeValue(ctx, buf);
         JS_FreeValue(ctx, swt.holders);
         JS_FreeValue(ctx, swt.symbols);

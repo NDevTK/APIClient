@@ -277,6 +277,10 @@ NavigationSandboxing session_history_traverse_sandboxing(JSContext *ctx);
    person's back or forward button, which the zone hands the presented instance for an entry of this document. A
    call frame a flow installs at a task boundary (solver/engine.c's presented act); owned by the caller. */
 JSValue *session_history_traverse_flow(JSContext *ctx, int32_t delta);
+/* §7.4.2.2 navigate step 16's fragment arm from the browser UI (userInvolvement "browser UI"), for an address the
+   person entered: `url` is a serialized URL. A call frame owned by the caller, as the traversal's is, or NULL where
+   the destination is no fragment navigation of the entry active now, which is a cross-document one. */
+JSValue *session_history_fragment_flow(JSContext *ctx, const char *url);
 
 /* How many entries this realm's navigable has of its own, for a reload, which starts them again. */
 uint32_t session_history_entry_count(JSContext *ctx);

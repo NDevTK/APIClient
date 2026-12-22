@@ -24,7 +24,7 @@ use crate::panel_document::{
     Sort, Tab, facet_words,
 };
 use crate::person_send::Speaker;
-use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, Lines};
+use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, Lines, ProofRun};
 use crate::send_form::{SendForm, SendView};
 
 type Key = (String, Identity);
@@ -151,6 +151,8 @@ pub struct SurfaceList {
     engine_record: bool,
     /// Whether the person asked for the shown finding's address to be opened.
     open: bool,
+    /// The finding whose proof the person opened last, and what became of it.
+    proof: Option<(Key, ProofRun)>,
 }
 
 impl Default for SurfaceList {
@@ -180,6 +182,7 @@ impl Default for SurfaceList {
             opening: false,
             engine_record: false,
             open: false,
+            proof: None,
         }
     }
 }
@@ -682,7 +685,7 @@ impl SurfaceList {
         let row = feed.get(&RowKey::Record(p.clone(), *i));
         let lines = match &self.form {
             None => row
-                .map(|r| record_detail::lines(r, self.engine_record))
+                .map(|r| record_detail::lines(r, self.engine_record, self.proof_of(p, *i)))
                 .unwrap_or_default(),
             Some(form) => {
                 let mut l = Lines::default();
@@ -723,7 +726,7 @@ impl SurfaceList {
                         .collect()
                 })
                 .unwrap_or_default(),
-            open: matches!(row, Some(Row::Finding(f)) if record_detail::opened_address(&f.attack).is_some()),
+            open: matches!(row, Some(Row::Finding(f)) if record_detail::opened_address(&f.attack).is_some() && record_detail::proof_marker(&f.poc).is_some()),
             said: self.said.clone(),
         })
     }
@@ -783,14 +786,37 @@ impl SurfaceList {
         }
     }
 
-    /// The address the person asked to open, of the shown finding as it stands in `feed`.
-    pub fn take_opened(&mut self, feed: &Feed) -> Option<String> {
+    /// What became of the proof of finding (`p`, `i`), where it is the one the person opened last.
+    fn proof_of(&self, p: &str, i: Identity) -> Option<ProofRun> {
+        let (key, run) = self.proof.as_ref()?;
+        (key.0 == p && key.1 == i).then_some(*run)
+    }
+
+    /// The opened proof is now `run`: it runs, its page loads without it or never does, or it runs after the load.
+    pub fn proof_is(&mut self, run: ProofRun) {
+        if let Some((_, held)) = &mut self.proof
+            && matches!(
+                (*held, run),
+                (ProofRun::Opening, _) | (ProofRun::NotRun, ProofRun::Ran)
+            )
+        {
+            *held = run;
+        }
+    }
+
+    /// The address the person asked to open, of the shown finding as it stands in `feed`, with its proof's marker.
+    pub fn take_opened(&mut self, feed: &Feed) -> Option<(String, String)> {
         let (p, i) = self
             .selected
             .as_ref()
             .filter(|_| std::mem::take(&mut self.open))?;
         match feed.get(&RowKey::Record(p.clone(), *i))? {
-            Row::Finding(f) => record_detail::opened_address(&f.attack),
+            Row::Finding(f) => {
+                let marker = record_detail::proof_marker(&f.poc)?.to_owned();
+                let address = record_detail::opened_address(&f.attack)?;
+                self.proof = Some(((p.clone(), *i), ProofRun::Opening));
+                Some((address, marker))
+            }
             _ => None,
         }
     }

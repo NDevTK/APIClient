@@ -88,6 +88,7 @@ use crate::parked_list::ParkedList;
 use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
 use crate::person_send::{Speaker, stripped};
+use crate::record_detail::ProofRun;
 use crate::registry::{
     AgentClusterKey, GroupId, InstanceId, Navigable, Opener, Registry, Seated, requests_oac,
     serialized_origin,
@@ -224,6 +225,9 @@ enum Delivery {
     /// another instance's document (qjs_person_leave): written before the presented instance's next step, so no
     /// call reaches a process whose step is out.
     PersonNavigate,
+    /// The person entered an address that is a fragment of the presented document's (qjs_person_fragment), written
+    /// before the instance's next step.
+    PersonFragment(String),
     /// The person asked to close the browser (qjs_person_quit), written before the instance's next step.
     PersonQuit,
     PersonLeave,
@@ -666,6 +670,10 @@ struct PageView {
     /// HTML §7.4.6.1 unloads the displayed document when the new one is applied, and a navigation that is not
     /// applied leaves it in place.
     leaving: Option<InstanceId>,
+    /// The proof the person opened, until its page is left.
+    proof: Option<OpenedProof>,
+    /// The address the person entered last that the presented instance was handed as a fragment navigation.
+    entered: Option<String>,
     /// The person's navigation while the presented document's check if unloading is canceled runs.
     check: Option<UnloadCheck>,
     /// The unload prompts the person's world's paused tasks asked, oldest first; the surface shows the first.
@@ -731,6 +739,14 @@ struct UnloadCheck {
     prompted: bool,
     /// Each navigation fetch that ended before the check answered, in order, as `Then::Seed`'s fields.
     held: Vec<(String, Option<NavigationId>, Outcome)>,
+}
+
+/// A finding's proof the person opened in their page: the navigation, the marker its witness posts, and whether its
+/// document is the one shown.
+struct OpenedProof {
+    id: NavigationId,
+    marker: String,
+    seated: bool,
 }
 
 /// HTML §7.4.2.4's unload prompt a task of the person's world paused on: its instance, the rendezvous the person's
@@ -1074,6 +1090,14 @@ impl PageView {
     /// address, redirects included, and the history buttons the entries around it.
     fn committed(&mut self, id: NavigationId, url: &str) {
         self.history.finalize(id, url);
+        self.entered = None;
+        match &mut self.proof {
+            Some(p) if p.id == id => p.seated = true,
+            held => {
+                *held = None;
+                self.panel.list.proof_is(ProofRun::NoPage);
+            }
+        }
         self.shown.title = url.to_owned();
         self.shown.address = url.to_owned();
         self.shown.can_back = self.history.can_go_back();
@@ -1085,6 +1109,7 @@ impl PageView {
     /// reloads or navigates (Chromium's sad tab); the address, an edit and the root stand, so the session keeps
     /// presenting it.
     fn crashed(&mut self) {
+        self.panel.list.proof_is(ProofRun::NoPage);
         self.history.document_gone();
         self.owed.clear();
         self.shown.loading = false;
@@ -1390,6 +1415,9 @@ pub fn seat_document(
     for blob in begin.blobs {
         inst.qjs_park_blob_put(blob)?;
     }
+    if let Some(marker) = begin.proof {
+        inst.qjs_watch_proof(marker)?;
+    }
     inst.qjs_begin(begin.recipes, begin.writer)
 }
 
@@ -1400,6 +1428,8 @@ pub struct Begin<'a> {
     pub recipes: &'a [u8],
     pub blobs: &'a [Vec<u8>],
     pub writer: &'a [u8],
+    /// The marker of the proof the person opened in the document.
+    pub proof: Option<&'a str>,
 }
 
 impl<'a> Begin<'a> {
@@ -1410,6 +1440,7 @@ impl<'a> Begin<'a> {
             recipes: b"",
             blobs: &[],
             writer: b"",
+            proof: None,
         }
     }
 
@@ -1421,6 +1452,7 @@ impl<'a> Begin<'a> {
                 recipes: &r.recipes,
                 blobs: &r.blobs,
                 writer: r.writer.as_bytes(),
+                proof: None,
             },
             None => Begin::fresh(digest),
         }
@@ -1780,6 +1812,8 @@ impl Session {
             root: None,
             leaving: None,
             check: None,
+            proof: None,
+            entered: None,
             prompts: VecDeque::new(),
             acts,
             owed: VecDeque::new(),
@@ -2550,7 +2584,7 @@ impl Session {
             v.panel.ask_next(&mut self.zone);
             v.panel.show(feed, &self.zone, &self.speakers);
         }
-        let typed = typed.or_else(|| v.panel.list.take_opened(feed));
+        let opened = v.panel.list.take_opened(feed);
         if v.panel.list.copied(feed) {
             v.panel.show(feed, &self.zone, &self.speakers);
         }
@@ -2595,10 +2629,19 @@ impl Session {
         for confirmed in prompted {
             self.prompt_answered(confirmed);
         }
-        if let Some(address) = typed {
+        // An opened proof is a load, since its payload runs as its page's own code does; an address the person enters is
+        // one unless it is a fragment of the document's.
+        if let Some((address, marker)) = opened {
             let v = self.view.as_mut().expect("tested above");
             let id = v.history.navigate(&address);
+            v.proof = Some(OpenedProof {
+                id,
+                marker,
+                seated: false,
+            });
             self.navigate_person(&address, CacheMode::Default, id);
+        } else if let Some(address) = typed {
+            self.enter_address(address);
         }
         // In the person's order: an act waits while its instance's step is out, and those after it wait too.
         let root = self.root_document();
@@ -2783,6 +2826,63 @@ impl Session {
                 self.navigate_person(&a, mode, id);
             }
         }
+    }
+
+    /// The person entered `address`: a fragment of the presented document's address is its instance's to navigate to
+    /// (HTML §7.4.2.2 navigate step 16), and any other is loaded.
+    fn enter_address(&mut self, address: String) {
+        let v = self
+            .view
+            .as_mut()
+            .expect("the person enters an address in a window");
+        let root = v
+            .root
+            .filter(|_| !v.shown.crashed && v.check.is_none() && v.history.is_fragment(&address));
+        if let Some(at) = root.filter(|r| !self.instances[self.index_of(*r)].state.ended()) {
+            let v = self.view.as_mut().expect("tested above");
+            v.shown.editing = None;
+            v.show_state();
+            v.entered = Some(address.clone());
+            self.deliver(at, Delivery::PersonFragment(address));
+            return;
+        }
+        let v = self.view.as_mut().expect("tested above");
+        let id = v.history.navigate(&address);
+        self.navigate_person(&address, CacheMode::Default, id);
+    }
+
+    /// Instance `i` states that the address the person entered is no fragment of its document's entry any more: it is
+    /// loaded.
+    fn restart_navigation(&mut self, i: usize) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        let v = self.view.as_mut().filter(|v| v.root == Some(at));
+        let Some(address) = v.and_then(|v| v.entered.take()) else {
+            return Err(EngineFailure(
+                "a navigation.restart for no address the zone handed this instance".to_owned(),
+            ));
+        };
+        let handed = &mut self.instances[i].handed;
+        if let Some(k) = handed.iter().rposition(|h| h.kind == "fragment") {
+            handed.remove(k);
+        }
+        let v = self.view.as_mut().expect("tested above");
+        let id = v.history.navigate(&address);
+        self.navigate_person(&address, CacheMode::Default, id);
+        Ok(())
+    }
+
+    /// Instance `i` states that the proof the person opened in it ran.
+    fn proof_ran(&mut self, i: usize) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        let v = self.view.as_mut().filter(|v| v.root == Some(at));
+        let Some(v) = v.filter(|v| v.proof.as_ref().is_some_and(|p| p.seated)) else {
+            return Err(EngineFailure(
+                "a proof.ran from an instance the zone handed no proof".to_owned(),
+            ));
+        };
+        v.panel.list.proof_is(ProofRun::Ran);
+        v.panel.show(self.store.feed(), &self.zone, &self.speakers);
+        Ok(())
     }
 
     /// The person's navigation of their top-level traversable to `address`, which they typed, reloaded (under a
@@ -3402,6 +3502,8 @@ impl Session {
             .expect("an error document is seated under a window");
         if let Some(id) = navigation {
             v.committed(id, address);
+            v.proof = None;
+            v.panel.list.proof_is(ProofRun::NoPage);
         }
         let record = DocumentRecord {
             name: pay::PERSON_ROOT_NAME.to_owned(),
@@ -3677,6 +3779,11 @@ impl Session {
             Origin::Tuple { .. } => self.zone.document_view_pairs(&doc.url, true),
         };
         let digest = self.digest.clone();
+        let view = self.view.as_ref().filter(|_| !replays);
+        let proof = view
+            .and_then(|v| v.proof.as_ref())
+            .filter(|p| p.seated)
+            .map(|p| p.marker.clone());
         let (reporter, known) = self.reporter(&doc.record.origin);
         learn(process, &known)?;
         seat_document(
@@ -3686,7 +3793,10 @@ impl Session {
             false,
             arrival_word(record.record).as_bytes(),
             Some(cookies.as_bytes()),
-            &Begin::of(digest.as_bytes(), residue),
+            &Begin {
+                proof: proof.as_deref(),
+                ..Begin::of(digest.as_bytes(), residue)
+            },
         )?;
         // A top-level document's top-level creation URL is its own.
         Ok((
@@ -3790,6 +3900,10 @@ impl Session {
                     me.process.qjs_person_navigate()?;
                     self.unload_check_asked(i);
                 }
+                Delivery::PersonFragment(url) => {
+                    me.process.qjs_person_fragment(&url)?;
+                    self.handed_person(i, "fragment", None, serde_json::json!({"url": url}));
+                }
                 Delivery::PersonQuit => me.process.qjs_person_quit()?,
                 Delivery::PersonLeave => {
                     me.process.qjs_person_leave(false)?;
@@ -3879,6 +3993,10 @@ impl Session {
             // Finishing the loading process, after §13.2.7 The end's load event), as Chromium's spinner does.
             if v.shown.loading && loaded {
                 v.shown.loading = false;
+                if v.proof.as_ref().is_some_and(|p| p.seated) {
+                    v.panel.list.proof_is(ProofRun::NotRun);
+                    v.panel.show(self.store.feed(), &self.zone, &self.speakers);
+                }
                 v.show_state();
             }
             if me.painted.get("") != Some(&serial) {
@@ -4215,6 +4333,8 @@ impl Session {
             }
             Effect::HistoryStep { step, delta, url } => self.history_step(i, step, delta, &url),
             Effect::UnloadChecked { canceled } => self.unload_checked(i, canceled),
+            Effect::NavigationRestart => self.restart_navigation(i),
+            Effect::ProofRan => self.proof_ran(i),
             Effect::QuitChecked { canceled } => self.quit_checked(i, canceled),
             Effect::UnloadDone => self.unload_done(i),
             Effect::PersonAct(n) => self.relay_person_act(i, n),

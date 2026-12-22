@@ -196,6 +196,7 @@ static const struct { const char *kind, *fields; } ACT_DETAIL[] = {
     { "wheel", "clientX:n clientY:n screenX:n screenY:n deltaX:n deltaY:n modifiers:u" },
     { "key", "pressed:b repeat:b key:s code:s text:s location:u keyCode:u modifiers:u" },
     { "traverse", "delta:z" },
+    { "fragment", "url:s" },
     { "navigate", "" },
     { "quit", "" },
     { "resize", "displayCall:p" },

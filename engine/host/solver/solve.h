@@ -52,6 +52,16 @@ const char *solve_witness(void);
 /* The fire oracle: `data` is a message the attacker page's window received (solver/attacker_window.h), and a
    candidate flow's own code posting the marker its own payload carries fires its search. */
 void        solve_witness_received(JSContext *ctx, JSValueConst data);
+/* The person opened a finding's proof in their page, whose witness carries `marker` (CHECKed of the class): stated
+   before the session begins, in their world's instance. */
+void        solve_watch_proof(const char *marker);
+/* `data` is a message a window of navigable `target` receives. Where the watched proof's witness runs in the person's
+   page, which no attacker opened, `top.opener||top` is that page, so the marker's receipt at its top-level window
+   is stated to the zone once (`proof.ran`).
+   Named residual. Not covered: whose code posted the marker, which a page can read out of its own address and post
+   itself. Next diff builds: the post's running source holding the witness, as a candidate's is asked for. Absence shows
+   as: a page made to deceive its reader said to have run a proof it did not. */
+void        solve_message_delivered(JSContext *ctx, JSValueConst target, JSValueConst data);
 /* Queue `len` octets of recipe text (solver/recipe.h) as one frontier member under `marker`, a session's marker of
    the witness's class (CHECKed): a from-baseline flow seeded at the next pick, `marker` in every witness slot, its
    forced arms answered and its drives seated. Its fire states that session's record in `securityRefires`

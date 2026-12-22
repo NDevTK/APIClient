@@ -1414,6 +1414,27 @@ QJS_EXPORT void qjs_person_traverse(int delta)
     engine_person_traverse((int32_t)delta);
 }
 
+/* The person entered an address that differs from the presented document's in its fragment alone, `url` serialized:
+   queued for its next task boundary (engine_person_fragment). Host time, between steps, after qjs_begin. */
+QJS_EXPORT void qjs_person_fragment(const char *url)
+{
+    DCHECK_TAKES_ARRIVALS();
+    DCHECK(g_begun && g_observed_world, "the person's fragment navigation was handed to an instance that does not run "
+                                        "the person's world, or before its frontier was seeded");
+    CHECK(url != NULL && strchr(url, '#') != NULL, "the zone handed a fragment navigation to an address with none");
+    engine_person_fragment(url);
+}
+
+/* The person opened a finding's proof, the address this instance's document is loaded from: its witness's marker is
+   watched for (solver/solve.h's solve_watch_proof). Stated after qjs_init and before qjs_begin. */
+QJS_EXPORT void qjs_watch_proof(const char *marker)
+{
+    DCHECK(g_ctx != NULL && !g_begun && g_observed_world,
+           "a proof was watched for outside the person's world, or after its frontier was seeded");
+    CHECK(marker != NULL, "the zone handed a proof to watch for with no marker");
+    solve_watch_proof(marker);
+}
+
 /* The person pressed (`pressed` 1) or released (0) a key in the window presenting this instance, solver/engine.h's
    EngineKey members: queued for the top-level document's next task boundary (engine_person_key). Host time,
    between steps, after qjs_begin. The zone composed the key, so its shape is asserted. */

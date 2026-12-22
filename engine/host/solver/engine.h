@@ -415,6 +415,12 @@ void engine_view_state(const char *records, size_t len);
    where its timeline runs §7.4.3 from the browser UI (core/frame/session_history.h). Host time, between steps;
    only for a presented instance (asserted). */
 void engine_person_traverse(int32_t delta);
+/* The person entered an address that differs from the presented document's in its fragment alone, as the zone's session
+   history has it: queued for the document's next task boundary, where its timeline navigates to the fragment from the
+   browser UI (HTML §7.4.2.3.3), or, where the page has moved its active entry meanwhile, states
+   `navigation.restart` and the zone loads the address. Host time, between steps; only for a presented instance
+   (asserted). `url` is copied. */
+void engine_person_fragment(const char *url);
 /* The person resized the window presenting this instance to display reading `display_call` (solver/env_record.h),
    which the record holds: queued for the document's next task boundary, where its timeline's top-level traversable
    moves to it. Host time, between steps; only for a presented instance (asserted). */

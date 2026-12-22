@@ -355,6 +355,14 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_person_traverse(delta);
             Event::Unit
         }
+        Call::PersonFragment(url) => {
+            inst.qjs_person_fragment(&url);
+            Event::Unit
+        }
+        Call::WatchProof(marker) => {
+            inst.qjs_watch_proof(&marker);
+            Event::Unit
+        }
         Call::AdoptEnvironment(lines) => Event::Bytes(inst.qjs_adopt_environment(&lines)),
         Call::PersonLeave { closed } => {
             inst.qjs_person_leave(closed);

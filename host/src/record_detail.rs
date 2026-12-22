@@ -696,13 +696,16 @@ fn finding_sentence(f: &FindingRow) -> String {
 
 /// A finding as a person proves and repeats it: what it is, the address that proves it, who does what, and the way
 /// from the attacker's input to the sink. The engine's own record of it is last.
-fn finding(l: &mut Lines, f: &FindingRow) {
+fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
     l.heading("Proven");
     l.toned("", &finding_sentence(f), Tone::Attacker);
     l.field(
         "how",
         "the solver delivered this payload, and it ran in this browser",
     );
+    if let Some((said, tone)) = run.map(proof_run) {
+        l.toned("in your page", said, tone);
+    }
     if f.server_claim {
         l.field(
             "only if",
@@ -834,6 +837,38 @@ pub fn opened_address(attack: &str) -> Option<String> {
         .flatten()
 }
 
+/// The marker a proof's witness posts (solver/solve.h's SOLVE_WITNESS_MARKER_DIGITS), as `poc` states it.
+pub fn proof_marker(poc: &str) -> Option<&str> {
+    let (_, rest) = poc.split_once("postMessage(")?;
+    let (marker, _) = rest.split_once(',')?;
+    let digits = marker.len() == 15 && marker.bytes().all(|b| b.is_ascii_digit());
+    (digits && !marker.starts_with('0')).then_some(marker)
+}
+
+/// What became of a proof the person opened in their page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProofRun {
+    Opening,
+    Ran,
+    /// The page's load ended and it has not run.
+    NotRun,
+    /// No page of that address was shown, or its process ended.
+    NoPage,
+}
+
+/// `run` as the finding's detail says it, with its tone.
+pub fn proof_run(run: ProofRun) -> (&'static str, Tone) {
+    match run {
+        ProofRun::Opening => ("opening it", Tone::Plain),
+        ProofRun::Ran => ("it ran in your page", Tone::Attacker),
+        ProofRun::NotRun => (
+            "the page loaded and it has not run there; your page may be in another state than the one it was proven in",
+            Tone::Plain,
+        ),
+        ProofRun::NoPage => ("the page did not load", Tone::Plain),
+    }
+}
+
 /// `row`'s request in `form`, or None where it has none in it.
 pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
     let a = match row {
@@ -851,14 +886,15 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
     }
 }
 
-/// `row`'s detail lines, those of the engine's own record where it is `opened`; a row that is no record (a gap, a parked
+/// `row`'s detail lines, those of the engine's own record where it is `opened`, and what became of the proof the person
+/// opened of it; a row that is no record (a gap, a parked
 /// search, a passive exchange) has none.
-pub fn lines(row: &Row, opened: bool) -> Vec<DetailLine> {
+pub fn lines(row: &Row, opened: bool, run: Option<ProofRun>) -> Vec<DetailLine> {
     let mut l = Lines::default();
     match row {
         Row::Api(a) => api(&mut l, a),
         Row::Entry(e) => entry(&mut l, e),
-        Row::Finding(f) => finding(&mut l, f),
+        Row::Finding(f) => finding(&mut l, f, run),
         Row::Gap(_) | Row::Parked(_) | Row::Passive(_) | Row::Refused(_) => {}
     }
     let mut l = l.0;
@@ -1020,6 +1056,19 @@ mod tests {
                 (false, "URL authority", "unknown"),
             ]
         );
+    }
+
+    /// A proof's marker is read where its witness states it, and nothing else is one.
+    #[test]
+    fn a_proofs_marker() {
+        let w = |m: &str| {
+            format!("<img onerror=void(top.opener||top).postMessage({m},String.fromCharCode(42))>")
+        };
+        assert_eq!(proof_marker(&w("123456789012345")), Some("123456789012345"));
+        for m in ["023456789012345", "12345678901234", "12345678901234x", ""] {
+            assert_eq!(proof_marker(&w(m)), None);
+        }
+        assert_eq!(proof_marker("alert(1)"), None);
     }
 
     /// A delivery's byte sets read one byte at a time, the space named, and an empty set as no byte.

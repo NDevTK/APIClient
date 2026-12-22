@@ -1310,13 +1310,13 @@ int engine_presented(void) { return g_presented; }
    until the act is taken, as are a key's strings. */
 typedef enum {
     PRESENTED_CLICK, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY, PRESENTED_NAVIGATE,
-    PRESENTED_QUIT, PRESENTED_LEAVE, PRESENTED_WHEEL
+    PRESENTED_QUIT, PRESENTED_LEAVE, PRESENTED_WHEEL, PRESENTED_FRAGMENT
 } PresentedActKind;
 typedef struct {
     PresentedActKind kind;
     uint32_t doc;                                    /* a click's or a wheel's document */
     double client_x, client_y, screen_x, screen_y;   /* a click */
-    char  *records;                                  /* view state */
+    char  *records;                                  /* view state, or a fragment navigation's URL */
     size_t records_len;
     int32_t delta;                                   /* a traversal */
     uint32_t display_call;                           /* a resize: the display reading it moves to */
@@ -10552,6 +10552,9 @@ static char *presented_act_detail(const PresentedAct *c) {
     case PRESENTED_TRAVERSE:
         json_buf_printf(&b, "\"delta\":%d", (int)c->delta);
         break;
+    case PRESENTED_FRAGMENT:
+        json_buf_key(&b, "url"); json_buf_str(&b, c->records);
+        break;
     case PRESENTED_KEY:
         json_buf_printf(&b, "\"pressed\":%s,\"repeat\":%s,", c->key.pressed ? "true" : "false",
                         c->key.repeat ? "true" : "false");
@@ -10586,6 +10589,7 @@ static const char *presented_act_kind(PresentedActKind k) {
     case PRESENTED_CLICK: return "click";
     case PRESENTED_VIEW_STATE: return "view-state";
     case PRESENTED_TRAVERSE: return "traverse";
+    case PRESENTED_FRAGMENT: return "fragment";
     case PRESENTED_RESIZE: return "resize";
     case PRESENTED_KEY: return "key";
     case PRESENTED_NAVIGATE: return "navigate";
@@ -10607,6 +10611,7 @@ static const char *presented_act_kind(PresentedActKind k) {
    wheel on a child document that is no longer active is dropped. Answers whether an act was taken. */
 static bool engine_person_act(JSContext *ctx, Flow *f) {
     JSContext *doc = NULL;
+    JSValue *fragment = NULL;
     PresentedAct c;
 
     while (doc == NULL) {
@@ -10627,8 +10632,14 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         DCHECK(doc != NULL || (presented_act_hit_tested(c.kind) && c.doc != document_doc(ctx)),
                "the person acted on a window whose top-level traversable shows no document of this agent — route "
                "the person's input to the instance holding the active document");
-        if (doc == NULL && c.kind == PRESENTED_VIEW_STATE) free(c.records);
+        if (doc == NULL && (c.kind == PRESENTED_VIEW_STATE || c.kind == PRESENTED_FRAGMENT)) free(c.records);
         if (doc == NULL && c.kind == PRESENTED_KEY) presented_key_free(&c.key);
+    }
+    /* A destination the page's own history steps left in another document is no act of this one. */
+    if (c.kind == PRESENTED_FRAGMENT && (fragment = session_history_fragment_flow(doc, c.records)) == NULL) {
+        engine_host_notify(doc, "navigation.restart");
+        free(c.records);
+        return true;
     }
     /* The path's record of the act, before any of it runs; a hit-tested act's machine records its own. A key addresses the document's focus and every other act the window. The zone's
        view state is the zone's own act on its chrome, so the tool's. */
@@ -10653,6 +10664,10 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         break;
     case PRESENTED_TRAVERSE:
         flow_install_base(f, doc, session_history_traverse_flow(doc, c.delta));
+        break;
+    case PRESENTED_FRAGMENT:
+        flow_install_base(f, doc, fragment);
+        free(c.records);
         break;
     case PRESENTED_KEY:
         flow_install_base(f, doc, keyboard_event_manager_person_key_flow(doc, &c.key));
@@ -10758,9 +10773,9 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
         : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
                  : strcmp(a->kind, "click") && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
                        strcmp(a->kind, "quit") && strcmp(a->kind, "leave") && strcmp(a->kind, "traverse") &&
-                       strcmp(a->kind, "resize") && strcmp(a->kind, "wheel")) {
+                       strcmp(a->kind, "fragment") && strcmp(a->kind, "resize") && strcmp(a->kind, "wheel")) {
         DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's click, wheel, "
-               "key, navigation's start, quit, leave, traversal and resize, the tool's scroll, close request and "
+               "key, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, close request and "
                "activation, and the attacker's open: build its delivery here as engine_person_act or the act's "
                "modelled arm performs it", a->by, a->kind);
         return STEP_UNIT_NONE;
@@ -10826,6 +10841,18 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f) {
         act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
         viewport_window_resized(doc, call);
         css_cascade_input_written();
+        return STEP_UNIT_PERSON_ACT;
+    }
+    if (!strcmp(a->kind, "fragment")) {
+        /* As engine_person_act's, once this path's active entry is one its destination is a fragment of. */
+        char *url = replayed_string(doc, detail, "url");
+        JSValue *base = session_history_fragment_flow(doc, url);
+
+        free(url);
+        JS_FreeValue(doc, detail);
+        if (base == NULL) return STEP_UNIT_NONE;
+        act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
+        flow_install_base(f, doc, base);
         return STEP_UNIT_PERSON_ACT;
     }
     act_record(f, doc, "person", a->kind, el, el ? NULL : a->target, a->detail);
@@ -11007,6 +11034,16 @@ void engine_person_traverse(int32_t delta) {
            "or forks — the zone hands the person's acts to the presented instance only");
     DCHECK(delta != 0, "the zone handed a history traversal by a delta of 0, which is a reload");
     engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_TRAVERSE, .delta = delta });
+}
+
+void engine_person_fragment(const char *url) {
+    char *own = strdup(url);
+
+    DCHECK(g_presented && g_sess_live && !g_sess_forking,
+           "the person's fragment navigation was handed to an instance no window presents, or one whose session ended "
+           "or forks — the zone hands the person's acts to the presented instance only");
+    CHECK(own != NULL, "engine: OOM queueing the person's fragment navigation");
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_FRAGMENT, .records = own });
 }
 
 /* The realm whose document the acts target: the active document of the navigable the session's page was loaded in

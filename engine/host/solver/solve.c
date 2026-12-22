@@ -29,6 +29,7 @@
 #include "solver/env_record.h"   /* the environment a fired recipe states and a re-fire adopts */
 #include "solver/recipe.h"           /* the fired recipe a finding carries and a re-fire seeds */
 #include "solver/world.h"            /* a recipe names a drive's document by its path below the seed */
+#include "core/frame/window_proxy.h"     /* whether a message's target is the person's page */
 #include "core/frame/window_message.h"   /* the delivery sources a recipe's `D` entries name */
 #include "solver/reply_record.h"     /* the replies a fired path consumed, which its recipe states */
 #include "core/fetch/reply_source.h"  /* the attacker-server rows a recipe's serve acts name */
@@ -1241,6 +1242,26 @@ void solve_set_witness_marker(const char *marker)
     DCHECK(!strstr(SOLVE_BYTES_LOCATOR, g_witness_marker) && !strstr(SOLVE_HTML_LOCATOR, g_witness_marker) &&
            !strstr(SOLVE_JS_LOCATOR, g_witness_marker) && !strstr(SOLVE_URL_LOCATOR, g_witness_marker),
            "an @S locator carries the witness marker's bytes");
+}
+
+/* The marker of the proof the person opened, 0 for none or once it was received. */
+static double g_proof_marker;
+
+void solve_watch_proof(const char *marker)
+{
+    CHECK(witness_marker_is(marker), "a proof to watch for was stated with a marker outside the witness's class");
+    g_proof_marker = strtod(marker, NULL);
+}
+
+void solve_message_delivered(JSContext *ctx, JSValueConst target, JSValueConst data)
+{
+    double v;
+
+    if (g_proof_marker == 0 || !JS_IsNumber(data) || !window_proxy_is_top_level(target)) return;
+    if (JS_ToFloat64(ctx, &v, data) < 0 || v != g_proof_marker) return;
+    DCHECK(!engine_session_forks(), "a proof the person opened was watched for in a solving instance");
+    g_proof_marker = 0;
+    engine_host_notify(ctx, "proof.ran");
 }
 
 /* The probe's index for the K'th declared byte: one character, so the byte after it is read exactly. A digit
@@ -5218,6 +5239,7 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
 int solve_count(void) { return g_sinks_n; }
 
 void solve_free(void) {
+    g_proof_marker = 0;
     /* The eval seam is given back first: the engine announces every evaluation while a hook is installed, and
        everything below frees the store add_pending writes into, so a later eval would detect into freed memory.
        NULL is the registration's word for "no host is listening". */

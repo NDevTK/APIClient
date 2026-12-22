@@ -49,6 +49,7 @@ enum {
     K_PARK_BLOB, K_PARK_BLOB_PUT, K_PERSON_TRAVERSE, K_PERSON_RESIZE, K_PAINT_DOCUMENT, K_PERSON_KEY,
     K_PERSON_LEAVE, K_SET_REPLAYS_PERSON, K_PERSON_ACT, K_PERSON_ENDED, K_PERSON_NAVIGATE, K_PERSON_DISPLAY,
     K_PERSON_QUIT, K_PACE_CLOCK, K_PACED_WAIT, K_PACED_REACHED, K_PERSON_WHEEL, K_PAINT_SERIAL,
+    K_PERSON_FRAGMENT, K_WATCH_PROOF,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -724,6 +725,8 @@ int engine_process_main(void)
             answer_unit();
             break;
         }
+        case K_PERSON_FRAGMENT: qjs_person_fragment(take_str(&c, "the person's fragment address")); answer_unit(); break;
+        case K_WATCH_PROOF: qjs_watch_proof(take_str(&c, "a proof's marker")); answer_unit(); break;
         case K_PERSON_KEY: {
             int pressed = take_flag(&c, "the person's key's pressed flag");
             char *key = take_str(&c, "the person's key value"), *code = take_str(&c, "the person's code value");

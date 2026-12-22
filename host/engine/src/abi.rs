@@ -91,6 +91,8 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_click", "(i64,f64,f64,f64,f64)"),
     ("qjs_person_wheel", "(i64,f64,f64,f64,f64,f64,f64,i32)"),
     ("qjs_person_traverse", "(i32)"),
+    ("qjs_person_fragment", "(i64)"),
+    ("qjs_watch_proof", "(i64)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_person_resize", "i64(i64)"),
     ("qjs_person_key", "(i32,i64,i64,i64,i32,i32,i32,i32)"),
@@ -736,6 +738,20 @@ impl EngineInstance {
     /// closed the window presenting it (`closed`).
     pub fn qjs_person_leave(&mut self, closed: bool) {
         self.call("qjs_person_leave", &[Val::I32(i32::from(closed))], &mut []);
+    }
+
+    /// qjs_person_fragment: the person entered `url`, which differs from the presented document's in its fragment alone.
+    pub fn qjs_person_fragment(&mut self, url: &[u8]) {
+        let a = [self.str_arg(url)];
+        self.call("qjs_person_fragment", &a, &mut []);
+        self.release_args(&a);
+    }
+
+    /// qjs_watch_proof: the person opened the proof whose witness carries `marker`.
+    pub fn qjs_watch_proof(&mut self, marker: &[u8]) {
+        let a = [self.str_arg(marker)];
+        self.call("qjs_watch_proof", &a, &mut []);
+        self.release_args(&a);
     }
 
     /// qjs_person_navigate: the person began a navigation of the presented traversable from the browser UI.

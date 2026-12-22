@@ -16,6 +16,7 @@
 #include "core/events/pop_state_event.h"
 #include "core/fetch/fetch.h"   /* Referrer Policy §3's policies, for §7.4.1.2's request referrer policy */
 #include "core/frame/document_abort.h"   /* the descendant navigables this agent holds */
+#include "core/frame/navigable.h"
 #include "core/frame/navigation.h"
 #include "core/frame/session_history.h"
 #include "core/frame/viewport.h"
@@ -2258,6 +2259,28 @@ int session_history_fragment_nav_call(JSContext *ctx, uint8_t *phase, JSValue *c
     DCHECK(r == 0 && JS_IsUndefined(out), "§7.4.2.3.3 resumed into something other than its completion");
     JS_FreeValue(ctx, out);
     return 0;
+}
+
+JSValue *session_history_fragment_flow(JSContext *ctx, const char *url)
+{
+    JSValue argv[5], fn, *base;
+
+    DCHECK(g_fragment_door_id >= 0, "§7.4.2.2's fragment door was called before session_history_init declared it");
+    if (!session_history_is_fragment_navigation(ctx, url)) return NULL;
+    fn = idl_step_function(ctx, "navigateToFragment", g_fragment_door_id);
+    argv[0] = JS_NewString(ctx, url);
+    argv[1] = JS_NewUint32(ctx, 0);
+    argv[2] = JS_NewString(ctx, navigable_history_handling(ctx, url, "auto"));
+    CHECK(!JS_IsException(fn) && !JS_IsException(argv[0]) && !JS_IsException(argv[2]),
+          "session history: OOM beginning the person's fragment navigation");
+    argv[3] = JS_NewUint32(ctx, USER_NAVIGATION_INVOLVEMENT_BROWSER_UI);
+    argv[4] = JS_NULL;
+    base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 5, (JSValueConst *)argv, false);
+    CHECK(base != NULL, "session history: OOM allocating the person's fragment navigation's frame");
+    JS_FreeValue(ctx, fn);
+    JS_FreeValue(ctx, argv[0]);
+    JS_FreeValue(ctx, argv[2]);
+    return base;
 }
 
 /* ---- §7.4.3's TRAVERSE THE HISTORY BY A DELTA, AS A JOB -------------------------------------------------------

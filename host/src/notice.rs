@@ -410,6 +410,11 @@ pub enum Effect {
         delta: i64,
         url: String,
     },
+    /// `navigation.restart`: the presented document's active entry is no longer one the address the person entered is a
+    /// fragment of (Chromium's RestartCrossDocument).
+    NavigationRestart,
+    /// `proof.ran`: the page received the marker of the proof the person opened in it.
+    ProofRan,
     /// `unload.checked <status>`: the check if unloading is canceled the person's navigation handed the presented
     /// instance ended, with "continue" or, where the person did not confirm its unload prompt,
     /// "canceled-by-beforeunload" (`canceled`).
@@ -1193,6 +1198,18 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             step,
             delta,
             url: (*url).to_owned(),
+        });
+    }
+    if verb == "navigation.restart" || verb == "proof.ran" {
+        if f.len() != 1 {
+            return Err(EngineFailure(format!(
+                "a {verb} notice carries fields: {line:?}"
+            )));
+        }
+        return Ok(if verb == "proof.ran" {
+            Effect::ProofRan
+        } else {
+            Effect::NavigationRestart
         });
     }
     if verb == "unload.checked" || verb == "quit.checked" {

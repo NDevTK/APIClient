@@ -88,6 +88,26 @@ impl NavigationController {
         })
     }
 
+    /// Whether `url` is a fragment navigation of the active document (§7.4.2.2 navigate step 16): its entry's URL but for
+    /// the fragment, and a fragment. Chrome 159.0.8154.112 asks no request for one typed, the entry's own URL included,
+    /// and loads an address typed without a fragment.
+    /// Named residual. Not covered: one entered while a cross-document navigation is ongoing, which Chrome navigates to
+    /// in the document it still shows. Next diff aborts the ongoing one (§7.4.2.5). Its absence shows as that address
+    /// loading its document anew.
+    pub fn is_fragment(&self, url: &str) -> bool {
+        let bare = |u: &str| {
+            let mut u = url::Url::parse(u).ok()?;
+            u.set_fragment(None);
+            Some(u)
+        };
+        let Some(current) = self.current.filter(|_| self.ongoing.is_none()) else {
+            return false;
+        };
+        self.held.contains(&current)
+            && url.contains('#')
+            && bare(url).is_some_and(|u| bare(&self.entries[current].url) == Some(u))
+    }
+
     /// The person's reload begun (§7.4.3 reload, from the browser UI): the active entry's document repopulated.
     pub fn reload(&mut self) -> NavigationId {
         assert!(
@@ -274,6 +294,21 @@ mod tests {
 
     fn urls(h: &NavigationController) -> Vec<&str> {
         h.entries.iter().map(|e| e.url.as_str()).collect()
+    }
+
+    #[test]
+    fn an_address_is_a_fragment_of_the_presented_entry() {
+        let mut h = NavigationController::new();
+        assert!(!h.is_fragment("https://a.test/x#y"));
+        go(&mut h, "https://a.test/x");
+        assert!(h.is_fragment("https://a.test/x#y") && h.is_fragment("https://a.test/x#"));
+        assert!(!h.is_fragment("https://a.test/x") && !h.is_fragment("https://a.test/z#y"));
+        h.applied(Applied::Push, 1, "https://a.test/x#y")
+            .expect("a push");
+        assert!(h.is_fragment("https://a.test/x#y"));
+        assert!(!h.is_fragment("https://a.test/x"), "no fragment is a load");
+        h.document_gone();
+        assert!(!h.is_fragment("https://a.test/x#z"));
     }
 
     #[test]

@@ -222,6 +222,11 @@ pub enum Call {
     /// qjs_person_traverse: the person's back or forward button, a traversal of the presented traversable by a
     /// non-zero delta to an entry of its active document; after Begin.
     PersonTraverse(i32),
+    /// qjs_person_fragment: the person entered an address that differs from the presented document's in its fragment
+    /// alone; after Begin.
+    PersonFragment(Vec<u8>),
+    /// qjs_watch_proof: the marker of the proof the person opened in the instance; after Init, before Begin.
+    WatchProof(Vec<u8>),
     /// qjs_person_key: the person pressed or released a key in the presented window; after Begin.
     PersonKey(PersonKey),
     /// qjs_person_leave: the person navigated the presented traversable to another instance's document, or
@@ -349,6 +354,8 @@ impl Call {
             | Call::PersonClick { .. }
             | Call::PersonWheel { .. }
             | Call::PersonTraverse(_)
+            | Call::PersonFragment(_)
+            | Call::WatchProof(_)
             | Call::PersonKey(_)
             | Call::PersonLeave { .. }
             | Call::PersonNavigate
@@ -599,6 +606,8 @@ const PACED_WAIT: u8 = 63;
 const PACED_REACHED: u8 = 64;
 const PERSON_WHEEL: u8 = 65;
 const PAINT_SERIAL: u8 = 66;
+const PERSON_FRAGMENT: u8 = 67;
+const WATCH_PROOF: u8 = 68;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -890,6 +899,8 @@ impl Call {
                 w.frame()
             }
             Call::ApplyViewState(b) => one(APPLY_VIEW_STATE, b),
+            Call::PersonFragment(b) => one(PERSON_FRAGMENT, b),
+            Call::WatchProof(b) => one(WATCH_PROOF, b),
             Call::PersonHitIntent => bare(PERSON_HIT_INTENT),
             Call::ParkBlob(i) => {
                 let mut w = Writer::new(PARK_BLOB);
@@ -1206,6 +1217,8 @@ impl Call {
                 }
             }
             APPLY_VIEW_STATE => Call::ApplyViewState(r.bytes()?),
+            PERSON_FRAGMENT => Call::PersonFragment(r.bytes()?),
+            WATCH_PROOF => Call::WatchProof(r.bytes()?),
             PERSON_HIT_INTENT => Call::PersonHitIntent,
             PARK_BLOB => Call::ParkBlob(
                 u32::try_from(r.u64()?)
@@ -1684,6 +1697,8 @@ mod tests {
             },
             Call::ApplyViewState(b"tab-title\t#text\tExample Domain\n".to_vec()),
             Call::PersonTraverse(-1),
+            Call::PersonFragment(b"https://a.test/x#y".to_vec()),
+            Call::WatchProof(b"123456789012345".to_vec()),
             Call::PaceClock,
             Call::PacedWait,
             Call::PacedReached(16.5),
