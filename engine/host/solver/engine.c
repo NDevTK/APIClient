@@ -12436,6 +12436,40 @@ static void engine_trail_arrivals(Flow *f) {
     f->trail_seen = last;
 }
 
+/* Settles on every other register the network send record `e` the trail of `f` has just answered: the arms a fork
+   shared it with (engine_sibling_assemble) take the one answer, as host_answer's walk gives them the zone's. */
+static void trail_send_shared(const Flow *f, JSValueConst e) {
+    const void *rec = JS_VALUE_GET_PTR(e);
+    bool shared = false;
+
+    /* A register that has not settled it counts it, so the owed set says whether there is one to look for. */
+    for (int k = 0; k < pending_owed_register_count() && !shared; k++) {
+        JSValueConst reg = pending_owed_register(k);
+
+        for (int i = 0, n = pending_count(reg); i < n && !shared; i++) {
+            JSValue p = pending_entry(reg, i);
+
+            shared = JS_VALUE_GET_PTR(p) == rec && JS_VALUE_GET_PTR(reg) != JS_VALUE_GET_PTR(f->pending);
+            JS_FreeValue(pending_ctx(), p);
+        }
+    }
+    for (int k = 0; shared; k++) {
+        Flow *g = flow_at(k);
+
+        if (!g) return;
+        if (g == f) continue;
+        for (int i = 0, n = pending_count(g->pending); i < n; i++) {
+            JSValue p = pending_entry(g->pending, i);
+
+            if (JS_VALUE_GET_PTR(p) == rec) {
+                pending_answer_rendezvous_named(g->pending, p);
+                flow_clear_host_owed(g);
+            }
+            JS_FreeValue(pending_ctx(), p);
+        }
+    }
+}
+
 /* The records `f`'s trail answers for its parks and send rendezvous (trail_owed), each arriving between steps once
    `f`'s reply clock has reached the clock its row was taken at: the recorded path took it at the first step boundary
    after the zone answered, and the replay passes the same boundaries. It then lands as the zone's answer does: on a
@@ -12475,6 +12509,8 @@ static void engine_trail_land(JSContext *ctx, Flow *f, int waiting) {
                 pending_set(e, PEND_ANSWER_AT, JS_NULL);
             }
             reply_arrived(f, e);
+            if (pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ && pending_get_int(e, PEND_ASYNC))
+                trail_send_shared(f, e);
             flow_clear_host_owed(f);
         }
         JS_FreeValue(ctx, e);
