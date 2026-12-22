@@ -1,4 +1,4 @@
-/* USER ACTIVATION — HTML §6.4. See user_activation.h for why this is state and not a constant. */
+/* HTML §6.4 Tracking user activation. See user_activation.h. */
 #include <math.h>
 #include <stdio.h>
 #include <stdbool.h>
@@ -33,59 +33,47 @@
 #include "solver/world.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
-/* HTML §6.4.1 Data model's three per-Window values: a last activation timestamp ("either a DOMHighResTimeStamp,
-   positive infinity (indicating that W has never been activated), or negative infinity (indicating that the
-   activation has been consumed). Initially positive infinity."), a has history-action activation boolean and a
-   has sticky activation boolean, both initially false. Only transient activation compares the timestamp against
-   the clock; sticky and history-action activation are the booleans.
-   Where the timestamp is the unknown the record was born holding, each boolean holds that unknown too: its
-   initial value is whether the user interacted, which is the sticky question over the unknown (ua_flag_run).
-   The record keeps an invariant the walks below rely on: the timestamp is positive infinity exactly where has
-   sticky activation is false, because the notification writes both and the consumption leaves positive infinity
-   alone. */
+/* HTML §6.4.1's three values of a Window: the last activation timestamp (a DOMHighResTimeStamp, positive
+   infinity while never activated, negative infinity once consumed), has history-action activation and has
+   sticky activation. Only transient activation compares the timestamp with the clock.
+
+   Where the timestamp is the unknown the record was born with, each boolean holds that unknown too, and asking
+   it is the sticky question (ua_flag_run). An invariant the walks rely on: the timestamp is positive infinity
+   exactly where has sticky activation is false, because the notification writes both and the consumption leaves
+   positive infinity alone. */
 #define UA_LAST    "lastActivation"
 #define UA_HISTORY "hasHistoryActionActivation"
 #define UA_STICKY  "hasStickyActivation"
-/* The unknown the record was born holding, kept after a notification overwrites UA_LAST, so the answer a flow
-   settled about it can still be read (user_activation_unsettled). Written once, at the Window's document install. */
+/* The unknown the record was born with, kept after a notification overwrites UA_LAST, so that the answer a flow
+   settled about it can still be read (user_activation_unsettled). Written once, when the Window's document
+   installs. */
 #define UA_SOURCE  "activationSource"
 
-/* §6.4.1's TRANSIENT ACTIVATION DURATION — "a constant number indicating how long a user activation is
-   available for certain user activation-gated APIs", which the standard leaves to the user agent and bounds
-   only by intent: "expected to be at most a few seconds, so that the user can possibly perceive the link
-   between an interaction with the page and the page calling the activation-gated API". This user agent's is
-   five seconds. That is also what Chrome ships, which is confirmation and not the source — the source is the
-   sentence above, and five seconds is the largest value that still reads as "a few". */
+/* HTML §6.4.1's transient activation duration, "at most a few seconds". Five, as in Chrome. */
 #define UA_TRANSIENT_ACTIVATION_DURATION_MS 5000.0
 
-/* THE UNKNOWN, AND THE TWO PREDICATES OVER IT — see the header for why the initial timestamp is a source and
-   not a constant. The shape is what an @H record would display it as; the source identity is what the flow's
-   path constraint is keyed by, and it is the Window's: §6.4.1 gives each Window its own last activation
-   timestamp, and §6.4.2's notification activates a subset of the page's Windows (an ancestor chain and a
-   same-origin subtree), so a click in one frame leaves its sibling unactivated. UA_SRC followed by `@` and the
-   Window's document name (one realm per document in this engine) is that identity.
-   The OPERATION strings are the other half of the key (decide.c keys an outcome fork by source-then-operation),
-   so the two questions stay independent facts about one Window's source. */
+/* The unknown of one Window: its shape for a record, and its source identity, UA_SRC with `@` and the Window's
+   document name. It is the Window's own because a notification activates some of a page's Windows and not
+   others. decide.c keys a fork by source and then operation, so the two operation strings keep the two
+   questions apart. */
 #define UA_SHAPE       "{user has interacted}"
 #define UA_SRC         "window.userActivation"
 #define UA_OP_STICKY    "HTML §6.4.1 sticky activation"
 #define UA_OP_TRANSIENT "HTML §6.4.1 transient activation"
-/* A deferred Window that a consumption reached while nothing had been written for it: its realm adopts negative
+/* A deferred Window that a consumption reached before anything was written for it: its realm adopts negative
    infinity as the last activation timestamp and keeps its own unknown as has sticky activation. */
 #define UA_DEFERRED_CONSUMED_UNKNOWN 4
 
-/* THE TWO QUESTIONS user_activation_transient_run ASKS IN SEQUENCE, as the caller's phase byte spells them.
-   Zero is "ask the first", which is what a zeroed byte already reads as and what every answered question
-   leaves behind. */
+/* The two questions of user_activation_transient_run, in the caller's phase byte. Zero is the first. */
 enum { UA_PH_STICKY = 0, UA_PH_RECENT };
 
 /* The byte a deferred navigable carries beside its stored timestamp (window_proxy_deferred_activation): whether
-   §6.4.2's notification ran for its Window, and whether a history-action consumption ran after the last one. */
+   a notification ran for its Window, and whether a history-action consumption ran after the last one. */
 enum { UA_DEFERRED_NOTIFIED = 1, UA_DEFERRED_HISTORY_SPENT = 2 };
 
 static JSClassID g_slot = JS_INVALID_CLASS_ID;
 
-/* THIS REALM'S §6.4.1 RECORD. Owned — the caller frees. */
+/* This realm's record. Owned. */
 static JSValue ua_record(JSContext *ctx)
 {
     JSValue rec = realm_value_get(ctx, g_slot);
@@ -94,10 +82,8 @@ static JSValue ua_record(JSContext *ctx)
     return rec;
 }
 
-/* The last activation timestamp or the activation source, OWNED. Either a real number — a DOMHighResTimeStamp
-   this engine's own §6.4.2 notification wrote, or one of the two infinities — or a concolic: the source the
-   record was born holding ("the user may or may not have interacted and this engine has no way to see which"),
-   or a moment of an unknown clock a notification stored. */
+/* A timestamp of the record, owned: a number, or an unknown, which is the source it was born with or a moment
+   of an unknown clock that a notification stored. */
 static JSValue ua_ts(JSContext *ctx, const char *field)
 {
     JSValue rec = ua_record(ctx), v = JS_GetPropertyStr(ctx, rec, field);
@@ -121,9 +107,7 @@ static bool ua_is_source(JSContext *ctx, JSValueConst v)
     return same;
 }
 
-/* A TIMESTAMP THIS ENGINE KNOWS THE VALUE OF. Every caller has already established that the value is not the
-   unknown — by testing concolic_is, or by having written it itself — so a non-number here is a caller that
-   skipped that test and would otherwise coerce a source object to NaN and compare against it. */
+/* A timestamp the caller has found to be no unknown. */
 static double ua_number(JSContext *ctx, JSValueConst v)
 {
     double d = 0;
@@ -135,11 +119,8 @@ static double ua_number(JSContext *ctx, JSValueConst v)
     return d;
 }
 
-/* WRITTEN INTO THE REALM WHOSE WINDOW IT IS, which is why every writer below takes a realm rather than acting
-   on the asking one: §6.4.2's notification and consumptions each set the values of a SET of Windows, and
-   every one of them is a different realm in this agent. The write is an ordinary property write, so the heap
-   COW captures it into the running flow's delta — one arm consuming an activation leaves its sibling's.
-   `v` is CONSUMED. */
+/* Writes a field of `rctx`'s own Window, since a notification and a consumption each write a set of Windows.
+   The heap delta takes the write, so one arm's consumption is not its sibling's. `v` is consumed. */
 static void ua_set(JSContext *rctx, const char *field, JSValue v)
 {
     JSValue rec = ua_record(rctx);
@@ -148,17 +129,17 @@ static void ua_set(JSContext *rctx, const char *field, JSValue v)
     JS_FreeValue(rctx, rec);
 }
 
-/* §6.4.1's INITIAL LAST ACTIVATION TIMESTAMP — positive infinity, "indicating that W has never been
-   activated", carried as the EXAMPLE of the source it actually is. concolic_source_wrap is the seam: a host
-   with no source overlay (a conformance run) gets the bare positive infinity back and every question below is
-   plain arithmetic, so test262 sees the standard's own answers and forks nothing.
-   An arm that answers sticky activation true over this unknown assumes §6.4.2's activation notification steps
-   ran for this Window at a moment before the question; the close watcher manager is notified at the question
-   (ua_ask), where a recipe's replay performs that notification.
-   Named residual: not covered is the rest of that notification's set, the Window's ancestors and same-origin
-   descendants, which a real activation of this Window activates too. The next diff writes this Window's source
-   into each of their records still holding its own unknown, on the activated arm. Its absence shows as a world
-   in which a frame reads navigator.userActivation.hasBeenActive true while its parent reads false. */
+/* The initial timestamp: positive infinity as the example of a source, or alone in a host with no source
+   overlay, where every question below is arithmetic.
+
+   An arm that answers sticky activation true over it assumes that §6.4.2's notification ran for this Window
+   before the question. The close watcher manager is notified at the question (ua_ask), where a recipe's replay
+   performs that notification. */
+
+/* Named residual. Not covered: the rest of that notification's set, the Window's ancestors and same-origin
+   descendants. Next diff builds: this Window's source written into each of their records that still holds its
+   own unknown, on the activated arm. Absence shows as: a world in which a frame reads
+   navigator.userActivation.hasBeenActive true while its parent reads false. */
 static JSValue ua_never_activated(JSContext *ctx, uint32_t doc)
 {
     char *src = composef("%s@%s", UA_SRC, world_doc_name(doc));
@@ -171,22 +152,17 @@ static JSValue ua_never_activated(JSContext *ctx, uint32_t doc)
     return v;
 }
 
-/* ONE QUESTION OVER THE UNKNOWN, through the seam a step machine forks at. The operand is BORROWED for the
-   length of the request and the REALM'S RECORD is what owns it — the driver reads h->fork_over on the line
-   after this machine returns, with nothing running in between, and the record the value came from holds its own
-   reference for the life of the realm. So the local reference is released here on both paths.
-   Outcome 0 is the example's answer (no activation), the ordinary completion. */
-/* What the tool's activation of `ctx`'s Window, the newest act of `f`'s path, makes hold, stated on the act so the
-   recipe states no forced arm for it. A replay performs HTML §6.4.2 Processing model's activation notification steps
-   for the Window at the first read of its activation state (ua_flag_run), so §6.4.1's sticky question over the
-   Window's activation source answers activated (completion 1), and a transient question over that source answers
-   within the transient activation duration (completion 1): every activation moment that answer admits lies between
-   the duration before the question and the first read, a range holding the first read's own moment.
-   Named residual. Not covered: a transient question over the source that answered not within the duration, which
-   the recipe states as a forced arm the replay never asks, since its notification wrote a concrete timestamp. Next
-   diff builds: the activation's due point placed the duration before that question. Its absence shows as a re-fire
-   diverging on a forced arm never asked, on a path that read transient activation false and sticky activation true
-   of one Window. */
+/* What the tool's activation of `ctx`'s Window, the newest act of `f`'s path, makes hold, stated on the act so
+   the recipe states no forced arm for it. A replay performs §6.4.2's notification at the first read of the
+   Window's activation state (ua_flag_run), so the sticky question over its source answers activated (completion
+   1), and a transient one answers within the duration (completion 1): the moments that answer admits include
+   that read's own.
+
+   Named residual. Not covered: a transient question that answered not within the duration, which the recipe
+   states as a forced arm the replay never asks, since its notification wrote a concrete timestamp. Next diff
+   builds: the activation's due point placed the duration before that question. Absence shows as: a re-fire
+   diverging on a forced arm never asked, on a path that read transient activation false and sticky activation
+   true of one Window. */
 static void ua_act_entails(JSContext *ctx, Flow *f)
 {
     JSValue src = ua_ts(ctx, UA_SOURCE);
@@ -206,15 +182,15 @@ static void ua_act_entails(JSContext *ctx, Flow *f)
     JS_FreeValue(ctx, src);
 }
 
-/* The act a person performs for the activated arm of `ctx`'s Window's sticky question, or that a replay performs
-   where its recipe states it (ua_flag_run): an activation triggering input event in its document (§6.4.2), stated
-   with the Window's frame path, each step its container's locator in its parent's document, outermost first, and
-   what it entails (ua_act_entails). A modelled act is the tool's, so pushing it onto the running flow makes its
-   requests driven (flow_path_driven), as a modelled scroll's or close request's are. Pushed once per Window on a
-   path: an ask the flow's path already settled states nothing new, and answers false.
-   Named residual. Not covered: a Window whose ancestors a peer instance holds, whose path is stated from this
-   agent's outermost document. Next diff builds: the remaining path from the zone's frame-tree record. Its absence
-   shows as an activation act naming a frame path that does not start at the top-level document. */
+/* The act a person performs for the activated arm of `ctx`'s Window's sticky question, or a replay where its
+   recipe states it (ua_flag_run): an activation triggering input event in its document, with the Window's frame
+   path, each step its container's locator in its parent's document, outermost first, and what it entails
+   (ua_act_entails). A modelled act is the tool's, so its flow's requests are driven (flow_path_driven). Answers
+   false where the path already states it.
+
+   Named residual. Not covered: a Window with ancestors in a peer instance, whose path starts at this agent's
+   outermost document. Next diff builds: the rest of the path from the zone's frame-tree record. Absence shows
+   as: an activation act naming a frame path that does not start at the top-level document. */
 static bool ua_push_act(JSContext *ctx)
 {
     Flow *f = flow_running();
@@ -253,6 +229,13 @@ static bool ua_push_act(JSContext *ctx)
     return true;
 }
 
+/* One question over the unknown `last`, consumed here. Completion 0 is the example's answer, no activation. The
+   driver reads the operand after this returns, so another reference must hold it, as the record does for its
+   timestamp.
+
+   Named residual. Not covered: the current time as the operand. hr_time_current has just made it and nothing else
+   holds it, so the driver reads freed memory. Next diff builds: that value on the calling machine's state until the
+   answer. Absence shows as: isActive read in a timer whose delay was unknown, after a click, failing under ASan. */
 static int ua_ask(JSContext *ctx, JSStepHdr *h, JSValue last, const char *op, bool *out)
 {
     int arm = 0, rc;
@@ -264,34 +247,25 @@ static int ua_ask(JSContext *ctx, JSStepHdr *h, JSValue last, const char *op, bo
     JS_FreeValue(ctx, last);
     if (rc) return rc;
     *out = (arm == 1);
-    /* §6.4.2 step 5.4 for this Window, at the question: the moment the activated arm places the notification, as a
-       recipe's replay performs it (ua_flag_run), so both notify the close watcher manager after the same
-       establishes. */
+    /* §6.4.2 step 5.4 for this Window, at the question, where a replay performs it too (ua_flag_run): both
+       notify the close watcher manager after the same establishes. */
     if (arm == 1 && !strcmp(op, UA_OP_STICKY) && ua_push_act(ctx)) close_watcher_notify_user_activation(ctx);
     return 0;
 }
 
-/* §6.4.1's "current high resolution time given W" — HR-TIME §4's operation, over the event loop's one virtual
-   clock (core/timing/hr_time.h). It used to read that clock directly, which answered a DIFFERENT question:
-   §6.4.1 measures from W's own environment's TIME ORIGIN, and the raw clock is the unsafe shared current time,
-   so the two agree only while every environment's origin is zero. `ctx` IS the W the standard names — the
-   three questions below are asked of a Window and answered against a timestamp stored in that same Window's
-   record, so both ends of every comparison are measured from one origin. */
-/* AND IT IS A MOMENT AND NOT A `double`, for the same reason `last` is a value: the event loop's clock is a
-   moment, and once a timer set with an unknown `timeout` has fired the clock — and every duration measured
-   from it — is unknown external input (core/timing/event_loop.h). Which makes the three questions below
-   questions over TWO possibly-unknown operands rather than one, and each arm of each of them is a real
-   program: a page that believes it has a transient activation and one that does not. OWNED. */
+/* The current high resolution time given W (HR-TIME §4), `ctx` being W: a Window's timestamp and the time it is
+   compared with are measured from that Window's own time origin. */
+
+/* Owned, and a value: the event loop's clock is unknown once a timer set with an unknown timeout has fired. */
 static JSValue ua_now(JSContext *ctx)
 {
     return hr_time_current(ctx);
 }
 
-/* One of §6.4.1's two booleans of this realm's Window: the value where this engine wrote it, and otherwise the
-   sticky question over the activation source the field holds, which is the one fact both booleans start as.
-   A recipe's activation of this Window that is due here (act_replay_activation_due) is performed first, as §6.4.2
-   Processing model's activation notification steps: the first read of the Window's activation state is where the
-   path it was recorded on took it, and the steps write both booleans, so the read asks nothing. */
+/* One of the two booleans of this realm's Window: what this engine wrote, or else the sticky question over the
+   source the field holds. A recipe's activation that is due here (act_replay_activation_due) is performed
+   first, since the first read of the Window's activation state is where the recorded path took it. The
+   notification writes both booleans, so the read then asks nothing. */
 static int ua_flag_run(JSContext *ctx, JSStepHdr *h, const char *field, bool *out)
 {
     JSValue rec = ua_record(ctx), v = JS_GetPropertyStr(ctx, rec, field);
@@ -323,7 +297,6 @@ static int ua_flag_run(JSContext *ctx, JSStepHdr *h, const char *field, bool *ou
 
 int user_activation_sticky_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, bool *out)
 {
-    /* "When W's has sticky activation is true, then W is said to have sticky activation." */
     DCHECK(*phase == UA_PH_STICKY,
            "§6.4.1's sticky-activation question was asked on a phase byte the transient chain left mid-question "
            "— the two questions would then answer each other, since the second is only ever asked inside the "
@@ -333,11 +306,9 @@ int user_activation_sticky_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, boo
 
 int user_activation_transient_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, bool *out)
 {
-    /* "When the current high resolution time given W is greater than or equal to the last activation timestamp
-       in W, and less than the last activation timestamp in W plus the transient activation duration" — a
-       conjunction, asked left to right so no flow holds "recently but never". The first conjunct is has sticky
-       activation: a timestamp is a moment the clock has already passed, or an infinity, and it is positive
-       infinity exactly where the boolean is false (the record's invariant). */
+    /* A conjunction asked left to right, so no flow holds "recently but never". The first conjunct is has
+       sticky activation: a timestamp is a moment the clock has passed, or an infinity, and it is positive
+       infinity exactly where that boolean is false. */
     JSValue last;
     int rc;
 
@@ -346,7 +317,7 @@ int user_activation_transient_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, 
 
         rc = ua_flag_run(ctx, h, UA_STICKY, &sticky);
         if (rc) return rc;
-        if (!sticky) {                      /* the first conjunct is false, so the second is never asked */
+        if (!sticky) {                      /* the second conjunct is never asked */
             *out = false;
             return 0;
         }
@@ -364,7 +335,7 @@ int user_activation_transient_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, 
         DCHECK(l != INFINITY, "§6.4.1's transient question reached a never-activated timestamp in a Window whose "
                               "has sticky activation is true — the notification writes both, and the consumption "
                               "leaves positive infinity alone");
-        if (l == -INFINITY) {               /* consumed: the infinite past plus the duration is still before now */
+        if (l == -INFINITY) {               /* consumed */
             *out = false;
             *phase = UA_PH_STICKY;
             return 0;
@@ -381,13 +352,12 @@ int user_activation_transient_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, 
         }
     }
     if (rc) return rc;
-    *phase = UA_PH_STICKY;                  /* the chain is finished; the byte is ready for the next question */
+    *phase = UA_PH_STICKY;                  /* ready for the next question */
     return 0;
 }
 
 int user_activation_history_action_run(JSContext *ctx, JSStepHdr *h, uint8_t *phase, bool *out)
 {
-    /* "When W's has history-action activation is true, then W is said to have history-action activation." */
     DCHECK(*phase == UA_PH_STICKY, "§6.4.1's history-action question was asked on a phase byte left mid-question");
     return ua_flag_run(ctx, h, UA_HISTORY, out);
 }
@@ -401,63 +371,33 @@ bool user_activation_unsettled(JSContext *wctx)
     if (JS_IsBool(history)) return false;
     DCHECK(ua_is_source(wctx, history), "a §6.4.1 history-action boolean holds neither a boolean nor its realm's "
                                         "activation source — the install writes one of the two");
-    /* Completion 1 of ua_ask's sticky question is "activated"; either completion settled is an answer. */
+    /* Completion 1 of the sticky question is "activated"; either one settled is an answer. */
     unsettled = solver_outcome_settled(history, UA_OP_STICKY, 2) < 0;
     JS_FreeValue(wctx, history);
     return unsettled;
 }
 
-/* ---- §6.4.2's PROCESSING MODEL ------------------------------------------------------------------------------
- *
- * THE TWO WALKS ARE DIFFERENT SETS ON PURPOSE, and the standard says so in a note: "an activation consumption
- * changes (to false) the transient activation states for all browsing contexts in the page, but an activation
- * notification changes (to true) the states for a subset of those browsing contexts. The exhaustive nature of
- * consumption here is deliberate: it prevents malicious sites from making multiple calls to an activation
- * consuming API from a single user activation (possibly by exploiting a deep hierarchy of iframes)." So the
- * notification walks ancestors plus SAME-ORIGIN descendants, and both consumptions walk the whole page from
- * the top-level traversable down, cross-origin frames included. Sharing one walk between them would have been
- * the security hole the note names. */
+/* ---- HTML §6.4.2 Processing model ------------------------------------------------------------------------------ */
 
-/* HTML §6.4.2 Processing model's activation notification step 5, for one window: four sub-steps. 5.1 sets the
-   last activation timestamp; 5.2 and 5.3 set the has history-action activation and has sticky activation
-   booleans; 5.4 notifies §6.10.2's close watcher manager, which §6.10.2 gives to the Window, so §6.12's popovers
-   and §4.11.4's dialogs establish into it without the CloseWatcher interface. */
+/* The two walks take different sets, as the standard's note says: a notification activates the ancestors and
+   the same-origin descendants, and a consumption spends the activation of every browsing context of the page,
+   so that a hierarchy of frames cannot spend one interaction many times. */
+
+/* Step 5 of the activation notification steps, for one Window: 5.1 the timestamp, 5.2 and 5.3 the booleans, 5.4
+   its close watcher manager (HTML §6.10.2). */
 static void ua_activate(JSContext *rctx)
 {
-    /* Step 5.1 — and this is the write that turns the unknown into a fact. Once a trusted input event has
-       reached this Window, this engine has OBSERVED the activation and its timestamp is an ordinary number, so
-       every one of §6.4.1's three questions is arithmetic from here and nothing forks over it again.
-       THE MOMENT IS THIS WINDOW'S OWN, and that is why it is read here rather than passed in. §6.4.2
-       Processing model's step 5.1 sets "window's last activation timestamp to THE CURRENT HIGH RESOLUTION
-       TIME", which HR-TIME §4 defines only
-       given a global object — and §6.4.1 then reads it back through `ua_now` given that same Window. Each
-       Window in this walk has its own environment and therefore its own TIME ORIGIN, so one number computed in
-       the initiating document and written into every frame of the page would be a duration measured from one
-       origin and compared against another: an ancestor created before this document would report an activation
-       in its own future, and §6.4.1's transient-activation window would be shifted by the difference.
-       "AN ORDINARY NUMBER" IS NOW CONDITIONAL, AND THE FIRST PARAGRAPH SAID IT WAS NOT. The moment this
-       stores is the current high resolution time, which is a MOMENT — unknown external input once a timer set
-       with an unknown `timeout` has moved the event loop's clock there (core/timing/event_loop.h). So the
-       observation is still real (a trusted input event DID reach this Window) while WHEN it happened may not
-       be, and §6.4.1's three questions go on forking over the stored value exactly as they fork over the
-       clock. Storing the value is what keeps those two facts apart; flattening it here would report an
-       activation at a moment nothing computed. */
+    /* Read for this Window and not handed in, because each Window measures from its own time origin. */
     ua_set(rctx, UA_LAST, ua_now(rctx));
     ua_set(rctx, UA_HISTORY, JS_TRUE);   /* step 5.2 */
     ua_set(rctx, UA_STICKY, JS_TRUE);    /* step 5.3 */
-    /* Step 5.4 — "Notify the close watcher manager about user activation given window." It is THIS window's
-       manager, which is why it takes the same realm step 5.1 wrote: §6.4.2's step 5 walks a SET of Windows and
-       every one of them is a different realm in this agent, so a manager notified out of the asking realm
-       would raise one Window's allowance for another Window's interaction. */
     close_watcher_notify_user_activation(rctx);
 }
 
-/* §6.4.2 step 5 for the active window of `proxy`, a navigable of this agent: its realm's record where the realm is
-   built, and otherwise the navigable's deferred values (window_proxy_deferred_activation), stored as the unsafe
-   moment so the realm adopts the timestamp measured from its own time origin when it is built (user_activation_
-   adopt). A realm is never built from this walk: materializing every navigable a frontier created in order to
-   look at it is the heap exhaustion the deferral exists to avoid. Answers the realm, or NULL for a deferred
-   navigable, which shows its initial about:blank and has no child navigables (window_proxy_materialized). */
+/* Step 5 for the active window of `proxy`, a navigable of this agent. Where its realm is not built, the
+   navigable keeps the values as the unsafe moment, and the realm adopts them (user_activation_adopt): a walk
+   that built every deferred realm it looked at would exhaust the heap. Answers the realm, or NULL for a
+   deferred navigable, which has no child navigables. */
 static JSContext *ua_activate_navigable(JSContext *ctx, JSValueConst proxy)
 {
     JSContext *rctx;
@@ -481,13 +421,12 @@ static JSContext *ua_activate_navigable(JSContext *ctx, JSValueConst proxy)
     return rctx;
 }
 
-/* §6.4.2 step 3 across an instance boundary. `parent` is a peer instance's navigable, the parent of this agent's
-   navigable `below`, so its active window and every ancestor above it are the peer's to activate. The notification
-   crosses as the routed record `useractivation.notify <parent's document> <world> <marks> <below's document>
-   <activated>` and the posting flow's clock, where `activated` names the Document the input event is dispatched in.
-   The zone routes it only after checking its own frame-tree record (host/src/session.rs's route_activation), and
-   the instance holding the parent performs step 5 there and walks on (user_activation_route), as Chromium's browser
-   process propagates a frame's activation to the frame tree's other renderer processes. */
+/* Step 3 across an instance boundary. `parent`, the parent of this agent's navigable `below`, is a peer's, and
+   so is the rest of the ancestor walk. The routed record is `useractivation.notify <parent's document> <world>
+   <marks> <below's document> <activated>` with the posting flow's clock, `activated` naming the Document the
+   input event is dispatched in. The zone routes it only after its own frame-tree record agrees
+   (host/src/session.rs's route_activation), and the instance holding the parent goes on from there
+   (user_activation_route). */
 static void ua_post_ancestor(JSContext *ctx, JSValueConst parent, JSValueConst below, const char *activated)
 {
     Flow *f = flow_running();
@@ -509,10 +448,7 @@ static void ua_post_ancestor(JSContext *ctx, JSValueConst parent, JSValueConst b
     free(head);
 }
 
-/* STEP 3 — "Extend windows with the active window of each of document's ancestor navigables". NO ORIGIN FILTER:
-   a cross-origin ancestor is activated too, which is what makes a click inside an advertisement's frame count
-   as an interaction with the page that embeds it. The walk is this agent's while the ancestors are; the first
-   ancestor a peer holds takes the rest of it. `activated` names the Document the event is dispatched in. */
+/* Step 3: the ancestor navigables, whatever their origin. The first one a peer holds takes the rest of the walk. */
 static void ua_notify_ancestors(JSContext *ctx, JSValueConst self, const char *activated)
 {
     JSValue below = JS_DupValue(ctx, self), p = window_proxy_parent_navigable(ctx, self);
@@ -531,19 +467,12 @@ static void ua_notify_ancestors(JSContext *ctx, JSValueConst self, const char *a
         p = next;
     }
     JS_FreeValue(ctx, below);
-    JS_FreeValue(ctx, p);   /* JS_UNDEFINED at the top of the tree — window_proxy.h's engine-walk spelling */
+    JS_FreeValue(ctx, p);   /* JS_UNDEFINED at the top of the tree */
 }
 
-/* STEP 4 — "Extend windows with the active window of each of document's descendant navigables, filtered to
-   include only those navigables whose active document's origin is same origin with document's origin".
-   The filter does not prune the subtree, and that is why a cross-origin descendant is a cross-instance gap the
-   walk asserts rather than a case to skip past: a same-origin grandchild under a cross-origin child is
-   a descendant navigable whose active document is same origin, so it is in this set, and skipping the child
-   would silently drop everything under it. Within one instance the filter is therefore always true — an
-   instance is an origin-keyed agent cluster — which is asserted rather than assumed, because a filter that
-   cannot fail and a filter that is not evaluated look identical afterwards.
-   THE STACK IS A JS ARRAY, the shape navigable.c's tree walk already uses: no C recursion, so a document nested
-   as deeply as a page cares to nest it costs heap and not stack. */
+/* Step 4: the descendant navigables whose active document is same origin. A cross-origin child does not end its
+   subtree's part in the set, since a same-origin grandchild under it is in it. The stack is a JS Array, so
+   nesting costs heap and not C stack. */
 static void ua_notify_descendants(JSContext *ctx, JSContext *from)
 {
     JSValue stack = JS_NewArray(ctx);
@@ -562,18 +491,18 @@ static void ua_notify_descendants(JSContext *ctx, JSContext *from)
         bool same;
 
         JS_DefinePropertyValueUint32(ctx, stack, ntop, JS_UNDEFINED, JS_PROP_C_W_E);
-        /* A DESTROYED NAVIGABLE IS NOT A DESCENDANT NAVIGABLE — §7.5.10 step 6 made its browsing context null,
-           so it has no active document for the walk to reach and no active window to activate. */
+        /* HTML §7.5.10 step 6 has made its browsing context null, so it has no active window. */
         if (window_proxy_destroyed(kid)) {
             JS_FreeValue(ctx, kid);
             continue;
         }
-        /* A peer instance's navigable is cross-origin with this document (a child is held in this agent exactly
-           when it is same origin with it, navigable.c's child_in_this_agent), so the filter leaves it out.
-           Named residual. Not covered: this agent's own same-origin documents nested under a cross-origin child,
-           which the walk reaches only through that child. Next diff builds: their notification, posted through
-           the zone, whose frame-tree record names the documents under the peer's navigable. Absence shows as: a
-           frame same origin with the clicked document, nested in a cross-origin frame, reporting no activation. */
+        /* A peer's navigable is cross-origin with this document, since a same-origin child is held by this
+           agent.
+
+           Named residual. Not covered: this agent's documents nested under a cross-origin child. Next diff
+           builds: their notification, posted through the zone, whose frame-tree record names the documents
+           under the peer's navigable. Absence shows as: a frame same origin with the clicked document, nested
+           in a cross-origin frame, reporting no activation. */
         if (window_proxy_is_remote(kid)) {
             JS_FreeValue(ctx, kid);
             continue;
@@ -600,13 +529,11 @@ void user_activation_notify(JSContext *ctx)
 {
     JSValueConst self = document_window_proxy(ctx);
 
-    /* STEP 1. A document that is not fully active is not being interacted with: it is not the active document
-       of a navigable in the tree, so there is no input path to it at all. */
     DCHECK(document_fully_active(ctx),
            "§6.4.2 step 1: an activation notification was performed for a Document that is not FULLY ACTIVE — "
            "a trusted input event is dispatched into the navigable's active document and nothing else");
     DCHECK(window_proxy_is(self), "§6.4.2's activation notification ran in a realm with no navigable");
-    ua_activate(ctx);                             /* step 2: « document's relevant global object » */
+    ua_activate(ctx);                             /* step 2 */
     ua_notify_ancestors(ctx, self, world_doc_name(window_proxy_doc(self)));   /* step 3 */
     ua_notify_descendants(ctx, ctx);              /* step 4 */
 }
@@ -619,19 +546,20 @@ void user_activation_route(JSContext *rctx, const char *tail)
            "a routed activation notification carried no activated document — the zone parses the record "
            "ua_post_ancestor writes, its parent's document, world, marks, child's document and activated document");
     ua_activate(rctx);   /* step 5 for this ancestor's active window */
-    ua_notify_ancestors(rctx, document_window_proxy(rctx), activated + 1);   /* step 3, the ancestors above it */
+    ua_notify_ancestors(rctx, document_window_proxy(rctx), activated + 1);   /* step 3 above it */
 }
 
-/* THE TWO CONSUMPTIONS' SHARED SET — steps 1-4 of both: "If W's navigable is null, then return"; the top-level
-   traversable; "the inclusive descendant navigables of top's active document"; the active window of each.
-   `history` picks which of the two fields step 5 writes, because the two algorithms differ in that one line
-   and writing the walk twice would be two chances to get the SET wrong — and the set is the half of this that
-   is a security property.
-   The transient consumption's step 5 condition, "if window's last activation timestamp is not positive
-   infinity", is that Window's has sticky activation (the record's invariant). Where the boolean still holds the
-   Window's unknown, both answers leave the Window without transient activation, so the walk writes negative
-   infinity and keeps the unknown as has sticky activation: a later transient question asks the sticky one
-   first and finds the timestamp consumed in its activated arm. So the walk asks nothing and cannot suspend. */
+/* Both consumptions: the inclusive descendant navigables of the top-level traversable's active document, and
+   `history` says which field step 5 writes. The transient one's condition, a timestamp that is not positive
+   infinity, is that Window's has sticky activation. Where that is still unknown, either answer leaves the
+   Window without transient activation, so the walk writes negative infinity and keeps the unknown: it asks
+   nothing and cannot suspend.
+
+   Named residual. Not covered: a navigable a peer instance holds, which the assert below refuses, so the
+   activated arm of `open(url)` in a page with a cross-origin frame stops a dev build, and a release build
+   spends nothing in the peer. Next diff builds: the consumption posted through the zone, as ua_post_ancestor
+   posts the notification. Absence shows as: a cross-origin frame's isActive staying true after its parent
+   opened a window, where Chrome 159 answers false. */
 static void ua_consume_page(JSContext *ctx, bool history)
 {
     JSValueConst self = document_window_proxy(ctx);
@@ -663,10 +591,9 @@ static void ua_consume_page(JSContext *ctx, bool history)
                "would leave it holding an activation this page has already spent; POST the consumption to the "
                "instance holding that document exactly as a cross-instance read is posted");
         if (!window_proxy_materialized(nav)) {
-            /* A Window whose realm is deferred: step 5 writes the navigable's deferred values, which its realm
-               adopts when it is built (user_activation_adopt). Where nothing wrote them it is born holding the
-               activation source this realm's record holds, so `sticky` answers for it as for any Window holding
-               it. It has no child navigables. */
+            /* A deferred Window has no child navigables. Step 5 writes the values its realm adopts when it is
+               built. Where nothing was written yet, it is born with its own unknown, which
+               UA_DEFERRED_CONSUMED_UNKNOWN keeps as its sticky activation. */
             JSValueConst last;
             uint8_t flags;
 
@@ -684,12 +611,9 @@ static void ua_consume_page(JSContext *ctx, bool history)
         }
         nctx = window_proxy_realm(ctx, nav);
         if (history) {
-            /* "set window's has history-action activation to false" */
             ua_set(nctx, UA_HISTORY, JS_FALSE);
         } else {
-            /* "if window's last activation timestamp is not positive infinity, then set it to negative
-               infinity" — a Window that was never activated STAYS never-activated, so a consumption cannot
-               hand a page sticky activation it never earned. */
+            /* A Window that was never activated stays so: a consumption gives no sticky activation. */
             JSValue rec = ua_record(nctx), flag = JS_GetPropertyStr(nctx, rec, UA_STICKY);
             JSValue last = ua_ts(nctx, UA_LAST);
             bool unknown = !JS_IsBool(flag);
@@ -738,73 +662,41 @@ void user_activation_adopt(JSContext *rctx, JSValueConst last, uint8_t flags)
     if (flags & UA_DEFERRED_CONSUMED_UNKNOWN)   /* has sticky activation stays the Window's unknown */
         ua_set(rctx, UA_LAST, JS_NewFloat64(rctx, -INFINITY));
     if (!JS_IsUndefined(last)) {
-        /* Step 5.1's "current high resolution time" given this Window at the notification's moment, or the
-           consumption's negative infinity; step 5.3's sticky activation holds either way. */
+        /* Step 5.1's time measured from this Window's origin, or the consumption's negative infinity. Has
+           sticky activation is true either way. */
         ua_set(rctx, UA_LAST, consumed ? JS_NewFloat64(rctx, -INFINITY) : hr_time_relative(rctx, last));
         ua_set(rctx, UA_STICKY, JS_TRUE);
     }
     if (flags & UA_DEFERRED_HISTORY_SPENT) ua_set(rctx, UA_HISTORY, JS_FALSE);
     else if (notified) ua_set(rctx, UA_HISTORY, JS_TRUE);   /* step 5.2 */
     /* Step 5.4. No close watcher of this Window existed before its realm, so its manager is the initial one, on
-       which a second notification with no group established between changes nothing. */
+       which a second notification with nothing established between changes nothing. */
     if (notified) close_watcher_notify_user_activation(rctx);
 }
 
-/* ---- §6.4.4's UserActivation INTERFACE -----------------------------------------------------------------------
- *
- *   [Exposed=Window] interface UserActivation {
- *     readonly attribute boolean hasBeenActive;
- *     readonly attribute boolean isActive;
- *   };
- *
- * THE OBJECT CARRIES NO STATE OF ITS OWN, and that is the standard's shape rather than a stub: both getters
- * read "this's relevant global object", so the state they answer from is the record above and what the object
- * IS is the identity a page holds and brand-checks. It is minted with the realm below — §6.4.4 says "upon
- * creation of the Window object" — so the [SameObject] guarantee comes from the realm slot rather than from a
- * cache in navigator.c's getter, and no flow can make its own first read into every sibling's baseline. */
+/* ---- HTML §6.4.4 The UserActivation interface ------------------------------------------------------------------ */
+
+/*   [Exposed=Window] interface UserActivation {
+       readonly attribute boolean hasBeenActive;
+       readonly attribute boolean isActive;
+     };
+
+   One object per Window, made with its realm, so the same object answers every read of
+   navigator.userActivation. The state is the record above. */
 static JSClassID g_ua_class;
 static JSClassID g_obj_slot = JS_INVALID_CLASS_ID;
 
-/* THE RECORD — the Window §6.4.4's getters answer about, carried by the UserActivation rather than looked up
- * from the realm the getter was DEFINED in.
- *
- * WHY. §6.4.4 says "The hasBeenActive getter steps are to return true if this's relevant global object has
- * sticky activation" and "The isActive getter steps are to return true if this's relevant global object has
- * transient activation" — the subject is THIS's global. A C member runs in the realm that DEFINED it
- * (js_call_c_function sets `ctx = p->u.cfunc.realm`), so a getter reading the per-realm §6.4.1 record answered
- * about whichever realm's prototype the call went through.
- *
- * THE ASSERT THAT STOOD HERE WAS A PAGE-HELD ABORT SWITCH: it compared the receiver against this realm's own
- * UserActivation and DCHECKed them equal, and a receiver is PAGE-SUPPLIED INPUT, which a DCHECK may never
- * stand on. `Object.getOwnPropertyDescriptor(UserActivation.prototype, "isActive").get
- * .call(otherFrame.navigator.userActivation)` is two lines of ordinary JavaScript and ended the process.
- * `ua_brand` answers Web IDL §3.7.6's question one line above every caller and is the whole of what §3.7.6 asks.
- *
- * ITS REMEDY CLAUSE NAMED A DIFFERENT MECHANISM AND IS RECORDED AS WRONG RATHER THAN QUIETLY DROPPED, because
- * a reader who re-derives it will build it. It said to "hand each realm's UserActivation its navigable's
- * WindowProxy once §7.4 has built one, resolve it with window_proxy_realm, and read the timestamps out of THAT
- * realm". A WINDOWPROXY IS THE WRONG HANDLE FOR THIS FACT, and the difference is not a simplification: HTML
- * §7.2.3 makes a WindowProxy's realm FOLLOW its navigable across a navigation, so an object resolved through
- * one would start answering about a document that replaced the one it belongs to. §6.4.4's subject is "this's
- * relevant global object", and this object is minted with its Window and belongs to that Window for its whole
- * life, so the handle is the REALM. core/frame/bar_prop.c reaches the opposite conclusion for `visible` and is
- * right to: that member's answer is a fact about the NAVIGABLE, which does move on. The clause also gated the
- * repair on §7.4 having built a WindowProxy, and nothing here needs one.
- *
- * `global` IS WHAT MAKES `realm` SAFE, and it is a declared JSValue edge rather than a `JS_DupContext`: a
- * context reference hung off an opaque is invisible to gc_decref and would make the realm permanently
- * uncollectable, while a live global is a live realm because its members hold counted references to the realm
- * that defined them. core/timing/performance.c states that reasoning at its own record. */
+/* Which Window the object is about: "this's relevant global object". A getter called on another frame's object
+   runs in the realm that defined it, so the realm is the receiver's and is kept here. It is the realm and not a
+   WindowProxy, which would go on to the document that replaced this one. */
 typedef struct {
-    JSContext *realm;    /* the W §6.4.1's timestamps are stored for. NOT a counted reference */
-    JSValue    global;   /* "this's relevant global object" — OWNED, and what holds `realm` up */
+    JSContext *realm;    /* not counted: `global` keeps it alive */
+    JSValue    global;   /* owned. A context reference held here would hide from the collector and keep the
+                            realm forever */
 } UserActivationRec;
 
 
-/* WEB IDL §3.7.6 Attributes' BRAND CHECK. `UserActivation.prototype.isActive` read off a plain object is a
-   TypeError, and
-   a page tells that apart from `false` — which is the whole reason the members cannot be plain data properties
-   on the one object. */
+/* Web IDL §3.7.6's brand check, which throws for any other receiver. */
 static bool ua_brand(JSContext *ctx, JSValueConst this_val)
 {
     DCHECK(g_ua_class != 0, "a UserActivation getter ran before user_activation_init declared the class — the "
@@ -815,16 +707,14 @@ static bool ua_brand(JSContext *ctx, JSValueConst this_val)
     return false;
 }
 
-/* The accessor every member reaches the record through. The record is written once, by its mint before
-   JS_SetOpaque, and never again, so it answers const, has no write accessor and is never captured. */
+/* The record is written once, before the object leaves its mint, so it is const and never captured. */
 static const UserActivationRec *ua_rec(JSValueConst v)
 {
     const UserActivationRec *r = g_ua_class ? JS_GetOpaque(v, g_ua_class) : NULL;
     return r;
 }
 
-/* JS_GetAnyOpaque and not JS_GetOpaque in BOTH — core/agent_state.h's rule: the collector dispatched here
-   THROUGH the class, so the id is a fact it already has and must not look up. */
+/* JS_GetAnyOpaque, because the collector came here through the class (core/agent_state.h). */
 static void ua_finalizer(JSRuntime *rt, JSValue val)
 {
     JSClassID id = 0;
@@ -849,9 +739,7 @@ static void ua_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
     JS_MarkValue(rt, r->global, mark_func);
 }
 
-/* "THIS's RELEVANT GLOBAL OBJECT" — the W §6.4.4's two getters are about, ANSWERED off the receiver rather
-   than asserted about. Every assert here stands on a value THIS component wrote at the mint, which is the only
-   thing a DCHECK may stand on; the receiver's own brand is a TypeError one line above every caller. */
+/* The Window that §6.4.4's getters answer about. */
 static JSContext *ua_environment(JSValueConst this_val)
 {
     const UserActivationRec *r = ua_rec(this_val);
@@ -864,36 +752,19 @@ static JSContext *ua_environment(JSValueConst this_val)
     return r->realm;
 }
 
-/* §6.4.4's TWO GETTERS, AND THEY ARE STEP MACHINES — which for a getter that takes no arguments and runs none
- * of the page's code needs saying, because the reason is neither of those. It is that the answer may be
- * UNKNOWN, and a question over an unknown FORKS: the getter has to be able to hand this flow one answer while
- * a sibling flow is snapshotted holding the other, and step_fork_run is the seam that does it. A plain C getter
- * cannot — it would take one arm silently, and `if (navigator.userActivation.isActive)` would then explore one
- * of its two branches and delete the other.
- *   IT IS ALSO WHAT KEEPS THE PAGE'S ANSWER AND THE ENGINE'S THE SAME ONE. `showPicker()` asks §6.4.1's
- * transient question through this same seam, so both are the one predicate in the flow's path constraint: a
- * page that reads `isActive` and then calls `showPicker()` cannot be told yes and then throw NotAllowedError.
- * Handing the page a concolic instead would have keyed its own `if` by the bare source, which is a DIFFERENT
- * predicate from the engine's, and the two would disagree in half the worlds.
- *
- *   §6.4.4 The UserActivation interface states both:
- *   "The hasBeenActive getter steps are to return true if this's relevant global object has sticky activation,
- *    and false otherwise."
- *   "The isActive getter steps are to return true if this's relevant global object has transient activation,
- *    and false otherwise." */
+/* The two getters are step machines because their answer can be unknown: this flow takes one answer and a
+   sibling the other. showPicker() asks the same question through the same seam, so a page that read isActive
+   true is not refused by it. */
 #define UA_GET_STAGES(X) \
     X(UA_GET_ASK, "HTML §6.4.4 the hasBeenActive / isActive getter steps (this's relevant global object's " \
                   "§6.4.1 sticky / transient activation state)")
 enum { IDL_STEP_STAGE_BASE(UA_GET_STAGES) UA_GET_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const UA_GET_STEPS[] = { UA_GET_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* WHICH OF THE TWO GETTERS, as the magic one declaration carries — they are one algorithm over §6.4.1's two
-   boolean states, and a second machine would be a second copy of the brand check and the realm assert. */
+/* which getter, as the magic of its declaration */
 enum { UA_GET_STICKY = 0, UA_GET_TRANSIENT };
 
-/* THE ONLY STATE EITHER GETTER HOLDS: which of the transient chain's two questions is outstanding. It holds no
-   JSValue at all, so there is nothing for the visit to trace and nothing for a teardown to release — declared
-   rather than omitted, because a machine with no `visit` is refused at registration. */
+/* The phase byte is all the state there is, so the visit has nothing to name. */
 typedef struct { uint8_t phase; } UaGetState;
 
 static void ua_get_visit(JSContext *ctx, void *st, JSStepVisit *v) { (void)ctx; (void)st; (void)v; }
@@ -910,15 +781,7 @@ static int ua_get_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
     JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == UA_GET_ASK, "a UserActivation getter resumed into a stage §6.4.4 does not have");
     if (!ua_brand(ctx, hdr->this_val)) return -1;
-    /* THE W IS THE RECEIVER'S, AND `ctx` IS THE CALL'S. §6.4.4's two getters are about "this's relevant global
-       object", so the Window whose §6.4.1 timestamps are read is the one THIS belongs to — while the brand's
-       TypeError above and the boolean below belong to the realm that made the call. That split is what the
-       deleted assert was standing in for.
-       IT IS THE `ctx` PARAMETER OF `*_run` AND NOT A NEW ARGUMENT, because that parameter ALREADY means the W:
-       `ua_now`'s own declaration says so in as many words — "`ctx` IS the W the standard names — the three
-       questions below are asked of a Window and answered against a timestamp stored in that same Window's
-       record, so both ends of every comparison are measured from one origin". Passing the receiver's realm
-       makes that sentence true for the one call shape it was not true for; it does not widen the contract. */
+    /* The Window is the receiver's. The brand's TypeError and the answer are the calling realm's. */
     rc = (magic == UA_GET_TRANSIENT)
              ? user_activation_transient_run(ua_environment(hdr->this_val), hdr, &s->phase, &state)
              : user_activation_sticky_run(ua_environment(hdr->this_val), hdr, &s->phase, &state);
@@ -934,16 +797,13 @@ static int g_id_has_been_active = -1, g_id_is_active = -1;
 
 JSValue user_activation_object(JSContext *ctx)
 {
-    return realm_value_get(ctx, g_obj_slot);   /* OWNED — realm_value_get asserts the realm ran its install */
+    return realm_value_get(ctx, g_obj_slot);   /* owned */
 }
 
 /* ---- the declaration and the per-realm record ----------------------------------------------------------- */
 
-/* ONE RECORD PER REALM, BUILT WITH THE REALM. §6.4.1's values belong to a Window and a Window is created with
-   its realm, so the record is written here and not lazily on the first read: a record built on first touch
-   would be built inside whichever flow happened to ask first, and that flow's baseline would become every
-   other flow's. §6.4.4's prototype, interface object and Window-associated object are built here for the same
-   reason and in the same breath — they are this Window's, and §3.7 gives every realm its own. */
+/* The record and the interface's objects are made with the realm. Made on a first read, they would belong to
+   whichever flow read first. */
 static void user_activation_install_realm(JSContext *ctx)
 {
     JSValue rec = JS_NewObjectProto(ctx, JS_NULL);
@@ -951,8 +811,7 @@ static void user_activation_install_realm(JSContext *ctx)
     UserActivationRec *r;
 
     CHECK(!JS_IsException(rec), "user activation: OOM building a realm's §6.4.1 record");
-    /* The record's four values are written by user_activation_install_document, which knows the Window's
-       document name its source identity is composed from. */
+    /* Its values are user_activation_install_document's, which knows the Window's document name. */
     realm_value_set(ctx, g_slot, rec);
 
     prev = JS_GetClassProto(ctx, g_ua_class);
@@ -968,27 +827,20 @@ static void user_activation_install_realm(JSContext *ctx)
     idl_install_accessor_step(ctx, proto, "isActive", g_id_is_active, -1);
     JS_SetClassProto(ctx, g_ua_class, JS_DupValue(ctx, proto));
 
-    /* §3.7.1's INTERFACE OBJECT, on THIS realm's global. §6.4.4 declares no constructor, so `new
-       UserActivation()` is a TypeError — and its presence is what tells a feature-detecting bundle that the
-       interface exists at all, which is exactly the gate this component was built to stop lying about. */
+    /* There is no constructor, so `new UserActivation()` is a TypeError. */
     global = JS_GetGlobalObject(ctx);
     idl_define_global_property_reference(ctx, global, "UserActivation",
                                          idl_interface_object(ctx, "UserActivation", proto));
     JS_FreeValue(ctx, global);
 
-    /* "Upon creation of the Window object, its associated UserActivation must be set to a new UserActivation
-       object created in the Window object's relevant realm." */
     obj = JS_NewObjectProtoClass(ctx, proto, g_ua_class);
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(obj), "the Window's associated UserActivation could not be allocated");
-    /* THE RECORD, ATTACHED BEFORE THE OBJECT LEAVES THIS FUNCTION — which is what ua_environment's "a branded
-       object without one came from a second mint that does not exist" rests on, and there is no second mint.
-       The quoted sentence above is why the realm written here is the right one: the object is "created in the
-       Window object's relevant realm", so the realm it is installed into IS the W it answers about. */
+    /* Attached before the object leaves this function, which ua_environment relies on. */
     r = lexbor_calloc(1, sizeof *r);
     CHECK(r != NULL, "this realm's UserActivation record could not be allocated");
     r->realm = ctx;
-    r->global = JS_GetGlobalObject(ctx);   /* OWNED by the record from here */
+    r->global = JS_GetGlobalObject(ctx);   /* owned by the record */
     JS_SetOpaque(obj, r);
     realm_value_set(ctx, g_obj_slot, obj);
 }
@@ -999,29 +851,15 @@ void user_activation_init(JSContext *ctx)
 
     DCHECK(g_slot == JS_INVALID_CLASS_ID, "user_activation_init ran twice — the record's slot is declared once per AGENT");
     g_slot = realm_value_declare(ctx, "HTML §6.4.1 the Window's user activation values");
-    /* THE CLASS IS BOTH THE PER-REALM PROTOTYPE SLOT AND THE BRAND: the one object per realm WEARS it, so
-       §3.7.6 Attributes' check is a class-id comparison and a page cannot forge one. */
+    /* The one object per realm has this class, so the class id is the brand. */
     JS_NewClassID(JS_GetRuntime(ctx), &g_ua_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_ua_class, &d) == 0,
           "UserActivation: the per-realm prototype slot could not be declared");
-    /* AND THE CLASS IS AGENT STATE BESIDE THE TWO SLOTS BELOW, UNDER THE SAME ROW. It is minted inside
-       core/platform.c's declare column by the same allocator realm_value_declare draws from, so leaving it
-       undeclared is a class id that column minted and this browser was never told about — the direction
-       that file's conservation identity aborts on. */
     agent_state_class("element", &g_ua_class, "HTML §6.4.4's UserActivation class");
     g_obj_slot = realm_value_declare(ctx, "HTML §6.4.4 the Window's associated UserActivation");
-    /* THE TWO GETTERS ARE ONE DECLARATION WITH TWO MAGICS — declared once per AGENT, like every other member,
-       because the id a declaration returns is the RUNTIME's and a per-realm declaration would mint the machine
-       once per document. */
     g_id_has_been_active = idl_getter_id_step(ctx, &UA_GET_DECL, UA_GET_STICKY);
     g_id_is_active = idl_getter_id_step(ctx, &UA_GET_DECL, UA_GET_TRANSIENT);
-    /* WHAT THIS COMPONENT HOLDS FOR THE AGENT, DECLARED — core/agent_state.h. The row is `element` and
-       NOT this file: HTML §6.4 is declared from html_form_declare, which
-       element_init reaches through html_element_init, so element_free is the release that reaches
-       this one, and a sub-component names the row that releases it. The slot is a CLASS ID —
-       core/realm.c's realm_value_declare mints one — taken inside core/platform.c's declare column
-       and named to no declaration, which is the direction that file's conservation identity aborts
-       on. */
+    /* Declared under `element`, the row whose release reaches this file, through html_form_declare. */
     agent_state_realm_slot("element", &g_slot,
                            "HTML §6.4.1's per-realm user-activation values slot");
     agent_state_realm_slot("element", &g_obj_slot,
@@ -1032,10 +870,13 @@ void user_activation_init(JSContext *ctx)
 void user_activation_install_document(JSContext *ctx, uint32_t doc)
 {
     JSValue rec = ua_record(ctx), had = JS_GetPropertyStr(ctx, rec, UA_SOURCE);
-    /* The unknown is baked into the baseline: whether the user has interacted with this Window is not a fact any
-       flow established, so a value minted on the first read would make whichever flow asked first the source of
-       every sibling's answer. The two booleans start as that same unknown, or as false where a host with no
-       source overlay gives the plain positive infinity. */
+    /* The unknown is in the realm's baseline: made on a first read, it would be whichever flow asked first. The
+       booleans start as the same unknown, or false where there is no source overlay.
+
+       Named residual. Not covered: sticky activation carried over a navigation to a same-origin document (HTML
+       §6.4.1). Next diff builds: the old Window's has sticky activation handed to the new record by the
+       navigation. Absence shows as: hasBeenActive answering false on the page a clicked same-origin link
+       opened, where Chrome 159 answers true. */
     JSValue src = ua_never_activated(ctx, doc);
     bool unknown = concolic_is(src);
 
@@ -1052,17 +893,9 @@ void user_activation_install_document(JSContext *ctx, uint32_t doc)
 
 void user_activation_free(void)
 {
-    /* The RECORDS, the prototypes, the interface objects and the Window-associated objects are the realms' —
-       each is released with its context, and a UserActivation's own record goes with it through ua_finalizer.
-       What the agent holds is the two slots, and a slot id is a class id in a runtime that is going away with
-       it. */
+    /* What the realms hold goes with them. The slots are put back by agent_state_undo with the `element` row. */
     g_id_has_been_active = -1;
     g_id_is_active = -1;
-    /* THE TWO SLOTS ARE NOT PUT BACK HERE ANY MORE. They are declared under `element`, whose release ends
-       in agent_state_undo — one reset, computed from the registry that already holds each one's address
-       and its kind. Lines here as well would be a SECOND resetter beside that one, which is the pair
-       core/agent_state.h's undo exists to stop being kept by hand. */
-    /* AND THE CASCADE REACHED THIS FILE — the claim that entitles element_free's last line to put this
-       file's slot back. See core/agent_state.h's agent_state_reached. */
+    /* This claims that the release reached this file (core/agent_state.h). */
     agent_state_reached("element");
 }
