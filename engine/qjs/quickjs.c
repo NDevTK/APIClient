@@ -24203,6 +24203,13 @@ enum { ITHP_START = 0, ITHP_DROP_SKIP, ITHP_EMIT, ITHP_FLATMAP_SRC, ITHP_FLATMAP
        ITHP_FLATMAP_ITER_READ, ITHP_FLATMAP_ITER_CALL, ITHP_FLATMAP_NEXT_READ };
    /* ITHP_FLATMAP_CB: `res` is the flatMap mapper's result */   /* ITHP_CB_DONE: the map/filter callback ran ON THE TRAMP; `res` is its result */
 static int js_iter_helper_step(JSContext *ctx, JSIteratorHelperData *it, JSValue res, JSValue *out);
+/* The record of the helper `p`, captured for the running world: every drive starts here, and what it writes until it
+   delivers is then that world's. */
+static inline JSIteratorHelperData *js_iter_helper_reach(JSContext *ctx, JSObject *p)
+{
+    cow_capture_iter(ctx, p);
+    return p->u.iterator_helper_data;
+}
 /* A lazy helper's CALLBACK threw. The helper object is GC-owned (it IS the JS-visible iterator), so there is
    nothing to free — only the re-entrancy flag its step raised, exactly as the helper's own abrupt arm clears it.
    Its source is closed by the helper's own return/throw, not here. A release does not call it. */
@@ -27273,7 +27280,7 @@ static bool tramp_unwrap_iter_next(JSValueConst *piter, JSValueConst *pnext) {
            wrapped iterator would see an argument the wrapper would have swallowed. */                    \
         if (JS_IsUninitialized(darg)) tramp_unwrap_iter_next(&(diter), &(dnext));                        \
         if (iter_helper_drive_ready((dnext), (diter))) {                                              \
-            JSIteratorHelperData *dh_ = JS_VALUE_GET_OBJ(diter)->u.iterator_helper_data;                 \
+            JSIteratorHelperData *dh_ = js_iter_helper_reach(ctx, JS_VALUE_GET_OBJ(diter));              \
             dh_->executing = 1; dh_->resume_pc = ITHP_START;                                             \
             dh_->drive_mode = ITH_CONSUME; dh_->consumer = (statep); dh_->consumer_kind = (kindc);        \
             ir.cont_st = dh_;                                                                                \
@@ -33465,7 +33472,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        driven by do_iter_helper_step, and calling it in place is the iterdrive DCHECK.
                        The same question the ONE .next() drive asks — a sequence asks it too, because a sequence
                        can hold an iterator (AggregateError's errors walk) exactly as a consumer can. */
-                    JSIteratorHelperData *dh = JS_VALUE_GET_OBJ(ir.call_argv[-2])->u.iterator_helper_data;
+                    JSIteratorHelperData *dh = js_iter_helper_reach(ctx, JS_VALUE_GET_OBJ(ir.call_argv[-2]));
                     dh->executing = 1; dh->resume_pc = ITHP_START;
                     dh->drive_mode = ITH_CONSUME; dh->consumer = ir.cd_outer; dh->consumer_kind = ir.cd_outer_kind;
                     ir.cd_outer = NULL; ir.cd_outer_kind = CONT_NONE;
@@ -38320,7 +38327,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        && JS_VALUE_GET_OBJ(ir.call_argv[-2])->u.iterator_helper_data != NULL,
                        "the iterator-helper drive was entered with a receiver that is not a live helper");
                 JSObject *hp = JS_VALUE_GET_OBJ(ir.call_argv[-2]);
-                JSIteratorHelperData *it = hp->u.iterator_helper_data;
+                JSIteratorHelperData *it = js_iter_helper_reach(ctx, hp);
                 DCHECK(ith_mode != ITH_FOROF || ith_off <= -3,
                        "a for-of helper drive carries no enum_rec offset");
                 ir.tramp_cont_forof = 0; ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE;
@@ -80992,6 +80999,7 @@ static int js_iter_helper_return_step(JSContext *ctx, void *st, JSValue cb_resul
         it = JS_GetOpaque2(ctx, s->hdr.this_val, JS_CLASS_ITERATOR_HELPER);
         if (!it)
             return -1;
+        cow_capture_iter(ctx, JS_VALUE_GET_OBJ(s->hdr.this_val));
         if (it->executing) {   /* GeneratorValidate: a source .next() re-entered its own helper */
             JS_ThrowTypeError(ctx, "Iterator Helper is already running");
             return -1;
@@ -83475,7 +83483,10 @@ static JSValue js_iterator_zip_keyed_fini(JSContext *ctx, void *st, bool take_re
 
 static JSIteratorZipData *js_iter_zip_data(JSContext *ctx, JSValueConst this_val)
 {
-    return JS_GetOpaque2(ctx, this_val, JS_CLASS_ITERATOR_ZIP);
+    JSIteratorZipData *it = JS_GetOpaque2(ctx, this_val, JS_CLASS_ITERATOR_ZIP);
+
+    if (it) cow_capture_iter(ctx, JS_VALUE_GET_OBJ(this_val));
+    return it;
 }
 
 static int js_iter_zip_drive_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
@@ -88283,7 +88294,10 @@ static const char *const js_iter_concat_next_steps[] = { CONCAT_PH_STAGES(JS_STE
 
 static JSIteratorConcatData *js_iter_concat_data(JSContext *ctx, JSValueConst this_val)
 {
-    return JS_GetOpaque2(ctx, this_val, JS_CLASS_ITERATOR_CONCAT);
+    JSIteratorConcatData *it = JS_GetOpaque2(ctx, this_val, JS_CLASS_ITERATOR_CONCAT);
+
+    if (it) cow_capture_iter(ctx, JS_VALUE_GET_OBJ(this_val));
+    return it;
 }
 
 /* the current pair is done: drop it and its live iterator, and move on to the next one */
@@ -88419,7 +88433,8 @@ static JSValue js_iter_concat_next_fini(JSContext *ctx, void *st, bool take_resu
     JSIterConcatNext *s = st;
     JSValue r = take_result ? s->result : JS_UNDEFINED;
     if (take_result) s->result = JS_UNDEFINED;
-    if (s->held) {   /* the re-entrancy guard is lowered however the walk ended */
+    /* The re-entrancy guard is lowered however the walk ended; a released flow's goes with its own delta. */
+    if (s->held && !JS_StepReleased()) {
         JSIteratorConcatData *it = JS_GetOpaque(s->self, JS_CLASS_ITERATOR_CONCAT);
         DCHECK(it != NULL, "Iterator.concat: the receiver lost its data before its guard was lowered");
         it->running = false;
@@ -88513,7 +88528,7 @@ static JSValue js_iter_concat_return_fini(JSContext *ctx, void *st, bool take_re
     JSIterConcatReturn *s = st;
     JSValue r = take_result ? s->result : JS_UNDEFINED;
     if (take_result) s->result = JS_UNDEFINED;
-    if (s->held) {
+    if (s->held && !JS_StepReleased()) {
         JSIteratorConcatData *it = JS_GetOpaque(s->self, JS_CLASS_ITERATOR_CONCAT);
         DCHECK(it != NULL, "Iterator.concat: the receiver lost its data before its guard was lowered");
         it->running = false;
@@ -89634,6 +89649,7 @@ static void js_regexp_attach(JSContext *ctx, JSRegExp *re, JSString *pattern, JS
 }
 
 #include "quickjs-builtin-regexp.inc.h"
+#include "quickjs-iter-record.inc.h"
 #include "quickjs-builtin-json.inc.h"
 #include "quickjs-builtin-reflect.inc.h"
 #include "quickjs-builtin-proxy.inc.h"
