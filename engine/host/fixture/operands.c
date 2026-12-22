@@ -256,7 +256,9 @@ static void probes_operands(const char *js, Probe *tab, int *n) {
        whole assertion. A 0 here while `w` carries `read` says the pulling world reached §4.9.5 and came back
        with no fill (or forked downstream of a read this statement does not fork); a 0 here while `w` does NOT
        carry `read` is that world lost, and the clause above is the one that names it. */
-    fold_value_only(&bsmin_tt, &bsmin_why, js, "/api/bsdone", "d", "false",
+    /* Undriven: in the two refusing worlds the reaction is a function no path called, so the tool drives it over an
+       unknown argument, whose `done` is that argument's member. */
+    fold_row(&bsmin_tt, &bsmin_why, param_value_only_undriven(js, "/api/bsdone", "d", "false"),
                     "the pulling world settled without a chunk: /api/bsdone's `d` is not exactly `false`. Read it "
                     "against /api/bsmin's `w` — with `read` present this is §4.9.5's fill answering `done` true or "
                     "answering twice, and with `read` absent it is the clause above's lost world showing up a "
