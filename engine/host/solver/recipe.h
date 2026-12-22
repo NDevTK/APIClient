@@ -28,8 +28,8 @@
    keep the order the fired path performed them in; every other kind is a set, written sorted by its fields. */
 typedef enum {
     /* F sink source root chain: the finding the recipe fires — solve.c's sink class name, the injection identity
-       a payload is substituted at, the declared browser source the bytes arrive through, and that root's derived
-       rows (concolic_source_chain; an empty field for none). */
+       a payload is substituted at, the declared browser source the bytes arrive through, and the derived
+       rows of that root and of each gate's source (concolic_source_chain; an empty field for none). */
     RECIPE_FINDING = 'F',
     /* P piece*: the payload delivered at the source, a pieced value whose witness markers are `@w` slots; a
        request finding's has none, since its fire is the request leaving for the attacker's host. */

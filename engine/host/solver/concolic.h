@@ -1428,9 +1428,10 @@ void        concolic_declare_json_source(const char *src, const char *parent, co
    member read off it (concolic_exotic_get) roots at the row one member longer. Otherwise it is
    concolic_new_derived over `text`. Either way it is a JSON value (concolic_mark_json_value). */
 JSValue     concolic_new_json_parse(JSContext *ctx, JSValueConst text, JSValue value);
-/* `root`'s derived rows, root to base, as text concolic_declare_source_chain re-declares (owned), or NULL for a
-   root with none. What a parked candidate carries so its resume re-derives the rows before install. */
-char       *concolic_source_chain(const char *root);
+/* The derived rows of `root` and of each of the `n` further sources `more` (concolic_set_gates' sources), each
+   chain source to base, as text concolic_declare_source_chain re-declares (owned), or NULL where none has any.
+   What a parked delivery or a recipe carries, so the rows it is composed through exist before it is installed. */
+char       *concolic_source_chain(const char *root, char *const *more, int n);
 void        concolic_declare_source_chain(const char *chain);
 /* `payload` behind `lead` filler units, composed through `root`'s derived rows down to its first keyed row or its
    base, behind `head` where it reached the base: the bytes a PoC states beside its deliveryKey. Owned. */

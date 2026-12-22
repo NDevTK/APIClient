@@ -287,6 +287,13 @@ char *witness_verify_gates_text(const char *key) {
     return out;
 }
 
+char *witness_verify_chain(const char *key, const char *src) {
+    const Verify *v = find(key);
+
+    DCHECK(v != NULL, "the rows of a verification this session never queued or resumed were asked for");
+    return concolic_source_chain(src, v ? v->gsrc : NULL, v ? v->ng : 0);
+}
+
 const char *witness_verify_head(const char *key) {
     const Verify *v = find(key);
 

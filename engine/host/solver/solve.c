@@ -2155,7 +2155,7 @@ char *solve_record_recipe(JSContext *ctx, const char *head, char *const *gsrc, c
     r->sink = reclaim_strdup(SOLVE_RECIPE_RECORD);
     r->src = reclaim_strdup(f->cand_src);
     r->root = reclaim_strdup(f->cand_src);
-    r->chain = concolic_source_chain(f->cand_src);
+    r->chain = concolic_source_chain(f->cand_src, gsrc, ngate);
     r->head = head ? reclaim_strdup(head) : NULL;
     CHECK(r->sink && r->src && r->root && (!head || r->head), "solve: OOM composing a record's recipe");
     for (int i = 0; i < ngate; i++) recipe_add_gate(r, gsrc[i], gval[i]);
@@ -2189,7 +2189,7 @@ static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
     r->sink = reclaim_strdup(sink_name(e->sink));
     r->src = reclaim_strdup(f->cand_src);
     r->root = reclaim_strdup(e->root);
-    r->chain = concolic_source_chain(e->root);
+    r->chain = concolic_source_chain(e->root, f->cand_gsrc, f->cand_gn);
     r->head = f->cand_head ? reclaim_strdup(f->cand_head) : NULL;
     CHECK(r->sink && r->src && r->root && (!f->cand_head || r->head), "solve: OOM composing a fired recipe");
     r->lead = f->cand_lead;

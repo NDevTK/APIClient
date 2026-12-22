@@ -690,6 +690,16 @@ static DeliveryCompose *park_compose_unhex(const char *p, const char *end)
        where the marker runs, so a rebuilt flow records one only by observing it. */
 static void park_compose_hex(const DeliveryCompose *dc);
 
+/* The derived rows a delivery is composed through (concolic_source_chain; consumed), `-` for none, and the
+   separator after them: a resume declares them before it installs the delivery (park_chain_declare). */
+static void park_chain(char *chain)
+{
+    if (chain) park_hex(chain);
+    else park_str("-");
+    park_str(",");
+    free(chain);
+}
+
 static void park_rec_cand(const Flow *f, long id)
 {
     char head[96];
@@ -736,16 +746,7 @@ static void park_rec_cand(const Flow *f, long id)
        be kept in step with. Two characters a byte is the price of never being right about a set of bytes. */
     park_hex(root);
     park_str(",");
-    /* The root's derived rows, `-` for a root with none: the resume re-declares them before the candidate is
-       installed (concolic_declare_source_chain), since each is a derivation of what the record names. */
-    {
-        char *chain = concolic_source_chain(root);
-
-        if (chain) park_hex(chain);
-        else park_str("-");
-        park_str(",");
-        free(chain);
-    }
+    park_chain(concolic_source_chain(root, f->cand_gsrc, f->cand_gn));
     /* The world's further deliveries (flow_deliveries_text), `-` for none: inputs the candidate runs under, so
        a record without them would resume a verification as the unsolved fire it verifies. */
     {
@@ -804,8 +805,8 @@ static void park_rec_cand(const Flow *f, long id)
 }
 
 /* A witness verification (solver/witness_verify.h): `v<seg>,<reward>,<hex src>,<hex key>,<hex head>|-,<hex
-   further sources>,<hex composition>|-,<hex payload>`. Its substitution crosses as bytes for park_rec_cand's
-   reason, its key as hex because it is length-prefixed text holding a page's path, its URL head (`-` for none)
+   further sources>,<hex rows>|-,<hex composition>|-,<hex payload>`. Its substitution crosses as bytes for
+   park_rec_cand's reason, its key as hex because it is length-prefixed text holding a page's path, its URL head (`-` for none)
    and its further sources (witness_verify_gates_text) because the facets and the delivery they were composed from
    belong to the flow that queued it, and the payload stays last for the same reason it does there. A flow still
    composing its delivery writes its composition's recipe (delivery_compose_recipe) and no head and no
@@ -860,6 +861,7 @@ static void park_rec_vfy(const Flow *f, long id)
         free(gt);
     }
     park_str(",");
+    park_chain(witness_verify_chain(fire_target_key(&f->fire), f->cand_src));
     park_compose_hex(f->compose);
     park_str(",");
     if (f->cand_payload) park_hex(f->cand_payload);
@@ -4268,6 +4270,23 @@ static const char *park_comma(const char *p)
     return p + 1;
 }
 
+/* Declares the rows park_chain wrote at `q`, so the delivery they belong to is composed at its base component;
+   answers the field after them. */
+static const char *park_chain_declare(const char *q, const char *end)
+{
+    const char *b = q;
+
+    while (q < end && *q != ',') q++;
+    CHECK(q < end, "cold: a parked delivery ends at its rows, before its payload");
+    if (!(q - b == 1 && *b == '-')) {
+        char *chain = park_unhex(b, q);
+
+        concolic_declare_source_chain(chain);
+        free(chain);
+    }
+    return park_comma(q);
+}
+
 /* THE CROSS-TIER NAME OF A FROZEN DECISION CHAIN, READ THROUGH ONE SPELLER — park_reward's discipline applied
    to the field beside it, and the argument for it is the same one with a sharper consequence: the reward
    decides where a rebuilt flow stands in the ORDER, and this decides WHICH PATH it stands on.
@@ -6977,6 +6996,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                                 "residue from a build whose 'v' record carried no such field; drop it and re-seed");
                 gt = park_unhex(gb, q);
                 q = park_comma(q);
+                q = park_chain_declare(q, end);
                 {
                     const char *cb = q;
 
@@ -7068,23 +7088,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                    "left of where this reader looks for it. Drop the residue and let the frontier re-seed");
             root = park_unhex(rb, q);
             q = park_comma(q);
-            {
-                const char *cb;
-
-                for (cb = q; q < end && *q != ','; q++)
-                    ;
-                DCHECK(q < end, "a parked @S candidate has no field after its root's row chain — a residue from "
-                                "a build whose 'c' record carried no chain field; drop it and re-seed");
-                /* The rows are derivations of what the record names: declared before the candidate is installed
-                   at its first switch-in, so its delivery is at the chain's base component. */
-                if (!(q - cb == 1 && *cb == '-')) {
-                    char *chain = park_unhex(cb, q);
-
-                    concolic_declare_source_chain(chain);
-                    free(chain);
-                }
-                q = park_comma(q);
-            }
+            q = park_chain_declare(q, end);
             {
                 const char *db;
 

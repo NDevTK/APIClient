@@ -63,6 +63,9 @@ int   witness_verify_gates(const char *key, char *const **srcs, char *const **va
 /* `key`'s further sources as one text witness_verify_resumed reads back (the cold tier's field), each head empty
    while the delivery is composed; owned. */
 char *witness_verify_gates_text(const char *key);
+/* The derived rows (concolic_source_chain) `key`'s delivery at `src` and its further sources are composed through,
+   or NULL for none; owned. */
+char *witness_verify_chain(const char *key, const char *src);
 /* Mints a flow for every queued verification not yet seeded. Called at the pick beside solve_seed_candidates,
    so a verification is a member of the one frontier. Returns how many flows it added. */
 int   witness_verify_seed(JSContext *ctx);

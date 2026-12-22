@@ -9832,42 +9832,50 @@ static char *row_segment(const char *name)
     return out;
 }
 
-char *concolic_source_chain(const char *root)
+/* The derived rows from `row` to its base, appended to `*out`. */
+static void source_chain_put(int row, char **out, size_t *len)
 {
-    int row = root ? root_declared_row(root) : -1;
-    char *out = NULL;
-    size_t len = 0;
-
     /* A getter row and its component are declared by their owner at its init, so the chain stops there. */
     while (row >= 0 && g_srcs[row].parent && !g_srcs[row].getter) {
         const char *kind = g_srcs[row].key ? "k" : g_srcs[row].json ? "j" : "n";
         const char *param = g_srcs[row].key ? g_srcs[row].key : g_srcs[row].json ? g_srcs[row].json : g_srcs[row].path;
         size_t add = strlen(g_srcs[row].src) + strlen(g_srcs[row].parent) + strlen(param) + 6;
-        char *grown = realloc(out, len + add + 1);
+        char *grown = realloc(*out, *len + add + 1);
 
         CHECK(grown != NULL, "concolic: OOM spelling a row chain");
-        out = grown;
-        len += (size_t)snprintf(out + len, add + 1, "%s%s\x1f%s\x1f%s\x1f%s", len ? "\x1e" : "", kind,
-                                g_srcs[row].src, g_srcs[row].parent, param);
+        *out = grown;
+        *len += (size_t)snprintf(*out + *len, add + 1, "%s%s\x1f%s\x1f%s\x1f%s", *len ? "\x1e" : "", kind,
+                                 g_srcs[row].src, g_srcs[row].parent, param);
         row = src_row(g_srcs[row].parent, strlen(g_srcs[row].parent));
     }
+}
+
+char *concolic_source_chain(const char *root, char *const *more, int n)
+{
+    char *out = NULL;
+    size_t len = 0;
+
+    if (root) source_chain_put(root_declared_row(root), &out, &len);
+    for (int i = 0; i < n; i++) source_chain_put(src_row(more[i], strlen(more[i])), &out, &len);
     return out;
 }
 
 void concolic_declare_source_chain(const char *chain)
 {
-    char *copy = reclaim_strdup(chain), *rec[64];
+    char *copy = reclaim_strdup(chain), **rec;
     int n = 0, i;
 
-    CHECK(copy != NULL, "concolic: OOM re-declaring a row chain");
+    for (const char *p = chain; p; p = strchr(p, '\x1e'), p = p ? p + 1 : NULL) n++;
+    rec = reclaim_malloc((size_t)n * sizeof *rec);
+    CHECK(copy != NULL && rec != NULL, "concolic: OOM re-declaring a row chain");
+    n = 0;
     for (char *p = copy; p; ) {
         char *e = strchr(p, '\x1e');
-        DCHECKF(n < 64, "a parked row chain holds more than %d rows", 64);
-        if (n < 64) rec[n++] = p;
+        rec[n++] = p;
         if (e) *e++ = 0;
         p = e;
     }
-    /* Declared base side first: each row's parent must already be one. */
+    /* From the last row back: each chain runs source to base, and a row's parent is declared before it. */
     for (i = n - 1; i >= 0; i--) {
         char *f[4], *p = rec[i];
         int k;
@@ -9880,6 +9888,7 @@ void concolic_declare_source_chain(const char *chain)
         else if (!strcmp(f[0], "j")) concolic_declare_json_source(f[1], f[2], f[3]);
         else concolic_declare_named_source(f[1], f[2], f[3]);
     }
+    free(rec);
     free(copy);
 }
 
