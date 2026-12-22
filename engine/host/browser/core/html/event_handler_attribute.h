@@ -55,4 +55,7 @@ void event_handler_attribute_parser_created(lxb_dom_element_t *el);
  * tree by the time this runs. */
 void event_handler_attribute_parsed(JSContext *ctx, lxb_dom_node_t *root);
 
+/* The same steps for the copy that DOM §4.4 "Interface Node"'s clone a single node appended attributes to. */
+void event_handler_attribute_cloned(JSContext *ctx, lxb_dom_node_t *copy);
+
 #endif

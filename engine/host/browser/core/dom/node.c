@@ -55,6 +55,7 @@
 #include "core/dom/names.h"   /* DOM §1.4's valid attribute local name, for §4.13's setAttribute and toggleAttribute */
 #include "core/xml/xml_pseudo_attr.h" /* §4.13's update attributes from data */
 #include "core/html/custom_elements.h"
+#include "core/html/event_handler_attribute.h"
 #include "core/html/html_form_named.h"   /* HTML §4.10.3's form wrapper class */
 #include "core/html/html_select.h"       /* HTML §4.10.7's select wrapper class */
 #include "core/html/html_script.h"
@@ -2918,6 +2919,7 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
         /* HTML §2.5.6's cloning steps, whatever `subtree` is. The nonce is copied from the slot, which the
            attribute no longer matches once the document is connected. */
         nonce_attribute_cloned(ctx, s->src, s->cnode);
+        event_handler_attribute_cloned(ctx, s->cnode);
         hdr->stage = base + NODE_CLONE_PHASE_CHILDREN;
         if (content && content->first_child) {
             /* Walk the template's contents next. The template's own children come after them. */

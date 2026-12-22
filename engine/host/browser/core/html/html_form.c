@@ -983,7 +983,7 @@ static const char *form_pick_encoding(lxb_dom_element_t *form)
    more than the bytes: the action is a URL the page's own code may have written, so the solver has to be able
    to ask that attribute for its TAINT — and asking the attribute means knowing which of the two this lookup
    chose. Re-deciding it at that caller would be a second copy of §4.10.19.6's order, and the two copies would
-   stop agreeing the first time either moved. Both may be NULL.
+   stop agreeing the first time either moved. NULL where neither element has it. Either may be NULL.
    THE FALL-THROUGH IS DECIDED BY PRESENCE, not by whether the attribute has a value buffer. "When omitted, they
    default to the values given on the corresponding attributes on the form element" — and `<button formaction="">`
    is not omitted: a submitter that overrides with the empty string keeps it (`formmethod=""` is an INVALID
@@ -1011,6 +1011,8 @@ static const char *submitter_attr_from(JSContext *ctx, JSValueConst submitter, l
         v = attr_of(form, fallback, plen);
         return v ? v : "";
     }
+    if (pfrom) *pfrom = NULL;
+    if (pname) *pname = NULL;
     return NULL;
 }
 

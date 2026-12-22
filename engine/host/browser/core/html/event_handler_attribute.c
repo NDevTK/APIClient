@@ -188,3 +188,8 @@ void event_handler_attribute_parsed(JSContext *ctx, lxb_dom_node_t *root)
     for (n = root; n; n = shadow_root_next_in_shadow_including(ctx, n, root))
         if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) eha_created(ctx, lxb_dom_interface_element(n));
 }
+
+void event_handler_attribute_cloned(JSContext *ctx, lxb_dom_node_t *copy)
+{
+    if (copy->type == LXB_DOM_NODE_TYPE_ELEMENT) eha_created(ctx, lxb_dom_interface_element(copy));
+}

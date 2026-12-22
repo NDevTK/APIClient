@@ -1489,9 +1489,11 @@ static int handler_current_run(JSContext *ctx, EhCompile *c, JSValueConst target
     }
     h = JS_GetPropertyStr(ctx, map, type);
     body = uncompiled_body(ctx, h);
-    /* Steps 3.1 and 3.2: no browsing context, or a sandbox without scripts. The handler stays in the map. Asked
-       before the probe starts and not when it resumes. */
+    /* Steps 3.1 and 3.2: no browsing context, or a sandbox without scripts. The standard keeps the handler; Chrome
+       159.0.8154.112 makes it null, so an element whose handler was asked for in a template's contents has none once
+       it is inserted. Asked before the probe starts and not when it resumes. */
     if (!JS_IsUndefined(body) && c->stage == 0 && g_handler_terms->scripts_refused(ctx, target)) {
+        JS_SetPropertyStr(ctx, map, type, JS_NULL);
         JS_FreeValue(ctx, body);
         JS_FreeValue(ctx, h);
         JS_FreeValue(ctx, map);
