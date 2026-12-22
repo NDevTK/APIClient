@@ -6380,6 +6380,10 @@ static JSValue idl_mint_plain_getter(JSContext *ctx, JSValueConst target, const 
 /* §3.4.2 [LegacyLenientSetter]'s setter and its declaration table. */
 static JSValue idl_lenient_set(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic);
 static int idl_lenient_setter_declare(IdlThisIs is, const char *iface, const char *member);
+/* The declaration tables of a [Replaceable] member's `target` and of a getter on the global. */
+static int idl_replaceable_target_declare(IdlThisIs is, const char *iface);
+static void idl_declare_global_getter(JSContext *ctx, JSValueConst target, const char *name,
+                                      IdlGetter getter, int getter_magic);
 /* The receiver check of a plain C attribute getter, and its declaration table. */
 static JSValue idl_this_attribute_get(JSContext *ctx, JSValueConst this_val, int magic);
 static int idl_this_getter_declare(IdlGetter getter, int magic, IdlThisIs is,
@@ -6709,6 +6713,8 @@ void idl_set_global_ancestor_terms(JSValue (*proto_of_realm)(JSContext *ctx), Id
     g_ancestor_proto_of_realm = proto_of_realm;
     g_ancestor_this_is = this_is;
     g_ancestor_iface = iface;
+    /* The brand of the ancestor's [Replaceable] members, which no Window realm's install declares. */
+    if (iface != NULL) (void)idl_replaceable_target_declare(this_is, iface);
 }
 
 JSValue idl_global_member_target_at(JSContext *ctx, JSValueConst global, const char *name,
@@ -6900,6 +6906,7 @@ void idl_install_accessor_exposed_at(JSContext *ctx, JSValueConst target, const 
                                      IdlGetter getter, int getter_magic, int setter_stepid,
                                      IdlExposure exposure, const char *at_file, int at_line)
 {
+    idl_declare_global_getter(ctx, target, name, getter, getter_magic);
     /* §3.3.13 [SecureContext]: the member is not there, so `name in target` is false. */
     if (!idl_exposed(ctx, exposure)) return;
     /* The caller's site: idl_install_accessor here would expand IDL_SITE to this line. */
@@ -6916,6 +6923,7 @@ static void idl_define_accessor(JSContext *ctx, JSValueConst target, const char 
     JSAtom a;
     JSValue g = JS_UNDEFINED, st = JS_UNDEFINED;
 
+    idl_declare_global_getter(ctx, target, name, getter, getter_magic);
     /* §3.7.6's exposure step, once for the plain, [SecureContext], no-user-code and [LegacyUnforgeable] forms. */
     if (idl_global_member_refused(ctx, target, name, at_file, at_line)) return;
     IDL_NOTE_MEMBER(ctx, target, name);
@@ -7038,6 +7046,7 @@ void idl_install_accessor_lenient_setter_at(JSContext *ctx, JSValueConst target,
     JSAtom a;
     JSValue g, st;
 
+    idl_declare_global_getter(ctx, target, name, getter, getter_magic);
     /* §3.7.6's exposure step */
     if (idl_global_member_refused(ctx, target, name, at_file, at_line)) return;
     IDL_NOTE_MEMBER(ctx, target, name);
@@ -7147,6 +7156,14 @@ static JSValue idl_attribute_this(JSContext *ctx, JSValueConst this_val, const c
     return JS_ThrowTypeError(ctx, "'%s' called on an object that does not implement interface Window", name);
 }
 
+/* An installed function finds its row by an index in its magic, which a flow graph writes as it is for another
+   process of this build to read. So every row is declared by the end of the agent's first document's install, in
+   the one order of that install, and an install declares its row before the exposure steps that may refuse it. */
+#define IDL_DCHECK_ROW_BEFORE_SEAL(name_)                                                                          \
+    DCHECKF(!g_sealed, "`%s` was first declared after the agent's first document was installed, so its table index "  \
+                       "depends on which realm this process built next: declare it before the exposure step that "    \
+                       "refused it in the first realm, as idl_declare_global_getter does", name_)
+
 /* A plain C getter on the global has no pool entry, so it is minted over this wrapper, which runs §3.7.6's
    opening steps (idl_attribute_this) and then the member's own getter. The install says that the target is the
    realm's global; which interface that is differs by realm, so it is asked at the read.
@@ -7177,6 +7194,7 @@ static int idl_global_attr_declare(IdlGetter getter, int magic, const char *name
     for (i = 0; i < g_gattr_n; i++)
         if (g_gattr[i].getter == getter && g_gattr[i].magic == magic && strcmp(g_gattr[i].name, name) == 0)
             return i;
+    IDL_DCHECK_ROW_BEFORE_SEAL(name);
     if (g_gattr_n == g_gattr_cap) {
         int cap = g_gattr_cap ? g_gattr_cap * 2 : 32;
         IdlGlobalAttr *t = lexbor_realloc(g_gattr, (size_t)cap * sizeof *t);
@@ -7218,6 +7236,14 @@ static JSValue idl_global_attribute_get(JSContext *ctx, JSValueConst this_val, i
     r = a->getter(realm ? realm : ctx, js, a->magic);   /* step 1.1.3 */
     JS_FreeValue(ctx, js);
     return r;
+}
+
+/* A member of the global is declared whether or not this realm exposes it. */
+static void idl_declare_global_getter(JSContext *ctx, JSValueConst target, const char *name,
+                                      IdlGetter getter, int getter_magic)
+{
+    if (getter != NULL && idl_target_is_realm_global(ctx, target))
+        (void)idl_global_attr_declare(getter, getter_magic, name);
 }
 
 /* The one mint of a plain C attribute getter, so none on a global misses §3.7.6's opening steps. */
@@ -7280,6 +7306,7 @@ static int idl_this_getter_declare(IdlGetter getter, int magic, IdlThisIs is,
         if (g_tgetter[i].getter == getter && g_tgetter[i].magic == magic && g_tgetter[i].is == is &&
             strcmp(g_tgetter[i].iface, iface) == 0 && strcmp(g_tgetter[i].member, member) == 0)
             return i;
+    IDL_DCHECK_ROW_BEFORE_SEAL(member);
     if (g_tgetter_n == g_tgetter_cap) {
         int cap = g_tgetter_cap ? g_tgetter_cap * 2 : 16;
         IdlThisGetter *t = lexbor_realloc(g_tgetter, (size_t)cap * sizeof *t);
@@ -7354,6 +7381,7 @@ static int idl_lenient_setter_declare(IdlThisIs is, const char *iface, const cha
         if (g_lenient[i].is == is && strcmp(g_lenient[i].iface, iface) == 0 &&
             strcmp(g_lenient[i].member, member) == 0)
             return i;
+    IDL_DCHECK_ROW_BEFORE_SEAL(member);
     if (g_lenient_n == g_lenient_cap) {
         int cap = g_lenient_cap ? g_lenient_cap * 2 : 8;
         IdlLenientSetter *t = lexbor_realloc(g_lenient, (size_t)cap * sizeof *t);
@@ -7400,10 +7428,8 @@ typedef struct IdlReplaceableTarget {
     IdlThisIs   is;      /* step 4.5.3's test */
     const char *iface;   /* the identifier the TypeError names; a static of the caller */
 } IdlReplaceableTarget;
-/* A registry of interned members, the same in every world: a pair is immutable once appended and a member's
-   `magic` names it by its index, which every realm's install of that member finds again. */
-STATIC_REGISTRY static IdlReplaceableTarget *g_rtarget;
-STATIC_REGISTRY static int                   g_rtarget_n, g_rtarget_cap;
+static IdlReplaceableTarget *g_rtarget;
+static int                   g_rtarget_n, g_rtarget_cap;
 
 static int idl_replaceable_target_declare(IdlThisIs is, const char *iface)
 {
@@ -7416,6 +7442,7 @@ static int idl_replaceable_target_declare(IdlThisIs is, const char *iface)
            "a Web IDL §3.7.3 [Replaceable] install stated a receiver predicate and no interface identifier");
     for (i = 0; i < g_rtarget_n; i++)
         if (g_rtarget[i].is == is && strcmp(g_rtarget[i].iface, iface) == 0) return i;
+    IDL_DCHECK_ROW_BEFORE_SEAL(iface);
     if (g_rtarget_n == g_rtarget_cap) {
         int cap = g_rtarget_cap ? g_rtarget_cap * 2 : 4;
         IdlReplaceableTarget *t = lexbor_realloc(g_rtarget, (size_t)cap * sizeof *t);
@@ -7614,6 +7641,7 @@ void idl_install_replaceable_at(JSContext *ctx, JSValueConst target, const char 
                                 IdlGetter getter, int getter_magic, const char *at_file, int at_line)
 {
     DCHECK(getter != NULL, "a replaceable attribute with no getter — it is READONLY, so the read is all it has");
+    idl_declare_global_getter(ctx, target, name, getter, getter_magic);
     /* §3.7.6's exposure step, asked before the getter is minted. */
     if (idl_global_member_refused(ctx, target, name, at_file, at_line)) return;
     IDL_NOTE_MEMBER(ctx, target, name);
