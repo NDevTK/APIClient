@@ -17,8 +17,8 @@ static void probes_idbscopejson(const char *js, Probe *tab, int *n) {
     const char *h_why = NULL; int h_tt = 1;
     fold_row(&h_tt, &h_why, param_value_is(js, "/api/idbsj-hash", "got", "alpha"),
              "no /api/idbsj-hash?got=alpha record: no arm took the hash as the one name 'alpha'");
-    fold_row(&h_tt, &h_why, !param_value_is(js, "/api/idbsj-hash", "got", "alpha_beta") &&
-                            !param_value_is(js, "/api/idbsj-hash", "got", "InvalidAccessError"),
+    fold_row(&h_tt, &h_why, param_value_count_of(js, "/api/idbsj-hash", "got", "alpha_beta") == 0 &&
+                            param_value_count_of(js, "/api/idbsj-hash", "got", "InvalidAccessError") == 0,
              "a /api/idbsj-hash record took the hash as a sequence: location.hash.slice(1) is a String, which "
              "§3.2.25 sends to the string arm without asking for @@iterator");
     const Probe rows[] = {
