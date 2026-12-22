@@ -3264,8 +3264,8 @@ typedef enum JSConcolicAbsentAnswer {
     /* §10.1.8.1 OrdinaryGet ( obj, propertyKey, receiver ) step 2.b: a property read that misses the chain
        answers undefined. */
     JS_CONCOLIC_ABSENT_ANSWERS_UNDEFINED,
-    /* An identifier no binding resolves: §6.2.5.5 GetValue ( refRecord ) step 2 throws a ReferenceError, so the
-       session stops at this read. */
+    /* An identifier no binding resolves: §6.2.5.5 GetValue ( refRecord ) step 2 throws a ReferenceError. The operator
+       forks over the unknown it is answered (js_unresolvable_fork): the path's own arm throws, the sibling reads on. */
     JS_CONCOLIC_ABSENT_ANSWERS_THROW,
 } JSConcolicAbsentAnswer;
 
@@ -3655,9 +3655,15 @@ typedef struct JSConcolicHooks {
        flow: 0 is "no name was minted", and a repeat puts two values under one name, so one value's constraint
        decides the other's branch and an arm is lost. The engine's default answers 0 and mints nothing. */
     uint32_t (*mint_ordinal)(JSContext *ctx, uint64_t stem);
-    /* §6.2.5.5 GetValue step 3.a's ToObject over an unknown base, asked by the property-read operators before
-       their [[Get]] and by nothing else: the host notes what this session's own value does there. */
-    void (*get_value_base)(JSContext *ctx, JSValueConst base);
+    /* Whether the running path's own value for the unknown `base` is undefined or null, where §6.2.5.5 GetValue and
+       §6.2.5.6 PutValue step 3.a's ToObject throw: asked by the property operators before their [[Get]] or [[Set]].
+       0 where the path holds no value for it. */
+    int (*base_nullish)(JSContext *ctx, JSValueConst base);
+    /* The unknown `value` a missing global name is answered with, as the running path has decided it: whether it took
+       the value as truthy, which only a bound name's is; and the path's decision that the name is unbound
+       (§6.2.5.5 GetValue step 2), after which the global object's property of that name reads as falsy. */
+    int (*global_bound)(JSContext *ctx, JSValueConst value);
+    void (*global_unbound)(JSContext *ctx, JSValueConst value);
     /* ECMAScript §21.3.2.28 Math.random ( ): the value of one call, OWNED — a Number in [+0, 1), or an unknown
        whose example is one. Derived from the asking flow's path and never from a clock, so a replay of the
        path answers the same, and distinct per call, so two calls are two unknowns. Required: the engine holds
@@ -3684,7 +3690,7 @@ typedef struct JSConcolicHooks {
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
     X(string_length_reached) X(json_parse) X(member_never_callable) X(member_get_never_throws)                  \
     X(import_namespace) X(has_property) X(to_str)                                                              \
-    X(builtin) X(predicate) X(match_program) X(lead) X(own_key_mint) X(get_value_base) X(key_owner)          \
+    X(builtin) X(predicate) X(match_program) X(lead) X(own_key_mint) X(base_nullish) X(global_bound) X(global_unbound) X(key_owner) \
     X(key_environment) X(lang_types) X(chain_holds) X(type_of) X(to_bool) X(is_array) X(add) X(cmp) X(rel)     \
     X(arith) X(key_name) X(own_keys_pred) X(key_read) X(example_held)
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
@@ -3879,22 +3885,20 @@ JS_EXTERN int      JS_FlowIsCall(const JSValue *flow);
    end SKIPPED the next row in silence. Ask the question you mean; both are one read of the same field, so they
    cannot come apart. */
 JS_EXTERN int      JS_FlowIsProgram(const JSValue *flow);
-/* AN ORPHAN TAKE: the function object, among those the running timeline can see, whose body no call frame has
-   begun, handed over with its declared formal parameter count; quickjs.c's JS_OrphanWalkStep states the order. One
-   body per take, because its consumer turns each into a flow. A take is a resting pass over `reach`, the running
-   flow's world (JS_FlowMark*, fed by the caller, owned by the take), testing each closure it marks, so the
-   candidates are a function of the flow's path and not of what other flows keep alive. `New` begins it and counts a
-   walk; each `Step` marks at most `budget` objects (adding them and the constants a nest descent read to `*read`'s
-   fresh count) and answers -1 when the reach is not over, 1 when it ended handing a body to `visit`, 0 when it
-   ended with none. A resting take holds the reach marked so far and nothing past it. Between two steps the runtime
-   may run other flows' code, which a closure of this world outlives and which moves no mark of this timeline;
-   when the asking flow itself ran since, the caller begins the take again over a new reach (`Restart`, one ask
-   and one walk still). `visit` must not allocate; `fn` is borrowed. `Free` ends a take, finished or not (an
-   unfinished one counts as abandoned, JSOrphanWalkCost). */
+/* An orphan take: a function object the running path can see whose body no call frame has begun, handed over with
+   its declared formal parameter count, one body per take, because its consumer turns each into a flow. quickjs.c's
+   orphan_cursor_take states the order. Two sources answer it, and each is a function of the flow's path.
+   The list (JS_OrphanList*) is of the closures the path held as they were born, and is read with no walk. A walk
+   (JS_OrphanWalk*) finds what the list does not hold: it is a resting pass over `reach`, the running flow's world
+   (JS_FlowMark*, fed by the caller, owned by the walk), and keeps what it found. Each `Step` reads about `budget`
+   entries, adding them to `*read`, and answers -1 when it rests, 1 when it handed a body to `visit`, 0 when nothing
+   is left. After a 1 the same walk answers the next ask, as a walk begun there would, for as long as the asking
+   flow itself has run nothing; other flows may run between two steps. `visit` must not allocate; `fn` is borrowed.
+   `Free` ends a walk, and an ask it leaves unanswered counts as abandoned (JSOrphanWalkCost). */
 /* A body with no closure of its own is handed over when an enclosing closure the reach marked has run in this
    timeline and holds it in its bytecode's constant pool: `nest` is then that constant's index and `fn` the
    enclosing closure, which the caller closes over with JS_OrphanNestClosure; `nest` is -1 when `fn` is the body's
-   own closure. Such a body is taken only by a take that found no closure to hand over. */
+   own closure. Such a body is taken only when no closure is left to hand over. */
 typedef void JSOrphanVisitFn(JSContext *ctx, JSValueConst fn, int nest, int arg_count, void *opaque);
 /* One cell of a nested body's environment that belonged to its enclosing call's frame (a parameter or a local),
    which no closure kept: the value the host binds there, owned, or JS_EXCEPTION. `name` is the binding's
@@ -3919,6 +3923,27 @@ JS_EXTERN JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx, JSFlowMark *reach, int6
 JS_EXTERN int      JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t *read,
                                      JSOrphanVisitFn *visit, void *opaque);
 JS_EXTERN void     JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w);
+/* The closures a path held at their birth, one per body, ordered once and shared by every path that continues it.
+   `Extend` answers a list of `n` more closures `fns` over `older` (its reference taken, or NULL): `top` is the
+   caller's holder, which must keep them and the older ones alive and which the list keeps a reference to.
+   Its cost is the new closures and an amortized share of the older, a body that ran on the path leaving at a merge.
+   `Top` is that holder (borrowed) and `Held` how many closures the list was given. */
+typedef struct JSOrphanList JSOrphanList;
+JS_EXTERN JSOrphanList *JS_OrphanListExtend(JSContext *ctx, JSOrphanList *older, JSValueConst top,
+                                            const JSValueConst *fns, uint32_t n);
+JS_EXTERN JSOrphanList *JS_OrphanListDup(JSOrphanList *l);
+JS_EXTERN void          JS_OrphanListFree(JSRuntime *rt, JSOrphanList *l);
+JS_EXTERN JSValueConst  JS_OrphanListTop(const JSOrphanList *l);
+JS_EXTERN uint64_t      JS_OrphanListHeld(const JSOrphanList *l);
+/* The running path's place in a list at page epoch `epoch`: `Take` hands the next body to `visit` and answers 1, or
+   0 when none is left, adding the entries it read to `*read`. It serves while `Reads` answers that it was made for
+   this list and epoch. One path's own: a fork shares the list and makes its own. */
+typedef struct JSOrphanTaker JSOrphanTaker;
+JS_EXTERN JSOrphanTaker *JS_OrphanTakerNew(JSContext *ctx, JSOrphanList *list, int64_t epoch);
+JS_EXTERN bool           JS_OrphanTakerReads(const JSOrphanTaker *t, const JSOrphanList *list, int64_t epoch);
+JS_EXTERN int            JS_OrphanTakerTake(JSContext *ctx, JSOrphanTaker *t, uint64_t *read, JSOrphanVisitFn *visit,
+                                            void *opaque);
+JS_EXTERN void           JS_OrphanTakerFree(JSRuntime *rt, JSOrphanTaker *t);
 /* The timeline handle a bytecode function object was built under (JSTimeTravelHooks.timeline_handle), 0 for one
    built outside any flow or by a compile stint, JS_TIMELINE_UNPLACED for one a cross-session read built for no timeline of this session
    (JSFlowGraphCross.timeline_handle).
@@ -3937,24 +3962,21 @@ JS_EXTERN bool JS_FunctionHasBody(JSValueConst v);
 /* The formal parameter count of a function object with a bytecode body (JSFunctionBytecode.arg_count), the
    count the orphan take hands over beside a body. */
 JS_EXTERN int JS_FunctionArgCount(JSValueConst fn);
-/* WHAT THAT TAKE'S WALK COST AND HOW MANY CANDIDATES IT HAD TO CHOOSE FROM. FOUR NUMBERS AND TWO
- * DENOMINATORS: `entries / walks` is the mean count of closures one take tests, and `full_candidates / walks_full`
- * is the mean candidate population over the walks that ended, each of which reached its whole world. A walk freed
- * before it ended saw a prefix and is left out of the population rows.
- * `walks` IS ALSO THE WITNESS THAT ONE TAKE IS ONE ENUMERATION: exactly one walk happens per call, so a host
- * that counts its own asks can assert `walks == asks_that_walked` and would read about four times that against
- * the shape this function had before. Every field is a LIFETIME count and may be differenced across two reads.
- */
+/* What the takes cost: `entries / walks` is the mean count of closures one walk lists, and
+   `full_candidates / walks_full` the mean candidate population over the walks whose reach ended. An ask of a take is
+   answered by a list, by a walk kept from an earlier ask, or by a walk of its own, so a host that counts its asks
+   asserts the partition. Lifetime counts, `open` a gauge. */
 typedef struct {
-    uint64_t walks;            /* calls that enumerated the object list at all */
+    uint64_t walks;            /* walks begun */
+    uint64_t listed;           /* takes a path's list answered */
+    uint64_t kept;             /* asks a walk answered past its first */
     uint64_t entries;          /* function objects with a body those walks' reaches marked */
     uint64_t walks_full;       /* …of which ended, having reached their whole world */
     uint64_t full_candidates;  /* candidates seen by THOSE walks only — see above for why not by all of them */
     uint64_t visible;          /* …of the entries, those the running timeline can see (a baseline closure or one
                                   its own path built), which is every entry but a cross-session read's unplaced */
-    uint64_t abandoned;        /* walks freed before they ended */
-    uint64_t open;             /* walks begun and neither ended nor freed: a gauge, so `walks` is the sum of
-                                  `open`, `abandoned` and the walks that ended */
+    uint64_t abandoned;        /* asks a walk was freed before it answered */
+    uint64_t open;             /* asks a walk has yet to answer: a gauge */
     uint64_t reached;          /* objects the walks' reaches of the running world marked */
     uint64_t nest_read;        /* constant-pool entries read under a reached enclosing closure that ran */
     uint64_t nest_takes;       /* takes that handed over a body through its enclosing closure (`nest` >= 0) */

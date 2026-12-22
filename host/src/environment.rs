@@ -143,6 +143,31 @@ fn window_line(call: u32, display: &Display) -> String {
     format!("window-rect {call} {}\n", rect(&display.outer))
 }
 
+/// The call of the last display reading the environment `lines` hold.
+pub fn last_reading(lines: &str) -> u32 {
+    lines
+        .lines()
+        .filter_map(|l| l.strip_prefix("viewport-size "))
+        .filter_map(|l| l.split(' ').next()?.parse().ok())
+        .max()
+        .expect("every environment states the viewport's size")
+}
+
+/// The display reading `reading` (`reading`'s two lines) as call `call` of another record.
+pub fn as_call(reading: &str, call: u32) -> String {
+    reading
+        .lines()
+        .map(|l| {
+            let mut f = l.splitn(3, ' ');
+            let (api, value) = (f.next(), f.nth(1));
+            let (Some(api), Some(value)) = (api, value) else {
+                panic!("a display reading's line is not api, call and value: {l:?}")
+            };
+            format!("{api} {call} {value}\n")
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

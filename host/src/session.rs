@@ -76,7 +76,7 @@ use crate::fetch::{
     site_of_url,
 };
 use crate::gap_list::GapList;
-use crate::level1::{self, Level1};
+use crate::level1::{self, Level1, Pick};
 use crate::navigation_controller::{Applied, NavigationController, NavigationId, Traversal};
 use crate::notice::{
     self, Child, Create, Effect, HandedAct, Local, Open, PersonActNotice, Provision, RouteSeed,
@@ -414,8 +414,9 @@ enum Then {
     Provision(Box<Provisioning>),
     /// Seats a top-level traversable's document.
     TopLevel(Box<TopLevel>),
-    /// Seats a route's document (`route_seed`) as a new solving root: its name, address and record.
+    /// Seats a route's document (`load_route`) as a new solving root: its site, name, address and record.
     Route {
+        site: String,
         name: String,
         address: String,
         record: DocRecord,
@@ -575,9 +576,28 @@ fn facts_view(v: &[Vec<u8>]) -> InitFacts<'_> {
     }
 }
 
+/// A route a page declared, before Level 1 picks it: everything its load states, and nothing sent or seated.
+struct WaitingRoute {
+    /// The declaring instance and its document, for the line its load prints.
+    from: InstanceId,
+    issuer: String,
+    /// The site its document ranks under.
+    site: String,
+    address: String,
+    provenance: Reach,
+    driven: Driven,
+    pinned: Pinned,
+    record: DocRecord,
+    claim: Option<(String, Identity)>,
+}
+
 /// The cadence an instance's surface is read at while its frontier runs, since a real page's rarely drains: an output
 /// cadence, which orders nothing the scheduler runs. The step that ends a frontier is read at once.
 const PARTIAL_EVERY: Duration = Duration::from_millis(750);
+
+/// The share of its time an instance's surface reads may take, as one part in this many: a surface that costs more to
+/// read than the cadence allows is read less often, so what a run finds never slows what it runs.
+const PARTIAL_SHARE: u32 = 20;
 
 struct Instance {
     id: InstanceId,
@@ -601,6 +621,8 @@ struct Instance {
     writing: bool,
     /// When its surface document was last read (surface_partial), and whether a step has run since.
     last_partial: Instant,
+    /// …and what that read took, composing, decoding and folding it.
+    partial_took: Duration,
     partial_owed: bool,
     inbox: Vec<Delivery>,
     /// Its account with the record store, in the partition of its stamp.
@@ -613,6 +635,8 @@ struct Instance {
     /// Where the person's close stands in it (person_closed), and when it no longer waits for the page's unloading.
     close: Close,
     close_until: Option<Instant>,
+    /// The last display reading of the environment it resumed a residue under; None for one that resumed none.
+    resumed_reading: Option<u32>,
     /// The quits handed to it whose `quit.checked` it has not stated.
     quits_owed: u32,
     /// The person's instance whose document this one's navigation replaced, while that document's unload runs:
@@ -683,9 +707,10 @@ impl Instance {
         at + Duration::from_secs_f64((ms - base).max(0.0) / 1000.0)
     }
 
-    /// When its owed partial is read: PARTIAL_EVERY after its last one.
+    /// When its owed partial is read: PARTIAL_EVERY after its last one, or as long after as keeps the reads within
+    /// PARTIAL_SHARE.
     fn partial_at(&self) -> Instant {
-        self.last_partial + PARTIAL_EVERY
+        self.last_partial + PARTIAL_EVERY.max(self.partial_took * (PARTIAL_SHARE - 1))
     }
 
     /// Its frontier begins to be written down, stated as `[host] @PARKING <json>` with what it rested on: `rest`, unless
@@ -813,9 +838,76 @@ struct Replay {
     person: GroupId,
     /// None while the trunk waits for the park store (WaitingTrunk).
     solving: Option<GroupId>,
+    display: ReplayedDisplay,
     /// The records of acts on documents whose counterpart no solving instance has seated yet, by that counterpart's
     /// name, in the person's order: the re-execution has not created it yet.
     held: BTreeMap<String, Vec<String>>,
+}
+
+/// The window's display readings as the solving root of a replay counts them. One that resumes a residue runs under the
+/// environment of the run that parked it, whose own later readings come before every one of this window's.
+struct ReplayedDisplay {
+    /// The window's reading the person's world began on; each later one is an act of that world.
+    first: u32,
+    /// The last of the window's readings the trunk's record holds.
+    held: u32,
+    /// How far the trunk's calls are ahead of the window's.
+    ahead: i64,
+    /// The later readings handed to the person's world while the trunk waits, in order.
+    waiting: Vec<(u32, String)>,
+}
+
+impl ReplayedDisplay {
+    fn call(&self, window: u32) -> u32 {
+        u32::try_from(i64::from(window) + self.ahead)
+            .expect("a reading after the first is after the trunk's first")
+    }
+
+    /// The trunk seated: `resumed` is the last reading of the residue's environment, and None for a trunk of this
+    /// session's, which holds the window's up to `window`. Answers the waiting readings it is still to be handed.
+    fn seated(&mut self, resumed: Option<u32>, window: u32) -> Vec<String> {
+        let waiting = std::mem::take(&mut self.waiting);
+        let Some(last) = resumed else {
+            self.held = window;
+            return Vec::new();
+        };
+        self.ahead = i64::from(last) - i64::from(self.first);
+        self.held = waiting.last().map_or(self.first, |(call, _)| *call);
+        waiting
+            .iter()
+            .map(|(call, r)| environment::as_call(r, self.call(*call)))
+            .collect()
+    }
+
+    /// The window's reading `call` handed to the person's world: what the trunk, `seated` or not, is handed of it now.
+    fn next(&mut self, call: u32, reading: &str, seated: bool) -> Option<String> {
+        if !seated {
+            self.waiting.push((call, reading.to_owned()));
+            return None;
+        }
+        if call <= self.held {
+            return None;
+        }
+        self.held = call;
+        Some(environment::as_call(reading, self.call(call)))
+    }
+
+    /// An attested act's record as the trunk performs it: a resize names the reading by the trunk's own call.
+    fn act(&self, record: String) -> String {
+        if self.ahead == 0 || !record.starts_with("resize\t") {
+            return record;
+        }
+        let mut fields: Vec<&str> = record.split('\t').collect();
+        let detail: serde_json::Value =
+            serde_json::from_str(fields[3]).expect("the zone composed the detail");
+        let window = detail["displayCall"]
+            .as_u64()
+            .and_then(|c| u32::try_from(c).ok())
+            .expect("the zone states a resize's reading");
+        let detail = serde_json::json!({"displayCall": self.call(window)}).to_string();
+        fields[3] = &detail;
+        fields.join("\t")
+    }
 }
 
 /// The seed's document whose solving instance is not seated yet: the finishing host of the last session still writes
@@ -824,8 +916,8 @@ struct WaitingTrunk {
     doc: pay::SeedDocument,
     /// The person's root instance it re-executes; None for one that failed as it was seated.
     person: Option<InstanceId>,
-    /// The acts of the person's world, by their documents, where that world ended first.
-    ended: Option<BTreeMap<String, Vec<String>>>,
+    /// The replay, where the person's world ended first.
+    ended: Option<Replay>,
 }
 
 /// The person's navigation of the presented traversable from the browser UI while HTML §7.4.2.2 navigate's
@@ -1602,6 +1694,12 @@ pub struct Session {
     unmade: BTreeMap<String, String>,
     /// How many route documents of each address this session has named (`route_name`).
     routes: BTreeMap<String, u64>,
+    /// The declared routes Level 1 has not picked, in declaration order, each under its number.
+    waiting_routes: BTreeMap<u64, WaitingRoute>,
+    /// How many routes were declared this session.
+    routes_declared: u64,
+    /// The address each route's load ended at, where a redirect made it another: its document's.
+    route_landed: BTreeMap<String, String>,
     /// The findings' claims about a server that were put to the egress decision, by origin, each with whether it was
     /// refused. None is put to it twice, however its load ended, except a refused one after the person's next grant.
     claims: BTreeMap<(String, Identity), bool>,
@@ -2067,6 +2165,9 @@ impl Session {
             trunk_prompts: BTreeMap::new(),
             unmade: BTreeMap::new(),
             routes: BTreeMap::new(),
+            waiting_routes: BTreeMap::new(),
+            routes_declared: 0,
+            route_landed: BTreeMap::new(),
             claims: BTreeMap::new(),
             parked_worlds: Vec::new(),
             operations: operations::Table::default(),
@@ -2567,7 +2668,7 @@ impl Session {
         );
         let site = level1::site(&seated.record.origin);
         if !observed {
-            self.level1.seat(&site, id);
+            self.level1.seat(&site, &seated.record.url, id);
         }
         let same_site = left.is_some_and(|old| self.instances[self.index_of(old)].site == site);
         self.instances.push(Instance {
@@ -2584,6 +2685,7 @@ impl Session {
             rest: None,
             writing: false,
             last_partial: Instant::now(),
+            partial_took: Duration::ZERO,
             partial_owed: false,
             inbox: Vec::new(),
             site,
@@ -2591,6 +2693,7 @@ impl Session {
             close: Close::NotHanded,
             close_until: None,
             quits_owed: 0,
+            resumed_reading: None,
             after_unload: None,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
@@ -2802,16 +2905,28 @@ impl Session {
                 {
                     Some((i, _)) => Some(i),
                     None if picks <= absorbed + PICK_LAG && !releasing => {
-                        let candidates: Vec<(String, InstanceId)> = self
+                        let mut candidates: Vec<level1::Candidate> = self
                             .instances
                             .iter()
                             .enumerate()
                             .filter(|(i, x)| !x.observed && ready(x, *i))
-                            .map(|(_, x)| (x.site.clone(), x.id))
+                            .map(|(_, x)| level1::Candidate {
+                                site: x.site.clone(),
+                                address: x.url.clone(),
+                                pick: Pick::Step(x.id),
+                            })
                             .collect();
-                        self.level1
-                            .pick(&candidates, self.store.profile_size())
-                            .map(|id| self.index_of(id))
+                        candidates.extend(self.route_candidates());
+                        match self.level1.pick(&candidates, self.store.profile_size()) {
+                            Some(Pick::Step(id)) => Some(self.index_of(id)),
+                            // A load holds no pick: its instance is one once it is seated.
+                            Some(Pick::Load(n)) => {
+                                self.load_route(n);
+                                self.settle()?;
+                                continue;
+                            }
+                            None => None,
+                        }
                     }
                     None => None,
                 };
@@ -3412,10 +3527,12 @@ impl Session {
                             // The person's world states the act only once it performs it, so the reading
                             // reaches the solving instance first.
                             if let Some(key) = s.replay_of(i) {
-                                let trunk = s
-                                    .counterpart(i, key, &doc)
-                                    .expect("the re-execution's root is seated with the person's");
-                                s.deliver(trunk, Delivery::PersonDisplay(reading.clone()));
+                                let trunk = s.counterpart(i, key, &doc).ok();
+                                let r = s.replays.get_mut(&key).expect("replay_of found it");
+                                let stated = r.display.next(call, &reading, r.solving.is_some());
+                                if let (Some(to), Some(lines)) = (trunk, stated) {
+                                    s.deliver(to, Delivery::PersonDisplay(lines));
+                                }
                             }
                         }
                     }
@@ -4091,6 +4208,7 @@ impl Session {
                         }
                     }
                     Then::Route {
+                        site: _,
                         name,
                         address,
                         record,
@@ -4179,10 +4297,17 @@ impl Session {
         // The solving root's group re-executes the person's presented world, taking the person's acts as that
         // world performs them.
         let person = person.filter(|_| self.view.is_some());
+        let first = self.view.as_ref().map_or(0, |v| v.root_call);
         if let Some(p) = person {
             let replay = Replay {
                 person: self.reg.group(p).expect("a seated instance is in a group"),
                 solving: None,
+                display: ReplayedDisplay {
+                    first,
+                    held: first,
+                    ahead: 0,
+                    waiting: Vec::new(),
+                },
                 held: BTreeMap::new(),
             };
             self.replays.insert(p, replay);
@@ -4233,23 +4358,31 @@ impl Session {
             }
             return Ok(());
         };
-        if !replays {
+        let Some(window) = self.view.as_ref().map(|v| v.display_call) else {
             return Ok(());
-        }
+        };
+        let resumed = self.instances[before].resumed_reading;
         let group = self
             .reg
             .group(trunk)
             .expect("a seated instance is in a group");
         if let Some(r) = t.person.and_then(|p| self.replays.get_mut(&p)) {
             r.solving = Some(group);
+            for lines in r.display.seated(resumed, window) {
+                self.deliver(trunk, Delivery::PersonDisplay(lines));
+            }
             self.release_held_acts(group, &t.doc.record.name);
             return Ok(());
         }
-        let mut held = t.ended.unwrap_or_default();
-        for record in held.remove(&t.doc.record.name).unwrap_or_default() {
-            self.deliver_person_act(trunk, record);
+        if let Some(mut r) = t.ended {
+            for lines in r.display.seated(resumed, window) {
+                self.deliver(trunk, Delivery::PersonDisplay(lines));
+            }
+            for record in r.held.remove(&t.doc.record.name).unwrap_or_default() {
+                self.deliver_person_act(trunk, r.display.act(record));
+            }
+            never_performed(&r.held);
         }
-        never_performed(&held);
         self.deliver(trunk, Delivery::PersonEnded);
         Ok(())
     }
@@ -4339,7 +4472,10 @@ impl Session {
         };
         let doc = format!("{}{}", pay::PERSON_ROOT_NAME, n.doc);
         match self.counterpart(i, key, &doc) {
-            Ok(to) => self.deliver_person_act(to, record),
+            Ok(to) => {
+                let record = self.replays[&key].display.act(record);
+                self.deliver_person_act(to, record);
+            }
             Err(name) => {
                 let r = self.replays.get_mut(&key).expect("replay_of found it");
                 r.held.entry(name).or_default().push(record);
@@ -4490,7 +4626,7 @@ impl Session {
             let mut waiting = self.waiting_trunks.iter_mut();
             if let Some(t) = waiting.find(|t| t.person == Some(at)) {
                 t.person = None;
-                t.ended = Some(r.held);
+                t.ended = Some(r);
             }
             return;
         };
@@ -4529,7 +4665,14 @@ impl Session {
             .replays
             .values_mut()
             .find(|r| r.solving == Some(group))
-            .and_then(|r| r.held.remove(name))
+            .and_then(|r| {
+                let held = r.held.remove(name)?;
+                Some(
+                    held.into_iter()
+                        .map(|a| r.display.act(a))
+                        .collect::<Vec<_>>(),
+                )
+            })
         else {
             return;
         };
@@ -4600,7 +4743,11 @@ impl Session {
             navigable: Navigable::TopLevel(None),
             declared,
         };
-        self.add_root(process, seated, oac, reporter, role)
+        let resumed = residue.map(|r| environment::last_reading(&r.environment));
+        self.add_root(process, seated, oac, reporter, role)?;
+        let root = self.instances.last_mut().expect("the root was just added");
+        root.resumed_reading = resumed;
+        Ok(())
     }
 
     /// `doc` seated under `record` in `process`; answers the instance's account with the record store and
@@ -5080,6 +5227,7 @@ impl Session {
         i: usize,
     ) -> Result<serde_json::Map<String, serde_json::Value>, EngineFailure> {
         let root = self.solving_root() == Some(i);
+        let began = Instant::now();
         let me = &mut self.instances[i];
         let doc = result_members(&me.process.qjs_surface_document()?)?;
         fold_gaps(&mut self.store, me, &doc)?;
@@ -5090,12 +5238,13 @@ impl Session {
             put_delta(&delta);
         }
         me.last_partial = Instant::now();
+        me.partial_took = me.last_partial - began;
         me.partial_owed = false;
         Ok(doc)
     }
 
     /// Reads the partial each instance at rest owes whose time has come, and answers when the next one falls due, at
-    /// which the loop's wait ends: an instance whose steps all ran within PARTIAL_EVERY of its last partial takes no
+    /// which the loop's wait ends: an instance whose steps all ran before its next partial fell due takes no
     /// later step to read them after. One whose step is out (`out`) or not yet folded in (`pick_of`) is read after
     /// that step, and one whose frontier is being written down after the step that ends it.
     fn pay_partials(
@@ -5729,7 +5878,8 @@ impl Session {
     /// it: the page changed its URL and loaded nothing, so the zone composes the request a person typing the
     /// address would send (`seed_request`) under the solving role and the tool as actor, and the egress decision
     /// records it and sends it only where the person widened the origin, or answers it from the person's
-    /// identical act. A page's repeat is not deduplicated: Level 1 ranks what it newly produces. A finding's claim is
+    /// identical act. It is a row until Level 1 picks it (`load_route`): a page that declares routes for ever fills a
+    /// list. A page's repeat is not deduplicated: Level 1 ranks it by what its address newly produced. A finding's claim is
     /// asked of its server once, whatever it answered: the answer re-runs the same searches, and one that claims again
     /// asks what this request answered.
     fn route_seed(&mut self, i: usize, r: RouteSeed) {
@@ -5746,7 +5896,6 @@ impl Session {
             );
             return;
         }
-        let name = self.route_name(&address);
         // The tool reached the document, so its record is driven: none of its acts re-executes the person's world.
         let record = join(
             r.issuer.record,
@@ -5756,7 +5905,67 @@ impl Session {
                 pinned: r.pinned == Pinned::Pinned,
             },
         );
-        let mut request = pay::seed_request(&address, CacheMode::Default);
+        self.routes_declared += 1;
+        self.waiting_routes.insert(
+            self.routes_declared,
+            WaitingRoute {
+                from: self.instances[i].id,
+                issuer: r.issuer.name,
+                site: level1::site(&origin_of_url(&r.address)),
+                address,
+                provenance: r.provenance,
+                driven: r.driven,
+                pinned: r.pinned,
+                record,
+                claim,
+            },
+        );
+    }
+
+    /// The waiting routes Level 1 may pick, as its candidates. One whose document is loading, or has an instance whose
+    /// frontier is not done, waits for it: that instance explores what a second load of the address would. One load of
+    /// a site is out at a time, since a document whose load is out is the site's unserved document being served.
+    fn route_candidates(&self) -> Vec<level1::Candidate> {
+        if self.stopping() {
+            return Vec::new();
+        }
+        let loading: Vec<&str> = self
+            .waiting
+            .values()
+            .filter_map(|t| match t {
+                Then::Route { site, .. } => Some(site.as_str()),
+                _ => None,
+            })
+            .collect();
+        self.waiting_routes
+            .iter()
+            .map(|(&n, r)| {
+                let document = self.route_landed.get(&r.address).unwrap_or(&r.address);
+                (n, r, document)
+            })
+            .filter(|(_, r, document)| {
+                !loading.contains(&r.site.as_str())
+                    && !self
+                        .instances
+                        .iter()
+                        .any(|x| !x.observed && !x.state.ended() && x.url == **document)
+            })
+            .map(|(n, r, document)| level1::Candidate {
+                site: r.site.clone(),
+                address: document.clone(),
+                pick: Pick::Load(n),
+            })
+            .collect()
+    }
+
+    /// The load of waiting route `n`, which Level 1 picked: its request put to the egress decision.
+    fn load_route(&mut self, n: u64) {
+        let r = self
+            .waiting_routes
+            .remove(&n)
+            .expect("a picked route is one still waiting");
+        let name = self.route_name(&r.address);
+        let mut request = pay::seed_request(&r.address, CacheMode::Default);
         request.provenance = r.provenance;
         request.driven = r.driven;
         request.pinned = r.pinned;
@@ -5764,16 +5973,17 @@ impl Session {
         let id = self.zone.begin(&mut self.net, request, None);
         eprintln!(
             "[host] @ROUTESEED {}",
-            serde_json::json!({"from": self.instances[i].id.0, "issuer": r.issuer.name, "address": address,
+            serde_json::json!({"from": r.from.0, "issuer": r.issuer, "address": r.address,
                                "document": name, "fetch": id.number()})
         );
         self.waiting.insert(
             id,
             Then::Route {
+                site: r.site,
                 name,
-                address,
-                record,
-                claim,
+                address: r.address,
+                record: r.record,
+                claim: r.claim,
             },
         );
     }
@@ -5804,6 +6014,9 @@ impl Session {
         match pay::loaded_document(address, name, record, outcome) {
             Ok(doc) => {
                 let r = doc.record.clone();
+                if r.url != address {
+                    self.route_landed.insert(address.to_owned(), r.url.clone());
+                }
                 self.seat_root(&doc, r, Role::Solving, false)
             }
             Err(why) => {
@@ -6794,7 +7007,7 @@ impl Session {
         self.reg.seat(id, d.seated);
         let site = level1::site(&origin);
         if !observed {
-            self.level1.seat(&site, id);
+            self.level1.seat(&site, &url, id);
         }
         let path_origin = self.instances[self.index_of(d.by)]
             .path_origin
@@ -6822,6 +7035,7 @@ impl Session {
             rest: None,
             writing: false,
             last_partial: Instant::now(),
+            partial_took: Duration::ZERO,
             partial_owed: false,
             inbox: Vec::new(),
             site,
@@ -6829,6 +7043,7 @@ impl Session {
             close: Close::NotHanded,
             close_until: None,
             quits_owed: 0,
+            resumed_reading: None,
             after_unload: None,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
@@ -7296,6 +7511,53 @@ fn person_key(k: &Key) -> PersonKey {
 
 #[cfg(test)]
 mod tests {
+    use super::ReplayedDisplay;
+
+    fn display(first: u32) -> ReplayedDisplay {
+        ReplayedDisplay {
+            first,
+            held: first,
+            ahead: 0,
+            waiting: Vec::new(),
+        }
+    }
+
+    fn reading(call: u32) -> String {
+        format!("viewport-size {call} 960,825\nwindow-rect {call} 0,0,1400,900\n")
+    }
+
+    fn resize(call: u32) -> String {
+        format!("resize\t\twindow\t{{\"displayCall\":{call}}}\tparse#4\tcomplete")
+    }
+
+    #[test]
+    fn a_resumed_trunk_counts_on_from_its_own_readings() {
+        // The run that parked it had two resizes, and this window had one before the page was loaded.
+        let mut d = display(1);
+        assert!(d.seated(Some(2), 1).is_empty());
+        assert_eq!(d.next(2, &reading(2), true), Some(reading(3)));
+        assert_eq!(d.act(resize(2)), resize(3));
+        assert_eq!(d.next(3, &reading(3), true), Some(reading(4)));
+        let key = "key\t\tdocument\t{\"key\":\"a\"}\tnone\tcomplete".to_owned();
+        assert_eq!(d.act(key.clone()), key);
+    }
+
+    #[test]
+    fn a_waiting_trunk_is_handed_what_its_record_lacks() {
+        let mut resumed = display(0);
+        assert_eq!(resumed.next(1, &reading(1), false), None);
+        assert_eq!(resumed.next(2, &reading(2), false), None);
+        assert_eq!(resumed.seated(Some(5), 2), [reading(6), reading(7)]);
+        assert_eq!(resumed.next(3, &reading(3), true), Some(reading(8)));
+        // One of this session's holds every reading the window made before it was seated, handed on or not.
+        let mut fresh = display(0);
+        assert_eq!(fresh.next(1, &reading(1), false), None);
+        assert!(fresh.seated(None, 2).is_empty());
+        assert_eq!(fresh.next(2, &reading(2), true), None);
+        assert_eq!(fresh.next(3, &reading(3), true), Some(reading(3)));
+        assert_eq!(fresh.act(resize(3)), resize(3));
+    }
+
     #[test]
     fn a_page_kept_busy_makes_up_for_no_timer() {
         let t = std::time::Instant::now();

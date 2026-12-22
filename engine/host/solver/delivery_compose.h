@@ -27,6 +27,9 @@ void  delivery_compose_set(DeliveryCompose *dc, int i, ConcolicCompose *c, const
 void  delivery_compose_seal(DeliveryCompose *dc);
 /* A copy standing at its recipe: what a second flow composing the same delivery starts from. */
 DeliveryCompose *delivery_compose_copy(const DeliveryCompose *dc);
+/* A delivery standing at the slots of `dc` (NULL for none), sealed, that composes `c` (owned from here) in an unlabelled
+   slot where `dc`'s own delivers nothing. */
+DeliveryCompose *delivery_compose_beside(const DeliveryCompose *dc, ConcolicCompose *c);
 /* The consumer's tag for whom the composition is (0 for none), kept in memory beside the state and never in its
    bytes, so a delivery read back from a record carries none. */
 void  delivery_compose_set_owner(DeliveryCompose *dc, uint32_t owner);

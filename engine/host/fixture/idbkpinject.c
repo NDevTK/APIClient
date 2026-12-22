@@ -15,9 +15,9 @@ static void probes_idbkpinject(const char *js, Probe *tab, int *n) {
     fold_row(&d_tt, &d_why, param_value_is(js, "/api/idbki-deep", "got", "found-a-under"),
              "no /api/idbki-deep?got=found-a-under record: no arm injected the generated key under the member `a` "
              "where the page's walk finds it with `path.split('.')[0]` reading \"a\"");
-    fold_row(&d_tt, &d_why, param_value_count_of(js, "/api/idbki-deep", "got", "found-other-under") == 0 &&
-                            param_value_count_of(js, "/api/idbki-deep", "got", "miss-other-under") == 0,
-             "a /api/idbki-deep record has the key injected under `a` while the page's `path.split('.')[0]` is "
+    fold_row(&d_tt, &d_why, param_undriven_count(js, "/api/idbki-deep", "got", "found-other-under") == 0 &&
+                            param_undriven_count(js, "/api/idbki-deep", "got", "miss-other-under") == 0,
+             "a call the page made to /api/idbki-deep has the key injected under `a` while its `path.split('.')[0]` is "
              "not \"a\": the injection's decided \"begins with a.\" left the split's first element unpinned");
     const Probe rows[] = {
         { "idbki-inject", i_tt, "/api/idbki-put", SESS_EXPLORE, i_why },

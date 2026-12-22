@@ -2490,7 +2490,10 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
         }
         CHECK(v->key && (v->refused || (v->attack && v->recipe)), "endpoint: OOM recording a verified witness");
     }
-    if (verified_key(key)) witness_verify_aliases_each(key, verify_alias_visit, (void *)key);
+    if (verified_key(key)) {
+        witness_verify_aliases_each(key, verify_alias_visit, (void *)key);
+        witness_verify_observed(key);
+    }
     witness_free(&own);
     free(path); free(vm); free(vp); free(vc);
 }
