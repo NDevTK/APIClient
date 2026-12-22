@@ -11,6 +11,8 @@
 #include <lexbor/html/html.h>   /* lxb_html_tree_node_is — the ELEMENT TYPE test CSS 2.1 §14.2 is stated over */
 
 #include "check.h"
+#include "core/html/focus.h"
+#include "core/html/global_attributes.h"
 #include "core/dom/node.h"
 #include "core/dom/selection.h"
 #include "core/editing/page_place.h"
@@ -113,6 +115,7 @@ typedef struct {
     bool  selected;   /* the text is laid as Chrome lays a selected one, in white */
     bool  has_selection;        /* the document's own text is selected, as `selection` */
     SelectionPoints selection;
+    bool  has_caret;            /* a caret the person edits at stands at the start of `selection` */
 } BpState;
 
 /* ONE REASON THIS OFFER LAID NOTHING, RECORDED WHERE THE DECISION IS MADE. Every caller is a producer that
@@ -2230,11 +2233,54 @@ static bool bp_page_selection(BpState *st, lxb_dom_element_t *style, BlockFlowRu
     return ok;
 }
 
+/* A caret one pixel wide at (`x`, `baseline`), as tall as `el`'s font and in its text's colour (css-ui-4 §5.2.1 "Coloring the
+   insertion caret: the caret-color property", `auto`). */
+static bool bp_caret_mark(BpState *st, lxb_dom_element_t *el, CssPx x, CssPx baseline)
+{
+    CssPx a = css_font_ascent_px(el);
+    DisplayMark m;
+
+    memset(&m, 0, sizeof m);
+    m.kind = DISPLAY_MARK_FILL_RECT;
+    if (!css_used_color(el, "color", &m.color)) return false;
+    m.rect[0] = display_px(x);
+    m.rect[1] = display_px(css_px_sub(baseline, a));
+    m.rect[2] = display_px(css_px(1));
+    m.rect[3] = display_px(css_px_add(a, css_font_descent_px(el)));
+    display_list_append(st->out, &m);
+    return true;
+}
+
+/* The caret in an editing host, where it stands beside a character of one inline formatting context. */
+static bool bp_host_caret(BpState *st, lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
+                          CssPx origin_x, CssPx origin_y)
+{
+    const PagePlace at = { st->selection.start_node, st->selection.start };
+    LineBoxCharacter *v;
+    const LineBoxCharacter *c;
+    size_t n, i;
+    CssPx x;
+    bool ok = true;
+
+    if (!st->has_caret || st->selected || !node_is_inclusive_ancestor(lxb_dom_interface_node(style), at.node)) return true;
+    n = line_box_run_characters(style, run, avail, &v);
+    i = page_place_index(v, n, at);
+    if (n > 0 && i <= n) {
+        c = &v[i < n ? i : n - 1];
+        x = (i < n) != c->rtl ? c->left : c->right;
+        ok = bp_caret_mark(st, lxb_dom_interface_element(flat_tree_parent(c->node)), css_px_add(origin_x, x),
+                           css_px_add(origin_y, c->baseline));
+    }
+    layout_job_scratch_free(v);
+    return ok;
+}
+
 static bool bp_context_step_7_2_1(BpState *st, lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
                                   CssPx origin_x, CssPx origin_y)
 {
     return bp_context_text(st, style, run, avail, origin_x, origin_y) &&
-           bp_page_selection(st, style, run, avail, origin_x, origin_y);
+           bp_page_selection(st, style, run, avail, origin_x, origin_y) &&
+           bp_host_caret(st, style, run, avail, origin_x, origin_y);
 }
 
 
@@ -2574,13 +2620,24 @@ static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
     return ok;
 }
 
-/* The caret of a text control being edited: a line one pixel wide at its insertion point, the font's ascent and descent
-   tall, in the text's colour (css-ui-4 §5.2.1 "Coloring the insertion caret: the caret-color property", `auto`). */
+/* The caret of the editing host `el` where it has no content, on the line it has all the same. */
+static bool bp_empty_host_caret(BpState *st, lxb_dom_element_t *el)
+{
+    CssPx x, y, a, lead;
+
+    if (!st->has_caret || st->selection.start_node != lxb_dom_interface_node(el) || el->node.first_child != NULL) return true;
+    a = css_font_ascent_px(el);
+    lead = css_px_sub(css_used_line_height_px(el), css_px_add(a, css_font_descent_px(el)));
+    bp_scrolled_content_origin(el, &x, &y);
+    y = css_px_add(y, css_px_atom("Blink CalculateLeadingSpace: floor(leading / 2)", &lead, 1, floor(lead.px / 2.0)));
+    return bp_caret_mark(st, el, x, css_px_add(y, a));
+}
+
+/* The caret of a text control being edited, at its insertion point. */
 static bool bp_caret(BpState *st, lxb_dom_element_t *el)
 {
     CssPx x, y, dx, dy, a = css_font_ascent_px(el);
     BlockFlowRun whole = { 0 };
-    DisplayMark m;
     size_t at;
     bool upstream;
 
@@ -2596,15 +2653,7 @@ static bool bp_caret(BpState *st, lxb_dom_element_t *el)
     } else {
         y = css_px_add(y, a);   /* an empty textarea's first line */
     }
-    memset(&m, 0, sizeof m);
-    m.kind = DISPLAY_MARK_FILL_RECT;
-    if (!css_used_color(el, "color", &m.color)) return false;
-    m.rect[0] = display_px(x);
-    m.rect[1] = display_px(css_px_sub(y, a));
-    m.rect[2] = display_px(css_px(1));
-    m.rect[3] = display_px(css_px_add(a, css_font_descent_px(el)));
-    display_list_append(st->out, &m);
-    return true;
+    return bp_caret_mark(st, el, x, y);
 }
 
 /* The selection of a text control that has the focus: over the text it selects, line by line, a box in Chrome's colour and
@@ -2697,7 +2746,7 @@ static bool bp_content(BpState *st, lxb_dom_element_t *el)
     bool ok;
 
     if (html_form_input_state(lxb_dom_interface_node(el)) == INPUT_STATE_COLOR) return bp_color_swatch(st, el);
-    if (kind == CONTROL_TEXT_NONE) return bp_line_boxes(st, el);
+    if (kind == CONTROL_TEXT_NONE) return bp_line_boxes(st, el) && bp_empty_host_caret(st, el);
     memset(&area, 0, sizeof area);
     memset(&edge, 0, sizeof edge);
     element_view_bounding_box_served_px(el, rect, BP_ASKER);
@@ -2929,8 +2978,14 @@ BoxPaintWalk *box_paint_begin(JSContext *ctx, lxb_dom_element_t *context_el, Dis
     CHECK(w != NULL, "paint: OOM allocating CSS 2.1 §E.2's painter");
     memset(census, 0, sizeof *census);
     w->st.ctx = ctx;
-    w->st.has_selection = selection_points(ctx, node_of(document_object(ctx)), &w->st.selection) &&
-                          (w->st.selection.start_node != w->st.selection.end_node || w->st.selection.start != w->st.selection.end);
+    if (selection_points(ctx, node_of(document_object(ctx)), &w->st.selection)) {
+        lxb_dom_element_t *host = html_editing_host_of(w->st.selection.start_node);
+
+        w->st.has_selection = w->st.selection.start_node != w->st.selection.end_node ||
+                              w->st.selection.start != w->st.selection.end;
+        w->st.has_caret = !w->st.has_selection && host != NULL &&
+                          focus_element_has_the_focus(ctx, lxb_dom_interface_node(host));
+    }
     w->st.out = out;
     w->st.census = census;
     w->st.why = 0u;

@@ -119,6 +119,8 @@ static void act_at(JSContext *ctx, SelectionControllerRun *r, const EditingText 
         return;
     }
     if (r->act.button != 0) {
+        /* The menu a press of the second button opens is about the selection it is on. */
+        if (on && r->act.button == 1) select_from(ctx, r->control, UNIT_ON_SELECTION, (SelectedUnit){ at, at });
         if (!on) select_to(ctx, r->control, t, UNIT_CHARACTER, unit_around(t, UNIT_CHARACTER, at), at, upstream);
         return;
     }
@@ -171,6 +173,9 @@ bool selection_controller_begin(JSContext *ctx, SelectionControllerRun *r, JSVal
     r->selected = false;
     if (JS_IsNull(r->control) || !editing_text_is(ctx, r->control)) {
         if (act->kind == ENGINE_POINTER_RELEASE && unit > UNIT_NONE) selecting_ends(ctx);
+        /* Chrome 159.0.8154.112 states the selection the menu's button was released on once more. */
+        if (act->kind == ENGINE_POINTER_RELEASE && act->button == 2 && !JS_IsNull(target) && editing_text_is(ctx, target))
+            text_control_selection_person_selected(ctx, target);
         return false;
     }
     switch (act->kind) {

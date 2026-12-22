@@ -25,6 +25,7 @@
     X(SELECT_ALL, "SelectAll") \
     X(INSERT_TEXT, "InsertText") \
     X(INSERT_LINE_BREAK, "InsertLineBreak") \
+    X(INSERT_PARAGRAPH, "InsertNewline") \
     X(DELETE_BACKWARD, "DeleteBackward") \
     X(DELETE_FORWARD, "DeleteForward") \
     X(DELETE_WORD_BACKWARD, "DeleteWordBackward") \
@@ -34,6 +35,7 @@
     X(CUT, "Cut") \
     X(PASTE, "Paste") \
     X(PASTE_AND_MATCH_STYLE, "PasteAndMatchStyle") \
+    X(PASTE_GLOBAL_SELECTION, "PasteGlobalSelection") \
     X(UNDO, "Undo") \
     X(REDO, "Redo")
 

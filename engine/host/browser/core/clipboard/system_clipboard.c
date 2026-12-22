@@ -1,5 +1,5 @@
-/* The zone's two operations: the notice `clipboard.write {"text":…}` and the request `clipboard.read`, answered by
-   {"text":…} or null. The zone answers a paste of the person's alone, once, and keeps the answer in the act's record, which a
+/* The zone's operations: the notices `clipboard.write {"text":…}` and, for PRIMARY, `selection.write {"text":…}`, and the
+   request `clipboard.read`, with {"selection":"primary"} for that one, answered by {"text":…} or null. The zone answers a paste of the person's alone, once, and keeps the answer in the act's record, which a
    world that performs the act again is answered from. */
 #include <stdlib.h>
 
@@ -10,7 +10,7 @@
 #include "solver/concolic.h"
 #include "solver/engine.h"
 
-void system_clipboard_write_text(JSContext *ctx, JSValueConst text)
+void system_clipboard_write_text(JSContext *ctx, SystemClipboard which, JSValueConst text)
 {
     JsonBuf b = { 0 };
     const char *s;
@@ -30,20 +30,21 @@ void system_clipboard_write_text(JSContext *ctx, JSValueConst text)
     {
         const char *const fields[] = { record };
 
-        op = engine_notice_build("clipboard.write", fields, 1);
+        op = engine_notice_build(which == SYSTEM_CLIPBOARD_PRIMARY ? "selection.write" : "clipboard.write", fields, 1);
     }
     engine_host_notify(ctx, op);
     free(op);
     free(record);
 }
 
-int system_clipboard_read_text_run(JSContext *ctx, uint32_t *req, JSValue *text)
+int system_clipboard_read_text_run(JSContext *ctx, SystemClipboard which, uint32_t *req, JSValue *text)
 {
     int completion = ENGINE_COMPLETION_NORMAL;
     JSValue answer;
 
     if (*req == 0) {
-        *req = engine_host_request(ctx, "clipboard.read");
+        *req = engine_host_request(ctx, which == SYSTEM_CLIPBOARD_PRIMARY ? "clipboard.read\t{\"selection\":\"primary\"}"
+                                                                          : "clipboard.read");
         return JS_STEP_YIELD;
     }
     if (!engine_host_answered(*req, NULL)) return JS_STEP_YIELD;

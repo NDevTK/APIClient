@@ -22,5 +22,7 @@ bool html_element_is_editing_host(lxb_dom_element_t *el);
 /* The nearest editing host `n` is in, `n` itself where it is one: what its content is edited as part of. NULL for a node that
    is not editable. */
 lxb_dom_element_t *html_editing_host_of(lxb_dom_node_t *n);
+/* Whether the editing host `host` holds plain text alone: its attribute's plaintext-only state. */
+bool html_editing_host_is_plain(lxb_dom_element_t *host);
 
 #endif

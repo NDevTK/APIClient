@@ -10,6 +10,7 @@
 #include "core/editing/editing_text.h"
 #include "core/editing/editor.h"
 #include "core/events/clipboard_event.h"
+#include "core/html/global_attributes.h"
 #include "core/html/html_form.h"
 
 enum { CC_BEGIN = 0, CC_READ, CC_BEFORE, CC_EVENT, CC_PAGE };
@@ -33,7 +34,7 @@ void clipboard_commands_visit(JSContext *ctx, ClipboardCommandRun *r, JSStepVisi
     STEP_CB_FOREACH(r->cb, k) v->val(ctx, &r->cb[k]);
 }
 
-bool clipboard_commands_is(EditorCommand c) { return c >= EDITOR_COPY && c <= EDITOR_PASTE_AND_MATCH_STYLE; }
+bool clipboard_commands_is(EditorCommand c) { return c >= EDITOR_COPY && c <= EDITOR_PASTE_GLOBAL_SELECTION; }
 
 bool clipboard_commands_ignores(JSValueConst el, EditorCommand c)
 {
@@ -54,8 +55,15 @@ JSValue clipboard_commands_target(JSContext *ctx, JSValueConst el)
     return at;
 }
 
-/* The selected text of `target`, a string, JS_UNDEFINED where nothing is selected. Owned. */
-static JSValue cc_selected(JSContext *ctx, JSValueConst target)
+/* Whether what is selected in the page can be edited there. */
+static bool cc_page_edits(JSContext *ctx)
+{
+    SelectionPoints p;
+
+    return selection_points(ctx, node_of(document_object(ctx)), &p) && html_editing_host_of(p.start_node) != NULL;
+}
+
+JSValue clipboard_commands_selected(JSContext *ctx, JSValueConst target)
 {
     JSValue text = JS_UNDEFINED;
     EditingText t;
@@ -106,7 +114,8 @@ int clipboard_commands_run(JSContext *ctx, JSStepHdr *hdr, ClipboardCommandRun *
     if (r->stage == CC_READ) {
         JS_FreeValue(ctx, in);
         in = JS_UNDEFINED;
-        if ((rc = system_clipboard_read_text_run(ctx, &r->req, &r->text))) return rc;
+        if ((rc = system_clipboard_read_text_run(ctx, c == EDITOR_PASTE_GLOBAL_SELECTION ? SYSTEM_CLIPBOARD_PRIMARY
+                                                                                    : SYSTEM_CLIPBOARD_STANDARD, &r->req, &r->text))) return rc;
         s = JS_ToCStringLen(ctx, &n, r->text);
         CHECK(s != NULL, "clipboard commands: a pasted text could not be read");
         JS_FreeCString(ctx, s);
@@ -118,7 +127,7 @@ int clipboard_commands_run(JSContext *ctx, JSStepHdr *hdr, ClipboardCommandRun *
     }
     if (r->stage == CC_BEFORE) {
         /* beforecut is asked where there is something to edit, and neither event's answer changes what follows. */
-        if (c == EDITOR_COPY || editing_text_is(ctx, target)) {
+        if (c == EDITOR_COPY || editing_text_is(ctx, target) || cc_page_edits(ctx)) {
             if ((rc = cc_fire(ctx, r, target, c == EDITOR_COPY ? "beforecopy" : "beforecut", JS_UNDEFINED, &in, NULL, &held,
                               &data, out_cb, out_argc)))
                 return rc;
@@ -132,8 +141,9 @@ int clipboard_commands_run(JSContext *ctx, JSStepHdr *hdr, ClipboardCommandRun *
         JS_FreeValue(ctx, in);
         if (selection_points(ctx, node_of(document_object(ctx)), &p)) {
             if ((rc = inner_text_selection_run(ctx, hdr, &r->page, &p, &data))) return rc;
-            system_clipboard_write_text(ctx, data);
+            system_clipboard_write_text(ctx, SYSTEM_CLIPBOARD_STANDARD, data);
             JS_FreeValue(ctx, data);
+            *edits = c == EDITOR_CUT;
         }
         r->stage = CC_BEGIN;
         return 0;
@@ -153,9 +163,9 @@ int clipboard_commands_run(JSContext *ctx, JSStepHdr *hdr, ClipboardCommandRun *
         /* A canceled event's store is what is copied, where the page put something in it (§8.1 The copy action). */
         if (not_canceled) {
             JS_FreeValue(ctx, data);
-            data = document_fully_active(ctx) ? cc_selected(ctx, target) : JS_UNDEFINED;
+            data = document_fully_active(ctx) ? clipboard_commands_selected(ctx, target) : JS_UNDEFINED;
             *edits = c == EDITOR_CUT && !JS_IsUndefined(data);
-            if (c == EDITOR_COPY && document_fully_active(ctx) && !editing_text_is(ctx, target)) {
+            if (document_fully_active(ctx) && !editing_text_is(ctx, target) && (c == EDITOR_COPY || cc_page_edits(ctx))) {
                 SelectionPoints p;
 
                 /* A copy of nothing leaves the clipboard as it is. */
@@ -166,7 +176,7 @@ int clipboard_commands_run(JSContext *ctx, JSStepHdr *hdr, ClipboardCommandRun *
                 }
             }
         }
-        if (JS_IsString(data)) system_clipboard_write_text(ctx, data);
+        if (JS_IsString(data)) system_clipboard_write_text(ctx, SYSTEM_CLIPBOARD_STANDARD, data);
     }
     JS_FreeValue(ctx, data);
     return 0;

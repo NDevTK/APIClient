@@ -176,7 +176,7 @@ static bool in_flow_box(lxb_dom_element_t *el)
 }
 
 /* The child of `el` the point is on or next to, as LayoutBlock::PositionForPoint takes it: the first whose bottom is below
-   it, else the last. A Text child stands for its line. */
+   it, else the last, boxes without a height left out. A Text child stands for its line. */
 static bool child_at_ask(lxb_dom_element_t *el, double cx, double cy, lxb_dom_node_t **out)
 {
     lxb_dom_node_t *c;
@@ -209,6 +209,7 @@ static bool child_at_ask(lxb_dom_element_t *el, double cx, double cy, lxb_dom_no
             if (!element_view_layout_point_ask(e) || !flow_border_box_origin_ask(e, &o) ||
                 !used_value_border_edge_ask(e, true, &h))
                 return false;
+            if (h.px <= 0) continue;
             element_view_layout_point_px(e, css_px(cx), css_px(cy), p);
             bottom = o.y.px + h.px - p[1].px;
         } else {

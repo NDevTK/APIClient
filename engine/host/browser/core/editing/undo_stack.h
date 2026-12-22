@@ -1,7 +1,5 @@
 /* The edits a person can take back and bring again in a document, newest last: Blink's UndoStack, with TypingCommand's rule of
  * what one step holds. Both stacks are values in the document's internal slots, so they are the flow's.
- * Named residual. Not covered: a step over an editing host. Next diff builds: the steps of its DOM edits. Absence shows as:
- * Control+Z in a contenteditable doing nothing.
  * Named residual. Not covered: a value a script replaced under a step, whose own text nodes Chrome 159.0.8154.112 still edits
  * beside the new text. Next diff builds: the control's inner editor as nodes, which a step names. Absence shows as: Control+Z
  * and Control+Shift+Z after `value=` leaving the text where Chrome writes the old one in again. */
@@ -14,6 +12,8 @@
 #include <lexbor/dom/dom.h>
 
 #include "quickjs.h"
+#include "core/dom/selection.h"
+#include "core/editing/dom_edit.h"
 #include "core/editing/editing_behavior.h"
 #include "core/editing/editing_text.h"
 
@@ -34,5 +34,15 @@ JSValue undo_stack_target(JSContext *ctx, lxb_dom_node_t *n, bool redo);
    is whether the control takes the focus with it, as in Blink where the document's selection moves: not where the edit alone
    left the caret there. */
 bool undo_stack_apply(JSContext *ctx, lxb_dom_node_t *n, bool redo, bool mutable, bool *focuses);
+
+/* `command` made `changes`, a list of core/editing/dom_edit.h's, in the editing host `host`: a step of its own, or more of the
+   open typing. `before` and `after` are the selections around it, each [start node, offset, end node, offset, backward], and
+   `after` JS_UNDEFINED where a script took the caret's place away (all borrowed). */
+void undo_stack_dom_edit(JSContext *ctx, JSValueConst host, EditorCommand command, JSValueConst changes, JSValueConst before,
+                         JSValueConst after);
+/* The changes of the newest step, one over the editing host undo_stack_target answered. Owned. */
+JSValue undo_stack_dom_changes(JSContext *ctx, lxb_dom_node_t *n, bool redo);
+/* That step was taken back or brought again: whether `*p`, the selection that stood there, can be again. */
+bool undo_stack_dom_applied(JSContext *ctx, lxb_dom_node_t *n, JSValueConst changes, bool redo, SelectionPoints *p);
 
 #endif
