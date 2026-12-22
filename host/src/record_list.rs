@@ -7,10 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use apiclient_view::body::NodeValue;
-use apiclient_view::endpoint::RequestKind;
+use apiclient_view::endpoint::{ObservedRequest, ObservedRow, Outcome, RequestKind};
 use apiclient_view::surface::{
-    ApiRow, BodyContent, Change, EntryRow, Feed, FindingRow, ParkedRow, Performer, Provenance,
-    RecordClass, Row, RowKey,
+    ApiRow, Body, BodyContent, Change, EntryRow, Feed, FindingRow, ParkedRow, Performer,
+    Provenance, RecordClass, Row, RowKey,
 };
 use apiclient_zone::record_store::RecordStore;
 
@@ -214,6 +214,67 @@ fn of_kind(kind: RequestKind) -> Section {
     }
 }
 
+/// The names and the values a body holds.
+fn body_words(b: &Body) -> Vec<&str> {
+    let BodyContent::Composed(c) = &b.content else {
+        return Vec::new();
+    };
+    let mut words: Vec<&str> = Vec::new();
+    for n in &c.nodes {
+        words.extend(n.name.as_ref().map(|n| n.text.as_str()));
+        if let NodeValue::Leaf(leaf) = &n.value {
+            words.extend(leaf.spans.iter().filter_map(|s| s.text.as_deref()));
+        }
+    }
+    words
+}
+
+/// What the person's page sent to an endpoint.
+fn observed(o: &ObservedRow) -> Record {
+    let mut said = vec!["sent by this page".to_owned()];
+    if o.exchanges > 1 {
+        said.push(format!("{} times", o.exchanges));
+    }
+    // What came back, each kind once.
+    let answer = |r: &ObservedRequest| match &r.outcome {
+        Outcome::Answered { status, .. } => format!("answered {status}"),
+        Outcome::NetworkError(_) => "not answered".to_owned(),
+        Outcome::Declined(_) => "held back".to_owned(),
+    };
+    let answers: BTreeSet<String> = o.requests.iter().map(answer).collect();
+    said.extend(answers);
+    if o.requests.iter().any(|r| !r.cookies.is_empty()) {
+        said.push("with cookies".to_owned());
+    }
+    let main = record_detail::observed_address(o);
+    let mut words: Vec<&str> = vec![&main, &o.key.origin, &o.key.method];
+    words.extend(said.iter().map(String::as_str));
+    for r in &o.requests {
+        words.extend([r.address.as_str(), &r.destination]);
+        for p in &r.params {
+            words.push(&p.name);
+            words.extend(p.examples.iter().map(|e| e.text.as_str()));
+        }
+        words.extend(r.headers.iter().flat_map(|(n, v)| [n.as_str(), v]));
+        words.extend(r.body.iter().flat_map(body_words));
+    }
+    let text = lower(&words);
+    Record {
+        section: of_kind(o.kind),
+        view: RowView {
+            key: RowRef::Row(RowKey::Observed(o.key.clone())),
+            lead: o.key.method.clone(),
+            main,
+            sub: String::new(),
+            tone: RowTone::Plain,
+        },
+        said,
+        learned: 0,
+        server_claim: false,
+        text,
+    }
+}
+
 fn api(a: &ApiRow) -> Record {
     let r = RequestText::new(a);
     let own = r.template.strip_prefix(&a.partition).unwrap_or(&r.template);
@@ -222,19 +283,7 @@ fn api(a: &ApiRow) -> Record {
     engine.extend(a.params.iter().map(|p| p.name.as_str()));
     engine.extend(a.headers.iter().flat_map(|(n, v)| [n.as_str(), v]));
     engine.extend(a.input_class.iter().flatten().map(|i| i.source.as_str()));
-    if let Some(BodyContent::Composed(c)) = a.body.as_ref().map(|b| &b.content) {
-        engine.extend(
-            c.nodes
-                .iter()
-                .filter_map(|n| n.name.as_ref())
-                .map(|n| n.text.as_str()),
-        );
-        for n in &c.nodes {
-            if let NodeValue::Leaf(leaf) = &n.value {
-                engine.extend(leaf.spans.iter().filter_map(|s| s.text.as_deref()));
-            }
-        }
-    }
+    engine.extend(a.body.iter().flat_map(body_words));
     let credentials = a
         .credentials
         .iter()
@@ -490,6 +539,7 @@ impl RecordList {
         match (self.tab, row) {
             (Tab::Api, Row::Api(a)) => Some(api(a)),
             (Tab::Api, Row::Entry(e)) => Some(entry(e)),
+            (Tab::Api, Row::Observed(o)) => Some(observed(o)),
             (Tab::Findings, Row::Finding(f)) => Some(finding(f)),
             (Tab::Findings, Row::Parked(p)) => Some(parked(p)),
             _ => None,
@@ -908,10 +958,11 @@ impl RecordList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_view::endpoint::{GroupKey, Part};
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
-        AddressRoot, FindingDelivery, LeftRequest, Root, Search, Segment, UrlAuthority,
-        Verification, Witness,
+        AddressRoot, Domain, Example, FindingDelivery, LeftRequest, Param, Root, Search, Segment,
+        UrlAuthority, Verification, Witness,
     };
 
     fn api(digest: u128, address: &str) -> Row {
@@ -1077,6 +1128,101 @@ mod tests {
         let shown = l.view(9, &feed, &[]);
         l.act(PanelIntent::Row(0), &shown, 9).unwrap();
         assert_eq!(l.view(9, &feed, &[]).total, 1);
+        l.filter(&Words::of("users"));
+        assert_eq!(
+            l.view(9, &feed, &[]).total,
+            2,
+            "a filter looks into a folded section"
+        );
+        l.filter(&Words::default());
+        assert_eq!(l.view(9, &feed, &[]).total, 1, "which stays folded");
+    }
+
+    /// What the page itself sent stands beside the solver's requests with its own words, the documents and the files it
+    /// loaded each under a folded heading, and its copy is the request as it was sent.
+    #[test]
+    fn what_the_page_sent() {
+        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let sent = |kind: RequestKind, path: &str| {
+            let value = |text: &str| Example {
+                text: text.to_owned(),
+                provenance: Provenance::Observed,
+            };
+            Row::Observed(Box::new(ObservedRow {
+                key: GroupKey {
+                    origin: "https://a.test".to_owned(),
+                    method: "GET".to_owned(),
+                    template: vec![Part::Literal(path.to_owned())],
+                },
+                group: None,
+                kind,
+                exchanges: 3,
+                requests: vec![ObservedRequest {
+                    kind,
+                    exchanges: 3,
+                    destination: String::new(),
+                    redirected: false,
+                    requester: Some(("https://a.test/x".to_owned(), "https://a.test".to_owned())),
+                    address: format!("https://a.test/{path}"),
+                    params: vec![Param {
+                        name: "q".to_owned(),
+                        location: "query".to_owned(),
+                        value_class: "concrete".to_owned(),
+                        examples: vec![value("b%20c"), value("a")],
+                        domain: Domain::default(),
+                    }],
+                    headers: vec![("x-key".to_owned(), "k1".to_owned())],
+                    body: None,
+                    credentialed: true,
+                    cookies: vec!["session".to_owned()],
+                    outcome: Outcome::Answered {
+                        status: 200,
+                        from_cache: false,
+                        mime: "application/json".to_owned(),
+                    },
+                }],
+            }))
+        };
+        feed.upsert(api(1, "/orders"));
+        feed.upsert(sent(RequestKind::Call, "orders"));
+        feed.upsert(sent(RequestKind::Page, "home"));
+        feed.upsert(sent(RequestKind::Asset, "app.js"));
+        l.fold(&feed);
+        let shown = l.view(9, &feed, &[]);
+        assert_eq!(
+            mains(&shown)[1..],
+            [
+                "/orders",
+                "/orders?q=b%20c",
+                "\u{25b8} Pages (1)",
+                "\u{25b8} Files (1)"
+            ]
+        );
+        assert_eq!(
+            shown.rows[2].sub,
+            "sent by this page \u{B7} 3 times \u{B7} answered 200"
+        );
+        assert_eq!(l.count(Section::Requests), (2, 2));
+        l.act(PanelIntent::Row(2), &shown, 9).unwrap();
+        let d = l.view(99, &feed, &[]).detail.expect("the detail is shown");
+        assert_eq!(
+            (d.title.as_str(), d.send),
+            ("GET /orders?q=b%20c", None),
+            "no document is stated to send it as"
+        );
+        let has = |label: &str, value: &str| {
+            let line = d.lines.iter().find(|l| l.label == label);
+            assert_eq!(line.map(|l| l.value.as_str()), Some(value), "{label}");
+        };
+        has("GET", "https://a.test/orders?q=b%20c");
+        has("q", "a");
+        has("status", "200");
+        has("cookies", "session");
+        let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl);
+        assert_eq!(
+            copied.as_deref(),
+            Some("curl --globoff 'https://a.test/orders?q=b%20c' \\\n  -H 'x-key: k1'")
+        );
     }
 
     /// What names no endpoint, a page, a file or an address no run worked out, stands under a folded heading of its own and

@@ -6,7 +6,8 @@
 use std::fmt::Write as _;
 
 use apiclient_view::body::{ByteSpan, Composed, Encoding, Leaf, LeafKind, Node, NodeValue, Span};
-use apiclient_view::surface::{ApiRow, BodyContent, Domain, Param, Provenance, Root};
+use apiclient_view::endpoint::ObservedRequest;
+use apiclient_view::surface::{ApiRow, Body, BodyContent, Domain, Param, Provenance, Root};
 
 use crate::plain_words;
 
@@ -545,26 +546,62 @@ impl RequestText {
         };
     }
 
-    pub fn new(a: &ApiRow) -> RequestText {
-        let mut r = RequestText {
-            method: a.method.clone(),
+    /// A request with no address yet and no body, whose known values are `known`, in a record of `origin`.
+    fn begun(method: &str, headers: &[(String, String)], known: Mark, origin: &str) -> RequestText {
+        RequestText {
+            method: method.to_owned(),
             address: String::new(),
             template: String::new(),
             address_values: Vec::new(),
-            headers: a.headers.clone(),
+            headers: headers.to_vec(),
             body: None,
             body_lines: Vec::new(),
             inputs: Vec::new(),
-            known: if a.provenance == Provenance::Observed {
-                Mark::Seen
-            } else {
-                Mark::Computed
-            },
-            origin: a.partition.clone(),
+            known,
+            origin: origin.to_owned(),
             asked: Vec::new(),
+        }
+    }
+
+    pub fn new(a: &ApiRow) -> RequestText {
+        let known = if a.provenance == Provenance::Observed {
+            Mark::Seen
+        } else {
+            Mark::Computed
         };
+        let mut r = RequestText::begun(&a.method, &a.headers, known, &a.partition);
         r.compose_address(a);
-        let Some(b) = &a.body else { return r };
+        if let Some(b) = &a.body {
+            r.take_body(b);
+        }
+        r
+    }
+
+    /// A request the person's page sent by `method`, as it last sent it.
+    pub fn observed(method: &str, o: &ObservedRequest) -> RequestText {
+        let mut r = RequestText::begun(method, &o.headers, Mark::Seen, "");
+        r.address.clone_from(&o.address);
+        let mut sep = '?';
+        for p in &o.params {
+            let value = &p.examples.first().expect("a sent param has its value").text;
+            r.address_values
+                .push((p.name.clone(), value.clone(), Mark::Seen));
+            // The address holds its path's own.
+            if p.location == "query" {
+                let _ = write!(r.address, "{sep}{}={value}", p.name);
+                sep = '&';
+            }
+        }
+        r.template.clone_from(&r.address);
+        if let Some(b) = &o.body {
+            r.take_body(b);
+        }
+        r
+    }
+
+    /// The body and the Content-Type it states, where no header of the request does.
+    fn take_body(&mut self, b: &Body) {
+        let r = self;
         if let Some(m) = &b.mime
             && !r
                 .headers
@@ -583,7 +620,6 @@ impl RequestText {
             }
             BodyContent::Composed(c) => r.compose_body(c, b.mime.as_deref()),
         }
-        r
     }
 
     /// The headers a request can carry: a page's name that is no HTTP token has none of the formats below.
