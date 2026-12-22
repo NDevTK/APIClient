@@ -22,6 +22,7 @@
 #include "solver/metrics.h"   /* detect_sink raises the arrival census */
 #include "solver/novelty.h"   /* what opening a search and proving it are worth against the product */
 #include "solver/compose.h"   /* a sender row's subject, spelled with its presence */
+#include "solver/act_replay.h" /* where a route performed the person's acts */
 #include "solver/act_list.h"   /* the acts a fire was verified under */
 #include "solver/source_cut.h" /* the snapshot a candidate forks from instead of the baseline */
 #include "solver/witness_verify.h"   /* the URL head a witness verification is delivered behind */
@@ -350,6 +351,8 @@ typedef struct {
     uint32_t *join_log;
     int64_t *join_at;
     int join_n;
+    /* …and where it performed the person's acts (act_replay_path_share). */
+    PersonPath person;
     int cut_seeded;
     const char *cut_why;
     /* The §4.4 context of a navigation's witness that holds no breakout (solve_url_nav_breakouts' token, static),
@@ -1747,6 +1750,7 @@ static void cand_route_logs_free(Cand *e) {
     e->join_log = NULL;
     e->join_at = NULL;
     e->join_n = 0;
+    act_replay_path_release(&e->person);
 }
 
 static void cand_route_release(Cand *e) {
@@ -1915,6 +1919,7 @@ static void cand_learn_path(Cand *e) {
             memcpy(e->join_at, f->join_at, (size_t)f->join_log_n * sizeof *e->join_at);
             e->join_n = f->join_log_n;
         }
+        if (f) act_replay_path_share(&e->person, &f->person, 0);
     }
     /* And the path's length, taken here where the path exists: it is what `runwayArms` reports, and record_sink
        gives the blob back at the fire, so a length read later would be 0 for the searches that succeeded.
@@ -4341,6 +4346,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
         f = engine_cut_arm(ctx, source_cut_standby(e->cut), e->reinject, e->deliv_log);
         engine_perform_route_owed(f, e->op_log, e->op_at, e->op_sent, e->op_n);
         engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
+        act_replay_route_owed(f, &e->person);
         f->cand_src     = reclaim_strdup(e->src);
         f->cand_payload = reclaim_strdup(payload);
         f->cand_unserved = 1;
@@ -4358,6 +4364,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     f = seed_from_baseline(ctx, e, e->reinject, e->route_acct, e->chain, e->chain_doc, e->chain_n, payload);
     engine_perform_route_owed(f, e->op_log, e->op_at, e->op_sent, e->op_n);
     engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
+    act_replay_route_owed(f, &e->person);
     flow_priced_take_route(f, e->route_priced);
     DCHECK_BORN_AS_FORK(e, f);
     if (dl) flow_deliveries_parse(f, dl);
