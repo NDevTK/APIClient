@@ -175,7 +175,7 @@ static JSValue fi_item(JSContext *ctx, JSValueConst self, uint32_t i)
     return v;
 }
 
-static const IdlIndexedDecl FORM_INDEXED = { "HTMLFormElement", fi_length, fi_item, NULL, 0 };
+static const IdlIndexedDecl FORM_INDEXED = { "HTMLFormElement", fi_length, fi_item, NULL };
 
 /* ---- the lookup as a step machine ----------------------------------------------------------------------- */
 
@@ -252,6 +252,14 @@ static int fn_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
 }
 
 static const IdlStepDecl FN_DECL = { fn_step, sizeof(FormNamedState), fn_walk_visit, NULL, FN_ALGORITHM, FN_STEPS };
+
+/* JSClassExoticMethods.get_own_property_step_flags: Web IDL §3.9.1 step 2.1.2.6-8, no named property
+   setter, so not writable, and [LegacyUnenumerableNamedProperties], so not enumerable. */
+static int fn_step_flags(JSContext *ctx, JSValueConst obj, JSAtom prop)
+{
+    (void)ctx; (void)obj; (void)prop;
+    return JS_PROP_CONFIGURABLE;
+}
 
 /* JSClassExoticMethods.get_own_property_step: the walk for a String key, JS_UNDEFINED for a Symbol. Owned. */
 static JSValue fn_get_own_step(JSContext *ctx, JSValueConst obj, JSAtom prop)
@@ -378,9 +386,7 @@ static const JSClassExoticMethods FORM_NAMED_EXOTIC = {
     .get_own_property = fn_get_own,
     .get_own_property_names = fn_own_names,
     .get_own_property_step = fn_get_own_step,
-    /* Web IDL §3.9.1 step 2.1.2.6-8: no named property setter, so not writable; [LegacyUnenumerableNamedProperties],
-       so not enumerable; configurable. */
-    .get_own_property_step_flags = JS_PROP_CONFIGURABLE,
+    .get_own_property_step_flags = fn_step_flags,
     .set_ignores_named_properties = true,
     .define_own_property = fn_define_own,
     .delete_property = fn_delete,

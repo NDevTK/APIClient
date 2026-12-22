@@ -1155,9 +1155,9 @@ typedef struct JSClassExoticMethods {
        where the interface has no such setter for the key. Owned. It is asked by the write opcodes and the keyed
        entry, never by a C write, which reaches define_own_property. */
     JSValue (*set_property_step)(JSContext *ctx, JSValueConst obj, JSAtom prop);
-    /* The JS_PROP_ C/W/E of the data descriptor op 2's hit is answered with (Web IDL §3.9.1's named-property
-       descriptor). */
-    int get_own_property_step_flags;
+    /* The JS_PROP_ C/W/E of the data descriptor op 2's hit for `prop` is answered with (Web IDL §3.9.1's, whose
+       indexed and named properties can differ). Runs no page code. */
+    int (*get_own_property_step_flags)(JSContext *ctx, JSValueConst obj, JSAtom prop);
     /* An [[OwnPropertyKeys]] whose class part is a walk charged as work: the function the keyed entry's
        [[OwnPropertyKeys]] calls instead of get_own_property_names, as f(obj, undefined, undefined, 4), answering an
        Array of the keys get_own_property_names would list; the object's ordinary own keys follow them in the

@@ -4754,7 +4754,7 @@ static JSValue keyframes_indexed_item(JSContext *ctx, JSValueConst self, uint32_
 }
 
 static const IdlIndexedDecl KEYFRAMES_INDEXED = { "CSSKeyframesRule", keyframes_indexed_length,
-                                                  keyframes_indexed_item, NULL, 0 };
+                                                  keyframes_indexed_item, NULL };
 
 /* The decl for THIS object, or NULL — the one place the "is this the interface with the indexed getter"
    question is asked, so the two hooks below cannot answer it differently.

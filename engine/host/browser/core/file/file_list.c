@@ -128,7 +128,7 @@ static JSValue  fl_indexed_item(JSContext *ctx, JSValueConst self, uint32_t i)
     return file_list_item(ctx, self, i);
 }
 
-static const IdlIndexedDecl FILE_LIST_INDEXED = { "FileList", fl_indexed_length, fl_indexed_item, NULL, 0 };
+static const IdlIndexedDecl FILE_LIST_INDEXED = { "FileList", fl_indexed_length, fl_indexed_item, NULL };
 
 /* ---- the members ------------------------------------------------------------------------------------------ */
 

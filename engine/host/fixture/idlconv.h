@@ -79,6 +79,18 @@ static const char HTML_IDLCONV[] =
     "  function () { var n = 0; return new URLSearchParams({get [Symbol.iterator]() { n++;"
     "    return function* () { yield ['a', 'b']; }; }}) + n; }].map(icV).join('|'));"
     "</script>"
+    /* §3.9: a named property is not enumerable, and is listed, not defined over and not deleted. */
+    "<b id=icb title=t A=1></b>"
+    "<script>"
+    "var icB = document.getElementById('icb'), icN = icB.attributes, icC = document.body.children;"
+    "icS('/api/ic-named', [function () { return Object.getOwnPropertyNames(icN); }, function () { return Object.keys(icN); },"
+    "  function () { return icD(icN, 'title') + icD(icN, 0) + icD(icC, 'icb') + icD(icC, 0); },"
+    "  function () { return delete icN.title; }, function () { 'use strict'; return delete icN.title; },"
+    "  function () { return delete icN.nope; }, function () { Object.defineProperty(icN, 'title', {value: 1}); },"
+    "  function () { return Reflect.defineProperty(icN, 'title', {value: 1}); },"
+    "  function () { icN.title = 5; return icN.title === icB.getAttributeNode('title'); },"
+    "  function () { 'use strict'; icN.title = 5; }, function () { icN.foo = 5; return icN.foo; }].map(icV).join('|'));"
+    "</script>"
     TF_CANVAS_INK
     "</body></html>";
 

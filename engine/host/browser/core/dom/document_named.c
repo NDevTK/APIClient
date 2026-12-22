@@ -246,6 +246,13 @@ static JSValue dn_key_domain_step(JSContext *ctx, JSValueConst obj)
     return idl_step_function(ctx, "Document supported names in a key domain", g_id_dn_domain_step);
 }
 
+/* JSClassExoticMethods.get_own_property_step_flags: Web IDL §3.9.1 step 2.1.2's named descriptor. */
+static int dn_step_flags(JSContext *ctx, JSValueConst obj, JSAtom prop)
+{
+    (void)ctx; (void)obj; (void)prop;
+    return JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+}
+
 /* JSClassExoticMethods.get_own_property_step: the walk for a String key the name index holds, JS_UNDEFINED for
    any other key. Owned. */
 static JSValue dn_get_own_step(JSContext *ctx, JSValueConst obj, JSAtom prop)
@@ -408,7 +415,7 @@ static int dn_prevent_extensions(JSContext *ctx, JSValueConst obj)
 static const JSClassExoticMethods DOCUMENT_NAMED_EXOTIC = {
     .get_own_property = dn_get_own,
     .get_own_property_step = dn_get_own_step,
-    .get_own_property_step_flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE,
+    .get_own_property_step_flags = dn_step_flags,
     .key_domain_step = dn_key_domain_step,
     .set_ignores_named_properties = true,
     .get_own_property_names = dn_own_names,

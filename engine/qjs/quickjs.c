@@ -39997,7 +39997,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             if (ghit) {
                                 JSPropertyDescriptor gd;
                                 gd.flags = rt->class_array[JS_VALUE_GET_OBJ(tg->obj)->class_id].exotic
-                                               ->get_own_property_step_flags;
+                                               ->get_own_property_step_flags(ctx, tg->obj, tg->atom);
                                 DCHECK(!(gd.flags & ~JS_PROP_C_W_E),
                                        "a step [[GetOwnProperty]] class declared descriptor flags beyond C/W/E");
                                 gd.value = ret_val; gd.getter = JS_UNDEFINED; gd.setter = JS_UNDEFINED;
@@ -40018,7 +40018,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                that is not an Object, refuses (steps 2.a, 2.b); otherwise steps 2.c-2.g run on the
                                receiver, as the receiver completion does for a Proxy's walk. */
                             int wflags = ghit ? rt->class_array[JS_VALUE_GET_OBJ(tg->obj)->class_id].exotic
-                                                    ->get_own_property_step_flags
+                                                    ->get_own_property_step_flags(ctx, tg->obj, tg->atom)
                                               : JS_PROP_WRITABLE;
                             JSSetRecv *sr = js_mallocz(ctx, sizeof(*sr));
 

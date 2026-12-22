@@ -1,6 +1,7 @@
 /* Web IDL §3.9 Legacy platform objects for an interface with an indexed property getter. See idl_indexed.c. */
 #ifndef ENGINE_HOST_BROWSER_CORE_IDL_INDEXED_H
 #define ENGINE_HOST_BROWSER_CORE_IDL_INDEXED_H
+#include <stdbool.h>
 #include <stdint.h>
 #include "quickjs.h"
 
@@ -14,6 +15,9 @@ typedef struct {
     uint32_t (*length)(JSContext *ctx, JSValueConst self);
     JSValue  (*item)(JSContext *ctx, JSValueConst self, uint32_t i);   /* owned; JS_UNDEFINED past the end */
     JSValue  (*named)(JSContext *ctx, JSValueConst self, const char *name);   /* owned; JS_UNDEFINED for none */
+    /* The supported property names of an interface whose `named` answers in place, an Array of its own, owned; NULL
+       for one whose names are a walk, and for one with no `named`. */
+    JSValue  (*names)(JSContext *ctx, JSValueConst self);
     /* Bytes of index cache kept with each object, zeroed and freed with it, so that a loop over a live
        collection does not walk its members again for each index. It holds no JSValue and no atom, since nothing
        traces it. 0 is no cache. */
@@ -34,6 +38,9 @@ typedef struct {
     JSValue (*set_step)(JSContext *ctx);
     /* The interface the getter is inherited from, for one whose own definition declares none; else NULL. */
     const char *getter_interface;
+    /* A named property is enumerable: the interface is declared without [LegacyUnenumerableNamedProperties]. False
+       for HTMLCollection and NamedNodeMap, and true for HTMLOptionsCollection, as in Chrome 159. */
+    bool named_enumerable;
 } IdlIndexedDecl;
 
 /* This object's cache, or NULL where the interface declares none. All zero means that nothing is cached: the

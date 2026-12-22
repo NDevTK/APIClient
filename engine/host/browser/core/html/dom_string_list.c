@@ -63,7 +63,7 @@ static JSValue dsl_item(JSContext *ctx, JSValueConst self, uint32_t i)
     return s;
 }
 
-static const IdlIndexedDecl DOM_STRING_LIST_INDEXED = { "DOMStringList", dsl_length, dsl_item, NULL, 0 };
+static const IdlIndexedDecl DOM_STRING_LIST_INDEXED = { "DOMStringList", dsl_length, dsl_item, NULL };
 
 /* The BRAND asked by the three PROTOTYPE members — Web IDL §3.7.6 Attributes' for `length`, §3.7.7
    Operations' for `item` and `contains`. The two decl callbacks above are reached only

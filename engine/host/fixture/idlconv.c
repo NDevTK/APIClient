@@ -25,6 +25,10 @@ static void probes_idlconv(const char *js, Probe *tab, int *n) {
           "Iterator%5D%2C%5Bobject%20CustomStateSet%20Iterator%5D%2C%5Bobject%20CSSFontFeatureValuesM"
           "ap%20Iterator%5D%7Ctrue%2Ctrue%7Cabd%7Cabcdea%7C3%7Cbcdea%7CTypeError%7Ca%3Db1",
           "Web IDL §3.7.9 to §3.7.12: a platform object's iterator is not Chrome 159's" },
+        { "idlconv-named", "/api/ic-named",
+          "0%2C1%2C2%2Cid%2Ctitle%2Ca%7C0%2C1%2C2%7Cvcvecvcvec%7Cfalse%7CTypeError%7Ctrue%7CTypeError"
+          "%7Ctrue%7Ctrue%7CTypeError%7C5",
+          "Web IDL §3.9: a named property of NamedNodeMap or HTMLCollection is not Chrome 159's" },
         { "idlconv-window", "/api/ic-window", "111111111TypeErrortrue",
           "Web IDL §3.7.6: a Window attribute's getter did not answer about its receiver" },
         { "idlconv-pagex", "/api/ic-pagex", "5",

@@ -272,7 +272,37 @@ static JSValue nnm_named(JSContext *ctx, JSValueConst self, const char *name)
     return attr_by_name(ctx, nnm_owner(ctx, self), name);
 }
 
-static const IdlIndexedDecl NNM_INDEXED = { "NamedNodeMap", nnm_length, nnm_item, nnm_named, 0 };
+/* §4.9.1's supported property names: the qualified names in order, each once, and for an HTML element of an HTML
+   document those with no ASCII upper alpha. */
+static JSValue nnm_names(JSContext *ctx, JSValueConst self)
+{
+    lxb_dom_element_t *el = nnm_owner(ctx, self);
+    lxb_dom_attr_t *a, *b;
+    JSValue out = JS_NewArray(ctx);
+    uint32_t n = 0;
+    bool html;
+
+    CHECK(!JS_IsException(out), "NamedNodeMap: OOM listing the supported property names");
+    if (!el) return out;
+    html = el->node.ns == LXB_NS_HTML && el->node.owner_document->type == LXB_DOM_DOCUMENT_DTYPE_HTML;
+    for (a = lxb_dom_element_first_attribute(el); a; a = lxb_dom_element_next_attribute(a)) {
+        size_t len = 0, blen = 0, i;
+        const lxb_char_t *q = lxb_dom_attr_qualified_name(a, &len);
+        bool listed = q != NULL;
+
+        for (i = 0; html && listed && i < len; i++) listed = !(q[i] >= 'A' && q[i] <= 'Z');
+        for (b = lxb_dom_element_first_attribute(el); listed && b != a; b = lxb_dom_element_next_attribute(b)) {
+            const lxb_char_t *p = lxb_dom_attr_qualified_name(b, &blen);
+
+            listed = !(p && blen == len && memcmp(p, q, len) == 0);
+        }
+        if (listed)
+            JS_DefinePropertyValueUint32(ctx, out, n++, JS_NewStringLen(ctx, (const char *)q, len), JS_PROP_C_W_E);
+    }
+    return out;
+}
+
+static const IdlIndexedDecl NNM_INDEXED = { "NamedNodeMap", nnm_length, nnm_item, nnm_named, .names = nnm_names };
 
 /* Web IDL §3.7 Interfaces' implementation-check over NamedNodeMap: every map is an indexed object built with
    NNM_INDEXED, and every such object carries its element (attr_named_node_map_new). */

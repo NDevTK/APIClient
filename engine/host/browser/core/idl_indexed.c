@@ -177,15 +177,42 @@ static bool idl_indexed_declared(const char *iface)
                 "`node engine/idlgen.mjs --regen`", (d)->interface_name);                                     \
     } while (0)
 
+/* The C/W/E of an indexed or a named property, §3.9.1 steps 1.2.7-8 and 2.1.2.6-8: an index is writable where the
+   interface has an indexed property setter. No interface here has a named one. */
+static int idl_indexed_flags(const IdlIndexedDecl *d, bool index)
+{
+    if (!index) return JS_PROP_CONFIGURABLE | (d->named_enumerable ? JS_PROP_ENUMERABLE : 0);
+    return JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE | (has_indexed_setter(d) ? JS_PROP_WRITABLE : 0);
+}
+
+/* Whether `prop` is a visible supported property name that `d` answers in place: 1, 0, or -1 with a throw live. */
+static int idl_indexed_names_prop(JSContext *ctx, JSValueConst obj, JSAtom prop, const IdlIndexedDecl *d)
+{
+    const char *s;
+    JSValue v;
+    bool hit;
+
+    if (d->names == NULL || !atom_is_string(ctx, prop) || idl_named_hidden_by_prototype(ctx, obj, prop)) return 0;
+    s = JS_AtomToCString(ctx, prop);
+    if (!s) return -1;
+    v = d->named(ctx, obj, s);
+    JS_FreeCString(ctx, s);
+    hit = !JS_IsUndefined(v);
+    JS_FreeValue(ctx, v);
+    return hit;
+}
+
 int idl_indexed_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst obj, JSAtom prop,
                              const IdlIndexedDecl *d)
 {
     uint32_t i;
     JSValue v;
+    bool index;
 
     if (!d) return 0;
     DCHECK_DECL(d);
-    if (JS_AtomIsIndex(ctx, &i, prop)) {
+    index = JS_AtomIsIndex(ctx, &i, prop);
+    if (index) {
         /* LegacyPlatformObjectGetOwnProperty step 1.2. Past the end it answers no property and the named getter
            is not asked (step 1.3). */
         v = (i < d->length(ctx, obj)) ? d->item(ctx, obj, i) : JS_UNDEFINED;
@@ -203,48 +230,67 @@ int idl_indexed_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValue
     if (JS_IsUndefined(v)) return 0;   /* not a supported index or name */
     if (!desc) { JS_FreeValue(ctx, v); return 1; }
     /* A value, never an accessor, which the engine's C read path relies on. [[Writable]] is the answer §3.9.3's
-       define refuses on.
-
-       Named residual. Not covered: a named property's [[Enumerable]], which [LegacyUnenumerableNamedProperties]
-       makes false on HTMLCollection and NamedNodeMap. Next diff builds: a flag on IdlIndexedDecl and the named
-       arm's own descriptor, for the step on HTMLCollection too. Absence shows as:
-       `Object.getOwnPropertyDescriptor(el.attributes, "title").enumerable` true where Chrome 159 reads false. */
-    desc->flags = (has_indexed_setter(d) ? JS_PROP_WRITABLE : 0) | JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+       define refuses on. */
+    desc->flags = idl_indexed_flags(d, index);
     desc->value = v;
     desc->getter = JS_UNDEFINED;
     desc->setter = JS_UNDEFINED;
     return 1;
 }
 
-/* Web IDL §3.9.6 [[OwnPropertyKeys]] step 2: the supported property indices in ascending order. quickjs appends
-   the object's ordinary keys (steps 4-5).
+/* Web IDL §3.9.6 [[OwnPropertyKeys]] steps 2 and 3: the supported property indices in ascending order, then the
+   visible supported property names, which are not enumerable. quickjs appends the object's ordinary keys (steps
+   4-5); Chrome 159 lists the names after those.
 
-   Named residual. Not covered: step 3, the visible supported property names. Next diff builds: them after the
-   indices, as a step for a live collection, whose enumeration is a walk that rests. Absence shows as:
-   `Object.getOwnPropertyNames(el.children)` without the ids Chrome 159 lists after the indices. */
+   Named residual. Not covered: the names of an interface whose lookup is a walk, HTMLCollection. Next diff builds:
+   them in its enumeration's step (core/dom/collections.c's coll_keys_step). Absence shows as:
+   `Object.getOwnPropertyNames(el.children)` without the ids Chrome 159 lists. */
 int idl_indexed_own_property_names(JSContext *ctx, JSPropertyEnum **ptab, uint32_t *plen, JSValueConst obj,
                                    const IdlIndexedDecl *d)
 {
     JSPropertyEnum *tab;
-    uint32_t n, i;
+    JSValue names = JS_UNDEFINED;
+    uint32_t n, i, out;
+    int64_t extra = 0;
 
     if (!d) { *ptab = NULL; *plen = 0; return 0; }
     n = d->length(ctx, obj);
-    tab = n ? js_malloc(ctx, sizeof(*tab) * n) : NULL;
-    if (n && !tab) return -1;
-    for (i = 0; i < n; i++) {
-        char buf[16];
-        snprintf(buf, sizeof buf, "%u", i);
-        tab[i].is_enumerable = 1;
-        tab[i].atom = JS_NewAtom(ctx, buf);
-        if (tab[i].atom == JS_ATOM_NULL) {
-            while (i--) JS_FreeAtom(ctx, tab[i].atom);
+    if (d->names) {
+        names = d->names(ctx, obj);
+        if (JS_GetLength(ctx, names, &extra) < 0) { JS_FreeValue(ctx, names); return -1; }
+    }
+    tab = n + extra ? js_malloc(ctx, sizeof(*tab) * (n + (size_t)extra)) : NULL;
+    if (n + extra && !tab) { JS_FreeValue(ctx, names); return -1; }
+    for (i = out = 0; i < n + (uint32_t)extra; i++) {
+        JSAtom a;
+
+        if (i < n) {
+            char buf[16];
+            snprintf(buf, sizeof buf, "%u", i);
+            a = JS_NewAtom(ctx, buf);
+        } else {
+            JSValue v = JS_GetPropertyUint32(ctx, names, i - n);
+            uint32_t ix;
+
+            a = JS_ValueToAtom(ctx, v);
+            JS_FreeValue(ctx, v);
+            if (a != JS_ATOM_NULL && (JS_AtomIsIndex(ctx, &ix, a) || idl_named_hidden_by_prototype(ctx, obj, a))) {
+                JS_FreeAtom(ctx, a);
+                continue;
+            }
+        }
+        if (a == JS_ATOM_NULL) {
+            while (out--) JS_FreeAtom(ctx, tab[out].atom);
             js_free(ctx, tab);
+            JS_FreeValue(ctx, names);
             return -1;
         }
+        tab[out].is_enumerable = i < n;
+        tab[out++].atom = a;
     }
+    JS_FreeValue(ctx, names);
     *ptab = tab;
-    *plen = n;
+    *plen = out;
     return 0;
 }
 
@@ -253,10 +299,13 @@ int idl_indexed_own_property_names(JSContext *ctx, JSPropertyEnum **ptab, uint32
    collection grows. Any other key is an ordinary property, defined with the exotic step suppressed, since this
    hook stands in place of that path.
 
-   Named residual. Not covered: step 2, which refuses a supported property name. Next diff builds: it for
-   HTMLCollection and NamedNodeMap, over the step their named lookup needs. Absence shows as:
-   `Object.defineProperty(el.attributes, "title", {value: 1})` creating a property that hides the attribute
-   where Chrome 159 throws a TypeError. */
+   Step 2 refuses a supported property name the object has no own property of. Chrome 159's Reflect.defineProperty
+   answers true for one, defining nothing.
+
+   Named residual. Not covered: that step where the name's lookup is a walk, HTMLCollection. Next diff builds:
+   [[DefineOwnProperty]] and [[Delete]] of a String key through the keyed entry as steps. Absence shows as:
+   `Object.defineProperty(el.children, "someId", {value: 1})` creating a property that hides the element where
+   Chrome 159 throws a TypeError, and `delete el.children.someId` answering true where it answers false. */
 int idl_indexed_define_own_property(JSContext *ctx, JSValueConst obj, JSAtom prop, JSValueConst val,
                                     JSValueConst getter, JSValueConst setter, int flags,
                                     const IdlIndexedDecl *d)
@@ -281,16 +330,28 @@ int idl_indexed_define_own_property(JSContext *ctx, JSValueConst obj, JSAtom pro
             return JS_RefuseOrThrowTypeError(ctx, flags,
                                              "an indexed property of this interface cannot be defined");
         }
+        {
+            JSPropertyDescriptor own;
+            int named = 0, has = d->names ? JS_GetOwnSlotDesc(ctx, &own, obj, prop) : 1;
+
+            if (has < 0) return -1;
+            if (has && d->names) {
+                JS_FreeValue(ctx, own.value);
+                JS_FreeValue(ctx, own.getter);
+                JS_FreeValue(ctx, own.setter);
+            }
+            if (!has) named = idl_indexed_names_prop(ctx, obj, prop, d);
+            if (named < 0) return -1;
+            if (named)
+                return JS_RefuseOrThrowTypeError(ctx, flags, "this interface declares no named property setter, so a "
+                                                 "named property of it cannot be defined or assigned") < 0 ? -1 : 1;
+        }
     }
     return JS_DefineProperty(ctx, obj, prop, val, getter, setter, flags | JS_PROP_NO_EXOTIC);
 }
 
-/* Web IDL §3.9.4 [[Delete]] step 1: a supported index cannot be deleted, and any other index deletes as absent.
-
-   Named residual. Not covered: step 2, which answers false for a visible named property. Next diff builds:
-   [[Delete]] of a String key through the keyed entry as a step, since a live collection's lookup is a walk that
-   rests; idl_named_hidden_by_prototype is its visibility test. Absence shows as: `delete el.children.someId`
-   answering true where Chrome 159 answers false, and not throwing in strict code. */
+/* Web IDL §3.9.4 [[Delete]] steps 1 and 2: a supported index or a visible supported name cannot be deleted (the
+   residual above has the names that are a walk), and any other key deletes as absent. */
 int idl_indexed_delete_property(JSContext *ctx, JSValueConst obj, JSAtom prop, const IdlIndexedDecl *d)
 {
     uint32_t i;
@@ -299,8 +360,12 @@ int idl_indexed_delete_property(JSContext *ctx, JSValueConst obj, JSAtom prop, c
     DCHECK_DECL(d);
     if (JS_AtomIsIndex(ctx, &i, prop))
         return i >= d->length(ctx, obj);
-    /* quickjs asks this only after its scan of the object's own properties missed, so step 4 is what is left. */
-    return true;
+    /* quickjs asks this only after its scan of the object's own properties missed. */
+    {
+        int named = idl_indexed_names_prop(ctx, obj, prop, d);
+
+        return named < 0 ? -1 : !named;
+    }
 }
 
 /* Web IDL §3.9.5 [[PreventExtensions]]: false, so Object.freeze and Object.preventExtensions throw a TypeError. */
@@ -394,18 +459,20 @@ static JSValue idl_indexed_own_names_step(JSContext *ctx, JSValueConst obj)
     return d->own_names_step ? d->own_names_step(ctx, obj) : JS_UNDEFINED;
 }
 
+/* JSClassExoticMethods.get_own_property_step_flags. */
+static int idl_indexed_step_flags(JSContext *ctx, JSValueConst obj, JSAtom prop)
+{
+    uint32_t i;
+
+    return idl_indexed_flags(decl_of(obj), JS_AtomIsIndex(ctx, &i, prop));
+}
+
 static JSClassExoticMethods g_exotic = {
     .get_own_property = idl_indexed_get_own,
     .get_own_property_step = idl_indexed_get_own_step,
     .get_own_property_names_step = idl_indexed_own_names_step,
     .set_property_step = idl_indexed_set_step,
-    /* Web IDL §3.9.7 Abstract operations, LegacyPlatformObjectGetOwnProperty steps 1.2.7-8, for a decl with no
-       indexed property setter: not writable, enumerable, configurable. A named property's descriptor differs,
-       so a step answers op 2 for an index only.
-       Named residual. Not covered: an index of a decl with a setter, whose descriptor is writable. Next diff
-       builds: the flags asked per object and key. Absence shows as:
-       `Object.getOwnPropertyDescriptor(select.options, "0").writable` false. */
-    .get_own_property_step_flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE,
+    .get_own_property_step_flags = idl_indexed_step_flags,
     .get_own_property_names = idl_indexed_own_names,
     .define_own_property = idl_indexed_define_own,
     .delete_property = idl_indexed_delete,

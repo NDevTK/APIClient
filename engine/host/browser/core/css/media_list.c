@@ -91,7 +91,7 @@ static JSValue ml_item(JSContext *ctx, JSValueConst self, uint32_t i)
     return q;
 }
 
-static const IdlIndexedDecl ML_INDEXED = { "MediaList", ml_length, ml_item, NULL, 0 };
+static const IdlIndexedDecl ML_INDEXED = { "MediaList", ml_length, ml_item, NULL };
 
 /* ---- §4.2's SERIALIZE A MEDIA QUERY LIST, over the collection ---------------------------------------------- */
 

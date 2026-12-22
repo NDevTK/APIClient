@@ -356,7 +356,7 @@ static JSValue ssl_item(JSContext *ctx, JSValueConst self, uint32_t i)
     return r;
 }
 
-static const IdlIndexedDecl SSL_INDEXED = { "StyleSheetList", ssl_length, ssl_item, NULL, 0 };
+static const IdlIndexedDecl SSL_INDEXED = { "StyleSheetList", ssl_length, ssl_item, NULL };
 
 /* The brand asked by the two PROTOTYPE members — Web IDL §3.7.6 Attributes' for `length`, §3.7.7 Operations'
    for `item`: the decl callbacks above are reached only through

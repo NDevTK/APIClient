@@ -908,10 +908,18 @@ static int win_named_prevent_extensions(JSContext *ctx, JSValueConst obj)
     return 0;
 }
 
+/* JSClassExoticMethods.get_own_property_step_flags: Web IDL §3.7.4 [[GetOwnProperty]], with
+   [LegacyUnenumerableNamedProperties]. */
+static int win_named_step_flags(JSContext *ctx, JSValueConst obj, JSAtom prop)
+{
+    (void)ctx; (void)obj; (void)prop;
+    return JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE;
+}
+
 static const JSClassExoticMethods WINDOW_PROPS_EXOTIC = {
     .get_own_property = win_named_get_own,
     .get_own_property_step = win_named_get_own_step,
-    .get_own_property_step_flags = JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE,   /* [LegacyUnenumerableNamedProperties] */
+    .get_own_property_step_flags = win_named_step_flags,
     .key_domain_step = win_named_key_domain_step,
     .prevent_extensions = win_named_prevent_extensions,
     /* It walks the tree and reads attributes, and runs none of the page's code. */

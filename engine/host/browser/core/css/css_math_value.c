@@ -214,7 +214,7 @@ static JSValue na_item(JSContext *ctx, JSValueConst self, uint32_t i)
     return r;
 }
 
-static const IdlIndexedDecl NA_INDEXED = { "CSSNumericArray", na_length, na_item, NULL, 0 };
+static const IdlIndexedDecl NA_INDEXED = { "CSSNumericArray", na_length, na_item, NULL };
 
 static bool na_is(JSContext *ctx, JSValueConst v)
 {

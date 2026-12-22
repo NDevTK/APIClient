@@ -63,7 +63,7 @@ static JSValue crl_item(JSContext *ctx, JSValueConst self, uint32_t i)
     return r;
 }
 
-static const IdlIndexedDecl CRL_INDEXED = { "CSSRuleList", crl_length, crl_item, NULL, 0 };
+static const IdlIndexedDecl CRL_INDEXED = { "CSSRuleList", crl_length, crl_item, NULL };
 
 /* The brand for the two PROTOTYPE members — Web IDL §3.7.6 Attributes' for `length` and §3.7.7 Operations'
    for `item`: the decl callbacks above are reached only through an index lookup on an object idl_indexed

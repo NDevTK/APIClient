@@ -791,10 +791,6 @@ static int coll_keyed_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         JS_FreeValue(ctx, v);
         return JS_STEP_DONE;
     }
-    if (op == 2 && !index && !JS_IsUndefined(v))
-        DFAIL("an HTMLCollection's named [[GetOwnProperty]] hit answers the indexed descriptor the class's "
-              "get_own_property_step_flags state, where [LegacyUnenumerableNamedProperties] makes a named one "
-              "not enumerable: build a per-answer descriptor on the step's op 2");
     *presult = v;
     return JS_STEP_DONE;
 }
@@ -909,14 +905,15 @@ static JSValue htmlcoll_own_step(JSContext *ctx, JSValueConst self, JSAtom prop)
    read and a cache would be a second copy of the answer to keep in step. Both kinds share one decl per
    interface, so the live decl's cache_size is what a static NodeList allocates too — a few bytes it never
    reads, against a second decl that differs in one field. */
-static const IdlIndexedDecl NODELIST_INDEXED = { "NodeList", coll_length_c, coll_item_c, NULL, sizeof(CollCache),
-                                                 nodelist_own_step, coll_own_names_step };
-static const IdlIndexedDecl HTMLCOLL_INDEXED = { "HTMLCollection", coll_length_c, coll_item_c, coll_named_c,
+static const IdlIndexedDecl NODELIST_INDEXED = { "NodeList", coll_length_c, coll_item_c, NULL, NULL,
+                                                 sizeof(CollCache), nodelist_own_step, coll_own_names_step };
+static const IdlIndexedDecl HTMLCOLL_INDEXED = { "HTMLCollection", coll_length_c, coll_item_c, coll_named_c, NULL,
                                                  sizeof(CollCache), htmlcoll_own_step, coll_own_names_step };
 /* HTML §2.6.4.3 The HTMLOptionsCollection interface: an HTMLCollection with an indexed property setter. */
 static const IdlIndexedDecl HTMLOPTIONS_INDEXED = { "HTMLOptionsCollection", coll_length_c, coll_item_c, coll_named_c,
-                                                    sizeof(CollCache), htmlcoll_own_step, coll_own_names_step,
-                                                    html_options_indexed_setter, "HTMLCollection" };
+                                                    NULL, sizeof(CollCache), htmlcoll_own_step, coll_own_names_step,
+                                                    html_options_indexed_setter, "HTMLCollection",
+                                                    .named_enumerable = true };
 
 /* The collection a member of `this_val` answers from: `this_val`, or a select's options collection, which HTML
    §4.10.7's length, item and namedItem act like. Owned. */
