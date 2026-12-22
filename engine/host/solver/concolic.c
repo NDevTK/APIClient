@@ -9535,25 +9535,8 @@ JSValue concolic_tobool_hook(JSContext *ctx, JSValueConst v, int negate) {
    n == 1 case. The shape records which operation produced the value, so an @H shape reads as the expression
    the page wrote. It derives from the operands and attaches whatever example the caller hands it, JS_UNDEFINED
    included; it never computes one. */
-static JSValue derived_mint(JSContext *ctx, const char *op, const JSValueConst *operands, int n, JSValue example,
-                            const char *root_at);
 JSValue concolic_new_derived(JSContext *ctx, const char *op, const JSValueConst *operands, int n,
                              JSValue example)
-{
-    return derived_mint(ctx, op, operands, n, example, NULL);
-}
-
-JSValue concolic_new_derived_rooted(JSContext *ctx, const char *op, const JSValueConst *operands, int n,
-                                    JSValue example, const char *root)
-{
-    DCHECK(root != NULL && *root, "a derivation was rooted at no source");
-    return derived_mint(ctx, op, operands, n, example, root);
-}
-
-/* concolic_new_derived's mint, with its root `root_at` where given (a member of the operands' joined roots) and
-   their join otherwise. */
-static JSValue derived_mint(JSContext *ctx, const char *op, const JSValueConst *operands, int n, JSValue example,
-                            const char *root_at)
 {
     const char *src, **fields;
     char **parts, *shape, *args = NULL, *ident, *root;
@@ -9584,18 +9567,6 @@ static JSValue derived_mint(JSContext *ctx, const char *op, const JSValueConst *
     /* `root` is the set of all operands' roots (derived_root_join), a different fact: a candidate is injected
        at one source read. */
     root = derived_root_join(operands, n);
-    if (root_at) {
-        const char *p;
-        size_t len;
-        int member = 0;
-
-        for (i = 0; root_member(root, i, &p, &len); i++) member |= len == strlen(root_at) && !strncmp(p, root_at, len);
-        DCHECKF(member, "a derivation was rooted at `%s`, which is no member of its operands' roots `%s`", root_at,
-                root ? root : "(none)");
-        free(root);
-        root = reclaim_strdup(root_at);
-        CHECK(root != NULL, "concolic: OOM rooting a derivation");
-    }
 
     parts = reclaim_malloc((size_t)n * sizeof *parts);
     fields = reclaim_malloc(((size_t)n + 1) * sizeof *fields);
@@ -9603,22 +9574,9 @@ static JSValue derived_mint(JSContext *ctx, const char *op, const JSValueConst *
     /* fields[i] is owned; NULL is an unspellable operand. */
     for (i = 0; i < n; i++) derived_operand_name(ctx, operands[i], (char **)&fields[i], &parts[i]);
     /* The operation is the last field and the operands come first, so concolic_builtin_hook's n == 1 call
-       composes `(ident, op)` and the two entries share one namespace. A rooted result is a function of its root
-       member's bytes alone, so it is that member's read under `op`, the identity concolic_new composes for the
-       read: operands that differ only elsewhere (another component, or bytes a candidate delivered there) ask
-       one question of it. */
-    if (root_at) {
-        const char *rf[2] = { NULL, op };
-
-        rf[0] = root_at;
-        rf[0] = concolic_ident_compose("s", rf, 1);
-        CHECK(rf[0] != NULL, "concolic: OOM naming a rooted derivation's member");
-        ident = concolic_ident_compose("b", rf, 2);
-        free((char *)rf[0]);
-    } else {
-        fields[n] = op;
-        ident = concolic_ident_compose("b", fields, n + 1);
-    }
+       composes `(ident, op)` and the two entries share one namespace. */
+    fields[n] = op;
+    ident = concolic_ident_compose("b", fields, n + 1);
     /* The shape: one operand renders as a method on it; two or more render as the operation applied to them,
        since no one operand is the subject. */
     if (n == 1) {
@@ -9679,87 +9637,23 @@ int concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out)
     return c->kept_n;
 }
 
-/* The declared base address component `v` is the read of itself (not a derivation of it), with the character its
-   value begins with in `*prefix`; NULL otherwise. */
-static const char *component_read(JSValueConst v, char *prefix)
+/* Whether `v` is one whole read of a declared address component, with it in `*p`: a component's own read, its getter's,
+   or URL §4.5's step 6 or 7 over it (concolic_new_component_serialized). Only a path's own read has no `prefix`. */
+static int component_part(JSValueConst v, ConcolicPart *p)
 {
     const Concolic *c = JS_GetConcolicRecord(v);
     const JSValue *ops;
-    int row;
+    int row, serialized = concolic_kept_operands(v, COMPONENT_SERIALIZED_OP, &ops) == 1;
 
-    /* URL §4.5's step 6 or 7 over the component's read (concolic_new_component_serialized) is that component's
-       whole read in a serialization, its delimiter included. */
-    if (c && concolic_kept_operands(v, COMPONENT_SERIALIZED_OP, &ops) == 1)
-        c = JS_GetConcolicRecord(ops[0]);
-    if (!c || !c->src_self || !c->root || strcmp(c->root, CSRC(c))) return NULL;
+    if (serialized) {
+        v = ops[0];
+        c = JS_GetConcolicRecord(v);
+    }
+    if (!c || !c->src_self || !c->root || strcmp(c->root, CSRC(c))) return 0;
     row = src_row(c->root, strlen(c->root));
-    if (row < 0 || g_srcs[row].parent || g_srcs[row].deliver != SRC_DELIVER_ADDRESS) return NULL;
-    *prefix = g_srcs[row].prefix;
-    return g_srcs[row].src;
-}
-
-/* concolic_component_reads' runs, in order: each a whole component read starting where the last ended. */
-typedef struct { JSContext *ctx; const char **srcs; char *prefixes; int i; uint32_t end; int ok; } ComponentRun;
-static int component_run_one(void *ud, const JSUnknownPiece *pc)
-{
-    ComponentRun *w = ud;
-    JSValue px;
-    uint32_t units;
-
-    if ((w->i && pc->offset != w->end) || pc->image_pos != 0 ||
-        !(w->srcs[w->i] = component_read(pc->unknown, &w->prefixes[w->i]))) {
-        w->ok = 0;
-        return 1;
-    }
-    px = concolic_example(w->ctx, pc->unknown);
-    units = JS_IsString(px) ? example_units(w->ctx, px) : UINT32_MAX;
-    JS_FreeValue(w->ctx, px);
-    if (pc->length != units) { w->ok = 0; return 1; }
-    w->end = pc->offset + pc->length;
-    w->i++;
-    return 0;
-}
-
-int concolic_component_reads(JSContext *ctx, JSValueConst v, const char **srcs, char *prefixes, int cap, char *tail)
-{
-    const Concolic *c = JS_GetConcolicRecord(v);
-    uint32_t end, total;
-    JSValue ex;
-
-    DCHECK(srcs != NULL && prefixes != NULL && cap > 0, "a value's component reads were asked with nowhere to put them");
-    if (!c || !c->piece_known || piece_count(c) < 1 || piece_count(c) > (uint64_t)cap) return -1;
-    {
-        ComponentRun w = { ctx, srcs, prefixes, 0, 0, 1 };
-
-        pieces_each(c, 0, UINT32_MAX, component_run_one, &w);
-        if (!w.ok) return -1;
-        DCHECKF((uint64_t)w.i == piece_count(c), "a piece walk met %d runs of a table counting %llu", w.i,
-                (unsigned long long)piece_count(c));
-        end = w.end;
-    }
-    ex = concolic_example(ctx, v);
-    total = JS_IsString(ex) ? example_units(ctx, ex) : 0;
-    if (!JS_IsString(ex) || total < end) { JS_FreeValue(ctx, ex); return -1; }
-    *tail = 0;
-    if (total > end) {
-        /* The first code unit after the reads, found by walking the UTF-8 the String spells in units. */
-        size_t n = 0, b = 0;
-        uint32_t u = 0;
-        const char *e = JS_ToCStringLen(ctx, &n, ex);
-
-        CHECK(e != NULL, "concolic: OOM reading a value's example past its component reads");
-        while (b < n && u < end) {
-            unsigned char lead = (unsigned char)e[b];
-            size_t w = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
-
-            u += w == 4 ? 2 : 1;
-            b += w;
-        }
-        *tail = u == end && b < n ? e[b] : 0x7f;
-        JS_FreeCString(ctx, e);
-    }
-    JS_FreeValue(ctx, ex);
-    return (int)piece_count(c);
+    if (row < 0 || g_srcs[row].deliver != SRC_DELIVER_ADDRESS || (g_srcs[row].parent && !g_srcs[row].getter)) return 0;
+    *p = (ConcolicPart){ v, g_srcs[row].prefix, serialized || g_srcs[row].getter, NULL };
+    return p->led || p->prefix == '/';
 }
 
 /* The claimant of keyed rows and its URL §5.2 value serializer (concolic_set_tuple_serializer). */
@@ -10153,12 +10047,11 @@ JSValue concolic_new_urlencoded_value(JSContext *ctx, const char *op, JSValueCon
 
     DCHECK(concolic_is(list) && !concolic_is(name) && key != NULL && *key,
            "a tuple's value was minted over a list that is not unknown, a name that is, or no spelled key");
-    /* Named residual. Not covered: a list whose root names two declaring components where the query is not
-       parsed from one whole component read (url.c's url_query_root roots the query of an input made of page
-       bytes and the query and fragment reads; `new URL(location.href)` joins them inside one read). Next diff
-       builds: the members of an unknown record over such an input rooted at the components their bytes are
-       parsed from. Absence shows as: an @S record over a `URL().query()` tuple naming both address sources, whose
-       search never fires. */
+    /* Named residual. Not covered: a list parsed from a query whose bytes are two sources' reads, or a read and known
+       bytes (`new URL("?a=1&" + location.search.slice(1), u)`), which url.c derives from the whole record. Next diff
+       builds: the members of an unknown record over such an input rooted at the components their bytes are parsed
+       from. Absence shows as: an @S record over a `URL().query()` tuple naming both sources, whose search never
+       fires. */
     row = tuple_base_row(list);
     if (row < 0) return concolic_new_derived(ctx, op, ops, 2, example);
     src = shape_cat(concolic_shape_c(list), "[", key, "]");
@@ -10172,16 +10065,39 @@ JSValue concolic_new_urlencoded_value(JSContext *ctx, const char *op, JSValueCon
     return r;
 }
 
-JSValue concolic_new_getter_read(JSContext *ctx, const char *shape, const char *src, unsigned types,
-                                 JSValueConst component, JSValue example)
+JSValue concolic_component_getter(JSContext *ctx, JSValueConst component)
 {
-    int row = src_row(src, strlen(src));
     const char *csrc = concolic_src_c(component);
+    int base = csrc ? src_row(csrc, strlen(csrc)) : -1, row;
+    uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
+    JSValue ex, r;
+    char *shape;
 
-    DCHECKF(row >= 0 && g_srcs[row].getter && csrc && !strcmp(csrc, g_srcs[row].parent),
-            "the getter row `%s` was read over `%s`, which is not the component it is declared over", src,
-            csrc ? csrc : "(no src)");
-    return concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, types, example);
+    DCHECKF(base >= 0, "a getter was read over `%s`, which is no declared address component", csrc ? csrc : "(no src)");
+    if (g_srcs[base].getter) return JS_DupValue(ctx, component);
+    row = facet_row(base);
+    DCHECKF(row != base, "a getter was read over the component `%s`, over which none is declared", csrc);
+    ex = concolic_example(ctx, component);
+    if (JS_IsNull(ex) || JS_IsString(ex)) {
+        const char *b = JS_IsString(ex) ? JS_ToCString(ctx, ex) : NULL;
+        char *led = b && (*b || g_srcs[row].prefix == '/') ? shapef("%c%s", g_srcs[row].prefix, b) : reclaim_strdup("");
+
+        CHECK(led != NULL && (b || JS_IsNull(ex)), "concolic: OOM spelling a component getter's example");
+        if (b) JS_FreeCString(ctx, b);
+        JS_FreeValue(ctx, ex);
+        ex = JS_NewString(ctx, led);
+        CHECK(!JS_IsException(ex), "concolic: OOM spelling a component getter's example");
+        free(led);
+    }
+    shape = shapef("{%s}", g_srcs[row].src);
+    CHECK(shape != NULL, "concolic: OOM naming a component getter");
+    r = concolic_new(ctx, shape, g_srcs[row].src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_STRING, ex);
+    free(shape);
+    if (concolic_is(r))
+        concolic_state_url_component(ctx, r, g_srcs[row].prefix,
+                                     g_srcs[row].prefix == '/' ? URL_LEAD_ALWAYS : URL_LEAD_GETTER, pairs,
+                                     row_units(base, pairs));
+    return r;
 }
 
 JSValue concolic_getter_pin(JSContext *ctx, const char *src)
@@ -10196,7 +10112,7 @@ JSValue concolic_new_component_serialized(JSContext *ctx, JSValueConst component
 {
     JSValue r = concolic_new_derived_kept(ctx, COMPONENT_SERIALIZED_OP, &component, 1, example);
 
-    DCHECK(concolic_is(r) && component_read(r, &(char){ 0 }) != NULL,
+    DCHECK(concolic_is(r) && component_part(r, &(ConcolicPart){ 0 }),
            "a component's serialization was minted over a value that is not a declared address component's read");
     return r;
 }
@@ -12288,6 +12204,49 @@ static char *spell_range(const Concolic *c, size_t start, size_t end, unsigned c
     DCHECKF(w == end - start, "a spelling window of %zu bytes was spelled as %zu", end - start, w);
     out[w] = '\0';
     return out;
+}
+
+int concolic_component_parts(JSValueConst v, ConcolicPart *parts, int cap)
+{
+    CatStack st = { NULL, 0, 0 };
+    const Concolic *c = JS_GetConcolicRecord(v);
+    int n = 0, met = 0;   /* `met` a hole: what precedes the first is the page's prefix */
+
+    DCHECK(c != NULL && parts != NULL && cap > 0, "a known value's parts were asked, or nowhere given to put them");
+    if (!cat_is(c)) return component_part(v, &parts[0]) ? 1 : -1;
+    cat_push_sides(&st, c);
+    while (st.n) {
+        CatItem t = st.it[--st.n];
+        ConcolicPart *last = n ? &parts[n - 1] : NULL;
+
+        if (!t.lit && cat_is(JS_GetConcolicRecord(t.v))) { cat_push_sides(&st, JS_GetConcolicRecord(t.v)); continue; }
+        if (t.lit && (!met || !*t.lit)) continue;
+        if (t.lit && last && last->bytes) {
+            char *joined = shape_cat(last->bytes, t.lit);
+
+            free(last->bytes);
+            last->bytes = joined;
+            continue;
+        }
+        met = 1;
+        if (n == cap || (!t.lit && !component_part(t.v, &parts[n]))) {
+            concolic_parts_free(parts, n);
+            n = -1;
+            break;
+        }
+        if (t.lit) {
+            parts[n] = (ConcolicPart){ JS_UNDEFINED, 0, 0, reclaim_strdup(t.lit) };
+            CHECK(parts[n].bytes, "concolic: OOM spelling the known bytes between two component reads");
+        }
+        n++;
+    }
+    free(st.it);
+    return n;
+}
+
+void concolic_parts_free(ConcolicPart *parts, int n)
+{
+    for (int i = 0; i < n; i++) free(parts[i].bytes);
 }
 
 /* A walk's table of the distinct nodes it met, keyed by address, each with its index in the walk. */

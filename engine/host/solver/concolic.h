@@ -1360,20 +1360,16 @@ JSValue     concolic_new_derived_kept(JSContext *ctx, const char *op, const JSVa
 /* The operands `v` was derived from where concolic_new_derived_kept minted it by `op`, in `*out` (borrowed,
    `v`'s), answering their count; 0 for any other value. Side-effect-free. */
 int         concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out);
-/* concolic_new_derived rooted at `root`, one member of the operands' joined roots: for a component whose algorithm
-   reads its result from that member's bytes alone in every world, as URL §4.4's query is parsed from the one
-   address component that carries it. Its identity is `op` over that member's read alone, so every record whose
-   other bytes differ asks one question of the result. */
-JSValue     concolic_new_derived_rooted(JSContext *ctx, const char *op, const JSValueConst *operands, int n,
-                                        JSValue example, const char *root);
-/* The address components whose whole reads make up `v`'s units after the page's own bytes at its start, back to
-   back: each declared base address component's src into `srcs` and the character its value begins with into
-   `prefixes` (`?` the query, `#` the fragment), in order; answers how many, at most `cap`, and -1 where `v`
-   records no pieces or its units are anything else (a page byte between, a slice, another source). `*tail` is the
-   first code unit of the known bytes after the last read where it is ASCII, 0x7f where it is not, and 0 where
-   none follow. */
-int         concolic_component_reads(JSContext *ctx, JSValueConst v, const char **srcs, char *prefixes, int cap,
-                                     char *tail);
+/* A run of a value's units after the page's own bytes at its start: `read` (borrowed) a whole read of a declared
+   address component, or of its getter, whose value begins with `prefix` (`/` the path, `?` the query, `#` the
+   fragment) or, for the last two, is empty; `led` is 0 for a path without its first `/`. With `read` undefined, the
+   `bytes` (UTF-8, owned) every world holds there. */
+typedef struct { JSValueConst read; char prefix; char led; char *bytes; } ConcolicPart;
+/* The unknown `v`'s spelling after the page's own bytes at its start (concolic_page_prefix) as parts, back to back and
+   in order, whether or not it holds an example; answers how many, and -1, holding nothing, where it has more than `cap`
+   of them or holds any other unknown (a slice, another source). concolic_parts_free frees the parts' bytes. */
+int         concolic_component_parts(JSValueConst v, ConcolicPart *parts, int cap);
+void        concolic_parts_free(ConcolicPart *parts, int n);
 /* The value of the first tuple named `name` in the application/x-www-form-urlencoded list (URL §5.1) parsed from
    the unknown string `list`, as `op` reads it. Where `list` is a declared query's own bytes or a derivation of an
    address component, the value is its own identity and delivery root, `<list's shape>[key]`, a keyed row
@@ -1389,17 +1385,17 @@ void        concolic_set_tuple_serializer(const char *component, char *(*seriali
    the row is delivered at the parent, its payload being the component's bytes, and the row inherits the parent's
    encode set, delimiter and mechanism. Given back with the component's other rows. */
 void        concolic_declare_getter_source(const char *component, const char *src, const char *parent);
-/* The getter row `src`'s read (shape `{src}`, `types` its getter's), whose example the caller computed from the
-   unknown read `component` of the row's parent: a source read of the row, so a pin, a facet and a record name it
-   as they name any source. Borrowed `component`, consumed `example`. */
-JSValue     concolic_new_getter_read(JSContext *ctx, const char *shape, const char *src, unsigned types,
-                                     JSValueConst component, JSValue example);
+/* The read of the getter declared over the address component `component` is the unknown read of (borrowed): "" for a
+   null or empty query or fragment, else the delimiter and the component's bytes (HTML §7.2.4's and URL §6.1's pathname,
+   search and hash getters). It is a source read of the getter's row, one value however the page reached it, so a pin,
+   a facet and a record name it as they name any source. A getter's own read answers itself. */
+JSValue     concolic_component_getter(JSContext *ctx, JSValueConst component);
 /* The value the running flow pinned the getter row `src` to (concretize-on-pin), or JS_UNINITIALIZED for none:
    the component owner answers its component's read with the pin's preimage under the getter, so every getter over
    that component agrees with the pinned one. Owned. */
 JSValue     concolic_getter_pin(JSContext *ctx, const char *src);
 /* URL §4.5 "URL serializing"'s step 6 or 7 over the unknown read `component` of a declared address component:
-   a derivation that concolic_component_reads names as that component's whole read. Borrowed `component`,
+   a derivation that concolic_component_parts names as that component's whole read. Borrowed `component`,
    consumed `example` (the step run on the component's example). */
 JSValue     concolic_new_component_serialized(JSContext *ctx, JSValueConst component, JSValue example);
 /* Declare the keyed row `src`: the tuple named `key` (serialized) in the declared component `parent`. A row is a

@@ -2628,6 +2628,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/blankready.h"
 #include "fixture/frametree.h"
 #include "fixture/pathsrc.h"
+#include "fixture/urlparts.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -3403,6 +3404,7 @@ TF_DOCS[] = {
     { "blankready", HTML_BLANKREADY },
     { "frametree", HTML_FRAMETREE },
     { "pathsrc", HTML_PATHSRC },
+    { "urlparts", HTML_URLPARTS },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },

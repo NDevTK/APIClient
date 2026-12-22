@@ -221,16 +221,16 @@ static JSValue loc_of_address(JSContext *ctx, char *owned, const char *op, int m
    first `/`, which the component leaves out and which is always there; a null query or fragment has no delimiter. */
 typedef enum { LOC_PATH = 0, LOC_QUERY, LOC_FRAGMENT, LOC_COMPONENTS } LocComponent;
 static const struct {
-    const char *src, *shape, *getter, *getter_shape, *member, *serialize;
+    const char *src, *shape, *getter, *member, *serialize;
     char delim;
     unsigned nav;   /* DOCUMENT_URL_NAV_* */
     int set, url_member;
 } LOC_PART[LOC_COMPONENTS] = {
-    [LOC_PATH] = { LOCATION_PATH_SRC, LOCATION_PATH_SHAPE, LOCATION_PATHNAME_SRC, LOCATION_PATHNAME_SHAPE, "pathname",
+    [LOC_PATH] = { LOCATION_PATH_SRC, LOCATION_PATH_SHAPE, LOCATION_PATHNAME_SRC, "pathname",
                    "serialize(path)", '/', DOCUMENT_URL_NAV_PATH, URL_SET_SPECIAL_PATH, URL_PATHNAME },
-    [LOC_QUERY] = { LOCATION_QUERY_SRC, LOCATION_QUERY_SHAPE, LOCATION_SEARCH_SRC, LOCATION_SEARCH_SHAPE, "search",
+    [LOC_QUERY] = { LOCATION_QUERY_SRC, LOCATION_QUERY_SHAPE, LOCATION_SEARCH_SRC, "search",
                     "serialize(query)", '?', DOCUMENT_URL_NAV_QUERY, URL_SET_SPECIAL_QUERY, URL_SEARCH },
-    [LOC_FRAGMENT] = { LOCATION_FRAGMENT_SRC, LOCATION_FRAGMENT_SHAPE, LOCATION_HASH_SRC, LOCATION_HASH_SHAPE, "hash",
+    [LOC_FRAGMENT] = { LOCATION_FRAGMENT_SRC, LOCATION_FRAGMENT_SHAPE, LOCATION_HASH_SRC, "hash",
                        "serialize(fragment)", '#', DOCUMENT_URL_NAV_FRAGMENT, URL_SET_FRAGMENT, URL_HASH },
 };
 
@@ -404,33 +404,15 @@ static char *loc_component_string(JSContext *ctx, JSValueConst component, char d
     return out;
 }
 
-/* The pathname, search or hash getter over the attacker's component: a source row of its own, whose value and example are
-   the getter's transform of the component read. A candidate's component is a string, and the answer is then concrete. */
+/* The pathname, search or hash getter over the attacker's component. A candidate's or a pinned component is a string or
+   null, and the answer is then concrete. */
 static JSValue loc_source(JSContext *ctx, const UrlRecord *rec, LocComponent c)
 {
-    uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
-    JSValue part = loc_component_read(ctx, rec, c), ex, v;
-    char delim = LOC_PART[c].delim;
-    bool absent = c != LOC_PATH;   /* step 2: an empty query or fragment answers "" */
+    JSValue part = loc_component_read(ctx, rec, c), v;
 
-    if (!concolic_is(part)) {
-        v = loc_string(ctx, loc_component_string(ctx, part, delim, absent));
-        JS_FreeValue(ctx, part);
-        return v;
-    }
-    {
-        JSValue pe = concolic_example(ctx, part);
-
-        ex = concolic_example_present(part) ? loc_string(ctx, loc_component_string(ctx, pe, delim, absent))
-                                            : JS_UNDEFINED;
-        JS_FreeValue(ctx, pe);
-    }
-    v = concolic_new_getter_read(ctx, LOC_PART[c].getter_shape, LOC_PART[c].getter,
-                                 idl_member_types("Location", LOC_PART[c].member), part, ex);
+    v = concolic_is(part) ? concolic_component_getter(ctx, part)
+                          : loc_string(ctx, loc_component_string(ctx, part, LOC_PART[c].delim, c != LOC_PATH));
     JS_FreeValue(ctx, part);
-    if (concolic_is(v))
-        concolic_state_url_component(ctx, v, delim, absent ? URL_LEAD_GETTER : URL_LEAD_ALWAYS, pairs,
-                                     url_component_units(LOC_PART[c].set, pairs));
     return v;
 }
 

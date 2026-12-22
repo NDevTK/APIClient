@@ -2033,18 +2033,90 @@ static unsigned url_prefix_decided(UrlPrefixState s, const UrlRecord *page)
 }
 
 static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page);
+static unsigned url_record_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page, JSValue *reads);
 
-/* Whether URL input `v`'s units after its page bytes are one whole read of the fragment component and nothing
-   else, or known bytes beginning with "#" after it (concolic_component_reads). A fragment component's value is
-   empty or begins with "#", so a parse whose page bytes end in §4.4's query state leaves that state at the
-   read's first unit or at the end of input, and the query is the page bytes' in every world. */
-static bool url_query_ends_at_fragment(JSContext *ctx, JSValueConst v)
+/* What §4.4 parses the path, the query and the fragment of a URL input from: the same bytes in every world, or one
+   whole read of an address component (`read`, the input's), or neither. In the order of URL_PATHNAME, URL_SEARCH and
+   URL_HASH. */
+typedef enum { URL_PART_KNOWN, URL_PART_READ, URL_PART_MIXED } UrlPartFrom;
+enum { UP_PATH, UP_QUERY, UP_FRAGMENT, UP_N };
+typedef struct { UrlPartFrom from; JSValueConst read; } UrlPart;
+
+/* Appends the bytes `b` to the malloc'd `*in` of `*len` bytes. */
+static void url_bytes_append(char **in, size_t *len, const char *b)
 {
-    const char *srcs[2];
-    char prefixes[2], tail = 0;
+    size_t n = strlen(b);
 
-    return concolic_is(v) && concolic_component_reads(ctx, v, srcs, prefixes, 2, &tail) == 1 &&
-           prefixes[0] == '#' && (tail == 0 || tail == '#');
+    *in = reclaim_realloc(*in, *len + n + 1);
+    CHECK(*in != NULL, "url: OOM joining a URL input's known bytes");
+    memcpy(*in + *len, b, n + 1);
+    *len += n;
+}
+
+/* The bytes `b` of a URL input reached in state `*at`: they end the path at `?` or `#` and the query at `#`. */
+static void url_part_bytes(UrlPart *of, int *at, const char *b, char *last)
+{
+    if (*at == UP_PATH) {
+        size_t n = strcspn(b, "?#");
+
+        if (n && of[UP_PATH].from == URL_PART_READ) of[UP_PATH].from = URL_PART_MIXED;
+        if (n) *last = b[n - 1];
+        b += n;
+        if (*b) *at = *b == '?' ? UP_QUERY : UP_FRAGMENT;
+        if (*b == '?') *last = *b++;
+    }
+    if (*at == UP_QUERY) {
+        size_t n = strcspn(b, "#");
+
+        if (n) *last = b[n - 1];
+        if (b[n]) *at = UP_FRAGMENT;
+    }
+}
+
+/* Fills `of` for an input whose page bytes `in` ended the parse in `st`, past the host, building `page`, and are
+   followed by the `n` parts at `part`. A path component's value holds no `?` and no `#`, a query's is empty or `?` and
+   bytes holding no `#`, and a fragment's is empty or begins with `#`, so the parts alone say where each state ends,
+   except that only a `#` ends what an empty query or fragment may have left open (`open`). §4.4 step 2 strips a
+   trailing space, so known bytes ending in one ahead of such a component differ where it is empty. */
+static void url_input_parts(const ConcolicPart *part, int n, UrlPrefixState st, const UrlRecord *page, char last,
+                            UrlPart *of)
+{
+    int at = st == URL_PREFIX_FRAGMENT ? UP_FRAGMENT : st == URL_PREFIX_QUERY ? UP_QUERY : UP_PATH;
+    bool open = false;
+
+    for (int i = 0; i < UP_N; i++) of[i] = (UrlPart){ n < 0 ? URL_PART_MIXED : URL_PART_KNOWN, JS_UNDEFINED };
+    for (int i = 0; i < n; i++) {
+        const char *b = part[i].bytes;
+        char first = b ? b[0] : part[i].prefix;
+
+        if (open && first != '#') {
+            for (int k = 0; k < UP_N; k++) of[k].from = URL_PART_MIXED;
+            return;
+        }
+        if (at == UP_FRAGMENT) {
+            if (open || !b) of[UP_FRAGMENT].from = URL_PART_MIXED;
+            return;
+        }
+        open = false;
+        if (b) {
+            url_part_bytes(of, &at, b, &last);
+        } else if (first == '/') {
+            /* A first `/` alone precedes a path, whose own segments hold no dot segment left to remove. */
+            bool whole = at == UP_PATH && i == 0 && last == '/' && page->npath == 1 && !*page->path[0] &&
+                         url_scheme_is_http_s(page->scheme);
+
+            of[at] = (UrlPart){ whole ? URL_PART_READ : URL_PART_MIXED, part[i].read };
+            last = '/';
+        } else if (first == '?' && at == UP_QUERY) {
+            of[UP_QUERY].from = URL_PART_MIXED;
+            last = '?';
+        } else {
+            if ((unsigned char)last <= ' ') of[at].from = URL_PART_MIXED;
+            at = first == '?' ? UP_QUERY : UP_FRAGMENT;
+            of[at] = (UrlPart){ URL_PART_READ, part[i].read };
+            open = true;
+        }
+    }
 }
 
 /* The members a setter derivation (url_set_unknown) writes and reads, as bits, and the steps it runs: URL §6.1
@@ -2103,8 +2175,9 @@ static bool url_record_kept(JSValueConst v)
 
 /* url_record_page_decided's answer for a record a setter derived: the members the record it ran on decides,
    less those the setter writes, with `page` that record's. A record known before the write was handed to the
-   setter as its serialization, which parses back to it whole. `href=` parses its value with no base. */
-static unsigned url_setter_page_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page)
+   setter as its serialization, which parses back to it whole. `href=` parses its value with no base. `reads` as
+   url_record_decided's. */
+static unsigned url_setter_page_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page, JSValue *reads)
 {
     const JSValue *ops;
 
@@ -2121,7 +2194,12 @@ static unsigned url_setter_page_decided(JSContext *ctx, JSValueConst rec, UrlRec
 
         if (concolic_kept_operands(rec, URL_SETTER_WRITES[i].op, &ops) != 2) continue;
         if (concolic_is(ops[0])) {
-            m = url_record_page_decided(ctx, ops[0], page);
+            m = url_record_decided(ctx, ops[0], page, reads);
+            for (int k = 0; reads && k < UP_N; k++)
+                if (URL_SETTER_WRITES[i].writes & URL_BIT(URL_PATHNAME + k)) {
+                    JS_FreeValue(ctx, reads[k]);
+                    reads[k] = JS_UNDEFINED;
+                }
         } else {
             const char *ser = JS_ToCString(ctx, ops[0]);
 
@@ -2165,54 +2243,95 @@ static int url_record_encoding(JSContext *ctx, JSValueConst rec)
     return encoding;
 }
 
-/* The members of the unknown URL record `rec` its page bytes decide (url_prefix_decided), with `page`
-   (initialised here; the caller frees) the record those bytes build: the input's page bytes parsed against its
-   base, where an unknown base's own page bytes stand for it and decide only what they decide of the base, or for
-   a record a setter derived, the members it keeps (url_setter_page_decided). */
-static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page)
+/* The base of URL record operands `ops` (`n` of them) into `b` (initialised here; the caller frees), true where there is
+   one to parse against. An unknown base's own page bytes stand for it, and `*mask` holds the members they decide; it is
+   0 where a base the call has does not parse or cannot be read. */
+static bool url_input_base(JSContext *ctx, const JSValue *ops, int n, UrlRecord *b, unsigned *mask)
 {
-    const JSValue *ops, *of;
-    int n = concolic_kept_operands(rec, "URL", &ops);
-    unsigned base_mask = ~0u;
-    UrlRecord b;
-    bool have_base = false;
-    char *in;
+    const JSValue *of;
     size_t len;
-    UrlPrefixState st;
 
-    url_record_init(page);
-    if (!n) return url_setter_page_decided(ctx, rec, page);
-    if (!(concolic_is(ops[0]) || JS_IsString(ops[0]))) return 0;
-    url_record_init(&b);
-    if (n > 1 && concolic_kept_operands(ops[1], "href", &of) == 1) {
+    url_record_init(b);
+    *mask = ~0u;
+    if (n < 2 || JS_IsUndefined(ops[1])) return false;
+    if (concolic_kept_operands(ops[1], "href", &of) == 1) {
         /* The href of a record this file keeps is that record: what it decides of the base is its own answer. */
-        base_mask = url_record_page_decided(ctx, of[0], &b);
-        have_base = base_mask != 0;
-    } else if (n > 1 && concolic_is(ops[1])) {
+        *mask = url_record_page_decided(ctx, of[0], b);
+    } else if (concolic_is(ops[1])) {
         char *bd = url_page_prefix(ctx, ops[1], &len);
 
-        base_mask = url_prefix_decided(url_prefix_parse(bd, len, NULL, encoding_utf8(), &b), &b);
+        *mask = url_prefix_decided(url_prefix_parse(bd, len, NULL, encoding_utf8(), b), b);
         free(bd);
-        have_base = base_mask != 0;
-    } else if (n > 1 && JS_IsString(ops[1])) {
+    } else if (JS_IsString(ops[1])) {
         const char *bs = JS_ToCString(ctx, ops[1]);
 
         CHECK(bs != NULL, "url: OOM reading a URL base");
-        have_base = url_parse(&b, bs, strlen(bs), NULL);
+        if (!url_parse(b, bs, strlen(bs), NULL)) *mask = 0;
         JS_FreeCString(ctx, bs);
+    } else {
+        *mask = 0;
     }
-    /* A base the call has and this engine cannot read, or that does not parse, decides nothing here. */
-    if (n > 1 && !JS_IsUndefined(ops[1]) && !have_base) {
-        url_record_free(&b);
-        return 0;
-    }
+    return *mask != 0;
+}
+
+/* The members of the unknown URL record `rec` that are the same in every world, as bits, with `page` (initialised
+   here; the caller frees) holding them: what the input's page bytes decide (url_prefix_decided), and past the host
+   each part whose bytes are all known (url_input_parts), or for a record a setter derived, the members it keeps
+   (url_setter_page_decided). Where `reads` is given, its UP_N undefined values are filled, owned, with the component
+   each other part is one whole read of. */
+static unsigned url_record_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page, JSValue *reads)
+{
+    const JSValue *ops;
+    int n = concolic_kept_operands(rec, "URL", &ops), np;
+    unsigned base_mask, decided, known = 0;
+    ConcolicPart part[6];
+    UrlPrefixState st;
+    UrlRecord base, whole;
+    UrlPart of[UP_N];
+    bool have_base;
+    char *in;
+    size_t len;
+
+    url_record_init(page);
+    if (!n) return url_setter_page_decided(ctx, rec, page, reads);
+    if (!(concolic_is(ops[0]) || JS_IsString(ops[0]))) return 0;
+    np = concolic_is(ops[0]) ? concolic_component_parts(ops[0], part, (int)(sizeof part / sizeof *part)) : 0;
     in = url_page_prefix(ctx, ops[0], &len);
-    st = url_prefix_parse(in, len, have_base ? &b : NULL, url_record_encoding(ctx, rec), page);
+    if (np > 0 && part[0].prefix == '/' && part[0].led) url_bytes_append(&in, &len, "/");   /* its first unit */
+    have_base = url_input_base(ctx, ops, n, &base, &base_mask);
+    st = url_prefix_parse(in, len, have_base ? &base : NULL, url_record_encoding(ctx, rec), page);
+    decided = url_prefix_decided(st, page) & base_mask;
+    if (decided & 1u << URL_HOST) {
+        url_input_parts(part, np, st, page, len ? in[len - 1] : 0, of);
+        for (int i = 0; i < UP_N; i++) {
+            if (of[i].from == URL_PART_KNOWN) known |= 1u << (URL_PATHNAME + i);
+            else if (of[i].from == URL_PART_READ && reads) reads[i] = JS_DupValue(ctx, of[i].read);
+        }
+        known &= base_mask;
+    }
+    /* A part known in every world is the one of the world whose components are all empty. */
+    for (int i = 0; known && i < np; i++)
+        if (part[i].bytes) url_bytes_append(&in, &len, part[i].bytes);
+    if (known && url_parse_into(&whole, in, len, have_base ? &base : NULL, url_record_encoding(ctx, rec), -1, NULL, NULL)) {
+        if (!(known & 1u << URL_HASH)) {
+            free(whole.fragment);
+            whole.fragment = NULL;
+        }
+        url_record_free(page);
+        *page = whole;
+        decided |= known;
+    } else if (known) {
+        url_record_free(&whole);
+    }
+    url_record_free(&base);
+    if (np > 0) concolic_parts_free(part, np);
     free(in);
-    url_record_free(&b);
-    if (st == URL_PREFIX_QUERY && url_query_ends_at_fragment(ctx, ops[0]))
-        return (url_prefix_decided(st, page) | 1u << URL_SEARCH) & base_mask;
-    return url_prefix_decided(st, page) & base_mask;
+    return decided;
+}
+
+static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page)
+{
+    return url_record_decided(ctx, rec, page, NULL);
 }
 
 JSValue url_member_unknown(JSContext *ctx, JSValueConst unknown, int member)
@@ -2220,13 +2339,15 @@ JSValue url_member_unknown(JSContext *ctx, JSValueConst unknown, int member)
     JSValue hold, ex = JS_UNDEFINED, r;
     const UrlRecord *er;
     UrlRecord page;
+    JSValue reads[UP_N] = { JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED }, read = JS_UNDEFINED;
 
     DCHECK(member >= URL_HREF && member <= URL_HASH, "an unknown URL record's member was asked by no URL_* index");
     /* A member the page's own bytes decide is the same in every world, so it is that string and no unknown. */
-    if (url_record_page_decided(ctx, unknown, &page) & 1u << member) {
+    if (url_record_decided(ctx, unknown, &page, reads) & 1u << member) {
         char *m = url_member_get(&page, member);
         JSValue v;
 
+        for (int i = 0; i < UP_N; i++) JS_FreeValue(ctx, reads[i]);
         url_record_free(&page);
 #if APICLIENT_DEV
         APICLIENT_UNPRICED_BLOCK {
@@ -2248,6 +2369,10 @@ JSValue url_member_unknown(JSContext *ctx, JSValueConst unknown, int member)
         return v;
     }
     url_record_free(&page);
+    if (member >= URL_PATHNAME && concolic_is(reads[member - URL_PATHNAME]))
+        read = concolic_component_getter(ctx, reads[member - URL_PATHNAME]);
+    for (int i = 0; i < UP_N; i++) JS_FreeValue(ctx, reads[i]);
+    if (!JS_IsUndefined(read)) return read;   /* §6.1's getter over that component is the component's own getter */
     if (member == URL_ORIGIN) {
         JSValue o = url_origin_over_base_origin(ctx, unknown);
 
@@ -2299,52 +2424,47 @@ JSValue url_serialize_unknown(JSContext *ctx, JSValueConst unknown, bool exclude
     return r;
 }
 
-/* The address component the query of the unknown record `rec` is parsed from in every world, or NULL: a record
-   the URL constructor built from an input whose page bytes end in a path state (no pathname decided, the host
-   decided) and whose other units are a whole read of the path component or nothing, a whole read of the query
-   component, then a whole read of the fragment component or known bytes beginning with `#` (a candidate's delivered
-   fragment) or nothing. §4.4's path states end at `?` and the query state at `#`; a path component holds neither, a
-   query component's value is empty or `?` and bytes holding no `#`, and a fragment's is empty or begins with `#`, so
-   the query is that component's bytes after its `?` whatever follows. */
-static const char *url_query_root(JSContext *ctx, JSValueConst rec)
+/* The query of the unknown URL record `unknown`, which §6.1's searchParams initializes its list with. URL_PART_KNOWN
+   leaves it in `*known` (owned, NULL for null), and the others leave an unknown in `*query` (owned): URL_PART_READ the
+   `search` getter's read, which §6.2's constructor parses to the same list, and URL_PART_MIXED the derivation `query`,
+   whose example is the example's query ("" for null). */
+static UrlPartFrom url_query_of_unknown(JSContext *ctx, JSValueConst unknown, char **known, JSValue *query)
 {
-    const JSValue *ops;
-    const char *srcs[3];
-    char prefixes[3], tail = 0;
+    JSValue reads[UP_N] = { JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED };
     UrlRecord page;
-    unsigned decided;
-    int n, q;
+    bool decided = url_record_decided(ctx, unknown, &page, reads) & 1u << URL_SEARCH;
+    UrlPartFrom from = decided ? URL_PART_KNOWN : concolic_is(reads[UP_QUERY]) ? URL_PART_READ : URL_PART_MIXED;
 
-    if (concolic_kept_operands(rec, "URL", &ops) < 1 || !concolic_is(ops[0])) return NULL;
-    n = concolic_component_reads(ctx, ops[0], srcs, prefixes, 3, &tail);
-    q = n > 0 && prefixes[0] == '/';
-    if (n <= q || prefixes[q] != '?' || n > q + 2 || (n == q + 2 && prefixes[q + 1] != '#')) return NULL;
-    if (n == q + 2 ? tail != 0 : tail != 0 && tail != '#') return NULL;
-    decided = url_record_page_decided(ctx, rec, &page);
+    *known = decided && page.query ? xstrdup(page.query) : NULL;
+    *query = JS_UNDEFINED;
     url_record_free(&page);
-    return (decided & 1u << URL_HOST) && !(decided & 1u << URL_PATHNAME) ? srcs[q] : NULL;
-}
+    if (from == URL_PART_READ) {
+        *query = concolic_component_getter(ctx, reads[UP_QUERY]);
+    } else if (from == URL_PART_MIXED) {
+        JSValue hold, ex = JS_UNDEFINED;
+        const UrlRecord *er = url_unknown_example(ctx, unknown, &hold);
 
-/* The query of the unknown URL record `unknown`, which §6.1's searchParams initializes its list with: the
-   derivation `query`, with the example's query (the empty string for null, whose list is the same), rooted at the
-   component it is parsed from where url_query_root names one. Owned. */
-static JSValue url_query_unknown(JSContext *ctx, JSValueConst unknown)
-{
-    JSValue hold, ex = JS_UNDEFINED, r;
-    const UrlRecord *er = url_unknown_example(ctx, unknown, &hold);
-    const char *root = url_query_root(ctx, unknown);
-
-    if (er) {
-        ex = JS_NewString(ctx, er->query ? er->query : "");
-        CHECK(!JS_IsException(ex), "url: OOM spelling an unknown record's query example");
+        if (er) {
+            ex = JS_NewString(ctx, er->query ? er->query : "");
+            CHECK(!JS_IsException(ex), "url: OOM spelling an unknown record's query example");
+        }
+        JS_FreeValue(ctx, hold);
+        *query = concolic_new_derived(ctx, "query", &unknown, 1, ex);
     }
-    JS_FreeValue(ctx, hold);
-    r = root ? concolic_new_derived_rooted(ctx, "query", &unknown, 1, ex, root)
-             : concolic_new_derived(ctx, "query", &unknown, 1, ex);
-    DCHECK(concolic_is(r), "an unknown URL record's query derived a known value");
-    return r;
-}
+    for (int i = 0; i < UP_N; i++) JS_FreeValue(ctx, reads[i]);
+    if (JS_IsString(*query)) {   /* the path pinned the getter since the record was made */
+        const char *q = JS_ToCString(ctx, *query);
 
+        CHECK(q != NULL, "url: OOM reading a pinned query");
+        *known = xstrdup(*q == '?' ? q + 1 : q);
+        JS_FreeCString(ctx, q);
+        JS_FreeValue(ctx, *query);
+        *query = JS_UNDEFINED;
+        from = URL_PART_KNOWN;
+    }
+    DCHECK(from == URL_PART_KNOWN || concolic_is(*query), "an unknown URL record's query is neither known nor unknown");
+    return from;
+}
 
 /* §5.1's `searchParams`, [SameObject]: built on the first read from this URL's query and held afterwards, so
    `u.searchParams === u.searchParams` and a mutation of it is a mutation of the URL. */
@@ -2355,9 +2475,15 @@ static JSValue js_url_get_params(JSContext *ctx, JSValueConst this_val, int magi
     (void)magic;
     if (!u) return JS_ThrowTypeError(ctx, "not a URL");
     if (JS_IsUndefined(u->params)) {
-        p = !JS_IsUndefined(u->unknown)
-                ? usp_new_unknown(ctx, this_val, url_query_unknown(ctx, u->unknown))
-                : usp_new(ctx, this_val, u->rec->query, u->rec->query ? strlen(u->rec->query) : 0);
+        char *q = NULL;
+        JSValue query = JS_UNDEFINED;
+        UrlPartFrom from = URL_PART_KNOWN;
+
+        if (JS_IsUndefined(u->unknown)) q = u->rec->query ? xstrdup(u->rec->query) : NULL;
+        else from = url_query_of_unknown(ctx, u->unknown, &q, &query);
+        p = from == URL_PART_KNOWN ? usp_new(ctx, this_val, q, q ? strlen(q) : 0)
+                                   : usp_new_unknown(ctx, this_val, query, from == URL_PART_READ);
+        free(q);
         if (JS_IsException(p)) return JS_EXCEPTION;
         {
             UrlObj *w = url_obj_of_for_write(this_val);
@@ -2375,7 +2501,14 @@ static void url_params_resync(JSContext *ctx, JSValueConst this_val)
     const UrlObj *u = url_obj_of(this_val);
     if (!u || JS_IsUndefined(u->params)) return;
     if (!JS_IsUndefined(u->unknown)) {
-        usp_reset_unknown(ctx, u->params, url_query_unknown(ctx, u->unknown));
+        char *q;
+        JSValue query;
+
+        UrlPartFrom from = url_query_of_unknown(ctx, u->unknown, &q, &query);
+
+        if (from == URL_PART_KNOWN) usp_reset(ctx, u->params, q, q ? strlen(q) : 0);
+        else usp_reset_unknown(ctx, u->params, query, from == URL_PART_READ);
+        free(q);
         return;
     }
     usp_reset(ctx, u->params, u->rec->query, u->rec->query ? strlen(u->rec->query) : 0);
@@ -2841,6 +2974,9 @@ char *url_address_spelling(JSContext *ctx, JSValueConst v, const char *document_
 {
     const JSValue *rec, *ops;
     UrlRecord page;
+    UrlRecord base;
+    unsigned base_mask;
+    bool have_base;
     char *in, *out = NULL;
     size_t len;
     int n;
@@ -2850,7 +2986,9 @@ char *url_address_spelling(JSContext *ctx, JSValueConst v, const char *document_
     if (!n) return url_query_set_spelling(ctx, rec[0], of, skip);
     if (!concolic_is(ops[0])) return NULL;
     in = url_page_prefix(ctx, ops[0], &len);
-    if ((url_record_page_decided(ctx, rec[0], &page) & 1u << URL_HOST) && !url_prefix_ends_in_dots(in, len)) {
+    have_base = url_input_base(ctx, ops, n, &base, &base_mask);
+    if ((url_prefix_decided(url_prefix_parse(in, len, have_base ? &base : NULL, url_record_encoding(ctx, rec[0]), &page),
+                            &page) & base_mask & 1u << URL_HOST) && !url_prefix_ends_in_dots(in, len)) {
         out = url_serialize(&page, /*exclude_fragment*/ false);
         CHECK(out != NULL, "url: OOM spelling what an unknown URL's page bytes decide");
         *skip = len;
@@ -2863,6 +3001,7 @@ char *url_address_spelling(JSContext *ctx, JSValueConst v, const char *document_
         *skip = 0;
     }
     if (out) *of = ops[0];
+    url_record_free(&base);
     url_record_free(&page);
     free(in);
     return out;

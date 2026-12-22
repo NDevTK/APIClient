@@ -344,16 +344,19 @@ JSValue usp_new(JSContext *ctx, JSValueConst owner, const char *query, size_t qu
 
 void usp_reset(JSContext *ctx, JSValueConst usp, const char *query, size_t query_len)
 {
-    const UspObj *u = usp_rec(usp);
+    UspObj *u = usp_rec_for_write(usp);
 
     DCHECK(u != NULL, "a URL's search setter re-initialised something that is not a URLSearchParams");
-    DCHECK(JS_IsUndefined(u->unknown), "a known query re-initialised a list derived from an unknown record — a "
-                                       "URL whose record is unknown stays unknown, so its setters re-derive");
     usp_commit(ctx, usp, usp_vals_parse(ctx, query, query_len));
+    if (JS_IsUndefined(u->unknown)) return;
+    cow_record_set(ctx, usp, u, &USP_REC, &u->unknown, JS_UNDEFINED);
+    u->unknown_example = 0;
+    u->mutated = 0;
 }
 
-/* The §6.2 list parsed from the unknown query `q` (taken): its example's parse, which is empty without one. */
-static JSValue usp_vals_unknown(JSContext *ctx, JSValueConst q, int *has_example)
+/* The §6.2 list parsed from the unknown query `q`: its example's parse, which is empty without one, less the leading
+   `?` step 1 of the constructor removes where `init`. */
+static JSValue usp_vals_unknown(JSContext *ctx, JSValueConst q, bool init, int *has_example)
 {
     JSValue ex = concolic_example_string(ctx, q), vals;
     size_t n = 0;
@@ -366,29 +369,30 @@ static JSValue usp_vals_unknown(JSContext *ctx, JSValueConst q, int *has_example
     }
     b = JS_ToCStringLen(ctx, &n, ex);
     CHECK(b != NULL, "urlsearchparams: OOM reading an unknown query's example");
-    vals = usp_vals_parse(ctx, b, n);
+    init = init && b[0] == '?';
+    vals = usp_vals_parse(ctx, b + init, n - init);
     JS_FreeCString(ctx, b);
     JS_FreeValue(ctx, ex);
     return vals;
 }
 
-JSValue usp_new_unknown(JSContext *ctx, JSValueConst owner, JSValue query)
+JSValue usp_new_unknown(JSContext *ctx, JSValueConst owner, JSValue query, bool init)
 {
     int has_example;
     JSValue vals;
 
     DCHECK(concolic_is(query), "a URLSearchParams over an unknown query was handed a known one");
-    vals = usp_vals_unknown(ctx, query, &has_example);
+    vals = usp_vals_unknown(ctx, query, init, &has_example);
     return usp_new_with(ctx, owner, vals, query, has_example);
 }
 
-void usp_reset_unknown(JSContext *ctx, JSValueConst usp, JSValue query)
+void usp_reset_unknown(JSContext *ctx, JSValueConst usp, JSValue query, bool init)
 {
     UspObj *u = usp_rec_for_write(usp);
     int has_example;
 
     DCHECK(u != NULL && concolic_is(query), "an unknown query re-initialised no URLSearchParams, or is known");
-    usp_commit(ctx, usp, usp_vals_unknown(ctx, query, &has_example));
+    usp_commit(ctx, usp, usp_vals_unknown(ctx, query, init, &has_example));
     cow_record_set(ctx, usp, u, &USP_REC, &u->unknown, query);
     u->unknown_example = has_example;
     u->mutated = 0;
