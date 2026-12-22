@@ -1686,8 +1686,8 @@ static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx o
     mark.glyph.glyph = g->glyph;
     mark.glyph.face = g->face;
     mark.glyph.synthetic_bold = g->synthetic_bold;
-    mark.glyph.origin_x = display_px(css_px_add(origin_x, g->origin_x));
-    mark.glyph.origin_y = display_px(css_px_add(origin_y, g->baseline_y));
+    mark.glyph.origin_x = display_px_sum(origin_x, g->origin_x);
+    mark.glyph.origin_y = display_px_sum(origin_y, g->baseline_y);
     mark.glyph.em = display_px(g->font_size);
     /* CSSOM §9 puts `color` in its unconditional used-value list, so this is a question that entry answers
        rather than one it crashes on; a FALSE is this engine having no used colour for the property at all, and
