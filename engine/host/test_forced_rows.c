@@ -1700,6 +1700,61 @@ long sr_census(const char *js, const char *key) {
 
 
 
+int src_fired(const char *js, const char *token, int exact) {
+    char src[1024];
+    size_t span = 0;
+    const char *rec;
+
+    if (exact) snprintf(src, sizeof src, "%s", token);
+    else if (!s_rooted_source(js, "innerHTML", token, src, sizeof src)) return -1;
+    if (!(rec = s_record(js, "innerHTML", src, &span))) return -1;
+    return memmem(rec, span, "\"poc\":\"", 7) != NULL;
+}
+
+void src_reach_rows(const char *js, const SrcReach *t, int count, Probe *tab, int *n) {
+    int i;
+
+    for (i = 0; i < count; i++) {
+        const char *why = NULL, *key;
+        char q[48], src[1024];
+        int tt = 1;
+
+        snprintf(q, sizeof q, "\"%s\"", t[i].arm);
+        fold_row(&tt, &why, !!strstr(js, q), "NOT REACHED: the arm of this statement that holds a value never ran");
+        fold_row(&tt, &why, t[i].exact ? s_entry(js, NULL, "innerHTML", t[i].token, 1, &key) != NULL
+                                       : s_rooted_source(js, "innerHTML", t[i].token, src, sizeof src),
+                 "the value arm ran and no markup @S record carries the source this statement's derivation spells");
+        const Probe row = { t[i].row, tt, t[i].key, SESS_EXPLORE, why };
+        probes_append(tab, n, &row, 1);
+    }
+}
+
+StoredSend stored_send(const char *js, const char *prefix, int again) {
+    static const char open_act[] = "\"kind\":\"open\",\"target\":\"address\"";
+    static const char any_mark[] = "\"attackerRooted\":{";
+    StoredSend s = { 1, 1, 1, 1, NULL, NULL, NULL, NULL };
+    EmittedRec r[EMITTED_REC_MAX];
+    int k = emitted_records_prefixed(js, prefix, r, EMITTED_REC_MAX), j, any = 0;
+
+    for (j = 0; j < k; j++) any += memmem(r[j].b, r[j].n, any_mark, sizeof any_mark - 1) != NULL;
+    fold_row(&s.reached_tt, &s.reached_why, k > 0, "NOT REACHED: there is no record of this address");
+    fold_row(&s.marked_tt, &s.marked_why, any > 0,
+             "no record of this request carries the security-relevant mark, though the value it sends is one the page "
+             "stored from an attacker source");
+    if (!again)
+        fold_row(&s.marked_tt, &s.marked_why, rq_victim_act(js, prefix, 0),
+                 "no mark of the request a timer of the same load sends states that it needs no victim act");
+    fold_row(&s.verified_tt, &s.verified_why,
+             sq_witness_has(js, prefix, "{\"verification\":\"verified\"", again ? open_act : NULL),
+             "no witness of this request's record is verified by re-running to the request with the stored value's "
+             "delivery, so the record does not state how an attacker reaches it");
+    if (again)
+        fold_row(&s.open_tt, &s.open_why, sq_witness_has(js, prefix, open_act, NULL),
+                 "no witness of this request's record states the attacker opening the address again, the act by which a "
+                 "second load reads the value the first one stored");
+    return s;
+}
+
 /* Whether the re-fire record for `marker` in `js` carries `needle` in its `poc` (in_attack 0) or its `attack`
    (in_attack 1); -1 for no such record. The record is `{"marker":M,"poc":…[,"acts":…],"attack":[…]}`, and its
    attack ends at the first `}]}` after the key. */
@@ -2496,8 +2551,8 @@ static char *tf_take(int (*compose)(JsonBuf *)) {
 }
 
 /* The `boot-fork` row's census reading: folds its clauses into `row` and `why`, and answers whether this run
-   decided `state.admin`'s branch rather than forking it, the state the rows of `isolation` and `operands`
-   route on. */
+   decided `state.admin`'s branch rather than forking it, the state the rows of `isolation` and
+   `accessorfork` route on. */
 int tf_boot_fork(int *row, const char **why) {
     /* ─── DID THE BRANCH FORK AT ALL — THE ONE BIT NO ROW IN THIS DOCUMENT MEASURED ────────────────────────
        Every row about `if (cfg.admin)` — the seven above, and every `*fork` row in this file — asks whether an
