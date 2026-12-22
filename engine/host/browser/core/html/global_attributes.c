@@ -452,6 +452,17 @@ static bool is_editable(lxb_dom_element_t *el)
     return false;
 }
 
+lxb_dom_element_t *html_editing_host_of(lxb_dom_node_t *n)
+{
+    lxb_dom_element_t *e = n->type == LXB_DOM_NODE_TYPE_ELEMENT ? lxb_dom_interface_element(n)
+                           : n->parent != NULL && n->parent->type == LXB_DOM_NODE_TYPE_ELEMENT
+                               ? lxb_dom_interface_element(n->parent) : NULL;
+
+    if (e == NULL || (!html_element_is_editing_host(e) && !is_editable(e))) return NULL;
+    while (!html_element_is_editing_host(e)) e = parent_element(e);
+    return e;
+}
+
 /* §6.8.1: "The contentEditable IDL attribute, on getting, must return the string `true` if the content
    attribute is set to the True state, `plaintext-only` if ... the Plaintext-Only state, `false` if ... the
    False state, and `inherit` otherwise." */
