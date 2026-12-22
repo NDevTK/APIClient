@@ -5,8 +5,7 @@
 static size_t g_ek_handed;
 
 static void enterkey_act(JSContext *ctx) {
-    (void)ctx;
-    person_keys_hand("ek", ENTERKEY_KEYS, COUNTOF(ENTERKEY_KEYS), &g_ek_handed);
+    person_keys_hand(ctx, "ek", ENTERKEY_KEYS, COUNTOF(ENTERKEY_KEYS), &g_ek_handed);
 }
 
 /* The rows of the `enterkey` document (fixture/enterkey.h), one a case of the page's list: the events its keys made. */

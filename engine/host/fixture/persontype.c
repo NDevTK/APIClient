@@ -5,8 +5,7 @@
 static size_t g_pt_handed;
 
 static void persontype_act(JSContext *ctx) {
-    (void)ctx;
-    person_keys_hand("pt", PERSONTYPE_KEYS, COUNTOF(PERSONTYPE_KEYS), &g_pt_handed);
+    person_keys_hand(ctx, "pt", PERSONTYPE_KEYS, COUNTOF(PERSONTYPE_KEYS), &g_pt_handed);
 }
 
 /* The rows of the `persontype` document (fixture/persontype.h). */

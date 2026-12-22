@@ -51,8 +51,8 @@ JSValue input_value_shown(JSContext *ctx, lxb_dom_element_t *el);
 bool input_value_is_bad_input(JSContext *ctx, lxb_dom_element_t *el);
 /* A person's edit leaves `wrap` showing `text`: its value is what the text stands for, and its dirty value flag is set. */
 void input_value_set_shown(JSContext *ctx, JSValueConst wrap, JSValueConst text);
-/* What of `typed` (a string) goes into `wrap`'s text in place of [`start`, `end`): all of it, and in a number field the
-   characters of a number (core/html/number_text.h). Owned. */
+/* What of `typed` (a string) goes into `wrap`'s one line of text in place of [`start`, `end`): all of it with its line breaks
+   as spaces, and in a number field the characters of a number (core/html/number_text.h). Owned. */
 JSValue input_value_admitted_text(JSContext *ctx, JSValueConst wrap, uint32_t start, uint32_t end, JSValueConst typed);
 /* The value an arrow key steps the number field `wrap` to, Blink's InputType::StepUpFromLayoutObject: false for none.
    `*text` is owned; `*asks` is whether a beforeinput is asked first, which it is not for a value brought to its limit. */
