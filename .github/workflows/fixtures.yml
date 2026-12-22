@@ -20,7 +20,7 @@ on:
 
 concurrency:
   group: fixtures-${{ inputs.ref || github.ref }}-${{ inputs.docs }}-${{ inputs.replay }}
-  cancel-in-progress: true
+  cancel-in-progress: false   # a run in progress ends with its table; only a waiting one is replaced
 
 permissions:
   contents: read
