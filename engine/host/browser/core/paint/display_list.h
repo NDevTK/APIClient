@@ -470,6 +470,8 @@ typedef struct {
        in top-left, top-right, bottom-right, bottom-left order, each horizontal then vertical. All zero is a
        square box. §4.5 "Overlapping Curves" has been applied, so two radii along one side never exceed it. */
     DisplayPx         radii[4][2];
+    /* Whether `rect` is a box's, whose edges are drawn at the device pixels nearest them; a shadow's box then is. */
+    uint8_t           whole_px;
     /* The GROUP_BEGIN kind's opacity, in [0, 1). */
     double            opacity;
     /* The GROUP_BEGIN kind's bounds beside `rect`, written by the list: whether a mark it holds is the canvas,

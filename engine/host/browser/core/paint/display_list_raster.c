@@ -281,6 +281,17 @@ static void dlr_fill_rect(double x, double y, double w, double h, const CssColor
     raster_path_free(&p);
 }
 
+/* A box's two edges along an axis, at the device pixels nearest them (Blink's ToPixelSnappedRect): each edge is rounded on
+   its own, so boxes that touch still do, and an extent past 1/16 of a pixel keeps at least one. */
+static void dlr_snap_edges(double *lo, double *hi)
+{
+    double extent = *hi - *lo;
+
+    *lo = floor(*lo + 0.5);
+    *hi = floor(*hi + 0.5);
+    if (*hi == *lo && extent > 4.0 / 64.0) *hi += 1.0;
+}
+
 /* A FILL_RECT mark's area at `s` device pixels per CSS pixel, clipped to its corners' curves when it has any
    (css-backgrounds-3 §4.3 "Corner Clipping"). */
 static DlrRRect dlr_mark_rrect(const DisplayMark *m, double s)
@@ -291,6 +302,10 @@ static DlrRRect dlr_mark_rrect(const DisplayMark *m, double s)
     b.y0 = m->rect[1].px * s;
     b.x1 = b.x0 + m->rect[2].px * s;
     b.y1 = b.y0 + m->rect[3].px * s;
+    if (m->whole_px && m->kind != DISPLAY_MARK_SHADOW) {    /* a shadow's shape is not a box (dlr_shadow) */
+        dlr_snap_edges(&b.x0, &b.x1);
+        dlr_snap_edges(&b.y0, &b.y1);
+    }
     for (int c = 0; c < 4; c++) {
         b.r[c][0] = m->radii[c][0].px * s;
         b.r[c][1] = m->radii[c][1].px * s;
@@ -829,6 +844,7 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
     DlrBorderEdges b;
     double q[4][4][2];
     double w, h, t, r, bw, l;
+    DlrRRect box;
     int i;
 
     /* EVERY OPERAND BELOW IS THIS ENGINE'S OWN ARITHMETIC, which is the line CLAUDE.md draws for what a
@@ -843,8 +859,9 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
             "outer edge of an AREA, so a negative or non-finite extent is core/dom/element_view.c's rectangle "
             "having lost an operand rather than a box any layout produced",
             m->rect[2].px, m->rect[3].px);
-    w = m->rect[2].px * s;
-    h = m->rect[3].px * s;
+    box = dlr_mark_rrect(m, s);
+    w = box.x1 - box.x0;
+    h = box.y1 - box.y0;
     t = m->side[0].width.px * s;
     r = m->side[1].width.px * s;
     bw = m->side[2].width.px * s;
@@ -861,10 +878,10 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
             "core/dom/element_view.c's rectangle and core/layout/used_value.c's widths are two derivations of "
             "ONE box and this is where they meet",
             w, h, t, r, bw, l);
-    b.x0 = m->rect[0].px * s;
-    b.y0 = m->rect[1].px * s;
-    b.x1 = b.x0 + w;
-    b.y1 = b.y0 + h;
+    b.x0 = box.x0;
+    b.y0 = box.y0;
+    b.x1 = box.x1;
+    b.y1 = box.y1;
     b.xi0 = b.x0 + l;
     b.yi0 = b.y0 + t;
     b.xi1 = b.x1 - r;
@@ -1238,6 +1255,7 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
                       DisplayListRasterCount *count)
 {
     DlrImagePaint paint;
+    DlrRRect box;
     RasterPath p;
     RasterEdges e;
     size_t nspans;
@@ -1246,10 +1264,11 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
     paint.orientation = m->image.orientation;
     image_orientation_drawn_size(paint.orientation, paint.bm->w, paint.bm->h, &paint.ow, &paint.oh);
     paint.surface = surface;
-    paint.dx = m->rect[0].px * s;
-    paint.dy = m->rect[1].px * s;
-    paint.dw = m->rect[2].px * s;
-    paint.dh = m->rect[3].px * s;
+    box = dlr_mark_rrect(m, s);
+    paint.dx = box.x0;
+    paint.dy = box.y0;
+    paint.dw = box.x1 - box.x0;
+    paint.dh = box.y1 - box.y0;
     paint.spans = 0;
     paint.pixels = 0;
     if (!(paint.dw > 0.0) || !(paint.dh > 0.0)) return;
@@ -1362,13 +1381,23 @@ static void dlr_gradient_span(void *user, int y, int x, int len, double coverage
 static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
                          DisplayListRasterCount *count)
 {
-    DlrGradientPaint paint = { display_list_gradient(dl, m->gradient), s, surface, 0, 0 };
     DlrRRect b = dlr_mark_rrect(m, s);
+    DisplayGradient placed = *display_list_gradient(dl, m->gradient);
+    DlrGradientPaint paint = { &placed, s, surface, 0, 0 };
     RasterPath p;
     RasterEdges e;
     size_t nspans;
 
     if (!(b.x1 > b.x0) || !(b.y1 > b.y0)) return;
+    /* The tiles stand on the box whose edges `whole_px` moved, and one as large as the box stays so. */
+    for (int k = 0; k < 2; k++) {
+        double extent = (k ? b.y1 - b.y0 : b.x1 - b.x0) / s;
+
+        placed.tile[k].px += (k ? b.y0 : b.x0) / s - m->rect[k].px;
+        if (placed.tile[2 + k].px != m->rect[2 + k].px) continue;
+        if (placed.step[k].px == placed.tile[2 + k].px) placed.step[k].px = extent;
+        placed.tile[2 + k].px = extent;
+    }
     raster_path_init(&p);
     if (dlr_rrect_is_square(&b)) raster_path_rect(&p, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
     else dlr_rrect_contour(&p, &b);
@@ -1387,11 +1416,17 @@ static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, 
 /* A run of rows of a shadow's shape whose two edges stand still, and the share of the open pixel row it blurs into. */
 typedef struct { double weight, x0, x1; } DlrShadowRun;
 
-/* One shadow mark's sampler. `reach` is the width of each of the three boxes its blur runs, in device pixels, zero for a
-   hard edge (dlr_blur_reach). */
+/* The taps of a blur of less than 2 pixels' deviation on each side of its middle one, at most. */
+#define DLR_BLUR_TAPS 5
+
+/* A shadow's blur in device pixels: three boxes `box` wide in a row, or `taps` weights a pixel apart from the middle one
+   out. One tap alone is a hard edge. */
+typedef struct { double box, tap[DLR_BLUR_TAPS]; int taps; } DlrBlur;
+
+/* One shadow mark's sampler. */
 typedef struct {
     DlrRRect shape;
-    double reach;
+    DlrBlur blur;
     bool inset;
     const CssColor *color;
     RasterSurface *surface;
@@ -1402,25 +1437,58 @@ typedef struct {
     size_t spans, pixels;
 } DlrShadowPaint;
 
-/* css-backgrounds-3 §6.1.2 "Blurring Shadow Edges" asks for a Gaussian whose standard deviation is half the
-   blur radius, within 5%. Chrome 159 runs filter-effects-1 §9.14's three box blurs, whose width this is; below
-   2 pixels, where it runs the Gaussian, boxes of that Gaussian's own variance. */
-static double dlr_blur_reach(double sigma)
+/* The modified Bessel function I_n over e^x, which the discrete Gaussian of variance `x` takes `n` pixels out. */
+static double dlr_bessel_tap(int n, double x)
 {
-    double w = floor(sigma * 3.0 * sqrt(2.0 * M_PI) / 4.0 + 0.5);
+    double term = exp(-x), sum = 0.0;
 
-    if (sigma < 2.0) return 2.0 * sigma;
-    return fmod(w, 2.0) != 0.0 ? w : w + 1.0 / 3.0;    /* an even width runs one box of the next one */
+    for (int k = 1; k <= n; k++) term *= x / 2.0 / k;
+    for (int k = 0; k < 24; k++) {
+        sum += term;
+        term *= x * x / 4.0 / ((double)(k + 1) * (k + 1 + n));
+    }
+    return sum;
 }
 
-/* The share of a blurred edge's filled side at `t` pixels inside it: three boxes `reach` wide in a row, integrated. A hard
-   edge gives the share of the pixel centred at `t`. */
-static double dlr_blur_share(double t, double reach)
+/* css-backgrounds-3 §6.1.2 "Blurring Shadow Edges" asks for a Gaussian whose standard deviation is half the blur radius,
+   within 5%. These are Chrome 159's, as measured from it: three boxes of twice the deviation over a square box a margin
+   wider than the blur (`plain`), three of filter-effects-1 §9.14's width over any other shape, and below 2 pixels there a
+   discrete Gaussian whose taps under a hundredth are dropped. */
+static DlrBlur dlr_blur_of(double sigma, bool plain)
 {
-    double u, q;
+    DlrBlur b = { .tap = { 1.0 }, .taps = 1 };
+    double w = floor(sigma * 3.0 * sqrt(2.0 * M_PI) / 4.0 + 0.5), sum;
 
-    if (reach <= 0.0) return fmin(1.0, fmax(0.0, t + 0.5));
-    u = t / reach;
+    if (sigma <= 0.0) return b;
+    if (plain) {
+        b.box = 2.0 * sigma;
+    } else if (sigma >= 2.0) {
+        b.box = fmod(w, 2.0) != 0.0 ? w : w + 1.0 / 3.0;    /* an even width runs one box of the next one */
+    } else {
+        sum = b.tap[0] = dlr_bessel_tap(0, sigma * sigma);
+        for (double v; b.taps < DLR_BLUR_TAPS && (v = dlr_bessel_tap(b.taps, sigma * sigma)) > 0.01; b.taps++) {
+            b.tap[b.taps] = v;
+            sum += 2.0 * v;
+        }
+        for (int k = 0; k < b.taps; k++) b.tap[k] /= sum;
+    }
+    return b;
+}
+
+/* How far from an edge the blur reaches. */
+static double dlr_blur_extent(const DlrBlur *b) { return b->box > 0.0 ? 1.5 * b->box : b->taps - 0.5; }
+
+/* The share of a blurred edge's filled side at `t` pixels inside it: the three boxes integrated, or each tap's share of its
+   own pixel. */
+static double dlr_blur_share(double t, const DlrBlur *b)
+{
+    double u, q = 0.0;
+
+    if (b->box <= 0.0) {
+        for (int k = 1 - b->taps; k < b->taps; k++) q += b->tap[abs(k)] * fmin(1.0, fmax(0.0, t + k + 0.5));
+        return q;
+    }
+    u = t / b->box;
     if (u >= 1.5) return 1.0;
     if (u <= -1.5) return 0.0;
     if (fabs(u) <= 0.5) return 0.5 + 0.75 * u - u * u * u / 3.0;
@@ -1431,7 +1499,7 @@ static double dlr_blur_share(double t, double reach)
 
 static void dlr_shadow_run(DlrShadowPaint *p, double cy, double y0, double y1, double x0, double x1)
 {
-    double w = dlr_blur_share(cy - y0, p->reach) - dlr_blur_share(cy - y1, p->reach);
+    double w = dlr_blur_share(cy - y0, &p->blur) - dlr_blur_share(cy - y1, &p->blur);
 
     if (!(w > 0.0) || !(x1 > x0)) return;
     if (p->n == p->cap) {
@@ -1451,12 +1519,12 @@ static double dlr_corner_cut(double h, double v, double d)
 }
 
 /* The runs of the shape's rows that reach pixel row `y`: the rows between the corners as one, and the corners' in steps an
-   eighth of `reach`, so their count is bounded whatever the radii and the blur are. */
+   eighth of the blur's box, so their count is bounded whatever the radii and the blur are. */
 static void dlr_shadow_open_row(DlrShadowPaint *p, int y)
 {
     const DlrRRect *b = &p->shape;
-    double cy = (double)y + 0.5, span = p->reach > 0.0 ? 1.5 * p->reach : 0.5;
-    double step = p->reach > 0.0 ? p->reach / 8.0 : 1.0 / 16.0;
+    double cy = (double)y + 0.5, span = dlr_blur_extent(&p->blur);
+    double step = p->blur.box > 0.0 ? p->blur.box / 8.0 : 1.0 / 16.0;
     double top = b->y0 + fmax(b->r[0][1], b->r[1][1]), bottom = b->y1 - fmax(b->r[2][1], b->r[3][1]);
 
     p->row = y;
@@ -1499,28 +1567,63 @@ static void dlr_shadow_span(void *user, int y, int x, int len, double coverage)
         double cx = (double)(x + i) + 0.5, a = 0.0;
 
         for (size_t k = 0; k < p->n; k++)
-            a += p->run[k].weight * (dlr_blur_share(cx - p->run[k].x0, p->reach) - dlr_blur_share(cx - p->run[k].x1, p->reach));
+            a += p->run[k].weight * (dlr_blur_share(cx - p->run[k].x0, &p->blur) -
+                                     dlr_blur_share(cx - p->run[k].x1, &p->blur));
         a = fmin(1.0, fmax(0.0, a));
         dlr_over_straight(raster_surface_at(s, x + i, y), p->color->c, p->color->a * (p->inset ? 1.0 - a : a) * coverage);
     }
 }
 
-static DlrRRect dlr_clip_rrect(const DisplayRRect *r, double s);
+/* A box's rounded edge that the list holds, at `s` device pixels per CSS pixel. */
+static DlrRRect dlr_list_rrect(const DisplayRRect *r, double s)
+{
+    DlrRRect b = { .x0 = r->rect[0].px * s, .y0 = r->rect[1].px * s };
+
+    b.x1 = b.x0 + r->rect[2].px * s;
+    b.y1 = b.y0 + r->rect[3].px * s;
+    for (int c = 0; c < 4; c++) {
+        b.r[c][0] = r->radii[c][0].px * s;
+        b.r[c][1] = r->radii[c][1].px * s;
+    }
+    return b;
+}
 
 /* One shadow mark (css-backgrounds-3 §6.1.1 "Shadow Shape, Spread, and Knockout"): an outer one is its blurred shape
    "clipped inside the border-box of the element", an inset one what lies round its blurred opening, "clipped outside the
-   padding box". */
+   padding box". Its shape was measured from a box whose edges are drawn at whole pixels, so it moves as they do. */
 static void dlr_shadow(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
                        DisplayListRasterCount *count)
 {
-    DlrRRect area = dlr_mark_rrect(m, s), box = dlr_clip_rrect(&dl->rrect[m->shadow_box - 1], s);
-    DlrShadowPaint paint = { .shape = m->shadow_inset ? box : area, .reach = dlr_blur_reach(m->blur.px * s * 0.5),
-                             .inset = m->shadow_inset, .color = &m->color, .surface = surface };
-    double out = DISPLAY_SHADOW_REACH * m->blur.px * s + 1.0;
+    DlrRRect area = dlr_mark_rrect(m, s), box = dlr_list_rrect(&dl->rrect[m->shadow_box - 1], s);
+    DlrRRect *from = m->shadow_inset ? &area : &box, *shape = m->shadow_inset ? &box : &area, was = *from;
+    DlrShadowPaint paint = { .inset = m->shadow_inset, .color = &m->color, .surface = surface };
+    double sigma = m->blur.px * s * 0.5, out;
+    bool plain;
     size_t nspans;
     RasterPath p;
     RasterEdges e;
 
+    if (m->whole_px) {
+        dlr_snap_edges(&from->x0, &from->x1);
+        dlr_snap_edges(&from->y0, &from->y1);
+        shape->x0 += from->x0 - was.x0;
+        shape->x1 += from->x1 - was.x1;
+        shape->y0 += from->y0 - was.y0;
+        shape->y1 += from->y1 - was.y1;
+    }
+    plain = !m->shadow_inset && dlr_rrect_is_square(shape) &&
+            fmin(shape->x1 - shape->x0, shape->y1 - shape->y0) >= 6.0 * sigma + 3.0;
+    /* Chrome 159 blurs a mask that stands on whole pixels: a plain shape's edges are the nearest, another's the pixels it
+       touches. A hard edge stands where it is, and so does an inset shadow's opening. */
+    if (sigma > 0.0 && !m->shadow_inset) {
+        shape->x0 = plain ? floor(shape->x0 + 0.5) : floor(shape->x0);
+        shape->y0 = plain ? floor(shape->y0 + 0.5) : floor(shape->y0);
+        shape->x1 = plain ? floor(shape->x1 + 0.5) : ceil(shape->x1);
+        shape->y1 = plain ? floor(shape->y1 + 0.5) : ceil(shape->y1);
+    }
+    paint.shape = *shape;
+    paint.blur = dlr_blur_of(sigma, plain);
+    out = dlr_blur_extent(&paint.blur) + 1.0;
     raster_path_init(&p);
     if (m->shadow_inset) {
         dlr_rrect_contour(&p, &area);
@@ -1690,16 +1793,13 @@ static void dlr_clip_window(const DisplayMark *m, double s, const RasterSurface 
     w[3] = y1 > y0 ? (int)(y1 - y0) : 0;
 }
 
+/* A clip's rounded rectangle, whose edges are cut at whole pixels as its rectangle's are. */
 static DlrRRect dlr_clip_rrect(const DisplayRRect *r, double s)
 {
-    DlrRRect b = { .x0 = r->rect[0].px * s, .y0 = r->rect[1].px * s };
+    DlrRRect b = dlr_list_rrect(r, s);
 
-    b.x1 = b.x0 + r->rect[2].px * s;
-    b.y1 = b.y0 + r->rect[3].px * s;
-    for (int c = 0; c < 4; c++) {
-        b.r[c][0] = r->radii[c][0].px * s;
-        b.r[c][1] = r->radii[c][1].px * s;
-    }
+    dlr_snap_edges(&b.x0, &b.x1);
+    dlr_snap_edges(&b.y0, &b.y1);
     return b;
 }
 
