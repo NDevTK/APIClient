@@ -700,12 +700,12 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
            "same-origin document is a second REALM in this heap, and only the host knows which platform "
            "surface a document of this build has; declare it with navigable_set_realm_builder");
     /* §7.1.5's sandboxed origin flag forces an opaque origin, which is same origin with nothing, so such a
-       Document belongs to another instance; reaching here with it means §7.3.2.1 determined the origin from a
-       different flag set than the one the Document is created with. */
-    DCHECK(!(sandbox_flags & SANDBOX_ORIGIN),
-           "a realm of THIS agent was built for a Document whose active sandboxing flag set has the sandboxed "
-           "origin browsing context flag — §7.1.5 forces such a Document into a fresh OPAQUE origin, so it is a "
-           "second INSTANCE the host provisions; the origin this call was handed came from a different flag set");
+       Document belongs to another instance, except the one a javascript: URL's String makes in place of a sandboxed
+       Document of this agent, with that Document's own origin. */
+    DCHECK(!(sandbox_flags & SANDBOX_ORIGIN) || origin_is_opaque(origin),
+           "a realm of this agent was built for a Document whose active sandboxing flag set has the sandboxed "
+           "origin browsing context flag and whose origin is no opaque one: §7.1.5 forces such a Document into an "
+           "opaque origin, so the origin this call was handed came from a different flag set");
     /* §7.1.7's container is the operation's (§7.1.7's determine step for a load, §7.3.2.1's clone of the
        creator's for a materialized about:blank), so the caller states it. */
     DCHECK(serialized_policy_container_exists(policy),
@@ -902,6 +902,8 @@ enum {
     NAV_LOAD_ARG_REDIRECT,                     /* the zone's token of the redirect that led to it, or JS_NULL */
     NAV_LOAD_ARG_INCOMING_DOCUMENT,            /* the incoming Document's world name, minted when the fetch is
                                                   asked and stated on it; JS_NULL until then */
+    NAV_LOAD_ARG_SCRIPT_RESULT,                /* the String a javascript: URL's program completed with (or the unknown),
+                                                  whose job carries this and the proxy alone; JS_NULL for a load */
     NAV_LOAD_ARG_COUNT
 };
 
@@ -1155,6 +1157,23 @@ static const char *nav_resource_string(JSContext *ctx, JSValueConst held)
     if (!JS_IsString(held) && !concolic_is(held)) return NULL;
     r = fragment_markup_cstr(ctx, held);
     CHECK(r != NULL, "navigation: OOM reading a srcdoc document resource");
+    return r;
+}
+
+/* The bytes of a String the parse is handed, as fragment_markup_cstr reads an unknown one, with their length. Owned
+   (JS_FreeCString). */
+static const char *nav_resource_bytes(JSContext *ctx, JSValueConst markup, size_t *out_n)
+{
+    const char *r;
+
+    if (concolic_is(markup)) {
+        r = fragment_markup_cstr(ctx, markup);
+        CHECK(r != NULL, "navigation: OOM reading a document resource");
+        *out_n = strlen(r);
+        return r;
+    }
+    r = JS_ToCStringLen(ctx, out_n, markup);
+    CHECK(r != NULL, "navigation: OOM reading a document resource");
     return r;
 }
 
@@ -1462,6 +1481,71 @@ static void nav_load_redirected(JSContext *ctx, NavLoadState *s, JSValueConst pr
    `url` is Fetch §2.2.6 "Responses"' response URL, not the address requested. The origin (§7.4.5), the policy
    container (§7.1.7), CSP §2.2.2's self-origin and the Document's address (§7.5.1) are all defined over it, and
    a redirect can change its origin. */
+/* HTML §7.4.2.3.2's evaluate a javascript: URL steps 11-17 for the job `s`, in the realm of the target's document: the
+   String is a text/html;charset=utf-8 response at that document's URL, whose Document takes the old one's origin, policy
+   container, sandboxing flags and opener policy. As in Chrome 159.0.8154.112, a load already under way goes on, and the
+   String of a program that itself navigated the navigable, or whose document has been replaced since, makes none.
+
+   Named residual. Not covered: the entry it replaces, whose navigation API key, classic history state and neighbours
+   Chrome keeps (nav_reload_enqueue has the same). Next diff builds: the outgoing entries handed to
+   session_history_install_document. Absence shows as: `history.state` null in a document a `javascript:` URL made.
+
+   Named residual. Not covered: a load the replaced document itself began earlier, whose fetch ends with it
+   (flow_abort_document_load). Next diff builds: a navigation's fetch owned by its navigable. Absence shows as:
+   `location = "/a"`, then a `javascript:` URL's String, showing the String for good. */
+static void nav_load_script_result(JSContext *ctx, NavLoadState *s, JSValueConst proxy)
+{
+    JSValueConst result = nav_load_arg(s, NAV_LOAD_ARG_SCRIPT_RESULT);
+    SerializedPolicyContainer policy;
+    HeaderList headers;
+    MimeType computed;
+    lxb_html_document_t *dom = NULL;
+    DocumentLoad *load = NULL;
+    JSContext *cctx;
+    const char *body;
+    size_t body_len = 0;
+    uint32_t doc;
+
+    if (window_proxy_doc(proxy) != document_doc(ctx)) return;
+    solve_html_sink(ctx, result);
+    body = nav_resource_bytes(ctx, result, &body_len);
+    memset(&headers, 0, sizeof headers);
+    header_list_parse_field_lines(&headers, "Content-Type: text/html;charset=utf-8");
+    mime_type_init(&computed);
+    document_load_computed_type(&computed, &headers, (const uint8_t *)body, body_len);
+    policy = serialized_policy_container_of(document_policy(ctx));
+    doc = world_mint_doc(window_proxy_doc(proxy));
+    world_doc_adopt(doc);
+    cctx = nav_create(ctx, doc, document_url(ctx), window_proxy_top_level_url(proxy), window_proxy_origin(proxy),
+                      window_proxy_top_level_origin(proxy), window_proxy_opener_policy(proxy), /*navigates*/ true,
+                      body, body_len, &headers, &computed, policy, serialized_response_permissions_policy(NULL, NULL),
+                      document_about_base_url(ctx), document_active_sandbox_flags(ctx),
+                      document_is_iframe_srcdoc(ctx), proxy, JS_UNDEFINED, &dom, &load, &s->entity);
+    /* The tree the parse builds is one world of an unknown String (core/dom/unknown_markup.h). */
+    if (concolic_is(result)) unknown_markup_note(cctx, lxb_dom_interface_node(document_associated(cctx)), result);
+    if (load) document_parse_task_open(ctx, &s->parse, dom, load);
+    JS_FreeCString(ctx, body);
+    header_list_free(&headers);
+    mime_type_free(&computed);
+}
+
+void navigable_script_result(JSContext *target, JSValueConst result)
+{
+    JSValueConst argv[NAV_LOAD_ARG_COUNT];
+    JSValue fn;
+
+    DCHECK(JS_IsString(result) || concolic_is(result),
+           "a javascript: URL's Document was asked for with a completion that is no String");
+    if (window_proxy_navigated_by_script_program(document_window_proxy(target))) return;
+    for (int i = 0; i < NAV_LOAD_ARG_COUNT; i++) argv[i] = JS_NULL;
+    argv[NAV_LOAD_ARG_PROXY] = document_window_proxy(target);
+    argv[NAV_LOAD_ARG_SCRIPT_RESULT] = result;
+    fn = JS_NewStepClosure(target, g_nav_load_stepid, 0, COUNTOF(argv), argv);
+    CHECK(!JS_IsException(fn), "a javascript: URL's Document's job could not be allocated");
+    JS_EnqueueCallTask(target, fn, 0, NULL, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);
+    JS_FreeValue(target, fn);
+}
+
 static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     NavLoadState *s = st;
@@ -1562,6 +1646,12 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     STEP_DISPATCH(NAV_LOAD_STAGES, s->hdr.stage, NAV_LOAD_ALGORITHM, JS_STEP_ABRUPT);
 
     STEP_ARM(NAV_LOAD_ABORT);
+    if (!JS_IsNull(nav_load_arg(s, NAV_LOAD_ARG_SCRIPT_RESULT))) {
+        nav_load_script_result(ctx, s, proxy);
+        if (s->parse.load == NULL) return JS_STEP_DONE;
+        STEP_GOTO(s->hdr.stage, NAV_LOAD_CREATE, &s->abort.fphase, NULL);
+        STEP_JUMP(NAV_LOAD_CREATE);
+    }
     /* The response task enters at the stage that reads its answer; the abort was the job task's. */
     if (nav_load_responded(s)) {
         STEP_GOTO(s->hdr.stage, NAV_LOAD_FETCH, &s->abort.fphase, NULL);
@@ -2329,6 +2419,7 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
     argv[NAV_LOAD_ARG_FIRST_URL] = JS_NULL;
     argv[NAV_LOAD_ARG_REDIRECT] = JS_NULL;
     argv[NAV_LOAD_ARG_INCOMING_DOCUMENT] = JS_NULL;
+    argv[NAV_LOAD_ARG_SCRIPT_RESULT] = JS_NULL;
     fn = JS_NewStepClosure(ctx, g_nav_load_stepid, 0, COUNTOF(argv), argv);
     CHECK(!JS_IsException(fn), "the document-load job's callee could not be allocated");
     JS_EnqueueCallTask(ctx, fn, 0, NULL, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.2 step 24.3's task */

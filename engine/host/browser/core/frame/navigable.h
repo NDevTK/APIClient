@@ -313,6 +313,11 @@ typedef struct {
 JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
                            const PostResource *post, const char *referrer_policy, bool initial_insertion);
 
+/* HTML §7.4.2.3.2's evaluate a javascript: URL steps 11-17: a task that puts a new Document in the place of `target`'s,
+   at its URL, parsed from the String (or the unknown one) its program completed with, unless the program navigated the
+   navigable (window_proxy_script_program_begins). `result` is borrowed. */
+void navigable_script_result(JSContext *target, JSValueConst result);
+
 /* What the page computed a navigation's `url` or string `document_resource` from, where that is unknown external
    input: a value whose example those bytes are, else JS_UNDEFINED. The load's request goes to the example's bytes
    and is recorded as the unknown, and the Document it creates keeps the value as its address

@@ -365,6 +365,11 @@ bool document_ancestor_origins_serialized_has_ancestors(const char *text);
 JSValue document_ancestor_origins_deserialize(JSContext *ctx, const char *text);
 
 const char *document_base_url(JSContext *ctx);
+/* The two facts HTML §2.4.3's fallback base URL reads of this realm's Document besides its address: its about base URL
+   (BORROWED, NULL for none) and whether it is an iframe srcdoc document. A Document that takes this one's place at the
+   same address (navigable.c's nav_load_script_result) is created with both. */
+const char *document_about_base_url(JSContext *ctx);
+bool        document_is_iframe_srcdoc(JSContext *ctx);
 /* THIS REALM'S ACTIVE DOCUMENT'S ADDRESS — §4.5's `document.URL`. A DIFFERENT question from the one above, and
    the caller has to say which it is asking: §7.2.4's Location url, §7.2.5's can-have-its-URL-rewritten,
    §7.4.4's "let newURL be document's URL" and §8.1's blob origin are all about the ADDRESS, and every one of

@@ -23,6 +23,13 @@ void javascript_url_navigate(JSContext *source, JSValueConst proxy, const char *
    null for a refused navigation; it never completes abruptly. `url` is the row's bytes, borrowed. */
 JSValue *javascript_url_check_flow(JSContext *target, const char *url, size_t url_n);
 
+/* Evaluate a javascript: URL steps 8-10 over a program's normal completion: whether it is a String, from which a
+   Document is made (navigable_script_result). An unknown is one where its example is.
+   Named residual. Not covered: the other arm of an unknown whose type is unknown. Next diff builds: a fork at the
+   completion over that question. Absence shows as: `javascript:x` for an unknown `x` with no example making no
+   Document in any flow. */
+bool javascript_url_is_string(JSContext *ctx, JSValueConst completion);
+
 /* Navigate to a javascript: URL's "if newDocument is null" arm for initialInsertion true, over the realm of the
    target's active document: the iframe load event steps of its container, while it shows its initial about:blank. */
 void javascript_url_null_document(JSContext *target);

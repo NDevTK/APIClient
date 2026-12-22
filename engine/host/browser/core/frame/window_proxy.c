@@ -269,6 +269,8 @@ typedef struct {
        makes with it. Per flow, through proxy_of, so two arms that each began a navigation keep their own. */
     uint32_t ongoing_navigation;
     uint32_t navigation_ids;
+    /* `navigation_ids` when the last program of a javascript: URL began (window_proxy_script_program_begins). */
+    uint32_t script_program_navigations;
     /* HTML §7.3.1 Navigables' "is delaying load events" of a child navigable, as the navigation that set it: from
        its beginning until its document is made or it ends without one, 0 otherwise. Per flow, through proxy_of. */
     uint32_t delaying_navigation;
@@ -1211,6 +1213,22 @@ void window_proxy_navigation_ended(JSValueConst proxy, uint32_t navigation_id)
     DCHECK(p != NULL, "a navigation ended on something that is not a WindowProxy");
     DCHECK(navigation_id != 0, "a navigation ended with no navigation ID: its load job carries one");
     if (p->delaying_navigation == navigation_id) proxy_for_write(proxy)->delaying_navigation = 0;
+}
+
+void window_proxy_script_program_begins(JSValueConst proxy)
+{
+    ProxyData *p = proxy_for_write(proxy);
+
+    DCHECK(p != NULL, "a javascript: URL's program began in something that is not a WindowProxy");
+    p->script_program_navigations = p->navigation_ids;
+}
+
+bool window_proxy_navigated_by_script_program(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "a javascript: URL's program ended in something that is not a WindowProxy");
+    return p->navigation_ids != p->script_program_navigations;
 }
 
 bool window_proxy_delaying_load_events(JSValueConst proxy)

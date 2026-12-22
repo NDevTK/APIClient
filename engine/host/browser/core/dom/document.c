@@ -1808,6 +1808,9 @@ const char *document_url(JSContext *ctx)
     return d->addr->bytes;
 }
 
+const char *document_about_base_url(JSContext *ctx) { return doc_here(ctx)->base.about; }
+bool document_is_iframe_srcdoc(JSContext *ctx) { return doc_here(ctx)->is_iframe_srcdoc; }
+
 const char *document_creation_url(JSContext *ctx)
 {
     Document *d = doc_here(ctx);

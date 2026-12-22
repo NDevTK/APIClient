@@ -128,6 +128,18 @@ void javascript_url_navigate(JSContext *source, JSValueConst proxy, const char *
     engine_queue_javascript_url(window_proxy_doc(proxy), url, strlen(url), initial_insertion);
 }
 
+bool javascript_url_is_string(JSContext *ctx, JSValueConst completion)
+{
+    JSValue ex;
+    bool string;
+
+    if (!concolic_is(completion)) return JS_IsString(completion);
+    ex = concolic_example(ctx, completion);
+    string = JS_IsString(ex);
+    JS_FreeValue(ctx, ex);
+    return string;
+}
+
 /* ---- the task's checks ------------------------------------------------------------------------------------- */
 
 #define JSU_STAGES(X)                                                                                         \

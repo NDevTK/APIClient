@@ -1018,6 +1018,10 @@ uint32_t window_proxy_set_ongoing_navigation(JSValueConst proxy);
 /* The navigable's ongoing navigation as the running flow sees it: the ID of the navigation last begun on it, or 0
    for none. Per flow. */
 uint32_t window_proxy_ongoing_navigation(JSValueConst proxy);
+/* A javascript: URL's program is about to run in the navigable, and, once it has completed, whether a navigation of the
+   navigable has begun since. Per flow. */
+void window_proxy_script_program_begins(JSValueConst proxy);
+bool window_proxy_navigated_by_script_program(JSValueConst proxy);
 
 /* The navigation `navigation_id` has made its document, or has ended with none (a network error, a response that
    is no document). A child navigable then stops delaying its parent's `load` (HTML §7.3.1 Navigables' "is

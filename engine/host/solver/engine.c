@@ -15982,6 +15982,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 DCHECK(JS_IsString(cv) || JS_IsNull(cv),
                        "a javascript: navigation's checks answered neither a script source nor null");
                 if (JS_IsString(cv)) {
+                    window_proxy_script_program_begins(document_window_proxy(target));
                     flow_javascript_nav_admit(f, target, cv);
                     nav_admitted = 1;
                 } else if (flow_dyn_kind(f) == DYN_JAVASCRIPT_NAV_INSERTED) {
@@ -15994,14 +15995,12 @@ static int flow_step(JSContext *ctx, Flow *f) {
                navigate to a javascript: URL step 7 runs the iframe load event steps of a frame inserted with a
                `javascript:` src (navigable_javascript_url_null). The value exists only here. Both arms read the
                row at the cursor, so each asks `is_program` first, as the arms above do. */
-            if (r == 0 && is_program && !JS_IsString(cv) && flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED)
-                javascript_url_null_document(doc_realm(flow_dyn_doc(f)));
-            if (r == 0 && is_program && JS_IsString(cv) && flow_dyn_is_javascript_url(f))
-                DFAIL("a `javascript:` URL evaluated to a string, which HTML §7.4.2.3.2's evaluate a javascript: URL "
-                      "steps 10-16 turn into a new "
-                      "Document replacing the active one, built from a synthesized `text/html;charset=utf-8` "
-                      "response. §7.4's navigate here loads only addresses the host fetches; build a navigate that "
-                      "takes a response the engine already has and route this through it");
+            if (r == 0 && is_program && flow_dyn_is_javascript_url(f)) {
+                if (javascript_url_is_string(ctx, cv))
+                    navigable_script_result(doc_realm(flow_dyn_doc(f)), cv);
+                else if (flow_dyn_kind(f) == DYN_JAVASCRIPT_URL_INSERTED)
+                    javascript_url_null_document(doc_realm(flow_dyn_doc(f)));
+            }
             JS_FreeValue(ctx, cv);
             /* §8.1.4.4 step 8 is about an evaluationStatus, and a frame that suspended or detached has none: both
                returns below leave without reaching the install, so a report built on those paths would be dropped
