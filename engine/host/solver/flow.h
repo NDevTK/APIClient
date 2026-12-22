@@ -744,7 +744,7 @@ typedef struct Flow {
        its next step retires it by the FLOW_STEP_RETIRED arm. Never copied to a sibling, since it forks no more. */
     int delivery_contradicted;
     /* Has this candidate emitted the measurement its search asked of it at its own write (solve.c's
-       candidate_measured)? That output proves it done: the preempt policy parks it and its next step retires it
+       candidate_measured), or has a run of its verification observed the request (witness_verify_over)? That output proves it done: the preempt policy parks it and its next step retires it
        by the FLOW_STEP_RETIRED arm. Never copied to a sibling, since it forks no more. */
     int cand_measured;
 
