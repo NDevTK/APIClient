@@ -6,9 +6,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <lexbor/core/base.h>
+#include <lexbor/css/css.h>
+
 #include "check.h"
 #include "core/css/css_gradient.h"
 #include "core/css/css_image.h"
+#include "core/css/css_value_parse.h"
 
 /* A CSS keyword comparison over a span. CSS Syntax §4 makes an ident and a function name ASCII
    case-insensitive, and a declaration lexbor's registry does not type arrives as the author's own bytes. */
@@ -92,6 +96,26 @@ CssImageKind css_image_kind(const char *text, size_t len)
               "crash names; `image-set()` is the one a real page reaches first, since it is how a bundle "
               "ships a 2x asset");
     return CSS_IMAGE_NOT_AN_IMAGE;
+}
+
+char *css_image_url(const char *text, size_t len)
+{
+    const lxb_css_rule_declaration_t *d;
+    CssValueParse vp;
+    char *out = NULL;
+
+    img_trim(&text, &len);
+    /* SVG 2 §13.2's <paint> is the registry row whose value is one <url> and which keeps it decoded. */
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, LXB_CSS_PROPERTY_FILL, text, len);
+    if (d != NULL && d->u.fill->type == LXB_CSS_VALUE__URL) {
+        out = lexbor_malloc(d->u.fill->url.length + 1);
+        CHECK(out != NULL, "css-images: OOM copying an image's url");
+        memcpy(out, d->u.fill->url.data, d->u.fill->url.length);
+        out[d->u.fill->url.length] = '\0';
+    }
+    css_value_parse_end(&vp);
+    return out;
 }
 
 /* css_image.h's one-walk paragraph, as code: this is an INEQUALITY over the kind and not a second scan of the
