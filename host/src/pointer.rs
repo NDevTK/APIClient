@@ -277,6 +277,9 @@ mod tests {
         control: false,
         alt: false,
         meta: false,
+        alt_graph: false,
+        caps_lock: false,
+        num_lock: false,
     };
 
     /// The chrome above 100, the page below.

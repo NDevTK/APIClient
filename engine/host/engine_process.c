@@ -698,7 +698,7 @@ int engine_process_main(void)
                 memcpy(&p[i], &bits, sizeof bits);
             }
             for (int i = 0; i < 5; i++) n[i] = take_u64(&c, "the person's pointer act's button, modifiers or number");
-            CHECKF(kind <= 3 && n[0] <= 2 && n[1] <= 7 && n[2] <= 15 && n[3] <= INT32_MAX && n[4] <= UINT32_MAX,
+            CHECKF(kind <= 3 && n[0] <= 2 && n[1] <= 7 && n[2] <= ENGINE_KEY_ALL && n[3] <= INT32_MAX && n[4] <= UINT32_MAX,
                    "the zone handed a pointer act of kind %llu with button %llu of %llu, modifiers %llu, clicks %llu",
                    (unsigned long long)kind, (unsigned long long)n[0], (unsigned long long)n[1], (unsigned long long)n[2],
                    (unsigned long long)n[3]);
@@ -719,7 +719,7 @@ int engine_process_main(void)
                 memcpy(&p[i], &bits, sizeof bits);
             }
             modifiers = take_u64(&c, "the person's wheel's modifiers");
-            CHECKF(modifiers <= 15, "the zone handed a wheel modifiers %llu", (unsigned long long)modifiers);
+            CHECKF(modifiers <= ENGINE_KEY_ALL, "the zone handed a wheel modifiers %llu", (unsigned long long)modifiers);
             qjs_person_wheel(doc, p[0], p[1], p[2], p[3], p[4], p[5], (int)modifiers);
             answer_unit();
             break;
