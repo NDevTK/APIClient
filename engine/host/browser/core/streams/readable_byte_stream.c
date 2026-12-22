@@ -1,29 +1,14 @@
-/* ReadableByteStreamController — the Streams Standard §4.7, §4.8 and §4.9.5.
- *
- * WHY IT IS ITS OWN COMPONENT. §4.6's controller and this one are two implementations of ONE contract (§4.9.2's
- * three internal methods), and the standard writes them apart because the thing they disagree about is the
- * QUEUE: §4.6 holds the page's chunks and weighs each with the strategy's size algorithm, and this one holds
- * BYTE RANGES — a buffer, an offset and a length — whose total is a byte count and whose consumer may be a
- * reader that supplied the destination memory itself. A byte controller wearing §4.6's queue would be the wrong
- * implementation with the right name, so it does not have one.
- *
- * WHAT IS HERE: §4.7's controller with its byte queue and its list of PULL-INTO DESCRIPTORS, §4.8's BYOB
- * request, §4.5's `read(view, {min})` (the reader OBJECT is §4.5's class, which INCLUDES §4.3's mixin, and
- * lives with the reader class in readable_stream.c, because a BYOB reader and a default reader are one record
- * and one lock), and §4.9.5's abstract operations.
- *
- * THE BUFFERS ARE TRANSFERRED, AND THAT IS THE OBSERVABLE BEHAVIOUR. §8.3's TransferArrayBuffer DETACHES what
- * it was given and answers a new buffer over the same bytes, and every path here performs it: an enqueued
- * chunk's buffer, the view a BYOB read supplied, the descriptor a respond fills. A page that reads its own view
- * after handing it to `read()` must see a detached buffer, and a stream that skipped the detach would be a
- * different stream — one whose consumer and producer can write the same memory at once.
- *
- * THE PULL-INTO DESCRIPTORS AND THE QUEUE ENTRIES ARE JS OBJECTS IN JS ARRAYS. They are state a FLOW queues
- * into, so each must park to the cold tier and resume, and each must fork per flow — which an Array gives for
- * nothing, because its mutations are property writes the COW delta already captures. A malloc'd list captured
- * as head/tail pointers would revert the pointers on a context switch and leave the nodes reachable from
- * nothing. The objects are NULL-prototype so that reading a field of one cannot reach a getter the page put on
- * Object.prototype. */
+/* Streams §4.7 ReadableByteStreamController, §4.8 ReadableStreamBYOBRequest, §4.5's `read(view, options)` and
+   §4.9.5's abstract operations. The BYOB reader's class is readable_stream.c's, since it and the default reader
+   are one record.
+
+   The byte queue holds ranges (a buffer, an offset, a length) and the pending pull-intos the descriptors that
+   BYOB reads and automatic allocation make. Both are arrays of null-prototype objects: a flow's writes to them
+   are property writes, which its delta captures and a park carries, and a read of one cannot reach a getter of
+   the page's.
+
+   Every buffer that enters or leaves is transferred (§8.3), so a page that reads its view after giving it away
+   finds it detached. */
 #include <math.h>
 #include <string.h>
 
@@ -34,16 +19,14 @@
 #include "core/realm.h"
 #include "solver/cow.h"
 #include "solver/c_alloc.h"
-#include "solver/concolic.h"   /* §4.5's `min` may be unknown external input, which crosses §3.2.4.8 as itself,
-                                  and then steps 4-6 are FORKS rather than comparisons — see BR_STEP4_OP */
+#include "solver/concolic.h"   /* §4.5's `min` may be an unknown, which forks (BR_STEP4_OP) */
 #include "core/streams/stream_work.h"
 #include "core/streams/readable_stream.h"
 #include "core/streams/readable_stream_impl.h"
 #include "core/agent_state.h"
 #include "core/streams/readable_byte_stream.h"
 
-/* §4.7's controller. The four flags are the spec's own [[started]], [[pulling]], [[pullAgain]] and
-   [[closeRequested]], and they mean exactly what §4.6's do. */
+/* §4.7's controller, with the standard's four flags. */
 typedef struct {
     JSValue stream;
     JSValue pull_fn;          /* the page's `pull`, or JS_UNDEFINED */
@@ -53,7 +36,7 @@ typedef struct {
     JSValue pending;          /* an Array of pull-into descriptors */
     JSValue byob_request;     /* §4.8's object, or JS_UNDEFINED for the spec's null */
     double  hwm;              /* [[strategyHWM]] */
-    double  queue_total;      /* [[queueTotalSize]], IN BYTES */
+    double  queue_total;      /* [[queueTotalSize]], in bytes */
     uint64_t auto_alloc;      /* [[autoAllocateChunkSize]], 0 meaning undefined */
     uint32_t qhead;           /* how many queue entries have left */
     uint32_t phead;           /* how many pull-into descriptors have been shifted */
@@ -63,8 +46,7 @@ typedef struct {
     uint8_t close_requested;
 } ByteCtrlData;
 
-/* §4.8's BYOB request: the parent controller (undefined once invalidated) and the view to write into (null
-   once invalidated). */
+/* §4.8's BYOB request. Once invalidated, `controller` is undefined and `view` null. */
 typedef struct {
     JSValue controller;
     JSValue view;
@@ -74,24 +56,15 @@ static JSClassID g_bctrl_class, g_byobreq_class;
 static JSRuntime *g_bs_rt;
 static int g_bctrl_stepids[3] = { -1, -1, -1 };
 static int g_byobreq_stepids[4] = { -1, -1, -1, -1 };
-/* §4.7's and §4.9.5's operations §4.9.1's ReadableByteStreamTee performs on a branch, as THIS REALM'S function
-   objects — the same discipline readable_stream.c states for §4.6's three: a function object carries the realm
-   it was minted in, so one set held for the agent would run a child document's every enqueue through the first
-   document's realm. */
+/* The operations of ReadableByteCtrlOp as functions, one set per realm, since a function runs in the realm that
+   made it. */
 static JSClassID g_byte_ctrl_fn_slot[RBC_N];
 static int g_byte_rxn_stepids[4] = { -1, -1, -1, -1 };
 static int g_byob_read_stepid = -1;
 
-/* ---- the records ------------------------------------------------------------------------------------------ */
-
-/* THE FINALIZERS AND gc_marks GO THROUGH JS_GetAnyOpaque AND THE BRAND-CHECKING ACCESSORS BELOW DO NOT, and
-   the difference is not taste: core/agent_state.h's closing paragraph says the collection that finalizes a
-   page's object graph runs AFTER the release column, so these two class ids are already back at 0 by the time
-   a surviving controller or BYOB request is collected and `JS_GetOpaque(val, 0)` answers NULL for every one of
-   them. The gc_marks are the worse half, because an unmarked child keeps the internal reference gc_decref
-   subtracts and gc_scan then reads it as rooted from OUTSIDE the heap. The collector dispatched HERE THROUGH
-   the class, so the id is a fact it already has and must not look up; the accessors keep asking by id because
-   a brand check is the one question JS_GetAnyOpaque cannot answer. */
+/* The finalizers and marks take the record by JS_GetAnyOpaque: the agent's release zeroes the class ids before
+   the last collection, which would then find no record by class. The accessors below ask by class, which is the
+   brand check. */
 static void bctrl_finalizer(JSRuntime *rt, JSValue val)
 {
     JSClassID id;
@@ -140,9 +113,8 @@ static void byobreq_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_f
     JS_MarkValue(rt, q->view, mark_func);
 }
 
-/* WHAT EACH RECORD OWNS, AND WHERE IT IS CAPTURED — the same discipline readable_stream.c states at length:
-   the capture is in the ACCESSOR, because a record a flow has REACHED is one it may write, and the offset list
-   is the SAME list the finalizer frees. */
+/* The owned values of each record, the ones its finalizer frees. The capture is in the accessor, so a flow that
+   has reached a record may write it. */
 #define BS_OFF(T, f) (uint16_t)offsetof(T, f)
 #define BS_NVAL(a)   (int)(sizeof(a) / sizeof((a)[0]))
 static const uint16_t BCTRL_VALS[] = {
@@ -171,16 +143,9 @@ static ByobReqData *byobreq_of(JSValueConst v)
     return q;
 }
 
-/* WRITE ONE OWNED SLOT OF EITHER RECORD, and never `JS_FreeValue(ctx, c->f); c->f = <build one>;` — see cow.h
-   for the order and the defect. §4.7's two ResetQueue-shaped operations are the live ones: each frees an Array
-   and then allocates its replacement, and an allocation IS a collection (js_trigger_gc has exactly one caller,
-   JS_NewObjectFromShape), so the slot the collector reaches through this component's gc_mark names storage
-   already back on the allocator's free list.
-   Each record binds its layout ONCE, here, so no site can pass a slot from one with the layout of the other.
-   The MINTS do not come here: each fills its block before JS_SetOpaque, where the record is unreachable by the
-   collector and its slots hold no value to release. */
-/* THE ADDRESS PASSES THROUGH: the asserts inside are about the SLOT, so they must name the WRITE and not this
-   line — see cow.h's THE SITE TRAVELS WITH THE OPERATION. */
+/* An owned slot is written through these: the new value is stored before the old one is freed, so a collection
+   never sees a freed slot. A mint fills its record directly, before JS_SetOpaque makes it reachable. */
+/* The caller's file and line go down, so that a failed assert names the write. */
 static void bc_set_at(JSContext *ctx, JSValueConst owner, ByteCtrlData *c, JSValue *slot, JSValue v,
                       const char *file, int line)
 {
@@ -199,10 +164,8 @@ bool readable_byte_ctrl_is(JSValueConst v)
     return g_bctrl_class != 0 && JS_GetOpaque(v, g_bctrl_class) != NULL;
 }
 
-/* ---- the two record kinds the spec describes as STRUCTS ---------------------------------------------------- */
+/* The fields of the two structs: a queue entry has the first three, a pull-into descriptor all of them. */
 
-/* A readable byte stream QUEUE ENTRY and a PULL-INTO DESCRIPTOR, as NULL-prototype objects: a field read off
-   one cannot reach anything of the page's, and every write to one is a property write the COW delta captures. */
 static const char *const Q_BUFFER = "buffer";
 static const char *const Q_OFFSET = "byteOffset";
 static const char *const Q_LENGTH = "byteLength";
@@ -213,8 +176,8 @@ static const char *const D_ELEM   = "elementSize";
 static const char *const D_VIEW   = "viewType";
 static const char *const D_READER = "readerType";
 
-/* §4.7's "reader type": which kind of reader asked for this pull-into, or that the reader was RELEASED while
-   it was outstanding — in which case whatever arrives for it goes to the queue instead. */
+/* A pull-into descriptor's reader type. A released reader leaves "none", and what is then written goes to the
+   queue. */
 enum { RT_DEFAULT = 0, RT_BYOB, RT_NONE };
 
 static double rec_num(JSContext *ctx, JSValueConst rec, const char *name)
@@ -231,7 +194,7 @@ static void rec_set(JSContext *ctx, JSValueConst rec, const char *name, double x
     JS_SetPropertyStr(ctx, rec, name, JS_NewFloat64(ctx, x));
 }
 
-static JSValue rec_obj(JSContext *ctx, JSValueConst rec, const char *name)   /* OWNED */
+static JSValue rec_obj(JSContext *ctx, JSValueConst rec, const char *name)   /* owned */
 {
     return JS_GetPropertyStr(ctx, rec, name);
 }
@@ -245,25 +208,26 @@ static uint32_t arr_len(JSContext *ctx, JSValueConst a)
     return n;
 }
 
-static void arr_push(JSContext *ctx, JSValueConst a, JSValue v)   /* CONSUMES v */
+static void arr_push(JSContext *ctx, JSValueConst a, JSValue v)   /* takes `v` */
 {
     JS_DefinePropertyValueUint32(ctx, a, arr_len(ctx, a), v, JS_PROP_C_W_E);
 }
 
-/* ---- §8.3's buffer operations ------------------------------------------------------------------------------ */
+/* §8.3's TransferArrayBuffer: detaches `buf` (borrowed) and answers a new buffer with its bytes, or throws the
+   TypeError of one that is shared or detached. */
 
-/* §8.3's TransferArrayBuffer: the buffer is DETACHED and a new one over the same bytes is answered. `buf` is
-   BORROWED; the answer is owned, or JS_EXCEPTION with the TypeError §8.3's DetachArrayBuffer throws — which is
-   also what a detached or shared buffer answers, because neither can be transferred. */
+/* Named residual. Not covered: the unknown bytes of a buffer. The engine records which bytes are unknown input
+   beside the storage (js_ab_spans in engine/qjs), and here, in byte_enqueue_cloned, in byte_fill_from_queue and
+   in readable_byte_clone_as_uint8 only the example bytes are copied. Next diff builds: an entry of
+   quickjs-step.h that moves a buffer's storage with its spans, and one that copies a range with them
+   (js_ab_spans_copy). Absence shows as: the output of TextEncoder.encode over an unknown, read back through a
+   byte stream, is a known string, so nothing the page does with it forks. */
 static JSValue byte_transfer(JSContext *ctx, JSValueConst buf)
 {
     size_t len = 0;
     uint8_t *p;
     JSValue nb;
 
-    /* §8.3's CanTransferArrayBuffer: a SHARED buffer cannot be detached, so it cannot be transferred, and a
-       stream that copied it instead would leave the producer and the consumer writing the same bytes at once.
-       The class test is the whole check here — JS_GetArrayBuffer takes both kinds. */
     if (!JS_IsArrayBuffer(buf))
         return JS_ThrowTypeError(ctx, "a byte stream's buffer must be a transferable ArrayBuffer");
     p = JS_GetArrayBuffer(ctx, &len, buf);
@@ -274,26 +238,14 @@ static JSValue byte_transfer(JSContext *ctx, JSValueConst buf)
     return nb;
 }
 
-/* THE VIEW-CONSTRUCTION REQUEST BUFFER, AS A TYPE. step_construct_run's operand shape is [ctor, args…] and
-   « buffer, byteOffset, length » is three arguments, so the buffer is 1 + 3 slots wide. It is a TYPE for the
-   reason EventFireCb is one: a width every call site restates is a width every call site is free to be behind
-   on, and the slot past the end of a `JSValue cb[4]` is whatever struct field happens to follow it. */
+/* step_construct_run's operands: the constructor and « buffer, byteOffset, length ». */
 #define BYTE_VIEW_CB_SLOTS (1 + 3)
 typedef JSValue ByteViewCb[BYTE_VIEW_CB_SLOTS];
 
-/* ! Construct(ctor, « buffer, byteOffset, length ») for the constructors §4.9.5 names — AS A REQUEST, because
-   one of those constructors cannot be reached any other way. The typed array constructors are plain C bodies
-   and JS_NewTypedArray IS the engine's one implementation of them, so `view_type >= 0` answers on the spot.
-   %DataView% is a STEP MACHINE (JS_CFUNC_step_ctor / STEPDEF_DATAVIEW_CTOR), so there is no C entry to it that
-   is not a second implementation of a constructor — and js_call_c_function DFAILs on a step callee precisely
-   so that nobody writes one. `view_type < 0` therefore CONSTRUCTS it, from a controller that is already a
-   machine and can hold the suspension.
-   The constructor is the REALM's intrinsic, read through JS_GetClassCtor rather than off
-   `DataView.prototype.constructor` — that property is the page's to overwrite, and the standard's `!` names
-   the intrinsic. Per realm, because a C member runs in the realm that defined it.
-   `phase` and `cb` belong to the CALLING machine; `cb` is a ByteViewCb passed through STEP_CB so its capacity
-   travels with it. Returns JS_STEP_CONSTRUCT (return it) or 0 with *pout set — which may be JS_EXCEPTION, the
-   encoding both a failed JS_NewTypedArray and an abrupt construct request use. */
+/* ! Construct(ctor, « buffer, byteOffset, length ») with the realm's intrinsic constructor. `view_type` is a
+   JSTypedArrayEnum, whose view is built at once, or negative for %DataView%, a step machine, which is built by
+   a construct request. `phase` and `cb` are the calling machine's. Returns JS_STEP_CONSTRUCT (return it), or 0
+   with *pout set, JS_EXCEPTION for a failure. */
 static int byte_view_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, int view_type,
                          JSValueConst buffer, double offset, double len, JSValue in,
                          JSValue *pout, JSValue **out_cb, int *out_argc)
@@ -302,14 +254,11 @@ static int byte_view_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap
     JSValue o, l, ctor;
     int r;
 
-    /* ASKED ON BOTH LEGS, because the resume leg forwards the same capacity and a caller that got the first
-       one right by accident must not get the second one wrong in silence. */
     DCHECK(cb_cap >= BYTE_VIEW_CB_SLOTS,
            "a view construction was handed a buffer narrower than « buffer, byteOffset, length » — declare it "
            "ByteViewCb rather than counting the slots");
 
-    /* THE RESUME LEG READS NONE OF THE OPERANDS: `cb` is what carried them across the suspension, so a caller
-       resuming this hands over only which arm it is. */
+    /* The operands crossed the suspension in `cb`. */
     if (*phase != 0) {
         DCHECK(view_type < 0,
                "a typed-array view construction resumed — only the %DataView% arm has a request to park on");
@@ -335,9 +284,7 @@ static int byte_view_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap
     argv[0] = buffer;
     argv[1] = o;
     argv[2] = l;
-    /* step_construct_run DUPS every operand into the request buffer, which is what holds them across the
-       suspension — so this realm's %DataView% and the two numbers are released here and the parked construct
-       still owns one reference to each. */
+    /* The request buffer holds its own references. */
     r = step_construct_run(ctx, phase, cb, cb_cap, ctor, 3, argv, in, pout, out_cb, out_argc);
     JS_FreeValue(ctx, ctor);
     JS_FreeValue(ctx, o);
@@ -346,11 +293,7 @@ static int byte_view_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap
     return r;
 }
 
-/* THE SAME CONSTRUCTION AT A SITE THAT CANNOT PARK. §4.9.5 names %Uint8Array% outright in four places — the
-   BYOB request's view, FillReadRequestFromQueue's chunk, an enqueue answering a default reader, and the
-   auto-allocated descriptor — and that arm answers on the spot. This is not a second implementation: it is the
-   one above with the answer taken immediately, and the DCHECK is what keeps that true, so a site that starts
-   passing a descriptor's own view type through here crashes rather than reaching a request nobody can answer. */
+/* The same for a site that names %Uint8Array%, which never parks. */
 static JSValue byte_uint8_view(JSContext *ctx, JSValueConst buffer, double offset, double len)
 {
     uint8_t phase = 0;
@@ -365,10 +308,8 @@ static JSValue byte_uint8_view(JSContext *ctx, JSValueConst buffer, double offse
     return out;
 }
 
-/* WHAT A VIEW IS OVER — [[ViewedArrayBuffer]], [[ByteOffset]], [[ByteLength]], and the element size and
-   constructor the typed array constructors table gives for its [[TypedArrayName]]. One operation, because every
-   §4.9.5 site that takes a view needs all of it and a DETACHED buffer is the same TypeError at each of them.
-   `*pview_type` is the JSTypedArrayEnum, or -1 for a DataView (element size 1). The BUFFER is owned. */
+/* An ArrayBufferView's buffer (owned), byte offset, byte length, element size, and type as a JSTypedArrayEnum
+   or -1 for a DataView. A TypeError for any other value and for a view whose buffer is detached or too short. */
 static JSValue byte_view_parts(JSContext *ctx, JSValueConst view, double *poff, double *plen,
                                double *pelem, int *pview_type)
 {
@@ -392,8 +333,6 @@ static JSValue byte_view_parts(JSContext *ctx, JSValueConst view, double *poff, 
     return buf;
 }
 
-/* ---- §4.9.5's queue and pull-into operations, none of which run the page's code ---------------------------- */
-
 /* §4.9.5's ReadableByteStreamControllerInvalidateBYOBRequest. */
 static void byte_invalidate_byob(JSContext *ctx, JSValueConst ctrl, ByteCtrlData *c)
 {
@@ -415,27 +354,24 @@ static void byte_clear_pending(JSContext *ctx, JSValueConst ctrl, ByteCtrlData *
     JSValue list;
 
     byte_invalidate_byob(ctx, ctrl, c);
-    /* BUILT INTO A LOCAL AND THEN PUBLISHED: the new Array is minted while the OLD one is still live and still
-       named by the record, so the collection this allocation can start does not reach a freed slot. */
     list = JS_NewArray(ctx);
     CHECK(!JS_IsException(list), "a byte stream's pull-into list could not be allocated");
     bc_set(ctx, ctrl, c, &c->pending, list);
     c->phead = 0;
 }
 
-/* §8.1's ResetQueue over §4.7's queue: the entries and the byte total go together. */
+/* §8.1's ResetQueue. */
 static void byte_reset_queue(JSContext *ctx, JSValueConst ctrl, ByteCtrlData *c)
 {
     JSValue q = JS_NewArray(ctx);
 
-    /* BUILT INTO A LOCAL AND THEN PUBLISHED, for the reason byte_clear_pending states one screen up. */
     CHECK(!JS_IsException(q), "a byte stream's queue could not be allocated");
     bc_set(ctx, ctrl, c, &c->queue, q);
     c->qhead = 0;
     c->queue_total = 0;
 }
 
-/* §4.9.5's ReadableByteStreamControllerShiftPendingPullInto. The descriptor is OWNED by the caller. */
+/* §4.9.5's ReadableByteStreamControllerShiftPendingPullInto. The caller owns the descriptor. */
 static JSValue byte_shift_pending(JSContext *ctx, ByteCtrlData *c)
 {
     JSValue d;
@@ -458,14 +394,14 @@ static uint32_t byte_queue_n(JSContext *ctx, ByteCtrlData *c)
     return arr_len(ctx, c->queue) - c->qhead;
 }
 
-/* The first pull-into descriptor, BORROWED-as-owned (the caller frees). */
+/* Owned by the caller; it stays in the list. */
 static JSValue byte_first_pending(JSContext *ctx, ByteCtrlData *c)
 {
     DCHECK(byte_pending_n(ctx, c) > 0, "the first pull-into of an empty list was asked for");
     return JS_GetPropertyUint32(ctx, c->pending, c->phead);
 }
 
-/* §4.9.5's ReadableByteStreamControllerEnqueueChunkToQueue. `buffer` is CONSUMED. */
+/* §4.9.5's ReadableByteStreamControllerEnqueueChunkToQueue. Takes `buffer`. */
 static int byte_enqueue_chunk(JSContext *ctx, ByteCtrlData *c, JSValue buffer, double off, double len)
 {
     JSValue e = JS_NewObjectProto(ctx, JS_NULL);
@@ -479,9 +415,8 @@ static int byte_enqueue_chunk(JSContext *ctx, ByteCtrlData *c, JSValue buffer, d
     return 0;
 }
 
-/* §4.9.5's ReadableByteStreamControllerEnqueueClonedChunkToQueue, whose CloneArrayBuffer is a copy of the
-   range: the source buffer is left alone, because the descriptor it belongs to is about to be reused. Returns
-   -1 with the exception live, which is what its caller ERRORS the controller with. */
+/* §4.9.5's ReadableByteStreamControllerEnqueueClonedChunkToQueue, over a copy of the range. Returns -1 with the
+   exception live, and the caller errors the controller with it. */
 static int byte_enqueue_cloned(JSContext *ctx, ByteCtrlData *c, JSValueConst buffer, double off, double len)
 {
     size_t blen = 0;
@@ -496,8 +431,8 @@ static int byte_enqueue_cloned(JSContext *ctx, ByteCtrlData *c, JSValueConst buf
     return byte_enqueue_chunk(ctx, c, nb, 0, len);
 }
 
-/* §4.9.5's ReadableByteStreamControllerEnqueueDetachedPullIntoToQueue: a pull-into whose reader is gone keeps
-   whatever was already written into it, as queue bytes. */
+/* §4.9.5's ReadableByteStreamControllerEnqueueDetachedPullIntoToQueue: the bytes already written for a released
+   reader become queue bytes. */
 static int byte_enqueue_detached(JSContext *ctx, ByteCtrlData *c, JSValueConst dsc)
 {
     double filled = rec_num(ctx, dsc, D_FILLED);
@@ -514,8 +449,7 @@ static int byte_enqueue_detached(JSContext *ctx, ByteCtrlData *c, JSValueConst d
     return r;
 }
 
-/* §4.9.5's ReadableByteStreamControllerFillPullIntoDescriptorFromQueue, with its FillHeadPullIntoDescriptor
-   inlined at the one place the standard calls it from. `*pready` is the standard's `ready`. */
+/* §4.9.5's ReadableByteStreamControllerFillPullIntoDescriptorFromQueue. `*pready` is its `ready`. */
 static int byte_fill_from_queue(JSContext *ctx, ByteCtrlData *c, JSValueConst dsc, bool *pready)
 {
     double filled = rec_num(ctx, dsc, D_FILLED);
@@ -536,16 +470,15 @@ static int byte_fill_from_queue(JSContext *ctx, ByteCtrlData *c, JSValueConst ds
     DCHECK(filled < minf, "a pull-into already past its minimum fill was filled again");
     *pready = false;
     if (maxaligned >= minf) {
-        /* A descriptor that is not yet filled up to its minimum length STAYS at the head of the list, so the
-           underlying source can keep filling it. */
+        /* A descriptor short of its minimum fill stays at the head of the list for the source to go on filling. */
         remain = maxaligned - filled;
         *pready = true;
     }
     dbuf = rec_obj(ctx, dsc, Q_BUFFER);
     dp = JS_GetArrayBuffer(ctx, &dcap, dbuf);
     if (!dp) { JS_FreeValue(ctx, dbuf); return -1; }
-    /* A pull-into issued before a fork stays pending across it, so its buffer may be shared with a sibling:
-       the running flow's delta records the bytes before the copies below write them. */
+    /* The descriptor may be from before a fork, so the flow's delta records its buffer before the copies below
+       write it. */
     cow_capture_buffer(ctx, dbuf);
     while (remain > 0) {
         JSValue head = JS_GetPropertyUint32(ctx, c->queue, c->qhead);
@@ -557,14 +490,7 @@ static int byte_fill_from_queue(JSContext *ctx, ByteCtrlData *c, JSValueConst ds
         size_t scap = 0;
         uint8_t *sp = JS_GetArrayBuffer(ctx, &scap, hbuf);
 
-        /* §8.3 "Miscellaneous"' CanCopyDataBlockBytes, ASSERTED by §4.9.5 "Byte stream controllers" one step
-           before its CopyDataBlockBytes — the two CHECKs below are its steps 5 ("If toBuffer is fromBuffer,
-           return false") and 8/9 (the two byte-length bounds). §4.9.5 states what a user agent owes that
-           assertion: "The user agent should always check this assertion, and stop in an implementation-defined
-           manner if it fails (e.g. by crashing the process, or by erroring the stream)." The next line reads
-           and writes raw memory, so a violated bound is not a spec bug to report but a process to end.
-           THE OPERATION IS DEFINED IN §8.3 AND ONLY USED IN §4.9.5; what stood here called it "§4.9.5's",
-           which names a section that defines nothing of that name. */
+        /* §8.3's CanCopyDataBlockBytes, which §4.9.5 tells a user agent to check always. */
         CHECK(sp != NULL && sp != dp, "a byte stream copied a queue entry into the buffer it came from");
         CHECK(dest >= 0 && n >= 0 && dest + n <= (double)dcap && hoff >= 0 && hoff + n <= (double)scap,
               "a byte stream's queue copy left the bounds of one of its buffers");
@@ -591,8 +517,8 @@ static int byte_fill_from_queue(JSContext *ctx, ByteCtrlData *c, JSValueConst ds
     return 0;
 }
 
-/* §4.9.5's ReadableByteStreamControllerProcessPullIntoDescriptorsUsingQueue. The answer is an Array of the
-   descriptors that filled, in order — the list the caller then COMMITS. */
+/* §4.9.5's ReadableByteStreamControllerProcessPullIntoDescriptorsUsingQueue. Answers an array of the
+   descriptors that filled, in order, for the caller to commit. */
 static JSValue byte_process_pending(JSContext *ctx, ByteCtrlData *c)
 {
     JSValue filled = JS_NewArray(ctx);
@@ -617,13 +543,9 @@ static JSValue byte_process_pending(JSContext *ctx, ByteCtrlData *c)
     return filled;
 }
 
-/* §4.9.5's ReadableByteStreamControllerConvertPullIntoDescriptor, AS A REQUEST: the descriptor's buffer is
-   TRANSFERRED and the answer is a view of the descriptor's OWN type over the bytes written into it — and a
-   descriptor made for a DataView names %DataView%, so step 6's Construct is the request byte_view_run makes.
-   The phase byte is SHARED with that construct and is why this is one function rather than a transfer followed
-   by a view: a resume must not detach the buffer a second time. It is the CALLER's byte, and it must be the
-   caller's OWN — a machine that handed this the phase it also parks its result-delivery call on would come
-   back at phase 1 and skip its own build block. */
+/* §4.9.5's ReadableByteStreamControllerConvertPullIntoDescriptor: transfers the descriptor's buffer and answers a
+   view of its own type over the bytes written. As byte_view_run, which it parks in for a DataView. `phase` must
+   be a byte the caller uses for nothing else: it is what stops a resume from transferring the buffer again. */
 static int byte_convert_pull_into_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap,
                                       JSValueConst dsc, JSValue in, JSValue *pout,
                                       JSValue **out_cb, int *out_argc)
@@ -655,9 +577,8 @@ static int byte_convert_pull_into_run(JSContext *ctx, uint8_t *phase, JSValue *c
     return r;
 }
 
-/* §4.9.5's ReadableByteStreamControllerPullInto, closed branch: "! Construct(ctor, « pullIntoDescriptor's
-   buffer, pullIntoDescriptor's byte offset, 0 »)" — the EMPTY view whose whole job is to hand the caller its
-   backing memory back, and which names the SAME constructor, so a BYOB read over a DataView parks here too. */
+/* The empty view of §4.9.5's ReadableByteStreamControllerPullInto on a closed stream, which gives the caller
+   its memory back. It parks as byte_view_run does. */
 static int byte_empty_view_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst dsc,
                                JSValue in, JSValue *pout, JSValue **out_cb, int *out_argc)
 {
@@ -697,7 +618,7 @@ static JSValue byte_get_byob_request(JSContext *ctx, ByteCtrlData *c, JSValueCon
         JS_FreeValue(ctx, proto);
     }
     if (JS_IsException(obj)) { JS_FreeValue(ctx, view); return obj; }
-    q = c_alloc_record(sizeof *q);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
+    q = c_alloc_record(sizeof *q);   /* a component record (solver/c_alloc.h) */
     q->controller = JS_DupValue(ctx, ctrl);
     q->view = view;
     JS_SetOpaque(obj, q);
@@ -705,7 +626,7 @@ static JSValue byte_get_byob_request(JSContext *ctx, ByteCtrlData *c, JSValueCon
     return obj;
 }
 
-/* §4.9.5's ReadableByteStreamControllerGetDesiredSize — the number-or-null, over the BYTE total. */
+/* §4.9.5's ReadableByteStreamControllerGetDesiredSize. */
 static JSValue byte_desired_size(JSContext *ctx, ByteCtrlData *c)
 {
     StreamData *d = rs_stream_data(c->stream);
@@ -725,13 +646,10 @@ static bool byte_should_pull(JSContext *ctx, ByteCtrlData *c)
     if (d->state != RS_READABLE) return false;
     if (c->close_requested) return false;
     if (!c->started) return false;
-    /* ONE question for both reader kinds: a parked read request and a parked read-into request are the same
-       two arrays, because a stream has one reader and a reader has one of the two lists. */
+    /* Read requests and read-into requests are parked in the same arrays, since a stream has one reader. */
     if (!JS_IsUndefined(d->reader) && rs_read_pending(ctx, d) > 0) return true;
     return c->hwm - c->queue_total > 0;
 }
-
-/* ---- §4.9.5's reactions ------------------------------------------------------------------------------------ */
 
 enum { BRX_START_OK = 0, BRX_START_ERR, BRX_PULL_OK, BRX_PULL_ERR };
 
@@ -752,8 +670,8 @@ static int byte_react(JSContext *ctx, JSValueConst promise, JSValueConst ctrl, i
     return stream_react(ctx, promise, g_byte_rxn_stepids[ok], g_byte_rxn_stepids[err], data, 1);
 }
 
-/* §4.9.5's ReadableByteStreamControllerCallPullIfNeeded — the same three page-code points §4.6's has, over a
-   different ShouldCallPull. The caller sets `w->pull = P_TEST` and calls until it returns 0. */
+/* §4.9.5's ReadableByteStreamControllerCallPullIfNeeded. The caller sets `w->pull = P_TEST` and calls until it
+   returns 0. */
 int readable_byte_pull_run(JSContext *ctx, StreamWork *w, JSValueConst ctrl_v, JSValue in,
                            JSValue **out_cb, int *out_argc)
 {
@@ -784,8 +702,7 @@ int readable_byte_pull_run(JSContext *ctx, StreamWork *w, JSValueConst ctrl_v, J
                           out_cb, out_argc);
         if (r > 0) return r;
         JS_FreeValue(ctx, w->value);
-        /* §4.9.5 builds the pull algorithm with PromiseCall: a `pull` that THROWS yields a REJECTED PROMISE,
-           and the controller is errored by the REACTION to it rather than here, inline. */
+        /* A `pull` that throws gives a rejected promise, and the reaction to that errors the controller. */
         w->pull = JS_IsException(res) ? P_REJECT : P_RESOLVE;
         w->value = JS_IsException(res) ? JS_GetException(ctx) : res;
         in = JS_UNDEFINED;
@@ -844,8 +761,12 @@ static int js_byte_rxn_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         } else {
             DCHECK(op == BRX_START_ERR || op == BRX_PULL_ERR, "a byte reaction ran with no operation");
             if (op == BRX_PULL_ERR) c->pulling = 0;
-            /* §4.9.5's ReadableByteStreamControllerError: the pull-intos go, the queue goes, the algorithms go,
-               and only then does the stream error. */
+            /* §4.9.5's ReadableByteStreamControllerError. */
+
+            /* Named residual. Not covered: its step that returns when the stream is not readable. rs_settle_run
+               is entered anyway, and rejects the read-into requests that a closed byte stream still holds. Next
+               diff builds: the return, here. Absence shows as: `pull(c) { c.close(); throw e }` under a BYOB
+               read, whose promise rejects with undefined, where in Chrome 159 it waits for `respond(0)`. */
             if (d->state == RS_READABLE) {
                 byte_clear_pending(ctx, ctrl, c);
                 byte_reset_queue(ctx, ctrl, c);
@@ -877,27 +798,24 @@ static const JSTrampStepDef js_byte_rxn_defs[4] = {
 };
 #undef BRX_DEF
 
-/* ---- THE COMMIT LOOP -------------------------------------------------------------------------------------- */
+/* §4.9.5's ReadableByteStreamControllerCommitPullIntoDescriptor for each descriptor in `filled`. Answering a
+   request may run the page's code (a `then` getter), so each answer is a suspension point. */
 
-/* §4.9.5's ReadableByteStreamControllerCommitPullIntoDescriptor, for each descriptor a step produced. It is a
-   LOOP OF CALLS because answering one request is the page's code (27.5.1.3 step 2.f reads `then` off the
-   result object), so each iteration is a suspension point of its own. */
+/* Named residual. Not covered: that code erroring the stream, or releasing its reader, between two commits. The
+   asserts below then stop a dev build, and a release build calls a missing request. Next diff builds: the loop
+   ending when the stream is no longer the one it began on. Absence shows as: `controller.enqueue` that throws a
+   TypeError where a `then` getter on Object.prototype calls `controller.error`, which Chrome 159 lets pass. */
 typedef struct {
-    JSValue filled;   /* an Array of pull-into descriptors */
-    JSValue func;     /* the resolving function this commit is calling */
-    JSValue value;    /* what it is being called with */
-    /* THE DESCRIPTOR THIS ITERATION IS CONVERTING, and the state that conversion parks on. Step 5's Convert
-       constructs the descriptor's own view type, and a BYOB read over a DataView makes that a request — so the
-       descriptor has to outlive the suspension, and the phase byte has to be this loop's OWN. Sharing
-       StreamWork's would come back at phase 1 and skip the block that takes the next descriptor. */
+    JSValue filled;   /* the pull-into descriptors */
+    JSValue func;     /* the read's resolving function */
+    JSValue value;    /* its argument */
+    /* The descriptor being converted, and what that conversion parks on. Its phase byte is not StreamWork's,
+       which the answering call uses. */
     JSValue dsc;
     ByteViewCb view_cb;
-    uint32_t fi;      /* how many have been committed */
+    uint32_t fi;      /* how many have been taken */
     uint8_t view_phase;
-    /* Step 3-4's `done`, DECIDED BEFORE THE CONVERT, which is where the standard decides it. It was read off
-       the stream after the convert while the convert was a C call and could not be observed; the moment that
-       became a suspension point, a read after it would be reporting the state the stream is in when the
-       %DataView% construct finishes rather than the one the commit began in. */
+    /* The commit's `done`, decided before the convert, since the state may change while that is parked. */
     uint8_t done;
 } ByteCommit;
 
@@ -929,8 +847,8 @@ static int byte_commit_run(JSContext *ctx, StreamWork *w, ByteCommit *cm, Stream
         JSValue out;
         int r;
 
-        /* w->phase != 0 means the ANSWER is parked mid-call and the descriptor is long done with; otherwise
-           this iteration is either starting (view_phase 0, no descriptor held) or resuming its convert. */
+        /* With w->phase set, an answer is parked in its call. Otherwise this starts a descriptor or resumes its
+           convert. */
         if (w->phase == 0) {
             JSValue view = JS_UNDEFINED;
 
@@ -941,17 +859,16 @@ static int byte_commit_run(JSContext *ctx, StreamWork *w, ByteCommit *cm, Stream
                     return 0;
                 }
                 cm->dsc = JS_GetPropertyUint32(ctx, cm->filled, cm->fi++);
-                DCHECK(d->state != RS_ERRORED, "a pull-into was committed into an errored stream");   /* step 1 */
-                DCHECK((int)rec_num(ctx, cm->dsc, D_READER) != RT_NONE,                               /* step 2 */
+                DCHECK(d->state != RS_ERRORED, "a pull-into was committed into an errored stream");
+                DCHECK((int)rec_num(ctx, cm->dsc, D_READER) != RT_NONE,
                        "a pull-into whose reader was released reached the commit");
-                cm->done = d->state == RS_CLOSED;                                                 /* steps 3-4 */
+                cm->done = d->state == RS_CLOSED;
                 DCHECK(!cm->done ||
                            fmod(rec_num(ctx, cm->dsc, D_FILLED), rec_num(ctx, cm->dsc, D_ELEM)) == 0,
                        "a closed byte stream committed a pull-into at a fill that is not a whole number of "
                        "elements");
             }
-            /* STEP 5 — and the one suspension point, because a descriptor made for a DataView names a step
-               machine as its view constructor. */
+            /* A DataView's convert parks. */
             r = byte_convert_pull_into_run(ctx, &cm->view_phase, STEP_CB(cm->view_cb), cm->dsc, in, &view,
                                            out_cb, out_argc);
             if (r > 0) return r;
@@ -960,7 +877,7 @@ static int byte_commit_run(JSContext *ctx, StreamWork *w, ByteCommit *cm, Stream
             cm->dsc = JS_UNDEFINED;
             if (JS_IsException(view)) return -1;
             JS_FreeValue(ctx, cm->func);
-            cm->func = rs_take_read(ctx, d, 0);                                                   /* steps 6-7 */
+            cm->func = rs_take_read(ctx, d, 0);
             DCHECK(!JS_IsUndefined(cm->func), "a filled pull-into had no parked request to answer");
             JS_FreeValue(ctx, cm->value);
             cm->value = rs_read_result(ctx, view, cm->done);
@@ -975,8 +892,6 @@ static int byte_commit_run(JSContext *ctx, StreamWork *w, ByteCommit *cm, Stream
         in = JS_UNDEFINED;
     }
 }
-
-/* ---- §4.9.2's polymorphic entry points -------------------------------------------------------------------- */
 
 bool readable_byte_has_chunk(JSValueConst ctrl)
 {
@@ -994,8 +909,7 @@ bool readable_byte_drained(JSValueConst ctrl)
     return c->queue_total == 0 && c->close_requested;
 }
 
-/* §4.9.5's ReadableByteStreamControllerFillReadRequestFromQueue up to its chunk steps: the head entry LEAVES
-   the queue and becomes a Uint8Array over exactly its bytes. */
+/* §4.9.5's ReadableByteStreamControllerFillReadRequestFromQueue up to its chunk steps. */
 JSValue readable_byte_take_chunk(JSContext *ctx, JSValueConst ctrl)
 {
     ByteCtrlData *c = bctrl_of(ctrl);
@@ -1049,9 +963,7 @@ void readable_byte_release_steps(JSContext *ctx, JSValueConst ctrl)
 
     DCHECK(c != NULL, "a byte [[ReleaseSteps]] ran on a value that is not a ReadableByteStreamController");
     if (byte_pending_n(ctx, c) == 0) return;
-    /* §4.7's [[ReleaseSteps]]: the pull-into the released reader was filling SURVIVES, with its reader type set
-       to "none" — so whatever the source writes into it next goes to the queue rather than to a reader that no
-       longer exists — and every LATER pull-into is dropped with the reader that asked for it. */
+    /* The pull-into in progress stays, for whatever the source has yet to write into it, and the later ones go. */
     first = byte_first_pending(ctx, c);
     rec_set(ctx, first, D_READER, RT_NONE);
     list = JS_NewArray(ctx);
@@ -1096,9 +1008,7 @@ void readable_byte_clear_algorithms(JSContext *ctx, JSValueConst ctrl)
     bc_set(ctx, ctrl, c, &c->cancel_fn, JS_UNDEFINED);
 }
 
-/* ---- what §4.9.1's ReadableByteStreamTee performs on a BRANCH ----------------------------------------------- */
-
-JSValue readable_byte_ctrl_op(JSContext *ctx, ReadableByteCtrlOp which)   /* OWNED */
+JSValue readable_byte_ctrl_op(JSContext *ctx, ReadableByteCtrlOp which)   /* owned */
 {
     DCHECK(which >= 0 && which < RBC_N,
            "a §4.7 controller operation was asked for by a name this component does not map");
@@ -1117,8 +1027,7 @@ JSValue readable_byte_byob_view(JSContext *ctx, JSValueConst ctrl)
     if (JS_IsException(req) || JS_IsNull(req)) return req;
     q = byobreq_of(req);
     DCHECK(q != NULL, "§4.9.5's GetBYOBRequest answered something that is not a ReadableStreamBYOBRequest");
-    /* THE SLOT, NOT THE ACCESSOR — see the header. A request GetBYOBRequest has just minted holds the view it
-       minted, so this is §4.8's [[view]] and not a property a page could have shadowed. */
+    /* The slot, never the `view` accessor, which a page can replace. */
     view = q ? JS_DupValue(ctx, q->view) : JS_NULL;
     JS_FreeValue(ctx, req);
     return view;
@@ -1142,10 +1051,7 @@ JSValue readable_byte_clone_as_uint8(JSContext *ctx, JSValueConst view)
     uint8_t *p;
     JSValue buf, out;
 
-    /* §8.3's first two steps are asserts over a value the CALLER computed — §4.9.1's tee clones a chunk one of
-       this component's own controllers delivered, which is a view by construction. Its THIRD (the buffer is not
-       detached) is left to the read below, because that one is a fact about memory a transfer may have taken
-       and the standard's own answer to it here is an ABRUPT COMPLETION the tee handles. */
+    /* A detached buffer throws at the read below, which the tee handles. */
     DCHECK(JS_GetTypedArrayType(view) >= 0 || JS_IsDataView(view),
            "§8.3's CloneAsUint8Array was handed something that is not an ArrayBufferView — §4.9.1's tee clones "
            "what a §4.7 controller delivered, and a byte stream delivers views");
@@ -1155,15 +1061,11 @@ JSValue readable_byte_clone_as_uint8(JSContext *ctx, JSValueConst view)
     if (!p) { JS_FreeValue(ctx, buf); return JS_EXCEPTION; }
     CHECK(off >= 0 && len >= 0 && off + len <= (double)blen,
           "§8.3's CloneAsUint8Array was asked for a range that is not inside its own view's buffer");
-    /* CloneArrayBuffer over the view's range, and then Construct(%Uint8Array%, « buffer ») — the INTRINSIC, so
-       a page that replaced the global sees no difference, which is the same guarantee §4.9.1's branches are
-       built with. */
+    /* CloneArrayBuffer over the view's range, and the intrinsic %Uint8Array% over the copy. */
     out = JS_NewUint8ArrayCopy(ctx, p + (size_t)off, (size_t)len);
     JS_FreeValue(ctx, buf);
     return out;
 }
-
-/* ---- §4.9.5's SetUpReadableByteStreamController ------------------------------------------------------------ */
 
 int readable_byte_ctrl_setup(JSContext *ctx, JSValueConst stream, JSValueConst pull_fn, JSValueConst cancel_fn,
                              JSValueConst source, double hwm, uint64_t auto_alloc)
@@ -1180,7 +1082,7 @@ int readable_byte_ctrl_setup(JSContext *ctx, JSValueConst stream, JSValueConst p
         JS_FreeValue(ctx, proto);
     }
     if (JS_IsException(obj)) return -1;
-    c = c_alloc_record(sizeof *c);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
+    c = c_alloc_record(sizeof *c);   /* a component record (solver/c_alloc.h) */
     c->pull_fn = c->cancel_fn = c->source = c->byob_request = JS_UNDEFINED;
     c->stream = JS_DupValue(ctx, stream);
     c->queue = JS_NewArray(ctx);
@@ -1192,9 +1094,7 @@ int readable_byte_ctrl_setup(JSContext *ctx, JSValueConst stream, JSValueConst p
     c->source = JS_DupValue(ctx, source);
     c->hwm = hwm;
     c->auto_alloc = auto_alloc;
-    /* §4.2's constructor builds the stream with §4.6's controller already attached (there is no stream without
-       one), so THIS is where a byte stream loses it: the two are alternatives, and a stream carrying both would
-       answer §4.9.2's polymorphic call from whichever one a reader happened to find. */
+    /* §4.2's constructor made the stream with a §4.6 controller, which this one replaces. */
     rs_stream_set(ctx, stream, d, &d->controller, obj);
     return 0;
 }
@@ -1206,8 +1106,6 @@ int readable_byte_start(JSContext *ctx, JSValueConst stream, JSValueConst start_
     DCHECK(d != NULL, "a byte controller's start ran on a value that is not a ReadableStream");
     return byte_react(ctx, start_promise, d->controller, BRX_START_OK, BRX_START_ERR);
 }
-
-/* ---- §4.7's MEMBERS: enqueue, close, error ------------------------------------------------------------------ */
 
 enum { BC_ENQUEUE = 0, BC_CLOSE, BC_ERROR };
 
@@ -1228,14 +1126,14 @@ enum { BC_ENQUEUE = 0, BC_CLOSE, BC_ERROR };
 enum { BS_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const BS_STEPS[] = { BS_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* The drain loop's own cursor — a position inside one stage, the way StreamWork's `phase` is. */
+/* Where the drain loop is, within its stage. */
 enum { L_NEXT = 0, L_DRAIN, L_CALL };
 
 typedef struct {
     JSStepHdr hdr;
     StreamWork w;
     ByteCommit cm;
-    JSValue chunk_buf;      /* the TRANSFERRED buffer an enqueue is placing */
+    JSValue chunk_buf;      /* the transferred buffer that an enqueue is placing */
     JSValue rethrow;
     double  chunk_off, chunk_len;
     uint8_t sub;
@@ -1299,8 +1197,7 @@ static int js_byte_ctrl_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                 JS_ThrowTypeError(ctx, "this stream is no longer readable");
                 return JS_STEP_ABRUPT;
             }
-            /* §4.9.5's ReadableByteStreamControllerEnqueue. The chunk's buffer is TRANSFERRED — the page's view
-               is detached from here on, which is the whole contract of a byte stream's producer side. */
+            /* §4.9.5's ReadableByteStreamControllerEnqueue. The page's view is detached from here on. */
             s->chunk_buf = byte_transfer(ctx, buf);
             JS_FreeValue(ctx, buf);
             if (JS_IsException(s->chunk_buf)) { s->chunk_buf = JS_UNDEFINED; return JS_STEP_ABRUPT; }
@@ -1330,7 +1227,6 @@ static int js_byte_ctrl_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                 JS_FreeValue(ctx, first);
             }
             if (!JS_IsUndefined(d->reader) && !rs_reader_data(d->reader)->byob) {
-                /* ProcessReadRequestsUsingQueue, then the chunk itself */
                 STEP_GOTO(s->hdr.stage, BS_DRAIN, &s->w.phase, NULL);
             } else if (!JS_IsUndefined(d->reader)) {
                 if (byte_enqueue_chunk(ctx, c, s->chunk_buf, s->chunk_off, s->chunk_len) < 0) {
@@ -1371,8 +1267,8 @@ static int js_byte_ctrl_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                 double elem = rec_num(ctx, first, D_ELEM);
                 JS_FreeValue(ctx, first);
                 if (fmod(filled, elem) != 0) {
-                    /* A close that would leave a partially-written ELEMENT in the consumer's view errors the
-                       stream AND throws the same TypeError at whoever called close(). */
+                    /* A close over a partly written element errors the stream and throws the same TypeError at
+                       the caller. */
                     JS_ThrowTypeError(ctx, "this byte stream was closed with a partial element written into a "
                                            "pending pull-into");
                     s->w.err = JS_GetException(ctx);
@@ -1401,9 +1297,8 @@ static int js_byte_ctrl_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
     }
 stages:
     while (s->hdr.stage == BS_DRAIN) {
-        /* §4.9.5's ProcessReadRequestsUsingQueue: while the reader has parked requests and the queue has
-           bytes, each entry answers one — and FillReadRequestFromQueue's own HandleQueueDrain runs BETWEEN the
-           dequeue and the answer, which is why the drain is a step of this loop rather than something after it. */
+        /* §4.9.5's ReadableByteStreamControllerProcessReadRequestsUsingQueue. HandleQueueDrain runs between
+           taking an entry and answering the read with it. */
         if (s->sub == L_NEXT) {
             JSValue view;
 
@@ -1446,8 +1341,8 @@ stages:
         }
     }
     if (s->hdr.stage == BS_DRAIN) {
-        /* Whatever the loop left: either nobody is waiting and the chunk is queued, or a reader is and it takes
-           the chunk directly — and in that second case a pull-into that was only there to receive it goes. */
+        /* With no read waiting the chunk is queued. Otherwise it answers one, and the pull-into made for that
+           read goes. */
         if (rs_read_pending(ctx, d) == 0) {
             DCHECK(byte_pending_n(ctx, c) == 0,
                    "a byte enqueue queued its chunk while a pull-into was still pending");
@@ -1535,8 +1430,6 @@ static const JSTrampStepDef js_byte_ctrl_defs[3] = {
 };
 #undef BC_DEF
 
-/* ---- §4.7's two ACCESSORS ---------------------------------------------------------------------------------- */
-
 static JSValue js_bctrl_byob_request(JSContext *ctx, JSValueConst this_val, int magic)
 {
     ByteCtrlData *c = bctrl_of(this_val);
@@ -1561,13 +1454,8 @@ static JSValue js_byobreq_view(JSContext *ctx, JSValueConst this_val, int magic)
     return JS_DupValue(ctx, q->view);
 }
 
-/* ---- §4.8's respond(bytesWritten) and respondWithNewView(view) ---------------------------------------------- */
-
-/* §4.8's TWO MEMBERS AND THE TWO §4.9.5 OPERATIONS THEY PERFORM — one body, four entry points, because the
-   operations are all of the members past their own first steps. The member forms take a §4.8 BYOB REQUEST as
-   their receiver and run its steps 1-4 first; the operation forms take the §4.7 CONTROLLER and run §4.9.5's
-   steps only. §4.9.1's ReadableByteStreamTee needs the operation forms and may not use the members — see the
-   note beside ReadableByteCtrlOp in readable_byte_stream.h. */
+/* §4.8's two members and the two §4.9.5 operations they perform, over one body. A member's receiver is the BYOB
+   request and runs its own steps first. An operation's is the controller (see ReadableByteCtrlOp). */
 enum { BQ_RESPOND = 0, BQ_RESPOND_VIEW, BQ_OP_RESPOND, BQ_OP_RESPOND_VIEW, BQ_N };
 #define BQ_IS_MEMBER(a)   ((a) == BQ_RESPOND || (a) == BQ_RESPOND_VIEW)
 #define BQ_IS_WITH_VIEW(a) ((a) == BQ_RESPOND_VIEW || (a) == BQ_OP_RESPOND_VIEW)
@@ -1595,11 +1483,9 @@ typedef struct {
     StreamWork w;
     ByteCommit cm;
     JSValue rethrow;
-    /* THE CONTROLLER, HELD BY THE MACHINE. RespondInternal's first act is to INVALIDATE the BYOB request, which
-       clears the request's own pointer to its controller — so a resume that read it back off the receiver would
-       find nothing, and the error path would have nothing to error. */
+    /* The controller. RespondInternal invalidates the BYOB request, which clears the request's own pointer to it. */
     JSValue ctrl;
-    double n;               /* bytesWritten, held across its coercion */
+    double n;               /* bytesWritten */
 } JSByobReqState;
 
 static void js_byobreq_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -1611,8 +1497,8 @@ static void js_byobreq_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->ctrl);
 }
 
-/* §4.9.5's ReadableByteStreamControllerRespondInClosedState — every pull-into a BYOB reader is still waiting
-   on is shifted and committed, with the memory returned to it and `done` true. */
+/* §4.9.5's ReadableByteStreamControllerRespondInClosedState: the pull-into of every waiting BYOB read is
+   committed with no bytes. Takes `first`. */
 static int byte_respond_closed(JSContext *ctx, ByteCtrlData *c, StreamData *d, ByteCommit *cm, JSValue first)
 {
     DCHECK(fmod(rec_num(ctx, first, D_FILLED), rec_num(ctx, first, D_ELEM)) == 0,
@@ -1628,7 +1514,7 @@ static int byte_respond_closed(JSContext *ctx, ByteCtrlData *c, StreamData *d, B
     return 0;
 }
 
-/* §4.9.5's ReadableByteStreamControllerRespondInReadableState. `first` is CONSUMED. */
+/* §4.9.5's ReadableByteStreamControllerRespondInReadableState. Takes `first`. */
 static int byte_respond_readable(JSContext *ctx, ByteCtrlData *c, StreamData *d, ByteCommit *cm,
                                  JSValue first, double written)
 {
@@ -1648,8 +1534,7 @@ static int byte_respond_readable(JSContext *ctx, ByteCtrlData *c, StreamData *d,
         return 0;
     }
     if (filled < rec_num(ctx, first, D_MINFILL)) {
-        /* A pull-into that is not yet filled up to its minimum length STAYS at the head of the list, so the
-           source can keep filling it. */
+        /* It stays at the head of the list for the source to go on filling. */
         JS_FreeValue(ctx, first);
         return 0;
     }
@@ -1673,7 +1558,7 @@ static int byte_respond_readable(JSContext *ctx, ByteCtrlData *c, StreamData *d,
         JS_FreeValue(ctx, first);
         return -1;
     }
-    /* The descriptor this respond FILLED is committed first, and the ones the leftover bytes filled after it. */
+    /* The descriptor this respond filled is committed before those the leftover bytes filled. */
     arr_push(ctx, cm->filled, first);
     {
         uint32_t i, n = arr_len(ctx, rest);
@@ -1683,8 +1568,8 @@ static int byte_respond_readable(JSContext *ctx, ByteCtrlData *c, StreamData *d,
     return 0;
 }
 
-/* §4.9.5's ReadableByteStreamControllerRespondInternal. Returns 0, or -1 with the exception live — which the
-   caller ERRORS the stream with before re-raising it. */
+/* §4.9.5's ReadableByteStreamControllerRespondInternal. Returns 0, or -1 with the exception live, and the
+   caller errors the stream with it before throwing it. */
 static int byte_respond_internal(JSContext *ctx, JSValueConst ctrl, ByteCtrlData *c, StreamData *d, ByteCommit *cm,
                                  double written)
 {
@@ -1710,9 +1595,7 @@ static int js_byobreq_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
     StreamData *d;
     int r;
 
-    /* THE SAME QUESTION AT TWO RECEIVERS: the member's is a page-supplied value and its answer is Web IDL
-       §3.7.7 Operations' TypeError, and the operation's is a controller THIS engine handed itself — which is
-       why one of the two is also an assert. */
+    /* A member's receiver is the page's; an operation's is this engine's own. */
     DCHECK(member || readable_byte_ctrl_is(s->hdr.this_val),
            "a §4.9.5 respond operation ran on a receiver that is not a ReadableByteStreamController — the "
            "operation forms are reached from §4.9.1's ReadableByteStreamTee, which passes a branch's own "
@@ -1734,9 +1617,7 @@ static int js_byobreq_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
 
     if (s->hdr.stage == BQ_NUM) {
         if (s->hdr.arg == BQ_OP_RESPOND) {
-            /* §4.9.5's ReadableByteStreamControllerRespond takes a NUMBER its caller computed — there is no
-               Web IDL conversion on an abstract operation, and running one would be a second copy of the
-               member's. */
+            /* An abstract operation converts nothing: its caller computed the number. */
             JSValueConst a0 = s->hdr.argc > 0 ? s->hdr.argv[0] : JS_UNDEFINED;
             DCHECK(JS_IsNumber(a0),
                    "§4.9.5's ReadableByteStreamControllerRespond was handed a bytesWritten that is not a "
@@ -1744,9 +1625,14 @@ static int js_byobreq_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
             if (JS_IsNumber(a0)) JS_ToFloat64(ctx, &s->n, a0);
         }
         if (s->hdr.arg == BQ_RESPOND) {
-            /* Web IDL converts the argument BEFORE the method's own steps, and `[EnforceRange] unsigned long
-               long` is ToNumber (the page's `valueOf`) and then §3.2.4.8's range — a fractional, negative,
-               non-finite or too-large value is a TypeError, never a silent clamp. */
+            /* Web IDL's `[EnforceRange] unsigned long long`, converted before the member's own steps. */
+
+            /* Named residual. Not covered: Web IDL §3.2.4.9's ConvertToInt, which takes the integer part first
+               and refuses what is over 2^53 - 1; here a fraction is refused and the bound is 2^64. An unknown
+               bytesWritten is taken as its example. Next diff builds: idl_number_of over the converted value,
+               as BR_INTO has it, with the two forks over 0 and the room left; readable_stream.c's
+               autoAllocateChunkSize needs the same. Absence shows as: `respond(1.5)` throws, where Chrome 159
+               responds with 1. */
             double x = 0;
             r = step_todouble_run(ctx, &s->hdr, s->hdr.argc > 0 ? s->hdr.argv[0] : JS_UNDEFINED,
                                   cb_result, &x, out_cb, out_argc);
@@ -1769,7 +1655,7 @@ static int js_byobreq_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
 
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        if (member && JS_IsUndefined(q->controller)) {   /* §4.8 respond step 1 / respondWithNewView step 1 */
+        if (member && JS_IsUndefined(q->controller)) {
             JS_ThrowTypeError(ctx, "this BYOB request has already been responded to");
             return JS_STEP_ABRUPT;
         }
@@ -1782,14 +1668,13 @@ static int js_byobreq_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
 
         if (!BQ_IS_WITH_VIEW(s->hdr.arg)) {
             if (member) {
-                /* §4.8 respond step 2: the view's buffer must still be there — the source may have transferred
-                   it away between being handed the request and answering it. §4.9.5's operation asks nothing
-                   about that view, and MUST NOT: §4.9.1's tee hands its branch's view to the source read,
-                   which transfers it, and then responds through this operation while it is still detached. */
+                /* §4.8 respond's step 2: the page may have transferred the view's buffer away. §4.9.5's
+                   operation does not ask, because §4.9.1's tee gives its branch's view to the source read,
+                   which transfers it. */
                 JSValue vb = byte_view_parts(ctx, q->view, &off, &blen, &elem, &vt);
                 if (JS_IsException(vb)) return JS_STEP_ABRUPT;
                 JS_FreeValue(ctx, vb);
-                DCHECK(blen > 0, "a BYOB request was made over an empty view");   /* §4.8 respond step 3 */
+                DCHECK(blen > 0, "a BYOB request was made over an empty view");
             }
             first = byte_first_pending(ctx, c);
             filled = rec_num(ctx, first, D_FILLED);
@@ -1821,9 +1706,7 @@ static int js_byobreq_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
             }
             JS_FreeValue(ctx, first);
         } else {
-            /* §4.9.5's ReadableByteStreamControllerRespondWithNewView: the source wrote into a DIFFERENT view
-               of the same memory, so the descriptor adopts that view's buffer and its length is what was
-               written. */
+            /* §4.9.5's ReadableByteStreamControllerRespondWithNewView: the descriptor takes the new view's buffer. */
             JSValueConst nv = s->hdr.argc > 0 ? s->hdr.argv[0] : JS_UNDEFINED;
             JSValue vb = byte_view_parts(ctx, nv, &off, &blen, &elem, &vt);
             size_t vbuflen = 0;
@@ -1866,8 +1749,7 @@ static int js_byobreq_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         }
     responded:
         if (byte_respond_internal(ctx, s->ctrl, c, d, &s->cm, s->n) < 0) {
-            /* The one failure §4.9.5 recovers from: the remainder could not be cloned, so the controller is
-               ERRORED with that exception and the member re-raises it. */
+            /* A remainder that could not be cloned errors the controller, and the member throws the same exception. */
             s->w.err = JS_GetException(ctx);
             s->rethrow = JS_DupValue(ctx, s->w.err);
             byte_clear_pending(ctx, s->ctrl, c);
@@ -1919,20 +1801,7 @@ static const JSTrampStepDef js_byobreq_defs[BQ_N] = {
 };
 #undef BQ_DEF
 
-/* ---- §4.5's read(view, options) ----------------------------------------------------------------------------- */
-
-/* §4.5.1 Interface definition's `dictionary ReadableStreamBYOBReaderReadOptions { [EnforceRange] unsigned long
-   long min = 1; }`, declared rather than walked by hand. The walk it goes through is core/idl_args.h's, the
-   same machine a declared argument position drives — this member is a step machine, so the conversion is
-   EMBEDDED here rather than performed at the argument boundary, and it needs no stage of its own beyond the
-   one the machine already rests in.
-   THE HAND-ROLLED READ THIS REPLACES WAS WRONG IN TWO DIRECTIONS AT ONCE, both of them the attribute's own
-   arithmetic restated from memory. It refused a value whose IntegerPart differs from itself, so
-   `read(v, {min: 1.5})` was a TypeError where §3.2.4.9 Abstract operations' ConvertToInt says "Set x to
-   IntegerPart(x)" BEFORE the bounds are tested and a browser reads with a minimum of 1; and it tested against
-   2**64-1, where that algorithm's own first step opens "If bitLength is 64, then:" and sets upperBound to
-   2**53-1, so `read(v, {min: 2**60})` reached §4.5's RangeError instead of the type's TypeError. Both are the
-   second copy drifting, which is why the arithmetic now lives once, at the type. */
+/* §4.5.1's dictionary. `read` is a step machine, so it drives the conversion itself (idl_dict_walk_run). */
 static const IdlDictMember BYOB_READ_OPTIONS[] = {
     { "min", IDL_UNSIGNED_LONG_LONG_ENFORCE, false, NULL, 0, NULL, IDL_DEFAULT_ONE },
 };
@@ -1940,8 +1809,7 @@ static const IdlDictDecl BYOB_READ_OPTIONS_DECL = {
     "ReadableStreamBYOBReaderReadOptions", BYOB_READ_OPTIONS,
     (int)(sizeof BYOB_READ_OPTIONS / sizeof BYOB_READ_OPTIONS[0])
 };
-/* Its member name, interned ONCE per runtime at this component's init — a member read is two halves with a
-   suspension in between, so the atom has to outlive the park. */
+/* Its member's atom, for the length of the runtime. */
 static const JSAtom *g_byob_read_options_atoms;
 
 #define BR_STAGES(X) \
@@ -1961,70 +1829,34 @@ static const JSAtom *g_byob_read_options_atoms;
 enum { BR_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const BR_STEPS[] = { BR_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-/* THE OPERATION HALVES OF THE TWO KEYS §4.5 STATES OVER `min`, AND THEY ARE TWO AND NOT ONE.
- *
- * §4.5's read(view, options) method steps name `min` in exactly two conditions and nowhere else: step 4, "If
- * options["min"] is 0, return a promise rejected with a TypeError exception.", and the pair step 5.1 / step
- * 6.1, "If options["min"] > view.[[ArrayLength]], return a promise rejected with a RangeError exception." for
- * a typed array and "If options["min"] > view.[[ByteLength]], return a promise rejected with a RangeError
- * exception." for a DataView. Over an unknown `min` BOTH completions of each are feasible — §3.2.4.8's
- * unsigned long long spans [0, 2**53-1] under §3.3.6 [EnforceRange] and nothing has excluded either side — so
- * each is a two-armed fork and the three worlds they generate (rejected TypeError, rejected RangeError,
- * pulled into) are the whole of what this member's value decides HERE.
- *
- * They must not share a key: `min == 0` and `min > elementCount` are different questions, and decide.c keys a
- * predicate by (source identity, operation), so one name would let the answer to one decide the other.
- *
- * step_fork_run keeps a BORROWED pointer to the string on the header and the driver reads it AFTER this
- * machine has returned, so each must outlive the return: a static literal does, a stack buffer would dangle
- * exactly where the constraint key is built. Each names the SPEC STEP rather than this file, so two spellings
- * of one question compose to one key.
- *
- * A SUB-NUMBER IS WRITTEN HERE BECAUSE EACH OF THOSE STEPS HOLDS EXACTLY ONE LIST — step 5's `<ol>` has the
- * single item 5.1 and step 6's has the single item 6.1, so neither number is ambiguous. Step 9 of the same
- * algorithm holds THREE sibling lists (the read-into request's chunk, close and error steps), which is why
- * nothing here cites a step 9 sub-number. */
+/* The two questions §4.5's `read` asks of `min`, each a fork over an unknown. A fork's constraint is keyed by
+   the source and this string, so the two differ, or one answer would decide both. The driver reads the string
+   after the machine has returned, so it is static. */
 static const char BR_STEP4_OP[] =
     "Streams §4.5 read(view, options) step 4 (options[\"min\"] is 0)";
 static const char BR_STEP56_OP[] =
     "Streams §4.5 read(view, options) steps 5.1/6.1 (options[\"min\"] > the view's element count)";
 
-/* WHICH OF THOSE TWO ASKS IS NEXT. Both live in one stage, so the stage cannot say which of them a resume is
-   standing on, and step_fork_ask asserts that a delivered answer belongs to the ask it is delivered at — so
-   this cursor is what keeps the second fork from being answered at the first's call site. It is a cursor and
-   not a record of the ARMS: what each answered arm establishes about `min` is re-derived from the value's own
-   example at each entry, which is why nothing here has to survive a park except the position. */
+/* Which question a resume stands at, since both are asked in one stage and an answer must reach the ask that
+   made it. */
 enum { BR_MIN_STEP4 = 0, BR_MIN_STEP56, BR_MIN_PULL };
 
 typedef struct {
     JSStepHdr hdr;
     StreamWork w;
-    JSValue promise;   /* the capability handed back to the page */
-    JSValue settle;    /* its resolve or reject function, or JS_UNDEFINED when the request PARKED */
+    JSValue promise;
+    JSValue settle;    /* its resolve or reject function, or JS_UNDEFINED once the request is parked */
     JSValue result;    /* what to settle it with */
     JSValue stream;
-    /* THE PULL-INTO DESCRIPTOR A VIEW IS BEING BUILT FROM, and the state that construction parks on. §4.9.5's
-       PullInto reaches its view constructor twice — the closed branch's EMPTY view and the queue-filled
-       branch's Convert — and both name the descriptor's own type, so a read whose view is a DataView
-       constructs a step machine and suspends. The two branches are mutually exclusive within one read, which
-       is why they share one phase byte and one buffer rather than carrying two of each. */
+    /* The descriptor whose view is being built, and what that parks on. A read builds one view at most. */
     JSValue dsc;
     ByteViewCb view_cb;
-    /* §3.2.17's CONVERSION IN FLIGHT. Its own `started` byte is the resume point, so there is no second flag
-       here to disagree with it. NO FRAMES: this dictionary declares no `sequence<(DOMString or D)>` member,
-       which idl_dict_walk_start asserts against idl_members_depth over the list rather than taking on trust. */
+    /* The dictionary conversion in flight. It has no frames, since no member is a sequence. */
     IdlDictWalk dw;
-    /* §4.5.1's `min` AS THE CONVERTED MEMBER'S VALUE, not as a number derived from it. It is held rather than
-       read out because it is the OPERAND of the two forks below, and step_fork_run borrows its `over` for the
-       length of the request — so the value has to be somewhere THE SNAPSHOT CARRIES, which is this state,
-       reached by the visit. A double here instead would have decided both of §4.5's questions about an unknown
-       at the moment §3.2.17 answered, which is a whole stage before either of them is asked.
-       THE NUMBER IS A LOCAL OF BR_INTO and no longer a field, because §4.5's steps 4-6 are what turn the value
-       into one and they all sit in that stage: the arms decide whether there is a number to have at all, so a
-       field would be a place for one to stand before its arm existed. */
+    /* `min` as converted, which may be an unknown. A value and not a number, because it is the operand of both
+       forks. */
     JSValue min_v;
-    /* WHICH OF §4.5's TWO ASKS OVER THAT VALUE IS NEXT — see BR_MIN_STEP4. A scalar rather than a JSValue, so
-       the fork's clone carries it by the same block copy that carries `view_phase`. */
+    /* BR_MIN_STEP4 and the rest. */
     uint8_t min_phase;
     uint8_t view_phase;
 } JSByobReadState;
@@ -2034,20 +1866,12 @@ static void js_byob_read_visit(JSContext *ctx, void *st, JSStepVisit *v)
     JSByobReadState *s = st;
     int i;
     stream_work_visit(ctx, &s->w, v);
-    /* THE SAME NULL/0 the start and the run are given — one statement of this host's layout. Naming the walk
-       here is what makes an ABANDONED conversion (a throwing `min` getter, a flow parked and never resumed)
-       the driver's ordinary discharge rather than a teardown of its own. */
     idl_dict_walk_visit(ctx, &s->dw, /*frames*/ NULL, /*frames_cap*/ 0, v);
     v->val(ctx, &s->promise);
     v->val(ctx, &s->settle);
     v->val(ctx, &s->result);
     v->val(ctx, &s->stream);
     v->val(ctx, &s->dsc);
-    /* THE FORK OPERAND IS OWNED AND THEREFORE DECLARED HERE, which is what makes the sibling's clone take its
-       own reference to it and the teardown release exactly one. It is named UNCONDITIONALLY, as every other
-       value on this state is, because BR_START places JS_UNDEFINED in it before the first operation that can
-       throw — there is no window in which a zeroed slot (which is the INTEGER 0, not undefined) could be
-       handed to a fork. */
     v->val(ctx, &s->min_v);
     STEP_CB_FOREACH(s->view_cb, i) v->val(ctx, &s->view_cb[i]);
 }
@@ -2061,16 +1885,13 @@ static JSValue js_byob_read_fini(JSContext *ctx, void *st, bool take_result)
     return r;
 }
 
-/* EVERY refusal in `read` is a REJECTED PROMISE and not a throw — Web IDL §3.7.7 Operations converts an
-   exception thrown by a promise-returning operation into one ("if op has a return type that is a promise
-   type, then return ! Call(%Promise.reject%, %Promise%, «E»)"), and §4.5's own steps state it directly. This
-   is the path BOTH of the forks below take on their rejecting arms, which is why its number is checked here:
-   it stood at §3.7.6, and §3.7.6 is Attributes. */
+/* A failure of `read` is a rejected promise and never a throw (Web IDL §3.7.7 Operations). Settles with the
+   live exception. */
 static int byob_read_reject(JSContext *ctx, JSByobReadState *s)
 {
     JSValue funcs[2];
 
-    JS_FreeValue(ctx, s->result);   /* whatever the failing stage was holding to settle with */
+    JS_FreeValue(ctx, s->result);
     s->result = JS_GetException(ctx);
     DCHECK(JS_IsUndefined(s->promise), "a BYOB read rejected after it had already made its promise");
     s->promise = JS_NewPromiseCapability(ctx, funcs);
@@ -2099,8 +1920,7 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         stream_work_start(&s->w);
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        /* EVERY OWNED FIELD IS PLACED BEFORE THE FIRST OPERATION THAT CAN THROW, because the failure path tears
-           this state down through fini, which frees exactly what the state holds and nothing else. */
+        /* Every owned field is set before anything can fail, because the teardown frees them all. */
         s->promise = s->settle = s->result = s->stream = s->dsc = s->min_v = JS_UNDEFINED;
         STEP_CB_FOREACH(s->view_cb, i) s->view_cb[i] = JS_UNDEFINED;
         s->view_phase = 0;
@@ -2109,33 +1929,20 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
             JS_ThrowTypeError(ctx, "not a ReadableStreamBYOBReader");
             { if (byob_read_reject(ctx, s) < 0) return JS_STEP_ABRUPT; goto settle; }
         }
-        /* Web IDL §3.2.26 Buffer source types' ArrayBufferView conversion, which is also §4.5 step 3's detached
-           test ("If ! IsDetachedBuffer(view.[[ViewedArrayBuffer]]) is true, return a promise rejected with a
-           TypeError exception."): a view whose buffer has gone answers the same TypeError.
-           THE NUMBER HERE WAS §3.2.25 AND THAT IS UNION TYPES — a section that EXISTS, so nothing checking
-           whether a number resolves could see it, and it carried no title, so nothing comparing titles could
-           either. A buffer view's conversion is §3.2.26; the title is written beside the number from now on
-           because the title is the half that survives an edition the number does not. */
+        /* Web IDL §3.2.26 Buffer source types' ArrayBufferView, and §4.5 step 3: a detached view throws the
+           same TypeError. */
         buf = byte_view_parts(ctx, view, &off, &len, &elem, &vt);
         if (JS_IsException(buf)) { if (byob_read_reject(ctx, s) < 0) return JS_STEP_ABRUPT; goto settle; }
         JS_FreeValue(ctx, buf);
-        /* THE CURSOR LIST NAMES `num_phase` AT BOTH EDGES OF BR_OPTIONS, because §3.2.17's member loop rests
-           on the numeric coercion as well as on the [[Get]] — `min`'s type is a §3.2.4 integer, so
-           idl_dict_walk_run drives step_todouble_run and this machine owns that cursor for the length of the
-           conversion. It was absent while the coercion was hand-rolled here, which is the same omission one
-           stage earlier. */
         STEP_GOTO(s->hdr.stage, BR_OPTIONS, &s->w.phase, &s->view_phase, &s->hdr.get_phase,
                   &s->hdr.num_phase, NULL);
     }
 
     if (s->hdr.stage == BR_OPTIONS) {
-        /* Web IDL §3.2.17 Dictionary types over `options`, which is the `min` [[Get]] and then §3.2.4.8's
-           coercion — both the page's code, and both BEFORE §4.5's own steps 1-8. */
+        /* Web IDL §3.2.17 Dictionary types over `options`: the `min` read and its coercion are both the page's
+           code. */
         if (!s->dw.started) {
-            /* §3.2.17 (ES-to-IDL list) step 1: "If jsDict is not an Object and jsDict is neither undefined nor
-               null, then throw a TypeError." It is the caller's — see idl_dict_walk_start. undefined and null
-               are LEGAL and take the same member loop: step 4.1.2 makes `min`'s value undefined and step
-               4.1.5 then places the declared `= 1`, which is why there is no separate absent-options arm. */
+            /* Step 1, which is the caller's. undefined and null are allowed and give `min` its default. */
             if (!JS_IsObject(opts) && !JS_IsUndefined(opts) && !JS_IsNull(opts)) {
                 JS_ThrowTypeError(ctx, "the read options are not a ReadableStreamBYOBReaderReadOptions "
                                        "dictionary");
@@ -2149,7 +1956,7 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         r = idl_dict_walk_run(ctx, &s->hdr, &s->dw, /*frames*/ NULL, /*frames_cap*/ 0, cb_result,
                               out_cb, out_argc);
         cb_result = JS_UNDEFINED;
-        if (r > 0) return r;   /* parked in the `min` [[Get]] or in its own ToNumber */
+        if (r > 0) return r;   /* parked in the read of `min` or in its ToNumber */
         if (r < 0) { if (byob_read_reject(ctx, s) < 0) return JS_STEP_ABRUPT; goto settle; }
         {
             JSValue o = idl_dict_walk_take(ctx, &s->dw);
@@ -2160,22 +1967,12 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                    "§3.2.17 answered with a ReadableStreamBYOBReaderReadOptions carrying no `min` — the IDL "
                    "writes `= 1`, so step 4.1.5 places it for a member the page omitted and this dictionary "
                    "never has a hole where §4.5's steps 4-6 read one");
-            /* THE CONVERTED MEMBER IS TAKEN AS A VALUE AND NOT AS A NUMBER, which is the whole difference
-               between this stage and §4.5's. A body may not run JS_ToFloat64 over it: idl_concolic_rule
-               answers CROSSES for every numeric type, so unknown external input arrives UNCONVERTED — that
-               crossing is what keeps a later branch on the value forking — and ToNumber over a concolic runs
-               the page's `valueOf` from a plain C activation with no flow base under it.
-               ASKING idl_number_of HERE WOULD HAVE ANSWERED A DIFFERENT QUESTION FROM THE ONE §4.5 ASKS, and
-               that is the defect this stage used to carry rather than a missing feature: an unknown that HAD
-               an example was collapsed to that example's number at the moment §3.2.17 answered, a whole stage
-               before either of §4.5's conditions is stated, so the run explored exactly the one world the
-               example named and nothing downstream could tell that number from a `min` the page wrote as a
-               literal. What the value's domain permits is decided where the SPEC states a condition on it. */
+            /* Taken as a value: an unknown stays one here, and the stage below forks over it. */
             DCHECK(JS_IsUndefined(s->min_v),
                    "§3.2.17's member value was taken twice into one read — BR_OPTIONS reaches this block once "
                    "per read and hands the value to the state, so a second take would overwrite the operand "
                    "the two forks below borrow and leak the reference a sibling still holds");
-            s->min_v = mv;   /* OWNED from here: js_byob_read_visit is this state's one ownership list */
+            s->min_v = mv;
         }
         STEP_GOTO(s->hdr.stage, BR_INTO, &s->w.phase, &s->view_phase, &s->hdr.get_phase,
                   &s->hdr.num_phase, NULL);
@@ -2187,9 +1984,7 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         ByteCtrlData *c;
         JSValue funcs[2], buf, nb, dsc;
         double off = 0, len = 0, elem = 1, minfill;
-        /* §4.5's `min` AS A NUMBER, and `have` is whether this flow is entitled to one. Both are locals of the
-           stage that decides them: steps 4-6 below are what establish which world this flow is in, and the
-           number only exists inside the one world that pulls. */
+        /* `min` as a number, and whether this flow has one. */
         double mnum = 0;
         int have = 0, vt = 0;
 
@@ -2204,76 +1999,28 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                 JS_FreeValue(ctx, buf);
                 { if (byob_read_reject(ctx, s) < 0) return JS_STEP_ABRUPT; goto settle; }
             }
-            /* §4.5 steps 1-2: "If view.[[ByteLength]] is 0, return a promise rejected with a TypeError
-               exception." and "If view.[[ViewedArrayBuffer]].[[ByteLength]] is 0, return a promise rejected
-               with a TypeError exception." They stand AHEAD of steps 4-6 and that order is observable —
-               `read(new Uint8Array(0), {min: 5})` is step 1's TypeError and not step 5.1's RangeError — so
-               they are answered before the forks and not folded into them. */
+            /* §4.5 steps 1 and 2, which come before the questions over `min`. */
             if (len == 0 || blen == 0) {
                 JS_FreeValue(ctx, buf);
                 JS_ThrowTypeError(ctx, "a BYOB read cannot be given an empty view");
                 { if (byob_read_reject(ctx, s) < 0) return JS_STEP_ABRUPT; goto settle; }
             }
         }
-        /* STEPS 1-3 ARE ANSWERED, SO THE BUFFER GOES BACK BEFORE THE FORKS. step_fork_run's contract is that
-           the state is complete-or-empty at the ask, because the SIBLING'S SNAPSHOT IS TAKEN THERE and the
-           snapshot is the machine's declared state — a reference held in a C local of this frame is in no
-           declaration, so returning JS_STEP_FORK while `buf` stood here would leak one buffer reference per
-           fork. `off`, `len`, `elem` and `vt` are plain doubles and an int and cost nothing to re-derive on
-           re-entry, which is what the re-acquisition below is. */
+        /* The buffer goes back before the forks: the sibling's snapshot is this state, and a reference held in
+           a local would leak once for each fork. */
         JS_FreeValue(ctx, buf);
         buf = JS_UNDEFINED;
 
-        /* ---- §4.5 STEPS 4-6 OVER `min` -----------------------------------------------------------------
-         *
-         * AN UNKNOWN IS NOT A MISSING NUMBER, IT IS A FORK, and §4.5 states both of the forks itself. Over an
-         * unknown `min` each of its two conditions has both completions feasible — §3.2.4.8's `unsigned long
-         * long` under §3.3.6 [EnforceRange] spans [0, 2**53-1] and no predicate has excluded either side —
-         * so both arms of each run, and the three worlds they generate are the TypeError of step 4, the
-         * RangeError of steps 5.1/6.1, and the pull-into of steps 7-11.
-         *
-         * WHAT DECIDES WHETHER TO FORK IS THE VALUE'S DOMAIN AND NOT ITS EXAMPLE. Asking `idl_number_of` first
-         * and forking only when it declines answers a different question: an unknown that HAS an example would
-         * take the decided path, run both conditions on that example, and the unknown would be gone — the
-         * collapse §Solver-half forbids, performed silently, because what replaced the value is a REAL number
-         * this engine computed. The example is demoted to what it is everywhere else here: the answer to WHICH
-         * arm a real session takes, never to whether there are two.
-         *
-         * AND THE ARM SET IS THREE, WHICH IS WHAT §4.5 ITSELF GENERATES. §4.5 names `min` in exactly two
-         * conditions and nowhere else; every finer distinction a minimum fill makes belongs to §4.9.5's
-         * ReadableByteStreamControllerFillPullIntoDescriptorFromQueue step 9, "If maxAlignedBytes ≥
-         * pullIntoDescriptor's minimum fill,", which is a comparison against the CONTROLLER'S QUEUE. That is a
-         * second predicate with a second operand, asked at its own site, and its other operand does not even
-         * exist yet at this one — the queue is filled after this read is enqueued. Enumerating an arm per
-         * candidate minimum here would file, at §4.5, an answer to a question §4.9.5 asks, which is exactly
-         * the "one arm's record decides its neighbour" the (operation, operands) key exists to prevent; and
-         * choosing which of those candidates a flow runs on would invent a value for a range-gated unknown,
-         * which §@H forbids by name. */
+        /* §4.5 steps 4 to 6 over an unknown `min`: both answers of each question are possible, so each forks,
+           whether or not the unknown has an example. The example says only which arm a real session takes. */
         if (concolic_is(s->min_v)) {
             int arm = 0, rc, real;
 
-            /* THE EXAMPLE, IF THERE IS ONE — §3.2.4.9's ConvertToInt run on the value's own concrete through
-               the one copy of that arithmetic, never a rule predicting it. `have` is 0 for an unknown carrying
-               no example, which is a POSITIVE statement and not a hole: there is no number, so neither
-               condition has an observed completion and JS_OUTCOME_REAL_UNSTATED is what each fork is told.
-               IT IS RE-DERIVED ON EVERY ENTRY AND NEVER HELD, which is what lets the two asks below share one
-               stage: whether the example still stands is a function of the arms already answered, and both of
-               those arms are known here from `min_phase` alone. `idl_number_of` runs no page code, so a second
-               reading of one value cannot differ from the first. */
+            /* The example, converted, or none. Read again at every entry, since it runs none of the page's code. */
             have = idl_number_of(ctx, IDL_UNSIGNED_LONG_LONG_ENFORCE, s->min_v, &mnum);
 
-            /* TWO ASKS IN ONE STAGE NEED A CURSOR OF THEIR OWN, and this is not a nicety — it is what makes
-               the second fork legal. step_fork_ask asserts on resume that `fork_ask_key` equals the key of the
-               ask it is standing at, so a machine that re-reaches its FIRST ask while holding the SECOND's
-               answer aborts naming exactly that ("a fork's answer was delivered to a DIFFERENT question than
-               the one that asked for it"). A stage cannot tell them apart, because both live in this one; the
-               cursor can, and it is this machine's own rather than a reuse of `num_phase`, whose value space
-               belongs to the coercion BR_OPTIONS delegates into. */
             if (s->min_phase == BR_MIN_STEP4) {
-                /* §4.5 step 4: "If options["min"] is 0, return a promise rejected with a TypeError exception."
-                   OUTCOME 0 IS THE NOT-ZERO ARM, which is step_fork_run's one numbering rule read against this
-                   predicate: outcome 0 is the ordinary completion, and the ordinary completion of "is this
-                   minimum zero" is that it is not. */
+                /* Step 4. Outcome 0 is a `min` that is not 0. */
                 real = have ? (mnum == 0 ? 1 : 0) : JS_OUTCOME_REAL_UNSTATED;
                 rc = step_fork_run(ctx, &s->hdr, s->min_v, BR_STEP4_OP, 2, real, &arm);
                 if (rc) return rc;
@@ -2283,24 +2030,15 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                     JS_ThrowTypeError(ctx, "a BYOB read's min must not be 0");
                     { if (byob_read_reject(ctx, s) < 0) return JS_STEP_ABRUPT; goto settle; }
                 }
-                s->min_phase = BR_MIN_STEP56;   /* AFTER the return, so a sibling clones the pre-ask cursor */
+                s->min_phase = BR_MIN_STEP56;   /* after the return, so that a sibling's copy still stands at
+                                                   the ask */
             }
-            /* THE FORCED SIBLING DROPS THE CONTRADICTED EXAMPLE. Reaching this line at all means step 4 was
-               answered on its NOT-ZERO arm, so an example of 0 names a world this flow is not in; carrying it
-               would state a `real` for the next fork computed from a value already excluded, and would hand
-               §4.9.5 a minimum fill of 0 that its own step 6's assert forbids. It is written as a test on the
-               EXAMPLE rather than on the arm because that is what survives a resume — the arm is gone by then
-               and the condition it answered is not. Only gate-DEPENDENT values degrade: a `min` whose example
-               agrees with its arm stays concrete, which is the whole point of carrying one. */
+            /* An example of 0 is not of this flow's world, which answered that `min` is not 0. */
             if (have && mnum == 0) have = 0;
 
             if (s->min_phase == BR_MIN_STEP56) {
-                /* §4.5 steps 5.1/6.1: "If options["min"] > view.[[ArrayLength]], return a promise rejected
-                   with a RangeError exception." for a typed array, and the same over view.[[ByteLength]] for a
-                   DataView. Step 5 versus step 6 is a branch on the VIEW's type, which is this page's own
-                   object and is DECIDED, never forked; `min * elem > len` is the one comparison both spell,
-                   since a typed array's element count times its element size is its byte length and a
-                   DataView's element size is 1. Outcome 0 is the within-the-view arm, for step 4's reason. */
+                /* Steps 5.1 and 6.1. `min * elem > len` is both, a DataView's element size being 1. Outcome 0
+                   is a `min` that fits. */
                 real = have ? (mnum * elem > len ? 1 : 0) : JS_OUTCOME_REAL_UNSTATED;
                 rc = step_fork_run(ctx, &s->hdr, s->min_v, BR_STEP56_OP, 2, real, &arm);
                 if (rc) return rc;
@@ -2312,7 +2050,7 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                 }
                 s->min_phase = BR_MIN_PULL;
             }
-            /* The same drop for the second answered arm, for the same reason. */
+            /* Nor is an example that does not fit. */
             if (have && mnum * elem > len) have = 0;
             DCHECK(s->min_phase == BR_MIN_PULL,
                    "§4.5's steps 4-6 fell through to the pull-into with a cursor that says one of their two "
@@ -2320,12 +2058,6 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                    "cursor, so a value here means an arm returned without doing either");
 
             if (!have) {
-                /* THE ONE WORLD THAT STILL NEEDS A NUMBER AND HAS NONE. Both forks have run and both said this
-                   flow is in the pulling world, so `min` is constrained to [1, the view's element count] and
-                   nothing narrower — a DOMAIN, which is what §@H says such a value is, and §4.9.5 step 5's
-                   "Let minimumFill be min × elementSize" needs a NUMBER for a descriptor field that C
-                   arithmetic reads. Picking one out of that range is the invention §RUN-DON'T-MATCH forbids,
-                   and refusing the read is a dropped flow, so there is nothing correct left to do here. */
                 DFAIL("§4.5's read reached its pull-into arm with a `min` that has no number: an UNKNOWN "
                       "carrying no example, or one whose example named a world this flow was forced out of. "
                       "Steps 4 and 5.1/6.1 have both been asked, so the value is constrained to [1, the "
@@ -2335,61 +2067,36 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                       "minimum fill,\") distinguishes, against a queue that does not exist yet at this step. "
                       "So the minimum fill must reach the descriptor AS THE CONCOLIC `min × elementSize` and "
                       "that step 9 must ask step_fork_run over it there, where its other operand is live");
-            /* IN RELEASE THAT DFAIL IS GONE and the read takes 1 — the LOWER BOUND OF THE ARM IT IS STANDING
-               ON, which is a fact this flow's own forks established rather than a pick out of the range: step
-               4's answered arm is `min` is not 0, and an unsigned long long that is not 0 is at least 1. It is
-               also §4.5.1's declared `= 1` and §4.5's own reading of it ("If not given, then the promise
-               resolves when at least one element is available"). Release cannot build the fork step 9 needs,
-               so this is still a NARROWING of an unknown to one member of its domain and is stated as one;
-               what changed is that the domain is now the arm's and not the type's.
-               IT IS WRITTEN AND NOT LEFT TO AN INITIALISER, unlike the sibling case in
-               core/indexeddb/idb_cursor.c: `idl_number_of` may have written a real example here before the
-               forks excluded it, so `mnum` can be holding a number this arm has said is wrong. */
+            /* A release build takes 1, the least number this arm allows and the dictionary's default. It
+               narrows the unknown. */
                 mnum = 1;
             }
         } else {
-            /* NOT UNKNOWN INPUT: §4.5's two conditions are ordinary comparisons on a number the declaration
-               produced, and there is no second path for a predicate to select — this arm exists because the
-               forks above have no question to ask, not because it is a fallback for them. */
             have = idl_number_of(ctx, IDL_UNSIGNED_LONG_LONG_ENFORCE, s->min_v, &mnum);
             DCHECK(have,
                    "§3.2.4.8's conversion produced no number for a `min` this arm has already established is "
                    "NOT unknown external input — idl_number_of answers 0 only for an unknown carrying no "
                    "example, so a 0 here is a member value that is neither a Number nor a concolic reaching a "
                    "body whose dictionary declares IDL_UNSIGNED_LONG_LONG_ENFORCE for it");
-            /* §3.3.6 [EnforceRange]'s arm of §3.2.4.9 Abstract operations' ConvertToInt refuses a non-finite
-               value and one outside the type's range BEFORE this stage is reached, and at bitLength 64 that
-               algorithm sets upperBound to 2**53-1 — so a value here it would have refused means this member
-               lost its declared type. */
             DCHECK(mnum >= 0 && mnum <= 9007199254740991.0 && mnum == floor(mnum),
                    "§4.5's `min` reached its steps with a value outside an [EnforceRange] unsigned long long — "
                    "§3.2.4.9's ConvertToInt takes the integer part first and then refuses anything outside "
                    "[0, 2**53-1], so a fraction or an out-of-range magnitude here means nothing converted it");
-            /* §4.5 step 4. */
             if (mnum == 0) {
                 JS_ThrowTypeError(ctx, "a BYOB read's min must not be 0");
                 { if (byob_read_reject(ctx, s) < 0) return JS_STEP_ABRUPT; goto settle; }
             }
-            /* §4.5 steps 5.1/6.1. */
             if (mnum * elem > len) {
                 JS_ThrowRangeError(ctx, "a BYOB read's min is larger than the view it was given");
                 { if (byob_read_reject(ctx, s) < 0) return JS_STEP_ABRUPT; goto settle; }
             }
         }
-        /* §4.9.5's PullInto step 6, "Assert: minimumFill ≥ 0 and minimumFill ≤ view.[[ByteLength]].", asserted
-           at the site that establishes it rather than at the one that consumes it — every arm above leaves
-           `mnum` in [1, the view's element count], the two forked ones by their answered arms and the decided
-           one by its two comparisons. */
         DCHECK(mnum >= 1 && mnum * elem <= len,
                "§4.5's steps 4-6 let a `min` through that §4.9.5's PullInto step 6 asserts against — every arm "
                "of those steps either rejects the read or establishes 1 ≤ min and min × elementSize ≤ the "
                "view's byte length, so a value outside that means an arm returned without deciding");
 
-        /* Web IDL §3.2.26 Buffer source types' view parts again, for steps 8-11 and §4.9.5. NOTHING RAN IN
-           BETWEEN — step_fork_run runs none of the page's code and byte_view_parts reads internal slots only
-           — so this cannot answer differently from the read above. It is nevertheless HANDLED as well as
-           asserted, because a release build has the assert compiled out and must not carry a live exception
-           into §4.9.5's queue. */
+        /* The buffer again, for the steps below. Nothing of the page's ran since the read above. */
         buf = byte_view_parts(ctx, view, &off, &len, &elem, &vt);
         DCHECK(!JS_IsException(buf),
                "Web IDL §3.2.26 Buffer source types' ArrayBufferView parts answered differently on a second "
@@ -2453,18 +2160,14 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         JS_DefinePropertyValueStr(ctx, dsc, D_READER, JS_NewInt32(ctx, RT_BYOB), JS_PROP_C_W_E);
 
         if (byte_pending_n(ctx, c) > 0) {
-            /* Somebody is already being filled: this one goes behind it and NOTHING is pulled, because the
-               source is already working on the head of the list. */
+            /* The source is already filling the head of the list, so nothing is pulled. */
             arr_push(ctx, c->pending, dsc);
             rs_park_read(ctx, d, funcs);
             STEP_GOTO(s->hdr.stage, BR_SETTLE, &s->w.phase, &s->view_phase, &s->hdr.get_phase, NULL);
             goto into_done;
         }
         if (d->state == RS_CLOSED) {
-            /* The close steps take a view so the BACKING MEMORY goes back to the caller — and the view is of
-               the descriptor's own type, so this construction is a REQUEST and its stage is its own. The
-               descriptor and the capability are handed to the state BEFORE the park, because from here on this
-               machine's teardown is what frees them. */
+            /* The view to answer with may park, so the state takes the descriptor and the function first. */
             s->dsc = dsc;
             s->settle = funcs[0];
             JS_FreeValue(ctx, funcs[1]);
@@ -2537,7 +2240,7 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         if (JS_IsException(filled_view)) return JS_STEP_ABRUPT;
         s->result = rs_read_result(ctx, filled_view, false);
         if (JS_IsException(s->result)) { s->result = JS_UNDEFINED; return JS_STEP_ABRUPT; }
-        /* HandleQueueDrain, BEFORE the chunk steps. */
+        /* HandleQueueDrain comes before the chunk steps. */
         if (readable_byte_drained(qd->controller)) {
             readable_byte_clear_algorithms(ctx, qd->controller);
             s->w.settle = S_CLOSE_SET;
@@ -2562,7 +2265,7 @@ static int js_byob_read_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
 settle:
     DCHECK(s->hdr.stage == BR_SETTLE, "the BYOB read machine resumed in a stage it never parks in");
     if (JS_IsUndefined(s->settle)) {
-        /* the request parked: the controller owns the answer now */
+        /* The request is parked, and the controller will answer it. */
         JS_FreeValue(ctx, cb_result);
         return JS_STEP_DONE;
     }
@@ -2587,8 +2290,6 @@ int readable_byob_read_stepid(void)
     return g_byob_read_stepid;
 }
 
-/* ---- install ------------------------------------------------------------------------------------------------ */
-
 void readable_byte_stream_init(JSContext *ctx)
 {
     JSRuntime *rt = JS_GetRuntime(ctx);
@@ -2599,13 +2300,7 @@ void readable_byte_stream_init(JSContext *ctx)
     DCHECK(g_bs_rt == NULL || g_bs_rt == rt, "ReadableByteStreamController was installed into a second runtime");
     if (g_bs_rt == rt) return;
     g_bs_rt = rt;
-    /* EVERY STATIC BELOW IS THIS AGENT'S, AND IT IS DECLARED UNDER `readable_stream` RATHER THAN UNDER THIS
-       FILE'S OWN NAME. core/agent_state.h: a sub-component names the row whose RELEASE reaches it, never its
-       own file — core/platform.c's list has NO ROW for this component at all (its own comment on the streams
-       group says so in as many words), because readable_stream_init calls this init and readable_stream_free
-       calls this release. The two class ids are the sharp ones: this file's release used to leave both SET,
-       and an id carried into a second agent names a class in a runtime that is gone while the latch above
-       reads it as already declared. */
+    /* Declared under readable_stream's row, whose release reaches this file (core/agent_state.h). */
     agent_state_ptr("readable_stream", &g_bs_rt,
                     "the runtime §4.7's and §4.8's classes and their machines were declared in");
     JS_NewClassID(rt, &g_bctrl_class);
@@ -2634,10 +2329,7 @@ void readable_byte_stream_init(JSContext *ctx)
     g_byob_read_stepid = JS_RegisterStepDef(rt, &js_byob_read_def);
     CHECK(g_byob_read_stepid >= 0, "streams: no step id for the BYOB reader's read");
     agent_state_id("readable_stream", &g_byob_read_stepid, "§4.5's read step machine");
-    /* §4.5.1's dictionary has no ARGUMENT POSITION to be declared at — `read` is a step machine, so it
-       converts the value it is holding — and its member name is interned here, once for this runtime, because
-       the read is two halves with a suspension between them. idl_dict_declare also runs §3.2.17's
-       lexicographic read-order check over the list, which is why it is the way in rather than JS_NewAtom. */
+    /* idl_dict_declare also checks that the members are listed in the order §3.2.17 reads them. */
     g_byob_read_options_atoms = idl_dict_declare(ctx, &BYOB_READ_OPTIONS_DECL);
     agent_state_ptr("readable_stream", &g_byob_read_options_atoms,
                     "§4.5.1's ReadableStreamBYOBReaderReadOptions member-name handle into the IDL atom pool");
@@ -2674,28 +2366,13 @@ void readable_byte_stream_install_protos(JSContext *ctx)
     idl_install_accessor(ctx, ctrl_p, "desiredSize", js_bctrl_desired, 0, -1);
     for (i = 0; i < 3; i++)
         idl_install_step_method(ctx, ctrl_p, BC_NAMES[i], i == 0 ? 1 : 0, g_bctrl_stepids[i]);
-    /* THE ABSTRACT OPERATIONS, read off the prototype nothing of the page's has touched yet — and BEFORE
-       JS_SetClassProto takes the object, so this reads a reference this function still holds. */
+    /* Taken off the prototype before a page can replace them. */
     for (i = 0; i < 3; i++) {
         JSValue fn = JS_GetPropertyStr(ctx, ctrl_p, BC_NAMES[i]);
         CHECK(JS_IsFunction(ctx, fn),
               "streams: a §4.7 controller member §4.9.1's byte tee performs was not installed before capture");
         realm_value_set(ctx, g_byte_ctrl_fn_slot[i], fn);
     }
-    /* WEB IDL §3.8 "Platform objects implementing interfaces" IS GIVEN A REALM, so §4.7's interface object is
-       minted where its prototype was built. That algorithm opens "To define the global property references on
-       target, given realm realm" and its step 1 is "Let interfaces be a list that contains every interface
-       that is exposed in realm" — the population is a REALM's, and no Document appears in it. Streams §4.7
-       "The ReadableByteStreamController class" declares `[Exposed=*]`, so every realm owes the name; it was
-       placed from core/platform.c's per-document column, which a worker realm never reaches.
-       THIS COMPONENT HAS NO ROW OF core/platform.c's OWN, which is what made the old placement fragile rather
-       than merely misplaced: readable_stream.c's init registers this intrinsic and the per-document entry that
-       used to place these two names was a call on the LAST LINE of readable_stream_install. A conversion that
-       moved §4's four names into readable_stream_install_protos and deleted that function with the tail call
-       inside it would have taken §4.7's and §4.8's names out of EVERY realm, Window included, with nothing to
-       say so — every prototype here is still built, and only the page-visible constructor names are gone.
-       Nothing gains a condition: Web IDL §3.3.7 "[Exposed]" step 1 is asked inside the door, off
-       browser/idl_exposure.h's generated row, exactly as it was from the other column. */
     {
         JSValue ctor = idl_interface_object(ctx, "ReadableByteStreamController", ctrl_p);
         CHECK(!JS_IsException(ctor), "the byte controller interface object could not be allocated");
@@ -2709,9 +2386,6 @@ void readable_byte_stream_install_protos(JSContext *ctx)
     idl_install_accessor(ctx, req_p, "view", js_byobreq_view, 0, -1);
     for (i = 0; i < 2; i++)
         idl_install_step_method(ctx, req_p, BQ_NAMES[i], 1, g_byobreq_stepids[i]);
-    /* Streams §4.8 "The ReadableStreamBYOBRequest class" is `[Exposed=*]` too, and it is the SIBLING the note
-       above is about: one component, two Web IDL §3.8 property references, and a conversion that carried one
-       across and dropped the other would leave a realm holding half of what this file owes it. */
     {
         JSValue ctor = idl_interface_object(ctx, "ReadableStreamBYOBRequest", req_p);
         CHECK(!JS_IsException(ctor), "the BYOB request interface object could not be allocated");
@@ -2719,8 +2393,7 @@ void readable_byte_stream_install_protos(JSContext *ctx)
     }
     JS_SetClassProto(ctx, g_byobreq_class, req_p);
 
-    /* THE TWO §4.9.5 RESPONDS ARE MINTED RATHER THAN READ: they are abstract operations, so no interface
-       declares them and there is no prototype to take them off. */
+    /* The two responds are abstract operations, which no prototype holds. */
     for (i = 0; i < 2; i++) {
         JSValue fn = JS_NewCFunction2(ctx, NULL, i ? "respondWithNewView" : "respond", 1, JS_CFUNC_step,
                                       g_byobreq_stepids[i ? BQ_OP_RESPOND_VIEW : BQ_OP_RESPOND]);
@@ -2733,17 +2406,7 @@ void readable_byte_stream_install_protos(JSContext *ctx)
 void readable_byte_stream_free(void)
 {
     if (!g_bs_rt) return;
-    /* THE CASCADE REACHED THIS FILE, SAID AS THE LAST LINE OF ITS OWN RELEASE. This is a CLAIM and not a
-       reset — it writes no slot, which is the whole reason it can be made here, in the MIDDLE of
-       readable_stream_free's cascade, where a reset would move every handle this file declared earlier than
-       the row's own last line. The undo at the end of that function REFUSES to put back a slot declared in a
-       file that has not spoken, so an owner that dropped this member would be caught by the release check
-       instead of being answered by the undo (core/agent_state.h).
-       THE FIVE RESET LINES THAT STOOD HERE ARE GONE and the undo does them, at the row's last line. They reset
-       the runtime pointer, the machine ids and the atom-pool handle — and left BOTH CLASS IDS and ALL FIVE
-       REALM SLOTS SET, which is the population that list was most needed for. What each of those handles is
-       remains true and is said where it is declared: the atoms belong to the IDL pool, which gives them back
-       with the runtime, so what this component owns is the HANDLE and a handle left pointing into a released
-       pool is a stale slot. */
+    /* Declares that the release reached this file. The undo at the end of readable_stream_free resets what it
+       declared (core/agent_state.h). */
     agent_state_reached("readable_stream");
 }
