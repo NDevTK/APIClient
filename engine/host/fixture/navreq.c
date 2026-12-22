@@ -7,8 +7,7 @@ static void probes_nrcsp(const char *js, Probe *tab, int *n) {
 
     fold_row(&tt, &why, param_value_only_undriven(js, "/api/nc-done", "a", "/nr-ok.html"),
              "NOT REACHED, or the allowed frame does not show its document after the refused submission into it");
-    /* The refused frame's document comes from a peer, so a forced world may ask before it has arrived. */
-    fold_row(&tt, &why, param_value_only_observed(js, "/api/nc-done", "b", "true"),
+    fold_row(&tt, &why, param_value_only_undriven(js, "/api/nc-done", "b", "true"),
              "the frame `frame-src` refuses shows a document its parent can read");
     fold_row(&tt, &why, param_value_only_undriven(js, "/api/nc-done", "c", "about:srcdoc"), "the srcdoc frame was refused");
     fold_row(&tt, &why, param_value_only_undriven(js, "/api/nc-done", "load", "1"), "the refused submission loaded");
@@ -27,8 +26,7 @@ static void probes_nrport(const char *js, Probe *tab, int *n) {
     const char *why = NULL;
     int tt = 1;
 
-    /* As above, of the peer's error document. */
-    fold_row(&tt, &why, param_value_only_observed(js, "/api/np-done", "port", "true"),
+    fold_row(&tt, &why, param_value_only_undriven(js, "/api/np-done", "port", "true"),
              "NOT REACHED, or a frame at a bad port shows a document its parent can read");
     fold_row(&tt, &why, param_value_only_undriven(js, "/api/np-done", "mixed", "about:blank"),
              "the http frame of an https page did not keep its initial about:blank");

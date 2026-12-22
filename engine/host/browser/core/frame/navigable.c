@@ -543,13 +543,9 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
         CHECK(opener_id != NULL && sandbox != NULL,
               "navigable: OOM naming a navigated navigable's §7.2.2.4 opener or sandboxing flags for the zone");
         engine_notice_clock(clock);
-        /* The peer will hold a WindowProxy for an opener or a parent this agent hosts, and tells a parent of its
-           `load`, so this document may not run its timelines out before the peer reads or posts to it (the create arm's
-           rule for the same link). */
-        JSValue container = window_proxy_container(ctx, proxy);
-        if (JS_IsObject(container) || (window_proxy_is(opener) && !window_proxy_is_remote(opener)))
-            engine_set_referenced(1);
-        JS_FreeValue(ctx, container);
+        /* The peer will hold a WindowProxy for an opener this agent hosts, so this document may not run its
+           timelines out before the peer reads or posts to it (the create arm's rule for the same link). */
+        if (window_proxy_is(opener) && !window_proxy_is_remote(opener)) engine_set_referenced(1);
         JS_FreeValue(ctx, opener);
         const char *const fields[NAVIGABLE_PROVISION_N] = {
             [NAVIGABLE_PROVISION_DOCUMENT] = world_doc_name(incoming),
@@ -1433,10 +1429,10 @@ static bool nav_load_refused(JSContext *ctx, const NavLoadState *s, JSValueConst
 
 /* The load `s` of `addr` stopped at the redirect that the zone's `answer` states, to `targetv`: it goes on to the target,
    ends with the navigable keeping its document, or gives a frame the error document.
-   Named residual. Not covered: a load the zone makes for a peer's Document (a sandboxed child's create, a provision
+   Named residual. Not covered: a load the zone makes for a peer's Document (a cross-origin child's create, a provision
    record with no held response), whose redirects it follows unasked; and Upgrade Insecure Requests' rewrite of a target.
    Next diff builds: such a load begun by the creating instance's job, and the rewritten target stated on the follow.
-   Absence shows as: a sandboxed frame whose address redirects to one its parent's `frame-src` refuses loads it. */
+   Absence shows as: a cross-origin frame whose address redirects to one its parent's `frame-src` refuses loads it. */
 static void nav_load_redirected(JSContext *ctx, NavLoadState *s, JSValueConst proxy, const char *addr, JSValueConst answer,
                                 JSValueConst targetv)
 {
@@ -3659,10 +3655,10 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
        (nav_path_marks). An `<iframe>` in the initial markup is created with no running flow, for which the
        answer is `derived`.
 
-       Named residual. Not covered: a sandboxed child's request made at §7.4.2.2 step 24's moment, since its initial
-       about:blank has an opaque origin and is a peer's, and the notice asks the zone to load it on the creating path.
-       Next diff builds: that about:blank held here as a remote navigable the load job navigates. Absence shows as:
-       timelines forked between a sandboxed `<iframe>`'s insertion and its load share one child Document. */
+       Named residual. Not covered: a cross-origin child's request made at §7.4.2.2 step 24's moment, since the
+       notice asks the zone to load it on the creating path. Next diff builds: the child's first navigation as a
+       job, as the same-origin arm does. Absence shows as: timelines forked between an `<iframe>`'s insertion
+       and its load share one child Document. */
     const int prov = engine_prov_of_running_path();
     const int drives = engine_driven_of_running_path();
     const char *provenance = engine_provenance_token(prov);
@@ -3782,10 +3778,9 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
        back only by `opener`. */
     /* A noopener traversable is created "given null" (§7.3.1.7 step 8.3.7), so it is in a new browsing context
        group, an agent cluster of its own whatever its origin, which changes what the new navigable may reach. */
-    if (is_child ? !(creation_flags & SANDBOX_ORIGIN) : child_in_this_agent(origin) && !(feat && feat->noopener)) {
+    if (child_in_this_agent(origin) && (is_child || !(feat && feat->noopener))) {
         /* A same-origin document is a second realm in this heap and not a second instance, because live nodes
-           and closures cross between the two. A child's first one is its initial about:blank, of this document's
-           origin wherever its destination is, which the load job moves to a peer when the response has another. */
+           and closures cross between the two. */
         world_doc_adopt(child);   /* this agent holds it */
         /* §7.2.2.4's `parent` and `opener` are WindowProxies, so both are the creator's own proxy and never its
            global. */
@@ -3852,7 +3847,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         /* An auxiliary navigable this agent holds is announced, so the zone records who created it and can
            bound the opener a later navigation of it into a peer claims (navigable_notice.h). */
         if (!is_child) navigable_announce_open(ctx, child, proxy, creation_flags, provenance, driven, pinned);
-        else navigable_announce_child(ctx, child, container, origin_agent(), creation_flags, provenance, driven, pinned);
+        else navigable_announce_child(ctx, child, container, origin, creation_flags, provenance, driven, pinned);
         /* §7.4 step 14, as a job (js_nav_load_step). A navigable whose destination is not `about:` always
            enqueues it, whether or not anything reads the navigable, because its scripts must run.
 
@@ -3864,7 +3859,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
             /* the creator's container */
             /* A srcdoc document's about base URL is this document's base URL, which §2.4.3 requires, since
                `about:srcdoc` cannot be a base. */
-            navigable_load_enqueue(ctx, proxy, addr, origin_agent(), creator_policy,
+            navigable_load_enqueue(ctx, proxy, addr, origin, creator_policy,
                                    strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
                                    document_resource, post, referrer_policy, creation_flags);
     } else {
