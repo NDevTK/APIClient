@@ -2564,6 +2564,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/svguse.h"
 #include "fixture/listmarker.h"
 #include "fixture/listimage.h"
+#include "fixture/ruleset.h"
 #include "fixture/groupedreplaced.h"
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
@@ -3411,6 +3412,7 @@ TF_DOCS[] = {
     { "svguse", HTML_SVGUSE },
     { "listmarker", HTML_LISTMARKER },
     { "listimage", HTML_LISTIMAGE },
+    { "ruleset", HTML_RULESET },
     { "groupedreplaced", HTML_GROUPEDREPLACED },
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },

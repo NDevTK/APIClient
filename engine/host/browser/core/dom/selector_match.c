@@ -591,6 +591,22 @@ static lxb_selectors_value_t host_attr_value_read(const lxb_dom_node_t *node,
     return LXB_SELECTORS_VALUE_UNDETERMINED;
 }
 
+bool selector_attr_value(const lxb_dom_attr_t *attr, const lxb_char_t **v, size_t *n)
+{
+    JSValueConst taint = attr_value_concolic(attr);
+    const char *pinned;
+
+    DCHECK(attr->value != NULL, "the value of an attribute that has none was asked for a selector's comparison");
+    *v = attr->value->data;
+    *n = attr->value->length;
+    if (!concolic_is(taint)) return true;
+    pinned = concolic_pin_bytes(taint);
+    if (pinned == NULL) return false;
+    *v = (const lxb_char_t *)pinned;
+    *n = strlen(pinned);
+    return true;
+}
+
 static const lxb_selectors_host_cb_t HOST_CB = { host_element_state, host_attr_value_read };
 
 bool selector_match_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseudo_class_id_t id)
