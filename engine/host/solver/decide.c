@@ -2082,6 +2082,22 @@ static void dec_keyless_gap(JSContext *ctx, JSValueConst subject) {
    new decision, since the other two are answers this flow already has, and re-deciding them from an example
    would be a second evaluator. Both entries assert `subject` is a concolic (decide_branch's guard,
    solver_outcome's DCHECK). */
+/* Whether the running candidate asks of a reply its recorded path never had: its delivered bytes completed the address
+   of a request that path had refused, so the page reads an answer there and asks what no slot of the record from the
+   cursor on answers. The record still stands, since what it asks next is asked when the run comes to it. */
+static int dec_reply_unrecorded(JSValueConst subject, uint32_t asked) {
+    uint32_t recorded, roots;
+
+    if (!flow_running() || !flow_running()->cand_payload || !concolic_root_c(subject) ||
+        !concolic_source_precondition(concolic_root_c(subject)))
+        return 0;
+    for (int at = g_c; at < dec_total(); at++) {
+        (void)dec_at(at, &recorded, &roots);
+        if (recorded == asked) return 0;
+    }
+    return 1;
+}
+
 static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int restartable, int nonforking,
                       int real_arm, int refined, int *forked, const char *site) {
     uint32_t asked = key ? dec_key_hash(key) : 0;
@@ -2132,6 +2148,8 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
         /* A candidate's order its record decided takes that arm, and one of its own arrivals' its example's, with no
            slot: the order is no part of the path that reaches the sink. */
         if ((arm = dec_order_replay(asked)) < 0) arm = real_arm < 0 ? 1 : real_arm;
+    } else if (g_c < dec_total() && real_arm != REAL_ARM_UNOBSERVED && dec_reply_unrecorded(subject, asked)) {
+        arm = real_arm;   /* and one of a reply only its world has, with no slot for the same reason */
     } else if (g_c < dec_total() && (arm = dec_replay(asked, dec_subject_sig(subject))) >= 0) {   /* REPLAY */
         /* the cursor moved inside dec_replay, and only because the slot answered this question */
     } else if (arm != DEC_REPLAY_CONTRADICTED && dec_answer_of(key, asked) >= 0) {
