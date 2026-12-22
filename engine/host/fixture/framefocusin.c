@@ -9,12 +9,15 @@ static int g_ffi_relayed;
 /* The document's host acts, at each consultation of its exploring session: the person's world states its click and
    ends. */
 static void framefocusin_consult(JSContext *ctx) {
-    const char *why;
+    static const char *const acts[] = { TF_FRAMEFOCUSIN_IN };
 
     (void)ctx;
     if (!tf_exploring() || g_ffi_relayed) return;
-    why = engine_person_act_relayed(TF_FRAMEFOCUSIN_IN);
-    DCHECKF(why == NULL, "the fixture's relayed click was refused: %s", why ? why : "");
+    for (size_t i = 0; i < COUNTOF(acts); i++) {
+        const char *why = engine_person_act_relayed(acts[i]);
+
+        DCHECKF(why == NULL, "the fixture's relayed act %zu was refused: %s", i, why ? why : "");
+    }
     engine_person_world_ended();
     g_ffi_relayed = 1;
 }

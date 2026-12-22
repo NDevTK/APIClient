@@ -7,6 +7,7 @@
 
 #include "quickjs.h"
 #include "quickjs-step.h"
+#include "core/events/boundary_event_dispatcher.h"
 #include "core/events/event_target.h"
 
 /* Declared once per agent and installed on each realm's Element.prototype, from core/dom/element.c, whose release
@@ -17,17 +18,18 @@ void pointer_capture_free(void);
 
 /* Process pending pointer capture for the mouse over the document of realm `ctx`, as a run that its caller's state
    holds, zeroed. It fires events, so the caller parks: pointer_capture_run returns JS_STEP_CALL or JS_STEP_YIELD for the
-   caller to return, or 0 once it is done, with the run zeroed again. `event` makes the trusted event of that name with
-   the attributes of the pointer event that the steps are run for; it is called once per event. `in` is consumed. */
+   caller to return, or 0 once it is done, with the run zeroed again. The pointer is moved over an element that gets the
+   capture, its boundary events first. `make` makes each event, with the attributes of the pointer event that the steps
+   are run for. `in` is consumed. */
 typedef struct {
     uint8_t     stage, fphase;
     JSValue     to;        /* the pending override as the run began (owned) */
     JSValue     target;    /* the event's target (owned) */
     JSValue     ev;        /* the event (owned) */
+    BoundaryEventRun over;
     EventFireCb cb;
 } PointerCaptureRun;
-typedef JSValue (*PointerCaptureEvent)(JSContext *ctx, void *arg, const char *type);
-int pointer_capture_run(JSContext *ctx, PointerCaptureRun *r, PointerCaptureEvent event, void *arg, JSValue in,
+int pointer_capture_run(JSContext *ctx, PointerCaptureRun *r, PointerEventMaker make, void *arg, JSValue in,
                         JSValue **out_cb, int *out_argc);
 void pointer_capture_run_visit(JSContext *ctx, PointerCaptureRun *r, JSStepVisit *v);
 
