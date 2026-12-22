@@ -11,9 +11,12 @@ use apiclient_view::surface::{Change, Feed, Row, RowKey};
 use apiclient_zone::record_store::RecordStore;
 
 use apiclient_window::clipboard;
+use url::Url;
 
+use crate::fetch::site_host;
 use crate::panel_document::{
-    self, Detail, PanelIntent, PanelState, Room, RowRef, RowTone, RowView, Section, Sort, Tab,
+    self, Detail, Heading, PanelIntent, PanelState, Room, RowRef, RowTone, RowView, Section, Site,
+    Sort, Tab,
 };
 use crate::person_send::Speaker;
 use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines, ProofRun};
@@ -21,9 +24,9 @@ use crate::record_row::{self, Record};
 use crate::send_form::{SendForm, SendView};
 use crate::text_filter::Words;
 
-/// A row's place in the list: its section, whether it rests on a claim about the server, its sort value (its address where
+/// A row's place in the list: its heading, whether it rests on a claim about the server, its sort value (its address where
 /// that sorts, and the order the product learned it in), and the row.
-type Place = (Section, bool, (String, u64), RowKey);
+type Place = (Heading, bool, (String, u64), RowKey);
 
 /// What a section's rows come to, so a state is drawn from the rows in view and no others.
 #[derive(Debug, Default)]
@@ -90,10 +93,12 @@ pub struct RecordList {
     sort: Sort,
     /// The rows the filter passes, in list order.
     list: BTreeSet<Place>,
-    /// The sections the person sees folded: while no filter is set, and while one is, which looks into every section.
-    folded: [BTreeSet<Section>; 2],
-    /// Each section that held a row.
-    tallies: BTreeMap<Section, Tally>,
+    /// The host of the site the page the person sees is of, whose requests stand first; None before one was seen.
+    page: Option<String>,
+    /// The headings the person sees folded: while no filter is set, and while one is, which looks under every one.
+    folded: [BTreeSet<Heading>; 2],
+    /// Each heading that stood over a row.
+    tallies: BTreeMap<Heading, Tally>,
     first: usize,
     selected: Option<RowKey>,
     /// The one of a selected endpoint's requests whose detail is shown.
@@ -119,12 +124,26 @@ pub struct RecordList {
     proof: Option<(RowKey, ProofRun)>,
 }
 
-/// The heading of `s`, which holds `n` rows the filter passes, all of which say `common`.
-fn heading(s: Section, n: usize, common: &[&str], folded: bool) -> RowView {
+/// The heading of all of `section`.
+fn all_of(section: Section) -> Heading {
+    let site = Site::Own;
+    Heading { section, site }
+}
+
+/// The heading `h`, which holds `n` rows the filter passes, all of which say `common`.
+fn heading(h: &Heading, n: usize, common: &[&str], folded: bool) -> RowView {
     let arrow = if folded { '\u{25b8}' } else { '\u{25be}' };
-    let (name, sub) = panel_document::section_words(s);
+    let (name, sub) = panel_document::section_words(h.section);
+    let (name, sub) = match &h.site {
+        Site::Own => (name.to_owned(), sub),
+        Site::Other(site) => (format!("{name} to {site}"), "another site than the page's"),
+        Site::Unknown => (
+            format!("{name} to an unknown server"),
+            "no run worked out which",
+        ),
+    };
     RowView {
-        key: RowRef::Section(s),
+        key: RowRef::Section(h.clone()),
         lead: String::new(),
         main: format!("{arrow} {name} ({n})"),
         sub: if common.is_empty() {
@@ -153,8 +172,11 @@ impl RecordList {
             sort: Sort::Address,
             list: BTreeSet::new(),
             // What names no endpoint is a heading with its count until the person looks into it.
+            page: None,
             folded: [
-                BTreeSet::from([Section::Pages, Section::Undetermined, Section::Assets]),
+                [Section::Pages, Section::Undetermined, Section::Assets]
+                    .map(all_of)
+                    .into(),
                 BTreeSet::new(),
             ],
             tallies: BTreeMap::new(),
@@ -175,6 +197,37 @@ impl RecordList {
         }
     }
 
+    /// The heading `r` stands under. The site its request goes to is decided by its registrable domain alone.
+    fn heading_of(&self, key: &RowKey, r: &Record) -> Heading {
+        let mut h = all_of(r.section);
+        if let (Section::Requests, RowKey::Group(g) | RowKey::Observed(g)) = (r.section, key) {
+            let to = Url::parse(&g.origin).ok();
+            h.site = match to.as_ref().and_then(site_host) {
+                None => Site::Unknown,
+                Some(s) if self.page.as_deref() == Some(s) => Site::Own,
+                Some(s) => Site::Other(s.to_owned()),
+            };
+        }
+        h
+    }
+
+    /// The person sees the page at `url` now; whether that is of another site than the one before.
+    pub fn on_page(&mut self, url: &str) -> bool {
+        let url = Url::parse(url).ok();
+        let site = url.as_ref().and_then(site_host).map(str::to_owned);
+        if site == self.page {
+            return false;
+        }
+        self.page = site;
+        self.tallies.clear();
+        for (key, r) in &self.records {
+            let h = self.heading_of(key, r);
+            self.tallies.entry(h).or_default().held += 1;
+        }
+        self.rebuild();
+        true
+    }
+
     /// The row's place under the current sort. A finding stands where it was learned.
     fn place(&self, key: &RowKey, r: &Record) -> Place {
         let by = if self.tab == Tab::Api && self.sort == Sort::Address {
@@ -182,7 +235,8 @@ impl RecordList {
         } else {
             String::new()
         };
-        (r.section, r.server_claim, (by, r.learned), key.clone())
+        let h = self.heading_of(key, r);
+        (h, r.server_claim, (by, r.learned), key.clone())
     }
 
     /// The list rebuilt from the rows, after the filter or the sort changed; the view returns to the top.
@@ -303,10 +357,8 @@ impl RecordList {
         let old = self.records.remove(&key);
         if let Some(o) = &old {
             let place = self.place(&key, o);
-            let t = self
-                .tallies
-                .get_mut(&o.section)
-                .expect("a held row is tallied");
+            let t = self.tallies.get_mut(&place.0);
+            let t = t.expect("a held row is tallied");
             t.held -= 1;
             if self.list.remove(&place) {
                 t.list(&o.said, false);
@@ -323,7 +375,7 @@ impl RecordList {
                     |o| o.learned,
                 );
                 let place = self.place(&key, &r);
-                let t = self.tallies.entry(r.section).or_default();
+                let t = self.tallies.entry(place.0.clone()).or_default();
                 t.held += 1;
                 if self.words.pass(&r.text) {
                     t.list(&r.said, true);
@@ -347,25 +399,25 @@ impl RecordList {
 
     /// How many rows of `s` the store holds, and how many of them the filter passes.
     pub fn count(&self, s: Section) -> (usize, usize) {
-        self.tallies.get(&s).map_or((0, 0), |t| (t.held, t.passed))
+        let of = self.tallies.iter().filter(|(h, _)| h.section == s);
+        of.fold((0, 0), |n, (_, t)| (n.0 + t.held, n.1 + t.passed))
     }
 
-    /// The sections that show their heading alone.
-    fn folds(&self) -> &BTreeSet<Section> {
+    /// The headings whose rows are not shown.
+    fn folds(&self) -> &BTreeSet<Heading> {
         &self.folded[usize::from(!self.words.is_empty())]
     }
 
-    /// Each section that lists a row, in the list's order.
-    fn sections(&self) -> impl Iterator<Item = (Section, &Tally)> {
-        let listed = self.tallies.iter().filter(|(_, t)| t.passed > 0);
-        listed.map(|(s, t)| (*s, t))
+    /// Each heading a listed row stands under, in the list's order.
+    fn headings(&self) -> impl Iterator<Item = (&Heading, &Tally)> {
+        self.tallies.iter().filter(|(_, t)| t.passed > 0)
     }
 
     /// How many rows the list shows, each section's heading and the rows of those not folded.
     fn total(&self) -> usize {
-        self.sections()
+        self.headings()
             .map(|(s, t)| {
-                1 + if self.folds().contains(&s) {
+                1 + if self.folds().contains(s) {
                     0
                 } else {
                     t.passed
@@ -380,8 +432,8 @@ impl RecordList {
         // The list's position of the section's heading.
         let mut at = 0;
         let mut places = self.list.iter().peekable();
-        for (s, t) in self.sections() {
-            let folded = self.folds().contains(&s);
+        for (s, t) in self.headings() {
+            let folded = self.folds().contains(s);
             let said = |p: &Place| &self.records[&p.3].said;
             let one = said(places.peek().expect("a section lists its rows"));
             let common = t.common(one);
@@ -739,7 +791,7 @@ impl RecordList {
                     RowRef::Section(s) => {
                         let folds = &mut self.folded[usize::from(!self.words.is_empty())];
                         if !folds.remove(s) {
-                            folds.insert(*s);
+                            folds.insert(s.clone());
                         }
                         self.first = self.first.min(self.total().saturating_sub(1));
                     }
@@ -836,6 +888,13 @@ mod tests {
     }
 
     /// `row` in `feed`, a record in an endpoint of its own as the zone states it.
+    /// The API list of a person on `https://www.a.test/`.
+    fn api_list() -> RecordList {
+        let mut l = RecordList::new(Tab::Api);
+        l.on_page("https://www.a.test/");
+        l
+    }
+
     fn put(feed: &mut Feed, row: Row) {
         if let Row::Api(a) = &row {
             feed.upsert(Row::Group(Box::new(GroupRow {
@@ -853,8 +912,9 @@ mod tests {
     }
 
     fn endpoint_of(a: &ApiRow) -> GroupKey {
+        let to = Url::parse(a.resolved.as_ref().unwrap_or(&a.partition)).unwrap();
         GroupKey {
-            origin: "https://a.test".to_owned(),
+            origin: to.origin().ascii_serialization(),
             method: "GET".to_owned(),
             template: vec![Part::Literal(a.identity.digest.to_string())],
             operation: None,
@@ -990,7 +1050,7 @@ mod tests {
     /// leaves the list.
     #[test]
     fn requests_sort_and_fold_from_the_feed() {
-        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let (mut feed, mut l) = (Feed::default(), api_list());
         for (d, a) in [(1, "/c"), (2, "/a"), (3, "/b")] {
             put(&mut feed, api(d, a));
         }
@@ -1009,7 +1069,7 @@ mod tests {
     /// its heading alone.
     #[test]
     fn the_filter_and_the_folds() {
-        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let (mut feed, mut l) = (Feed::default(), api_list());
         put(&mut feed, api(1, "/users"));
         let Row::Api(mut post) = api(2, "/orders") else {
             unreachable!()
@@ -1046,7 +1106,7 @@ mod tests {
     /// loaded each under a folded heading, and its copy is the request as it was sent.
     #[test]
     fn what_the_page_sent() {
-        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let (mut feed, mut l) = (Feed::default(), api_list());
         put(&mut feed, api(1, "/orders"));
         feed.upsert(sent(RequestKind::Call, "orders"));
         feed.upsert(sent(RequestKind::Page, "home"));
@@ -1117,7 +1177,7 @@ mod tests {
     /// it under another endpoint.
     #[test]
     fn an_endpoint_is_one_row() {
-        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let (mut feed, mut l) = (Feed::default(), api_list());
         let Row::Observed(mut page) = sent(RequestKind::Call, "orders") else {
             unreachable!()
         };
@@ -1192,11 +1252,55 @@ mod tests {
         assert_eq!(l.count(Section::Requests), (3, 3));
     }
 
+    /// The page's own site's requests stand first and each other site's under a heading of its own, by the registrable
+    /// domain, and all of them count as requests; where the person moves on to another site, that one's stand first.
+    #[test]
+    fn requests_stand_by_the_site_they_go_to() {
+        let (mut feed, mut l) = (Feed::default(), api_list());
+        for (d, a) in [
+            (1, "https://x.example.co.uk/1"),
+            (2, "https://api.a.test/2"),
+            (3, "https://example.co.uk/3"),
+            (4, "https://b.test/4"),
+        ] {
+            let Row::Api(mut a) = api(d, a) else {
+                unreachable!()
+            };
+            a.resolved = Some(a.address.clone());
+            put(&mut feed, Row::Api(a));
+        }
+        l.fold(&feed);
+        let shown = l.view(room(99), &feed, &[]);
+        assert_eq!(
+            mains(&shown),
+            [
+                "\u{25be} Requests (1)",
+                "https://api.a.test/2",
+                "\u{25be} Requests to b.test (1)",
+                "https://b.test/4",
+                "\u{25be} Requests to example.co.uk (2)",
+                "https://example.co.uk/3",
+                "https://x.example.co.uk/1",
+            ]
+        );
+        assert_eq!(l.count(Section::Requests), (4, 4));
+        l.act(PanelIntent::Row(4), &shown).unwrap();
+        assert_eq!(l.view(room(99), &feed, &[]).total, 5);
+        assert!(!l.on_page("https://a.test/other"));
+        assert!(l.on_page("https://b.test/"));
+        let shown = l.view(room(99), &feed, &[]);
+        assert_eq!(
+            mains(&shown)[1..3],
+            ["https://b.test/4", "\u{25be} Requests to a.test (1)"]
+        );
+        assert_eq!(l.count(Section::Requests), (4, 4));
+    }
+
     /// A batch states several operations at one address, so it stands in the row of each, named by it, and still in one where
     /// another has gone.
     #[test]
     fn a_batch_stands_in_the_row_of_each_operation() {
-        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let (mut feed, mut l) = (Feed::default(), api_list());
         let Row::Api(a) = api(1, "/gql") else {
             unreachable!()
         };
@@ -1255,7 +1359,7 @@ mod tests {
     /// neither. An operation is named beside the address it shares.
     #[test]
     fn a_guess_is_split_and_put_together() {
-        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let (mut feed, mut l) = (Feed::default(), api_list());
         let part = |name: &str, basis: Basis| Part::Param {
             before: String::new(),
             behind: String::new(),
@@ -1334,7 +1438,7 @@ mod tests {
     /// out of the count of requests; a filter looks into it, and what is folded while it is set is forgotten with it.
     #[test]
     fn what_names_no_endpoint_is_folded() {
-        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let (mut feed, mut l) = (Feed::default(), api_list());
         for (d, address, kind) in [
             (1, "/orders", RequestKind::Call),
             (2, "/home", RequestKind::Page),
@@ -1393,7 +1497,7 @@ mod tests {
                 assert_eq!(shown, whole[first..whole.len().min(first + 7)], "{first}");
             }
             if !folded {
-                l.folded[0].insert(Section::Proven);
+                l.folded[0].insert(all_of(Section::Proven));
             }
         }
         l.folded[0].clear();
@@ -1420,7 +1524,7 @@ mod tests {
     /// What the panel did not offer is refused, and the pager moves by what it showed.
     #[test]
     fn intents_against_what_was_shown() {
-        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let (mut feed, mut l) = (Feed::default(), api_list());
         for (d, a) in [(1, "/c"), (2, "/a"), (3, "/b")] {
             put(&mut feed, api(d, a));
         }
@@ -1446,7 +1550,7 @@ mod tests {
     /// refuses the list's intents, says when its record has gone, and goes back to the list with the record still selected.
     #[test]
     fn a_records_detail() {
-        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
+        let (mut feed, mut l) = (Feed::default(), api_list());
         put(&mut feed, api(1, "/s"));
         l.fold(&feed);
         let shown = l.view(room(2), &feed, &[]);
