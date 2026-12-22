@@ -985,6 +985,12 @@ static FlowAcct *g_ix_fams;   /* the families holding an indexed member, linked 
 static long g_ix_fams_n;      /* …how many */
 static long g_ix_n[FLOW_SHARES_N];        /* members in the index, by share: the runnable order (flow_in_order) */
 static long g_ix_never_n[FLOW_SHARES_N];  /* …of those, the ones never dispatched (`picks == 0`) */
+static long share_sum(const long n[FLOW_SHARES_N]) {
+    long s = 0;
+
+    for (int k = 0; k < FLOW_SHARES_N; k++) s += n[k];
+    return s;
+}
 /* One division of the thread between two sides, 0 and 1 (flow_share_dispatch): the side served last, whether both
    could run then, the work side 0 received beyond side 1, the largest step either was charged, what the side in
    service ran since it took the thread, re-executions apart, and the re-executions with the most one turn ran. */
@@ -1466,8 +1472,8 @@ void flow_registry_init(const char *doc_name) {
            "registry without taking the first one down");
     /* And the order's index drained with it: every departure takes its member out (flow_remove), so a drained
        frontier leaves no family listed, no member counted and no host-owed member waiting to be re-admitted. */
-    DCHECK(g_ix_fams == NULL && g_ix_n[0] + g_ix_n[1] + g_ix_n[2] == 0 &&
-               g_ix_never_n[0] + g_ix_never_n[1] + g_ix_never_n[2] == 0 && g_owed_head == NULL && g_holds_n == 0 &&
+    DCHECK(g_ix_fams == NULL && share_sum(g_ix_n) == 0 && share_sum(g_ix_never_n) == 0 && g_owed_head == NULL &&
+               g_holds_n == 0 &&
                g_sx_fams[SX_BYTES] == NULL && g_sx_n[SX_BYTES] == 0 && g_sx_fams[SX_CHAIN] == NULL &&
                g_sx_n[SX_CHAIN] == 0,
            "the flow registry is coming up over an order's index or a record index that still holds members — a "
@@ -8633,7 +8639,7 @@ static void flow_ix_check(void) {
     for (const Flow *o = g_owed_head; o; o = o->owed_next) owed--;
     for (const FlowAcct *f = g_ix_fams; f; f = f->ix_fnext) listed++;
     {
-        const long ix_n = g_ix_n[0] + g_ix_n[1], ix_never_n = g_ix_never_n[0] + g_ix_never_n[1];
+        const long ix_n = share_sum(g_ix_n), ix_never_n = share_sum(g_ix_never_n);
 
         DCHECKF(classes_n == ix_n && classes_never == ix_never_n,
                 "the order's index classes count %ld member(s), %ld never dispatched, against %ld and %ld indexed — a "
