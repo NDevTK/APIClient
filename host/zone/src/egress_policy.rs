@@ -25,7 +25,22 @@ pub enum Role {
     Solving,
 }
 
-/// Who answers an act, computed by the decision from the role and the act's stated facts.
+/// Who asks: an instance, by the role its registry record stamps, or the person, whose click on the solver panel's Send
+/// sends one request the zone composed. An instance's role is a `Role`, which has no word for the second, so no
+/// instance's act can be judged as the person's send.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Asker {
+    Instance(Role),
+    PersonSend,
+}
+
+impl From<Role> for Asker {
+    fn from(role: Role) -> Asker {
+        Asker::Instance(role)
+    }
+}
+
+/// Who answers an act, computed by the decision from the asker and the act's stated facts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Answerer {
     /// The person's instance performs it: it leaves where admitted, and its answer is the observed world's.
@@ -33,6 +48,9 @@ pub enum Answerer {
     /// A solving instance re-executes an act of the person's unforced run: the person's record of that act
     /// answers it, whatever its admission, and it never leaves.
     Record,
+    /// The person's send from the solver panel: it leaves each time, whatever was already answered, and its answer is the
+    /// panel's to show and the tool's acts' to be answered from, never the observed world's.
+    Send,
     /// The tool's own act (a forced, driven or pinned path, or a document one reached): an identical observed
     /// act's record answers it where one exists; otherwise it leaves only where admitted.
     Tool,
@@ -167,12 +185,12 @@ pub fn marks_contract(
     Ok(())
 }
 
-/// The facts one request is judged on. `role`, `actor` and `doc` are the zone's own; provenance, witness,
+/// The facts one request is judged on. `asker`, `actor` and `doc` are the zone's own; provenance, witness,
 /// drive and the parts' classes are the asking engine's statement, labels a record shows and a grant may name.
 /// `headers` is the class of each header value (concrete, example or unknown), or None for a request whose
 /// caller holds no list.
 pub struct Facts<'a> {
-    pub role: Role,
+    pub asker: Asker,
     pub url: &'a str,
     /// Fetch §2.2.5 Requests' destination.
     pub destination: &'a str,
@@ -238,12 +256,12 @@ struct SignalDecl {
 /// The registry, in the order a surface shows it and a refusal names a row the deciding rule does not; each
 /// declaration states what its values mean, and `signal_vector` computes them.
 const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
-    // The asking instance's role, which the zone stamps. No grant names it: the person's acts need none, and
-    // every grant is one for the tool's own acts.
+    // The asking instance's role, which the zone stamps, or the person's send from the solver panel. No grant names it:
+    // the person's acts need none, and every grant is one for the tool's own acts.
     SignalDecl {
         name: "role",
         gates: false,
-        values: &["person", "solving"],
+        values: &["person", "solving", "person-send"],
         never: &[],
         default_only: &[],
     },
@@ -372,6 +390,8 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
 ];
 
 const METHOD_OTHER: usize = 7;
+/// `person-send` in the role signal's value space, after each `Role`.
+const SEND_ROLE: usize = 2;
 
 fn value_index(s: &SignalDecl, value: &str) -> Option<usize> {
     s.values.iter().position(|&v| v == value)
@@ -384,7 +404,7 @@ struct DefaultArm {
     why: &'static str,
 }
 
-const ARMS: [DefaultArm; 2] = [
+const ARMS: [DefaultArm; 3] = [
     DefaultArm {
         when: &[(Signal::Reaches, &["attacker-site"])],
         why: "the request reaches the attacker site, which this zone answers itself as the attacker's server, and no \
@@ -394,6 +414,10 @@ const ARMS: [DefaultArm; 2] = [
         when: &[(Signal::Role, &["person"])],
         why: "the person's own instance made this request: the person named the address, or the page they navigated \
               to made it on the one run that instance executes — this browser being a browser",
+    },
+    DefaultArm {
+        when: &[(Signal::Role, &["person-send"])],
+        why: "the person sent this one request from the solver panel, as the zone composed and showed it",
     },
 ];
 
@@ -797,7 +821,10 @@ impl Zone {
             "a document record states `observed` with a drive or witness mark"
         );
         let mut v: Vector = [0; SIGNAL_COUNT];
-        v[Signal::Role as usize] = f.role as usize;
+        v[Signal::Role as usize] = match f.asker {
+            Asker::Instance(role) => role as usize,
+            Asker::PersonSend => SEND_ROLE,
+        };
         v[Signal::Destination as usize] = destination_index(f.destination);
         v[Signal::Actor as usize] =
             if f.actor == Actor::Page && (f.driven == Driven::Driven || f.doc.driven) {
@@ -893,6 +920,8 @@ impl Zone {
     fn answerer(&self, v: &Vector) -> Answerer {
         if v[Signal::Role as usize] == Role::Person as usize {
             Answerer::Person
+        } else if v[Signal::Role as usize] == SEND_ROLE {
+            Answerer::Send
         } else if Zone::holds(&UNFORCED, &self.unforced_masks, v) {
             Answerer::Record
         } else {
@@ -976,7 +1005,7 @@ impl Zone {
             String::from("about:blank")
         };
         self.decide(&Facts {
-            role,
+            asker: role.into(),
             url: &url,
             destination: "",
             provenance: marks.provenance,
@@ -1022,7 +1051,7 @@ mod tests {
     /// undriven, with every part concrete.
     fn own_act<'a>(role: Role, destination: &'a str) -> Facts<'a> {
         Facts {
-            role,
+            asker: role.into(),
             url: "https://app.test/api/x",
             destination,
             provenance: Reach::Derived,
@@ -1121,6 +1150,41 @@ mod tests {
         );
     }
 
+    /// The person's send leaves with any method and with credentials under the unconfigured default, unless a part has no
+    /// bytes; the same request of an instance of either role is no send, so a solving instance's is refused.
+    #[test]
+    fn a_persons_send_is_no_instances() {
+        let mut zone = Zone::new();
+        zone.stated();
+        let forced_post = |asker: Asker| Facts {
+            asker,
+            provenance: Reach::Forced,
+            driven: Driven::Driven,
+            body: Body::Example,
+            method: "POST",
+            ..own_act(Role::Solving, "")
+        };
+        let d = decided(&zone, &forced_post(Asker::PersonSend));
+        assert_eq!(d.answerer, Answerer::Send);
+        assert!(d.may_leave() && matches!(d.admitted, Admission::Default(2, _)));
+        assert_eq!(d.relied_grant(), None);
+        let unfilled = Facts {
+            body: Body::Unknown,
+            ..forced_post(Asker::PersonSend)
+        };
+        assert_eq!(
+            decided(&zone, &unfilled).admitted,
+            Admission::Refused(Signal::Bytes)
+        );
+        for role in [Role::Person, Role::Solving] {
+            let d = decided(&zone, &forced_post(role.into()));
+            assert_ne!(d.answerer, Answerer::Send, "{role:?}");
+            assert_eq!(d.may_leave(), role == Role::Person);
+        }
+        zone.widen(ORIGIN);
+        assert!(!decided(&zone, &forced_post(Role::Solving.into())).may_leave());
+    }
+
     /// Over every value the asking engine can state about its act (provenance, witness, drive, the parts'
     /// classes) beside every record the zone keeps of the asking document, and every host-stamped fact: whether an
     /// act may reach another party is decided by the role, the origin and the person's grant there. A stated value
@@ -1190,7 +1254,7 @@ mod tests {
                                                         for body in [Body::None, Body::Unknown] {
                                                             for headers in header_lists {
                                                                 let f = Facts {
-                                                                    role,
+                                                                    asker: role.into(),
                                                                     url,
                                                                     destination,
                                                                     provenance,

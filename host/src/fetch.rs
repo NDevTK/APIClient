@@ -35,8 +35,9 @@ use apiclient_zone::cors::{
 };
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
-    ALL_SIGNALS, Actor, Admission, Answerer, Body, Bytes, Decision, DocRecord, Driven, Facts,
-    Pinned, Reach, Role, Signal, Vector, Zone, signal_name, signal_usable, signal_value_name,
+    ALL_SIGNALS, Actor, Admission, Answerer, Asker, Body, Bytes, Decision, DocRecord, Driven,
+    Facts, Pinned, Reach, Role, Signal, Vector, Zone, signal_name, signal_usable,
+    signal_value_name,
 };
 use apiclient_zone::egress_url::widenable;
 
@@ -105,9 +106,9 @@ pub struct FetchRequest {
     /// leaves no sooner.
     pub not_before: Instant,
     pub client: Option<DocumentRecord>,
-    /// The asking instance's role, which the zone's registry stamps (Registry::role); a navigation the person
-    /// typed is the person's.
-    pub role: Role,
+    /// Who asks: the asking instance, by the role the zone's registry stamps (Registry::role), or the person's send. A
+    /// navigation the person typed is their instance's.
+    pub asker: Asker,
     /// Whether a redirect ends the fetch with `Outcome::Redirect`, for its asker to judge the target before it is
     /// requested: an instance's navigation, whose policies the instance holds.
     pub asks_redirects: bool,
@@ -453,7 +454,7 @@ pub struct Refusal {
 /// An owned copy of the facts one request was judged on (egress_policy's Facts).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RecordedFacts {
-    role: Role,
+    asker: Asker,
     url: String,
     destination: String,
     provenance: Reach,
@@ -471,7 +472,7 @@ struct RecordedFacts {
 impl RecordedFacts {
     fn of(f: &Facts<'_>) -> RecordedFacts {
         RecordedFacts {
-            role: f.role,
+            asker: f.asker,
             url: f.url.to_owned(),
             destination: f.destination.to_owned(),
             provenance: f.provenance,
@@ -489,7 +490,7 @@ impl RecordedFacts {
 
     fn facts(&self) -> Facts<'_> {
         Facts {
-            role: self.role,
+            asker: self.asker,
             url: &self.url,
             destination: &self.destination,
             provenance: self.provenance,
@@ -1374,13 +1375,13 @@ impl ZoneFetch {
     /// One exchange started, as its answerer says. An act identical to one already answered is never sent
     /// again: the tool's is answered from that answer's record, the person's or the tool's own, or once an
     /// identical send that is out is answered; a re-execution is answered only from the person's record, and
-    /// otherwise waits for the person's instance to perform it. The person's own act goes by Fetch §4.6 HTTP-network-or-cache fetch, its
+    /// otherwise waits for the person's instance to perform it. The person's send leaves at each click. The person's own act goes by Fetch §4.6 HTTP-network-or-cache fetch, its
     /// fields composed with the HTTP cache's validators, and is recorded; the tool's admitted act by the network
-    /// alone, the observed world's cache neither read nor written. Whoever asks, an admitted act waits here until real
+    /// alone, as the person's send does, the observed world's cache neither read nor written. Whoever asks, an admitted act waits here until real
     /// time reaches the moment its world's clock asked for it, so no server receives a page's requests faster than a
     /// browser would send them; one identical to it answered meanwhile answers it.
     fn start(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, x: Exchange) {
-        if x.answerer != Answerer::Person {
+        if matches!(x.answerer, Answerer::Tool | Answerer::Record) {
             if let Some((a, grant)) = self.recorded_for(&x) {
                 self.relied(id, grant.as_ref());
                 return self.answered(net, id, leg, Ok((a, None)));
@@ -1405,10 +1406,14 @@ impl ZoneFetch {
         }
         if let Some(refusal) = x.refusal.clone() {
             let token = refusal.token();
-            if x.answerer == Answerer::Person {
-                self.record_passive(id, leg, &x, PassiveOutcome::Declined(token.clone()));
-            } else {
-                self.record_refused(id, leg, &x, refusal);
+            match x.answerer {
+                Answerer::Person => {
+                    self.record_passive(id, leg, &x, PassiveOutcome::Declined(token.clone()));
+                }
+                Answerer::Tool => self.record_refused(id, leg, &x, refusal),
+                // The panel that asked shows the person why.
+                Answerer::Send => {}
+                Answerer::Record => unreachable!("a re-execution waits for the person's record"),
             }
             return self.answered(net, id, leg, Err(Stop::Declined(token)));
         }
@@ -1522,8 +1527,8 @@ impl ZoneFetch {
         // where the egress decision admitted it credentialed (docs/net-stack-design.md §3).
         let credentials = match x.answerer {
             Answerer::Person => CredentialState::Credentialed,
-            Answerer::Tool if x.act.credentialed => CredentialState::Credentialed,
-            Answerer::Tool => CredentialState::Uncredentialed,
+            Answerer::Tool | Answerer::Send if x.act.credentialed => CredentialState::Credentialed,
+            Answerer::Tool | Answerer::Send => CredentialState::Uncredentialed,
             Answerer::Record => {
                 unreachable!("a re-execution is answered from its record, never sent")
             }
@@ -1680,9 +1685,11 @@ impl ZoneFetch {
         } else {
             // Fetch §4.1 Main fetch step 12: the use-CORS-preflight flag, or the unsafe-request flag with a
             // method that is not CORS-safelisted or a CORS-unsafe request-header name.
-            preflight = r.use_cors_preflight
-                || (r.unsafe_request
-                    && (!safelisted_method(&f.method) || has_unsafe_request_header(&pairs)));
+            // The person's send is the one request they were shown, so it asks no permission first.
+            preflight = r.asker != Asker::PersonSend
+                && (r.use_cors_preflight
+                    || (r.unsafe_request
+                        && (!safelisted_method(&f.method) || has_unsafe_request_header(&pairs))));
             Tainting::Cors
         };
         let include_credentials = r.credentials == "include"
@@ -1693,7 +1700,7 @@ impl ZoneFetch {
             Some(classes.as_slice())
         };
         let facts = Facts {
-            role: r.role,
+            asker: r.asker,
             url: current.as_str(),
             destination: &r.destination,
             provenance: r.provenance,
@@ -1954,8 +1961,10 @@ impl ZoneFetch {
             }
         }
         let current = &h.current;
-        // Fetch §4.4 HTTP fetch: a CORS-tainted request's response passes the CORS check, a redirect's too.
+        // Fetch §4.4 HTTP fetch: a CORS-tainted request's response passes the CORS check, a redirect's too. The reply to
+        // the person's send is read by the person and no page.
         if f.tainting == Tainting::Cors
+            && f.r.asker != Asker::PersonSend
             && !cors_check(
                 get(&reply.headers, "Access-Control-Allow-Origin").as_deref(),
                 get(&reply.headers, "Access-Control-Allow-Credentials").as_deref(),
@@ -2289,7 +2298,7 @@ pub(crate) mod tests {
                 Instant::now(),
             )
             .f;
-        forced.r.role = Role::Solving;
+        forced.r.asker = Role::Solving.into();
         let Ok((h, _)) = z.hop_facts(&mut forced) else {
             panic!("a forced arm's request was not recorded");
         };
@@ -2309,10 +2318,38 @@ pub(crate) mod tests {
         assert!(z.sends.is_empty());
     }
 
+    /// The person's send of a request a solving world was refused goes as the zone composes it from the document it
+    /// speaks as, its own request and no preflight before it; the solving world's stays refused.
+    #[test]
+    fn a_persons_send_leaves_where_a_solving_worlds_request_does_not() {
+        let mut z = zone_fetch();
+        let mut f = paused_at("https://b.test/x")
+            .asked_by(
+                (Reach::Forced, Driven::Driven, Pinned::Unpinned),
+                Instant::now(),
+            )
+            .f;
+        f.r.mode = Mode::Cors;
+        f.r.unsafe_request = true;
+        f.method = "DELETE".to_owned();
+        f.r.asker = Role::Solving.into();
+        let Ok((h, preflight)) = z.hop_facts(&mut f) else {
+            panic!("a solving world's request was not judged");
+        };
+        assert!(h.refusal.is_some() && h.answerer == Answerer::Tool);
+        assert!(preflight.is_some_and(|x| x.refusal.is_some()));
+        f.r.asker = Asker::PersonSend;
+        let Ok((h, preflight)) = z.hop_facts(&mut f) else {
+            panic!("the person's send was not judged");
+        };
+        assert!(h.refusal.is_none() && h.answerer == Answerer::Send && h.grant.is_none());
+        assert!(preflight.is_none());
+    }
+
     /// The refusal of a solving world's GET with `provenance` and `doc` as `z`'s policy decides it.
     fn refusal_of_get(z: &ZoneFetch, provenance: Reach, doc: Reach) -> Refusal {
         let f = Facts {
-            role: Role::Solving,
+            asker: Role::Solving.into(),
             url: "https://a.test/x",
             destination: "document",
             provenance,

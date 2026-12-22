@@ -97,7 +97,7 @@ pub fn seed_request(seed: &str, cache_mode: CacheMode) -> FetchRequest {
         cache_mode,
         not_before: Instant::now(),
         client: None,
-        role: Role::Person,
+        asker: Role::Person.into(),
         asks_redirects: false,
     }
 }
@@ -324,7 +324,7 @@ pub fn pay_line(
             cache_mode: CacheMode::Default,
             not_before,
             client: Some(doc.clone()),
-            role,
+            asker: role.into(),
             asks_redirects: false,
         },
         Some(seated.top_level_site.clone()),

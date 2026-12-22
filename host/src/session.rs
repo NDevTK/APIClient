@@ -318,7 +318,7 @@ fn navigation_request(
         cache_mode: CacheMode::Default,
         not_before,
         client: Some(client.record.clone()),
-        role,
+        asker: role.into(),
         asks_redirects: false,
     }
 }
@@ -4533,7 +4533,7 @@ impl Session {
         request.provenance = r.provenance;
         request.driven = r.driven;
         request.pinned = r.pinned;
-        request.role = Role::Solving;
+        request.asker = Role::Solving.into();
         let id = self.zone.begin(&mut self.net, request, None);
         eprintln!(
             "[host] @ROUTESEED {}",
