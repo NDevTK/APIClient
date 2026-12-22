@@ -39,7 +39,7 @@ int input_hit_test_run(JSContext *ctx, JSStepHdr *hdr, InputHitTest *h, double x
     if (rc) return rc;
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(h->job);
-    done = layout_job_drive_begin_resting(&d) && hit_test_ask(&h->hit, &d);
+    done = layout_job_drive_begin_resting(&d) && hit_test_ask(ctx, &h->hit, &d);
     layout_job_drive_end(&d);
     layout_job_leave(h->job);
     rest_unit_end();

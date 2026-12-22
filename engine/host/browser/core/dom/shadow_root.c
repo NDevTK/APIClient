@@ -64,6 +64,7 @@
 #include "core/agent_state.h"
 #include "core/css/style_sheet_list.h"
 #include "core/dom/document.h"
+#include "core/dom/document_view.h"
 #include "core/dom/document_fragment.h"
 #include "core/dom/element.h"
 #include "core/dom/node.h"
@@ -989,6 +990,7 @@ void shadow_root_install_proto(JSContext *ctx)
     fullscreen_install_shadow_root_members(ctx, proto);
     /* Web Animations §6.10's DocumentOrShadowRoot getAnimations(), the same member Document carries. */
     animatable_install_document_or_shadow_root_members(ctx, proto);
+    document_view_install_shadow_root_members(ctx, proto);
     /* CSSOM §6.2.3's `styleSheets` — the SAME mixin member Document carries, over a DIFFERENT list: §6.2's
        collection belongs to "the document OR SHADOW ROOT", and a `<style>` whose root is this shadow root is
        in this one. That is why the member is installed here rather than inherited: DocumentFragment does not

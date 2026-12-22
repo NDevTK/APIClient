@@ -19,6 +19,8 @@
 
 #include <lexbor/dom/dom.h>
 
+#include "quickjs.h"
+
 struct LayoutJobDrive;
 
 /* A hit test in progress: the walk's next node and the frontmost target so far. The nodes are the running
@@ -28,15 +30,23 @@ typedef struct {
     const lxb_dom_node_t *root;
     const lxb_dom_node_t *at;      /* the next node to consider; NULL once the walk has ended */
     lxb_dom_element_t *front;      /* the frontmost target so far; NULL while none */
+    bool every;                    /* begun with hit_test_begin_every: each target is kept, not the frontmost alone */
+    lxb_dom_element_t **hits;      /* every target so far, back to front; js_malloc'd, owned, for the caller's visit */
+    size_t nhits, cap;
 } HitTest;
 
 /* Starts a hit test of the boxes of the tree under `root` (an element) at client point (x, y). */
 void hit_test_begin(HitTest *h, const lxb_dom_node_t *root, double x, double y);
+/* Starts one that keeps every box that would be a target were nothing over it (elementsFromPoint()'s question). */
+void hit_test_begin_every(HitTest *h, const lxb_dom_node_t *root, double x, double y);
 /* Walks on under the caller's resting drive `d` on its entered layout job: false when the drive rested, and the
-   caller rests and asks again; true once every box has been tested. */
-bool hit_test_ask(HitTest *h, struct LayoutJobDrive *d);
+   caller rests and asks again; true once every box has been tested. `ctx` allocates the kept targets. */
+bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d);
 /* The target after hit_test_ask answered true: the frontmost box's element (a generated box's originating element),
    NULL when no box is a target. */
 lxb_dom_element_t *hit_test_target(const HitTest *h);
+/* The same for the `i`th kept target from the front, below hit_test_count. */
+size_t hit_test_count(const HitTest *h);
+lxb_dom_element_t *hit_test_at(const HitTest *h, size_t i);
 
 #endif

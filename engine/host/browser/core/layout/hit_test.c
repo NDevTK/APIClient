@@ -22,6 +22,37 @@ void hit_test_begin(HitTest *h, const lxb_dom_node_t *root, double x, double y)
     *h = (HitTest){ .x = x, .y = y, .root = root, .at = root, .front = NULL };
 }
 
+void hit_test_begin_every(HitTest *h, const lxb_dom_node_t *root, double x, double y)
+{
+    hit_test_begin(h, root, x, y);
+    h->every = true;
+}
+
+/* Keeps `el` at its place in the painting order. The walk is in tree order, so most targets go last. */
+static void hit_test_keep(JSContext *ctx, HitTest *h, lxb_dom_element_t *el)
+{
+    size_t lo = 0, hi = h->nhits;
+
+    if (h->nhits == h->cap) {
+        size_t cap = h->cap ? h->cap * 2 : 8;
+        void *p = js_realloc(ctx, h->hits, cap * sizeof *h->hits);
+
+        CHECK(p != NULL, "out of memory keeping a hit test's targets");
+        h->hits = p;
+        h->cap = cap;
+    }
+    if (hi > 0 && stacking_order_compare(h->hits[hi - 1], el) < 0) lo = hi;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+
+        if (stacking_order_compare(h->hits[mid], el) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    memmove(h->hits + lo + 1, h->hits + lo, (h->nhits - lo) * sizeof *h->hits);
+    h->hits[lo] = el;
+    h->nhits++;
+}
+
 /* Whether one of `el`'s client rectangles (asked in this activation) contains the point, a box with one rectangle to
    its border's curve (css-backgrounds-3 §4.3 "Corner Clipping": "the area outside the curve of the border edge does not
    accept pointer events on behalf of the element"). Decided on the rectangles' examples, as every C comparison over a
@@ -71,7 +102,7 @@ static bool ht_generated_asks(const lxb_dom_node_t *n)
            generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER);
 }
 
-bool hit_test_ask(HitTest *h, struct LayoutJobDrive *d)
+bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d)
 {
     while (h->at) {
         const lxb_dom_node_t *n = h->at;
@@ -90,23 +121,41 @@ bool hit_test_ask(HitTest *h, struct LayoutJobDrive *d)
         if (element_view_has_box(n)) {
             if (!element_view_client_rects_ask(el, d) || !clip_chain_ask(el, CLIP_CHAIN_BOX, d)) return false;
             if (hit_test_contains(h, el) && hit_test_unclipped(h, el) && !css_computed_keyword_is(el, "pointer-events", CSS_KEYWORD_NONE) &&
-                css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE) &&
-                (h->front == NULL || stacking_order_compare(h->front, el) < 0))
-                h->front = el;
+                css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) {
+                if (h->every) hit_test_keep(ctx, h, el);
+                else if (h->front == NULL || stacking_order_compare(h->front, el) < 0) h->front = el;
+            }
         }
         h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, true);
     }
     return true;
 }
 
+/* The element a target box answers for. A generated box's target is its originating element, which is the event target a browser dispatches
+   to (Chrome 155: elementFromPoint over an absolutely positioned ::after answers its originating element). */
+static lxb_dom_element_t *hit_test_element_of(lxb_dom_element_t *box)
+{
+    const PseudoElement *pe = pseudo_element_from(box);
+
+    return pe != NULL ? pe->originating : box;
+}
+
 lxb_dom_element_t *hit_test_target(const HitTest *h)
 {
-    const PseudoElement *pe;
+    DCHECK(h->at == NULL && !h->every, "a hit test's frontmost target was read before its walk ended, or of one that "
+                                       "keeps every target");
+    return h->front != NULL ? hit_test_element_of(h->front) : NULL;
+}
 
-    DCHECK(h->at == NULL, "a hit test's target was read before its walk ended");
-    /* A generated box's target is its originating element, which is the event target a browser dispatches to
-       (Chrome 155: elementFromPoint over an absolutely positioned ::after answers its originating element,
-       css15-chrome/gen2.html in the lane scratchpad). */
-    pe = h->front != NULL ? pseudo_element_from(h->front) : NULL;
-    return pe != NULL ? pe->originating : h->front;
+size_t hit_test_count(const HitTest *h)
+{
+    DCHECK(h->at == NULL && h->every, "a hit test's targets were counted before its walk ended, or of one that keeps "
+                                      "the frontmost alone");
+    return h->nhits;
+}
+
+lxb_dom_element_t *hit_test_at(const HitTest *h, size_t i)
+{
+    DCHECKF(i < hit_test_count(h), "target %zu of a hit test that kept %zu was read", i, h->nhits);
+    return hit_test_element_of(h->hits[h->nhits - 1 - i]);
 }
