@@ -32190,8 +32190,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             "the step before the ask must retire nothing", st,
                             (unsigned long long)(js_flow_work_pos() - step_at - !reentered));
                     DCHECKF(!h->rested || st == JS_STEP_YIELD,
-                            "a step machine returned %d after the scheduler took a rest offered inside its step — "
-                            "the step suspends at a taken rest, so it yields there", st);
+                            "the step machine for %s (stage %u) returned %d after the scheduler took a rest offered "
+                            "inside its step — the step suspends at a taken rest, so it yields there",
+                            h->def != NULL && h->def->algorithm != NULL ? h->def->algorithm : "(no algorithm)",
+                            (unsigned)h->stage, st);
                     DCHECKF(g_flow_preempt_yes == rests_at || h->rested,
                             "the scheduler took %llu rests inside the step machine for %s (stage %u), which did not "
                             "mark it rested — its next entry would count the dispatch again, so its path's work "
