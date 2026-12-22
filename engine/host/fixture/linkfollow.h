@@ -43,8 +43,10 @@ static const char HTML_LINKUNK[] =
     "if (luHash.length > 2) luSet.hash = 'w';"
     "fetch('/api/lu/world?h=' + luSet.hash.slice(1) + '&s=' + luSet.search.slice(3));"
     "var luAny = document.createElement('a'); luAny.href = luHash; luAny.click(); fetch('/api/lu/any?r=ran');"
-    /* In a frame, since a navigation of this document would cancel the `javascript:` one of the link before. */
-    "var luGo = document.createElement('a'); luGo.href = '/api/lu/page?q=' + luHash; luGo.target = 'luF'; luGo.click();"
+    /* In a frame, since a navigation of this document would cancel the `javascript:` one of the link before, and from
+       another source, since a candidate ends at its search's second write (solver/solve.c's candidate_measured). */
+    "var luGo = document.createElement('a'); luGo.href = '/api/lu/page?q=' + location.search.slice(1);"
+    "luGo.target = 'luF'; luGo.click();"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
