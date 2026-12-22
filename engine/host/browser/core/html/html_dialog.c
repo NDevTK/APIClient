@@ -570,13 +570,9 @@ void html_dialog_removing_steps(JSContext *ctx, JSValueConst el)
     if (!dialog) return;
     /* Step 1. */
     if (dialog_has_open(dialog)) dialog_cleanup_steps(ctx, el);
-    /* Step 2. Immediately, since no rendering update would process a request for a node that is gone.
-
-       Named residual. Not covered: a dialog whose removal is already pending, which the top layer still
-       contains and top_layer_is_in does not count. Next diff builds: this test over top_layer_set_contains.
-       Absence shows as: `d.close(); d.remove()` in one task leaving the removed dialog as the one that blocks
-       its document until the next rendering update. */
-    if (top_layer_is_in(ctx, el)) top_layer_remove_immediately(ctx, el);
+    /* Step 2, whose test the removal makes. Immediately, since no rendering update would process a request for a node
+       that is gone. */
+    top_layer_remove_immediately(ctx, el);
     css_cascade_element_state_written(node_of(el));   /* `:modal` */
     ds_clear(ctx, el, DS_IS_MODAL);                                                            /* step 3 */
 }
@@ -1213,15 +1209,11 @@ static void dialog_show_modal_steps_12_to_15(JSContext *ctx, DialogShowState *s)
     css_cascade_element_state_written(node_of(s->subject));   /* `:modal` */
     ds_set(ctx, s->subject, DS_IS_MODAL, JS_TRUE);                                              /* step 13 */
     /* Step 14 is what step 15 makes true (html_dialog_blocked_by_modal_dialog). */
-    /* Step 15. "Contain" counts a dialog whose removal is pending, as in `d.close(); d.showModal();`.
-
-       Named residual. Not covered: that case, where the add is skipped, the removal stays pending, and the next
-       rendering update takes the open modal dialog out of the layer. Next diff builds: Chromium's reading,
-       which adds the subject again at the end and drops the pending removal (Document::AddToTopLayer,
-       159.0.8154.112), as top_layer_add does. Absence shows as: a dialog closed and reopened in one task that
-       is drawn without its backdrop. */
-    if (!top_layer_set_contains(ctx, s->subject)) top_layer_add(ctx, s->subject);
-    /* The dialog that blocks can be another one: when the add was skipped, a later dialog is still above this one. */
+    /* Step 15. The standard adds the subject only where the layer does not contain it, which leaves the removal of a
+       dialog closed in this task pending. Chromium drops that removal and adds the subject at the end
+       (Document::AddToTopLayer, 159.0.8154.112). */
+    if (!top_layer_is_in(ctx, s->subject)) top_layer_add(ctx, s->subject);
+    /* The dialog that blocks can be another one, above a subject already in the layer. */
     {
         JSValue doc = dialog_document_of(ctx, s->subject);
         JSValue blocking = html_dialog_blocked_by_modal_dialog(ctx, doc);

@@ -222,12 +222,7 @@ void top_layer_remove_immediately(JSContext *ctx, JSValueConst el)
     JS_FreeValue(ctx, doc);
 }
 
-/* §3.3: "An element el is in the top layer if el is contained in its node document's top layer but not
-   contained in its node document's pending top layer removals." BOTH sets are read, which is the whole of the
-   term — see top_layer.h for why the raw one-set predicate that stood here was the wrong question for its one
-   caller, and for the WPT document that settles it.
-   NEITHER SET IS MINTED. This is a QUESTION about a document, so an absent layer answers false rather than
-   leaving a property write on shared baseline state behind it — the same rule top_layer_collect states. */
+/* See top_layer.h. */
 bool top_layer_is_in(JSContext *ctx, JSValueConst el)
 {
     JSValue doc = tl_document_of(ctx, el);
@@ -239,20 +234,6 @@ bool top_layer_is_in(JSContext *ctx, JSValueConst el)
     JS_FreeValue(ctx, layer);
     JS_FreeValue(ctx, doc);
     return in;
-}
-
-/* §3's SET ITSELF, asked with Infra's `contain` — see top_layer.h for why this is BACK, what it is not, and
-   which one caller means it rather than §3.3's derived term. NEITHER SET IS MINTED, for the reason the
-   predicate above states: this is a question about a document. */
-bool top_layer_set_contains(JSContext *ctx, JSValueConst el)
-{
-    JSValue doc = tl_document_of(ctx, el);
-    JSValue layer = tl_set(ctx, doc, g_atom_layer, false);
-    bool contains = tl_index_of(ctx, layer, el) >= 0;
-
-    JS_FreeValue(ctx, layer);
-    JS_FreeValue(ctx, doc);
-    return contains;
 }
 
 /* §3's ORDER, READ — see top_layer.h for why the walk lives here, why "topmost" is the LAST member, why it

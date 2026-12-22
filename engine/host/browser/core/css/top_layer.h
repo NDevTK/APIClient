@@ -41,56 +41,11 @@ void top_layer_add(JSContext *ctx, JSValueConst el);
 void top_layer_request_removal(JSContext *ctx, JSValueConst el);
 void top_layer_remove_immediately(JSContext *ctx, JSValueConst el);
 
-/* §3.3's FIRST DERIVED CONCEPT, VERBATIM: "An element el is in the top layer if el is contained in its node
-   document's top layer but not contained in its node document's pending top layer removals."
-   IT ARRIVED WITH ITS CONSUMER, AND THE CONSUMER WAS ALREADY WRITTEN AGAINST THE WRONG PREDICATE. What stood
-   here was `top_layer_contains`, the RAW SET MEMBERSHIP, exported for exactly one caller — HTML §6.12 The
-   popover attribute's show popover step 6, "Assert: element is not in document's top layer" — and that step
-   means THIS term and not the raw one. §3.3 settles it twice over. Its own note says which concept a
-   manipulating algorithm takes: "Specs should use this concept, rather than rendered in the top layer, when
-   they are manipulating the top layer itself." And add-an-element-to-the-top-layer's step 2 EXISTS for the
-   case the raw reading forbids — "If el is already contained in doc's top layer: Assert: el is also in doc's
-   pending top layer removals." — which is unreachable from §6.12 if step 6 has already refused every
-   contained element.
-   THE ORACLE IS CHECKED OUT AND SAYS SO OUTRIGHT. wpt/html/semantics/popovers/popover-events.html runs
-   `popover.hidePopover(); popover.showPopover(); // Immediate re-show` in ONE task and then asserts
-   `:popover-open` — no rendering update between them, so process-top-layer-removals has not run and the
-   element is still CONTAINED with its removal pending. Under the raw predicate that ordinary sequence is a
-   spec violation; under this one it is what the standard describes.
-   THE RAW PREDICATE IS DELETED RATHER THAN KEPT BESIDE THIS ONE. It had one caller, this replaces it, and a
-   second membership question exported next to the standard's own term is the shape that gets asked by
-   accident — the header's rule below applies to it exactly: an exported predicate nothing asks is a reader
-   with no writer wearing the other costume. The raw question survives INSIDE this file, where §3.3's three
-   manipulation algorithms ask it about their own sets, and in top_layer_topmost, which reads the `top layer`
-   deliberately and says why.
-   "Rendered in the top layer" is still absent and still has no consumer: it needs the `overlay` computed
-   value this cascade has no property for. */
+/* css-position-4 §3.3 "Top Layer Manipulation": "An element el is in the top layer if el is contained in its node
+   document's top layer but not contained in its node document's pending top layer removals", the term for an algorithm
+   that manipulates the layer. A popover hidden and shown again in one task is contained and is not in it. Mints neither
+   set, so a question leaves no write on the document. */
 bool top_layer_is_in(JSContext *ctx, JSValueConst el);
-
-/* §3's SET ITSELF — "Documents have a top layer, an ordered set containing elements from the document" — asked
- * with Infra's `contain`. THE PREDICATE ABOVE IS NOT THIS ONE and the difference is the pending removals: an
- * element whose removal is pending is CONTAINED here and is NOT "in the top layer" there.
- *
- * IT IS BACK, AND THE PARAGRAPH ABOVE IS WHY RATHER THAN A CONTRADICTION OF IT. That one records a raw
- * predicate DELETED because its single caller — §6.12 The popover attribute's show popover step 6 — meant the
- * derived term and had been written against the raw one, and it ends by saying what would bring one back: "A
- * caller that wants the filtered term asks for it when it has one, which is the policy above again." This is
- * that sentence read in the other direction. HTML §4.11.4 The dialog element's show a modal dialog step 15 is
- * a caller that means the RAW set and says so in its own markup: "If subject's node document's top layer does
- * not already contain subject, then add an element to the top layer given subject", where `top layer` links to
- * css-position-4's #document-top-layer and `contain` to Infra's list-contains — not to #in-the-top-layer, which
- * the standard uses one step later in §4.11.4's own removing steps.
- *
- * THE TWO ANSWERS DIFFER ON A SEQUENCE A PAGE WRITES, so this is not a distinction without a consequence.
- * `d.close(); d.showModal();` in one task leaves the dialog CONTAINED in the layer with its removal pending —
- * close the dialog step 6 requested one and no rendering update has processed it — so the raw question answers
- * true and step 15 skips the add, while the derived one answers false and would re-add. §3.3's own
- * add-an-element-to-the-top-layer step 2 is what makes the re-add legal rather than an assert failure, which
- * is precisely why the wrong predicate here would be SILENT: it would move the dialog to the end of the layer
- * and clear its pending removal, changing paint order and cancelling a removal the standard leaves standing.
- *
- * NEITHER SET IS MINTED — a question about a document leaves no property write on shared baseline state. */
-bool top_layer_set_contains(JSContext *ctx, JSValueConst el);
 
 /* ── §3's ORDER, READ ────────────────────────────────────────────────────────────────────────────────────────
  *
