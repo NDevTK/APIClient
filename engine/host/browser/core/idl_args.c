@@ -7012,6 +7012,10 @@ void idl_install_members_at(JSContext *ctx, JSValueConst target, const JSCFuncti
             v = JS_NewInt32(ctx, e->u.i32);
             flags = IDL_CONSTANT_PROP_FLAGS;
             break;
+        case JS_DEF_PROP_INT64:   /* an unsigned long constant past int32: NodeFilter's SHOW_ALL */
+            v = JS_NewInt64(ctx, e->u.i64);
+            flags = IDL_CONSTANT_PROP_FLAGS;
+            break;
         default:
             DFAIL("an interface's member table lists a row that is no attribute, operation or constant");
             continue;
