@@ -3597,7 +3597,7 @@ static const char *cssd_ua_display_conditional(lxb_dom_element_t *el, const lxb_
    shadow trees lay out and the theme paints. Next diff builds the parts' boxes and their theme painting.
    Absence shows as a meter or progress laid out at its size and painting nothing. */
 typedef struct { const char *prop; const char *value; bool important; } CssdUaDecl;
-#define CSSD_UA_FORM_MAX 48
+#define CSSD_UA_FORM_MAX 64
 typedef struct { CssdUaDecl d[CSSD_UA_FORM_MAX]; unsigned n; } CssdUaForm;
 
 /* A padding side's flow-relative and physical longhands share one slot: every padding these rules declare sets
@@ -3722,6 +3722,13 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     cssd_form_set(f, "font-size", "13.333333px", false);
     cssd_form_set(f, "font-family", "Arial", false);
     cssd_form_set(f, "font-kerning", "auto", false);
+    cssd_form_set(f, "font-variant-ligatures", "normal", false);
+    cssd_form_set(f, "font-variant-caps", "normal", false);
+    cssd_form_set(f, "font-variant-alternates", "normal", false);
+    cssd_form_set(f, "font-variant-numeric", "normal", false);
+    cssd_form_set(f, "font-variant-east-asian", "normal", false);
+    cssd_form_set(f, "font-variant-position", "normal", false);
+    cssd_form_set(f, "font-variant-emoji", "normal", false);
     cssd_form_set(f, "line-height", "normal", false);
     cssd_form_set(f, "color", "FieldText", false);
     cssd_form_set(f, "text-align", "start", false);
@@ -4129,38 +4136,16 @@ static void cssd_ua_table_check(void)
 static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNREGISTERED[] = {
     { "border-top-width", "medium" }, { "border-right-width", "medium" },
     { "border-bottom-width", "medium" }, { "border-left-width", "medium" },
-    /* css-fonts-4 §2.7's RESET IMPLICITLY group, plus the `font-variant-caps` its `<font-variant-css2>` term
-       sets. Lexbor's registry carries six font properties (`font-family`, `font-size`, `font-stretch`,
-       `font-style`, `font-weight`) and `line-height`, and none of these — yet css-fonts-4 §2.7 states that "all
-       subproperties of the font property in the Set Explicitly and Reset Implicitly groups are FIRST RESET to
-       their initial values", so a `font` declaration cannot be expanded without them and answering NULL would
-       make the whole declaration invalid. Each value is that property's own `Initial:` line, and each is cited
-       by STANDARD, NUMBER AND TITLE because the numbers are not adjacent and are not guessable — and the
-       standard is on every row rather than in this lead-in, for the reason the file header states: a name
-       further back than forty characters anchors nothing, and a list is where that bites hardest.
+    /* css-fonts-4 §2.7 "Shorthand font property: the font property" resets these to their `Initial:` lines before
+       a `font` declaration sets anything; lexbor's registry carries none of the five.
          css-fonts-4 §2.6  Relative sizing: the font-size-adjust property                    -> none
-         css-fonts-4 §6.3  Kerning: the font-kerning property                                -> auto
-         css-fonts-4 §6.4  Ligatures: the font-variant-ligatures property                    -> normal
-         css-fonts-4 §6.5  Subscript and superscript forms: the font-variant-position property -> normal
-         css-fonts-4 §6.6  Capitalization: the font-variant-caps property                    -> normal
-         css-fonts-4 §6.7  Numerical formatting: the font-variant-numeric property           -> normal
-         css-fonts-4 §6.8  Alternates and swashes: the font-variant-alternates property      -> normal
-         css-fonts-4 §6.10 East Asian text rendering: the font-variant-east-asian property   -> normal
          css-fonts-4 §6.12 Low-level font feature settings control: the font-feature-settings property -> normal
          css-fonts-4 §6.13 Font language override: the font-language-override property       -> normal
          css-fonts-4 §8.1  Optical sizing control: the font-optical-sizing property          -> auto
-         css-fonts-4 §8.2  Low-level font variation settings control: the font-variation-settings property -> normal
-         css-fonts-4 §9.3  Selecting the text presentation style: The font-variant-emoji property -> normal
-       css-fonts-4 §8.1's `font-optical-sizing` is `auto`, and every other row is its property's own stated word
-       (css-fonts-4 §2.6's `none`, and `normal` for the rest). css-fonts-4 §6.3's `font-kerning` is a registry
-       row. */
+         css-fonts-4 §8.2  Low-level font variation settings control: the font-variation-settings property -> normal */
     { "font-feature-settings", "normal" },
     { "font-language-override", "normal" }, { "font-optical-sizing", "auto" },
-    { "font-size-adjust", "none" }, { "font-variant-alternates", "normal" },
-    { "font-variant-caps", "normal" }, { "font-variant-east-asian", "normal" },
-    { "font-variant-emoji", "normal" }, { "font-variant-ligatures", "normal" },
-    { "font-variant-numeric", "normal" }, { "font-variant-position", "normal" },
-    { "font-variation-settings", "normal" },
+    { "font-size-adjust", "none" }, { "font-variation-settings", "normal" },
     /* css-transforms-1 §3 "The transform Property" (css-transforms-1 §4 in the CR — the module renumbered when its ED dropped
        the number off "Terminology"), whose `Initial:` line is `none`. THE ROW IS WHAT MAKES "NO TRANSFORM" A
        COMPUTED VALUE RATHER THAN A SILENCE, and the difference is not pedantic: lexbor's registry carries no
@@ -6511,7 +6496,7 @@ const char *cssom_supported_css_property_named(const char *name)
        LIBRARY AND NOT FOR THE ENGINE THAT EXTENDS IT. It is worth stating in those words because the
        population it got wrong is not a corner: it is every property this engine implements itself — the four
        `border-*-width`, the four `border-*-style`, `border-spacing`, `caption-side`, `table-layout`,
-       `transform`, the seven `font-variant-*`, the eight background longhands — which is the same set a
+       `transform`, the eight background longhands — which is the same set a
        separate hunt found holding page-held abort switches, and that coincidence is a fact about the
        architecture rather than about either defect.
        WHAT IT COST WAS A SILENT WRONG ANSWER AND NOT A REFUSAL, which is why it outranks the read it also

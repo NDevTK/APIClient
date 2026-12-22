@@ -7829,3 +7829,380 @@ lxb_css_property_state_background_position(lxb_css_parser_t *parser,
         lxb_css_property_state_check_token(parser, token);
     }
 }
+
+/* The group of css-fonts-4 §6.4's, §6.7's and §6.10's `||` lists a keyword is of, each group giving one keyword; -1 for
+   a keyword of none. */
+static int
+lxb_css_property_state_ligatures_group(lxb_css_value_type_t value)
+{
+    switch (value) {
+        case LXB_CSS_VALUE_COMMON_LIGATURES:
+        case LXB_CSS_VALUE_NO_COMMON_LIGATURES:
+            return 0;
+        case LXB_CSS_VALUE_DISCRETIONARY_LIGATURES:
+        case LXB_CSS_VALUE_NO_DISCRETIONARY_LIGATURES:
+            return 1;
+        case LXB_CSS_VALUE_HISTORICAL_LIGATURES:
+        case LXB_CSS_VALUE_NO_HISTORICAL_LIGATURES:
+            return 2;
+        case LXB_CSS_VALUE_CONTEXTUAL:
+        case LXB_CSS_VALUE_NO_CONTEXTUAL:
+            return 3;
+        default:
+            return -1;
+    }
+}
+
+static int
+lxb_css_property_state_numeric_group(lxb_css_value_type_t value)
+{
+    switch (value) {
+        case LXB_CSS_VALUE_LINING_NUMS:
+        case LXB_CSS_VALUE_OLDSTYLE_NUMS:
+            return 0;
+        case LXB_CSS_VALUE_PROPORTIONAL_NUMS:
+        case LXB_CSS_VALUE_TABULAR_NUMS:
+            return 1;
+        case LXB_CSS_VALUE_DIAGONAL_FRACTIONS:
+        case LXB_CSS_VALUE_STACKED_FRACTIONS:
+            return 2;
+        case LXB_CSS_VALUE_ORDINAL:
+            return 3;
+        case LXB_CSS_VALUE_SLASHED_ZERO:
+            return 4;
+        default:
+            return -1;
+    }
+}
+
+static int
+lxb_css_property_state_east_asian_group(lxb_css_value_type_t value)
+{
+    switch (value) {
+        case LXB_CSS_VALUE_JIS78:
+        case LXB_CSS_VALUE_JIS83:
+        case LXB_CSS_VALUE_JIS90:
+        case LXB_CSS_VALUE_JIS04:
+        case LXB_CSS_VALUE_SIMPLIFIED:
+        case LXB_CSS_VALUE_TRADITIONAL:
+            return 0;
+        case LXB_CSS_VALUE_FULL_WIDTH:
+        case LXB_CSS_VALUE_PROPORTIONAL_WIDTH:
+            return 1;
+        case LXB_CSS_VALUE_RUBY:
+            return 2;
+        default:
+            return -1;
+    }
+}
+
+typedef int
+(*lxb_css_property_state_group_f)(lxb_css_value_type_t value);
+
+/* `value` added to the list: true, or false for a keyword of none of its groups or of one it already has. The list
+   keeps the written order, but font-variant-east-asian's its groups', as Chrome 159 writes it back. */
+static bool
+lxb_css_property_state_terms_add(lxb_css_property__terms_t *t, lxb_css_property_state_group_f group,
+                                 lxb_css_value_type_t value)
+{
+    int g = group(value);
+    size_t n;
+
+    if (g < 0) {
+        return false;
+    }
+
+    for (n = 0; t->type == LXB_CSS_VALUE__LIST && t->terms[n] != LXB_CSS_VALUE__UNDEF; n++) {
+        if (group(t->terms[n]) == g) {
+            return false;
+        }
+    }
+
+    DCHECK(n < LXB_CSS_FONT_VARIANT_TERMS, "a font-variant list has more groups than its value holds");
+
+    if (t->type != LXB_CSS_VALUE__LIST) {
+        t->type = LXB_CSS_VALUE__LIST;
+    }
+
+    for (; group == lxb_css_property_state_east_asian_group && n > 0 && group(t->terms[n - 1]) > g; n--) {
+        t->terms[n] = t->terms[n - 1];
+    }
+
+    t->terms[n] = value;
+
+    return true;
+}
+
+static lxb_css_value_type_t
+lxb_css_property_state_ident_value(const lxb_css_syntax_token_t *token)
+{
+    return token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+           ? lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data, lxb_css_syntax_token_ident(token)->length)
+           : LXB_CSS_VALUE__UNDEF;
+}
+
+/* `normal`, `none` where the property has it, or one keyword of each group in any order. */
+static bool
+lxb_css_property_state_terms(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                             lxb_css_property__terms_t *t, lxb_css_property_state_group_f group, bool none)
+{
+    lxb_css_value_type_t type = lxb_css_property_state_css_wide(token);
+
+    if (type == LXB_CSS_VALUE__UNDEF) {
+        type = lxb_css_property_state_ident_value(token);
+        if (type != LXB_CSS_VALUE_NORMAL && (!none || type != LXB_CSS_VALUE_NONE)) {
+            type = LXB_CSS_VALUE__UNDEF;
+        }
+    }
+
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        t->type = type;
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    do {
+        if (!lxb_css_property_state_terms_add(t, group, lxb_css_property_state_ident_value(token))) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+    while (token->type != LXB_CSS_SYNTAX_TOKEN__END);
+
+    return lxb_css_parser_success(parser);
+}
+
+/* css-fonts-4 §6.4 "Ligatures: the font-variant-ligatures property". */
+bool
+lxb_css_property_state_font_variant_ligatures(lxb_css_parser_t *parser,
+                                              const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_terms(parser, token, declar->u.font_variant_ligatures,
+                                        lxb_css_property_state_ligatures_group, true);
+}
+
+/* css-fonts-4 §6.7 "Numerical formatting: the font-variant-numeric property". */
+bool
+lxb_css_property_state_font_variant_numeric(lxb_css_parser_t *parser,
+                                            const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_terms(parser, token, declar->u.font_variant_numeric,
+                                        lxb_css_property_state_numeric_group, false);
+}
+
+/* css-fonts-4 §6.10 "East Asian text rendering: the font-variant-east-asian property". */
+bool
+lxb_css_property_state_font_variant_east_asian(lxb_css_parser_t *parser,
+                                               const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_terms(parser, token, declar->u.font_variant_east_asian,
+                                        lxb_css_property_state_east_asian_group, false);
+}
+
+/* css-fonts-4 §6.8's next component: `historical-forms`, or a function of <font-feature-value-name>s, each a
+   <custom-ident>; styleset() and character-variant() take a list. Consumed through its last token; false for another
+   token, a repeated function or an argument that is no name. */
+static bool
+lxb_css_property_state_alternates_add(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                                      lxb_css_property_font_variant_alternates_t *a)
+{
+    size_t i;
+    void *grown;
+    lexbor_str_t name;
+    lxb_css_value_type_t value;
+    lxb_css_property_font_variant_alternate_t *f = NULL;
+
+    if (lxb_css_property_state_ident_value(token) == LXB_CSS_VALUE_HISTORICAL_FORMS) {
+        a->type = LXB_CSS_VALUE__LIST;
+        a->historical_forms = true;
+        lxb_css_syntax_parser_consume(parser);
+        return true;
+    }
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_FUNCTION) {
+        return false;
+    }
+
+    name = lxb_css_property_state_token_str(lxb_css_syntax_token_function(token));
+    value = lxb_css_value_by_name(name.data, name.length);
+    for (i = 0; i < LXB_CSS_FONT_VARIANT_ALTERNATES; i++) {
+        if (lxb_css_font_variant_alternates_functions[i] == value) {
+            f = &a->functions[i];
+        }
+    }
+
+    if (f == NULL || f->length != 0) {
+        return false;
+    }
+
+    a->type = LXB_CSS_VALUE__LIST;
+
+    do {
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+            return false;
+        }
+
+        name = lxb_css_property_state_token_str(lxb_css_syntax_token_ident(token));
+        if (lxb_css_property_state_custom_ident_excluded(&name)
+            || (f->length != 0 && value != LXB_CSS_VALUE_STYLESET && value != LXB_CSS_VALUE_CHARACTER_VARIANT))
+        {
+            return false;
+        }
+
+        grown = f->names == NULL
+                ? lexbor_mraw_alloc(parser->memory->mraw, sizeof(*f->names))
+                : lexbor_mraw_realloc(parser->memory->mraw, f->names, (f->length + 1) * sizeof(*f->names));
+        if (grown == NULL) {
+            return lxb_css_parser_memory_fail(parser);
+        }
+
+        f->names = grown;
+        memset(&f->names[f->length], 0, sizeof(*f->names));
+        if (!lxb_css_property_state_content_str(parser, &f->names[f->length], name.data, name.length)) {
+            return lxb_css_parser_memory_fail(parser);
+        }
+        f->length++;
+
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+    while (token->type == LXB_CSS_SYNTAX_TOKEN_COMMA);
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
+        return false;
+    }
+
+    lxb_css_syntax_parser_consume(parser);
+    return true;
+}
+
+bool
+lxb_css_property_state_font_variant_alternates(lxb_css_parser_t *parser,
+                                               const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_font_variant_alternates_t *a = declar->u.font_variant_alternates;
+    lxb_css_value_type_t type = lxb_css_property_state_css_wide(token);
+
+    if (type == LXB_CSS_VALUE__UNDEF && lxb_css_property_state_ident_value(token) == LXB_CSS_VALUE_NORMAL) {
+        type = LXB_CSS_VALUE_NORMAL;
+    }
+
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        a->type = type;
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    do {
+        if (!lxb_css_property_state_alternates_add(parser, token, a)) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+    while (token->type != LXB_CSS_SYNTAX_TOKEN__END);
+
+    return lxb_css_parser_success(parser);
+}
+
+/* css-fonts-4 §6.11 "Overall shorthand for font rendering: the font-variant property": `normal`, `none` (which is
+   `font-variant-ligatures: none` beside six `normal`s), or the longhands' components in any order, each longhand
+   without one `normal`. */
+bool
+lxb_css_property_state_font_variant(lxb_css_parser_t *parser,
+                                    const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_font_variant_t *fv = declar->u.font_variant;
+    lxb_css_value_type_t type = lxb_css_property_state_css_wide(token), value, *slot;
+    bool wide = type != LXB_CSS_VALUE__UNDEF;
+
+    if (!wide) {
+        type = LXB_CSS_VALUE_NORMAL;
+    }
+
+    fv->ligatures.type = fv->alternates.type = fv->numeric.type = fv->east_asian.type = type;
+    fv->caps = fv->position = fv->emoji = type;
+
+    value = lxb_css_property_state_ident_value(token);
+    if (wide || value == LXB_CSS_VALUE_NORMAL || value == LXB_CSS_VALUE_NONE) {
+        if (value == LXB_CSS_VALUE_NONE) {
+            fv->ligatures.type = LXB_CSS_VALUE_NONE;
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    do {
+        value = lxb_css_property_state_ident_value(token);
+        slot = NULL;
+
+        switch (value) {
+            case LXB_CSS_VALUE_SMALL_CAPS:
+            case LXB_CSS_VALUE_ALL_SMALL_CAPS:
+            case LXB_CSS_VALUE_PETITE_CAPS:
+            case LXB_CSS_VALUE_ALL_PETITE_CAPS:
+            case LXB_CSS_VALUE_UNICASE:
+            case LXB_CSS_VALUE_TITLING_CAPS:
+                slot = &fv->caps;
+                break;
+
+            case LXB_CSS_VALUE_SUB:
+            case LXB_CSS_VALUE_SUPER:
+                slot = &fv->position;
+                break;
+
+            case LXB_CSS_VALUE_TEXT:
+            case LXB_CSS_VALUE_EMOJI:
+            case LXB_CSS_VALUE_UNICODE:
+                slot = &fv->emoji;
+                break;
+
+            default:
+                break;
+        }
+
+        if (slot != NULL) {
+            if (*slot != LXB_CSS_VALUE_NORMAL) {
+                return lxb_css_parser_failed(parser);
+            }
+
+            *slot = value;
+        }
+
+        if (slot != NULL
+            || lxb_css_property_state_terms_add(&fv->ligatures, lxb_css_property_state_ligatures_group, value)
+            || lxb_css_property_state_terms_add(&fv->numeric, lxb_css_property_state_numeric_group, value)
+            || lxb_css_property_state_terms_add(&fv->east_asian, lxb_css_property_state_east_asian_group, value))
+        {
+            lxb_css_syntax_parser_consume(parser);
+        }
+        else if (!lxb_css_property_state_alternates_add(parser, token, &fv->alternates)) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+    while (token->type != LXB_CSS_SYNTAX_TOKEN__END);
+
+    return lxb_css_parser_success(parser);
+}

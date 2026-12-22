@@ -163,7 +163,16 @@
     X(VERTICAL,           "vertical") \
     X(OPTIMIZESPEED,      "optimizespeed") \
     X(OPTIMIZELEGIBILITY, "optimizelegibility") \
-    X(GEOMETRICPRECISION, "geometricprecision")
+    X(GEOMETRICPRECISION, "geometricprecision") \
+    X(SMALL_CAPS,         "small-caps") \
+    X(ALL_SMALL_CAPS,     "all-small-caps") \
+    X(PETITE_CAPS,        "petite-caps") \
+    X(ALL_PETITE_CAPS,    "all-petite-caps") \
+    X(UNICASE,            "unicase") \
+    X(TITLING_CAPS,       "titling-caps") \
+    X(TEXT,               "text") \
+    X(EMOJI,              "emoji") \
+    X(UNICODE,            "unicode")
 
 /* INVALID is zero so a zeroed value that is not a keyword holds no keyword. */
 typedef enum {
@@ -221,6 +230,9 @@ typedef enum {
     CSS_KEYWORDS_BASELINE_SOURCE,
     CSS_KEYWORDS_FONT_KERNING,
     CSS_KEYWORDS_FONT_SYNTHESIS,
+    CSS_KEYWORDS_FONT_VARIANT_CAPS,
+    CSS_KEYWORDS_FONT_VARIANT_POSITION,
+    CSS_KEYWORDS_FONT_VARIANT_EMOJI,
     CSS_KEYWORDS_ALIGNMENT_BASELINE,
     CSS_KEYWORDS_OVERFLOW,
     CSS_KEYWORDS_MIX_BLEND_MODE,

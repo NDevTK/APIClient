@@ -31,6 +31,7 @@
 #include "core/css/css_filter.h"
 #include "core/css/css_font_family.h"
 #include "core/css/css_font_face_descriptors.h"
+#include "core/css/css_font_variant.h"
 #include "core/css/css_gradient.h"
 #include "core/css/css_grid_template.h"
 #include "core/css/css_grid_template_areas.h"
@@ -4146,6 +4147,11 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        computed value is the specified one (lexbor's row serializes each string quoted). */
     case CSS_PROPERTY_QUOTES:
         return spec;
+    case CSS_PROPERTY_FONT_VARIANT_LIGATURES:
+    case CSS_PROPERTY_FONT_VARIANT_NUMERIC:
+    case CSS_PROPERTY_FONT_VARIANT_EAST_ASIAN:
+    case CSS_PROPERTY_FONT_VARIANT_ALTERNATES:
+        return css_font_variant_computed(id, spec);
     default:
         DFAILF("`%s` reached the text derivation and is not a text-shaped row — css_computed_value refuses "
                "every other shape before it derives, so its shape test and this switch have come apart", name);

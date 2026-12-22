@@ -320,6 +320,16 @@ styles = {
     "pointer-events": {"values": ["auto", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     # css-fonts-4 §6.3 "Kerning: the font-kerning property".
     "font-kerning": {"values": ["auto", "normal", "none"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    # css-fonts-4 §6.4 "Ligatures: the font-variant-ligatures property" to §6.10 and its font-variant-emoji, and §6.11 "Overall shorthand for font
+    # rendering: the font-variant property" over them.
+    "font-variant-ligatures": {"values": ["normal", "none", "common-ligatures", "no-common-ligatures", "discretionary-ligatures", "no-discretionary-ligatures", "historical-ligatures", "no-historical-ligatures", "contextual", "no-contextual", "_list"], "initial": "&(lxb_css_property_font_variant_ligatures_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "font-variant-caps": {"values": ["normal", "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "font-variant-numeric": {"values": ["normal", "lining-nums", "oldstyle-nums", "proportional-nums", "tabular-nums", "diagonal-fractions", "stacked-fractions", "ordinal", "slashed-zero", "_list"], "initial": "&(lxb_css_property_font_variant_numeric_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "font-variant-east-asian": {"values": ["normal", "jis78", "jis83", "jis90", "jis04", "simplified", "traditional", "full-width", "proportional-width", "ruby", "_list"], "initial": "&(lxb_css_property_font_variant_east_asian_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "font-variant-alternates": {"values": ["normal", "stylistic", "historical-forms", "styleset", "character-variant", "swash", "ornaments", "annotation", "_list"], "initial": "&(lxb_css_property_font_variant_alternates_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "font-variant-position": {"values": ["normal", "sub", "super"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "font-variant-emoji": {"values": ["normal", "text", "emoji", "unicode"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "font-variant": {"values": ["normal", "none"], "longhands": ["font-variant-ligatures", "font-variant-caps", "font-variant-alternates", "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-variant-emoji"], "initial": "&(lxb_css_property_font_variant_t) {.ligatures = {.type = LXB_CSS_VALUE_NORMAL}, .caps = LXB_CSS_VALUE_NORMAL, .alternates = {.type = LXB_CSS_VALUE_NORMAL}, .numeric = {.type = LXB_CSS_VALUE_NORMAL}, .east_asian = {.type = LXB_CSS_VALUE_NORMAL}, .position = LXB_CSS_VALUE_NORMAL, .emoji = LXB_CSS_VALUE_NORMAL}"},
     # css-fonts-4 §2.8.1-§2.8.3's synthesis longhands and §2.8.5's `font-synthesis` shorthand over them. A measured
     # difference from §2.8.4 and §2.8.2: Chrome 155.0.8059.84 has no font-synthesis-position (no style member,
     # CSS.supports false, `font-synthesis: position` dropped) and drops `oblique-only` in the longhand and the

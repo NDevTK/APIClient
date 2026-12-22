@@ -186,6 +186,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "font-synthesis-small-caps", S_NONE,      0 },
     { "font-synthesis-style",      S_NONE,      0 },
     { "font-synthesis-weight",     S_NONE,      0 },
+    { "font-variant",              S_NONE,      0 },
     { "font-variant-alternates",   S_NONE,      0 },
     { "font-variant-caps",         S_NONE,      0 },
     { "font-variant-east-asian",   S_NONE,      0 },

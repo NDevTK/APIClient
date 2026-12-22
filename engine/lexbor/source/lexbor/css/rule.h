@@ -221,6 +221,11 @@ struct lxb_css_rule_declaration {
         lxb_css_property_column_gap_t            *column_gap;
         lxb_css_property_gap_t                   *gap;
         lxb_css_property_font_synthesis_t        *font_synthesis;
+        lxb_css_property_font_variant_ligatures_t *font_variant_ligatures;
+        lxb_css_property_font_variant_numeric_t  *font_variant_numeric;
+        lxb_css_property_font_variant_east_asian_t *font_variant_east_asian;
+        lxb_css_property_font_variant_alternates_t *font_variant_alternates;
+        lxb_css_property_font_variant_t          *font_variant;
         lxb_css_property_dominant_baseline_t     *dominant_baseline;
         lxb_css_property_vertical_align_t        *vertical_align;
         lxb_css_property_baseline_source_t       *baseline_source;

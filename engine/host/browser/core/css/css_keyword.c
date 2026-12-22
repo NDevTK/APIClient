@@ -233,6 +233,18 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        small caps, `auto | none`; §2.8.2's style adds `oblique-only`, which Chrome 155 refuses. */
     case CSS_KEYWORDS_FONT_SYNTHESIS:
         return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_NONE;
+    /* css-fonts-4 §6.6 "Capitalization: the font-variant-caps property" */
+    case CSS_KEYWORDS_FONT_VARIANT_CAPS:
+        return k == CSS_KEYWORD_NORMAL || k == CSS_KEYWORD_SMALL_CAPS || k == CSS_KEYWORD_ALL_SMALL_CAPS ||
+               k == CSS_KEYWORD_PETITE_CAPS || k == CSS_KEYWORD_ALL_PETITE_CAPS || k == CSS_KEYWORD_UNICASE ||
+               k == CSS_KEYWORD_TITLING_CAPS;
+    /* css-fonts-4 §6.5 "Subscript and superscript forms: the font-variant-position property" */
+    case CSS_KEYWORDS_FONT_VARIANT_POSITION:
+        return k == CSS_KEYWORD_NORMAL || k == CSS_KEYWORD_SUB || k == CSS_KEYWORD_SUPER;
+    /* css-fonts-4 §9.3 "Selecting the text presentation style: the font-variant-emoji property" */
+    case CSS_KEYWORDS_FONT_VARIANT_EMOJI:
+        return k == CSS_KEYWORD_NORMAL || k == CSS_KEYWORD_TEXT || k == CSS_KEYWORD_EMOJI ||
+               k == CSS_KEYWORD_UNICODE;
     /* css-inline-3 §4.2.2 "Alignment Baseline Type: the alignment-baseline longhand": `baseline |
        <baseline-metric>`, `<baseline-metric> = text-bottom | alphabetic | ideographic | middle | central |
        mathematical | hanging | text-top`. NAMED RESIDUAL: lexbor's longhand parser has no `hanging`, so a

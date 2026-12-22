@@ -1082,6 +1082,293 @@ lxb_css_property_padding_compose(lxb_css_memory_t *memory, const void *const *va
     return LXB_STATUS_OK;
 }
 
+/* Font-variant and its longhands: css-fonts-4 §6.4 to §6.11. */
+
+void *
+lxb_css_property_font_variant_ligatures_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_font_variant_ligatures_t));
+}
+
+void *
+lxb_css_property_font_variant_ligatures_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+void *
+lxb_css_property_font_variant_numeric_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_font_variant_numeric_t));
+}
+
+void *
+lxb_css_property_font_variant_numeric_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+void *
+lxb_css_property_font_variant_east_asian_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_font_variant_east_asian_t));
+}
+
+void *
+lxb_css_property_font_variant_east_asian_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+void *
+lxb_css_property_font_variant_alternates_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_font_variant_alternates_t));
+}
+
+void *
+lxb_css_property_font_variant_alternates_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+void *
+lxb_css_property_font_variant_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_font_variant_t));
+}
+
+void *
+lxb_css_property_font_variant_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+/* `value`, after a space unless it is the first written. */
+static lxb_status_t
+lxb_css_property_font_variant_term(lxb_css_value_type_t value, bool *any, lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+
+    if (*any) {
+        lexbor_serialize_write(cb, " ", 1, ctx, status);
+    }
+
+    *any = true;
+
+    return lxb_css_value_serialize(value, cb, ctx);
+}
+
+/* The keywords of a list as they are held; nothing for `normal`. */
+static lxb_status_t
+lxb_css_property_font_variant_terms(const lxb_css_property__terms_t *t, bool *any, lexbor_serialize_cb_f cb, void *ctx)
+{
+    size_t i;
+    lxb_status_t status = LXB_STATUS_OK;
+
+    for (i = 0; t->type == LXB_CSS_VALUE__LIST && t->terms[i] != LXB_CSS_VALUE__UNDEF; i++) {
+        status = lxb_css_property_font_variant_term(t->terms[i], any, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+    }
+
+    return status;
+}
+
+static lxb_status_t
+lxb_css_property_font_variant_terms_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    bool any = false;
+    const lxb_css_property__terms_t *t = property;
+
+    return t->type == LXB_CSS_VALUE__LIST ? lxb_css_property_font_variant_terms(t, &any, cb, ctx)
+                                          : lxb_css_value_serialize(t->type, cb, ctx);
+}
+
+lxb_status_t
+lxb_css_property_font_variant_ligatures_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_font_variant_terms_serialize(property, cb, ctx);
+}
+
+lxb_status_t
+lxb_css_property_font_variant_numeric_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_font_variant_terms_serialize(property, cb, ctx);
+}
+
+lxb_status_t
+lxb_css_property_font_variant_east_asian_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_property_font_variant_terms_serialize(property, cb, ctx);
+}
+
+/* In the order Chrome 159 writes them: stylistic(), historical-forms, then the other functions. */
+const lxb_css_value_type_t lxb_css_font_variant_alternates_functions[LXB_CSS_FONT_VARIANT_ALTERNATES] = {
+    LXB_CSS_VALUE_STYLISTIC, LXB_CSS_VALUE_STYLESET, LXB_CSS_VALUE_CHARACTER_VARIANT, LXB_CSS_VALUE_SWASH,
+    LXB_CSS_VALUE_ORNAMENTS, LXB_CSS_VALUE_ANNOTATION
+};
+
+static lxb_status_t
+lxb_css_property_font_variant_alternates_terms(const lxb_css_property_font_variant_alternates_t *a, bool *any,
+                                               lexbor_serialize_cb_f cb, void *ctx)
+{
+    size_t i, k;
+    lxb_status_t status;
+    const lxb_css_property_font_variant_alternate_t *f;
+
+    for (i = 0; a->type == LXB_CSS_VALUE__LIST && i < LXB_CSS_FONT_VARIANT_ALTERNATES; i++) {
+        if (i == 1 && a->historical_forms) {
+            status = lxb_css_property_font_variant_term(LXB_CSS_VALUE_HISTORICAL_FORMS, any, cb, ctx);
+            if (status != LXB_STATUS_OK) {
+                return status;
+            }
+        }
+
+        f = &a->functions[i];
+        if (f->length == 0) {
+            continue;
+        }
+
+        status = lxb_css_property_font_variant_term(lxb_css_font_variant_alternates_functions[i], any, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+
+        for (k = 0; k < f->length; k++) {
+            lexbor_serialize_write(cb, k == 0 ? "(" : ", ", k == 0 ? 1 : 2, ctx, status);
+            status = lxb_css_serialize_identifier(f->names[k].data, f->names[k].length, cb, ctx);
+            if (status != LXB_STATUS_OK) {
+                return status;
+            }
+        }
+
+        lexbor_serialize_write(cb, ")", 1, ctx, status);
+    }
+
+    return LXB_STATUS_OK;
+}
+
+lxb_status_t
+lxb_css_property_font_variant_alternates_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    bool any = false;
+    const lxb_css_property_font_variant_alternates_t *a = property;
+
+    return a->type == LXB_CSS_VALUE__LIST ? lxb_css_property_font_variant_alternates_terms(a, &any, cb, ctx)
+                                          : lxb_css_value_serialize(a->type, cb, ctx);
+}
+
+/* The longhands that are not `normal`, in the shorthand's order, or `normal` when all are. */
+lxb_status_t
+lxb_css_property_font_variant_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    bool any = false;
+    lxb_status_t status;
+    const lxb_css_property_font_variant_t *fv = property;
+
+    if (lxb_css_property_value_is_wide(fv->ligatures.type) || fv->ligatures.type == LXB_CSS_VALUE_NONE) {
+        return lxb_css_value_serialize(fv->ligatures.type, cb, ctx);
+    }
+
+    status = lxb_css_property_font_variant_terms(&fv->ligatures, &any, cb, ctx);
+    if (status == LXB_STATUS_OK && fv->caps != LXB_CSS_VALUE_NORMAL) {
+        status = lxb_css_property_font_variant_term(fv->caps, &any, cb, ctx);
+    }
+    if (status == LXB_STATUS_OK) {
+        status = lxb_css_property_font_variant_alternates_terms(&fv->alternates, &any, cb, ctx);
+    }
+    if (status == LXB_STATUS_OK) {
+        status = lxb_css_property_font_variant_terms(&fv->numeric, &any, cb, ctx);
+    }
+    if (status == LXB_STATUS_OK) {
+        status = lxb_css_property_font_variant_terms(&fv->east_asian, &any, cb, ctx);
+    }
+    if (status == LXB_STATUS_OK && fv->position != LXB_CSS_VALUE_NORMAL) {
+        status = lxb_css_property_font_variant_term(fv->position, &any, cb, ctx);
+    }
+    if (status == LXB_STATUS_OK && fv->emoji != LXB_CSS_VALUE_NORMAL) {
+        status = lxb_css_property_font_variant_term(fv->emoji, &any, cb, ctx);
+    }
+
+    return status != LXB_STATUS_OK || any ? status : lxb_css_value_serialize(LXB_CSS_VALUE_NORMAL, cb, ctx);
+}
+
+/* `index` counts the row's longhands: ligatures, caps, alternates, numeric, east-asian, position, emoji. */
+LXB_API void *
+lxb_css_property_font_variant_longhand(lxb_css_memory_t *memory, const void *style, size_t index)
+{
+    size_t size;
+    const void *from;
+    void *value;
+    lxb_css_property__keyword_t *kw;
+    const lxb_css_property_font_variant_t *fv = style;
+
+    DCHECK(index < 7, "the font-variant shorthand was asked for an eighth longhand");
+
+    if (index == 1 || index > 4) {
+        kw = lxb_css_property__keyword_create(memory);
+        if (kw != NULL) {
+            kw->type = index == 1 ? fv->caps : index == 5 ? fv->position : fv->emoji;
+        }
+
+        return kw;
+    }
+
+    from = index == 0 ? (const void *) &fv->ligatures : index == 2 ? (const void *) &fv->alternates
+           : index == 3 ? (const void *) &fv->numeric : (const void *) &fv->east_asian;
+    size = index == 2 ? sizeof(fv->alternates) : sizeof(fv->numeric);
+    value = lexbor_mraw_alloc(memory->mraw, size);
+    if (value != NULL) {
+        memcpy(value, from, size);
+    }
+
+    return value;
+}
+
+/* A CSS-wide keyword composes only when all seven hold it, and `font-variant-ligatures: none` only beside six
+   `normal`s, since the shorthand's `none` stands alone. */
+LXB_API lxb_status_t
+lxb_css_property_font_variant_compose(lxb_css_memory_t *memory, const void *const *values, void **out)
+{
+    const lxb_css_property_font_variant_ligatures_t *lig = values[0];
+    const lxb_css_property__keyword_t *caps = values[1], *position = values[5], *emoji = values[6];
+    const lxb_css_property_font_variant_alternates_t *alt = values[2];
+    const lxb_css_property_font_variant_numeric_t *num = values[3];
+    const lxb_css_property_font_variant_east_asian_t *ea = values[4];
+    const lxb_css_value_type_t types[7] = {lig->type, caps->type, alt->type, num->type, ea->type, position->type,
+                                           emoji->type};
+    lxb_css_property_font_variant_t *fv;
+    size_t i;
+
+    *out = NULL;
+
+    for (i = 1; i < 7; i++) {
+        if (!lxb_css_property_values_compose(types[0], types[i])
+            || (types[0] == LXB_CSS_VALUE_NONE && types[i] != LXB_CSS_VALUE_NORMAL))
+        {
+            return LXB_STATUS_OK;
+        }
+    }
+
+    fv = lxb_css_property_font_variant_create(memory);
+    if (fv == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    fv->ligatures = *lig;
+    fv->caps = caps->type;
+    fv->alternates = *alt;
+    fv->numeric = *num;
+    fv->east_asian = *ea;
+    fv->position = position->type;
+    fv->emoji = emoji->type;
+    *out = fv;
+
+    return LXB_STATUS_OK;
+}
+
 /* Font-synthesis: css-fonts-4 §2.8.5, over the three longhands Chrome 155 implements. */
 
 void *

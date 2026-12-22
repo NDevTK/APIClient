@@ -140,6 +140,26 @@ lxb_css_property_state_outline_offset(lxb_css_parser_t *parser,
                                       const lxb_css_syntax_token_t *token, void *ctx);
 
 LXB_API bool
+lxb_css_property_state_font_variant_ligatures(lxb_css_parser_t *parser,
+                          const lxb_css_syntax_token_t *token, void *ctx);
+
+LXB_API bool
+lxb_css_property_state_font_variant_numeric(lxb_css_parser_t *parser,
+                          const lxb_css_syntax_token_t *token, void *ctx);
+
+LXB_API bool
+lxb_css_property_state_font_variant_east_asian(lxb_css_parser_t *parser,
+                          const lxb_css_syntax_token_t *token, void *ctx);
+
+LXB_API bool
+lxb_css_property_state_font_variant_alternates(lxb_css_parser_t *parser,
+                          const lxb_css_syntax_token_t *token, void *ctx);
+
+LXB_API bool
+lxb_css_property_state_font_variant(lxb_css_parser_t *parser,
+                          const lxb_css_syntax_token_t *token, void *ctx);
+
+LXB_API bool
 lxb_css_property_state_border_top_left_radius(lxb_css_parser_t *parser,
                                               const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool

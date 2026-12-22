@@ -1478,8 +1478,8 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
  *
  * WHAT IS DELIBERATELY NOT IN THE TABLE AT ALL: every CSS shorthand this engine has no grammar for.
  * css_shorthand_is_shorthand answers FALSE for each, and the block serialization then emits their longhands
- * separately — css-fonts-4 §6.11 "Overall shorthand for font rendering: the font-variant property" is one such,
- * and css_shorthand_complete_for records the seven longhands it leaves incomplete rather than claiming them.
+ * separately — css-backgrounds-3 §5.7's `border-image` is one such, and css_shorthand_complete_for leaves its
+ * five longhands incomplete rather than claiming them.
  *
  * A row's kind is its grammar's shape, which is why `flex` is a kind of its own. css-flexbox-1 §7.1 "The flex
  * Shorthand"'s `flex` is `none | [ <'flex-grow'> <'flex-shrink'>? || <'flex-basis'> ]`, which is not
@@ -2215,17 +2215,12 @@ char *css_shorthand_serialize_value_in(const char *shorthand, const char *const 
    table. Every name here is named by some row above AND is set by a shorthand that has NO row, so a derivation
    over the rows would answer TRUE for it where the correct answer is FALSE. It is a hand list because the fact
    it states is about CSS rather than about this table: nothing in here knows what is outside it.
-     THE SEVEN `font-variant-*` — css-fonts-4 §6.11's `font-variant`, for the reason
-       css_shorthand_complete_for's own paragraph states; the `font` row names all seven (one Set Explicitly and
-       six Reset Implicitly) and css-fonts-4 §6.11 sets every one of them.
      THE FIVE `border-image-*` — css-backgrounds-3 §5.7 "Border Image Shorthand: the border-image property",
        whose `Value:` line is `<'border-image-source'> || <'border-image-slice'> [ / <'border-image-width'> |
        / <'border-image-width'>? / <'border-image-outset'> ]? || <'border-image-repeat'>`, so it is a shorthand
        over exactly these five and it has no row in the table. The `border` row names them because
        css-backgrounds-3 §3.4 RESETS them, which makes `border` ONE of the two shorthands that can set
-       them and not both.
-       THIS EXCLUSION WAS CORRECT AND UNARGUED: the font seven carry a paragraph and these five carried none,
-       so their absence read as an omission rather than as a decision. Whether these five are in lexbor's
+       them and not both. Whether these five are in lexbor's
        property registry is a SEPARATE axis and is deliberately not stated here — css-backgrounds-3 §5.7's
        missing row alone decides this one.
    A NAME IS IN EXACTLY ONE OF THE TWO LISTS, asserted by css_shorthand_init over every longhand the table
@@ -2235,12 +2230,10 @@ char *css_shorthand_serialize_value_in(const char *shorthand, const char *const 
    every name here in BOTH builds, which is the correct answer either way. This list exists only to tell that
    FALSE — the one somebody decided — from the FALSE nobody looked at, and the only thing that needs the
    difference is the assert, so the list is compiled exactly where the assert is.
-   RETIREMENT: this list goes when `font-variant` and `border-image` have rows of their own, because every
+   RETIREMENT: this list goes when `border-image` has a row of its own, because every
    longhand the table names is then set only by shorthands the table carries and the partition's second arm is
    unreachable rather than empty. */
 static const char *const SH_INCOMPLETE_BY_DESIGN[] = {
-    "font-variant-caps", "font-variant-alternates", "font-variant-east-asian", "font-variant-emoji",
-    "font-variant-ligatures", "font-variant-numeric", "font-variant-position",
     "border-image-source", "border-image-slice", "border-image-width",
     "border-image-outset", "border-image-repeat",
 };
@@ -2769,8 +2762,8 @@ bool css_shorthand_complete_for(const char *longhand)
        THIS LIST IS NOT DERIVED FROM THE TABLE ABOVE AND CANNOT BE, which the header states the whole of: the
        question quantifies over CSS and the table knows only what is in it, so a derivation over the rows would
        be wrong in BOTH directions — it could not produce `display`, which no row mentions and which is complete
-       because NO shorthand in CSS sets it, and it would answer TRUE for `font-variant-caps`, which the `font`
-       row names and which css-fonts-4 §6.11 makes incomplete. WHAT IS TIED TO THE TABLE IS THE PARTITION:
+       because NO shorthand in CSS sets it, and it would answer TRUE for `border-image-source`, which the
+       `border` row names and which css-backgrounds-3 §5.7 makes incomplete. What is tied to the table is the partition:
        css_shorthand_init asserts that every longhand the table names is in this list or in
        SH_INCOMPLETE_BY_DESIGN and never in both, so a row added with no decision about its longhands crashes
        at init rather than reaching here and answering FALSE.
@@ -2801,16 +2794,14 @@ bool css_shorthand_complete_for(const char *longhand)
        transform affects containing block and stacking context" is stated over this property alone — rather
        than longhands of this one. `transition` and `animation` name a property, they do not set it.
 
-       THE FONT LONGHANDS, and the SEVEN that are deliberately absent. css-fonts-4 §2.7's `font` is the only
+       The font longhands. css-fonts-4 §2.7's `font` is the only
        shorthand in CSS that sets `font-size`, `line-height`, `font-family`, `font-style`, `font-weight` or
        `font-stretch` — §2.3.1 makes `font-width` a legacy name ALIAS of that last one rather than a second
        property — and it is the only one that resets `font-feature-settings`, `font-kerning`,
        `font-language-override`, `font-optical-sizing`, `font-size-adjust` or `font-variation-settings`. It is
        in the table above, so those twelve are complete.
-       `font-variant-caps` AND THE SIX OTHER `font-variant-*` LONGHANDS ARE NOT, and the reason is one row this
-       table does not have: css-fonts-4 §6.11's `font-variant` is a second shorthand that sets every one of
-       them, and it is not here. Recording them would assert a completeness that is false in the direction that
-       matters — a `font-variant: small-caps` two lines above a `font-variant-caps` read would be invisible.
+       The seven `font-variant-*` longhands are set by `font` and by css-fonts-4 §6.11's `font-variant`, a
+       lexbor registry row.
 
        `text-align` and `text-align-last` — no shorthand sets either: this engine follows Chrome 155's
        longhand `text-align` rather than css-text-4 §7.1's shorthand (see the registry row in
@@ -3002,6 +2993,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "font-size", "line-height", "font-family", "font-style", "font-weight", "font-stretch",
         "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing",
         "font-size-adjust", "font-variation-settings",
+        "font-variant-ligatures", "font-variant-caps", "font-variant-alternates", "font-variant-numeric",
+        "font-variant-east-asian", "font-variant-position", "font-variant-emoji",
         "margin-top", "margin-right", "margin-bottom", "margin-left",
         "padding-top", "padding-right", "padding-bottom", "padding-left",
         "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",

@@ -103,6 +103,53 @@ typedef struct {
 }
 lxb_css_property_padding_t;
 
+/* The one-keyword-per-group lists of css-fonts-4 §6.4, §6.7 and §6.10: `type` is `normal`, `none`, a CSS-wide keyword,
+   or LXB_CSS_VALUE__LIST with the keywords in the order they are written, ended by LXB_CSS_VALUE__UNDEF. */
+enum { LXB_CSS_FONT_VARIANT_TERMS = 5 };
+
+typedef struct {
+    lxb_css_value_type_t type;
+    lxb_css_value_type_t terms[LXB_CSS_FONT_VARIANT_TERMS + 1];
+}
+lxb_css_property__terms_t;
+
+typedef lxb_css_property__terms_t lxb_css_property_font_variant_ligatures_t;
+typedef lxb_css_property__terms_t lxb_css_property_font_variant_numeric_t;
+typedef lxb_css_property__terms_t lxb_css_property_font_variant_east_asian_t;
+
+/* css-fonts-4 §6.8 "Alternates and swashes: the font-variant-alternates property": `normal`, a CSS-wide keyword, or
+   LXB_CSS_VALUE__LIST with the feature value names of each function the value holds (`length` 0 for one it does
+   not), in the order `lxb_css_font_variant_alternates_functions` names them. The strings are the memory's. */
+enum { LXB_CSS_FONT_VARIANT_ALTERNATES = 6 };
+
+typedef struct {
+    lexbor_str_t *names;
+    size_t        length;
+}
+lxb_css_property_font_variant_alternate_t;
+
+typedef struct {
+    lxb_css_value_type_t                      type;
+    bool                                      historical_forms;
+    lxb_css_property_font_variant_alternate_t functions[LXB_CSS_FONT_VARIANT_ALTERNATES];
+}
+lxb_css_property_font_variant_alternates_t;
+
+/* stylistic, styleset, character-variant, swash, ornaments, annotation. */
+LXB_EXTERN const lxb_css_value_type_t lxb_css_font_variant_alternates_functions[LXB_CSS_FONT_VARIANT_ALTERNATES];
+
+/* css-fonts-4 §6.11's `font-variant`: each longhand's value, or one CSS-wide keyword in all seven. */
+typedef struct {
+    lxb_css_property_font_variant_ligatures_t  ligatures;
+    lxb_css_value_type_t                       caps;
+    lxb_css_property_font_variant_alternates_t alternates;
+    lxb_css_property_font_variant_numeric_t    numeric;
+    lxb_css_property_font_variant_east_asian_t east_asian;
+    lxb_css_value_type_t                       position;
+    lxb_css_value_type_t                       emoji;
+}
+lxb_css_property_font_variant_t;
+
 /* css-fonts-4 §2.8.5's `font-synthesis`: each longhand's keyword, `auto` or `none`, or one CSS-wide keyword in
    all three. */
 typedef struct {
@@ -2079,6 +2126,67 @@ lxb_css_property_padding_longhand(lxb_css_memory_t *memory, const void *style, s
 
 LXB_API lxb_status_t
 lxb_css_property_padding_compose(lxb_css_memory_t *memory, const void *const *values, void **out);
+
+LXB_API void *
+lxb_css_property_font_variant_ligatures_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_font_variant_ligatures_destroy(lxb_css_memory_t *memory,
+                            void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_font_variant_ligatures_serialize(const void *style,
+                              lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_font_variant_numeric_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_font_variant_numeric_destroy(lxb_css_memory_t *memory,
+                            void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_font_variant_numeric_serialize(const void *style,
+                              lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_font_variant_east_asian_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_font_variant_east_asian_destroy(lxb_css_memory_t *memory,
+                            void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_font_variant_east_asian_serialize(const void *style,
+                              lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_font_variant_alternates_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_font_variant_alternates_destroy(lxb_css_memory_t *memory,
+                            void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_font_variant_alternates_serialize(const void *style,
+                              lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_font_variant_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_font_variant_destroy(lxb_css_memory_t *memory,
+                            void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_font_variant_serialize(const void *style,
+                              lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_font_variant_longhand(lxb_css_memory_t *memory, const void *style, size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_font_variant_compose(lxb_css_memory_t *memory, const void *const *values, void **out);
 
 LXB_API void *
 lxb_css_property_font_synthesis_longhand(lxb_css_memory_t *memory, const void *style, size_t index);

@@ -122,9 +122,9 @@ bool css_shorthand_string(const char *w, size_t n);
    rather than of a longhand, which is stronger than the per-longhand read it replaced.
    THE FIRST HALF IS RECORDED BY HAND, AND IT IS NOT DERIVABLE FROM THIS TABLE AT ALL — not "not derived yet".
    IT QUANTIFIES OVER CSS AND THE TABLE KNOWS ONLY WHAT IS IN IT: `display` is complete because NO shorthand in
-   CSS sets it, and no row mentions it, so a table-derivation cannot produce it; `font-variant-caps` is NOT
-   complete because css-fonts-4 §6.11 "Overall shorthand for font rendering: the font-variant property" sets it
-   and has no row here, and the `font` row DOES name it, so a table-derivation would answer TRUE where the
+   CSS sets it, and no row mentions it, so a table-derivation cannot produce it; `border-image-source` is NOT
+   complete because css-backgrounds-3 §5.7 "Border Image Shorthand: the border-image property" sets it
+   and has no row here, and the `border` row DOES name it, so a table-derivation would answer TRUE where the
    correct answer is FALSE. The derivation and the recorded list would therefore disagree in BOTH directions,
    and the recorded list is the right one — which is why there is no agreement assert to be had between them.
    WHAT IS CLOSED BY CONSTRUCTION IS THE HAZARD THE RETIRED SENTENCE CREATED: a lane that adds a row, reads
@@ -164,8 +164,8 @@ const char *const *css_shorthand_longhands(const char *shorthand, unsigned *pn);
 
 /* Is `name` recorded above as a shorthand? A REAL CSS shorthand this component does not record answers FALSE,
    and a caller then treats it as a property in its own right — which is what the block serialization does for
-   css-fonts-4 §6.11 "Overall shorthand for font rendering: the font-variant property"'s `font-variant`, whose
-   seven `font-variant-*` longhands this table has no row for. That is why the predicate is named for the TABLE
+   css-backgrounds-3 §5.7 "Border Image Shorthand: the border-image property"'s `border-image`, which has no row
+   here. That is why the predicate is named for the TABLE
    and not for CSS: a reader who takes it as "is a CSS shorthand" gets a wrong answer for every shorthand
    outside it. */
 bool css_shorthand_is_shorthand(const char *name);
@@ -258,7 +258,7 @@ const char *css_shorthand_property_named(const char *name);
    the other question — one fact, two predicates, with the mutual exclusion asserted in `css_shorthand_init`'s
    per-longhand loop and again inside `css_shorthand_complete_for`. WHAT IT MUST NOT DO IS READ 0 AS
    COMPLETENESS: `css_shorthand_complete_for` is not derivable from this entry and its own paragraph states why
-   in both directions — `display` answers 0 here and IS complete, `font-variant-caps` answers 1 here and is NOT.
+   in both directions — `display` answers 0 here and IS complete, `border-image-source` answers 1 here and is NOT.
    RETIREMENT: this record goes when this entry delivers its names NULL-TERMINATED and returns nothing, as
    `css_shorthand_name_at` above already does and for the reason stated there, because a caller then holds no
    integer to read as a flag and the zero this paragraph is about does not exist to be interpreted. */

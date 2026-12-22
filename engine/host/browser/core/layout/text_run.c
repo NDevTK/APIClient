@@ -645,10 +645,11 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
     q.kerning = !css_computed_keyword_is(style, "font-kerning", CSS_KEYWORD_NONE);
     /* SVG 2 §13.10.2 "The 'text-rendering' property"' `optimizeSpeed`, which Chrome 155 shapes with `liga`, `clig`
        and `calt` off (font_features.cc, where `font-variant-ligatures` is `normal`).
-       Named residual. Not covered: css-fonts-4 §6.4's `font-variant-ligatures`, whose other values decide these
-       features first, and css-text-3's rule that a non-zero `letter-spacing` turns them off. Next diff builds:
-       `font-variant-ligatures` as a property, read here before this keyword. Its absence shows as a ligature
-       Chrome draws (or omits) under an explicit `font-variant-ligatures` this engine treats as `normal`. */
+       Named residual. Not covered: `font-variant`'s longhands (css-fonts-4 §6.4 to §6.10), whose
+       `font-variant-ligatures` decides these three first, and css-text-3's rule that a non-zero `letter-spacing`
+       turns them off. Next diff builds: each longhand's OpenType features in the shape request, and §6.6's
+       synthesized small capitals for a face without them. Its absence shows as text that draws and measures the
+       same under `font-variant: small-caps` or `tabular-nums` as under `normal`. */
     q.ligatures = !css_computed_keyword_is(style, "text-rendering", CSS_KEYWORD_OPTIMIZESPEED);
     text = tr_shape_text(m, from, to, start, &len);
     thread_work_begin(&span);
