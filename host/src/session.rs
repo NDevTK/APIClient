@@ -542,6 +542,8 @@ struct Instance {
     seated: Instant,
     /// How its clock keeps real time; None for a solving instance, whose clock is work alone.
     pace: Option<Pace>,
+    /// The serial of the last frame the zone took of each document it holds (qjs_paint_serial), "" its root's.
+    painted: BTreeMap<String, u64>,
     /// The person's acts the zone handed it that it has not yet stated performed, where a solving instance
     /// re-executes its world: the zone's record a `person.act` notice is attested against (attest_person_act).
     handed: VecDeque<HandedAct>,
@@ -1837,6 +1839,7 @@ impl Session {
             crossed: BTreeSet::new(),
             seated: Instant::now(),
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
+            painted: BTreeMap::new(),
             handed: VecDeque::new(),
         });
         self.reg.seat(id, seated);
@@ -3616,70 +3619,78 @@ impl Session {
     fn present(&mut self, i: usize) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
         // A notice of this step may have failed the instance, which then has no picture to read.
-        if self.instances[i].state == State::Gone {
+        if self.instances[i].state == State::Gone || !self.instances[i].observed {
             return Ok(());
         }
+        let Some(v) = &mut self.view else {
+            return Ok(());
+        };
+        // A picture is read once for each frame an update the rendering painted, never for a step that painted none:
+        // its pixels cross two processes.
+        let me = &mut self.instances[i];
         // The child documents a person's instance holds are painted for the zone to compose into their
         // embedders' pictures (Chromium's surface embedding): the embedder's instance never holds their pixels.
         let mut recompose = false;
-        if let Some(v) = &mut self.view
-            && self.instances[i].observed
-        {
-            for doc in self.reg.child_documents(at) {
-                let p = self.instances[i].process.qjs_paint_document(&doc)?;
-                refuse_unless(
-                    p.grade != Grade::Forced,
-                    "the person's own instance painted a forced world".to_owned(),
-                )?;
-                surfaces_of(&self.reg, &self.creating, at, &p, &doc)?;
-                if v.surfaces.get(&doc) != Some(&p) {
-                    v.surfaces.insert(doc, p);
-                    recompose = v.root != Some(at);
-                }
+        for doc in self.reg.child_documents(at) {
+            let (serial, _) = me.process.qjs_paint_serial(Some(&doc))?;
+            if me.painted.get(&doc) == Some(&serial) {
+                continue;
             }
-        }
-        if let Some(v) = &mut self.view
-            && v.root == Some(at)
-        {
-            // The person's own instance runs one world and forks nothing, so its picture is never of a forced
-            // path; it lives while the window is open, so its last frame is read with its timeline standing.
-            // Named residual. Not covered: frames paced by the window's redraw requests at HTML §8.1.7.3's
-            // update the rendering, with damage; the engine's rendering opportunities fall on its own clock, and
-            // a picture is read after every step. Next diff builds the window's frame request carried to the
-            // engine as the rendering opportunity, on the person's clock. How its absence would show: a page's
-            // requestAnimationFrame loop running as fast as the engine steps rather than at the display's rate.
-            let mut p = self.instances[i].process.qjs_paint()?;
+            me.painted.insert(doc.clone(), serial);
+            let p = me.process.qjs_paint_document(&doc)?;
             refuse_unless(
                 p.grade != Grade::Forced,
                 "the person's own instance painted a forced world".to_owned(),
             )?;
+            surfaces_of(&self.reg, &self.creating, at, &p, &doc)?;
+            if v.surfaces.get(&doc) != Some(&p) {
+                v.surfaces.insert(doc, p);
+                recompose = v.root != Some(at);
+            }
+        }
+        if v.root == Some(at) {
+            // Named residual. Not covered: frames paced by the window's redraw requests at HTML §8.1.7.3's
+            // update the rendering; the engine's rendering opportunities fall on its own clock. Next diff builds the
+            // window's frame request carried to the engine as the rendering opportunity, on the person's clock. How
+            // its absence would show: a page's requestAnimationFrame loop running as fast as the engine steps rather
+            // than at the display's rate.
+            let (serial, loaded) = me.process.qjs_paint_serial(None)?;
             // The tab loads from the person's navigation until their document is completely loaded (HTML §7.5.8
             // Finishing the loading process, after §13.2.7 The end's load event), as Chromium's spinner does.
-            if v.shown.loading && p.loaded {
+            if v.shown.loading && loaded {
                 v.shown.loading = false;
                 v.show_state();
             }
-            let root = self
-                .reg
-                .first_document(at)
-                .expect("the person's root instance was seated with its document");
-            surfaces_of(&self.reg, &self.creating, at, &p, root)?;
-            if p.framed && p.complete {
-                let title = Some(std::mem::take(&mut p.title)).filter(|t| !t.is_empty());
-                v.last = Some(p);
-                recompose = true;
-                // The tab shows the document's title, or its address where it has none.
-                let title = title.unwrap_or_else(|| v.shown.address.clone());
-                if v.shown.title != title {
-                    v.shown.title = title;
-                    v.show_state();
+            if me.painted.get("") != Some(&serial) {
+                me.painted.insert(String::new(), serial);
+                // The person's own instance runs one world and forks nothing, so its picture is never of a forced
+                // path; it lives while the window is open, so its last frame is read with its timeline standing.
+                let mut p = me.process.qjs_paint()?;
+                refuse_unless(
+                    p.grade != Grade::Forced,
+                    "the person's own instance painted a forced world".to_owned(),
+                )?;
+                let root = self
+                    .reg
+                    .first_document(at)
+                    .expect("the person's root instance was seated with its document");
+                surfaces_of(&self.reg, &self.creating, at, &p, root)?;
+                if p.framed && p.complete {
+                    let title = Some(std::mem::take(&mut p.title)).filter(|t| !t.is_empty());
+                    if v.last.as_ref() != Some(&p) {
+                        v.last = Some(p);
+                        recompose = true;
+                    }
+                    // The tab shows the document's title, or its address where it has none.
+                    let title = title.unwrap_or_else(|| v.shown.address.clone());
+                    if v.shown.title != title {
+                        v.shown.title = title;
+                        v.show_state();
+                    }
                 }
             }
         }
-        if recompose
-            && let Some(v) = &mut self.view
-            && let Some(last) = &v.last
-        {
+        if recompose && let Some(last) = &v.last {
             let p = composed(last, &v.surfaces);
             (v.show)(Some(p));
         }
@@ -5562,6 +5573,7 @@ impl Session {
             crossed: BTreeSet::new(),
             seated: Instant::now(),
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
+            painted: BTreeMap::new(),
             handed: VecDeque::new(),
         });
         self.release_held_acts(d.group, &name);

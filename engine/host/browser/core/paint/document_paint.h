@@ -95,6 +95,10 @@ void document_paint_frame_free(DocumentPaintFrame *f);
 /* A finished frame's record layout, which the object that publishes it is declared with. */
 extern const JSRecordLayout DOCUMENT_PAINT_FRAME_LAYOUT;
 
+/* Which frame `f` is among every one this process painted, from 1: two reads that answer one serial are of one frame,
+   which is immutable, so its reader need not rasterize it again. A name for the host and never page state. */
+uint64_t document_paint_serial(const DocumentPaintFrame *f);
+
 /* The document's title when `f` was painted (HTML §3.1.7's getter steps), a scalar value string of `*n` bytes
    borrowed for the frame's lifetime, which may hold U+0000. */
 const char *document_paint_title(const DocumentPaintFrame *f, size_t *n);

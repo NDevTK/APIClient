@@ -1936,18 +1936,41 @@ QJS_EXPORT const uint8_t *qjs_paint(void)
     return paint_document(g_ctx);
 }
 
+/* The realm of the document of this instance named `doc` in the standing world, or NULL where this world holds no
+   active document of that name. */
+static JSContext *paint_realm(const char *doc)
+{
+    uint32_t id = world_doc_intern(doc);
+
+    if (id == document_doc(g_ctx)) return g_ctx;
+    return window_proxy_document_state(id) == WP_DOC_ACTIVE ? window_proxy_realm_of_document(id) : NULL;
+}
+
 /* `qjs_paint` for the document of this instance the zone names `doc` (solver/world.h's document name), which the
    zone composes into its embedder's picture: its realm in the standing world, or no frame where this world holds
    no active document of that name (it was never materialized, was replaced or destroyed). */
 QJS_EXPORT const uint8_t *qjs_paint_document(const char *doc)
 {
-    uint32_t id;
-
     DCHECK(g_ctx != NULL && doc != NULL, "a document's image was asked of an uninitialised instance, or of no name");
-    id = world_doc_intern(doc);
-    if (id == document_doc(g_ctx)) return paint_document(g_ctx);
-    return paint_document(window_proxy_document_state(id) == WP_DOC_ACTIVE ? window_proxy_realm_of_document(id)
-                                                                            : NULL);
+    return paint_document(paint_realm(doc));
+}
+
+/* What `qjs_paint_document(doc)` would read ("" for `qjs_paint`'s document), as `<serial> <loaded>`: the frame's
+   document_paint_serial, 0 where the world holds none, and whether the document is completely loaded. It rasterizes
+   nothing, so the zone asks it after each step and the picture only for a serial it has not taken. Valid until the
+   next ask. */
+QJS_EXPORT const char *qjs_paint_serial(const char *doc)
+{
+    static char line[32];
+    JSContext *docctx;
+    const DocumentPaintFrame *frame;
+
+    DCHECK(g_ctx != NULL && doc != NULL, "a frame's serial was asked of an uninitialised instance, or of no name");
+    docctx = *doc ? paint_realm(doc) : g_ctx;
+    frame = docctx ? painted_frame_last(docctx) : NULL;
+    snprintf(line, sizeof line, "%llu %d", (unsigned long long)(frame ? document_paint_serial(frame) : 0),
+             docctx != NULL && document_completely_loaded(docctx));
+    return line;
 }
 
 /* The layers of the image `qjs_paint` last answered, one line each in paint order: `picture` (the next of the

@@ -169,6 +169,8 @@ pub enum Call {
     /// qjs_paint_document: `Paint` for the document of the instance with this name, a child the zone composes
     /// into its embedder's picture.
     PaintDocument(Vec<u8>),
+    /// qjs_paint_serial: which frame `PaintDocument` would read, empty for `Paint`'s document, as text.
+    PaintSerial(Vec<u8>),
     /// qjs_request_paint_every_world: from the next step on, the engine yields at each world's closing edge
     /// with that world standing.
     RequestPaintEveryWorld,
@@ -318,6 +320,7 @@ impl Call {
             | Call::PersonDisplay(_)
             | Call::PersonHitIntent
             | Call::PacedWait
+            | Call::PaintSerial(_)
             | Call::ParkBlob(_) => AnswerType::Bytes,
             Call::SetReferenced(_)
             | Call::SetArrival(_)
@@ -595,6 +598,7 @@ const PACE_CLOCK: u8 = 62;
 const PACED_WAIT: u8 = 63;
 const PACED_REACHED: u8 = 64;
 const PERSON_WHEEL: u8 = 65;
+const PAINT_SERIAL: u8 = 66;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -819,6 +823,7 @@ impl Call {
             Call::RequestPark => bare(REQUEST_PARK),
             Call::Paint => bare(PAINT),
             Call::PaintDocument(b) => one(PAINT_DOCUMENT, b),
+            Call::PaintSerial(b) => one(PAINT_SERIAL, b),
             Call::RequestPaintEveryWorld => bare(REQUEST_PAINT_EVERY_WORLD),
             Call::SetObservedWorld => bare(SET_OBSERVED_WORLD),
             Call::SetPresented => bare(SET_PRESENTED),
@@ -1118,6 +1123,7 @@ impl Call {
             REQUEST_PARK => Call::RequestPark,
             PAINT => Call::Paint,
             PAINT_DOCUMENT => Call::PaintDocument(r.bytes()?),
+            PAINT_SERIAL => Call::PaintSerial(r.bytes()?),
             REQUEST_PAINT_EVERY_WORLD => Call::RequestPaintEveryWorld,
             SET_OBSERVED_WORLD => Call::SetObservedWorld,
             SET_PRESENTED => Call::SetPresented,
@@ -1666,6 +1672,7 @@ mod tests {
                 screen_x: 12.5,
                 screen_y: 92.0,
             },
+            Call::PaintSerial(Vec::new()),
             Call::PersonWheel {
                 doc: b"d1".to_vec(),
                 wheel: PersonWheel {

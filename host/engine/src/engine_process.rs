@@ -391,6 +391,7 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         // The engine's answer is held to the shape the zone refuses others by, as main.c's DCHECKs hold it.
         Call::Paint => painted(inst.qjs_paint()),
         Call::PaintDocument(doc) => painted(inst.qjs_paint_document(&doc)),
+        Call::PaintSerial(doc) => Event::Bytes(inst.qjs_paint_serial(&doc)),
         Call::Teardown => {
             inst.qjs_teardown();
             send(&Event::Unit);

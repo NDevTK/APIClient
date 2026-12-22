@@ -68,6 +68,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_request_park", "()"),
     ("qjs_paint", "i64()"),
     ("qjs_paint_document", "i64(i64)"),
+    ("qjs_paint_serial", "i64(i64)"),
     ("qjs_paint_layers", "i64()"),
     ("qjs_paint_picture", "i64(i32)"),
     ("qjs_paint_bytes", "i32()"),
@@ -839,6 +840,16 @@ impl EngineInstance {
         let p = self.picture(guest_address(&r[0]));
         self.release_args(&a);
         p
+    }
+
+    /// qjs_paint_serial: which frame a paint of `doc` (empty for `qjs_paint`'s) would read.
+    pub fn qjs_paint_serial(&mut self, doc: &[u8]) -> Vec<u8> {
+        let a = [self.str_arg(doc)];
+        let mut r = [Val::I64(0)];
+        self.call("qjs_paint_serial", &a, &mut r);
+        let line = self.string(guest_address(&r[0]));
+        self.release_args(&a);
+        line
     }
 
     /// The picture whose first run `qjs_paint` or `qjs_paint_document` answered at `px`, with its registers.

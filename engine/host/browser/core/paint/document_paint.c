@@ -8,6 +8,7 @@
 #include <lexbor/dom/dom.h>
 #include <lexbor/html/html.h>
 
+#include "solver/static_guard.h"
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
@@ -61,11 +62,18 @@ struct DocumentPaintFrame {
        step 22 updates the user interface of the node navigable too, whose tab shows it. */
     char          *title;
     uint32_t       title_n;
+    uint64_t       serial;     /* document_paint_serial */
     /* While the walk is in progress: §E.2's painter and what the element census is taken over. */
     BoxPaintWalk      *walk;
     JSContext         *ctx;
     lxb_dom_element_t *root;
 };
+
+/* STATIC_TOKEN: the frames this process has begun. Its one reader, the zone, compares a frame's number with the one it
+   took last, so another flow's frame only makes a number it has not seen, which a new frame is. */
+STATIC_TOKEN static uint64_t g_frames_begun;
+
+uint64_t document_paint_serial(const DocumentPaintFrame *f) { return f->serial; }
 
 DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc)
 {
@@ -85,6 +93,7 @@ DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc
            "the walk's layout questions and computed values are asked on");
     f = lexbor_calloc(1, sizeof *f);
     CHECK(f != NULL, "update the rendering step 22 could not allocate its frame");
+    f->serial = ++g_frames_begun;
     display_list_init(&f->dl);
     {
         size_t raw_n, n;

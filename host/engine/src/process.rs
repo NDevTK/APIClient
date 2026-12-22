@@ -1007,6 +1007,32 @@ impl EngineProcess {
         }
     }
 
+    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels: its
+    /// serial among the frames the instance painted, 0 where the world holds none, and whether the document is
+    /// completely loaded. A frame is immutable, so one whose serial was already taken need not be read again.
+    pub fn qjs_paint_serial(&mut self, doc: Option<&str>) -> Result<(u64, bool), EngineFailure> {
+        let line = self.bytes_call(Call::PaintSerial(
+            doc.unwrap_or_default().as_bytes().to_vec(),
+        ))?;
+        std::str::from_utf8(&line)
+            .ok()
+            .and_then(|l| l.split_once(' '))
+            .and_then(|(serial, loaded)| {
+                let loaded = match loaded {
+                    "0" => false,
+                    "1" => true,
+                    _ => return None,
+                };
+                Some((serial.parse().ok()?, loaded))
+            })
+            .ok_or_else(|| {
+                EngineFailure(format!(
+                    "qjs_paint_serial answered {:?}, no serial and flag",
+                    String::from_utf8_lossy(&line)
+                ))
+            })
+    }
+
     /// The frame the standing world last painted; its shape was refused in `decode` unless it is a picture's.
     pub fn qjs_paint(&mut self) -> Result<Picture, EngineFailure> {
         match self.call(Call::Paint)? {
