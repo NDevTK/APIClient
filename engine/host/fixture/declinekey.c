@@ -75,12 +75,13 @@ static int tf_dk_parked_on(const Flow *f, const char *url) {
 
 /* The members parked on /api/dkrev-pre when it was answered: the assumed arm's timelines, which park on /api/dkrev
    next (the /api/dkey listener's fork makes several). */
-static struct { const Flow *f[16]; int n; } g_tf_dkrev_pre;
+static struct { const Flow **f; int n; } g_tf_dkrev_pre;
 
 static void tf_dkrev_pre_note(void) {
     for (int i = 0; flow_at(i); i++)
         if (!flow_cold(flow_at(i)) && tf_dk_parked_on(flow_at(i), TF_DKREV_PRE_URL)) {
-            CHECK(g_tf_dkrev_pre.n < 16, "the fixture found more /api/dkrev-pre waiters than it records");
+            g_tf_dkrev_pre.f = realloc(g_tf_dkrev_pre.f, sizeof *g_tf_dkrev_pre.f * (size_t)(g_tf_dkrev_pre.n + 1));
+            CHECK(g_tf_dkrev_pre.f != NULL, "the fixture could not record its /api/dkrev-pre waiters");
             g_tf_dkrev_pre.f[g_tf_dkrev_pre.n++] = flow_at(i);
         }
 }
