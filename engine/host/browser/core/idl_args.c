@@ -5105,17 +5105,12 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
             }
             goto placed;
         }
-        /* §3.2.19: a callable crosses as itself.
-
-           Named residual. Not covered: `undefined` at a required position, which §3.2.19 refuses and this
-           places for the body. Next diff builds: this test without its exception, since an optional position
-           never brings `undefined` here. Absence shows as: `requestAnimationFrame(undefined)` and `new
-           MutationObserver(undefined)` stopping a dev build at the body's assert where a browser throws a
-           TypeError. */
+        /* §3.2.19: a callable crosses as itself, and anything else is a TypeError. An optional position's
+           `undefined` was placed above. */
         if (t == IDL_CALLBACK) {
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
-            if (!JS_IsUndefined(a) && !JS_IsFunction(ctx, a)) {
+            if (!JS_IsFunction(ctx, a)) {
                 JS_ThrowTypeError(ctx, "argument %d is not callable", s->i + 1);
                 return JS_STEP_ABRUPT;
             }

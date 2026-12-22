@@ -2559,6 +2559,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/portmove.h"
 #include "fixture/seqenumrec.h"
 #include "fixture/idlunk.h"
+#include "fixture/idlconv.h"
 #include "fixture/forinrec.h"
 #include "fixture/inslotrec.h"
 #include "fixture/forkenum.h"
@@ -3265,6 +3266,7 @@ TF_DOCS[] = {
     { "portmove", HTML_PORTMOVE },
     { "seqenumrec", HTML_SEQENUMREC },
     { "idlunk", HTML_IDLUNK },
+    { "idlconv", HTML_IDLCONV },
     { "forinrec", HTML_FORINREC },
     { "inslotrec", HTML_INSLOTREC },
     { "forkenum", HTML_FORKENUM },
