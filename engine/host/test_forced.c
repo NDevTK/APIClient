@@ -7864,9 +7864,9 @@ TF_UNIT void flow_job_selftest(JSContext *fixture_ctx)
     tf_job_push_int(ctx, &a, 7, 1);
     CHECK(flow_job_external(&a) == 0, "a job the flow's own code queued must not be marked external");
     a.deliver_q = JS_UNDEFINED;
-    flow_deliver_push(ctx, &a, "windowproxy.post\tpeer\tw\tm\t*\teA==", "https://a.test", 0, 0);
+    flow_deliver_push(ctx, &a, "windowproxy.post\tpeer\tw\tm\t*\teA==", "https://a.test", (FlowArrival){ 0 });
     {
-        JSValue entry = flow_deliver_take(ctx, &a);
+        JSValue entry = flow_deliver_take(ctx, &a, 0);
 
         flow_job_external_begin(entry);
         tf_job_push_int(ctx, &a, 8, 1);
