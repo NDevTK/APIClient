@@ -1520,6 +1520,45 @@ static JSValue tf_attacker_site(JSContext *ctx, const char *abs, const char *mod
     return reply;
 }
 
+/* A reply as the zone states one (qjs_provide): its record's text and its bytes beside it, so one stated twice is one
+   value (solver/reply_value.h). */
+static JSValue tf_zone_reply(JSContext *ctx, int status, const char *status_text, const HeaderList *headers,
+                             const char *body, size_t body_len, const char *const *url_list, int url_list_n,
+                             const char *computed_type, const char *type) {
+    JsonBuf b = JSON_BUF_AT_REST;
+    char code[16], *text;
+    JSValue reply;
+
+    snprintf(code, sizeof code, "%d", status);
+    json_buf_raw(&b, "{\"status\":");
+    json_buf_raw(&b, code);
+    json_buf_raw(&b, ",\"statusText\":");
+    json_buf_str(&b, status_text);
+    json_buf_raw(&b, ",\"headers\":[");
+    for (int i = 0; i < headers->n; i++) {
+        json_buf_raw(&b, i ? ",[" : "[");
+        json_buf_str(&b, headers->e[i].name);
+        json_buf_raw(&b, ",");
+        json_buf_str(&b, headers->e[i].value);
+        json_buf_raw(&b, "]");
+    }
+    json_buf_raw(&b, "],\"urlList\":[");
+    for (int i = 0; i < url_list_n; i++) {
+        if (i) json_buf_raw(&b, ",");
+        json_buf_str(&b, url_list[i]);
+    }
+    json_buf_raw(&b, "],\"computedType\":");
+    json_buf_str(&b, computed_type);
+    json_buf_raw(&b, ",\"type\":");
+    json_buf_str(&b, type);
+    json_buf_raw(&b, "}");
+    text = json_buf_take(&b);
+    CHECK(text != NULL, "the fixture could not write a reply's record");
+    reply = engine_reply_record(ctx, text, (const uint8_t *)body, body_len);
+    free(text);
+    return reply;
+}
+
 static const TfServed *tf_served_at(const char *abs) {
     unsigned i;
 
@@ -2048,10 +2087,10 @@ static int fixture_provide(JSContext *ctx) {
             if (sv) g_tf_served_answers[sv - TF_SERVED]++;
             reply = g_tf_host && g_tf_host->reply ? g_tf_host->reply(ctx, &ask) : JS_UNINITIALIZED;
             if (JS_IsUninitialized(reply))
-                reply = fetch_reply_new(ctx, sv && sv->status ? sv->status : 200, sv && sv->status ? "Not Found" : "OK",
-                                        &eh, rbody, rlen, (const char *const[]){ abs, sv ? sv->to : NULL },
-                                        sv && sv->to ? 2 : 1, rtype,
-                                        !cross ? "basic" : cors ? "cors" : "opaque");
+                reply = tf_zone_reply(ctx, sv && sv->status ? sv->status : 200, sv && sv->status ? "Not Found" : "OK",
+                                      &eh, rbody, rlen, (const char *const[]){ abs, sv ? sv->to : NULL },
+                                      sv && sv->to ? 2 : 1, rtype,
+                                      !cross ? "basic" : cors ? "cors" : "opaque");
             header_list_free(&eh);
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);

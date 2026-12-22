@@ -52,6 +52,8 @@ typedef struct ReplyRecordKey {
 /* Writes the SHA-256 of `body` (`n` bytes, NULL for a null body) into `k`. */
 void reply_record_key_body(ReplyRecordKey *k, const uint8_t *body, size_t n);
 
+/* One answered send. The answers a request had that say the same thing, their reply one value
+   (solver/reply_value.h), hold one copy of it: reply_record_first is the oldest of them. */
 typedef struct ReplyRecord ReplyRecord;
 
 /* Records one answered send and returns its id: ids are 1-based and issued in arrival order, so the next id is
@@ -71,6 +73,8 @@ long reply_record_key_count(const ReplyRecordKey *k);
 const ReplyRecord *reply_record_by_key(const ReplyRecordKey *k, long seq);
 
 uint64_t    reply_record_id(const ReplyRecord *r);
+/* The id of the oldest record that answers `r`'s key with what `r` does: `r`'s own where none did before it. */
+uint64_t    reply_record_first(const ReplyRecord *r);
 long        reply_record_seq(const ReplyRecord *r);       /* the n-th answer of its key, 0-based */
 const char *reply_record_askers(const ReplyRecord *r);
 int         reply_record_reach(const ReplyRecord *r);
@@ -116,6 +120,9 @@ int64_t  reply_trail_due(const ReplyTrailRow *row);
 /* Rows appended since the last reset, and the rows standing now. */
 long reply_trail_rows_total(void);
 long reply_trail_rows_now(void);
+
+/* The distinct answers the records hold. */
+size_t reply_record_answers(void);
 
 /* Releases every record. Called at the frontier's teardown, after every flow has released its trail. */
 void reply_record_reset(JSContext *ctx);
