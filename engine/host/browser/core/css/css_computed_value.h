@@ -453,7 +453,7 @@ CssPx css_font_descent_px(lxb_dom_element_t *el);
 void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out);
 /* css-fonts-4 §2.2's computed `font-weight` of `el`: "a number". */
 double css_computed_font_weight(lxb_dom_element_t *el);
-InstalledFont css_first_available_font(lxb_dom_element_t *el);
+FontId css_first_available_font(lxb_dom_element_t *el);
 
 /* The same walk over the initial `font-family`, which css-values-4 §6.1.1 sends a font-relative unit to
    "outside the context of an element (such as in media queries)" and on an element with no parent. */
@@ -485,7 +485,7 @@ CssPx css_font_size_px(lxb_dom_element_t *el);
    the definition, and font_metrics.h, for what answering either with the other reports.
    A `vertical-rl` or `vertical-lr` writing mode crashes in the direction resolution this shares with `ch` and
    `ic`, which names what reading css-writing-modes-4 §5.1's `text-orientation` there needs. */
-CssPx css_font_advance_measure_px(lxb_dom_element_t *el, InstalledFont face, uint32_t codepoint);
+CssPx css_font_advance_measure_px(lxb_dom_element_t *el, FontId face, uint32_t codepoint);
 
 /* css-values-4 §6.1.1's `ch` on `el`, in CSS pixels: the typical advance measure of "0" in the face that
    renders it, at `el`'s own computed `font-size`. css-text-3 §4.1.2's 0.5ch tab threshold is its reader. */

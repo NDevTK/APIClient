@@ -10,6 +10,7 @@
 #include <unicode/uscript.h>
 
 #include "core/css/css_keyword.h"
+#include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 
 /* How one run of characters is shaped for a `font-variant-caps` value. A run ends where the next character's differs. */
@@ -23,7 +24,7 @@ typedef struct {
 /* The run a character of `face` and `script` is in under the computed `caps`, `synthesis` being
    `font-synthesis-small-caps: auto`. `has_upper` is whether the character changes when uppercased, or for a combining
    mark, whether the character before it does (small_caps_has_upper). */
-SmallCapsRun small_caps_run(InstalledFont face, UScriptCode script, CssKeyword caps, bool synthesis, bool has_upper);
+SmallCapsRun small_caps_run(FontId face, UScriptCode script, CssKeyword caps, bool synthesis, bool has_upper);
 
 /* Whether `cp`, whose predecessor answered `before`, changes when uppercased. */
 bool small_caps_has_upper(uint32_t cp, bool before);
