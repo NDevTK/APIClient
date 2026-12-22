@@ -181,14 +181,21 @@ const EDGE: f64 = 4.0;
 /// The person's world's frames, the toolbar's, each with the menu it holds the words of, and what the window says until
 /// the first of those.
 pub type Pictures = (
-    Receiver<Option<Frame>>,
+    Receiver<Option<Page>>,
     Receiver<(Frame, Option<Menu>)>,
     Receiver<&'static str>,
 );
 
+/// The person's world's picture, and the word its canvas's colour is, which Chrome too shows beside the picture while a
+/// window grows faster than the page draws.
+pub struct Page {
+    pub frame: Frame,
+    pub canvas: u32,
+}
+
 pub struct Ui {
     /// The person's world's frames, or None while it has none to show (a crashed tab).
-    pages: Receiver<Option<Frame>>,
+    pages: Receiver<Option<Page>>,
     chromes: Receiver<(Frame, Option<Menu>)>,
     /// What the zone does before the toolbar's first frame, and the last it said.
     starting: Receiver<&'static str>,
@@ -215,7 +222,7 @@ pub struct Ui {
     /// The session's waker, once the zone has handed it over.
     zone: Option<Waker>,
     /// The person's world and the chrome as each was last painted; kept until a newer frame arrives.
-    page: Option<Frame>,
+    page: Option<Page>,
     chrome: Option<Frame>,
     /// The context menu open in the window, the number of the last one opened, and where the secondary button went down
     /// last, in window pixels.
@@ -463,12 +470,11 @@ impl Ui {
             .viewers
             .as_mut()
             .expect("the window's display and its viewers are kept together");
-        let ready =
-            |v: &Viewer, f: &Option<Frame>| !held || f.as_ref().is_none_or(|f| v.drew(f, ratio));
-        let page = ready(&v.page, &self.page)
+        let ready = |v: &Viewer, f: Option<&Frame>| !held || f.is_none_or(|f| v.drew(f, ratio));
+        let page = ready(&v.page, self.page.as_ref().map(|p| &p.frame))
             .then(|| v.page.next(&display, areas.page))
             .flatten();
-        let panel = ready(&v.panel, &self.panel)
+        let panel = ready(&v.panel, self.panel.as_ref())
             .then(|| v.panel.next(&display, areas.panel))
             .flatten();
         // A chrome or panel thread that has ended takes nothing.
@@ -793,7 +799,10 @@ impl Shell for Ui {
             .chrome
             .iter()
             .map(|frame| Layer::whole(frame, chrome))
-            .chain(self.page.iter().map(|frame| Layer::whole(frame, page)))
+            .chain(self.page.iter().map(|p| Layer {
+                ground: Some(p.canvas),
+                ..Layer::whole(&p.frame, page)
+            }))
             .chain(
                 self.panel
                     .iter()
@@ -807,6 +816,7 @@ impl Shell for Ui {
                     (f64::from(chrome_document::MENU_TOP) * self.scale).round() as u32,
                 ),
                 at: m.at,
+                ground: None,
             }))
             .collect();
         compose(target, width, height, CANVAS, &layers);
