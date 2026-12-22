@@ -4555,6 +4555,19 @@ int concolic_member_delivered(const char *p, size_t n)
     return src_row(p, n) >= 0;
 }
 
+int concolic_root_reply_any(const char *root)
+{
+    const char *p;
+    size_t n;
+
+    for (int i = 0; root_member(root, i, &p, &n); i++) {
+        int j = pre_row(p, n);
+
+        if (j >= 0 && g_pres[j].observed) return 1;
+    }
+    return 0;
+}
+
 int concolic_root_assumable_any(const char *root)
 {
     const char *p;
