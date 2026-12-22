@@ -986,6 +986,7 @@ mod tests {
             method: "GET".to_owned(),
             address: address.to_owned(),
             resolved: None,
+            operations: vec![],
             address_spans: vec![Segment {
                 text: address.to_owned(),
                 provenance: Provenance::Observed,
@@ -1164,6 +1165,7 @@ mod tests {
                     origin: "https://a.test".to_owned(),
                     method: "GET".to_owned(),
                     template: vec![Part::Literal(path.to_owned())],
+                    operation: None,
                 },
                 group: None,
                 kind,

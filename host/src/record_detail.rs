@@ -1183,6 +1183,7 @@ pub fn tests_row() -> ApiRow {
         method: "GET".to_owned(),
         address: "/api/users/{id}/{t}{u}?v=1".to_owned(),
         resolved: None,
+        operations: vec![],
         address_spans: vec![
             span("/api/users/", Root::Literal),
             span("{id}", Root::Attacker("location.search:id".to_owned())),
