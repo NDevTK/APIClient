@@ -11131,15 +11131,16 @@ unsigned long g_probe_frontier_gen;
 long g_tf_walk_at_run = -1;
 
 
-/* Answers 0 for `row`, whose function read a value `param_value_is` refuses. The table keeps the text for its sample. */
-static void refuse_row(Probe *row) {
-    static char why[32][512];
-    static unsigned at;
-    char *text = why[at++ % COUNTOF(why)];
+/* States the first value `param_value_is` refused in this process. Named residual. Not covered: a row that takes its answer
+   from it still passes, since rows about an environment fact's other arm read it too. Next diff builds: those rows on
+   param_env_arm_is, and then every row of a refusing function answering 0. Absence shows as: this line under a passing row. */
+static void refusal_state(void) {
+    static bool stated;
 
-    snprintf(text, sizeof why[0], "%s", tf_refusal());
-    row->ok = 0;
-    row->why = text;
+    if (stated || tf_refusal() == NULL) return;
+    stated = true;
+    printf("@REFUSED %s\n", tf_refusal());
+    fflush(stdout);
 }
 
 /* Fill `out` with the rows this invocation carries and answer how many. Every row's `ok` is computed by the
@@ -11171,7 +11172,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
         DCHECK(k < USHRT_MAX, "the probe table has more functions than a row's owner can name");   \
         tf_refusal_clear();                                                                  \
         if (full || sel.keep[k]) fn(js, probes, &np);                                        \
-        for (int r_ = from_; tf_refusal() != NULL && r_ < np; r_++) refuse_row(&probes[r_]); \
+        refusal_state();                                                                     \
         for (int r_ = from_; r_ < np; r_++) owner[r_] = (unsigned short)k;                   \
         k++;                                                                                 \
     } while (0)

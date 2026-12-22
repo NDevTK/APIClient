@@ -376,7 +376,7 @@ int param_unforced_is(const char *js, const char *url, const char *pname, const 
 /* `param_value_is` for a row about an arm the page takes in another environment, which that reader refuses. */
 int param_env_arm_is(const char *js, const char *url, const char *pname, const char *val);
 /* What `param_value_is` refused since the last tf_refusal_clear, or NULL: a value that only records assuming an
-   environment fact hold. The table answers 0 for the rows of the function that asked. */
+   environment fact hold. The table states the first of a run as `@REFUSED` (test_forced.c's refusal_state). */
 const char *tf_refusal(void);
 void tf_refusal_clear(void);
 /* Whether the page's own comparison, reported at `url` as `<name>OK` or `<name>BAD`, is OK in its unforced run. A
