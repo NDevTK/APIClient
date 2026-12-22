@@ -7,9 +7,10 @@
  * dispatched them for keys sent through XTEST under X11 (the lane's chrome155-realkeys readings).
  * Named residual. Not covered: the default actions of the keys that move the cursor or the selection (arrows,
  * Home, End, their Shift forms), of Enter on a button or in a form (activation, implicit submission), of Space on
- * a button, of editing hosts (contenteditable), word deletions, and a text control's maxlength. Next diff builds
- * the cursor and selection moves of a text control with selectionchange. Absence shows as: text typed after an
- * arrow key landing where the cursor was before it. */
+ * a button, of Escape (a close request: core/html/close_request.h's residual), of editing hosts (contenteditable),
+ * word deletions, and a text control's maxlength. Next diff builds the cursor and selection moves of a text
+ * control with selectionchange. Absence shows as: text typed after an arrow key landing where the cursor was
+ * before it. */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
