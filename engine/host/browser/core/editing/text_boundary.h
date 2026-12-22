@@ -20,6 +20,9 @@ size_t text_boundary_backspace(const uint16_t *s, size_t n, size_t at);
 /* Blink's NextWordPosition and PreviousWordPosition; `at` where there is none. */
 size_t text_boundary_next_word(const uint16_t *s, size_t n, size_t at);
 size_t text_boundary_previous_word(const uint16_t *s, size_t n, size_t at);
+/* The start of the next sentence of UAX #29, and of the one before `at`; the text's end and start where there is none. */
+size_t text_boundary_next_sentence(const uint16_t *s, size_t n, size_t at);
+size_t text_boundary_previous_sentence(const uint16_t *s, size_t n, size_t at);
 /* The stretch between two word breaks that holds the character after `at`, or before it for `before`: what a double click
    selects. Empty in an empty text. */
 void text_boundary_word_around(const uint16_t *s, size_t n, size_t at, int before, size_t *start, size_t *end);

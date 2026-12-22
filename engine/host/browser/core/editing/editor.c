@@ -104,9 +104,9 @@ static EdPlace ed_line_place(lxb_dom_element_t *el, const EditingText *t, Editor
         p.at = editing_text_code_units(t, v[line].to);
         p.upstream = !v[line].broken && line + 1 < n;
     } else {
-        /* A LayoutUnit, whose 1/64 pixels decide between two characters as near. */
+        /* The whole pixel the caret stands in, which is the point Chrome 159 hit tests the line at. */
         p.goal = t->at.goal;
-        if (isnan(p.goal) && line_box_sequence_caret(el, whole, avail, at, t->at.upstream, &x, &baseline)) p.goal = floor(x.px * 64) / 64;
+        if (isnan(p.goal) && line_box_sequence_caret(el, whole, avail, at, t->at.upstream, &x, &baseline)) p.goal = floor(x.px);
         if (isnan(p.goal)) p.goal = 0;
         to = line;
         if (c == EDITOR_MOVE_UP || c == EDITOR_MOVE_DOWN) {
