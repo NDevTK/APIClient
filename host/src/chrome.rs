@@ -255,7 +255,8 @@ impl<S: Shown, F: FnMut(Picture)> Chrome<S, F> {
             .expect("a click is handed to a seated instance");
         p.qjs_person_click(DOCUMENT, client, screen)?;
         let notices = rest(p)?;
-        (self.show)(picture(p)?);
+        // No picture follows: the surfaces' documents style nothing a click changes, and the zone's answer to its intent
+        // is a state, which is drawn.
         // A click whose document had no root, or was no longer active, hit nothing and recorded no act; the
         // intent is asked of the act the rest stated, never of an earlier click's.
         if !notices
