@@ -2494,12 +2494,11 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                "the orphan surface's exits do not account for every ask this document is about to publish — "
                "the total is raised at engine_orphan_seed's entry past the forking gate and each part at "
                "exactly one of its exits, so a difference is an exit that records nothing");
-        /* One walk per ask the generation memo did not answer (JS_OrphanWalkNew counts it), whichever way it
-           ended. */
-        DCHECK(orphanWalk.walks == (uint64_t)(orphanExits.empty + orphanExits.took) + orphanWalk.abandoned +
-                   orphanWalk.open,
-               "the orphan walk count does not equal the asks that walked — a take begins one walk and the memo "
-               "answers the rest, so every price this document publishes per walk is over the wrong denominator");
+        /* Each ask the memo did not answer had one source: the path's list, a walk of its own or a kept walk. */
+        DCHECK(orphanWalk.walks + orphanWalk.listed + orphanWalk.kept ==
+                   (uint64_t)(orphanExits.empty + orphanExits.took) + orphanWalk.abandoned + orphanWalk.open,
+               "the orphan asks answered by a list, a walk or a kept walk are not the asks the memo passed on — an "
+               "ask read two sources or none");
         /* A nest take is a take: the walk counts it where its visitor records the enclosing closure. */
         DCHECKF(orphanWalk.nest_takes <= (uint64_t)orphanExits.took,
                 "the orphan walk reports %llu takes through an enclosing closure against %ld takes",
@@ -2576,8 +2575,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                                 answered with no walk; `_orphanAskEmpty` a walk that found nothing, a fact about
                                 the heap rather than the bundle (engine_orphan_seed's residual). They sum with
                                 `_orphanAskTook` to `_orphansAsked`, asserted above. A low `memo` with a high
-                                `took` names the walk, not the cache, as the cost to repair: no cache skips a walk
-                                that succeeds. */
+                                `took` is priced by `_orphanWalks`: a list or a kept walk answers most takes. */
                              "\"_orphanAskMemo\":%ld,\"_orphanAskEmpty\":%ld,\"_orphanAskTook\":%ld,"
                              /* …and which arm of the orphan rungs' gate decided each of its asks (engine.h's
                                 EngineOrphanGateCensus); the arms sum to `asks`, asserted at the accessor. */
@@ -2598,15 +2596,16 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                                 `_worldAncestrySteps / _worldAncestryAsks` is the mean chain one question walks
                                 and `_worldAncestryStepsMax` the longest, read against `_worldDepthMax`. */
                              "\"_orphanWalkVisible\":%llu,"
-                             /* …and the walks freed before they ended, and those resting now (a gauge); the
-                                walks begun again because their flow ran, and the objects every walk's reach of
-                                its flow's world marked, restarts included; the constants read under reached
-                                enclosing closures that ran, and the takes that handed a body over through one
+                             /* …and the asks whose walk was freed first or rests now (a gauge); the objects every
+                                walk's reach of its flow's world marked; the constants read under reached enclosing
+                                closures that ran, and the takes that handed a body over through one
                                 (JS_OrphanNestClosure) or handed over a further closure of a body that ran or was
-                                taken, both subsets of `_orphanAskTook`. */
+                                taken, both subsets of `_orphanAskTook`; and the takes a path's list of held
+                                closures answered, and the asks a walk answered past its first. */
                              "\"_orphanWalksAbandoned\":%llu,\"_orphanWalksOpen\":%llu,"
                              "\"_orphanWalkReached\":%llu,"
                              "\"_orphanWalkNestRead\":%llu,\"_orphanNestTakes\":%llu,\"_orphanMoreTakes\":%llu,"
+                             "\"_orphanListTakes\":%llu,\"_orphanWalkKept\":%llu,"
                              "\"_worldAncestryAsks\":%llu,\"_worldAncestrySteps\":%llu,"
                              "\"_worldAncestryStepsMax\":%u,\"_worldDepthMax\":%u,"
                              "\"_wfq\":%s,"
@@ -2685,6 +2684,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      (unsigned long long)orphanWalk.reached,
                      (unsigned long long)orphanWalk.nest_read, (unsigned long long)orphanWalk.nest_takes,
                      (unsigned long long)orphanWalk.more_takes,
+                     (unsigned long long)orphanWalk.listed, (unsigned long long)orphanWalk.kept,
                      (unsigned long long)ancestry.asks, (unsigned long long)ancestry.steps,
                      ancestry.steps_max, ancestry.depth_max,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
