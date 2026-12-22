@@ -1,6 +1,7 @@
-/* THE FRESH-RUN DOCUMENT: the example's world runs into code no member has served while a world resting on an
-   assumption waits at the decision both were minted at. One script branches over a localStorage key the area
-   lacks: the arm taking it as present is priced (solver/flow.c's FLOW_PRICED_WORK) and throws from a microtask.
+/* The fresh-run document: in the half the page's own run does not take, the example's world runs into code no member
+   has served while a world resting on an assumption waits at the decision both were minted at. Which of the two halves
+   throws first is not promised, so both worlds stand behind one attacker arm, and the page's own run throws after a
+   loop of its own. Behind that arm the script branches over a localStorage key the area lacks: the arm taking it as present is priced (solver/flow.c's FLOW_PRICED_WORK) and throws from a microtask.
    The example's world then calls forty distinct functions, each a loop of about two hundred thousand units, with
    no fork among them, and throws from a microtask after the last. Its work runs at forty bodies no member has
    stood at, so its stand follows it there and it keeps the thread over the priced world until it throws. The
@@ -24,9 +25,11 @@ static const char HTML_FRESHRUN[] =
     "<script>"
     FRESHRUN_FN8(1) FRESHRUN_FN8(2) FRESHRUN_FN8(3) FRESHRUN_FN8(4) FRESHRUN_FN8(5)
     "var frN = 0;"
-    "var frW = localStorage.getItem('frTok') !== null ? 'frLS' : 'frOBS';"
+    "var frW = location.hash !== '#fr' ? 'frOWN' : localStorage.getItem('frTok') !== null ? 'frLS' : 'frOBS';"
     "fetch('/api/frarm?w=' + frW);"
-    "if (frW === 'frLS') queueMicrotask(function () { throw new Error('frBOOMfrLS'); });"
+    "if (frW === 'frOWN') { for (var o = 0, t = 0; o < 20000; o++) t = (t * 31 + o) | 0;"
+    " queueMicrotask(function () { throw new Error('frBOOMfrOWN'); }); }"
+    "else if (frW === 'frLS') queueMicrotask(function () { throw new Error('frBOOMfrLS'); });"
     "else {"
     " frN = 20000;"
     " var frL = [" FRESHRUN_REF8(1) FRESHRUN_REF8(2) FRESHRUN_REF8(3) FRESHRUN_REF8(4) FRESHRUN_REF8(5) "], frS = 0;"
