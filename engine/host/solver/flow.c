@@ -2315,6 +2315,16 @@ void flow_cosource_add(Flow *f, const char *src)
     f->cand_con++;
 }
 
+void flow_serve_set(Flow *f, const char *method, const char *url, const char *src)
+{
+    DCHECK(f->cand_serve_url == NULL && method && *method && url && *url && src && *src,
+           "a candidate was given a second request its server answers, or one with no method, URL or source");
+    f->cand_serve_method = reclaim_strdup(method);
+    f->cand_serve_url = reclaim_strdup(url);
+    f->cand_serve_src = reclaim_strdup(src);
+    CHECK(f->cand_serve_method && f->cand_serve_url && f->cand_serve_src, "flow: OOM giving a candidate the request its server answers");
+}
+
 void flow_cosources_copy(Flow *dst, const Flow *src)
 {
     DCHECK(dst->cand_con == 0, "a candidate's co-sources were copied over ones it already had");
@@ -2325,6 +2335,7 @@ void flow_cosources_copy(Flow *dst, const Flow *src)
         dst->cand_head = reclaim_strdup(src->cand_head);
         CHECK(dst->cand_head, "flow: OOM copying a candidate's head");
     }
+    if (src->cand_serve_url) flow_serve_set(dst, src->cand_serve_method, src->cand_serve_url, src->cand_serve_src);
 }
 
 void flow_parse_add(Flow *f, char *base, char *input, char *out)
@@ -4378,6 +4389,7 @@ static FlowParkReads flow_park_reads(const Flow *f) {
     r.cand_con = f->cand_con;
     r.cand_lead = f->cand_lead;
     r.cand_head = f->cand_head;
+    r.cand_serve_url = f->cand_serve_url;
     r.orphan_chain = f->orphan_chain;
     r.orphan_chain_n = f->orphan_chain_n;
     r.family = f->family;
@@ -4831,6 +4843,8 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
     }
     acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) +
                  delivery_compose_bytes(f->compose) + c_alloc_block(f->cand_head) +
+                 c_alloc_block(f->cand_serve_method) + c_alloc_block(f->cand_serve_url) +
+                 c_alloc_block(f->cand_serve_src) +
                  flow_strv_blocks(f->cand_dsrc, f->cand_dn) +
                  flow_strv_blocks(f->cand_dval, f->cand_dn) +
                  flow_strv_blocks(f->cand_gsrc, f->cand_gn) + flow_strv_blocks(f->cand_gval, f->cand_gn) +
@@ -10084,6 +10098,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         free(f->cand_src); free(f->cand_payload); fire_target_clear(&f->fire);
         delivery_compose_free(f->compose);
         free(f->cand_head);
+        free(f->cand_serve_method); free(f->cand_serve_url); free(f->cand_serve_src);
         free(f->assumed_slots); free(f->assumed_slot_names);
         free(f->env_slots); free(f->env_slot_names);
         flow_paid_unref(f);

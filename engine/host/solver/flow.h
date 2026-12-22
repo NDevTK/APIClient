@@ -262,7 +262,7 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
    reads. */
 typedef struct {
     const void *dec_blob, *perform_q, *deliver_q, *deliver_world_q, *fn, *agents, *dyn_token;
-    const void *cand_src, *cand_payload, *cand_dsrc, *cand_dval, *cand_gsrc, *cand_gval, *cand_co, *cand_head;
+    const void *cand_src, *cand_payload, *cand_dsrc, *cand_dval, *cand_gsrc, *cand_gval, *cand_co, *cand_head, *cand_serve_url;
     const void *orphan_chain;
     const void *family, *acct;
     int n_agents, dyn_n, cand_dn, cand_gn, cand_lead, cand_con, orphan_chain_n;
@@ -458,6 +458,10 @@ typedef struct Flow {
        none: fixed at its seed or at its composition, as its gates are. Owned; crosses the cold tier in the 'c'
        record. */
     char *cand_head;
+    /* The request the attacker's server answers in its world (solve_attacker_serve), by method and URL, and the base
+       source whose bytes it answers with, all NULL for a candidate no request carries: its search's link at its seed,
+       fixed as its gates are. Owned; crosses the cold tier in the 'c' record. */
+    char *cand_serve_method, *cand_serve_url, *cand_serve_src;
     /* Per-flow because a candidate is preempted and resumed among other flows, so a global would record another
        flow's marker or leave the substitution live for the next one. They swap with the flow. */
     /* solve_flow_begin re-derives `cand_verifying` from `cand_src` at every switch-in. What the candidate's own
@@ -2529,6 +2533,8 @@ void  flow_parse_add(Flow *f, char *base, char *input, char *out);
 void  flow_parses_copy(Flow *dst, const Flow *src);
 char *flow_cosources_text(const Flow *f);
 void  flow_cosources_parse(Flow *f, const char *text);
+/* Gives the candidate `f`, which holds none, the request its server answers (`cand_serve_url`). */
+void  flow_serve_set(Flow *f, const char *method, const char *url, const char *src);
 /* Record that `f` was asked about the act `key` (consumed), whether it was, take one such record back, and release
    every one. */
 void  flow_act_asked_push(Flow *f, char *key);
