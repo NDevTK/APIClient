@@ -325,8 +325,12 @@ pub fn parked(p: &ParkedRow) -> Record {
     let blocks = p.searches.iter().flat_map(|s| &s.policy_blocks);
     let directives: BTreeSet<&str> = blocks.map(|b| b.directive.as_str()).collect();
     said.extend(directives.iter().map(|d| format!("blocked by {d}")));
-    if p.searches.iter().any(|s| !s.sender_demand.is_empty()) {
-        said.push("waits on a sender".to_owned());
+    // Each way to the sink is the senders one path needs together.
+    let ways = p.searches.iter().flat_map(|s| &s.sender_demand);
+    let ways: BTreeSet<String> = ways.map(|w| record_detail::senders(w)).collect();
+    if !ways.is_empty() {
+        let ways: Vec<String> = ways.into_iter().collect();
+        said.push(format!("needs {}", ways.join(", or ")));
     }
     let view = RowView {
         key: RowRef::Row(RowKey::Parked(p.partition.clone(), p.search.clone())),
