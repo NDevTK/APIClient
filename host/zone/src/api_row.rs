@@ -416,6 +416,10 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         url_authority: url_authority(&address_class, &address),
         address_spans: spans(member(o, "addressSpans")?, &address, provenance)?,
         address,
+        resolved: match member(o, "resolved")? {
+            Value::Null => None,
+            v => Some(text(v, "resolved")?),
+        },
         provenance,
         driven: bool_of(o, "driven")?,
         door: str_of(o, "door")?,
