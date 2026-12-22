@@ -3173,7 +3173,6 @@ static JSValue nav_preorder(JSContext *ctx, JSValueConst root)
         if (!window_proxy_is(proxy) || window_proxy_closed(ctx, proxy)) { JS_FreeValue(ctx, proxy); continue; }
         if (window_proxy_materialized(proxy)) {
             JSContext *realm;
-            int i, n;
 
             /* Before the realm is asked for, which crashes for a peer's. */
             DCHECK(!window_proxy_is_remote(proxy),
@@ -3182,9 +3181,7 @@ static JSValue nav_preorder(JSContext *ctx, JSValueConst root)
             realm = window_proxy_realm(ctx, proxy);
             DCHECK(realm != NULL, "a materialized navigable answered with no realm — window_proxy_materialized "
                                   "is what says one is there to answer with");
-            n = iframe_child_navigable_count(realm);
-            for (i = n - 1; i >= 0; i--)
-                nav_list_put(ctx, stack, ntop++, iframe_child_navigable(realm, i));
+            iframe_child_navigables_append(ctx, realm, stack, &ntop, /*last_first*/ true);
         }
         nav_list_put(ctx, out, nout++, proxy);   /* the list takes this reference */
     }

@@ -226,6 +226,7 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
                                    "branch — its address needs no parse and its origin is this document's");
     /* Writable, since the removing steps clear the slot. */
     JS_DefinePropertyValue(ctx, (JSValue)wrap, g_atom_navigable, proxy, JS_PROP_WRITABLE);
+    document_child_frames(document_realm_of(node_of(wrap)), 1);
 }
 
 /* The shared attribute processing steps for iframe and frame elements. `*out_url` is the serialized URL (owned) and
@@ -447,6 +448,7 @@ void iframe_destroy_navigable(JSContext *ctx, JSValueConst wrap)
     /* Step 3. Cleared rather than deleted: an empty slot is a null content navigable. Per flow, so a flow that
        kept the frame still has it. */
     JS_DefinePropertyValue(ctx, (JSValue)wrap, g_atom_navigable, JS_UNDEFINED, JS_PROP_WRITABLE);
+    document_child_frames(document_realm_of(node_of(wrap)), -1);
     /* Step 4, in the child's realm. A navigable with no realm has run no script, so it has nothing to abort,
        and another instance's is that instance's to inform. */
     if (window_proxy_materialized(proxy))
@@ -517,23 +519,26 @@ void iframe_document_parsed(JSContext *ctx)
    its name says: a frame in a shadow tree has a navigable and is not counted. Derived at each question from
    this flow's tree and this flow's navigables, since an insert, a removal or a move changes the set.
 
-   A `want` below 0 counts them all, hands each to `visit` when that is not NULL, and answers JS_UNDEFINED.
-   Otherwise answers the one at `want`, owned, or JS_UNDEFINED. */
+   A `want` below 0 counts them all, hands each to `visit` when that is not NULL until it answers true, and answers
+   JS_UNDEFINED. Otherwise answers the one at `want`, owned, or JS_UNDEFINED. The walk ends at the last element the
+   document's count of frames has, so a document with none is not walked. */
 static JSValue child_navigables(JSContext *ctx, int want, int *out_n, IframeChildVisit visit, void *ud)
 {
     lxb_dom_node_t *root = document_root_node(ctx);
     lxb_dom_node_t *n;
+    const int frames = document_child_frames(ctx, 0);
     int seen = 0;
+    bool done = false;
 
     if (out_n) *out_n = 0;
-    for (n = root; n; n = node_next_in(n, root)) {
+    for (n = root; n && seen < frames && !done; n = node_next_in(n, root)) {
         if (iframe_element_is(n)) {
             JSValue w = node_wrap(ctx, n);
             JSValue nav = iframe_navigable(ctx, w);
             JS_FreeValue(ctx, w);
             if (!JS_IsUndefined(nav)) {
                 if (want == seen) { if (out_n) *out_n = seen + 1; return nav; }
-                if (visit) visit(ctx, nav, ud);
+                if (visit) done = visit(ctx, nav, ud);
                 seen++;
             }
             JS_FreeValue(ctx, nav);
@@ -560,6 +565,28 @@ int iframe_child_navigable_count(JSContext *ctx)
 JSValue iframe_child_navigable(JSContext *ctx, int index)
 {
     return index < 0 ? JS_UNDEFINED : child_navigables(ctx, index, NULL, NULL, NULL);
+}
+
+typedef struct { JSContext *ctx; JSValueConst list; uint32_t at; bool last_first; } ChildAppend;
+
+static bool child_append(JSContext *realm, JSValueConst nav, void *ud)
+{
+    ChildAppend *a = ud;
+
+    (void)realm;
+    CHECK(JS_DefinePropertyValueUint32(a->ctx, a->list, a->at, JS_DupValue(a->ctx, nav), JS_PROP_C_W_E) >= 0,
+          "§7.3.1.5: OOM listing a document's child navigables");
+    a->at += a->last_first ? UINT32_MAX : 1;
+    return false;
+}
+
+void iframe_child_navigables_append(JSContext *ctx, JSContext *realm, JSValueConst list, uint32_t *n, bool last_first)
+{
+    const uint32_t count = (uint32_t)iframe_child_navigable_count(realm);
+    ChildAppend a = { ctx, list, last_first ? *n + count - 1 : *n, last_first };
+
+    if (count > 0) iframe_each_child_navigable(realm, child_append, &a);
+    *n += count;
 }
 
 /* ---- contentDocument and contentWindow ---- */

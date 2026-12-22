@@ -510,18 +510,24 @@ static const JSClassDef WINDOW_CLASS = { "Window", NULL, NULL, NULL, &WINDOW_EXO
    that reading of Chrome, then the check in win_named_navigable. Absence shows as: `window.spices` answering a
    frame at another origin. */
 
+typedef struct { const char *name; JSValue hit; } NamedChild;
+
+static bool win_named_child_visit(JSContext *ctx, JSValueConst nav, void *ud)
+{
+    NamedChild *c = ud;
+
+    if (strcmp(window_proxy_name(nav), c->name)) return false;
+    c->hit = JS_DupValue(ctx, nav);
+    return true;
+}
+
 /* The first child navigable whose target name is `name` (owned), or JS_UNDEFINED. */
 static JSValue win_named_navigable(JSContext *ctx, const char *name)
 {
-    int n = iframe_child_navigable_count(ctx), i;
+    NamedChild c = { name, JS_UNDEFINED };
 
-    for (i = 0; i < n; i++) {
-        JSValue nav = iframe_child_navigable(ctx, i);
-        if (JS_IsUndefined(nav)) continue;
-        if (!strcmp(window_proxy_name(nav), name)) return nav;
-        JS_FreeValue(ctx, nav);
-    }
-    return JS_UNDEFINED;
+    iframe_each_child_navigable(ctx, win_named_child_visit, &c);
+    return c.hit;
 }
 
 /* The value for `count` named elements, counted to two, with `first` the first of them (owned). */
@@ -825,6 +831,17 @@ static void win_domain_visit(JSContext *ctx, void *st, JSStepVisit *v)
     (void)ctx; (void)st; (void)v;
 }
 
+typedef struct { JSValueConst key; bool in; } KeyDomainChild;
+
+/* Whether the child's target name lies in the key's domain. */
+static bool win_key_domain_visit(JSContext *ctx, JSValueConst nav, void *ud)
+{
+    KeyDomainChild *c = ud;
+    const char *nm = window_proxy_name(nav);
+
+    return c->in = concolic_key_domain_holds(ctx, c->key, nm, strlen(nm));
+}
+
 /* f(obj, key, undefined, 3), for JSClassExoticMethods.key_domain_step. */
 static int win_named_domain_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                                  JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
@@ -840,17 +857,10 @@ static int win_named_domain_step(JSContext *ctx, JSStepHdr *hdr, void *st, int a
            "the named-name domain step was called with a shape the keyed entry does not issue");
     if (!s->asked) {
         s->asked = 1;
-        for (int i = 0, n = iframe_child_navigable_count(ctx); i < n; i++) {
-            JSValue nav = iframe_child_navigable(ctx, i);
-            const char *nm;
-            bool in;
+        KeyDomainChild c = { argv[1], false };
 
-            if (JS_IsUndefined(nav)) continue;
-            nm = window_proxy_name(nav);
-            in = concolic_key_domain_holds(ctx, argv[1], nm, strlen(nm));
-            JS_FreeValue(ctx, nav);
-            if (in) { *presult = JS_TRUE; return JS_STEP_DONE; }
-        }
+        iframe_each_child_navigable(ctx, win_key_domain_visit, &c);
+        if (c.in) { *presult = JS_TRUE; return JS_STEP_DONE; }
         for (int r = 0, nreg = unknown_markup_count(ctx); r < nreg; r++) {
             lxb_dom_node_t *rn;
             JSValue m = unknown_markup_at(ctx, r, &rn);

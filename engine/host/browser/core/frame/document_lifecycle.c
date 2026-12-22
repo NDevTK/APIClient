@@ -507,7 +507,7 @@ static int js_descend_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
     DCHECK(op >= 0 && op < LC_OP_N, "a subtree fan-out was declared with an operation this file does not name");
 
     if (!s->took) {
-        int n = 0, k;
+        uint32_t n = 0;
 
         s->took = 1;
         /* The root of a check a peer asked keeps the asker's unloadPromptShown, which document_lifecycle_peer_subtree
@@ -523,11 +523,9 @@ static int js_descend_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
               "live documents under a document that has finished");
         /* AN UNMATERIALIZED NAVIGABLE HAS NO CHILD NAVIGABLES — see active_realm. */
         if ((cctx = active_realm(ctx, proxy)) != NULL) {
-            n = iframe_child_navigable_count(cctx);
-            for (k = 0; k < n; k++)
-                JS_DefinePropertyValueUint32(ctx, s->kids, (uint32_t)k, iframe_child_navigable(cctx, k), JS_PROP_C_W_E);
+            iframe_child_navigables_append(ctx, cctx, s->kids, &n, /*last_first*/ false);
         }
-        s->n = (uint32_t)n;
+        s->n = n;
         s->i = 0;
         /* STEP 3's numberDestroyed (§7.4.2.4's totalTasks, §7.5.9's numberUnloaded), counted DOWN and recorded
            before a single child is queued — a child that finished while the count was still being raised would

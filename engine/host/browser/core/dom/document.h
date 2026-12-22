@@ -231,6 +231,9 @@ const char *document_readiness_of(const lxb_dom_node_t *doc);
 /* HTML §7.5.8 Finishing the loading process: whether the document of `ctx`'s realm is completely loaded, its
    completely loaded time non-null, in the running world. */
 bool document_completely_loaded(JSContext *ctx);
+/* How many of this realm's Document's elements hold a content navigable, the frames of its shadow trees included,
+   moved by `by`: core/html/html_iframe.c's count, so a walk for them ends at the last and none is made for none. */
+int document_child_frames(JSContext *realm, int by);
 /* HTML §7.3.2.1 Creating browsing contexts: a navigable's initial about:blank is created completely loaded, so script
    never sees it "loading" and no event of a load is fired in it. Chrome 159.0.8154.112 gives its `readyState` as
    "complete" from the insertion or `open()` on, with its load timing and its navigation entry already set. */

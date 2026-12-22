@@ -2852,22 +2852,34 @@ static void document_load_task_queue(JSContext *realm)
     JS_FreeValue(realm, fn);
 }
 
-/* The count of the delays document_load_event_delay_raise holds against this realm's Document, moved by `by`. */
-static int32_t document_load_delays_add(JSContext *realm, int by)
+/* The count `key` of this realm's readiness record, moved by `by`. */
+static int32_t document_count_add(JSContext *realm, const char *key, int by)
 {
     JSValue rec = realm_value_get(realm, g_ready_slot), v;
     int32_t n = -1;
 
-    DCHECK(JS_IsObject(rec), "a realm answered for its load-event delays with no readiness record");
-    v = JS_GetPropertyStr(realm, rec, "delays");
-    DCHECK(JS_IsNumber(v), "a document's readiness record holds no load-event delay count");
+    DCHECK(JS_IsObject(rec), "a realm answered for one of its document's counts with no readiness record");
+    v = JS_GetPropertyStr(realm, rec, key);
+    DCHECKF(JS_IsNumber(v), "a document's readiness record holds no count `%s`", key);
     JS_ToInt32(realm, &n, v);
     JS_FreeValue(realm, v);
-    DCHECKF(n + by >= 0, "a Document's load-event delay count went from %d to %d: a source lowered a delay it "
-                         "never raised, or lowered one token twice", (int)n, (int)(n + by));
-    if (by != 0) JS_SetPropertyStr(realm, rec, "delays", JS_NewInt32(realm, n + by));
+    DCHECKF(n + by >= 0, "a Document's count `%s` went from %d to %d: a source lowered what it never raised, or "
+                         "lowered one thing twice", key, (int)n, (int)(n + by));
+    if (by != 0) JS_SetPropertyStr(realm, rec, key, JS_NewInt32(realm, n + by));
     JS_FreeValue(realm, rec);
     return n + by;
+}
+
+/* The delays document_load_event_delay_raise holds against this realm's Document. */
+static int32_t document_load_delays_add(JSContext *realm, int by)
+{
+    return document_count_add(realm, "delays", by);
+}
+
+/* See document.h. */
+int document_child_frames(JSContext *realm, int by)
+{
+    return document_count_add(realm, "frames", by);
 }
 
 /* See document.h. The token is the Document. One that is no longer active has no load event to delay. */
@@ -2908,19 +2920,19 @@ void document_load_event_delay_lower(JSContext *ctx, JSValue token)
    queued by a child's `load` listener that runs before its parent's `load`. */
 /* Whether a child of the document in `realm` is delaying load events, or holds a peer's document that has not
    reported its `load`. A destroyed one is not waited for. */
+static bool child_loading_visit(JSContext *ctx, JSValueConst kid, void *ud)
+{
+    (void)ctx;
+    return *(bool *)ud = !window_proxy_destroyed(kid) &&
+                         (window_proxy_delaying_load_events(kid) ||
+                          (window_proxy_is_remote(kid) && !window_proxy_peer_loaded(kid)));
+}
+
 static bool document_child_loading(JSContext *realm)
 {
-    int i, n = iframe_child_navigable_count(realm);
     bool loading = false;
 
-    for (i = 0; i < n && !loading; i++) {
-        JSValue kid = iframe_child_navigable(realm, i);
-
-        loading = !window_proxy_destroyed(kid) &&
-                  (window_proxy_delaying_load_events(kid) ||
-                   (window_proxy_is_remote(kid) && !window_proxy_peer_loaded(kid)));
-        JS_FreeValue(realm, kid);
-    }
+    iframe_each_child_navigable(realm, child_loading_visit, &loading);
     return loading;
 }
 
@@ -4522,6 +4534,7 @@ void document_install_proto(JSContext *ctx)
         JS_SetPropertyStr(ctx, rec, "aborted", JS_FALSE);
         JS_SetPropertyStr(ctx, rec, "loadedAt", JS_NULL);   /* null until the document is completely loaded */
         JS_SetPropertyStr(ctx, rec, "delays", JS_NewInt32(ctx, 0));
+        JS_SetPropertyStr(ctx, rec, "frames", JS_NewInt32(ctx, 0));   /* document_child_frames */
         realm_value_set(ctx, g_ready_slot, rec);
     }
     /* Page showing, also baseline. */

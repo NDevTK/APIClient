@@ -942,7 +942,7 @@ static void vp_state_peer_child(JSContext *ctx, uint32_t container, uint32_t chi
    the frame laid none. Chrome 155.0.8059.84 sizes a frame at its content box rounded to the nearest CSS pixel,
    halves up, wherever it sits (640.5 by 100.4 reads innerWidth 641 and innerHeight 100, and its media queries
    and clientWidth agree; measured headless), so §4's `long` members are exact. */
-static void vp_size_child(JSContext *docctx, JSValueConst nav, void *ud)
+static bool vp_size_child(JSContext *docctx, JSValueConst nav, void *ud)
 {
     const DocumentPaintFrame *frame = ud;
     double box[2] = { 0.0, 0.0 };
@@ -952,10 +952,11 @@ static void vp_size_child(JSContext *docctx, JSValueConst nav, void *ud)
         box[0] = floor(box[0] + 0.5);
         box[1] = floor(box[1] + 0.5);
     }
-    if (!window_proxy_set_container_box(nav, box)) return;
+    if (!window_proxy_set_container_box(nav, box)) return false;
     doc = window_proxy_doc(nav);
     if (window_proxy_document_state(doc) == WP_DOC_REMOTE)
         vp_state_peer_child(docctx, document_doc(docctx), doc, box);
+    return false;
 }
 
 void viewport_size_children(JSContext *docctx, const DocumentPaintFrame *frame)

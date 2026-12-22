@@ -471,14 +471,11 @@ static void ua_notify_descendants(JSContext *ctx, JSContext *from)
 {
     JSValue stack = JS_NewArray(ctx);
     uint32_t ntop = 0;
-    int i, n;
 
     CHECK(!JS_IsException(stack),
           "OOM walking §6.4.2 step 4's descendant navigables — a walk that loses half the subtree leaves "
           "documents in the page reporting no interaction while their siblings report one");
-    n = iframe_child_navigable_count(from);
-    for (i = n - 1; i >= 0; i--)
-        JS_DefinePropertyValueUint32(ctx, stack, ntop++, iframe_child_navigable(from, i), JS_PROP_C_W_E);
+    iframe_child_navigables_append(ctx, from, stack, &ntop, /*last_first*/ true);
     while (ntop > 0) {
         JSValue kid = JS_GetPropertyUint32(ctx, stack, --ntop);
         JSContext *kctx;
@@ -511,9 +508,7 @@ static void ua_notify_descendants(JSContext *ctx, JSContext *from)
             JS_FreeValue(ctx, kid);
             continue;
         }
-        n = iframe_child_navigable_count(kctx);
-        for (i = n - 1; i >= 0; i--)
-            JS_DefinePropertyValueUint32(ctx, stack, ntop++, iframe_child_navigable(kctx, i), JS_PROP_C_W_E);
+        iframe_child_navigables_append(ctx, kctx, stack, &ntop, /*last_first*/ true);
         JS_FreeValue(ctx, kid);
     }
     JS_FreeValue(ctx, stack);
@@ -572,7 +567,6 @@ static void ua_consume_page(JSContext *ctx, bool history)
     while (ntop > 0) {                             /* steps 3-4, and step 5 as each item is reached */
         JSValue nav = JS_GetPropertyUint32(ctx, stack, --ntop);
         JSContext *nctx;
-        int i, n;
 
         JS_DefinePropertyValueUint32(ctx, stack, ntop, JS_UNDEFINED, JS_PROP_C_W_E);
         if (window_proxy_destroyed(nav)) {
@@ -624,9 +618,7 @@ static void ua_consume_page(JSContext *ctx, bool history)
             JS_FreeValue(nctx, last);
             if (unknown || activated) ua_set(nctx, UA_LAST, JS_NewFloat64(nctx, -INFINITY));
         }
-        n = iframe_child_navigable_count(nctx);
-        for (i = n - 1; i >= 0; i--)
-            JS_DefinePropertyValueUint32(ctx, stack, ntop++, iframe_child_navigable(nctx, i), JS_PROP_C_W_E);
+        iframe_child_navigables_append(ctx, nctx, stack, &ntop, /*last_first*/ true);
         JS_FreeValue(ctx, nav);
     }
     JS_FreeValue(ctx, stack);
