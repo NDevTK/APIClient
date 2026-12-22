@@ -100,8 +100,9 @@ pub struct Operation {
 /// An endpoint: where its requests go, by what method, at which path, for which operation.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct GroupKey {
-    /// The origin the request is sent to, in the URL serializer's ASCII form, and never the page's; empty where no run
-    /// determined it.
+    /// The origin the request is sent to, in the URL serializer's ASCII form, and never the page's. Where no run
+    /// determined it, the engine's spelling of the unknown the address begins with, `{…}`: two addresses nobody knows are
+    /// one server's only where they come from one place.
     pub origin: String,
     pub method: String,
     /// The path's segments after its first `/`; a path that ends in `/` ends in an empty one.
