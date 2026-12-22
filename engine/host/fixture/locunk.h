@@ -2,8 +2,8 @@
    name (`openunk`). `loa` is sent to an address computed from navigator.language, so it navigates to the example and
    its Document's own Location derives from the language. `lob` is given a derivation of location.hash holding no
    example: it keeps its about:blank, the navigation is recorded, and the program runs on. In a world where that is the
-   empty string, `lob` loads this page again, whose program does nothing in a frame. Two documents, because the forks
-   of two navigations multiply.
+   empty string, `lob` loads this page again, and the frame inside that one is refused it
+   (navigable.c's nav_load_self_referential). Two documents, because the forks of two navigations multiply.
    Two of test_forced.c's exploring documents (its TF_DOCS table); each ends with TF_CANVAS_INK, which
    test_forced.c defines before including them, and the frames load IFRUNK_CHILD (fixture/ifrunk.h). */
 #ifndef ENGINE_HOST_FIXTURE_LOCUNK_H
@@ -14,7 +14,7 @@
 
 #define LOCUNK_PAGE(ADDRESS, NONE)                                                                           \
     "<!doctype html><html><body><iframe name=loa></iframe><iframe name=lob></iframe>"                       \
-    "<script>if (parent === window) addEventListener('load', function () {"                                \
+    "<script>addEventListener('load', function () {"                                                       \
     "  var to = '/ifrunk/' + navigator.language + '.html', un = location.hash.slice(1), e = frames.lob;"     \
     "  " NONE ";"                                                                                          \
     "  fetch('/api/locu-after?same=' + (e === frames.lob) + '&at=' + frames.lob.location.protocol);"         \

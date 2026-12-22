@@ -228,19 +228,19 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
     JS_DefinePropertyValue(ctx, (JSValue)wrap, g_atom_navigable, proxy, JS_PROP_WRITABLE);
 }
 
-/* The shared attribute processing steps for iframe and frame elements. False is their null: the frame is nested
-   in itself. Otherwise `*out_url` is the serialized URL (owned) and `*out_blank` whether it matches
-   about:blank. `src` is the attribute's bytes, or NULL when it is absent. `ctx` is the realm of the element's node
-   document.
+/* The shared attribute processing steps for iframe and frame elements. `*out_url` is the serialized URL (owned) and
+   `*out_blank` whether it matches about:blank. `src` is the attribute's bytes, or NULL when it is absent. `ctx` is
+   the realm of the element's node document. Step 3's null, for a URL an inclusive ancestor already has, is not
+   answered here: Chrome loads one such level and refuses the next, whichever way the frame is navigated
+   (navigable.c's nav_load_self_referential).
 
    Named residual. Not covered: the URL and history update steps for a URL like `about:blank?foo`. Next diff
    builds: them, in the last step here. Absence shows as: such a frame's `document.URL` answering `about:blank`,
    where Chrome 159.0.8154.112 answers `about:blank?foo`. */
-static bool iframe_shared_attribute_steps(JSContext *ctx, const char *src, char **out_url, bool *out_blank)
+static void iframe_shared_attribute_steps(JSContext *ctx, const char *src, char **out_url, bool *out_blank)
 {
     UrlRecord rec;
     bool parsed = false;
-    JSValue nav, up;
 
     url_record_init(&rec);
     if (src && *src) parsed = html_encoding_parse_url(ctx, src, strlen(src), &rec);           /* step 2 */
@@ -249,50 +249,12 @@ static bool iframe_shared_attribute_steps(JSContext *ctx, const char *src, char 
         *out_url = strdup("about:blank");
         CHECK(*out_url != NULL, "§4.8.5's shared attribute processing steps: OOM naming about:blank");
         *out_blank = true;
-        return true;
+        return;
     }
     *out_blank = url_matches_about(&rec, "blank", /*query_must_be_null*/ false);
     *out_url = url_serialize(&rec, /*exclude_fragment*/ false);
     url_record_free(&rec);
     CHECK(*out_url != NULL, "§4.8.5's shared attribute processing steps: a parsed url would not serialize");
-    /* Step 3, over the inclusive ancestor navigables: this realm's is the one the element is in. */
-    if (*out_blank) return true;   /* no document's address */
-    {
-        UrlRecord u;
-        char *want;
-        bool nested = false;
-
-        url_record_init(&u);
-        if (!url_parse(&u, *out_url, strlen(*out_url), NULL)) { url_record_free(&u); return true; }
-        want = url_serialize(&u, /*exclude_fragment*/ true);
-        url_record_free(&u);
-        CHECK(want != NULL, "§4.8.5 step 3: a url that parsed would not serialize without its fragment");
-        nav = JS_DupValue(ctx, document_window_proxy(ctx));
-        while (!nested && window_proxy_is(nav)) {
-            /* A navigable with no realm here holds the initial about:blank or another instance's document.
-               window_proxy_realm would build the first and cannot answer the second. */
-            if (window_proxy_materialized(nav) && !window_proxy_is_remote(nav) &&
-                !window_proxy_destroyed(nav)) {
-                const char *addr = document_url(window_proxy_realm(ctx, nav));
-                UrlRecord a;
-
-                url_record_init(&a);
-                if (addr && *addr && url_parse(&a, addr, strlen(addr), NULL)) {
-                    char *have = url_serialize(&a, /*exclude_fragment*/ true);
-                    nested = have && !strcmp(have, want);
-                    free(have);
-                }
-                url_record_free(&a);
-            }
-            up = window_proxy_parent_navigable(ctx, nav);
-            JS_FreeValue(ctx, nav);
-            nav = up;
-        }
-        JS_FreeValue(ctx, nav);
-        free(want);
-        if (nested) { free(*out_url); *out_url = NULL; return false; }
-    }
-    return true;
 }
 
 /* Process the iframe attributes with initialInsertion true. The create has already navigated the frame, but for
@@ -321,7 +283,8 @@ void iframe_process_attributes(JSContext *ctx, JSValueConst wrap)
             JS_FreeValue(ctx, navigable_navigate_computed(ctx, nav, d.url, d.resource, &d.computed,
                                                           iframe_element_referrer_policy(wrap),
                                                           /*initialInsertion*/ true));
-    } else if (iframe_shared_attribute_steps(ctx, d.url, &url, &blank)) {   /* false is step 3's null */
+    } else {
+        iframe_shared_attribute_steps(ctx, d.url, &url, &blank);
         /* A URL that matches about:blank gets the load event steps and no navigation. */
         if (blank) {
             iframe_run_load_event_steps(ctx, wrap);
@@ -376,7 +339,8 @@ static bool iframe_attribute_change_begin(JSContext *ctx, JSValueConst wrap, Nav
         /* nothing: the candidate's run ends at this sink */
     } else if (d.unaddressed) {
         navigable_navigate_unknown(ctx, nav, d.computed.url, iframe_element_referrer_policy(wrap));
-    } else if (d.resource != NULL || iframe_shared_attribute_steps(ctx, d.url, &url, &blank)) {
+    } else {
+        if (d.resource == NULL) iframe_shared_attribute_steps(ctx, d.url, &url, &blank);
         /* Step 4 of navigate an iframe or frame. Only the initial insertion treats about:blank apart, so this
            navigates to it. */
         owed = navigable_navigate_computed_begin(ctx, w, nav, url ? url : d.url, &d.computed, d.resource,

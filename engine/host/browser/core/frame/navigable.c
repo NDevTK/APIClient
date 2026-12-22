@@ -1239,6 +1239,67 @@ static int nav_load_fetch_unaddressed(JSContext *ctx, NavLoadState *s, JSValueCo
     return JS_STEP_DONE;
 }
 
+/* Whether the load of `url` (absolute) into `proxy` is one level too many of a page inside itself: two of its
+   ancestors' documents already have that address, fragments aside. HTML §4.8.5 "The iframe element"'s shared
+   attribute processing steps refuse the first such level, for the `src` attribute alone; Chrome 159.0.8154.112 loads
+   one and refuses the next for `src`, `srcdoc`'s script, and each Location member and at a redirect's target, a POST
+   and an `about:` URL aside. The refused frame keeps its document, gets no `load` event and delays nothing.
+   Named residual. Not covered: an ancestor whose document another instance holds, and the request a redirect back
+   to such an address makes, which the zone has sent before its answer is judged here. Next diff builds: the test in
+   the zone, over its record of each document, at each hop. Absence shows as: a page that frames another origin which
+   frames the page nesting without end. */
+static bool nav_load_self_referential(JSContext *ctx, JSValueConst proxy, const char *url)
+{
+    UrlRecord u, a;
+    JSValue up = window_proxy_parent_navigable(ctx, proxy);
+    char *want = NULL;
+    int found = 0;
+
+    url_record_init(&u);
+    if (strncmp(url, "about:", 6) != 0 && url_parse(&u, url, strlen(url), NULL)) {
+        want = url_serialize(&u, /*exclude_fragment*/ true);
+        CHECK(want != NULL, "navigation: OOM serializing a load's address without its fragment");
+    }
+    url_record_free(&u);
+    while (window_proxy_is(up)) {
+        JSValue next;
+
+        if (want && !window_proxy_is_remote(up) && !window_proxy_destroyed(up) && window_proxy_materialized(up)) {
+            const char *at = document_url(window_proxy_realm(ctx, up));
+
+            url_record_init(&a);
+            if (url_parse(&a, at, strlen(at), NULL)) {
+                char *have = url_serialize(&a, /*exclude_fragment*/ true);
+
+                CHECK(have != NULL, "navigation: OOM serializing an ancestor's address without its fragment");
+                found += !strcmp(have, want);
+                free(have);
+            }
+            url_record_free(&a);
+        }
+        next = window_proxy_parent_navigable(ctx, up);
+        JS_FreeValue(ctx, up);
+        up = next;
+    }
+    JS_FreeValue(ctx, up);
+    free(want);
+    return found > 1;
+}
+
+/* That test for the load job `s`, whose document resource is an array for a POST. */
+static bool nav_load_refused(JSContext *ctx, const NavLoadState *s, JSValueConst proxy, JSValueConst address)
+{
+    const char *url;
+    bool r;
+
+    if (JS_IsArray(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE)) || !JS_IsString(address)) return false;
+    url = JS_ToCString(ctx, address);
+    CHECK(url != NULL, "navigation: OOM reading a load's address");
+    r = nav_load_self_referential(ctx, proxy, url);
+    JS_FreeCString(ctx, url);
+    return r;
+}
+
 /* The response is `{url, body, headers}`: every fact §7.5.1 creates a Document from comes from one answer.
    `headers` is the field lines as received, in the form qjs_init takes for the root document, and Fetch's own
    `get` decides what a repeated one means. A missing or null `body` is a fetch that did not load, and the
@@ -1352,6 +1413,19 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         STEP_GOTO(s->hdr.stage, NAV_LOAD_FETCH, &s->abort.fphase, NULL);
         STEP_JUMP(NAV_LOAD_FETCH);
     }
+    /* Before the abort, since the navigable keeps its document. */
+    if (!s->abort.queued) {
+        JSValue to = concolic_is(nav_load_arg(s, NAV_LOAD_ARG_URL))
+                         ? concolic_example_string(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL))
+                         : JS_DupValue(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL));
+        const bool refused = nav_load_refused(ctx, s, proxy, to);
+
+        JS_FreeValue(ctx, to);
+        if (refused) {
+            window_proxy_navigation_ended(proxy, nav_load_navigation_id(ctx, s));
+            return JS_STEP_DONE;
+        }
+    }
     /* §7.4.2.2 step 24.3, queued before step 24.9 populates the entry: the outgoing document's fetches, tasks and
        parser go before this navigation's own fetch is asked, so none of them is counted with it. A §7.4.3
        reload's outgoing document is aborted instead by §7.5.10 step 2 when §7.4.6.1 unloads it. Step 24.9's
@@ -1449,6 +1523,20 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             JS_FreeValue(ctx, heldv);
             JS_FreeCString(ctx, peer);
             JS_FreeValue(ctx, peerv);
+            JS_FreeCString(ctx, addr);
+            return JS_STEP_DONE;
+        }
+    }
+    /* A redirect that came back to an ancestor's address is judged as its destination is. */
+    if (fetches) {
+        char *at = fetch_reply_url(ctx, answer);
+        JSValue to = JS_NewString(ctx, at);
+        const bool refused = strcmp(at, addr) != 0 && nav_load_refused(ctx, s, proxy, to);
+
+        JS_FreeValue(ctx, to);
+        free(at);
+        if (refused) {
+            window_proxy_navigation_ended(proxy, nav_load_navigation_id(ctx, s));
             JS_FreeCString(ctx, addr);
             return JS_STEP_DONE;
         }
