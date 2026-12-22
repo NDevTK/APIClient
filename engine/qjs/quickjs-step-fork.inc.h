@@ -135,7 +135,7 @@ static int step_fork_ask(JSContext *ctx, JSStepHdr *h, JSValueConst over, const 
             real = h->fork_real_asked;
         else
             h->fork_real_asked = real;
-        h->fork_over = over;   /* BORROWED for the length of the request; the driver reads and resets it */
+        h->fork_over = js_dup(over);   /* the request's own reference; the driver takes it with the request */
         h->fork_op = op;
         h->fork_n = n;
         h->fork_real = real;

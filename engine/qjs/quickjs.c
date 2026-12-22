@@ -32781,12 +32781,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        and is keyed by the VALUE'S OWN branch identity, because it is the same predicate `if (p)`
                        asks about — one gate however the page spelled it, and the seam that owns it is the one
                        that records the pin, the excluded token, the bound and the call predicate. */
-                    JSValueConst fover = h->fork_over;
+                    JSValue fover = h->fork_over;   /* the ask's reference, released once the arm is chosen */
                     const char *fop = h->fork_op;
                     int fn = h->fork_n, freal = h->fork_real, harm;
                     int fkind = h->fork_kind;
-                    /* read + reset BEFORE the snapshot, like every other request input — a clone taken with the
-                       operands still on it would carry a borrowed pointer into a flow it does not belong to.
+                    /* Taken before the snapshot, like every other request input: a clone taken with the operands
+                       still on it would release a reference this driver releases too.
                        `fork_real` resets to the SENTINEL and not to 0: 0 is a completion, so a stale zero would
                        be a claim about a real session that no machine made. `fork_kind` resets to NONE for
                        exactly that reason: a stale kind would route the next ask that forgot to state one. */
@@ -32867,6 +32867,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         rt->current_exception = h->park_exc;   /* the parent's own, taken back unduplicated */
                         h->park_exc = JS_UNINITIALIZED;
                         tramp_frame_free(rt, ftf);
+                        JS_FreeValue(ctx, fover);
                         h->fork_arm = harm; h->fork_phase = FORK_PH_ANSWERED;
                         /* §scheduler's VALUE YIELD: a fork is the event that changes the ranking, because the
                            sibling created a moment ago may outrank this flow immediately. The same clause the
@@ -32884,6 +32885,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             JUMP(do_step_park);
                         }
                     } else {
+                        JS_FreeValue(ctx, fover);
                         h->fork_arm = harm; h->fork_phase = FORK_PH_ANSWERED;
                     }
                     ret_val = JS_UNDEFINED;

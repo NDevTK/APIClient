@@ -229,13 +229,7 @@ static bool ua_push_act(JSContext *ctx)
     return true;
 }
 
-/* One question over the unknown `last`, consumed here. Completion 0 is the example's answer, no activation. The
-   driver reads the operand after this returns, so another reference must hold it, as the record does for its
-   timestamp.
-
-   Named residual. Not covered: the current time as the operand. hr_time_current has just made it and nothing else
-   holds it, so the driver reads freed memory. Next diff builds: that value on the calling machine's state until the
-   answer. Absence shows as: isActive read in a timer whose delay was unknown, after a click, failing under ASan. */
+/* One question over the unknown `last`, consumed here. Completion 0 is the example's answer, no activation. */
 static int ua_ask(JSContext *ctx, JSStepHdr *h, JSValue last, const char *op, bool *out)
 {
     int arm = 0, rc;

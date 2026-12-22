@@ -786,10 +786,9 @@ typedef struct JSStepHdr {
        an opcode's COMPILED stack has no slot for it (unlike a call site, whose callee slot is the result slot). */
     uint8_t discard_result;
     /* AN OUTCOME FORK — see step_fork_run. `fork_over`, `fork_op`, `fork_n` and `fork_real` are the request's
-       operands, and the first two are BORROWED exactly as desc_get/desc_set are: the machine holds the operand
-       (it is one of its own arguments or a value on its state) and the driver READS AND RESETS them before it
-       does anything else, so a request cannot leak into the next one and a SNAPSHOT taken at the fork carries
-       neither.
+       operands. The ask takes its own reference to `fork_over`, so a machine may release the operand as soon as
+       step_fork_run returns; the driver takes all four before anything else, so a snapshot taken at the fork
+       carries none of them, and releases the operand once the arm is chosen. `fork_op` is static text.
        `fork_real` IS RESET TO JS_OUTCOME_REAL_UNSTATED AND NOT TO ZERO, which is the whole reason the sentinel
        has a name: zero is a legal completion, so a stale zero left behind by a finished request would read as
        the positive claim "a real session takes outcome 0" at the next ask that forgot to state one.
@@ -805,7 +804,7 @@ typedef struct JSStepHdr {
        over three routes: it groups the SIBLING with the request. Every prototype-chain walk in the engine was
        written from this sentence and took the filler as its next chain link — one aborting loudly and three
        answering wrongly in silence. `step_fork_pending` is the fact; `fork_ask_key` below is what it reads. */
-    JSValueConst fork_over;
+    JSValue fork_over;
     const char  *fork_op;
     int          fork_n;
     int          fork_real;
@@ -1593,8 +1592,8 @@ JS_EXTERN bool step_fork_pending(const JSStepHdr *h);
  * what `fork_ask_key` hashes, so a machine with two ToBoolean asks cannot consume one's answer at the other's
  * call site. A machine with one ask names its coercion and is done.
  *
- * `v` is BORROWED for the length of the request, exactly as step_fork_run's `over` is, so the caller must hold
- * it somewhere THE SNAPSHOT CARRIES — its own state, reached by its `visit` — and not in a C local. A value
+ * The request holds its own reference to `v`, as step_fork_run's does to `over`. The sibling asks again from the
+ * snapshot, so the caller names the same operand there: held on its state, or derived again. A value
  * that is not unknown input is answered HERE with the ordinary §7.1.2 and no fork, which is why this has no
  * predicate at its call sites: there is no second path for one to select.
  *
