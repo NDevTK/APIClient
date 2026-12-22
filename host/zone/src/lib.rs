@@ -6,7 +6,7 @@
 //! merged surface of every document and session (`record_store`, whose API and Findings rows `api_row` and `finding_row` read over `row_json`, and whose records `groups` groups by
 //! endpoint); and what the person typed into the address
 //! bar (`omnibox`); and what the person's page sent, by endpoint (`observed`, over the bodies `sent_body` reads and
-//! the path templates `template` makes).
+//! the path templates `template` makes, and the operations `operation` reads).
 
 pub mod api_row;
 pub mod body_row;
@@ -22,6 +22,7 @@ pub mod followed_chromium;
 pub mod groups;
 pub mod observed;
 pub mod omnibox;
+pub mod operation;
 pub mod parked_row;
 pub mod pending;
 pub mod record_store;
