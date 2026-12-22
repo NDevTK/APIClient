@@ -21,7 +21,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | quiche | ac027f3065b8dcdf268386040785a5dc759f79a9 | `host/net_stack/src/quiche` | BSD-3-Clause |
 | BoringSSL | 7968531b8f882e3ab4c38fac8d8674231f40442e | `host/net_stack/src`: `crypto`, `pki`, `ssl` (the handshake), and their test data; `testing/native/bogo_shim.rs`, `testing/bogo_config.json` | Apache-2.0, with the notices for its support code |
 | Fiat Cryptography, as BoringSSL carries it | 6ccc6638716d4632304baf1adbb5c47c3a12ea6f | `host/net_stack/src/third_party/fiat` | MIT OR Apache-2.0 OR BSD-1-Clause |
-| Brotli | cfa184a997ac19454d5a3ae97f6d600aac2445a6 | `host/net_stack/src/brotli` and its test data | MIT |
+| Brotli | cfa184a997ac19454d5a3ae97f6d600aac2445a6 | `host/net_stack/src/brotli` and its test data; `host/browser/core/compression/brotli_tables.h` and `brotli_dictionary.bin` | MIT |
 | zlib, as Chromium carries it (with its contrib/optimizations and contrib/tests/infcover.cc) | 1.4 (99623ef7097352da7993ba614161fd6a311e046e), at Chromium 159.0.8154.112 | `host/net_stack/src/third_party/zlib` | Zlib; Chromium's own additions BSD-3-Clause |
 | libjpeg-turbo (the Independent JPEG Group's compressor), as Chromium carries it | 159.0.8154.112 | `host/browser/core/image/jpeg_image_encoder.c`, whose colour conversion, downsampling, integer DCT, quantization and optimal Huffman tables follow `jccolor.c`, `jcsample.c`, `jfdctint.c`, `jcdctmgr.c`, `jccoefct.c` and `jchuff.c` | IJG |
 | Zstandard (zstd, with its xxHash), as Chromium's DEPS pins it | 10da6ba6de05e29169261fa4b68eb99239f770dd, at Chromium 159.0.8154.112 | `host/net_stack/src/third_party/zstd` | BSD-3-Clause OR GPL-2.0-only; used under BSD-3-Clause |
