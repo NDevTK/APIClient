@@ -14,6 +14,7 @@
 #include "core/idl_args.h"
 #include "core/layout/hit_test.h"
 #include "core/layout/layout_job.h"
+#include "solver/concolic.h"
 #include "solver/rest_unit.h"
 
 static int g_id_element_from_point = -1;
@@ -53,8 +54,15 @@ static int js_dv_point_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     STEP_ARM(DV_POINT_HIT);
     if (s->job == NULL) {
         DCHECK(argc == 2, "elementFromPoint was handed other than its two converted doubles");
-        JS_ToFloat64(ctx, &x, argv[0]);
-        JS_ToFloat64(ctx, &y, argv[1]);
+        /* An unknown coordinate is its example, a point of the layout those examples made. Without one the element is
+           unknown.
+           Named residual. Not covered: the elements at the other points an unknown coordinate admits, and the null
+           past the viewport. Next diff builds: a fork over the boxes the coordinate's domain reaches. Absence shows
+           as: `if (!document.elementFromPoint(x, y))` over an unknown `x` running one arm. */
+        if (!idl_number_of(ctx, IDL_DOUBLE, argv[0], &x) || !idl_number_of(ctx, IDL_DOUBLE, argv[1], &y)) {
+            *presult = concolic_new_derived(ctx, "elementFromPoint", argv, 2, JS_UNDEFINED);
+            return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
+        }
         self = node_of(hdr->this_val);
         root = document_root_node(ctx);
         /* Step 1: a negative coordinate, one past the viewport, or a document with no viewport (one no
