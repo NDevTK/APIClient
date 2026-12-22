@@ -3962,6 +3962,13 @@ JS_EXTERN bool JS_FunctionHasBody(JSValueConst v);
 /* The formal parameter count of a function object with a bytecode body (JSFunctionBytecode.arg_count), the
    count the orphan take hands over beside a body. */
 JS_EXTERN int JS_FunctionArgCount(JSValueConst fn);
+/* Where the page wrote `fn`, a function with a bytecode body, as Error.prototype.stack states a frame's place: its
+   script, line and column, with the name the page's bytes give it (NULL for none). `name` and `script` are the
+   caller's (JS_FreeCString). Answers 0 on allocation failure, with nothing to free. */
+typedef struct { const char *name, *script; int line, column, params_n; } JSFunctionPlace;
+JS_EXTERN int JS_FunctionPlaceRead(JSContext *ctx, JSValueConst fn, JSFunctionPlace *out);
+/* The name of its formal parameter `i`, the caller's, or NULL for one with no name (a pattern). */
+JS_EXTERN const char *JS_FunctionParamName(JSContext *ctx, JSValueConst fn, int i);
 /* What the takes cost: `entries / walks` is the mean count of closures one walk lists, and
    `full_candidates / walks_full` the mean candidate population over the walks whose reach ended. An ask of a take is
    answered by a list, by a walk kept from an earlier ask, or by a walk of its own, so a host that counts its asks
