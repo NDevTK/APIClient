@@ -1,6 +1,7 @@
 /* Time-travel points before a source read (see source_cut.h). */
 #include "solver/source_cut.h"
 #include "solver/decide.h"    /* a delivery's arrival slot on the path */
+#include "solver/engine.h"    /* engine_below_coordinate */
 #include "solver/reclaim.h"
 #include "check.h"
 #include <stdlib.h>
@@ -179,7 +180,17 @@ int source_cut_delivery_ready(const Flow *f, const char *record, const char *ori
                    "the log are one path's deliveries in one order");
             return !decide_arrival_ahead(ROUTED_TAKEN, routed_what(origin, record, f->hold->v[i].occ));
         }
-    return decide_cursor() >= f->hold_end;
+    /* A record the replayed path never took comes past that path's end, its last slot and its parked coordinate. */
+    return decide_cursor() >= f->hold_end && !engine_below_coordinate(f);
+}
+
+void source_cut_hold_settle(Flow *f) {
+    DCHECK(f == flow_running(), "a delivery hold was settled for a flow that is not running");
+    if (!f->hold_on || source_cut_log_n(f->hold) > 0 || decide_cursor() < f->hold_end || engine_below_coordinate(f)) return;
+    source_cut_log_free(f->hold);
+    f->hold = NULL;
+    f->hold_end = 0;
+    f->hold_on = 0;
 }
 
 void source_read_note(const char *src) {
