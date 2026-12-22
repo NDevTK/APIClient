@@ -2467,6 +2467,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pacedmessage.h"
 #include "fixture/repost.h"
 #include "fixture/persontype.h"
+#include "fixture/assumeloop.h"
+#include "fixture/closurekinds.h"
+#include "fixture/handparam.h"
 #include "fixture/enterkey.h"
 #include "fixture/caretkeys.h"
 #include "fixture/mouseselect.h"
@@ -2613,6 +2616,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttcode.h"
 #include "fixture/framing.h"
 #include "fixture/recordkind.h"
+#include "fixture/operation.h"
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
 #include "fixture/xlocfork.h"
@@ -3267,6 +3271,9 @@ TF_DOCS[] = {
     { "pacedmessage", HTML_PACEDMESSAGE },
     { "repost", HTML_REPOST },
     { "persontype", HTML_PERSONTYPE },
+    { "assumeloop", HTML_ASSUMELOOP },
+    { "closurekinds", HTML_CLOSUREKINDS },
+    { "handparam", HTML_HANDPARAM },
     { "enterkey", HTML_ENTERKEY },
     { "caretkeys", HTML_CARETKEYS },
     { "mouseselect", HTML_MOUSESELECT },
@@ -3419,6 +3426,7 @@ TF_DOCS[] = {
     { "ttcode", HTML_TTCODE },
     { "framing", HTML_FRAMING },
     { "recordkind", HTML_RECORDKIND },
+    { "operation", HTML_OPERATION },
     { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },

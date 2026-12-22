@@ -621,14 +621,15 @@ typedef struct ConcolicCompose ConcolicCompose;
 /* The value a URL-carried base source of `root` begins with, so that every facet the running flow filed on its
    read holds whatever follows (concolic_search_facet, concolic_match_facet), captured: the string domain's
    shortest head, then each tuple the path holds its list to carry (concolic_tuple_facet) as `name=value&`, its
-   value meeting the facets filed on what get(name) answered, the payload to follow. Without the component's
+   value meeting the facets filed on what get(name) answered, the payload to follow. `at` is the injection identity
+   the payload is delivered at (NULL for none), whose own facets the payload meets. Without the component's
    prefix; owned. NULL where the base is not URL-carried or nothing is filed; composed, none where the facets
    admit no such head. A candidate, decided by re-execution and the fire.
    Named residual: not covered — facets on a derivation of the base (`location.search.slice(1).indexOf(t)`)
    and a token or a tuple the payload must also keep out; next diff — map a derivation's facets back through its slice
    offset, and refuse a payload carrying an excluded token; absence shows as a parked search with
    `substituted` > 0 and `sinkStrings` 0 behind such a gate. */
-ConcolicCompose *concolic_compose_head(const char *root);
+ConcolicCompose *concolic_compose_head(const char *root, const char *at);
 /* The whole value a URL-carried base source of `root` holds so that every facet the running flow filed on its
    read holds, a program facet among them, captured: the string domain's witness with each held tuple, without
    the component's prefix. NULL where no program facet is filed on the read or a member holds a unit the
@@ -664,6 +665,10 @@ void        concolic_search_facet(JSValueConst cond, int arm);
    the compiled program on the subject as matching it on the true arm and as not matching it on the false arm
    (none for a match begun at a lastIndex the page set), the string domain's members (concolic_compose_head). */
 void        concolic_match_facet(JSValueConst cond, int arm);
+/* The branch over the truthiness of what a page's own parameter reader slices out after a token (`q.slice(q.indexOf(
+   'x=') + 2).split('&')[0]`, decoded or not), on its arm `arm`: the true arm files on the sliced String that a unit
+   which does not end the piece follows the token. */
+void        concolic_cut_facet(JSContext *ctx, JSValueConst cond, int arm);
 /* The running flow's further deliveries (flow.h's `cand_dsrc`/`cand_dval`), installed after its candidate at
    every switch-in: each a cross-document message's data or origin source whose read answers the value its JSON
    text spells, the payload's own delivery included where the search injects inside that message. */
@@ -1037,6 +1042,8 @@ int         concolic_member_delivered(const char *p, size_t n);
 /* Does any member of `root` name a precondition row whose value the observed world does not hold, so that an arm
    over it may take state as present the victim lacks? 0 for NULL. */
 int         concolic_root_assumable_any(const char *root);
+/* Does any member of `root` name a reply's bytes (concolic_declare_observed_precondition)? 0 for NULL. */
+int         concolic_root_reply_any(const char *root);
 /* Does any member of `root` name a source declared with a browser delivery? 0 for NULL. The quantifier a record
    asks to learn whether an attacker source roots it at all, so two declaring members answer 1 rather than
    crashing as concolic_source_delivery does, which must name one member's envelope. */

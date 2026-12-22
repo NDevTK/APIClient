@@ -14,8 +14,3 @@ pub fn name_parent(name: &str) -> Option<&str> {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
     ok.then_some(parent)
 }
-
-/// The document of a world's name (solver/world.h's world_name), `<document>:<number>:<number>`.
-pub fn document_of_world(world: &str) -> Option<&str> {
-    world.rsplitn(3, ':').nth(2)
-}

@@ -98,6 +98,7 @@
 #include "solver/reply_body.h"   /* a streamed reply's pieces after its head */
 #include "solver/pending_index.h" /* which records a reply answers, without walking the frontier to find out */
 #include "solver/reply_record.h"  /* the answered sends, and the trail of them a flow's path has taken */
+#include "solver/assumption_log.h"
 #include "solver/endpoint.h"    /* the @H surface, and one of the three tables no leak walk in this runtime can see */
 #include "solver/entry_point.h"
 #include "solver/novelty.h"     /* the identity set novelty_free gives back beside the @H surface */
@@ -4091,7 +4092,8 @@ static void flow_world_vector(const Flow *f, char *dst, size_t cap)
             "branch or later, so a step re-ran an emission its parent made before the fork",
             (long long)engine_reply_clock(f), (long long)world_branch_at(f->world));
     /* world_serialize crashes on truncation rather than sending a prefix. */
-    world_serialize(held, dst, cap);
+    if (world_eq(held, f->world)) world_serialize(held, dst, cap);
+    else world_serialize_left(held, dst, cap);
 }
 
 void engine_routed_notify(JSContext *ctx, const char *op)
@@ -7485,6 +7487,9 @@ void engine_task_begins(Flow *f) {
     f->pc.task_at = engine_reply_clock(f);
 }
 
+/* The event loop's clock as the open step read it last, -1 while it has read none. */
+static int64_t g_step_loop_clock = -1;
+
 /* What the open step has retired with its compile and its delivery's composition left out: the path's coordinate. */
 static int64_t engine_step_ran(void) {
     return g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work
@@ -7504,10 +7509,13 @@ int64_t engine_clock_coord(void) {
 /* See engine.h. */
 int64_t engine_loop_clock(void) {
     const Flow *f = flow_running();
+    int64_t clock;
 
     if (f == NULL) return 0;
-    if (g_in_step > 0 && f->pc.reask_slot != 0) return f->pc.reask_path + f->pc.reply_skip;
-    return engine_reply_clock(f);
+    if (g_in_step > 0 && f->pc.reask_slot != 0) return f->pc.reask_clock;
+    clock = engine_reply_clock(f);
+    if (g_in_step > 0) g_step_loop_clock = clock;
+    return clock;
 }
 /* See engine.h. A member not replaying reads no clock, so an arm owing its re-ask never reaches the read. */
 int engine_below_coordinate(const Flow *f) {
@@ -7609,7 +7617,7 @@ static void engine_stand_rest(JSContext *ctx) {
 static int g_fork_stood;
 /* The running member's counters at the forking decision whose assembly comes next (FlowPathCounters' re-ask
    fields): raised by engine_stand_at_decision, taken and lowered by engine_sibling_assemble. */
-static struct { int armed; int64_t slot, path, framed, share, agent; } g_fork_ask;
+static struct { int armed; int64_t slot, path, framed, share, agent, clock; } g_fork_ask;
 
 /* `f`, an arm whose clone resumed in front of the question its fork asked, consults a slot at or below that question's:
    what it re-dispatched on the way is no work of its path, so it takes its parent's counters at the ask, the place
@@ -7649,6 +7657,7 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
         g_fork_ask.slot = decide_cursor();
         g_fork_ask.path = f->pc.path_work + engine_step_ran();
         g_fork_ask.framed = f->pc.framed_work + engine_step_framed();
+        g_fork_ask.clock = g_step_loop_clock >= 0 ? g_step_loop_clock : g_fork_ask.path + f->pc.reply_skip;
         g_fork_ask.share = JS_FlowBirthShareRead();
         g_fork_ask.agent = (int64_t)(flow_agent_running(f)->work + JS_FlowPeekRetiredWork());
     } else if (f->pc.reask_slot != 0) {
@@ -8103,6 +8112,7 @@ static void engine_fork_finalize(JSContext *ctx, JSValue *clone) {
     sib->pc.birth_share = sib->pc.reask_share = ask.share;
     sib->pc.reask_slot = ask.slot;
     sib->pc.reask_agent = ask.agent;
+    sib->pc.reask_clock = ask.clock;
     sib->born_work = sib->pc.path_work;
     sib->born_ask = ask.path;
     sib->born_ask_slot = ask.slot;
@@ -8783,28 +8793,17 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
    (branch_arm_fork) until the async-frame snapshot is built. */
 
 /* Orphan invoke: the flows that make a page's uncalled code run, which is how the logged-in API surface is learned
- * while logged out. An SPA ships one bundle to everybody, so the admin handler, the billing route and the lazy
- * chunk's export are in a logged-out visitor's bytes, and nothing calls them.
- *
- * Each orphan becomes one ordinary flow, assembled by engine_sibling_assemble like an answer-fork arm, differing
- * only in the frame it resumes: a call of the orphan (JS_FlowNewCall) rather than a clone. It is preemptible,
- * forks, ranks and pages under the one policy; nothing loops over orphans.
- *
- * It runs at the first task boundary where "nothing called this function" is a fact: the parent has no program,
- * job or reply left that can run page code, only a clock a page may keep for ever. Earlier would drive a function
- * the next program was about to call. One per step: the take hands over one function and this seeds one flow, so
- * each seeded flow is ranked against its siblings and the parent before the next is taken, and the delta it forks
- * is that of whichever flow reaches that boundary next, the timeline where the uncalled fact holds.
- *
- * Arguments are unknown external input minted by concolic_new (domain-carrying, example-free), so a gate in the
- * body forks. Each argument has its own source identity, because the per-flow constraint tracker is keyed by
- * source: with one shared identity, `if (a=='x' && b=='y')` would record two contradicting constraints and prune
- * the arm that reaches the sink. The receiver is one more unknown, so a method's `this.field` does not throw.
- * The count is the callee's own declared formal parameter count.
- *
- * A body is taken once (JS_OrphanWalkStep consumes its bit), and the flow it becomes is ranked like everything
- * else: an orphan that emits nothing accumulates service and sinks. There is no seen-set, counter or cap.
- * Returns 1 if it seeded a flow; 0 means there was nothing to take, which lets the caller finish. */
+ * while logged out, since an SPA ships one bundle to everybody. Each orphan becomes one ordinary flow, a call of it
+ * (JS_FlowNewCall) in place of a clone, ranked and paged like any other; nothing loops over orphans and no counter or
+ * cap stands over them.
+ * It runs at the first task boundary where nothing left can call the function: no program, job or reply that can run
+ * page code. One take seeds one flow, so each is ranked before the next is taken.
+ * Its receiver and arguments are unknowns with a source each (concolic_new), since the constraint tracker is keyed
+ * by source; their count is the callee's declared parameters.
+ * A closure is taken once (JS_OrphanWalkStep marks it), after every body no closure of which ran here; one that
+ * captured what an entered closure of its body did is not taken (quickjs.c's closure_key), and every drive of one
+ * body shares its site's service.
+ * Returns 1 if it seeded a flow, 0 when there was nothing to take. */
 typedef struct {
     JSValue fn;    /* the taken function object (an owned ref) */
     int     nest;  /* -1, or the constant of `fn`'s bytecode that is the taken body (JSOrphanVisitFn) */
@@ -9096,7 +9095,7 @@ static int orphan_member_repeats(const Flow *f, int k) {
    whose frames were clones of one call, so handing it to one would starve the other arms. A walk of the frontier
    rather than a table keyed by hash, for the reason cold.c gives about its deleted index: a `Flow *` value would
    dangle once its flow left by one of several doors, and the registry cannot be stale about which flows exist. */
-static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64_t hash);
+static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc);
 
 /* Is any inherited claim still waiting for a body? The routing walk's `open` predicate, asked once at seeding so a
    session that inherited no drive never pays for the walk, which engine_orphan_born would otherwise run at every
@@ -9120,21 +9119,25 @@ static int engine_orphan_claim_open(void) {
    would mint a member from inside a compile with no flow switched in, which the take asserts against. A body
    nobody claimed is held instead (engine_orphan_hold). Answers the mark to raise (quickjs.h's JSOrphanBornFn). */
 static int engine_orphan_hold(JSContext *ctx, JSValueConst fn);
+/* How many drives `f`'s path has called. */
+static int engine_drives_called(const Flow *f) {
+    return f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+}
+
 static int engine_orphan_born(JSContext *ctx, JSValueConst fn, int argc, void *opaque) {
     (void)opaque;
+    if (flow_running() && flow_running()->orphan) JS_ClosureSetDrives(fn, (uint32_t)engine_drives_called(flow_running()));
     /* The latch first, before the hash: this hook runs for every function object a page builds, so a session
        with no residue pays one load and one branch, not a fold over source text. */
     if (!g_orphan_claims_closed) {
-        uint64_t hash = JS_OrphanHash(ctx, fn);
-
         /* The locator is this codebase's composition over page bytes, so its well-formedness is ours to assert:
            solver/cold.c refuses the same reserved value on the way in, and the ends must agree or a claim could
            never match. */
-        DCHECK(hash != 0,
+        DCHECK(JS_OrphanHash(ctx, fn) != 0,
                "a body this runtime has just built names itself with the value the cold tier writes to mean 'not a "
                "drive' — solver/cold.c refuses that locator when it reads a residue, so a claim could never match "
                "this body and the fold that produced it has collided with the one reserved answer");
-        if (engine_orphan_route(ctx, fn, argc, hash)) return JS_BODY_TAKEN;
+        if (engine_orphan_route(ctx, fn, argc)) return JS_BODY_TAKEN;
     }
     return engine_orphan_hold(ctx, fn) ? JS_BODY_HELD : JS_BODY_UNENTERED;
 }
@@ -9254,7 +9257,9 @@ static void engine_orphan_claim_lost(const Flow *f) {
            "holder is a fork that copied the wait (engine_sibling_assemble)");
 }
 
-static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64_t hash) {
+static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc) {
+    /* A member a take minted is named by its closure, a listener act's by its body (engine_drive_named). */
+    const uint64_t body = JS_OrphanHash(ctx, fn), hash = JS_OrphanClosureName(ctx, fn);
     Flow *fl;
     int i, open = 0, n = 0;
     uint32_t doc = 0;
@@ -9266,7 +9271,7 @@ static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64
         DCHECK(fl->orphan_claim_at < fl->orphan_chain_n,
                "a flow holds an open orphan claim past the end of its chain of drives — `orphan_want` clears when "
                "the last member's call is built");
-        if (fl->orphan_chain[fl->orphan_claim_at] != hash) continue;
+        if (fl->orphan_chain[fl->orphan_claim_at] != hash && fl->orphan_chain[fl->orphan_claim_at] != body) continue;
         /* …of the document the member's body belonged to: every document that compiles the script builds a body
            of that locator, and a replay of the creating history mints that document's name again. */
         if (!doc) doc = engine_fn_doc(ctx, fn);
@@ -9787,7 +9792,7 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
         /* The drive stands at its body before its call is built, as a minted drive stands there at its mint and
            builds the call at its first dispatch (engine_drive_dispatch): the build's work is the drive's own,
            on the same side of the move in both. */
-        engine_stand_running(f, FLOW_SITE_DRIVE, hash);
+        engine_stand_running(f, FLOW_SITE_DRIVE, JS_OrphanHash(ctx, f->orphan_claim_fn));
         base = engine_orphan_call(ctx, f->orphan_claim_fn, f->orphan_argc, hash,
                                   orphan_chain_position(f, f->orphan_claim_at), f->orphan_acts[f->orphan_claim_at]);
         /* This flow is the drive, so the person types in its own timeline now. */
@@ -9896,7 +9901,8 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
        would declare a heap of untaken orphans empty for the session. It records the generation the walk began at,
        so a closure built while the walk rested moves the next ask past it. */
     engine_orphan_held_prune(ctx, f);
-    f->orphan_walk = JS_OrphanWalkNew(ctx, engine_world_reach(ctx, f), f->page_epoch);
+    f->orphan_walk = JS_OrphanWalkNew(ctx, engine_world_reach(ctx, f), f->page_epoch,
+                                       (uint32_t)engine_drives_called(f));
     f->orphan_walk_gen = gen;
     f->orphan_walk_coord = engine_clock_coord();
     return engine_orphan_take(ctx, f);
@@ -9987,7 +9993,12 @@ static NoveltyId engine_drive_identity(uint64_t hash) {
     return novelty_id(NOVELTY_DRIVE, fields, 1);
 }
 
-/* Mints the drive of `fn` (body locator `hash`, `argc` formals) beside the frameless running flow `f`: a frameless
+/* See engine.h. */
+bool engine_drive_named(JSContext *ctx, JSValueConst fn, uint64_t hash) {
+    return JS_OrphanClosureName(ctx, fn) == hash || JS_OrphanHash(ctx, fn) == hash;
+}
+
+/* Mints the drive of `fn` (chain name `hash`, engine_drive_named; `argc` formals) beside the frameless running flow `f`: a frameless
    sibling whose first dispatch builds the call (engine_drive_dispatch), so an arm no pick reaches holds what a
    fork holds and no call, recorded as the arrival `why` keyed by `hash`, its chain the drives `f` has called
    followed by this one, standing at the body's code site so every drive of one body shares its service count.
@@ -9995,7 +10006,7 @@ static NoveltyId engine_drive_identity(uint64_t hash) {
    later event repeats its body in the chain and names its unknowns by its chain position (engine_orphan_call). */
 static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc, uint64_t hash, const char *why,
                               char *act) {
-    const int called = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    const int called = engine_drives_called(f);
     const uint32_t doc = engine_fn_doc(ctx, fn);
     int pos = 0, recorded;
     void *dblob;
@@ -10034,12 +10045,12 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
     sib->call_pos = pos;
     flow_orphan_chain_push(sib, hash, act, doc, act != NULL && flow_orphan_chain_holds(sib, hash, doc));
     sib->orphan_claim_at = sib->orphan_chain_n;
-    /* And how much of this body the product had already explored, read at the seed: the drive's key is the
-       body's locator (solver/novelty.h's NOVELTY_DRIVE), which is its script's content and its position there,
+    /* And how much of this drive the product had already explored, read at the seed: the drive's key is its
+       chain name (solver/novelty.h's NOVELTY_DRIVE), whose body half is its script's content and position there,
        so one bundle at two addresses is one key. The count lowers this drive's optimism and never removes it.
        Written after the assembly's rank-neutral equality, because the drive is an arrival at the discoverer's
        coordinate and not a branch of its work. */
-    flow_stand_at(sib, FLOW_SITE_DRIVE, hash, sib->pc.framed_work, sib->pc.path_work, (uint32_t)sib->pc.birth_share);
+    flow_stand_at(sib, FLOW_SITE_DRIVE, JS_OrphanHash(ctx, fn), sib->pc.framed_work, sib->pc.path_work, (uint32_t)sib->pc.birth_share);
     flow_set_orphan_seen(sib, (int64_t)novelty_drive_seen(engine_drive_identity(hash)));
     /* Where it enters the queue, asserted at the one entry that manufactures its own work: a drive entering at
        virtual time zero would carry the full optimism bonus ahead of the backlog, and a bundle has thousands of
@@ -10103,10 +10114,9 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
         return ORPHAN_STEP_RETIRED;
     }
 
-    /* What this body is called across sessions, computed once per body (a body is taken once): every drive must
-       be parkable and the locator is its recipe; the routing below reads the same number. One pass over the
-       function's source text, so the session pays one pass over the bundle. */
-    hash = JS_OrphanHash(ctx, t.fn);
+    /* What this closure is called across sessions: every drive must be parkable and the name is its recipe; the
+       routing below reads the same number. */
+    hash = JS_OrphanClosureName(ctx, t.fn);
 
     /* Whether a drive this session inherited was waiting for exactly this body. The recorded flow carries the
      * path, rank and arms but not the function (a heap reference dies with its session), so the take routes the
@@ -10146,11 +10156,11 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
             (void)decide_fork_arrival(ORPHAN_SEED_WHY, orphan_member_key(hash, doc), &dblob);
             DCHECK(dblob == NULL, "a recorded seed minted a sibling on its replay");
         }
-        if (!g_orphan_claims_closed) (void)engine_orphan_route(ctx, t.fn, t.argc, hash);
+        if (!g_orphan_claims_closed) (void)engine_orphan_route(ctx, t.fn, t.argc);
         JS_FreeValue(ctx, t.fn);
         return recorded == 1 && claimant ? ORPHAN_STEP_CLAIMED : ORPHAN_STEP_ROUTED;
     }
-    if (!g_orphan_claims_closed && engine_orphan_route(ctx, t.fn, t.argc, hash)) {
+    if (!g_orphan_claims_closed && engine_orphan_route(ctx, t.fn, t.argc)) {
         /* No fresh drive beside them: the claimants drive the body from the recorded paths that reached it, and
            a second timeline calling the same function would stand on nothing. */
         JS_FreeValue(ctx, t.fn);
@@ -10333,7 +10343,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
             (void)decide_fork_arrival(LISTENER_ACT_WHY, orphan_member_key(hash, doc), &dblob);
             DCHECK(dblob == NULL, "a recorded listener act minted a sibling on its replay");
         }
-        if (!g_orphan_claims_closed) (void)engine_orphan_route(ctx, fn, JS_FunctionArgCount(fn), hash);
+        if (!g_orphan_claims_closed) (void)engine_orphan_route(ctx, fn, JS_FunctionArgCount(fn));
         if (recorded == 1 && mine) {
             /* A later event of a body the chain already called is not routed: its listener is the one this walk
                found, as the recording's walk found it. */
@@ -10341,7 +10351,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
                 f->orphan_claim_fn = JS_DupValue(ctx, fn);
                 f->orphan_argc = JS_FunctionArgCount(fn);
             }
-            DCHECK(JS_OrphanHash(ctx, f->orphan_claim_fn) == hash,
+            DCHECK(engine_drive_named(ctx, f->orphan_claim_fn, hash),
                    "a replay's claim holds another body than the act its record's drive took");
             unit = engine_orphan_unit(engine_orphan_resume(ctx, f, 0));
             DCHECK(unit == STEP_UNIT_ORPHAN_RESUME, "a replay met its drive's recorded act and built no call");
@@ -10879,8 +10889,14 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
         uint32_t call = (uint32_t)replayed_number(doc, detail, "displayCall");
 
         JS_FreeValue(doc, detail);
-        if (!window_proxy_is_top_level(document_window_proxy(doc)) || env_record_latest(ENV_VIEWPORT_SIZE) < call)
+        if (!window_proxy_is_top_level(document_window_proxy(doc))) return STEP_UNIT_NONE;
+        if (env_record_latest(ENV_VIEWPORT_SIZE) < call) {
+            DCHECKF(!flow_in_prefix(f), "a resumed path's recorded resize shows display reading %u and the "
+                    "environment holds none past %u — a residue is resumed under the environment its session "
+                    "stated (env_record_adopt_lines)", (unsigned)call,
+                    (unsigned)env_record_latest(ENV_VIEWPORT_SIZE));
             return STEP_UNIT_NONE;
+        }
         act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
         viewport_window_resized(doc, call);
         css_cascade_input_written();
@@ -16974,11 +16990,9 @@ static void engine_session_close(void) {
        g_sess_cur NULL). Otherwise flow_registry_free would be handed a flow with its delta applied, leaving its
        writes in the shared baseline with nothing able to unapply them; flow_release asserts it. */
     if (g_sess_cur) { flow_switch_out(g_sess_ctx, g_sess_cur); g_sess_cur = NULL; }
-    /* At rest the visible tree is the baseline, and every document's name index must be its function. */
-    DCHECK(cow_baseline_shown() && dom_cow_baseline_shown(),
-           "a session closed with the heap or the document showing a member's base chain — a switch-out moves only "
-           "the head (flow_switch_out), so the name-index check below would read that family's history; show the "
-           "baseline first (engine_show_baseline)");
+    /* A switch-out leaves the member's base chain shown; at rest the visible tree is the baseline, and every
+       document's name index must be its function. */
+    engine_show_baseline(g_sess_ctx);
     document_name_index_verify_all();
     JS_FreeValue(g_sess_ctx, g_sess_proxy);
     g_sess_proxy = JS_UNDEFINED;
@@ -17153,7 +17167,6 @@ static struct {
     ParkPhase phase;
     int next;       /* the registry position the phase resumes at */
     int members;
-    int64_t us;     /* the pricing clock at the open, for @PARKED */
 } g_park;
 
 bool engine_parking(void) { return g_park.phase != PARK_IDLE; }
@@ -17164,9 +17177,6 @@ static void engine_park_open(JSContext *ctx, Flow *cur)
     g_park.phase = PARK_RESTORES;
     g_park.next = 0;
     g_park.members = flow_count();
-    g_park.us = quantum_thread_us();
-    /* A park's two ends on stderr, so a host ended inside one says so. */
-    fprintf(stderr, "@PARKING {\"members\":%d}\n", g_park.members);
     /* Every flow's decision state is read from its own blob. */
     if (cur) flow_switch_out(ctx, cur);
 #if APICLIENT_DEV
@@ -17202,8 +17212,6 @@ static void engine_park_close(JSContext *ctx)
                 i, flow_count(), step_unit_name(flow_at(i)->step_unit), flow_jobs_held(flow_at(i)));
     g_parked = 1;
     g_park.phase = PARK_IDLE;
-    fprintf(stderr, "@PARKED {\"members\":%d,\"records\":%ld,\"bytes\":%lld,\"us\":%lld}\n", g_park.members,
-            cold_park_records(), (long long)cold_park_bytes(), (long long)(quantum_thread_us() - g_park.us));
 }
 
 /* The open park's next quantum: true once the residue is written. Its phases, each over the whole registry:
@@ -20138,6 +20146,7 @@ static int engine_sched_slice(void) {
                     "steps where engine_retired_zeroed did not read the brackets", (long long)standing,
                     (long long)standing_framed);
             g_step_open_work = step_work0;
+            g_step_loop_clock = -1;
             g_step_open_compile = step_compile0;
             g_step_open_frameless = step_frameless0;
             g_step_open_compose = g_compose_work;
@@ -21790,6 +21799,7 @@ void solver_agent_free(JSContext *ctx)
        each row a claim given back on core/platform.h's release column before this call, so its first assert is a
        checked statement about its claimants and names the one that did not give its row back. */
     concolic_free(ctx);
+    assumption_log_free();   /* after every set that names a place in it */
     /* And the teardown window closes: a host running many agents in one process would otherwise have the next
        agent's solver_agent_free read a frontier release that belonged to the previous one. */
     g_frontier_released = 0;

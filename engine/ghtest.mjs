@@ -37,7 +37,7 @@ if (!landing && (named.includes("all") || named.length > LANE_DOCS))
 
 const sha = git("rev-parse", "--verify", `${rev}^{commit}`);
 const listed = spawnSync("gh", ["api", "repos/{owner}/{repo}/actions/runs?per_page=100", "--jq",
-                                '.workflow_runs[]|select(.status!="completed" and (.name|IN("fixtures","wpt","test262","host-matrix")))|.display_title'],
+                                `.workflow_runs[]|select(.status!="completed" and (.path|IN(${["fixtures", "wpt", "test262", "host-matrix"].map((w) => `".github/workflows/${w}.yml"`).join(",")})))|.display_title`],
                          { encoding: "utf8" });
 if (listed.status !== 0) die(`the active runs were not read: ${(listed.stderr || String(listed.error)).trim()}`);
 const active = listed.stdout.split("\n").filter(Boolean);

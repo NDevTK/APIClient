@@ -12,8 +12,10 @@ use apiclient_view::surface::{Construct, RowKey};
 use crate::chrome::Shown;
 use crate::record_detail::{self, COPY_FORMS, CopyForm, DetailLine, Tone};
 
-/// The panel's width in CSS pixels, docked at the right of the page's area.
+/// The panel's width in CSS pixels, docked at the right of the page's area, until the person gives it another; and the
+/// least it and the page beside it can be given.
 pub const WIDTH: u32 = 440;
+pub const MIN_WIDTH: u32 = 320;
 
 /// The heights the document's style gives its fixed parts and one row slot, in CSS pixels: the head, the filter and the foot.
 const FILTER: u32 = 28;
@@ -24,6 +26,24 @@ const ROW: u32 = 33 + 1 + 1;
 const DETAIL_HEAD: u32 = 24;
 const COPY: u32 = 26;
 const LINE: u32 = 16;
+
+/// What the panel's area holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// The rows its list shows.
+    pub slots: usize,
+    /// The columns of a detail's values.
+    pub columns: usize,
+}
+
+impl Room {
+    pub fn of(width: u32, height: u32) -> Room {
+        Room {
+            slots: slots(height),
+            columns: record_detail::columns_in(width),
+        }
+    }
+}
 
 /// How many row slots a panel `height` CSS pixels tall holds below its fixed parts; at least one.
 pub fn slots(height: u32) -> usize {
@@ -189,8 +209,17 @@ pub struct PanelState {
     pub total: usize,
     /// The selected row's detail, shown in place of the list; None while the list is shown.
     pub detail: Option<Detail>,
-    /// Whether a solving run is still going.
-    pub solving: bool,
+    pub solver: Solver,
+}
+
+/// Where the solving of the page stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Solver {
+    /// It waits for the last session's host to write its own solving down.
+    Waiting,
+    Running,
+    /// It ran what it could reach.
+    Done,
 }
 
 impl PanelState {
@@ -209,7 +238,7 @@ impl PanelState {
             total: rows.len(),
             rows,
             detail: None,
-            solving: false,
+            solver: Solver::Done,
         }
     }
 }
@@ -246,7 +275,7 @@ pub enum PanelIntent {
 /// document's many lines.
 const STYLE: &str = "html, body { margin: 0; padding: 0; background: #ffffff; font-family: sans-serif; \
 font-size: 12px; color: #202124; }\
-body { border-left: 1px solid #dadce0; }\
+body { height: 100vh; border-left: 1px solid #dadce0; }\
 #head { height: 28px; display: flex; align-items: center; padding: 0 8px; background: #f1f3f4; \
 border-bottom: 1px solid #dadce0; }\
 #close { width: 24px; height: 24px; line-height: 24px; text-align: center; font-size: 16px; color: #5f6368; }\
@@ -310,9 +339,8 @@ background: #f1f3f4; }\
 .pager { width: 24px; height: 22px; line-height: 22px; text-align: center; color: #3c4043; }\
 .pager.off { color: #bdc1c6; }";
 
-/// The panel's document with `slots` row slots, whose elements the records of `records` name by ID. The list is as tall as
-/// the slots, and a detail, which takes the filter's place too, as tall as both; the foot stands at the panel's bottom whatever is
-/// shown.
+/// The panel's document with `slots` row slots, as many as the panel ever shows, whose elements the records of `records` name
+/// by ID; the foot stands at the panel's bottom whatever is shown.
 pub fn document(slots: usize) -> String {
     let mut tabs = String::new();
     for (_, word, name) in TABS {
@@ -351,12 +379,9 @@ pub fn document(slots: usize) -> String {
         ));
     }
     rows.push_str("</div>");
-    let list = slots as u32 * ROW;
     // A label is wrapped in the label column record_detail.rs counts, so the column is as wide as it says.
     let sizes = format!(
-        "#list {{ height: {list}px; overflow: hidden; }}#detail {{ height: {}px; overflow: hidden; }}\
-         .dk {{ width: {}px; }}.dv {{ margin-left: {}px; }}",
-        list + FILTER,
+        "#list, #detail {{ overflow: hidden; }}.dk {{ width: {}px; }}.dv {{ margin-left: {}px; }}",
         record_detail::LABEL_WIDTH,
         record_detail::LABEL_WIDTH + record_detail::LABEL_GAP
     );
@@ -382,12 +407,19 @@ fn field(s: &str) -> String {
         .collect()
 }
 
-/// The view-state records that make a panel document of `slots` slots show `state`.
-pub fn records(state: &PanelState, slots: usize) -> String {
+/// The view-state records that make a panel document of `slots` slots show `state` in an area that holds `room`: the list
+/// is as tall as the rows it has room for, and a detail, which takes the filter's place too, as tall as both.
+pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
     assert!(
-        state.rows.len() <= slots,
-        "the zone shows {} rows in {slots} slots",
-        state.rows.len()
+        room.slots <= slots,
+        "the panel has room for {} rows and its document holds {slots}",
+        room.slots
+    );
+    assert!(
+        state.rows.len() <= room.slots,
+        "the zone shows {} rows in {} slots",
+        state.rows.len(),
+        room.slots
     );
     let mut r: Vec<(String, &str, String)> = Vec::new();
     for (k, (tab, word, name)) in TABS.iter().enumerate() {
@@ -451,6 +483,10 @@ pub fn records(state: &PanelState, slots: usize) -> String {
     r.push(("sort".to_owned(), "#text", sort.to_owned()));
     r.push(("list".to_owned(), "class", off(list)));
     r.push(("detail".to_owned(), "class", off(!list)));
+    let tall = room.slots as u32 * ROW;
+    r.push(("list".to_owned(), "style", format!("height:{tall}px")));
+    let tall = tall + FILTER;
+    r.push(("detail".to_owned(), "style", format!("height:{tall}px")));
     let n = lines(slots);
     let detail_lines = state.detail.as_ref().map_or(&[][..], |d| &d.lines[..]);
     assert!(
@@ -549,7 +585,7 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         r.push((format!("d{k}-k"), "#text", key));
         r.push((format!("d{k}-v"), "#text", value));
     }
-    let empty = match (state.tab, state.solving) {
+    let empty = match (state.tab, state.solver != Solver::Done) {
         _ if state.total > 0 || !list => String::new(),
         _ if !state.filter.is_empty() => {
             format!("Nothing here holds \u{201c}{}\u{201d}.", field(&state.filter))
@@ -613,10 +649,10 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         format!("{unit} {}\u{2013}{} of {total}", first + 1, first + shown)
     };
     r.push(("range".into(), "#text", range));
-    let run = if state.solving {
-        "solver running"
-    } else {
-        "solver done"
+    let run = match state.solver {
+        Solver::Waiting => "solver waits: the last session is being saved",
+        Solver::Running => "solver running",
+        Solver::Done => "solver done",
     };
     r.push(("run".into(), "#text", run.to_owned()));
     let pager = |on: bool| if on { "pager" } else { "pager off" }.to_owned();
@@ -668,6 +704,15 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
 pub struct Panel {
     pub slots: usize,
     pub state: PanelState,
+    pub room: Room,
+}
+
+#[cfg(test)]
+pub fn room(slots: usize) -> Room {
+    Room {
+        slots,
+        ..Room::of(WIDTH, 0)
+    }
 }
 
 impl Shown for Panel {
@@ -676,7 +721,7 @@ impl Shown for Panel {
     type Seen = PanelState;
 
     fn records(&self) -> String {
-        records(&self.state, self.slots)
+        records(&self.state, self.slots, self.room)
     }
 
     fn intent(word: &[u8]) -> Option<PanelIntent> {
@@ -741,7 +786,7 @@ mod tests {
     fn records_name_the_documents_ids() {
         let d = document(2);
         let hostile = row("<img src=x onerror=alert(1)>\tx\ny", RowTone::Attacker);
-        let r = records(&PanelState::of(Tab::Api, vec![hostile]), 2);
+        let r = records(&PanelState::of(Tab::Api, vec![hostile]), 2, room(2));
         for line in r.lines() {
             let id = line.split('\t').next().unwrap();
             assert_eq!(d.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
@@ -752,24 +797,37 @@ mod tests {
         assert!(r.contains("page-down\tclass\tpager off\n"));
     }
 
+    /// The list is as tall as the rows the panel's area holds, whatever its document could show, and a wider area holds longer
+    /// values.
+    #[test]
+    fn a_panel_holds_what_its_area_does() {
+        let small = Room::of(WIDTH, HEAD + 2 * ROW + 9);
+        assert_eq!(small.slots, 2);
+        assert!(Room::of(WIDTH + 100, 400).columns > small.columns);
+        let rows = vec![row("/a", RowTone::Plain), row("/b", RowTone::Plain)];
+        let r = records(&PanelState::of(Tab::Api, rows), 4, small);
+        assert!(r.contains(&format!("list\tstyle\theight:{}px\n", 2 * ROW)));
+        assert!(r.contains("r1\tclass\trow\n") && r.contains("r3\tclass\trow off\n"));
+    }
+
     /// An empty list says whether the solver is still looking, never that the page is safe, and one the filter empties
     /// says that; what is not proven is counted beside what is on every tab.
     #[test]
     fn an_empty_list() {
         let mut s = PanelState::of(Tab::Findings, vec![]);
-        s.solving = true;
+        s.solver = Solver::Running;
         assert!(
-            records(&s, 1)
+            records(&s, 1, room(1))
                 .contains("empty\t#text\tNothing proven yet. The solver is still looking.\n")
         );
-        s.solving = false;
+        s.solver = Solver::Done;
         s.unproven = 2;
-        let r = records(&s, 1);
+        let r = records(&s, 1, room(1));
         assert!(r.contains("That does not make the page safe.\n"));
         assert!(r.contains("tab-findings\t#text\tFindings 0, 2 open\n"));
         s.filter = "a\tb".to_owned();
         s.counts[1] = (3, 1);
-        let r = records(&s, 1);
+        let r = records(&s, 1, room(1));
         assert!(r.contains("empty\t#text\tNothing here holds \u{201c}a b\u{201d}.\n"));
         assert!(r.contains("tab-api\t#text\tAPI 1/3\n"));
         assert!(r.contains("filter-clear\tclass\tchip\n"));

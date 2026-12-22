@@ -8,6 +8,7 @@ mod policy;
 mod pump;
 pub mod seccomp;
 mod spawn;
+pub(crate) use crate::unix_local_socket as local_socket;
 pub(crate) use crate::unix_socket as socket;
 
 use std::ffi::OsStr;

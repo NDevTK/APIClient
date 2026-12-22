@@ -80,6 +80,8 @@ pub enum Area {
     Page,
     Chrome,
     Panel,
+    /// The docked panel's left edge, which the window's own shell drags.
+    Edge,
 }
 
 /// The newest press, which the next one within its time and distance goes on counting.
@@ -332,6 +334,43 @@ mod tests {
         assert_eq!(kinds(&v), [(Page, Release), (Page, Leave)]);
         assert!(
             p.button(Button::Secondary, false, NONE, 1.0, now, areas)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_panels_edge_keeps_the_pointer_that_took_hold_of_it() {
+        use {Area::*, PointerKind::*};
+        /// The page, the panel's edge from 600 to 604, and the panel right of it.
+        fn docked(p: (f64, f64)) -> Option<Area> {
+            Some(match p.0 {
+                x if x < 600.0 => Page,
+                x if x <= 604.0 => Edge,
+                _ => Panel,
+            })
+        }
+        let mut p = Pointer::default();
+        let now = Instant::now();
+        p.moved((602.0, 200.0), NONE, 1.0, docked);
+        let v = p.button(Button::Primary, true, NONE, 1.0, now, docked);
+        assert_eq!(kinds(&v), [(Edge, Press)]);
+        // A drag either way, over the page and over the panel, is the edge's until the button is up.
+        for x in [400.0, 900.0] {
+            let v = p.moved((x, 200.0), NONE, 1.0, docked);
+            assert_eq!(kinds(&v), [(Edge, Move)]);
+            assert_eq!((v[0].1.client.0, v[0].1.buttons), (x, 1));
+        }
+        let v = p.button(Button::Primary, false, NONE, 1.0, now, docked);
+        assert_eq!(kinds(&v), [(Edge, Release), (Edge, Leave), (Panel, Move)]);
+        // One dropped under the button goes to what it lies over, with no button held.
+        p.moved((602.0, 200.0), NONE, 1.0, docked);
+        p.button(Button::Primary, true, NONE, 1.0, now, docked);
+        p.dropped();
+        let v = p.moved((400.0, 200.0), NONE, 1.0, docked);
+        assert_eq!(kinds(&v), [(Edge, Leave), (Page, Move)]);
+        assert_eq!(v[1].1.buttons, 0);
+        assert!(
+            p.button(Button::Primary, false, NONE, 1.0, now, docked)
                 .is_empty()
         );
     }

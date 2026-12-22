@@ -1,6 +1,7 @@
 //! The profile: the directory a person's browser state lives in, named `--user-data-dir` as Chromium names it,
 //! and the one root of what the host keeps across sessions. Chromium's layout is followed: the user data
-//! directory holds a profile directory, `Default`, and each store is a directory of its own inside it.
+//! directory holds a profile directory, `Default`, and each store is a directory of its own inside it. One host at a
+//! time stands on a user data directory (process_singleton.rs).
 //!
 //! The content-digest object store (`--store`: the compiled engine module, bodies stored once by digest) is not
 //! in the profile. It holds nothing a person's session wrote, only what a digest names, so profiles share it.
@@ -33,6 +34,16 @@ impl Profile {
     /// The person's per-origin egress grants (grant_store.rs).
     pub fn egress_grants(&self) -> PathBuf {
         self.dir.join("Egress Grants")
+    }
+
+    /// The width the person gave the solver panel (panel_width.rs).
+    pub fn panel_width(&self) -> PathBuf {
+        self.dir.join("Panel Width")
+    }
+
+    /// The lock on the park store (process_singleton.rs's StoreLock), beside it, since every file in it is an entry.
+    pub fn park_store_lock(&self) -> PathBuf {
+        self.dir.join("Park Documents Lock")
     }
 
     /// The solving root documents' park documents (park_store.rs).

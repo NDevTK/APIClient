@@ -175,12 +175,6 @@ bool css_transform_creates_context(lxb_dom_element_t *el)
             css_computed_transform_style_is_preserve_3d(el) || css_tr_will_change(el));
 }
 
-/* §7.1's list, whose properties this engine derives no computed value for, each with its value that groups
-   nothing: "mask-image: any value other than none", and so on. */
-static const struct { const char *name, *ungrouped; } CSS_TR_GROUPING_UNMODELLED[] = {
-    { "mask-image", "none" }, { "mask-border-source", "none" },
-};
-
 /* "clip: any value other than auto". */
 static bool css_tr_clips(lxb_dom_element_t *el)
 {
@@ -196,7 +190,8 @@ static bool css_tr_clips(lxb_dom_element_t *el)
 /* §7.1 "Grouping property values": "overflow: any value other than visible or clip", "opacity: any value less
    than 1", "filter: any value other than none", "clip-path: any value other than none", "isolation: used value
    of isolate", "mix-blend-mode: any value other than normal", "contain: paint and any other property/value
-   combination that causes paint containment", and the list above. */
+   combination that causes paint containment", and clip. Its `mask-image` and `mask-border-source` are properties no
+   declaration block holds yet (paint/stacking_order.h's residual), so they are none everywhere. */
 static bool css_tr_groups(lxb_dom_element_t *el)
 {
     static const char *const AXES[] = { "overflow-x", "overflow-y" };
@@ -212,18 +207,6 @@ static bool css_tr_groups(lxb_dom_element_t *el)
         !css_computed_keyword_is(el, "mix-blend-mode", CSS_KEYWORD_NORMAL) || !css_computed_clip_path_is_none(el) ||
         css_tr_clips(el))
         return true;
-    for (i = 0; i < COUNTOF(CSS_TR_GROUPING_UNMODELLED); i++) {
-        char *decl = cssom_cascaded_value(el, CSS_TR_GROUPING_UNMODELLED[i].name);
-        bool declared = decl != NULL && strcasecmp(decl, CSS_TR_GROUPING_UNMODELLED[i].ungrouped) != 0 &&
-                        strcasecmp(decl, "initial") != 0 && strcasecmp(decl, "unset") != 0;
-
-        free(decl);
-        if (declared)
-            DFAILF("css-transforms-2 §7.1 \"Grouping property values\": a preserve-3d element declares `%s`, "
-                   "whose value may force a used transform-style of flat, and this engine derives no computed "
-                   "value for it. BUILD its `Computed value:` line and test it here",
-                   CSS_TR_GROUPING_UNMODELLED[i].name);
-    }
     return false;
 }
 

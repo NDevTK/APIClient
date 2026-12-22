@@ -11,12 +11,13 @@ use apiclient_view::surface::{Change, Feed, RefusedRow, Row, RowKey};
 
 use crate::fetch::Grant;
 use crate::panel_document::{
-    self, Count, Detail, PanelIntent, PanelState, RowRef, RowTone, RowView, Tab,
+    self, Count, Detail, PanelIntent, PanelState, Room, RowRef, RowTone, RowView, Tab,
 };
 use crate::person_send::stripped;
 use crate::plain_words;
 use crate::record_detail::{Act, DetailLine, Lines};
-use crate::record_list::{Paged, counted};
+use crate::record_list::Paged;
+use crate::record_row::counted;
 use crate::text_filter::Words;
 
 /// The policy's grant that releases what a signal value refused at an origin.
@@ -109,8 +110,8 @@ impl EgressList {
         self.asked.take()
     }
 
-    fn detail_lines(&self, g: &Group, grant: &Grant) -> Vec<DetailLine> {
-        let mut l = Lines::default();
+    fn detail_lines(&self, g: &Group, grant: &Grant, columns: usize) -> Vec<DetailLine> {
+        let mut l = Lines::new(columns);
         let rows = self.groups.get(g).into_iter().flat_map(BTreeMap::values);
         let freed: BTreeMap<u64, &[usize]> = match grant {
             Grant::None(_) => BTreeMap::new(),
@@ -193,11 +194,11 @@ impl EgressList {
     }
 
     /// The panel's state with `slots` row slots, a group's detail stating the grant `grants` answers for it.
-    pub fn view(&self, slots: usize, grants: Grants<'_>) -> PanelState {
+    pub fn view(&self, room: Room, grants: Grants<'_>) -> PanelState {
         let rows: Vec<RowView> = self
             .passing()
             .skip(self.first)
-            .take(slots)
+            .take(room.slots)
             .map(|(g, reqs)| {
                 let last = reqs.values().next_back().expect("a group holds a request");
                 RowView {
@@ -217,10 +218,10 @@ impl EgressList {
                 }
             })
             .collect();
-        let n = panel_document::lines(slots);
+        let n = panel_document::lines(room.slots);
         let detail = self.detail.as_ref().map(|g| {
             let grant = grants(&g.0, &g.1, &g.2);
-            let lines = self.detail_lines(g, &grant);
+            let lines = self.detail_lines(g, &grant, room.columns);
             let first = self.detail_first.min(lines.len().saturating_sub(1));
             Detail {
                 title: format!("Not sent: {}", plain_words::refusal(&g.1, &g.2)),
@@ -321,6 +322,7 @@ impl EgressList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel_document::room;
     use apiclient_view::surface::RefusedWitness;
 
     fn refused(seq: u64, origin: &str, value: &str) -> Row {
@@ -360,7 +362,7 @@ mod tests {
         feed.upsert(refused(2, "https://b.test", "POST"));
         feed.upsert(refused(3, "https://b.test", "PUT"));
         assert!(l.fold(&feed));
-        let shown = l.view(5, &grants);
+        let shown = l.view(room(5), &grants);
         let origins: Vec<(&str, &str)> = shown
             .rows
             .iter()
@@ -385,13 +387,13 @@ mod tests {
         );
         assert_eq!((l.count(), shown.total), ((4, 4), 3));
         l.filter(&Words::of("method=post b.test"));
-        assert_eq!((l.count(), l.view(5, &grants).total), ((4, 2), 1));
+        assert_eq!((l.count(), l.view(room(5), &grants).total), ((4, 2), 1));
         l.filter(&Words::default());
         assert!(l.act(PanelIntent::Sort, &shown).is_err());
         let state_before = shown.clone();
         l.act(PanelIntent::Row(1), &shown).unwrap();
         l.engine_record = true;
-        let d = l.view(40, &grants).detail.unwrap();
+        let d = l.view(room(40), &grants).detail.unwrap();
         let grant: Vec<(&str, &str)> = d
             .lines
             .iter()
@@ -414,7 +416,7 @@ mod tests {
             .collect();
         assert_eq!(urls, ["https://b.test/api/0", "https://b.test/api/2"]);
         // The detail offers its group's grant, which an intent asks for only as shown.
-        let shown = l.view(40, &grants);
+        let shown = l.view(room(40), &grants);
         assert_eq!(
             shown.detail.as_ref().and_then(|d| d.grant.clone()),
             Some(RowRef::Refusal {
@@ -434,7 +436,7 @@ mod tests {
                 "POST".to_owned()
             ))
         );
-        let none = l.view(40, &|_, _, _| Grant::None("no".to_owned()));
+        let none = l.view(room(40), &|_, _, _| Grant::None("no".to_owned()));
         assert!(l.act(PanelIntent::Grant, &none).is_err());
         // A restated request (a new sighting) replaces its row and adds no request.
         let Row::Refused(mut again) = refused(2, "https://b.test", "POST") else {
@@ -446,6 +448,6 @@ mod tests {
         assert_eq!(l.count().0, 4);
         feed.remove(&refused(1, "https://a.test", "POST").key());
         l.fold(&feed);
-        assert_eq!((l.count().0, l.view(5, &grants).total), (3, 2));
+        assert_eq!((l.count().0, l.view(room(5), &grants).total), (3, 2));
     }
 }
