@@ -6,15 +6,16 @@
 //! request that left with its egress signals, its delivery and its steps. Values are the engine's statements, so
 //! a JSON text that does not parse is shown as its text, never asserted.
 
-use apiclient_view::body::{Composed, NodeValue, Span};
+use apiclient_view::body::{Encoding, LeafKind};
 use apiclient_view::surface::{
-    AddressRoot, ApiRow, Assumed, BodyContent, Domain, EntryRow, EntryValue, FindingDelivery,
-    FindingRow, InputClass, LeftRequest, Over, Performer, Proof, Provenance, RecordClass, Root,
-    Row, UrlAuthority, Verification,
+    AddressRoot, ApiRow, BodyContent, Domain, EntryRow, EntryValue, FindingDelivery, FindingRow,
+    LeftRequest, Performer, Proof, Provenance, RecordClass, Root, Row, UrlAuthority, Verification,
 };
 
 use crate::panel_document;
+use crate::plain_words;
 use crate::poc_steps::{self, Actor};
+use crate::request_text::{Input, Mark, RequestText};
 
 /// The advance of the face a label and a value are drawn in, in 2048ths of a CSS pixel: the engine's monospace
 /// face (DejaVu Sans Mono, fonts/font_matching.c) advances 1233/2048 em, 6.62 pixels at the detail's 11px. Both
@@ -42,6 +43,18 @@ pub struct DetailLine {
     pub heading: bool,
     pub label: String,
     pub value: String,
+    pub tone: Tone,
+}
+
+/// What a line's colour says beside its words.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    #[default]
+    Plain,
+    /// An attacker chooses it.
+    Attacker,
+    /// Nothing the run saw says what it is.
+    Unknown,
 }
 
 /// The columns `c` takes: two for an East Asian wide or fullwidth character, which the engine's CJK fallback
@@ -126,14 +139,27 @@ impl Lines {
             heading: true,
             label: h.to_owned(),
             value: String::new(),
+            tone: Tone::Plain,
         });
     }
 
     /// `label` and `value`, each escaped and wrapped in its own column, side by side: the field takes the lines
     /// of the taller cell, and the other continues with empty lines.
     pub fn field(&mut self, label: &str, value: &str) {
+        self.toned(label, &escaped(value), Tone::Plain);
+    }
+
+    /// The same with `value` in a format that has its own escapes, whose control characters alone are escaped.
+    fn toned(&mut self, label: &str, value: &str, tone: Tone) {
+        let value: String = value
+            .chars()
+            .map(|c| match c {
+                c if c.is_control() => c.escape_debug().to_string(),
+                c => c.to_string(),
+            })
+            .collect();
         let mut labels = wrap(&escaped(label), LABEL_COLUMNS);
-        let mut values = wrap(&escaped(value), COLUMNS);
+        let mut values = wrap(&value, COLUMNS);
         let n = labels.len().max(values.len());
         labels.resize(n, String::new());
         values.resize(n, String::new());
@@ -142,6 +168,7 @@ impl Lines {
                 heading: false,
                 label,
                 value,
+                tone,
             });
         }
     }
@@ -159,56 +186,6 @@ pub fn class_name(c: RecordClass) -> &'static str {
         RecordClass::SecurityApi => "security-relevant API record",
         RecordClass::RequestFinding => "request-class finding",
         RecordClass::SinkFinding => "sink finding",
-    }
-}
-
-fn provenance(p: Provenance) -> &'static str {
-    match p {
-        Provenance::Observed => "observed",
-        Provenance::Derived => "derived",
-        Provenance::Forced => "forced",
-    }
-}
-
-fn input(c: InputClass) -> &'static str {
-    match c {
-        InputClass::Any => "any value",
-        InputClass::Type => "a type",
-        InputClass::Domain => "a string domain",
-        InputClass::Exact => "one exact value",
-    }
-}
-
-/// What an assumed decision is over, each population it names joined.
-fn over(o: &[Over]) -> String {
-    o.iter()
-        .map(|x| match x {
-            Over::State => "application state",
-            Over::Attacker => "an attacker source",
-            Over::Driven => "a driven call's input",
-        })
-        .collect::<Vec<_>>()
-        .join(" and ")
-}
-
-/// One assumed element of a witness as its `assumed` line states it.
-fn assumed(x: &Assumed) -> String {
-    match x {
-        Assumed::Pin {
-            source,
-            value,
-            kind,
-        } => format!("{source} === {value} ({kind})"),
-        Assumed::Branch {
-            decision,
-            taken,
-            over: o,
-        } => format!("{decision} taken {taken}, over {}", over(o)),
-        Assumed::Outcome {
-            decision,
-            completion,
-            over: o,
-        } => format!("{decision} completes {completion}, over {}", over(o)),
     }
 }
 
@@ -282,96 +259,202 @@ fn recipe(l: &mut Lines, digest: &str, hex: &str) {
     );
 }
 
-/// What `d` claims of the value above it.
-fn domain(l: &mut Lines, d: &Domain) {
-    if !d.excludes.is_empty() {
-        l.field("excludes", &d.excludes.join(", "));
-    }
-    for (label, b) in [("minimum", &d.minimum), ("maximum", &d.maximum)] {
-        if let Some(b) = b {
-            let incl = if b.inclusive {
-                "inclusive"
-            } else {
-                "exclusive"
-            };
-            l.field(label, &format!("{} {incl}", b.value));
-        }
-    }
-    for pr in &d.predicates {
-        let holds = if pr.holds { "holds" } else { "fails" };
-        l.field(
-            "predicate",
-            &format!("{}({}) {holds}", pr.method, pr.arguments.join(", ")),
-        );
-    }
-    for e in &d.loosely_equals {
-        l.field("== ", &format!("{} ({})", e.value, e.kind));
-    }
-    l.opt("input type", &d.input_type);
-    l.opt("pattern", &d.pattern);
-    for (label, n) in [("min length", d.min_length), ("max length", d.max_length)] {
-        l.opt(label, &n.map(|n| n.to_string()));
+/// What the page's checks and the form control ask of a value, a claim each.
+fn limits(d: &Domain) -> Vec<String> {
+    let mut v = Vec::new();
+    if let Some(t) = &d.input_type {
+        v.push(format!("entered in a control of type {t}"));
     }
     if d.required {
-        l.field("required", "yes");
+        v.push("required".to_owned());
     }
-    for (value, text) in &d.options {
-        l.field("option", &format!("{value} ({text})"));
+    if let Some(b) = &d.minimum {
+        let word = if b.inclusive { "at least" } else { "more than" };
+        v.push(format!("{word} {}", b.value));
+    }
+    if let Some(b) = &d.maximum {
+        let word = if b.inclusive { "at most" } else { "less than" };
+        v.push(format!("{word} {}", b.value));
+    }
+    if let Some(n) = d.min_length {
+        v.push(format!("at least {n} characters"));
+    }
+    if let Some(n) = d.max_length {
+        v.push(format!("at most {n} characters"));
+    }
+    if let Some(p) = &d.pattern {
+        v.push(format!("matches the pattern {p}"));
+    }
+    v.extend(d.excludes.iter().map(|x| format!("is not {x}")));
+    v.extend(
+        d.loosely_equals
+            .iter()
+            .map(|e| format!("== {} ({})", e.value, e.kind)),
+    );
+    v.extend(d.predicates.iter().map(|p| {
+        let holds = if p.holds { "holds" } else { "does not hold" };
+        format!("{}({}) {holds}", p.method, p.arguments.join(", "))
+    }));
+    v
+}
+
+/// A value the request takes from elsewhere: what it is, where it comes from, and what is known of it.
+fn input_value(l: &mut Lines, i: &Input) {
+    let kind = match i.kind {
+        Some(LeafKind::String) => "text from ",
+        Some(LeafKind::Number) => "a number from ",
+        Some(LeafKind::Boolean) => "true or false from ",
+        Some(LeafKind::File) => "a file from ",
+        Some(LeafKind::Null | LeafKind::Unknown) | None => "from ",
+    };
+    let tone = match (i.attacker, &i.example) {
+        (true, _) => Tone::Attacker,
+        (false, None) => Tone::Unknown,
+        (false, Some(_)) => Tone::Plain,
+    };
+    l.toned(&i.name, &format!("{kind}{}", i.from), tone);
+    if i.attacker {
+        l.toned("", "an attacker can choose it", tone);
+    }
+    if let Some(e) = &i.example {
+        l.field("  example", e);
+    }
+    for limit in limits(&i.domain) {
+        l.field("  must be", &limit);
+    }
+    for o in &i.others {
+        l.field("  also sent", o);
     }
 }
 
-/// A value's text in order, an unknown with no example as its spelling.
-fn spelled(spans: &[Span]) -> String {
-    spans
-        .iter()
-        .filter_map(|s| {
-            s.text
-                .as_deref()
-                .or(s.unknown.as_ref().map(|u| u.shape.as_str()))
-        })
-        .collect()
-}
-
-/// A body's nodes in order, each value under its name and what is known of it below.
-fn composed(l: &mut Lines, b: &Composed) {
-    for n in &b.nodes {
-        let indent = "  ".repeat(n.depth.min(4));
-        let name = n.name.as_ref().map_or("", |n| n.text.as_str());
-        let label = format!("{indent}{name}");
-        match &n.value {
-            NodeValue::Object(k) => l.field(&label, &format!("object of {k}")),
-            NodeValue::Array(k) => l.field(&label, &format!("array of {k}")),
-            NodeValue::Fields(k) => l.field(&label, &format!("{k} fields")),
-            NodeValue::Leaf(leaf) => {
-                l.field(&label, &spelled(&leaf.spans));
-                domain(l, &leaf.domain);
-                for o in &leaf.others {
-                    l.field("also seen", o);
-                }
-            }
-            NodeValue::Bytes(spans) => {
-                for s in spans {
-                    let bytes = s.base64.as_deref().unwrap_or("not known");
-                    let from = s.unknown.as_ref().map_or("", |u| u.shape.as_str());
-                    l.field(&format!("{} bytes", s.length), &format!("{bytes} {from}"));
-                    domain(l, &s.domain);
-                }
-            }
+/// The request as one a person can send, each value marked with how it is known, and what it takes from elsewhere.
+fn request(l: &mut Lines, r: &RequestText, body: Option<Encoding>) {
+    l.heading("Request");
+    l.toned(&r.method, &r.address, Tone::Plain);
+    for (name, value) in &r.headers {
+        l.toned("", &format!("{name}: {value}"), Tone::Plain);
+    }
+    let marked = |l: &mut Lines, mark: Option<Mark>, text: &str| {
+        let tone = if mark == Some(Mark::Unknown) {
+            Tone::Unknown
+        } else {
+            Tone::Plain
+        };
+        l.toned(mark.map_or("", Mark::word), text, tone);
+    };
+    if !r.body_lines.is_empty() {
+        l.heading(match body {
+            Some(Encoding::Json) => "Body, JSON",
+            Some(Encoding::Form) => "Body, form fields",
+            Some(Encoding::Multipart) => "Body, multipart form",
+            Some(Encoding::Text) => "Body, text",
+            Some(Encoding::Bytes) | None => "Body, bytes",
+        });
+        for line in &r.body_lines {
+            marked(l, line.mark, &line.text);
         }
+    }
+    if !r.address_values.is_empty() {
+        l.heading("Values in the address");
+        for (name, value, mark) in &r.address_values {
+            marked(l, Some(*mark), &format!("{name} = {value}"));
+        }
+    }
+    if !r.inputs.is_empty() {
+        l.heading("Where values come from");
+        for i in &r.inputs {
+            input_value(l, i);
+        }
+    }
+}
+
+/// What an attacker decides of the request, and what it takes for the page to send it.
+fn reach(l: &mut Lines, a: &ApiRow) {
+    if let Some(r) = &a.attacker {
+        l.heading("What an attacker controls");
+        let words = |root: &str| plain_words::source(root, &a.partition);
+        if let Some(root) = &r.address {
+            l.toned("address", &words(root), Tone::Attacker);
+        }
+        for (name, root) in &r.headers {
+            l.toned(&format!("header {name}"), &words(root), Tone::Attacker);
+        }
+        for root in &r.body {
+            l.toned("body", &words(root), Tone::Attacker);
+        }
+        l.field(
+            "victim",
+            if r.victim_act {
+                "has to act on the page"
+            } else {
+                "only has to open the page"
+            },
+        );
+    }
+    l.heading("When the page sends it");
+    l.field("found", plain_words::provenance(a.provenance));
+    if a.driven {
+        l.field("", "in code this visit did not run");
+    }
+    // The first sighting whose acts a person can repeat, or else the first.
+    let mut sightings = a.witnesses.iter().flatten();
+    let shown = sightings
+        .clone()
+        .find(|w| w.acts.is_some())
+        .or_else(|| sightings.next());
+    let checks = shown.map_or(&[][..], |w| &w.assumed[..]);
+    for x in checks {
+        l.field("needs", &plain_words::assumed(x, &a.partition));
+    }
+    let sets = a.assumes.iter().flatten();
+    for (k, set) in sets.filter(|s| !s.is_empty()).enumerate() {
+        for (i, x) in set.iter().enumerate() {
+            let label = match (i, k) {
+                (0, 0) => "needs",
+                (0, _) => "or needs",
+                _ => "and",
+            };
+            l.field(label, &plain_words::assumption(x, &a.partition));
+        }
+    }
+    if a.attacker.is_some() {
+        for i in a.input_class.iter().flatten() {
+            let from = plain_words::source(&i.source, &a.partition);
+            l.field("input", &format!("{from}: {}", plain_words::input(i.class)));
+        }
+    }
+    if let Some(acts) = shown.and_then(|w| w.acts.as_deref()) {
+        l.heading("Steps");
+        steps(l, Some(acts), None);
     }
 }
 
 fn api(l: &mut Lines, a: &ApiRow) {
-    l.heading("Request");
+    let encoding = a.body.as_ref().and_then(|b| match &b.content {
+        BodyContent::Composed(c) => Some(c.encoding),
+        BodyContent::Sent(_) => None,
+    });
+    request(l, &RequestText::new(a), encoding);
+    reach(l, a);
+    engine_record(l, a);
+}
+
+/// The record as the engine states it, for a person who follows it into the engine.
+fn engine_record(l: &mut Lines, a: &ApiRow) {
+    l.heading("Engine record");
     l.field("class", class_name(a.class));
-    l.field("method", &a.method);
     l.field("address", &a.address);
     l.field("origin", &a.partition);
     l.field("identity", &a.identity.to_string());
-    l.field("provenance", provenance(a.provenance));
-    if a.driven {
-        l.field("reached", "in a drive of a function the page never called");
-    }
+    l.field(
+        "provenance",
+        match a.provenance {
+            Provenance::Observed => "observed",
+            Provenance::Derived => "derived",
+            Provenance::Forced => "forced",
+        },
+    );
+    l.field("driven", if a.driven { "yes" } else { "no" });
     l.field("door", &a.door);
     l.field("address class", &a.address_class);
     l.field("pinned value", pinned_value(&a.witness_class));
@@ -449,7 +532,7 @@ fn api(l: &mut Lines, a: &ApiRow) {
                 l.field("sources", "none: a path needs no attacker input");
             }
             for i in s {
-                l.field(&i.source, input(i.class));
+                l.field(&i.source, plain_words::input(i.class));
             }
         }
     }
@@ -466,33 +549,6 @@ fn api(l: &mut Lines, a: &ApiRow) {
                 v.join(", ")
             };
             l.field(&format!("way {}", k + 1), &v);
-        }
-    }
-    if !a.params.is_empty() {
-        l.heading("Params");
-    }
-    for p in &a.params {
-        l.field(&p.name, &format!("{} in {}", p.value_class, p.location));
-        for e in &p.examples {
-            l.field(
-                "example",
-                &format!("{} ({})", e.text, provenance(e.provenance)),
-            );
-        }
-        domain(l, &p.domain);
-    }
-    if !a.headers.is_empty() {
-        l.heading("Headers");
-    }
-    for (name, value) in &a.headers {
-        l.field(name, value);
-    }
-    if let Some(b) = &a.body {
-        l.heading("Body");
-        l.opt("type", &b.mime);
-        match &b.content {
-            BodyContent::Sent(s) => l.field("sent (base64)", s),
-            BodyContent::Composed(c) => composed(l, c),
         }
     }
     for (k, w) in a.witnesses.iter().enumerate() {
@@ -519,7 +575,7 @@ fn api(l: &mut Lines, a: &ApiRow) {
             None => l.field("steps", "a called member has no act a person performs"),
         }
         for x in &w.assumed {
-            l.field("assumed", &assumed(x));
+            l.field("assumed", &plain_words::assumed(x, &a.partition));
         }
         match &w.proof {
             None => {}
@@ -569,7 +625,7 @@ fn entry(l: &mut Lines, e: &EntryRow) {
             l.field("sources", "none: the act hands the listener no source");
         }
         for (s, c) in e.sources.iter().zip(&path.classes) {
-            l.field(&s.name, input(*c));
+            l.field(&s.name, plain_words::input(*c));
         }
         l.opt("not composed", &path.compose_refused);
         match &path.acts {
@@ -624,7 +680,7 @@ fn finding(l: &mut Lines, f: &FindingRow) {
         l.field("sources", "none: the fire needs no attacker input");
     }
     for i in &f.input_class {
-        l.field(&i.source, input(i.class));
+        l.field(&i.source, plain_words::input(i.class));
     }
     l.heading("Steps");
     steps(l, f.acts.as_deref(), Some(&f.attack));
@@ -667,6 +723,35 @@ pub fn delivery(l: &mut Lines, d: &FindingDelivery) {
     l.opt("origin candidates", &d.origin_candidates);
 }
 
+/// A form a record's request can be copied in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyForm {
+    Address,
+    Curl,
+    Fetch,
+    Http,
+}
+
+/// Each form with its button's word.
+pub const COPY_FORMS: [(CopyForm, &str); 4] = [
+    (CopyForm::Address, "address"),
+    (CopyForm::Curl, "curl"),
+    (CopyForm::Fetch, "fetch()"),
+    (CopyForm::Http, "HTTP"),
+];
+
+/// `row`'s request in `form`, or None where it has none in it.
+pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
+    let Row::Api(a) = row else { return None };
+    let r = RequestText::new(a);
+    match form {
+        CopyForm::Address => Some(r.address),
+        CopyForm::Curl => Some(r.curl()),
+        CopyForm::Fetch => Some(r.fetch()),
+        CopyForm::Http => r.http(),
+    }
+}
+
 /// `row`'s detail lines; a row that is no record (a gap, a parked search, a passive exchange) has none.
 pub fn lines(row: &Row) -> Vec<DetailLine> {
     let mut l = Lines::default();
@@ -679,10 +764,56 @@ pub fn lines(row: &Row) -> Vec<DetailLine> {
     l.0
 }
 
+/// An API row of `https://a.test` whose address each kind of source supplies a part of.
+#[cfg(test)]
+pub fn tests_row() -> ApiRow {
+    use apiclient_view::identity::{Identity, Kind};
+    use apiclient_view::surface::{Provenance, Segment};
+    let span = |text: &str, root: Root| Segment {
+        text: text.to_owned(),
+        provenance: Provenance::Observed,
+        root,
+    };
+    ApiRow {
+        partition: "https://a.test".to_owned(),
+        identity: Identity {
+            kind: Kind::Endpoint,
+            digest: 1,
+        },
+        class: RecordClass::SecurityApi,
+        method: "GET".to_owned(),
+        address: "/api/users/{id}/{t}{u}?v=1".to_owned(),
+        address_spans: vec![
+            span("/api/users/", Root::Literal),
+            span("{id}", Root::Attacker("location.search:id".to_owned())),
+            span("/", Root::Literal),
+            span("{t}", Root::Other("reply".to_owned())),
+            span("{u}", Root::Unsourced),
+            span("?v=1", Root::Literal),
+        ],
+        provenance: Provenance::Observed,
+        driven: false,
+        door: "fetch".to_owned(),
+        address_class: "concolic".to_owned(),
+        witness_class: "observed".to_owned(),
+        address_root: AddressRoot::Sources("location.search:id".to_owned()),
+        attacker: None,
+        credentials: vec![],
+        destinations: vec![],
+        url_authority: UrlAuthority::Unknown,
+        needs: None,
+        assumes: None,
+        input_class: None,
+        params: vec![],
+        headers: vec![],
+        body: None,
+        witnesses: vec![],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::Segment;
 
     /// An address some sources supplied states each span with the source it came from; a concrete one states no
@@ -694,41 +825,7 @@ mod tests {
             provenance: Provenance::Observed,
             root,
         };
-        let mut a = ApiRow {
-            partition: "https://a.test".to_owned(),
-            identity: Identity {
-                kind: Kind::Endpoint,
-                digest: 1,
-            },
-            class: RecordClass::SecurityApi,
-            method: "GET".to_owned(),
-            address: "/api/users/{id}/{t}{u}?v=1".to_owned(),
-            address_spans: vec![
-                span("/api/users/", Root::Literal),
-                span("{id}", Root::Attacker("location.search:id".to_owned())),
-                span("/", Root::Literal),
-                span("{t}", Root::Other("reply".to_owned())),
-                span("{u}", Root::Unsourced),
-                span("?v=1", Root::Literal),
-            ],
-            provenance: Provenance::Observed,
-            driven: false,
-            door: "fetch".to_owned(),
-            address_class: "concolic".to_owned(),
-            witness_class: "observed".to_owned(),
-            address_root: AddressRoot::Sources("location.search:id".to_owned()),
-            attacker: None,
-            credentials: vec![],
-            destinations: vec![],
-            url_authority: UrlAuthority::Unknown,
-            needs: None,
-            assumes: None,
-            input_class: None,
-            params: vec![],
-            headers: vec![],
-            body: None,
-            witnesses: vec![],
-        };
+        let mut a = tests_row();
         let bytes = |a: &ApiRow| -> Vec<(String, String)> {
             let mut l = Lines::default();
             api(&mut l, a);
@@ -753,28 +850,6 @@ mod tests {
         );
         a.address_spans = vec![span("/api/users/42", Root::Literal)];
         assert_eq!(bytes(&a), []);
-    }
-
-    /// An assumed decision states what it is over, so a decision over a driven call's input reads apart from one
-    /// over application state, and a mixed subject names both.
-    #[test]
-    fn an_assumed_decision_states_what_it_is_over() {
-        assert_eq!(
-            assumed(&Assumed::Branch {
-                decision: "{orphan1.arg0}.detail === Symbol(\"skip\")".to_owned(),
-                taken: false,
-                over: vec![Over::Driven],
-            }),
-            "{orphan1.arg0}.detail === Symbol(\"skip\") taken false, over a driven call's input"
-        );
-        assert_eq!(
-            assumed(&Assumed::Outcome {
-                decision: "JSON.parse({cfg})".to_owned(),
-                completion: 1,
-                over: vec![Over::State, Over::Driven],
-            }),
-            "JSON.parse({cfg}) completes 1, over application state and a driven call's input"
-        );
     }
 
     /// `witnessClass` reads as whether a pinned value may stand under the address, never as a verification, and

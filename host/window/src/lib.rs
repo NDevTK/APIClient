@@ -5,6 +5,8 @@
 //! The event loop owns the thread that calls `run`, which on macOS must be the process's first thread. The
 //! zone's other threads reach it only through a `Waker`, which asks the shell to take what they handed it.
 
+pub mod clipboard;
+
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
@@ -312,6 +314,10 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                     modifiers: self.modifiers,
                 }
             }
+            // Named residual. Not covered: an X11 pointer that reports its wheel as buttons 4 to 7 and has no scroll
+            // valuator (a remote desktop, some virtual machines), whose notch winit hands over once for the button's
+            // press and again for its release as two events that do not differ. Next diff builds: this crate's own X11
+            // input, which reads the press alone. Absence shows as: such a pointer scrolls twice as far as in Chrome.
             WindowEvent::MouseWheel { delta, .. } => {
                 let delta = wheel_delta(delta, o.window.scale_factor());
                 if delta == (0.0, 0.0) {

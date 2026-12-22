@@ -12,5 +12,9 @@ build = "../build_revision.rs"
 winit = { version = "=0.30.12", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 softbuffer = { version = "=0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 
+# The X11 connection the clipboard is owned over (src/clipboard.rs): the version winit already locks.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "=0.13.2", default-features = false }
+
 [lints]
 workspace = true

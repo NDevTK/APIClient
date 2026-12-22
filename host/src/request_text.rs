@@ -1,0 +1,857 @@
+//! A recorded request written out as one a person can send: its address, its headers and its body in the body's own
+//! format, and the same as a curl command, a fetch() call and an HTTP message. A value the run did not determine stands as
+//! its example, or, with none, as a placeholder `<name>` that says it has to be filled in; nothing is made up. The values
+//! are the page's and its servers' bytes, so every format quotes them.
+
+use std::fmt::Write as _;
+
+use apiclient_view::body::{ByteSpan, Composed, Encoding, Leaf, LeafKind, Node, NodeValue, Span};
+use apiclient_view::surface::{ApiRow, BodyContent, Domain, Param, Provenance, Root};
+
+use crate::plain_words;
+
+/// What a value of the request is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mark {
+    /// The page's own act on this visit sent or named it.
+    Seen,
+    /// The page's code computed it.
+    Computed,
+    /// An example of a value the code takes from elsewhere.
+    Example,
+    /// Nothing the run saw says what it is.
+    Unknown,
+}
+
+impl Mark {
+    pub fn word(self) -> &'static str {
+        match self {
+            Mark::Seen => "seen",
+            Mark::Computed => "computed",
+            Mark::Example => "example",
+            Mark::Unknown => "fill in",
+        }
+    }
+}
+
+/// A value that comes from elsewhere: what it is called in the request, its type and source, the example that stands for
+/// it, what the page's checks ask of it, and what else was sent in its place.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Input {
+    pub name: String,
+    pub kind: Option<LeafKind>,
+    pub from: String,
+    pub attacker: bool,
+    pub example: Option<String>,
+    pub domain: Domain,
+    pub others: Vec<String>,
+}
+
+/// One line of the body as the panel shows it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Line {
+    pub mark: Option<Mark>,
+    pub text: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Payload {
+    Text(String),
+    /// Base64 of bytes that are no text.
+    Bytes(String),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RequestText {
+    pub method: String,
+    pub address: String,
+    /// The mark of each address part a param is, with its name.
+    pub address_values: Vec<(String, String, Mark)>,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Payload>,
+    pub body_lines: Vec<Line>,
+    pub inputs: Vec<Input>,
+    known: Mark,
+    origin: String,
+    /// What each input was to be called and its source's spelling, beside `inputs`.
+    asked: Vec<(String, String)>,
+}
+
+/// `s` in a JSON string's quotes.
+fn quoted(s: &str) -> String {
+    serde_json::Value::from(s).to_string()
+}
+
+/// `s` as it stands between a JSON string's quotes.
+fn json_inner(s: &str) -> String {
+    let q = quoted(s);
+    q[1..q.len() - 1].to_owned()
+}
+
+/// `s` as application/x-www-form-urlencoded writes a name or a value.
+fn form_encoded(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+fn as_it_is(s: &str) -> String {
+    s.to_owned()
+}
+
+/// The last member a source's spelling names, or None: `{state}.user.id` ends in `id`.
+fn last_member(shape: &str) -> Option<String> {
+    let at = shape.rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == ']'))?;
+    let name = shape[at + 1..].trim_end_matches(']');
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+impl RequestText {
+    /// The name of the input whose source is spelled `shape`, `wanted` unless another input has it: noted among the
+    /// inputs where it is a new one.
+    fn input(
+        &mut self,
+        wanted: &str,
+        shape: &str,
+        make: impl FnOnce(String, String) -> Input,
+    ) -> String {
+        let held = |(w, s): &(String, String)| w == wanted && s == shape;
+        if let Some(k) = self.asked.iter().position(held) {
+            return self.inputs[k].name.clone();
+        }
+        let mut name = wanted.to_owned();
+        let mut k = 2;
+        while self.inputs.iter().any(|i| i.name == name) {
+            name = format!("{wanted}-{k}");
+            k += 1;
+        }
+        let from = plain_words::source(shape, &self.origin);
+        self.inputs.push(make(name.clone(), from));
+        self.asked.push((wanted.to_owned(), shape.to_owned()));
+        name
+    }
+
+    /// `spans` as text, each part through `write`, an unknown with no example as its placeholder; and what the whole is.
+    fn spans(
+        &mut self,
+        spans: &[Span],
+        wanted: &str,
+        leaf: Option<&Leaf>,
+        write: fn(&str) -> String,
+    ) -> (String, Mark) {
+        let mut out = String::new();
+        let mut mark = self.known;
+        for s in spans {
+            let Some(u) = &s.unknown else {
+                out.push_str(&write(
+                    s.text.as_deref().expect("a known span states its text"),
+                ));
+                continue;
+            };
+            let name = self.input(wanted, &u.shape, |name, from| Input {
+                name,
+                kind: leaf.map(|l| l.kind),
+                from,
+                attacker: matches!(u.root, Root::Attacker(_)),
+                example: s.text.clone(),
+                domain: leaf.map(|l| l.domain.clone()).unwrap_or_default(),
+                others: leaf.map(|l| l.others.clone()).unwrap_or_default(),
+            });
+            match &s.text {
+                Some(t) => {
+                    out.push_str(&write(t));
+                    if mark != Mark::Unknown {
+                        mark = Mark::Example;
+                    }
+                }
+                None => {
+                    let _ = write!(out, "<{name}>");
+                    mark = Mark::Unknown;
+                }
+            }
+        }
+        (out, mark)
+    }
+
+    /// A leaf as JSON writes it: a text in quotes, an unknown whose type nothing says as its bare placeholder.
+    fn json_leaf(&mut self, leaf: &Leaf, wanted: &str) -> (String, Mark) {
+        let kind = match leaf.kind {
+            LeafKind::Unknown => leaf.example_kind.unwrap_or(LeafKind::Unknown),
+            k => k,
+        };
+        let text = matches!(kind, LeafKind::String | LeafKind::File)
+            || leaf.spans.iter().any(|s| s.unknown.is_none()) && kind == LeafKind::Unknown;
+        if text {
+            let (s, mark) = self.spans(&leaf.spans, wanted, Some(leaf), json_inner);
+            (format!("\"{s}\""), mark)
+        } else {
+            self.spans(&leaf.spans, wanted, Some(leaf), as_it_is)
+        }
+    }
+
+    /// A node's name, and what a placeholder of its value is called: an item is called after the member that holds it.
+    fn name_of(&mut self, n: &Node, holder: &str) -> (Option<String>, String) {
+        match &n.name {
+            None => (None, holder.to_owned()),
+            Some(m) if m.spans.is_empty() => (Some(m.text.clone()), m.text.clone()),
+            Some(m) => {
+                let (s, _) = self.spans(&m.spans, "name", None, as_it_is);
+                (Some(s.clone()), s.trim_matches(['<', '>']).to_owned())
+            }
+        }
+    }
+
+    /// The JSON text of `b`, a value a line and two spaces a level.
+    fn json(&mut self, b: &Composed) -> Vec<Line> {
+        struct Open {
+            left: usize,
+            close: char,
+            name: String,
+        }
+        let mut open: Vec<Open> = Vec::new();
+        let mut lines = Vec::new();
+        for n in &b.nodes {
+            let comma = open.last_mut().is_some_and(|o| {
+                o.left -= 1;
+                o.left > 0
+            });
+            let holder = open.last().map_or("value", |o| o.name.as_str()).to_owned();
+            let (name, wanted) = self.name_of(n, &holder);
+            let mut text = "  ".repeat(n.depth);
+            if let Some(name) = &name {
+                let _ = write!(text, "{}: ", quoted(name));
+            }
+            let mut mark = None;
+            let container = match &n.value {
+                NodeValue::Object(k) | NodeValue::Fields(k) => Some((*k, '{', '}')),
+                NodeValue::Array(k) => Some((*k, '[', ']')),
+                NodeValue::Bytes(_) => None,
+                NodeValue::Leaf(leaf) => {
+                    let (s, m) = self.json_leaf(leaf, &wanted);
+                    text.push_str(&s);
+                    mark = Some(m);
+                    None
+                }
+            };
+            if let Some((k, start, end)) = container {
+                text.push(start);
+                if k == 0 {
+                    text.push(end);
+                } else {
+                    open.push(Open {
+                        left: k,
+                        close: end,
+                        name: wanted,
+                    });
+                    lines.push(Line { mark, text });
+                    continue;
+                }
+            }
+            if comma {
+                text.push(',');
+            }
+            lines.push(Line { mark, text });
+            while open.last().is_some_and(|o| o.left == 0) {
+                let o = open.pop().expect("one is open");
+                let mut text = "  ".repeat(open.len());
+                text.push(o.close);
+                if open.last().is_some_and(|p| p.left > 0) {
+                    text.push(',');
+                }
+                lines.push(Line { mark: None, text });
+            }
+        }
+        lines
+    }
+
+    /// The entries of a form, each with its name and value through `write`, and its node.
+    fn entries<'b>(
+        &mut self,
+        b: &'b Composed,
+        write: fn(&str) -> String,
+    ) -> Vec<(String, String, Mark, &'b Node)> {
+        let mut v = Vec::new();
+        for n in &b.nodes[1..] {
+            let (name, wanted) = self.name_of(n, "value");
+            let NodeValue::Leaf(leaf) = &n.value else {
+                continue;
+            };
+            let (text, mark) = if leaf.kind == LeafKind::File {
+                (format!("<{wanted}>"), Mark::Unknown)
+            } else {
+                self.spans(&leaf.spans, &wanted, Some(leaf), write)
+            };
+            v.push((name.unwrap_or_default(), text, mark, n));
+        }
+        v
+    }
+
+    fn multipart(&mut self, b: &Composed, mime: Option<&str>) -> String {
+        let boundary = mime
+            .and_then(|m| m.split_once("boundary="))
+            .map_or("boundary", |(_, b)| b)
+            .to_owned();
+        let mut out = String::new();
+        for (name, value, _, n) in self.entries(b, as_it_is) {
+            // HTML §4.10.21.8 Multipart form data escapes these three in a name and a filename.
+            let field = |s: &str| {
+                s.replace('\n', "%0A")
+                    .replace('\r', "%0D")
+                    .replace('"', "%22")
+            };
+            let _ = write!(
+                out,
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"",
+                field(&name)
+            );
+            if let Some(f) = &n.filename {
+                let _ = write!(out, "; filename=\"{}\"", field(f));
+            }
+            if let Some(t) = &n.content_type {
+                let _ = write!(out, "\r\nContent-Type: {t}");
+            }
+            let _ = write!(out, "\r\n\r\n{value}\r\n");
+        }
+        let _ = write!(out, "--{boundary}--\r\n");
+        out
+    }
+
+    /// The bytes of a buffer, whose unknown ranges no text can stand in for: known where every range is.
+    fn bytes(&mut self, spans: &[ByteSpan]) -> Payload {
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let mut all = Some(Vec::new());
+        let mut at = 0u64;
+        for s in spans {
+            let bytes = s.base64.as_deref().and_then(|b| b64.decode(b).ok());
+            let end = at.saturating_add(s.length);
+            let range = format!("bytes-{at}-{}", end.saturating_sub(1));
+            let mark = match (&s.unknown, &bytes) {
+                (None, _) => self.known,
+                (Some(_), Some(_)) => Mark::Example,
+                (Some(_), None) => Mark::Unknown,
+            };
+            let hex = bytes.as_ref().map_or(format!("<{range}>"), |b| {
+                b.iter().map(|x| format!("{x:02x} ")).collect::<String>()
+            });
+            self.body_lines.push(Line {
+                mark: Some(mark),
+                text: hex.trim_end().to_owned(),
+            });
+            if let Some(u) = &s.unknown {
+                self.input(&range, &u.shape, |name, from| Input {
+                    name,
+                    kind: None,
+                    from,
+                    attacker: matches!(u.root, Root::Attacker(_)),
+                    example: s.base64.is_some().then(|| hex.trim_end().to_owned()),
+                    domain: s.domain.clone(),
+                    others: Vec::new(),
+                });
+            }
+            match (&mut all, bytes) {
+                (Some(v), Some(b)) => v.extend(b),
+                _ => all = None,
+            }
+            at = end;
+        }
+        match all {
+            Some(v) => Payload::Bytes(b64.encode(v)),
+            None => Payload::Text(
+                self.body_lines
+                    .iter()
+                    .map(|l| l.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
+        }
+    }
+
+    fn compose_body(&mut self, b: &Composed, mime: Option<&str>) {
+        let table = |entries: &[(String, String, Mark, &Node)]| -> Vec<Line> {
+            entries
+                .iter()
+                .map(|(name, value, mark, n)| Line {
+                    mark: Some(*mark),
+                    text: match &n.filename {
+                        Some(f) => format!("{name} = file {f}"),
+                        None => format!("{name} = {value}"),
+                    },
+                })
+                .collect()
+        };
+        let text = match (b.encoding, &b.nodes[0].value) {
+            (_, NodeValue::Bytes(spans)) => {
+                self.body = Some(self.bytes(spans));
+                return;
+            }
+            (Encoding::Json, _) => {
+                self.body_lines = self.json(b);
+                self.body_lines
+                    .iter()
+                    .map(|l| l.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+            (Encoding::Form, NodeValue::Fields(_)) => {
+                self.body_lines = table(&self.entries(b, as_it_is));
+                self.entries(b, form_encoded)
+                    .iter()
+                    .map(|(name, value, _, _)| format!("{}={value}", form_encoded(name)))
+                    .collect::<Vec<_>>()
+                    .join("&")
+            }
+            (Encoding::Multipart, NodeValue::Fields(_)) => {
+                self.body_lines = table(&self.entries(b, as_it_is));
+                self.multipart(b, mime)
+            }
+            (_, NodeValue::Leaf(leaf)) => {
+                let (text, mark) = self.spans(&leaf.spans, "body", Some(leaf), as_it_is);
+                self.body_lines = text
+                    .split('\n')
+                    .map(|l| Line {
+                        mark: Some(mark),
+                        text: l.to_owned(),
+                    })
+                    .collect();
+                text
+            }
+            // An encoding and a structure the engine never pairs state no text.
+            _ => return,
+        };
+        self.body = Some(Payload::Text(text));
+    }
+
+    /// The value a param stands as, an unknown one with no example as its placeholder.
+    fn param(&mut self, p: &Param, wanted: &str, spelling: &str, attacker: bool) -> (String, Mark) {
+        let example = p.examples.first().map(|e| e.text.clone());
+        if p.value_class != "unknown" {
+            return (example.unwrap_or_default(), self.known);
+        }
+        let name = self.input(wanted, spelling, |name, from| Input {
+            name,
+            kind: None,
+            from,
+            attacker,
+            example: example.clone(),
+            domain: p.domain.clone(),
+            others: p.examples.iter().skip(1).map(|e| e.text.clone()).collect(),
+        });
+        match example {
+            Some(e) => (e, Mark::Example),
+            None => (format!("<{name}>"), Mark::Unknown),
+        }
+    }
+
+    fn compose_address(&mut self, a: &ApiRow) {
+        let mut out = String::new();
+        // The last part of the path the page's own bytes name.
+        let mut part = "address";
+        for s in &a.address_spans {
+            let (attacker, spelling) = match &s.root {
+                Root::Literal => {
+                    out.push_str(&s.text);
+                    let named = |p: &&str| p.contains(char::is_alphanumeric);
+                    part = s.text.rsplit('/').find(named).unwrap_or(part);
+                    continue;
+                }
+                Root::Attacker(r) => (true, r.as_str()),
+                Root::Other(r) => (false, r.as_str()),
+                Root::Unsourced => (false, s.text.as_str()),
+            };
+            let hole = s.text.trim_start_matches('{').trim_end_matches('}');
+            // A hole is called by the member its source names, or else after the part of the path before it.
+            let argument = spelling.contains("orphan");
+            let wanted = last_member(spelling)
+                .filter(|_| !argument)
+                .unwrap_or_else(|| format!("{part}-value"));
+            let of = |p: &&Param| p.location == "path" && p.name == hole;
+            let (text, mark) = match a.params.iter().find(of) {
+                Some(p) => self.param(p, &wanted, spelling, attacker),
+                None => (format!("<{wanted}>"), Mark::Unknown),
+            };
+            self.address_values.push((wanted, text.clone(), mark));
+            out.push_str(&text);
+        }
+        let mut sep = if out.contains('?') { '&' } else { '?' };
+        for p in a.params.iter().filter(|p| p.location == "query") {
+            let (text, mark) =
+                self.param(p, &p.name, &format!("the query param {}", p.name), false);
+            let _ = write!(out, "{sep}{}={text}", p.name);
+            self.address_values.push((p.name.clone(), text, mark));
+            sep = '&';
+        }
+        // A record states a path the page wrote without an origin as it was written.
+        self.address = if out.starts_with('/') && !out.starts_with("//") {
+            format!("{}{out}", a.partition)
+        } else {
+            out
+        };
+    }
+
+    pub fn new(a: &ApiRow) -> RequestText {
+        let mut r = RequestText {
+            method: a.method.clone(),
+            address: String::new(),
+            address_values: Vec::new(),
+            headers: a.headers.clone(),
+            body: None,
+            body_lines: Vec::new(),
+            inputs: Vec::new(),
+            known: if a.provenance == Provenance::Observed {
+                Mark::Seen
+            } else {
+                Mark::Computed
+            },
+            origin: a.partition.clone(),
+            asked: Vec::new(),
+        };
+        r.compose_address(a);
+        let Some(b) = &a.body else { return r };
+        if let Some(m) = &b.mime
+            && !r
+                .headers
+                .iter()
+                .any(|(n, _)| n.eq_ignore_ascii_case("content-type"))
+        {
+            r.headers.push(("content-type".to_owned(), m.clone()));
+        }
+        match &b.content {
+            BodyContent::Sent(s) => {
+                r.body_lines.push(Line {
+                    mark: Some(r.known),
+                    text: format!("base64 {s}"),
+                });
+                r.body = Some(Payload::Bytes(s.clone()));
+            }
+            BodyContent::Composed(c) => r.compose_body(c, b.mime.as_deref()),
+        }
+        r
+    }
+
+    /// The headers a request can carry: a page's name that is no HTTP token has none of the formats below.
+    fn sendable(&self) -> impl Iterator<Item = &(String, String)> {
+        let token = |c: u8| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c);
+        self.headers
+            .iter()
+            .filter(move |(n, _)| !n.is_empty() && n.bytes().all(token))
+    }
+
+    pub fn curl(&self) -> String {
+        let mut c = format!("curl --globoff {}", shell(&self.address));
+        if self.method != "GET" || self.body.is_some() {
+            let _ = write!(c, " \\\n  -X {}", shell(&self.method));
+        }
+        for (name, value) in self.sendable() {
+            // curl takes `name:` as an order to leave the header out and `name;` as one with no value.
+            let header = if value.is_empty() {
+                format!("{name};")
+            } else {
+                format!("{name}: {value}")
+            };
+            let _ = write!(c, " \\\n  -H {}", shell(&header));
+        }
+        match &self.body {
+            None => {}
+            Some(Payload::Text(t)) => {
+                let _ = write!(c, " \\\n  --data-raw {}", shell(t));
+            }
+            Some(Payload::Bytes(b)) => {
+                let _ = write!(
+                    c,
+                    " \\\n  --data-binary @<(printf %s {} | base64 -d)",
+                    shell(b)
+                );
+            }
+        }
+        c
+    }
+
+    pub fn fetch(&self) -> String {
+        let mut c = format!(
+            "fetch({}, {{\n  method: {}",
+            script(&self.address),
+            script(&self.method)
+        );
+        let headers: Vec<String> = self
+            .sendable()
+            .map(|(n, v)| format!("    [{}, {}]", script(n), script(v)))
+            .collect();
+        if !headers.is_empty() {
+            let _ = write!(c, ",\n  headers: [\n{}\n  ]", headers.join(",\n"));
+        }
+        match &self.body {
+            None => {}
+            Some(Payload::Text(t)) => {
+                let _ = write!(c, ",\n  body: {}", script(t));
+            }
+            Some(Payload::Bytes(b)) => {
+                let _ = write!(
+                    c,
+                    ",\n  body: Uint8Array.from(atob({}), (c) => c.charCodeAt(0))",
+                    script(b)
+                );
+            }
+        }
+        c + "\n})"
+    }
+
+    /// The HTTP/1.1 message, or None where the address has no host to send it to. A body with a placeholder states no
+    /// length, since filling it in changes it, and one of bytes is no text.
+    pub fn http(&self) -> Option<String> {
+        let (_, rest) = self.address.split_once("://")?;
+        let at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (host, path) = rest.split_at(at);
+        let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+        let path = path.split('#').next().unwrap_or_default();
+        let line = |s: &str| s.replace(['\r', '\n'], " ");
+        let slash = if path.starts_with('/') { "" } else { "/" };
+        let mut m = format!(
+            "{} {slash}{} HTTP/1.1\r\nHost: {}\r\n",
+            line(&self.method),
+            line(path),
+            line(host)
+        );
+        for (n, v) in self.sendable() {
+            let _ = write!(m, "{n}: {}\r\n", line(v));
+        }
+        let Some(Payload::Text(t)) = &self.body else {
+            return self.body.is_none().then(|| m + "\r\n");
+        };
+        if !self
+            .body_lines
+            .iter()
+            .any(|l| l.mark == Some(Mark::Unknown))
+        {
+            let _ = write!(m, "Content-Length: {}\r\n", t.len());
+        }
+        Some(format!("{m}\r\n{t}"))
+    }
+}
+
+/// `s` as one word of a shell's command line. A control character, which a terminal may act on as it is pasted, is written
+/// as an escape in the quotes bash and zsh read escapes in; a line break in plain quotes runs nothing.
+fn shell(s: &str) -> String {
+    if !s.chars().any(|c| c.is_control() && c != '\n') {
+        return format!("'{}'", s.replace('\'', "'\\''"));
+    }
+    let mut out = String::from("$'");
+    for c in s.chars() {
+        match c {
+            '\'' => out.push_str("\\'"),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() && c.is_ascii() => {
+                let _ = write!(out, "\\{:03o}", c as u32);
+            }
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out + "'"
+}
+
+/// `s` as a JavaScript string literal, whose every line terminator and control character is an escape.
+fn script(s: &str) -> String {
+    let mut out = String::new();
+    for c in quoted(s).chars() {
+        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+            let _ = write!(out, "\\u{:04x}", c as u32);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apiclient_view::body::{Name, Unknown};
+    use apiclient_view::surface::{Body, Example};
+
+    fn unknown(shape: &str, text: Option<&str>) -> Span {
+        Span {
+            text: text.map(str::to_owned),
+            unknown: Some(Unknown {
+                root: Root::Other(shape.to_owned()),
+                shape: shape.to_owned(),
+            }),
+        }
+    }
+
+    fn known(text: &str) -> Span {
+        Span {
+            text: Some(text.to_owned()),
+            unknown: None,
+        }
+    }
+
+    fn node(depth: usize, name: Option<&str>, value: NodeValue) -> Node {
+        Node {
+            depth,
+            name: name.map(|n| Name {
+                text: n.to_owned(),
+                spans: Vec::new(),
+            }),
+            value,
+            submitter: false,
+            filename: None,
+            content_type: None,
+        }
+    }
+
+    fn leaf(kind: LeafKind, spans: Vec<Span>) -> NodeValue {
+        NodeValue::Leaf(Box::new(Leaf {
+            kind,
+            example_kind: None,
+            spans,
+            domain: Domain::default(),
+            others: Vec::new(),
+        }))
+    }
+
+    fn record(mime: &str, encoding: Encoding, nodes: Vec<Node>) -> ApiRow {
+        let mut a = crate::record_detail::tests_row();
+        a.method = "POST".to_owned();
+        a.body = Some(Body {
+            mime: Some(mime.to_owned()),
+            content: BodyContent::Composed(Composed { encoding, nodes }),
+        });
+        a
+    }
+
+    const ROLE: &str = "{http%3A%2F%2Fa.test%2Fapi%2Forders}.JSON.parse().role";
+
+    /// A JSON body is written a value a line, an unknown with no example as a placeholder named after its member.
+    #[test]
+    fn a_json_body_with_a_value_to_fill_in() {
+        let a = record(
+            "application/json",
+            Encoding::Json,
+            vec![
+                node(0, None, NodeValue::Object(4)),
+                node(
+                    1,
+                    Some("role"),
+                    leaf(LeafKind::Unknown, vec![unknown(ROLE, None)]),
+                ),
+                node(1, Some("page"), leaf(LeafKind::Number, vec![known("1")])),
+                node(1, Some("tags"), NodeValue::Array(2)),
+                node(2, None, leaf(LeafKind::String, vec![known("a\"\n")])),
+                node(
+                    2,
+                    None,
+                    leaf(
+                        LeafKind::String,
+                        vec![known("u-"), unknown(ROLE, Some("x'y"))],
+                    ),
+                ),
+                node(1, Some("none"), NodeValue::Object(0)),
+            ],
+        );
+        let r = RequestText::new(&a);
+        assert_eq!(
+            r.body,
+            Some(Payload::Text(
+                "{\n  \"role\": <role>,\n  \"page\": 1,\n  \"tags\": [\n    \"a\\\"\\n\",\n    \"u-x'y\"\n  ],\n  \"none\": {}\n}"
+                    .to_owned()
+            ))
+        );
+        let marks: Vec<_> = r.body_lines.iter().filter_map(|l| l.mark).collect();
+        assert_eq!(
+            marks,
+            [Mark::Unknown, Mark::Seen, Mark::Seen, Mark::Example]
+        );
+        let inputs: Vec<_> = r
+            .inputs
+            .iter()
+            .map(|i| (i.name.as_str(), &i.from))
+            .collect();
+        assert_eq!(inputs[0].0, "role");
+        assert_eq!(inputs[1].0, "tags");
+        assert!(r.curl().contains("'\\''"), "{}", r.curl());
+        assert!(!r.http().expect("a host").contains("Content-Length"));
+    }
+
+    /// Two unknowns that would be called alike are told apart, and a form's text escapes the page's bytes and not a
+    /// placeholder.
+    #[test]
+    fn a_form_body() {
+        let hole = |shape: &str| leaf(LeafKind::String, vec![unknown(shape, None)]);
+        let a = record(
+            "application/x-www-form-urlencoded",
+            Encoding::Form,
+            vec![
+                node(0, None, NodeValue::Fields(3)),
+                node(1, Some("a b"), leaf(LeafKind::String, vec![known("1&2")])),
+                node(1, Some("k"), hole("{location.hash}")),
+                node(1, Some("k"), hole("{window.name}")),
+            ],
+        );
+        let r = RequestText::new(&a);
+        assert_eq!(
+            r.body,
+            Some(Payload::Text("a+b=1%262&k=<k>&k=<k-2>".to_owned()))
+        );
+        assert_eq!(r.body_lines[0].text, "a b = 1&2");
+        assert_eq!(r.inputs.len(), 2);
+    }
+
+    /// No page byte leaves the quotes a command or a script puts it in, nor reaches a terminal as a control character.
+    #[test]
+    fn hostile_bytes_stay_quoted() {
+        assert_eq!(shell("a'; rm -rf ~ #"), "'a'\\''; rm -rf ~ #'");
+        assert_eq!(shell("\u{1b}[201~\n'\\"), "$'\\033[201~\\n\\'\\\\'");
+        assert_eq!(script("\"\u{2028}</a\n"), "\"\\\"\\u2028</a\\n\"");
+        let mut a = record("text/plain", Encoding::Text, Vec::new());
+        a.body = None;
+        a.headers = vec![
+            ("X-A".to_owned(), "1\r\nX-B: 2".to_owned()),
+            ("bad name".to_owned(), "x".to_owned()),
+            ("X-Empty".to_owned(), String::new()),
+        ];
+        let r = RequestText::new(&a);
+        let http = r.http().expect("a host");
+        assert!(
+            http.contains("X-A: 1  X-B: 2\r\n") && !http.contains("bad name"),
+            "{http}"
+        );
+        assert!(r.curl().contains("-H 'X-Empty;'"));
+    }
+
+    /// The query joins the address, each param's example in place, and a path hole is called by its member.
+    #[test]
+    fn an_address() {
+        let mut a = record("text/plain", Encoding::Text, Vec::new());
+        a.body = None;
+        let hole = "{{state}.user.id}";
+        a.address_spans = [
+            ("/api/users/", Root::Literal),
+            (hole, Root::Other("{state}.user.id".to_owned())),
+        ]
+        .into_iter()
+        .map(|(t, root)| apiclient_view::surface::Segment {
+            text: t.to_owned(),
+            provenance: Provenance::Observed,
+            root,
+        })
+        .collect();
+        a.params = vec![Param {
+            name: "limit".to_owned(),
+            location: "query".to_owned(),
+            value_class: "concrete".to_owned(),
+            examples: vec![Example {
+                text: "20".to_owned(),
+                provenance: Provenance::Observed,
+            }],
+            domain: Domain::default(),
+        }];
+        assert_eq!(
+            RequestText::new(&a).address,
+            "https://a.test/api/users/<id>?limit=20"
+        );
+    }
+}

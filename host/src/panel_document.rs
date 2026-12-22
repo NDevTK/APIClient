@@ -11,7 +11,7 @@ use apiclient_view::identity::Identity;
 use apiclient_view::surface::{Construct, RecordClass, Search};
 
 use crate::chrome::Shown;
-use crate::record_detail::{self, DetailLine};
+use crate::record_detail::{self, COPY_FORMS, CopyForm, DetailLine, Tone};
 
 /// The panel's width in CSS pixels, docked at the right of the page's area.
 pub const WIDTH: u32 = 440;
@@ -21,8 +21,9 @@ pub const WIDTH: u32 = 440;
 const CHIPS: u32 = 26 + 26 + 26 + 24;
 const HEAD: u32 = 28 + CHIPS + 26;
 const ROW: u32 = 34;
-/// A detail's head and one of its lines.
+/// A detail's head, its row of copy buttons and one of its lines.
 const DETAIL_HEAD: u32 = 24;
+const COPY: u32 = 26;
 const LINE: u32 = 16;
 
 /// How many row slots a panel `height` CSS pixels tall holds below its fixed parts; at least one.
@@ -32,7 +33,7 @@ pub fn slots(height: u32) -> usize {
 
 /// How many detail lines the area of `slots` row slots and the chips it hides holds; at least one.
 pub fn lines(slots: usize) -> usize {
-    ((slots as u32 * ROW + CHIPS).saturating_sub(DETAIL_HEAD) / LINE).max(1) as usize
+    ((slots as u32 * ROW + CHIPS).saturating_sub(DETAIL_HEAD + COPY) / LINE).max(1) as usize
 }
 
 /// The four record classes in CLAUDE.md's order, which groups the list, with the words the document names them by.
@@ -197,6 +198,10 @@ pub struct Detail {
     pub gone: bool,
     /// The refusal group whose grant the detail's Grant control asks the zone to confirm; None hides it.
     pub grant: Option<RowRef>,
+    /// The forms its request can be copied in; none hides the row of buttons.
+    pub copies: Vec<CopyForm>,
+    /// What the last copy did, or empty.
+    pub said: String,
 }
 
 /// What the panel shows: the Surface list's controls, the rows in its slots and where they stand in the list,
@@ -245,6 +250,8 @@ pub enum PanelIntent {
     List,
     /// The grant a refusal group's detail offers, which the zone confirms on its own surface.
     Grant,
+    /// The shown record's request put on the clipboard.
+    Copy(CopyForm),
     /// The facets' values shown in place of the records, to choose filters from.
     Where,
     /// Every chosen value filter dropped.
@@ -288,10 +295,14 @@ background: #1a73e8; border-radius: 4px; }\
 #grant.off { display: none; }\
 .chips.off, #list.off, #detail.off, .dl.off { display: none; }\
 .dl { height: 16px; line-height: 16px; display: flex; white-space: nowrap; padding: 0 8px; }\
+.dl.unknown .dk, .dl.unknown .dv { color: #5f6368; }.dl.unknown .dv { background: #f1f3f4; }\
+.dl.attacker .dv { color: #b06000; }\
+#copies-label { margin: 0 6px 0 2px; font-size: 11px; color: #5f6368; }\
+#copies-said { flex-grow: 1; overflow: hidden; white-space: nowrap; font-size: 11px; color: #188038; }\
 .dl.heading { font-weight: bold; color: #1a73e8; }\
 .dk { flex-shrink: 0; overflow: hidden; color: #5f6368; font-family: monospace; font-size: 11px; }\
 .dl.heading .dk { width: auto; flex-grow: 1; margin-right: 0; font-family: sans-serif; }\
-.dv { flex-grow: 1; overflow: hidden; font-family: monospace; font-size: 11px; }\
+.dv { flex-grow: 1; overflow: hidden; white-space: pre; font-family: monospace; font-size: 11px; }\
 .row { height: 33px; padding: 1px 8px 0 8px; border-bottom: 1px solid #f1f3f4; }\
 .row.selected { background: #e8f0fe; }\
 .row.off { display: none; }\
@@ -357,8 +368,14 @@ pub fn document(slots: usize) -> String {
     rows.push_str(
         "</div><div id=\"detail\" class=\"off\"><div id=\"detail-head\"><div id=\"to-list\" \
          data-intent=\"list\"></div><div id=\"detail-title\"></div><div id=\"grant\" \
-         class=\"off\" data-intent=\"grant\">Grant&#x2026;</div></div>",
+         class=\"off\" data-intent=\"grant\">Grant&#x2026;</div></div><div id=\"copies\" class=\"chips off\"><div id=\"copies-label\">Copy</div>",
     );
+    for (k, (_, word)) in COPY_FORMS.iter().enumerate() {
+        rows.push_str(&format!(
+            "<div id=\"copy-{k}\" class=\"chip off\" data-intent=\"copy-{k}\">{word}</div>"
+        ));
+    }
+    rows.push_str("<div id=\"copies-said\"></div></div>");
     for k in 0..lines(slots) {
         rows.push_str(&format!(
             "<div id=\"d{k}\" class=\"dl off\"><div id=\"d{k}-k\" class=\"dk\"></div>\
@@ -553,11 +570,40 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         "class",
         if grant { "" } else { "off" }.to_owned(),
     ));
+    let copies = state.detail.as_ref().map_or(&[][..], |d| &d.copies[..]);
+    r.push((
+        "copies".to_owned(),
+        "class",
+        if copies.is_empty() {
+            "chips off"
+        } else {
+            "chips"
+        }
+        .to_owned(),
+    ));
+    for (k, (form, _)) in COPY_FORMS.iter().enumerate() {
+        let class = if copies.contains(form) {
+            "chip"
+        } else {
+            "chip off"
+        };
+        r.push((format!("copy-{k}"), "class", class.to_owned()));
+    }
+    let said = state.detail.as_ref().map_or("", |d| d.said.as_str());
+    r.push(("copies-said".to_owned(), "#text", field(said)));
     for k in 0..n {
         let (class, key, value) = match detail_lines.get(k) {
             None => ("dl off", String::new(), String::new()),
             Some(l) if l.heading => ("dl heading", field(&l.label), String::new()),
-            Some(l) => ("dl", field(&l.label), field(&l.value)),
+            Some(l) => (
+                match l.tone {
+                    Tone::Plain => "dl",
+                    Tone::Attacker => "dl attacker",
+                    Tone::Unknown => "dl unknown",
+                },
+                field(&l.label),
+                field(&l.value),
+            ),
         };
         r.push((format!("d{k}"), "class", class.to_owned()));
         r.push((format!("d{k}-k"), "#text", key));
@@ -666,6 +712,12 @@ pub fn records(state: &PanelState, slots: usize) -> String {
         .collect()
 }
 
+/// A decimal number in its one spelling.
+fn slot_number(n: &str) -> Option<usize> {
+    let canonical = n.bytes().all(|b| b.is_ascii_digit()) && (n == "0" || !n.starts_with('0'));
+    n.parse().ok().filter(|_| canonical)
+}
+
 /// The intent a `data-intent` value of the panel's document names: a slot by its decimal number, which the zone
 /// validates against the rows it showed.
 pub fn intent(v: &[u8]) -> Option<PanelIntent> {
@@ -690,12 +742,10 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
                 PanelIntent::Fact(FACTS.iter().find(|(_, x, _)| *x == w)?.0)
             } else if let Some(w) = named("sort-") {
                 PanelIntent::Sort(SORTS.iter().find(|(_, x, _)| *x == w)?.0)
+            } else if let Some(n) = named("copy-") {
+                PanelIntent::Copy(COPY_FORMS.get(slot_number(n)?)?.0)
             } else {
-                let n = named("row-")?;
-                let canonical = !n.is_empty()
-                    && n.bytes().all(|b| b.is_ascii_digit())
-                    && (n == "0" || !n.starts_with('0'));
-                PanelIntent::Row(n.parse().ok().filter(|_| canonical)?)
+                PanelIntent::Row(slot_number(named("row-")?)?)
             }
         }
     })
@@ -780,7 +830,10 @@ mod tests {
             .skip(1)
             .map(|s| s.split('"').next().unwrap())
             .collect();
-        assert_eq!(words.len(), 4 + 1 + 4 + 5 + 2 + 6 + 3 + 1 + 1 + 1 + 2);
+        assert_eq!(
+            words.len(),
+            4 + 1 + 4 + 5 + 2 + 6 + 3 + 1 + 1 + 1 + COPY_FORMS.len() + 2
+        );
         for w in &words {
             assert!(intent(w.as_bytes()).is_some(), "{w}");
         }
@@ -791,7 +844,14 @@ mod tests {
         );
         assert_eq!(intent(b"sort-input"), Some(PanelIntent::Sort(Sort::Input)));
         assert_eq!(intent(b"tab-parked"), Some(PanelIntent::Tab(Tab::Parked)));
-        for refused in [&b"row-02"[..], b"row-", b"row-+1", b"class-x", b"x"] {
+        for refused in [
+            &b"row-02"[..],
+            b"row-",
+            b"copy-4",
+            b"row-+1",
+            b"class-x",
+            b"x",
+        ] {
             assert_eq!(intent(refused), None);
         }
     }

@@ -16,11 +16,13 @@ use apiclient_view::surface::{
     Row, RowKey, Verification,
 };
 
+use apiclient_window::clipboard;
+
 use crate::panel_document::{
     self, CLASSES, Detail, FACTS, Facet, Fact, PanelIntent, PanelState, RowRef, RowView, SORTS,
     Sort, Tab, facet_words,
 };
-use crate::record_detail;
+use crate::record_detail::{self, COPY_FORMS, CopyForm};
 
 type Key = (String, Identity);
 
@@ -135,6 +137,9 @@ pub struct SurfaceList {
     /// Whether the selected record's detail is shown in place of the list, and its first line in view.
     detail: bool,
     detail_first: usize,
+    /// The copy of the shown record the person asked for, and what the last one did.
+    copy: Option<CopyForm>,
+    said: String,
 }
 
 impl Default for SurfaceList {
@@ -157,6 +162,8 @@ impl Default for SurfaceList {
             selected: None,
             detail: false,
             detail_first: 0,
+            copy: None,
+            said: String::new(),
         }
     }
 }
@@ -671,6 +678,17 @@ impl SurfaceList {
             first,
             gone: row.is_none(),
             grant: None,
+            copies: row
+                .filter(|_| clipboard::AVAILABLE)
+                .map(|r| {
+                    COPY_FORMS
+                        .iter()
+                        .map(|(f, _)| *f)
+                        .filter(|f| record_detail::copy(r, *f).is_some())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            said: self.said.clone(),
         })
     }
 
@@ -729,6 +747,22 @@ impl SurfaceList {
         }
     }
 
+    /// The copy the person asked for put on the clipboard, as the record stands in `feed`; whether there was one.
+    pub fn copied(&mut self, feed: &Feed) -> bool {
+        let (Some(form), Some((p, i))) = (self.copy.take(), &self.selected) else {
+            return false;
+        };
+        let text = feed
+            .get(&RowKey::Record(p.clone(), *i))
+            .and_then(|row| record_detail::copy(row, form));
+        self.said = match text.map(|t| clipboard::write_text(&t)) {
+            Some(Ok(())) => "copied".to_owned(),
+            Some(Err(why)) => format!("not copied: {why}"),
+            None => "not copied: the record no longer holds it".to_owned(),
+        };
+        true
+    }
+
     /// The person's `intent` on the panel that showed `seen` in `slots` slots, validated against it: a slot
     /// names the record it showed, and a pager acts only where the shown state enabled it, on the view it
     /// showed. A refusal says why.
@@ -739,7 +773,20 @@ impl SurfaceList {
         slots: usize,
     ) -> Result<(), String> {
         let list_shown = seen.detail.is_none() && !seen.picker;
+        if !matches!(intent, PanelIntent::PageUp | PanelIntent::PageDown) {
+            self.said.clear();
+        }
         match intent {
+            PanelIntent::Copy(form) => {
+                if !seen
+                    .detail
+                    .as_ref()
+                    .is_some_and(|d| d.copies.contains(&form))
+                {
+                    return Err("the panel offered no such copy".to_owned());
+                }
+                self.copy = Some(form);
+            }
             PanelIntent::Row(k) if seen.picker => {
                 let Some(RowRef::Facet(f, v)) = seen.rows.get(k).map(|r| &r.key) else {
                     return Err(format!("slot {k} showed no value"));

@@ -204,6 +204,8 @@ impl EgressList {
                     signal: g.1.clone(),
                     value: g.2.clone(),
                 }),
+                copies: Vec::new(),
+                said: String::new(),
             }
         });
         PanelState {
@@ -272,6 +274,7 @@ impl EgressList {
             PanelIntent::Row(_) | PanelIntent::List => {
                 return Err("the panel showed the other view".to_owned());
             }
+            PanelIntent::Copy(_) => return Err("a refusal's detail offers no copy".to_owned()),
             PanelIntent::Class(_)
             | PanelIntent::Fact(_)
             | PanelIntent::Sort(_)

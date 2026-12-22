@@ -2367,6 +2367,9 @@ impl Session {
                 ),
             }
         }
+        if v.panel.list.copied(feed) {
+            v.panel.show(feed, &self.zone);
+        }
         if let Some(g) = v.panel.egress.take_asked() {
             v.panel.ask_grant(&self.zone, g);
         }

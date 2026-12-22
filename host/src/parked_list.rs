@@ -188,6 +188,8 @@ impl ParkedList {
                 first,
                 gone: row.is_none(),
                 grant: None,
+                copies: Vec::new(),
+                said: String::new(),
             }
         });
         PanelState {
@@ -236,7 +238,9 @@ impl ParkedList {
             PanelIntent::Row(_) | PanelIntent::List => {
                 return Err("the panel showed the other view".to_owned());
             }
-            PanelIntent::Grant => return Err("a search's detail offers no grant".to_owned()),
+            PanelIntent::Grant | PanelIntent::Copy(_) => {
+                return Err("a search's detail offers no grant and no copy".to_owned());
+            }
             PanelIntent::Class(_)
             | PanelIntent::Fact(_)
             | PanelIntent::Sort(_)
