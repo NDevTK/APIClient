@@ -25,6 +25,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/idl_args.h"
+#include "core/html/trusted_types.h"
 #include "core/html/sanitizer.h"
 #include "core/html/xml_fragment.h"
 #include "core/dom/node_insert.h"
@@ -121,6 +122,7 @@ typedef struct {
        argument: step 1 unwraps a TrustedHTML, and Trusted Types §3.7's default policy returns a value different
        from the one passed in. */
     JSValue compliant;
+    TrustedTypesCompliantRun tt;  /* step 1's request, until FRAG_START */
     FragParseCache *pc;           /* THIS parse's parser and position, NULL until FRAG_FEED builds it */
     char   *html;                 /* the markup, owned: the parser is handed slices of it across suspensions */
     size_t  len;

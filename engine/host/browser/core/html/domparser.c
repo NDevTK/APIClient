@@ -340,22 +340,13 @@ static JSValue parse_xml_from_a_string(JSContext *ctx, const char *url, const ch
  * 1. `compliantString` ← get trusted type compliant string with TrustedHTML, this's relevant global object,
  *    string, "DOMParser parseFromString", "script". — 2. `document` ← a new Document whose content type is
  *    `type` and whose URL is this's relevant global object's associated Document's URL. — 3. Switch on `type`:
- *    "text/html" parses HTML from a string; otherwise an XML parser. — 4. Return `document`. */
-static JSValue js_domparser_parse_from_string(JSContext *ctx, JSValueConst this_val, int argc,
-                                              JSValueConst *argv, int magic)
+ *    "text/html" parses HTML from a string; otherwise an XML parser. — 4. Return `document`.
+ * domparser_parse is steps 2 to 4 over step 1's answer, which it consumes. */
+static JSValue domparser_parse(JSContext *ctx, DomParser *p, JSValue compliant, JSValueConst *argv)
 {
-    DomParser *p = domparser_of(ctx, this_val);
-    JSValue compliant, concrete, doc;
+    JSValue concrete, doc;
     const char *type, *markup, *url;
     size_t len = 0;
-
-    (void)magic; (void)argc;
-    if (!p) return JS_EXCEPTION;                 /* §3.7.7 Operations' brand check threw */
-
-    /* STEP 1: the declaration's union hands a TrustedHTML through as itself, and §3.5 unwraps it or
-       requires the string to pass this document's policy. */
-    compliant = trusted_types_compliant_string(ctx, TRUSTED_TYPE_HTML, argv[0], "DOMParser parseFromString");
-    if (JS_IsException(compliant)) return compliant;
 
     /* The ENUMERATION. The declaration converted it, so a real string here is one of the five — but unknown
        external input crosses as itself (see domparser_concrete), so a concolic `type` reached this body with
@@ -415,6 +406,43 @@ static JSValue js_domparser_parse_from_string(JSContext *ctx, JSValueConst this_
     return doc;                                  /* step 5 */
 }
 
+#define PARSE_STAGES(X) \
+    X(DPP_TRUSTED, "HTML §8.5.1 parseFromString steps 1-4 (the Trusted Types compliant string, whose default " \
+                   "policy's callback runs here, and then the parse)")
+enum { IDL_STEP_STAGE_BASE(PARSE_STAGES) PARSE_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const PARSE_STEPS[] = { PARSE_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct { TrustedTypesCompliantRun tt; } ParseState;   /* step 1's request */
+
+static void parse_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    trusted_types_compliant_run_visit(ctx, &((ParseState *)st)->tt, v);
+}
+
+static int js_domparser_parse_from_string(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
+                                          JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    DomParser *p = domparser_of(ctx, hdr->this_val);
+    JSValue compliant;
+    int r;
+
+    DCHECK(argc == 2 && hdr->stage == DPP_TRUSTED, "parseFromString reached its body without its two declared "
+                                                   "arguments, or at a stage it does not have");
+    *presult = JS_UNDEFINED;
+    if (!p) { JS_FreeValue(ctx, cb_result); return JS_STEP_ABRUPT; }   /* §3.7.7 Operations' brand check threw */
+    /* Step 1: the declaration's union hands a TrustedHTML through as itself. */
+    r = trusted_types_compliant_string_run(ctx, hdr, &((ParseState *)st)->tt, TRUSTED_TYPE_HTML, argv[0],
+                                           "DOMParser parseFromString", cb_result, &compliant, out_cb, out_argc);
+    if (r) return r < 0 ? JS_STEP_ABRUPT : r;
+    *presult = domparser_parse(ctx, p, compliant, argv);
+    return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
+}
+
+static const IdlStepDecl PARSE_STEP = {
+    js_domparser_parse_from_string, sizeof(ParseState), parse_visit, NULL,
+    "HTML §8.5.1 DOMParser.parseFromString", PARSE_STEPS
+};
+
 void domparser_init(JSContext *ctx)
 {
     JSClassDef d = { "DOMParser", domparser_finalizer, domparser_gc_mark };
@@ -426,7 +454,7 @@ void domparser_init(JSContext *ctx)
     g_id_ctor = idl_method_id(ctx, NULL, 0, js_domparser_ctor, 0);
     /* §8.5.1: `[NewObject] Document parseFromString((TrustedHTML or DOMString) string,
        DOMParserSupportedType type)`. */
-    g_id_parse = idl_method_id(ctx, PARSE_ARGS, 2, js_domparser_parse_from_string, 0);
+    g_id_parse = idl_method_id_step(ctx, PARSE_ARGS, 2, NULL, 0, &PARSE_STEP, 0);
     idl_iface_brand(trusted_type_class(TRUSTED_TYPE_HTML));
     idl_arg_enum(1, DOM_PARSER_SUPPORTED_TYPE);   /* §3.2.18's values for the `type` position */
     g_ready = 1;

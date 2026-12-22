@@ -135,8 +135,10 @@ static JSValue dw_append(JSContext *ctx, JSValue acc, JSValueConst v)
    code, and the stage that calls it is where the machine rests once it does. Step 9.2's document open steps are
    core/html/document_open.h's machine, whose walks are the document's size. */
 #define DW_STAGES(X) \
-    X(DW_ST_TRUSTED, "HTML §8.4.3 document write steps 1-5 (assemble `string`, the Trusted Types compliant " \
-                     "string, and the line feed) — one O(1) engine action per argument") \
+    X(DW_ST_ASSEMBLE, "HTML §8.4.3 document write steps 1-3 (assemble `string`) — one O(1) engine action per " \
+                     "argument") \
+    X(DW_ST_TRUSTED, "HTML §8.4.3 document write steps 4-5 (the Trusted Types compliant string, whose default " \
+                     "policy's callback runs here, and the line feed)") \
     X(DW_ST_WRITE,   "HTML §8.4.3 document write steps 6-9.1 (the two throws, the aborted-parser return, the " \
                      "insertion point and the two counters)") \
     DOCUMENT_OPEN_ALGO_STAGES(X, DW_OPEN, "HTML §8.4.3 document write steps step 9.2") \
@@ -151,6 +153,8 @@ static const char *const DW_STEPS[] = { DW_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
     JSValue string;   /* §8.4.3's `string` — owned across the stage boundary */
+    TrustedTypesCompliantRun tt;   /* step 4's request */
+    uint8_t is_trusted;            /* step 2 */
     DocumentOpenState open;   /* step 9.2 */
     uint8_t via_open;         /* step 9.2 ran, so step 10 stands on its postcondition */
     int64_t old_ip;           /* the insertion point the executing script's end restores (document_open.h) */
@@ -162,6 +166,7 @@ static void dw_visit(JSContext *ctx, void *st, JSStepVisit *v)
     DwState *s = st;
 
     v->val(ctx, &s->string);
+    trusted_types_compliant_run_visit(ctx, &s->tt, v);
     document_open_visit(ctx, &s->open, v);
     html_script_exec_visit(ctx, &s->exec, v);
 }
@@ -192,19 +197,18 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
     const int line_feed = idl_step_magic(hdr) == DW_WRITELN;
     lxb_dom_document_t *dom;
 
-    /* Only the nested script's run and §8.4.1 step 18's dispatch ask for anything, so every other stage is entered
+    /* Only step 4's default policy, the nested script's run and §8.4.1 step 18's dispatch ask for anything, so every other stage is entered
        with no completion. */
-    if (hdr->stage != DW_ST_RUN && hdr->stage != DW_OPEN_READINESS) {
+    if (hdr->stage != DW_ST_TRUSTED && hdr->stage != DW_ST_RUN && hdr->stage != DW_OPEN_READINESS) {
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
     }
     *presult = JS_UNDEFINED;
     STEP_DISPATCH(DW_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
 
-    STEP_ARM(DW_ST_TRUSTED);
+    STEP_ARM(DW_ST_ASSEMBLE);
     {
         int i;
-        bool is_trusted;
 
         /* THE STATE IS COMPLETE BEFORE THE FIRST OPERATION THAT CAN THROW — every owned field placed on it,
            because the failure path tears the state down through the declaration's discharge, which frees
@@ -217,9 +221,9 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
         /* STEP 2: "Let isTrusted be false if text contains a string; otherwise true." The union leaves each
            value a TrustedHTML or a string (unknown input is a string), so the empty call is trusted:
            `document.write()` under `require-trusted-types-for 'script'` does not throw. */
-        is_trusted = true;
+        s->is_trusted = 1;
         for (i = 0; i < argc; i++)
-            if (!trusted_type_is(argv[i], TRUSTED_TYPE_HTML)) is_trusted = false;
+            if (!trusted_type_is(argv[i], TRUSTED_TYPE_HTML)) s->is_trusted = 0;
         for (i = 0; i < argc; i++) {                                              /* STEP 3 */
             if (trusted_type_is(argv[i], TRUSTED_TYPE_HTML)) {
                 /* "If value is a TrustedHTML object, then append value's associated data to string." */
@@ -232,13 +236,23 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
             }
             if (JS_IsException(s->string)) { s->string = JS_UNDEFINED; return JS_STEP_ABRUPT; }
         }
-        if (!is_trusted) {                                                        /* STEP 4 */
-            JSValue compliant = trusted_types_compliant_string(ctx, TRUSTED_TYPE_HTML, s->string,
-                                                               DW_SINK[line_feed]);
-            if (JS_IsException(compliant)) return JS_STEP_ABRUPT;
+        hdr->stage = DW_ST_TRUSTED;
+    }
+
+    STEP_ARM(DW_ST_TRUSTED);
+    {
+        if (!s->is_trusted) {                                                     /* STEP 4 */
+            JSValue compliant;
+            int r = trusted_types_compliant_string_run(ctx, hdr, &s->tt, TRUSTED_TYPE_HTML, s->string,
+                                                       DW_SINK[line_feed], cb_result, &compliant, out_cb, out_argc);
+
+            if (r) return r < 0 ? JS_STEP_ABRUPT : r;
             JS_FreeValue(ctx, s->string);
             s->string = compliant;
+        } else {
+            JS_FreeValue(ctx, cb_result);
         }
+        cb_result = JS_UNDEFINED;
         if (line_feed) {                                                          /* STEP 5 */
             JSValue lf = JS_NewString(ctx, "\n");
             if (JS_IsException(lf)) return JS_STEP_ABRUPT;
@@ -246,7 +260,7 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
             JS_FreeValue(ctx, lf);
             if (JS_IsException(s->string)) { s->string = JS_UNDEFINED; return JS_STEP_ABRUPT; }
         }
-        hdr->stage = DW_ST_WRITE;
+        STEP_GOTO(hdr->stage, DW_ST_WRITE, &s->tt.phase, NULL);
     }
 
     STEP_ARM(DW_ST_WRITE);

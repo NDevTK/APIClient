@@ -332,12 +332,14 @@ typedef struct {
     char   *name;        /* step 2's qualifiedName, kept across step 3 */
     size_t  name_len;
     JSValue verified;    /* step 3's value, owned, which steps 5 to 7 write */
+    TrustedTypesCompliantRun tt;   /* step 3's request */
 } SetAttrState;
 
 static void set_attr_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     SetAttrState *s = st;
     v->val(ctx, &s->verified);
+    trusted_types_compliant_run_visit(ctx, &s->tt, v);
     v->buf(ctx, (void **)&s->name, s->name_len ? s->name_len + 1 : 0);
 }
 
@@ -347,9 +349,11 @@ static int js_el_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int arg
     SetAttrState *s = st;
     lxb_dom_element_t *el = element_of_value(hdr->this_val);
 
-    (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
     *presult = JS_UNDEFINED;
+    if (hdr->stage != SETATTR_TRUSTED) {   /* the one stage that makes a request */
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
 
     if (hdr->stage == SETATTR_NAME) {
         const char *name;
@@ -401,13 +405,18 @@ static int js_el_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int arg
         char nsbuf[128], lobuf[64];
         const char *ns, *local;
 
-        if (!el) return JS_STEP_DONE;
+        JSValue out;
+        int r;
+
+        if (!el) { JS_FreeValue(ctx, cb_result); return JS_STEP_DONE; }
         element_ns_and_local(el, &ns, &local, nsbuf, sizeof(nsbuf), lobuf, sizeof(lobuf));
         /* Step 3, with a null attribute namespace. */
-        s->verified = trusted_types_compliant_attribute_value(ctx, ns, local, NULL, s->name,
-                                                              argc > 1 ? argv[1] : JS_UNDEFINED);
-        if (JS_IsException(s->verified)) { s->verified = JS_UNDEFINED; return JS_STEP_ABRUPT; }
-        hdr->stage = SETATTR_WRITE;
+        r = trusted_types_compliant_attribute_value_run(ctx, hdr, &s->tt, ns, local, NULL, s->name,
+                                                        argc > 1 ? argv[1] : JS_UNDEFINED, cb_result, &out, out_cb,
+                                                        out_argc);
+        if (r) return r < 0 ? JS_STEP_ABRUPT : r;
+        s->verified = out;
+        STEP_GOTO(hdr->stage, SETATTR_WRITE, &s->tt.phase, NULL);
     }
     DCHECK(hdr->stage == SETATTR_WRITE, "setAttribute resumed into a stage it does not have");
     if (el) el_write_attribute(ctx, el, s->name, s->verified);   /* steps 4 to 7 */
@@ -444,6 +453,7 @@ typedef struct {
     char   *ns;          /* owned; NULL for the null namespace */
     size_t  ns_len;
     JSValue verified;    /* step 2's value, owned, which step 3 writes */
+    TrustedTypesCompliantRun tt;   /* step 2's request */
 } SetAttrNsState;
 
 static const char *set_attr_ns_local(const SetAttrNsState *s)
@@ -455,6 +465,7 @@ static void set_attr_ns_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     SetAttrNsState *s = st;
     v->val(ctx, &s->verified);
+    trusted_types_compliant_run_visit(ctx, &s->tt, v);
     v->buf(ctx, (void **)&s->qname, s->qname_len ? s->qname_len + 1 : 0);
     v->buf(ctx, (void **)&s->ns, s->ns_len ? s->ns_len + 1 : 0);
 }
@@ -465,9 +476,11 @@ static int js_el_set_attribute_ns(JSContext *ctx, JSStepHdr *hdr, void *st, int 
     SetAttrNsState *s = st;
     lxb_dom_element_t *el = element_of_value(hdr->this_val);
 
-    (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
     *presult = JS_UNDEFINED;
+    if (hdr->stage != SETATTRNS_TRUSTED) {   /* the one stage that makes a request */
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
 
     if (hdr->stage == SETATTRNS_VALIDATE) {
         const char *ns_arg, *qn;
@@ -540,13 +553,18 @@ static int js_el_set_attribute_ns(JSContext *ctx, JSStepHdr *hdr, void *st, int 
         char nsbuf[128], lobuf[64];
         const char *el_ns, *el_local;
 
-        if (!el) return JS_STEP_DONE;
+        JSValue out;
+        int r;
+
+        if (!el) { JS_FreeValue(ctx, cb_result); return JS_STEP_DONE; }
         element_ns_and_local(el, &el_ns, &el_local, nsbuf, sizeof(nsbuf), lobuf, sizeof(lobuf));
         /* Step 2, with the attribute's namespace and local name. */
-        s->verified = trusted_types_compliant_attribute_value(ctx, el_ns, el_local, s->ns,
-                                                              set_attr_ns_local(s), argv[2]);
-        if (JS_IsException(s->verified)) { s->verified = JS_UNDEFINED; return JS_STEP_ABRUPT; }
-        hdr->stage = SETATTRNS_WRITE;
+        r = trusted_types_compliant_attribute_value_run(ctx, hdr, &s->tt, el_ns, el_local, s->ns,
+                                                        set_attr_ns_local(s), argv[2], cb_result, &out, out_cb,
+                                                        out_argc);
+        if (r) return r < 0 ? JS_STEP_ABRUPT : r;
+        s->verified = out;
+        STEP_GOTO(hdr->stage, SETATTRNS_WRITE, &s->tt.phase, NULL);
     }
     DCHECK(hdr->stage == SETATTRNS_WRITE, "setAttributeNS resumed into a stage it does not have");
     if (el)   /* step 3 */
@@ -611,8 +629,8 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
     bool on_shadow = magic == SHADOW_ROOT_SET_INNER_HTML || magic == SHADOW_ROOT_SET_HTML_UNSAFE ||
                      magic == SHADOW_ROOT_SET_HTML;
 
-    /* Only the FRAG_SVG_LOAD stage makes a request. */
-    if (hdr->stage != FRAG_SVG_LOAD) {
+    /* Only step 1's callback and the FRAG_SVG_LOAD stage make a request. */
+    if (hdr->stage != FRAG_TRUSTED && hdr->stage != FRAG_SVG_LOAD) {
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
     }
@@ -631,6 +649,8 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
     }
 
     if (hdr->stage == FRAG_TRUSTED && safe) {
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
         /* setHTML's argument is a DOMString and takes no Trusted Types step. */
         s->compliant = JS_DupValue(ctx, argc > 0 ? argv[0] : JS_UNDEFINED);
         hdr->stage = FRAG_START;
@@ -639,10 +659,15 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
         /* §8.5.5 "The innerHTML property", §8.5.6 "The outerHTML property" and §8.5.2 "HTML parsing and
            insertion methods", step 1. It comes before the element is looked at, so its TypeError comes before
            outerHTML's return for a null parent. */
-        s->compliant = trusted_types_compliant_string(ctx, TRUSTED_TYPE_HTML, argc > 0 ? argv[0] : JS_UNDEFINED,
-                                                      FRAG_SINK[magic]);
-        if (JS_IsException(s->compliant)) { s->compliant = JS_UNDEFINED; return JS_STEP_ABRUPT; }
-        hdr->stage = FRAG_START;
+        JSValue out;
+        int r = trusted_types_compliant_string_run(ctx, hdr, &s->tt, TRUSTED_TYPE_HTML,
+                                                   argc > 0 ? argv[0] : JS_UNDEFINED, FRAG_SINK[magic], cb_result,
+                                                   &out, out_cb, out_argc);
+
+        cb_result = JS_UNDEFINED;
+        if (r) return r < 0 ? JS_STEP_ABRUPT : r;
+        s->compliant = out;
+        STEP_GOTO(hdr->stage, FRAG_START, &s->tt.phase, NULL);
     }
     if (hdr->stage == FRAG_START) {
         lxb_dom_node_t *n = node_of(hdr->this_val);
@@ -843,8 +868,8 @@ static int js_el_insert_adjacent_html(JSContext *ctx, JSStepHdr *hdr, void *st, 
 {
     FragmentParse *s = st;
 
-    /* Only the FRAG_SVG_LOAD stage makes a request. */
-    if (hdr->stage != FRAG_SVG_LOAD) {
+    /* Only step 1's callback and the FRAG_SVG_LOAD stage make a request. */
+    if (hdr->stage != FRAG_TRUSTED && hdr->stage != FRAG_SVG_LOAD) {
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
     }
@@ -852,10 +877,15 @@ static int js_el_insert_adjacent_html(JSContext *ctx, JSStepHdr *hdr, void *st, 
 
     if (hdr->stage == FRAG_TRUSTED) {
         /* Step 1, before the position is read. */
-        s->compliant = trusted_types_compliant_string(ctx, TRUSTED_TYPE_HTML, argc > 1 ? argv[1] : JS_UNDEFINED,
-                                                      "Element insertAdjacentHTML");
-        if (JS_IsException(s->compliant)) { s->compliant = JS_UNDEFINED; return JS_STEP_ABRUPT; }
-        hdr->stage = FRAG_START;
+        JSValue out;
+        int r = trusted_types_compliant_string_run(ctx, hdr, &s->tt, TRUSTED_TYPE_HTML,
+                                                   argc > 1 ? argv[1] : JS_UNDEFINED, "Element insertAdjacentHTML",
+                                                   cb_result, &out, out_cb, out_argc);
+
+        cb_result = JS_UNDEFINED;
+        if (r) return r < 0 ? JS_STEP_ABRUPT : r;
+        s->compliant = out;
+        STEP_GOTO(hdr->stage, FRAG_START, &s->tt.phase, NULL);
     }
     if (hdr->stage == FRAG_START) {
         lxb_dom_element_t *el = element_of_value(hdr->this_val);
@@ -1433,6 +1463,13 @@ static JSValue js_el_reflect_get(JSContext *ctx, JSValueConst this_val, int magi
     return g_reflect[magic].kind == REFLECT_STRING_NULLABLE ? JS_NULL : JS_NewStringLen(ctx, "", 0);
 }
 
+/* Whether Trusted Types §3.10 "Get Trusted Type data for attribute" has a row for the attribute on some element: its
+   table is of elements and attributes, not of members, and one declaration serves several interfaces. */
+static bool reflect_is_sink(const ElReflect *f)
+{
+    return !strcmp(f->attr, "src") || !strcmp(f->attr, "srcdoc");
+}
+
 static JSValue js_el_reflect_set(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     lxb_dom_element_t *el = element_of_value(this_val);
@@ -1447,9 +1484,6 @@ static JSValue js_el_reflect_set(JSContext *ctx, JSValueConst this_val, JSValueC
         else dom_cow_remove_attribute(el, g_reflect[magic].attr);
         return JS_UNDEFINED;
     }
-    /* An attribute that is a Trusted Types sink is one through its reflection too: Trusted Types §3.10 "Get
-       Trusted Type data for attribute" is a table of elements and attributes, not of members. Most reflections
-       are no sink, and get their value back. */
     if (!el) return JS_UNDEFINED;
     /* §2.6.1's `DOMString?` setter: null deletes the attribute. The conversion made null of undefined. */
     if ((g_reflect[magic].kind == REFLECT_STRING_NULLABLE ||
@@ -1489,18 +1523,54 @@ static JSValue js_el_reflect_set(JSContext *ctx, JSValueConst this_val, JSValueC
         JS_FreeValue(ctx, verified);
         return JS_UNDEFINED;
     }
-    {
-        char nsbuf[128], lobuf[64];
-        const char *ns, *local;
-
-        element_ns_and_local(el, &ns, &local, nsbuf, sizeof(nsbuf), lobuf, sizeof(lobuf));
-        verified = trusted_types_compliant_attribute_value(ctx, ns, local, NULL, g_reflect[magic].attr, val);
-        if (JS_IsException(verified)) return JS_EXCEPTION;
-    }
-    el_set_attribute_internal(ctx, this_val, g_reflect[magic].attr, verified);
-    JS_FreeValue(ctx, verified);
+    DCHECKF(!reflect_is_sink(&g_reflect[magic]), "the reflected `%s` is a Trusted Types sink on some element and was "
+                                                 "set by the setter that cannot run its request", g_reflect[magic].idl);
+    el_set_attribute_internal(ctx, this_val, g_reflect[magic].attr, val);
     return JS_UNDEFINED;
 }
+
+/* The reflected setter of an attribute that is a Trusted Types sink on some element, a step machine because the
+   sink's default policy is the page's code. */
+#define REFLECT_SINK_STAGES(X) \
+    X(RSINK_TRUSTED, "HTML §2.6.1 the reflected setter, over the value Trusted Types §3.9 get Trusted Type compliant " \
+                     "attribute value answers")
+enum { IDL_STEP_STAGE_BASE(REFLECT_SINK_STAGES) REFLECT_SINK_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const REFLECT_SINK_STEPS[] = { REFLECT_SINK_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct { TrustedTypesCompliantRun tt; } ReflectSinkState;
+
+static void reflect_sink_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    trusted_types_compliant_run_visit(ctx, &((ReflectSinkState *)st)->tt, v);
+}
+
+static int js_el_reflect_sink_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
+                                  JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    const ElReflect *f = &g_reflect[idl_step_magic(hdr)];
+    lxb_dom_element_t *el = element_of_value(hdr->this_val);
+    char nsbuf[128], lobuf[64];
+    const char *ns, *local;
+    JSValue out;
+    int r;
+
+    DCHECK(argc == 1, "a reflected setter reached its body without its converted value");
+    DCHECK(hdr->stage == RSINK_TRUSTED, "a reflected sink's setter resumed into a stage it does not have");
+    *presult = JS_UNDEFINED;
+    if (!el) { JS_FreeValue(ctx, cb_result); return JS_STEP_DONE; }
+    element_ns_and_local(el, &ns, &local, nsbuf, sizeof(nsbuf), lobuf, sizeof(lobuf));
+    r = trusted_types_compliant_attribute_value_run(ctx, hdr, &((ReflectSinkState *)st)->tt, ns, local, NULL, f->attr,
+                                                    argv[0], cb_result, &out, out_cb, out_argc);
+    if (r) return r < 0 ? JS_STEP_ABRUPT : r;
+    el_set_attribute_internal(ctx, hdr->this_val, f->attr, out);
+    JS_FreeValue(ctx, out);
+    return JS_STEP_DONE;
+}
+
+static const IdlStepDecl REFLECT_SINK_STEP = {
+    js_el_reflect_sink_set, sizeof(ReflectSinkState), reflect_sink_visit, NULL,
+    "HTML §2.6.1 a reflected attribute's setter, for a Trusted Types sink", REFLECT_SINK_STEPS
+};
 
 /* An element's content attribute, for a component that is not a plain reflection. An attribute can hold an
    unknown, so the value pair is the primitive, and element_attr_get below asserts that it does not lose one. A
@@ -1699,8 +1769,10 @@ int element_declare_reflections(JSContext *ctx, const char *iface, const ElRefle
         DCHECK(r[i].kind != REFLECT_LONG || !r[i].has_dflt ||
                (r[i].dflt >= -2147483648LL && r[i].dflt <= 2147483647LL),
                "a reflected `long` declared a [ReflectDefault] outside §3.2.4.5's long range");
-        g_reflect_set[g_reflect_n] = idl_setter_id(ctx, t, r[i].kind == REFLECT_STRING_NULL_EMPTY, js_el_reflect_set,
-                                                   g_reflect_n);
+        g_reflect_set[g_reflect_n] =
+            reflect_is_sink(&g_reflect[g_reflect_n])
+                ? idl_setter_id_step(ctx, t, r[i].kind == REFLECT_STRING_NULL_EMPTY, &REFLECT_SINK_STEP, g_reflect_n)
+                : idl_setter_id(ctx, t, r[i].kind == REFLECT_STRING_NULL_EMPTY, js_el_reflect_set, g_reflect_n);
         g_reflect_n++;
     }
     return base;

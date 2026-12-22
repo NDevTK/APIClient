@@ -270,22 +270,6 @@ static JSValue tt_compliant_unconverted(JSContext *ctx, TrustedTypeKind expected
                                   "no default policy converted the value", trusted_type_name(expected), sink);
 }
 
-JSValue trusted_types_compliant_string(JSContext *ctx, TrustedTypeKind expected, JSValueConst input,
-                                       const char *sink)
-{
-    JSValue out, fn;
-
-    if (tt_compliant_decided(ctx, expected, input, sink, &out))
-        return out;
-    fn = tt_default_policy_function(ctx, expected);
-    if (!JS_IsUndefined(fn))
-        DFAIL("Trusted Types §3.7 reached a default policy whose callback must run, which a plain C call "
-              "cannot do: make the sink a step machine and call trusted_types_compliant_string_run at its "
-              "Trusted Types stage");
-    JS_FreeValue(ctx, fn);
-    return tt_compliant_unconverted(ctx, expected, input, sink);
-}
-
 void trusted_types_compliant_run_init(TrustedTypesCompliantRun *r)
 {
     int i;
@@ -318,6 +302,7 @@ int trusted_types_compliant_string_run(JSContext *ctx, JSStepHdr *hdr, TrustedTy
     if (r->stage == TTC_BEGIN) {
         JSValue fn, args[3];
 
+        trusted_types_compliant_run_init(r);
         JS_FreeValue(ctx, in);
         in = JS_UNDEFINED;
         if (tt_compliant_decided(ctx, expected, input, sink, pout))
@@ -459,8 +444,10 @@ bool trusted_types_attribute_data(const char *element_ns, const char *element_lo
    diff: their `(TrustedType or DOMString)` and `(TrustedScriptURL or USVString)` unions, with §3.9 step 3.3's
    unwrap. How its absence shows: under an enforcing `require-trusted-types-for 'script'`, an attribute sink
    handed a TrustedScriptURL or TrustedHTML throws the TypeError a browser does not. */
-JSValue trusted_types_compliant_attribute_value(JSContext *ctx, const char *element_ns, const char *element_local,
-                                                const char *attr_ns, const char *attr_local, JSValueConst value)
+int trusted_types_compliant_attribute_value_run(JSContext *ctx, JSStepHdr *hdr, TrustedTypesCompliantRun *r,
+                                                const char *element_ns, const char *element_local,
+                                                const char *attr_ns, const char *attr_local, JSValueConst value,
+                                                JSValue in, JSValue *pout, JSValue **out_cb, int *out_argc)
 {
     TrustedTypeKind kind;
     char sink[96];
@@ -468,9 +455,12 @@ JSValue trusted_types_compliant_attribute_value(JSContext *ctx, const char *elem
     /* STEP 1 is inside tt_ns_is: the empty string IS the null namespace. STEP 2: get Trusted Type data for
        attribute. STEP 3: a null answer returns the value as it stands — this is nearly every attribute the
        platform has, and it is why setAttribute is not a Trusted Types sink in general. */
-    if (!trusted_types_attribute_data(element_ns, element_local, attr_ns, attr_local, &kind, sink, sizeof(sink)))
-        return JS_DupValue(ctx, value);
+    if (!trusted_types_attribute_data(element_ns, element_local, attr_ns, attr_local, &kind, sink, sizeof(sink))) {
+        JS_FreeValue(ctx, in);
+        *pout = JS_DupValue(ctx, value);
+        return 0;
+    }
     /* STEPS 4-6: the mapped type and sink, straight into §3.5 with 'script' as the sink group — which is the
        only group the standard defines, and which trusted_types_required already answers for all three types. */
-    return trusted_types_compliant_string(ctx, kind, value, sink);
+    return trusted_types_compliant_string_run(ctx, hdr, r, kind, value, sink, in, pout, out_cb, out_argc);
 }

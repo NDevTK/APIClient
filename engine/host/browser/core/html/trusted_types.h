@@ -26,20 +26,13 @@ typedef enum {
 
 /* §3.5 "get trusted type compliant string" for this realm's global, over the value the sink's
    `(TrustedHTML or DOMString)` union converted: an instance of `expected` answers its data, anything else is a
-   String or unknown external input. `sink` is the standard's sink name ("Element innerHTML"), which a violation
-   report names. Returns the compliant string OWNED, or JS_EXCEPTION having thrown step 6.3's TypeError. Unknown
-   input is returned unchanged: it is the value. Step 4 runs no page code until a default policy carries a
-   callback for the type, which is asserted (trusted_types.c says what to build). */
-JSValue trusted_types_compliant_string(JSContext *ctx, TrustedTypeKind expected, JSValueConst input,
-                                       const char *sink);
-
-/* §3.5 AS A REQUEST, for a sink that is a step machine: the same algorithm, with §3.7's default-policy callback
-   (the page's code) issued as a call on the trampoline instead of refused. The record is the machine's own,
-   zeroed by trusted_types_compliant_run_init before the first entry and walked by its `visit`; `phase` is the
-   call's cursor, for the machine's STEP_GOTO lists. `hdr` is the machine's header (the callback's DOMString?
-   conversion is its ToString request). Returns a step code for the machine to return, 0 with *pout the
-   compliant string (owned), or -1 having thrown — the callback's own throw (step 5, rethrown) or step 6.3's
-   TypeError. */
+   String or unknown external input, which is its own answer. `sink` is the standard's sink name ("Element
+   innerHTML"), which a violation report names. Every sink is a step machine, because §3.7's default-policy callback
+   is the page's code, issued here as a call. The record is the machine's own, not begun while zero, walked by the
+   machine's `visit`, and used for one value; `phase` is the call's cursor, for the machine's STEP_GOTO lists.
+   `in` is the machine's completion, consumed. `hdr` is the machine's header (the callback's DOMString? conversion
+   is its ToString request). Returns a step code for the machine to return, 0 with *pout the compliant string
+   (owned), or -1 having thrown — the callback's own throw (step 5, rethrown) or step 6.3's TypeError. */
 typedef struct {
     uint8_t stage;   /* where the record stands in §3.5/§3.7; 0 = not begun */
     uint8_t phase;   /* the callback call's cursor */
@@ -90,11 +83,14 @@ bool trusted_types_attribute_data(const char *element_ns, const char *element_lo
                                   const char *attr_ns, const char *attr_local,
                                   TrustedTypeKind *kind, char *sink, size_t sink_cap);
 
-/* §3.9 "Get Trusted Type compliant attribute value" — DOM §4.9 setAttribute step 3 and setAttributeNS step 2.
-   Returns the compliant value OWNED (a dup of `value` when §3.10 maps nothing), or JS_EXCEPTION having thrown.
-   The empty string for `attr_ns` is the null namespace, which is §3.9 step 1 and not a caller's convention. */
-JSValue trusted_types_compliant_attribute_value(JSContext *ctx, const char *element_ns, const char *element_local,
-                                                const char *attr_ns, const char *attr_local, JSValueConst value);
+/* §3.9 "Get Trusted Type compliant attribute value" — DOM §4.9 setAttribute step 3 and setAttributeNS step 2, as
+   trusted_types_compliant_string_run answers, *pout a dup of `value` when §3.10 maps nothing. The empty string for
+   `attr_ns` is the null namespace, which is §3.9 step 1 and not a caller's convention. The names and `value` are the
+   same at every entry of one request. */
+int trusted_types_compliant_attribute_value_run(JSContext *ctx, JSStepHdr *hdr, TrustedTypesCompliantRun *r,
+                                                const char *element_ns, const char *element_local,
+                                                const char *attr_ns, const char *attr_local, JSValueConst value,
+                                                JSValue in, JSValue *pout, JSValue **out_cb, int *out_argc);
 
 /* THE SAME QUESTION OVER A SERIALIZED CSP LIST, which is what makes the directive lookup exercisable with one
    fixture and no document. It is the ONLY entry that parses: a Document's policy container parses its list

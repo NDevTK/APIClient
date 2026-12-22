@@ -410,8 +410,11 @@ static void worker_enable_ports(JSContext *wctx)
 
 /* ---- the constructor -------------------------------------------------------------------------------------- */
 
-typedef struct { uint8_t unused; } WorkerCtorState;
-static void worker_ctor_visit(JSContext *ctx, void *st, JSStepVisit *v) { (void)ctx; (void)st; (void)v; }
+typedef struct { TrustedTypesCompliantRun tt; } WorkerCtorState;   /* step 1's request */
+static void worker_ctor_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    trusted_types_compliant_run_visit(ctx, &((WorkerCtorState *)st)->tt, v);
+}
 
 #define WORKER_CTOR_STAGES(X) \
     X(WCTOR_BUILD = IDL_STEP_FIRST, \
@@ -460,9 +463,8 @@ static int worker_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     WorkerData *w;
     bool parsed, module;
     FetchCredentialsMode credentials;
+    int r;
 
-    (void)st; (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == WCTOR_BUILD, "the Worker constructor resumed at a stage §10.2.6.3 does not have");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "Worker requires a script URL"), -1;
@@ -471,8 +473,9 @@ static int worker_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
               "serves, so run a worker needs the address forked over the values the page's own code allows; "
               "build the fork at this constructor");
     /* Step 1: get trusted type compliant string with TrustedScriptURL, "Worker constructor". */
-    compliant = trusted_types_compliant_string(ctx, TRUSTED_TYPE_SCRIPT_URL, argv[0], "Worker constructor");
-    if (JS_IsException(compliant)) return -1;
+    r = trusted_types_compliant_string_run(ctx, hdr, &((WorkerCtorState *)st)->tt, TRUSTED_TYPE_SCRIPT_URL, argv[0],
+                                           "Worker constructor", cb_result, &compliant, out_cb, out_argc);
+    if (r) return r;
     /* Steps 3-4: the worker URL, parsed relative to the outside settings; failure is a "SyntaxError". */
     s = JS_ToCString(ctx, compliant);
     JS_FreeValue(ctx, compliant);

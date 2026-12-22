@@ -2542,6 +2542,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framemsg.h"
 #include "fixture/lazyload.h"
 #include "fixture/ttsink.h"
+#include "fixture/ttdefault.h"
 #include "fixture/csp_eval.h"
 #include "fixture/cspworker.h"
 #include "fixture/jsnav.h"
@@ -3294,6 +3295,7 @@ TF_DOCS[] = {
     { "framemsg", HTML_FRAMEMSG, OPENER_POLICY_SAME_ORIGIN },
     { "lazyload", HTML_LAZYLOAD },
     { "ttsink", HTML_TTSINK },
+    { "ttdefault", HTML_TTDEFAULT },
     { "csp-eval", HTML_CSP_EVAL },
     { "cspworker", HTML_CSPWORKER },
     { "jsnavtt", HTML_JSNAVTT },

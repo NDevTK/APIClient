@@ -985,6 +985,7 @@ typedef struct {
     lxb_dom_node_t *prev, *next;   /* outerText steps 2-3 */
     union { NodeReplaceAllState all; NodeReplaceState one; NodeRemoveState rm; } u;
     uint8_t in;               /* which of `u` is live: 0 none, 1 all, 2 one, 3 rm */
+    TrustedTypesCompliantRun tt;   /* the script's innerText: Trusted Types §3.5's request, at ITS_START */
 } ItSetState;
 
 #define IT_SET_STAGES(X) \
@@ -1009,6 +1010,7 @@ static void it_set_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     ItSetState *s = st;
 
+    trusted_types_compliant_run_visit(ctx, &s->tt, v);
     v->buf(ctx, (void **)&s->value, s->len + 1);
     if (s->in == 1) node_replace_all_visit(ctx, &s->u.all, v);
     if (s->in == 2) node_replace_visit(ctx, &s->u.one, v);
@@ -1062,9 +1064,11 @@ static int js_inner_text_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     int magic = idl_step_magic(hdr);
     lxb_dom_node_t *self = node_of(hdr->this_val);
 
-    (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
     *presult = JS_UNDEFINED;
+    if (hdr->stage != ITS_START || magic != ITS_SCRIPT) {   /* the one request */
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
     STEP_DISPATCH(IT_SET_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
 
     STEP_ARM(ITS_START);
@@ -1085,10 +1089,13 @@ static int js_inner_text_set(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
             s->next = self->next;                                                              /* steps 2-3 */
             s->prev = self->prev;
         }
-        val = magic == ITS_SCRIPT
-                  ? trusted_types_compliant_string(ctx, TRUSTED_TYPE_SCRIPT, argv[0], "HTMLScriptElement innerText")
-                  : JS_DupValue(ctx, argv[0]);
-        if (JS_IsException(val)) return JS_STEP_ABRUPT;
+        if (magic == ITS_SCRIPT) {
+            r = trusted_types_compliant_string_run(ctx, hdr, &s->tt, TRUSTED_TYPE_SCRIPT, argv[0],
+                                                   "HTMLScriptElement innerText", cb_result, &val, out_cb, out_argc);
+            if (r) return r < 0 ? JS_STEP_ABRUPT : r;
+        } else {
+            val = JS_DupValue(ctx, argv[0]);
+        }
         if (concolic_is(val) && magic != ITS_OUTER) {
             /* An unknown is one Text node of its shape and stays the element's text (core/dom/node.h).
                Named residual. Not covered: an unknown holding a line break, whose fragment has a `br` for each.

@@ -503,12 +503,17 @@ lxb_dom_element_t *attr_named_node_map_owner(JSContext *ctx, JSValueConst map) {
 enum { IDL_STEP_STAGE_BASE(ATTR_SET_STAGES) ATTR_SET_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const ATTR_SET_STEPS[] = { ATTR_SET_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
-typedef struct { JSValue verified; } AttrSetState;
+typedef struct {
+    JSValue verified;              /* step 1's input until its request answers, and then its value (owned) */
+    TrustedTypesCompliantRun tt;   /* step 1's request */
+    uint8_t read;                  /* `verified` holds the attribute's value */
+} AttrSetState;
 
 static void attr_set_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     AttrSetState *s = st;
     v->val(ctx, &s->verified);
+    trusted_types_compliant_run_visit(ctx, &s->tt, v);
 }
 
 static int js_attr_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
@@ -521,9 +526,11 @@ static int js_attr_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     lxb_dom_attr_t *a = argc > 0 ? attr_node_of(argv[0]) : NULL;
     AttrKey k;
 
-    (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
     *presult = JS_NULL;
+    if (hdr->stage != SETATTRNODE_TRUSTED) {   /* the one stage that makes a request */
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
     DCHECK(el != NULL && a != NULL,
            "set an attribute ran on a receiver that is no Element or NamedNodeMap, or with an argument that is no "
            "Attr — both declarations state idl_this_iface and an interface-typed `Attr attr` position");
@@ -531,18 +538,26 @@ static int js_attr_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     if (hdr->stage == SETATTRNODE_TRUSTED) {
         char nsbuf[128], lobuf[64];
         const char *el_ns, *el_local;
-        JSValue cur;
-        size_t vl = 0;
-        const lxb_char_t *v = lxb_dom_attr_value(a, &vl);
+        JSValue out;
+        int r;
 
+        if (!s->read) {
+            size_t vl = 0;
+            const lxb_char_t *v = lxb_dom_attr_value(a, &vl);
+
+            s->read = 1;
+            s->verified = JS_NewStringLen(ctx, v ? (const char *)v : "", v ? vl : 0);
+            CHECK(!JS_IsException(s->verified), "set an attribute could not read the attribute's value");
+        }
         element_ns_and_local(el, &el_ns, &el_local, nsbuf, sizeof(nsbuf), lobuf, sizeof(lobuf));
         attr_key_of(a, &k);
-        cur = JS_NewStringLen(ctx, (const char *)(v ? v : (const lxb_char_t *)""), v ? vl : 0);
-        s->verified = trusted_types_compliant_attribute_value(ctx, el_ns, el_local, k.ns, k.local, cur);
-        JS_FreeValue(ctx, cur);
+        r = trusted_types_compliant_attribute_value_run(ctx, hdr, &s->tt, el_ns, el_local, k.ns, k.local, s->verified,
+                                                        cb_result, &out, out_cb, out_argc);
         attr_key_free(&k);
-        if (JS_IsException(s->verified)) { s->verified = JS_UNDEFINED; return JS_STEP_ABRUPT; }
-        hdr->stage = SETATTRNODE_WRITE;
+        if (r) return r < 0 ? JS_STEP_ABRUPT : r;
+        JS_FreeValue(ctx, s->verified);
+        s->verified = out;
+        STEP_GOTO(hdr->stage, SETATTRNODE_WRITE, &s->tt.phase, NULL);
     }
     DCHECK(hdr->stage == SETATTRNODE_WRITE, "set-an-attribute resumed into a stage it does not have");
     /* STEP 2, RE-READ. The policy callback at step 1 may have moved `attr` onto another element. */

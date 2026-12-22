@@ -102,6 +102,7 @@ void fragment_parse_visit(JSContext *ctx, void *st, JSStepVisit *v)
     if (ctx_is_own) cursors[nc++] = (void **)&ctxn;
 
     v->val(ctx, &s->compliant);
+    trusted_types_compliant_run_visit(ctx, &s->tt, v);
     v->buf(ctx, (void **)&s->html, s->len ? s->len + 1 : 0);
     v->cache(ctx, (void **)&s->pc, frag_parse_cache_destroy);
     v->val(ctx, &s->san_config);

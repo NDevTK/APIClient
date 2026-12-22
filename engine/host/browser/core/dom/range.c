@@ -1780,8 +1780,8 @@ static int js_range_contextual_fragment(JSContext *ctx, JSStepHdr *hdr, void *st
     FragmentParse *s = st;
     int r;
 
-    /* FRAG_SVG_LOAD's dispatch is the one request this machine makes, so only its answer is kept. */
-    if (hdr->stage != FRAG_SVG_LOAD) {
+    /* Only step 1's callback and the FRAG_SVG_LOAD stage make a request. */
+    if (hdr->stage != FRAG_TRUSTED && hdr->stage != FRAG_SVG_LOAD) {
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
     }
@@ -1792,10 +1792,15 @@ static int js_range_contextual_fragment(JSContext *ctx, JSStepHdr *hdr, void *st
            algorithm with TrustedHTML, this's relevant global object, string, "Range createContextualFragment",
            and "script"." The sink NAME is the standard's own and is what a Trusted Types violation report
            carries, which is what keeps this member distinguishable from `Element innerHTML` in one report. */
-        s->compliant = trusted_types_compliant_string(ctx, TRUSTED_TYPE_HTML, argc > 0 ? argv[0] : JS_UNDEFINED,
-                                                      "Range createContextualFragment");
-        if (JS_IsException(s->compliant)) { s->compliant = JS_UNDEFINED; return JS_STEP_ABRUPT; }
-        hdr->stage = FRAG_START;
+        JSValue out;
+
+        r = trusted_types_compliant_string_run(ctx, hdr, &s->tt, TRUSTED_TYPE_HTML,
+                                               argc > 0 ? argv[0] : JS_UNDEFINED, "Range createContextualFragment",
+                                               cb_result, &out, out_cb, out_argc);
+        cb_result = JS_UNDEFINED;
+        if (r) return r < 0 ? JS_STEP_ABRUPT : r;
+        s->compliant = out;
+        STEP_GOTO(hdr->stage, FRAG_START, &s->tt.phase, NULL);
     }
     if (hdr->stage == FRAG_START) {
         const RangeBounds *b = range_receiver(hdr->this_val);

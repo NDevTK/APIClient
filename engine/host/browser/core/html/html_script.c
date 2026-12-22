@@ -572,16 +572,25 @@ static JSValue js_script_set_async(JSContext *ctx, JSValueConst this_val, JSValu
    "HTMLScriptElement text", and "script". Update script trustedness for this given compliantScript. String replace
    all with compliantScript within this." Step 3's replace all rests per node and runs no script. */
 #define SCRIPT_TEXT_SET_STAGES(X) \
-    X(STS_START, "HTML §4.12.1 text setter steps 1-3 (the Trusted Types compliant string; DOM §4.4 string " \
-                 "replace all steps 1-2)") \
+    X(STS_START, "HTML §4.12.1 text setter steps 1-3 (the Trusted Types compliant string, whose default policy's " \
+                 "callback runs here; DOM §4.4 string replace all steps 1-2)") \
     NODE_REPLACE_ALL_ALGO_STAGES(X, STS_RA, "HTML §4.12.1 text setter step 3 → DOM §4.4 string replace all step 3") \
     X(STS_DONE,  "HTML §4.12.1 text setter (replace all is done)")
 enum { IDL_STEP_STAGE_BASE(SCRIPT_TEXT_SET_STAGES) SCRIPT_TEXT_SET_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const SCRIPT_TEXT_SET_STEPS[] = { SCRIPT_TEXT_SET_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
+typedef struct {
+    TrustedTypesCompliantRun tt;   /* step 1's request, until the replace all begins */
+    NodeReplaceAllState ra;        /* step 3's replace all */
+    uint8_t replacing;
+} ScriptTextSetState;
+
 static void script_text_set_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
-    node_replace_all_visit(ctx, st, v);
+    ScriptTextSetState *s = st;
+
+    trusted_types_compliant_run_visit(ctx, &s->tt, v);
+    if (s->replacing) node_replace_all_visit(ctx, &s->ra, v);
 }
 
 static const char *script_text_set_script_forbidden(int stage, const void *st)
@@ -593,11 +602,13 @@ static const char *script_text_set_script_forbidden(int stage, const void *st)
 static int js_script_set_text(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                               JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
-    NodeReplaceAllState *s = st;
+    ScriptTextSetState *s = st;
 
-    (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
     *presult = JS_UNDEFINED;
+    if (hdr->stage != STS_START) {   /* the one stage that makes a request */
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
     STEP_DISPATCH(SCRIPT_TEXT_SET_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
 
     STEP_ARM(STS_START);
@@ -608,28 +619,30 @@ static int js_script_set_text(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
 
         DCHECK(argc == 1 && html_script_is(n),
                "HTMLScriptElement.text= reached its body without its converted value or its brand check");
-        compliant = trusted_types_compliant_string(ctx, TRUSTED_TYPE_SCRIPT, argv[0], "HTMLScriptElement text");
-        if (JS_IsException(compliant)) return JS_STEP_ABRUPT;
+        r = trusted_types_compliant_string_run(ctx, hdr, &s->tt, TRUSTED_TYPE_SCRIPT, argv[0], "HTMLScriptElement text",
+                                               cb_result, &compliant, out_cb, out_argc);
+        if (r) return r < 0 ? JS_STEP_ABRUPT : r;
         /* Named residual. Not covered: step 2, "Update script trustedness", the element's script text that
            prepare compares with its child text content under Trusted Types enforcement. Next diff builds: that
            slot, written by the text, textContent and innerText setters and read by "prepare the script element".
            Absence shows as: a script whose text changed after a TrustedScript assignment running where
            `require-trusted-types-for 'script'` refuses it. */
-        r = node_string_replace_all_start(ctx, hdr, s, compliant, n, STS_RA_RM_RANGES, STS_DONE);   /* STEP 3 */
+        s->replacing = 1;
+        r = node_string_replace_all_start(ctx, hdr, &s->ra, compliant, n, STS_RA_RM_RANGES, STS_DONE);   /* STEP 3 */
         JS_FreeValue(ctx, compliant);
         if (r < 0) return JS_STEP_ABRUPT;
         return JS_STEP_YIELD;
     }
 
     NODE_REPLACE_ALL_ALGO_STAGES(JS_STEP_STAGE_ARM, STS_RA, "")
-    return node_replace_all_run(ctx, hdr, s, STS_RA_RM_RANGES);
+    return node_replace_all_run(ctx, hdr, &s->ra, STS_RA_RM_RANGES);
 
     STEP_ARM(STS_DONE);
     return JS_STEP_DONE;
 }
 
 static const IdlStepDecl SCRIPT_TEXT_SET_STEP = {
-    js_script_set_text, sizeof(NodeReplaceAllState), script_text_set_visit, NULL,
+    js_script_set_text, sizeof(ScriptTextSetState), script_text_set_visit, NULL,
     "HTML §4.12.1 HTMLScriptElement text setter (over DOM §4.4 string replace all)", SCRIPT_TEXT_SET_STEPS,
     .script_forbidden = script_text_set_script_forbidden
 };
