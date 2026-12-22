@@ -2552,8 +2552,10 @@ void  flow_parse_add(Flow *f, char *base, char *input, char *out);
 void  flow_parses_copy(Flow *dst, const Flow *src);
 char *flow_cosources_text(const Flow *f);
 void  flow_cosources_parse(Flow *f, const char *text);
-/* Record that `f` was asked about the act `key` (consumed), whether it was, and release every such record. */
+/* Record that `f` was asked about the act `key` (consumed), whether it was, take one such record back, and release
+   every one. */
 void  flow_act_asked_push(Flow *f, char *key);
+void  flow_act_asked_drop(Flow *f, const char *key);
 bool  flow_act_asked(const Flow *f, const char *key);
 void  flow_acts_asked_release(Flow *f);
 /* Whether `f` re-executes below the coordinate its rebuild recorded (`resume_pc`): a replay of its own path. */
