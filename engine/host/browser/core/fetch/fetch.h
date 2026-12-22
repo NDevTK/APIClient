@@ -177,6 +177,12 @@ int fetch_main_blocked(JSContext *ctx, const char *url, const char *destination,
 /* Fetch §4.1 Main fetch step 6, which is Mixed Content §4.1's upgrade. Returns the upgraded address, owned, or
    NULL to leave the request as it is. Call it before fetch_main_blocked, and ask that of the address it
    returned; a second call answers NULL. `initiator` is NULL for none. */
+
+/* Named residual. Not covered: `upgrade-insecure-requests`, the step before it (Upgrade Insecure Requests'
+   upgrade of any request of the page), which nothing in the tree reads. Next diff builds: that directive read
+   off the document's CSP list, and the rewrite here for every destination, for a navigation and for a
+   WebSocket. Absence shows as: a page served over https with the directive loses its `<script src="http://…">`,
+   blocked as mixed content, where Chrome 159 loads it over https. */
 char *fetch_main_upgrade(JSContext *ctx, const char *url, const char *destination, const char *initiator);
 
 /* Fetch §4.1 Main fetch step 4 (CSP §4.1.1): reports what the document's report-only policies refuse. Called
