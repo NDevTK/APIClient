@@ -9,7 +9,7 @@ static void probes_ownsplit(const char *js, Probe *tab, int *n) {
              "the page's own run split over a value the seed load holds: `_observedSplits` names the values whose "
              "example was lost");
     const Probe rows[] = { { "ownsplit-end", end, "/api/osend", SESS_EXPLORE, ewhy },
-                           { "ownsplit-one", one, "_observedSplits", SESS_EXPLORE, why, .reach = "ownsplit-end" } };
+                           { "ownsplit-one", one, "osPairs", SESS_EXPLORE, why, .reach = "ownsplit-end" } };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
