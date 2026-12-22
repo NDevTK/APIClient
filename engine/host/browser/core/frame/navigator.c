@@ -255,11 +255,8 @@ static const char *const NAV_MODE_EXCLUDED[] = { "taintEnabled", "oscpu" };
      WHAT IS NOT IN THAT LANDING AND SITS BEFORE IT IN THE STANDARD'S OWN ORDER. Clipboard API §7.3.3
    "write(data)" reads the mandatory and optional data type lists that Clipboard API §6 "Clipboard Event API"
    owns, and both permission checks turn on user interaction with a user-agent-created affordance, which is
-   Clipboard API §8 "Clipboard Actions"' and §5.3 "Integration with other scripts and events"'. DataTransfer,
-   ClipboardEvent and the copy, cut and paste actions are in the generated name tables and in no component,
-   so those arms are false BY ABSENCE rather than by decision — sound for a user agent offering no such
-   affordance, and the reason a read() sitting inside a paste handler, which is how the corpus reaches it,
-   would be unreachable here even with §7 built.
+   Clipboard API §8 "Clipboard Actions"' and §5.3 "Integration with other scripts and events"', which
+   core/editing/clipboard_commands.c performs and tells neither check.
 
    HOW ITS ABSENCE WOULD SHOW: the audit's Navigator line carries `clipboard` among its ABSENT members while
    no line anywhere names Clipboard or ClipboardItem, and a page whose copy control is guarded reports its

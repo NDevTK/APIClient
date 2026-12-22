@@ -11,6 +11,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "quickjs-step.h"
+#include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/dom/selection_change.h"
 #include "core/events/event.h"
@@ -721,17 +722,52 @@ static JSValue js_tcs_set_direction(JSContext *ctx, JSValueConst this_val, JSVal
 
 /* §4.10.20's `select()`: "If this element is an input element, and either select() does not apply to this
    element or the corresponding control has no selectable text, return. Set the selection range with 0 and
-   infinity." */
-static JSValue js_tcs_select(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
+   infinity." The control then gets the focus, which the section does not state and Chrome 159.0.8154.112 does. */
+#define TCS_SELECT_MEMBER_STAGES(X) \
+    X(TCS_SELECT_MEMBER_RANGE, "HTML §4.10.20 select() steps 1-2") \
+    X(TCS_SELECT_MEMBER_FOCUS, "HTML §4.10.20 select(), the focus Chrome 159.0.8154.112 gives the control")
+enum { IDL_STEP_STAGE_BASE(TCS_SELECT_MEMBER_STAGES) TCS_SELECT_MEMBER_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const TCS_SELECT_MEMBER_STEPS[] = { TCS_SELECT_MEMBER_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    uint8_t phase;
+    JSValue cb[FOCUS_ELEMENT_CB_SLOTS];
+} TcsSelectState;
+
+static void tcs_select_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
+    TcsSelectState *s = st;
+
+    for (int k = 0; k < FOCUS_ELEMENT_CB_SLOTS; k++) v->val(ctx, &s->cb[k]);
+}
+
+static int tcs_select_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv, JSValue cb_result,
+                           JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    TcsSelectState *s = st;
     TcsControl c;
+    int r;
 
     (void)argc; (void)argv;
-    if (!tcs_receiver(ctx, this_val, magic, "select", &c)) return JS_EXCEPTION;
-    if (!c.is_textarea && (!tcs_select_applies(c.st) || !tcs_has_selectable_text(c.st))) return JS_UNDEFINED;
-    tcs_set_selection_range(ctx, this_val, &c, tcs_off(0), tcs_off_infinity(), JS_UNINITIALIZED);
-    return JS_UNDEFINED;
+    if (hdr->stage == TCS_SELECT_MEMBER_RANGE) {
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        for (int k = 0; k < FOCUS_ELEMENT_CB_SLOTS; k++) s->cb[k] = JS_UNDEFINED;
+        if (!tcs_receiver(ctx, hdr->this_val, idl_step_magic(hdr), "select", &c)) return JS_STEP_ABRUPT;
+        *presult = JS_UNDEFINED;
+        if (!c.is_textarea && (!tcs_select_applies(c.st) || !tcs_has_selectable_text(c.st))) return JS_STEP_DONE;
+        tcs_set_selection_range(ctx, hdr->this_val, &c, tcs_off(0), tcs_off_infinity(), JS_UNINITIALIZED);
+        if (!node_is_connected(node_of(hdr->this_val)) || !document_fully_active(ctx)) return JS_STEP_DONE;
+        hdr->stage = TCS_SELECT_MEMBER_FOCUS;
+    }
+    r = focus_element_run(ctx, hdr->this_val, &s->phase, s->cb, FOCUS_ELEMENT_CB_SLOTS, cb_result, out_cb, out_argc);
+    if (r) return r;
+    *presult = JS_UNDEFINED;
+    return JS_STEP_DONE;
 }
+
+static const IdlStepDecl TCS_SELECT_MEMBER = { tcs_select_step, sizeof(TcsSelectState), tcs_select_visit, NULL,
+                                        "HTML §4.10.20 select()", TCS_SELECT_MEMBER_STEPS };
 
 /* §4.10.20's `setSelectionRange(start, end, direction)`: "If this element is an input element, and
    setSelectionRange() does not apply to this element, throw an \"InvalidStateError\" DOMException. Set the
@@ -1109,8 +1145,8 @@ void text_control_selection_declare(JSContext *ctx)
     g_id_dir_ta = idl_setter_id(ctx, IDL_DOMSTRING, false, js_tcs_set_direction,
                                 TCS_M_DIRECTION | TCS_TEXTAREA);
 
-    g_id_select_in = idl_method_id(ctx, NULL, 0, js_tcs_select, TCS_M_SELECT);
-    g_id_select_ta = idl_method_id(ctx, NULL, 0, js_tcs_select, TCS_M_SELECT | TCS_TEXTAREA);
+    g_id_select_in = idl_method_id_step(ctx, NULL, 0, NULL, 0, &TCS_SELECT_MEMBER, TCS_M_SELECT);
+    g_id_select_ta = idl_method_id_step(ctx, NULL, 0, NULL, 0, &TCS_SELECT_MEMBER, TCS_M_SELECT | TCS_TEXTAREA);
 
     g_id_ssr_in = idl_method_id(ctx, SSR_ARGS, 3, js_tcs_set_selection_range, TCS_M_SET_RANGE);
     idl_optional_from(2);

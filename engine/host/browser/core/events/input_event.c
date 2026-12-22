@@ -140,7 +140,7 @@ static JSValue input_event_new_derived(JSContext *ctx, JSValueConst type, JSValu
 }
 
 JSValue input_event_new_to_fire(JSContext *ctx, const char *type, const char *input_type, JSValueConst data,
-                                JSValueConst view)
+                                JSValueConst ranges, JSValueConst data_transfer, JSValueConst view)
 {
     JSValue init, t, ev;
     bool before = strcmp(type, "beforeinput") == 0;
@@ -160,6 +160,8 @@ JSValue input_event_new_to_fire(JSContext *ctx, const char *type, const char *in
     JS_SetPropertyStr(ctx, init, "view", JS_DupValue(ctx, view));
     JS_SetPropertyStr(ctx, init, "data", JS_DupValue(ctx, data));
     JS_SetPropertyStr(ctx, init, "inputType", JS_NewString(ctx, input_type));
+    JS_SetPropertyStr(ctx, init, "targetRanges", JS_DupValue(ctx, ranges));
+    JS_SetPropertyStr(ctx, init, "dataTransfer", JS_DupValue(ctx, data_transfer));
     t = JS_NewString(ctx, type);
     if (JS_IsException(t)) {
         JS_FreeValue(ctx, init);

@@ -9034,7 +9034,7 @@ static void js_program_call_tell(JSRuntime *rt, const JSStackFrame *sf, int argc
     if (argc == 0 || by == NULL || by->is_call_root || !JS_IsUndefined(sf->step_func)) return;
     if (!JS_FunctionHasBody(by->cur_func)) return;
     pb = JS_VALUE_GET_OBJ(by->cur_func)->u.func.function_bytecode;
-    if (pb->is_program && !pb->from_eval)
+    if (pb->is_program && !pb->from_eval && !pb->from_inline_script)
         rt->program_call(pb->realm, sf->cur_func, pb->filename, rt->program_call_opaque);
 }
 void JS_ClosureSetDrives(JSValueConst fn, uint32_t drives)

@@ -4083,11 +4083,10 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_CLIP_PATH:
         return spec;
     /* css-ui-4 §6.1: `Computed value: specified keyword`, over a value core/css/css_user_select.h admitted.
-       Named residual. Not covered: §6.1's constraint on a selection the person makes (none starts and ends no
-       selection in the element, all selects it whole, an editable element's auto is contain); this engine has no
-       act by which the person selects content, and the Selection API it does have is not constrained by it. Next
-       diff builds: the person's selection act (a drag, a double click) in core/input, bounded by this rule. Its
-       absence shows, once that act exists, as a person's selection ending inside a `user-select: none` element. */
+       core/editing/page_place.c reads `none` for a person's selection.
+       Named residual. Not covered: `all`, which selects the element whole, and an editable element's `auto`, which is
+       `contain`. Next diff builds: both as bounds of the place a drag ends at. Absence shows as: a drag through a
+       `user-select: all` element selecting a part of it. */
     case CSS_PROPERTY_USER_SELECT:
         return spec;
     /* css-sizing-4 §4.1: `Computed value: specified keyword or a pair of numbers`, over a value

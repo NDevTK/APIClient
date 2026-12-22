@@ -3997,8 +3997,8 @@ JS_EXTERN uint32_t JS_OrphanGen(JSRuntime *rt);
    over with its real cells while the constant-pool descent skips the body; JS_BODY_UNENTERED for nothing. */
 typedef int JSOrphanBornFn(JSContext *ctx, JSValueConst fn, int arg_count, void *opaque);
 JS_EXTERN void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *opaque);
-/* Told when the top-level code of a script or a module, compiled under `script_name` and no eval's, calls the
-   function `fn` with an argument and `fn` enters for the first time in the running timeline. `ctx` is the
+/* Told when the top-level code of a script or a module fetched from `script_name` (no eval's, and no inline script's,
+   which is named by its document) calls the function `fn` with an argument and `fn` enters for the first time in the running timeline. `ctx` is the
    program's realm. Everything is borrowed, and the hook runs none of the page's code. */
 typedef void JSProgramCallFn(JSContext *ctx, JSValueConst fn, JSAtom script_name, void *opaque);
 JS_EXTERN void JS_SetProgramCallHook(JSRuntime *rt, JSProgramCallFn *hook, void *opaque);

@@ -523,6 +523,9 @@ bool text_run_measure_item_is_placeholder(const TextRunMeasure *m, size_t i);
    A character the face lacks is still its code point; its glyph is .notdef. */
 uint32_t text_run_measure_item_cp(const TextRunMeasure *m, size_t i);
 
+/* The node of forced break `i`: its `br`, or the Text node whose code unit `*off` is the preserved newline, NULL in a
+   supplied text. */
+const lxb_dom_node_t *text_run_measure_item_break_source(const TextRunMeasure *m, size_t i, uint32_t *off);
 /* Item `i`'s source, for the character kind only: false for supplied characters; true with the Text node and
    the half-open code unit range `[*off, *off + *len)` it spells there (TextRunItem's `src`). */
 bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_dom_node_t **node, uint32_t *off,

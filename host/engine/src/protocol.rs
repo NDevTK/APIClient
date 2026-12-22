@@ -309,6 +309,9 @@ pub const PERSON_KEY_SHIFT: u32 = 1;
 pub const PERSON_KEY_CONTROL: u32 = 2;
 pub const PERSON_KEY_ALT: u32 = 4;
 pub const PERSON_KEY_META: u32 = 8;
+pub const PERSON_KEY_ALT_GRAPH: u32 = 16;
+pub const PERSON_KEY_CAPS_LOCK: u32 = 32;
+pub const PERSON_KEY_NUM_LOCK: u32 = 64;
 
 /// The fields of a request's identity on a qjs_pending line (main.c's qjs_request and qjs_provide).
 pub const IDENTITY: usize = 8;

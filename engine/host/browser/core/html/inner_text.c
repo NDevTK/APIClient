@@ -21,6 +21,7 @@
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/text_content.h"
+#include "core/editing/page_place.h"
 #include "core/html/html_element.h"
 #include "core/html/html_option.h"
 #include "core/html/html_script.h"
@@ -47,55 +48,8 @@ static int g_id_get = -1, g_id_get_script = -1, g_id_set_inner = -1, g_id_set_ou
 
 /* ---- the get the text steps ------------------------------------------------------------------------------- */
 
-/* One Text node's rendered text: `[off, off + len)` of the context bytes. `len` is 0 for a node whose characters
-   all collapsed away. */
-typedef struct {
-    const lxb_dom_node_t *node;
-    size_t off, len;
-} ItText;
-
-/* The walk of the section's rendered text collection steps, held between rests, and of the inline formatting
-   context a Text node's characters are processed in. */
-typedef struct {
-    StyleChangeWalk *walk;    /* the style change event's walk, a cache */
-    LayoutJob *job;           /* owned; the walk's styles are asked on it */
-    lxb_dom_node_t *root, *cur;
-    bool begun, leaving;
-    bool raw;                 /* step 1: the element is not being rendered, so its descendant text content */
-
-    /* The results list, joined as it is made: `out` after `acc` (JS_UNDEFINED while nothing unknown was met),
-       and the largest required line break count waiting for the next string. */
-    char *out;
-    size_t out_n, out_cap;
-    bool any;
-    uint8_t required;
-    JSValue acc;
-
-    /* The texts processed so far, by node: `tab` is an open-addressed index (position + 1) into `texts`. */
-    ItText *texts;
-    size_t texts_n, texts_cap;
-    uint32_t *tab;
-    size_t tab_cap;
-    char *bytes;
-    size_t bytes_n, bytes_cap;
-
-    /* The context being processed: its block container (NULL for none), the box the walk is in and the next
-       member of that box's sequence. */
-    lxb_dom_element_t *container, *in;
-    BoxTreeChild at;
-    bool first;               /* `at` is not read yet: the first member of `in` */
-    /* The characters being processed: a Text node (`text`, its record at `texts_n - 1`) or a generated box's. */
-    const lxb_dom_node_t *text;
-    lxb_dom_element_t *generated;
-    size_t pos;
-    WhiteSpaceRules rules;
-    TextTransform transform;
-    uint32_t last_cp;         /* the context's character before, for text_transform_piece */
-    bool in_run;              /* css-text-3 §4.1.1: the character before was a collapsible space */
-    bool line_start;          /* nothing rendered since the line's beginning */
-    bool pending;             /* the context's last byte is a collapsible space no content has followed */
-    size_t pending_text;      /* the record holding that byte, or SIZE_MAX for a generated box's */
-} ItState;
+typedef InnerTextItem ItText;
+typedef InnerTextRun ItState;
 
 static void it_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
@@ -234,6 +188,13 @@ static void it_context_begin(ItState *s, lxb_dom_element_t *container)
     s->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
 }
 
+/* Whether the character at `unit` of the text held is outside the selection being collected, which cuts its node. */
+static bool it_character_is_out(const ItState *s)
+{
+    return (s->text == s->range.start_node && s->unit < s->range.start) ||
+           (s->text == s->range.end_node && s->unit >= s->range.end);
+}
+
 /* One rendered character of the text held, its bytes `put[0, n)`. */
 static void it_character(JSContext *ctx, ItState *s, uint32_t cp, const char *put, size_t n)
 {
@@ -260,7 +221,7 @@ static void it_character(JSContext *ctx, ItState *s, uint32_t cp, const char *pu
         it_content(s);
         break;
     }
-    if (own == SIZE_MAX) return;
+    if (own == SIZE_MAX || (s->bounded && s->text != NULL && it_character_is_out(s))) return;
     it_append(ctx, &s->bytes, &s->bytes_n, &s->bytes_cap, put, n);
     s->texts[own].len += n;
 }
@@ -304,6 +265,7 @@ static void it_characters(JSContext *ctx, ItState *s)
             uint32_t cp = (uint32_t)lxb_encoding_decode_valid_utf_8_single(&q, data + len);
 
             it_character(ctx, s, cp, (const char *)p, (size_t)(q - p));
+            s->unit += cp > 0xFFFF ? 2 : 1;
             s->pos += (size_t)(q - p);
             s->last_cp = cp;
             stint++;
@@ -320,6 +282,7 @@ static void it_characters(JSContext *ctx, ItState *s)
             }
             if (n > 0) s->last_cp = c[n - 1].cp;
             free(c);
+            s->unit += units;
             stint += units;
         }
     }
@@ -376,6 +339,7 @@ static bool it_context_step(JSContext *ctx, ItState *s)
         s->rules = white_space_rules(s->generated);
         s->transform = text_transform_of(s->generated);
         s->pos = 0;
+        s->unit = 0;
     } else if (dom_node_is_text(s->at.node)) {
         lxb_dom_node_t *p = flat_tree_parent(s->at.node);
 
@@ -385,6 +349,7 @@ static bool it_context_step(JSContext *ctx, ItState *s)
         s->rules = white_space_rules(lxb_dom_interface_element(p));
         s->transform = text_transform_of(lxb_dom_interface_element(p));
         s->pos = 0;
+        s->unit = 0;
     } else if (s->at.node->type == LXB_DOM_NODE_TYPE_ELEMENT) {
         el = lxb_dom_interface_element(s->at.node);
         if (!cssom_style_ask(el)) return false;
@@ -767,6 +732,27 @@ static void it_advance(ItState *s)
     s->leaving = true;
 }
 
+/* Whether `n`, about to be entered, is outside the selection being collected, with all it holds. */
+static bool it_is_out(const ItState *s, const lxb_dom_node_t *n)
+{
+    const PagePlace before = { n->parent, node_index(n) }, after = { n->parent, before.offset + 1 };
+
+    return s->bounded && (page_place_compare(after, (PagePlace){ s->range.start_node, s->range.start }) <= 0 ||
+                          page_place_compare(before, (PagePlace){ s->range.end_node, s->range.end }) >= 0);
+}
+
+/* The line breaks a block or a paragraph `n` asks for as it is entered or left. A selection's copy has one before a paragraph
+   and two after it, and none for a block it ends in (Chrome 159.0.8154.112's TextIterator). */
+static void it_block_break(ItState *s, const lxb_dom_node_t *n, uint8_t count)
+{
+    if (s->bounded && s->leaving &&
+        page_place_compare((PagePlace){ n->parent, node_index(n) + 1 }, (PagePlace){ s->range.end_node, s->range.end }) > 0)
+        return;
+    if (s->bounded && !s->leaving) count = 1;
+    if (s->bounded && !s->any && s->leaving) s->required = 1;
+    it_emit_required(s, count);
+}
+
 /* One node of the walk over the element's DOM descendants, entered or left, or one step of the context a Text node
    met is in. */
 static ItStep it_step(JSContext *ctx, ItState *s)
@@ -777,6 +763,10 @@ static ItStep it_step(JSContext *ctx, ItState *s)
     thread_work_charge(THREAD_WORK_DOM_WALK, 1);
     if (s->container != NULL) return it_context_step(ctx, s) ? IT_MORE : IT_NOT_YET;
     if (n == s->root) return IT_DONE;
+    if (!s->leaving && it_is_out(s, n)) {
+        it_advance(s);
+        return IT_MORE;
+    }
     if (s->raw) {
         if (!s->leaving) {
             if (dom_node_is_text(n)) {
@@ -807,7 +797,8 @@ static ItStep it_step(JSContext *ctx, ItState *s)
             }
         } else {
             p = flat_tree_parent(n);
-            if (css_computed_keyword_is(lxb_dom_interface_element(p), "visibility", CSS_KEYWORD_VISIBLE))
+            if (css_computed_keyword_is(lxb_dom_interface_element(p), "visibility", CSS_KEYWORD_VISIBLE) &&
+                (!s->bounded || page_place_selectable(n)))
                 it_emit_text(ctx, s, n, s->bytes + t->off, t->len);
         }
         it_advance(s);
@@ -873,10 +864,10 @@ static ItStep it_step(JSContext *ctx, ItState *s)
         }
         break;
     case IT_ADDS_LINE_BREAK:
-        it_emit_required(s, 1);
+        it_block_break(s, n, 1);
         break;
     case IT_ADDS_PARAGRAPH:
-        it_emit_required(s, 2);
+        it_block_break(s, n, 2);
         break;
     }
     if (!s->leaving && it_descends(el)) {
@@ -968,6 +959,63 @@ static int js_inner_text_get(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     *presult = s->acc;
     s->acc = JS_UNDEFINED;
     return JS_STEP_DONE;
+}
+
+void inner_text_run_visit(JSContext *ctx, InnerTextRun *s, JSStepVisit *v) { it_visit(ctx, s, v); }
+
+int inner_text_selection_run(JSContext *ctx, JSStepHdr *hdr, InnerTextRun *s, const SelectionPoints *range, JSValue *text)
+{
+    lxb_dom_node_t *root = range->start_node;
+    LayoutJobDrive d;
+    ItStep r = IT_MORE;
+    int rc;
+
+    while (root->type != LXB_DOM_NODE_TYPE_ELEMENT ||
+           (root != range->end_node && !node_is_inclusive_ancestor(root, range->end_node))) {
+        root = root->parent;
+        CHECK(root != NULL, "a selection's points share no element");
+    }
+    if (s->job == NULL) {
+        s->acc = JS_UNDEFINED;
+        rc = style_change_event_run_for(ctx, hdr, &s->walk, root);
+        if (rc) return rc;
+        s->bounded = true;
+        s->range = *range;
+        s->job = layout_job_new();
+    }
+    rc = layout_job_fork(ctx, hdr, s->job);
+    if (rc) return rc;
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
+    layout_job_enter(s->job);
+    if (layout_job_drive_begin_resting(&d) && (s->begun || it_begin(ctx, s, lxb_dom_interface_element(root))))
+        while (!layout_job_allowance_spent() && (r = it_step(ctx, s)) == IT_MORE) {}
+    layout_job_drive_end(&d);
+    layout_job_leave(s->job);
+    rest_unit_end();
+    if (layout_job_declined(s->job)) {
+        rc = layout_job_fork(ctx, hdr, s->job);
+        return rc ? rc : JS_STEP_YIELD;
+    }
+    if (r != IT_DONE) {
+        layout_job_rested(s->job);
+        return JS_STEP_YIELD;
+    }
+    /* The breaks of the blocks the selection goes past the end of. */
+    if (s->required > 0) it_append(ctx, &s->out, &s->out_n, &s->out_cap, "\n\n", s->required);
+    *text = JS_NewStringLen(ctx, s->out_n ? s->out : "", s->out_n);
+    CHECK(!JS_IsException(*text), "a selection's text could not be allocated");
+    if (!JS_IsUndefined(s->acc)) {
+        *text = concolic_string_concat(ctx, s->acc, *text);
+        s->acc = JS_UNDEFINED;
+    }
+    layout_job_free(s->job);
+    if (s->walk != NULL) style_change_walk_destroy(ctx, s->walk);
+    js_free(ctx, s->out);
+    js_free(ctx, s->texts);
+    js_free(ctx, s->tab);
+    js_free(ctx, s->bytes);
+    *s = (InnerTextRun){ .acc = JS_UNDEFINED };
+    return 0;
 }
 
 static const IdlStepDecl IT_GET_STEP = {
