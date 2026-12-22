@@ -602,7 +602,7 @@ JSValue input_value_set(JSContext *ctx, JSValueConst wrap, JSValueConst val)
         JSValue now;
 
         JSValue old = JS_UNINITIALIZED;
-        bool has_cursor = text_control_selection_applies(lxb_dom_interface_node(el));
+        bool has_cursor = text_control_selection_has_cursor(lxb_dom_interface_node(el));
 
         /* Steps 1-4: let oldValue be the element's value, set the element's value to the new value, set the
            DIRTY VALUE FLAG, and invoke the value sanitization algorithm. Storing the element's own value IS
@@ -619,9 +619,8 @@ JSValue input_value_set(JSContext *ctx, JSValueConst wrap, JSValueConst val)
                that still fits — then step 5: "If the element's value (after applying the value sanitization
                algorithm) is different from oldValue, AND THE ELEMENT HAS A TEXT ENTRY CURSOR POSITION, move the
                text entry cursor position to the end of the text control, unselecting any selected text and
-               resetting the selection direction to \"none\"." The second conjunct is what `has_cursor` is: the
-               offset members apply only to the five text states, and a `type=number` assignment therefore runs
-               neither of these. */
+               resetting the selection direction to \"none\"." The second conjunct is what `has_cursor` is, so a
+               `type=number` assignment runs neither of these. */
             JSValue after = input_value_get(ctx, wrap);
 
             text_control_selection_value_changed(ctx, wrap);
