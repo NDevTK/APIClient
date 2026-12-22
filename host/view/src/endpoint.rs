@@ -192,6 +192,8 @@ pub struct ObservedRow {
     pub key: GroupKey,
     /// The records' endpoint that takes these requests' address, where one does, whose row names this one.
     pub group: Option<GroupKey>,
+    /// As GroupRow's.
+    pub split: Vec<usize>,
     /// The first of RequestKind's order that one of its requests is.
     pub kind: RequestKind,
     pub exchanges: u64,
@@ -223,4 +225,6 @@ pub struct GroupRow {
     pub params: Vec<GroupParam>,
     /// What the person's page sent here, by its own addresses' endpoints, which stand as their own rows.
     pub observed: Vec<GroupKey>,
+    /// The segments that are their own bytes because the reader split the guess that grouped them.
+    pub split: Vec<usize>,
 }

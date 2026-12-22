@@ -792,6 +792,7 @@ mod tests {
                 security: 0,
                 params: vec![],
                 observed: vec![],
+                split: vec![],
             })));
         }
         feed.upsert(row);
@@ -827,6 +828,7 @@ mod tests {
                 operation: None,
             },
             group: None,
+            split: vec![],
             kind,
             exchanges: 3,
             requests: vec![ObservedRequest {
@@ -1056,6 +1058,7 @@ mod tests {
                 security: 0,
                 params: vec![],
                 observed,
+                split: vec![],
             }
         };
         let one = group("orders", &[1, 2, 3], vec![page.key.clone()]);
