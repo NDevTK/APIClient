@@ -326,6 +326,44 @@ JSValue data_transfer_new_for_drag(JSContext *ctx, JSValueConst files, DragDataS
     return dt_new(ctx, store_new(ctx, mode, items), drop_effect, effect_allowed);
 }
 
+JSValue data_transfer_new_for_clipboard(JSContext *ctx, JSValueConst text)
+{
+    JSValue items = JS_NewArray(ctx);
+
+    CHECK(!JS_IsException(items), "DataTransfer: OOM building a clipboard's data store");
+    if (JS_IsString(text))
+        JS_DefinePropertyValueUint32(ctx, items, 0, item_new(ctx, "text", JS_NewString(ctx, "text/plain"),
+                                                             JS_DupValue(ctx, text)), JS_PROP_C_W_E);
+    return dt_new(ctx, store_new(ctx, JS_IsUndefined(text) ? DND_MODE_READ_WRITE : DND_MODE_READ_ONLY, items), "none",
+                  "uninitialized");
+}
+
+bool data_transfer_close(JSContext *ctx, JSValueConst dt, JSValue *text)
+{
+    JSValue slots = dt_slot(ctx, dt, g_dt_atom), store = dt_store(ctx, slots), items;
+    uint32_t n, i;
+
+    DCHECK(!JS_IsUndefined(store), "a clipboard event's data store was closed twice");
+    items = rec_get(ctx, store, "items");
+    n = arr_len(ctx, items);
+    *text = JS_UNDEFINED;
+    for (i = 0; i < n; i++) {
+        JSValue item = JS_GetPropertyUint32(ctx, items, i);
+
+        if (drop_text_of_type(ctx, item, "text/plain")) {
+            JS_FreeValue(ctx, *text);
+            *text = rec_get(ctx, item, "data");
+        }
+        JS_FreeValue(ctx, item);
+    }
+    JS_FreeValue(ctx, items);
+    JS_FreeValue(ctx, store);
+    dt_update_types(ctx, slots, JS_UNDEFINED);
+    rec_set(ctx, slots, "store", JS_UNDEFINED);
+    JS_FreeValue(ctx, slots);
+    return n > 0;
+}
+
 /* `new DataTransfer()`: "Set the drag data store's item list to be an empty list. Set the drag data store's
    mode to read/write mode. Set the dropEffect and effectAllowed to \"none\"." */
 static JSValue js_dt_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
