@@ -87,6 +87,20 @@ fn server_claim(attack: &Value) -> Read<bool> {
     Ok(claims)
 }
 
+/// How many things the PoC `o` states rests on besides the payload's delivery: the state its path assumed, the
+/// victim's acts, the source its delivery needs set beforehand, the sources it pins and each step that claims
+/// what the server answers.
+pub fn relies_on(o: &Map<String, Value>) -> usize {
+    let listed = |key: &str| o.get(key).and_then(Value::as_array).map_or(0, Vec::len);
+    listed("assumes")
+        + listed("acts")
+        + listed("pinnedSources")
+        + usize::from(o.contains_key("precondition"))
+        + o.get("attack").and_then(Value::as_array).map_or(0, |s| {
+            s.iter().filter(|s| s.get("serverClaim").is_some()).count()
+        })
+}
+
 /// The class a fire of a search into `sink` files.
 pub fn class_of(sink: &str) -> RecordClass {
     if sink == REQUEST_SINK {
