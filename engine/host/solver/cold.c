@@ -3213,7 +3213,8 @@ static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 /* The reply records a member's register names (solver/reply_record.h), each written once per document before the
    member's record: `R<id>,<method>,<mode>,<referrer policy>,<referrer>,<url>,<credentials>,<has body>,<body
    digest>,<askers>,<reach>,<prov>,<driven>,<how>,<grants>,<reply>`, its strings in hex (`-` for none), the digest
-   as 64 hex digits and the reply as one cross-session graph at the baseline's floor, in ascending id. A reply no name
+   as 64 hex digits and the reply as one cross-session graph at the baseline's floor, in ascending id; or
+   `R<id>,=<first>` for a record that says what the older record `first` does (reply_record_first). A reply no name
    reaches is the member's gap `register reply record` and its kind. */
 static ParkPtrMap g_park_replies;
 static void park_reply_render(ParkPut put, void *arg, uint64_t id, const ReplyRecordKey *k, const char *askers,
@@ -3245,6 +3246,13 @@ static void park_reply_render(ParkPut put, void *arg, uint64_t id, const ReplyRe
     /* No grant is `-`: a hex field is never empty. */
     park_put_name(put, arg, *grants ? grants : NULL);
 }
+static void park_reply_same_render(ParkPut put, void *arg, uint64_t id, uint64_t first)
+{
+    char b[64];
+    int w = snprintf(b, sizeof b, "R%llu,=%llu", (unsigned long long)id, (unsigned long long)first);
+
+    put(b, (size_t)w, arg);
+}
 static void park_rec_reply(uint64_t id, ParkCrossKinds *k)
 {
     const ReplyRecord *r;
@@ -3255,6 +3263,18 @@ static void park_rec_reply(uint64_t id, ParkCrossKinds *k)
 
     DCHECK(!park_map_get(&g_park_replies, PARK_SERIAL_KEY(id)), "a reply record was asked to be written twice");
     r = reply_record_by_id(id);
+    if (reply_record_first(r) != id) {
+        const uint64_t first = reply_record_first(r), written = park_map_get(&g_park_replies, PARK_SERIAL_KEY(first));
+
+        DCHECK(written != 0, "a reply record says what an older one does that the document has not reached — the "
+                             "records are written in ascending id");
+        park_map_put(&g_park_replies, PARK_SERIAL_KEY(id), written);
+        if (written == 2) { park_cross_kind(k, "register reply record unwritten"); return; }
+        park_open_rec();
+        park_reply_same_render(park_put_doc, NULL, id, first);
+        g_parked_census.replies++;
+        return;
+    }
     park_vals_put(&pv, reply_record_reply(pending_ctx(), r));
     b = park_slot_bytes(&pv, 0, "register reply record", k, &len);
     park_vals_free(&pv);
@@ -5066,9 +5086,29 @@ static bool park_standing_same(JSValueConst reg, const char *standing, int n)
 typedef struct { uint64_t *from, *to; long n, cap; } ParkReplies;
 static uint64_t park_reply_id(const ParkReplies *pr, uint64_t from)
 {
-    for (long i = 0; i < pr->n; i++)
-        if (pr->from[i] == from) return pr->to[i];
-    return 0;
+    long lo = 0, hi = pr->n;
+
+    while (lo < hi) {   /* `from` ascends (park_reply_named) */
+        const long mid = lo + (hi - lo) / 2;
+
+        if (pr->from[mid] < from) lo = mid + 1; else hi = mid;
+    }
+    return lo < pr->n && pr->from[lo] == from ? pr->to[lo] : 0;
+}
+/* Names the document's reply record `from` as this session's `to`. */
+static void park_reply_named(ParkReplies *pr, uint64_t from, uint64_t to)
+{
+    CHECK(pr->n == 0 || from > pr->from[pr->n - 1],
+          "cold: an 'R' record names an older reply than the one before it — the park writes them in ascending id, so "
+          "the ids this store issues keep their arrival order");
+    if (pr->n == pr->cap) {
+        pr->cap = pr->cap ? pr->cap * 2 : 16;
+        pr->from = realloc(pr->from, sizeof *pr->from * (size_t)pr->cap);
+        pr->to = realloc(pr->to, sizeof *pr->to * (size_t)pr->cap);
+        CHECK(pr->from && pr->to, "cold: OOM holding a resume's reply records");
+    }
+    pr->from[pr->n] = from;
+    pr->to[pr->n++] = to;
 }
 
 /* A 'b', 'h', 'p' or 'e' record read at a resume (cold.h's ColdResumed): under the same build, rebuilt against this
@@ -6087,8 +6127,35 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
     char *str[6], *askers, *grants;
     ReplyRecordKey k = { 0 };
     int reach, prov, driven, how;
+    uint64_t here_id;
 
     CHECK(park_reply_id(pr, id) == 0, "cold: two 'R' records name one reply record");
+    if (end - q > 1 && q[0] == ',' && q[1] == '=') {
+        const char *t = q + 2;
+        const uint64_t first = (uint64_t)park_field_i64(&t, end, 1, INT64_MAX);
+        const uint64_t here = park_reply_id(pr, first);
+        const ReplyRecord *r;
+        ParkBuf w = { 0 };
+        JSValue reply;
+
+        CHECK(t == end && first < id, "cold: an 'R' record says what a record does that is no older one");
+        c->replies++;
+        if (!c->same_build) { c->replies_skipped++; return; }
+        CHECK(here != 0, "cold: an 'R' record says what a record does that no 'R' record before it wrote");
+        r = reply_record_by_id(here);
+        reply_record_key(r, &k);
+        reply = reply_record_reply(ctx, r);
+        here_id = reply_record_add(ctx, &k, reply_record_askers(r), reply_record_reach(r), reply_record_prov(r),
+                                   reply_record_driven(r), reply_record_how(r), reply_record_grants(r), reply);
+        JS_FreeValue(ctx, reply);
+        DCHECK(reply_record_first(reply_record_by_id(here_id)) == here,
+               "a reply record read back holds another answer than the record it repeats");
+        park_reply_named(pr, id, here_id);
+        park_reply_same_render(park_put_buf, &w, id, first);
+        park_render_compare(&w, p, end, &c->replies_identical, &c->replies_differ);
+        free(w.b);
+        return;
+    }
     for (int i = 0; i < 6; i++) str[i] = park_next_text(&q, end, true);
     if (!str[2]) str[2] = reclaim_strdup("");
     k = (ReplyRecordKey){ str[0], str[1], str[2], str[3], str[4], str[5], (int)park_next_i64(&q, end, 0, 1), { 0 } };
@@ -6131,21 +6198,11 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
 
         memcpy(&n_roots, bytes, 4);
         CHECK(n_roots == 1, "cold: an 'R' record's reply is not one value");
-        CHECK(pr->n == 0 || id > pr->from[pr->n - 1],
-              "cold: an 'R' record names an older reply than the one before it — the park writes them in ascending "
-              "id, so the ids this store issues keep their arrival order");
         JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
         CHECK(JS_FlowGraphCrossRead(ctx, bytes, len, &rx, &reply, 1) >= 0 && (JS_IsObject(reply) || JS_IsNull(reply)),
               "cold: an 'R' record's reply does not read in this instance as a reply record or the network error");
         JS_SetFlowGen(gen);
-        if (pr->n == pr->cap) {
-            pr->cap = pr->cap ? pr->cap * 2 : 16;
-            pr->from = realloc(pr->from, sizeof *pr->from * (size_t)pr->cap);
-            pr->to = realloc(pr->to, sizeof *pr->to * (size_t)pr->cap);
-            CHECK(pr->from && pr->to, "cold: OOM holding a resume's reply records");
-        }
-        pr->from[pr->n] = id;
-        pr->to[pr->n++] = reply_record_add(ctx, &k, askers, reach, prov, driven, (ReplyHow)how, grants, reply);
+        park_reply_named(pr, id, reply_record_add(ctx, &k, askers, reach, prov, driven, (ReplyHow)how, grants, reply));
         born->limit = born->n;
         born->cell_limit = born->n_cells;
         again = JS_FlowGraphCrossWrite(ctx, &reply, 1, 0, &wx, &again_len);

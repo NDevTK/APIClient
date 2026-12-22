@@ -6,6 +6,7 @@
 
 #include "check.h"
 #include "core/crypto/secure_hash.h"
+#include "solver/buckets.h"
 #include "solver/pending.h"   /* the PROV_ values a record's reach and grade are stated in */
 #include "solver/reclaim.h"
 
@@ -105,15 +106,23 @@ typedef struct ReplyKeyNode {
    record crosses it to another session, solver/cold.c). Next diff builds: the store's relocation of a record's
    bytes under RAM pressure. Absence shows as: instance memory that grows with the bytes of every distinct reply
    body answered (solver/reply_bytes.h shares a body's bytes between records). */
-struct ReplyRecord {
-    uint64_t id;
+typedef struct ReplyAnswer {
+    struct ReplyAnswer *next;
+    uint32_t hash;
+    uint64_t first;           /* the oldest record that holds it */
     ReplyKeyNode *key;
-    long seq;
     char *askers;
     int reach, prov, driven;
     ReplyHow how;
     char *grants;
     JSValue reply;
+} ReplyAnswer;
+BUCKETS_DEFINE(ReplyAnswerBuckets, ReplyAnswer, reclaim_calloc)
+
+struct ReplyRecord {
+    uint64_t id;
+    long seq;
+    const ReplyAnswer *a;
 };
 
 /* Records by id: `g_recs[id - 1]`. */
@@ -121,6 +130,8 @@ static ReplyRecord **g_recs;
 static uint64_t g_recs_n, g_recs_cap;
 static ReplyKeyNode **g_keys;
 static uint32_t g_key_buckets, g_key_n;
+static ReplyAnswerBuckets g_answers;
+static size_t g_answers_n;
 
 static uint32_t reply_hash_bytes(const char *s, size_t n, uint32_t h) {
     for (size_t i = 0; i < n; i++) { h ^= (unsigned char)s[i]; h *= 16777619u; }
@@ -191,6 +202,58 @@ static char *reply_copy(const char *s) {
     return c;
 }
 
+/* Whether two replies are one value: the network error, or one record of the host's. */
+static int reply_same(JSValueConst a, JSValueConst b) {
+    if (JS_IsNull(a) || JS_IsNull(b)) return JS_IsNull(a) && JS_IsNull(b);
+    return JS_VALUE_GET_PTR(a) == JS_VALUE_GET_PTR(b);
+}
+
+/* Doubles the answers' table once it holds one per bucket. */
+static void reply_answers_grow(void) {
+    ReplyAnswerBuckets t = { 0 };
+
+    if (g_answers_n < g_answers.cap) return;
+    CHECK(ReplyAnswerBuckets_make(&t, g_answers.cap ? 2 * g_answers.cap : 64), "engine: OOM growing the reply answers");
+    for (size_t i = 0; i < g_answers.cap; i++) {
+        ReplyAnswer **from = ReplyAnswerBuckets_at(&g_answers, i), *a;
+
+        while ((a = *from) != NULL) {
+            ReplyAnswer **to = ReplyAnswerBuckets_at(&t, a->hash & (t.cap - 1));
+
+            *from = a->next;
+            a->next = *to;
+            *to = a;
+        }
+    }
+    ReplyAnswerBuckets_free(&g_answers);
+    g_answers = t;
+}
+
+/* The answer these state to `node`'s request, made for the record `id` where no record held it. */
+static const ReplyAnswer *reply_answer_of(JSContext *ctx, ReplyKeyNode *node, uint64_t id, const char *askers, int reach,
+                                          int prov, int driven, ReplyHow how, const char *grants, JSValueConst reply) {
+    const uintptr_t of[] = { (uintptr_t)node, JS_IsNull(reply) ? 0 : (uintptr_t)JS_VALUE_GET_PTR(reply) };
+    uint32_t h = reply_hash_bytes((const char *)of, sizeof of, 2166136261u);
+    ReplyAnswer *a, **at;
+
+    reply_answers_grow();
+    at = ReplyAnswerBuckets_at(&g_answers, h & (g_answers.cap - 1));
+    for (a = *at; a; a = a->next)
+        if (a->key == node && reply_same(a->reply, reply) && a->reach == reach && a->prov == prov &&
+            a->driven == driven && a->how == how && !strcmp(a->askers, askers) && !strcmp(a->grants, grants))
+            return a;
+    a = reclaim_calloc(1, sizeof *a);
+    CHECK(a != NULL, "engine: OOM recording a reply");
+    *a = (ReplyAnswer){ .hash = h, .first = id, .key = node, .askers = reply_copy(askers), .reach = reach,
+                        .prov = prov, .driven = driven, .how = how, .grants = reply_copy(grants),
+                        .reply = JS_DupValue(ctx, reply) };
+    at = ReplyAnswerBuckets_at(&g_answers, h & (g_answers.cap - 1));
+    a->next = *at;
+    *at = a;
+    g_answers_n++;
+    return a;
+}
+
 uint64_t reply_record_add(JSContext *ctx, const ReplyRecordKey *k, const char *askers, int reach, int prov,
                           int driven, ReplyHow how, const char *grants, JSValueConst reply) {
     ReplyKeyNode *node;
@@ -230,15 +293,8 @@ uint64_t reply_record_add(JSContext *ctx, const ReplyRecordKey *k, const char *a
     r = reclaim_calloc(1, sizeof *r);
     CHECK(r != NULL, "engine: OOM recording a reply");
     r->id = g_recs_n + 1;
-    r->key = node;
     r->seq = node->n;
-    r->askers = reply_copy(askers);
-    r->reach = reach;
-    r->prov = prov;
-    r->driven = driven;
-    r->how = how;
-    r->grants = reply_copy(grants);
-    r->reply = JS_DupValue(ctx, reply);
+    r->a = reply_answer_of(ctx, node, r->id, askers, reach, prov, driven, how, grants, reply);
     if (node->n == node->cap) {
         node->cap = node->cap ? node->cap * 2 : 2;
         node->recs = reclaim_realloc(node->recs, (size_t)node->cap * sizeof *node->recs);
@@ -281,16 +337,18 @@ const ReplyRecord *reply_record_by_key(const ReplyRecordKey *k, long seq) {
 }
 
 uint64_t    reply_record_id(const ReplyRecord *r)     { return r->id; }
+uint64_t    reply_record_first(const ReplyRecord *r)  { return r->a->first; }
+size_t      reply_record_answers(void)                { return g_answers_n; }
 long        reply_record_seq(const ReplyRecord *r)    { return r->seq; }
-const char *reply_record_askers(const ReplyRecord *r) { return r->askers; }
-int         reply_record_reach(const ReplyRecord *r)  { return r->reach; }
-int         reply_record_prov(const ReplyRecord *r)   { return r->prov; }
-int         reply_record_driven(const ReplyRecord *r) { return r->driven; }
-ReplyHow    reply_record_how(const ReplyRecord *r)    { return r->how; }
-const char *reply_record_grants(const ReplyRecord *r) { return r->grants; }
-JSValue     reply_record_reply(JSContext *ctx, const ReplyRecord *r) { return JS_DupValue(ctx, r->reply); }
+const char *reply_record_askers(const ReplyRecord *r) { return r->a->askers; }
+int         reply_record_reach(const ReplyRecord *r)  { return r->a->reach; }
+int         reply_record_prov(const ReplyRecord *r)   { return r->a->prov; }
+int         reply_record_driven(const ReplyRecord *r) { return r->a->driven; }
+ReplyHow    reply_record_how(const ReplyRecord *r)    { return r->a->how; }
+const char *reply_record_grants(const ReplyRecord *r) { return r->a->grants; }
+JSValue     reply_record_reply(JSContext *ctx, const ReplyRecord *r) { return JS_DupValue(ctx, r->a->reply); }
 void reply_record_key(const ReplyRecord *r, ReplyRecordKey *k) {
-    const ReplyKeyNode *n = r->key;
+    const ReplyKeyNode *n = r->a->key;
 
     *k = (ReplyRecordKey){ n->method, n->mode, n->referrer_policy, n->referrer, n->url, n->credentials, n->has_body,
                            { 0 } };
@@ -376,12 +434,20 @@ long reply_trail_rows_now(void)   { return g_trail_now; }
 void reply_record_reset(JSContext *ctx) {
     DCHECK(g_trail_now == 0,
            "a reply trail row outlived the frontier — every flow releases its trail when it is released");
-    for (uint64_t i = 0; i < g_recs_n; i++) {
-        JS_FreeValue(ctx, g_recs[i]->reply);
-        free(g_recs[i]->askers);
-        free(g_recs[i]->grants);
-        free(g_recs[i]);
+    for (uint64_t i = 0; i < g_recs_n; i++) free(g_recs[i]);
+    for (size_t i = 0; i < g_answers.cap; i++) {
+        ReplyAnswer **from = ReplyAnswerBuckets_at(&g_answers, i), *a;
+
+        while ((a = *from) != NULL) {
+            *from = a->next;
+            JS_FreeValue(ctx, a->reply);
+            free(a->askers);
+            free(a->grants);
+            free(a);
+        }
     }
+    ReplyAnswerBuckets_free(&g_answers);
+    g_answers_n = 0;
     for (uint32_t i = 0; i < g_key_buckets; i++)
         while (g_keys[i]) {
             ReplyKeyNode *n = g_keys[i];
