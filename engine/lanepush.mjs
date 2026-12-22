@@ -6,8 +6,8 @@
  * It moves that branch and no other: `main` and the session branch are engine/publish.mjs's. A lane rewrites its own
  * history, so where <rev> does not descend from the branch's tip the branch gets a commit that has <rev>'s tree and
  * both as parents. The branch only moves forward, nothing is forced, and <rev> itself is what the runners test.
- * Results are ci/<rev>/{fixtures,wpt}.md on ci-results, and engine/getbuild.mjs fetches what --build names. With no list
- * it only pushes. */
+ * `--docs all --replay changed` is the run before a range lands. Results are ci/<rev>/{fixtures,wpt}.md on
+ * ci-results, and engine/getbuild.mjs fetches what --build names. With no list it only pushes. */
 import { execFileSync, spawnSync } from "node:child_process";
 
 const die = (...m) => { console.error("[lanepush] " + m.join("\n[lanepush] ")); process.exit(2); };
@@ -49,7 +49,7 @@ console.log(`[lanepush] ${branch} holds ${sha}`);
 
 const run = (workflow, inputs) => {
   const r = spawnSync("gh", ["api", "-X", "POST", `repos/{owner}/{repo}/actions/workflows/${workflow}/dispatches`, "-f", "ref=main",
-                             ...Object.entries({ ref: sha, ...inputs }).flatMap(([k, v]) => ["-f", `inputs[${k}]=${v}`])],
+                             ...Object.entries({ ref: sha, ...(workflow === "wpt.yml" ? {} : { lane: opt.lane }), ...inputs }).flatMap(([k, v]) => ["-f", `inputs[${k}]=${v}`])],
                       { stdio: "inherit" });
   if (r.status !== 0) die(`${workflow} was not started`);
   console.log(`[lanepush] ${workflow} started for ${sha.slice(0, 9)}: ${JSON.stringify(inputs)}`);

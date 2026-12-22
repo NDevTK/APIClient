@@ -1,11 +1,10 @@
-# The native dev fixture binary built once and its documents run over many runners. A push to the session branch (a
-# candidate, engine/publish.mjs --candidate) runs every document, and replays the ones whose fixture the range changed.
-# The table is ci/<sha>/fixtures.md on the ci-results branch.
+# The native dev fixture binary built once and its documents run over many runners. Started by engine/lanepush.mjs and by
+# nothing else: a lane names the documents its change reaches, and a range that is about to land runs every one and
+# replays the ones whose fixture it changed (`--docs all --replay changed`). No push starts it, since a range that passed
+# is the same range on main. The table is ci/<sha>/fixtures.md on the ci-results branch.
 name: fixtures
 
 on:
-  push:
-    branches: ["claude/hard-problems-workarounds-m5ey5o"]
   workflow_dispatch:
     inputs:
       ref:
@@ -15,14 +14,11 @@ on:
         description: "Documents, separated by spaces (name@2000 for a work quantum); `all`, or empty for none"
         default: all
       replay:
-        description: "Documents to park and resume as well; `all`, or empty for none"
+        description: "Documents to park and resume as well; `all`, `changed` for the fixtures the range changed, or empty for none"
         default: ""
-
-# A push takes the place of one still waiting. A dispatched run stands alone: its list of documents can pass the length a group
-# name may have, and such a run ends with no job.
-concurrency:
-  group: fixtures-${{ github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: false   # a run in progress ends with its table; only a waiting one is replaced
+      lane:
+        description: "Whose compiled objects to start from (engine/lanepush.mjs --lane)"
+        default: main
 
 permissions:
   contents: read
@@ -44,7 +40,7 @@ jobs:
       - name: Revision
         shell: bash
         env:
-          REF: ${{ inputs.ref || github.sha }}
+          REF: ${{ inputs.ref }}
         run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
       - uses: actions/setup-node@v4
         with:
@@ -56,8 +52,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: engine/.work/obj
-          key: native-obj-${{ github.sha }}-${{ github.run_id }}
-          restore-keys: native-obj-
+          key: obj-native-${{ inputs.lane }}-${{ github.run_id }}
+          restore-keys: |
+            obj-native-${{ inputs.lane }}-
+            obj-native-main-
+            obj-native-
       - name: Build
         shell: bash
         run: node engine/build.mjs native
@@ -72,16 +71,15 @@ jobs:
         id: lists
         shell: bash
         env:
-          DOCS: ${{ github.event_name == 'push' && 'all' || inputs.docs }}
+          DOCS: ${{ inputs.docs }}
           REPLAY: ${{ inputs.replay }}
-          EVENT: ${{ github.event_name }}
         run: |
           mkdir -p "$RUNNER_TEMP/bin"; d="$RUNNER_TEMP/bin"
           cp engine/host/out/qjs-native-none "$d/"
           (cd engine/host && ./out/qjs-native-none --list-docs) | tr ' ' '\n' | grep . > "$d/every"
           list() { if [ "$1" = all ]; then cat "$d/every"; else tr ' ' '\n' <<< "$1" | grep . || true; fi; }
           list "$DOCS" > "$d/docs"
-          if [ "$EVENT" = push ]; then
+          if [ "$REPLAY" = changed ]; then
             git diff --name-only "$(git merge-base origin/main HEAD)" HEAD -- 'engine/host/fixture/*' \
               | sed 's,.*/,,; s/\.[ch]$//' | sort -u | grep -xF -f "$d/every" > "$d/replay" || true
           else
@@ -97,6 +95,18 @@ jobs:
           name: fixture-binary
           path: ${{ runner.temp }}/bin
           retention-days: 7
+
+      # The same program under the name engine/getbuild.mjs asks for, so a lane that runs it here too builds it once.
+      - name: Program
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/built"; cp engine/host/out/qjs-native-none "$RUNNER_TEMP/built/"
+          git rev-parse HEAD > "$RUNNER_TEMP/built/REVISION"; echo "ARTIFACT=native-$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: ${{ runner.temp }}/built
+          retention-days: 5
 
   run:
     needs: build
