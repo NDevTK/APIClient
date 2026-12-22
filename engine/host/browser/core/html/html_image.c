@@ -43,7 +43,6 @@
 #include "core/css/css_computed_value.h"  /* the element's image-orientation, which its layout size follows */
 #include "core/image/bitmap_image.h"      /* the reply's image data and its decoded frame */
 #include "core/image/image_decoder.h"     /* css-images-3 §4.1's natural dimensions of the reply */
-#include "core/rendering/visual_update.h"
 
 /* §4.8.4.3 "Processing model": "An image request's state is one of the following" — and the two composite
    answers the spec gives names to are derived from it rather than stored, because a stored copy of a derived
@@ -232,13 +231,6 @@ static void img_forget_data(JSContext *ctx, JSValueConst st)
     JS_SetPropertyStr(ctx, st, "pixelDensity", JS_NewFloat64(ctx, 1.0));
     JS_SetPropertyStr(ctx, st, "preferredWidth", JS_NULL);
     JS_SetPropertyStr(ctx, st, "preferredHeight", JS_NULL);
-}
-
-/* The current request of `el`, a wrapper, came to `state`, which its rendering shows. */
-static void img_state_set(JSContext *ctx, JSValueConst el, JSValueConst st, HtmlImageState state)
-{
-    st_set_int(ctx, st, "state", state);
-    visual_update_element_changed(lxb_dom_interface_element(node_of(el)));
 }
 
 /* §4.8.4.3's "upgrade the pending request to the current request": "Set the img element's current request to
@@ -806,7 +798,7 @@ static int img_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValu
            IT BECOMES A REAL WRITE THE DAY THE DELIVERY IS INCREMENTAL, because then the two steps land in
            DIFFERENT networking tasks with the scheduler in between, and `partially available` is exactly what
            §4.8.3's `complete` and §15.4.2's second rule are meant to see while the rest of the body arrives. */
-        img_state_set(ctx, el, st, HTML_IMAGE_COMPLETELY_AVAILABLE);
+        st_set_int(ctx, st, "state", HTML_IMAGE_COMPLETELY_AVAILABLE);
         /* NAMED RESIDUAL — §4.8.4.3.3 "The list of available images". WHAT IS NOT COVERED: the step between
            the two above, "Add the image to the list of available images using the key key, with the ignore
            higher-layer caching flag set", and with it §4.8.4.3.5's earlier lookup in that list. WHAT THE NEXT
@@ -843,7 +835,7 @@ static int img_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValu
        §4.8.4.3 glosses `broken` as "the user agent … cannot even decode the image enough to get the image
        dimensions", which is precisely what both arms have just established. A pending request was upgraded
        above, as both arms say. */
-    img_state_set(ctx, el, st, HTML_IMAGE_BROKEN);
+    st_set_int(ctx, st, "state", HTML_IMAGE_BROKEN);
     img_queue_fire(ctx, el, "error");
     JS_FreeValue(ctx, st);
     return JS_STEP_DONE;
@@ -1007,7 +999,7 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
     if (!selected) {
         bool named_a_source = lxb_dom_element_has_attribute(el, (const lxb_char_t *)"src", 3) ||
                               img_uses_srcset_or_picture(el);
-        img_state_set(ctx, elv, st, HTML_IMAGE_BROKEN);
+        st_set_int(ctx, st, "state", HTML_IMAGE_BROKEN);
         img_abort_both(ctx, st);
         st_set_str(ctx, st, "currentURL", "");
         if (named_a_source) img_queue_fire(ctx, elv, "error");
@@ -1022,7 +1014,7 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
     abs = img_url_absolute(ctx, selected, selected_n);
     if (!abs) {
         img_abort_both(ctx, st);
-        img_state_set(ctx, elv, st, HTML_IMAGE_BROKEN);
+        st_set_int(ctx, st, "state", HTML_IMAGE_BROKEN);
         /* "Change the current request's current URL to SELECTED SOURCE" — the string that would not parse,
            not the empty string, which is the other failure arm's answer. */
         {
@@ -1075,7 +1067,7 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
     } else {
         st_set_str(ctx, st, "currentURL", abs);
         img_req_set(ctx, st, false, started);
-        img_state_set(ctx, elv, st, HTML_IMAGE_UNAVAILABLE);
+        st_set_int(ctx, st, "state", HTML_IMAGE_UNAVAILABLE);
         img_forget_data(ctx, st);
     }
 
@@ -1171,7 +1163,7 @@ static void img_fetch_the_image(JSContext *ctx, JSValueConst elv, char *abs, int
            request if image request is the pending request". */
         if (as_pending) img_upgrade_pending(ctx, st);
         img_req_set(ctx, st, false, 0);
-        img_state_set(ctx, elv, st, HTML_IMAGE_BROKEN);
+        st_set_int(ctx, st, "state", HTML_IMAGE_BROKEN);
         img_queue_fire(ctx, elv, "error");
         free(abs);
         JS_FreeValue(ctx, st);

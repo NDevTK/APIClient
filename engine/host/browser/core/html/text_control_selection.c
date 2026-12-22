@@ -17,7 +17,6 @@
 #include "core/html/input_value.h"
 #include "core/html/text_control_selection.h"
 #include "core/idl_args.h"
-#include "core/rendering/visual_update.h"
 #include "solver/concolic.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -249,7 +248,6 @@ static void tcs_store_offset(JSContext *ctx, lxb_dom_element_t *el, const char *
 
     node_internal_slot_set(ctx, lxb_dom_interface_node(el), slot, n);
     JS_FreeValue(ctx, n);
-    visual_update_element_changed(el);
 }
 
 /* ---- §4.10.20's `select` event ---------------------------------------------------------------------------- */

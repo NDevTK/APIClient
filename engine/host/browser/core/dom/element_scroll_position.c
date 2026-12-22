@@ -13,7 +13,6 @@
 #include "core/dom/node.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/used_value.h"
-#include "core/rendering/visual_update.h"
 
 /* The two fields' names on the node's internal-slot record (core/dom/node.h), which other components share. */
 static JSAtom g_atom_x = JS_ATOM_NULL;
@@ -77,7 +76,6 @@ void element_scroll_position_set(JSContext *ctx, lxb_dom_element_t *el, double x
           JS_DefinePropertyValue(ctx, slots, g_atom_y, JS_NewFloat64(ctx, y), JS_PROP_C_W_E) >= 0,
           "an element's scroll position could not be written to its internal-slot record, which nothing but "
           "this engine can reach, freeze or give a prototype");
-    visual_update_element_changed(el);
 }
 
 void element_scroll_position_displacement(lxb_dom_element_t *el, double *dx, double *dy)

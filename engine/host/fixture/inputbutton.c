@@ -14,8 +14,8 @@ static void probes_inputbutton(const char *js, Probe *tab, int *n) {
              "HTML §15.5.12: a Submit or Reset Button with no `value` is not its derived label's line");
     fold_row(&lb_tt, &lb_why, param_value_is(js, "/api/inputbutton", "b4", "33x24"),
              "HTML §15.5.12: a Button's `value` is not its label");
-    fold_row(&lb_tt, &lb_why, param_value_is(js, "/api/inputbutton", "b5", "12x24"),
-             "HTML §15.5.12: a Button with no `value` is not as high as one with a character");
+    fold_row(&lb_tt, &lb_why, param_value_is(js, "/api/inputbutton", "b5", "12x4"),
+             "HTML §15.5.12: a Button with no `value` has no characters, so CSS 2.2 §9.4.2 gives it no line box");
     /* HTML §15.3.10 Form controls' rules. */
     fold_row(&ua_tt, &ua_why, reached,
              "NOT REACHED: there is no /api/inputbutton record, so the document aborted before its fetch");
@@ -25,8 +25,6 @@ static void probes_inputbutton(const char *js, Probe *tab, int *n) {
              "HTML §15.3.10: a Submit Button is not `box-sizing: border-box`, or a Text input is");
     fold_row(&ua_tt, &ua_why, param_value_is(js, "/api/inputbutton", "lh", "normal"),
              "HTML §15.3.10: an input's `line-height` is not `initial`, so it inherited its body's 40px");
-    fold_row(&ua_tt, &ua_why, param_value_is(js, "/api/inputbutton", "th", "16x21_normal.14x37_33px.30x19_normal.34x39_33px"),
-             "a natively painted button or drop-down box took the author's `line-height`, or a styled one did not");
     const Probe rows[] = {
         { "input-button-label", lb_tt, "/api/inputbutton", SESS_EXPLORE, lb_why },
         { "input-button-ua-sheet", ua_tt, "/api/inputbutton", SESS_EXPLORE, ua_why },

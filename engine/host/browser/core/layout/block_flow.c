@@ -19,7 +19,6 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
 #include "core/layout/box_tree.h"
-#include "core/layout/button_label.h"
 #include "core/layout/button_layout.h"
 #include "core/layout/control_text.h"
 #include "core/layout/flex_container_baseline.h"
@@ -2430,19 +2429,6 @@ static bool bf_walk_edges_ask(lxb_dom_element_t *el)
            (bf_is_flex_or_grid_item(el) || bf_is_absolutely_positioned(el) || used_value_margins_ask(el, true));
 }
 
-/* Blink's `-internal-empty-line-height: fabricated`: `el`, an input button with an empty label, has the line it would have
-   around a character. */
-static void bf_fabricate_line(lxb_dom_element_t *el, BfBox *out)
-{
-    CssPx line = css_used_line_height_px(el), a = css_font_ascent_px(el), d = css_font_descent_px(el);
-    CssPx lead = css_px_sub(line, css_px_add(a, d));
-
-    out->has_line_box = true;
-    out->baseline = css_px_add(a, css_px_atom("Blink CalculateLeadingSpace: floor(leading / 2)", &lead, 1,
-                                              floor(lead.px / 2.0)));
-    out->content_h = line;
-}
-
 static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
 {
     /* §8.3.1's THIRD and FOURTH adjoining pairs are different conditions and were one flag here, which got
@@ -2601,11 +2587,6 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
            so both of §9.4.2's ends are inside it and the pass is the whole of the choice. */
         out.baseline = pass == BF_BASELINE_FIRST ? first_baseline : last_baseline;
         out.has_line_box = any_line_box;
-        if (!any_line_box && button_label_generated(el)) {
-            bf_fabricate_line(el, &out);
-            *result = out;
-            return true;
-        }
         if (any_line_box) {
             DCHECK(h.px >= 0.0,
                    "CSS 2.2 §10.8's step 3 produced a NEGATIVE line box height. It is \"the distance between "

@@ -36,9 +36,4 @@ bool layout_theme_select_uses_menu_list(lxb_dom_element_t *select);
 /* `el`'s effective appearance, from its computed `appearance`. `el`'s style has been asked. */
 LayoutThemeAppearance layout_theme_effective_appearance(lxb_dom_element_t *el);
 
-/* Whether `el`'s computed `line-height` is `normal` whatever it cascaded to: an input button or a drop-down box that is
-   painted natively (LayoutTheme::AdjustPushButtonStyle and AdjustMenuListStyle). It asks no length of `el`, so a length in
-   `lh` may ask it. */
-bool layout_theme_resets_line_height(lxb_dom_element_t *el);
-
 #endif /* ENGINE_HOST_BROWSER_CORE_LAYOUT_LAYOUT_THEME_H */

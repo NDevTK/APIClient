@@ -797,12 +797,15 @@ int result_wfq_json(JsonBuf *b) {
         METRIC_ABSENT(observed_terms);
     }
     METRIC_SET(observed_env_members, w.observed_env_members);
-    METRIC_SET(priced_over_observed, w.priced_over_observed);
+    METRIC_SET(observed_picks, w.observed_picks);
+    METRIC_SET(share_observed_work, w.share_work[FLOW_SHARE_OBSERVED]);
+    METRIC_SET(share_proof_work, w.share_work[FLOW_SHARE_PROOF]);
+    METRIC_SET(share_explored_work, w.share_work[FLOW_SHARE_EXPLORED]);
+    METRIC_SET(share_observed_contended_work, w.share_contended_work[FLOW_SHARE_OBSERVED]);
+    METRIC_SET(share_proof_contended_work, w.share_contended_work[FLOW_SHARE_PROOF]);
+    METRIC_SET(share_explored_contended_work, w.share_contended_work[FLOW_SHARE_EXPLORED]);
     METRIC_SET(priced_first_picks, w.priced_first_picks);
     METRIC_SET(assumed_first_picks, w.assumed_first_picks);
-    METRIC_SET(observed_asks, flow_observed_asks());
-    METRIC_SET(observed_reads, flow_observed_reads());
-    METRIC_SET(observed_ask_members_max, flow_observed_ask_members_max());
     if (w.observed_oldest.present) {
         char *ops = w.observed_oldest.ops.present ? weight_operands_json(&w.observed_oldest.ops) : NULL;
 
@@ -2357,7 +2360,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
        nothing else saying so. Emitted on every document, including ones with no rows, because the run that
        finds nothing is the one whose reasons are wanted. solver/absent.c states the population, denominator,
        kinds and identity. */
-    JsonBuf absent = JSON_BUF_AT_REST;
+    JsonBuf absent = JSON_BUF_AT_REST, splits = JSON_BUF_AT_REST, left = JSON_BUF_AT_REST;
     /* …and what the order was denominated in: solver/quantum.h's composer, a property of the host, without
        which two `_wfq` orderings are not comparable (see result.h). */
     JsonBuf quantum = JSON_BUF_AT_REST;
@@ -2367,12 +2370,17 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     /* …and the unbuilt code this instance crossed (solver/gap_report.h). Emitted on every document, an empty
        list included, since an absent field and a run that crossed none are different statements. */
     JsonBuf gaps = JSON_BUF_AT_REST;
+    /* …and what the records' paths assumed, which they name by number (solver/endpoint.h). */
+    JsonBuf facts = JSON_BUF_AT_REST, sets = JSON_BUF_AT_REST;
     SourceCutCensus cuts = source_cut_census();
     /* No `probeResults` surface: a probe answer is the reply to a deliberately malformed request, which this
        engine cannot make (its only network edge is the pending register, and the host performs a GET through
        the zone). Nothing about a probe crosses this seam. */
     int ok = 1;
     ok &= endpoint_json_array(&eps);
+    endpoint_facts_json(&facts);
+    endpoint_sets_json(&sets);
+    ok &= !facts.lost && !sets.lost;
     ok &= solve_json_array(&sinks, ctx);
     ok &= solve_refires_json(&refires);
     ok &= post_index_json(&posts);
@@ -2397,7 +2405,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     }
     if (!c) ok &= result_swap_json(&swap);
     if (!c) ok &= decide_fork_json(&forkAt);
-    ok &= absent_json(&absent);
+    ok &= absent_json(&absent) & decide_observed_splits_json(&splits) & decide_observed_left_json(&left);
     ok &= quantum_json(&quantum);
     ok &= novelty_json(&novelty);
     ok &= gap_report_json(&gaps);
@@ -2409,10 +2417,11 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     const JsonBuf *forkAtp = c ? &c->fork_at : &forkAt;
 
     if (!ok) {
+        json_buf_free(&facts); json_buf_free(&sets);
         json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
         json_buf_free(&env); json_buf_free(&observed);
         json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
-        json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent);
+        json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits); json_buf_free(&left);
         json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps);
         json_buf_lose(doc);
         return 0;
@@ -2486,12 +2495,11 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                "the orphan surface's exits do not account for every ask this document is about to publish — "
                "the total is raised at engine_orphan_seed's entry past the forking gate and each part at "
                "exactly one of its exits, so a difference is an exit that records nothing");
-        /* One walk per ask the generation memo did not answer (JS_OrphanWalkNew counts it), whichever way it
-           ended. */
-        DCHECK(orphanWalk.walks == (uint64_t)(orphanExits.empty + orphanExits.took) + orphanWalk.abandoned +
-                   orphanWalk.open,
-               "the orphan walk count does not equal the asks that walked — a take begins one walk and the memo "
-               "answers the rest, so every price this document publishes per walk is over the wrong denominator");
+        /* Each ask the memo did not answer had one source: the path's list, a walk of its own or a kept walk. */
+        DCHECK(orphanWalk.walks + orphanWalk.listed + orphanWalk.kept ==
+                   (uint64_t)(orphanExits.empty + orphanExits.took) + orphanWalk.abandoned + orphanWalk.open,
+               "the orphan asks answered by a list, a walk or a kept walk are not the asks the memo passed on — an "
+               "ask read two sources or none");
         /* A nest take is a take: the walk counts it where its visitor records the enclosing closure. */
         DCHECKF(orphanWalk.nest_takes <= (uint64_t)orphanExits.took,
                 "the orphan walk reports %llu takes through an enclosing closure against %ld takes",
@@ -2503,11 +2511,13 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         metrics_family_members_json(METRIC_FAMILY_CONCOLIC, &concolicm);
         metrics_schema_json(&schema);
         {
-            const JsonBuf *const pieces[] = { &eps, &sinks, &refires, &errs, &errsRetracted, &errsExplored, &posts, &env,
+            const JsonBuf *const pieces[] = { &facts, &sets, &eps, &sinks, &refires, &errs, &errsRetracted,
+                                              &errsExplored, &posts, &env,
                                               &observed, &gaps,
                                               &scensus, &layoutm, &concolicm, &schema, wfqp, coldp, heapp, swapp, forkAtp,
-                                              &absent, &novelty, &quantum };
-        json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"fetchCallSites\":%s,\"securitySinks\":%s,"
+                                              &absent, &splits, &left, &novelty, &quantum };
+        json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"facts\":%s,\"sets\":%s,\"fetchCallSites\":%s,"
+                             "\"securitySinks\":%s,"
                              /* …and the re-fires of recipes this instance was handed (solve_refires_json). */
                              "\"securityRefires\":%s,\"pageErrors\":%s,"
                              /* The ones this engine named and then took back — beside `pageErrors` because the two
@@ -2566,8 +2576,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                                 answered with no walk; `_orphanAskEmpty` a walk that found nothing, a fact about
                                 the heap rather than the bundle (engine_orphan_seed's residual). They sum with
                                 `_orphanAskTook` to `_orphansAsked`, asserted above. A low `memo` with a high
-                                `took` names the walk, not the cache, as the cost to repair: no cache skips a walk
-                                that succeeds. */
+                                `took` is priced by `_orphanWalks`: a list or a kept walk answers most takes. */
                              "\"_orphanAskMemo\":%ld,\"_orphanAskEmpty\":%ld,\"_orphanAskTook\":%ld,"
                              /* …and which arm of the orphan rungs' gate decided each of its asks (engine.h's
                                 EngineOrphanGateCensus); the arms sum to `asks`, asserted at the accessor. */
@@ -2588,14 +2597,16 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                                 `_worldAncestrySteps / _worldAncestryAsks` is the mean chain one question walks
                                 and `_worldAncestryStepsMax` the longest, read against `_worldDepthMax`. */
                              "\"_orphanWalkVisible\":%llu,"
-                             /* …and the walks freed before they ended, and those resting now (a gauge); the
-                                walks begun again because their flow ran, and the objects every walk's reach of
-                                its flow's world marked, restarts included; the constants read under reached
-                                enclosing closures that ran, and the takes that handed a body over through one
-                                (JS_OrphanNestClosure), a subset of `_orphanAskTook`. */
+                             /* …and the asks whose walk was freed first or rests now (a gauge); the objects every
+                                walk's reach of its flow's world marked; the constants read under reached enclosing
+                                closures that ran, and the takes that handed a body over through one
+                                (JS_OrphanNestClosure) or handed over a further closure of a body that ran or was
+                                taken, both subsets of `_orphanAskTook`; and the takes a path's list of held
+                                closures answered, and the asks a walk answered past its first. */
                              "\"_orphanWalksAbandoned\":%llu,\"_orphanWalksOpen\":%llu,"
                              "\"_orphanWalkReached\":%llu,"
-                             "\"_orphanWalkNestRead\":%llu,\"_orphanNestTakes\":%llu,"
+                             "\"_orphanWalkNestRead\":%llu,\"_orphanNestTakes\":%llu,\"_orphanMoreTakes\":%llu,"
+                             "\"_orphanListTakes\":%llu,\"_orphanWalkKept\":%llu,"
                              "\"_worldAncestryAsks\":%llu,\"_worldAncestrySteps\":%llu,"
                              "\"_worldAncestryStepsMax\":%u,\"_worldDepthMax\":%u,"
                              "\"_wfq\":%s,"
@@ -2608,6 +2619,9 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                                 nested object. Lifetime counts zeroed with the published-namespace registry at the
                                 agent's release; solver/absent.c states that at its composer. */
                              "\"_absent\":%s,"
+                             /* …and the values with no example the page's own run split over (solver/decide.h). */
+                             "\"_observedSplits\":%s,"
+                             "\"_observedLeft\":%s,"
                              /* …and what the render spent on geometry: lifetime counters of this agent, every one
                                 differenceable. `childTopAsks` counts asks for a box's position under CSS 2.1
                                 §9.4.1 "Block formatting contexts", `childTopServed` those
@@ -2649,6 +2663,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"_novelty\":%s,"
                              "\"_quantum\":%s,\"_parkRecords\":%ld,\"_parkBytes\":%lld,\"_parkBlocksSpilled\":%ld,"
                              "\"_parkFunded\":%ld,\"_parkUnfunded\":%ld,\"_parkWhy\":\"%s\"}",
+                     JSON_BUF_PIECE, JSON_BUF_PIECE,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      engine_switch_count(), flow_created_count(), solve_candidate_count(),
@@ -2669,10 +2684,12 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      (unsigned long long)orphanWalk.abandoned, (unsigned long long)orphanWalk.open,
                      (unsigned long long)orphanWalk.reached,
                      (unsigned long long)orphanWalk.nest_read, (unsigned long long)orphanWalk.nest_takes,
+                     (unsigned long long)orphanWalk.more_takes,
+                     (unsigned long long)orphanWalk.listed, (unsigned long long)orphanWalk.kept,
                      (unsigned long long)ancestry.asks, (unsigned long long)ancestry.steps,
                      ancestry.steps_max, ancestry.depth_max,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
-                     JSON_BUF_PIECE,
+                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      place.asks, place.served, place.walks, place.placements,
                      place.origin_asks, place.origin_served, place.origin_derived,
                      casc.asks_life, casc.served_life, casc.resolved_life,
@@ -2688,10 +2705,11 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         json_buf_free(&concolicm);
         json_buf_free(&schema);
     }
+    json_buf_free(&facts); json_buf_free(&sets);
     json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
         json_buf_free(&env); json_buf_free(&observed);
     json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
-    json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent);
+    json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits); json_buf_free(&left);
     json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps);
     return !doc->lost;
 }

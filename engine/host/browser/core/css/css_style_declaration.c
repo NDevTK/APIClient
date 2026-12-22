@@ -3807,6 +3807,8 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     }
     if (button || (input && cssd_type_in(v, vlen, BUTTONS))) {
         if (input) cssd_form_set(f, "white-space", "pre", false);
+        /* An author's line height does not reach it: Chrome 159.0.8154.112 computes `normal` under `font: 16px/40px`. */
+        if (input) cssd_form_set(f, "line-height", "normal", true);
         cssd_form_set(f, "box-sizing", "border-box", false);
         cssd_form_set(f, "text-align", "center", false);
         cssd_form_padding(f, "1px", "6px");

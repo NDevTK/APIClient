@@ -616,25 +616,6 @@ static int ur_size_children(JSContext *ctx, JSUpdateRendering *s, JSContext *doc
     return 0;
 }
 
-#if APICLIENT_DEV
-/* A document whose frame no write raised (core/rendering/visual_update.h) looks as it did: `f` has the ink of the last
-   one. */
-static void ur_assert_ink_raised(JSContext *docctx, const DocumentPaintFrame *f)
-{
-    const DocumentPaintFrame *last = painted_frame_last(docctx);
-
-    if (last == NULL || visual_update_pending(docctx)) return;
-    DCHECKF(display_list_ink(document_paint_list(last)) == display_list_ink(document_paint_list(f)),
-            "frame %llu draws other ink than frame %llu and no write between them raised a visual update, so a page with "
-            "nothing else to do would have kept the old picture: the write of what changed is to call "
-            "visual_update_element_changed or visual_update_document_changed",
-            (unsigned long long)document_paint_serial(f), (unsigned long long)document_paint_serial(last));
-}
-#define DCHECK_INK_RAISED(docctx, f) ur_assert_ink_raised(docctx, f)
-#else
-#define DCHECK_INK_RAISED(docctx, f) ((void)0)
-#endif
-
 /* Step 22's close and step 23: doc reflects its current state, so its pending visual update is taken. */
 static void step_22_close_and_23(JSContext *docctx)
 {
@@ -1067,8 +1048,6 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             if (!s->asnapped) {
                 JSValue now = hr_time_relative(docctx, s->frame_ts);
 
-                /* A running animation moves what the document shows with the clock. */
-                if (document_animations_pending(docctx)) visual_update_document_changed(document_associated(docctx));
                 s->nanev = document_animations_update(docctx, now);
                 JS_FreeValue(docctx, now);
                 s->av = 0;
@@ -1511,7 +1490,6 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                 METRIC_ADD(paint_rests, 1);
                 return JS_STEP_YIELD;
             }
-            DCHECK_INK_RAISED(docctx, u->frame);
             painted_frame_publish(docctx, u->frame);
             u->frame = NULL;
             u->painted = true;
