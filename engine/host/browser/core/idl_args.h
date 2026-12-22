@@ -463,7 +463,7 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
     case IDL_SEQUENCE_OBJECT_OR_DICT:
     /* `(BufferSource or D)`: outcomes are (0) the dictionary arm, (1) the buffer-source arm and (2) step 20's
        TypeError, reached by a real primitive since this union names no string, numeric, boolean or bigint
-       type. Outcome 1 is a named crash at the site: an unknown has no bytes for §3.2.26 to copy. */
+       type. Outcome 1 crosses as itself, a buffer source whose bytes are unknown. */
     case IDL_BUFFERSOURCE_OR_DICT:
     /* §3.2.3 boolean, at both boundaries (an argument and a §3.2.17 member), through the branch seam
        step_tobool_run, so `if (cfg.on)`, a member taking `cfg.on` and `{on: cfg.on}` file one constraint

@@ -1773,9 +1773,9 @@ static int ik_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
         CHECK(format != NULL, "§14.1's KeyFormat could not be read back as UTF-8 — the argument conversion "
                               "already checked it against the enumeration's four values");
         /* Step 4. The conversion left the page's own buffer or a dictionary it built, so the buffer test tells
-           which arm of the union it took. */
+           which arm of the union it took; an unknown that crossed is one of the buffer's. */
         {
-            bool is_buffer = JS_IsArrayBuffer(key_data) || JS_IsDataView(key_data) ||
+            bool is_buffer = concolic_is(key_data) || JS_IsArrayBuffer(key_data) || JS_IsDataView(key_data) ||
                              JS_GetTypedArrayType(key_data) >= 0;
 
             if ((strcmp(format, "jwk") == 0) == is_buffer) {
@@ -1785,6 +1785,14 @@ static int ik_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
                                     "a JsonWebKey dictionary"
                                   : "importKey was given a JsonWebKey dictionary for a format that takes a "
                                     "BufferSource");
+                return sc_reject(ctx, &s->p, presult);
+            }
+            if (concolic_is(key_data)) {
+                JS_FreeCString(ctx, format);
+                DFAIL("importKey's \"raw\" key is an unknown BufferSource, whose copy (Web IDL §3.2.26) is a byte "
+                      "sequence of unknown length: build key material over unknown bytes, whose length HMAC's and "
+                      "AES's import steps fork over");
+                JS_ThrowDOMException(ctx, "DataError", "%s", "the key's bytes are unknown external input");
                 return sc_reject(ctx, &s->p, presult);
             }
             /* The bytes are copied before the operation reads them. */

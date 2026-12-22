@@ -12,7 +12,7 @@ static void probes_idlunk(const char *js, Probe *tab, int *n) {
           "new WebSocket(url, [rec.proto]) recorded no handshake" },
         { "idlunk-blob", "/api/iu-blob", "derived", "\"validValues\":[\"hello\"]",
           "File API §3.1: the text of a Blob built from an unknown part is not that part" },
-        { "idlunk-post", "/api/iu-post", "derived", "\"hello\"",
+        { "idlunk-post", "/api/iu-post", "derived", ".JSON.parse().text",
           "Fetch §5.2: the body taken from a Blob holding an unknown part does not state that part" },
         { "idlunk-mo", "/api/iu-mo", NULL, "title",
           "DOM §4.3.2: an observer filtered by an unknown name did not hear the attribute its example names" },

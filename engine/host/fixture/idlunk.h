@@ -10,12 +10,15 @@
 static const char HTML_IDLUNK[] =
     "<!doctype html><html><body>"
     /* §3.2.25 over (BufferSource or JsonWebKey): the dictionary world reads twenty members before importKey
-       answers, and a primitive is the union's TypeError. */
+       answers, and a primitive is the union's TypeError. Later than the other statements, whose paths its forks
+       would else be on. */
     "<script>"
-    "fetch('/api/idlunk').then(function (r) { return r.json(); }).then(function (rec) {"
-    "  return crypto.subtle.importKey('jwk', rec.jwk, {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);"
-    "}).then(function (k) { fetch('/api/iu-jwk?r=' + k.type); },"
-    "        function (e) { fetch('/api/iu-jwk?r=' + e.name); });"
+    "setTimeout(function () {"
+    "  fetch('/api/idlunk').then(function (r) { return r.json(); }).then(function (rec) {"
+    "    return crypto.subtle.importKey('jwk', rec.jwk, {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);"
+    "  }).then(function (k) { fetch('/api/iu-jwk?r=' + k.type); },"
+    "          function (e) { fetch('/api/iu-jwk?r=' + e.name); });"
+    "}, 1000);"
     "</script>"
     /* §3.2.21 over an Array the page wrote with an unknown element: each element keeps its source, and the
        member's own algorithm runs over the list. */

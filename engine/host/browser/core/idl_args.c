@@ -4506,7 +4506,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                Next diff builds: `real` from it, as the `(DOMString or D)` fork states. Absence shows as:
                `addEventListener(type, fn, cfg.passive)`, the example a boolean, keeping the dictionary arm
                first and marking neither arm forced. */
-            if (t != IDL_DICT && !s->dw.started) {
+            if ((t == IDL_DICT_OR_BOOL_FIRST || t == IDL_BOOL_OR_DICT) && !s->dw.started) {
                 bool_arm = !JS_IsObject(a) && !JS_IsUndefined(a) && !JS_IsNull(a);
                 if (concolic_is(a)) {
                     int arm = 0, rc;
@@ -4588,26 +4588,14 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                                           s->i + 1);
                         return JS_STEP_ABRUPT;
                     }
-                    if (arm == 1) {
-                        /* §3.2.26 reads the bytes of a real buffer, and an unknown has none. Placing the
-                           concolic would hand the body a value every JS_GetBufferBytes fails on. */
-                        DFAIL("§3.2.25 selected the BUFFER-SOURCE arm for UNKNOWN EXTERNAL INPUT and Web IDL "
-                              "§3.2.26 Buffer source types has no answer over one: its conversion copies the "
-                              "bytes a real buffer holds, and an unknown has none. Build §3.2.26 over unknown "
-                              "input AT THIS CONVERSION — a symbolic byte sequence with a symbolic length, "
-                              "which is what the dictionary arm's member reads already are one level up. "
-                              "Until it exists this world is the page's TypeError, which is what a release "
-                              "build answers");
-                        JS_ThrowTypeError(ctx, "a BufferSource cannot yet be built from unknown external "
-                                               "input");
-                        return JS_STEP_ABRUPT;
-                    }
-                    buf_arm = false;   /* outcome 0: the dictionary, which the walk below reads */
+                    /* Outcome 1 crosses as itself: which bytes it holds is a question the member that reads them
+                       asks. Outcome 0 is the dictionary, which the walk below reads. */
+                    buf_arm = arm == 1;
                 }
             }
             if (buf_arm) {
                 /* §3.2.26's two refusals: `BufferSource` admits neither a shared view nor a resizable buffer. */
-                if (idl_buffer_source_refuse(ctx, a, "BufferSource", false, false)) {
+                if (!concolic_is(a) && idl_buffer_source_refuse(ctx, a, "BufferSource", false, false)) {
                     JS_FreeValue(ctx, cb_result);
                     return JS_STEP_ABRUPT;
                 }
