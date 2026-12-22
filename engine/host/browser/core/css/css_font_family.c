@@ -279,9 +279,7 @@ static const char *ff_generic_of(const char *s, size_t n)
    could be misinterpreted as a pre-defined keyword in the font-family value definition, or the CSS-wide
    keywords, is not allowed", and its closing paragraph — "UAs must not consider these keywords as matching
    the <font-family-name> type."
-   ONE FUNCTION FOR THE PARSE AND THE SERIALIZER, which is what keeps them from drifting: the parse refuses an
-   identifier this answers TRUE for, and the serializer QUOTES a name carrying one, so the two are the same
-   sentence read forwards and backwards. Two copies would disagree the first time a keyword was added.
+   The parse refuses a name that is one such identifier, and the serializer quotes a name carrying one.
    core/css/css_defaulting.h owns the CSS-wide-plus-`default` floor and its header says each caller "asks this
    and then states its OWN additions beside it"; §2.1.2's generic keywords are this grammar's addition. */
 static bool ff_ident_excluded(const char *s, size_t n)
@@ -403,18 +401,16 @@ static bool ff_parse_item(const char **p, const char *end, FfList *out, bool gen
         ff_list_add(out, generic, NULL);
         return true;
     }
-    /* §2.1.1's exclusion, PER IDENTIFIER. Per identifier and not per item is what refuses §2.1.1's own
-       invalid example `font-family: cursive serif`, in which NEITHER identifier is a CSS-wide keyword and the
-       joined name `cursive serif` is not one either — so an exclusion asked of the joined name admits it. */
+    /* §2.1.1's exclusion as Chrome 159.0.8154.112 applies it. A name of one identifier may be no excluded one; a
+       longer name may not begin with a generic keyword (§2.1.1's invalid `cursive serif`) and is otherwise free, so
+       `Liberation Serif` and `inherit x` are names. */
     {
-        const char *q = joined.s, *stop = joined.s + joined.n;
+        const char *sp = memchr(joined.s, ' ', joined.n);
+        size_t first = sp ? (size_t)(sp - joined.s) : joined.n;
 
-        while (q < stop) {
-            const char *sp = memchr(q, ' ', (size_t)(stop - q));
-            size_t len = sp ? (size_t)(sp - q) : (size_t)(stop - q);
-
-            if (ff_ident_excluded(q, len)) { free(joined.s); return false; }
-            q = sp ? sp + 1 : stop;
+        if (nparts == 1 ? ff_ident_excluded(joined.s, joined.n) : ff_generic_of(joined.s, first) != NULL) {
+            free(joined.s);
+            return false;
         }
     }
     ff_list_add(out, NULL, joined.s);
