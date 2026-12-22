@@ -27,6 +27,7 @@ use apiclient_net::{
     CredentialState, Header, NetProcess, PrivacyMode, Protocol, Reply, Request, SendError,
     request_priority_to_string,
 };
+use apiclient_view::endpoint::Outcome as ObservedOutcome;
 use apiclient_zone::chrome_request::{
     CacheMode, Composed, Composition, PreflightComposition, compose, compose_preflight,
 };
@@ -39,9 +40,11 @@ use apiclient_zone::egress_policy::{
     Facts, Pinned, Reach, Signal, Vector, Zone, signal_name, signal_usable, signal_value_name,
 };
 use apiclient_zone::egress_url::widenable;
+use apiclient_zone::observed;
 
 use crate::answer_record::AnswerRecord;
 use crate::grant_store::GrantStore;
+use crate::registry::serialized_origin;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
 use fetch_metadata::{Mode, Origin};
@@ -417,6 +420,8 @@ struct Exchange {
     key: Option<Key>,
     partition: String,
     hop: usize,
+    /// The names of the cookies the store answered the request that left, an empty one a cookie with no name.
+    cookies: Vec<String>,
 }
 
 /// Which request of a hop an exchange carries: Fetch §4.8's CORS-preflight request, or the actual request.
@@ -583,23 +588,6 @@ fn refusal_of(d: &Decision, hop: usize, facts: &Facts<'_>) -> Option<Refusal> {
     }
 }
 
-/// One exchange of the person's world as the zone recorded it: Passive discovery, shown beside the solver's
-/// rows and never merged into them.
-#[derive(Clone, Debug)]
-pub struct PassiveSend {
-    pub fetch: FetchId,
-    /// `preflight` for Fetch §4.8's CORS-preflight request, `actual` for the request itself.
-    pub leg: &'static str,
-    /// The request as composed, before the HTTP cache's validators.
-    pub method: String,
-    pub url: String,
-    /// Fetch §2.2.5 Requests' destination.
-    pub destination: String,
-    /// The zone's record of the requesting document; None for a navigation the person typed.
-    pub requester: Option<DocumentRecord>,
-    pub outcome: PassiveOutcome,
-}
-
 /// A request solving worlds asked that the egress decision refused, recorded and not sent, once per identity:
 /// its act (the zone's one request identity, by which an identical observed act's record answers a forced
 /// world's request) and the refusing signal value. A repeat adds a sighting, and a witness only where it was
@@ -650,17 +638,6 @@ impl RefusalWitness {
     fn same_judgement(&self, other: &RefusalWitness) -> bool {
         self.vector == other.vector && self.leg == other.leg && self.redirect == other.redirect
     }
-}
-
-/// How the zone answered one exchange of the person's world.
-#[derive(Clone, Debug)]
-pub enum PassiveOutcome {
-    /// A response, from the network (`network`) or the HTTP cache (`http-cache`).
-    Answered { status: u16, from: &'static str },
-    /// Fetch's network error.
-    NetworkError(String),
-    /// The egress decision's refusal token.
-    Declined(String),
 }
 
 /// One fetch the zone is making, named by the id `ZoneFetch::begin` answered.
@@ -901,7 +878,7 @@ pub struct ZoneFetch {
     /// person's instance asked, with its answer.
     pub record: AnswerRecord,
     /// Every exchange of the observed world, answered or not, in the order it ended.
-    passive: Vec<PassiveSend>,
+    passive: Vec<observed::Exchange>,
     /// Every request solving worlds asked that the egress decision refused, one per identity, in the order each
     /// was first refused.
     refused: Vec<RefusedRequest>,
@@ -1090,8 +1067,8 @@ impl ZoneFetch {
     }
 
     /// The observed world's exchanges after the first `n` it recorded, in the order they ended.
-    pub fn passive_since(&self, n: usize) -> &[PassiveSend] {
-        &self.passive[n.min(self.passive.len())..]
+    pub fn take_passive(&mut self) -> Vec<observed::Exchange> {
+        std::mem::take(&mut self.passive)
     }
 
     /// The grant that releases the requests `signal`=`value` refused at `origin`, computed on the facts each
@@ -1277,8 +1254,10 @@ impl ZoneFetch {
         self.refused_order.insert(revision, i);
     }
 
-    /// Exchange `x` of fetch `id`, the observed world's, recorded as answered by `outcome`.
-    fn record_passive(&mut self, id: FetchId, leg: Leg, x: &Exchange, outcome: PassiveOutcome) {
+    /// The request that fetch `id`'s exchange `x`, the person's world's, is of, recorded as answered by `outcome`. A
+    /// CORS-preflight request is the browser's own: one that passes is no record, and one that fails is its request's
+    /// failure.
+    fn record_passive(&mut self, id: FetchId, leg: Leg, x: &Exchange, outcome: ObservedOutcome) {
         debug_assert!(
             x.answerer == Answerer::Person,
             "a passive record of an exchange the person's instance did not make"
@@ -1287,18 +1266,19 @@ impl ZoneFetch {
             .fetches
             .get(&id)
             .expect("an exchange is answered while its fetch is being made");
-        self.passive.push(PassiveSend {
-            fetch: id,
-            leg: match leg {
-                Leg::Preflight => "preflight",
-                Leg::Actual => "actual",
-            },
-            method: x.act.request.method.clone(),
-            url: x.act.request.url.clone(),
-            destination: f.r.destination.clone(),
-            requester: f.r.client.clone(),
-            outcome,
-        });
+        let send = match (leg, outcome) {
+            (Leg::Actual, outcome) => passive_send(f, x.cookies.clone(), outcome),
+            (Leg::Preflight, ObservedOutcome::Answered { .. }) => return,
+            (Leg::Preflight, ObservedOutcome::NetworkError(why)) => passive_send(
+                f,
+                Vec::new(),
+                ObservedOutcome::NetworkError(preflight_failed(&why)),
+            ),
+            (Leg::Preflight, declined @ ObservedOutcome::Declined(_)) => {
+                passive_send(f, Vec::new(), declined)
+            }
+        };
+        self.passive.push(send);
     }
 
     /// The network process's answer to its send `send` (apiclient_net's `take`), which advances the fetch that
@@ -1341,9 +1321,10 @@ impl ZoneFetch {
                 };
                 self.keep_answer(&out.x, &a);
                 if out.x.answerer == Answerer::Person {
-                    let answered = PassiveOutcome::Answered {
+                    let answered = ObservedOutcome::Answered {
                         status: a.status,
-                        from: "network",
+                        from_cache: false,
+                        mime: computed_type(&a.headers, &a.body),
                     };
                     self.record_passive(out.fetch, out.leg, &out.x, answered);
                 }
@@ -1374,7 +1355,7 @@ impl ZoneFetch {
             let why = match &e {
                 SendError::Refused(why) | SendError::Network(why) => why.clone(),
             };
-            self.record_passive(id, leg, &x, PassiveOutcome::NetworkError(why));
+            self.record_passive(id, leg, &x, ObservedOutcome::NetworkError(why));
         }
         self.release_behind(net, &x.act);
         let stop = match e {
@@ -1494,7 +1475,7 @@ impl ZoneFetch {
     /// alone, as the person's send does, the observed world's cache neither read nor written. Whoever asks, an admitted act waits here until real
     /// time reaches the moment its world's clock asked for it, so no server receives a page's requests faster than a
     /// browser would send them; one identical to it answered meanwhile answers it.
-    fn start(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, x: Exchange) {
+    fn start(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, mut x: Exchange) {
         if matches!(x.answerer, Answerer::Tool | Answerer::Record) {
             if let Some((a, grant)) = self.recorded_for(&x) {
                 self.relied(id, grant.as_ref());
@@ -1522,7 +1503,7 @@ impl ZoneFetch {
             let token = refusal.token();
             match x.answerer {
                 Answerer::Person => {
-                    self.record_passive(id, leg, &x, PassiveOutcome::Declined(token.clone()));
+                    self.record_passive(id, leg, &x, ObservedOutcome::Declined(token.clone()));
                 }
                 Answerer::Tool => self.record_refused(id, leg, &x, refusal),
                 // The panel that asked shows the person why.
@@ -1542,6 +1523,10 @@ impl ZoneFetch {
                 .insert((at, self.early_next), Parked { fetch: id, leg, x });
             self.early_next += 1;
             return;
+        }
+        if (x.answerer, leg) == (Answerer::Person, Leg::Actual) {
+            let names = self.fetches[&id].cookie_names(&mut self.jar);
+            x.cookies = names.iter().map(|n| isomorphic(n)).collect();
         }
         // The request that leaves: the act with the `Cookie` the store answers now, where it includes credentials.
         // A preflight's act is its request, since it includes none.
@@ -1576,9 +1561,10 @@ impl ZoneFetch {
             Plan::Stored(stored) => {
                 let a = Answer::of(stored);
                 self.keep_answer(&x, &a);
-                let answered = PassiveOutcome::Answered {
+                let answered = ObservedOutcome::Answered {
                     status: a.status,
-                    from: "http-cache",
+                    from_cache: true,
+                    mime: computed_type(&a.headers, &a.body),
                 };
                 self.record_passive(id, leg, &x, answered);
                 self.release_behind(net, &x.act);
@@ -1687,6 +1673,12 @@ impl ZoneFetch {
                     self.actual(net, id);
                 }
                 Err(s) => {
+                    if let (Answerer::Person, Stop::NetworkError { why, .. }) =
+                        (f.hop().answerer, &s)
+                    {
+                        let failed = ObservedOutcome::NetworkError(preflight_failed(why));
+                        self.passive.push(passive_send(&f, Vec::new(), failed));
+                    }
                     let outcome = s.outcome(f.grants_text());
                     self.finished.push((id, outcome));
                 }
@@ -1748,6 +1740,7 @@ impl ZoneFetch {
             key: h.key.clone(),
             partition: h.partition.clone(),
             hop: h.index,
+            cookies: Vec::new(),
         };
         self.start(net, id, Leg::Actual, x);
     }
@@ -1935,6 +1928,7 @@ impl ZoneFetch {
                     key: key.clone(),
                     partition: partition.clone(),
                     hop: index,
+                    cookies: Vec::new(),
                 });
             }
         }
@@ -2206,7 +2200,7 @@ impl ZoneFetch {
             .filter(|h| h.name.eq_ignore_ascii_case(b"content-type"))
             .map(|h| h.value.as_slice())
             .collect();
-        let (supplied, apache) = mime_sniff::supplied(&content_types);
+        let (supplied, _) = mime_sniff::supplied(&content_types);
         let nosniff = nosniff(&headers);
         // Fetch §2.10 Should response to request be blocked due to its MIME type? and §3.6.1 … due to
         // nosniff?, over the MIME type §3.5 extracts (approximated by the supplied type).
@@ -2221,7 +2215,7 @@ impl ZoneFetch {
                     || e == "text/csv"
             });
         let nosniff_blocked = nosniff
-            && ((script_like(destination) && !essence.is_some_and(javascript_essence))
+            && ((script_like(destination) && !essence.is_some_and(mime_sniff::javascript_essence))
                 || (destination == "style" && essence != Some("text/css")));
         if mime_blocked || nosniff_blocked {
             return Next::Done(Outcome::NetworkError {
@@ -2230,7 +2224,7 @@ impl ZoneFetch {
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
             });
         }
-        let computed_type = mime_sniff::computed(supplied.as_ref(), apache, nosniff, &reply.body);
+        let computed_type = computed_type(&headers, &reply.body);
         Next::Done(Outcome::Response(Response {
             status: reply.status,
             headers,
@@ -2244,27 +2238,45 @@ impl ZoneFetch {
     }
 }
 
-/// MIME Sniffing §4.6: a JavaScript MIME type's essence.
-fn javascript_essence(e: &str) -> bool {
-    matches!(
-        e,
-        "application/ecmascript"
-            | "application/javascript"
-            | "application/x-ecmascript"
-            | "application/x-javascript"
-            | "text/ecmascript"
-            | "text/javascript"
-            | "text/javascript1.0"
-            | "text/javascript1.1"
-            | "text/javascript1.2"
-            | "text/javascript1.3"
-            | "text/javascript1.4"
-            | "text/javascript1.5"
-            | "text/jscript"
-            | "text/livescript"
-            | "text/x-ecmascript"
-            | "text/x-javascript"
-    )
+/// MIME Sniffing §7 Determining the computed MIME type of a resource, of a reply with `headers` and `body`.
+fn computed_type(headers: &[Header], body: &[u8]) -> String {
+    let content_types: Vec<&[u8]> = headers
+        .iter()
+        .filter(|h| h.name.eq_ignore_ascii_case(b"content-type"))
+        .map(|h| h.value.as_slice())
+        .collect();
+    let (supplied, apache) = mime_sniff::supplied(&content_types);
+    mime_sniff::computed(supplied.as_ref(), apache, nosniff(headers), body)
+}
+
+/// The actual request of fetch `f`'s hop, answered by `outcome` with the cookies named `cookies`.
+fn passive_send(f: &Fetch, cookies: Vec<String>, outcome: ObservedOutcome) -> observed::Exchange {
+    let h = f.hop();
+    observed::Exchange {
+        method: f.method.clone(),
+        url: h.wire.to_string(),
+        destination: f.r.destination.clone(),
+        redirected: h.index > 0,
+        requester: f
+            .r
+            .client
+            .as_ref()
+            .map(|c| (c.url.clone(), serialized_origin(&c.origin))),
+        headers: f
+            .page
+            .iter()
+            .map(|(n, v, _)| (isomorphic(n), isomorphic(v)))
+            .collect(),
+        body: f.body.clone(),
+        credentialed: h.include_credentials,
+        cookies,
+        outcome,
+    }
+}
+
+/// Why a request whose CORS-preflight fetch failed was not sent.
+fn preflight_failed(why: &str) -> String {
+    format!("its CORS preflight failed: {why}")
 }
 
 pub fn mode_word(m: Mode) -> &'static str {
@@ -2412,6 +2424,71 @@ pub(crate) mod tests {
         assert_eq!(shown.cookies, ["b"]);
         p.resumable = false;
         assert!(z.preview_next(&p).is_err());
+    }
+
+    /// The page's request is recorded as it was composed, once: its headers and body, whether it included credentials and
+    /// what its reply's bytes are. A preflight is no request of the page's, and one that fails is its request's failure.
+    #[test]
+    fn what_the_page_sent_is_recorded() {
+        let mut z = zone_fetch();
+        let mut f = paused_at("https://b.test/x?q=1").f;
+        f.r.asker = Role::Person.into();
+        f.r.destination = String::new();
+        f.r.credentials = "include".to_owned();
+        f.r.mode = Mode::Cors;
+        let seen = Url::parse("https://a.test/").expect("a URL");
+        f.r.client = Some(DocumentRecord {
+            name: "d1".to_owned(),
+            url: seen.to_string(),
+            origin: origin_of_url(&seen),
+            record: f.doc,
+        });
+        f.request_origin = origin_of_url(&seen);
+        f.method = "POST".to_owned();
+        f.body = Some(b"[1]".to_vec());
+        f.page = vec![(b"X-Id".to_vec(), b"7".to_vec(), Bytes::Concrete)];
+        let Ok((h, _)) = z.hop_facts(&mut f) else {
+            panic!("the page's own act was stopped");
+        };
+        let mut x = exchange(h.answerer, None);
+        x.cookies = vec!["b".to_owned()];
+        f.hop = Some(h);
+        z.fetches.insert(FetchId(9), f);
+        let json = vec![Header {
+            name: b"Content-Type".to_vec(),
+            value: b"application/json".to_vec(),
+        }];
+        let answered = || ObservedOutcome::Answered {
+            status: 200,
+            from_cache: false,
+            mime: computed_type(&json, b"{}"),
+        };
+        z.record_passive(FetchId(9), Leg::Preflight, &x, answered());
+        assert!(z.take_passive().is_empty());
+        z.record_passive(FetchId(9), Leg::Actual, &x, answered());
+        let failed = ObservedOutcome::NetworkError("no route".to_owned());
+        z.record_passive(FetchId(9), Leg::Preflight, &x, failed);
+        let [sent, unsent] = &z.take_passive()[..] else {
+            panic!("two requests of the page")
+        };
+        assert_eq!(
+            (sent.method.as_str(), sent.url.as_str()),
+            ("POST", "https://b.test/x?q=1")
+        );
+        assert_eq!(sent.headers, [("X-Id".to_owned(), "7".to_owned())]);
+        assert_eq!(sent.body.as_deref(), Some(&b"[1]"[..]));
+        assert!(sent.credentialed && sent.cookies == ["b"]);
+        assert_eq!(
+            sent.requester,
+            Some(("https://a.test/".to_owned(), "https://a.test".to_owned()))
+        );
+        assert_eq!(sent.outcome, answered());
+        assert_eq!(unsent.url, sent.url);
+        assert!(unsent.cookies.is_empty());
+        assert!(
+            matches!(&unsent.outcome, ObservedOutcome::NetworkError(w) if w.contains("preflight"))
+        );
+        assert!(z.take_passive().is_empty());
     }
 
     /// A redirect to an origin the person has not widened: the page's own act goes on to it, and a forced arm that shares
@@ -2596,6 +2673,7 @@ pub(crate) mod tests {
             key: None,
             partition: String::new(),
             hop: 0,
+            cookies: Vec::new(),
         }
     }
 

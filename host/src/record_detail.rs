@@ -727,7 +727,7 @@ pub fn title(row: &Row) -> String {
         Row::Entry(e) => format!("{} {}", e.act, entry_sentence(e)),
         Row::Finding(f) => finding_title(f),
         Row::Parked(p) => format!("Input reaches {}, not proven", p.search.sink),
-        Row::Gap(_) | Row::Passive(_) | Row::Refused(_) => {
+        Row::Gap(_) | Row::Observed(_) | Row::Refused(_) => {
             unreachable!("a row with no detail was titled")
         }
     }
@@ -997,8 +997,7 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
 }
 
 /// `row`'s detail lines, those of the engine's own record where it is `opened`, and what became of the proof the person
-/// opened of it; a row that is no record (a gap, a passive
-/// exchange) has none.
+/// opened of it; a row that is no record (a gap, what the person's page sent) has none.
 pub fn lines(row: &Row, opened: bool, run: Option<ProofRun>) -> Vec<DetailLine> {
     let mut l = Lines::default();
     match row {
@@ -1006,7 +1005,7 @@ pub fn lines(row: &Row, opened: bool, run: Option<ProofRun>) -> Vec<DetailLine> 
         Row::Entry(e) => entry(&mut l, e),
         Row::Finding(f) => finding(&mut l, f, run),
         Row::Parked(p) => parked(&mut l, p),
-        Row::Gap(_) | Row::Passive(_) | Row::Refused(_) => {}
+        Row::Gap(_) | Row::Observed(_) | Row::Refused(_) => {}
     }
     l.folded(opened)
 }

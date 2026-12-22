@@ -68,8 +68,8 @@ use crate::confirmation::{Answer, Ask, Confirmation};
 use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
-    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, PassiveOutcome, Paused, Preview,
-    Response, UNASKED_REDIRECT, ZoneFetch, header_block, isomorphic, origin_of_url, site_of_origin,
+    DocumentRecord, FetchId, FetchRequest, Grant, Outcome, Paused, Preview, Response,
+    UNASKED_REDIRECT, ZoneFetch, header_block, isomorphic, origin_of_url, site_of_origin,
     site_of_url,
 };
 use crate::gap_list::GapList;
@@ -101,9 +101,8 @@ use crate::text_filter::TextFilter;
 use crate::ui::PersonAct;
 use crate::web_test;
 use crate::{pay, secure_context};
-use apiclient_view::surface::{
-    Feed, PassiveOutcome as ViewOutcome, PassiveRow, RefusedRow, RefusedWitness,
-};
+use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part, RequestKind};
+use apiclient_view::surface::{Feed, RefusedRow, RefusedWitness};
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
 use apiclient_zone::record_store::{RecordStore, Reporter};
@@ -1246,8 +1245,6 @@ pub struct Session {
     parks: Option<ParkStore>,
     /// The documents a record was seen in, each once: the zone's own records, which a person's send speaks as.
     speakers: Vec<Speaker>,
-    /// How many of the zone's passive records (ZoneFetch::passive_since) the store holds.
-    passive_seen: usize,
     /// The zone's revision of its refused requests (ZoneFetch::refused_since) the store holds.
     refused_seen: u64,
     /// The order solving instances are stepped in, one step at a time.
@@ -1691,7 +1688,6 @@ impl Session {
             store,
             parks: None,
             speakers: Vec::new(),
-            passive_seen: 0,
             refused_seen: 0,
             level1: Level1::default(),
             held: Held::default(),
@@ -4119,7 +4115,7 @@ impl Session {
     /// answer skipped. A stalled step that nothing answered at once rests the instance until a delivery wakes it.
     fn after_step(&mut self, i: usize, step: i32) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
-        fold_passive(&mut self.store, &self.zone, &mut self.passive_seen);
+        fold_passive(&mut self.store, &mut self.zone);
         fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
         // The profile's size when this step was paid, before what it filed is absorbed: Level 1's discount clock.
         let paid_at = self.store.profile_size();
@@ -6029,7 +6025,7 @@ impl Session {
     /// acceptance of a result document by the census row sets the engine declares (engine/census_rows.mjs reads them), so a document is printed as the
     /// engine wrote it. Next diff: the row sets generated into the host and asserted here. Its absence shows as
     /// a census row the engine stopped writing read by testing/census as a zero.
-    pub fn finish(self) -> Result<(), EngineFailure> {
+    pub fn finish(mut self) -> Result<(), EngineFailure> {
         // Named residual. Not covered: an index from a parked foreign world to the residue holding it, kept past
         // the session. Next diff builds it beside the park document's store. Its absence shows as these lines
         // being the only record of a residue's foreign worlds.
@@ -6043,8 +6039,7 @@ impl Session {
         let mut store = self.store;
         let mut gone = self.gone;
         let (parks, budget) = (self.parks, self.limits.tier.budget());
-        let mut seen = self.passive_seen;
-        fold_passive(&mut store, &self.zone, &mut seen);
+        fold_passive(&mut store, &mut self.zone);
         let mut seen = self.refused_seen;
         fold_refused(&mut store, &self.zone, &mut seen);
         for (k, mut x) in self.instances.into_iter().enumerate() {
@@ -6293,32 +6288,41 @@ fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
     *seen = zone.refused_revision();
 }
 
-/// The person's world's exchanges the zone recorded since `*seen` (fetch.rs's PassiveSend) added to `store`'s
-/// Passive rows, beside the solver's rows and never absorbed into them.
-fn fold_passive(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut usize) {
-    for s in zone.passive_since(*seen) {
-        store.passive(PassiveRow {
-            seq: *seen as u64,
-            fetch: s.fetch.number(),
-            leg: s.leg.to_owned(),
-            method: s.method.clone(),
-            url: s.url.clone(),
-            destination: s.destination.clone(),
-            requester: s
-                .requester
-                .as_ref()
-                .map(|d| (d.url.clone(), serialized_origin(&d.origin))),
-            outcome: match &s.outcome {
-                PassiveOutcome::Answered { status, from } => ViewOutcome::Answered {
-                    status: *status,
-                    from_cache: *from == "http-cache",
+/// The person's world's exchanges the zone recorded since the last fold, added to `store`'s observed rows beside the
+/// solver's rows, each request of a shape its endpoint had not seen as one `[host] @OBSERVED <json>` line.
+fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch) {
+    for x in zone.take_passive() {
+        let Some(row) = store.observed(x) else {
+            continue;
+        };
+        let r = row
+            .requests
+            .last()
+            .expect("a new shape is the last request");
+        let template: Vec<&str> = row
+            .key
+            .template
+            .iter()
+            .map(|Part::Literal(s)| s.as_str())
+            .collect();
+        let status = match &r.outcome {
+            ObservedOutcome::Answered { status, .. } => Some(status),
+            ObservedOutcome::NetworkError(_) | ObservedOutcome::Declined(_) => None,
+        };
+        eprintln!(
+            "[host] @OBSERVED {}",
+            serde_json::json!({
+                "kind": match r.kind {
+                    RequestKind::Call => "call",
+                    RequestKind::Page => "page",
+                    RequestKind::Asset => "asset",
                 },
-                PassiveOutcome::NetworkError(why) => ViewOutcome::NetworkError(why.clone()),
-                PassiveOutcome::Declined(token) => ViewOutcome::Declined(token.clone()),
-            },
-            solver_match: Vec::new(),
-        });
-        *seen += 1;
+                "method": row.key.method, "origin": row.key.origin, "template": template,
+                "request": row.requests.len(), "status": status, "redirected": r.redirected,
+                "params": r.params.iter().map(|p| &p.name).collect::<Vec<_>>(),
+                "body": r.body.is_some(),
+            })
+        );
     }
 }
 
