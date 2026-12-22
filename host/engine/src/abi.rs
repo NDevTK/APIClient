@@ -66,6 +66,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_set_spill_store", "()"),
     ("qjs_teardown", "()"),
     ("qjs_request_park", "()"),
+    ("qjs_park_room", "(i64)"),
     ("qjs_paint", "i64()"),
     ("qjs_paint_document", "i64(i64)"),
     ("qjs_paint_serial", "i64(i64)"),
@@ -637,6 +638,11 @@ impl EngineInstance {
     /// answering PARKING until the last answers DONE.
     pub fn qjs_request_park(&mut self) {
         self.call("qjs_request_park", &[], &mut []);
+    }
+
+    /// main.c's qjs_park_room: how many bytes of this instance's park the store can keep.
+    pub fn qjs_park_room(&mut self, bytes: u64) {
+        self.call("qjs_park_room", &[Val::I64(to_guest_i64(bytes))], &mut []);
     }
 
     pub fn qjs_teardown(&mut self) {
