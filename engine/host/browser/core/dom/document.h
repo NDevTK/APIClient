@@ -231,6 +231,10 @@ const char *document_readiness_of(const lxb_dom_node_t *doc);
 /* HTML §7.5.8 Finishing the loading process: whether the document of `ctx`'s realm is completely loaded, its
    completely loaded time non-null, in the running world. */
 bool document_completely_loaded(JSContext *ctx);
+/* HTML §7.3.2.1 Creating browsing contexts: a navigable's initial about:blank is created completely loaded, so script
+   never sees it "loading" and no event of a load is fired in it. Chrome 159.0.8154.112 gives its `readyState` as
+   "complete" from the insertion or `open()` on, with its load timing and its navigation entry already set. */
+void document_initial_about_blank_loaded(JSContext *realm);
 /* The routed record a child's agent sends when §7.5.8 completely finish loading reaches a container in this agent
    (Chromium's RemoteFrame.DispatchLoadEventForFrameOwner). */
 #define DOCUMENT_LOAD_ROUTED_OP "windowproxy.load"

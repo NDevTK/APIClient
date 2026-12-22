@@ -826,6 +826,7 @@ JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const 
     DCHECK(load == NULL && entity == NULL,
            "§7.4's initial about:blank was opened as a load with items left to fill — its markup is a constant of "
            "this build, parsed whole inside the creation");
+    document_initial_about_blank_loaded(cctx);
     return cctx;
 }
 

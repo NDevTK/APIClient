@@ -2598,6 +2598,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/selfnest.h"
 #include "fixture/zeroview.h"
 #include "fixture/dataframe.h"
+#include "fixture/blankready.h"
 #include "fixture/lochashbail.h"
 #include "fixture/lochashunk.h"
 #include "fixture/cfchl.h"
@@ -3343,6 +3344,7 @@ TF_DOCS[] = {
     { "selfnest", HTML_SELFNEST },
     { "zeroview", HTML_ZEROVIEW },
     { "dataframe", HTML_DATAFRAME },
+    { "blankready", HTML_BLANKREADY },
     { "lochashbail", HTML_LOCHASHBAIL },
     { "lochashunk", HTML_LOCHASHUNK },
     { "cfchl", HTML_CFCHL },

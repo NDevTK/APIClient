@@ -8,7 +8,7 @@ static void probes_selfnest(const char *js, Probe *tab, int *n) {
     fold_row(&tt, &why, param_value_is(js, "/api/sn-loc", "d", "1"), "the frame's Location did not load the page once");
     fold_row(&tt, &why, !param_value_is(js, "/api/sn-src", "d", "2") && !param_value_is(js, "/api/sn-loc", "d", "2"),
              "a page nested in itself was loaded a second level down");
-    fold_value_only(&et, &ewhy, js, "/api/sn-end", "w", "https:complete.about:",
+    fold_value_only(&et, &ewhy, js, "/api/sn-end", "w", "https:complete.about:complete",
                     "the refused frame does not hold its about:blank, or the page around it did not load");
     const Probe rows[] = { { "selfnest", tt, "/api/sn-' + snBy", SESS_EXPLORE, why },
                            { "selfnest-end", et, "/api/sn-end", SESS_EXPLORE, ewhy } };

@@ -2152,6 +2152,7 @@ static const char *const DOC_READINESS[3] = { "loading", "interactive", "complet
 
 static int document_readiness(JSContext *ctx);
 static void document_set_dcl_queued(JSContext *ctx, bool on);
+static void completely_finish_loading(JSContext *ctx);
 static void ready_flag_set(JSContext *ctx, const char *name, bool on);
 
 /* §3.1.5's update the current document readiness, steps 1 to 3. False when the readiness is `stage` already. A
@@ -2410,6 +2411,23 @@ static int document_readiness(JSContext *ctx)
     JS_FreeValue(ctx, rec);
     DCHECK(r >= 0 && r <= 2, "a document's readiness record holds a stage HTML does not define");
     return r;
+}
+
+/* See document.h. */
+void document_initial_about_blank_loaded(JSContext *realm)
+{
+    DCHECK(!window_proxy_ever_navigated(doc_here(realm)->proxy) && document_readiness(realm) == 0,
+           "a Document other than a navigable's initial about:blank was stated completely loaded at its creation");
+    document_ready_write(realm, 1);
+    document_load_timing_mark(realm, DOCUMENT_LOAD_TIMING_DCL_EVENT_START);
+    document_load_timing_mark(realm, DOCUMENT_LOAD_TIMING_DCL_EVENT_END);
+    document_ready_write(realm, 2);
+    document_set_dcl_queued(realm, true);
+    ready_flag_set(realm, "load", true);
+    document_load_timing_mark(realm, DOCUMENT_LOAD_TIMING_LOAD_EVENT_START);
+    document_load_timing_mark(realm, DOCUMENT_LOAD_TIMING_LOAD_EVENT_END);
+    completely_finish_loading(realm);
+    navigation_timing_queue(realm);
 }
 
 /* The readiness of the receiver's document. One with no browsing context is "complete", §3.1.5's initial value;

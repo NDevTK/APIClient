@@ -17,7 +17,7 @@ static const char HTML_SELFNEST[] =
     "if (snBy === 'src') snF.src = location.origin + location.pathname + '#x';"
     "else frames[0].location.replace(location.origin + location.pathname);"
     "if (snD === 0) addEventListener('load', function () { var w = frames[0], at = [];"
-    "  for (; w; w = w.frames[0]) at.push(w.location.protocol + (w.length ? w.document.readyState : ''));"
+    "  for (; w; w = w.frames[0]) at.push(w.location.protocol + w.document.readyState);"
     "  fetch('/api/sn-end?w=' + at.join('.')); });"
     "</script>"
     TF_CANVAS_INK
