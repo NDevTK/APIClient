@@ -1571,6 +1571,15 @@ uint32_t session_history_active_entry_step(JSContext *ctx)
     return step;
 }
 
+void session_history_set_active_entry_address(JSContext *ctx)
+{
+    JSValue e = sh_active_entry(ctx);
+
+    JS_SetPropertyStr(ctx, e, SH_E_URL, document_url_value(ctx));
+    JS_SetPropertyStr(ctx, e, SH_E_URL_NAV, JS_NewUint32(ctx, document_url_nav(ctx)));
+    JS_FreeValue(ctx, e);
+}
+
 /* §7.4.1.2 "Document state"'s RESOURCE OF THE ACTIVE ENTRY'S DOCUMENT STATE — the field §7.4.5 "Populating a
  * session history entry"'s arm choice reads, and the one this engine's collapsed populate has to write from
  * OUTSIDE the navigate that carried it (see the header).

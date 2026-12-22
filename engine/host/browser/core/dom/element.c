@@ -1739,6 +1739,7 @@ typedef struct {
     /* Which of HTML §6.4.1 "Data model"'s two activation questions an answer is owed to: each can fork. */
     uint8_t  ua_phase;
     uint8_t  pcphase;    /* TS_PC_*, for the entry at list[k] */
+    unsigned iframe_proposed;   /* the entry's iframe_destination_propose count */
     /* staticNodeList. It keeps no connectedness, since step 12 asks each node at its turn. */
     lxb_dom_node_t **list;
     int              list_n, list_cap;
@@ -2103,7 +2104,10 @@ static int tree_steps_post_connection(JSContext *ctx, TreeStepBuf *b, JSStepHdr 
                "node was written for a document that had a realm and does not now: either the document was "
                "released while a flow held an undrained entry into it, or a second recorder was added that "
                "does not ask. It is NOT the load's parse, which that predicate already refuses");
-        /* HTML §4.8.5: creates the child navigable, which the insertion steps may not. */
+        /* HTML §4.8.5: creates the child navigable, which the insertion steps may not. An unknown `src` has its
+           holes' proposals composed first. */
+        if (iframe_destination_propose(dctx, n, &b->iframe_proposed)) return JS_STEP_YIELD;
+        b->iframe_proposed = 0;
         iframe_post_connection_steps(dctx, n);
         /* HTML §4.12.1.1 "Processing model": prepare the script element. A parser's own script is prepared at
            its end tag instead (html_script_parser_inserted). Step 36 runs an inserted script at once, before

@@ -34,11 +34,16 @@ void iframe_process_attributes(JSContext *ctx, JSValueConst wrapper);
    without a `srcdoc`, of an `<iframe>` with a content navigable records the element
    (element_attribute_change_record), and the member that made the write drives the work below before it returns. */
 void iframe_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local);
+/* Whether a hole of the unknown `src` of the `<iframe>` `n` has its domain's proposal pending
+   (document_address_propose), so the driving machine yields and asks again. `*asked` is zero at the first ask for
+   the node. False for any other node. */
+bool iframe_destination_propose(JSContext *ctx, lxb_dom_node_t *n, unsigned *asked);
 /* Process the iframe attributes with initialInsertion false. Its navigate fires the navigate event at a same
    origin-domain frame before the write returns, as Chrome 155 does. Started with iframe_attribute_change_start;
    the holder's visit names it. */
 typedef struct {
     uint8_t begun;                 /* the navigate is begun and `nav` holds its event */
+    unsigned proposed;             /* iframe_destination_propose's */
     NavigableNavigateWork nav;
 } IframeAttributeChangeWork;
 void iframe_attribute_change_start(IframeAttributeChangeWork *w);

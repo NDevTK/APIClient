@@ -23,6 +23,8 @@
 #include "core/frame/session_history.h"
 #include "core/fetch/headers.h"
 #include "core/dom/document.h"
+#include "core/dom/unknown_markup.h"
+#include "core/html/fragment_parser.h"   /* an unknown markup's bytes */
 #include "solver/dom_cow.h"
 #include "core/dom/node.h"
 #include "core/dom/element.h"
@@ -331,9 +333,10 @@ static bool child_address(JSContext *ctx, const char *url, SandboxFlags sandbox_
    path's, read once by the caller for this row and for the load, so a forked arm's destination is `forced` and
    the page's own unforked code's is `derived`. `about:` destinations fetch nothing (js_nav_load_step asks the
    same scheme test) and are not addresses. The method is GET because no caller has a POST arm: a form's entity-body
-   submission records its own request (core/html/html_form.c's submit_navigate_http) and never reaches §7.4.2.2. */
-static void navigable_record_destination(JSContext *ctx, const char *addr, const PostResource *post, int prov,
-                                         int driven)
+   submission records its own request (core/html/html_form.c's submit_navigate_http) and never reaches §7.4.2.2.
+   `computed` is the address as the unknown it was derived from, or undefined. */
+static void navigable_record_destination(JSContext *ctx, const char *addr, JSValueConst computed,
+                                         const PostResource *post, int prov, int driven)
 {
     JSValue v;
 
@@ -342,7 +345,7 @@ static void navigable_record_destination(JSContext *ctx, const char *addr, const
            "callers serve §7.4.2.2's scheme arm (or assert it unreachable) before recording, and that arm "
            "fetches no address");
     if (strncmp(addr, "about:", 6) == 0) return;
-    v = JS_NewString(ctx, addr);
+    v = concolic_is(computed) ? JS_DupValue(ctx, computed) : JS_NewString(ctx, addr);
     CHECK(!JS_IsException(v), "navigable: OOM recording a navigation's destination on the @H surface");
     if (post) {
         /* §7.4.5 step 6's request: method `POST`, the resource's body, and its content-type in the header list. */
@@ -1050,6 +1053,25 @@ static NavMarks nav_path_marks(void)
                        engine_path_pinned_token() };
 }
 
+/* The held string arm read back (owned, JS_FreeCString), or NULL for the other arms. */
+static const char *nav_resource_string(JSContext *ctx, JSValueConst held)
+{
+    const char *r;
+
+    if (!JS_IsString(held) && !concolic_is(held)) return NULL;
+    r = fragment_markup_cstr(ctx, held);
+    CHECK(r != NULL, "navigation: OOM reading a srcdoc document resource");
+    return r;
+}
+
+/* Whether the load job `s` carries §4.8.5's srcdoc text, or the unknown it was computed from. */
+static bool nav_load_has_srcdoc(const NavLoadState *s)
+{
+    JSValueConst res = nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
+
+    return JS_IsString(res) || concolic_is(res);
+}
+
 /* HTML §7.4.5 step 6's POST resource of the load job `s`, as the records that carry it state it: `*ctype` its
    request content-type and `*b64` its request body as RFC 4648 §4 base64, or both NULL for a job with none. The
    caller frees `*ctype` with JS_FreeCString and `*b64` with free. */
@@ -1341,9 +1363,9 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     /* A later navigation of this navigable replaces this one (§7.4.2.2, §7.4.5: the ongoing navigation "is no
        longer navigationId"). Asked at both entries, so a superseded load neither fetches nor commits. */
     if (window_proxy_ongoing_navigation(proxy) != nav_load_navigation_id(ctx, s)) return JS_STEP_DONE;
-    if (concolic_is(nav_load_arg(s, NAV_LOAD_ARG_URL))) return nav_load_fetch_unaddressed(ctx, s, proxy);
-    addr = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL));
-    if (!addr) return JS_STEP_ABRUPT;
+    if (concolic_is(nav_load_arg(s, NAV_LOAD_ARG_URL)) && !concolic_example_present(nav_load_arg(s, NAV_LOAD_ARG_URL)))
+        return nav_load_fetch_unaddressed(ctx, s, proxy);
+    addr = document_address_example(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL));
     /* Whether there is anything to fetch: an `about:` destination has no response. */
     fetches = strncmp(addr, "about:", 6) != 0;
     /* A `javascript:` URL would be sent as a request whose target is the program. navigable_navigate serves
@@ -1477,8 +1499,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        Without it §13.2.3.2 would go on to the markup's own `<meta charset>` or the container document's
        encoding. `fetches` is false for this address, which leaves the embedder check unasked and takes the
        about base URL arm. */
-    else if (JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
-        resource = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE));
+    else if (nav_load_has_srcdoc(s)) {
+        resource = nav_resource_string(ctx, nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE));
         CHECK(resource != NULL, "navigable: OOM taking §7.4.5's document resource off the load job");
         body = (const uint8_t *)resource;
         body_len = strlen(resource);
@@ -1707,20 +1729,29 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                                      /*is_iframe_srcdoc*/ resource != NULL, proxy, JS_UNDEFINED,
                                      &created_dom, &created_load, &s->entity);
 
+        /* The Document's address as the value the page computed it from, while it is still that value's: a redirect
+           gives it the responding server's. */
+        if (concolic_is(nav_load_arg(s, NAV_LOAD_ARG_URL)) && !strcmp(dest_url, addr)) {
+            document_set_url(cctx, JS_DupValue(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL)), 0);
+            session_history_set_active_entry_address(cctx);
+        }
         /* HTML §7.4.1.2 "Document state"'s resource onto the entry the realm builder has just minted, which
            §7.4.5 reads and §7.4.2.2 states before anything is populated; here the entry exists only once the
            realm does. It comes off this job's own slot, the bytes the parse is handed, so a reload re-parses
            them. Written before the parse, so no script of this document observes the entry without it. The
            slot is the question and never the string's length: `<iframe srcdoc="">` carries a real empty
            resource. */
-        if (JS_IsString(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
-            const char *entry_resource = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE));
+        if (nav_load_has_srcdoc(s)) {
+            JSValueConst markup = nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
+            const char *entry_resource = nav_resource_string(ctx, markup);
 
             CHECK(entry_resource != NULL,
                   "navigable: OOM taking §7.4.1.2's document resource off the load job for its session history "
                   "entry");
             session_history_set_active_entry_resource(cctx, entry_resource);
             JS_FreeCString(ctx, entry_resource);
+            /* The tree the parse builds is one world of an unknown srcdoc (core/dom/unknown_markup.h). */
+            if (concolic_is(markup)) unknown_markup_note(cctx, lxb_dom_interface_node(document_associated(cctx)), markup);
         } else if (JS_IsArray(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
             /* §7.4.5 step 6's POST resource, which a reload of the entry re-sends. */
             JSValueConst res = nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
@@ -1901,8 +1932,9 @@ static bool nav_address_has_prefix(JSContext *ctx, JSValueConst address, const c
    navigable_load_enqueue below is the form for an address of bytes. */
 static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValueConst address, const Origin *origin,
                                      SerializedPolicyContainer inherit_policy, const char *about_base,
-                                     const char *document_resource, const PostResource *post,
-                                     const char *request_referrer_policy, SandboxFlags target_sandbox_flags)
+                                     const char *document_resource, JSValueConst computed_resource,
+                                     const PostResource *post, const char *request_referrer_policy,
+                                     SandboxFlags target_sandbox_flags)
 {
     /* Sized by the slot list's last member, and every slot is assigned by name (NAV_LOAD_ARG_COUNT). */
     JSValueConst argv[NAV_LOAD_ARG_COUNT];
@@ -1914,10 +1946,9 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
        abandons any load of this navigable enqueued before it (js_nav_load_step). Every caller begins a
        navigation: a navigate, a reload, a create's first navigation and a fresh open. */
     const uint32_t navigation_id = window_proxy_set_ongoing_navigation(proxy);
-    DCHECK(JS_IsString(address) ||
-               (concolic_is(address) && document_resource == NULL && post == NULL && about_base == NULL),
+    DCHECK(JS_IsString(address) || (concolic_is(address) && document_resource == NULL && about_base == NULL),
            "a document load was enqueued with an address that is neither bytes nor an unknown, or with an unknown "
-           "beside a resource or an about base URL, which only an `about:` destination of bytes carries");
+           "beside a string resource or an about base URL, which only an `about:` destination of bytes carries");
     url = JS_DupValue(ctx, address);
     /* §7.4.2.2's initiatorOriginSnapshot, not the destination's origin, which the job determines from the
        response. A handle, because §7.3.2.1 steps 3 and 4 return this record itself. */
@@ -2005,7 +2036,10 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
         nav_list_put(ctx, res, 0, pb);
         nav_list_put(ctx, res, 1, pt);
     } else {
-        res = document_resource ? JS_NewString(ctx, document_resource) : JS_NULL;
+        DCHECK(!concolic_is(computed_resource) || document_resource != NULL,
+               "a document load carries the unknown its resource was computed from and no resource");
+        res = concolic_is(computed_resource) ? JS_DupValue(ctx, computed_resource)
+            : document_resource ? JS_NewString(ctx, document_resource) : JS_NULL;
     }
     CHECK(!JS_IsException(res), "the document-load job's document resource could not be allocated");
     /* §7.4.2.2's referrerPolicy, which becomes the entry's document state's request referrer policy: read off
@@ -2059,12 +2093,13 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
     JS_FreeValue(ctx, fn);
 }
 
-static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const char *addr, const Origin *origin,
-                                   SerializedPolicyContainer inherit_policy, const char *about_base,
-                                   const char *document_resource, const PostResource *post,
-                                   const char *request_referrer_policy, SandboxFlags target_sandbox_flags)
+static void navigable_load_enqueue_computed(JSContext *ctx, JSValueConst proxy, const char *addr,
+                                            const NavigationComputed *computed, const Origin *origin,
+                                            SerializedPolicyContainer inherit_policy, const char *about_base,
+                                            const char *document_resource, const PostResource *post,
+                                            const char *request_referrer_policy, SandboxFlags target_sandbox_flags)
 {
-    JSValue address = JS_NewString(ctx, addr);
+    JSValue address = concolic_is(computed->url) ? JS_DupValue(ctx, computed->url) : JS_NewString(ctx, addr);
     uint64_t planned = window_proxy_planned_form_navigation(proxy);
 
     CHECK(!JS_IsException(address), "the document-load job's address could not be allocated");
@@ -2077,9 +2112,42 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
         JS_RemoveQueuedTask(JS_GetRuntime(ctx), (JSTaskHandle)planned);
         window_proxy_set_planned_form_navigation(proxy, 0);
     }
-    nav_load_enqueue_address(ctx, proxy, address, origin, inherit_policy, about_base, document_resource, post,
-                             request_referrer_policy, target_sandbox_flags);
+    nav_load_enqueue_address(ctx, proxy, address, origin, inherit_policy, about_base, document_resource,
+                             computed->resource, post, request_referrer_policy, target_sandbox_flags);
     JS_FreeValue(ctx, address);
+}
+
+static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const char *addr, const Origin *origin,
+                                   SerializedPolicyContainer inherit_policy, const char *about_base,
+                                   const char *document_resource, const PostResource *post,
+                                   const char *request_referrer_policy, SandboxFlags target_sandbox_flags)
+{
+    static const NavigationComputed NONE = NAVIGATION_COMPUTED_NONE;
+
+    navigable_load_enqueue_computed(ctx, proxy, addr, &NONE, origin, inherit_policy, about_base, document_resource,
+                                    post, request_referrer_policy, target_sandbox_flags);
+}
+
+/* The serialized destination `addr` as the value the page computed it from: `computed` where its example is that
+   serialization already, and otherwise §7.4.2.2's parse of it, a derivation. Undefined for a destination of bytes
+   and for an `about:` one, which names no resource of the page's. Owned. */
+static JSValue nav_computed_address(JSContext *ctx, JSValueConst computed, const char *addr)
+{
+    JSValue ex, at;
+    const char *b;
+    bool same;
+
+    if (!concolic_is(computed) || !strncmp(addr, "about:", 6)) return JS_UNDEFINED;
+    ex = concolic_example_string(ctx, computed);
+    b = JS_ToCString(ctx, ex);
+    CHECK(b != NULL, "navigation: OOM reading a computed destination's example");
+    same = strcmp(b, addr) == 0;
+    JS_FreeCString(ctx, b);
+    JS_FreeValue(ctx, ex);
+    if (same) return JS_DupValue(ctx, computed);
+    at = JS_NewString(ctx, addr);
+    CHECK(!JS_IsException(at), "navigation: OOM spelling a computed destination");
+    return concolic_builtin_hook(ctx, computed, "encoding-parse", at);
 }
 
 /* §7.4.2.2's navigate for a navigable this agent holds: it resolves the destination and enqueues the load. The
@@ -2132,7 +2200,8 @@ static SandboxFlags nav_snapshot_sandbox_flags(JSContext *ctx, JSValueConst prox
 }
 
 static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
-                                 const PostResource *post, const char *referrer_policy, bool initial_insertion)
+                                 const NavigationComputed *computed, const PostResource *post,
+                                 const char *referrer_policy, bool initial_insertion)
 {
     char *addr = NULL;
     const Origin *origin = NULL;
@@ -2221,13 +2290,20 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
     /* The provenance of the surface row is the running path's. */
     prov = engine_prov_of_running_path();
     driven = engine_driven_of_running_path();
-    navigable_record_destination(ctx, addr, post, prov, driven);
-    navigable_load_enqueue(ctx, proxy, addr, origin_agent(),
-                           serialized_policy_container_of(document_policy(ctx)),
-                           strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
-                           /* §7.4.2.2's `documentResource`, straight from the caller — §4.8.5's srcdoc arm is
-                              the only one that states it and every other navigation states null. */
-                           document_resource, post, referrer_policy, target_flags);
+    {
+        JSValue address = nav_computed_address(ctx, computed->url, addr);
+        const NavigationComputed at = { address, computed->resource };
+
+        navigable_record_destination(ctx, addr, address, post, prov, driven);
+        navigable_load_enqueue_computed(ctx, proxy, addr, &at, origin_agent(),
+                                        serialized_policy_container_of(document_policy(ctx)),
+                                        strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
+                                        /* §7.4.2.2's `documentResource`, straight from the caller — §4.8.5's
+                                           srcdoc arm is the only one that states it and every other navigation
+                                           states null. */
+                                        document_resource, post, referrer_policy, target_flags);
+        JS_FreeValue(ctx, address);
+    }
     free(addr);
     return JS_DupValue(ctx, proxy);
 }
@@ -2269,8 +2345,10 @@ static char *nav_event_destination(JSContext *ctx, JSValueConst proxy, const cha
 
 /* See navigable.h. A caller that is not a machine cannot run the navigate event or ask §7.4.2.4's transient
    activation question, so it is asserted that §7.4.2.2 owes neither. */
-JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
-                           const PostResource *post, const char *referrer_policy, bool initial_insertion)
+static JSValue nav_navigate_unsuspended(JSContext *ctx, JSValueConst proxy, const char *url,
+                                        const char *document_resource, const NavigationComputed *computed,
+                                        const PostResource *post, const char *referrer_policy,
+                                        bool initial_insertion)
 {
     if (window_proxy_is(proxy) && !window_proxy_is_remote(proxy)) {
         char *addr = nav_event_destination(ctx, proxy, url);
@@ -2287,7 +2365,24 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
            "§7.4.2.4 refused, or needs transient activation for, a navigation whose caller cannot suspend or "
            "observe a refusal. Route the caller through navigable_navigate_begin/_run, as window.open's step 16 "
            "does");
-    return nav_navigate_load(ctx, proxy, url, document_resource, post, referrer_policy, initial_insertion);
+    return nav_navigate_load(ctx, proxy, url, document_resource, computed, post, referrer_policy, initial_insertion);
+}
+
+JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
+                           const PostResource *post, const char *referrer_policy, bool initial_insertion)
+{
+    static const NavigationComputed NONE = NAVIGATION_COMPUTED_NONE;
+
+    return nav_navigate_unsuspended(ctx, proxy, url, document_resource, &NONE, post, referrer_policy,
+                                    initial_insertion);
+}
+
+JSValue navigable_navigate_computed(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
+                                    const NavigationComputed *computed, const char *referrer_policy,
+                                    bool initial_insertion)
+{
+    return nav_navigate_unsuspended(ctx, proxy, url, document_resource, computed, /*post*/ NULL, referrer_policy,
+                                    initial_insertion);
 }
 
 /* See navigable.h. §7.4.2.2 step 6's sandboxing question is asked as navigable_navigate asks it, for the same
@@ -2312,7 +2407,7 @@ void navigable_navigate_unknown(JSContext *ctx, JSValueConst proxy, JSValueConst
                     engine_driven_of_running_path(), EPD_NAVIGATION, FETCH_CREDENTIALS_UNPLACED);
     nav_load_enqueue_address(ctx, proxy, destination, origin_agent(),
                              serialized_policy_container_of(document_policy(ctx)), /*about_base*/ NULL,
-                             /*document_resource*/ NULL, /*post*/ NULL, referrer_policy,
+                             /*document_resource*/ NULL, JS_UNDEFINED, /*post*/ NULL, referrer_policy,
                              nav_snapshot_sandbox_flags(ctx, proxy));
 }
 
@@ -2348,13 +2443,15 @@ void navigable_navigate_visit(JSContext *ctx, NavigableNavigateWork *w, JSStepVi
 }
 
 /* documentResource as the record holds it: its POST arm as [ArrayBuffer body, content-type], its string arm as a
-   string, or JS_NULL. */
-static JSValue nav_resource_hold(JSContext *ctx, const char *document_resource, const PostResource *post)
+   string or the unknown it was computed from, or JS_NULL. */
+static JSValue nav_resource_hold(JSContext *ctx, const char *document_resource, JSValueConst computed,
+                                 const PostResource *post)
 {
     JSValue pb, pt, pair;
 
     DCHECK(document_resource == NULL || post == NULL, "§7.4.2.2's documentResource was given two arms at once");
     if (document_resource != NULL) {
+        if (concolic_is(computed)) return JS_DupValue(ctx, computed);
         pair = JS_NewString(ctx, document_resource);
         CHECK(!JS_IsException(pair), "navigation: OOM holding a srcdoc document resource across its navigate event");
         return pair;
@@ -2384,17 +2481,6 @@ static const PostResource *nav_post_view(JSContext *ctx, JSValueConst pair, Post
     return out;
 }
 
-/* The held string arm read back (owned, JS_FreeCString), or NULL for the other arms. */
-static const char *nav_resource_string(JSContext *ctx, JSValueConst held)
-{
-    const char *r;
-
-    if (!JS_IsString(held)) return NULL;
-    r = JS_ToCString(ctx, held);
-    CHECK(r != NULL, "navigation: OOM reading a srcdoc document resource");
-    return r;
-}
-
 static void nav_post_release(JSContext *ctx, const PostResource *view, JSValue parts[2])
 {
     if (view != NULL) JS_FreeCString(ctx, view->content_type);
@@ -2418,6 +2504,7 @@ static bool nav_sandboxing_refused(JSContext *ctx, bool exceptions_enabled, JSVa
 /* §7.4.2.2 past step 6: the navigate event when owed (true, held by `w`), else the load (false, its answer in
    `*presult`). */
 static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w, JSValueConst proxy, const char *url,
+                                       const NavigationComputed *computed,
                                        const char *document_resource, const PostResource *post,
                                        const char *referrer_policy,
                                        const char *requested_handling, UserNavigationInvolvement user_involvement,
@@ -2433,17 +2520,18 @@ static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w,
     if (addr != NULL) tctx = nav_event_owed(ctx, proxy, addr);
     if (tctx == NULL) {
         free(addr);
-        *presult = nav_navigate_load(ctx, proxy, url, document_resource, post, referrer_policy,
+        *presult = nav_navigate_load(ctx, proxy, url, document_resource, computed, post, referrer_policy,
                                      /*initialInsertion*/ false);
         return false;
     }
     w->proxy = JS_DupValue(ctx, proxy);
     w->target_global = JS_GetGlobalObject(tctx);
-    w->url = JS_NewString(ctx, addr);
+    w->url = nav_computed_address(ctx, computed->url, addr);
+    if (JS_IsUndefined(w->url)) w->url = JS_NewString(ctx, addr);
     w->referrer_policy = JS_NewString(ctx, referrer_policy);
     CHECK(!JS_IsException(w->url) && !JS_IsException(w->referrer_policy),
           "navigation: OOM holding a navigation's destination across its navigate event");
-    w->resource = nav_resource_hold(ctx, document_resource, post);
+    w->resource = nav_resource_hold(ctx, document_resource, computed->resource, post);
     /* "Let navigationAPIStateForFiring be navigationAPIState if navigationAPIState is not null; otherwise,
        StructuredSerializeForStorage(undefined)": every caller here passes null. */
     CHECK(structured_serialize(ctx, JS_UNDEFINED, &undef) == 0, "navigation: undefined did not serialize");
@@ -2468,6 +2556,20 @@ bool navigable_navigate_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueC
                               UserNavigationInvolvement user_involvement, JSValueConst source_element,
                               JSValueConst form_data_entry_list, bool exceptions_enabled, JSValue *presult)
 {
+    static const NavigationComputed NONE = NAVIGATION_COMPUTED_NONE;
+
+    return navigable_navigate_computed_begin(ctx, w, proxy, url, &NONE, document_resource, post, referrer_policy,
+                                             requested_handling, user_involvement, source_element,
+                                             form_data_entry_list, exceptions_enabled, presult);
+}
+
+bool navigable_navigate_computed_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueConst proxy, const char *url,
+                                       const NavigationComputed *computed,
+                                       const char *document_resource, const PostResource *post,
+                                       const char *referrer_policy, const char *requested_handling,
+                                       UserNavigationInvolvement user_involvement, JSValueConst source_element,
+                                       JSValueConst form_data_entry_list, bool exceptions_enabled, JSValue *presult)
+{
     DCHECK(JS_IsUndefined(w->url), NAV_NAVIGATE_ALGORITHM " was begun twice over one work record");
     DCHECK(window_proxy_is(proxy), "something that is not a WindowProxy was navigated");
     DCHECK(!strcmp(requested_handling, "auto") || !strcmp(requested_handling, "replace"),
@@ -2475,7 +2577,7 @@ bool navigable_navigate_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueC
     /* Step 6, over the snapshot step 2 took: sourceDocument is this realm's document. */
     switch (navigation_sandboxing_allowed(ctx, proxy)) {
     case NAVIGATION_SANDBOXING_ALLOWED:
-        return nav_navigate_begin_allowed(ctx, w, proxy, url, document_resource, post, referrer_policy,
+        return nav_navigate_begin_allowed(ctx, w, proxy, url, computed, document_resource, post, referrer_policy,
                                           requested_handling, user_involvement, source_element,
                                           form_data_entry_list, presult);
     case NAVIGATION_SANDBOXING_DISALLOWED:
@@ -2486,11 +2588,11 @@ bool navigable_navigate_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueC
     }
     w->stage = NAV_NAVIGATE_SANDBOX;
     w->proxy = JS_DupValue(ctx, proxy);
-    w->url = JS_NewString(ctx, url);
+    w->url = concolic_is(computed->url) ? JS_DupValue(ctx, computed->url) : JS_NewString(ctx, url);
     w->referrer_policy = JS_NewString(ctx, referrer_policy);
     CHECK(!JS_IsException(w->url) && !JS_IsException(w->referrer_policy),
           "navigation: OOM holding a navigation's operands across §7.4.2.4's transient activation question");
-    w->resource = nav_resource_hold(ctx, document_resource, post);
+    w->resource = nav_resource_hold(ctx, document_resource, computed->resource, post);
     w->source_element = JS_DupValue(ctx, source_element);
     w->form_data = JS_DupValue(ctx, form_data_entry_list);
     w->handling_replace = !strcmp(requested_handling, "replace");
@@ -2516,7 +2618,8 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
         bool activated = false, owed;
         JSValue proxy, url_v, refpol_v, resource_v, source, form_data;
 
-        DCHECK(JS_IsString(w->url), NAV_NAVIGATE_ALGORITHM " asked §7.4.2.4's question over a record nothing began");
+        DCHECK(JS_IsString(w->url) || concolic_is(w->url),
+               NAV_NAVIGATE_ALGORITHM " asked §7.4.2.4's question over a record nothing began");
         r = user_activation_transient_run(ctx, h, &w->ua_phase, &activated);
         if (r != 0) return r;
         if (!navigation_sandboxing_allowed_given_activation(ctx, activated))
@@ -2525,14 +2628,19 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
         proxy = w->proxy; url_v = w->url; refpol_v = w->referrer_policy; resource_v = w->resource;
         source = w->source_element; form_data = w->form_data;
         w->proxy = w->url = w->referrer_policy = w->resource = w->source_element = w->form_data = JS_UNDEFINED;
-        url = JS_ToCString(ctx, url_v);
+        url = document_address_example(ctx, url_v);
         refpol = JS_ToCString(ctx, refpol_v);
         CHECK(url != NULL && refpol != NULL, "navigation: OOM reading a navigation's operands");
         post = nav_post_view(ctx, resource_v, &post_view, parts);
         srcdoc = nav_resource_string(ctx, resource_v);
-        owed = nav_navigate_begin_allowed(ctx, w, proxy, url, srcdoc, post, refpol,
-                                          w->handling_replace ? "replace" : "auto",
-                                          (UserNavigationInvolvement)w->user_involvement, source, form_data, presult);
+        {
+            const NavigationComputed computed = { url_v, resource_v };
+
+            owed = nav_navigate_begin_allowed(ctx, w, proxy, url, &computed, srcdoc, post, refpol,
+                                              w->handling_replace ? "replace" : "auto",
+                                              (UserNavigationInvolvement)w->user_involvement, source, form_data,
+                                              presult);
+        }
         if (srcdoc != NULL) JS_FreeCString(ctx, srcdoc);
         nav_post_release(ctx, post, parts);
         JS_FreeCString(ctx, refpol);
@@ -2546,7 +2654,7 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
     }
 
     STEP_ARM(NAV_NAVIGATE_EVENT);
-    DCHECK(JS_IsString(w->url) && JS_IsObject(w->target_global),
+    DCHECK((JS_IsString(w->url) || concolic_is(w->url)) && JS_IsObject(w->target_global),
            NAV_NAVIGATE_ALGORITHM " was driven over a record nothing began");
     r = navigate_event_fire_run(realm_of_global(ctx, w->target_global), &w->fire, in, out_cb, out_argc, &proceed);
     if (r != 0) return r;
@@ -2554,12 +2662,16 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
         *presult = JS_DupValue(ctx, w->proxy);
         return 0;
     }
-    url = JS_ToCString(ctx, w->url);
+    url = document_address_example(ctx, w->url);
     refpol = JS_ToCString(ctx, w->referrer_policy);
     CHECK(url != NULL && refpol != NULL, "navigation: OOM reading a navigation's destination");
     post = nav_post_view(ctx, w->resource, &post_view, parts);
     srcdoc = nav_resource_string(ctx, w->resource);
-    *presult = nav_navigate_load(ctx, w->proxy, url, srcdoc, post, refpol, /*initialInsertion*/ false);
+    {
+        const NavigationComputed computed = { w->url, w->resource };
+
+        *presult = nav_navigate_load(ctx, w->proxy, url, srcdoc, &computed, post, refpol, /*initialInsertion*/ false);
+    }
     if (srcdoc != NULL) JS_FreeCString(ctx, srcdoc);
     nav_post_release(ctx, post, parts);
     JS_FreeCString(ctx, refpol);
@@ -3288,7 +3400,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
            "the target's active document, which a navigable created this way does not have yet. Create it "
            "holding its initial about:blank and navigate it (navigable_navigate's scheme branch)");
     /* Before the agent split, so a same-origin and a cross-origin destination are one row kind. */
-    navigable_record_destination(ctx, addr, post, prov, drives);
+    navigable_record_destination(ctx, addr, JS_UNDEFINED, post, prov, drives);
     /* Named from the creating document, not the instance root, since one agent holds many documents that create
        children. */
     child = world_mint_doc(document_doc(ctx));

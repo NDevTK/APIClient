@@ -313,6 +313,20 @@ typedef struct {
 JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
                            const PostResource *post, const char *referrer_policy, bool initial_insertion);
 
+/* What the page computed a navigation's `url` or string `document_resource` from, where that is unknown external
+   input: a value whose example those bytes are, else JS_UNDEFINED. The load's request goes to the example's bytes
+   and is recorded as the unknown, and the Document it creates keeps the value as its address
+   (core/dom/document.h's document_url_value), so its own Location derives from the same source. Borrowed. */
+typedef struct {
+    JSValueConst url;
+    JSValueConst resource;
+} NavigationComputed;
+#define NAVIGATION_COMPUTED_NONE { JS_UNDEFINED, JS_UNDEFINED }
+/* navigable_navigate over such operands. */
+JSValue navigable_navigate_computed(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
+                                    const NavigationComputed *computed, const char *referrer_policy,
+                                    bool initial_insertion);
+
 /* HTML §4.8.5's navigate an iframe or frame of `proxy`, a navigable this agent holds, to `destination`: unknown
    external input with no example, so no address. The navigable keeps its active document; the navigation is
    recorded on the @H surface with what the run computed (the unknown, its provenance, the running path's marks)
@@ -423,6 +437,13 @@ bool navigable_navigate_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueC
                               const char *requested_handling,
                               UserNavigationInvolvement user_involvement, JSValueConst source_element,
                               JSValueConst form_data_entry_list, bool exceptions_enabled, JSValue *presult);
+/* The same over operands the page computed from unknown input (NavigationComputed). */
+bool navigable_navigate_computed_begin(JSContext *ctx, NavigableNavigateWork *w, JSValueConst proxy, const char *url,
+                                       const NavigationComputed *computed, const char *document_resource,
+                                       const PostResource *post, const char *referrer_policy,
+                                       const char *requested_handling, UserNavigationInvolvement user_involvement,
+                                       JSValueConst source_element, JSValueConst form_data_entry_list,
+                                       bool exceptions_enabled, JSValue *presult);
 /* Drives the activation question and the event, then the load when it answered continue; `h` is the calling
    machine's header, which the activation question forks through. JS_STEP_CALL/JS_STEP_YIELD/JS_STEP_FORK = return
    it, 0 = done (`*presult` the navigable, owned, also when a `navigate` listener canceled it or §7.4.2.4 refused

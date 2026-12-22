@@ -28,8 +28,10 @@
 #include "core/frame/navigation_abort.h"
 #include "core/frame/sandboxing.h"
 #include "core/frame/window_proxy.h"
+#include "core/html/fragment_parser.h"   /* an unknown markup's bytes */
 #include "core/url/url.h"
 #include "solver/concolic.h"   /* a `src` or a `srcdoc` can hold an unknown */
+#include "solver/solve.h"      /* both are sinks */
 #include "solver/engine.h"
 #include "solver/flow.h"
 #include "solver/world.h"
@@ -88,108 +90,91 @@ static bool iframe_has_srcdoc(JSContext *ctx, JSValueConst wrap)
     return present;
 }
 
-/* The `srcdoc` attribute's value, which is the document itself (§7.4.5 "Populating a session history entry").
-   Owned and never NULL: an empty attribute is an empty document. The caller has asked iframe_has_srcdoc.
-   `algorithm` names its step. */
-static char *iframe_srcdoc_resource(JSContext *ctx, JSValueConst wrap, const char *algorithm)
+/* What process the iframe attributes navigates to. `url` is its bytes, NULL for no `src`, and `resource` the document
+   of a `srcdoc`. `computed` holds the values those bytes are the examples of where the attribute is an unknown.
+   An `unaddressed` `src` is an unknown with no example: it has no bytes, so the navigable keeps its about:blank and
+   navigable_navigate_unknown records the navigation. `measured` is a candidate whose run ends at the sink, which
+   navigates nowhere. Every member is owned. */
+typedef struct {
+    char              *url;
+    char              *resource;
+    NavigationComputed computed;
+    bool               unaddressed;
+    bool               measured;
+} IframeDestination;
+
+static void iframe_destination_release(JSContext *ctx, IframeDestination *d)
 {
-    JSValue v = element_attr_get_value(ctx, wrap, "srcdoc");
-    const char *c;
-    char *out;
-
-    DCHECK(algorithm != NULL, "§4.8.5's `srcdoc` was read for a document resource by a caller that did not name "
-                              "the algorithm reading it — step 1 is reached from the post-connection steps and "
-                              "from both of §4.8.5's attribute-change triggers, and the assert below is the "
-                              "only place that difference is visible");
-    DCHECK(!JS_IsNull(v) && !JS_IsException(v),
-           "§4.8.5's step 1 read the `srcdoc` attribute of an `<iframe>` that does not have one — every caller "
-           "reaches this through iframe_has_srcdoc, which is the same presence test the standard's own \"if "
-           "element's srcdoc attribute is specified\" is, so an absent value here means an arm was taken on an "
-           "answer that has since changed");
-#if APICLIENT_DEV
-    if (concolic_is(v)) {
-        const char *sh = concolic_shape_c(v);
-
-        DCHECK(sh != NULL,
-               "an unknown reached §4.8.5's `srcdoc` with no display shape — the shape is the only thing this "
-               "site can say about a document it cannot know, and a value that has lost it names neither the "
-               "frame whose markup came from outside nor the source it came from");
-        DFAILF("%s read an `<iframe>`'s `srcdoc` and it holds UNKNOWN EXTERNAL INPUT `%s`. This value is not an "
-               "address, it is the DOCUMENT: §7.4.5 \"Populating a session history entry\"'s create navigation "
-               "params from a srcdoc resource makes a response body out of it and §7.5.2 \"Loading HTML "
-               "documents\" parses it, so a page that writes `frame.srcdoc = <attacker input>` is naming a whole "
-               "child Document whose MARKUP this engine cannot represent. DO NOT COERCE IT: ToString has no "
-               "concolic semantics and the bytes it would produce are a document the run did not observe, which "
-               "would report a sink inside that frame as concrete and de-taint the one source that reached it. "
-               "BUILD: a child Document PARSED FROM A CONCOLIC RESOURCE, so the tree construction that consumes "
-               "these bytes forks where the markup is unknown and a sink inside the frame carries the taint out "
-               "— which is the mXSS surface §@S's re-serialization half is about, arriving through an element "
-               "instead of through `innerHTML`. THE RECEIVING HALF IS THE PARSE and it is core/loader's, not "
-               "this file's: navigable_load_enqueue already carries this value to the load job as a JSValue, so "
-               "what is missing is a tokenizer that takes one", algorithm, sh);
-    }
-#endif
-    c = JS_ToCString(ctx, v);
-    /* Fatal: an unknown reaches this in a release build, where its ToString throws. It ends the instance, so
-       the arm above owes a release answer. */
-    CHECK(c != NULL,
-          "§4.8.5's `srcdoc` would not convert to bytes: either the allocation failed, or this is a release "
-          "build and the attribute holds unknown external input, whose ToString has no concolic semantics — a "
-          "dev build names the capability to build at the arm above this line");
-    out = reclaim_strdup(c);
-    CHECK(out != NULL, "§4.8.5: OOM copying an `<iframe>`'s document resource");
-    JS_FreeCString(ctx, c);
-    JS_FreeValue(ctx, v);
-    return out;
+    free(d->url);
+    free(d->resource);
+    JS_FreeValue(ctx, (JSValue)d->computed.url);
+    JS_FreeValue(ctx, (JSValue)d->computed.resource);
 }
 
-/* The `src` attribute's value. Answers owned bytes, or NULL when it is absent. An unknown with no example has
-   no bytes: then the answer is NULL and `*unknown` holds the value (owned), for navigable_navigate_unknown.
-   Otherwise `*unknown` is JS_UNDEFINED. `algorithm` names the caller's step. */
-static char *iframe_src_destination(JSContext *ctx, JSValueConst wrap, const char *algorithm, JSValue *unknown)
+/* Process the iframe attributes' choice of destination: `srcdoc`, else `src`. Both are sinks: a `srcdoc` is the
+   markup of a Document of this origin, and a `src` can be a `javascript:` URL, which runs in the frame's active
+   document. They are announced whatever the value is, because a candidate's is a string; `announce` is false for the
+   second read of one processing. An unknown is navigated to by its example, as Location's members do
+   (document_address_example), and its markup is the example's, as innerHTML's is (fragment_markup_cstr). */
+static IframeDestination iframe_destination(JSContext *ctx, JSValueConst wrap, bool announce)
 {
-    JSValue v = element_attr_get_value(ctx, wrap, "src");
+    IframeDestination d = { NULL, NULL, NAVIGATION_COMPUTED_NONE, false, false };
+    JSValue v;
     const char *c;
-    char *out = NULL;
 
-    DCHECK(algorithm != NULL, "§4.8.5's `src` was read for a destination by a caller that did not name the "
-                              "algorithm reading it");
-    *unknown = JS_UNDEFINED;
-    if (concolic_is(v)) {
-        JSValue ex = concolic_example(ctx, v);
-        int has_example = !JS_IsUndefined(ex);
-
-        JS_FreeValue(ctx, ex);
-        DCHECK(concolic_shape_c(v) != NULL,
-               "an unknown reached §4.8.5's `src` with no display shape, which is what names the request its "
-               "navigation records");
-        if (!has_example) {
-            *unknown = v;
-            return NULL;
-        }
-        DFAILF("%s read an `<iframe>`'s `src` and it holds UNKNOWN EXTERNAL INPUT `%s` that carries a concrete "
-               "example. BUILD: a child navigable whose address carries the example and the domain, so the "
-               "create's load and §4.8.5's navigate take the computed address while a later read of that frame's "
-               "`location.pathname` still forks; writing the bare example into the bytes collapses that arm. "
-               "core/dom/document.h's document_set_url and document_address_example are the document half; the "
-               "route missing is the value through navigable_create and the load job, as "
-               "navigable_navigate_unknown carries one with no example",
-               algorithm, concolic_shape_c(v));
-    }
-    if (!JS_IsNull(v) && !JS_IsException(v)) {
-        c = JS_ToCString(ctx, v);
-        /* Fatal: an unknown with an example reaches this in a release build, past the DFAILF above, and its
-           ToString throws. It ends the instance, so that arm owes a release answer. */
-        CHECK(c != NULL,
-              "§4.8.5's `src` would not convert to bytes: either the allocation failed, or this is a release "
-              "build and the attribute holds unknown external input with an example, whose ToString has no "
-              "concolic semantics — a dev build names the capability to build at the arm above this line");
-        out = reclaim_strdup(c);
-        CHECK(out != NULL, "§4.8.5: OOM copying an `<iframe>`'s destination");
+    if (iframe_has_srcdoc(ctx, wrap)) {
+        v = element_attr_get_value(ctx, wrap, "srcdoc");
+        if (announce) solve_html_sink(ctx, v);
+        c = fragment_markup_cstr(ctx, v);
+        CHECK(c != NULL, "§4.8.5: OOM reading an `<iframe>`'s document resource");
+        d.resource = reclaim_strdup(c);
+        d.url = reclaim_strdup("about:srcdoc");
+        CHECK(d.resource != NULL && d.url != NULL, "§4.8.5: OOM copying an `<iframe>`'s document resource");
         JS_FreeCString(ctx, c);
+        if (concolic_is(v)) d.computed.resource = v;
+        else                JS_FreeValue(ctx, v);
+        return d;
     }
+    v = element_attr_get_value(ctx, wrap, "src");
+    CHECK(!JS_IsException(v), "§4.8.5: OOM reading an `<iframe>`'s `src`");
+    if (JS_IsNull(v)) return d;
+    if (announce) d.measured = solve_url_sink(ctx, v);
+    if (concolic_is(v)) {
+        JSValue r = concolic_rederive(ctx, v);   /* over its holes' proposals (iframe_destination_propose) */
+
+        JS_FreeValue(ctx, v);
+        v = r;
+        d.computed.url = v;
+        d.unaddressed = !concolic_example_present(v);
+        if (d.unaddressed) return d;
+        c = document_address_example(ctx, v);
+    } else {
+        c = JS_ToCString(ctx, v);
+        JS_FreeValue(ctx, v);
+    }
+    CHECK(c != NULL, "§4.8.5: OOM reading an `<iframe>`'s destination");
+    d.url = reclaim_strdup(c);
+    CHECK(d.url != NULL, "§4.8.5: OOM copying an `<iframe>`'s destination");
+    JS_FreeCString(ctx, c);
+    return d;
+}
+
+bool iframe_destination_propose(JSContext *ctx, lxb_dom_node_t *n, unsigned *asked)
+{
+    JSValue wrap, v;
+    bool pending;
+
+    if (!iframe_element_is(n)) return false;
+    wrap = node_wrap(ctx, n);
+    if (iframe_has_srcdoc(ctx, wrap)) {
+        JS_FreeValue(ctx, wrap);
+        return false;
+    }
+    v = element_attr_get_value(ctx, wrap, "src");
+    pending = document_address_propose(v, asked);
     JS_FreeValue(ctx, v);
-    return out;
+    JS_FreeValue(ctx, wrap);
+    return pending;
 }
 
 /* Whether `src` parses, relative to this document, to a `javascript:` URL. */
@@ -211,60 +196,35 @@ static bool iframe_src_is_javascript(JSContext *ctx, const char *src)
 
 void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
 {
-    char *src, *name, *sandbox;
-    /* the value of `srcdoc`, or NULL */
-    char *resource = NULL;
+    char *name, *sandbox;
+    IframeDestination d;
+    bool folded;
     SandboxFlags iframe_flags;
     JSValue proxy;
-    bool srcdoc_wins;
 
     DCHECK(g_atom_navigable != JS_ATOM_NULL, "an iframe's navigable was created before iframe_init ran");
     DCHECK(JS_IsObject(wrap), "something that is not an element wrapper was given a child navigable");
     if (iframe_has_navigable(ctx, wrap)) return;   /* this flow has made it */
 
-    /* The create takes the destination with it, so a frame is made and navigated in one step. `src` is not read
-       when there is a `srcdoc`: the two are never both loaded. Each attribute is read through the DOM, in this
-       flow's delta. */
-    srcdoc_wins = iframe_has_srcdoc(ctx, wrap);
-    if (srcdoc_wins) {
-        resource = iframe_srcdoc_resource(ctx, wrap,
-                                          "HTML §4.8.5 \"The `iframe` element\"'s iframe HTML element "
-                                          "post-connection steps step 4, \"process the iframe attributes for "
-                                          "insertedNode, with initialInsertion set to true\", into which this "
-                                          "engine folds step 3's create");
-        src = reclaim_strdup("about:srcdoc");
-        CHECK(src != NULL, "§4.8.5: OOM naming step 1's destination");
-    } else {
-        JSValue unknown;
-
-        src = iframe_src_destination(ctx, wrap,
-                                     "HTML §4.8.5 \"The `iframe` element\"'s iframe HTML element "
-                                     "post-connection steps step 3, \"create a new child navigable for "
-                                     "insertedNode\" (HTML §7.3.1.3 \"Child navigables\"), into which this "
-                                     "engine folds step 4's navigate", &unknown);
-        /* Two destinations are not folded into the create, which then makes the initial about:blank for
-           iframe_process_attributes to navigate: an unknown, and a `javascript:` URL, whose program runs in the
-           frame's active document. */
-        JS_FreeValue(ctx, unknown);
-        if (src && iframe_src_is_javascript(ctx, src)) {
-            free(src);
-            src = NULL;
-        }
-    }
+    /* The create takes the destination with it, so a frame is made and navigated in one step. Two destinations are
+       left out, and the frame is made at its initial about:blank for iframe_process_attributes to navigate: an
+       unknown, and a `javascript:` URL, whose program runs in the frame's active document. */
+    d = iframe_destination(ctx, wrap, /*announce*/ true);
+    folded = d.url != NULL && !d.measured && !concolic_is(d.computed.url) && !concolic_is(d.computed.resource) &&
+             !iframe_src_is_javascript(ctx, d.url);
     name = element_attr_get(ctx, wrap, "name");
     /* §7.1.5's iframe sandboxing flag set. An absent attribute is the empty set, and an empty one sets nearly
        every flag. */
     sandbox = element_attr_get(ctx, wrap, "sandbox");
     iframe_flags = sandbox ? sandbox_parse_directive(sandbox, strlen(sandbox)) : 0;
-    proxy = navigable_create(ctx, src, name, true, NULL, iframe_flags, wrap, resource, /*post*/ NULL,
-                             iframe_element_referrer_policy(wrap));
+    proxy = navigable_create(ctx, folded ? d.url : NULL, name, true, NULL, iframe_flags, wrap,
+                             folded ? d.resource : NULL, /*post*/ NULL, iframe_element_referrer_policy(wrap));
     /* The destination did not parse. The frame keeps an initial about:blank, which takes no document resource. */
     if (JS_IsUndefined(proxy))
         proxy = navigable_create(ctx, NULL, name, true, NULL, iframe_flags, wrap, /*documentResource*/ NULL,
                                  /*post*/ NULL,
                                  iframe_element_referrer_policy(wrap));
-    free(resource);
-    free(src);
+    iframe_destination_release(ctx, &d);
     free(name);
     free(sandbox);
     DCHECK(!JS_IsUndefined(proxy), "an about:blank child navigable could not be created, which has no failing "
@@ -275,31 +235,19 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
 
 /* The shared attribute processing steps for iframe and frame elements. False is their null: the frame is nested
    in itself. Otherwise `*out_url` is the serialized URL (owned) and `*out_blank` whether it matches
-   about:blank. For an unknown `src` with no example the URL is NULL and `*out_unknown` holds the value (owned),
-   which is JS_UNDEFINED otherwise. `ctx` is the realm of the element's node document.
+   about:blank. `src` is the attribute's bytes, or NULL when it is absent. `ctx` is the realm of the element's node
+   document.
 
    Named residual. Not covered: the URL and history update steps for a URL like `about:blank?foo`. Next diff
    builds: them, in the last step here. Absence shows as: such a frame's `document.URL` answering `about:blank`,
    where Chrome 159.0.8154.112 answers `about:blank?foo`. */
-static bool iframe_shared_attribute_steps(JSContext *ctx, JSValueConst wrap, char **out_url, bool *out_blank,
-                                          JSValue *out_unknown)
+static bool iframe_shared_attribute_steps(JSContext *ctx, const char *src, char **out_url, bool *out_blank)
 {
-    char *src = iframe_src_destination(ctx, wrap,
-                                       "HTML §4.8.5 \"The `iframe` element\"'s shared attribute processing "
-                                       "steps for `iframe` and `frame` elements, step 2's encoding-parse",
-                                       out_unknown);
     UrlRecord base, rec;
     const char *base_url;
     bool have_base, parsed = false;
     JSValue nav, up;
 
-    /* There are no bytes to parse. */
-    if (!JS_IsUndefined(*out_unknown)) {
-        DCHECK(src == NULL, "§4.8.5's `src` answered both bytes and an unknown");
-        *out_url = NULL;
-        *out_blank = false;
-        return true;
-    }
     url_record_init(&rec);
     if (src && *src) {                                                                        /* step 2 */
         base_url = document_base_url(ctx);
@@ -308,7 +256,6 @@ static bool iframe_shared_attribute_steps(JSContext *ctx, JSValueConst wrap, cha
         parsed = url_parse(&rec, src, strlen(src), have_base ? &base : NULL);
         url_record_free(&base);
     }
-    free(src);
     if (!parsed) {                                                                            /* step 1 */
         url_record_free(&rec);
         *out_url = strdup("about:blank");
@@ -369,41 +316,42 @@ static bool iframe_shared_attribute_steps(JSContext *ctx, JSValueConst wrap, cha
    being fetched on the unforced run. */
 void iframe_process_attributes(JSContext *ctx, JSValueConst wrap)
 {
+    IframeDestination d;
+    JSValue nav;
     char *url = NULL;
     bool blank = false;
-    JSValue unknown;
 
     DCHECK(iframe_has_navigable(ctx, wrap),
            "§4.8.5's process the iframe attributes ran for an `<iframe>` with no content navigable in this flow — "
            "the post-connection steps create it in the step directly before this one");
-    /* Step 1. The create navigated to it. */
-    if (iframe_has_srcdoc(ctx, wrap)) return;
-    if (!iframe_shared_attribute_steps(ctx, wrap, &url, &blank, &unknown))
-        return;                     /* step 3's null */
-    if (!JS_IsUndefined(unknown)) {
-        JSValue nav = iframe_navigable(ctx, wrap);
+    d = iframe_destination(ctx, wrap, /*announce*/ false);
+    nav = iframe_navigable(ctx, wrap);
+    if (d.unaddressed) {
+        navigable_navigate_unknown(ctx, nav, d.computed.url, iframe_element_referrer_policy(wrap));
+    } else if (d.resource != NULL) {   /* step 1, which the create took unless it is unknown */
+        if (concolic_is(d.computed.resource))
+            JS_FreeValue(ctx, navigable_navigate_computed(ctx, nav, d.url, d.resource, &d.computed,
+                                                          iframe_element_referrer_policy(wrap),
+                                                          /*initialInsertion*/ true));
+    } else if (iframe_shared_attribute_steps(ctx, d.url, &url, &blank)) {   /* false is step 3's null */
+        /* A URL that matches about:blank gets the load event steps and no navigation. */
+        if (blank) {
+            iframe_run_load_event_steps(ctx, wrap);
+        /* The destinations the create left out.
 
-        navigable_navigate_unknown(ctx, nav, unknown, iframe_element_referrer_policy(wrap));
-        JS_FreeValue(ctx, nav);
-        JS_FreeValue(ctx, unknown);
-        return;
+           Named residual. Not covered: Chrome's timing of a `javascript:` URL. Chrome 155.0.8059.84 runs the program
+           and fires the frame's `load` before the insertion returns, where §7.4.2.2 queues a task, as this does.
+           Next diff builds: the evaluation as a request of this walk, as a script's post-connection steps run
+           theirs. Absence shows as: a script right after such a frame not seeing what the program wrote. */
+        } else if (concolic_is(d.computed.url) || !strncmp(url, "javascript:", 11)) {
+            JS_FreeValue(ctx, navigable_navigate_computed(ctx, nav, url, /*documentResource*/ NULL, &d.computed,
+                                                          iframe_element_referrer_policy(wrap),
+                                                          /*initialInsertion*/ true));
+        }
+        free(url);
     }
-    /* A URL that matches about:blank gets the load event steps and no navigation. */
-    if (blank) iframe_run_load_event_steps(ctx, wrap);
-    /* The other destination the create left out.
-
-       Named residual. Not covered: Chrome's timing. Chrome 155.0.8059.84 runs the program and fires the frame's
-       `load` before the insertion returns, where §7.4.2.2 queues a task, as this does. Next diff builds: the
-       evaluation as a request of this walk, as a script's post-connection steps run theirs. Absence shows as: a
-       script right after such a frame not seeing what the program wrote. */
-    else if (!strncmp(url, "javascript:", 11)) {
-        JSValue nav = iframe_navigable(ctx, wrap);
-
-        JS_FreeValue(ctx, navigable_navigate(ctx, nav, url, /*documentResource*/ NULL, /*post*/ NULL,
-                                             iframe_element_referrer_policy(wrap), /*initialInsertion*/ true));
-        JS_FreeValue(ctx, nav);
-    }
-    free(url);
+    JS_FreeValue(ctx, nav);
+    iframe_destination_release(ctx, &d);
 }
 
 /* Steps 1 and 2 of navigate an iframe or frame. Another instance's navigable answers "auto", which nothing here
@@ -425,49 +373,41 @@ static const char *iframe_history_handling(JSContext *ctx, JSValueConst nav)
    suspension. `ctx` is the realm of the element's node document, which is the navigation's source document. */
 static bool iframe_attribute_change_begin(JSContext *ctx, JSValueConst wrap, NavigableNavigateWork *w)
 {
-    char *url = NULL, *resource = NULL;
-    bool blank = false, owed;
-    JSValue unknown, nav, result = JS_UNDEFINED;
+    IframeDestination d;
+    char *url = NULL;
+    bool blank = false, owed = false;
+    JSValue nav, result = JS_UNDEFINED;
 
     DCHECK(iframe_has_navigable(ctx, wrap),
            "§4.8.5's attribute change steps owed process the iframe attributes to an `<iframe>` that has no "
            "content navigable at its drain — the trigger tested for one at the write, and nothing runs between "
            "the write and the drain of the member that made it");
-    if (iframe_has_srcdoc(ctx, wrap)) {                                                  /* step 1 */
-        resource = iframe_srcdoc_resource(ctx, wrap,
-                                         "HTML §4.8.5 \"The `iframe` element\"'s process the iframe attributes "
-                                         "step 1, \"navigate to the srcdoc resource\"");
-        url = strdup("about:srcdoc");
-        CHECK(url != NULL, "§4.8.5: OOM naming about:srcdoc");
-    } else {
-        if (!iframe_shared_attribute_steps(ctx, wrap, &url, &blank, &unknown))
-            return false;           /* step 3's null */
-        if (!JS_IsUndefined(unknown)) {
-            nav = iframe_navigable(ctx, wrap);
-            navigable_navigate_unknown(ctx, nav, unknown, iframe_element_referrer_policy(wrap));
-            JS_FreeValue(ctx, nav);
-            JS_FreeValue(ctx, unknown);
-            return false;
-        }
-        /* Only the initial insertion treats about:blank apart, so this navigates to it. */
-        (void)blank;
-    }
+    d = iframe_destination(ctx, wrap, /*announce*/ true);
     nav = iframe_navigable(ctx, wrap);
-    /* Step 4 of navigate an iframe or frame. */
-    owed = navigable_navigate_begin(ctx, w, nav, url, resource, /*post*/ NULL, iframe_element_referrer_policy(wrap),
-                                    iframe_history_handling(ctx, nav), USER_NAVIGATION_INVOLVEMENT_NONE,
-                                    /*source_element*/ JS_NULL, /*form_data_entry_list*/ JS_NULL,
-                                    /*exceptionsEnabled*/ false, &result);
-    JS_FreeValue(ctx, result);
+    if (d.measured) {
+        /* nothing: the candidate's run ends at this sink */
+    } else if (d.unaddressed) {
+        navigable_navigate_unknown(ctx, nav, d.computed.url, iframe_element_referrer_policy(wrap));
+    } else if (d.resource != NULL || iframe_shared_attribute_steps(ctx, d.url, &url, &blank)) {
+        /* Step 4 of navigate an iframe or frame. Only the initial insertion treats about:blank apart, so this
+           navigates to it. */
+        owed = navigable_navigate_computed_begin(ctx, w, nav, url ? url : d.url, &d.computed, d.resource,
+                                                 /*post*/ NULL, iframe_element_referrer_policy(wrap),
+                                                 iframe_history_handling(ctx, nav), USER_NAVIGATION_INVOLVEMENT_NONE,
+                                                 /*source_element*/ JS_NULL, /*form_data_entry_list*/ JS_NULL,
+                                                 /*exceptionsEnabled*/ false, &result);
+        JS_FreeValue(ctx, result);
+        free(url);
+    }
     JS_FreeValue(ctx, nav);
-    free(resource);
-    free(url);
+    iframe_destination_release(ctx, &d);
     return owed;
 }
 
 void iframe_attribute_change_start(IframeAttributeChangeWork *w)
 {
     w->begun = 0;
+    w->proposed = 0;
     navigable_navigate_start(&w->nav);
 }
 
@@ -496,6 +436,10 @@ int iframe_attribute_change_run(JSContext *ctx, IframeAttributeChangeWork *w, lx
 
         DCHECK(JS_IsUndefined(in), "§4.8.5's attribute change steps were handed a completion before they asked");
         JS_FreeValue(ctx, in);
+        if (iframe_destination_propose(ctx, n, &w->proposed)) {
+            JS_FreeValue(ctx, wrap);
+            return JS_STEP_YIELD;
+        }
         owed = iframe_attribute_change_begin(ctx, wrap, &w->nav);
         JS_FreeValue(ctx, wrap);
         if (!owed) return 0;

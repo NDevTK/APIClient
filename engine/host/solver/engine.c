@@ -11914,6 +11914,20 @@ static JSContext *flow_javascript_url_realm(JSContext *ctx, const Flow *f) {
     return realm;
 }
 
+/* The row at the cursor, whose task has just materialized `realm`, takes its body as stored under that realm.
+   engine_queue_el found no realm to store it under, and a fork's arm shares the unstored one while each arm
+   materializes a realm of its own, so its compile would answer for one arm and not the other. */
+static void flow_javascript_url_store(Flow *f, JSContext *realm) {
+    DynBody *was = f->dyn[f->script_i], *b;
+
+    if (dyn_body_scope(was) != 0) return;
+    b = dyn_body_intern(JS_GetContextSerial(realm), dyn_body_text(was), dyn_body_len(was), engine_flow_holds_body, f);
+    CHECK(b, "engine: OOM storing a javascript: URL's program");
+    flow_rows_own(f);
+    f->dyn[f->script_i] = b;
+    dyn_body_unref(was);
+}
+
 int engine_running_javascript_url_holding(const char *s, size_t n) {
     const Flow *f = flow_running();
     const DynBody *b;
@@ -15321,6 +15335,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                     "realm for a document is fixed once it presents one, so the row's timeline changed realms "
                     "under it", (unsigned long long)(f->script_i < f->dyn_n ? f->dyn_realm[f->script_i] : 0),
                     (unsigned long long)JS_GetContextSerial(prog_ctx));
+            if (flow_dyn_is_javascript_url(f)) {
+                flow_javascript_url_store(f, prog_ctx);
+                body = dyn_body_text(f->dyn[f->script_i]);
+            }
             /* HTML §8.1.4.4 "Calling scripts"' check if we can run script, over a script element's program: §4.12.1.1
                step 18 returned for an element whose scripting is disabled, and a Document's active sandboxing flag
                set never changes, so a row of one is a prepare that skipped that step. */
