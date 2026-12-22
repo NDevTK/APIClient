@@ -4168,13 +4168,14 @@ static struct {
     ColdPreview would;
     ColdParked before;
     ColdParkCross cross_before;
-    long deep_written, restorable_would, left;
+    long deep_written, restorable_would, left, members;
     bool restorable_asked;
     uint64_t most;   /* the most one member's records took */
 } g_park_run;
 static uint64_t g_park_room = UINT64_MAX;
 void cold_park_set_room(uint64_t bytes) { g_park_room = bytes; }
 long cold_park_left(void) { return g_park_run.left; }
+long cold_park_members(void) { return g_park_run.members; }
 
 /* The members a park with a stated room writes, by registry index, most valuable first; empty without one, which writes
    them in the registry's order. */
@@ -4289,6 +4290,7 @@ bool cold_park_write_members(size_t bytes)
     cow_kinds_walk_end();
     park_twins_check();
     cold_parked(&after);
+    g_park_run.members = after.flows - g_park_run.before.flows + after.cands - g_park_run.before.cands;
     ParkOrder_free(&g_park_order);
     DCHECKF(!g_park_run.restorable_asked || g_park_run.left ||
                 g_cross.restorable - g_park_run.cross_before.restorable == g_park_run.restorable_would,
