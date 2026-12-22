@@ -26,6 +26,15 @@ native engine build (`node engine/build.mjs native`, `engine/host/out/qjs-native
 process, unsandboxed, under the same zone. Its run's first record is `@DEVENGINE`, and `@PROCESS` names the
 engine's pid, so `gdb -p <pid>` attaches to it. No reading of such a run is a reading of the shipped engine.
 
+`--scripted-window <file>` in place of `--window` runs the session in a window with no screen, whose person is the file:
+an act a line, listed in `host/window/src/scripted.rs`. The acts enter where a platform's window hands its own, so they
+are judged as a person's. `testing/two_sessions_native.mjs` uses it to open the panel, resize and close over sessions
+that share a profile:
+
+```
+node testing/two_sessions_native.mjs --host engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm
+```
+
 ## The standing census and its differential oracle
 
 `testing/census/` runs the native host over the seed list `testing/census/seeds.json` (its source is named in
