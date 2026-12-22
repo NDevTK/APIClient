@@ -6,12 +6,11 @@
 //! request that left with its egress signals, its delivery and its steps. Values are the engine's statements, so
 //! a JSON text that does not parse is shown as its text, never asserted.
 
-use apiclient_view::body::{Encoding, LeafKind, NodeValue};
-use apiclient_view::endpoint::{ObservedRequest, ObservedRow, Outcome};
+use apiclient_view::body::{Encoding, LeafKind};
 use apiclient_view::surface::{
-    AddressRoot, ApiRow, Body, BodyContent, Domain, EntryRow, EntryValue, FindingDelivery,
-    FindingRow, LeftRequest, ParkedRow, Performer, Proof, Provenance, RecordClass, Root, Row,
-    UrlAuthority, Verification,
+    AddressRoot, ApiRow, BodyContent, Domain, EntryRow, EntryValue, FindingDelivery, FindingRow,
+    LeftRequest, ParkedRow, Performer, Proof, Provenance, RecordClass, Root, Row, UrlAuthority,
+    Verification,
 };
 
 use crate::panel_document;
@@ -381,9 +380,9 @@ fn input_value(l: &mut Lines, i: &Input) {
     }
 }
 
-/// The request, under `title`, as one a person can send, each value marked with how it is known, and what it takes from elsewhere.
-fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) {
-    l.heading(title);
+/// The request as one a person can send, each value marked with how it is known, and what it takes from elsewhere.
+fn request(l: &mut Lines, r: &RequestText, body: Option<Encoding>) {
+    l.heading("Request");
     l.toned(&r.method, &r.address, Tone::Plain);
     for (name, value) in &r.headers {
         l.toned("", &format!("{name}: {value}"), Tone::Plain);
@@ -418,109 +417,6 @@ fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) 
         l.heading("Where values come from");
         for i in &r.inputs {
             input_value(l, i);
-        }
-    }
-}
-
-/// The encoding of a body that states one.
-fn encoding(b: Option<&Body>) -> Option<Encoding> {
-    match &b?.content {
-        BodyContent::Composed(c) => Some(c.encoding),
-        BodyContent::Sent(_) => None,
-    }
-}
-
-/// What the zone's answer to a request of the person's page was.
-fn answer(l: &mut Lines, o: &Outcome) {
-    l.heading("What came back");
-    match o {
-        Outcome::Answered {
-            status,
-            from_cache,
-            mime,
-        } => {
-            l.field("status", &status.to_string());
-            if !mime.is_empty() {
-                l.field("type", mime);
-            }
-            if *from_cache {
-                l.field("from", "the browser's cache");
-            }
-        }
-        Outcome::NetworkError(why) => l.field("no answer", why),
-        Outcome::Declined(why) => l.field("not sent", why),
-    }
-}
-
-/// The values a request carried before the ones it last did, under the names they stood at.
-fn earlier_values(l: &mut Lines, o: &ObservedRequest) {
-    let params = o.params.iter().map(|p| {
-        let earlier = p.examples.iter().skip(1).map(|e| e.text.as_str());
-        (p.name.as_str(), earlier.collect::<Vec<_>>())
-    });
-    let nodes = match o.body.as_ref().map(|b| &b.content) {
-        Some(BodyContent::Composed(c)) => &c.nodes[..],
-        _ => &[],
-    };
-    let leaves = nodes.iter().filter_map(|n| match &n.value {
-        NodeValue::Leaf(leaf) => Some((
-            n.name.as_ref().map_or("an item", |m| m.text.as_str()),
-            leaf.others.iter().map(String::as_str).collect(),
-        )),
-        _ => None,
-    });
-    let held: Vec<(&str, Vec<&str>)> = params
-        .chain(leaves)
-        .filter(|(_, earlier)| !earlier.is_empty())
-        .collect();
-    if held.is_empty() {
-        return;
-    }
-    l.heading("Earlier values");
-    for (name, earlier) in held {
-        for (k, value) in earlier.into_iter().enumerate() {
-            l.field(if k == 0 { name } else { "" }, value);
-        }
-    }
-}
-
-/// What the person's page sent to an endpoint: each request that carries other names, as it was last sent, and what
-/// came back for it.
-fn observed(l: &mut Lines, row: &ObservedRow) {
-    for (k, o) in row.requests.iter().enumerate() {
-        let title = match (row.requests.len(), k) {
-            (1, _) => "Request".to_owned(),
-            (n, 0) => format!("Request 1 of {n}, which Copy and Send take"),
-            (n, k) => format!("Request {} of {n}", k + 1),
-        };
-        request(
-            l,
-            &title,
-            &RequestText::observed(&row.key.method, o),
-            encoding(o.body.as_ref()),
-        );
-        earlier_values(l, o);
-        answer(l, &o.outcome);
-        l.heading("Sent by this page");
-        l.field("times", &o.exchanges.to_string());
-        match &o.requester {
-            Some((url, _)) => l.field("from", url),
-            None => l.field("from", "what you typed"),
-        }
-        if o.redirected {
-            l.field("", "a server's redirect chose the address");
-        }
-        if o.credentialed {
-            l.field(
-                "cookies",
-                &if o.cookies.is_empty() {
-                    "allowed, and the browser had none for it".to_owned()
-                } else {
-                    o.cookies.join(", ")
-                },
-            );
-        } else {
-            l.field("cookies", "none");
         }
     }
 }
@@ -599,12 +495,11 @@ fn reach(l: &mut Lines, a: &ApiRow) {
 }
 
 fn api(l: &mut Lines, a: &ApiRow) {
-    request(
-        l,
-        "Request",
-        &RequestText::new(a),
-        encoding(a.body.as_ref()),
-    );
+    let encoding = a.body.as_ref().and_then(|b| match &b.content {
+        BodyContent::Composed(c) => Some(c.encoding),
+        BodyContent::Sent(_) => None,
+    });
+    request(l, &RequestText::new(a), encoding);
     reach(l, a);
     engine_record(l, a);
 }
@@ -832,30 +727,10 @@ pub fn title(row: &Row) -> String {
         Row::Entry(e) => format!("{} {}", e.act, entry_sentence(e)),
         Row::Finding(f) => finding_title(f),
         Row::Parked(p) => format!("Input reaches {}, not proven", p.search.sink),
-        Row::Observed(o) => format!("{} {}", o.key.method, observed_address(o)),
-        Row::Gap(_) | Row::Refused(_) => {
+        Row::Gap(_) | Row::Group(_) | Row::Observed(_) | Row::Refused(_) => {
             unreachable!("a row with no detail was titled")
         }
     }
-}
-
-/// The address of what the person's page sent, less the origin where it is the page's own, and with the query where every
-/// request to it carries the same names.
-pub fn observed_address(row: &ObservedRow) -> String {
-    let [first, more @ ..] = &row.requests[..] else {
-        unreachable!("an endpoint of the person's page holds a request");
-    };
-    let address = if more.is_empty() {
-        RequestText::observed(&row.key.method, first).address
-    } else {
-        first.address.clone()
-    };
-    let own = first
-        .requester
-        .as_ref()
-        .and_then(|(_, origin)| address.strip_prefix(origin.as_str()))
-        .filter(|path| path.starts_with('/'));
-    own.unwrap_or(&address).to_owned()
 }
 
 /// A finding's title.
@@ -1106,13 +981,13 @@ pub fn proof_run(run: ProofRun) -> (&'static str, Tone) {
 
 /// `row`'s request in `form`, or None where it has none in it.
 pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
-    let r = match row {
-        Row::Api(a) => RequestText::new(a),
-        Row::Observed(o) => RequestText::observed(&o.key.method, o.requests.first()?),
+    let a = match row {
+        Row::Api(a) => a,
         // The address the attacker's one act opens; a proof with other acts is no address.
         Row::Finding(f) if form == CopyForm::Address => return opened_address(&f.attack),
         _ => return None,
     };
+    let r = RequestText::new(a);
     match form {
         CopyForm::Address => Some(r.address),
         CopyForm::Curl => Some(r.curl()),
@@ -1122,7 +997,7 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
 }
 
 /// `row`'s detail lines, those of the engine's own record where it is `opened`, and what became of the proof the person
-/// opened of it; a row whose list details it (a gap, a refused request) has none.
+/// opened of it; a row that is no record (a gap, what the person's page sent) has none.
 pub fn lines(row: &Row, opened: bool, run: Option<ProofRun>) -> Vec<DetailLine> {
     let mut l = Lines::default();
     match row {
@@ -1130,8 +1005,7 @@ pub fn lines(row: &Row, opened: bool, run: Option<ProofRun>) -> Vec<DetailLine> 
         Row::Entry(e) => entry(&mut l, e),
         Row::Finding(f) => finding(&mut l, f, run),
         Row::Parked(p) => parked(&mut l, p),
-        Row::Observed(o) => observed(&mut l, o),
-        Row::Gap(_) | Row::Refused(_) => {}
+        Row::Gap(_) | Row::Group(_) | Row::Observed(_) | Row::Refused(_) => {}
     }
     l.folded(opened)
 }
@@ -1153,8 +1027,10 @@ pub fn tests_row() -> ApiRow {
             digest: 1,
         },
         class: RecordClass::SecurityApi,
+        kind: apiclient_view::endpoint::RequestKind::Call,
         method: "GET".to_owned(),
         address: "/api/users/{id}/{t}{u}?v=1".to_owned(),
+        resolved: None,
         address_spans: vec![
             span("/api/users/", Root::Literal),
             span("{id}", Root::Attacker("location.search:id".to_owned())),

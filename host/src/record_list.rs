@@ -7,10 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use apiclient_view::body::NodeValue;
-use apiclient_view::endpoint::{ObservedRequest, ObservedRow, Outcome, RequestKind};
+use apiclient_view::endpoint::RequestKind;
 use apiclient_view::surface::{
-    ApiRow, Body, BodyContent, Change, EntryRow, Feed, FindingRow, ParkedRow, Performer,
-    Provenance, RecordClass, Row, RowKey,
+    ApiRow, BodyContent, Change, EntryRow, Feed, FindingRow, ParkedRow, Performer, Provenance,
+    RecordClass, Row, RowKey,
 };
 use apiclient_zone::record_store::RecordStore;
 
@@ -33,9 +33,7 @@ type Place = (Section, bool, (String, u64), RowKey);
 #[derive(Debug)]
 struct Record {
     section: Section,
-    /// The row, its `sub` empty: that line is `said`, less what its section's heading says of every row.
     view: RowView,
-    said: Vec<String>,
     /// The order the product learned it in, from the fold's first sight of it.
     learned: u64,
     /// A finding whose attack holds only where the server sends this page at another path, which follows every one that
@@ -45,52 +43,48 @@ struct Record {
     text: String,
 }
 
-/// What a section's rows come to, so a state is drawn from the rows in view and no others.
-#[derive(Debug, Default)]
-struct Tally {
-    /// How many rows of it the store holds.
-    held: usize,
-    /// How many of them the filter passes, and how many of those say each line.
-    passed: usize,
-    says: HashMap<String, usize>,
-}
-
-impl Tally {
-    /// A row the filter passes that says `said`, listed or taken off the list.
-    fn list(&mut self, said: &[String], listed: bool) {
-        let by = |n: &mut usize| *n = if listed { *n + 1 } else { *n - 1 };
-        by(&mut self.passed);
-        for line in said {
-            by(self.says.entry(line.clone()).or_insert(0));
-        }
-        self.says.retain(|_, n| *n > 0);
-    }
-
-    /// The lines of `said`, one listed row's, that its section's heading says once for every row of it.
-    fn common<'a>(&self, said: &'a [String]) -> Vec<&'a str> {
-        let every = |x: &&String| self.passed > 1 && self.says.get(*x) == Some(&self.passed);
-        said.iter().filter(every).map(String::as_str).collect()
-    }
-}
-
 /// Where a pager moved the view it showed: the list's first row, or the detail's first line.
 pub enum Paged {
     List(usize),
     Detail(usize),
 }
 
-/// The view of the panel that showed `seen` in `slots` slots moved by `by` rows or lines, at most to the one that ends
-/// with the last; None where it stands there already.
-pub fn moved(seen: &PanelState, slots: usize, by: isize) -> Option<Paged> {
-    let (first, total, n) = match &seen.detail {
-        Some(d) => (d.first, d.total, panel_document::lines(slots)),
-        None => (seen.first, seen.total, slots),
+/// The pager `intent` on the panel that showed `seen` in `slots` slots, over a list of `len` rows now: the
+/// view it showed moved by a page, refused where the shown state disabled that pager.
+pub fn page(
+    intent: PanelIntent,
+    seen: &PanelState,
+    slots: usize,
+    len: usize,
+) -> Result<Paged, String> {
+    let up = match intent {
+        PanelIntent::PageUp => true,
+        PanelIntent::PageDown => false,
+        i => unreachable!("{i:?} is no pager"),
     };
-    let last = total.saturating_sub(n).max(first);
-    let to = first.saturating_add_signed(by).min(last);
-    (to != first).then_some(match seen.detail {
-        Some(_) => Paged::Detail(to),
-        None => Paged::List(to),
+    let (first, shown, total, n) = match &seen.detail {
+        Some(d) => (
+            d.first,
+            d.lines.len(),
+            d.total,
+            panel_document::lines(slots),
+        ),
+        None => (seen.first, seen.rows.len(), seen.total, slots),
+    };
+    if up && first == 0 {
+        return Err("the view showed its first row".to_owned());
+    }
+    if !up && first + shown >= total {
+        return Err("the view showed its last row".to_owned());
+    }
+    let moved = if up {
+        first - first.min(n)
+    } else {
+        first + shown
+    };
+    Ok(match seen.detail {
+        Some(_) => Paged::Detail(moved),
+        None => Paged::List(moved.min(len.saturating_sub(1))),
     })
 }
 
@@ -108,8 +102,6 @@ pub struct RecordList {
     list: BTreeSet<Place>,
     /// The sections the person sees folded: while no filter is set, and while one is, which looks into every section.
     folded: [BTreeSet<Section>; 2],
-    /// Each section that held a row.
-    tallies: BTreeMap<Section, Tally>,
     first: usize,
     selected: Option<RowKey>,
     /// Whether the selected row's detail is shown in place of the list, and its first line in view.
@@ -146,22 +138,9 @@ fn after_acts(json: &str) -> Option<String> {
     }
 }
 
-/// The names a body holds at its top, or None where it has none: a text, an array or bytes.
-fn fields_sent(b: &Body) -> Option<String> {
-    let BodyContent::Composed(c) = &b.content else {
-        return None;
-    };
-    let top = c.nodes.iter().filter(|n| n.depth == 1);
-    let names: Vec<&str> = top
-        .filter_map(|n| n.name.as_ref())
-        .map(|n| n.text.as_str())
-        .collect();
-    (!names.is_empty()).then(|| format!("sends {}", names.join(", ")))
-}
-
-/// When the page sends `a`, what an attacker chooses of it, and whether it spends the person's session, each in a few
-/// words.
-fn when_sent(a: &ApiRow) -> Vec<String> {
+/// When the page sends `a`, in one short line, with what an attacker chooses of it and whether it spends the person's
+/// session.
+fn when_sent(a: &ApiRow) -> String {
     let mut said = vec![match (a.driven, a.provenance) {
         (true, _) => "in code this visit did not run".to_owned(),
         (_, Provenance::Observed) => "sent on this visit".to_owned(),
@@ -170,7 +149,6 @@ fn when_sent(a: &ApiRow) -> Vec<String> {
     }];
     let acts = a.witnesses.iter().flatten().find_map(|w| w.acts.as_deref());
     said.extend(acts.and_then(after_acts));
-    said.extend(a.body.as_ref().and_then(fields_sent));
     if let Some(r) = &a.attacker {
         let part = if r.address.is_some() {
             "the address"
@@ -187,93 +165,44 @@ fn when_sent(a: &ApiRow) -> Vec<String> {
     {
         said.push("with cookies".to_owned());
     }
-    said
+    said.join(" \u{B7} ")
 }
 
 fn lower(parts: &[&str]) -> String {
     parts.join("\n").to_lowercase()
 }
 
-/// The names and the values a body holds.
-fn body_words(b: &Body) -> Vec<&str> {
-    let BodyContent::Composed(c) = &b.content else {
-        return Vec::new();
-    };
-    let mut words: Vec<&str> = Vec::new();
-    for n in &c.nodes {
-        words.extend(n.name.as_ref().map(|n| n.text.as_str()));
-        if let NodeValue::Leaf(leaf) = &n.value {
-            words.extend(leaf.spans.iter().filter_map(|s| s.text.as_deref()));
-        }
-    }
-    words
-}
-
-/// What the person's page sent to an endpoint.
-fn observed(o: &ObservedRow) -> Record {
-    let mut said = vec!["sent by this page".to_owned()];
-    if o.exchanges > 1 {
-        said.push(format!("{} times", o.exchanges));
-    }
-    // What came back, each kind once.
-    let answer = |r: &ObservedRequest| match &r.outcome {
-        Outcome::Answered { status, .. } => format!("answered {status}"),
-        Outcome::NetworkError(_) => "not answered".to_owned(),
-        Outcome::Declined(_) => "held back".to_owned(),
-    };
-    let answers: BTreeSet<String> = o.requests.iter().map(answer).collect();
-    said.extend(answers);
-    let fields: BTreeSet<String> = o
-        .requests
-        .iter()
-        .filter_map(|r| fields_sent(r.body.as_ref()?))
-        .collect();
-    said.extend(fields);
-    if o.requests.iter().any(|r| !r.cookies.is_empty()) {
-        said.push("with cookies".to_owned());
-    }
-    let main = record_detail::observed_address(o);
-    let mut words: Vec<&str> = vec![&main, &o.key.origin, &o.key.method];
-    words.extend(said.iter().map(String::as_str));
-    for r in &o.requests {
-        words.extend([r.address.as_str(), &r.destination]);
-        for p in &r.params {
-            words.push(&p.name);
-            words.extend(p.examples.iter().map(|e| e.text.as_str()));
-        }
-        words.extend(r.headers.iter().flat_map(|(n, v)| [n.as_str(), v]));
-        words.extend(r.body.iter().flat_map(body_words));
-    }
-    let text = lower(&words);
-    Record {
-        section: match o.kind {
-            RequestKind::Call => Section::Requests,
-            RequestKind::Page => Section::Pages,
-            RequestKind::Asset => Section::Assets,
-        },
-        view: RowView {
-            key: RowRef::Row(RowKey::Observed(o.key.clone())),
-            lead: o.key.method.clone(),
-            main,
-            sub: String::new(),
-            tone: RowTone::Plain,
-        },
-        said,
-        learned: 0,
-        server_claim: false,
-        text,
+/// The section a request of `kind` stands in.
+fn of_kind(kind: RequestKind) -> Section {
+    match kind {
+        RequestKind::Call => Section::Requests,
+        RequestKind::Page => Section::Pages,
+        RequestKind::Undetermined => Section::Undetermined,
+        RequestKind::Asset => Section::Assets,
     }
 }
 
 fn api(a: &ApiRow) -> Record {
     let r = RequestText::new(a);
     let own = r.template.strip_prefix(&a.partition).unwrap_or(&r.template);
-    let said = when_sent(a);
+    let sub = when_sent(a);
     let mut engine: Vec<&str> = vec![&a.address, &a.partition, &a.door, &r.address];
     engine.extend(a.params.iter().map(|p| p.name.as_str()));
     engine.extend(a.headers.iter().flat_map(|(n, v)| [n.as_str(), v]));
     engine.extend(a.input_class.iter().flatten().map(|i| i.source.as_str()));
-    engine.extend(a.body.iter().flat_map(body_words));
+    if let Some(BodyContent::Composed(c)) = a.body.as_ref().map(|b| &b.content) {
+        engine.extend(
+            c.nodes
+                .iter()
+                .filter_map(|n| n.name.as_ref())
+                .map(|n| n.text.as_str()),
+        );
+        for n in &c.nodes {
+            if let NodeValue::Leaf(leaf) = &n.value {
+                engine.extend(leaf.spans.iter().filter_map(|s| s.text.as_deref()));
+            }
+        }
+    }
     let credentials = a
         .credentials
         .iter()
@@ -290,20 +219,18 @@ fn api(a: &ApiRow) -> Record {
             a.method.clone()
         },
         main: if own.is_empty() { "/" } else { own }.to_owned(),
-        sub: String::new(),
+        sub,
         tone: if a.class == RecordClass::SecurityApi {
             RowTone::Attacker
         } else {
             RowTone::Plain
         },
     };
-    engine.extend([view.lead.as_str(), &view.main]);
-    engine.extend(said.iter().map(String::as_str));
+    engine.extend([view.lead.as_str(), &view.main, &view.sub]);
     let text = lower(&engine);
     Record {
-        section: Section::Requests,
+        section: of_kind(a.kind),
         view,
-        said,
         learned: 0,
         server_claim: false,
         text,
@@ -316,22 +243,22 @@ fn entry(e: &EntryRow) -> Record {
         Performer::Attacker => "another page can do it",
     };
     let from: Vec<&str> = e.sources.iter().map(|s| s.name.as_str()).collect();
-    let mut said = vec![by.to_owned()];
+    let mut sub = by.to_owned();
     if !from.is_empty() {
-        said.push(format!("hands the page {}", from.join(", ")));
+        sub += &format!(" \u{B7} hands the page {}", from.join(", "));
     }
     let view = RowView {
         key: RowRef::Row(RowKey::Record(e.partition.clone(), e.identity)),
         lead: e.act.clone(),
         main: record_detail::entry_sentence(e),
-        sub: String::new(),
+        sub,
         tone: RowTone::Plain,
     };
     let handler = e.handler.as_deref().unwrap_or_default();
     let text = lower(&[
         &view.lead,
         &view.main,
-        &said.join("\n"),
+        &view.sub,
         handler,
         &e.listener,
         &e.partition,
@@ -339,7 +266,6 @@ fn entry(e: &EntryRow) -> Record {
     Record {
         section: Section::EntryPoints,
         view,
-        said,
         learned: 0,
         server_claim: false,
         text,
@@ -347,32 +273,32 @@ fn entry(e: &EntryRow) -> Record {
 }
 
 fn finding(f: &FindingRow) -> Record {
-    let mut said = vec![];
+    let mut sub = vec![];
     if f.server_claim {
-        said.push("only if the server sends this page there".to_owned());
+        sub.push("only if the server sends this page there".to_owned());
     }
-    said.push(match &f.request {
+    sub.push(match &f.request {
         Some(r) => format!("{} {}", r.method, r.url),
         None => format!("through {}", f.sink),
     });
-    said.push(if record_detail::opened_address(&f.attack).is_some() {
+    sub.push(if record_detail::opened_address(&f.attack).is_some() {
         "one link proves it".to_owned()
     } else {
         "proven in several steps".to_owned()
     });
     if !f.assumes.is_empty() {
-        said.push("needs a state this visit did not have".to_owned());
+        sub.push("needs a state this visit did not have".to_owned());
     }
     let view = RowView {
         key: RowRef::Row(RowKey::Record(f.partition.clone(), f.identity)),
         lead: String::new(),
         main: record_detail::finding_sentence(f),
-        sub: String::new(),
+        sub: sub.join(" \u{B7} "),
         tone: RowTone::Proven,
     };
     let text = lower(&[
         &view.main,
-        &said.join("\n"),
+        &view.sub,
         &f.sink,
         &f.source,
         &f.poc,
@@ -383,7 +309,6 @@ fn finding(f: &FindingRow) -> Record {
     Record {
         section: Section::Proven,
         view,
-        said,
         learned: 0,
         server_claim: f.server_claim,
         text,
@@ -398,27 +323,27 @@ pub fn counted(n: u64, thing: &str) -> String {
 fn parked(p: &ParkedRow) -> Record {
     let sums = |(t, r), s: &apiclient_view::surface::ParkedSearch| (t + s.tried, r + s.reached);
     let (tried, reached) = p.searches.iter().fold((0, 0), sums);
-    let mut said = vec![format!(
+    let mut sub = vec![format!(
         "{} tried, {reached} arrived there",
         counted(tried, "payload")
     )];
     // Each directive once, however many policies and instances it refused a breakout in.
     let blocks = p.searches.iter().flat_map(|s| &s.policy_blocks);
     let directives: BTreeSet<&str> = blocks.map(|b| b.directive.as_str()).collect();
-    said.extend(directives.iter().map(|d| format!("blocked by {d}")));
+    sub.extend(directives.iter().map(|d| format!("blocked by {d}")));
     if p.searches.iter().any(|s| s.sender_demand.is_some()) {
-        said.push("waits on a sender".to_owned());
+        sub.push("waits on a sender".to_owned());
     }
     let view = RowView {
         key: RowRef::Row(RowKey::Parked(p.partition.clone(), p.search.clone())),
         lead: String::new(),
         main: record_detail::parked_sentence(p),
-        sub: String::new(),
+        sub: sub.join(" \u{B7} "),
         tone: RowTone::Attacker,
     };
     let text = lower(&[
         &view.main,
-        &said.join("\n"),
+        &view.sub,
         &p.search.sink,
         &p.search.source,
         &p.partition,
@@ -427,26 +352,21 @@ fn parked(p: &ParkedRow) -> Record {
     Record {
         section: Section::Unproven,
         view,
-        said,
         learned: 0,
         server_claim: false,
         text,
     }
 }
 
-/// The heading of `s`, which holds `n` rows the filter passes, all of which say `common`.
-fn heading(s: Section, n: usize, common: &[&str], folded: bool) -> RowView {
+/// The heading of `s`, which holds `n` rows the filter passes.
+fn heading(s: Section, n: usize, folded: bool) -> RowView {
     let arrow = if folded { '\u{25b8}' } else { '\u{25be}' };
     let (name, sub) = panel_document::section_words(s);
     RowView {
         key: RowRef::Section(s),
         lead: String::new(),
         main: format!("{arrow} {name} ({n})"),
-        sub: if common.is_empty() {
-            sub.to_owned()
-        } else {
-            format!("each {}", common.join(" \u{B7} "))
-        },
+        sub: sub.to_owned(),
         tone: RowTone::Heading,
     }
 }
@@ -467,10 +387,9 @@ impl RecordList {
             list: BTreeSet::new(),
             // What names no endpoint is a heading with its count until the person looks into it.
             folded: [
-                BTreeSet::from([Section::Pages, Section::Assets]),
+                BTreeSet::from([Section::Pages, Section::Undetermined, Section::Assets]),
                 BTreeSet::new(),
             ],
-            tallies: BTreeMap::new(),
             first: 0,
             selected: None,
             detail: false,
@@ -504,13 +423,6 @@ impl RecordList {
             .filter(|(_, r)| self.words.pass(&r.text))
             .map(|(k, r)| self.place(k, r))
             .collect();
-        for t in self.tallies.values_mut() {
-            (t.passed, t.says) = (0, HashMap::new());
-        }
-        for p in &self.list {
-            let t = self.tallies.get_mut(&p.0).expect("a held row is tallied");
-            t.list(&self.records[&p.3].said, true);
-        }
         self.first = 0;
     }
 
@@ -529,7 +441,6 @@ impl RecordList {
         match (self.tab, row) {
             (Tab::Api, Row::Api(a)) => Some(api(a)),
             (Tab::Api, Row::Entry(e)) => Some(entry(e)),
-            (Tab::Api, Row::Observed(o)) => Some(observed(o)),
             (Tab::Findings, Row::Finding(f)) => Some(finding(f)),
             (Tab::Findings, Row::Parked(p)) => Some(parked(p)),
             _ => None,
@@ -550,14 +461,7 @@ impl RecordList {
             let old = self.records.remove(&key);
             if let Some(o) = &old {
                 let place = self.place(&key, o);
-                let t = self
-                    .tallies
-                    .get_mut(&o.section)
-                    .expect("a held row is tallied");
-                t.held -= 1;
-                if self.list.remove(&place) {
-                    t.list(&o.said, false);
-                }
+                self.list.remove(&place);
             }
             any |= old.is_some() || record.is_some();
             match record {
@@ -569,11 +473,8 @@ impl RecordList {
                         },
                         |o| o.learned,
                     );
-                    let place = self.place(&key, &r);
-                    let t = self.tallies.entry(r.section).or_default();
-                    t.held += 1;
                     if self.words.pass(&r.text) {
-                        t.list(&r.said, true);
+                        let place = self.place(&key, &r);
                         self.list.insert(place);
                     }
                     self.records.insert(key, r);
@@ -593,7 +494,10 @@ impl RecordList {
 
     /// How many rows of `s` the store holds, and how many of them the filter passes.
     pub fn count(&self, s: Section) -> (usize, usize) {
-        self.tallies.get(&s).map_or((0, 0), |t| (t.held, t.passed))
+        (
+            self.records.values().filter(|r| r.section == s).count(),
+            self.list.iter().filter(|p| p.0 == s).count(),
+        )
     }
 
     /// The sections that show their heading alone.
@@ -601,63 +505,42 @@ impl RecordList {
         &self.folded[usize::from(!self.words.is_empty())]
     }
 
-    /// Each section that lists a row, in the list's order.
-    fn sections(&self) -> impl Iterator<Item = (Section, &Tally)> {
-        let listed = self.tallies.iter().filter(|(_, t)| t.passed > 0);
-        listed.map(|(s, t)| (*s, t))
+    /// Each section that lists a row, with how many the filter passes.
+    fn sections(&self) -> BTreeMap<Section, usize> {
+        let mut n = BTreeMap::new();
+        for p in &self.list {
+            *n.entry(p.0).or_insert(0) += 1;
+        }
+        n
     }
 
     /// How many rows the list shows, each section's heading and the rows of those not folded.
     fn total(&self) -> usize {
         self.sections()
-            .map(|(s, t)| {
-                1 + if self.folds().contains(&s) {
-                    0
-                } else {
-                    t.passed
-                }
-            })
+            .iter()
+            .map(|(s, n)| 1 + if self.folds().contains(s) { 0 } else { *n })
             .sum()
     }
 
-    /// The rows in `slots` slots from the first in view.
     fn rows(&self, slots: usize) -> Vec<RowView> {
         let mut rows = Vec::new();
-        // The list's position of the section's heading.
         let mut at = 0;
-        let mut places = self.list.iter().peekable();
-        for (s, t) in self.sections() {
+        let mut places = self.list.iter();
+        for (s, n) in self.sections() {
             let folded = self.folds().contains(&s);
-            let said = |p: &Place| &self.records[&p.3].said;
-            let one = said(places.peek().expect("a section lists its rows"));
-            let common = t.common(one);
             if at >= self.first && rows.len() < slots {
-                rows.push(heading(s, t.passed, &common, folded));
+                rows.push(heading(s, n, folded));
             }
-            // A step past a row that is not shown reads no record of it.
-            let above = if folded {
-                t.passed
-            } else {
-                self.first.saturating_sub(at + 1).min(t.passed)
-            };
-            if above > 0 {
-                places.nth(above - 1);
+            at += 1;
+            for p in places.by_ref().take(n) {
+                if folded {
+                    continue;
+                }
+                if at >= self.first && rows.len() < slots {
+                    rows.push(self.records[&p.3].view.clone());
+                }
+                at += 1;
             }
-            for p in places
-                .by_ref()
-                .take((t.passed - above).min(slots - rows.len()))
-            {
-                let own = said(p).iter().map(String::as_str);
-                let own: Vec<&str> = own.filter(|x| !common.contains(x)).collect();
-                rows.push(RowView {
-                    sub: own.join(" \u{B7} "),
-                    ..self.records[&p.3].view.clone()
-                });
-            }
-            if rows.len() == slots {
-                break;
-            }
-            at += 1 + if folded { 0 } else { t.passed };
         }
         rows
     }
@@ -694,10 +577,6 @@ impl RecordList {
             send: match (&self.form, row) {
                 (Some(_), _) => Some("Send"),
                 (None, Some(Row::Api(a))) => SendForm::new(a).map(|_| "Send\u{2026}"),
-                // A page's navigation or a file's load is no request its code composes.
-                (None, Some(Row::Observed(o))) if o.kind == RequestKind::Call => {
-                    SendForm::sent(&o.key.method, &o.requests[0]).map(|_| "Send\u{2026}")
-                }
                 (None, _) => None,
             },
             form: self.form.is_some(),
@@ -812,20 +691,10 @@ impl RecordList {
         else {
             return;
         };
-        let form = match store.feed().get(key) {
-            Some(Row::Api(a)) => {
-                SendForm::new(a).map(|f| SendView::new(f, store.seen_in(key).to_vec()))
-            }
-            // The first of its requests, which a copy takes too.
-            Some(Row::Observed(o)) => SendForm::sent(&o.key.method, &o.requests[0]).map(|f| {
-                let mut v = SendView::new(f, store.sent_by(&o.key, 0).to_vec());
-                v.cookies = !o.requests[0].cookies.is_empty();
-                v
-            }),
-            _ => None,
-        };
-        if form.is_some() {
-            self.form = form;
+        if let Some(Row::Api(a)) = store.feed().get(key)
+            && let Some(form) = SendForm::new(a)
+        {
+            self.form = Some(SendView::new(form, store.seen_in(key).to_vec()));
             self.detail_first = 0;
         }
     }
@@ -844,17 +713,14 @@ impl RecordList {
         true
     }
 
-    /// The view moved to start where `to` says.
-    pub fn show_from(&mut self, to: Paged) {
-        match to {
-            Paged::List(first) => self.first = first.min(self.total().saturating_sub(1)),
-            Paged::Detail(first) => self.detail_first = first,
-        }
-    }
-
-    /// The person's `intent` on the panel that showed `seen`, validated against it: an intent
+    /// The person's `intent` on the panel that showed `seen` in `slots` slots, validated against it: an intent
     /// the shown state does not offer (a slot it left empty, a pager it disabled) is refused.
-    pub fn act(&mut self, intent: PanelIntent, seen: &PanelState) -> Result<(), String> {
+    pub fn act(
+        &mut self,
+        intent: PanelIntent,
+        seen: &PanelState,
+        slots: usize,
+    ) -> Result<(), String> {
         let list_shown = seen.detail.is_none();
         self.said.clear();
         match intent {
@@ -943,14 +809,18 @@ impl RecordList {
                     }
                 }
             }
+            PanelIntent::PageUp | PanelIntent::PageDown => {
+                match page(intent, seen, slots, self.total())? {
+                    Paged::List(first) => self.first = first,
+                    Paged::Detail(first) => self.detail_first = first,
+                }
+            }
             PanelIntent::Close
             | PanelIntent::Tab(_)
             | PanelIntent::Filter
-            | PanelIntent::FilterClear
-            | PanelIntent::PageUp
-            | PanelIntent::PageDown => {
+            | PanelIntent::FilterClear => {
                 unreachable!(
-                    "the panel's close, tabs, filter and pagers are the session's PanelView's to answer"
+                    "the panel's close, tabs and filter are the session's PanelView's to answer"
                 )
             }
         }
@@ -961,11 +831,10 @@ impl RecordList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_view::endpoint::{GroupKey, Part};
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
-        AddressRoot, Domain, Example, FindingDelivery, LeftRequest, Param, Root, Search, Segment,
-        UrlAuthority, Verification, Witness,
+        AddressRoot, FindingDelivery, LeftRequest, Root, Search, Segment, UrlAuthority,
+        Verification, Witness,
     };
 
     fn api(digest: u128, address: &str) -> Row {
@@ -976,8 +845,10 @@ mod tests {
                 digest,
             },
             class: RecordClass::PlainApi,
+            kind: RequestKind::Call,
             method: "GET".to_owned(),
             address: address.to_owned(),
+            resolved: None,
             address_spans: vec![Segment {
                 text: address.to_owned(),
                 provenance: Provenance::Observed,
@@ -1095,7 +966,7 @@ mod tests {
         assert!(!l.fold(&feed), "an unchanged feed is no change");
         let shown = l.view(9, &feed, &[]);
         assert_eq!(mains(&shown)[1..], ["/a", "/b", "/c"]);
-        l.act(PanelIntent::Sort, &shown).unwrap();
+        l.act(PanelIntent::Sort, &shown, 9).unwrap();
         feed.upsert(api(1, "/z"));
         feed.remove(&api(2, "/a").key());
         l.fold(&feed);
@@ -1127,144 +998,52 @@ mod tests {
         assert_eq!(l.view(9, &feed, &[]).total, 0);
         l.filter(&Words::default());
         let shown = l.view(9, &feed, &[]);
-        l.act(PanelIntent::Row(0), &shown).unwrap();
+        l.act(PanelIntent::Row(0), &shown, 9).unwrap();
         assert_eq!(l.view(9, &feed, &[]).total, 1);
-        l.filter(&Words::of("users"));
-        assert_eq!(
-            l.view(9, &feed, &[]).total,
-            2,
-            "a filter looks into a folded section"
-        );
-        l.filter(&Words::default());
-        assert_eq!(l.view(9, &feed, &[]).total, 1, "which stays folded");
     }
 
-    /// What the page itself sent stands beside the solver's requests with its own words, the documents and the files it
-    /// loaded each under a folded heading, and its copy is the request as it was sent.
+    /// What names no endpoint, a page, a file or an address no run worked out, stands under a folded heading of its own and
+    /// out of the count of requests; a filter looks into it, and what is folded while it is set is forgotten with it.
     #[test]
-    fn what_the_page_sent() {
+    fn what_names_no_endpoint_is_folded() {
         let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Api));
-        let sent = |kind: RequestKind, path: &str| {
-            let value = |text: &str| Example {
-                text: text.to_owned(),
-                provenance: Provenance::Observed,
+        for (d, address, kind) in [
+            (1, "/orders", RequestKind::Call),
+            (2, "/home", RequestKind::Page),
+            (3, "/app.js", RequestKind::Asset),
+            (4, "/logo.png", RequestKind::Asset),
+            (5, "/of/it", RequestKind::Undetermined),
+        ] {
+            let Row::Api(mut a) = api(d, address) else {
+                unreachable!()
             };
-            Row::Observed(Box::new(ObservedRow {
-                key: GroupKey {
-                    origin: "https://a.test".to_owned(),
-                    method: "GET".to_owned(),
-                    template: vec![Part::Literal(path.to_owned())],
-                },
-                kind,
-                exchanges: 3,
-                requests: vec![ObservedRequest {
-                    kind,
-                    exchanges: 3,
-                    destination: String::new(),
-                    redirected: false,
-                    requester: Some(("https://a.test/x".to_owned(), "https://a.test".to_owned())),
-                    address: format!("https://a.test/{path}"),
-                    params: vec![Param {
-                        name: "q".to_owned(),
-                        location: "query".to_owned(),
-                        value_class: "concrete".to_owned(),
-                        examples: vec![value("b%20c"), value("a")],
-                        domain: Domain::default(),
-                    }],
-                    headers: vec![("x-key".to_owned(), "k1".to_owned())],
-                    body: None,
-                    credentialed: true,
-                    cookies: vec!["session".to_owned()],
-                    outcome: Outcome::Answered {
-                        status: 200,
-                        from_cache: false,
-                        mime: "application/json".to_owned(),
-                    },
-                }],
-            }))
-        };
-        feed.upsert(api(1, "/orders"));
-        feed.upsert(sent(RequestKind::Call, "orders"));
-        feed.upsert(sent(RequestKind::Page, "home"));
-        feed.upsert(sent(RequestKind::Asset, "app.js"));
+            a.kind = kind;
+            feed.upsert(Row::Api(a));
+        }
         l.fold(&feed);
         let shown = l.view(9, &feed, &[]);
         assert_eq!(
-            mains(&shown)[1..],
+            mains(&shown),
             [
+                "\u{25be} Requests (1)",
                 "/orders",
-                "/orders?q=b%20c",
                 "\u{25b8} Pages (1)",
-                "\u{25b8} Files (1)"
+                "\u{25b8} Address unknown (1)",
+                "\u{25b8} Files (2)"
             ]
         );
-        assert_eq!(
-            shown.rows[2].sub,
-            "sent by this page \u{B7} 3 times \u{B7} answered 200"
-        );
-        assert_eq!(l.count(Section::Requests), (2, 2));
-        l.act(PanelIntent::Row(2), &shown).unwrap();
-        let d = l.view(99, &feed, &[]).detail.expect("the detail is shown");
-        assert_eq!(
-            (d.title.as_str(), d.send),
-            ("GET /orders?q=b%20c", Some("Send\u{2026}"))
-        );
-        let has = |label: &str, value: &str| {
-            let line = d.lines.iter().find(|l| l.label == label);
-            assert_eq!(line.map(|l| l.value.as_str()), Some(value), "{label}");
-        };
-        has("GET", "https://a.test/orders?q=b%20c");
-        has("q", "a");
-        has("status", "200");
-        has("cookies", "session");
-        let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl);
-        assert_eq!(
-            copied.as_deref(),
-            Some("curl --globoff 'https://a.test/orders?q=b%20c' \\\n  -H 'x-key: k1'")
-        );
-    }
-
-    /// A window onto a list is the rows it stands over, and what a section's rows all say follows the filter and the feed.
-    #[test]
-    fn a_window_is_the_rows_it_stands_over() {
-        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Findings));
-        for d in 0..20 {
-            feed.upsert(finding_row(d, None, d >= 10));
-            feed.upsert(parked_row(&format!("sink{d}")));
-        }
-        l.fold(&feed);
-        for folded in [false, true] {
-            l.first = 0;
-            let whole = l.view(99, &feed, &[]).rows;
-            assert_eq!(whole.len(), l.total());
-            for first in 0..whole.len() {
-                l.first = first;
-                let shown = l.view(7, &feed, &[]).rows;
-                assert_eq!(shown, whole[first..whole.len().min(first + 7)], "{first}");
-            }
-            if !folded {
-                l.folded[0].insert(Section::Proven);
-            }
-        }
-        l.folded[0].clear();
-        l.first = 0;
-        let sub = |l: &RecordList, k: usize| l.view(99, &feed, &[]).rows[k].sub.clone();
-        let link = "through innerHTML \u{B7} proven in several steps";
-        assert_eq!(sub(&l, 0), format!("each {link}"));
-        assert_eq!(sub(&l, 1), "");
-        l.filter(&Words::of("server"));
-        assert!(sub(&l, 0).starts_with("each only if the server"));
+        assert_eq!(l.count(Section::Requests), (1, 1));
+        l.act(PanelIntent::Row(4), &shown, 9).unwrap();
+        assert_eq!(l.view(9, &feed, &[]).total, 7);
+        l.filter(&Words::of("home"));
+        let shown = l.view(9, &feed, &[]);
+        assert_eq!(mains(&shown), ["\u{25be} Pages (1)", "/home"]);
+        l.act(PanelIntent::Row(0), &shown, 9).unwrap();
+        assert_eq!(l.view(9, &feed, &[]).total, 1);
         l.filter(&Words::default());
-        for d in 1..20 {
-            feed.remove(&finding_row(d, None, false).key());
-        }
-        l.fold(&feed);
-        assert_eq!(l.count(Section::Proven), (1, 1));
-        assert_eq!(
-            l.view(99, &feed, &[]).rows[1].sub,
-            link,
-            "one row says its own"
-        );
+        assert_eq!(l.view(9, &feed, &[]).total, 7);
+        l.filter(&Words::of("home"));
+        assert_eq!(l.view(9, &feed, &[]).total, 2);
     }
 
     /// What the panel did not offer is refused, and the pager moves by what it showed.
@@ -1276,20 +1055,20 @@ mod tests {
         }
         l.fold(&feed);
         let shown = l.view(2, &feed, &[]);
-        assert!(moved(&shown, 2, -2).is_none());
+        assert!(l.act(PanelIntent::PageUp, &shown, 2).is_err());
         assert!(
-            l.act(PanelIntent::Row(2), &shown).is_err(),
+            l.act(PanelIntent::Row(2), &shown, 2).is_err(),
             "slot 2 showed nothing"
         );
-        assert!(l.act(PanelIntent::List, &shown).is_err());
-        assert!(l.act(PanelIntent::Send, &shown).is_err());
-        l.show_from(moved(&shown, 2, 9).expect("rows stand below"));
+        assert!(l.act(PanelIntent::List, &shown, 2).is_err());
+        assert!(l.act(PanelIntent::Send, &shown, 2).is_err());
+        l.act(PanelIntent::PageDown, &shown, 2).unwrap();
         let shown = l.view(2, &feed, &[]);
         assert_eq!(
             (mains(&shown), shown.first, shown.total),
             (vec!["/b", "/c"], 2, 4)
         );
-        assert!(moved(&shown, 2, 2).is_none());
+        assert!(l.act(PanelIntent::PageDown, &shown, 2).is_err());
     }
 
     /// A slot opens its record's detail in place of the list; the engine's record opens below it, the detail pages,
@@ -1300,7 +1079,7 @@ mod tests {
         feed.upsert(api(1, "/s"));
         l.fold(&feed);
         let shown = l.view(2, &feed, &[]);
-        l.act(PanelIntent::Row(1), &shown).unwrap();
+        l.act(PanelIntent::Row(1), &shown, 2).unwrap();
         let shown = l.view(2, &feed, &[]);
         let d = shown.detail.clone().expect("the detail is shown");
         assert_eq!((d.title.as_str(), d.first, d.gone), ("GET /s", 0, false));
@@ -1311,19 +1090,19 @@ mod tests {
                 .label
                 .contains("Engine record")
         );
-        l.act(PanelIntent::Line(last), &whole).unwrap();
+        l.act(PanelIntent::Line(last), &whole, 40).unwrap();
         let shown = l.view(2, &feed, &[]);
         let d = shown.detail.clone().expect("the detail is shown");
         assert!(d.total > d.lines.len(), "the small area pages the detail");
-        assert!(l.act(PanelIntent::Sort, &shown).is_err());
-        assert!(moved(&shown, 2, -1).is_none());
-        l.show_from(moved(&shown, 2, 1).expect("lines stand below"));
-        assert_eq!(l.view(2, &feed, &[]).detail.unwrap().first, 1);
+        assert!(l.act(PanelIntent::Sort, &shown, 2).is_err());
+        assert!(l.act(PanelIntent::PageUp, &shown, 2).is_err());
+        l.act(PanelIntent::PageDown, &shown, 2).unwrap();
+        assert_eq!(l.view(2, &feed, &[]).detail.unwrap().first, d.lines.len());
         feed.remove(&api(1, "/s").key());
         l.fold(&feed);
         let shown = l.view(2, &feed, &[]);
         assert!(shown.detail.as_ref().unwrap().gone);
-        l.act(PanelIntent::List, &shown).unwrap();
+        l.act(PanelIntent::List, &shown, 2).unwrap();
         assert_eq!(l.view(2, &feed, &[]).detail, None);
     }
 

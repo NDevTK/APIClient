@@ -6,8 +6,7 @@
 use std::fmt::Write as _;
 
 use apiclient_view::body::{ByteSpan, Composed, Encoding, Leaf, LeafKind, Node, NodeValue, Span};
-use apiclient_view::endpoint::ObservedRequest;
-use apiclient_view::surface::{ApiRow, Body, BodyContent, Domain, Param, Provenance, Root};
+use apiclient_view::surface::{ApiRow, BodyContent, Domain, Param, Provenance, Root};
 
 use crate::plain_words;
 
@@ -66,7 +65,7 @@ pub enum Payload {
 pub struct RequestText {
     pub method: String,
     pub address: String,
-    /// The address as a list labels it, every part the page does not fix by a name (`unnamed_part`), an example or not.
+    /// The address with every part the page does not fix by its name, an example or not.
     pub template: String,
     /// The mark of each address part a param is, with its name.
     pub address_values: Vec<(String, String, Mark)>,
@@ -98,27 +97,6 @@ fn form_encoded(s: &str) -> String {
 
 fn as_it_is(s: &str) -> String {
     s.to_owned()
-}
-
-/// What a reader calls the part of an address after `part`, which the page's code names nothing: one of them by its
-/// identifier where `part` reads as a plural. A guess about the page, so a label and never a request's text.
-fn unnamed_part(part: &str) -> String {
-    let one = if let Some(stem) = part.strip_suffix("ies") {
-        Some(format!("{stem}y"))
-    } else if ["sses", "xes", "ches", "shes"]
-        .iter()
-        .any(|e| part.ends_with(e))
-    {
-        part.strip_suffix("es").map(str::to_owned)
-    } else if ["ss", "us", "is"].iter().any(|e| part.ends_with(e)) {
-        None
-    } else {
-        part.strip_suffix('s').map(str::to_owned)
-    };
-    match one.filter(|o| o.len() > 1) {
-        Some(one) => format!("{one} id"),
-        None => format!("{part} value"),
-    }
 }
 
 /// The last member a source's spelling names, or None: `{state}.user.id` ends in `id`.
@@ -512,15 +490,15 @@ impl RequestText {
             let hole = s.text.trim_start_matches('{').trim_end_matches('}');
             // A hole is called by the member its source names, or else after the part of the path before it.
             let argument = spelling.contains("orphan");
-            let member = last_member(spelling).filter(|_| !argument);
-            let label = member.clone().unwrap_or_else(|| unnamed_part(part));
-            let wanted = member.unwrap_or_else(|| format!("{part}-value"));
+            let wanted = last_member(spelling)
+                .filter(|_| !argument)
+                .unwrap_or_else(|| format!("{part}-value"));
             let of = |p: &&Param| p.location == "path" && p.name == hole;
             let (text, mark) = match a.params.iter().find(of) {
                 Some(p) => self.param(p, &wanted, spelling, attacker),
                 None => (format!("<{wanted}>"), Mark::Unknown),
             };
-            let _ = write!(template, "<{label}>");
+            let _ = write!(template, "<{wanted}>");
             self.address_values.push((wanted, text.clone(), mark));
             out.push_str(&text);
         }
@@ -546,62 +524,26 @@ impl RequestText {
         };
     }
 
-    /// A request with no address yet and no body, whose known values are `known`, in a record of `origin`.
-    fn begun(method: &str, headers: &[(String, String)], known: Mark, origin: &str) -> RequestText {
-        RequestText {
-            method: method.to_owned(),
+    pub fn new(a: &ApiRow) -> RequestText {
+        let mut r = RequestText {
+            method: a.method.clone(),
             address: String::new(),
             template: String::new(),
             address_values: Vec::new(),
-            headers: headers.to_vec(),
+            headers: a.headers.clone(),
             body: None,
             body_lines: Vec::new(),
             inputs: Vec::new(),
-            known,
-            origin: origin.to_owned(),
+            known: if a.provenance == Provenance::Observed {
+                Mark::Seen
+            } else {
+                Mark::Computed
+            },
+            origin: a.partition.clone(),
             asked: Vec::new(),
-        }
-    }
-
-    pub fn new(a: &ApiRow) -> RequestText {
-        let known = if a.provenance == Provenance::Observed {
-            Mark::Seen
-        } else {
-            Mark::Computed
         };
-        let mut r = RequestText::begun(&a.method, &a.headers, known, &a.partition);
         r.compose_address(a);
-        if let Some(b) = &a.body {
-            r.take_body(b);
-        }
-        r
-    }
-
-    /// A request the person's page sent by `method`, as it last sent it.
-    pub fn observed(method: &str, o: &ObservedRequest) -> RequestText {
-        let mut r = RequestText::begun(method, &o.headers, Mark::Seen, "");
-        r.address.clone_from(&o.address);
-        let mut sep = '?';
-        for p in &o.params {
-            let value = &p.examples.first().expect("a sent param has its value").text;
-            r.address_values
-                .push((p.name.clone(), value.clone(), Mark::Seen));
-            // The address holds its path's own.
-            if p.location == "query" {
-                let _ = write!(r.address, "{sep}{}={value}", p.name);
-                sep = '&';
-            }
-        }
-        r.template.clone_from(&r.address);
-        if let Some(b) = &o.body {
-            r.take_body(b);
-        }
-        r
-    }
-
-    /// The body and the Content-Type it states, where no header of the request does.
-    fn take_body(&mut self, b: &Body) {
-        let r = self;
+        let Some(b) = &a.body else { return r };
         if let Some(m) = &b.mime
             && !r
                 .headers
@@ -620,6 +562,7 @@ impl RequestText {
             }
             BodyContent::Composed(c) => r.compose_body(c, b.mime.as_deref()),
         }
+        r
     }
 
     /// The headers a request can carry: a page's name that is no HTTP token has none of the formats below.
@@ -915,22 +858,6 @@ mod tests {
             "{http}"
         );
         assert!(r.curl().contains("-H 'X-Empty;'"));
-    }
-
-    /// A part no code names is labelled by the plural before it, which is a label alone: the address that is copied and
-    /// sent keeps a placeholder of its own.
-    #[test]
-    fn an_unnamed_part_of_an_address() {
-        for (part, label) in [
-            ("alerts", "alert id"),
-            ("companies", "company id"),
-            ("boxes", "box id"),
-            ("status", "status value"),
-            ("address", "address value"),
-            ("me", "me value"),
-        ] {
-            assert_eq!(unnamed_part(part), label);
-        }
     }
 
     /// The query joins the address, each param's example in place, and a path hole is called by its member.

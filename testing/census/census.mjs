@@ -253,6 +253,10 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
   /* No whole document (the root went, or the host was killed): the surface its partials stated. */
   const resultFrom = lastResult !== null ? 'whole' : partials && foldLost === null ? 'deltas' : null;
   if (resultFrom === 'deltas') lastResult = JSON.stringify(fold.document());
+  /* What the run printed is kept before anything reads it, so a reader that fails loses no visit to the site. */
+  if (lastResult !== null) writeFileSync(join(outDir, seed.id + '.result.json.gz'), gzipSync(lastResult));
+  writeFileSync(join(outDir, seed.id + '.records.jsonl.gz'),
+                gzipSync(records.map((r) => JSON.stringify(r)).join('\n') + '\n' + loose.map((l) => JSON.stringify({ loose: l })).join('\n')));
   let result = null;
   if (lastResult !== null) { try { result = JSON.parse(lastResult); } catch (e) { result = { unparsable: String(e.message) }; } }
   const terminal = stoppedByCensus ? { kind: 'census-stopped', at: `asked to stop at ${stopAskedS}s` }
@@ -260,11 +264,14 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
                                 parks: records.filter((r) => r.name === '@PARKING' || r.name === '@PARKED') });
   const gaps = result && Array.isArray(result._instanceGaps) ? result._instanceGaps : null;
   const fcs = result && Array.isArray(result.fetchCallSites) ? result.fetchCallSites : null;
-  const byProv = {};
+  const byProv = {}, byKind = {};
   /* What the person's page itself sent, each shape of a request once (host/src/session.rs's fold_passive). A page that
      loaded states its own document at least, so none at all is a run or a build that stated nothing, never no API. */
   const observedRequests = records.filter((r) => r.name === '@OBSERVED').map((r) => r.body);
-  if (fcs) for (const f of fcs) byProv[f.provenance] = (byProv[f.provenance] || 0) + 1;
+  if (fcs) for (const f of fcs) {
+    byProv[f.provenance] = (byProv[f.provenance] || 0) + 1;
+    byKind[f.kind ?? 'unstated'] = (byKind[f.kind ?? 'unstated'] || 0) + 1;
+  }
   const summary = {
     id: seed.id, url: seed.url, control: !!seed.control, artifacts: art, revision: stampOf(art).head,
     regime: stampOf(art).assertRegime, started: new Date(t0).toISOString(), wallS, backstopS, capMiB,
@@ -273,7 +280,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     seed: (records.find((r) => r.name === '@SEED') || {}).body || null,
     /* Absent (null) when no `@RESULT` was printed, which is a different fact from an empty surface. */
     surface: result && !result.unparsable ? {
-      fetchCallSites: fcs ? fcs.length : null, fetchCallSitesByProvenance: byProv,
+      fetchCallSites: fcs ? fcs.length : null, fetchCallSitesByProvenance: byProv, fetchCallSitesByKind: byKind,
       securitySinks: Array.isArray(result.securitySinks) ? result.securitySinks.length : null,
       securityRefires: Array.isArray(result.securityRefires) ? result.securityRefires.length : null,
       routedPosts: Array.isArray(result.routedPosts) ? result.routedPosts.length : null,
@@ -297,9 +304,6 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     stderrLoose: loose.slice(-40), stdoutOther: otherStdout,
   };
   writeFileSync(join(outDir, seed.id + '.engine.json'), JSON.stringify(summary, null, 1));
-  if (lastResult !== null) writeFileSync(join(outDir, seed.id + '.result.json.gz'), gzipSync(lastResult));
-  writeFileSync(join(outDir, seed.id + '.records.jsonl.gz'),
-                gzipSync(records.map((r) => JSON.stringify(r)).join('\n') + '\n' + loose.map((l) => JSON.stringify({ loose: l })).join('\n')));
   return summary;
 }
 

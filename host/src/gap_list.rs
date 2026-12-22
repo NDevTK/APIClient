@@ -14,7 +14,7 @@ use crate::panel_document::{
     self, Count, Detail, PanelIntent, PanelState, RowRef, RowTone, RowView, Tab,
 };
 use crate::record_detail::{DetailLine, Lines};
-use crate::record_list::{Paged, counted};
+use crate::record_list::{Paged, counted, page};
 use crate::text_filter::Words;
 
 /// One construct: the order the zone first learned it in, and its row in each partition that crossed it.
@@ -213,16 +213,13 @@ impl GapList {
         }
     }
 
-    /// The view moved to start where `to` says.
-    pub fn show_from(&mut self, to: Paged) {
-        match to {
-            Paged::List(first) => self.first = first.min(self.count().1.saturating_sub(1)),
-            Paged::Detail(first) => self.detail_first = first,
-        }
-    }
-
-    /// The person's `intent` on the Gaps list that showed `seen`, validated against it.
-    pub fn act(&mut self, intent: PanelIntent, seen: &PanelState) -> Result<(), String> {
+    /// The person's `intent` on the Gaps list that showed `seen` in `slots` slots, validated against it.
+    pub fn act(
+        &mut self,
+        intent: PanelIntent,
+        seen: &PanelState,
+        slots: usize,
+    ) -> Result<(), String> {
         let list_shown = seen.detail.is_none();
         match intent {
             PanelIntent::Row(k) if list_shown => {
@@ -233,6 +230,12 @@ impl GapList {
                 self.detail_first = 0;
             }
             PanelIntent::List if !list_shown => self.detail = None,
+            PanelIntent::PageUp | PanelIntent::PageDown => {
+                match page(intent, seen, slots, self.count().1)? {
+                    Paged::List(first) => self.first = first,
+                    Paged::Detail(first) => self.detail_first = first,
+                }
+            }
             PanelIntent::Row(_) | PanelIntent::List => {
                 return Err("the panel showed the other view".to_owned());
             }
@@ -247,11 +250,9 @@ impl GapList {
             PanelIntent::Close
             | PanelIntent::Tab(_)
             | PanelIntent::Filter
-            | PanelIntent::FilterClear
-            | PanelIntent::PageUp
-            | PanelIntent::PageDown => {
+            | PanelIntent::FilterClear => {
                 unreachable!(
-                    "the panel's close, tabs, filter and pagers are the session's PanelView's to answer"
+                    "the panel's close, tabs and filter are the session's PanelView's to answer"
                 )
             }
         }
@@ -332,12 +333,12 @@ mod tests {
         feed.upsert(gap("https://b.test", "a.c", "unbuilt a", 1));
         l.fold(&feed);
         let shown = l.view(3);
-        assert!(l.act(PanelIntent::Sort, &shown).is_err());
+        assert!(l.act(PanelIntent::Sort, &shown, 3).is_err());
         assert!(
-            l.act(PanelIntent::Row(1), &shown).is_err(),
+            l.act(PanelIntent::Row(1), &shown, 3).is_err(),
             "slot 1 showed nothing"
         );
-        l.act(PanelIntent::Row(0), &shown).unwrap();
+        l.act(PanelIntent::Row(0), &shown, 3).unwrap();
         let d = l.view(40).detail.expect("the detail is shown");
         assert_eq!(d.title, "unbuilt a");
         let origins: Vec<&str> = d
@@ -348,8 +349,8 @@ mod tests {
             .collect();
         assert_eq!(origins, ["https://a.test", "https://b.test"]);
         let shown = l.view(3);
-        assert!(l.act(PanelIntent::Grant, &shown).is_err());
-        l.act(PanelIntent::List, &shown).unwrap();
+        assert!(l.act(PanelIntent::Grant, &shown, 3).is_err());
+        l.act(PanelIntent::List, &shown, 3).unwrap();
         assert_eq!(l.view(3).detail, None);
     }
 }

@@ -16,7 +16,7 @@ use crate::panel_document::{
 use crate::person_send::stripped;
 use crate::plain_words;
 use crate::record_detail::{Act, DetailLine, Lines};
-use crate::record_list::{Paged, counted};
+use crate::record_list::{Paged, counted, page};
 use crate::text_filter::Words;
 
 /// The policy's grant that releases what a signal value refused at an origin.
@@ -248,16 +248,13 @@ impl EgressList {
         }
     }
 
-    /// The view moved to start where `to` says.
-    pub fn show_from(&mut self, to: Paged) {
-        match to {
-            Paged::List(first) => self.first = first.min(self.passing().count().saturating_sub(1)),
-            Paged::Detail(first) => self.detail_first = first,
-        }
-    }
-
-    /// The person's `intent` on the Not sent list that showed `seen`, validated against it.
-    pub fn act(&mut self, intent: PanelIntent, seen: &PanelState) -> Result<(), String> {
+    /// The person's `intent` on the Not sent list that showed `seen` in `slots` slots, validated against it.
+    pub fn act(
+        &mut self,
+        intent: PanelIntent,
+        seen: &PanelState,
+        slots: usize,
+    ) -> Result<(), String> {
         let list_shown = seen.detail.is_none();
         match intent {
             PanelIntent::Row(k) if list_shown => {
@@ -289,6 +286,12 @@ impl EgressList {
                 }
                 self.asked = Some(g);
             }
+            PanelIntent::PageUp | PanelIntent::PageDown => {
+                match page(intent, seen, slots, self.passing().count())? {
+                    Paged::List(first) => self.first = first,
+                    Paged::Detail(first) => self.detail_first = first,
+                }
+            }
             PanelIntent::Row(_) | PanelIntent::List => {
                 return Err("the panel showed the other view".to_owned());
             }
@@ -306,11 +309,9 @@ impl EgressList {
             PanelIntent::Close
             | PanelIntent::Tab(_)
             | PanelIntent::Filter
-            | PanelIntent::FilterClear
-            | PanelIntent::PageUp
-            | PanelIntent::PageDown => {
+            | PanelIntent::FilterClear => {
                 unreachable!(
-                    "the panel's close, tabs, filter and pagers are the session's PanelView's to answer"
+                    "the panel's close, tabs and filter are the session's PanelView's to answer"
                 )
             }
         }
@@ -387,9 +388,9 @@ mod tests {
         l.filter(&Words::of("method=post b.test"));
         assert_eq!((l.count(), l.view(5, &grants).total), ((4, 2), 1));
         l.filter(&Words::default());
-        assert!(l.act(PanelIntent::Sort, &shown).is_err());
+        assert!(l.act(PanelIntent::Sort, &shown, 5).is_err());
         let state_before = shown.clone();
-        l.act(PanelIntent::Row(1), &shown).unwrap();
+        l.act(PanelIntent::Row(1), &shown, 5).unwrap();
         l.engine_record = true;
         let d = l.view(40, &grants).detail.unwrap();
         let grant: Vec<(&str, &str)> = d
@@ -423,9 +424,9 @@ mod tests {
                 value: "POST".to_owned(),
             })
         );
-        assert!(l.act(PanelIntent::Grant, &state_before).is_err());
+        assert!(l.act(PanelIntent::Grant, &state_before, 5).is_err());
         assert_eq!(l.take_asked(), None);
-        l.act(PanelIntent::Grant, &shown).unwrap();
+        l.act(PanelIntent::Grant, &shown, 40).unwrap();
         assert_eq!(
             l.take_asked(),
             Some((
@@ -435,7 +436,7 @@ mod tests {
             ))
         );
         let none = l.view(40, &|_, _, _| Grant::None("no".to_owned()));
-        assert!(l.act(PanelIntent::Grant, &none).is_err());
+        assert!(l.act(PanelIntent::Grant, &none, 40).is_err());
         // A restated request (a new sighting) replaces its row and adds no request.
         let Row::Refused(mut again) = refused(2, "https://b.test", "POST") else {
             unreachable!()

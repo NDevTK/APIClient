@@ -43,10 +43,7 @@ pub enum PersonAct {
         delta: (f64, f64),
         modifiers: Modifiers,
     },
-    /// The wheel turned over the solver panel, whose rows the zone moves, by CSS pixels down.
-    PanelWheel(f64),
-    /// A key pressed or released: the omnibox's while it is edited, the solver panel's where the person clicked in it
-    /// last, else the page's focused element's.
+    /// A key pressed or released: the omnibox's while it is edited, else the page's focused element's.
     Key(Key),
     /// The page's area changed size or the window moved: the display's reading `call` (environment.rs's
     /// `reading`), whose viewport is the page's area, the person's `call`-th since the window opened.
@@ -417,8 +414,15 @@ impl Shell for Ui {
                     return;
                 };
                 let band = f64::from(CHROME_HEIGHT);
-                if self.panel_point(at).is_some() {
-                    self.act(PersonAct::PanelWheel(delta.1));
+                if let Some(client) = self.panel_point(at) {
+                    let left = self.page_width(&inner);
+                    // A panel thread that has ended takes nothing.
+                    let _ = self.panel_link.acts.send(ChromeInput::Wheel {
+                        client,
+                        screen: (inner.x + left + client.0, inner.y + band + client.1),
+                        delta,
+                        modifiers,
+                    });
                 } else if let Some(client) = self.page_point(at) {
                     self.act(PersonAct::Wheel {
                         client,
