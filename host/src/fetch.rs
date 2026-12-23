@@ -37,7 +37,8 @@ use apiclient_zone::cors::{
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
     ALL_SIGNALS, Actor, Admission, Answerer, Asker, Body, Bytes, Decision, DocRecord, Driven,
-    Facts, Pinned, Reach, Signal, Vector, Zone, signal_name, signal_usable, signal_value_name,
+    Facts, Pinned, Reach, Signal, Vector, Zone, method_is_safe, signal_name, signal_usable,
+    signal_value_name,
 };
 use apiclient_zone::egress_url::widenable;
 use apiclient_zone::observed;
@@ -1890,7 +1891,7 @@ impl ZoneFetch {
                 f.url_list.iter().all(|u| site_of_url(u) == reference)
             }
         };
-        let safe_method = matches!(f.method.as_str(), "GET" | "HEAD" | "OPTIONS" | "TRACE");
+        let safe_method = method_is_safe(&f.method);
         let mut wire = current.clone();
         wire.set_fragment(None);
         let partition = f.top_level.clone().unwrap_or_else(|| site_of_url(&current));

@@ -310,7 +310,7 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
        (a boolean: the sighting was minted inside a drive of a function the page never called); `door`;
        `mintedAt` (`pre-program`|`post-program`); `addressClass`; `witnessClass`; `witness`
        (below); `addressRoot` (null for a `concrete` address, false when the value has no root, else the
-       root's name); `attackerRooted` (below); `params`; `headers` (an object, only when a header was seen).
+       root's name); `attackerPart` and `attackerRooted` (below); `params`; `headers` (an object, only when a header was seen).
    `provenance` is the record's, its grade being part of the identity: `derived` is the headline claim (the app's code
    computes a request no session sent), `observed` a real load of the document, and `forced` an address that exists
    only because a gate was forced. `addressClass` cannot be re-derived from braces in `url`, since a page's own bytes
@@ -320,6 +320,16 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
 /* `operations`: each operation the request states, `{member, value}` (solver/operation.h), empty for none. */
 /* `resolved`: the URL the address's first span reads as against the document base, the path that follows it left out;
    null where the address begins with a hole, or that span is no URL. */
+/* `attackerPart`: `{part, victimAct, triggers}`, what an attacker brings about of the request, over its sightings at every
+   grade that an attacker reaches (attackerRooted's rule). `part` is one of:
+     `shaped`: a piece of the request is the attacker's (`attackerRooted`).
+     `opened`: the page sends it once it is open as this run opened it, by itself or after a person's act: some sighting's
+       path posts no message of the attacker's and takes no arm over an attacker source that its own run did not.
+     `triggered`: each reached sighting needs such a message or value, so the request is not sent without the attacker.
+     `none`: no sighting is reached.
+   `victimAct` is null where no sighting reads `opened`, else whether each that does stands behind a person's act.
+   `triggers` holds what the others needed, each once, as `{victimAct, sources}` in `attackerNeeds`' form, and is empty for
+   every other part: a shaped request states what its own piece needs in `attackerNeeds`. */
 /* `attackerRooted`: false, or `{address?, headers?, body?, victimAct}`, which marks the record
    security-relevant: each piece an attacker source rooted on a path an attacker reaches (every act on it one the
    attacker performs or a victim performs on the page) names its first such sighting's root (`headers` as an

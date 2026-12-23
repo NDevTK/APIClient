@@ -2553,6 +2553,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/attrsink.h"
 #include "fixture/storednamed.h"
 #include "fixture/framesink.h"
+#include "fixture/triggered.h"
 #include "fixture/stateattack.h"
 #include "fixture/firecond.h"
 #include "fixture/xhrsink.h"
@@ -3997,6 +3998,7 @@ TF_DOCS[] = {
     { "attrsink", HTML_ATTRSINK },
     { "storednamed", HTML_STOREDNAMED },
     { "framesink", HTML_FRAMESINK },
+    { "triggered", HTML_TRIGGERED },
     { "stateattack", HTML_STATEATTACK },
     { "firecond", HTML_FIRECOND },
     { "xhrsink", HTML_XHRSINK },
