@@ -132,6 +132,14 @@ impl Rendezvous {
     pub fn req(&self) -> u32 {
         self.req
     }
+
+    /// The Document a navigation's fetch is for, by the name the instance gave it.
+    pub fn document(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::Document(d) => Some(d),
+            Kind::Xhr => None,
+        }
+    }
 }
 
 enum Kind {

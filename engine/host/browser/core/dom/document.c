@@ -2398,12 +2398,10 @@ bool document_active_parser_was_aborted(JSContext *ctx)
     return ready_flag(ctx, "aborted");
 }
 
-/* See document.h. Abort a parser's steps 7 and 9 update the readiness; steps 3 and 8 are the parser's own. */
+/* See document.h. Abort a parser's steps 3 and 8 are the parser's own. */
 int document_active_parser_abort_run(JSContext *realm, uint8_t *step, uint8_t *fphase, JSValue *cb, int cb_cap,
                                      JSValue *ev, JSValue in, JSValue **out_cb, int *out_argc)
 {
-    int r;
-
     if (*step == 0) {
         DCHECK(!ready_flag(realm, "aborted"),
                "abort a parser step 1: the parser's aborted is false — this Document's active parser was aborted "
@@ -2411,15 +2409,9 @@ int document_active_parser_abort_run(JSContext *realm, uint8_t *step, uint8_t *f
         ready_flag_set(realm, "aborted", true);   /* §7.5.11 step 4.1 */
         ready_flag_set(realm, "parser", false);
         script_blocking_parser_aborted(realm);
-        *step = 7;
-    }
-    if (*step == 7) {
-        r = doc_ready_update_run(realm, fphase, cb, cb_cap, ev, 1, in, out_cb, out_argc);   /* abort a parser step 7 */
-        if (r != 0) return r;
-        in = JS_UNDEFINED;
         *step = 9;
     }
-    DCHECK(*step == 9, "abort a parser's readiness updates were resumed at a step they do not have");
+    DCHECK(*step == 9, "abort a parser's readiness update was resumed at a step it does not have");
     return doc_ready_update_run(realm, fphase, cb, cb_cap, ev, 2, in, out_cb, out_argc);        /* step 9 */
 }
 
