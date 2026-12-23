@@ -708,8 +708,9 @@ struct Instance {
     seated: Instant,
     /// How its clock keeps real time; None for a solving instance, whose clock is work alone.
     pace: Option<Pace>,
-    /// The serial of the last frame the zone took of each document it holds (qjs_paint_serial), "" its root's.
-    painted: BTreeMap<String, u64>,
+    /// The serial and the content of the last frame the zone took of each document it holds (qjs_paint_serial), "" its
+    /// root's: a child document's frame is of its embedder's content alone.
+    painted: BTreeMap<String, (u64, u64)>,
     /// The person's acts the zone handed it that it has not yet stated performed: the zone's record a `person.act`
     /// notice is attested against (attest_person_act).
     handed: VecDeque<HandedAct>,
@@ -5872,11 +5873,11 @@ impl Session {
         // embedders' pictures (Chromium's surface embedding): the embedder's instance never holds their pixels.
         let mut recompose = false;
         for doc in self.reg.child_documents(at) {
-            let (serial, _) = me.process.qjs_paint_serial(Some(&doc))?;
-            if me.painted.get(&doc) == Some(&serial) {
+            let mark = me.process.qjs_paint_serial(Some(&doc))?;
+            if me.painted.get(&doc) == Some(&(mark.serial, mark.content)) {
                 continue;
             }
-            me.painted.insert(doc.clone(), serial);
+            me.painted.insert(doc.clone(), (mark.serial, mark.content));
             let p = me.process.qjs_paint_document(&doc)?;
             refuse_unless(
                 p.grade != Grade::Forced,
@@ -5894,7 +5895,8 @@ impl Session {
             // window's frame request carried to the engine as the rendering opportunity, on the person's clock. How
             // its absence would show: a page's requestAnimationFrame loop running as fast as the engine steps rather
             // than at the display's rate.
-            let (serial, loaded) = me.process.qjs_paint_serial(None)?;
+            let mark = me.process.qjs_paint_serial(None)?;
+            let loaded = mark.loaded;
             // The tab loads from the person's navigation until their document is completely loaded (HTML §7.5.8
             // Finishing the loading process, after §13.2.7 The end's load event), as Chromium's spinner does.
             if v.page_loads && loaded {
@@ -5906,13 +5908,14 @@ impl Session {
                 }
                 v.show_state();
             }
-            if me.painted.get("") != Some(&serial)
+            if me.painted.get("") != Some(&(mark.serial, mark.content))
                 || (loaded
                     && v.withheld
                         .as_ref()
                         .is_some_and(|(w, d)| *w == at && v.page.as_ref() == Some(d)))
             {
-                me.painted.insert(String::new(), serial);
+                me.painted
+                    .insert(String::new(), (mark.serial, mark.content));
                 // The person's own instance runs one world and forks nothing, so its picture is never of a forced
                 // path; it lives while the window is open, so its last frame is read with its timeline standing.
                 let mut p = me.process.qjs_paint()?;

@@ -835,6 +835,80 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     return JS_NewString(ctx, hex);
 }
 
+/* `paintedFrameAhead(margin)`: holds the calling document's last frame as the zone scrolls it before the next one
+   (document_paint_raster_ahead), and answers how many boxes in it hold a wheel; null where it cannot be scrolled so.
+   `paintedFrameAheadDiffers()`: where the frame the document has now, scrolled to by the window alone, differs from those layers
+   moved there by more than the rounding of two blends, as "x.y.got.want" with each colour in hex; null where nowhere. */
+static DisplayAhead        g_tf_ahead;
+static DocumentPaintScroll g_tf_ahead_window;
+
+/* How far down what moves with `m` stands from `at` once the window is scrolled to `to`. */
+static int tf_ahead_moved(const DisplayMover *m, int at, int to)
+{
+    if (m->kind == DISPLAY_MOVER_STILL) return 0;
+    if (m->kind == DISPLAY_MOVER_THUMB) return scrollbar_thumb_offset(&m->thumb, to) - scrollbar_thumb_offset(&m->thumb, at);
+    return at - to + (m->kind == DISPLAY_MOVER_STICKS
+                          ? (int)lround(sticky_axis_shift(&m->rule, to, 0.0) - sticky_axis_shift(&m->rule, at, 0.0)) : 0);
+}
+
+static JSValue js_painted_frame_ahead(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    PaintedFrame shown;
+    int margin;
+
+    if (argc < 1 || JS_ToInt32(ctx, &margin, argv[0]) < 0) return JS_ThrowTypeError(ctx, "paintedFrameAhead takes a margin");
+    display_ahead_free(&g_tf_ahead);
+    if (!painted_frame_shown(ctx, &shown) ||
+        !document_paint_raster_ahead(shown.frame, shown.scroll, margin, &g_tf_ahead, &g_tf_ahead_window))
+        return JS_NULL;
+    return JS_NewUint32(ctx, (uint32_t)g_tf_ahead.held_n);
+}
+
+static JSValue js_painted_frame_ahead_differs(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    PaintedFrame shown;
+    DocumentPaintCount count;
+    RasterSurface want, got;
+    char line[96] = "";
+    int at, to;
+
+    if (!painted_frame_shown(ctx, &shown)) return JS_NewString(ctx, "no frame");
+    document_paint_raster(shown.frame, shown.scroll, &want, &count);
+    raster_surface_init(&got, want.width, want.height);
+    at = g_tf_ahead_window.at;
+    to = document_paint_window_device_at(shown.frame, shown.scroll);
+    for (size_t i = 0; i < g_tf_ahead.layers.n; i++) {
+        const DisplayLayer *l = &g_tf_ahead.layers.v[i];
+        RasterSurface moved = l->picture;
+
+        DCHECK(l->kind == DISPLAY_LAYER_PICTURE, "a page of one instance was cut around a child another paints");
+        moved.y += tf_ahead_moved(&l->mover, at, to);
+        for (int y = moved.y < 0 ? 0 : moved.y; y < got.height && y < moved.y + moved.height; y++)
+            for (int x = moved.x < 0 ? 0 : moved.x; x < got.width && x < moved.x + moved.width; x++) {
+                const uint8_t *s = raster_surface_at(&moved, x, y);
+                uint8_t *d = raster_surface_at(&got, x, y);
+                bool cut = false;
+
+                for (size_t c = 0; c < l->apart_n; c++) {
+                    const double *r = l->apart[c].rect, down = y - tf_ahead_moved(&l->apart[c].mover, at, to);
+
+                    cut = cut || x < r[0] || x >= r[2] || down < r[1] || down >= r[3];
+                }
+                if (cut) continue;
+                for (int k = 0; k < 4; k++) d[k] = (uint8_t)((s[k] * (k == 3 ? 255 : s[3]) + d[k] * (255 - s[3]) + 127) / 255);
+            }
+    }
+    for (int y = 0; y < got.height && line[0] == '\0'; y++)
+        for (int x = 0; x < got.width && line[0] == '\0'; x++) {
+            const uint8_t *g = raster_surface_at(&got, x, y), *w = raster_surface_at(&want, x, y);
+
+            for (int k = 0; k < 4; k++)
+                if (abs(g[k] - w[k]) > 2)
+                    snprintf(line, sizeof line, "%d.%d.%02x%02x%02x.%02x%02x%02x", x, y, g[0], g[1], g[2], w[0], w[1], w[2]);
+        }
+    raster_surface_free(&want);
+    raster_surface_free(&got);
+    return line[0] == '\0' ? JS_NULL : JS_NewString(ctx, line);
+}
+
 /* `paintedFrameCanvas()`: the canvas colour of the calling document's last published frame, as "rrggbb" hex; null where
    no rendering opportunity has painted it. A fixture's own surface. */
 static JSValue js_painted_frame_canvas(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -2406,6 +2480,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framestands.h"
 #include "fixture/framemoves.h"
 #include "fixture/framescroll.h"
+#include "fixture/scrollahead.h"
 #include "fixture/framepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
@@ -3357,6 +3432,7 @@ TF_DOCS[] = {
     { "framestands", HTML_FRAMESTANDS },
     { "framemoves", HTML_FRAMEMOVES },
     { "framescroll", HTML_FRAMESCROLL },
+    { "scrollahead", HTML_SCROLLAHEAD },
     { "framepatch", HTML_FRAMEPATCH },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
@@ -9143,6 +9219,9 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
                      JS_NewCFunction(ctx, js_svg_resource_state, "svgResourceState", 1));
     tf_global_define(ctx, g, "paintedFramePixel",
                      JS_NewCFunction(ctx, js_painted_frame_pixel, "paintedFramePixel", 2));
+    tf_global_define(ctx, g, "paintedFrameAhead", JS_NewCFunction(ctx, js_painted_frame_ahead, "paintedFrameAhead", 1));
+    tf_global_define(ctx, g, "paintedFrameAheadDiffers",
+                     JS_NewCFunction(ctx, js_painted_frame_ahead_differs, "paintedFrameAheadDiffers", 0));
     tf_global_define(ctx, g, "paintedFrameCanvas",
                      JS_NewCFunction(ctx, js_painted_frame_canvas, "paintedFrameCanvas", 0));
     tf_global_define(ctx, g, "gapSite", JS_NewCFunction(ctx, js_gap_site, "gapSite", 1));   /* a DFAIL crossing */
