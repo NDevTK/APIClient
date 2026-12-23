@@ -137,6 +137,8 @@ unsigned css_computed_container_type(lxb_dom_element_t *el);
 /* Whether `el`'s computed css-will-change-1 §2 `will-change` names `property` (a lowercase property name), so
    that "the author expects to animate or change the property with the given name on the element". */
 bool css_computed_will_change_names(lxb_dom_element_t *el, const char *property);
+/* Whether it names none, being the initial `auto`: asked before a loop over names. */
+bool css_computed_will_change_is_auto(lxb_dom_element_t *el);
 
 /* Whether the used css-transforms-1 §5 `transform-box` of `el`, an element with a CSS layout box, is its content
    box (`content-box` or `fill-box`) rather than its border box (`border-box`, `stroke-box` or `view-box`). */

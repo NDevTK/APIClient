@@ -35,8 +35,12 @@ static void probes_keptlayout(const char *js, Probe *tab, int *n) {
         { "/api/keptclass", "c", "55", "Selectors 4 §6: a colour is not the one the rules give the attributes as written last" },
         { "/api/keptclass", "m", "310,320,330,300", "Selectors 4 §6: a box a class moves is not where the last one puts it" }
     };
-    const char *cwhy = NULL, *awhy = NULL, *twhy = NULL, *rwhy = NULL, *wwhy = NULL, *swhy = NULL;
-    int ct = 1, at = 1, rt = 1, wt = 1, st = 1, tt = 1;
+    static const TfNestWant CONTAIN[] = {
+        { "/api/keptcontain", "m", "8,58,8,58,8,58,8,58,8,58,8",
+          "css-position-3 §2.1: a box is not placed against the ancestor that establishes its containing block now" }
+    };
+    const char *bwhy = NULL, *cwhy = NULL, *awhy = NULL, *twhy = NULL, *rwhy = NULL, *wwhy = NULL, *swhy = NULL;
+    int bt = 1, ct = 1, at = 1, rt = 1, wt = 1, st = 1, tt = 1;
 
     tf_nest_fold(js, READ, COUNTOF(READ), &rt, &rwhy);
     fold_row(&rt, &rwhy, tf_result_long(js, "_layoutJobsKept") >= 99,
@@ -58,7 +62,9 @@ static void probes_keptlayout(const char *js, Probe *tab, int *n) {
     tf_nest_fold(js, CLASS, COUNTOF(CLASS), &ct, &cwhy);
     fold_row(&ct, &cwhy, tf_result_long(js, "_layoutStackedDeferred") < KL_READ_BODIES * 8,
              "fifty writes of attributes whose rules declare ink alone laid the page out again");
+    tf_nest_fold(js, CONTAIN, COUNTOF(CONTAIN), &bt, &bwhy);
     const Probe rows[] = {
+        { "layout-kept-containing-block", bt, CONTAIN[0].addr, SESS_EXPLORE, bwhy },
         { "layout-kept-class", ct, CLASS[0].addr, SESS_EXPLORE, cwhy },
         { "layout-kept-animation", at, ANIM[0].addr, SESS_EXPLORE, awhy },
         { "layout-kept-read", rt, READ[0].addr, SESS_EXPLORE, rwhy },

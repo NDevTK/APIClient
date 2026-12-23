@@ -208,6 +208,11 @@ void css_cascade_pass_containers_hold(lxb_dom_element_t *el, bool contains);
 bool css_cascade_pass_subtree_boxes_held(lxb_dom_element_t *el, bool *out);
 void css_cascade_pass_subtree_boxes_hold(lxb_dom_element_t *el, bool has);
 
+/* The same for CSS 2.1 §10.1's containing block of `el` (core/layout/used_value.c's case and its element, NULL where it has
+   none), a function of the styles of the element and its ancestors and of the tree. */
+bool css_cascade_pass_containing_block_held(lxb_dom_element_t *el, unsigned *which, lxb_dom_element_t **of);
+void css_cascade_pass_containing_block_hold(lxb_dom_element_t *el, unsigned which, lxb_dom_element_t *of);
+
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and
    borrowed until the record is released; NULL when no record is held. Asking for it is reading `el`'s style
    (core/layout/layout_cost.h's layout_cost_read_style), once its match is closed. */

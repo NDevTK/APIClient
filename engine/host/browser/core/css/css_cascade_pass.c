@@ -41,6 +41,8 @@ typedef struct CpElement {
     uint32_t                  sheets_first;   /* the first's index */
     uint32_t                 *sheets_more;    /* the others', owned */
     uint8_t                   subtree_boxes;   /* css_cascade_pass_subtree_boxes_hold's answer plus one, 0 for none */
+    uint8_t                   containing;      /* css_cascade_pass_containing_block_hold's case plus one, 0 for none, */
+    lxb_dom_element_t        *containing_of;   /* and its element */
     unsigned                  containers_asked;   /* one more than the sizing context css_cascade_pass_containers_hold
                                                      was last called in, 0 for none */
 } CpElement;
@@ -215,6 +217,7 @@ static void cp_element_restyle(CpElement *e)
     e->pseudo_styled = 0;
     e->match_made = e->cascaded_made = e->paid = e->matched = false;
     e->subtree_boxes = 0;
+    e->containing = 0;
     e->containers_asked = 0;
 }
 
@@ -260,6 +263,7 @@ bool css_cascade_record_layout_moved(CssCascadeRecord *r)
     if (r->contained) return false;
     for (size_t i = 0; i < r->elem_cap; i++) {
         r->elem[i].subtree_boxes = 0;
+        r->elem[i].containing = 0;
         r->elem[i].containers_asked = 0;
     }
     return true;
@@ -779,6 +783,25 @@ bool css_cascade_pass_subtree_boxes_held(lxb_dom_element_t *el, bool *out)
 void css_cascade_pass_subtree_boxes_hold(lxb_dom_element_t *el, bool has)
 {
     cp_slot(cp_held(), el)->subtree_boxes = has ? 2 : 1;
+}
+
+bool css_cascade_pass_containing_block_held(lxb_dom_element_t *el, unsigned *which, lxb_dom_element_t **of)
+{
+    const CpElement *slot = cp_slot(cp_held(), el);
+
+    if (slot->containing == 0) return false;
+    *which = slot->containing - 1u;
+    *of = slot->containing_of;
+    return true;
+}
+
+void css_cascade_pass_containing_block_hold(lxb_dom_element_t *el, unsigned which, lxb_dom_element_t *of)
+{
+    CpElement *slot = cp_slot(cp_held(), el);
+
+    DCHECK(which < UINT8_MAX, "a containing block's case does not fit its record");
+    slot->containing = (uint8_t)(which + 1u);
+    slot->containing_of = of;
 }
 
 bool css_cascade_pass_containers_held(lxb_dom_element_t *el)

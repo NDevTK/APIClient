@@ -3347,6 +3347,7 @@ TF_DOCS[] = {
     { "keptstep", HTML_KEPTSTEP },
     { "keptanim", HTML_KEPTANIM },
     { "keptclass", HTML_KEPTCLASS },
+    { "keptcontain", HTML_KEPTCONTAIN },
     { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },

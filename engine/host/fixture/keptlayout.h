@@ -76,6 +76,17 @@ static const char HTML_KEPTCLASS[] =
            "m.push(e.getBoundingClientRect().top); document.body.className = 'up'; m.push(e.getBoundingClientRect().top);"
            "document.body.className = e.className = x.className = ''; m.push(e.getBoundingClientRect().top);"
            "fetch('/api/keptclass?s=' + s + '&c=' + c + '&m=' + m);");
+/* keptcontain: a box above an absolutely positioned one comes to establish its containing block and ceases to, by a class of
+   its own that sets `position`, `transform`, `will-change` or `contain`, and by one of an ancestor's. The box reads 8 or 58. */
+static const char HTML_KEPTCONTAIN[] =
+    "<style>.p,.up #b{position:relative}.t{transform:translateX(0)}.h{will-change:transform}.k{contain:layout}</style>"
+    "<div id=g style='position:relative;margin-left:5px'><div id=b style='margin-left:50px'><div>"
+    "<i id=in style='position:absolute;left:3px'>1</i></div></div></div>"
+    KL_DOC("function left() { m.push(document.getElementById('in').getBoundingClientRect().left) }"
+           "var b = document.getElementById('b'), g = document.getElementById('g'), m = []; left();"
+           "['p', 't', 'h', 'k'].forEach(function (c) { b.className = c; left(); b.className = ''; left() });"
+           "g.className = 'up'; left(); g.className = ''; left();"
+           "fetch('/api/keptcontain?m=' + m);");
 #undef KL_DOC
 #undef KL_ROW
 #undef KL_4
