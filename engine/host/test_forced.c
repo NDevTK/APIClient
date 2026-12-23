@@ -2633,6 +2633,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/shadowstyle.h"
 #include "fixture/shadowhide.h"
 #include "fixture/resolvedmargin.h"
+#include "fixture/commitstyles.h"
+#include "fixture/keyframeeffect.h"
 #include "fixture/gridtight.h"
 #include "fixture/gridlisting.h"
 #include "fixture/escapedname.h"
@@ -3558,6 +3560,8 @@ TF_DOCS[] = {
     { "shadowstyle", HTML_SHADOWSTYLE },
     { "shadowhide", HTML_SHADOWHIDE },
     { "resolvedmargin", HTML_RESOLVEDMARGIN },
+    { "commitstyles", HTML_COMMITSTYLES },
+    { "keyframeeffect", HTML_KEYFRAMEEFFECT },
     { "gridtight", HTML_GRIDTIGHT },
     { "gridlisting", HTML_GRIDLISTING },
     { "escapedname", HTML_ESCAPEDNAME },
