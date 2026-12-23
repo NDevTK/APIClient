@@ -448,7 +448,7 @@ styles = {
     "overflow-block": {"values": ["visible", "hidden", "clip", "scroll", "auto"], "initial": "&(lxb_css_property_overflow_block_t) {.type = LXB_CSS_OVERFLOW_BLOCK_VISIBLE}"},
     "overflow-inline": {"values": ["visible", "hidden", "clip", "scroll", "auto"], "initial": "&(lxb_css_property_overflow_inline_t) {.type = LXB_CSS_OVERFLOW_INLINE_VISIBLE}"},
 
-    "text-overflow": {"values": ["clip", "ellipsis"], "initial": "&(lxb_css_property_text_overflow_t) {.type = LXB_CSS_TEXT_OVERFLOW_CLIP}"},
+    "text-overflow": {"values": ["clip", "ellipsis", "_string"], "initial": "&(lxb_css_property_text_overflow_t) {.type = LXB_CSS_TEXT_OVERFLOW_CLIP}"},
 
     # https://drafts.csswg.org/css-text-decor/
 

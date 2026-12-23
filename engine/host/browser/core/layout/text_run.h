@@ -80,6 +80,7 @@
 #include "core/fonts/run_segmenter.h"
 #include "core/layout/line_break.h"
 #include "core/layout/line_break_tailoring.h"
+#include "core/layout/shaped_string.h"
 #include "core/layout/text_transform.h"
 #include "core/layout/white_space.h"
 
@@ -214,15 +215,12 @@ typedef struct {
     bool has_upper;                 /* the last character's small_caps_has_upper */
 } TextRunShapeRun;
 
-/* css-text-4 §6.3.1 "Hyphenation Control: the hyphens property"'s hyphen a line shows that ends after the U+00AD of `item`: its
-   glyphs `[glyph_lo, glyph_lo + glyph_n)` in the measurement's, its face and its width, snapped alone as Blink's
-   HyphenResult is. */
+/* css-text-4 §6.3.1 "Hyphenation Control: the hyphens property"'s hyphen a line shows that ends after the U+00AD of
+   `item`. The first of the items of one box that follow each other owns `text`. */
 typedef struct {
     size_t item;
-    FontId face;
-    bool synthetic_bold;
-    uint32_t glyph_lo, glyph_n;
-    CssPx width;
+    ShapedString text;
+    bool owns;
 } TextRunHyphen;
 
 /* css-text-3 §4.1.2's per-line sum over `[lo, at)`, taken forward one item at a time so a walk that is still
@@ -564,9 +562,8 @@ bool text_run_measure_item_synthetic_bold(const TextRunMeasure *m, size_t i);
    synthesized small capital. */
 CssPx text_run_measure_item_font_size(const TextRunMeasure *m, size_t i);
 
-/* The hyphen a hyphenated line of the fill ends with, drawn at its last item. */
-const TextRunHyphen *text_run_measure_line_hyphen(const TextRunMeasure *m, TextRunLine line,
-                                                  const HarfBuzzGlyph **glyphs);
+/* The hyphen a hyphenated line of the fill ends with, drawn at its last item. Borrowed until the release. */
+const ShapedString *text_run_measure_line_hyphen(const TextRunMeasure *m, TextRunLine line);
 
 /* Item `i`'s glyphs, for the character kind only: the cluster it begins, in logical order, stored at `*glyphs`
    (borrowed until the release); zero glyphs for a character inside a cluster or a tab. */

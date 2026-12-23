@@ -271,6 +271,13 @@ static bool ct_focused(JSContext *ctx, lxb_dom_element_t *el)
            !html_element_actually_disabled(ctx, n, &unused);
 }
 
+bool control_text_has_focus(lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+
+    return ct_focused(document_realm_of(lxb_dom_interface_node(n->owner_document)), el);
+}
+
 bool control_text_caret(JSContext *ctx, lxb_dom_element_t *el, size_t *at, bool *upstream)
 {
     const struct ControlText *t;

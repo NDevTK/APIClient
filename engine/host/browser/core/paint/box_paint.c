@@ -67,7 +67,7 @@
 #include "core/layout/grid_anonymous_item.h"
 #include "core/layout/grid_placement.h"
 #include "core/layout/object_fit.h"
-#include "core/layout/line_box.h"    /* line_box_glyphs — CSS 2.1 §E.2 step 7.2.1's "the text", placed */
+#include "core/layout/line_box.h"    /* line_box_text — CSS 2.1 §E.2 step 7.2.1's "the text", placed */
 #include "core/layout/table_box.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/table_width.h"
@@ -1807,7 +1807,16 @@ typedef struct {
     lxb_dom_node_t *end;       /* §9.2.1.1's next in-flow block-level box: the run's EXCLUSIVE end */
     bool past_end;             /* whether the walk has met it, AT ANY DEPTH */
     CssPx origin_x, origin_y;  /* the CONTENT BOX ORIGIN of the box holding this context, in CLIENT coords */
+    lxb_dom_element_t *const *hidden;   /* the atomic inlines a cut line leaves out (line_box.h's LineBoxText) */
+    size_t hidden_n;
 } BpRun;
+
+static bool bp_cut_off(const BpRun *r, const lxb_dom_element_t *box)
+{
+    for (size_t i = 0; i < r->hidden_n; i++)
+        if (r->hidden[i] == box) return true;
+    return false;
+}
 
 /* Whether the glyph after `a` stands on another line: a later line's pen starts no further right, or on another
    baseline. */
@@ -1971,14 +1980,14 @@ static bool bp_decorations(BpState *st, const BpRun *r, lxb_dom_element_t *el, s
  * THE RANGE IS STEPPED OVER core/layout/box_tree.h's SPLICED SEQUENCE AND NOT WITH `->next`, which is
  * css-display-3 §2.5 "Box Generation: the none and contents keywords" and is load-bearing for the cursor
  * assert below rather than cosmetic: the FILL this walk is re-tracing steps the same sequence, so a `contents`
- * child whose children this walk did not reach would leave characters `line_box_glyphs` placed with no box to
+ * child whose children this walk did not reach would leave characters `line_box_text` placed with no box to
  * lay them under, and the two enumerations of one context would differ by exactly that subtree.
  *
  * THE GLYPH CURSOR IS THE SECOND HALF OF THE ENUMERATION AND IS WHY THIS IS ONE WALK AND NOT TWO. §E.2's item 4
  * interleaves BOXES with RUNS OF TEXT — "all the element's in-flow, non-positioned, inline-level children that
  * are in this line box, AND ALL RUNS OF TEXT INSIDE THE ELEMENT that is on this line box, in tree order" — so a
  * nested box's background goes down BETWEEN two of its parent's runs of text, and a walk that laid the boxes
- * and the text in two passes could not place it. `line_box_glyphs` reports the context's characters in CONTENT
+ * and the text in two passes could not place it. `line_box_text` reports the context's characters in CONTENT
  * order, which IS Appendix E §E.1's tree order over the same nodes, so ONE monotone cursor over that array
  * interleaves correctly with this tree walk and no character is measured a second time —
  * core/layout/text_run.h's own rule that "two sums of one line hand a caller a fragment whose left edge and
@@ -1999,7 +2008,7 @@ static bool bp_decorations(BpState *st, const BpRun *r, lxb_dom_element_t *el, s
  * character of the context would be laid at the wrong point in the sequence. Descending into a box that lays
  * no marks therefore keeps the CHARACTERS where they were while adding ink for the boxes §E.2 gives ink to,
  * and a box that contributes no character (an atomic inline reaches the line as one U+FFFC item, which
- * `line_box_glyphs` does not emit) consumes nothing and costs nothing. */
+ * `line_box_text` does not emit) consumes nothing and costs nothing. */
 static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user);
 
 /* The clips over the marks `step` lays for its element (core/paint/clip_chain.h). A replaced element's object is cut to
@@ -2138,7 +2147,7 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
                `BLOCK_FLOW_CHILD_NO_BOX` IS EXACTLY WHAT THE GLYPH FILL ALREADY EXCLUDED, which is what keeps
                `bp_context_step_7_2_1`'s `cursor == n` assert true rather than merely unbroken by luck. That
                kind folds CSS 2 §9.2's box generation together with §9.3.1's out-of-flow, and
-               core/layout/line_box.c's own child walk — which runs FIRST, at the `line_box_glyphs` call
+               core/layout/line_box.c's own child walk — which runs FIRST, at the `line_box_text` call
                above this walk — returns for `position: absolute` and `position: fixed` and returns for
                `display: none`, so it placed no character for any child this test now skips. §9.5's FLOAT is
                deliberately not folded into that kind and does not need to be: line_box.c aborts on one before
@@ -2148,7 +2157,7 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
             /* ITEMS 1-3, which CSS 2.1 §E.2 states for every box in the line box: an inline box's over each of
                its fragments, an atomic box's over its one border box. */
             /* The text of a selection laid again is laid alone. */
-            if (st->selected && kind == PAINT_INLINE_ATOMIC) continue;
+            if ((st->selected || bp_cut_off(r, box)) && kind == PAINT_INLINE_ATOMIC) continue;
             if (kind == PAINT_INLINE_NON_ATOMIC && !st->selected && !bp_inline_box_marks(st, box)) return false;
             if (kind == PAINT_INLINE_ATOMIC && !bp_hidden(st, box) && !bp_box_decoration(st, box)) return false;
             /* ITEM 4's SECOND LIST: a non-replaced atomic box is painted as its own pseudo-context, whose text is
@@ -2208,24 +2217,18 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
 /* ONE FORMATTING CONTEXT, PAINTED AS CSS 2.1 §E.2's STEP 7.2.1. `origin_x` and `origin_y` are the CONTENT BOX
    ORIGIN of the box holding this context, in CLIENT COORDINATES.
    THE CURSOR IS ASSERTED TO REACH THE END, which is this engine's own two-sided invariant and not a statement
-   about any document: `line_box_glyphs` and this tree walk are two readings of ONE formatting context that
+   about any document: `line_box_text` and this tree walk are two readings of ONE formatting context that
    this codebase computed, so a character the fill placed and the walk never reached is those two components
    disagreeing about which nodes the context holds. It is checked only on a TRUE return, because a painter that
    stopped at an operand it could not compute is meant to keep its prefix. */
 static bool bp_context_text(BpState *st, lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
                             CssPx origin_x, CssPx origin_y)
 {
-    LineBoxGlyph *g = NULL;
-    size_t n = line_box_glyphs(style, run, avail, &g);
-    /* A CONTEXT THAT PLACED NO CHARACTER, STATED BEFORE THE WALK RATHER THAN INFERRED AFTER IT. The
-       enumeration below still runs — CSS 2.1 §E.2's step 7.2.1 items 1 and 3 are an inline box's own
-       background and border and are laid whether or not that box holds text — so this is a reason the offer
-       MET and never the outcome of the offer: a `<span style="background:yellow"></span>` on an otherwise
-       empty line records it and is `BOX_PAINT_INKED` all the same.
-       IT IS THE ONE READING THAT SEPARATES AN EMPTY DOCUMENT FROM A MEASURED ONE. `line_box_glyphs` reports
-       the characters core/layout/line_box.h placed on this context's lines, so a zero here is a container
-       with nothing in it — which is what a document whose body holds one empty `div` looks like from this
-       component, and is exactly what a walk over a page that has mounted does not look like. */
+    LineBoxText text;
+    size_t n;
+    /* A context that placed no character is a reason the offer met, stated below before the walk, and never the offer's
+       outcome: CSS 2.1 §E.2's step 7.2.1 items 1 and 3 lay an inline box's background and border whether or not it holds
+       text. It tells an empty document's frame from one whose ink is elsewhere. */
     /* WHERE THE RUN BEGINS, ASKED OF THE RUN TYPE'S OWN OWNER RATHER THAN COMPOSED HERE — this was the fourth
        copy of `after`'s NEXT SIBLING, and core/layout/block_flow.h states why the copies had to become one:
        css-display-3 §2.5 "Box Generation: the none and contents keywords"' splice makes a DOM next sibling the
@@ -2237,7 +2240,7 @@ static bool bp_context_text(BpState *st, lxb_dom_element_t *style, BlockFlowRun 
        follows a break: the section splits an inline box "into two boxes (even if either side is empty), one on
        each side of the block-level box(es)", so such a run BEGINS INSIDE the inline box, `open` is that box
        rather than `style`, and this walk both laid the run's characters under the container's style —
-       `line_box_glyphs` reports them under the fragment's own element, so the `style == parent` test matched
+       `line_box_text` reports them under the fragment's own element, so the `style == parent` test matched
        nothing — and stepped the CONTAINER's sequence from a position that is not in it.
        THE RESIDUAL'S REMEDY CLAUSE WAS SHORT BY THE UNWIND, AND IT IS WRITTEN OUT HERE RATHER THAN DELETED
        BECAUSE IT IS THE REMEDY A READER RE-DERIVES FROM THE PAIR. It said to take the `open` half of the pair
@@ -2262,7 +2265,11 @@ static bool bp_context_text(BpState *st, lxb_dom_element_t *style, BlockFlowRun 
     BpRun r;
     bool ok = true;
 
-    r.g = g;
+    line_box_text(style, run, avail, &text);
+    n = text.n;
+    r.g = text.glyphs;
+    r.hidden = text.hidden;
+    r.hidden_n = text.hidden_n;
     r.n = n;
     r.cursor = 0;
     r.end = run.end;
@@ -2295,7 +2302,7 @@ static bool bp_context_text(BpState *st, lxb_dom_element_t *style, BlockFlowRun 
             "CSS 2.1 §E.2 \"Painting order\"'s step 7.2.1 walked one inline formatting context's boxes in tree "
             "order and laid %zu of the %zu characters core/layout/line_box.h placed on its lines. Both numbers "
             "are this engine's own readings of ONE context — the fill's items and this walk's child lists — so "
-            "a character the walk never reached is a node `line_box_glyphs` collected and this walk's own "
+            "a character the walk never reached is a node `line_box_text` collected and this walk's own "
             "enumeration of `BlockFlowRun` does not cover",
             r.cursor, n);
     /* AND THE OTHER HALF OF THE SAME PAIR: the walk MET the run's end. The assert above is about the
@@ -2311,7 +2318,9 @@ static bool bp_context_text(BpState *st, lxb_dom_element_t *style, BlockFlowRun 
            "line boxes, and the extra ones get their own offers as well. The run's end is a node "
            "core/layout/block_flow.h's own content order produced, so either that order and this walk descend "
            "differently or the tree changed under the walk");
-    free(g);
+    if (text.ellipses_n > 0 && !bp_hidden(st, style))
+        for (size_t i = 0; ok && i < text.ellipses_n; i++) ok = bp_glyph(st, &text.ellipses[i], origin_x, origin_y);
+    line_box_text_free(&text);
     return ok;
 }
 
@@ -2467,7 +2476,7 @@ static bool bp_context_step_7_2_1(BpState *st, lxb_dom_element_t *style, BlockFl
  * geometry, font, table grid and image decoding appear only inside the sub-lists". Which fragment landed on
  * which line is geometry by that sentence's own classification.
  * WHAT LANDED is the enumeration HERE, in `bp_step_7_2_1`, walking the child lists §9.2.1.1's run delimits and
- * carrying ONE monotone cursor over `line_box_glyphs`' characters so the boxes and the runs of text interleave
+ * carrying ONE monotone cursor over `line_box_text`' characters so the boxes and the runs of text interleave
  * in one pass. `paint_order_next` still offers the block once, and what it gained is the CLASSIFICATION
  * `paint_order_inline_kind` — which is a question about a computed `display` and a `position`, so it is that
  * component's by the same criterion that keeps the enumeration out of it.
@@ -2494,7 +2503,7 @@ static bool bp_context_step_7_2_1(BpState *st, lxb_dom_element_t *style, BlockFl
  * lays marks only where `paint_order_inline_kind` answers `PAINT_INLINE_NON_ATOMIC`. A POSITIONED inline box is
  * therefore walked THROUGH — its characters are laid at this block's step 7.2 offer — while §E.2 puts them in
  * its step 8 or step 9, inside that box's own pseudo-context or stacking context. That is not a change this
- * diff made: `line_box_glyphs` reports one formatting context's characters whoever owns them, and laying them
+ * diff made: `line_box_text` reports one formatting context's characters whoever owns them, and laying them
  * here is what this file did before the enumeration existed. What the enumeration adds is that such a box gets
  * NO background and NO border here, which is the half §E.2 would otherwise have put at the wrong stack level.
  * WHAT THE NEXT DIFF BUILDS: the characters' removal from this context, which is core/layout/line_box.h's
@@ -2506,23 +2515,11 @@ static bool bp_context_step_7_2_1(BpState *st, lxb_dom_element_t *style, BlockFl
  * RETIREMENT: this record goes when the characters of a box §E.2 reaches by another step are not in the
  * establishing context's glyph list.
  *
- * NAMED RESIDUAL — AN INLINE BOX THAT PLACES NO CHARACTER BETWEEN TWO RUNS OF ONE PARENT IS LAID LATE.
- * WHAT IS NOT COVERED: a text child's characters are consumed while `LineBoxGlyph.style` is that text node's
- * parent, which is the only delimiter `line_box_glyphs` reports — it carries the element a character's box
- * has and not the text node the character came from. Two runs of one parent separated by an inline box that
- * places NO character are therefore consumed together, at the FIRST of the two, so that box's background and
- * border go down after BOTH runs instead of between them. A box that places a character delimits the two runs
- * by itself and is exact; this is the empty case alone — `<p>A <span style="background:yellow"><img></span>
- * B</p>`, where the span's only content reaches the line as css-text-3 §5.5's U+FFFC and `line_box_glyphs`
- * emits no character for it.
- * WHAT THE NEXT DIFF BUILDS: a delimiter on the character `line_box_glyphs` reports — the text NODE beside the
- * element whose properties the box has — which is one field on `LineBoxGlyph` and is core/layout/text_run.h's
- * to carry, since `tr_append` already asserts that a character's `style` is its text node's parent and
- * therefore holds both halves at the point it appends.
- * HOW ITS ABSENCE WOULD BE OBSERVED: the span's background is painted OVER the parent's later text where the
- * two overlap, which needs a negative margin to be visible at all — both runs are on the same line and the
- * span sits between them, so their rectangles are disjoint without one.
- * RETIREMENT: this record goes when a run of text is delimited by its own node rather than by its parent. */
+ * Named residual. Not covered: `LineBoxGlyph.style` is the only delimiter between two runs of text, so two runs of one
+ * parent with an inline box between them that places no character (`<p>A <span style="background:yellow"><img></span> B</p>`)
+ * are laid together at the first, and that box's background and border after both. Next diff builds: the text node on
+ * LineBoxGlyph, which core/layout/text_run.h's items hold. Absence shows as: the span's background over the parent's later
+ * text where a negative margin makes the two overlap. */
 /* The origin `el`'s own line boxes are laid from: where its in-flow content starts, less its own scroll position,
    because a scroll container's content scrolls within it (CSS Overflow 3 §2.3 "Scrolling Overflow"). An element
    that is not a scroll container holds no position and reads zero. */
@@ -2597,7 +2594,7 @@ static bool bp_anon_cell_line_boxes_ask(lxb_dom_element_t *part)
         if (cells.grid.cells[i].box.element != NULL || cells.grid.cells[i].box.container != part) continue;
         run = bp_anon_cell_run(&cells, i, &avail);
         ready = flow_anonymous_cell_origin_ask(cells.table, &cells.grid.cells[i], &at) &&
-                line_box_glyphs_ask(part, run, avail);
+                line_box_text_ask(part, run, avail);
     }
     bp_anon_cells_end(&cells);
     return ready;
@@ -2646,7 +2643,7 @@ static bool bp_anon_flex_line_boxes_ask(lxb_dom_element_t *el)
     for (i = 0; i < n && ready; i++) {
         if (!m[i].anonymous) continue;
         flex_position_anonymous_box(el, m[i].first, &x, &y, &w, &h);
-        ready = line_box_glyphs_ask(el, flex_item_text_sequence_run(el, m[i].first), line_box_available_width_stated(w));
+        ready = line_box_text_ask(el, flex_item_text_sequence_run(el, m[i].first), line_box_available_width_stated(w));
     }
     layout_job_scratch_free(m);
     return ready;
@@ -2691,7 +2688,7 @@ static bool bp_anon_grid_line_boxes_ask(lxb_dom_element_t *el)
     while ((item = grid_item_next(el, &c)) != NULL)
         if (grid_item_element(el, item) == NULL &&
             (!grid_anonymous_item_box_ask(el, item, &x, &y, &w, &h) ||
-             !line_box_glyphs_ask(el, flex_item_text_sequence_run(el, item), line_box_available_width_stated(w))))
+             !line_box_text_ask(el, flex_item_text_sequence_run(el, item), line_box_available_width_stated(w))))
             return false;
     return true;
 }
@@ -2816,7 +2813,7 @@ static bool bp_outside_marker_ask(lxb_dom_element_t *el)
     return box_first_baseline_ask(el, &has, &unused) &&
            (list_marker_symbol(marker) != LIST_MARKER_SYMBOL_NONE ||
             (used_value_content_ask(marker, false, &unused) &&
-             line_box_glyphs_ask(marker, whole, line_box_available_width_stated(css_px(0)))));
+             line_box_text_ask(marker, whole, line_box_available_width_stated(css_px(0)))));
 }
 
 /* The caret of the editing host `el` where it has no content, on the line it has all the same. */
@@ -3215,7 +3212,7 @@ static bool bp_hold_next(BoxPaintWalk *w)
 }
 
 /* CSS 2.1 §E.2's step 7.2 over `el`'s line boxes, asked before `bp_line_boxes` reads them: which shape of
-   §9.4.2's context `el` holds and, for each of its runs, what line_box_glyphs reads. */
+   §9.4.2's context `el` holds and, for each of its runs, what line_box_text reads. */
 static bool bp_line_boxes_ask(lxb_dom_element_t *el)
 {
     BlockFlowAnonBox *v = NULL;
@@ -3232,10 +3229,10 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
     if (establishes) {
         whole.after = NULL;
         whole.end = NULL;
-        return line_box_glyphs_ask(el, whole, line_box_available_width_derived());
+        return line_box_text_ask(el, whole, line_box_available_width_derived());
     }
     if (!block_flow_anonymous_boxes_ask(el, &v, &n)) return false;
-    for (i = 0; i < n && ready; i++) ready = line_box_glyphs_ask(el, v[i].run, line_box_available_width_derived());
+    for (i = 0; i < n && ready; i++) ready = line_box_text_ask(el, v[i].run, line_box_available_width_derived());
     layout_job_scratch_free(v);
     return ready;
 }
