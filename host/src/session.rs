@@ -668,6 +668,8 @@ struct Instance {
     close_until: Option<Instant>,
     /// The last display reading of the environment it resumed a residue under; None for one that resumed none.
     resumed_reading: Option<u32>,
+    /// The history entry its first document was seated at, which its park keeps (park_store.rs's Residue).
+    seated_at: Option<String>,
     /// The quits handed to it whose `quit.checked` it has not stated.
     quits_owed: u32,
     /// The person's instance whose document this one's navigation replaced, while that document's unload runs:
@@ -2160,7 +2162,7 @@ impl<'a> Begin<'a> {
                 blobs: &r.blobs,
                 writer: r.writer.as_bytes(),
                 proof: None,
-                history: None,
+                history: r.history.as_deref(),
             },
             None => Begin::fresh(digest),
         }
@@ -2908,6 +2910,7 @@ impl Session {
             close_until: None,
             quits_owed: 0,
             resumed_reading: None,
+            seated_at: None,
             after_unload: None,
             unloaded: false,
             ends: false,
@@ -5531,10 +5534,14 @@ impl Session {
             navigable: Navigable::TopLevel(None),
             declared,
         };
-        let resumed = residue.map(|r| environment::last_reading(&r.environment));
+        let resumed = residue
+            .as_ref()
+            .map(|r| environment::last_reading(&r.environment));
+        let seated_at = residue.map_or(doc.history.clone(), |r| r.history);
         self.add_root(process, seated, oac, reporter, role)?;
         let root = self.instances.last_mut().expect("the root was just added");
         root.resumed_reading = resumed;
+        root.seated_at = seated_at;
         Ok(())
     }
 
@@ -5573,6 +5580,11 @@ impl Session {
             Origin::Tuple { .. } => self.zone.document_view_pairs(&doc.url, true),
         };
         let digest = self.digest.clone();
+        // Named residual. Not covered: this visit's own entry in an instance that resumes an earlier visit's paths, whose
+        // recordings began at that visit's. Next diff builds: the seat as the first input of a path, in the engine, so both
+        // visits' paths stand in one instance. Absence shows as: a solved page come back to by Reload branching on the
+        // `history.state` or the scroll position of its first visit.
+        let seat = residue.map_or(doc.history.as_deref(), |r| r.history.as_deref());
         let view = self.view.as_ref().filter(|_| !replays);
         let proof = view
             .and_then(|v| v.proof.as_ref())
@@ -5589,7 +5601,7 @@ impl Session {
             Some(cookies.as_bytes()),
             &Begin {
                 proof: proof.as_deref(),
-                history: doc.history.as_deref(),
+                history: seat,
                 ..Begin::of(digest.as_bytes(), residue)
             },
         )?;
@@ -7974,6 +7986,7 @@ impl Session {
             resumed_reading: residue
                 .as_ref()
                 .map(|r| environment::last_reading(&r.environment)),
+            seated_at: residue.as_ref().and_then(|r| r.history.clone()),
             after_unload: d.presented.then_some(d.by),
             crossed: BTreeSet::new(),
             seated: Instant::now(),
@@ -8091,20 +8104,20 @@ impl Session {
                 }
             }
             // Every solving instance's park is kept, the root's and each peer's, under its own key.
+            let left = Residue {
+                writer: self.digest.clone(),
+                environment: environment::of_result(&doc),
+                history: x.seated_at.clone(),
+                recipes: park,
+                blobs,
+            };
             if let Some(parks) = &self.parks
-                && !parks.put(
-                    &x.residue,
-                    &self.digest,
-                    &environment::of_result(&doc),
-                    &park,
-                    &blobs,
-                    self.limits.tier.budget(),
-                )
+                && !parks.put(&x.residue, &left, self.limits.tier.budget())
             {
                 eprintln!(
                     "[host] @PARKREFUSED {}",
-                    serde_json::json!({"key": x.residue, "bytes": park.len(),
-                                       "blobBytes": blobs.iter().map(Vec::len).sum::<usize>(),
+                    serde_json::json!({"key": x.residue, "bytes": left.recipes.len(),
+                                       "blobBytes": left.blobs.iter().map(Vec::len).sum::<usize>(),
                                        "budget": self.limits.tier.budget()})
                 );
             }

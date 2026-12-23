@@ -412,7 +412,7 @@ impl Drop for SpillStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{DiskTier, SpillStore, default_tier_size};
+    use super::{DiskTier, SpillStore, Standing, default_tier_size};
     use std::path::PathBuf;
 
     /// A new, empty directory of this test's own under the system's temporary directory.
