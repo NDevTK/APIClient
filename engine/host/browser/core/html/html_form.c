@@ -39,6 +39,7 @@
 #include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/frame/navigable.h"
+#include "core/frame/navigation_url.h"
 #include "core/frame/javascript_url.h"
 #include "core/frame/window_features.h"
 #include "core/frame/window_proxy.h"
@@ -2189,7 +2190,7 @@ static int submit_request(JSContext *ctx, JSSubmitState *s)
             DCHECK(action != NULL, "step 12 named the attribute it read and answered no value for it");
             v = !JS_IsUndefined(taint) ? JS_DupValue(ctx, taint) : JS_NewStringLen(ctx, action, alen);
             if (JS_IsException(v)) return JS_STEP_ABRUPT;
-            measured = solve_url_sink_of(ctx, v, solve_write_site_of(ctx, from, aname));
+            measured = navigation_url_handed(ctx, v, solve_write_site_of(ctx, from, aname), NULL);
             JS_FreeValue(ctx, v);
             if (measured) return JS_STEP_YIELD;
         }

@@ -55,14 +55,16 @@ void xml_bundle_scan_step(XmlBundleScan *s)
         lxb_dom_element_t *el;
         size_t sl = 0;
         bool has_src;
+        const char *name;
         const lxb_char_t *src;
 
         xml_parse_step(s->parse);
         closed = xml_parse_closed_element(s->parse);
         if (closed == NULL || !html_script_is(closed) || !xml_bundle_scan_in_document(s, closed)) continue;
         el = lxb_dom_interface_element(closed);
-        has_src = lxb_dom_element_has_attribute(el, (const lxb_char_t *)"src", 3);
-        src = has_src ? lxb_dom_element_get_attribute(el, (const lxb_char_t *)"src", 3, &sl) : NULL;
+        name = script_src_attribute(el);
+        has_src = name != NULL;
+        src = has_src ? lxb_dom_element_get_attribute(el, (const lxb_char_t *)name, strlen(name), &sl) : NULL;
         bundle_id_script(&s->id, has_src, src, sl, script_block_type(el));
     }
     rest_unit_end();

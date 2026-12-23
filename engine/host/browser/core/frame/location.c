@@ -24,6 +24,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "solver/concolic.h"
+#include "core/frame/navigation_url.h"
 #include "core/idl_lang_types.h"
 #include "solver/solve.h"        /* the URL sink */
 #include "solver/world.h"        /* whether this agent hosts the document */
@@ -801,7 +802,7 @@ static LocArm loc_navigate_begin(JSContext *ctx, LocNavigate *w, const UrlRecord
    differently. */
 static bool loc_announce_url_sink(JSContext *ctx, JSValueConst val, bool value_is_whole_url)
 {
-    return value_is_whole_url && solve_url_sink(ctx, val);
+    return value_is_whole_url && navigation_url_handed(ctx, val, solve_write_site_here(ctx), NULL);
 }
 
 /* An unknown's example as a string, if it has one. A concatenation is derived again over its holes' proposals

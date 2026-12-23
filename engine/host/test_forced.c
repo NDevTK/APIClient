@@ -2649,6 +2649,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputpieces.h"
 #include "fixture/inputmaps.h"
 #include "fixture/inputreverse.h"
+#include "fixture/urlsinks.h"
 #include "fixture/routemessage.h"
 #include "fixture/routelater.h"
 #include "fixture/listraised.h"
@@ -4166,6 +4167,10 @@ TF_DOCS[] = {
     { "inputpieces", HTML_INPUTPIECES },
     { "inputmaps", HTML_INPUTMAPS },
     { "inputreverse", HTML_INPUTREVERSE },
+    { "urlbase", HTML_URLBASE },
+    { "urlframe", HTML_URLFRAME },
+    { "urlsvga", HTML_URLSVGA },
+    { "urlsvgscript", HTML_URLSVGSCRIPT },
     { "routemessage", HTML_ROUTEMESSAGE },
     { "routelater", HTML_ROUTELATER },
     { "listraised", HTML_LISTRAISED },

@@ -2552,10 +2552,11 @@ static void completely_finish_loading(JSContext *ctx)
     /* The initial about:blank of a child, whose container §7.5.8 finds null. Its `load` was fired at the
        insertion, by html_iframe.c. The link is there already in this engine, so the fact is asked directly. */
     if (!window_proxy_ever_navigated(proxy)) { JS_FreeValue(ctx, container); return; }
-    /* Only an `iframe` contains a navigable here, so step 5 is an assert. */
-    DCHECK(iframe_element_is(cn),
+    /* Only an `iframe` or a `frame` contains a navigable here, and step 5's fire at a `frame` is what a page sees of the
+       iframe load event steps, so step 5 is an assert. */
+    DCHECK(frame_owner_element_is(cn),
            "§7.5.8 step 5 — a navigable's container that is not an `<iframe>` finished loading. Content "
-           "navigables belong to `<iframe>` alone in this engine, so building §4.8.6's `<embed>` or §4.8.7's "
+           "navigables belong to `<iframe>` and `<frame>` alone in this engine, so building §4.8.6's `<embed>` or §4.8.7's "
            "`<object>` as navigable containers means teaching this site step 5: queue an element task on the "
            "DOM manipulation task source given container to FIRE `load` AT IT, which is not the same algorithm "
            "as §4.8.5's iframe load event steps");
@@ -2611,7 +2612,7 @@ bool document_peer_child_loaded(JSContext *ctx, const char *name)
     cn = node_of(container);
     /* A container that this timeline removed is null. */
     if (cn) {
-        DCHECK(iframe_element_is(cn),
+        DCHECK(frame_owner_element_is(cn),
                "§7.5.8 step 5 — a peer's document finished loading in a navigable whose container is not an "
                "`<iframe>`; completely_finish_loading's assert names the step this site must learn with it");
         iframe_run_load_event_steps(document_realm_of(cn), container);                         /* step 4 */
