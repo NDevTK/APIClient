@@ -22099,10 +22099,11 @@ int main(int argc, char **argv) {
         /* AND AN EMPTY §7.1.5 CREATION SANDBOXING FLAG SET, from the same fact one link along: a top-level
            traversable has no embedder element, so §7.1.5 answers from its POPUP sandboxing flag set, which
            begins empty and which only §7.3.1.7's rules for choosing a navigable ever fill. */
-        /* The instance's share: the spawning party's `--ram-share`, or the document's TF_DOCS row. One source per
-           run, so a document that states its own share is not given a second. */
-        DCHECK(tf_ram_share_arg(argc, argv) == 0 || tf_doc_share(doc_name) == 0,
-               "`--ram-share` was given for a document whose TF_DOCS row states its own share");
+        /* The instance's share: the spawning party's `--ram-share`, or the document's TF_DOCS row, and one share where
+           both state it, as the replay gate's ram run of a document that is always run at the smallest one does. */
+        DCHECK(tf_ram_share_arg(argc, argv) == 0 || tf_doc_share(doc_name) == 0 ||
+                   tf_ram_share_arg(argc, argv) == tf_doc_share(doc_name),
+               "`--ram-share` was given for a document whose TF_DOCS row states another share");
         if (tf_ram_share_arg(argc, argv) != 0) engine_set_ram_share(tf_ram_share_arg(argc, argv));
         else if (tf_doc_share(doc_name) != 0) engine_set_ram_share(tf_doc_share(doc_name));
         if (tf_doc_shed(doc_name) && !g_tf_pressure_none) engine_force_layout_shed();
