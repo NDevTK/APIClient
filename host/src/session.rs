@@ -4085,16 +4085,22 @@ impl Session {
                 v.owed.push_front((Some(doc), act));
                 return;
             }
-            // A move is handed once a frame, and only once its instance took the one before it, so neither a fast mouse
-            // nor a busy page grows a queue; an act that follows it lets it go at once, since the page sees both.
-            if let PersonAct::Pointer(p) = &act
-                && p.kind == PointerKind::Move
+            // A move or a wheel is handed only once its instance took the one before it, and a move once a frame, so
+            // neither a fast mouse nor a busy page grows a queue; an act that follows it lets it go at once, since the
+            // page sees both.
+            let gathered = match &act {
+                PersonAct::Pointer(p) if p.kind == PointerKind::Move => Some(true),
+                PersonAct::Wheel { .. } => Some(false),
+                _ => None,
+            };
+            if let Some(moves) = gathered
                 && self.view.as_ref().is_some_and(|v| v.owed.is_empty())
             {
-                let waits = self.named(i, |s| s.instances[i].process.qjs_person_move_waiting());
+                let waits = self.named(i, |s| s.instances[i].process.qjs_person_gathered_waiting());
                 let v = self.view.as_mut().expect("tested above");
+                let early = moves && v.mouse.next_move.is_some_and(|t| t > Instant::now());
                 match waits {
-                    Ok(waits) if waits || v.mouse.next_move.is_some_and(|t| t > Instant::now()) => {
+                    Ok(waits) if waits || early => {
                         v.mouse.held = true;
                         v.owed.push_front((Some(doc), act));
                         return;

@@ -49,6 +49,7 @@
 #include "core/input/scrollbar_press.h"
 #include "core/frame/viewport.h"
 #include "core/layout/layout_job.h"
+#include "core/timing/event_loop.h"
 #include "solver/act_record.h"
 #include "solver/flow.h"
 #include "solver/solve.h"
@@ -861,8 +862,18 @@ static const JSTrampStepDef click_def = {
     .host_steps = 1   /* minted only by mouse_event_manager_click_new, never reachable from page code */
 };
 
+static int person_pointer_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    PointerState *s = st;
+    const int r = ptr_step(ctx, st, cb_result, out_cb, out_argc);
+
+    if (r == JS_STEP_DONE)
+        event_loop_input_turn(ctx, s->act.kind == ENGINE_POINTER_PRESS || s->act.kind == ENGINE_POINTER_RELEASE);
+    return r;
+}
+
 static const JSTrampStepDef pointer_def = {
-    sizeof(PointerState), ptr_step, NULL, 0, .visit = ptr_visit,   /* its completion is undefined */
+    sizeof(PointerState), person_pointer_step, NULL, 0, .visit = ptr_visit,   /* its completion is undefined */
     .algorithm = "the person's pointer act: the hit test, the boundary events, then Pointer Events' native mouse move, "
                  "down or up",
     .steps = PTR_STEPS,
