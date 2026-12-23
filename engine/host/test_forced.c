@@ -2627,11 +2627,21 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/percentheight.h"
 #include "fixture/cqpercent.h"
 #include "fixture/keyframes.h"
+#include "fixture/shapevalue.h"
+#include "fixture/interpolation.h"
 #include "fixture/transitionevents.h"
 #include "fixture/fontstyle.h"
 #include "fixture/shadowstyle.h"
 #include "fixture/shadowhide.h"
 #include "fixture/resolvedmargin.h"
+#include "fixture/commitstyles.h"
+#include "fixture/animclock.h"
+#include "fixture/pseudoanim.h"
+#include "fixture/keyframeeffect.h"
+#include "fixture/gridtight.h"
+#include "fixture/gridlisting.h"
+#include "fixture/escapedname.h"
+#include "fixture/tightvalues.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -3549,11 +3559,21 @@ TF_DOCS[] = {
     { "percentheight", HTML_PERCENTHEIGHT },
     { "cqpercent", HTML_CQPERCENT },
     { "keyframes", HTML_KEYFRAMES },
+    { "shapevalue", HTML_SHAPEVALUE },
+    { "interpolation", HTML_INTERPOLATION },
     { "transitionevents", HTML_TRANSITIONEVENTS },
     { "fontstyle", HTML_FONTSTYLE },
     { "shadowstyle", HTML_SHADOWSTYLE },
     { "shadowhide", HTML_SHADOWHIDE },
     { "resolvedmargin", HTML_RESOLVEDMARGIN },
+    { "commitstyles", HTML_COMMITSTYLES },
+    { "animclock", HTML_ANIMCLOCK },
+    { "pseudoanim", HTML_PSEUDOANIM },
+    { "keyframeeffect", HTML_KEYFRAMEEFFECT },
+    { "gridtight", HTML_GRIDTIGHT },
+    { "gridlisting", HTML_GRIDLISTING },
+    { "escapedname", HTML_ESCAPEDNAME },
+    { "tightvalues", HTML_TIGHTVALUES },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
@@ -21658,6 +21678,7 @@ int main(int argc, char **argv) {
                               typing directly and had never executed. The table below had already written that
                               down as a prediction. */
     tf_selftest_run("css_property_grammar_selftest");
+    tf_selftest_run("css_component_value_selftest");
     tf_selftest_run("css_numeric_type_selftest");   /* CSS Typed OM 1 §4.3.2's nine create-a-type branches and css-values-4
                                       §5.4.1's conversion ratio — AFTER the math fixture, because seven of the
                                       nine ARE §10.9's terminal rule over the same tables and the type map they

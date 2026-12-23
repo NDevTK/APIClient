@@ -712,6 +712,8 @@ static size_t g_dom_setseen_cap = 0;
 static long g_dom_setseen_n = 0;
 static int g_dom_setseen_zero = 0;
 static long g_dom_site_folds = 0, g_dom_site_repeats = 0;
+/* The site names thawed records brought: each was folded in the session that parked it. */
+static long g_dom_site_thawed = 0;
 
 static void dom_site_grow(void)
 {
@@ -1002,15 +1004,11 @@ static void dom_site_note(void)
     DCHECK(g_dom_site_n <= g_dom_site_sited,
            "the DOM call-site census counted more DISTINCT sites than sited writes — a name is inserted at most "
            "once per write that carried it, so this is the index answering `absent` for a name it already holds");
-    /* THE TWO INDEXES AGAINST EACH OTHER, which is the one identity neither of them can state alone: a name
-       that is new to the SESSION was, at that same write, new to whichever flow was standing — so the
-       session-wide alphabet can never be larger than the number of times some flow met a name for the first
-       time. A reader who divides them gets how many flows executed the average site, which is the traffic an
-       identity keyed on the set would have to key, and it is the number this census exists to produce. */
-    DCHECK(g_dom_site_n <= g_dom_site_folds,
-           "the DOM census counted more session-distinct sites than per-flow first-executions — a name new to "
-           "the session is new to the flow that ran it, so the two indexes have stopped being fed by the same "
-           "write and one of them is now answering about a population the other cannot see");
+    /* A name new to the session was, at that same write, new to the flow standing here, or the flow brought it from the
+       session that parked it. */
+    DCHECK(g_dom_site_n <= g_dom_site_folds + g_dom_site_thawed,
+           "the DOM census counted more session-distinct sites than per-flow first executions and thawed names, so "
+           "the two indexes have stopped being fed by the same write");
 }
 
 static void dom_undo_push(DomUndo u) {
@@ -3950,7 +3948,10 @@ void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below,
 
         u->kind = (int)dxi_num(&in);
         u->sited = (int)dxi_num(&in);
-        if (u->sited) u->site = dxi_num(&in);
+        if (u->sited) {
+            u->site = dxi_num(&in);
+            g_dom_site_thawed++;
+        }
         switch (u->kind) {
         case 0:
             u->el = lxb_dom_interface_element(dxi_node(&in, x));
@@ -4017,6 +4018,7 @@ void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below,
             seg->newsites = reclaim_malloc(sizeof *seg->newsites * (size_t)k);
             CHECK(seg->newsites != NULL, "dom-cow: OOM reading a frozen DOM segment's site names");
             for (uint64_t i = 0; i < k; i++) seg->newsites[i] = dxi_num(&in);
+            g_dom_site_thawed += (long)k;
         }
         seg->digest = dxi_num(&in);
         CHECK(in.p == in.end, "dom-cow: a frozen DOM segment's cross-session record holds more than its segment");

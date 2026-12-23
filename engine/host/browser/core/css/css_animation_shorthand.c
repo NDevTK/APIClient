@@ -9,6 +9,7 @@
 
 #include "check.h"
 #include "core/css/css_animation_shorthand.h"
+#include "core/css/css_component_value.h"
 #include "core/css/css_defaulting.h"
 #include "core/css/css_easing_function.h"
 #include "core/css/css_length.h"

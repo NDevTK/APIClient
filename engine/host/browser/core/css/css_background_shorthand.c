@@ -8,6 +8,7 @@
 #include "check.h"
 #include "core/css/css_background_shorthand.h"
 #include "core/css/css_color.h"
+#include "core/css/css_component_value.h"
 #include "core/css/css_defaulting.h"
 #include "core/css/css_fill_layer.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
@@ -136,7 +137,7 @@ static bool bg_layer_parse(const char *text, size_t len, bool final, BgLayer *ou
 {
     const char *w[BG_MAX_WORDS];
     size_t wl[BG_MAX_WORDS];
-    int n = css_fill_layer_words(text, len, w, wl, BG_MAX_WORDS);
+    int n = css_component_values(text, len, w, wl, BG_MAX_WORDS);
     unsigned i = 0, rest;
     char *v = NULL;
     unsigned took;
@@ -233,10 +234,10 @@ char *css_background_shorthand_component(const char *value, const char *longhand
        `inherit` is no term at all. §7's DEFAULTING step is what resolves it. */
     if (css_wide_keyword(value)) return css_fill_layer_strdup(value);
     len = strlen(value);
-    for (pos = 0; css_fill_layer_next_group(value, len, &pos, &g, &gl);) total++;
+    for (pos = 0; css_comma_list_next(value, len, &pos, &g, &gl);) total++;
     if (total == 0) return NULL;
     css_fill_layer_buf_init(&b);
-    for (pos = 0; css_fill_layer_next_group(value, len, &pos, &g, &gl);) {
+    for (pos = 0; css_comma_list_next(value, len, &pos, &g, &gl);) {
         BgLayer layer;
 
         k++;
@@ -319,10 +320,10 @@ char *css_background_shorthand_longhand_value(const char *longhand, const char *
     /* Each of the seven is a `<X>#` — a comma-separated list of the SAME term the layer partition matches, so
        one grammar answers both spellings and the `background-repeat: repeat-x, no-repeat` a page writes
        directly is validated by the sentence that validates the one inside a `background`. */
-    for (pos = 0; css_fill_layer_next_group(value, len, &pos, &g, &gl);) {
+    for (pos = 0; css_comma_list_next(value, len, &pos, &g, &gl);) {
         const char *w[BG_MAX_WORDS];
         size_t wl[BG_MAX_WORDS];
-        int n = css_fill_layer_words(g, gl, w, wl, BG_MAX_WORDS);
+        int n = css_component_values(g, gl, w, wl, BG_MAX_WORDS);
         char *v = NULL;
         unsigned took = 0;
 

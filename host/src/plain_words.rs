@@ -71,6 +71,20 @@ pub fn assumed(x: &Assumed, origin: &str) -> String {
     }
 }
 
+/// Why steps have no proof, as the end of a sentence that says nothing has fired: the engine's word for why the verifying
+/// run's acts are not a PoC's, `candidate` for a sighting no run verified, or `entry-point`. A word this does not name is
+/// said as the engine wrote it.
+pub fn no_proof(why: &str) -> String {
+    match why {
+        "candidate" => "a run reached this by these steps, and none has repeated them".to_owned(),
+        "entry-point" => {
+            "these steps reach the code that listens, and no run has shown that it does harm"
+                .to_owned()
+        }
+        w => format!("the solver refused the proof ({w})"),
+    }
+}
+
 /// Why the egress decision sent no request that `signal` read `value` (zone/src/egress_policy.rs's registry).
 pub fn refusal(signal: &str, value: &str) -> String {
     match (signal, value) {
