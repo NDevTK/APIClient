@@ -4819,7 +4819,8 @@ static CssPx uv_grid_item_auto_height(lxb_dom_element_t *el)
 
     DCHECK(container != NULL, "a grid item's auto height was asked of a box no grid container holds");
     s = uv_surround(el, true);
-    if (uv_grid_item_fits_content(el, container, true)) {
+    /* While the rows are sized there is no area to fill: a scroll container is then asked whether its content is past its end. */
+    if (sizing_context_has(container) || uv_grid_item_fits_content(el, container, true)) {
         content = used_value_block_level_content_px(el, true);
     } else {
         definite = used_value_containing_block_height(el, &area);
