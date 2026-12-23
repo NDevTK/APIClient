@@ -758,18 +758,23 @@ int pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
     return at;
 }
 
-bool pending_slot_unlanded(JSValueConst reg, int64_t slot)
+/* Whether the entry of `slot` stands in `reg`, or, `unlanded`, stands with its due point ahead. */
+static bool pend_slot(JSValueConst reg, int64_t slot, bool unlanded)
 {
     bool hit = false;
 
     for (int i = 0, n = pend_len(reg); i < n && !hit; i++) {
         JSValue e = pending_entry(reg, i);
 
-        hit = pending_get_int(e, PEND_SLOT) == slot && pending_get_int(e, PEND_DUE) > 0;
+        hit = pending_get_int(e, PEND_SLOT) == slot && (!unlanded || pending_get_int(e, PEND_DUE) > 0);
         JS_FreeValue(pend_ctx(), e);
     }
     return hit;
 }
+
+bool pending_slot_stands(JSValueConst reg, int64_t slot) { return pend_slot(reg, slot, false); }
+
+bool pending_slot_unlanded(JSValueConst reg, int64_t slot) { return pend_slot(reg, slot, true); }
 
 int pending_answer_ahead(JSValueConst reg)
 {

@@ -300,7 +300,8 @@ int  decide_order_owed(void);
 #define DECIDE_FORK_ORPHAN_FIELD "13:driven orphan"
 int decide_fork_json(JsonBuf *b);
 /* The `_observedSplits` object: the display of each value with no example that the page's own run forked over, with
-   the forks its row can prove. Both arms of such a fork stay in the observed class, so these are what divides it. */
+   the forks its row can prove. The run keeps the first arm of such a fork and the other leaves the observed class, an order
+   of events nobody fixed excepted, so these are the values a visit may answer otherwise than the run stated. */
 int decide_observed_splits_json(JsonBuf *b);
 /* The running member left the observed class for the reason `why`: filed with the value the decision being made is
    about, where one is. `_observedLeft` publishes the rows as `_observedSplits` does. A fork's sibling is assembled

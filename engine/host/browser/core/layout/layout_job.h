@@ -208,6 +208,9 @@ void layout_job_provisional(bool supposed);
 void layout_job_told_page(void);
 /* An input of layout was written that is no cascade input. */
 void layout_input_written(void);
+/* Whether the flow's kept layout names `el`, an element with no box: its styles, which any question of it reads, or a write that
+   reached it. One it names is let go of with it, since the names are addresses. */
+bool layout_job_kept_names(const lxb_dom_element_t *el);
 /* Inputs of the styles were written that no answer of layout's is a function of, and `job` is what the flow keeps: the styles of
    `el` and of what is below it go, and its layout stays; and with those of each element the write reached let go, the job is of
    the inputs as they are now (solver/flow.c's flow_running_cascade_reach_written). */
