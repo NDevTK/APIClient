@@ -10,6 +10,7 @@
 #include "core/css/css_logical.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_style_declaration.h"
 #include "core/css/css_length.h"
 #include "core/dom/document.h"
 #include "core/frame/viewport.h"
