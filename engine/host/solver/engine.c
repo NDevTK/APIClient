@@ -7481,9 +7481,15 @@ static int g_in_step;
    dispatch) is banked by that step, so the step opens its compile and frameless brackets here and that work is
    classified by its kind, not read as framed. */
 static int64_t g_zeroed_compile, g_zeroed_frameless;
+/* The compile counter where the retired count was last taken or zeroed: what stands in the count is of the path but for
+   the compile work since, which a replay that finds the body's parse held does not repeat. */
+static int64_t g_taken_compile;
 static void engine_retired_zeroed(void) {
-    g_zeroed_compile = (int64_t)JS_FlowCompileWorkLife();
+    g_zeroed_compile = g_taken_compile = (int64_t)JS_FlowCompileWorkLife();
     g_zeroed_frameless = (int64_t)JS_FlowFramelessWorkLife();
+}
+static uint64_t engine_standing_ran(void) {
+    return JS_FlowPeekRetiredWork() - (uint64_t)((int64_t)JS_FlowCompileWorkLife() - g_taken_compile);
 }
 
 static int64_t engine_step_ran(void);
@@ -7744,11 +7750,11 @@ static void engine_arm_reask(Flow *f) {
             "an arm re-asking at path work %lld (framed %lld) re-dispatched %lld units (framed %lld) — more than "
             "its parent's whole path at the ask", (long long)f->pc.reask_path, (long long)f->pc.reask_framed,
             (long long)engine_step_ran(), (long long)engine_step_framed());
-    DCHECKF((uint64_t)f->pc.reask_agent >= JS_FlowPeekRetiredWork(),
+    DCHECKF((uint64_t)f->pc.reask_agent >= engine_standing_ran(),
             "an arm re-asking with its agent charged %lld at the ask holds %llu units retired and not banked — more "
             "than its agent's whole charge there", (long long)f->pc.reask_agent,
-            (unsigned long long)JS_FlowPeekRetiredWork());
-    flow_agent_running(f)->work = (uint64_t)f->pc.reask_agent - JS_FlowPeekRetiredWork();
+            (unsigned long long)engine_standing_ran());
+    flow_agent_running(f)->work = (uint64_t)f->pc.reask_agent - engine_standing_ran();
     JS_FlowBirthShareLoad((uint32_t)f->pc.reask_share);
     JS_FlowStandArm(f->pc.stand_next - f->pc.reask_framed);
     if (decide_cursor() == f->pc.reask_slot) f->pc.reask_slot = 0;
@@ -7811,7 +7817,7 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
         g_fork_ask.framed = f->pc.framed_work + engine_step_framed();
         g_fork_ask.clock = g_step_loop_clock >= 0 ? g_step_loop_clock : g_fork_ask.path + f->pc.reply_skip;
         g_fork_ask.share = JS_FlowBirthShareRead();
-        g_fork_ask.agent = (int64_t)(flow_agent_running(f)->work + JS_FlowPeekRetiredWork());
+        g_fork_ask.agent = (int64_t)(flow_agent_running(f)->work + engine_standing_ran());
     } else if (f->pc.reask_slot != 0) {
         engine_arm_reask(f);
     }
@@ -13210,7 +13216,13 @@ static int64_t g_slice_walk = 0;
    selected agent's charge. With no flow running the units would be no timeline's work, so the interpreter banks
    none there (quickjs.c's poll). */
 static void engine_work_bank(JSContext *ctx, uint64_t units) {
+    const uint64_t compiled = (uint64_t)((int64_t)JS_FlowCompileWorkLife() - g_taken_compile);
+
     (void)ctx;
+    g_taken_compile += (int64_t)compiled;
+    DCHECKF(compiled <= units,
+            "a bank of %llu units follows %llu of compile work since the count was last taken — the count holds the "
+            "compile's units among its own", (unsigned long long)units, (unsigned long long)compiled);
     DCHECK(flow_running() != NULL, "work was banked with no flow running — it is no timeline's work, and the "
                                    "interpreter's poll banks only under a flow base");
     DCHECKF(units <= (uint64_t)(INT64_MAX - g_service_work),
@@ -13223,8 +13235,9 @@ static void engine_work_bank(JSContext *ctx, uint64_t units) {
        agent's charge stands at the ask, where engine_arm_reask places it. A delivery's composition is the
        instance's work too (g_compose_work). */
     if (flow_running()->pc.reask_slot != 0 || g_composing) return;
-    /* The selected agent's charge, which flow_select_agent compares between the flow's agents. */
-    flow_agent_running(flow_running())->work += units;
+    /* The selected agent's charge, which flow_select_agent compares between the flow's agents: its path's, so no
+       compile. */
+    flow_agent_running(flow_running())->work += units - compiled;
 }
 
 /* See engine.h. Banked at the reading rather than at the poll before it: the poll falls wherever a call, a back-edge or
@@ -20903,8 +20916,8 @@ static int engine_sched_slice(void) {
             if (flow_running() == cur) {
                 uint64_t left = JS_FlowTakeRetiredWork();
 
-                engine_retired_zeroed();
                 if (left != 0) engine_work_bank(ctx, left);
+                engine_retired_zeroed();
             }
             /* Where the step's answer goes onto the flow: the one point every arm of flow_step converges on, so a
                new arm cannot forget to be recorded. The arm declares its name; it is kept here, read by the `@COLD`
@@ -21031,8 +21044,8 @@ static int engine_sched_slice(void) {
             if (flow_running() == cur) {
                 uint64_t tail = JS_FlowTakeRetiredWork();
 
-                engine_retired_zeroed();
                 if (tail != 0) engine_work_bank(ctx, tail);
+                engine_retired_zeroed();
             }
             /* What this step retired, its tail included: the aging charge and the overrun test's operand. */
             const int64_t step_work = g_service_work - step_work0;
