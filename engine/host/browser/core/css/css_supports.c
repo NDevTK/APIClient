@@ -390,7 +390,6 @@ static bool css_supports_declaration(const char *decl, size_t len)
     Sup p = { NULL, NULL, 0 };
     lxb_css_syntax_token_t *t;
     int depth = 0;
-    char *serialized;
     bool one = true;
 
     DCHECK(decl != NULL, "§6.1's definition of support was asked about no declaration at all");
@@ -429,10 +428,6 @@ static bool css_supports_declaration(const char *decl, size_t len)
     /* §6.1: "A CSS processor is considered to support a declaration ... if it ACCEPTS that declaration (rather
        than discarding it as a parse error) WITHIN A STYLE RULE." So the context is the unrestricted one — a
        style rule's — and not §4.3's page context or CSS Animations §3's keyframe block, whose restrictions are
-       about where a declaration is WRITTEN and not about whether this processor implements it. What comes back
-       is NULL when nothing parsed, which IS the discarding §6.1 names. */
-    serialized = cssom_serialize_declarations(decl, len, CSSOM_BLOCK_UNRESTRICTED);
-    if (!serialized) return false;
-    free(serialized);
-    return true;
+       about where a declaration is WRITTEN and not about whether this processor implements it. */
+    return cssom_supports_declaration(decl, len);
 }
