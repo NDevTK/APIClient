@@ -229,6 +229,9 @@ typedef struct Document {
     bool                 is_iframe_srcdoc;
     /* §4.5's encoding, an id of core/encoding's registry, from the sniffing of the response. */
     int                  encoding;
+    /* HTML §3.1.4's referrer, one of the interned texts, written once by the creator: "" for none, and NULL for a document
+       that no document navigated to, whose referrer is whoever's will. */
+    const char          *referrer;
     /* HTML §7.7's split `X-Frame-Options` header, NULL when there was none; `xfo_stated` once the creator has
        said which. Owned, set once. */
     char               **xfo;
@@ -1905,6 +1908,22 @@ void document_state_x_frame_options(JSContext *ctx, char *const *values, size_t 
     }
     d->n_xfo = n;
     d->xfo_stated = true;
+}
+
+void document_state_referrer(JSContext *ctx, const char *referrer)
+{
+    Document *d = doc_here(ctx);
+
+    DCHECK(d->referrer != NULL && !*d->referrer, "a Document's referrer was stated twice: its creator states it once");
+    d->referrer = referrer ? doc_addr_intern(d, referrer) : NULL;
+}
+
+const char *document_referrer(const lxb_dom_document_t *dom)
+{
+    const Document *d = doc_rec(dom);
+
+    DCHECK(d != NULL, "the referrer of a document with no record was asked");
+    return d->referrer;
 }
 
 bool document_embeddable_cross_origin(JSContext *ctx, const UrlRecord *ancestor)
@@ -4682,6 +4701,7 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
            "resource reads the body AND the about base URL off the same entry), and a creation carrying one "
            "of them is half of it");
     d->is_iframe_srcdoc = is_iframe_srcdoc;
+    d->referrer = doc_addr_intern(d, "");
     snprintf(d->content_type, sizeof d->content_type, "%s", type);
     d->is_xml = kind.is_xml;
     d->iface = iface;
