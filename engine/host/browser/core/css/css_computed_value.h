@@ -196,6 +196,8 @@ const CssTransformList *css_computed_transform_list(lxb_dom_element_t *el);
    releases `*out` with `css_grid_track_list_free`. The `grid-template` and `grid` shorthands are not expanded
    here; the caller refuses them. */
 bool css_computed_grid_track_list(lxb_dom_element_t *el, const char *name, CssGridTrackList *out);
+/* Whether `grid-template-rows`, or with `rows` false `grid-template-columns`, computes to css-grid-2 §7.2's `subgrid`. */
+bool css_computed_grid_is_subgrid(lxb_dom_element_t *el, bool rows);
 
 /* css-grid-1 §7.6's computed `<track-size>+` of `name` — `grid-auto-columns` or `grid-auto-rows` — on `el`, with
    lengths absolutized and percentages kept, as §7.2.5 computes a track listing. At least one track: the initial
