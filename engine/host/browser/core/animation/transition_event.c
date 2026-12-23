@@ -50,6 +50,20 @@ static JSValue te_attach(JSContext *ctx, JSValue ev, JSValueConst name, JSValueC
     return ev;
 }
 
+JSValue transition_event_new(JSContext *ctx, const char *type, JSValueConst animation, JSValueConst name,
+                             double elapsed_s)
+{
+    JSValue t = JS_NewString(ctx, type), pseudo = JS_NewString(ctx, ""), elapsed = JS_NewFloat64(ctx, elapsed_s), ev;
+
+    DCHECK(g_rt != NULL, "a TransitionEvent was created before CSS Transitions §6.1 was declared");
+    ev = event_new_derived(ctx, te_proto(ctx), t, true, true, false, true);
+    JS_FreeValue(ctx, t);
+    CHECK(!JS_IsException(ev), "a TransitionEvent could not be allocated");
+    ev = te_attach(ctx, ev, name, elapsed, pseudo, animation);
+    JS_FreeValue(ctx, pseudo);
+    return ev;
+}
+
 static JSValue js_te_get(JSContext *ctx, JSValueConst this_val, int magic)
 {
     JSAtom k = JS_ValueToAtom(ctx, g_key);

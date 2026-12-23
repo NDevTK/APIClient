@@ -174,7 +174,7 @@ static bool sa_is_non_replaced_inline(lxb_dom_element_t *el)
 /* ONE DESCENDANT'S CONTRIBUTION on the ENDING side of this axis. css-overflow-3 §3.3 "Calculating the
    Scrollable Overflow Area" folds in "the border boxes of all boxes for which it is the containing block" and
    "the margin areas of grid item and flex item boxes", and lets a UA "additionally include the margin areas of
-   other boxes", which Chrome and Firefox do. So the contribution is the union of the placed border box and its
+   other boxes", which Chrome and Firefox do, Chrome 159.0.8154.112 for a table's captions excepted. So the contribution is the union of the placed border box and its
    margin area: the far border edge moved outward by the margin on that side when the margin is positive, and
    the border edge itself when it is negative (CSS 2.1 §10.3.3's over-constrained right margin).
    Spec-versus-spec note: CSSOM VIEW §2's scrolling area table states "the … margin edge of all of the element's
@@ -184,13 +184,13 @@ static bool sa_is_non_replaced_inline(lxb_dom_element_t *el)
    above and `sa_inline_box_edge` below for the box that has neither. */
 static CssPx sa_edge_from_origin(lxb_dom_element_t *d, FlowPoint o, bool vertical, bool ending_at_hi)
 {
-    CssPx origin = vertical ? o.y : o.x;
+    const char *side = ending_at_hi ? (vertical ? "margin-bottom" : "margin-right") : vertical ? "margin-top" : "margin-left";
+    CssPx origin = vertical ? o.y : o.x, margin = css_px(0.0), end;
 
-    if (!ending_at_hi)
-        return css_px_sub(origin,
-                          css_px_max(used_value_px(d, vertical ? "margin-top" : "margin-left"), css_px(0.0)));
-    return css_px_add(css_px_add(origin, used_value_border_edge_px(d, vertical)),
-                      css_px_max(used_value_px(d, vertical ? "margin-bottom" : "margin-right"), css_px(0.0)));
+    if (!css_computed_display_is(d, CSS_KEYWORD_TABLE_CAPTION)) margin = css_px_max(used_value_px(d, side), css_px(0.0));
+    if (!ending_at_hi) return css_px_sub(origin, margin);
+    end = css_px_add(css_px_add(origin, used_value_border_edge_px(d, vertical)), margin);
+    return vertical ? css_px_add(end, block_flow_table_captions_height(d)) : end;
 }
 
 /* The same edge with its origin asked without a drive: false ("not yet") leaves `*out` unwritten and the
@@ -199,14 +199,14 @@ static bool sa_descendant_edge(lxb_dom_element_t *d, bool vertical, bool ending_
                                bool *contributes)
 {
     FlowPoint o;
-    CssPx w, h;
+    CssPx w, h, captions;
 
     if (!flow_border_box_origin_ask(d, &o)) return false;
     /* §3.3: "Border boxes with zero area do not affect the scrollable overflow area." Both extents are asked so
        the other axis's operands are answered under the resting drive before the border edges are read.
        Cross-engine note: Chrome and Firefox both count a zero-height block 500px wide. */
     if (!used_value_padding_edge_ask(d, false, &w) || !used_value_padding_edge_ask(d, true, &h) ||
-        !used_value_margins_ask(d, vertical))
+        !used_value_margins_ask(d, vertical) || (vertical && !block_flow_table_captions_height_ask(d, &captions)))
         return false;
     *contributes = used_value_border_edge_px(d, false).px > 0.0 && used_value_border_edge_px(d, true).px > 0.0;
     if (*contributes) *out = sa_edge_from_origin(d, o, vertical, ending_at_hi);
@@ -503,11 +503,15 @@ static void sa_walk_open(ScrollingAreaWalk *w, lxb_dom_element_t *root, lxb_dom_
 static bool sa_walk_seed(ScrollingAreaWalk *w)
 {
     FlowPoint o;
-    CssPx padding, own;
+    CssPx padding, own, captions;
 
     if (!w->viewport) {
         if (!flow_padding_box_origin_ask(w->root, &o)) return false;
         if (!used_value_padding_edge_ask(w->root, w->vertical, &padding)) return false;
+        if (w->vertical) {
+            if (!block_flow_table_captions_height_ask(w->root, &captions)) return false;
+            padding = css_px_add(padding, captions);
+        }
         w->lo = w->vertical ? o.y : o.x;
         w->hi = css_px_add(w->lo, padding);
         w->floor = padding;

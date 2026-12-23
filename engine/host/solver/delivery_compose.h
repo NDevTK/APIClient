@@ -20,8 +20,8 @@ typedef struct DeliveryCompose DeliveryCompose;
 /* A delivery of `n` slots, each composing nothing until set. */
 DeliveryCompose *delivery_compose_new(int n);
 /* Slot `i` composes `c` (owned from here; NULL composes no value) and is read under `label` (copied; NULL for
-   none). A `fallback` slot is composed only where the slot before it delivered nothing (no value, or the empty
-   one). Asserts the delivery has not sealed. */
+   none). A `fallback` slot is composed only where the slots before it, back to the one that is no fallback,
+   delivered nothing (no value, or the empty one). Asserts the delivery has not sealed. */
 void  delivery_compose_set(DeliveryCompose *dc, int i, ConcolicCompose *c, const char *label, int fallback);
 /* Takes the recipe once every slot is set; nothing steps an unsealed delivery. */
 void  delivery_compose_seal(DeliveryCompose *dc);
@@ -40,6 +40,7 @@ int   delivery_compose_step(DeliveryCompose *dc);
 int   delivery_compose_slots(const DeliveryCompose *dc);
 /* Slot `i`'s label, borrowed; asserts `dc` is not parked. */
 const char *delivery_compose_label(const DeliveryCompose *dc, int i);
+int   delivery_compose_fallback(const DeliveryCompose *dc, int i);   /* whether it is one (delivery_compose_set) */
 /* Slot `i`'s composed value, handed to the caller (owned): NULL where it composed none or was a fallback passed
    over; with `delivered`, the empty value is none too, as no head and no value. Asserts `dc` is composed. */
 char *delivery_compose_take(DeliveryCompose *dc, int i, int delivered);

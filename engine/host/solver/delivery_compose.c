@@ -209,8 +209,8 @@ DeliveryCompose *delivery_compose_beside(const DeliveryCompose *dc, ConcolicComp
     if (headed) { delivery_compose_set(to, k++, from->c[0], NULL, 0); from->c[0] = NULL; }
     delivery_compose_set(to, k++, c, NULL, headed);
     for (int i = headed; from && i < from->n; i++) {
-        DCHECK(from->label[i] && !from->fallback[i], "a route's delivery holds a slot that is no other base's head");
-        delivery_compose_set(to, k++, from->c[i], from->label[i], 0);
+        DCHECK(from->label[i], "a route's delivery holds a second head of the payload's own base");
+        delivery_compose_set(to, k++, from->c[i], from->label[i], from->fallback[i]);
         from->c[i] = NULL;
     }
     if (from) delivery_compose_free(from);
@@ -283,10 +283,12 @@ static void unpark(DeliveryCompose *dc)
     g_unparks++;
 }
 
-/* Whether slot `i` is passed over: a fallback whose predecessor delivered a value. */
+/* Whether slot `i` is passed over: a slot its run of fallbacks follows delivered a value. */
 static int passed_over(const DeliveryCompose *dc, int i)
 {
-    return dc->fallback[i] && dc->val[i - 1] && *dc->val[i - 1];
+    for (; dc->fallback[i]; i--)
+        if (dc->val[i - 1] && *dc->val[i - 1]) return 1;
+    return 0;
 }
 
 int delivery_compose_step(DeliveryCompose *dc)
@@ -312,6 +314,12 @@ const char *delivery_compose_label(const DeliveryCompose *dc, int i)
     DCHECKF(dc && !dc->parked && i >= 0 && i < dc->n, "the label of slot %d of a delivery of %d was asked while "
             "it is parked or out of its slots", i, dc ? dc->n : -1);
     return dc->label[i];
+}
+
+int delivery_compose_fallback(const DeliveryCompose *dc, int i)
+{
+    DCHECK(dc && !dc->parked && i >= 0 && i < dc->n, "a slot a parked delivery holds, or none, was asked for");
+    return dc->fallback[i];
 }
 
 char *delivery_compose_take(DeliveryCompose *dc, int i, int delivered)

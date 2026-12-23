@@ -5368,6 +5368,9 @@ static int tuple_delivered(const char *root, int base, const char *name)
 /* A composed value: `len` units of `cap` in `b`, NUL-terminated. */
 typedef struct { char *b; size_t len, cap; } HeadBuf;
 
+/* The agent's first context (concolic_init), borrowed while the agent lives: what this file's own patterns compile in. */
+static JSContext *g_agent_ctx;
+
 static void head_reserve(HeadBuf *h, size_t n)
 {
     while (h->cap < h->len + n + 1) h->cap *= 2;
@@ -5377,7 +5380,8 @@ static void head_reserve(HeadBuf *h, size_t n)
 
 /* The string domain over the receiver whose identity is `recv`: its program facets (rx_read) and substring
    facets (sub_read) as members of one product (libregexp.h's lre_domain_*), over the units `pairs` (`npairs`
-   sorted inclusive pairs) a delivery carries unchanged, beginning with `lead` (LRE_DOMAIN_NO_LEAD for none).
+   sorted inclusive pairs) a delivery carries unchanged, those of `pref` tried first and in its order, beginning with
+   `lead` (LRE_DOMAIN_NO_LEAD for none).
    Owned; NULL where a token holds a unit the alphabet cannot spell. A program the domain cannot read is left
    out of the product, to be decided by running it on the proposal, and so is one that speaks of the String a payload
    is delivered in, `at` its injection identity (RxFacet's `of`; NULL where none is).
@@ -5397,10 +5401,12 @@ static int capture_of(const char *at, const char *name)
     g = strtol(at + n + 1, &end, 10);
     return g < INT_MAX && (*end == 0 || *end == '.' || *end == '[') ? (int)g : -1;
 }
+/* The filler a reader expects: letters, then digits. */
+static const char DOMAIN_UNITS[] = "xabcdefghijklmnopqrstuvwyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 static LREDomain *domain_of(const char *recv, uint32_t lead, int open_tail, const uint32_t *pairs, int npairs,
-                            int *unread, const char *at, DomainCapture *cap)
+                            const char *pref, int *unread, const char *at, DomainCapture *cap)
 {
-    static const char pref[] = "xabcdefghijklmnopqrstuvwyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const size_t npref = strlen(pref);
     const SubFacet *fs = NULL;
     const RxFacet *rx = NULL;
     LREDomain *d = lre_domain_new(lead, open_tail != 0);
@@ -5437,9 +5443,8 @@ static LREDomain *domain_of(const char *recv, uint32_t lead, int open_tail, cons
                                    !fs[i].holds || !isfinite(fs[i].hi) ? UINT32_MAX : (uint32_t)fs[i].hi) >= 0,
               "concolic: OOM adding a token to a string domain");
     }
-    /* Preference order: the filler a reader expects, letters, digits, then every other carried unit. */
     for (int pass = 0; pass < 2; pass++)
-        for (uint32_t u = pass ? 0 : 1; pass ? u < 0x80 : u <= sizeof pref - 1; u++) {
+        for (uint32_t u = pass ? 0 : 1; pass ? u < 0x80 : u <= npref; u++) {
             uint32_t c = pass ? u : (uint32_t)(unsigned char)pref[u - 1];
             int carried = 0, seen = 0;
 
@@ -5561,7 +5566,7 @@ static ConcolicCompose *compose_capture(int row, const char *root, int open_tail
     /* A path's `/` is in every value, so it is a unit the String must begin with; the other delimiters are the
        domain's lead, which an empty component leaves out. */
     LREDomain *d = domain_of(ident, pre && pre != '/' ? (uint32_t)(unsigned char)pre : LRE_DOMAIN_NO_LEAD, open_tail,
-                             pairs, row_units(row, pairs), unread, at, cap);
+                             pairs, row_units(row, pairs), DOMAIN_UNITS, unread, at, cap);
     ConcolicCompose *c;
 
     free(ident);
@@ -5602,7 +5607,7 @@ static ConcolicCompose *compose_capture(int row, const char *root, int open_tail
             /* The serializer encodes every unit, so the value's own alphabet is every printable one. */
             const uint32_t any[2] = { 0x20, 0x7E };
 
-            if (!(t->dom = domain_of(ts[i].vid, LRE_DOMAIN_NO_LEAD, 0, any, 1, unread, NULL, NULL))) {
+            if (!(t->dom = domain_of(ts[i].vid, LRE_DOMAIN_NO_LEAD, 0, any, 1, DOMAIN_UNITS, unread, NULL, NULL))) {
                 concolic_compose_free(c);
                 return NULL;
             }
@@ -6031,7 +6036,7 @@ int concolic_propose_present(JSValueConst v)
     g_prop_pending = NULL;
     g_prop_src = NULL;
     g_prop_read = NULL;
-    d = domain_of(c->ident, LRE_DOMAIN_NO_LEAD, 0, any, 1, &unread, NULL, NULL);
+    d = domain_of(c->ident, LRE_DOMAIN_NO_LEAD, 0, any, 1, DOMAIN_UNITS, &unread, NULL, NULL);
     if (!d || unread) {
         lre_domain_free(d);
         return 0;
@@ -6241,6 +6246,128 @@ ConcolicCompose *concolic_compose_value(const char *root)
     int row = url_base_row(root), prog = 0;
 
     return row >= 0 && base_faceted(row, &prog) && prog ? compose_capture(row, NULL, 0, NULL, NULL, NULL) : NULL;
+}
+
+/* Adds the pattern `pat` to `d`, a member a value must match, or must not where `holds` is 0. */
+static void domain_add_pattern(LREDomain *d, const char *pat, int holds)
+{
+    ThreadWorkAnalysis span;
+    char err[64];
+    uint8_t *prog;
+    int len, r;
+
+    thread_work_analysis_begin(&span);   /* the solver's own compile, no work of the path */
+    prog = lre_compile(&len, err, sizeof err, pat, strlen(pat), 0, g_agent_ctx);
+    thread_work_analysis_end(&span);
+    CHECKF(prog != NULL, "concolic: the pattern `%s` of a string domain did not compile: %s", pat, err);
+    r = lre_domain_add_program(d, prog, len, holds);
+    CHECK(r >= 0, "concolic: OOM adding a pattern to a string domain");
+    DCHECKF(r == 1, "the pattern `%s` this file wrote is one a regular automaton cannot read", pat);
+    js_free(g_agent_ctx, prog);
+}
+
+/* Appends `tok` to the pattern `pat` as the units it is. */
+static void pattern_units(HeadBuf *pat, const char *tok)
+{
+    for (; *tok; tok++) {
+        head_reserve(pat, 4);
+        pat->len += (size_t)snprintf(pat->b + pat->len, 5, "\\x%02x", (unsigned char)*tok);
+    }
+}
+
+/* Adds to `d` the §22.1.3 String.prototype predicates (startsWith, endsWith, includes) the running flow decided on the
+   String whose identity is `ident`. */
+static void domain_add_predicates(LREDomain *d, const char *ident)
+{
+    int n;
+    const ConcolicPred *p = concolic_strpred_read(ident, &n);
+
+    for (int i = 0; i < n; i++) {
+        int start = !strcmp(p[i].method, "startsWith"), end = !strcmp(p[i].method, "endsWith");
+        HeadBuf pat = { reclaim_malloc(16), 0, 16 };
+
+        CHECK(pat.b, "concolic: OOM spelling a predicate's pattern");
+        if ((start || end || !strcmp(p[i].method, "includes")) && p[i].nargs == 1 && p[i].args[0]) {
+            if (start) pat.b[pat.len++] = '^';
+            pat.b[pat.len] = 0;
+            pattern_units(&pat, p[i].args[0]);
+            head_reserve(&pat, 1);
+            if (end) pat.b[pat.len++] = '$';
+            pat.b[pat.len] = 0;
+            domain_add_pattern(d, pat.b, p[i].holds);
+        }
+        free(pat.b);
+    }
+}
+
+/* A letter no RegExp among the programs `rx` names, nor any predicate over `ident`, or 0: an admitted value holds it
+   only where the check leaves that unit open. */
+static char origin_free_letter(const char *ident, const RxFacet *rx, int nrx)
+{
+    int np;
+    const ConcolicPred *p = concolic_strpred_read(ident, &np);
+
+    for (const char *l = "xqzjkvwyubfghdplcnmrstaoie"; *l; l++) {
+        const char both[3] = { *l, (char)(*l - 32), 0 };
+        int named = 0;
+
+        for (int i = 0; i < nrx && !named; i++) named = !rx[i].name || strpbrk(rx[i].name, both) != NULL;
+        for (int i = 0; i < np && !named; i++)
+            for (int k = 0; k < p[i].nargs && !named; k++) named = p[i].args[k] && strpbrk(p[i].args[k], both);
+        if (!named) return *l;
+    }
+    return 0;
+}
+
+int concolic_path_origins(const char *src, void (*cb)(void *ud, ConcolicCompose *c), void *ud)
+{
+    static const char LABELS[] = "([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)*";
+    static const char *const SCHEME[] = { "https", "http" };
+    /* The units of a serialized tuple origin with a domain host (HTML §7.1.1 Origins), a `.` tried first where a check
+       leaves a unit open, as its own unescaped one was meant. */
+    static const char UNITS[] = ".xabcdefghijklmnopqrstuvwyz0123456789";
+    static const uint32_t carried[4] = { '-', ':', 'a', 'z' };
+    int row = src_row(src, strlen(src)), nrx = 0, found = 0;
+    const RxFacet *rx;
+    char *ident, letter;
+
+    DCHECKF(row >= 0 && g_srcs[row].principal && cb, "the origins of `%s` were asked, which no component declares a "
+                                                     "principal, or for no one to take them", src);
+    ident = base_read_ident(row);
+    rx = rx_read(ident, &nrx);
+    letter = nrx ? origin_free_letter(ident, rx, nrx) : 0;
+    for (int i = 0; nrx && i < 4; i++) {
+        HeadBuf pat = { reclaim_malloc(256), 0, 256 };
+        ConcolicCompose *c;
+        LREDomain *d;
+
+        CHECK(pat.b, "concolic: OOM spelling an attacker's origin");
+        if (i & 1 && !letter) { free(pat.b); continue; }
+        pat.len = (size_t)snprintf(pat.b, pat.cap, "^%s:\\/\\/%s", SCHEME[i / 2], LABELS);
+        if (i & 1) {
+            head_reserve(&pat, 64);
+            pat.len += (size_t)snprintf(pat.b + pat.len, 64, "([a-z0-9][a-z0-9-]*)?%c([a-z0-9-]*[a-z0-9])?\\.[a-z]{2,}$",
+                                        letter);
+        } else {
+            pattern_units(&pat, concolic_attacker_site());
+            head_reserve(&pat, 1);
+            pat.b[pat.len++] = '$';
+            pat.b[pat.len] = 0;
+        }
+        d = domain_of(ident, LRE_DOMAIN_NO_LEAD, 0, carried, 2, UNITS, NULL, NULL, NULL);
+        if (d) {
+            domain_add_predicates(d, ident);
+            domain_add_pattern(d, pat.b, 1);
+            c = reclaim_calloc(1, sizeof *c);
+            CHECK(c, "concolic: OOM capturing an origin's composition");
+            c->base = d;
+            cb(ud, c);
+            found++;
+        }
+        free(pat.b);
+    }
+    free(ident);
+    return found;
 }
 
 
@@ -12515,6 +12642,7 @@ void concolic_init(JSContext *ctx) {
        block is brought up here and released by solver_agent_free. A document joining through `qjs_join`
        calls no `_init` and sums into the same rows, which is right for an origin-keyed agent cluster. */
     metrics_agent_init();
+    g_agent_ctx = ctx;
     /* The whose-mask holds one bit per declared member, and the record's field bounds how many there may be: a
        member past its width would shift out and answer no for a provenance a mint stated. Checked once per
        agent, where both are in hand. */
@@ -12557,6 +12685,7 @@ void concolic_free(JSContext *ctx)
        atom belongs to still stands; the runtime's atom census reports one left behind. */
     JS_FreeAtom(ctx, g_written_key);
     g_written_key = JS_ATOM_NULL;
+    g_agent_ctx = NULL;
     for (int i = 0; i < g_members_n; i++) {
         free(g_members[i].src); free(g_members[i].ident); free(g_members[i].root); free(g_members[i].name);
         for (int k = 0; k < g_members[i].n; k++) free(g_members[i].path[k]);
@@ -12923,6 +13052,40 @@ int concolic_component_parts(JSValueConst v, ConcolicPart *parts, int cap)
     }
     free(st.it);
     return n;
+}
+
+ConcolicRest concolic_rest_after_prefix(JSValueConst v, const char *delims)
+{
+    CatStack st = { NULL, 0, 0 };
+    ConcolicRest r = CONCOLIC_REST_ENDS;
+    int met = 0;   /* a hole: what precedes the first is the page's prefix */
+
+    DCHECK(concolic_is(v) && delims != NULL && *delims, "what follows a prefix was asked of a known value");
+    st.it = reclaim_malloc(sizeof *st.it);
+    CHECK(st.it, "concolic: OOM walking a concatenation's operands");
+    st.it[0] = (CatItem){ v, NULL };
+    st.n = st.cap = 1;
+    while (st.n && r != CONCOLIC_REST_ANY) {
+        CatItem t = st.it[--st.n];
+        ConcolicPart part;
+
+        if (t.lit) {
+            if (!met || !*t.lit) continue;
+            if (!strchr(delims, *t.lit)) r = CONCOLIC_REST_ANY;
+            break;
+        }
+        if (cat_is(JS_GetConcolicRecord(t.v))) { cat_push_sides(&st, JS_GetConcolicRecord(t.v)); continue; }
+        met = 1;
+        if (component_part(t.v, &part) && part.led && strchr(delims, part.prefix)) {
+            if (part.prefix == '/') break;   /* never empty; a query's or a fragment's may be */
+        } else if (cty_of_operand(t.v) == CTY_NUMBER) {
+            r = CONCOLIC_REST_NUMBER;
+        } else {
+            r = CONCOLIC_REST_ANY;
+        }
+    }
+    free(st.it);
+    return r;
 }
 
 void concolic_parts_free(ConcolicPart *parts, int n)

@@ -13,6 +13,7 @@
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/css_interpolation.h"
+#include "core/animation/css_transition_events.h"
 #include "core/animation/css_transitions.h"
 #include "core/css/css_cascade_pass.h"
 #include "core/layout/layout_job.h"
@@ -123,6 +124,7 @@ static void ct_cancel(JSContext *ctx, JSValueConst running, const char *prop)
     JSValue a = ct_get(ctx, running, prop), slots;
 
     DCHECK(css_transitions_is(ctx, a), "an element's running set holds something that is not a CSSTransition");
+    css_transitions_cancel_event(ctx, a);
     slots = animation_slots(ctx, a);
     JS_SetPropertyStr(ctx, slots, "formerOwner", JS_GetPropertyStr(ctx, slots, "owner"));
     JS_SetPropertyStr(ctx, slots, "owner", JS_NULL);

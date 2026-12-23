@@ -2336,6 +2336,18 @@ void flow_delivery_add(Flow *f, const char *src, const char *val)
     pair_add(&f->cand_dsrc, &f->cand_dval, &f->cand_dn, src, val);
 }
 
+void flow_delivery_replace(Flow *f, const char *src, const char *val)
+{
+    for (int i = 0; i < f->cand_dn; i++) {
+        if (strcmp(f->cand_dsrc[i], src)) continue;
+        free(f->cand_dval[i]);
+        f->cand_dval[i] = reclaim_strdup(val);
+        CHECK(f->cand_dval[i], "flow: OOM copying a delivery");
+        return;
+    }
+    DFAIL("a delivery was replaced at a source the candidate does not deliver at");
+}
+
 const char *flow_delivery_of(const Flow *f, const char *src)
 {
     return pair_of(f->cand_dsrc, f->cand_dval, f->cand_dn, src);

@@ -319,7 +319,7 @@ static JSValue dr_edge(JSContext *ctx, JSValueConst origin, JSValueConst extent,
     if (concolic_is(origin) || concolic_is(extent)) {
         /* THE SHORT-CIRCUIT, not a fork: see the file header. The example is the REAL derivation run on the
            operands' own examples — never predicted, and absent when either operand has none to run it on. */
-        JSValueConst tainted = concolic_is(origin) ? origin : extent;
+        JSValueConst operands[2] = { origin, extent };
         JSValue oe = concolic_is(origin) ? concolic_example(ctx, origin) : JS_DupValue(ctx, origin);
         JSValue ee = concolic_is(extent) ? concolic_example(ctx, extent) : JS_DupValue(ctx, extent);
         JSValue example = JS_UNDEFINED;
@@ -331,7 +331,7 @@ static JSValue dr_edge(JSContext *ctx, JSValueConst origin, JSValueConst extent,
         }
         JS_FreeValue(ctx, oe);
         JS_FreeValue(ctx, ee);
-        return concolic_builtin_hook(ctx, tainted, member, example);
+        return concolic_new_derived(ctx, member, operands, 2, example);
     }
     DCHECK(JS_IsNumber(origin) && JS_IsNumber(extent),
            "a DOMRect derived edge read an internal member variable that is neither a Number nor unknown input "

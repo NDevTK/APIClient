@@ -127,8 +127,9 @@ typedef struct {
    LAYOUT_Q_USED_VALUE_PX (core/layout/used_value.h's used length), and `table_widths` and `table_heights` for
    LAYOUT_Q_TABLE_WIDTHS and LAYOUT_Q_TABLE_HEIGHTS (core/layout/table_width.h's and table_height.h's answers,
    in the answer storage), `float_box` for LAYOUT_Q_FLOAT_PLACE (core/layout/float_placement.h's margin box),
-   `maybe` for LAYOUT_Q_BASELINE (core/layout/box_baseline.h's) and LAYOUT_Q_CB_EXTENT, and `sized` for
-   LAYOUT_Q_UV_SIZED (both core/layout/used_value.h's). */
+   `maybe` for LAYOUT_Q_BASELINE (core/layout/box_baseline.h's) and LAYOUT_Q_CB_EXTENT, `sized` for
+   LAYOUT_Q_UV_SIZED (both core/layout/used_value.h's), and `percentage_height` for LAYOUT_Q_PERCENTAGE_HEIGHT
+   (core/layout/percentage_height.h's). */
 struct GridAxisAnswer;
 struct TableUsedWidths;
 struct TableUsedHeights;
@@ -150,6 +151,7 @@ union LayoutAnswer {
     FlowFloatBox                  float_box;
     LayoutMaybePx                 maybe;
     LayoutSized                   sized;
+    bool                          percentage_height;
 };
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */
