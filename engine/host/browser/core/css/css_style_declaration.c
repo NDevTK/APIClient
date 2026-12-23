@@ -5215,11 +5215,10 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
         hints.k = 0;
         css_presentational_hints_collect(of, cssd_hint_add, &hints);
         cssd_ua_collect(of, s, ++seq);
-        /* css-cascade-5 §6.2 "Cascading Origins"' animation and transition origins. */
-        if (pe == NULL && restyled == NULL && css_cascade_pass_animations_apply()) {
-            effect_stack_collect(el, s, ++seq);
-        }
     }
+    /* css-cascade-5 §6.2 "Cascading Origins"' animation and transition origins. */
+    if (pseudo_element_anonymous(el) == NULL && restyled == NULL && css_cascade_pass_animations_apply())
+        effect_stack_collect(el, s, ++seq);
     for (size_t i = 0; restyled != NULL && i < restyled->declared_n; i += 2)
         css_cascaded_style_add_held(s, restyled->declared[i], CSS_ORIGIN_ANIMATION, false, false, NULL, 0, seq + 1,
                                     (uint32_t)(i / 2), restyled->declared[i + 1]);

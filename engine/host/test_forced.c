@@ -2634,6 +2634,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/resolvedmargin.h"
 #include "fixture/commitstyles.h"
 #include "fixture/animclock.h"
+#include "fixture/pseudoanim.h"
 #include "fixture/keyframeeffect.h"
 #include "fixture/gridtight.h"
 #include "fixture/customprop.h"
@@ -3558,6 +3559,7 @@ TF_DOCS[] = {
     { "resolvedmargin", HTML_RESOLVEDMARGIN },
     { "commitstyles", HTML_COMMITSTYLES },
     { "animclock", HTML_ANIMCLOCK },
+    { "pseudoanim", HTML_PSEUDOANIM },
     { "keyframeeffect", HTML_KEYFRAMEEFFECT },
     { "gridtight", HTML_GRIDTIGHT },
     { "customprop", HTML_CUSTOMPROP },

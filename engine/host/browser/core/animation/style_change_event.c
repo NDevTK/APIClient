@@ -3,7 +3,9 @@
 #include <stdlib.h>
 
 #include "check.h"
+#include "core/animation/animation_holder.h"
 #include "core/animation/css_animations.h"
+#include "core/layout/generated_content.h"
 #include "core/animation/document_animations.h"
 #include "core/animation/css_transitions.h"
 #include "core/animation/style_change_event.h"
@@ -101,6 +103,22 @@ static void walk_advance(StyleChangeWalk *w)
     w->cursor = next;
 }
 
+/* Updates the animations and transitions of `el`'s pseudo-element `id`, `el` being rendered or not. One that generates no box runs
+   none. */
+static void walk_pseudo_update(lxb_dom_element_t *el, lxb_css_selector_pseudo_element_id_t id, bool rendered)
+{
+    lxb_dom_element_t *pe = rendered ? generated_content_box(el, id) : NULL;
+
+    if (pe != NULL) {
+        css_animations_update(pe);
+        css_transitions_update(pe);
+    } else if (animation_holder_any_pseudo(el)) {
+        pe = css_cascade_pass_pseudo_element(el, id);
+        css_animations_update_unrendered(pe);
+        css_transitions_update_unrendered(pe);
+    }
+}
+
 /* One activation for the machine `hdr`: 0 when every element is updated, otherwise the step code the machine
    returns (a rest, or a fork's). */
 static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
@@ -128,6 +146,8 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
         /* An element that is not rendered loads neither an image nor a font. */
         if (w->hidden == NULL && w->resolves && !style_image_load_pending(el)) break;
         if (w->hidden == NULL && w->loads && !css_font_selector_load_text(el, &w->text)) break;
+        if (w->hidden == NULL && w->resolves && !(generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE) &&
+                                                  generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER))) break;
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
         if (w->resolves && w->hidden != NULL) {
             css_animations_update_unrendered(el);
@@ -135,6 +155,10 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
         } else if (w->resolves) {
             css_animations_update(el);
             css_transitions_update(el);
+        }
+        if (w->resolves) {
+            walk_pseudo_update(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, w->hidden == NULL);
+            walk_pseudo_update(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER, w->hidden == NULL);
         }
         if (w->hidden == NULL && css_computed_display_is(el, CSS_KEYWORD_NONE)) w->hidden = w->cursor;
         g_elements++;

@@ -4,6 +4,7 @@
 #include "check.h"
 #include "core/agent_state.h"
 #include "core/animation/animation.h"
+#include "core/animation/animation_holder.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/css_transitions.h"
 #include "core/animation/element_animations.h"
@@ -55,25 +56,21 @@ static void el_write(JSContext *ctx, JSValueConst wrap, JSValueConst animation, 
     JS_FreeValue(ctx, old);
 }
 
-/* The element `animation` belongs on the list of, or null. OWNED. */
+/* The holder (animation_holder.h) `animation` belongs on the list of, or null. OWNED. */
 static JSValue el_target(JSContext *ctx, JSValueConst animation, JSValueConst slots)
 {
-    JSValue effect = JS_GetPropertyStr(ctx, slots, "effect"), target, pseudo;
+    JSValue effect = JS_GetPropertyStr(ctx, slots, "effect"), target, pseudo, holder = JS_NULL;
 
     if (!JS_IsObject(effect)) return JS_NULL;
     target = JS_GetPropertyStr(ctx, effect, "target");
     pseudo = JS_GetPropertyStr(ctx, effect, "pseudo");
     JS_FreeValue(ctx, effect);
-    /* Named residual. Not covered: an effect on a pseudo-element, which changes nothing. Next diff builds: an effect stack for a
-       pseudo-element's subject. Absence shows as: `el.animate(k, { pseudoElement: "::before" })` with no visible effect. */
-    if (JS_IsObject(target) && !JS_IsString(pseudo) && !css_animations_has_owning_element(ctx, animation) &&
-        !css_transitions_has_owning_element(ctx, animation) && animation_relevant(ctx, animation)) {
-        JS_FreeValue(ctx, pseudo);
-        return target;
-    }
+    if (JS_IsObject(target) && !css_animations_has_owning_element(ctx, animation) &&
+        !css_transitions_has_owning_element(ctx, animation) && animation_relevant(ctx, animation))
+        holder = animation_holder_for(ctx, target, pseudo, true);
     JS_FreeValue(ctx, pseudo);
     JS_FreeValue(ctx, target);
-    return JS_NULL;
+    return holder;
 }
 
 void element_animations_update(JSContext *ctx, JSValueConst animation)
@@ -92,10 +89,10 @@ void element_animations_update(JSContext *ctx, JSValueConst animation)
     JS_FreeValue(ctx, slots);
 }
 
-JSValue element_animations_of(JSContext *ctx, lxb_dom_element_t *el)
+/* The list of `holder`, which may be undefined, in composite order. OWNED. */
+static JSValue el_sorted(JSContext *ctx, JSValueConst holder)
 {
-    JSValueConst wrap = node_wrap_peek(lxb_dom_interface_node(el));
-    JSValue held = JS_IsObject(wrap) ? el_list(ctx, wrap) : JS_UNDEFINED, out = JS_NewArrayInternal(ctx);
+    JSValue held = JS_IsObject(holder) ? el_list(ctx, holder) : JS_UNDEFINED, out = JS_NewArrayInternal(ctx);
     uint32_t n = JS_IsArray(held) ? el_length(ctx, held) : 0, i, j;
 
     CHECK(!JS_IsException(out), "an element's animations could not be listed: out of memory");
@@ -117,13 +114,21 @@ JSValue element_animations_of(JSContext *ctx, lxb_dom_element_t *el)
     return out;
 }
 
+JSValue element_animations_of(JSContext *ctx, lxb_dom_element_t *el)
+{
+    JSValue holder = animation_holder_peek(ctx, el), l = el_sorted(ctx, holder);
+
+    JS_FreeValue(ctx, holder);
+    return l;
+}
+
 bool element_animations_any(lxb_dom_element_t *el)
 {
     JSContext *ctx = document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
-    JSValueConst wrap = node_wrap_peek(lxb_dom_interface_node(el));
-    JSValue held = JS_IsObject(wrap) ? el_list(ctx, wrap) : JS_UNDEFINED;
+    JSValue holder = animation_holder_peek(ctx, el), held = JS_IsObject(holder) ? el_list(ctx, holder) : JS_UNDEFINED;
     const bool any = JS_IsArray(held) && el_length(ctx, held) > 0;
 
+    JS_FreeValue(ctx, holder);
     JS_FreeValue(ctx, held);
     return any;
 }
@@ -169,7 +174,7 @@ bool element_animations_replaced(JSContext *ctx, JSValueConst animation)
         JS_FreeValue(ctx, on);
         return false;
     }
-    l = element_animations_of(ctx, element_of_value(on));
+    l = el_sorted(ctx, on);
     n = el_length(ctx, l);
     above = calloc(n + 1, sizeof *above);
     CHECK(above != NULL, "an element's animations could not be compared: out of memory");

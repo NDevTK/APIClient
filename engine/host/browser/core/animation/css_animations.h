@@ -62,6 +62,8 @@ bool css_animations_owned(JSContext *ctx, JSValueConst animation);
 /* Tree order of two owning elements' nodes, as §2.2 and CSS Transitions Level 2 §4.1 sort by it: negative when
    `a` precedes `b`. */
 int css_animations_tree_order(lxb_dom_node_t *a, lxb_dom_node_t *b);
+/* The same of two animations of one owning element's tree order, by the pseudo-element each owner is. */
+int css_animations_pseudo_order(JSContext *ctx, JSValueConst a, JSValueConst b);
 /* CSS Animations Level 2 §2.2's order between two such animations: tree order of the owning elements, then position in `animation-name`.
    Negative when `a` sorts first. */
 int css_animations_order(JSContext *ctx, JSValueConst a, JSValueConst b);
