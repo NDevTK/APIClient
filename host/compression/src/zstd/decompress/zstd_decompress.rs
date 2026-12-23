@@ -11,8 +11,8 @@ use std::rc::Rc;
 use super::zstd_decompress_block::{
     BlockDecoder, Buf, History, Pos, decompress_block_internal, get_c_block_size,
 };
-use crate::third_party::zstd::common::xxhash::Xxh64State;
-use crate::third_party::zstd::common::zstd_internal::{
+use crate::zstd::common::xxhash::Xxh64State;
+use crate::zstd::common::zstd_internal::{
     BlockType, WILDCOPY_OVERLENGTH, ZSTD_BLOCKHEADERSIZE, ZSTD_BLOCKSIZE_MAX,
     ZSTD_CONTENTSIZE_UNKNOWN, ZSTD_DID_FIELDSIZE, ZSTD_FCS_FIELDSIZE, ZSTD_FRAMEHEADERSIZE_MAX,
     ZSTD_FRAMEHEADERSIZE_MIN, ZSTD_FRAMEHEADERSIZE_PREFIX, ZSTD_FRAMEIDSIZE,
@@ -21,7 +21,7 @@ use crate::third_party::zstd::common::zstd_internal::{
     ZSTD_WINDOWLOG_MAX, ZSTD_WORKSPACETOOLARGE_FACTOR, ZSTD_WORKSPACETOOLARGE_MAXDURATION,
     read_le16, read_le32, read_le64,
 };
-use crate::third_party::zstd::{ErrorCode, ZstdResult};
+use crate::zstd::{ErrorCode, ZstdResult};
 
 /// ZSTD_NO_FORWARD_PROGRESS_MAX: calls in a row that move neither input nor output before the stream fails.
 const ZSTD_NO_FORWARD_PROGRESS_MAX: u32 = 16;

@@ -12,8 +12,8 @@
 
 #![no_main]
 
-use apiclient_net_stack::brotli::dec::decode::BrotliDecoderResult;
-use apiclient_net_stack::brotli::dec::state::BrotliDecoderState;
+use apiclient_compression::brotli::dec::decode::BrotliDecoderResult;
+use apiclient_compression::brotli::dec::state::BrotliDecoderState;
 
 use libfuzzer_sys::fuzz_target;
 

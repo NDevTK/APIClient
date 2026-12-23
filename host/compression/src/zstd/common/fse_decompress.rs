@@ -5,7 +5,7 @@
 use super::bitstream::{BitDStream, BitDStreamStatus};
 use super::entropy_common::fse_read_ncount;
 use super::zstd_internal::highbit32;
-use crate::third_party::zstd::{ErrorCode, ZstdResult};
+use crate::zstd::{ErrorCode, ZstdResult};
 
 /// FSE_MAX_SYMBOL_VALUE and FSE_MAX_TABLELOG (FSE_MAX_MEMORY_USAGE 14).
 pub const FSE_MAX_SYMBOL_VALUE: u32 = 255;

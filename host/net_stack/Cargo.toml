@@ -15,6 +15,8 @@ path = "src/lib.rs"
 [dependencies]
 # check.h's regimes: dfail! records a release run's crossing of an unbuilt capability.
 apiclient-check.workspace = true
+# The content codings filter/ decodes, and RFC 8879's compressed certificates.
+apiclient-compression.workspace = true
 # The CSPRNG every handshake draws from (client random, GREASE, extension permutation, key shares). Used as it
 # is, with no downside: it reaches the OS's own entropy API (getrandom(2), ProcessPrng, getentropy), which no port
 # can replace.

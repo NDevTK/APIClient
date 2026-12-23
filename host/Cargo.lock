@@ -106,6 +106,10 @@ name = "apiclient-compositor"
 version = "0.0.0"
 
 [[package]]
+name = "apiclient-compression"
+version = "0.0.0"
+
+[[package]]
 name = "apiclient-engine"
 version = "0.0.0"
 dependencies = [
@@ -181,6 +185,7 @@ dependencies = [
  "aes",
  "aes-gcm",
  "apiclient-check",
+ "apiclient-compression",
  "base64 0.22.1",
  "chacha20poly1305",
  "ecdsa",

@@ -13,8 +13,8 @@ use crate::base::io_buffer::IoBuffer;
 use crate::base::net_errors::{
     ERR_CONTENT_DECODING_FAILED, ERR_ZSTD_WINDOW_SIZE_TOO_BIG, NetError,
 };
-use crate::third_party::zstd::ErrorCode;
-use crate::third_party::zstd::decompress::zstd_decompress::{DCtx, InBuffer, OutBuffer};
+use apiclient_compression::zstd::ErrorCode;
+use apiclient_compression::zstd::decompress::zstd_decompress::{DCtx, InBuffer, OutBuffer};
 
 /// The window a stream without a dictionary may use: 2^23, the 8 MB RFC 9659 §3 lets a decoder limit
 /// `zstd` to.

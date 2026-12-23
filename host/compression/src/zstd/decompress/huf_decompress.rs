@@ -5,12 +5,10 @@
 //! Each stream must end exactly at its start (BIT_endOfDStream), as RFC 8878 §4.2.2 requires; see the
 //! module doc of third_party/zstd for the fast loops that skip that check.
 
-use crate::third_party::zstd::common::bitstream::{BitDStream, BitDStreamStatus};
-use crate::third_party::zstd::common::entropy_common::{
-    HUF_SYMBOLVALUE_MAX, HUF_TABLELOG_MAX, huf_read_stats,
-};
-use crate::third_party::zstd::common::zstd_internal::read_le16;
-use crate::third_party::zstd::{ErrorCode, ZstdResult};
+use crate::zstd::common::bitstream::{BitDStream, BitDStreamStatus};
+use crate::zstd::common::entropy_common::{HUF_SYMBOLVALUE_MAX, HUF_TABLELOG_MAX, huf_read_stats};
+use crate::zstd::common::zstd_internal::read_le16;
+use crate::zstd::{ErrorCode, ZstdResult};
 
 /// HUF_DECODER_FAST_TABLELOG: tables are widened to this log, which only changes their size.
 const HUF_DECODER_FAST_TABLELOG: u32 = 11;

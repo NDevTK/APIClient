@@ -14,6 +14,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "=0.4.13"
 apiclient-net-stack = { path = ".." }
+apiclient-compression = { path = "../../compression" }
 apiclient-net = { path = "../../net" }
 # The key shares a target generates draw from the stack's own CSPRNG, the versions apiclient-net-stack pins.
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }

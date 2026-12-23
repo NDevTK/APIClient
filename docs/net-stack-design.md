@@ -422,8 +422,8 @@ Each step is its own commits, each with its readings.
        HTTP proxy's absolute-form request for cleartext, ported; the zone keeps the proxy decision (proxy.rs); a 407's
        answer is the zone's, with the credentials (§3, HTTP authentication).
      - Body. URLRequestHttpJob's SetUpSourceStream chain from net/filter: FilterSourceStream with
-       GzipSourceStream (over a port of third_party/zlib's inflate), BrotliSourceStream (over brotli/) and
-       ZstdSourceStream (over a port of zstd's decoder at DEPS 10da6ba6).
+       GzipSourceStream (over a port of third_party/zlib's inflate), BrotliSourceStream (over a port of brotli) and
+       ZstdSourceStream (over a port of zstd's decoder at DEPS 10da6ba6), the three ports in host/compression.
      - What a send learnt. The process's HttpServerPropertiesWriter queues each SetAlternativeServices and
        SetHTTP11Required of a session, and the next answer of any send on that session carries the queue; the
        zone applies it to the sending world's HttpServerProperties: ZoneFetch's copy for the observed world, a
