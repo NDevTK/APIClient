@@ -4244,6 +4244,9 @@ static const struct {
       { { "display", "list-item" }, { "counter-increment", "list-item 0" }, { "list-style-position", "inside" } } },
     { "details > summary:first-of-type", false, { { "list-style-type", "disclosure-closed" } } },
     { "details[open] > summary:first-of-type", false, { { "list-style-type", "disclosure-open" } } },
+    /* SVG 2 §6.8 "User agent style sheet", and `foreignObject` as Chrome 159 has it. */
+    { "svg:not(:root), image, marker, pattern, symbol, foreignObject", false,
+      { { "overflow-x", "hidden" }, { "overflow-y", "hidden" } } },
 };
 
 /* The rules' compiled selectors, by row, and their rule set; the agent's, read only. */
